@@ -13,11 +13,11 @@ mod tasks;
 mod verifying;
 
 use lorebay_core::{
-    Caller, Goal, GoalCheckKind, GoalDirection, GoalError, GoalQuery, GoalState, NewGoal,
-    NewGoalBudget, NewGoalCheck, NewGoalGate, NewGoalTarget, PageOptions, RemovalConfirmation,
-    SpaceRole, SpaceRoleCapInput, TenantKind, add_space_member, archive_space,
-    change_space_role_cap, get_goal, list_goals, list_namespace_goals, remove_person,
-    remove_space_member, restore_space, set_goal,
+    Caller, Goal, GoalCheckKind, GoalDirection, GoalError, GoalQuery, GoalState, InboxRecordFact,
+    InboxRecordRef, NewGoal, NewGoalBudget, NewGoalCheck, NewGoalGate, NewGoalTarget, PageOptions,
+    RemovalConfirmation, SpaceRole, SpaceRoleCapInput, TenantKind, add_space_member, archive_space,
+    change_space_role_cap, get_goal, inbox_scope, list_goals, list_namespace_goals,
+    read_inbox_record, remove_person, remove_space_member, restore_space, set_goal,
 };
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, LockType, Query};
 use sea_orm::{ConnectionTrait, TransactionTrait};
@@ -27,6 +27,7 @@ use super::helpers::{
     Fixture, SPACE, TestCallerResolver, change_space_member_role, new_space, org_member, page, uid,
     wait_for_database_lock_waiters, wait_for_events, with_postgres, with_sqlite,
 };
+use super::isolation::other_tenant;
 
 async fn databases(run: impl AsyncFn(&Fixture)) {
     with_postgres(async |fixture| run(fixture).await).await;
@@ -541,6 +542,55 @@ async fn set_goal_holds_its_owner_membership_until_commit() {
         assert_eq!(writing.await.unwrap().unwrap().key, "G-1");
     })
     .await;
+}
+
+#[tokio::test]
+async fn read_inbox_record_omits_foreign_organization_goal_details() {
+    databases(async |f| {
+        f.space().await;
+        let own = set(f, &f.person, SPACE, input()).await.unwrap();
+        let other = other_tenant(f).await;
+        let foreign = set(f, &other, SPACE, input()).await.unwrap();
+
+        let own_fact = read_goal_inbox_fact(f, own.id, None).await.unwrap();
+        assert_eq!(own_fact.title.as_deref(), Some("Launch plan"));
+        assert_eq!(own_fact.state.as_deref(), Some("Active"));
+        assert_eq!(own_fact.id.as_deref(), Some(own.id.to_string().as_str()));
+        assert!(own_fact.short_link.is_some());
+
+        let missing = read_goal_inbox_fact(f, uuid::Uuid::now_v7(), None).await;
+        assert_eq!(missing, None);
+        assert_eq!(read_goal_inbox_fact(f, foreign.id, None).await, None);
+        assert_eq!(
+            read_goal_inbox_fact(f, foreign.id, Some(&foreign.key)).await,
+            Some(InboxRecordFact::builder().key(foreign.key).build())
+        );
+    })
+    .await;
+}
+
+async fn read_goal_inbox_fact(
+    f: &Fixture,
+    id: uuid::Uuid,
+    key: Option<&str>,
+) -> Option<InboxRecordFact> {
+    let scope = inbox_scope(&f.state, &f.person, "team", "inbox_read")
+        .await
+        .unwrap();
+    let target = InboxRecordRef::builder()
+        .id(id)
+        .key(key.map(str::to_owned))
+        .kind("goal")
+        .build();
+    f.state
+        .run_server_read(async |handle| {
+            Ok::<_, anyhow::Error>(
+                read_inbox_record(handle.transaction(), f.state.settings(), &scope, &target)
+                    .await?,
+            )
+        })
+        .await
+        .unwrap()
 }
 
 async fn make_space(f: &Fixture, slug: &str) -> lorebay_core::Space {
