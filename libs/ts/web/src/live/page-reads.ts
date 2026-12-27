@@ -25,7 +25,7 @@ export function nextRetryMs(delay: number): number {
 }
 
 /** Waits, or less where the browser says the network is back. */
-function pause(ms: number) {
+export function pause(ms: number) {
   return new Promise<void>((resolve) => {
     function done() {
       clearTimeout(timer);

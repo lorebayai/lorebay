@@ -1,3 +1,6 @@
+import { useTranslations } from "#translator";
+import type { WriteOutcome } from "@lorebay/ui/outcome-line";
+import type { WebMessageKey } from "../../messages";
 import { FrameWebBase } from "../shell/app-frame";
 import type { NotificationGroup } from "../slots";
 import { sampleCounts, sampleNavigation } from "./frame";
@@ -321,10 +324,30 @@ const elsewhere: Outcome = {
   message: "Priya answered in chat at 10:24 AM",
 };
 
+const cutOffNotes: Partial<
+  Record<InboxStoryState, { kind: WriteOutcome["kind"]; key: WebMessageKey }>
+> = {
+  "undo-offline": {
+    kind: "pending",
+    key: "web.requests.heldAnswer.offline",
+  },
+  "undo-late": { kind: "refused", key: "web.requests.heldAnswer.late" },
+  "answer-unknown": {
+    kind: "unknown",
+    key: "web.requests.heldAnswer.unknown",
+  },
+};
+
 function initialOutcomes(
   state: InboxStoryState,
 ): Readonly<Record<string, Outcome>> {
-  if (state === "held" || state === "offline") return { "R-31": pick };
+  if (
+    state === "held" ||
+    state === "offline" ||
+    state === "undo-offline" ||
+    state === "undo-late"
+  )
+    return { "R-31": pick };
   if (state === "resolved-elsewhere") return { "R-31": elsewhere };
   if (state === "lost")
     return {
@@ -440,10 +463,11 @@ export function InboxStory({
   >(() => {
     if (demo?.outcome)
       return { [preset.target]: { until: Date.now() + holdTime } };
-    if (state === "held" || state === "offline")
+    if (state === "held" || state === "offline" || state === "undo-offline")
       return {
         "R-31": { until: Date.now() + holdTime, pickedOptionId: "opt-1" },
       };
+    if (state === "undo-late") return { "R-31": { until: 0 } };
     return {};
   });
   const outcomes = linkedQueue?.outcomes ?? storyOutcomes;
@@ -493,6 +517,8 @@ export function InboxStory({
             ],
       ),
   );
+  const t = useTranslations();
+  const cutOff = cutOffNotes[state];
   const [offline, setOffline] = useState(state === "offline" || !!startOffline);
   const [willRefuseApproval, setWillRefuseApproval] =
     useState(!!refuseFirstApproval);
@@ -590,7 +616,8 @@ export function InboxStory({
   }, []);
 
   useEffect(() => {
-    if (offline) return;
+    // A cut-off card stays as pictured; its hold never runs out.
+    if (offline || cutOff) return;
     const next = Math.min(
       ...Object.values(retained).flatMap((entry) =>
         entry ? [entry.until] : [],
@@ -638,7 +665,7 @@ export function InboxStory({
     return () => {
       clearTimeout(timer);
     };
-  }, [retained, offline]);
+  }, [retained, offline, cutOff]);
 
   useEffect(() => {
     if (status !== "loading") return;
@@ -1167,6 +1194,14 @@ export function InboxStory({
         receiptTrails={receiptTrails}
         notes={notes}
         takenBack={takenBack}
+        heldNotes={
+          cutOff && {
+            "R-31": {
+              kind: cutOff.kind,
+              message: t(cutOff.key, { brand: t("brand") }),
+            },
+          }
+        }
         alsoDecide={
           !linkedQueue && source.length > 0 && queueMatches(filters, also)
             ? [also]
@@ -1176,7 +1211,7 @@ export function InboxStory({
         management={management}
         answerDays={answerDays}
         initiallyOpen={
-          Boolean(initialRequest) || preset.hasPane || Boolean(demo)
+          Boolean(initialRequest || cutOff || demo) || preset.hasPane
         }
         recordDialog={
           confirmation && confirming
