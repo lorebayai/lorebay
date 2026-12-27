@@ -544,14 +544,20 @@ export function useTask(
       props.cancelReason)
       ? props.resultComments
       : undefined;
+  const commentsReadOnly = !writable || props.availability === "read-only";
   const resultComments =
     sourceComments &&
-    (writable
-      ? sourceComments
-      : {
+    (commentsReadOnly
+      ? {
           ...sourceComments,
-          readOnlyReason: t("web.tasks.taskPage.taskReadOnlyComments"),
-        });
+          onSend: undefined,
+          onEdit: undefined,
+          onDelete: undefined,
+          readOnlyReason:
+            sourceComments.readOnlyReason ??
+            t("web.tasks.taskPage.taskReadOnlyComments"),
+        }
+      : sourceComments);
   const phone = props.device === "phone";
   useLayoutEffect(() => {
     if (!sourceComments || tab !== "result") return;

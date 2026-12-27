@@ -64,7 +64,11 @@ import {
 } from "../../shell/route-navigation";
 import type { GoalDecisionResult } from "../../views/spaces/goals/confirm-achieved/confirm-achieved-view";
 import type { PersonalContextAccess } from "../../views/spaces/knowledge/personal-context/personal-context-model";
-import { HoldMove } from "../layouts/moved-address";
+import {
+  HoldMove,
+  RegisterLeaveGuard,
+  WatchLiveSpace,
+} from "../layouts/moved-address";
 import { useSpacePanelKept } from "../layouts/space-panel";
 import {
   customFolderPathSegments,
@@ -143,6 +147,8 @@ export interface KnowledgeClientProps {
   spaceName: string;
   role: "owner" | "admin" | "contributor" | "viewer" | null;
   closed?: WritesClosed;
+  /** Why writing in this space is blocked (archived or held). */
+  readOnlyReason?: string;
   pin?: RecordPinState;
   personalContext?: {
     sessionKey: string;
@@ -176,7 +182,7 @@ type EditorSession = {
   pendingRemoved?: { who?: string; date?: string };
 };
 
-type PendingLeave = Location | { href: string };
+type PendingLeave = Location | { href: string; proceed?: () => void };
 
 type BannerReceipt = {
   tone: "success" | "warning" | "info";
@@ -363,6 +369,7 @@ function KnowledgeWorkspace({
   spaceName,
   role,
   closed,
+  readOnlyReason,
   pin,
   personalContext,
   viewer,
@@ -542,13 +549,27 @@ function KnowledgeWorkspace({
   }, [setLeaving]);
 
   const holdMove = useContext(HoldMove);
+  const registerLeaveGuard = useContext(RegisterLeaveGuard);
+  const watchLiveSpace = useContext(WatchLiveSpace);
+  useEffect(
+    () => watchLiveSpace(scene.spaceId),
+    [scene.spaceId, watchLiveSpace],
+  );
   const editing = editor !== undefined;
   useEffect(() => (editing ? holdMove() : undefined), [editing, holdMove]);
   const unsaved =
     editor !== undefined && hasDraftChanges(editor.draft, editor.base);
+  const skipUnloadRef = useRef(false);
+  const leaveGuardReleaseRef = useRef<(() => void) | undefined>(undefined);
+  function releaseLeaveGuard() {
+    leaveGuardReleaseRef.current?.();
+    leaveGuardReleaseRef.current = undefined;
+  }
   useEffect(() => {
     if (!unsaved) return;
+    skipUnloadRef.current = false;
     const ask = (event: BeforeUnloadEvent) => {
+      if (skipUnloadRef.current) return;
       event.preventDefault();
     };
     window.addEventListener("beforeunload", ask);
@@ -556,6 +577,21 @@ function KnowledgeWorkspace({
       window.removeEventListener("beforeunload", ask);
     };
   }, [unsaved]);
+  useEffect(() => {
+    if (!unsaved) return;
+    const release = registerLeaveGuard((href, proceed) => {
+      setPendingLeave({ href, proceed });
+      setDialog("discard");
+      return true;
+    });
+    leaveGuardReleaseRef.current = release;
+    return () => {
+      release();
+      if (leaveGuardReleaseRef.current === release) {
+        leaveGuardReleaseRef.current = undefined;
+      }
+    };
+  }, [unsaved, registerLeaveGuard]);
   useBackStep(editor !== undefined, true, () => {
     if (unsaved) {
       setDialog("discard");
@@ -577,6 +613,10 @@ function KnowledgeWorkspace({
     scene.navigation.permissions?.has("write_content") === true &&
     role !== null &&
     role !== "viewer";
+  const blocked =
+    editor && !canWrite
+      ? (readOnlyReason ?? t("web.library.client.writeLost"))
+      : undefined;
   const contributor = role === "contributor";
   const olderVersion =
     resolved.mode === "entry" ? resolved.olderVersion : undefined;
@@ -609,6 +649,12 @@ function KnowledgeWorkspace({
   if (dialog === "remove" && !removeStillMatches) {
     setDialog(undefined);
     setRemoveTarget(undefined);
+  }
+  if (dialog === "publish" && blocked) {
+    setDialog(undefined);
+  }
+  if (dialog === "restore" && !canWrite) {
+    setDialog(undefined);
   }
   const impact = ruleImpact(t, format, 0, 0, "", "");
   const isEmpty =
@@ -835,7 +881,7 @@ function KnowledgeWorkspace({
     base: editor.base,
     draft: editor.draft,
     contributor,
-    restriction: impact.restriction,
+    restriction: blocked ?? impact.restriction,
     conflict: Boolean(conflict),
     removed: Boolean(removedEntry),
     onClose: (dirty: boolean) => {
@@ -1068,11 +1114,14 @@ function KnowledgeWorkspace({
             setEditor(undefined);
             setDialog(undefined);
             attemptRef.current = undefined;
+            releaseLeaveGuard();
             if (nextLeave) {
               if ("href" in nextLeave) {
                 pendingReceipt = undefined;
+                skipUnloadRef.current = true;
                 setLeaving("away");
-                navigate(nextLeave.href);
+                if (nextLeave.proceed) nextLeave.proceed();
+                else navigate(nextLeave.href);
               } else {
                 navigateToLocation(nextLeave);
               }
@@ -1125,7 +1174,7 @@ function KnowledgeWorkspace({
           }
 
           if (dialog === "restore") {
-            if (!currentEntry) return undefined;
+            if (!currentEntry || !canWrite) return undefined;
             const from = historySelection?.from ?? historySelection?.n ?? 1;
             const latestVersion =
               resolved.mode === "history" ? (resolved.currentVersion ?? 1) : 1;
@@ -1162,7 +1211,12 @@ function KnowledgeWorkspace({
             return undefined;
           }
 
-          if (dialog !== "publish" || !editor || editor.pendingConflict)
+          if (
+            dialog !== "publish" ||
+            !editor ||
+            editor.pendingConflict ||
+            blocked
+          )
             return undefined;
 
           const submitted = editor;
@@ -1443,6 +1497,8 @@ function KnowledgeWorkspace({
             );
             if (closesEditor) {
               await leaveBackStep();
+              releaseLeaveGuard();
+              skipUnloadRef.current = true;
               setEditor(undefined);
               setDialog(undefined);
             }
@@ -1495,6 +1551,8 @@ function KnowledgeWorkspace({
           }
 
           await leaveBackStep();
+          releaseLeaveGuard();
+          skipUnloadRef.current = true;
           setEditor(undefined);
           setDialog(undefined);
           navigateToEntryTarget(result.value);
@@ -1980,6 +2038,7 @@ function KnowledgeWorkspace({
                 folders={folderOptions}
                 creating={editor.creating}
                 contributor={contributor}
+                blocked={blocked}
                 canSetReviewDate={false}
                 canMarkRule={false}
                 impact={impact}
@@ -2054,6 +2113,7 @@ function KnowledgeWorkspace({
                   )
                 }
                 onDialog={(nextDialog) => {
+                  if (nextDialog === "publish" && blocked) return;
                   if (
                     nextDialog === "discard" &&
                     !hasDraftChanges(editor.draft, editor.base)

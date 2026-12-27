@@ -13,6 +13,7 @@ import { Tile, type TileProps } from "../../../primitives/tile";
 import { Tray, TrayHeader } from "../../../primitives/tray";
 import {
   CommentComposer,
+  ReadOnlyCommentComposer,
   type CommentComposerDraft,
 } from "../comment-composer/comment-composer";
 import { PhoneStoryShell } from "../../story-data/phone-story-shell";
@@ -556,12 +557,16 @@ function OwnerThread({ phone = false }: { phone?: boolean }) {
         {...model}
         recordLabel="T-44's result"
         readOnlyReason="This space is archived. You can read along."
-        renderComposer={({ onSend }) => (
-          <CommentComposer
-            members={members}
-            onSend={({ text }) => onSend(text)}
-          />
-        )}
+        renderComposer={({ onSend, readOnlyReason }) =>
+          onSend ? (
+            <CommentComposer
+              members={members}
+              onSend={({ text }) => onSend(text)}
+            />
+          ) : readOnlyReason !== undefined ? (
+            <ReadOnlyCommentComposer reason={readOnlyReason || undefined} />
+          ) : null
+        }
       />
     </Stage>
   );
@@ -627,20 +632,37 @@ function ThreadDrafts() {
     <Stage>
       <CommentThread
         {...model}
-        renderComposer={({ replyTo, onSend, focusRef, onCancelReply }) => {
+        renderComposer={({
+          replyTo,
+          onSend,
+          readOnlyReason,
+          focusRef,
+          onCancelReply,
+        }) => {
           const key = replyTo?.id ?? "new-comment";
+          const draft = drafts.get(key) ?? { text: "", mentions: [] };
+          if (!onSend && !draft.text) {
+            return readOnlyReason !== undefined ? (
+              <ReadOnlyCommentComposer reason={readOnlyReason || undefined} />
+            ) : null;
+          }
           return (
             <CommentComposer
               key={key}
               members={members}
-              draft={drafts.get(key) ?? { text: "", mentions: [] }}
-              onDraftChange={(draft) => {
-                setDrafts((current) => new Map(current).set(key, draft));
+              draft={draft}
+              onDraftChange={(next) => {
+                setDrafts((current) => new Map(current).set(key, next));
               }}
               replyTo={replyTo?.author.name}
               onCancelReply={replyTo ? onCancelReply : undefined}
               textareaRef={focusRef}
-              onSend={({ text, ...metadata }) => onSend(text, metadata)}
+              blocked={onSend ? undefined : (readOnlyReason ?? "")}
+              onSend={
+                onSend
+                  ? ({ text, ...metadata }) => onSend(text, metadata)
+                  : undefined
+              }
             />
           );
         }}
@@ -658,13 +680,17 @@ function noTransportStory(readOnlyReason?: string): Story {
         <CommentThread
           comments={specimens.Replies}
           readOnlyReason={readOnlyReason}
-          renderComposer={({ onSend }) => (
-            <CommentComposer
-              members={members}
-              defaultValue="Draft before the connection changed."
-              onSend={({ text }) => onSend(text)}
-            />
-          )}
+          renderComposer={({ onSend, readOnlyReason }) =>
+            onSend ? (
+              <CommentComposer
+                members={members}
+                defaultValue="Draft before the connection changed."
+                onSend={({ text }) => onSend(text)}
+              />
+            ) : readOnlyReason !== undefined ? (
+              <ReadOnlyCommentComposer reason={readOnlyReason || undefined} />
+            ) : null
+          }
         />
       </Stage>
     ),
@@ -926,4 +952,105 @@ export const RightToLeftPhone: Story = {
   ...RightToLeft,
   tags: ["rtl"],
   globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+function WriteEndedThread() {
+  const model = useComments("Replies");
+  const [locked, setLocked] = useState(false);
+  return (
+    <Stage>
+      <Button
+        type="button"
+        onClick={() => {
+          setLocked((current) => !current);
+        }}
+      >
+        {locked ? "Restore writing" : "Archive space"}
+      </Button>
+      <CommentThread
+        {...model}
+        onSend={locked ? undefined : model.onSend}
+        onEdit={
+          locked
+            ? undefined
+            : (id, text, metadata) => {
+                model.onEdit(id, text, metadata);
+              }
+        }
+        onDelete={
+          locked
+            ? undefined
+            : (id) => {
+                model.onDelete(id);
+              }
+        }
+        readOnlyReason={
+          locked ? "This space is archived. You can read along." : undefined
+        }
+      />
+    </Stage>
+  );
+}
+
+export const WriteEndedWithComposerDraft: Story = {
+  render: () => <WriteEndedThread />,
+  async play({ canvasElement }) {
+    const scope = within(canvasElement);
+    const field = await scope.findByRole<HTMLTextAreaElement>("textbox", {
+      name: "Add a comment",
+    });
+    const draft = "Draft comment kept across archive.";
+    await userEvent.click(field);
+    await userEvent.paste(draft);
+    await userEvent.click(scope.getByRole("button", { name: "Archive space" }));
+    const lockedField = await scope.findByRole<HTMLTextAreaElement>("textbox", {
+      name: "Add a comment",
+    });
+    if (lockedField.value !== draft)
+      throw new Error("Composer draft vanished when writing ended");
+    await scope.findByText("This space is archived. You can read along.");
+    const post = scope.getByRole("button", { name: "Post comment" });
+    if (!post.hasAttribute("aria-disabled") && !post.hasAttribute("disabled"))
+      throw new Error("Post remained enabled when writing ended");
+    await userEvent.click(
+      scope.getByRole("button", { name: "Restore writing" }),
+    );
+    await userEvent.click(scope.getByRole("button", { name: "Post comment" }));
+    await scope.findByText(draft);
+  },
+};
+
+export const WriteEndedWithEditDraft: Story = {
+  render: () => <WriteEndedThread />,
+  async play({ canvasElement }) {
+    const scope = within(canvasElement);
+    await userEvent.click(
+      await scope.findByRole("button", { name: /^Edit$/u }),
+    );
+    const field = await scope.findByRole<HTMLTextAreaElement>("textbox", {
+      name: "Edit your comment",
+    });
+    const draft = "Edited text kept across archive.";
+    await userEvent.clear(field);
+    await userEvent.paste(draft);
+    await userEvent.click(scope.getByRole("button", { name: "Archive space" }));
+    const lockedField = await scope.findByRole<HTMLTextAreaElement>("textbox", {
+      name: "Edit your comment",
+    });
+    if (lockedField.value !== draft)
+      throw new Error("Comment edit vanished when writing ended");
+    const form = lockedField.closest("form");
+    if (!form) throw new Error("Comment edit form missing");
+    await within(form).findByText(
+      "This space is archived. You can read along.",
+    );
+    const save = within(form).getByRole("button", { name: "Save" });
+    if (!save.hasAttribute("aria-disabled") && !save.hasAttribute("disabled"))
+      throw new Error("Save remained enabled when writing ended");
+    await userEvent.click(
+      scope.getByRole("button", { name: "Restore writing" }),
+    );
+    await userEvent.click(scope.getByRole("button", { name: "Save" }));
+    await scope.findByText(draft);
+  },
 };

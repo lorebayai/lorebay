@@ -274,6 +274,7 @@ async function KnowledgePage({
   const {
     namespace,
     space,
+    closed,
     navigation,
     resolved,
     review,
@@ -310,7 +311,14 @@ async function KnowledgePage({
   );
 
   const [locale, t] = await Promise.all([getLocale(), getTranslations()]);
-  const { closed } = result.value;
+  const holdReason = closed === "held" ? space.hold?.sentence : undefined;
+  const readOnlyReason = !closed
+    ? undefined
+    : closed === "archived"
+      ? t("web.library.client.archivedSpaceReason", {
+          space: `\u2068${space.name}\u2069`,
+        })
+      : (holdReason ?? t("web.library.client.readOnly"));
   const personalContext:
     { sessionKey: string; access: PersonalContextAccess } | undefined =
     namespace.person_id
@@ -327,9 +335,7 @@ async function KnowledgePage({
               : closed
                 ? {
                     kind: "clear",
-                    reason:
-                      (closed === "held" && space.hold?.sentence) ||
-                      t("web.library.client.readOnly"),
+                    reason: holdReason || t("web.library.client.readOnly"),
                   }
                 : { kind: "write" },
         }
@@ -352,6 +358,7 @@ async function KnowledgePage({
           spaceName={space.name}
           role={space.role}
           closed={closed}
+          readOnlyReason={readOnlyReason}
           pin={pin}
           personalContext={personalContext}
           viewer={viewer}
