@@ -454,10 +454,6 @@ async function shortNotice(
       "namespace",
     ]);
   }
-  // The shell follows a notice's organization, which must be the token's, not the cookie's.
-  if (frame === "shell" && link.namespace.id !== namespace.id) {
-    return { switchNamespace: link.namespace.id };
-  }
   if (link.kind === "space" && !link.join_offer) {
     const space = await readSpaceAddress(
       scope.namespace,
