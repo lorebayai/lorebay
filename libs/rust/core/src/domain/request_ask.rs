@@ -334,15 +334,7 @@ pub async fn offer_task(
         "planned" => {}
         _ => return Err(TaskAccessError::StateInvalid(task.state).into()),
     }
-    let offered_again = crate::StoredReason::coded(
-        "request_withdrawn.offered_again",
-        message!(
-            messages,
-            "request-withdrawn-offered-again",
-            task = MessageValue::Text(task_key.clone())
-        ),
-    );
-    end_offers(write, caller, &task, ("offered_again", &offered_again)).await?;
+    withdraw_prior_offers(write, caller, &task, &task_key).await?;
     let space_id = authorized.space.id.to_string();
     let (number, link_token) = next_identifiers(write.transaction(), &space_id).await?;
     // A different server may have recorded the task's last state change.
@@ -358,6 +350,24 @@ pub async fn offer_task(
     prepare_question_with(&mut row, ask, &mut cleaner, "note", &limits)?;
     row.take_option_id = first_option_id(&row);
     persist_ask(write, caller, row, WriteOperation::AskQuestion, cleaner).await
+}
+
+async fn withdraw_prior_offers(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    task: &space_task::Model,
+    task_key: &str,
+) -> Result<(), PersonRequestError> {
+    let offered_again = crate::StoredReason::coded(
+        "request_withdrawn.offered_again",
+        message!(
+            messages,
+            "request-withdrawn-offered-again",
+            task = MessageValue::Text(task_key.to_owned())
+        ),
+    );
+    end_offers(write, caller, task, ("offered_again", &offered_again)).await?;
+    Ok(())
 }
 
 fn clean_offer_note(
