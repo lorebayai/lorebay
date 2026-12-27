@@ -35,6 +35,7 @@ pub(crate) struct PdfPage {
     pub hidden_runs: Vec<TextHiddenRun>,
 }
 
+#[derive(Debug)]
 enum ComposeError {
     Secret(usize),
     TooLarge,
@@ -410,8 +411,6 @@ pub fn classify_file_kind(file_name: &str) -> &'static str {
 
 // Upload scanning must bound inflated object and cross-reference streams before extraction.
 const MAX_PDF_DECOMPRESSED_BYTES: usize = 16 * 1024 * 1024;
-// Bounds recursive Form XObject inspection during gap detection.
-const MAX_FORM_DEPTH: usize = 8;
 // lopdf rebuilds the page tree per extraction call, so cap that quadratic work.
 const MAX_PDF_PAGES: usize = 1024;
 const MIN_OVER_LIMIT_TENTHS: u64 = 11;
@@ -575,15 +574,12 @@ fn mark_page_gaps(
     document: &mut Document,
     raw_pages: Vec<(u32, ObjectId, String)>,
 ) -> Vec<PdfPage> {
-    // Inspect original streams before any temporary page-local re-extraction.
-    let inspected: Vec<PageInspection> = raw_pages
-        .iter()
-        .map(|(_, page_id, text)| inspect_page(document, *page_id, text))
-        .collect();
+    // Finish one page at a time so cloned drawing operations never accumulate across pages;
+    // reextract_page only swaps the page's Contents reference temporarily and never mutates streams.
     raw_pages
         .into_iter()
-        .zip(inspected)
-        .map(|((page_num, page_id, raw_text), inspection)| {
+        .map(|(page_num, page_id, raw_text)| {
+            let inspection = inspect_page(document, page_id);
             finish_page_gap(document, (page_num, page_id), raw_text, inspection)
         })
         .collect()
@@ -591,20 +587,16 @@ fn mark_page_gaps(
 
 enum PageInspection {
     Clean,
-    Gap {
-        filtered_ops: Option<Vec<Operation>>,
-        form_gap: bool,
-    },
+    Filtered(Vec<Operation>),
     Whole,
 }
 
-fn inspect_page(document: &Document, page_id: ObjectId, raw_text: &str) -> PageInspection {
+fn inspect_page(document: &Document, page_id: ObjectId) -> PageInspection {
     let Ok(fonts) = document.get_page_fonts(page_id) else {
         return PageInspection::Whole;
     };
     let unmapped = unmapped_type0_fonts(document, &fonts);
-    let has_xobjects = page_has_xobjects(document, page_id);
-    if unmapped.is_empty() && !has_xobjects {
+    if unmapped.is_empty() {
         return PageInspection::Clean;
     }
     let Ok(bytes) = document.get_page_content_with_limit(page_id, MAX_PDF_DECOMPRESSED_BYTES)
@@ -614,50 +606,22 @@ fn inspect_page(document: &Document, page_id: ObjectId, raw_text: &str) -> PageI
     let Ok(content) = Content::decode(&bytes) else {
         return PageInspection::Whole;
     };
-    let mut visited = BTreeSet::new();
-    let resources = document
-        .get_page_resources(page_id)
-        .ok()
-        .and_then(|(dict, _)| dict);
-    let scan = scan_operations(
-        document,
-        &content.operations,
-        (&unmapped, resources),
-        (raw_text, 0),
-        &mut visited,
-    );
-    if scan.removed_any || scan.form_gap {
-        PageInspection::Gap {
-            filtered_ops: scan.removed_any.then_some(scan.kept),
-            form_gap: scan.form_gap,
-        }
+    let (kept, removed_any) = filter_unmapped_operations(&content.operations, &unmapped);
+    if removed_any {
+        PageInspection::Filtered(kept)
     } else {
         PageInspection::Clean
     }
 }
 
-struct OpScan {
-    kept: Vec<Operation>,
-    removed_any: bool,
-    form_gap: bool,
-}
-
-fn scan_operations(
-    document: &Document,
+fn filter_unmapped_operations(
     ops: &[Operation],
-    (unmapped, resources): (&BTreeSet<Vec<u8>>, Option<&Dictionary>),
-    (raw_text, depth): (&str, usize),
-    visited: &mut BTreeSet<ObjectId>,
-) -> OpScan {
-    let mut kept = if unmapped.is_empty() {
-        Vec::new()
-    } else {
-        Vec::with_capacity(ops.len())
-    };
+    unmapped: &BTreeSet<Vec<u8>>,
+) -> (Vec<Operation>, bool) {
+    let mut kept = Vec::with_capacity(ops.len());
     let mut font_stack = Vec::new();
     let mut current_unmapped = false;
     let mut removed_any = false;
-    let mut form_gap = false;
     for op in ops {
         match op.operator.as_str() {
             "q" => font_stack.push(current_unmapped),
@@ -673,25 +637,11 @@ fn scan_operations(
                 removed_any = true;
                 continue;
             }
-            "Do" if depth < MAX_FORM_DEPTH => {
-                let name = op.operands.first().and_then(|obj| obj.as_name().ok());
-                if let (Some(name), Some(res)) = (name, resources)
-                    && form_xobject_has_gap(document, res, name, (raw_text, depth + 1), visited)
-                {
-                    form_gap = true;
-                }
-            }
             _ => {}
         }
-        if !unmapped.is_empty() {
-            kept.push(op.clone());
-        }
+        kept.push(op.clone());
     }
-    OpScan {
-        kept,
-        removed_any,
-        form_gap,
-    }
+    (kept, removed_any)
 }
 
 fn finish_page_gap(
@@ -703,14 +653,7 @@ fn finish_page_gap(
     match inspection {
         PageInspection::Whole => empty_whole_page(),
         PageInspection::Clean => strip_replacement_marks(raw_text, false),
-        PageInspection::Gap {
-            filtered_ops: None,
-            form_gap,
-        } => strip_replacement_marks(raw_text, form_gap),
-        PageInspection::Gap {
-            filtered_ops: Some(ops),
-            ..
-        } => match reextract_page(document, page_id, page_num, ops) {
+        PageInspection::Filtered(ops) => match reextract_page(document, page_id, page_num, ops) {
             Some(text) => strip_replacement_marks(text, true),
             None => empty_whole_page(),
         },
@@ -799,98 +742,6 @@ fn unmapped_type0_fonts(
         .collect()
 }
 
-fn page_has_xobjects(document: &Document, page_id: ObjectId) -> bool {
-    document
-        .get_page_resources(page_id)
-        .ok()
-        .and_then(|(dict, _)| dict)
-        .and_then(|res| res.get_deref(b"XObject", document).ok())
-        .and_then(|obj| obj.as_dict().ok())
-        .is_some_and(|dict| !dict.is_empty())
-}
-
-fn form_xobject_has_gap(
-    document: &Document,
-    resources: &Dictionary,
-    name: &[u8],
-    (raw_text, depth): (&str, usize),
-    visited: &mut BTreeSet<ObjectId>,
-) -> bool {
-    let Ok(xobjs) = resources
-        .get_deref(b"XObject", document)
-        .and_then(Object::as_dict)
-    else {
-        return false;
-    };
-    let Ok(Object::Reference(form_id)) = xobjs.get(name) else {
-        return false;
-    };
-    if !visited.insert(*form_id) {
-        return false;
-    }
-    let Ok(stream) = document.get_object(*form_id).and_then(Object::as_stream) else {
-        return false;
-    };
-    if stream.dict.get(b"Subtype").and_then(Object::as_name).ok() != Some(b"Form") {
-        return false;
-    }
-    let Ok(bytes) = stream.decompressed_content_with_limit(MAX_PDF_DECOMPRESSED_BYTES) else {
-        return true;
-    };
-    let Ok(content) = Content::decode(&bytes) else {
-        return true;
-    };
-    let form_res = stream
-        .dict
-        .get_deref(b"Resources", document)
-        .and_then(Object::as_dict)
-        .ok()
-        .or(Some(resources));
-    let form_fonts = form_res
-        .map(|res| collect_fonts(document, res))
-        .unwrap_or_default();
-    let unmapped = unmapped_type0_fonts(document, &form_fonts);
-    let has_text_op = content
-        .operations
-        .iter()
-        .any(|op| matches!(op.operator.as_str(), "Tj" | "TJ" | "'" | "\""));
-    if has_text_op && !has_non_whitespace(raw_text) {
-        return true;
-    }
-    let scan = scan_operations(
-        document,
-        &content.operations,
-        (&unmapped, form_res),
-        (raw_text, depth),
-        visited,
-    );
-    scan.removed_any || scan.form_gap
-}
-
-fn collect_fonts<'a>(
-    document: &'a Document,
-    resources: &'a Dictionary,
-) -> BTreeMap<Vec<u8>, &'a Dictionary> {
-    let mut fonts = BTreeMap::new();
-    let Ok(font_dict) = resources
-        .get_deref(b"Font", document)
-        .and_then(Object::as_dict)
-    else {
-        return fonts;
-    };
-    for (name, value) in font_dict.iter() {
-        let dict = match value {
-            Object::Reference(id) => document.get_dictionary(*id).ok(),
-            Object::Dictionary(dict) => Some(dict),
-            _ => None,
-        };
-        if let Some(dict) = dict {
-            fonts.insert(name.clone(), dict);
-        }
-    }
-    fonts
-}
-
 fn compose(pages: &[PdfPage]) -> Result<ExtractedText, ComposeError> {
     let any_content = pages
         .iter()
@@ -902,11 +753,15 @@ fn compose(pages: &[PdfPage]) -> Result<ExtractedText, ComposeError> {
         });
     }
     let mut text = String::new();
+    // Charge only extracted bytes against the PDF text budget so server-added unread notes never
+    // turn a valid upload into a refusal; each page gets at most one bounded note line.
+    let mut extracted_bytes = 0_usize;
     let mut page_starts = Vec::with_capacity(pages.len());
     let mut hidden_runs = Vec::new();
     for (index, page) in pages.iter().enumerate() {
         if index > 0 {
             text.push('\n');
+            extracted_bytes = extracted_bytes.saturating_add(1);
         }
         page_starts.push(text.len());
         let page_num = index + 1;
@@ -917,13 +772,15 @@ fn compose(pages: &[PdfPage]) -> Result<ExtractedText, ComposeError> {
                 text.push('\n');
                 rebase_runs(&mut hidden_runs, &page.hidden_runs, text.len() as u64);
                 text.push_str(&page.text);
+                extracted_bytes = extracted_bytes.saturating_add(page.text.len());
             }
             Gap::None => {
                 rebase_runs(&mut hidden_runs, &page.hidden_runs, text.len() as u64);
                 text.push_str(&page.text);
+                extracted_bytes = extracted_bytes.saturating_add(page.text.len());
             }
         }
-        if text.len() > MAX_PDF_TEXT_BYTES {
+        if extracted_bytes > MAX_PDF_TEXT_BYTES {
             return Err(ComposeError::TooLarge);
         }
     }
@@ -1078,12 +935,11 @@ fn non_ws_count(text: &str) -> usize {
 }
 
 fn preserves_tokens(existing: &str, candidate: &str) -> bool {
-    let mut rest = candidate;
-    for token in existing.split_whitespace() {
-        let Some(pos) = rest.find(token) else {
+    let mut candidate_chars = candidate.chars().filter(|ch| !ch.is_whitespace());
+    for needed in existing.chars().filter(|ch| !ch.is_whitespace()) {
+        if !candidate_chars.any(|ch| ch == needed) {
             return false;
-        };
-        rest = &rest[pos + token.len()..];
+        }
     }
     true
 }
@@ -1187,6 +1043,45 @@ mod tests {
                 .build(),
         ];
         assert_eq!(reread_pdf(&pdf, &secret_split).unwrap().unwrap_err(), 1);
+    }
+
+    #[test]
+    fn notes_past_text_budget_and_in_word_recovery_succeed() {
+        use super::{Gap, MAX_PDF_TEXT_BYTES, PdfPage, apply_rendered_page, compose};
+        use lorebay_renderer::PageText;
+
+        let pages = vec![
+            PdfPage {
+                text: String::new(),
+                gap: Gap::Whole,
+                hidden_runs: Vec::new(),
+            },
+            PdfPage {
+                text: "a".repeat(MAX_PDF_TEXT_BYTES - 1),
+                gap: Gap::None,
+                hidden_runs: Vec::new(),
+            },
+        ];
+        let composed = compose(&pages).expect("notes do not exhaust extracted text budget");
+        assert!(
+            composed
+                .text
+                .starts_with("[Page 1: its text can't be read]\n")
+        );
+        assert!(composed.text.len() > MAX_PDF_TEXT_BYTES);
+
+        let mut partial = PdfPage {
+            text: "日語".to_owned(),
+            gap: Gap::Part,
+            hidden_runs: Vec::new(),
+        };
+        let recovered = PageText::builder()
+            .text("日本語".to_owned())
+            .unread(false)
+            .build();
+        assert!(apply_rendered_page(&mut partial, &recovered));
+        assert_eq!(partial.text, "日本語");
+        assert_eq!(partial.gap, Gap::None);
     }
 
     fn shared_content_pdf() -> Vec<u8> {

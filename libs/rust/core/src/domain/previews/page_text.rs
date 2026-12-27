@@ -97,8 +97,8 @@ async fn read_page_texts(
     };
     match serde_json::from_slice(&bytes) {
         Ok(pages) => Some(pages),
-        Err(error) => {
-            tracing::warn!(%error, version = %version.id, "could not parse PDF text part");
+        Err(_) => {
+            tracing::warn!(version = %version.id, "could not parse PDF text part");
             None
         }
     }

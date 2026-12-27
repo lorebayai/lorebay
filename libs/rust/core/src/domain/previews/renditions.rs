@@ -1,6 +1,7 @@
 //! The packs a rendition is stored from and the writes that record a preview attempt's outcome.
 
 use std::future::ready;
+use std::result::Result as StdResult;
 use std::time::{Duration, SystemTime};
 
 use anyhow::{Result, anyhow};
@@ -146,7 +147,7 @@ pub(super) async fn record_rendition(
     (attempt, location): (Uuid, &Location),
     (size, parts, facts): (u64, u32, &Facts),
     new_text: Option<&PreparedText>,
-) -> std::result::Result<(), RecordError> {
+) -> StdResult<(), RecordError> {
     let Some(locked) = lock_for_change(write, job).await? else {
         write.finish_without_record();
         return Ok(());

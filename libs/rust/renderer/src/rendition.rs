@@ -140,7 +140,7 @@ pub const PAGE_TEXT_PART: &str = "text";
 pub struct PageText {
     pub text: String,
     pub unread: bool,
-    #[builder(default)]
+    #[builder(default = Vec::new())]
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hidden_runs: Vec<ExtractedRun>,
 }

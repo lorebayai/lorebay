@@ -147,10 +147,10 @@ fn page_texts(
         if deadline.is_some_and(|limit| Instant::now() >= limit) {
             return None;
         }
-        let page = pages.get(index).ok().map_or_else(
-            || PageText::builder().text(String::new()).unread(true).build(),
-            |page| extract_page_text(&page, budget.saturating_sub(estimated)),
-        );
+        let page = match pages.get(index) {
+            Ok(page) => extract_page_text(&page, budget.saturating_sub(estimated), deadline)?,
+            Err(_) => PageText::builder().text(String::new()).unread(true).build(),
+        };
         estimated = estimated
             .saturating_add(page.text.len())
             .saturating_add(page.hidden_runs.len().saturating_mul(MIN_RUN_BYTES))
@@ -160,13 +160,23 @@ fn page_texts(
         }
         entries.push(page);
     }
+    if deadline.is_some_and(|limit| Instant::now() >= limit) {
+        return None;
+    }
     let mut writer = Vec::new().limit(budget.saturating_add(1)).writer();
     serde_json::to_writer(&mut writer, &entries).ok()?;
     let json = writer.into_inner().into_inner();
     (json.len() <= budget).then_some(json)
 }
 
-fn extract_page_text(page: &PdfPage<'_>, text_budget: usize) -> PageText {
+fn extract_page_text(
+    page: &PdfPage<'_>,
+    text_budget: usize,
+    deadline: Option<Instant>,
+) -> Option<PageText> {
+    if deadline.is_some_and(|limit| Instant::now() >= limit) {
+        return None;
+    }
     let visible_box = page
         .boundaries()
         .crop()
@@ -174,13 +184,18 @@ fn extract_page_text(page: &PdfPage<'_>, text_budget: usize) -> PageText {
         .ok()
         .map(|boundary| boundary.bounds);
     let Ok(text_page) = page.text() else {
-        return PageText::builder().text(String::new()).unread(true).build();
+        return Some(PageText::builder().text(String::new()).unread(true).build());
     };
     let mut text = String::new();
     let mut hidden_runs: Vec<ExtractedRun> = Vec::new();
     let mut unread = false;
     let mut pending_high: Option<(u16, Option<HiddenKind>)> = None;
-    for ch in text_page.chars().iter() {
+    for (seen, ch) in text_page.chars().iter().enumerate() {
+        // Check periodically to keep the per-character overhead negligible.
+        if seen & DEADLINE_CHECK_MASK == 0 && deadline.is_some_and(|limit| Instant::now() >= limit)
+        {
+            return None;
+        }
         let mut state = TextState {
             text: &mut text,
             hidden_runs: &mut hidden_runs,
@@ -189,17 +204,19 @@ fn extract_page_text(page: &PdfPage<'_>, text_budget: usize) -> PageText {
         };
         push_pdf_char(&ch, visible_box, &mut state);
         if text.len() > text_budget {
-            return PageText::builder().text(String::new()).unread(true).build();
+            return Some(PageText::builder().text(String::new()).unread(true).build());
         }
     }
     if pending_high.is_some() {
         unread = true;
     }
-    PageText::builder()
-        .text(text)
-        .unread(unread)
-        .hidden_runs(hidden_runs)
-        .build()
+    Some(
+        PageText::builder()
+            .text(text)
+            .unread(unread)
+            .hidden_runs(hidden_runs)
+            .build(),
+    )
 }
 
 struct TextState<'a> {
@@ -367,6 +384,7 @@ fn difference_hash(image: &DynamicImage) -> u64 {
     hash
 }
 
+const DEADLINE_CHECK_MASK: usize = 0xFF;
 const HASH_SIDE: u32 = 8;
 // Matches core's joined PDF text budget.
 const MAX_PAGE_TEXT_BYTES: usize = 16 * 1024 * 1024;

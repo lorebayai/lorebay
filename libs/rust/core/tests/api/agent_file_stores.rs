@@ -2284,7 +2284,7 @@ async fn assert_scanned_versions(store: &StoreFixture, task: &CreatedTask) {
     )
     .await;
     assert_historical_unscanned(store, task, &notes).await;
-    let clean = upload_and_assert_scanned(
+    upload_and_assert_scanned(
         store,
         task,
         "clean.pdf",
@@ -2292,7 +2292,6 @@ async fn assert_scanned_versions(store: &StoreFixture, task: &CreatedTask) {
         ("Hello\n\nWorld\n", 0, None),
     )
     .await;
-    assert_eq!(clean, "Hello\n\nWorld\n");
     upload_and_assert_scanned(
         store,
         task,
@@ -2357,9 +2356,6 @@ async fn upload_and_assert_scanned(
     }
     assert_eq!(read.hidden_runs, Some(expected_runs));
     assert_eq!(read.text_cut.as_deref(), expected_cut);
-    if name == "clean.pdf" {
-        return text;
-    }
     file.file_id
 }
 
