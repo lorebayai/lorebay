@@ -103,7 +103,7 @@ function oldestReview(t: Translate, tasks: readonly Task[]) {
       : age >= 60
         ? [Math.floor(age / 60), "hour"]
         : [age, "minute"];
-  return t("web.tasks.board.oldestReview", { unit, count });
+  return t("web.taskBoard.board.oldestReview", { unit, count });
 }
 
 function ColumnMark({
@@ -182,11 +182,11 @@ function cardStatus(t: Translate, task: Task) {
 }
 
 function pullNote(t: Translate, task: Task) {
-  if (task.group === "waiting") return t("web.tasks.board.pullWaiting");
-  if (task.group === "review") return t("web.tasks.board.pullReview");
-  if (task.group === "done") return t("web.tasks.board.pullDone");
-  if (task.status === "failed") return t("web.tasks.board.pullFailed");
-  return t("web.tasks.board.pullAgent", { agent: isolate(task.agent) });
+  if (task.group === "waiting") return t("web.taskBoard.board.pullWaiting");
+  if (task.group === "review") return t("web.taskBoard.board.pullReview");
+  if (task.group === "done") return t("web.taskBoard.board.pullDone");
+  if (task.status === "failed") return t("web.taskBoard.board.pullFailed");
+  return t("web.taskBoard.board.pullAgent", { agent: isolate(task.agent) });
 }
 
 function TaskCard({
@@ -254,7 +254,7 @@ function TaskCard({
         aria-current={selected || undefined}
         aria-keyshortcuts={canReview ? "Shift+F10" : undefined}
         tabIndex={tabIndex}
-        title={t("web.tasks.board.cardTitle", {
+        title={t("web.taskBoard.board.cardTitle", {
           key: isolate(task.key),
           title: isolate(title),
         })}
@@ -331,7 +331,7 @@ function TaskCard({
           {waiter && (
             <span className={css.waiter}>
               {isWaitingOnReader(task, currentReader, currentReaderId) ? (
-                t("web.tasks.board.you")
+                t("web.taskBoard.board.you")
               ) : (
                 <Face name={waiter} size="sm" />
               )}
@@ -350,7 +350,7 @@ function TaskCard({
         )}
         {unseen && (
           <VisuallyHidden>
-            {t("web.tasks.board.changedSinceLooked")}
+            {t("web.taskBoard.board.changedSinceLooked")}
           </VisuallyHidden>
         )}
       </Card>
@@ -364,7 +364,7 @@ function TaskCard({
                 <IconButton
                   className={css.menuButton}
                   icon={Ellipsis}
-                  label={t("web.tasks.board.reviewActionsFor", {
+                  label={t("web.taskBoard.board.reviewActionsFor", {
                     title: isolate(task.title),
                   })}
                 />
@@ -373,7 +373,7 @@ function TaskCard({
             <MenuContent
               align="end"
               variant="compact"
-              aria-label={t("web.tasks.board.reviewActions")}
+              aria-label={t("web.taskBoard.board.reviewActions")}
             >
               {task.mayAccept && (
                 <MenuItem
@@ -386,7 +386,7 @@ function TaskCard({
                     );
                   }}
                 >
-                  {t("web.tasks.board.acceptVersion", {
+                  {t("web.taskBoard.board.acceptVersion", {
                     version: format.number(version, { useGrouping: false }),
                   })}
                 </MenuItem>
@@ -401,7 +401,7 @@ function TaskCard({
                   );
                 }}
               >
-                {t("web.tasks.board.requestChanges")}
+                {t("web.taskBoard.board.requestChanges")}
               </MenuItem>
             </MenuContent>
           </Menu>
@@ -473,13 +473,13 @@ function Lane({
   const dragLabel =
     drag.active && target && drag.canTarget(target)
       ? target === "done"
-        ? t("web.tasks.board.acceptVersion", {
+        ? t("web.taskBoard.board.acceptVersion", {
             version:
               dragVersion === undefined
                 ? ""
                 : format.number(dragVersion, { useGrouping: false }),
           })
-        : t("web.tasks.board.requestChanges")
+        : t("web.taskBoard.board.requestChanges")
       : undefined;
   const oldest =
     column.id === "review" ? oldestReview(t, column.tasks) : undefined;
@@ -576,7 +576,7 @@ function Lane({
             className={css.foldedButton}
             onClick={onFold}
             aria-expanded="false"
-            title={t("web.tasks.board.expandColumn", {
+            title={t("web.taskBoard.board.expandColumn", {
               name: isolate(column.label),
             })}
           >
@@ -604,7 +604,7 @@ function Lane({
                 <span className={css.headingFacts}>
                   <span
                     className={css.count}
-                    aria-label={t("web.tasks.board.columnTaskCount", {
+                    aria-label={t("web.taskBoard.board.columnTaskCount", {
                       count: column.tasks.length,
                     })}
                   >
@@ -617,7 +617,7 @@ function Lane({
                 <button
                   type="button"
                   className={css.foldButton}
-                  aria-label={t("web.tasks.board.foldColumn", {
+                  aria-label={t("web.taskBoard.board.foldColumn", {
                     name: isolate(column.label),
                   })}
                   aria-expanded="true"
@@ -658,7 +658,7 @@ function Lane({
                   setDoneExpanded(true);
                 }}
               >
-                {t("web.tasks.board.moreCount", { count: moreDone })}
+                {t("web.taskBoard.board.moreCount", { count: moreDone })}
                 <Icon icon={ChevronRight} />
               </button>
             )}
@@ -1079,7 +1079,7 @@ export function KanbanBoard({
   return (
     <section
       className={css.board}
-      aria-label={t("web.tasks.board.label")}
+      aria-label={t("web.taskBoard.board.label")}
       style={fitWidth === undefined ? undefined : { inlineSize: fitWidth }}
       data-panel-open={fit ? "" : undefined}
     >

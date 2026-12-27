@@ -105,6 +105,10 @@ pub struct ArrivalsList {
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub news: Option<SpaceNews>,
+    /// The agent's last-space departure reason, where the endpoint asks for it.
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub notice: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -694,7 +698,11 @@ async fn read_session_arrivals(
         Some(moment) => Box::pin(answer_space_news(state, caller, &ack, (moment, began))).await,
         None => None,
     };
-    Ok(ArrivalsList { items, news })
+    Ok(ArrivalsList {
+        items,
+        news,
+        notice: None,
+    })
 }
 
 /// An answer that isn't a start shows that the agent read what its last MCP start named.

@@ -108,7 +108,7 @@ export async function AgentRoute({
     return (
       <AddressStateView
         state="error"
-        detail={result.detail ?? t("web.agents.agent.loadError")}
+        detail={result.detail ?? t("web.agentPages.agent.loadError")}
         retryHref={retryHref}
       />
     );
@@ -177,6 +177,6 @@ function AgentPage({
 }
 
 export default withAreas(
-  ["agents", "web.connectAi", "requests", "ui.widgets"],
+  ["web.agentPages", "agents", "web.connectAi", "requests", "ui.widgets"],
   AgentPage,
 );

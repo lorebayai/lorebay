@@ -5,6 +5,7 @@ import type { Endpoint } from "./endpoint";
 import { fileStateSchema } from "./files";
 import type { RequestWriteResult } from "./inbox-decisions";
 import {
+  decisionChannel,
   getPersonRequest,
   requestDetail,
   requestRelay,
@@ -85,7 +86,7 @@ export const taskVerdict = z.object({
   verdict: z.enum(taskReviewStates),
   by: z.object({ id: z.string(), name: z.string() }),
   at: z.string(),
-  channel: z.string(),
+  ...decisionChannel,
   own_party: z.boolean(),
   words: z.string(),
   reason: z.string().nullable(),

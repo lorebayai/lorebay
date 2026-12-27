@@ -3180,11 +3180,14 @@ def handle_user_prompt_submit(payload: dict[str, Any]) -> int:
     others_work = _safe_text(_render_others_work, _clean_response(news), harness)
     raw_items = body.get("items")
     dict_items = [item for item in raw_items if isinstance(item, dict)] if isinstance(raw_items, list) else []
-    if not dict_items and not others_work:
+    notice = _nonempty_str(_clean_response(body.get("notice")))
+    if not dict_items and not others_work and not notice:
         return 0
 
     agent_name = _nonempty_str(session_rec.get("agent_name")) or "this agent"
-    blocks = [_format_arrivals(body, dict_items, agent_name)] if dict_items else []
+    blocks = [notice] if notice else []
+    if dict_items:
+        blocks.append(_format_arrivals(body, dict_items, agent_name))
     if others_work:
         blocks.append(others_work)
     # Flush stdout before updating last_seen_arrival_id so a timeout kill replays rather than loses items.

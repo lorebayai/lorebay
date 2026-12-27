@@ -53,4 +53,7 @@ const Page = withAuthPageRetry(async function ConnectorPage({
   );
 });
 
-export default withAreas(["web.account", "agents", "web.connectAi"], Page);
+export default withAreas(
+  ["web.account", "web.agentPages", "agents", "web.connectAi"],
+  Page,
+);

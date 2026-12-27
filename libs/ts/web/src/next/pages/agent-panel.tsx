@@ -20,6 +20,6 @@ function AgentPanelPage({
 }
 
 export default withAreas(
-  ["agents", "web.connectAi", "requests", "ui.widgets"],
+  ["web.agentPages", "agents", "web.connectAi", "requests", "ui.widgets"],
   AgentPanelPage,
 );

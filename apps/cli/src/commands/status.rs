@@ -5,7 +5,10 @@ use typed_builder::TypedBuilder;
 use url::Url;
 
 use crate::agent_shell::{self, AgentShell, Source};
-use crate::constants::{AGENT_NO_SPACE, CODE, DEFAULT_DEVICE_NAME, DETAIL, NAMESPACES};
+use crate::constants::{
+    AGENT_DISCONNECTED, AGENT_NO_SPACE, CODE, DEFAULT_DEVICE_NAME, DETAIL, NAMESPACES,
+    SPACE_SPONSOR_REMOVED,
+};
 use crate::credentials::{Credential, Session, SignIn, Store};
 use crate::device::{current_device_name, read_named};
 use crate::error::{Failure, Result};
@@ -46,22 +49,7 @@ async fn agent_status(store: &Store, agent: &AgentShell) -> Result<Outcome> {
     let server = ServerSummary::read(agent.discovery.clone())?;
     let names = agent_shell::read_names(store, agent).await?;
     let session = store.session()?;
-    let namespace_slug = session.sign_in.slug.as_str();
-    let path = api_path(&[NAMESPACES, &session.sign_in.namespace])?;
-    let (ns_label, ns_record) = match Http::new()?
-        .authorized(&session, Method::GET, &path, None)
-        .await
-    {
-        Ok(namespace) => {
-            let name = required_text(&namespace, "name")?.to_owned();
-            (name, namespace_record(&namespace)?)
-        }
-        Err(Failure::Server { body, .. }) if body[CODE] == AGENT_NO_SPACE => (
-            namespace_slug.to_owned(),
-            json!({"id": null, "slug": namespace_slug, "name": null}),
-        ),
-        Err(error) => return Err(error),
-    };
+    let (ns_label, ns_record, notice) = agent_namespace(&session).await?;
     let mut sign_in = json!({
         "agent": {"id": agent.id.to_string(), "name": names.agent},
         "person": {"id": names.sponsor_id, "name": names.sponsor_name},
@@ -84,8 +72,48 @@ async fn agent_status(store: &Store, agent: &AgentShell) -> Result<Outcome> {
         "Signed in as {acting} for {} in {ns_label} · {through}",
         names.sponsor_name
     );
-    let body = json!({"server": server.record, "sign_in": sign_in});
-    Ok(Outcome::sentence(body, line).with_human_header(server.line))
+    let mut body = json!({"server": server.record, "sign_in": sign_in});
+    if let Some(notice) = &notice {
+        body["notice"] = json!(notice);
+    }
+    let outcome = Outcome::sentence(body, line).with_human_header(server.line);
+    Ok(match notice {
+        Some(notice) => outcome.with_human_footer(notice),
+        None => outcome,
+    })
+}
+
+async fn agent_namespace(session: &Session) -> Result<(String, Value, Option<String>)> {
+    let path = api_path(&[NAMESPACES, &session.sign_in.namespace])?;
+    match Http::new()?
+        .authorized(session, Method::GET, &path, None)
+        .await
+    {
+        Ok(namespace) => {
+            let name = required_text(&namespace, "name")?.to_owned();
+            Ok((name, namespace_record(&namespace)?, None))
+        }
+        Err(Failure::Server { body, .. })
+            if matches!(
+                body[CODE].as_str(),
+                Some(AGENT_NO_SPACE | AGENT_DISCONNECTED | SPACE_SPONSOR_REMOVED)
+            ) =>
+        {
+            let slug = &session.sign_in.slug;
+            let notice = match body[CODE].as_str() {
+                Some(AGENT_DISCONNECTED | SPACE_SPONSOR_REMOVED) => {
+                    Some(required_text(&body, DETAIL)?.to_owned())
+                }
+                _ => None,
+            };
+            Ok((
+                slug.clone(),
+                json!({"id": null, "slug": slug, "name": null}),
+                notice,
+            ))
+        }
+        Err(error) => Err(error),
+    }
 }
 
 async fn signed_in(http: &Http, session: &Session, server: ServerSummary) -> Result<Outcome> {

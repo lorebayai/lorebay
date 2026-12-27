@@ -384,6 +384,7 @@ export default withAreas(
     "ui.files",
     "ui.goals",
     "knowledge",
+    "web.requestPages",
     "requests",
     "web.spaces",
     "tasks",

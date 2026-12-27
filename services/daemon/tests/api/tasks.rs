@@ -565,7 +565,7 @@ async fn add_checkpoint_fails_when_person_was_removed_from_space() {
     let missing = assert_problem(
         checkpoint_request(&server, &agent, SPACE, "unknown", "Forbidden").await,
         StatusCode::FORBIDDEN,
-        "agent.no_space",
+        "space.sponsor_removed",
     )
     .await;
     assert_eq!(
@@ -579,14 +579,14 @@ async fn add_checkpoint_fails_when_person_was_removed_from_space() {
             )
             .await,
             StatusCode::FORBIDDEN,
-            "agent.no_space"
+            "space.sponsor_removed"
         )
         .await,
         missing
     );
     for (caller, status, code) in [
         (&bob, StatusCode::NOT_FOUND, "not_found.generic"),
-        (&agent, StatusCode::FORBIDDEN, "agent.no_space"),
+        (&agent, StatusCode::FORBIDDEN, "space.sponsor_removed"),
     ] {
         let refusal = assert_problem(
             request(
@@ -1077,7 +1077,7 @@ async fn assert_namespace_task_spaceless(server: &Server, person: &Value, reader
     assert_problem(
         list_response(&namespace_path("/tasks"), server, reader, &[]).await,
         StatusCode::FORBIDDEN,
-        "agent.no_space",
+        "agent.disconnected",
     )
     .await;
 }
