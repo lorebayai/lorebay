@@ -229,6 +229,7 @@ export function SignInView({
     email: login.includes("@") ? login : undefined,
   };
   const takesUsername = methods.password && !emailOnly;
+  const signInAgain = Boolean(fresh) || forExport === "again";
   const cannotSubmit = offline || busy !== undefined;
   const refusalNotice =
     refusal &&
@@ -283,7 +284,9 @@ export function SignInView({
         ended || refusal?.kind === "ended",
       )}
       notice={refusalNotice ?? notice}
-      newAccountNotice={providers.length ? newAccountNotice : undefined}
+      newAccountNotice={
+        !signInAgain && providers.length ? newAccountNotice : undefined
+      }
       noticeBeforeProviders={
         !offline && (refusal?.kind === "allowlist" || refusal?.kind === "ended")
       }
@@ -348,6 +351,7 @@ export function SignInView({
         </>
       }
       footer={
+        !signInAgain &&
         (signUpHref || onSignUp) &&
         t.rich("web.account.signIn.newToBrand", {
           brand: t("brand"),

@@ -233,6 +233,7 @@ function SignInMethodsStory({
   | "ended"
   | "entry"
   | "refusal"
+  | "newAccountNotice"
 > & {
   recovery?: boolean;
 }) {
@@ -268,8 +269,19 @@ export const ForExport: Story = {
       providers={[accountProviders.google]}
       methods={passwordOnly}
       forExport="again"
+      newAccountNotice={
+        <SlotPlaceholder name="newAccountNotice" layout="block" />
+      }
     />
   ),
+  play: async ({ canvas }) => {
+    await expect(
+      canvas.getByRole("heading", { name: "Sign in again to export" }),
+    ).toBeVisible();
+    await expect(canvas.queryByText(/New to Lorebay/u)).toBeNull();
+    await expect(canvas.queryByText("Sign up")).toBeNull();
+    await expect(canvas.queryByText(/newAccountNotice/u)).toBeNull();
+  },
 };
 export const ForExportPhone: Story = {
   ...ForExport,
@@ -284,6 +296,9 @@ export const FreshAction: Story = {
       providers={[accountProviders.google]}
       methods={passwordOnly}
       fresh
+      newAccountNotice={
+        <SlotPlaceholder name="newAccountNotice" layout="block" />
+      }
       entry={{
         returnTo: routePath("namespace", { namespace: world.org.slug }),
       }}
@@ -293,6 +308,9 @@ export const FreshAction: Story = {
     await expect(
       canvas.getByRole("heading", { name: "Sign in again to do this." }),
     ).toBeVisible();
+    await expect(canvas.queryByText(/New to Lorebay/u)).toBeNull();
+    await expect(canvas.queryByText("Sign up")).toBeNull();
+    await expect(canvas.queryByText(/newAccountNotice/u)).toBeNull();
   },
 };
 export const FreshActionPhone: Story = {
