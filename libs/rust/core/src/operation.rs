@@ -7,7 +7,6 @@ use std::result::Result;
 use std::slice::from_ref;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
 
 use anyhow::{Context, Result as InterfaceResult};
 use chrono::{DateTime, Utc};
@@ -16,7 +15,7 @@ use futures_util::future::BoxFuture;
 use http::{Extensions, HeaderMap};
 use lorebay_http::{
     ApiTime, AttemptLimit, Decision, KeyedWrite, MemoryRateLimitStore, RateLimitReservation,
-    RateLimitStore, RouteCall, TransactionHit,
+    RateLimitStore, ResponseDeadline, RouteCall, TransactionHit,
 };
 use lorebay_messages::{AccountLanguage, Catalogs, Locale};
 use lorebay_renderer::PreviewKind;
@@ -254,6 +253,12 @@ impl TaskPluginOfferHint {
     pub fn completed_space(&self) -> Option<&str> {
         self.0.space.get().map(String::as_str)
     }
+}
+
+/// The completed task's space and the originating response's deadline.
+pub struct TaskPluginOfferRequest<'a> {
+    pub space: &'a str,
+    pub deadline: Option<&'a ResponseDeadline>,
 }
 
 pub trait CallerResolver: Send + Sync {
@@ -851,40 +856,41 @@ impl LibraryState {
         &self.settings
     }
 
-    /// Claims a pending offer in a separate, best-effort write after the job commits.
-    pub async fn take_task_plugin_offer(
+    /// Claims the offer on the writer already delivering arrivals after the job commits.
+    pub(crate) async fn take_task_plugin_offer(
         &self,
+        writer: &DatabaseTransaction,
         caller: &Caller,
-        space: &str,
-        budget: Duration,
-    ) -> Option<crate::PluginSuggestion> {
-        let claim = self.claim_task_plugin_offer(caller);
-        match timeout(budget, claim).await {
-            Ok(Ok(true)) => Some(crate::plugin_suggestion(
+        request: TaskPluginOfferRequest<'_>,
+    ) -> InterfaceResult<Option<crate::PluginSuggestion>> {
+        let settings = &self.settings().core;
+        let remaining = match request.deadline {
+            Some(deadline) => deadline.remaining().unwrap_or_default(),
+            None => settings.quick_request_timeout,
+        };
+        let budget = (remaining / 2)
+            .min(settings.write_time)
+            .min(settings.quick_request_timeout);
+        if budget.as_millis() == 0 {
+            return Ok(None);
+        }
+        // Isolate a failed claim from the arrivals being delivered on this writer.
+        let savepoint = writer.begin().await?;
+        let claim = self.caller.take_task_plugin_offer(&savepoint, caller);
+        let claimed = timeout(budget, claim).await;
+        if matches!(claimed, Ok(Ok(true))) {
+            savepoint.commit().await?;
+            return Ok(Some(crate::plugin_suggestion(
                 "codex",
                 &self.settings().source_ref,
-                space,
-            )),
-            Ok(Ok(false)) | Err(_) => None,
-            Ok(Err(error)) => {
-                tracing::warn!(%error, "Could not take task plugin offer");
-                None
-            }
+                request.space,
+            )));
         }
-    }
-
-    async fn claim_task_plugin_offer(&self, caller: &Caller) -> InterfaceResult<bool> {
-        let transaction = self.database.begin_write().await?;
-        let claimed = self
-            .caller
-            .take_task_plugin_offer(&transaction, caller)
-            .await;
-        if matches!(claimed, Ok(true)) {
-            self.finish_write(transaction, &[], None).await?;
-        } else {
-            self.abandon_on_error(transaction).await;
+        savepoint.rollback().await?;
+        if let Ok(Err(error)) = claimed {
+            tracing::warn!(%error, "Could not take task plugin offer");
         }
-        claimed
+        Ok(None)
     }
 
     /// This state for a request the agent may not read: no read delivers its departure notice.

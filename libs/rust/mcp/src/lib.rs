@@ -26,8 +26,8 @@ use url::Url;
 use lorebay_core::{
     AgentSpace, ArrivalItem, ArrivalsList, CallTarget, Caller, DeliveryAgentSource, DeliveryMode,
     DeliveryRequest, FileStreams, INLINE_STORE_LIMIT, LibraryState, SessionDelivery,
-    TaskPluginOfferHint, deliver_ordinary_arrivals, deliver_ordinary_arrivals_with_news,
-    deliver_session, find_matching_repeat, resolve_agent_space,
+    TaskPluginOfferHint, TaskPluginOfferRequest, deliver_arrivals_after_tool, deliver_session,
+    find_matching_repeat, resolve_agent_space,
 };
 use lorebay_http::{IdempotencyKey, ProblemResponse, ResponseDeadline, malformed};
 use lorebay_problem::InvalidField;
@@ -275,7 +275,7 @@ impl McpServer {
             && !(tool.definition.name.as_ref() == "get_session_start" && waits_to_join(&result))
         {
             let name = tool.definition.name.as_ref();
-            result = self.with_arrivals(caller, name, result).await?;
+            result = self.with_arrivals(caller, (name, context), result).await?;
         }
         if tool.definition.name.as_ref() == "get_session_start"
             && result.is_error != Some(true)
@@ -287,45 +287,7 @@ impl McpServer {
                 .content
                 .insert(0, ContentBlock::text(introduction(&self.state)));
         }
-        if result.is_error != Some(true)
-            && let Some(parts) = context.extensions.get::<Parts>()
-        {
-            self.attach_task_plugin_offer(caller, parts, &mut result)
-                .await;
-        }
         Ok(result)
-    }
-
-    async fn attach_task_plugin_offer(
-        &self,
-        caller: &Caller,
-        parts: &Parts,
-        result: &mut CallToolResult,
-    ) {
-        let Some(space) = parts
-            .extensions
-            .get::<TaskPluginOfferHint>()
-            .and_then(TaskPluginOfferHint::completed_space)
-        else {
-            return;
-        };
-        let settings = &self.state.settings().core;
-        let remaining = match parts.extensions.get::<ResponseDeadline>() {
-            Some(deadline) => deadline.remaining().unwrap_or_default(),
-            None => settings.quick_request_timeout,
-        };
-        // Include the writer wait and leave time to return the completed task response.
-        let budget = (remaining / 2)
-            .min(settings.write_time)
-            .min(settings.quick_request_timeout);
-        if budget.as_millis() > 0
-            && let Some(offer) = self
-                .state
-                .take_task_plugin_offer(caller, space, budget)
-                .await
-        {
-            attach_field(result, "plugin_suggestion", json!(offer));
-        }
     }
 
     async fn run_with_timeout(
@@ -437,22 +399,26 @@ impl McpServer {
     async fn with_arrivals(
         &self,
         caller: &Caller,
-        tool: &str,
+        (tool, context): (&str, &RequestContext<RoleServer>),
         mut result: CallToolResult,
     ) -> Result<CallToolResult, ErrorData> {
         // A session start tells of others' work itself, so it isn't told again after it.
-        let delivery = if tool == "get_session_start" || holds_session_start(&result) {
-            deliver_ordinary_arrivals(&self.state, caller).await
-        } else {
-            deliver_ordinary_arrivals_with_news(&self.state, caller).await
-        };
-        let mut arrivals = match delivery {
-            Ok(arrivals) => arrivals,
-            Err(error) => {
-                tracing::warn!(%error, "Could not attach request arrivals");
-                return Ok(result);
-            }
-        };
+        let news = tool != "get_session_start" && !holds_session_start(&result);
+        let offer = context.extensions.get::<Parts>().and_then(|parts| {
+            let hint = parts.extensions.get::<TaskPluginOfferHint>()?;
+            Some(TaskPluginOfferRequest {
+                space: hint.completed_space()?,
+                deadline: parts.extensions.get::<ResponseDeadline>(),
+            })
+        });
+        let (mut arrivals, offer) =
+            match deliver_arrivals_after_tool(&self.state, caller, news, offer).await {
+                Ok(delivery) => delivery,
+                Err(error) => {
+                    tracing::warn!(%error, "Could not attach request arrivals");
+                    return Ok(result);
+                }
+            };
         let news = arrivals.news.take();
         if !arrivals.items.is_empty() {
             attach_arrived(caller, &mut result, &arrivals);
@@ -460,6 +426,9 @@ impl McpServer {
         if let Some(news) = news {
             attach_field(&mut result, "news", serde_json::json!(news));
             result.content.push(ContentBlock::text(news.text()));
+        }
+        if let Some(offer) = offer {
+            attach_field(&mut result, "plugin_suggestion", json!(offer));
         }
         Ok(result)
     }
