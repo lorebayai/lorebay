@@ -431,14 +431,14 @@ export const listInboxRequests = {
   ...listRequests,
   input: input.omit({ cursor: true, kind: true }).extend({
     view: z.literal("inbox"),
-    limit: positive.max(50).optional(),
+    limit: positive.max(100).optional(),
     order: z.enum(["newest", "oldest"]).optional(),
     after: z.string().min(1).optional(),
     as_of: time.optional(),
   }),
   answer: z.object({
     as_of: time,
-    items: readable(z.intersection(requestRow, position), 50),
+    items: readable(z.intersection(requestRow, position), 100),
     next_cursor: z.string().min(1).nullable(),
   }),
   surface: "inbox",

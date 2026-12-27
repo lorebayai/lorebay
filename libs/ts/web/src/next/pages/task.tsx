@@ -14,6 +14,7 @@ import { readReleasedSurfaces } from "../../server/discovery";
 import { isKnowledgeProposal } from "../../tables/request-notice";
 import { requestAddress } from "../../server/address";
 import { call, WebApiError } from "../../server/caller";
+import { getConfig } from "../../server/config";
 import { readFrameTimeZone } from "../../server/frame";
 import { gate } from "../../server/gate";
 import { viewStateKey } from "../../shell/route-navigation";
@@ -85,7 +86,7 @@ async function readTaskPage(
       space,
       task: key,
       include_outline: true,
-      limit: 20,
+      limit: getConfig().lists.rows,
     }),
     readFrameTimeZone(),
   ]);

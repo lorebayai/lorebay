@@ -16,6 +16,7 @@ import {
 import { readInboxTask, type TaskDetail } from "../../api/tasks";
 import { routePath } from "../../routes";
 import { call, WebApiError } from "../../server/caller";
+import { getConfig } from "../../server/config";
 import { readSpace } from "../../server/space";
 import type { RouteNavigation } from "../../shell/route-navigation";
 import { isKnowledgeProposal } from "../../tables/request-notice";
@@ -24,7 +25,6 @@ import { readKnowledgeBatch, withKnowledgeEntryLinks } from "./knowledge-batch";
 import { withUnlisted } from "./knowledge-unlisted";
 import { deliverableFiles } from "./task-projection";
 
-const size = 50;
 const filter = z.string().min(1);
 export const inboxFilters = z.object({
   tab: z.enum(["waiting", "all"]),
@@ -118,6 +118,7 @@ async function readAll(
   { agent, space, kind, unread, order }: InboxFilters,
   cursor: Extract<InboxCursor, { tab: "all" }> | undefined,
 ) {
+  const size = getConfig().lists.largeRows;
   const readAt = Date.now();
   const requestCursor = cursor?.requests;
   const updateCursor = cursor?.updates;
@@ -203,7 +204,7 @@ async function readAll(
   return { items, cursor: next, readAt };
 }
 
-function waitingQuery(namespace: string, filter: InboxFilters) {
+function waitingQuery(namespace: string, filter: InboxFilters, size: number) {
   return {
     namespace,
     view: "waiting" as const,
@@ -224,6 +225,7 @@ async function readNewWork(
   namespaceId: string,
   cursor?: string,
 ) {
+  const size = getConfig().lists.largeRows;
   const page = await call(listInbox, {
     namespace,
     new_work: true,
@@ -254,8 +256,9 @@ export async function readInbox(
     return { ...all, waiting: null, unread: count.unread };
   }
 
+  const size = getConfig().lists.largeRows;
   const [waiting, count, finished] = await Promise.all([
-    call(listWaitingFirst, waitingQuery(namespace, filter)),
+    call(listWaitingFirst, waitingQuery(namespace, filter, size)),
     counts,
     readNewWork(namespace, namespaceId),
   ]);
@@ -297,8 +300,9 @@ export async function readOlderInbox(
       waiting: null,
       unread: 0,
     };
+  const size = getConfig().lists.largeRows;
   const waiting = await call(listWaitingNext, {
-    ...waitingQuery(namespace, filter),
+    ...waitingQuery(namespace, filter, size),
     cursor: cursor.cursor,
   });
   if (waiting.items.length > size || waiting.items.length > waiting.head.total)

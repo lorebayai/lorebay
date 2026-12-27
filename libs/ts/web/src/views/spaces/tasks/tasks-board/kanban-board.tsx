@@ -23,6 +23,7 @@ import {
 } from "react";
 import { FileThumbnail } from "@lorebay/ui/file-thumbnail";
 import { Agent, Face } from "@lorebay/ui/space-list";
+import { useWebSettings } from "../../../../shell/web-settings";
 import {
   isWaitingOnReader,
   taskStatusLabel,
@@ -84,7 +85,6 @@ const maxColumnWidth = 360;
 const columnGap = 12;
 const statusColumnCount = 5;
 const railWidth = 44;
-const pageSize = 20;
 const donePreview = 5;
 const agentGroups = ["failed", "returned", "working"] as const;
 
@@ -447,6 +447,7 @@ function Lane({
 }) {
   const t = useTranslations();
   const format = useFormats();
+  const pageSize = useWebSettings().lists.rows;
   const bodyRef = useRef<HTMLDivElement>(null);
   const [visible, setVisible] = useState(pageSize);
   const [doneExpanded, setDoneExpanded] = useState(false);
@@ -527,15 +528,28 @@ function Lane({
   };
 
   useLayoutEffect(() => {
+    const body = bodyRef.current;
+    if (!body || previewDone || visible >= column.tasks.length) return;
+    if (body.scrollHeight - body.clientHeight < 128) {
+      setVisible((current) =>
+        Math.min(current + pageSize, column.tasks.length),
+      );
+    }
+  }, [column.tasks.length, pageSize, previewDone, visible]);
+
+  useLayoutEffect(() => {
     const frame = requestAnimationFrame(() => {
-      if (settled && anchorIndex >= donePreview) setDoneExpanded(true);
+      if (settled && anchorIndex >= donePreview) {
+        setDoneExpanded(true);
+        setVisible((current) => Math.max(current, donePreview + pageSize));
+      }
       if (anchorPageSize > pageSize)
         setVisible((current) => Math.max(current, anchorPageSize));
     });
     return () => {
       cancelAnimationFrame(frame);
     };
-  }, [anchorIndex, anchorPageSize, settled]);
+  }, [anchorIndex, anchorPageSize, pageSize, settled]);
 
   useLayoutEffect(() => {
     if (!moreFocus.current || !doneExpanded) return;
@@ -651,6 +665,9 @@ function Lane({
                 onClick={() => {
                   moreFocus.current = true;
                   setDoneExpanded(true);
+                  setVisible((current) =>
+                    Math.max(current, donePreview + pageSize),
+                  );
                 }}
               >
                 {t("web.tasks.board.moreCount", { count: moreDone })}

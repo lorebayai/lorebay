@@ -39,6 +39,8 @@ import {
 } from "../../views/catch-up/catch-up/feed/feed-view";
 import { ActivityView } from "../../views/spaces/spaces/activity/activity-view";
 import type { ActorSource, FeedData, FeedPage, FeedScope } from "./feed-data";
+import { useWebSettings } from "../../shell/web-settings";
+import { feedUnseenLimit } from "../../web-settings";
 import { readCardStates, useFeedMarks } from "./feed-reading";
 import { useAddressQuery } from "./use-address-query";
 import { usePhone } from "./use-phone";
@@ -561,6 +563,7 @@ export function FeedClient({
 }) {
   const t = useTranslations();
   const locale = useLocale();
+  const maxUnseen = feedUnseenLimit(useWebSettings().lists.largeRows);
   const compare = formats(locale).compare;
   const router = useRouter();
   const refresh = useAppRefresh();
@@ -627,8 +630,8 @@ export function FeedClient({
     readPage<{ actors: ActorSource }>(
       webBase,
       {
-        namespace: scope.namespace,
-        space: space?.slug,
+        namespace: navigation.namespaceId ?? scope.namespace,
+        space: space?.id,
         activity: current.activity,
         kind: [],
       },
@@ -1010,7 +1013,11 @@ export function FeedClient({
       candidates.length
         ? {
             queries: cardStateQueries(
-              current,
+              {
+                ...current,
+                namespace: navigation.namespaceId ?? current.namespace,
+                space: space?.id ?? data.spaceId,
+              },
               candidates.map(({ card }) => card),
               true,
             ),
@@ -1386,7 +1393,7 @@ export function FeedClient({
               cancelLoad();
               let unseenCount = 0;
               const next = combine(pending, shown).filter(
-                (row) => space || !row.unseen || ++unseenCount <= 50,
+                (row) => space || !row.unseen || ++unseenCount <= maxUnseen,
               );
               const refreshing = view.source !== data;
               draw({

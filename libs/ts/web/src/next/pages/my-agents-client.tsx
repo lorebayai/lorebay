@@ -22,6 +22,7 @@ import { routePath } from "../../routes";
 import { newIdempotencyKey, refusalText } from "../../shell/action-result";
 import { basedRouteHref } from "../../shell/route-navigation";
 import { FrameContext } from "../../shell/frame-context";
+import { useWebSettings } from "../../shell/web-settings";
 import {
   MyAgentsView,
   type MyAgentsViewProps,
@@ -153,6 +154,7 @@ function MyAgentsClientInNamespace({
   const t = useTranslations();
   const locale = useLocale();
   const format = useFormats();
+  const searchDelayMs = useWebSettings().forms.searchDelayMs;
   const frameContext = useContext(FrameContext);
   if (!frameContext) {
     throw new Error("MyAgentsClient requires FrameContext from FrameRoute.");
@@ -315,7 +317,7 @@ function MyAgentsClientInNamespace({
     if (willDispatchImmediately) {
       replaceUrl();
     } else if (!immediate) {
-      searchTimer.current = window.setTimeout(commit, 180);
+      searchTimer.current = window.setTimeout(commit, searchDelayMs);
     }
   };
 

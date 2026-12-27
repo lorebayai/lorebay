@@ -2,6 +2,7 @@
 
 import {
   createToaster,
+  LongToastDuration,
   Toast,
   ToastAction,
   ToastClose,
@@ -12,6 +13,7 @@ import {
 import type { Translate } from "@lorebay/ui/messages";
 import {
   useCallback,
+  useContext,
   useEffect,
   useRef,
   useState,
@@ -56,7 +58,10 @@ export function useSetupCard(
   phone: boolean,
 ) {
   const t = useTranslations();
-  const [toaster] = useState(() => createToaster({ duration: 10_000 }));
+  const longToastDuration = useContext(LongToastDuration);
+  const [toaster] = useState(() =>
+    createToaster({ duration: longToastDuration }),
+  );
   // A write can answer after the reader has left, when its message and reread would hit the next page.
   const left = useRef(false);
   useEffect(() => {
@@ -95,15 +100,18 @@ export function useSetupCard(
         ) : (
           message
         ),
-        undo && {
-          action: {
-            label: t("web.spaceOverview.setupCard.undo"),
-            onAction: undo,
-          },
+        {
+          duration: undo ? 10_000 : longToastDuration,
+          ...(undo && {
+            action: {
+              label: t("web.spaceOverview.setupCard.undo"),
+              onAction: undo,
+            },
+          }),
         },
       );
     },
-    [t, toaster],
+    [longToastDuration, t, toaster],
   );
 
   function reread() {
