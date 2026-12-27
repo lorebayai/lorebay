@@ -143,14 +143,20 @@ export function ReviewSheetBody({
     ((picked === "accepted" && mayAccept) ||
       (picked === "changes" && mayRequestChanges && Boolean(changeWords)) ||
       canDecline);
-  const submitLabel =
-    picked === "accepted"
-      ? acceptWords(t, version, true)
-      : picked === "changes"
-        ? t("web.tasks.taskReview.sendChanges")
-        : picked === "declined"
-          ? t("web.tasks.taskReview.declineAction")
-          : undefined;
+  let submitLabel: string | undefined;
+  if (picked === "accepted") {
+    submitLabel = acceptWords(t, version, true);
+  } else if (picked === "changes") {
+    submitLabel = changeWords
+      ? t("web.tasks.taskReview.sendChanges")
+      : t("web.requests.resultVerdict.writeWhatShouldChange");
+  } else if (picked === "declined") {
+    submitLabel = canDecline
+      ? t("web.tasks.taskReview.declineAction")
+      : declineTag
+        ? t("web.requests.reasonForm.enterTaskKey")
+        : t("web.requests.resultVerdict.addReasonToDecline");
+  }
 
   function submit(event: SyntheticEvent<HTMLFormElement>) {
     event.preventDefault();

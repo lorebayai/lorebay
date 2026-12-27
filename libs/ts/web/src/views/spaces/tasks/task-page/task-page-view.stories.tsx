@@ -1763,7 +1763,9 @@ export const TaskDeclineDuplicate: Story = {
       });
     const receipt = page.getByLabelText("Recorded Task review");
     await userEvent.type(duplicate, "T-19");
-    await expect(commit()).toBeDisabled();
+    await expect(
+      page.getByRole("button", { name: "Enter a task key" }),
+    ).toBeDisabled();
     await userEvent.clear(duplicate);
     await userEvent.type(duplicate, "T-47");
     await userEvent.click(commit());
