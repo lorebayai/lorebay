@@ -3,7 +3,7 @@ use std::collections::{BTreeSet, HashMap};
 use chrono::{DateTime, FixedOffset};
 use lorebay_storage::{Scope, ScopeKind, scope_has_tombstone};
 use sea_orm::sea_query::{
-    CaseStatement, Expr, ExprTrait, JoinType, LockType, Order, Query, SimpleExpr,
+    CaseStatement, Expr, ExprTrait, Func, JoinType, LockType, Order, Query, SimpleExpr,
 };
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
@@ -123,17 +123,22 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
         to: Option<Uuid>,
         limit: u64,
     ) -> Result<Vec<(Uuid, Uuid, Uuid)>, DbErr> {
-        let column = match scope.kind {
-            ScopeKind::Tenant => Column::TenantId,
-            ScopeKind::Space => Column::SpaceId,
-            ScopeKind::Record => Column::TaskId,
-            ScopeKind::File => Column::Id,
+        let mut query =
+            Entity::find()
+                .select_only()
+                .columns([Column::Id, Column::TenantId, Column::SpaceId]);
+        query = match scope.kind {
+            ScopeKind::Tenant => query.filter(Column::TenantId.eq(scope.id)),
+            ScopeKind::Space => query.filter(Column::SpaceId.eq(scope.id)),
+            ScopeKind::Record => query.filter(
+                Condition::any()
+                    .add(Column::TaskId.eq(scope.id))
+                    .add(Column::GoalId.eq(scope.id)),
+            ),
+            ScopeKind::File => query.filter(Column::Id.eq(scope.id)),
             _ => return Ok(Vec::new()),
         };
-        Entity::find()
-            .select_only()
-            .columns([Column::Id, Column::TenantId, Column::SpaceId])
-            .filter(column.eq(scope.id))
+        query
             .apply_if(from, |query, id| query.filter(Column::Id.gt(id)))
             .apply_if(to, |query, id| query.filter(Column::Id.lte(id)))
             .order_by_asc(Column::Id)
@@ -218,6 +223,21 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
             query = query.lock_exclusive();
         }
         query.one(self.connection).await
+    }
+
+    pub async fn check_file_names(
+        &self,
+        (tenant, check_id): (Uuid, Uuid),
+    ) -> Result<Vec<String>, DbErr> {
+        Entity::find()
+            .select_only()
+            .column(Column::CheckName)
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::CheckId.eq(check_id))
+            .filter(Column::CheckName.is_not_null())
+            .into_tuple()
+            .all(self.connection)
+            .await
     }
 
     pub async fn task_file_names(
@@ -525,13 +545,16 @@ pub(crate) fn listed_file_condition() -> Condition {
     for (kind, column) in [
         (ScopeKind::Tenant, Column::TenantId),
         (ScopeKind::Space, Column::SpaceId),
-        (ScopeKind::Record, Column::TaskId),
         (ScopeKind::File, Column::Id),
     ] {
         let id = Expr::col((Entity, column));
         condition = condition.add(scope_has_tombstone(kind, id).not());
     }
-    condition
+    let record_id = Func::coalesce([
+        Expr::col((Entity, Column::TaskId)),
+        Expr::col((Entity, Column::GoalId)),
+    ]);
+    condition.add(scope_has_tombstone(ScopeKind::Record, record_id.into()).not())
 }
 
 /// What a stored version needs to be readable: finished and not erased.

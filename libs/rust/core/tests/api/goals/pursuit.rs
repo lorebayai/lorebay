@@ -29,6 +29,7 @@ pub(super) fn clocked(f: &Fixture) -> (LibraryState, Arc<StepClock>) {
     let clock = clock();
     let state = f.state_with(Gates {
         clock: Some(clock.clone()),
+        personal_context_erasure: Some(f.personal_context_erasure.clone()),
         ..Gates::default()
     });
     (state, clock)

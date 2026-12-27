@@ -910,8 +910,10 @@ async fn load_draft_deliverables<C: ConnectionTrait>(
     };
     let mut map = HashMap::<_, Vec<_>>::new();
     for file in files.into_iter().filter(|file| versions.deliverable(file)) {
-        if let Some(result_id) = draft_ids.get(&file.task_id) {
-            let number = task_number(task_numbers, file.task_id)?;
+        if let Some(task_id) = file.task_id
+            && let Some(result_id) = draft_ids.get(&task_id)
+        {
+            let number = task_number(task_numbers, task_id)?;
             let version = versions.version(file.id);
             note_file(*result_id, file.id, version.map(|row| row.id));
             let id = file.id;

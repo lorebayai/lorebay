@@ -53,7 +53,7 @@ use super::request_decide::{database_now, live_database_now};
 use crate::StoredReason;
 use crate::entity::{
     event, export, space, space_agent_file as file, space_agent_file_version as version,
-    space_knowledge as knowledge, space_knowledge_proposal as proposal,
+    space_goal, space_knowledge as knowledge, space_knowledge_proposal as proposal,
     space_person_request as request, space_task as task,
 };
 use crate::operation::object_refs;
@@ -1220,10 +1220,15 @@ impl ExportWriter<'_> {
         else {
             return Ok(None);
         };
+        let record_id = file
+            .version
+            .task_id
+            .or(file.version.goal_id)
+            .context("Missing export file parent record")?;
         self.index(
             archive.context,
             &[
-                (ScopeKind::Record, file.version.task_id).into(),
+                (ScopeKind::Record, record_id).into(),
                 (ScopeKind::File, file.parent.id).into(),
                 (ScopeKind::Version, file.version.id).into(),
             ],
@@ -1445,7 +1450,8 @@ async fn read_files(
     let query = live_versions().filter(version::Column::SpaceId.eq(space));
     let rows = page(query, version::Column::Id, after).all(tx).await?;
     let next = rows.last().map(|row| row.id);
-    let tasks = live_tasks(tx, rows.iter().map(|row| row.task_id)).await?;
+    let tasks = live_tasks(tx, rows.iter().filter_map(|row| row.task_id)).await?;
+    let goals = live_goals(tx, rows.iter().filter_map(|row| row.goal_id)).await?;
     let mut ids: Vec<_> = rows.iter().map(|row| row.file_id).collect();
     ids.sort_unstable();
     ids.dedup();
@@ -1460,7 +1466,11 @@ async fn read_files(
     let entries = rows
         .into_iter()
         .filter_map(|version| {
-            let task_token = tasks.get(&version.task_id)?.link_token.clone();
+            let task_token = match (version.task_id, version.goal_id) {
+                (Some(task_id), None) => tasks.get(&task_id)?.link_token.clone(),
+                (None, Some(goal_id)) => goals.get(&goal_id)?.link_token.clone(),
+                _ => return None,
+            };
             let parent = parents.get(&version.file_id)?.clone();
             Some(Entry::File {
                 file: Box::new(ExportFile { parent, version }),
@@ -1487,6 +1497,25 @@ async fn goal_names(
             let key = format_key(KeyKind::Goal, goal.number);
             (goal.id, format!("{key} {}", goal.title))
         })
+        .collect())
+}
+
+async fn live_goals(
+    tx: &DatabaseTransaction,
+    ids: impl Iterator<Item = Uuid>,
+) -> Result<HashMap<Uuid, space_goal::Model>> {
+    let mut ids = ids.collect::<Vec<_>>();
+    ids.sort_unstable();
+    ids.dedup();
+    let erased = erased_export_ids(tx, ScopeKind::Record, ids.iter().copied()).await?;
+    Ok(GoalRepository::builder()
+        .connection(tx)
+        .build()
+        .by_ids(&ids)
+        .await?
+        .into_iter()
+        .filter(|goal| !erased.contains(&goal.id))
+        .map(|goal| (goal.id, goal))
         .collect())
 }
 

@@ -158,3 +158,5 @@ auth-validation-failed-appearance-detection = Send the browser language only whe
 
 auth-validation-failed-step-up-target = Send a request, or a goal with its space.
 sign-in-email-unconfirmed = Confirm your email first.
+
+step-change-email = Confirm changing your email address from the Lorebay CLI on { $device }? Code { $code }

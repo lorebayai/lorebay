@@ -182,6 +182,62 @@ async fn changed_evidence_invalidates_goal_confirmation_preview() {
 }
 
 #[tokio::test]
+async fn removing_check_file_invalidates_goal_confirmation_preview() {
+    use base64::{Engine, prelude::BASE64_STANDARD};
+    let (server, person, _agent) = setup_on(without_achievement_requests().await).await;
+    body(
+        request(&server, &person, Method::POST, GOALS, input()).await,
+        StatusCode::CREATED,
+    )
+    .await;
+    let findings = format!("{GOALS}/G-1/checks/C-1/findings");
+    let body_json = json!({
+        "verdict": "pass", "wording_version": 1,
+        "file": {"name": "sign-off.txt", "content": BASE64_STANDARD.encode(b"ok"), "encoding": "base64"}
+    });
+    let attached = body(
+        request(&server, &person, Method::POST, &findings, body_json).await,
+        StatusCode::CREATED,
+    )
+    .await;
+    let file_key = attached["finding"]["evidence"]["file"]["key"]
+        .as_str()
+        .unwrap();
+    let web = create_password_session_ok(&server, DEVICE_A).await;
+    let headers = ("127.0.0.1", None, Some("step-up"));
+    let confirm_path = format!("{GOALS}/G-1/confirm");
+    let preview = assert_problem(
+        web_post_with(&server, &web, &confirm_path, headers, json!({})).await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    let file_path = format!("{}/files/{file_key}", GOALS.trim_end_matches("/goals"));
+    body(
+        request(
+            &server,
+            &person,
+            Method::DELETE,
+            &file_path,
+            json!({"confirm": true}),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    let stale = web_post_with(
+        &server,
+        &web,
+        &confirm_path,
+        headers,
+        json!({"revision": preview["preview"][0]["revision"], "confirm": true}),
+    )
+    .await;
+    assert_problem(stale, StatusCode::CONFLICT, "goal.check_changed").await;
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn not_yet_stands_after_surface_turns_on() {
     not_yet_stands_across_surface_change(false).await;
 }

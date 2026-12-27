@@ -1410,7 +1410,6 @@ export function SpaceSettingsClient({
         "web.spaceManage.settingsClient.newJoinCodeDescription",
         {
           space: space.name,
-          code: joinPrompt.join_code,
           bdi: (chunks) => <bdi>{chunks}</bdi>,
         },
       ),
