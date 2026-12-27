@@ -1399,3 +1399,59 @@ async fn goal_check_office_upload_scans_before_recording_finding() {
     .await;
     server.stop().await;
 }
+
+#[tokio::test]
+async fn goal_check_office_upload_returns_goal_refusal_when_goal_ends_mid_scan() {
+    let mut renderer = Renderer::start().await;
+    let server = renderer.lorebayd().await;
+    let (owner, _, _) = prepare(&server).await;
+    let goals = format!("{}/goals", namespace_space_path(SPACE));
+    let goal_in = json!({"title":"Launch","outcome":"Ready","checks":[{"wording":"Verified"}],"due":"2099-12-31"});
+    assert_eq!(
+        request(&server, &owner, Method::POST, &goals, goal_in)
+            .await
+            .status(),
+        StatusCode::CREATED
+    );
+    let findings = format!("{goals}/G-1/checks/C-1/findings");
+    let body = json!({"verdict":"pass","wording_version":1,"file":{"name":"proof.docx","content":BASE64_STANDARD.encode(b"PK"),"encoding":"base64"}});
+    let key = Uuid::now_v7().to_string();
+    let up = tokio::spawn(
+        server
+            .internal(Method::POST, &findings, "127.0.0.1")
+            .bearer_auth(owner["access_token"].as_str().unwrap())
+            .header("Idempotency-Key", &key)
+            .json(&body)
+            .send(),
+    );
+    let call = next_extract_call(&mut renderer).await;
+    assert_eq!(
+        request(
+            &server,
+            &owner,
+            Method::POST,
+            &format!("{goals}/G-1/drop"),
+            json!({"reason":"Stopped","confirm":true}),
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+    call.answer(extract_json("Clean after drop", json!([]), Some(vec![0])));
+    assert_problem(
+        up.await.unwrap().unwrap(),
+        StatusCode::CONFLICT,
+        "goal.state_invalid",
+    )
+    .await;
+    let repeat = server
+        .internal(Method::POST, &findings, "127.0.0.1")
+        .bearer_auth(owner["access_token"].as_str().unwrap())
+        .header("Idempotency-Key", &key)
+        .json(&body)
+        .send()
+        .await
+        .unwrap();
+    assert_problem(repeat, StatusCode::CONFLICT, "goal.state_invalid").await;
+    server.stop().await;
+}

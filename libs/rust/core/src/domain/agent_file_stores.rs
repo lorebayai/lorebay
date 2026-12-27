@@ -1032,6 +1032,7 @@ async fn prepare_office_extract_report<'a>(
                 return Err(ended);
             }
             let (_, row) = read_report_store(state, caller, &report).await?;
+            report_ready(&row, caller, &state.settings().catalogs, report.sent)?;
             if row.completed_at.is_some() {
                 Ok(PreparedReport {
                     report,
