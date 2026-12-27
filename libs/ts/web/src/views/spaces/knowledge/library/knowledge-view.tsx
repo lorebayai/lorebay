@@ -303,7 +303,9 @@ function KnowledgeLibrary(
   const canOpenComments = isReleased("comments", navigation.released);
   const pendingReview =
     !listBlocked && canReview && canWrite ? waiting : undefined;
-  const search = shownQuery.trim() ? props.search : undefined;
+  // An editor opened during a search takes the results' place.
+  const search =
+    shownQuery.trim() && !props.entryEditor ? props.search : undefined;
   const searching = Boolean(search);
   const reviewHref = `${baseHref}?view=review`;
   const personalContext =
@@ -368,14 +370,17 @@ function KnowledgeLibrary(
     );
   }
   const currentPath = addressHref(location.path, addressLevels, entry);
+  function withSearch(address: URL) {
+    if (searching) address.searchParams.set("q", shownQuery);
+    return address;
+  }
   const currentAddress =
-    currentPath && new URL(currentPath, "https://lorebay.example.com");
+    currentPath &&
+    withSearch(new URL(currentPath, "https://lorebay.example.com"));
   const copiedAddress = manualCopy && new URL(manualCopy);
   function copyLink() {
     if (!currentPath) return;
-    const address = new URL(currentPath, window.location.origin);
-    if (searching) address.searchParams.set("q", shownQuery);
-    const href = address.href;
+    const href = withSearch(new URL(currentPath, window.location.origin)).href;
     void copyText(href).then(
       () => {
         setManualCopy(undefined);
@@ -613,11 +618,16 @@ function KnowledgeLibrary(
   }
 
   function openHit(hit: KnowledgeSearchHit, href: string, keyboard: boolean) {
-    if (entryAddress(root, hit.id)) {
+    const address = entryAddress(root, hit.id);
+    const known = all.find(({ id }) => id === hit.id);
+    if (
+      address &&
+      knowledgeHref(baseHref, levelsAt(root, address.path), known) === href
+    ) {
       onEntry(hit.id, keyboard);
       return;
     }
-    // Written since the page was read, so only its own address leads to it.
+    // Written or moved since the page was read, so only the hit's address leads to it.
     onLocation({
       path: hit.path.split("/").slice(0, -1),
       entryId: hit.id,

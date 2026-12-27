@@ -2897,7 +2897,6 @@ function KnowledgeRecordStory({
                 levelsAt(projected, location.path).at(-1) ?? projected,
                 levelsAt(projected, location.path),
                 query,
-                !viewer,
               ),
             }}
             phone={phone}

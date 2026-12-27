@@ -686,7 +686,7 @@ function KnowledgeScenario({
             search={{
               state: "ready",
               page: 1,
-              hits: searchSample(folder, levels, query, fixture.canReview),
+              hits: searchSample(folder, levels, query),
             }}
             phone={phone}
             spacePageLayout

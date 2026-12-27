@@ -11,7 +11,6 @@ export function searchSample(
   folder: Folder,
   levels: readonly Folder[],
   query: string,
-  canSeeProposed: boolean,
 ): KnowledgeSearchHit[] {
   const words = foldLetters(query).split(/\s+/u).filter(Boolean);
   if (!words.length) return [];
@@ -19,7 +18,7 @@ export function searchSample(
     at: Folder,
     segments: readonly string[],
   ): (KnowledgeSearchHit & { rank: number })[] {
-    const own = listedEntries(at, canSeeProposed).flatMap((entry) => {
+    const own = listedEntries(at, false).flatMap((entry) => {
       if (entry.canonicalPath && folder !== at) return [];
       const path = [
         ...(entry.canonicalPath ?? segments),

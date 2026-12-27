@@ -59,6 +59,8 @@ export function useKnowledgeSearch({
     search,
     cursors: [] as readonly string[],
   });
+  // Another search starts at its first page, also when it returns to earlier words.
+  if (paging.search !== search) setPaging({ search, cursors: [] });
   const cursors = paging.search === search ? paging.cursors : [];
   const cursor = cursors.at(-1);
   const asked = cursor
@@ -66,6 +68,7 @@ export function useKnowledgeSearch({
     : search;
   const page = cursors.length + 1;
   const [answer, setAnswer] = useState<Answer>();
+  if (!q && answer) setAnswer(undefined);
   const [attempt, setAttempt] = useState(0);
   const refresh = useAppRefresh();
   const refused = useRef<string>(undefined);

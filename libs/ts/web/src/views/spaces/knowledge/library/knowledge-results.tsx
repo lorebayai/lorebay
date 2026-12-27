@@ -17,7 +17,7 @@ import { useLayoutEffect, useRef } from "react";
 import type { KnowledgeSearchHit } from "../../../../api/knowledge-search";
 import { NoListMatches } from "../../../../shell/state-view";
 import { trailEntry, type ColumnOptions } from "./knowledge-column";
-import { entriesIn, folderNames, type Folder } from "./model";
+import { entriesIn, type Folder } from "./model";
 import styles from "./knowledge-view.module.css";
 
 export type KnowledgeSearch =
@@ -121,13 +121,10 @@ function Found({
       >
         {hits.map((hit) => {
           const known = entries.get(hit.id);
-          const segments = hit.path.split("/");
-          const href = [baseHref, ...segments.map(encodeURIComponent)].join(
-            "/",
-          );
-          const place = folderNames(root, segments.slice(0, -1))
-            .map(isolate)
-            .join(" › ");
+          const href = [
+            baseHref,
+            ...hit.path.split("/").map(encodeURIComponent),
+          ].join("/");
           return (
             <li key={hit.id}>
               <TrailRow
@@ -143,7 +140,7 @@ function Found({
                 }}
                 phone={phone}
                 href={href}
-                note={`${place || t("web.library.view.everything")}${hit.text ? ` · ${isolate(hit.text)}` : ""}`}
+                note={`${isolate(hit.path)}${hit.text ? ` · ${isolate(hit.text)}` : ""}`}
                 onOpen={(keyboard) => {
                   onOpen(hit, href, keyboard);
                 }}
