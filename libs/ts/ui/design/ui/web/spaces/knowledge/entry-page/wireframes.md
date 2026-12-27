@@ -30,7 +30,7 @@ Stories in Storybook
 
 ## Entry history
 
-History shows versions newest first, with their difference and provenance. An approved version reads "Approved on the web", "Approved on the CLI", "Approved in chat, relayed by Juno (Claude)" or, when the way isn't known, "Approved", then who wrote it and for whom. A version written directly shows "Written by" and the writer's name in its row. A relayed approval offers Not me to the person it was recorded for. A removed entry keeps History at its address and names who removed it.
+History shows versions newest first, with their difference and provenance. An approved version reads "Approved on the web", "Approved on the CLI", "Approved in chat, relayed by Juno (Claude)" or, when the way isn't known, "Approved", then who wrote it and for whom. A version written directly shows "Written by" and the writer's name in its row. A removal row shows "Removed by" and the remover's name. A relayed approval offers Not me to the person it was recorded for. A removed entry keeps History at its address and names who removed it.
 
 Stories in Storybook
 

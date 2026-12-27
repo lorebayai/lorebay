@@ -64,7 +64,6 @@ import {
 } from "react";
 import { channelArguments, type ProvenanceChannel } from "../library/channel";
 import type { Entry, KnowledgeFolderOption } from "../library/model";
-import { keepTogether } from "../../space-words";
 import {
   hasDraftChanges,
   ruleImpact,
@@ -131,20 +130,17 @@ function versionWords(t: Translate, revision: EntryVersion) {
   }
 }
 
-function versionRowReason(t: Translate, version: EntryVersion) {
-  const action =
-    version.kind === "written" && !version.takenBack && version.person
-      ? t("web.library.history.writtenBy", { person: isolate(version.person) })
-      : versionWords(t, version);
-  return (
-    <>
-      {action}{" "}
-      <LtrValue>
-        ·{"\u00a0"}
-        {keepTogether(version.date)}
-      </LtrValue>
-    </>
-  );
+function versionRowWords(t: Translate, version: EntryVersion) {
+  if (version.person && !version.takenBack) {
+    const person = isolate(version.person);
+    if (version.kind === "written") {
+      return t("web.library.history.writtenBy", { person });
+    }
+    if (version.kind === "removed") {
+      return t("web.library.history.rowRemovedBy", { person });
+    }
+  }
+  return versionWords(t, version);
 }
 
 function approvedWords(t: Translate, { channel, writer }: EntryVersion) {
@@ -328,7 +324,14 @@ export function EntryHistory({
           key={item.n}
           leading={<Icon icon={FileText} />}
           title={t("web.library.history.versionShort", { version: item.n })}
-          reason={versionRowReason(t, item)}
+          reason={
+            <>
+              {versionRowWords(t, item)}{" "}
+              <span className={css.historyDate}>
+                · <LtrValue>{item.date}</LtrValue>
+              </span>
+            </>
+          }
           wholeReason
           status={
             item.kind === "removed"

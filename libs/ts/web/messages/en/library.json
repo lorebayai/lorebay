@@ -137,6 +137,7 @@
   },
   "history": {
     "removed": "Removed",
+    "rowRemovedBy": "Removed by {person}",
     "restoredBy": "Restored by {person} from v{from}",
     "voidedBy": "v{from} taken back by {person} (Not me)",
     "erasedBy": "Erased by {person}",
