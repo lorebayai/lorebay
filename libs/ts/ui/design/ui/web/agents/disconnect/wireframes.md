@@ -7,7 +7,8 @@ The Disconnect screen's text wireframes, one state per heading. [Agents screens]
 The dialog for Moss groups access, what stops and what stays. It names
 the work in Web rebuild, explains that stopping happens in Moss’s
 own chat, and places Copy a stop prompt below that guidance. Remove from
-a space uses the same dialog for that space alone.
+a space uses the same dialog for that space alone. Its last line reads
+"It can come back only with an owner's or admin's OK."
 
 When one of Moss's sign-ins also carries another agent, the dialog names
 that tool and the agent it keeps serving. Moss is cut off and the sign-in
