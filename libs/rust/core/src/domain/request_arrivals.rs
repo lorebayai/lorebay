@@ -1439,7 +1439,7 @@ async fn load_projected_requests(
         &caller.tenant_id,
         Some(caller),
         &readable_rows,
-        (RequestProjectionMode::Summary, context.now),
+        (RequestProjectionMode::ActiveAgentSummary, context.now),
     )
     .await?
     .into_iter()

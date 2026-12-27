@@ -43,7 +43,7 @@ use super::{
     PersonRequestStatus, TaskKeyword, agent_only,
 };
 use crate::StoredReason;
-use crate::domain::stored::{stored_id, valid_wire_time, wire_time};
+use crate::domain::stored::{require_stored_id, stored_id, valid_wire_time, wire_time};
 use crate::entity::{
     space_agent_approval, space_goal, space_goal_pursuit, space_knowledge as entry,
     space_knowledge_proposal as proposal, space_knowledge_version as version, space_person_request,
@@ -688,6 +688,8 @@ async fn request_list_position(
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum RequestProjectionMode<'a> {
+    /// A waiting arrival projected only while the agent still holds an active membership.
+    ActiveAgentSummary,
     /// A list read as the agent's sponsor, for this agent.
     AgentSummary(&'a Caller),
     Full,
@@ -745,7 +747,7 @@ pub(super) async fn project_requests_at(
     let mut people = projection_people(rows, &children, &assignments, &approvals);
     extend_projection_people(&mut people, rows, &holds, &verdicts, &relays);
     let names = people_names(handle.transaction(), tenant, &people).await?;
-    let (spaces, roles, tasks, attached) = projection_context(handle, caller, rows).await?;
+    let (spaces, roles, tasks, attached) = projection_context(handle, caller, rows, mode).await?;
     let goals = request_goals(handle, rows).await?;
     let goal_pursuits = request_goal_pursuits(handle, rows, &relays).await?;
     let ctx = (tenant, caller, reader);
@@ -810,7 +812,14 @@ async fn project_parents(
         ) && !reader.is_agent()
             && reader.channel == Some(ActorChannel::Web)
     });
+    let active_only = matches!(projection.mode, RequestProjectionMode::ActiveAgentSummary);
     rows.iter()
+        .filter(|row| {
+            !active_only
+                || row
+                    .space_id
+                    .is_some_and(|id| projection.spaces.contains_key(&id))
+        })
         .map(|row| {
             let mut item = projection.parent(row)?;
             let title = projection.source_task_title(row, &readable);
@@ -2486,6 +2495,7 @@ async fn projection_context(
     handle: OperationHandle<'_>,
     caller: Option<&Caller>,
     rows: &[space_person_request::Model],
+    mode: RequestProjectionMode<'_>,
 ) -> Result<ProjectionContext, PersonRequestError> {
     let tenant_requests: Vec<_> = rows
         .iter()
@@ -2503,18 +2513,7 @@ async fn projection_context(
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
-    let spaces = if let Some(row) = rows.first() {
-        SpaceRepository::builder()
-            .connection(handle.transaction())
-            .build()
-            .identities(&row.tenant_id.to_string(), &space_ids, handle.catalogs())
-            .await?
-    } else {
-        HashMap::new()
-    };
-    if spaces.len() != space_ids.len() {
-        return Err(anyhow::anyhow!("Space has no current identity").into());
-    }
+    let spaces = load_projection_spaces(handle, caller, rows, &space_ids, mode).await?;
     let roles = match caller {
         Some(caller)
             if !caller.is_agent()
@@ -2528,6 +2527,41 @@ async fn projection_context(
     };
     let tasks = request_tasks(handle, rows).await?;
     Ok((spaces, roles, tasks, attached))
+}
+
+async fn load_projection_spaces(
+    handle: OperationHandle<'_>,
+    caller: Option<&Caller>,
+    rows: &[space_person_request::Model],
+    space_ids: &[Uuid],
+    mode: RequestProjectionMode<'_>,
+) -> Result<HashMap<Uuid, SpaceIdentity>, PersonRequestError> {
+    let Some(row) = rows.first() else {
+        return Ok(HashMap::new());
+    };
+    let repo = SpaceRepository::builder()
+        .connection(handle.transaction())
+        .build();
+    let tenant = row.tenant_id.to_string();
+    if matches!(mode, RequestProjectionMode::ActiveAgentSummary) {
+        let Some(agent) = caller.and_then(|c| c.agent.as_ref().map(|a| (c, a))) else {
+            return Ok(HashMap::new());
+        };
+        let pair = (
+            require_stored_id(agent.0.person_id())?,
+            require_stored_id(&agent.1.id)?,
+        );
+        return Ok(repo
+            .identities_for_active_agent(&tenant, space_ids, pair, handle.catalogs())
+            .await?);
+    }
+    let spaces = repo
+        .identities(&tenant, space_ids, handle.catalogs())
+        .await?;
+    if spaces.len() != space_ids.len() {
+        return Err(anyhow::anyhow!("Space has no current identity").into());
+    }
+    Ok(spaces)
 }
 
 async fn space_roles(
