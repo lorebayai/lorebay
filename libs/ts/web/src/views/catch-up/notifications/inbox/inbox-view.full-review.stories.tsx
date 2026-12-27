@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { expect } from "storybook/test";
 import { InboxStory, type Scenario } from "../../../../sample/inbox-story";
 import {
   goalConfirmations,
@@ -124,6 +125,52 @@ export const KnowledgeChanges = {
 export const KnowledgeChangesPhone = {
   ...review("knowledge-review", "severalChanges", true),
   name: "Several Knowledge changes · phone",
+};
+
+async function assertNoOverlap(canvasElement: HTMLElement) {
+  const markers = canvasElement.querySelectorAll("[data-text-end]");
+  const end = markers.item(markers.length - 1);
+  await expect(end).toBeInstanceOf(HTMLElement);
+  if (!(end instanceof HTMLElement)) return;
+  const sticky = end
+    .closest("section, article, div")
+    ?.querySelector("[data-sticky]");
+  await expect(sticky).toBeNull();
+  const endRect = end.getBoundingClientRect();
+  const buttons =
+    end.parentElement?.parentElement?.querySelectorAll("button") ?? [];
+  for (const button of buttons) {
+    const rect = button.getBoundingClientRect();
+    if (rect.height > 0 && rect.width > 0) {
+      await expect(rect.top).toBeGreaterThanOrEqual(endRect.top - 1);
+    }
+  }
+}
+
+export const BatchWithLongSecond: Story = {
+  ...review("knowledge-review", "longBatch"),
+  name: "Batch of two with long second item",
+  async play({ canvasElement }) {
+    const second = canvasElement.querySelectorAll("button[aria-expanded]")[1];
+    if (second instanceof HTMLElement) second.click();
+    await expect(
+      canvasElement.querySelectorAll("[data-text-end]").length,
+    ).toBeGreaterThan(0);
+    await assertNoOverlap(canvasElement);
+  },
+};
+
+export const BatchWithLongSecondPhone: Story = {
+  ...review("knowledge-review", "longBatch", true),
+  name: "Batch of two with long second item · phone",
+  async play({ canvasElement }) {
+    const second = canvasElement.querySelectorAll("button[aria-expanded]")[1];
+    if (second instanceof HTMLElement) second.click();
+    await expect(
+      canvasElement.querySelectorAll("[data-text-end]").length,
+    ).toBeGreaterThan(0);
+    await assertNoOverlap(canvasElement);
+  },
 };
 
 export const GoalTerms = {

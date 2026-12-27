@@ -251,12 +251,11 @@ export const ReviewRevised: Story = {
   name: "Review · changed since opened",
   async play({ canvasElement }) {
     const page = inPage(canvasElement);
-    const approve = await page.findByRole("button", { name: "Approve" });
-    // Time for the watch on the text's ends to report what is on screen.
-    await new Promise((done) => setTimeout(done, 300));
-    await expect(approve).toBeDisabled();
+    const showRest = await page.findByRole("button", { name: "Show the rest" });
+    await expect(showRest).toBeEnabled();
     const details = await page.findByRole("button", { name: "Details" });
     details.scrollIntoView({ block: "center" });
+    const approve = await page.findByRole("button", { name: "Approve" });
     await waitFor(() => expect(approve).toBeEnabled());
   },
 };

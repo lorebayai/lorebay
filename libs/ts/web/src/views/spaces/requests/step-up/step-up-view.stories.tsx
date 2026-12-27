@@ -45,6 +45,17 @@ function start(variant: string): StoryState {
   switch (variant) {
     case "gate":
       return pending("gate");
+    case "long-text":
+      return {
+        state: "pending",
+        request: {
+          ...stepUpRecords.gate,
+          claim: Array.from(
+            { length: 24 },
+            () => stepUpRecords.rule.claim,
+          ).join("\n\n"),
+        },
+      };
     case "removal":
       return pending("removal");
     case "result":
@@ -363,6 +374,14 @@ export const AGateApprovalOnTheStepUpPage: Story = {
 export const AGateApprovalOnTheStepUpPagePhone: Story = {
   ...story("gate", true),
   name: "Gate approval on a phone",
+};
+export const LongText: Story = {
+  ...story("long-text"),
+  name: "Long text",
+};
+export const LongTextPhone: Story = {
+  ...story("long-text", true),
+  name: "Long text · phone",
 };
 export const ApproveAMemberRemoval: Story = {
   ...story("removal"),

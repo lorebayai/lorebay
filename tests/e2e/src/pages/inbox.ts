@@ -51,6 +51,22 @@ export class InboxPage {
     await this.pane().getByRole("button", { name: label, exact: true }).click();
   }
 
+  async revealAndDecide(label: string, scope?: Locator): Promise<void> {
+    const root = scope ?? this.pane();
+    const showRest = root.getByRole("button", {
+      name: "Show the rest",
+      exact: true,
+    });
+    const target = root.getByRole("button", { name: label, exact: true });
+    for (let step = 0; step < 20; step += 1) {
+      if (await target.isVisible()) break;
+      await expect(showRest).toBeVisible();
+      await showRest.click();
+    }
+    await expect(target).toBeVisible();
+    await target.click();
+  }
+
   async expectInAll(rowText: string, outcome: string): Promise<void> {
     if (!this.namespace) throw new Error("Open the Inbox before checking All");
     await this.open(this.namespace, "all");
