@@ -21,9 +21,7 @@ use super::stored::{require_stored_id, stored_id, stored_time, wire_time};
 use super::task_access::{TaskAction, check_task};
 use super::task_endings::clean_task_text;
 use super::task_marks::{add_agent_marks, verified_slots};
-use super::task_result_sections::{
-    ResultDeliverableTombstone, ResultSection, attach_single_evidence_tombstone,
-};
+use super::task_result_sections::{ResultDeliverableTombstone, attach_single_evidence_tombstone};
 use super::tasks::{TaskError, TaskTarget, readable_task};
 use super::{AgentFileTextError, AgentMark, TaskNote, TaskTextError, reject_nul};
 use crate::entity::{
