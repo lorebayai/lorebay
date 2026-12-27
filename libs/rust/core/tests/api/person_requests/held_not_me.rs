@@ -615,8 +615,21 @@ async fn closes_after(fixture: &Fixture, left: Left) {
         }
     }
     questions::backdate(fixture, id).await.unwrap();
+    if matches!(left, Left::ReturnedAndClaimed) {
+        assert_eq!(
+            asking_task_state(fixture, &relayed).await,
+            TaskState::Working
+        );
+    }
     settle(fixture, state, 1).await;
     assert_eq!(read(state, web, id).await["state"], "withdrawn");
+}
+
+async fn asking_task_state(fixture: &Fixture, relayed: &Relayed) -> TaskState {
+    let asked = read(&relayed.state, &relayed.web, &relayed.id).await;
+    let task_id = asked["task"]["task_id"].as_str().unwrap();
+    let task = read_task_by_id(&fixture.state, &fixture.agent, task_id, None).await;
+    task.unwrap().task.state
 }
 
 async fn return_and_claim(fixture: &Fixture, relayed: &Relayed) {
@@ -652,8 +665,10 @@ async fn superseded_while_held(fixture: &Fixture) {
     hold(&relayed).await;
     save_draft(fixture, task_id, "Revised").await;
     questions::backdate(fixture, &relayed.id).await.unwrap();
-    let task = read_task_by_id(&fixture.state, &fixture.agent, task_id, None).await;
-    assert_eq!(task.unwrap().task.state, TaskState::Working);
+    assert_eq!(
+        asking_task_state(fixture, &relayed).await,
+        TaskState::Working
+    );
 }
 
 async fn save_draft(fixture: &Fixture, task_id: &str, headline: &str) {

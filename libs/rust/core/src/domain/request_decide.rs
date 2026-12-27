@@ -173,20 +173,13 @@ impl HoldAction {
         hold: &space_request_hold::Model,
     ) -> bool {
         // A withdrawn batch has no countdown to finish, so its Not me counts before it closes.
-        hold.kind == "not_me"
-            && match self {
-                Self::End => row.status == "pending",
-                Self::Freeze => true,
-                Self::Keep | Self::TakeBack => false,
-            }
+        let ends = matches!(self, Self::End) && row.status == "pending";
+        hold.kind == "not_me" && (ends || matches!(self, Self::Freeze))
     }
 
     fn takes_back(self, hold: &space_request_hold::Model) -> bool {
-        match self {
-            Self::End | Self::Freeze => hold.kind == "pick",
-            Self::Keep => false,
-            Self::TakeBack => true,
-        }
+        let pick = matches!(self, Self::End | Self::Freeze) && hold.kind == "pick";
+        pick || matches!(self, Self::TakeBack)
     }
 }
 

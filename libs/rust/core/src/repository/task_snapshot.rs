@@ -2,6 +2,7 @@ use std::time::Duration;
 
 use super::request_hold::{PickDeadlines, effective_request_status, expired_holds};
 use crate::entity::space_task::{Column, Entity};
+use crate::entity::space_task_result as result;
 use crate::entity::{space_person_request as request, space_request_hold as hold};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, Order, Query, SelectStatement};
@@ -122,12 +123,27 @@ fn holding(now: DateTimeWithTimeZone, picks: &PickDeadlines) -> SelectStatement 
     query
         .expr(Expr::val(1))
         .and_where(effective_request_status(now.to_utc(), picks).eq("pending"))
-        // A due Not me closes an answer on a superseded result, so the task waits on nothing.
+        // A due Not me closes an answer its task has moved past, so the task waits on nothing.
         .and_where(
             Expr::col((request::Entity, request::Column::Status))
                 .ne("resolved")
                 .or(Expr::col((request::Entity, request::Column::TargetVersion))
-                    .gte(Expr::col((Entity, Column::ResultRevision)))),
+                    .gte(Expr::col((Entity, Column::ResultRevision)))
+                    .and(Expr::exists(finished_since_answer()).not())),
+        )
+        .to_owned()
+}
+
+fn finished_since_answer() -> SelectStatement {
+    Query::select()
+        .expr(Expr::val(1))
+        .from(result::Entity)
+        .and_where(Expr::col((result::Entity, result::Column::TaskId)).equals((Entity, Column::Id)))
+        .and_where(result::Column::CheckpointId.is_null())
+        .and_where(result::Column::Version.gt(0))
+        .and_where(
+            Expr::col((result::Entity, result::Column::CreatedAt))
+                .gte(Expr::col((request::Entity, request::Column::DecidedAt))),
         )
         .to_owned()
 }

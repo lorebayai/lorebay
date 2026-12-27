@@ -127,14 +127,11 @@ impl Askers {
             if !after_done
                 && task.is_none_or(|task| {
                     // A returned task's new attempt did not ask what an earlier one was answered.
-                    let finished = self
-                        .results
-                        .get(&task.id)
-                        .filter(|result| result.version > 0);
                     task.ended_at.is_some()
                         || row.target_version < task.result_revision
-                        || finished.is_some_and(|result| {
-                            row.decided_at.is_some_and(|at| at <= result.created_at)
+                        || self.results.get(&task.id).is_some_and(|result| {
+                            result.version > 0
+                                && row.decided_at.is_some_and(|at| at <= result.created_at)
                         })
                 })
             {
