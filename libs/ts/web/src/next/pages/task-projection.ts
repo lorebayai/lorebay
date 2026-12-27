@@ -491,8 +491,8 @@ function latestCheckpoint(
   };
 }
 
-function escapeMarkdownLine(text: string): string {
-  return text.replace(/\r?\n/gu, " ").replace(/([\\*_`[\]<>~#])/gu, "\\$1");
+function plainLine(text: string): string {
+  return text.replace(/\r?\n/gu, " ");
 }
 
 function formatDeliverable(
@@ -503,7 +503,7 @@ function formatDeliverable(
   if ("tombstone" in item)
     return t("web.tasks.taskPage.deliverableTombstone", {
       key: item.key,
-      tombstone: escapeMarkdownLine(
+      tombstone: plainLine(
         clock ? fileTombstoneText(t, item, clock) : item.tombstone,
       ),
     });
@@ -543,13 +543,21 @@ function formatDecision(
 function formatVerified(
   t: Translate,
   item: TaskResult["verified"][number],
+  clock?: TaskClock,
 ): string {
-  return item.evidence
+  const evidence = item.evidence_tombstone
+    ? plainLine(
+        clock
+          ? fileTombstoneText(t, item.evidence_tombstone, clock)
+          : item.evidence_tombstone.tombstone,
+      )
+    : item.evidence;
+  return evidence
     ? t("web.tasks.taskPage.verifiedItemEvidence", {
         key: item.key,
         what: item.what,
         stateLine: item.state_line,
-        evidence: item.evidence,
+        evidence,
       })
     : t("web.tasks.taskPage.verifiedItem", {
         key: item.key,
@@ -594,7 +602,7 @@ function resultText(
   if (result.verified.length > 0) {
     const count = result.verified_count ? `${result.verified_count}\n\n` : "";
     sections.push(
-      `## ${t("web.tasks.taskPage.sectionVerified")}\n\n${count}${result.verified.map((item) => formatVerified(t, item)).join("\n")}`,
+      `## ${t("web.tasks.taskPage.sectionVerified")}\n\n${count}${result.verified.map((item) => formatVerified(t, item, clock)).join("\n")}`,
     );
   }
   if (result.open.length > 0) {
@@ -633,13 +641,36 @@ function deliveredText(
       confidence: null,
       deliverables: result.deliverables.filter(
         (item) =>
-          ("link" in item && Boolean(item.link)) ||
-          (item.role !== "requested" && !("id" in item && tabs.has(item.id))),
+          !("tombstone" in item) &&
+          (("link" in item && Boolean(item.link)) ||
+            (item.role !== "requested" &&
+              !("id" in item && tabs.has(item.id)))),
       ),
+      verified: result.verified.filter((item) => !item.evidence_tombstone),
       open: result.open.filter((_, index) => !placedNotes?.has(index)),
     },
     clock,
   );
+}
+
+function deliveredNotices(
+  t: Translate,
+  result: TaskResult,
+  tabs: ReadonlySet<string>,
+  clock: TaskClock,
+): string[] {
+  const deliverables = result.deliverables
+    .filter(
+      (item): item is Extract<typeof item, { tombstone: string }> =>
+        "tombstone" in item && item.role !== "requested" && !tabs.has(item.key),
+    )
+    .map((item) =>
+      plainLine(`${item.key} — ${fileTombstoneText(t, item, clock)}`),
+    );
+  const verified = result.verified
+    .filter((item) => Boolean(item.evidence_tombstone))
+    .map((item) => formatVerified(t, item, clock).replace(/^- /u, ""));
+  return [...deliverables, ...verified];
 }
 
 /** Where a task's linked records live; a record with no address is drawn without one. */
@@ -1249,6 +1280,12 @@ export function projectTask(
                   completedResult,
                   new Set(documents.map(({ id }) => id)),
                   placedNotes,
+                  clock,
+                ),
+                notices: deliveredNotices(
+                  t,
+                  completedResult,
+                  new Set(documents.map(({ id }) => id)),
                   clock,
                 ),
               }

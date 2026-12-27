@@ -1,6 +1,7 @@
 import { agentName } from "../../agent-name";
 import type { AvatarStackPerson } from "@lorebay/ui/avatar";
 import { formats as readerFormats } from "@lorebay/ui/format";
+import { fileTombstoneText } from "@lorebay/ui/file-tombstone";
 import type { Translate } from "@lorebay/ui/messages";
 
 import type { TaskDetail, TaskSummary } from "../../api/tasks";
@@ -333,7 +334,9 @@ function record(
             : undefined,
         title: row.record.what,
         mark: row.record.state_line,
-        detail: row.record.evidence ?? undefined,
+        detail: row.record.evidence_tombstone
+          ? fileTombstoneText(t, row.record.evidence_tombstone, clock)
+          : (row.record.evidence ?? undefined),
       };
     case "verification_outcome": {
       const { note, pass, evidence, by } = row.record;

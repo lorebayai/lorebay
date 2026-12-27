@@ -146,6 +146,8 @@ export type DeliveredContent = {
   document?: Doc;
   /** Markdown. */
   markdown?: string;
+  /** Plain-text notices rendered outside Markdown. */
+  notices?: readonly string[];
 };
 
 export type CanceledContent = {
@@ -1062,6 +1064,14 @@ export function DeliveredWork({
   content?: DeliveredContent;
 }) {
   if (!content) return null;
+  const notices =
+    content.notices && content.notices.length > 0 ? (
+      <>
+        {content.notices.map((line, index) => (
+          <p key={`${String(index)}-${line}`}>{line}</p>
+        ))}
+      </>
+    ) : null;
   if (content.markdown)
     return (
       <div className={css.delivered}>
@@ -1070,12 +1080,16 @@ export function DeliveredWork({
           headingLevel={underTitle(view)}
           topDepth="first"
         />
+        {notices}
       </div>
     );
-  if (!content.document) return null;
+  if (!content.document) {
+    return notices ? <div className={css.delivered}>{notices}</div> : null;
+  }
   return (
     <div className={css.delivered}>
       <Paper doc={content.document} continuous />
+      {notices}
     </div>
   );
 }

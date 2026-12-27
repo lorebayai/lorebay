@@ -57,15 +57,21 @@ export function SelectedRecordPanel({
       test.outcomeEvidence !== test.evidence)
       ? test.outcomeEvidence
       : undefined;
-  const originalEvidence = test
-    ? [...new Set([record.detail, test.evidence])].filter(
-        (value): value is string =>
-          value !== undefined &&
-          value !== "" &&
-          !fileKeys.has(value) &&
-          value !== decidingEvidence,
-      )
-    : [];
+  const originalEvidence = test?.evidenceTombstone
+    ? [
+        test.evidenceFileKey
+          ? `${test.evidenceFileKey} · ${test.evidenceTombstone}`
+          : test.evidenceTombstone,
+      ]
+    : test
+      ? [...new Set([record.detail, test.evidence])].filter(
+          (value): value is string =>
+            value !== undefined &&
+            value !== "" &&
+            !fileKeys.has(value) &&
+            value !== decidingEvidence,
+        )
+      : [];
   const separateOriginal = Boolean(
     decidingEvidence ||
     (test?.words && test.state !== "claimed" && test.state !== "unchecked"),
