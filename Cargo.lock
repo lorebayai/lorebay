@@ -4044,6 +4044,7 @@ dependencies = [
  "base64 0.23.1",
  "chrono",
  "futures-util",
+ "lorebay-config",
  "lorebay-core",
  "lorebay-database",
  "lorebay-http",

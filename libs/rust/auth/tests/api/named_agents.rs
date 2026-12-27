@@ -7236,6 +7236,7 @@ async fn named_agent_write_limit_resets_next_minute_and_releases_on_rollback() -
                         .task_id("T-999999")
                         .build(),
                     lorebay_core::NewCheckpoint {
+                        spend: None,
                         headline: "Missing"
                             .to_owned()
                             .try_into()
@@ -7277,6 +7278,7 @@ async fn named_agent_write_limit_resets_next_minute_and_releases_on_rollback() -
                             .task_id(task.task_id.expose().as_str())
                             .build(),
                         lorebay_core::NewCheckpoint {
+                            spend: None,
                             headline: "Progress"
                                 .to_owned()
                                 .try_into()
@@ -8725,6 +8727,7 @@ pub(super) async fn add_task_checkpoint(
                     .task_id(task_id)
                     .build(),
                 lorebay_core::NewCheckpoint {
+                    spend: None,
                     headline,
                     body: None,
                     steps: None,

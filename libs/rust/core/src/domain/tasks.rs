@@ -108,6 +108,8 @@ pub enum TaskError {
     Database(#[from] DbErr),
     #[error(transparent)]
     Filter(#[from] TaskFilterError),
+    #[error(transparent)]
+    Goal(#[from] super::GoalError),
     GoalNotInForce(Message),
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
@@ -789,6 +791,10 @@ impl TaskError {
             Self::Filter(_) | Self::InvalidCursor | Self::InvalidPageSize(_) => {
                 "request.invalid_query"
             }
+            Self::Goal(super::GoalError::NotJoined(_)) => "goal.not_joined",
+            Self::Goal(super::GoalError::StateInvalid(_)) => "goal.state_invalid",
+            Self::Goal(super::GoalError::Validation { .. }) => "validation.failed",
+            Self::Goal(_) => "server.internal",
             Self::GoalNotInForce(_) => "task.goal_not_in_force",
             Self::NoChanges(_) => "request.invalid_body",
             Self::NotFound => "task.not_found",
@@ -814,6 +820,7 @@ impl TaskError {
     pub fn message(&self) -> Message {
         let number = |value: usize| Value::Number(i64::try_from(value).unwrap_or(i64::MAX));
         match self {
+            Self::Goal(error) => error.message(),
             Self::Access(error) => error.message(),
             Self::AlreadyDecided(detail)
             | Self::CancelPreview(detail)
@@ -1128,10 +1135,11 @@ pub async fn add_checkpoint(
         .begin_operation(caller, WriteOperation::AddCheckpoint, target.into())
         .await??;
     caller.agent()?;
-    let mut task = check_task(
+    let (mut task, goal) = super::task_access::check_task_spend(
         write.access(),
         caller,
         target.check(TaskAction::AppendCheckpoint),
+        input.spend.as_ref(),
     )
     .await?;
     super::task_leases::renew(write, caller, &mut task).await?;
@@ -1139,6 +1147,7 @@ pub async fn add_checkpoint(
     if let Some(body) = &input.body {
         check_checkpoint_body_length(&key, body.as_str())?;
     }
+    let spend = input.spend.clone();
     let transaction = write.transaction();
     let next_count = task
         .checkpoint_count
@@ -1157,6 +1166,16 @@ pub async fn add_checkpoint(
         (input, &key, time, next_count, chapter, &mut sanitizer),
     )
     .await?;
+    if let Some(spend) = spend {
+        super::goals::record_task_spend(
+            write,
+            caller,
+            goal.as_ref(),
+            spend,
+            super::goals::SpendSource::Checkpoint(checkpoint.id),
+        )
+        .await?;
+    }
     let task = if has_result {
         settle_task_requests(write, caller, task, true).await?
     } else {
@@ -3623,6 +3642,7 @@ fn clean_checkpoint(
 ) -> Result<NewCheckpoint, TaskError> {
     let location = format!("{key}'s checkpoint");
     let input = NewCheckpoint {
+        spend: None,
         headline: clean_task_text::<CheckpointHeadline>(
             input.headline.into(),
             &location,

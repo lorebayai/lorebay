@@ -30,6 +30,7 @@ struct ChangeIndexConsumer {
     bus: Arc<dyn LiveBus>,
     core_namespaces: BTreeSet<String>,
     foreign: BTreeSet<String>,
+    grouped_within: Duration,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -42,13 +43,16 @@ struct Batch {
     changes: Vec<change::Model>,
 }
 
-/// Indexes retained Core space changes independently of the read surfaces.
+/// Indexes retained Core space changes independently of the read surfaces. A card takes the changes to
+/// one record that come within `grouped_within` of it.
 pub fn change_index_consumer(
     bus: Arc<dyn LiveBus>,
     other_kinds: impl IntoIterator<Item = BTreeMap<String, Vec<i16>>>,
+    grouped_within: Duration,
 ) -> Arc<dyn ChangeConsumer> {
     Arc::new(ChangeIndexConsumer {
         bus,
+        grouped_within,
         core_namespaces: crate::event_kinds()
             .into_keys()
             .filter_map(|kind| kind.split_once('.').map(|(namespace, _)| namespace.into()))
@@ -129,7 +133,7 @@ impl LogHandler for ChangeIndexConsumer {
                 .get::<Arc<Batch>>()
                 .filter(|batch| batch.first_event_id == event.id)
             {
-                let scopes = apply_batch(tx, batch).await?;
+                let scopes = apply_batch(tx, batch, self.grouped_within).await?;
                 if !scopes.is_empty() {
                     self.bus.publish(tx, &hints(scopes, "feed")).await?;
                 }
@@ -170,7 +174,11 @@ fn is_hidden_tombstone(tombstone: &Tombstone) -> bool {
     )
 }
 
-async fn apply_batch(tx: &DatabaseTransaction, batch: Arc<Batch>) -> Result<BTreeSet<Scope>> {
+async fn apply_batch(
+    tx: &DatabaseTransaction,
+    batch: Arc<Batch>,
+    grouped_within: Duration,
+) -> Result<BTreeSet<Scope>> {
     use change::Column as C;
     let mut changes = batch.changes.clone();
     if changes.is_empty() {
@@ -197,7 +205,8 @@ async fn apply_batch(tx: &DatabaseTransaction, batch: Arc<Batch>) -> Result<BTre
     let order = allocate_orders(tx, i64::try_from(changes.len())?).await?;
     let mut aliases = BTreeSet::new();
     for (offset, row) in changes.iter_mut().enumerate() {
-        row.card_id = assign(tx, row, anchor(row), &mut aliases).await?;
+        let matched = (anchor(row), grouped_within);
+        row.card_id = assign(tx, row, matched, &mut aliases).await?;
         row.write_order = order + i64::try_from(offset)?;
     }
     for rows in changes.chunks(32) {

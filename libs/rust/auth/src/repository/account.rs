@@ -1,3 +1,4 @@
+use lorebay_database::one_unless_held;
 use lorebay_types::{HashKey, Secret};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{Alias, Cond, Expr, ExprTrait, JoinType, LockType, Query};
@@ -154,6 +155,10 @@ impl<C: ConnectionTrait> AccountRepository<'_, C> {
 
     pub async fn lock_for_no_key_update(&self, id: Uuid) -> Result<Option<Model>, DbErr> {
         self.lock_with(id, LockType::NoKeyUpdate).await
+    }
+
+    pub async fn lock_unless_held(&self, id: Uuid) -> Result<Option<Model>, DbErr> {
+        one_unless_held(self.connection, Entity::find_by_id(id)).await
     }
 
     pub async fn lock_for_update(&self, id: Uuid) -> Result<Option<Model>, DbErr> {

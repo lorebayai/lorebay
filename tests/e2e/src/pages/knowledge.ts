@@ -221,4 +221,22 @@ export class KnowledgePage {
     ).toHaveCount(0);
     await this.page.keyboard.press("Escape");
   }
+
+  async expectArchivedEditBlocked(spaceName: string): Promise<void> {
+    await expect(
+      this.page.getByText(
+        `\u2068${spaceName}\u2069 is archived, so this can’t be published.`,
+        { exact: true },
+      ),
+    ).toBeVisible();
+    await expect(
+      this.page.getByRole("button", { name: "Publish", exact: true }),
+    ).toBeDisabled();
+  }
+
+  async expectPublishEnabled(): Promise<void> {
+    await expect(
+      this.page.getByRole("button", { name: "Publish", exact: true }),
+    ).toBeEnabled();
+  }
 }

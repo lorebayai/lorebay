@@ -1,3 +1,4 @@
+use std::slice::from_ref;
 use std::time::Instant;
 
 use anyhow::Context;
@@ -7,13 +8,12 @@ use lorebay_jobs::{Job, JobContext, LeaseKey, ProcessRole, RunMode, every};
 use sea_orm::{IntoActiveModel, Set};
 use uuid::Uuid;
 
-use super::confirmation::waiting_goals;
 use super::health;
 use super::pursuit::latest_row;
 use crate::domain::space_state::open_job_space;
 use crate::domain::tenants::lock_live_job_tenant;
 use crate::entity::space_goal;
-use crate::repository::{GoalFindingRepository, GoalRepository, GoalTermsRepository};
+use crate::repository::GoalRepository;
 use crate::{LibraryState, Write, WriteOperation};
 
 /// Lease for the periodic goal-health job.
@@ -106,22 +106,10 @@ async fn refresh_health(
     row: space_goal::Model,
     now: DateTime<Utc>,
 ) -> anyhow::Result<()> {
-    let terms = GoalTermsRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .at_version(row.id, row.terms_version)
-        .await?
-        .context("Missing goal terms")?;
     let latest = latest_row(write, row.id).await?;
-    let standings = GoalFindingRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .states_at(&[(row.id, row.terms_version)])
-        .await?;
-    let waiting = waiting_goals(write, &[row.id]).await?.contains(&row.id);
-    let pursuit = (latest.as_ref(), waiting);
+    let loaded = health::load_facts(write, from_ref(&row)).await?;
     let at = (now, write.task_settings().stalled_after);
-    let derived = health::for_goal(&row, &terms, pursuit, &standings, at);
+    let derived = loaded.derive(&row, latest.as_ref(), at)?;
     let visible = row.health != derived.health() || row.health_rules != derived.rules_json();
     if !visible && row.health_due_at == derived.due_at.map(|at| at.fixed_offset()) {
         write.finish_without_record();

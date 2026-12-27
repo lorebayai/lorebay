@@ -7,6 +7,7 @@ import { useExport } from "./use-export";
 
 export function ExportClient({
   scope,
+  shownNamespaceId,
   initial,
   webBase,
   timeZone,
@@ -14,6 +15,7 @@ export function ExportClient({
   title,
 }: {
   readonly scope: ExportScope;
+  readonly shownNamespaceId: string;
   readonly initial: ExportRecord | null;
   readonly webBase: string;
   readonly timeZone: string;
@@ -22,6 +24,7 @@ export function ExportClient({
 }) {
   const state = useExport({
     scope,
+    shownNamespaceId,
     initial,
     allowed: true,
     webBase,

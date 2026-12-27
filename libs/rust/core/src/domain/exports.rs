@@ -1,7 +1,8 @@
 use std::collections::{BTreeMap, HashMap};
+use std::time::Duration;
 
 use anyhow::anyhow;
-use chrono::{DateTime, TimeDelta, Utc};
+use chrono::{DateTime, Utc};
 use lorebay_http::{ApiTime, KeyedWrite, RouteCall};
 use lorebay_messages::{Catalogs, Message, TimeStyle, Value, message};
 use lorebay_storage::{Scope, ScopeChain, ScopeKind, StorageError, sealed_len};
@@ -28,9 +29,8 @@ use crate::{
     namespace_name,
 };
 
-pub(super) const RUNNING_LIFETIME: TimeDelta = TimeDelta::days(2);
-pub(super) const READY_LIFETIME: TimeDelta = TimeDelta::days(7);
-pub(super) const READY_RETENTION: TimeDelta = TimeDelta::days(8);
+// An expired export still reads as expired for a day before its row goes.
+pub(super) const KEPT_PAST_EXPIRY: Duration = Duration::from_secs(86_400);
 const GET_EXPORT_CONTENT: &str = "get_export_content";
 
 /// A space named by slug or ID, or the caller's entire namespace.
@@ -296,6 +296,7 @@ async fn insert_export(
     let tenant = require_stored_id(&caller.tenant_id)?;
     let space = access.space_id();
     let running_scope = space.map_or_else(|| "namespace".to_owned(), |id| id.to_string());
+    let limit = write.state().settings().core.files.export_time_limit;
     // Start times order a scope's exports against finish times, so both need subseconds.
     let now = live_database_now(write.transaction()).await?;
     // Tombstones ahead of the durable cursor can still be in flight when an export starts.
@@ -313,7 +314,7 @@ async fn insert_export(
         expires_at: None,
         size: None,
         storage_key: None,
-        retain_until: (now + RUNNING_LIFETIME).fixed_offset(),
+        retain_until: (now + limit).fixed_offset(),
         revoked_at: None,
         revoked_by_tombstone_id: None,
         caught_up_at: None,

@@ -76,6 +76,7 @@ const owners = [
   [/^views\/spaces\/files\/file-attribution\./, "fileAttribution"],
   [/^views\/spaces\/files\/files-page\/files-loading\./, "spaces"],
   [/^views\/spaces\/tasks\/task-page\/task-loading\./, "spaces"],
+  [/^views\/spaces\/tasks\/task-page\/add-file\./, "taskFiles"],
   [/^views\/spaces\/tasks\/task-page\/offer-/, "taskOffer"],
   [
     /^views\/spaces\/knowledge\/(library|editor|health|personal-context)\//,

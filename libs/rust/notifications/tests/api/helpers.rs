@@ -1198,6 +1198,7 @@ fn map_dir_decisions(
             NotificationReadDecision::Denied => (id, CurrentNotification::Denied),
             NotificationReadDecision::Ready {
                 mut names,
+                proposal,
                 unresolved_ids,
                 ..
             } => {
@@ -1209,7 +1210,12 @@ fn map_dir_decisions(
                 let names = values(names);
                 (
                     id,
-                    CurrentNotification::Ready(NotificationFacts::builder().names(names).build()),
+                    CurrentNotification::Ready(
+                        NotificationFacts::builder()
+                            .names(names)
+                            .proposal(proposal)
+                            .build(),
+                    ),
                 )
             }
         })

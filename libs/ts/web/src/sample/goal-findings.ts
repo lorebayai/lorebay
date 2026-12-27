@@ -45,6 +45,7 @@ export const tokenFindingGoal = {
   checks: [
     {
       id: "C-1",
+      number: "C-1",
       title: "Eight release assets checked",
       wordingVersion: "1",
       state: "claimed",
@@ -56,6 +57,7 @@ export const tokenFindingGoal = {
     },
     {
       id: "C-2",
+      number: "C-2",
       title: "Release download opens",
       state: "unchecked",
       finding: "",
@@ -267,6 +269,7 @@ export function collectionKey(spaceId: string, orgId = defaultOrgId) {
 
 export function goalProofWords(check: GoalCheck) {
   if (check.proof) return check.proof.label;
+  if (check.proofWords) return check.proofWords;
   if (check.defaultFinding) return "";
   return check.state === "unchecked" ? check.finding : "";
 }
@@ -328,6 +331,7 @@ export function editedGoalChecks(
       return {
         ...terms,
         id,
+        number: id,
         title: wording,
         state: proposed ? ("proposed" as const) : ("unchecked" as const),
         finding: proposed ? "" : proof,
@@ -355,6 +359,7 @@ export function editedGoalChecks(
     if (proposed) return { ...previous, title: wording, wordingVersion };
     return {
       id,
+      number: id,
       title: wording,
       wordingVersion,
       state: "cleared" as const,
@@ -512,6 +517,7 @@ export function applyCheckFinding(
     ...previous,
     state: verdict,
     finding: proof,
+    proofWords: goalProofWords(previous) || undefined,
     defaultFinding: undefined,
     attachments,
     target:

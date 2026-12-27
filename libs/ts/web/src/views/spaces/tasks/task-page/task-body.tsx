@@ -42,7 +42,9 @@ export function TaskBody({
       </>
     );
   if (view.historyRequest) return <TaskHistory view={view} />;
-  const filesShown = view.tab === "files" && view.files.length > 0;
+  const filesShown =
+    view.tab === "files" &&
+    (view.files.length > 0 || view.adding !== undefined);
   const body =
     kind === "now" ? (
       <NowView view={view} content={view.content.now} compact={compact} />

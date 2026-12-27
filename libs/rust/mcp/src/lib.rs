@@ -19,17 +19,17 @@ use rmcp::transport::streamable_http_server::session::never::NeverSessionManager
 use rmcp::transport::{StreamableHttpServerConfig, StreamableHttpService};
 use rmcp::{ErrorData, RoleServer, ServerHandler};
 use serde::Serialize;
-use serde_json::{Value, to_value};
+use serde_json::{Value, json, to_value};
 use typed_builder::TypedBuilder;
 use url::Url;
 
 use lorebay_core::{
     AgentSpace, ArrivalItem, ArrivalsList, CallTarget, Caller, DeliveryAgentSource, DeliveryMode,
-    DeliveryRequest, FileStreams, INLINE_STORE_LIMIT, LibraryState, SessionDelivery,
-    deliver_ordinary_arrivals, deliver_ordinary_arrivals_with_news, deliver_session,
+    DeliveryRequest, FileStreams, LibraryState, SessionDelivery, TaskPluginOfferHint,
+    TaskPluginOfferRequest, ToolArrivalNews, deliver_arrivals_after_tool, deliver_session,
     find_matching_repeat, resolve_agent_space,
 };
-use lorebay_http::{IdempotencyKey, ProblemResponse, malformed};
+use lorebay_http::{IdempotencyKey, ProblemResponse, ResponseDeadline, malformed};
 use lorebay_problem::InvalidField;
 use lorebay_types::{Released, Surface};
 
@@ -59,7 +59,6 @@ const CHAT_CALLS: [&str; 6] = [
 ];
 
 // Inline UTF-8 uploads escape to six bytes per byte; file starts allow 64 KiB of metadata.
-const MCP_REQUEST_BODY_MAX_BYTES: usize = INLINE_STORE_LIMIT as usize * 6 + 64 * 1024;
 const PROTOCOL_VERSION_HEADER: &str = "mcp-protocol-version";
 const SUPPORTED_VERSIONS: &[ProtocolVersion] = &[
     ProtocolVersion::V_2025_03_26,
@@ -275,7 +274,7 @@ impl McpServer {
             && !(tool.definition.name.as_ref() == "get_session_start" && waits_to_join(&result))
         {
             let name = tool.definition.name.as_ref();
-            result = self.with_arrivals(caller, name, result).await?;
+            result = self.with_arrivals(caller, (name, context), result).await?;
         }
         if tool.definition.name.as_ref() == "get_session_start"
             && result.is_error != Some(true)
@@ -300,7 +299,11 @@ impl McpServer {
             &mut Option<catalog::OwnedCallTarget>,
         ),
     ) -> Result<CallToolResult, CallToolResult> {
-        match self.run(tool, caller, request, target).await {
+        let offer_hint = context
+            .extensions
+            .get::<Parts>()
+            .and_then(|parts| parts.extensions.get::<TaskPluginOfferHint>());
+        match self.run(tool, caller, request, (target, offer_hint)).await {
             Ok(result) => Ok(result),
             Err(error) => {
                 let timed_out = error.is_timeout();
@@ -395,22 +398,32 @@ impl McpServer {
     async fn with_arrivals(
         &self,
         caller: &Caller,
-        tool: &str,
+        (tool, context): (&str, &RequestContext<RoleServer>),
         mut result: CallToolResult,
     ) -> Result<CallToolResult, ErrorData> {
         // A session start tells of others' work itself, so it isn't told again after it.
-        let delivery = if tool == "get_session_start" || holds_session_start(&result) {
-            deliver_ordinary_arrivals(&self.state, caller).await
+        let news = if tool == "get_session_start" || holds_session_start(&result) {
+            ToolArrivalNews::Omit
         } else {
-            deliver_ordinary_arrivals_with_news(&self.state, caller).await
+            ToolArrivalNews::Include
         };
-        let mut arrivals = match delivery {
-            Ok(arrivals) => arrivals,
-            Err(error) => {
-                tracing::warn!(%error, "Could not attach request arrivals");
-                return Ok(result);
-            }
-        };
+        let offer = context.extensions.get::<Parts>().and_then(|parts| {
+            let hint = parts.extensions.get::<TaskPluginOfferHint>()?;
+            Some(
+                TaskPluginOfferRequest::builder()
+                    .space(hint.completed_space()?)
+                    .deadline(parts.extensions.get::<ResponseDeadline>())
+                    .build(),
+            )
+        });
+        let (mut arrivals, offer) =
+            match deliver_arrivals_after_tool(&self.state, caller, news, offer).await {
+                Ok(delivery) => delivery,
+                Err(error) => {
+                    tracing::warn!(%error, "Could not attach request arrivals");
+                    return Ok(result);
+                }
+            };
         let news = arrivals.news.take();
         if !arrivals.items.is_empty() {
             attach_arrived(caller, &mut result, &arrivals);
@@ -418,6 +431,9 @@ impl McpServer {
         if let Some(news) = news {
             attach_field(&mut result, "news", serde_json::json!(news));
             result.content.push(ContentBlock::text(news.text()));
+        }
+        if let Some(offer) = offer {
+            attach_field(&mut result, "plugin_suggestion", json!(offer));
         }
         Ok(result)
     }
@@ -427,7 +443,10 @@ impl McpServer {
         tool: &RegisteredTool,
         caller: &mut Caller,
         request: CallToolRequestParams,
-        target: &mut Option<catalog::OwnedCallTarget>,
+        (target, offer_hint): (
+            &mut Option<catalog::OwnedCallTarget>,
+            Option<&TaskPluginOfferHint>,
+        ),
     ) -> Result<CallToolResult, ToolError> {
         let named = self.tools.unknown_fields_named();
         let (agent, session) = selectors(tool, (caller, named), request.arguments.as_ref())?;
@@ -452,7 +471,9 @@ impl McpServer {
         let origin = tool_origin(tool);
         let notice = self.departure_notice(caller, &request, origin).await?;
         let (name, session) = (request.name.clone(), session.map(str::to_owned));
-        let mut result = self.run_selected(tool, caller, request, target).await;
+        let mut result = self
+            .run_selected(tool, caller, request, (target, offer_hint))
+            .await;
         if session.is_none()
             && origin == ToolOrigin::ServerBuiltIn
             && let Ok(result) = &mut result
@@ -621,7 +642,10 @@ impl McpServer {
         tool: &RegisteredTool,
         caller: &Caller,
         request: CallToolRequestParams,
-        target: &mut Option<catalog::OwnedCallTarget>,
+        (target, offer_hint): (
+            &mut Option<catalog::OwnedCallTarget>,
+            Option<&TaskPluginOfferHint>,
+        ),
     ) -> Result<CallToolResult, ToolError> {
         match &tool.handler {
             ToolHandler::Core(name) => {
@@ -644,7 +668,14 @@ impl McpServer {
                         settings.core.write_replay,
                     ),
                 )?;
-                tools::call(&self.state, &self.streams, caller, *name, arguments).await
+                tools::call(
+                    &self.state,
+                    (&self.streams, offer_hint),
+                    caller,
+                    *name,
+                    arguments,
+                )
+                .await
             }
             ToolHandler::Host(host) => {
                 let mut values = request.arguments.unwrap_or_default();
@@ -915,10 +946,13 @@ fn transport(
         url.port_or_known_default()
             .context("public_url must have a port")?
     );
+    // JSON can escape each byte of inline content in six bytes; the other arguments have their own allowance.
+    let inline_upload = state.settings().core.files.inline_upload as usize;
+    let body_limit = 6 * inline_upload + 64 * 1024;
     let config = StreamableHttpServerConfig::default()
         .with_legacy_session_mode(false)
         .with_json_response(true)
-        .with_max_request_body_bytes(MCP_REQUEST_BODY_MAX_BYTES)
+        .with_max_request_body_bytes(body_limit)
         .disable_allowed_hosts()
         .with_allowed_origins([origin]);
     let server_state = state.clone();
