@@ -65,6 +65,21 @@ server {
         proxy_send_timeout 300s;
     }
 
+    # Stream web upload parts without request buffering.
+    location ~ ^/web/uploads/file$ {
+        client_max_body_size 9m;
+        proxy_pass http://@UPSTREAM@;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header Connection "";
+        proxy_http_version 1.1;
+        proxy_request_buffering off;
+        proxy_buffering off;
+        proxy_max_temp_file_size 0;
+        proxy_read_timeout 300s;
+        proxy_send_timeout 300s;
+    }
+
     location ^~ /previews/ {
         # nginx writes the request line, token included, beside every error and can't edit it.
         error_log /dev/null emerg;
