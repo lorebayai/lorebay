@@ -346,13 +346,13 @@ async fn read_person(
     tx: &DatabaseTransaction,
     request: &ControlRequest,
 ) -> Result<Option<Person>, PersonRequestError> {
-    Ok(person_by_id(
+    person_by_id(
         tx,
         &request.tenant_id.to_string(),
         &stored(request)?.person_id.to_string(),
     )
     .await
-    .map_err(tenant_error)?)
+    .map_err(tenant_error)
 }
 fn gone() -> Verdict {
     Verdict::Gone {

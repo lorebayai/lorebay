@@ -25,9 +25,9 @@ use crate::domain::people_admin::{
 };
 use crate::domain::stored::stored_id;
 use crate::problem::{
-    ACCESS_ROLE_NOT_ALLOWED, AuthProblem, api_time, confirm_removal_message, field_problem,
-    internal, name_or_role_message, not_found, org_role_field_message, person_only, person_problem,
-    personal_namespace_role_message, read_json, refused, tenant_problem,
+    ACCESS_ROLE_NOT_ALLOWED, AuthProblem, agent_only, api_time, confirm_removal_message,
+    field_problem, internal, name_or_role_message, not_found, org_role_field_message, person_only,
+    person_problem, personal_namespace_role_message, read_json, refused, tenant_problem,
 };
 use crate::{AuthState, OrgPersonError, OrgRole, messages};
 
@@ -221,9 +221,7 @@ pub(crate) async fn remove(
             return Err(validation_failed(vec![invalid_field(
                 "confirm",
                 "unknown",
-                crate::problem::agent_only(
-                    "An agent asks its person to approve; leave out confirm.",
-                ),
+                agent_only("An agent asks its person to approve; leave out confirm."),
             )])
             .into());
         }

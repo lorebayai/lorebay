@@ -326,7 +326,7 @@ impl PersonRemovalPreview {
         } = self;
         let name = &person.name;
         let text = |value: &String| MessageValue::Text(value.clone());
-        let line = if person.removed_at.is_some() && person.left {
+        if person.removed_at.is_some() && person.left {
             message!(
                 messages,
                 "person-remove-preview-already-left",
@@ -349,8 +349,7 @@ impl PersonRemovalPreview {
                 name = text(name),
                 org = text(org)
             )
-        };
-        line
+        }
     }
 }
 
