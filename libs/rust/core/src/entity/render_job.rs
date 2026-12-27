@@ -38,6 +38,12 @@ pub struct Model {
     #[sea_orm(column_type = "Text", nullable)]
     pub grant_hash: Option<String>,
     pub claimed_until: Option<DateTimeWithTimeZone>,
+    pub agent_sign_in_id: Option<Uuid>,
+    pub person_sign_in_id: Option<Uuid>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub agent_session_key: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub channel: Option<String>,
     pub rendition_size: Option<i64>,
     pub parts: Option<i32>,
     #[sea_orm(column_type = "JsonBinary", nullable)]

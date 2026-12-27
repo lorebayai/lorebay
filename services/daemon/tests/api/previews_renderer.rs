@@ -26,18 +26,19 @@ use crate::helpers::{
 };
 use crate::preview_grants::KEY_1;
 use crate::previews::{
-    assert_preview_namespaces, internal_get, large_image, preview, preview_path, preview_text,
-    ready_state, store_inline,
+    assert_preview_namespaces, internal_get, preview, preview_path, preview_text, ready_state,
+    store_inline, upload_large_parts,
 };
+use crate::previews_office::{extract_json, text_render_response};
 use crate::previews_route::{get_rendition, ready_grant};
 
 const PDF: &[u8] = include_bytes!("../../../../libs/rust/core/tests/fixtures/empty.pdf");
 const HTML: &[u8] = b"<p>Page</p>";
 pub(crate) const STILL: &[(&str, &[u8])] = &[("240", b"a"), ("480", b"b"), ("960", b"c")];
-const PAGES: &[(&str, &[u8])] = &[("1", b"page one"), ("2", b"page two")];
+pub(crate) const PAGES: &[(&str, &[u8])] = &[("1", b"page one"), ("2", b"page two")];
 const JPEG: &str = "image/jpeg";
-const JSON: &str = "application/json";
-const PNG: &str = "image/png";
+pub(crate) const JSON: &str = "application/json";
+pub(crate) const PNG: &str = "image/png";
 const DOWN_WARNING: &str = "the preview renderer is down; its files wait";
 
 #[tokio::test]
@@ -257,16 +258,33 @@ async fn render_preview_reads_ready_for_presentation_when_largest_preview_is_rai
     .await;
     let (_, agent, task) = prepare(&server).await;
     let browser = create_password_session_ok(&server, DEVICE_A).await;
-    let deck = large_image(&server, &agent, &task, ("deck.pptx", 50_000_000)).await;
+    let deck = upload_large_parts(&server, &agent, &task, ("deck.pptx", 50_000_000)).await;
+    let finishing = tokio::spawn(
+        server
+            .client
+            .post(format!("{}&sent=50000000", deck["upload"].as_str().unwrap()))
+            .bearer_auth(agent["access_token"].as_str().unwrap())
+            .send(),
+    );
+    let extract = renderer.call().await;
+    assert_eq!(
+        (&extract.request["rendition_kind"], &extract.request["size"]),
+        (&json!("extract"), &json!(50_000_000))
+    );
+    extract.answer(extract_json("Large presentation", json!([]), Some(vec![0])));
+    assert_eq!(
+        finishing.await.unwrap().unwrap().status(),
+        StatusCode::CREATED
+    );
 
-    for _ in 0..2 {
+    for _ in 0..3 {
         let call = renderer.call().await;
         assert_eq!(call.request["size"], 50_000_000);
-        let parts = match call.request["rendition_kind"].as_str().unwrap() {
-            "pages" => PAGES,
-            _ => STILL,
-        };
-        call.answer(rendered(pack(PNG, parts), json!({"pages":2})));
+        match call.request["rendition_kind"].as_str().unwrap() {
+            "pages" => call.answer(rendered(pack(PNG, PAGES), json!({"pages":2}))),
+            "text" => call.answer(text_render_response("Large presentation", 0)),
+            _ => call.answer(rendered(pack(PNG, STILL), json!({"pages":2}))),
+        }
     }
 
     let body = ready_state(&server, &browser, deck["file"]["id"].as_str().unwrap()).await;
@@ -491,10 +509,19 @@ async fn render_preview_reads_failed_when_rendition_is_too_long_or_short() {
 #[tokio::test]
 async fn office_preview_leaves_out_text_when_unscanned() {
     let mut renderer = Renderer::start().await;
-    let server = renderer.lorebayd().await;
+    let server = Server::start().await;
     let (_, agent, task) = prepare(&server).await;
     let browser = create_password_session_ok(&server, DEVICE_A).await;
     let document = store_inline(&server, &agent, &task, "notes.docx", b"PK").await;
+    let sheet = store_inline(&server, &agent, &task, "figures.xlsx", b"PK").await;
+    let id = document["id"].as_str().unwrap();
+    let sheet_id = sheet["id"].as_str().unwrap();
+    for file_id in [id, sheet_id] {
+        assert_eq!(ready_state(&server, &browser, file_id).await["reason"], "no_preview");
+    }
+    let directory = server.stop_gracefully().await;
+    let server =
+        Server::restart_configured(directory, |settings| renderer.configure(settings)).await;
     for _ in 0..2 {
         let call = renderer.call().await;
         let parts = if call.request["rendition_kind"] == "still" {
@@ -504,7 +531,6 @@ async fn office_preview_leaves_out_text_when_unscanned() {
         };
         call.answer(rendered(pack(PNG, parts), json!({"pages":2})));
     }
-    let id = document["id"].as_str().unwrap();
     let body = ready_state(&server, &browser, id).await;
     assert_eq!(
         body["renditions"],
@@ -515,8 +541,7 @@ async fn office_preview_leaves_out_text_when_unscanned() {
     );
     let response = preview_text(&server, &browser, id, "1").await;
     assert_problem(response, StatusCode::NOT_FOUND, "not_found.generic").await;
-    let sheet = store_inline(&server, &agent, &task, "figures.xlsx", b"PK").await;
-    let response = preview(&server, &browser, sheet["id"].as_str().unwrap(), "1").await;
+    let response = preview(&server, &browser, sheet_id, "1").await;
     let body: Value = response.json().await.unwrap();
     assert_eq!(body["reason"], "no_preview");
     server.stop().await;
@@ -546,7 +571,7 @@ impl Renderer {
     }
 
     /// A `lorebayd` that renders with this double, with a second account.
-    async fn lorebayd(&self) -> Server {
+    pub(crate) async fn lorebayd(&self) -> Server {
         let users = [(TEST_USERNAME, TEST_PASSWORD), ("bob", TEST_PASSWORD)];
         Server::configured_with_users(&users, |settings| self.configure(settings)).await
     }
@@ -565,11 +590,11 @@ impl Renderer {
 }
 
 impl Call {
-    fn source(&self) -> &str {
+    pub(crate) fn source(&self) -> &str {
         self.request["source"].as_str().unwrap()
     }
 
-    fn grant(&self) -> &str {
+    pub(crate) fn grant(&self) -> &str {
         self.request["grant"].as_str().unwrap()
     }
 
@@ -626,7 +651,7 @@ async fn answer_pdf_call(server: &Server, call: Call) {
     call.answer(rendered(pack(PNG, parts), json!({"pages":2})));
 }
 
-async fn read(server: &Server, source: &str, grant: Option<&str>) -> reqwest::Response {
+pub(crate) async fn read(server: &Server, source: &str, grant: Option<&str>) -> reqwest::Response {
     let request = server.client.get(source);
     let request = match grant {
         Some(grant) => request.bearer_auth(grant),
@@ -635,7 +660,7 @@ async fn read(server: &Server, source: &str, grant: Option<&str>) -> reqwest::Re
     request.send().await.unwrap()
 }
 
-async fn assert_refused(server: &Server, source: &str, grant: Option<&str>) {
+pub(crate) async fn assert_refused(server: &Server, source: &str, grant: Option<&str>) {
     let response = read(server, source, grant).await;
     let problem = assert_problem(response, StatusCode::FORBIDDEN, "render.grant_refused").await;
     assert_eq!(

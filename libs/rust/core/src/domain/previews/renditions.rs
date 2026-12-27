@@ -30,7 +30,7 @@ use crate::entity::{render_job, space_agent_file as file, space_agent_file_versi
 use crate::repository::{AgentFileRepository, AgentFileVersionRepository, RenderJobRepository};
 use crate::{Write, WriteOperation};
 
-pub(super) const MAX_JOB_ATTEMPTS: i16 = 3;
+pub(in crate::domain) const MAX_JOB_ATTEMPTS: i16 = 3;
 
 /// Which failure ends an attempt.
 #[derive(Clone, Copy, Debug)]
@@ -330,7 +330,7 @@ async fn lock_for_change(write: &mut Write<'_>, job: &render_job::Model) -> Resu
     Ok(job.map(|job| Locked { file, version, job }))
 }
 
-fn is_current(row: &render_job::Model, attempt: Uuid) -> bool {
+pub(super) fn is_current(row: &render_job::Model, attempt: Uuid) -> bool {
     row.state == RenditionState::Pending.as_str() && row.attempt_id == Some(attempt)
 }
 

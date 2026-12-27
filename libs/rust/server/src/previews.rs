@@ -8,9 +8,11 @@ use axum::http::header::{self, HeaderName};
 use axum::http::{HeaderMap, HeaderValue, Method};
 use axum::middleware::map_response;
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{MethodRouter, get};
 use lorebay_auth::bearer;
-use lorebay_core::{PREVIEWS_SURFACE, RICH_PREVIEWS_SURFACE, read_render_source};
+use lorebay_core::{
+    PREVIEWS_SURFACE, RICH_PREVIEWS_SURFACE, read_render_source, read_store_render_source,
+};
 use lorebay_http::{
     ProblemResponse, RouteLimits, VALIDATION_METHOD_NOT_ALLOWED, apply_limits, apply_problems,
     server_internal,
@@ -56,8 +58,16 @@ pub(crate) fn routes(state: &AppState) -> Router<AppState> {
     with_preview_headers(routes, state)
 }
 
-pub(crate) fn render_routes() -> Router<AppState> {
-    let routes = Router::new().route("/render-sources/{attempt_id}", get(render_source));
+pub(crate) fn version_render_routes() -> Router<AppState> {
+    render_source_router("/render-sources/{attempt_id}", get(render_source))
+}
+
+pub(crate) fn store_render_routes() -> Router<AppState> {
+    render_source_router("/render-sources/stores/{store}", get(store_render_source))
+}
+
+fn render_source_router(path: &str, handler: MethodRouter<AppState>) -> Router<AppState> {
+    let routes = Router::new().route(path, handler);
     // No media type is listed, so any body is refused.
     let limits = RouteLimits::builder().media_types(Vec::new()).build();
     apply_limits(routes, limits)
@@ -90,23 +100,44 @@ async fn render_source(
     attempt: Result<Path<Uuid>, PathRejection>,
     headers: HeaderMap,
 ) -> Result<Response, ProblemResponse> {
-    // One answer for every refusal, so it never tells whether an attempt or a file exists.
-    let refused = || {
-        let problem = Problem::builder()
-            .code(GRANT_REFUSED)
-            .detail(message!(messages, "render-grant-refused"));
-        ProblemResponse::from(problem.build())
-    };
     let (Ok(Path(attempt)), Some(grant)) = (attempt, bearer(&headers)) else {
-        return Err(refused());
+        return Err(grant_refused());
     };
-    let (size, bytes) = read_render_source(state.library(), state.file_streams(), attempt, &grant)
-        .await
+    let found = read_render_source(state.library(), state.file_streams(), attempt, &grant).await;
+    stream_render_source(found)
+}
+
+/// The bytes of the open store one extract attempt reads, for the sidecar holding that attempt's grant.
+async fn store_render_source(
+    State(state): State<AppState>,
+    store: Result<Path<Uuid>, PathRejection>,
+    headers: HeaderMap,
+) -> Result<Response, ProblemResponse> {
+    let (Ok(Path(store)), Some(grant)) = (store, bearer(&headers)) else {
+        return Err(grant_refused());
+    };
+    let found =
+        read_store_render_source(state.library(), state.file_streams(), store, &grant).await;
+    stream_render_source(found)
+}
+
+fn grant_refused() -> ProblemResponse {
+    // One answer for every refusal, so it never tells whether an attempt or a file exists.
+    let problem = Problem::builder()
+        .code(GRANT_REFUSED)
+        .detail(message!(messages, "render-grant-refused"));
+    ProblemResponse::from(problem.build())
+}
+
+fn stream_render_source(
+    found: anyhow::Result<Option<(u64, lorebay_storage::ByteStream<'static>)>>,
+) -> Result<Response, ProblemResponse> {
+    let (size, bytes) = found
         .map_err(|error| {
             tracing::error!(%error, "could not read a render source");
             server_internal()
         })?
-        .ok_or_else(refused)?;
+        .ok_or_else(grant_refused)?;
     let headers = [
         (header::CONTENT_TYPE, "application/octet-stream".to_owned()),
         (header::CONTENT_LENGTH, size.to_string()),

@@ -130,6 +130,8 @@ pub struct Settings {
     pub write_time: Duration,
     /// From `capacity`: the time for a short call. The server sets it.
     pub quick_request_timeout: Duration,
+    /// From `capacity.request_timeout`: how long an Office report waits. The server sets it.
+    pub report_wait: Duration,
 }
 
 impl Config {
@@ -333,9 +335,12 @@ impl Default for Settings {
             viewers_asked: DEFAULT_VIEWERS_ASKED,
             write_time: DEFAULT_WRITE_TIME,
             quick_request_timeout: DEFAULT_QUICK_REQUEST_TIMEOUT,
+            report_wait: DEFAULT_REPORT_WAIT,
         }
     }
 }
+
+const DEFAULT_REPORT_WAIT: Duration = Duration::from_secs(25);
 
 const DEFAULT_CHANGES_KEPT: Duration = Duration::from_secs(90 * 86_400);
 const DEFAULT_CATCH_UP: Duration = Duration::from_secs(14 * 86_400);

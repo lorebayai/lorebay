@@ -56,10 +56,10 @@ Call `count_private_spaces` on that transaction. It counts archived Private spac
 with records and reservation, or empty records and `None` without Core changes.
 Reservations release on drop unless committed. Register
 `record_deletion_purge_functions(entitlements)` to replay file and task
-deletions, including quota release and byte cleanup. Task file uploads scan UTF-8
-and PDF text in memory, seal extracted text and hidden runs under the version
-scope, and purge both on delete/erase; `read_agent_file` returns stripped text
-(`files.advanced.scanned_text` at most) or metadata.
+deletions, including quota release and byte cleanup. Task file uploads scan UTF-8,
+PDF, and (with Office previews) extracted Office text (~200 MB JSON + ~100 MB
+text per `capacity.previews_at_once` blocking step), seal text and hidden runs,
+and purge both; `read_agent_file` returns stripped text (`files.advanced.scanned_text` max) or metadata.
 
 Removal keeps historical names; rejoining resets `created_at` and clears `left`.
 Active usernames are unique per tenant. Rejoining with the same ID and name

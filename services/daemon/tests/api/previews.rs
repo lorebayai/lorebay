@@ -689,7 +689,7 @@ pub(crate) async fn ready_state(server: &Server, browser: &Value, file: &str) ->
     .unwrap()
 }
 
-pub(crate) async fn large_image(
+pub(crate) async fn upload_large_parts(
     server: &Server,
     agent: &Value,
     task: &Value,
@@ -724,6 +724,16 @@ pub(crate) async fn large_image(
         offset += count;
     }
     store["declared_size"] = json!(size);
+    store
+}
+
+pub(crate) async fn large_image(
+    server: &Server,
+    agent: &Value,
+    task: &Value,
+    (name, size): (&str, usize),
+) -> Value {
+    let store = upload_large_parts(server, agent, task, (name, size)).await;
     let response = complete(server, agent, &store).await;
     assert_eq!(response.status(), StatusCode::CREATED);
     store

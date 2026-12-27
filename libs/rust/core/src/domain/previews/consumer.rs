@@ -138,7 +138,7 @@ impl LogHandler for PreviewsConsumer {
     }
 }
 
-fn pending_job(
+pub(in crate::domain) fn pending_job(
     row: &version::Model,
     created_at: DateTime<Utc>,
     (file_kind, rendition_kind): (&str, &str),
@@ -160,6 +160,10 @@ fn pending_job(
         location: Set(None),
         grant_hash: Set(None),
         claimed_until: Set(None),
+        agent_sign_in_id: Set(None),
+        person_sign_in_id: Set(None),
+        agent_session_key: Set(None),
+        channel: Set(None),
         rendition_size: Set(None),
         parts: Set(None),
         facts: Set(None),

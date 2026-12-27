@@ -59,6 +59,7 @@ use support::{
     report_as, start, start_named, start_named_as, storage_receipts, store_registry,
 };
 
+mod office_extract;
 mod previews;
 pub(crate) mod support;
 

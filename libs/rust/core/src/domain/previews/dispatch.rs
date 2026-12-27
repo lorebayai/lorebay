@@ -21,6 +21,7 @@ use super::super::agent_file_stores::{PreparedText, scope_chain};
 use super::super::id::random_secret_hex;
 use super::super::request_decide::database_now;
 use super::csv_table;
+use super::extract;
 use super::image_process;
 use super::kinds::{PreviewFileKind, Reason, renderer_pairs, rendition_name, renditions};
 use super::outage::Outage;
@@ -138,6 +139,23 @@ impl Attempt {
     }
 
     async fn render(&self) -> Result<()> {
+        if self.job.rendition_kind == rendition_name(RenditionKind::Extract) {
+            let deadline = Instant::now() + self.state.settings().core.files.preview_time;
+            return extract::run_attempt(
+                &self.context,
+                &self.state,
+                &self.streams,
+                &self.job,
+                (
+                    self.id,
+                    &self.grant,
+                    deadline,
+                    &self.outage,
+                    &self.called,
+                ),
+            )
+            .await;
+        }
         let deadline = Instant::now() + self.state.settings().core.files.preview_time;
         let Some(converted) = self.until(deadline, self.convert()).await else {
             return Ok(());
@@ -303,13 +321,17 @@ impl Attempt {
                 let kinds = (file_kind, wanted);
                 image_process::convert(&self.streams, &version, kinds, &files).await?
             }
-            _ => self.render_rich(&name, (file_kind, wanted, bound)).await?,
+            _ => {
+                self.render_rich(&version, &name, (file_kind, wanted, bound))
+                    .await?
+            }
         };
         Ok((version, bound, rendition))
     }
 
     async fn render_rich(
         &self,
+        version: &version::Model,
         name: &str,
         kinds: (PreviewFileKind, RenditionKind, u64),
     ) -> Result<RenditionStream, AttemptFailure> {
@@ -330,7 +352,14 @@ impl Attempt {
             u64::try_from(self.job.size).map_err(|error| AttemptFailure::Failed(error.into()))?;
         let attempt = (self.id, &self.grant);
         self.called.store(true, Ordering::Relaxed);
-        rich::convert(renderer.as_ref(), source, attempt, (name, size), kinds).await
+        rich::convert(
+            renderer.as_ref(),
+            (&self.streams, source),
+            attempt,
+            (version, name, size),
+            kinds,
+        )
+        .await
     }
 
     /// The job's version, and its file's name, which gives a code file its language.
@@ -467,7 +496,12 @@ async fn tick(
         .parts()
         .get::<LibraryState>()
         .context("Core state is missing")?;
-    if !state.settings().released.contains(PREVIEWS_SURFACE) {
+    let previews = state.settings().released.contains(PREVIEWS_SURFACE);
+    let office = state
+        .settings()
+        .preview_kinds
+        .contains(&PreviewKind::Office);
+    if !previews && !office {
         return Ok(());
     }
     let streams = context
@@ -481,6 +515,36 @@ async fn tick(
     Ok(())
 }
 
+struct ClaimPairs {
+    extract: Vec<(&'static str, &'static str)>,
+    own: Vec<(&'static str, &'static str)>,
+    paused: Vec<(&'static str, &'static str)>,
+    all: Vec<(&'static str, &'static str)>,
+}
+
+fn claim_pairs(state: &LibraryState) -> ClaimPairs {
+    let previews = state.settings().released.contains(PREVIEWS_SURFACE);
+    let extract = extract::extract_pairs(&state.settings().preview_kinds);
+    let own = if previews {
+        converted_pairs(&[])
+    } else {
+        Vec::new()
+    };
+    let rich = if previews {
+        renderer_pairs(&state.settings().preview_kinds)
+    } else {
+        Vec::new()
+    };
+    let paused: Vec<_> = extract.iter().copied().chain(own.iter().copied()).collect();
+    let all: Vec<_> = paused.iter().copied().chain(rich.iter().copied()).collect();
+    ClaimPairs {
+        extract,
+        own,
+        paused,
+        all,
+    }
+}
+
 async fn claim_attempts(
     context: &JobContext,
     state: &LibraryState,
@@ -490,60 +554,90 @@ async fn claim_attempts(
 ) -> Result<()> {
     // A job no write changed, or one just claimed, is not claimed again in this tick.
     let mut skipped = Vec::new();
-    let own = converted_pairs(&[]);
-    let all = converted_pairs(&state.settings().preview_kinds);
+    let sets = claim_pairs(state);
+    if sets.all.is_empty() {
+        return Ok(());
+    }
     // One job the server converts itself goes first, so a backlog for the renderer doesn't hold it up.
-    let mut own_first = all.len() > own.len();
+    let mut own_first = !sets.own.is_empty() && sets.all.len() > sets.paused.len();
     let places = state.settings().core.previews_at_once.get();
     while attempts.len() < places && !context.is_stopping() {
         let paused = outage.lock().await.paused(Instant::now());
-        // With nothing running there are places to spare, and an idle tick asks only once.
         let own_turn = own_first && !attempts.is_empty();
-        let pairs = if paused || own_turn { &own } else { &all };
+        let pairs = if own_turn {
+            &sets.own
+        } else if paused {
+            &sets.paused
+        } else {
+            &sets.all
+        };
         let claimed = context
             .step(
                 state.run_write(async |write| claim(write, &streams.root, (pairs, &skipped)).await),
             )
             .await?;
         match claimed {
-            None if own_turn && !paused => own_first = false,
+            None if own_turn => own_first = false,
             None => break,
             Some(Claimed::Exhausted(job)) => {
-                let changed = context
-                    .step(
-                        state.run_write(async |write| fail_job(write, &job, Failing::Lapsed).await),
-                    )
-                    .await?;
-                if !changed {
+                if !settle_exhausted(context, state, streams, &job).await? {
                     skipped.push(job.id);
                 }
             }
             Some(Claimed::Attempt(job, id, location, grant)) => {
                 skipped.push(job.id);
                 let pair = (job.file_kind.as_str(), job.rendition_kind.as_str());
-                let probe = if own.contains(&pair) {
+                let probe = if sets.own.contains(&pair) {
                     own_first = false;
+                    None
+                } else if sets.extract.contains(&pair) {
                     None
                 } else {
                     outage.lock().await.claimed(Instant::now())
                 };
-                let attempt = Attempt {
-                    context: context.clone(),
-                    state: state.clone(),
-                    streams: streams.clone(),
-                    job,
-                    id,
-                    location,
-                    grant,
-                    outage: outage.clone(),
-                    probe,
-                    called: AtomicBool::new(false),
-                };
-                attempts.spawn(attempt.run());
+                spawn_attempt(attempts, (context, state, streams, outage), (job, id, location, grant), probe);
             }
         }
     }
     Ok(())
+}
+
+fn spawn_attempt(
+    attempts: &mut JoinSet<()>,
+    (context, state, streams, outage): (&JobContext, &LibraryState, &FileStreams, &Arc<Mutex<Outage>>),
+    (job, id, location, grant): (render_job::Model, Uuid, Location, Secret<String>),
+    probe: Option<u64>,
+) {
+    attempts.spawn(
+        Attempt {
+            context: context.clone(),
+            state: state.clone(),
+            streams: streams.clone(),
+            job,
+            id,
+            location,
+            grant,
+            outage: outage.clone(),
+            probe,
+            called: AtomicBool::new(false),
+        }
+        .run(),
+    );
+}
+
+async fn settle_exhausted(
+    context: &JobContext,
+    state: &LibraryState,
+    streams: &FileStreams,
+    job: &render_job::Model,
+) -> Result<bool> {
+    if job.rendition_kind == rendition_name(RenditionKind::Extract) {
+        extract::fail_lapsed(context, state, streams, job).await
+    } else {
+        context
+            .step(state.run_write(async |write| fail_job(write, job, Failing::Lapsed).await))
+            .await
+    }
 }
 
 async fn claim(

@@ -206,7 +206,7 @@ impl ServerConfig {
             &provider_timeout,
             &mut group.group("capacity"),
         );
-        let (mut core, event_poll) = self.check_core(group, write_time.value, &http);
+        let (mut core, event_poll) = self.check_core(group, write_time.value, request_timeout.value, &http);
         let live = self.check_live(group, &write_time, &event_poll);
         let emails = self.check_emails(group);
         let mut identity = self.check_identity(group, &http, &storage);
@@ -297,6 +297,7 @@ impl ServerConfig {
         &self,
         group: &mut Group<'_>,
         write_time: Duration,
+        request_timeout: Duration,
         http: &HttpSettings,
     ) -> (lorebay_core::Settings, Checked<Duration>) {
         let mut core = self.core.check(&mut group.group("core"));
@@ -304,6 +305,7 @@ impl ServerConfig {
         core.requests = self.requests.check(&mut group.group("requests"));
         core.write_time = write_time;
         core.quick_request_timeout = http.quick_request_timeout;
+        core.report_wait = Duration::from_secs(25).min(request_timeout.saturating_mul(5) / 6);
         core.pages = http.limits.pages;
         let event_poll = self
             .capacity

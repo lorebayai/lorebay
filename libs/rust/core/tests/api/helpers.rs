@@ -562,6 +562,7 @@ pub struct Gates {
     pub decision_pages: lorebay_core::DecisionPages,
     pub clock: Option<Arc<dyn lorebay_types::Clock>>,
     pub task_timers: Option<lorebay_core::TaskSettings>,
+    pub report_wait: Option<Duration>,
     pub request_reminder: Option<Duration>,
     pub changes_kept: Option<Duration>,
     pub empty_commit_delay: Option<Duration>,
@@ -1549,6 +1550,9 @@ fn test_settings(gates: &mut Gates) -> LibrarySettings {
     }
     if let Some(kept) = gates.changes_kept.take() {
         core.changes_kept = kept;
+    }
+    if let Some(report_wait) = gates.report_wait.take() {
+        core.report_wait = report_wait;
     }
     let mut surfaces = HashSet::from([
         lorebay_core::SHORT_LINKS_SURFACE,

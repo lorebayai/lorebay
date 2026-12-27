@@ -142,7 +142,7 @@ impl TryFrom<AgentFileStore> for StoreAnswer {
             declared_size: store.declared_size,
             received: store.received,
             upload: store.upload,
-            state: "open",
+            state: store.state,
             expires_at: api_time(store.expires_at)?,
         })
     }
@@ -394,18 +394,20 @@ async fn complete_start<S: WebApiState>(
         space: &store.space_id,
         file: &store.file_id,
     };
-    put_agent_file_part(
-        state.library(),
-        state.file_streams(),
-        caller,
-        StorePart {
-            at: at.clone(),
-            store: &store.id,
-            offset: 0,
-        },
-        stream::iter([Ok(content.into())]).boxed(),
-    )
-    .await?;
+    if store.received < store.declared_size {
+        put_agent_file_part(
+            state.library(),
+            state.file_streams(),
+            caller,
+            StorePart {
+                at: at.clone(),
+                store: &store.id,
+                offset: 0,
+            },
+            stream::iter([Ok(content.into())]).boxed(),
+        )
+        .await?;
+    }
     let file = report_agent_file(
         state.library(),
         state.file_streams(),

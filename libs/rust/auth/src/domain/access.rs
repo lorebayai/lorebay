@@ -1,10 +1,12 @@
 use std::cmp::Ordering;
+use std::time::Duration;
 
 use chrono::{DateTime, FixedOffset, Utc};
 use lorebay_core::{
-    AgentIdentity, Caller, CallerError, OrgRole, Person, RequestAudience, ServerWords, SpaceRole,
-    Tenant, TenantError, TenantKind, lock_tenant_for_write, namespace_name, person_by_id,
-    person_matches_identity, require_live_tenant, tenants_by_id,
+    ActorChannel, AgentIdentity, Caller, CallerError, OrgRole, Person, PersonSignInLookup,
+    RequestAudience, ServerWords, SpaceRole, Tenant, TenantError, TenantKind,
+    lock_tenant_for_write, namespace_name, person_by_id, person_matches_identity,
+    require_live_tenant, tenants_by_id,
 };
 use lorebay_storage::{ErasureCause, Scope, ScopeKind, covering_tombstones};
 use lorebay_types::{Clock, unix_millis};
@@ -19,12 +21,16 @@ use super::agent_ending::{ORG_DELETED_SENTENCE, sign_in_ended_sentence};
 use super::agents::holds_current_refresh;
 use super::caller::VerifiedCaller;
 use super::named_agents::{NamedAgentError, identity, live_agent_in_connection};
-use super::person_sign_in::Identity;
+use super::person_sign_in::{Identity, cli_sign_in_is_live};
 use super::personal_context::is_personal_tool;
+use super::session::session_is_live;
 use super::token::{Claims, TokenKind};
+use crate::Settings;
 use crate::domain::stored::{require_stored_id, stored_id, stored_time, wire_time};
 use crate::entity::{account_person, agent, agent_sign_in};
 use crate::repository::agent_sign_in::AgentSignInRepository;
+use crate::repository::person_sign_in::PersonSignInRepository;
+use crate::repository::session::SessionRepository;
 use crate::repository::{account::AccountRepository, account_person::AccountPersonRepository};
 use crate::{AgentSignInTimers, QualifyingSignIn};
 
@@ -579,6 +585,247 @@ pub(crate) async fn signed_in_agent(
     let named = live_sign_in_agent(transaction, &caller, &row, (clock, timers, words)).await?;
     caller.agent = Some(identity(&named));
     Ok(caller)
+}
+
+/// Reads the person caller under `lookup` without locking rows, for pre-settlement reconstruction.
+pub(crate) async fn signed_in_person(
+    transaction: &DatabaseTransaction,
+    lookup: PersonSignInLookup,
+    clock: &dyn Clock,
+    limits: &Settings,
+) -> Result<Option<Caller>, AccessError> {
+    let Some((account_id, mut caller)) = person_authority(transaction, lookup, false).await? else {
+        return Ok(None);
+    };
+    let Some((sign_in, device)) =
+        person_sign_in_state(transaction, account_id, lookup, (clock, limits), false).await?
+    else {
+        return Ok(None);
+    };
+    let mut person_caller = match sign_in {
+        PersonSignIn::Session(id) => PersonCaller::builder()
+            .tenant_id(caller.tenant_id)
+            .account_id(account_id.to_string())
+            .person_id(caller.person_id)
+            .tenant_kind(caller.tenant_kind)
+            .org_role(caller.org_role)
+            .sign_in(PersonSignIn::Session(id))
+            .channel(lookup.channel)
+            .build(),
+        PersonSignIn::Cli(id) => PersonCaller::builder()
+            .tenant_id(caller.tenant_id)
+            .account_id(account_id.to_string())
+            .person_id(caller.person_id)
+            .tenant_kind(caller.tenant_kind)
+            .org_role(caller.org_role)
+            .sign_in(PersonSignIn::Cli(id))
+            .sign_in_device(device)
+            .channel(lookup.channel)
+            .build(),
+    };
+    person_caller.channel = lookup.channel;
+    caller = VerifiedCaller::Person(person_caller).library_caller();
+    caller.channel = lookup.channel;
+    Ok(Some(caller))
+}
+
+/// Locks and validates the person's account, tenant, and link in global lock order before Host Entitlements.
+pub(crate) async fn lock_person_authority(
+    transaction: &DatabaseTransaction,
+    lookup: PersonSignInLookup,
+) -> Result<Option<Caller>, AccessError> {
+    Ok(person_authority(transaction, lookup, true)
+        .await?
+        .map(|(_, caller)| caller))
+}
+
+/// Locks and validates the person's browser session or CLI sign-in after Host Entitlements.
+pub(crate) async fn lock_person_sign_in(
+    transaction: &DatabaseTransaction,
+    account_id: Uuid,
+    lookup: PersonSignInLookup,
+    clock: &dyn Clock,
+    limits: &Settings,
+) -> Result<Option<Option<String>>, AccessError> {
+    Ok(
+        person_sign_in_state(transaction, account_id, lookup, (clock, limits), true)
+            .await?
+            .map(|(_, device)| device),
+    )
+}
+
+async fn person_authority(
+    transaction: &DatabaseTransaction,
+    lookup: PersonSignInLookup,
+    locked: bool,
+) -> Result<Option<(Uuid, Caller)>, AccessError> {
+    if matches!(
+        lookup.channel,
+        Some(ActorChannel::WebApi | ActorChannel::Mcp)
+    ) {
+        return Ok(None);
+    }
+    let Some(initial) = AccountPersonRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_person(lookup.tenant_id, lookup.person)
+        .await?
+    else {
+        return Ok(None);
+    };
+    let account_id = initial.account_id;
+    let accounts = AccountRepository::builder().connection(transaction).build();
+    let account = if locked {
+        accounts.lock_share(account_id).await?
+    } else {
+        accounts.by_id(account_id).await?
+    };
+    if account.is_none() {
+        return Ok(None);
+    }
+    refuse_inactive_account(transaction, account_id).await?;
+    let tenant = lookup.tenant_id.to_string();
+    let kind = tenant_kind(transaction, &tenant).await?;
+    let Some(link) = person_authority_link(transaction, account_id, &tenant, locked).await? else {
+        return Ok(None);
+    };
+    let org_role = link_org_role(&link, kind)?;
+    let Some(linked) = active_linked_person(transaction, &tenant, Some(link)).await? else {
+        return Ok(None);
+    };
+    if linked.id != lookup.person.to_string() {
+        return Ok(None);
+    }
+    let person_caller = PersonCaller::builder()
+        .tenant_id(tenant)
+        .account_id(account_id.to_string())
+        .person_id(linked.id)
+        .tenant_kind(kind)
+        .org_role(org_role)
+        .sign_in(PersonSignIn::Session(lookup.sign_in.to_string()))
+        .channel(lookup.channel)
+        .build();
+    let mut caller = VerifiedCaller::Person(person_caller).library_caller();
+    caller.channel = lookup.channel;
+    Ok(Some((account_id, caller)))
+}
+
+async fn person_authority_link(
+    transaction: &DatabaseTransaction,
+    account_id: Uuid,
+    tenant: &str,
+    locked: bool,
+) -> Result<Option<account_person::Model>, AccessError> {
+    if locked {
+        lock_tenant_for_write(transaction, tenant).await?;
+        Ok(AccountPersonRepository::builder()
+            .connection(transaction)
+            .build()
+            .lock_share(account_id, require_stored_id(tenant)?)
+            .await?)
+    } else {
+        Ok(person_link(transaction, account_id, tenant).await?)
+    }
+}
+
+async fn person_sign_in_state(
+    transaction: &DatabaseTransaction,
+    account_id: Uuid,
+    lookup: PersonSignInLookup,
+    (clock, limits): (&dyn Clock, &Settings),
+    locked: bool,
+) -> Result<Option<(PersonSignIn, Option<String>)>, AccessError> {
+    let now = unix_millis(clock.now()).map_err(anyhow::Error::from)?;
+    match lookup.channel {
+        Some(ActorChannel::WebApi | ActorChannel::Mcp) => Ok(None),
+        Some(ActorChannel::Web) => {
+            let live = browser_session_live(
+                transaction,
+                account_id,
+                lookup.sign_in,
+                (now, limits.browser_idle),
+                locked,
+            )
+            .await?;
+            Ok(live.then(|| (PersonSignIn::Session(lookup.sign_in.to_string()), None)))
+        }
+        Some(ActorChannel::Cli) => {
+            let device = cli_sign_in_device(
+                transaction,
+                account_id,
+                lookup,
+                (now, limits.cli_idle),
+                locked,
+            )
+            .await?;
+            Ok(device.map(|name| (PersonSignIn::Cli(lookup.sign_in.to_string()), Some(name))))
+        }
+        None => {
+            let sessions = SessionRepository::builder().connection(transaction).build();
+            let session = if locked {
+                sessions.lock_for_no_key_update(lookup.sign_in).await?
+            } else {
+                sessions.by_id(lookup.sign_in).await?
+            };
+            if let Some(row) = session {
+                let live =
+                    row.account_id == account_id && session_is_live(&row, now, limits.browser_idle)?;
+                return Ok(live.then(|| (PersonSignIn::Session(lookup.sign_in.to_string()), None)));
+            }
+            let device = cli_sign_in_device(
+                transaction,
+                account_id,
+                lookup,
+                (now, limits.cli_idle),
+                locked,
+            )
+            .await?;
+            Ok(device.map(|name| (PersonSignIn::Cli(lookup.sign_in.to_string()), Some(name))))
+        }
+    }
+}
+
+async fn browser_session_live(
+    transaction: &DatabaseTransaction,
+    account_id: Uuid,
+    sign_in: Uuid,
+    (now, browser_idle): (i64, Duration),
+    locked: bool,
+) -> Result<bool, AccessError> {
+    let sessions = SessionRepository::builder().connection(transaction).build();
+    let Some(row) = (if locked {
+        sessions.lock_for_no_key_update(sign_in).await?
+    } else {
+        sessions.by_id(sign_in).await?
+    }) else {
+        return Ok(false);
+    };
+    Ok(row.account_id == account_id && session_is_live(&row, now, browser_idle)?)
+}
+
+async fn cli_sign_in_device(
+    transaction: &DatabaseTransaction,
+    account_id: Uuid,
+    lookup: PersonSignInLookup,
+    (now, cli_idle): (i64, Duration),
+    locked: bool,
+) -> Result<Option<String>, AccessError> {
+    let sign_ins = PersonSignInRepository::builder()
+        .connection(transaction)
+        .build();
+    let row = if locked {
+        sign_ins.lock_for_no_key_update(lookup.sign_in).await?
+    } else {
+        sign_ins.read_by_id(lookup.sign_in).await?
+    };
+    Ok(row
+        .filter(|row| {
+            row.account_id == account_id
+                && row.tenant_id == lookup.tenant_id
+                && row.person_id == lookup.person
+                && cli_sign_in_is_live(row, now, cli_idle)
+        })
+        .map(|row| row.device_name))
 }
 
 /// Reads the caller's active account link and org role inside a transaction without locking.

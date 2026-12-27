@@ -29,6 +29,7 @@ mod preview_grants;
 mod previews;
 mod previews_live;
 mod previews_media;
+mod previews_office;
 mod previews_renderer;
 mod previews_route;
 mod previews_tab;
