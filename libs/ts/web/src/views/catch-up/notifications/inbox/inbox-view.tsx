@@ -1372,9 +1372,28 @@ function InboxContent(projection: InboxViewProps) {
   const listView = paneRecordId
     ? { ...view, errors: { ...view.errors, [paneRecordId]: undefined } }
     : view;
+  const newForYou =
+    view.newWork?.some(({ id }) => view.unread.has(id)) ||
+    (view.newWorkOlder !== undefined && view.newWorkOlder !== "done");
+  // Only a message about the whole tab centers the page; anything else keeps its layout.
+  const emptyPage =
+    !loading &&
+    !listError &&
+    !hasFilters &&
+    !view.count &&
+    !currentId &&
+    (tab === "all"
+      ? !allRows.length
+      : !rows.length &&
+        !also.length &&
+        !resolved.length &&
+        !newForYou &&
+        (view.emptyCard
+          ? view.emptyCardSaysNothingWaiting
+          : !(view.hasBanner ?? Boolean(view.inboxBanner))));
   const title = (
     <div className={css.titleWrap}>
-      <div className={css.titleLine}>
+      <div className={css.titleLine} data-empty={emptyPage || undefined}>
         <h1 ref={heading} tabIndex={-1}>
           {t("web.catchUp.inbox.title")}
         </h1>
@@ -1461,6 +1480,8 @@ function InboxContent(projection: InboxViewProps) {
         }}
         data-phone={phone || undefined}
         data-framed={Boolean(view.frame) || undefined}
+        data-page-column={emptyPage ? "reading" : "record"}
+        data-empty={emptyPage || undefined}
       >
         {(phone || !view.frame) && title}
         {view.offline ? (

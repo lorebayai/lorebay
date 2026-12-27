@@ -435,6 +435,24 @@ fixed sizes of controls, rows, icons and regions, then the breakpoints.
   edge. Settings uses the frame in [Components](#components).
 - Side gutters are `gutter-phone` below `breakpoint-sm` and `gutter` from it
   up.
+- A page is either a surface that fills its panel (a board, a list with a
+  pane, a canvas) or a column with a maximum width. A column is centered in
+  its panel, and the path, title, content and actions share its edges. The
+  Inbox and Knowledge review keep their list and pane in a centered column
+  too.
+
+  | Page | Maximum width |
+  | --- | --- |
+  | Settings | `settings-layout-page` |
+  | A goal, and its history | `page-column-wide` |
+  | A task | `page-column-record`; with a result, `page-column-wide` |
+  | Knowledge | `page-column-wide` in a space, `page-column-library` otherwise |
+  | Knowledge review | `page-column-library` |
+  | The Knowledge editor | `page-column-editor` |
+  | A linked file | `page-column-link` |
+  | Inbox | `page-column-record` |
+  | Personal updates, and a page outside Settings that is wholly empty | `reading-max` |
+
 - Home opens with a balanced display sentence whose clauses link to the
   request list, goal or changes they describe. The links use ink and a
   quiet underline. Reserve the heading's opening height as answers settle.
@@ -1143,9 +1161,11 @@ here.
   next to its caption and use a PhoneSheet with two columns of files.
 - **Space list rows.** Use the same row edges and fact order within each
   list. Give the title and its reason in two lines on desktop and three on
-  a phone. In Goals, include the owner, health and checks passed. In Tasks,
-  include the agent and state with its age. In Members, include the role
-  and work. Put the remaining facts and actions in the opened record.
+  a phone. In Goals, include the owner, health and checks passed on desktop;
+  on a phone, show the title, what happened last and health, leaving the
+  owner and checks in the opened record. In Tasks, include the agent and
+  state with its age. In Members, include the role and work. Put the
+  remaining facts and actions in the opened record.
 - **Tasks board.** Use Kanban at 52.5rem of sheet width before opening a
   record. Use Shelves below that width and on phones. In the phone header,
   place the view choices on their own full-width row below the title and
@@ -2165,8 +2185,14 @@ here.
   the shell's content on every page.
 - **Empty lists and list errors.** Keep the page title and tabs. Center the
   112px seal, a `headline-md` title, one sentence and a primary action, if
-  available, under the line. On first use with a Sample preview, show the
-  labeled preview, one sentence and one secondary action, left-aligned.
+  available, under the line. When the whole page or tab is empty, center its
+  title, tabs or filters on the same line, in a `reading-max` column, or in
+  the `settings-layout-page` column in Settings; Older and Earlier stand
+  under the words they belong to, and on a phone buttons take the full
+  width. The normal layout returns as soon as something arrives, without a
+  transition. A list error keeps the normal layout. On
+  first use with a Sample preview, show the labeled preview, one sentence
+  and one secondary action, left-aligned.
   In a dashboard widget, keep the heading and show a muted line with an icon
   or a Spot. If filters hide the results, keep the filters visible and show
   one line with a Clear button at the head of the list.
@@ -3623,6 +3649,11 @@ components:
   settings-layout: {height: 680px}
   settings-layout-sidebar: {width: 232px}
   settings-layout-page: {width: 800px}
+  page-column-record: {width: 1120px}
+  page-column-wide: {width: 1280px}
+  page-column-library: {width: 1640px}
+  page-column-link: {width: 53rem}
+  page-column-editor: {width: 48rem}
   settings-layout-icon: {size: 14px}
   settings-phone-layout-icon: {size: 18px}
   settings-phone-row: {height: 50px}

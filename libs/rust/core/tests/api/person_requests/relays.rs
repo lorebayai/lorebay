@@ -64,7 +64,7 @@ fn relay_state_with(fixture: &Fixture, mut gates: Gates, posts: bool) -> (Librar
     (state, agent)
 }
 
-pub(super) async fn decline(state: &LibraryState, caller: &Caller, space: &str, request: &str) {
+pub(crate) async fn decline(state: &LibraryState, caller: &Caller, space: &str, request: &str) {
     let current = read_person_request(state, caller, space, request)
         .await
         .unwrap();

@@ -88,6 +88,25 @@
   min-block-size: var(--space-2xl);
 }
 
+.page[data-empty] .header {
+  flex-flow: column nowrap;
+  align-items: center;
+  text-align: center;
+}
+
+.page[data-empty] .header > * {
+  flex: none;
+  max-inline-size: 100%;
+}
+
+.page[data-empty] .tools {
+  justify-content: center;
+}
+
+.page[data-empty] .readingActions {
+  margin-inline-start: 0;
+}
+
 .columns {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
