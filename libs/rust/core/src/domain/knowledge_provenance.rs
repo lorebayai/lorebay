@@ -271,17 +271,34 @@ impl Lookups {
             let agent = agent.map_or("an agent", String::as_str);
             return Some(worded(DecisionChannel::relayed(relay, agent)));
         }
-        // A request keeps only its last answer's channel, which speaks for a lone change.
-        let changes = self
-            .proposals
-            .iter()
-            .filter(|row| row.request_id == request.id)
-            .count();
-        if request.status != "resolved" || changes != 1 {
-            return None;
-        }
-        match request.decided_channel.as_deref()? {
-            "web" | "step_up" => Some(worded(DecisionChannel::of_request(request))),
+        let applied = self.applied(request.id, source);
+        let stored = applied.first().and_then(|first| {
+            let channel = first.decided_channel.as_deref()?;
+            let same = applied.iter().all(|row| {
+                row.decided_channel.as_deref() == Some(channel)
+                    && row.decided_tool == first.decided_tool
+            });
+            same.then_some((channel, first.decided_tool.as_deref()))
+        });
+        let (channel, tool) = if let Some(stored) = stored {
+            stored
+        } else {
+            // Earlier rows only kept the request's last answer channel, which speaks for a lone change.
+            let changes = self
+                .proposals
+                .iter()
+                .filter(|row| row.request_id == request.id)
+                .count();
+            if request.status != "resolved" || changes != 1 {
+                return None;
+            }
+            (
+                request.decided_channel.as_deref()?,
+                request.decided_tool.as_deref(),
+            )
+        };
+        match channel {
+            "web" | "step_up" => Some(worded(DecisionChannel::stored(Some(channel), None, tool))),
             // Knowledge names no computer.
             "cli" => Some((
                 "on the CLI".to_owned(),

@@ -51,9 +51,12 @@ export function QuestionDetails({
                     })}
                 </li>
               ))}
-              <li>{t("web.tasks.taskPage.writeAnAnswer")}</li>
+              {!ask.optionOnly && (
+                <li>{t("web.tasks.taskPage.writeAnAnswer")}</li>
+              )}
             </ul>
           ) : null}
+          {ask.note && <span dir="auto">{ask.note}</span>}
           {ask.meanwhile && (
             <span>
               {t.rich("web.tasks.taskPage.meanwhileQuote", {
