@@ -1,18 +1,77 @@
-import type { Page } from "@playwright/test";
+import type { Page, Request } from "@playwright/test";
 
 import { at } from "../address";
 import { expect, test, type Session } from "../fixtures";
 import {
+  agentNeeds,
   cliRecord,
+  joinSpace,
   needsWithRefusals,
   personAt,
   signInNeeds,
   spaceWith,
+  toolRecord,
+  toolWrite,
 } from "../flows";
+import type { Agent } from "../mcp";
 import { expectLinkNotice } from "../pages/notices";
+import { TaskPage } from "../pages/tasks";
 
 async function archiveSpace(owner: Session, spaceId: string) {
   cliRecord(await owner.cli.run("space", "archive", spaceId, "--yes"));
+}
+
+async function finishTask(agent: Agent, spaceId: string) {
+  const { task_id, key } = toolRecord<{ task_id: string; key: string }>(
+    await toolWrite(agent, "start_task", {
+      space_id: spaceId,
+      title: "Move the guides",
+    }),
+  );
+  toolRecord(
+    await toolWrite(agent, "finish_task", {
+      task_id,
+      state: "done",
+      result: { headline: "Moved the guides." },
+    }),
+  );
+  return key;
+}
+
+async function liveStreamInterruption(page: Page) {
+  const { promise: paused, resolve } = Promise.withResolvers<undefined>();
+  let interrupted = false;
+  // Keep the page's other reads online while EventSource reconnects.
+  await page.addInitScript(() => {
+    const Source = window.EventSource;
+    window.EventSource = class extends Source {
+      constructor(url: string | URL, options?: EventSourceInit) {
+        super(url, options);
+        window.addEventListener("drop-live-stream", () => {
+          if (this.readyState === Source.OPEN)
+            this.dispatchEvent(new Event("error"));
+        });
+      }
+    };
+  });
+  await page.route("**/web/live?*", async (route) => {
+    if (interrupted) await paused;
+    const url = new URL(route.request().url());
+    // A replay at startup can queue a refresh before the interruption.
+    url.searchParams.delete("read_ms_ago");
+    await route.continue({ url: url.href });
+  });
+  return {
+    async disconnect() {
+      interrupted = true;
+      await page.evaluate(() => {
+        window.dispatchEvent(new Event("drop-live-stream"));
+      });
+    },
+    reconnect() {
+      resolve(undefined);
+    },
+  };
 }
 
 async function expectSpaceSections(page: Page, settings: boolean) {
@@ -201,4 +260,62 @@ test("web/spaces/spaces: Read Members and restore the space from its archive ban
     .click();
   await expect(archived).toHaveCount(0);
   await expect(addPeople).toBeVisible();
+});
+
+test("web/spaces/spaces: See a space restored while its task history was disconnected", async ({
+  target,
+  discovery,
+  page,
+  signIn,
+  connect,
+  openContext,
+}) => {
+  const org = await target.makeOrg(1);
+  if (
+    !(await needsWithRefusals(
+      { discovery, page, org },
+      ...signInNeeds,
+      ...agentNeeds,
+      "surface.web_api",
+      "surface.space_settings",
+      "surface.live",
+      "surface.live_view",
+    ))
+  )
+    return;
+
+  const person = personAt(org, 0);
+  const owner = await signIn(org, person);
+  const space = await spaceWith(owner, "Transfer notes");
+  const agent = await connect(org, person, "Migration guide");
+  await joinSpace(owner, agent, space, "Migration guide");
+  const key = await finishTask(agent, space.id);
+  await archiveSpace(owner, space.id);
+
+  const context = await openContext(await owner.page.context().storageState());
+  const history = await context.newPage();
+  const live = await liveStreamInterruption(history);
+  const task = new TaskPage(history, org.web ?? discovery.bases.web);
+  const restore = history.getByRole("button", { name: /^Restore$/u });
+  const archived = history.getByText(/^Archived by /u);
+  const forTask = (request: Request) =>
+    request.resourceType() === "eventsource" &&
+    new URL(request.url()).searchParams.get("live_view") === key;
+  const streamOpens = () =>
+    history.waitForResponse((reply) => reply.ok() && forTask(reply.request()));
+  const opened = streamOpens();
+  await task.openLive(org.slug, space.slug, key);
+  await opened;
+  await expect(archived).toBeVisible();
+  await expect(restore).toBeVisible();
+  const loadedAt = await history.evaluate(() => performance.timeOrigin);
+  await live.disconnect();
+  cliRecord(await owner.cli.run("space", "restore", space.id));
+  const reconnected = streamOpens();
+  live.reconnect();
+  await reconnected;
+  await expect(archived).toHaveCount(0, { timeout: 30_000 });
+  await expect(restore).toHaveCount(0);
+  await task.expectTitle("Move the guides");
+  expect(await history.evaluate(() => performance.timeOrigin)).toBe(loadedAt);
 });
