@@ -39,8 +39,6 @@ import { spaceFileHref } from "./files-data";
 import { useRecordPin } from "./use-record-pin";
 import {
   CHAPTER,
-  collectEvidenceTombstones,
-  confirmedPublishedVersion,
   decided,
   isReview,
   liveTask,
@@ -48,7 +46,6 @@ import {
   projectLiveScene,
   requestWording,
   waitingItem,
-  type EvidenceTombstoneNotice,
 } from "./task-live-projection";
 import { LiveRequest } from "./task-live-request";
 import {
@@ -406,46 +403,6 @@ export function TaskLiveClient({
           ? "offline"
           : "loading";
   const people = snapshot?.people;
-  const liveTaskValue = useMemo(() => liveTask(detail, index), [detail, index]);
-  const publishedVersion = confirmedPublishedVersion(
-    detail,
-    index,
-    liveTaskValue,
-  );
-  const noticeScope =
-    publishedVersion === undefined
-      ? undefined
-      : `${detail.task_id}:${String(publishedVersion)}`;
-  const [retained, setRetained] = useState<{
-    scope: string | undefined;
-    notices: ReadonlyMap<string, EvidenceTombstoneNotice>;
-  }>({ scope: undefined, notices: new Map() });
-  const loadedRows = useMemo(
-    () => [...(index?.objects ?? []), ...(opened?.objects ?? [])],
-    [index, opened],
-  );
-  const baseNotices =
-    retained.scope === noticeScope ? retained.notices : undefined;
-  const mergedNotices = useMemo(
-    () =>
-      publishedVersion === undefined
-        ? new Map<string, EvidenceTombstoneNotice>()
-        : collectEvidenceTombstones(loadedRows, publishedVersion, baseNotices),
-    [loadedRows, publishedVersion, baseNotices],
-  );
-  const sameNotices =
-    retained.scope === noticeScope &&
-    retained.notices.size === mergedNotices.size &&
-    [...mergedNotices.entries()].every(([key, value]) => {
-      const prev = retained.notices.get(key);
-      return (
-        prev?.fileKey === value.fileKey &&
-        JSON.stringify(prev?.tombstone) === JSON.stringify(value.tombstone)
-      );
-    });
-  if (!sameNotices) {
-    setRetained({ scope: noticeScope, notices: mergedNotices });
-  }
   const live = useMemo(() => {
     return projectLiveScene({
       t,
@@ -483,7 +440,6 @@ export function TaskLiveClient({
           version,
         ).href,
       fileHref: links.file,
-      retainedNotices: mergedNotices,
     });
   }, [
     t,
@@ -499,7 +455,6 @@ export function TaskLiveClient({
     reader,
     clock,
     links,
-    mergedNotices,
   ]);
   const offline = snapshot?.status === "offline";
   const shown = offline

@@ -435,85 +435,6 @@ function checkKey(version: number | undefined, item: string | undefined) {
   return `${String(version)}:${item ?? ""}`;
 }
 
-export interface EvidenceTombstoneNotice {
-  tombstone: NonNullable<
-    NonNullable<TaskDetail["result"]>["verified"][number]["evidence_tombstone"]
-  >;
-  fileKey?: string;
-}
-
-function isErasedNotice(notice: EvidenceTombstoneNotice): boolean {
-  return notice.tombstone.tombstone_code === "file_gone.erased";
-}
-
-/** Collects check evidence tombstones for a published result version, keeping erasure over weaker causes. */
-export function collectEvidenceTombstones(
-  rows: readonly OutlineObject[],
-  testedVersion: number | undefined,
-  previous?: ReadonlyMap<string, EvidenceTombstoneNotice>,
-): Map<string, EvidenceTombstoneNotice> {
-  const notices = new Map(previous);
-  if (testedVersion === undefined) return notices;
-  for (const row of rows) {
-    if (
-      row.kind !== "verification" ||
-      row.result_version !== testedVersion ||
-      !row.record.evidence_tombstone
-    ) {
-      continue;
-    }
-    const key = checkKey(row.result_version, row.record.key);
-    const next: EvidenceTombstoneNotice = {
-      tombstone: row.record.evidence_tombstone,
-      fileKey: row.record.evidence_file_key,
-    };
-    const existing = notices.get(key);
-    if (existing && isErasedNotice(existing) && !isErasedNotice(next)) {
-      continue;
-    }
-    notices.set(key, next);
-  }
-  return notices;
-}
-
-/** Returns the published result version confirmed to back `detail.result`, or undefined when a draft may exist. */
-export function confirmedPublishedVersion(
-  detail: TaskDetail,
-  index: Outline | null,
-  task: TaskDetail,
-): number | undefined {
-  // `detail.result` may hold a version-0 draft when `detail.state` is not `done`.
-  // Failed and canceled tasks fall back to `result_version` only when the header confirms no draft.
-  const confirmed =
-    detail.result_version > 0 &&
-    detail.attempt === task.attempt &&
-    ((detail.state === "done" &&
-      task.state === "done" &&
-      !index?.header?.draft) ||
-      ((detail.state === "failed" || detail.state === "canceled") &&
-        detail.state === task.state &&
-        index?.header?.draft === null));
-  return confirmed ? detail.result_version : undefined;
-}
-
-/** Applies tombstones from loaded outline verification records to published checks. */
-function mergedVerified(
-  verified: NonNullable<TaskDetail["result"]>["verified"],
-  notices: ReadonlyMap<string, EvidenceTombstoneNotice>,
-  testedVersion: number | undefined,
-) {
-  if (testedVersion === undefined || notices.size === 0) return verified;
-  return verified.map((item) => {
-    const fresh = notices.get(checkKey(testedVersion, item.key));
-    if (!fresh) return item;
-    return {
-      ...item,
-      evidence_file_key: fresh.fileKey ?? item.evidence_file_key,
-      evidence_tombstone: fresh.tombstone,
-    };
-  });
-}
-
 function savedDeliverableVersions(
   result: TaskDetail["result"],
 ): Map<string, number> {
@@ -838,7 +759,6 @@ export function projectLiveScene({
   requestHref,
   download,
   fileHref,
-  retainedNotices,
 }: {
   t: Translate;
   detail: TaskDetail;
@@ -855,10 +775,20 @@ export function projectLiveScene({
   requestHref: (key: string) => string | undefined;
   download: FileSource["download"];
   fileHref: FileSource["fileHref"];
-  retainedNotices?: ReadonlyMap<string, EvidenceTombstoneNotice>;
 }): TaskLiveScene {
   const task = liveTask(detail, index);
-  const testedVersion = confirmedPublishedVersion(detail, index, task);
+  // `detail.result` may hold a version-0 draft when `detail.state` is not `done`.
+  // Failed and canceled tasks fall back to `result_version` only when the header confirms no draft.
+  const confirmedPublished =
+    detail.result_version > 0 &&
+    detail.attempt === task.attempt &&
+    ((detail.state === "done" &&
+      task.state === "done" &&
+      !index?.header?.draft) ||
+      ((detail.state === "failed" || detail.state === "canceled") &&
+        detail.state === task.state &&
+        index?.header?.draft === null));
+  const testedVersion = confirmedPublished ? detail.result_version : undefined;
   const agent = liveAgent(t, task, reader);
   const chapters = sceneChapters(
     t,
@@ -922,16 +852,11 @@ export function projectLiveScene({
     steps: steps ? { done: steps.done, total: steps.of } : undefined,
     tested: task.result
       ? (() => {
-          const notices = collectEvidenceTombstones(
-            loadedRows,
-            testedVersion,
-            retainedNotices,
-          );
           const versions = savedDeliverableVersions(task.result);
           return projectTested(
             t,
             reader,
-            mergedVerified(task.result.verified, notices, testedVersion),
+            task.result.verified,
             agent.name,
             clock,
             agent.harness,

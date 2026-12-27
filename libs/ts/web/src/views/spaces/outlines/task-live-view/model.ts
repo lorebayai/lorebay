@@ -462,15 +462,10 @@ export function evidenceFile(
   test: Tested | undefined,
   id: string | undefined,
 ): TaskLiveFile | undefined {
-  if (!id || test?.evidenceTombstone) return undefined;
-  const file = files.get(id);
-  if (!file) return undefined;
-  if (
-    test?.evidenceVersion !== undefined &&
-    file.version !== test.evidenceVersion
-  ) {
+  if (!id || test?.evidenceTombstone || test?.evidenceVersion === undefined)
     return undefined;
-  }
+  const file = files.get(id);
+  if (!file || file.version !== test.evidenceVersion) return undefined;
   return file;
 }
 
