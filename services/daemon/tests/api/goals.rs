@@ -1643,3 +1643,43 @@ async fn released_pursuit_returns_catalog_reason_after_sponsor_becomes_viewer() 
     );
     server.stop().await;
 }
+
+#[tokio::test]
+async fn finding_keeps_stored_unit_after_limit_is_lowered() {
+    let (server, person, agent) = setup().await;
+    let unit = "x".repeat(32);
+    let mut terms = input();
+    terms["checks"] = json!([{"kind":"target", "target": {
+        "name":"Latency", "unit":unit, "direction":"at_most", "baseline":180.0, "target":120.0
+    }}]);
+    let response = request(&server, &person, Method::POST, GOALS, terms).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let goal: Value = response.json().await.unwrap();
+    call(
+        &server,
+        &agent,
+        "pursue_goal",
+        json!({"goal_id":goal["id"]}),
+    )
+    .await;
+    let directory = server.stop().await;
+    let server = Server::restart_configured(directory, |config| {
+        config["texts"]["advanced"]["unit"] = json!(8);
+    })
+    .await;
+    let recorded = call(
+        &server,
+        &agent,
+        "add_finding",
+        json!({
+            "goal_id":goal["id"], "check_id":goal["terms"]["checks"][0]["id"],
+            "reading":{"value":118.0,"unit":unit}, "evidence":"https://ci.example.com/runs/1"
+        }),
+    )
+    .await;
+    assert_eq!(recorded["outcome"], "done", "{recorded}");
+    assert_eq!(recorded["check"]["state"], "claimed_pass");
+    let stored = list_page(&server, &person, &format!("{GOALS}/G-1"), &[]).await;
+    assert_eq!(stored["terms"]["checks"][0]["target"]["unit"], unit);
+    server.stop().await;
+}

@@ -14,7 +14,7 @@ use super::check_state::{
 };
 use super::confirmation::{self, Touched};
 use super::health;
-use super::input::{clean, invalid};
+use super::input::{clean, clean_changed, invalid};
 use super::pursuit::{PursuitTarget, enter, latest_row, named_agents, update_goal};
 use super::verifying::verifies;
 use super::words::{self, Names};
@@ -703,7 +703,7 @@ fn judge_reading(
             message!(messages, "core-validation-failed-goal-reading-finite"),
         ));
     }
-    clean(&mut unit, "reading.unit", limit)?;
+    clean_changed(&mut unit, "reading.unit", limit, Some(expected))?;
     if &unit != expected {
         return Err(GoalError::ReadingUnit {
             check: number,

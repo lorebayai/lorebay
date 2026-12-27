@@ -106,7 +106,7 @@ pub(super) fn add_finding(texts: &TextSettings) -> (ToolName, Tool) {
             "goal_id":{"type":"string"},
             "check_id":{"type":"string"},
             "verdict":{"type":"string","enum":["pass","fail"]},
-            "reading":{"type":"object","properties":{"value":{"type":"number"},"unit":{"type":"string","maxLength":texts.unit}},"required":["value","unit"],"additionalProperties":false},
+            "reading":{"type":"object","properties":{"value":{"type":"number"},"unit":{"type":"string"}},"required":["value","unit"],"additionalProperties":false},
             "evidence":{"type":"string"},
             "wording_version":{"type":"integer","minimum":1}
         }),
@@ -116,7 +116,7 @@ pub(super) fn add_finding(texts: &TextSettings) -> (ToolName, Tool) {
 }
 
 pub(super) fn add_round(texts: &TextSettings) -> (ToolName, Tool) {
-    let reading = json!({"type":"object","properties":{"value":{"type":"number"},"unit":{"type":"string","maxLength":texts.unit}},"required":["value","unit"],"additionalProperties":false});
+    let reading = json!({"type":"object","properties":{"value":{"type":"number"},"unit":{"type":"string"}},"required":["value","unit"],"additionalProperties":false});
     tool(
         ToolName::AddRound,
         "Record one round of pursuit on a goal you pursue, by goal_id, with a headline saying what you do now and optional decisions (dead_ends: one per line, each with its reason after ` · `), found facts, check findings (using check_id), used task results (using task_id and version), and plan_read_back (one-line handover read-back). Returns outcome done with the round id, number and recorded findings.",
