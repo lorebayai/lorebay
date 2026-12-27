@@ -44,6 +44,15 @@
   font: var(--type-label-lg);
 }
 
+.landing[data-empty] {
+  text-align: center;
+}
+
+.landing[data-empty] .inboxUpdates {
+  inline-size: 100%;
+  justify-self: center;
+}
+
 .landing .loadingHeading {
   inline-size: min(65%, 17rem);
   block-size: var(--space-xl);

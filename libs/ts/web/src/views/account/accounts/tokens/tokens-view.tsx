@@ -287,6 +287,9 @@ function TokensBody({
     <div
       className={styles.page}
       data-compact={compact || undefined}
+      data-page-empty={
+        (tokens.length === 0 && terminals.length === 0) || undefined
+      }
       onKeyDown={(event) => {
         if (
           event.key === "Escape" &&

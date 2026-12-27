@@ -74,6 +74,7 @@ pub enum TaskFlagKind {
     /// Working task whose claim lease has lapsed.
     ClaimLapsed,
     /// Working or waiting task left out of its goal's current plan.
+    NotInForce,
     NotInPlan,
     /// Planned task unstarted for at least 24 hours, unless the server sets another time.
     NotStarted,
@@ -87,9 +88,11 @@ impl TaskFlagKind {
     /// Returns whether this flag kind is included in task list summaries.
     pub const fn shown_in_list(self) -> bool {
         match self {
-            Self::AgentSilent | Self::NotInPlan | Self::NotStarted | Self::UpstreamCanceled => {
-                false
-            }
+            Self::AgentSilent
+            | Self::NotInForce
+            | Self::NotInPlan
+            | Self::NotStarted
+            | Self::UpstreamCanceled => false,
             Self::Blocked | Self::ClaimLapsed | Self::Quiet => true,
         }
     }
@@ -1522,6 +1525,15 @@ pub(super) fn inactive_goal_reason(
     let goal_key = format_key(KeyKind::Goal, goal.number);
     if goal.state == "achieved" {
         return Some(super::goals::goal_achieved_reason(&goal_key));
+    }
+    if goal.state == "proposed" {
+        return Some(super::goals::goal_returned_reason(&goal_key));
+    }
+    if goal.state == "declined" {
+        return Some(StoredReason::coded(
+            "work_end.not_needed",
+            message!(messages, "work-end-not-needed"),
+        ));
     }
     let dropper = goal
         .finished_by_person_id

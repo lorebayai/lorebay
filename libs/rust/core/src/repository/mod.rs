@@ -74,6 +74,7 @@ pub(crate) use knowledge::{
     KnowledgeListRequest, KnowledgeListRow, KnowledgeRepository, KnowledgeRuleRow,
     PublishedFolderEntryRow, folded_entry_name,
 };
+pub(crate) use knowledge_mark::KnowledgeMarkRepository;
 pub(crate) use knowledge_version::{
     KnowledgeVersionMark, KnowledgeVersionRepository, KnowledgeVersionRow,
 };
@@ -129,6 +130,7 @@ mod comment_target;
 mod export;
 pub(crate) use export::{ExportContent, ExportRepository, contents_match, export_read_guard};
 mod knowledge;
+mod knowledge_mark;
 mod knowledge_proposal;
 mod knowledge_proposal_revision;
 pub(crate) use knowledge_proposal::{

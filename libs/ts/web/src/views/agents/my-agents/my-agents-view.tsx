@@ -276,13 +276,15 @@ function RosterRow({
         label: record.statusLabel ?? record.status,
         tone: statusTones[record.status],
       }}
-      linkedStatus={blocked && <AgentStatus label={blocked} />}
+      linkedStatus={
+        !phone && blocked ? <AgentStatus label={blocked} /> : undefined
+      }
       line={line}
-      meta={rowMeta(t, format, record)}
-      sponsor={record.sponsor}
-      activity={!readOnly ? record.activity : undefined}
+      meta={phone ? undefined : rowMeta(t, format, record)}
+      sponsor={phone ? undefined : record.sponsor}
+      activity={!phone && !readOnly ? record.activity : undefined}
       phone={phone}
-      wrapLine={readOnly}
+      wrapLine={phone || readOnly}
       selected={selected}
       requestOpen={requestOpen}
       openerId={openerId}
@@ -1035,7 +1037,9 @@ export function MyAgentsView({
           selected={current || shown?.id === record.id}
           requestOpen={opensRequest ? current : undefined}
           openerId={openerId}
-          onDetails={opensRequest && canOpenAgent ? openDetails : undefined}
+          onDetails={
+            !phone && opensRequest && canOpenAgent ? openDetails : undefined
+          }
           onOpen={
             opensRequest || canOpenAgent
               ? () => {
@@ -1050,7 +1054,7 @@ export function MyAgentsView({
       );
       return (
         <li key={`agent:${record.id}`} data-roster-row>
-          {disconnectAction ? (
+          {disconnectAction && !(phone && canOpenAgent) ? (
             <div className={styles.rowShell}>
               {row}
               <Menu presentation={phone ? "sheet" : "popover"}>
@@ -1366,6 +1370,7 @@ export function MyAgentsView({
     <section
       className={styles.workspace}
       data-empty={(noAgents && !pane) || undefined}
+      data-page-column={noAgents && !pane ? "reading" : undefined}
       data-single={!hasAside || undefined}
       data-phone={phone || undefined}
       data-grouped-roster={showGroups || undefined}
@@ -1663,38 +1668,47 @@ export function MyAgentsView({
             </summary>
             <Card className={styles.rosterSheet}>
               <ul className={styles.list}>
-                {recent.map((record) => (
-                  <li key={record.id}>
-                    <AgentRow
-                      variant="roster"
-                      agent={record}
-                      line={record.historyLine}
-                      meta={page ? undefined : rowMeta(t, format, record)}
-                      phone={phone}
-                      onOpen={
-                        !record.bringBack && canOpenAgent && onOpenHistory
-                          ? () => {
-                              onOpenHistory(record);
-                            }
-                          : undefined
-                      }
-                      action={
-                        record.bringBack && (
-                          <Button
-                            size="sm"
-                            disabled={offline}
-                            onClick={record.bringBack}
-                          >
-                            {t.rich("web.agents.myAgents.bringBack", {
-                              name: record.name,
-                              v: (chunks) => <bdi>{chunks}</bdi>,
-                            })}
-                          </Button>
-                        )
-                      }
-                    />
-                  </li>
-                ))}
+                {recent.map((record) => {
+                  const opensHistory =
+                    canOpenAgent &&
+                    onOpenHistory &&
+                    (phone || !record.bringBack);
+                  return (
+                    <li key={record.id}>
+                      <AgentRow
+                        variant="roster"
+                        agent={record}
+                        line={record.historyLine}
+                        meta={
+                          phone || page ? undefined : rowMeta(t, format, record)
+                        }
+                        phone={phone}
+                        wrapLine={phone}
+                        onOpen={
+                          opensHistory
+                            ? () => {
+                                onOpenHistory(record);
+                              }
+                            : undefined
+                        }
+                        action={
+                          record.bringBack && !opensHistory ? (
+                            <Button
+                              size="sm"
+                              disabled={offline}
+                              onClick={record.bringBack}
+                            >
+                              {t.rich("web.agents.myAgents.bringBack", {
+                                name: record.name,
+                                v: (chunks) => <bdi>{chunks}</bdi>,
+                              })}
+                            </Button>
+                          ) : undefined
+                        }
+                      />
+                    </li>
+                  );
+                })}
               </ul>
             </Card>
           </details>
@@ -1757,6 +1771,17 @@ export function MyAgentsView({
             phone
             navigation={navigation}
           />
+          {canOpenAgent && (
+            <Button
+              variant="ghost"
+              size="touch"
+              onClick={() => {
+                onSelection({ kind: "agent", id: answer.id });
+              }}
+            >
+              {t("web.agents.myAgents.agentDetails")}
+            </Button>
+          )}
         </AgentPane>
       )}
       {phone && pane}

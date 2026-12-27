@@ -26,7 +26,6 @@ pub(super) async fn ask(
     name: ToolName,
     arguments: &Arguments,
 ) -> Result<CallToolResult, ToolError> {
-    let space_id = arguments.space_id()?;
     let operation = if matches!(name, ToolName::AskQuestion | ToolName::OfferTask) {
         WriteOperation::AskQuestion
     } else {
@@ -34,33 +33,18 @@ pub(super) async fn ask(
     };
     let input = Ask::parse(name, arguments)?;
     let waits = matches!(input, Ask::Control(_));
-    let call = arguments.write_call(caller, operation, CallTarget::Space(&space_id));
+    let space_id = ask_space(state, &input, arguments)?;
+    let target = space_id
+        .as_deref()
+        .map_or(CallTarget::None, CallTarget::Space);
+    let call = arguments.write_call(caller, operation, target);
     let written = write_once(state, call, async |write| {
-        let asked = input.send(write, caller, &space_id).await?;
+        let asked = input.send(write, caller, space_id.as_deref()).await?;
         let id = record_id(&asked.request.details.id)?;
         Ok::<_, ToolError>((asked, recorded(id)))
     })
     .await?;
-    let asked = match written {
-        Written::First(asked) => asked,
-        Written::Repeated(outcome) => {
-            let (request, _) =
-                read_person_request_by_id(state, caller, &first_id(&outcome)?.to_string()).await?;
-            // A control operation's answer words itself in `waiting_body`.
-            let say = if waits {
-                None
-            } else {
-                resent_approval_words(state, caller, &request).await?
-            };
-            AskedRequest {
-                request,
-                say,
-                address: None,
-                inbox: None,
-                removed: Vec::new(),
-            }
-        }
-    };
+    let asked = settle_asked(state, caller, waits, written).await?;
     let space = asked.request.details.space.clone();
     let mut body = if waits {
         waiting_body(state, caller, asked.request).await?
@@ -75,6 +59,62 @@ pub(super) async fn ask(
         body["removed"] = json!(asked.removed);
     }
     request_result(body, space)
+}
+
+fn ask_space(
+    state: &LibraryState,
+    input: &Ask,
+    arguments: &Arguments,
+) -> Result<Option<String>, ToolError> {
+    let spaceless = matches!(
+        input,
+        Ask::Control(control)
+            if state
+                .settings()
+                .control_operations
+                .get(&control.operation)
+                .is_some_and(|op| !op.in_space())
+    );
+    if spaceless && arguments.optional_string("space_id").is_some() {
+        return Err(ToolError::validation_field(
+            "space_id",
+            "unexpected",
+            "This operation takes no space.",
+        ));
+    }
+    if spaceless {
+        Ok(None)
+    } else {
+        Ok(Some(arguments.space_id()?))
+    }
+}
+
+async fn settle_asked(
+    state: &LibraryState,
+    caller: &Caller,
+    waits: bool,
+    written: Written<AskedRequest>,
+) -> Result<AskedRequest, ToolError> {
+    match written {
+        Written::First(asked) => Ok(asked),
+        Written::Repeated(outcome) => {
+            let (request, _) =
+                read_person_request_by_id(state, caller, &first_id(&outcome)?.to_string()).await?;
+            // A control operation's answer words itself in `waiting_body`.
+            let say = if waits {
+                None
+            } else {
+                resent_approval_words(state, caller, &request).await?
+            };
+            Ok(AskedRequest {
+                request,
+                say,
+                address: None,
+                inbox: None,
+                removed: Vec::new(),
+            })
+        }
+    }
 }
 
 pub(super) async fn list(
@@ -316,13 +356,37 @@ impl Ask {
         self,
         write: &mut Write<'_>,
         caller: &Caller,
-        space: &str,
+        space: Option<&str>,
     ) -> Result<AskedRequest, PersonRequestError> {
         match self {
-            Self::Approval(input) => ask_approval(write, caller, space, input).await,
+            Self::Approval(input) => {
+                ask_approval(
+                    write,
+                    caller,
+                    space.ok_or(PersonRequestError::NotFound)?,
+                    input,
+                )
+                .await
+            }
             Self::Control(input) => ask_control_operation(write, caller, space, input).await,
-            Self::Offer(input) => offer_task(write, caller, space, input).await,
-            Self::Question(input) => ask_question(write, caller, space, input).await,
+            Self::Offer(input) => {
+                offer_task(
+                    write,
+                    caller,
+                    space.ok_or(PersonRequestError::NotFound)?,
+                    input,
+                )
+                .await
+            }
+            Self::Question(input) => {
+                ask_question(
+                    write,
+                    caller,
+                    space.ok_or(PersonRequestError::NotFound)?,
+                    input,
+                )
+                .await
+            }
         }
     }
 }

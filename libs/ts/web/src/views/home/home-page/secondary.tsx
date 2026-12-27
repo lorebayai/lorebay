@@ -858,7 +858,7 @@ function Connected({
                     ]
                       .filter(Boolean)
                       .join(" · "),
-                    `${routePath("agent", { name: record.agent.id })}#${encodeURIComponent(record.id)}`,
+                    `${agentEntry(contributors, record.agent.id)?.href ?? routePath("agent", { name: record.agent.id })}#${encodeURIComponent(record.id)}`,
                   );
                 },
           }))}

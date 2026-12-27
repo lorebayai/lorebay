@@ -3,7 +3,16 @@
 import { useTranslations } from "#translator";
 import { SidePanel } from "@lorebay/ui/side-panel";
 import { useRouter, useSelectedLayoutSegments } from "next/navigation";
-import { Fragment, useContext, useEffect, useRef, type ReactNode } from "react";
+import {
+  createContext,
+  Fragment,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 
 import { FileViewActivity } from "../../views/spaces/files/file-view/file-view-activity";
 
@@ -15,13 +24,7 @@ export function agentPanelRecord(
   return intercepted < 0 ? undefined : segments[intercepted + 1];
 }
 
-function decodeAgentName(segment: string): string {
-  try {
-    return decodeURIComponent(segment);
-  } catch {
-    return segment;
-  }
-}
+export const AgentPanelName = createContext<(name?: string) => void>(() => {});
 
 /** Overlay side panel hosting intercepted `/agents/[name]` routes inside the app frame. */
 export function AgentPanel({
@@ -36,7 +39,20 @@ export function AgentPanel({
   const parentActive = useContext(FileViewActivity);
   const segments = useSelectedLayoutSegments("panel");
   const record = agentPanelRecord(segments);
-  const label = record ? decodeAgentName(record) : undefined;
+  const [named, setNamed] = useState<{ record: string; name: string }>();
+  const setName = useCallback(
+    (name?: string) => {
+      setNamed((current) =>
+        record && name
+          ? { record, name }
+          : current?.record === record
+            ? undefined
+            : current,
+      );
+    },
+    [record],
+  );
+  const label = named?.record === record ? named?.name : undefined;
   const leaving = useRef(false);
   useEffect(() => {
     leaving.current = false;
@@ -65,7 +81,9 @@ export function AgentPanel({
         }}
       >
         {record !== undefined ? (
-          <Fragment key={record}>{panel}</Fragment>
+          <Fragment key={record}>
+            <AgentPanelName value={setName}>{panel}</AgentPanelName>
+          </Fragment>
         ) : null}
       </SidePanel>
     </>

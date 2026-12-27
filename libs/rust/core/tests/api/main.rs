@@ -104,6 +104,12 @@ mod isolation;
 )]
 mod knowledge;
 #[expect(
+    clippy::panic,
+    clippy::unwrap_used,
+    reason = "integration fixture assertions must fail the scenario"
+)]
+mod knowledge_health;
+#[expect(
     clippy::unwrap_used,
     reason = "scenario setup and outcome assertions must fail the test"
 )]

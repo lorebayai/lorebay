@@ -19,6 +19,7 @@ pub const CORE_REQUEST_KINDS: &[&str] = &[
     "knowledge",
     "proposal",
     "result",
+    "goal_proposal",
     "achievement",
 ];
 

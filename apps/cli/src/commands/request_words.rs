@@ -19,6 +19,16 @@ pub(super) fn words_fields(request: &Value) -> Vec<Field> {
         vec![result_field(request, words)]
     } else if words["checks"].is_array() {
         check_fields(words)
+    } else if let Some(goal) = words["proposals"]
+        .as_array()
+        .and_then(|p| p.first())
+        .and_then(|p| p.get("goal"))
+        .filter(|goal| goal.is_object())
+    {
+        vec![Field::Multiline(
+            "Proposed goal",
+            format!("\n{}", super::goals::goal_lines(goal).join("\n")),
+        )]
     } else {
         return Vec::new();
     };

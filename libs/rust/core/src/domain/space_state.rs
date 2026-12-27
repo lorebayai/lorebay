@@ -4,6 +4,7 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use super::control_members::stored_member;
+use super::control_operations::ControlRequest;
 use super::space_access::AuthorizedSpace;
 use super::spaces::{SpaceChangeArguments, SpaceChanges};
 use crate::domain::stored::stored_id;
@@ -78,7 +79,8 @@ impl HeldRequest {
     ) -> Option<Self> {
         // Removing the person the agent asked for is their leaving, which a hold refuses.
         if row.operation.as_deref() == Some("remove_member")
-            && stored_member(row).is_some_and(|member| member.person == row.requested_by)
+            && stored_member(&ControlRequest::from(row))
+                .is_some_and(|member| member.person == row.requested_by)
         {
             return None;
         }
@@ -377,6 +379,9 @@ pub(crate) const fn archive_rule(operation: WriteOperation) -> ArchiveRule {
         | ChangeGoalGates
         | ChangeGoalHealth
         | DropGoal
+        | ApproveGoal
+        | DeclineGoal
+        | ProposeGoal
         | ConfirmGoal
         | NotYetGoal
         | AddFinding
@@ -446,12 +451,14 @@ pub(crate) const fn archive_rule(operation: WriteOperation) -> ArchiveRule {
         | RemoveAgent
         | RemoveMember
         | ReturnTask
+        | ReviewDateKnowledge
         | ReviewTask
         | RevisePersonRequest
         | RollBackKnowledgeEntry
         | RotateJoinCode
         | RuleKnowledge
         | StartTask
+        | UpToDateKnowledge
         | VerifyTask
         | WithdrawPersonRequest
         | WithdrawRequest => ArchiveRule::Refuse,
@@ -558,6 +565,9 @@ pub(crate) const fn hold_rule(operation: WriteOperation) -> HoldRule {
         | ChangeGoalGates
         | ChangeGoalHealth
         | DropGoal
+        | ApproveGoal
+        | DeclineGoal
+        | ProposeGoal
         | ConfirmGoal
         | NotYetGoal
         | AddFinding
@@ -624,12 +634,14 @@ pub(crate) const fn hold_rule(operation: WriteOperation) -> HoldRule {
         | DismissSetupCard
         | RestoreSpace
         | ReturnTask
+        | ReviewDateKnowledge
         | ReviewTask
         | RevisePersonRequest
         | RollBackKnowledgeEntry
         | RotateJoinCode
         | RuleKnowledge
         | StartTask
+        | UpToDateKnowledge
         | VerifyTask
         | WithdrawPersonRequest
         | WithdrawRequest => HoldRule::Refuse,

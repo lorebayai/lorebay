@@ -171,7 +171,7 @@
   take the ID too and return it. An ID that finds nothing must not be tried as
   a name, and an ID and a name of different records must be refused.
 - An org slug or username a namespace gave up must not go to another
-  namespace.
+  namespace, except when an unconfirmed sign-up is discarded.
 - The author and the reviewer must answer: what happens after a rename, after
   a stranger asks for the old name, after the person leaves, and for someone
   in two organizations?

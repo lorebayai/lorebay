@@ -549,6 +549,13 @@ pub(super) fn format_goal_dropped(
     format_goal_notice(row, lookups, "goal_dropped")
 }
 
+pub(super) fn format_goal_returned(
+    row: &agent_arrival::Model,
+    lookups: &ArrivalLookups<'_>,
+) -> Option<ArrivalItem> {
+    format_goal_notice(row, lookups, "goal_returned")
+}
+
 pub(super) fn format_goal_achieved(
     row: &agent_arrival::Model,
     lookups: &ArrivalLookups<'_>,
@@ -657,6 +664,7 @@ fn format_goal_notice(
     let address = goal_web_address(lookups, goal.space_id, &goal_key);
     let words = if lookups.audience == RequestAudience::SharedChannel {
         let what = match kind {
+            "goal_returned" => "A goal returned to Proposed",
             "goal_achieved" => "A goal was achieved",
             "goal_changed" => "A goal changed",
             "goal_not_yet" => "A goal isn't achieved yet",
@@ -666,6 +674,14 @@ fn format_goal_notice(
     } else {
         let actor = person_name(lookups.names, row.actor_person_id);
         match kind {
+            "goal_returned" => {
+                let with_task = task_key
+                    .as_deref()
+                    .map_or_else(String::new, |key| format!(" ({key})"));
+                format!(
+                    "{goal_key} returned to Proposed: agents wait until {actor} approves it.{with_task}"
+                )
+            }
             "goal_achieved" => achieved_words(&goal_key, task_key.as_deref(), &actor),
             "goal_changed" => {
                 let version = row.version.unwrap_or(goal.terms_version);
@@ -822,6 +838,22 @@ fn answer_words(
     let label = name.as_deref().unwrap_or("The request");
     match request.kind.as_str() {
         "knowledge" => knowledge_answer_words(row, request, label, lookups),
+        "goal_proposal" => voided_relay_words(row, request, label, lookups).unwrap_or_else(|| {
+            let who = person_name(lookups.names, request.decided_by.or(row.actor_person_id));
+            let goal = request
+                .goal_id
+                .and_then(|id| lookups.goals.get(&id))
+                .map(|g| format_key(KeyKind::Goal, g.number))
+                .unwrap_or_default();
+            if request.resolution_decision.as_deref() == Some("approve_goal") {
+                format!("{who} approved {goal}. Ask {who} whether you should work on it.")
+            } else {
+                format!(
+                    "{who} declined {goal}: '{}'.",
+                    request.resolution_text.as_deref().unwrap_or_default()
+                )
+            }
+        }),
         "question" => voided_relay_words(row, request, label, lookups).unwrap_or_else(|| {
             let decider = person_name(lookups.names, request.decided_by.or(row.actor_person_id));
             let time = decided_clock(request.decided_at, row.created_at);
@@ -986,7 +1018,7 @@ fn voided_relay_words(
         .and_then(|id| lookups.relays.get(&id))?;
     let verb = match relay.operation.as_str() {
         "answer_request" => "answered",
-        "approve_request" => "approved",
+        "approve_goal" | "approve_request" => "approved",
         "decline_request" if request.kind == "question" => "dismissed",
         _ => "declined",
     };

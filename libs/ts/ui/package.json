@@ -171,6 +171,7 @@
     "./waiting-card": "./src/product/shared/waiting-card/index.ts",
     "./dock": "./src/product/shared/dock/index.ts",
     "./tombstone": "./src/product/shared/tombstone/index.ts",
+    "./sheet-band": "./src/product/shared/sheet-band/index.ts",
     "./step-up-gate": "./src/product/shared/step-up-gate/index.ts",
     "./not-me-action": "./src/product/shared/not-me-action/index.ts",
     "./agent-mark": "./src/product/shared/agent-mark/index.ts",
