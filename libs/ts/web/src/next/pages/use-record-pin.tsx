@@ -10,6 +10,7 @@ import {
 import { useRouter } from "next/navigation";
 import {
   useContext,
+  useEffectEvent,
   useLayoutEffect,
   useOptimistic,
   useRef,
@@ -65,12 +66,23 @@ export function useRecordPin({
     record && optimisticPin?.recordId === record.id ? optimisticPin : undefined;
   const canPin =
     (space.role === "owner" || space.role === "admin") && !space.closed;
-  const canPinNow = useRef(canPin);
+  const writableRecord = useRef<string>(undefined);
   const undoKey = record && `${record.kind ?? "record"}:${record.id}`;
+  const dismissUndo = useEffectEvent((key: string) =>
+    pinFeedback?.dismiss(key),
+  );
   useLayoutEffect(() => {
-    canPinNow.current = canPin;
-    if (!canPin && undoKey) pinFeedback?.dismiss(undoKey);
-  }, [canPin, pinFeedback, undoKey]);
+    if (!undoKey) return;
+    if (!canPin) {
+      dismissUndo(undoKey);
+      return;
+    }
+    writableRecord.current = undoKey;
+    return () => {
+      writableRecord.current = undefined;
+      dismissUndo(undoKey);
+    };
+  }, [canPin, undoKey]);
   const displayedPin: RecordPinState | undefined = activePin
     ? activePin.pinned && activePin.version === record?.version
       ? activePin
@@ -83,7 +95,8 @@ export function useRecordPin({
     intent?: "undo",
     restore?: { place?: number; version?: number; by?: string },
   ) => {
-    if (!canPinNow.current) return;
+    const key = `${target.kind ?? "record"}:${target.id}`;
+    if (writableRecord.current !== key) return;
     const place =
       next && intent === "undo"
         ? restore?.place
@@ -100,7 +113,6 @@ export function useRecordPin({
       activePin?.pinned && activePin.recordId === target.id
         ? activePin.place
         : undefined;
-    const key = `${target.kind ?? "record"}:${target.id}`;
     const spaceName = space.name ?? "";
     const pinnedText = (translate: typeof t) =>
       translate("web.shell.recordPin.pinned", {
@@ -159,7 +171,7 @@ export function useRecordPin({
       }
       if (next) {
         pinFeedback?.pinned(key, pinnedText);
-      } else if (canPinNow.current) {
+      } else if (writableRecord.current === key) {
         const undoBy =
           activePin?.pinned && activePin.recordId === target.id
             ? activePin.by
