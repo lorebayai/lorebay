@@ -1,5 +1,6 @@
 use std::future::pending;
 use std::net::SocketAddr;
+use std::time::Duration;
 
 use axum::Router;
 use axum::extract::Request;
@@ -9,6 +10,7 @@ use reqwest::{Client, Response};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::sync::{mpsc, oneshot};
+use tokio::time::timeout;
 
 use crate::helpers::Fixture;
 use crate::listeners::{configure, serve};
@@ -236,23 +238,27 @@ async fn read_head(connection: &mut TcpStream) -> String {
 }
 
 async fn reserved(address: SocketAddr, path: &str) -> String {
-    loop {
-        let mut connection = TcpStream::connect(address)
-            .await
-            .expect("test listener accepts connections");
-        if connection
-            .write_all(
-                format!("GET {path} HTTP/1.1\r\nHost: unknown\r\nConnection: close\r\n\r\n")
-                    .as_bytes(),
-            )
-            .await
-            .is_err()
-        {
-            continue;
+    timeout(Duration::from_secs(120), async {
+        loop {
+            let mut connection = TcpStream::connect(address)
+                .await
+                .expect("test listener accepts connections");
+            if connection
+                .write_all(
+                    format!("GET {path} HTTP/1.1\r\nHost: unknown\r\nConnection: close\r\n\r\n")
+                        .as_bytes(),
+                )
+                .await
+                .is_err()
+            {
+                continue;
+            }
+            let mut response = String::new();
+            if connection.read_to_string(&mut response).await.is_ok() && !response.is_empty() {
+                return response;
+            }
         }
-        let mut response = String::new();
-        if connection.read_to_string(&mut response).await.is_ok() && !response.is_empty() {
-            return response;
-        }
-    }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("reserved connection at {address}{path} gave no answer within 120s"))
 }
