@@ -441,7 +441,7 @@ fn entry_outcome(body: Value) -> Outcome {
         ));
     }
     let mut outcome = Outcome::new(body.clone(), Fields::builder().values(values).build());
-    for field in ["effect", "rule_notice"] {
+    for field in ["effect", "rule_notice", "not_kept_notice"] {
         if let Some(line) = body[field].as_str() {
             outcome = outcome.with_human_footer(line.to_owned());
         }

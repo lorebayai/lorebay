@@ -1433,6 +1433,41 @@ async fn open_removed_entry_link_says_removed() {
 }
 
 #[tokio::test]
+async fn show_entry_explains_version_not_kept() {
+    let (server, space) = knowledge_context().await;
+    let original = create_entry(&server, &space, "guide.md", "Summary", "Current text").await;
+    let short = format!("{}?r=99", original["short_link"].as_str().unwrap());
+    let web = server.credentials()["bases"]["web"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let address = format!("{web}/team/{space}/knowledge/guide.md?r=99");
+    let key = original["key"].as_str().unwrap();
+    for args in [
+        vec!["knowledge", "show", &short],
+        vec!["knowledge", "show", &address],
+        vec![
+            "knowledge",
+            "show",
+            key,
+            "--space",
+            &space,
+            "--version",
+            "99",
+        ],
+    ] {
+        let shown = server.run(&args).await;
+        assert_success(&shown);
+        let text = String::from_utf8_lossy(&shown.stdout);
+        assert!(text.contains("Current text"), "{text}");
+        assert!(
+            text.contains("Version 99 isn't kept. This is version 1."),
+            "{text}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn open_entry_returns_current_text_when_version_not_kept() {
     let (server, space) = knowledge_context().await;
     let original = create_entry(&server, &space, "guide.md", "Summary", "Current text").await;
