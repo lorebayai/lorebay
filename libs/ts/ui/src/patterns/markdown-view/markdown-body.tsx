@@ -16,11 +16,22 @@ export interface MarkdownEntryLink {
 
 type Entries = Readonly<Record<string, MarkdownEntryLink>>;
 
-function entryHref(href: string): string | undefined {
-  if (!href.startsWith("/") || /^\/[/\\]|[\u0000-\u0020\u007f]/u.test(href)) {
+export function resolveMarkdownEntryLink(
+  entries: Entries | undefined,
+  reference: string,
+) {
+  if (!entries) return;
+  const key = Object.hasOwn(entries, reference)
+    ? reference
+    : reference.toLowerCase();
+  const entry = Object.hasOwn(entries, key) ? entries[key] : undefined;
+  if (
+    !entry?.href.startsWith("/") ||
+    /^\/[/\\]|[\u0000-\u0020\u007f]/u.test(entry.href)
+  ) {
     return undefined;
   }
-  return href;
+  return entry;
 }
 
 function externalHref(href: string): string | undefined {
@@ -58,11 +69,11 @@ function NewTabNotice() {
 
 function link(text: string, target: string, entries: Entries | undefined) {
   if (target.startsWith("entry:")) {
-    const slug = target.slice("entry:".length);
-    const entry =
-      entries && Object.hasOwn(entries, slug) ? entries[slug] : undefined;
-    const href = entry && entryHref(entry.href);
-    if (!entry || !href) {
+    const entry = resolveMarkdownEntryLink(
+      entries,
+      target.slice("entry:".length),
+    );
+    if (!entry) {
       return (
         <>
           <s className={styles.broken}>{text}</s>
@@ -72,7 +83,7 @@ function link(text: string, target: string, entries: Entries | undefined) {
     }
 
     return (
-      <a className={styles.entry} href={href} title={entry.title}>
+      <a className={styles.entry} href={entry.href} title={entry.title}>
         <Icon icon={BookOpen} className={styles.entryIcon} />
         <span>{text}</span>
       </a>

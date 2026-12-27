@@ -29,7 +29,7 @@ export type MarkdownViewProps = Omit<PartProps<"div">, "children"> & {
   headingLevel?: 1 | 2 | 3 | 4;
   /** `"first"` gives `headingLevel` to the text's first heading, at whatever depth it starts. */
   topDepth?: MarkdownBodyProps["topDepth"];
-  /** Resolved Knowledge links keyed by the slug after `entry:`. */
+  /** Resolved Knowledge links keyed by the reference after `entry:`. */
   entries?: Readonly<Record<string, MarkdownEntryLink>>;
 };
 
