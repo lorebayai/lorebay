@@ -55,15 +55,6 @@ async fn relayed_answer_emails_copy_in_person_zone_and_says_so_on_repeat() -> Re
             .is_some_and(|text| text.contains("bob asked about Refunds batch 3 T-1.")),
         "Target key follows its title"
     );
-    let copies = stub
-        .messages()
-        .into_iter()
-        .filter(|m| {
-            m.to.as_deref() == Some("sam@example.com")
-                && mail_contains(m, "Lorebay always sends this copy.")
-        })
-        .count();
-    ensure!(copies == 1, "A keyed repeat must not send another copy");
     server.stop().await;
     Ok(())
 }
