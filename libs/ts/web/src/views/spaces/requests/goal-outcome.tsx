@@ -1,6 +1,10 @@
 import type { Translate } from "@lorebay/ui/messages";
 
 import { unnamedComputer } from "../../account/accounts/sign-in/unnamed-computer";
+import {
+  channelArguments,
+  type ChannelArguments,
+} from "../knowledge/library/channel";
 import type { Outcome } from "./request";
 
 // Stored decisions keep "Lorebay CLI", the name an unnamed computer had before.
@@ -12,19 +16,21 @@ type DecisionChannel = {
   channel_values?: Record<string, unknown>;
 };
 
-export function decisionChannel(stated: DecisionChannel) {
-  const values = { device: "", custom: "" };
-  if (stated.channel_code === "web") return { ...values, channel: "web" };
-  if (stated.channel_code === "cli_sign_in") {
-    const raw = stated.channel_values?.device;
-    const device = typeof raw === "string" ? raw.trim() : "";
-    return device && !unnamedCli.includes(device.toLowerCase())
-      ? { ...values, channel: "cliDevice", device }
-      : { ...values, channel: "cli" };
-  }
-  return stated.channel
-    ? { ...values, channel: "other", custom: stated.channel }
-    : { ...values, channel: "cli" };
+export function decisionChannel(stated: DecisionChannel): ChannelArguments {
+  if (stated.channel_code === null) return channelArguments(undefined);
+  const rawValues = stated.channel_values ?? {};
+  const rawDevice = rawValues.device;
+  const device = typeof rawDevice === "string" ? rawDevice.trim() : "";
+  const values =
+    stated.channel_code === "cli_sign_in" &&
+    (!device || unnamedCli.includes(device.toLowerCase()))
+      ? {}
+      : rawValues;
+  return channelArguments({
+    code: stated.channel_code ?? "",
+    values,
+    words: stated.channel ?? "",
+  });
 }
 
 /** A closed goal request's answer as one sentence, which lists and the pane show whole. */
@@ -40,7 +46,7 @@ export function goalOutcome(
   const { you, name = "", reason = "" } = answered;
   const values = {
     ...decisionChannel(answered),
-    actor: you ? "you" : name ? "named" : "someone",
+    actor: you ? "you" : name.trim() ? "named" : "someone",
     name,
   };
   const confirmed = decision === "confirm_goal";

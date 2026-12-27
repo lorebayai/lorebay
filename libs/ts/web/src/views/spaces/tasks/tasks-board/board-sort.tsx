@@ -36,15 +36,15 @@ export function BoardSort({
   const t = useTranslations();
   const selected =
     sortOptions.find((option) => option.value === sort)?.label ??
-    t("web.tasks.board.sort.label");
+    t("web.taskBoard.board.sort.label");
   const label =
     groupBy === "status"
       ? selected
-      : t("web.tasks.board.sort.byGroup", { group: groupBy });
+      : t("web.taskBoard.board.sort.byGroup", { group: groupBy });
   return (
     <Menu presentation={phone ? "sheet" : "popover"}>
       <MenuTrigger
-        aria-label={t("web.tasks.board.sort.sortAria", { label })}
+        aria-label={t("web.taskBoard.board.sort.sortAria", { label })}
         render={
           <Button leadingIcon={ChevronsUpDown} size={phone ? "touch" : "sm"} />
         }
@@ -54,10 +54,10 @@ export function BoardSort({
       <MenuContent
         align="end"
         variant="view"
-        aria-label={t("web.tasks.board.sort.label")}
+        aria-label={t("web.taskBoard.board.sort.label")}
       >
         <MenuGroup>
-          <MenuGroupLabel>{t("web.tasks.board.sort.label")}</MenuGroupLabel>
+          <MenuGroupLabel>{t("web.taskBoard.board.sort.label")}</MenuGroupLabel>
           <MenuRadioGroup value={sort} onValueChange={onSort}>
             {sortOptions.map((option) => (
               <MenuRadioItem
@@ -73,7 +73,9 @@ export function BoardSort({
         </MenuGroup>
         <MenuSeparator />
         <MenuGroup>
-          <MenuGroupLabel>{t("web.tasks.board.sort.groupBy")}</MenuGroupLabel>
+          <MenuGroupLabel>
+            {t("web.taskBoard.board.sort.groupBy")}
+          </MenuGroupLabel>
           <MenuRadioGroup
             value={groupBy}
             onValueChange={(value) => {
@@ -83,7 +85,7 @@ export function BoardSort({
           >
             {groupValues.map((value) => (
               <MenuRadioItem value={value} key={value} closeOnSelect>
-                {t("web.tasks.board.sort.groupOption", { group: value })}
+                {t("web.taskBoard.board.sort.groupOption", { group: value })}
                 <MenuItemIndicator />
               </MenuRadioItem>
             ))}
