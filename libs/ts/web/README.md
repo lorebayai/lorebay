@@ -45,14 +45,12 @@ Hosts serve unhandled `src/routes/index.ts` routes with `link-notice` (naming th
 
 Hosts serving the account pages must set `logging.serverFunctions` to `false` in their Next.js configuration because development Server Function logs can include private form state such as the signup receipt. Hosts also set `experimental.validateRSCRequestHeaders` to `false`: the proxy drops `Next-Url` when a page asks for its own address, and Next would otherwise answer each such request with a chain of redirects. This turns off Next's guard for shared caches, so keep every page `private, no-store`. A base path needs nothing more.
 
-Hosts alias `next-intl/config` to `@lorebay/web/next/request-config` under `turbopack.resolveAlias`. A Host lists the languages it words in `locales` and its own messages in `messages`, and words `roles`, `passwordRule`, `secondStepCodeRules` and a page's `searchName` in the locale each is given. A Host also re-exports `@lorebay/web/next/instrumentation-client` from `src/instrumentation-client.ts`, which holds the router's page reads until the server answers and tells a live stream when the page's read began. Without it, a connection that drops during a page read ends on the browser's error page, and a stream opened later in a page's life rereads the page once.
+Hosts alias `next-intl/config` to `@lorebay/web/next/request-config` under `turbopack.resolveAlias`. A Host lists the languages it words in `locales`, its own messages in `messages`, and its own `WEB__` environment schema in `Host.environment`, and words `roles`, `passwordRule`, `secondStepCodeRules` and a page's `searchName` in the locale each is given. A Host also re-exports `@lorebay/web/next/instrumentation-client` from `src/instrumentation-client.ts`, which holds the router's page reads until the server answers and tells a live stream when the page's read began. Without it, a connection that drops during a page read ends on the browser's error page, and a stream opened later in a page's life rereads the page once.
 
 | Variable | Meaning |
 | --- | --- |
-| `WEB__BASES__WEB` | Public base address for web pages. |
-| `WEB__BASES__API` | Public base address for the Web API. |
-| `WEB__BASES__MCP` | Public base address for the MCP server. |
-| `WEB__BASES__PREVIEWS` | Optional preview base address. Previews use the web base when unset. |
+| `WEB__BASES__WEB`, `…__API`, `…__MCP`, `…__PREVIEWS` | Public bases for web pages, Web API, MCP, and optional previews (uses web base when unset). |
+| `WEB__API__TIMEOUT`, `WEB__LISTS__*`, `WEB__LIVE__*`, `WEB__FORMS__*` | List sizes, waits and delays; see [Configuration reference](../../../docs/configuration.md#web). Unknown `WEB__` keys stop startup. |
 | `WEB__API__URL` | Origin of the Internal listener, with no path, query or credentials. |
 | `WEB__API__PASSWORD_TIMEOUT_MS` | How long saving a password waits for the API. Defaults to `15000`. |
 | `WEB__PROXY__TRUSTED_HOPS` | Number of entries trusted proxies append to `X-Forwarded-For`. Set `1` behind the Public listener's web proxy, which supplies one client address, or for direct local development. Set `0` to skip address forwarding. |
