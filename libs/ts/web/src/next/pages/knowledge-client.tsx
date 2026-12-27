@@ -1178,7 +1178,7 @@ function KnowledgeWorkspace({
       });
       if (!result.ok) {
         const message = refusalText(t, result) ?? notMeMessages.unavailable;
-        if (result.code === "unavailable" || current.inReview) {
+        if (result.code === "unavailable") {
           setTakeBackDialog((state) =>
             state?.confirmKey === current.confirmKey
               ? {
