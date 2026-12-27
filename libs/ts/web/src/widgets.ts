@@ -83,6 +83,7 @@ export const overviewSourceNames = [
   "seen",
   "feed",
   "pins",
+  "returned",
 ] as const;
 
 /** A read that fills Overview widgets; each is made at most once per page. */
@@ -91,6 +92,7 @@ export type OverviewSource = (typeof overviewSourceNames)[number];
 export interface OverviewWidgetDefinition {
   readonly view: string;
   readonly surface: Surface;
+  readonly parentSurface?: Surface;
   readonly sources: readonly OverviewSource[];
   /** A widget saved at another size is drawn at the last of these. */
   readonly sizes: readonly ("s" | "m" | "l")[];
@@ -126,6 +128,13 @@ export const overviewWidgets: Readonly<
     sources: ["results"],
     sizes: everySize,
   },
+  returned_and_failed: {
+    view: "returned",
+    surface: "returned_failed",
+    parentSurface: "figures",
+    sources: ["returned"],
+    sizes: everySize,
+  },
   since_you_looked: {
     view: "changes",
     surface: "seen_state",
@@ -158,6 +167,15 @@ const overviewCodes = new Map(
 
 export function overviewWidgetCode(view: string): string | undefined {
   return overviewCodes.get(view);
+}
+
+export function overviewWidgetReleased(
+  { surface, parentSurface }: OverviewWidgetDefinition,
+  released: ReadonlySet<string>,
+): boolean {
+  return (
+    released.has(surface) && (!parentSurface || released.has(parentSurface))
+  );
 }
 
 // The counts read's kinds, in the order Since you looked draws them.
