@@ -187,6 +187,7 @@ export default withAreas(
     "goals",
     "web.knowledge",
     "web.requestPages",
+    "web.requestReview",
     "requests",
     "spaces",
   ],

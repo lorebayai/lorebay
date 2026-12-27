@@ -331,6 +331,7 @@ export default withAreas(
     "goals",
     "knowledge",
     "web.requestPages",
+    "web.requestReview",
     "requests",
     "spaces",
     "tasks",
