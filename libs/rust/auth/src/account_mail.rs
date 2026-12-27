@@ -9,9 +9,17 @@ pub trait AccountMail: Send + Sync {
     fn send(&self, email: AccountEmail) -> BoxFuture<'_, ()>;
 }
 
+#[derive(Clone, Copy, Debug)]
+pub enum AccountEmailKind {
+    ExistingAccount,
+    Recovery,
+    SignUp,
+}
+
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct AccountEmail {
+    pub kind: AccountEmailKind,
     pub address: String,
     pub code: Secret<String>,
     pub expires_at: DateTime<Utc>,

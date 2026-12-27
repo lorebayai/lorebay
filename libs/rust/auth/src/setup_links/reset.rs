@@ -23,6 +23,7 @@ use crate::domain::account_change::read_personal_slug;
 use crate::domain::account_deletion::refuse_inactive_account;
 use crate::domain::caller::VerifiedCaller;
 use crate::domain::password_setup::reset_sign_in;
+use crate::domain::sign_up::unconfirmed;
 use crate::domain::stored::require_stored_id;
 use crate::entity::{account, account_person};
 use crate::repository::account::AccountRepository;
@@ -266,7 +267,11 @@ async fn named_account(
     match reference {
         Reference::Id(id) => {
             let accounts = AccountRepository::builder().connection(transaction).build();
-            let account = accounts.by_id(id).await?.map(|account| account.id);
+            let account = accounts
+                .by_id(id)
+                .await?
+                .filter(|account| !unconfirmed(account))
+                .map(|account| account.id);
             let alias = AccountPersonRepository::builder()
                 .connection(transaction)
                 .build()
@@ -305,6 +310,7 @@ async fn account_with_current_username(
         .build()
         .by_namespace(require_stored_id(&personal.id)?)
         .await?
+        .filter(|account| !unconfirmed(account))
         .map(|account| account.id))
 }
 
@@ -375,6 +381,9 @@ async fn authorize(
         .by_id(target)
         .await?
         .ok_or(AccountLinkError::NotFound)?;
+    if unconfirmed(&target) {
+        return Err(AccountLinkError::NotFound);
+    }
     let username = read_personal_slug(transaction, target.namespace_tenant_id).await?;
     if matches!(Reference::parse(request.named), Reference::Name(name) if name != username) {
         return Err(AccountLinkError::NotFound);
