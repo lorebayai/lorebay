@@ -123,28 +123,30 @@ async fn approve_person_request_decides_once_when_approved_concurrently() {
 
 #[tokio::test]
 async fn reject_person_request_names_first_reviewer_when_already_approved() {
-    with_sqlite(async |fixture, _| late_proposal_decline(fixture).await).await;
-    with_postgres(late_proposal_decline).await;
+    with_sqlite(async |fixture, _| late_proposal_decline(fixture).await.unwrap()).await;
+    with_postgres(async |fixture| late_proposal_decline(fixture).await.unwrap()).await;
 }
 
-async fn late_proposal_decline(fixture: &Fixture) {
+async fn late_proposal_decline(fixture: &Fixture) -> anyhow::Result<()> {
     fixture.space().await;
     let Fixture { person, state, .. } = fixture;
-    let bob = writes::person(fixture, "bob").await.unwrap();
-    writes::member(fixture, "bob", Contributor).await.unwrap();
-    let submitted = submit(state, &fixture.agent, "Guide").await.unwrap();
+    let bob = writes::person(fixture, "bob").await?;
+    writes::member(fixture, "bob", Contributor).await?;
+    let submitted = submit(state, &fixture.agent, "Guide").await?;
     let proposal = &submitted.person_request.details.proposals[0];
-    let rejection = writes::rejection(proposal.hash.clone(), "Keep the existing guide").unwrap();
-    writes::decide(fixture, person, &proposal.id).await.unwrap();
+    let rejection = writes::rejection(proposal.hash.clone(), "Keep the existing guide")?;
+    writes::decide(fixture, person, &proposal.id).await?;
     let error = state
         .run_write(async |write| {
             reject_person_request(write, &bob, SPACE, &proposal.id, rejection).await
         })
         .await
-        .unwrap_err();
+        .err()
+        .context("The late decline should be refused")?;
     let detail = error.message().english();
     assert!(detail.contains("Nothing new was recorded."), "{detail}");
     assert!(detail.contains("already approved by alice"), "{detail}");
+    Ok(())
 }
 
 #[tokio::test]
