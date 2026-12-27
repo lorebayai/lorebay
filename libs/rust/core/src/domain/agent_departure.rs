@@ -18,7 +18,6 @@ use super::id::encode_task_id;
 use super::key::{KeyKind, format_key};
 use super::request_arrivals::{NewArrival, queue_withdrawal};
 use super::request_decide::HoldAction;
-use super::request_not_me::closing_voids;
 use super::request_routing::{departing_requests, lock_held_void_entries};
 use super::space_access::tenant_space;
 use super::space_hold::HoldEpisodes;
@@ -493,7 +492,7 @@ pub(crate) async fn withdraw_outside_requests(
         .build()
         .locked_ids(&ids)
         .await?;
-    end_departure_holds(write, &mut rows).await?;
+    take_back_departure_holds(write, &mut rows).await?;
     let ids: Vec<_> = rows.iter().map(|row| row.id).collect();
     let actor = write
         .caller()
@@ -597,7 +596,7 @@ async fn apply_departure_with_reasons(
     (space_reasons, archive_reason): (&BTreeMap<Uuid, StoredReason>, Option<&StoredReason>),
 ) -> Result<AgentDeparture, AgentMembershipError> {
     if input.cause != "space_archived" {
-        end_departure_holds(write, &mut rows.requests).await?;
+        take_back_departure_holds(write, &mut rows.requests).await?;
     }
     let mut counts = rows.counts();
     counts.work_transitions = rows.transitions(&input.cause);
@@ -806,7 +805,7 @@ fn departing_agents(rows: &DepartureRows, input: &AgentDepartureInput) -> BTreeS
         .collect()
 }
 
-async fn end_departure_holds(
+async fn take_back_departure_holds(
     write: &mut Write<'_>,
     requests: &mut Vec<space_person_request::Model>,
 ) -> Result<(), AgentMembershipError> {
@@ -1475,29 +1474,18 @@ impl SpaceDeparture {
             .into_iter()
             .map(|pick| (pick.hold.request_id, pick))
             .collect();
-        let rows = self.rows.requests.iter();
-        let decided: Vec<_> = rows.filter(|row| row.status == "resolved").collect();
-        let closing = closing_voids(write.transaction(), &decided).await?;
         for row in &self.rows.requests {
-            let Some(pick) = picks.get(&row.id) else {
-                continue;
-            };
-            // A due pick has answered its request; archiving counts a Not me, which reopens one
-            // somebody waits on.
-            match (pick.hold.kind.as_str(), row.status.as_str()) {
-                ("pick", "pending")
-                    if super::request_decide::can_settle_hold_now(write, row, pick)
-                        .await?
-                        .is_some() =>
-                {
-                    requests -= 1;
+            if let Some(pick) = picks.get(&row.id)
+                && super::request_decide::can_settle_hold_now(write, row, pick)
+                    .await?
+                    .is_some()
+            {
+                // A due pick has answered its request; a due Not me reopens one (or closes an offer).
+                match (pick.hold.kind.as_str(), row.status.as_str()) {
+                    ("pick", "pending") => requests -= 1,
+                    ("not_me", "resolved") if row.take_option_id.is_none() => requests += 1,
+                    _ => {}
                 }
-                ("not_me", "resolved")
-                    if row.take_option_id.is_none() && !closing.contains(&row.id) =>
-                {
-                    requests += 1;
-                }
-                _ => {}
             }
         }
         let goals_frozen = GoalRepository::builder()

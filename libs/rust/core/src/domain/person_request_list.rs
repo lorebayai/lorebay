@@ -31,7 +31,7 @@ use super::people::people_names;
 use super::person_requests::{is_party, withhold_change_words};
 use super::request_decide::{decision_outcome, live_database_now, option_label, own_words};
 use super::request_not_me::{
-    apply_closed_void_meta, apply_closing_void, apply_due_void, closing_voids, reopened_proposal,
+    apply_due_void, apply_offer_void_meta, close_void, closing_voids, reopened_proposal,
 };
 use super::request_reads::conceals_request_details;
 use super::short_links::{LinkKind, request_short_link, short_link};
@@ -2968,12 +2968,11 @@ async fn computed_requests(
                 return row;
             };
             if hold.kind == "not_me" {
+                apply_due_void(&mut row, hold.holder_person_id);
                 if closing.contains(&row.id) {
-                    apply_closing_void(&mut row, hold.holder_person_id);
-                } else {
-                    apply_due_void(&mut row, hold.holder_person_id);
+                    close_void(&mut row, hold.holder_person_id);
                 }
-                apply_closed_void_meta(&mut row, deadline, None);
+                apply_offer_void_meta(&mut row, deadline, None);
             } else if row.host_kind.is_none() && row.status == "pending" {
                 row.status = "resolved".into();
                 row.decided_by = Some(hold.holder_person_id);

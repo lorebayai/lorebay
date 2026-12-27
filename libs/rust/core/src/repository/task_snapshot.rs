@@ -122,6 +122,13 @@ fn holding(now: DateTimeWithTimeZone, picks: &PickDeadlines) -> SelectStatement 
     query
         .expr(Expr::val(1))
         .and_where(effective_request_status(now.to_utc(), picks).eq("pending"))
+        // A due Not me closes an answer on a superseded result, so the task waits on nothing.
+        .and_where(
+            Expr::col((request::Entity, request::Column::Status))
+                .ne("resolved")
+                .or(Expr::col((request::Entity, request::Column::TargetVersion))
+                    .gte(Expr::col((Entity, Column::ResultRevision)))),
+        )
         .to_owned()
 }
 

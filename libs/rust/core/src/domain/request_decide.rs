@@ -950,7 +950,7 @@ pub(super) async fn withdraw_tasks_requests(
     if rows.is_empty() {
         return Ok(());
     }
-    end_request_holds(write, &mut rows, |row| {
+    take_back_task_request_holds(write, &mut rows, |row| {
         row.from_task_id.and_then(|id| ended_at.get(&id).copied())
     })
     .await?;
@@ -998,7 +998,7 @@ fn keep_finished_questions(
     cleared
 }
 
-async fn end_request_holds(
+async fn take_back_task_request_holds(
     write: &mut Write<'_>,
     rows: &mut [space_person_request::Model],
     time_of: impl Fn(&space_person_request::Model) -> Option<DateTime<Utc>>,
@@ -1064,7 +1064,7 @@ pub(super) async fn end_offer_rows(
         return Ok(Vec::new());
     }
     let now = stored_time(write.now_millis()?)?.with_timezone(&Utc);
-    let settled_holds = end_request_holds(write, &mut rows, |_| Some(now)).await?;
+    let settled_holds = take_back_task_request_holds(write, &mut rows, |_| Some(now)).await?;
     let mut outcomes = Vec::with_capacity(rows.len());
     for row in &rows {
         if row.status == "resolved"
@@ -1495,7 +1495,7 @@ pub(super) async fn stale_task_requests(
         rows.retain(|row| !(row.kind == "question" && row.host_kind.is_none()));
     }
     // Every hold ends before the task reconciles, which would settle a sibling still read here.
-    end_request_holds(write, &mut rows, |_| Some(now)).await?;
+    take_back_task_request_holds(write, &mut rows, |_| Some(now)).await?;
     for mut row in rows {
         super::task_leases::reconcile_request(write, &row).await?;
         if row.status != "pending" {

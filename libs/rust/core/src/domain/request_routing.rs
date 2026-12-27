@@ -25,7 +25,7 @@ use super::request_decide::{
     HoldAction, effectively_pending_ids, settle_held_voids, settle_or_take_back_hold,
     withdraw_offer_rows,
 };
-use super::request_not_me::apply_due_void;
+use super::request_not_me::{apply_due_void, closing_voids};
 use super::space_access::{
     AuthorizedSpace, SpaceAccessError, SpaceRole, check_space_membership, tenant_space,
 };
@@ -824,10 +824,17 @@ async fn take_back_lost_holds(
         .filter(|row| row.status == "resolved" && row.goal_id.is_some())
         .map(|row| row.id)
         .collect();
+    // A Not me that closes its request asks nothing of its holder.
+    let held: Vec<_> = pending
+        .iter()
+        .filter(|row| row.status == "resolved")
+        .collect();
+    let closing = closing_voids(write.transaction(), &held).await?;
     settle_held_voids(write, pending, |row, hold| {
         let roster = row.space_id.and_then(|space| rosters.get(&space));
         let rule_change = rule_requests.contains(&row.id);
         let lost = hold.holder_person_id == person
+            && !closing.contains(&row.id)
             && roster.is_some_and(|roster| !holder_may_wait(row, roster, hold, rule_change));
         if lost {
             HoldAction::TakeBack

@@ -4,15 +4,16 @@ use lorebay_core::{
     NewCheckpoint, NewKnowledgeEntry, NotMeRead, OfferTask, PageArgument, PageOptions,
     PersonRequest, PersonRequestContent, PersonRequestError, PersonRequestSource,
     PersonRequestStatus, PersonRequestTarget, RequestAnswer, RequestApproval, RequestDecline,
-    SpaceRole, TaskCancelCode, TaskCancelReason, TaskEnding, TaskFinishInput, TaskOutlineContent,
-    TaskOutlineInput, TaskResultDraft, TaskResultInput, TaskState, TaskTarget, TaskTitle,
-    VersionedKnowledgeTarget, WaitingRequestFilters, add_checkpoint, answer_request,
-    approval_words, approve_person_request, approve_request, archive_space, cancel_task,
-    change_quiet_flags, claim_task, count_waiting_requests, create_knowledge_entry,
-    decline_request, delete_knowledge_entry, delete_task, finish_task, list_agent_waiting_requests,
-    list_arrivals, list_waiting_requests, not_me_request, offer_task, read_knowledge_entry,
-    read_not_me_states, read_person_request, read_submitted_person_requests, read_task_by_id,
-    read_task_outline, record_request_pickup, reject_person_request, remove_agent, rule_knowledge,
+    ReturnTaskInput, SpaceRole, TaskCancelCode, TaskCancelReason, TaskChanges, TaskEnding,
+    TaskFinishInput, TaskOutlineContent, TaskOutlineInput, TaskReason, TaskResultDraft,
+    TaskResultInput, TaskState, TaskTarget, TaskTitle, VersionedKnowledgeTarget,
+    WaitingRequestFilters, add_checkpoint, answer_request, approval_words, approve_person_request,
+    approve_request, archive_space, cancel_task, change_agent_member_role, change_quiet_flags,
+    change_task, claim_task, count_waiting_requests, create_knowledge_entry, decline_request,
+    delete_knowledge_entry, delete_task, finish_task, list_agent_waiting_requests, list_arrivals,
+    list_waiting_requests, not_me_request, offer_task, read_knowledge_entry, read_not_me_states,
+    read_person_request, read_submitted_person_requests, read_task_by_id, read_task_outline,
+    record_request_pickup, reject_person_request, return_task, rule_knowledge,
     submit_person_request, submit_person_requests, withdraw_person_request,
 };
 use lorebay_http::PageSizes;
@@ -495,16 +496,19 @@ async fn finish_asking_task(fixture: &Fixture, relayed: &Relayed) -> String {
         reviewer: None,
         ending: TaskEnding::Done,
     };
-    let target = TaskTarget {
-        path_space: None,
-        task_id: &task_id,
-    };
     relayed
         .state
-        .run_write(async |write| finish_task(write, &fixture.agent, target, done).await)
+        .run_write(async |write| finish_task(write, &fixture.agent, asking(&task_id), done).await)
         .await
         .unwrap();
     task_id
+}
+
+fn asking(task_id: &str) -> TaskTarget<'_> {
+    TaskTarget {
+        path_space: None,
+        task_id,
+    }
 }
 
 #[tokio::test]
@@ -566,21 +570,124 @@ async fn undo_after_finish(fixture: &Fixture) {
     assert_eq!(kept.as_deref(), Some("available"));
 }
 
-#[tokio::test]
-async fn held_not_me_closes_request_when_its_agent_was_removed() {
-    with_sqlite(async |fixture, _| due_after_removal(fixture).await).await;
-    with_postgres(due_after_removal).await;
+/// What leaves nobody waiting for the held Not me's answer.
+#[derive(Clone, Copy)]
+enum Left {
+    AgentViewer,
+    ReturnedAndClaimed,
+    SponsorViewer,
 }
 
-async fn due_after_removal(fixture: &Fixture) {
-    let relayed = relayed_answer(fixture, false).await;
+#[tokio::test]
+async fn held_not_me_closes_request_when_asking_agent_became_viewer() {
+    with_sqlite(async |fixture, _| closes_after(fixture, Left::AgentViewer).await).await;
+    with_postgres(async |fixture| closes_after(fixture, Left::AgentViewer).await).await;
+}
+
+#[tokio::test]
+async fn held_not_me_closes_request_when_its_holder_and_sponsor_became_viewer() {
+    with_sqlite(async |fixture, _| closes_after(fixture, Left::SponsorViewer).await).await;
+    with_postgres(async |fixture| closes_after(fixture, Left::SponsorViewer).await).await;
+}
+
+#[tokio::test]
+async fn held_not_me_closes_request_when_its_returned_task_was_claimed_again() {
+    with_sqlite(async |fixture, _| closes_after(fixture, Left::ReturnedAndClaimed).await).await;
+    with_postgres(async |fixture| closes_after(fixture, Left::ReturnedAndClaimed).await).await;
+}
+
+async fn closes_after(fixture: &Fixture, left: Left) {
+    let relayed = relayed_answer(fixture, matches!(left, Left::ReturnedAndClaimed)).await;
     let (state, web, id) = (&relayed.state, &relayed.web, &relayed.id);
     hold(&relayed).await;
-    let agent = fixture.agent.agent().unwrap();
-    remove_agent(state, web, SPACE, agent, true).await.unwrap();
+    match left {
+        Left::AgentViewer => {
+            let agent = fixture.agent.agent().unwrap();
+            let role = SpaceRole::Viewer;
+            change_agent_member_role(state, &fixture.person, SPACE, agent, "alice", role)
+                .await
+                .unwrap();
+        }
+        Left::ReturnedAndClaimed => return_and_claim(fixture, &relayed).await,
+        Left::SponsorViewer => {
+            let dana = member(fixture, "dana", SpaceRole::Owner).await;
+            set_role(fixture, &dana, SpaceRole::Viewer).await;
+        }
+    }
     questions::backdate(fixture, id).await.unwrap();
     settle(fixture, state, 1).await;
     assert_eq!(read(state, web, id).await["state"], "withdrawn");
+}
+
+async fn return_and_claim(fixture: &Fixture, relayed: &Relayed) {
+    let task_id = finish_asking_task(fixture, relayed).await;
+    let input = ReturnTaskInput::builder()
+        .version(1)
+        .reason(TaskReason::try_from("Needs another pass.".to_owned()).unwrap())
+        .review_revision(0)
+        .quote(None)
+        .build();
+    let state = &relayed.state;
+    state
+        .run_write(async |write| return_task(write, &relayed.web, asking(&task_id), input).await)
+        .await
+        .unwrap();
+    state
+        .run_write(async |write| claim_task(write, &fixture.agent, asking(&task_id)).await)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn held_not_me_on_superseded_answer_leaves_its_task_working() {
+    with_sqlite(async |fixture, _| superseded_while_held(fixture).await).await;
+    with_postgres(superseded_while_held).await;
+}
+
+async fn superseded_while_held(fixture: &Fixture) {
+    let relayed = relayed_answer(fixture, true).await;
+    let asked = read(&relayed.state, &relayed.web, &relayed.id).await;
+    let task_id = asked["task"]["task_id"].as_str().unwrap();
+    save_draft(fixture, task_id, "First").await;
+    hold(&relayed).await;
+    save_draft(fixture, task_id, "Revised").await;
+    questions::backdate(fixture, &relayed.id).await.unwrap();
+    let task = read_task_by_id(&fixture.state, &fixture.agent, task_id, None).await;
+    assert_eq!(task.unwrap().task.state, TaskState::Working);
+}
+
+async fn save_draft(fixture: &Fixture, task_id: &str, headline: &str) {
+    let draft = TaskResultDraft::builder().headline(Some(headline.to_owned()));
+    let changes = TaskChanges {
+        title: None,
+        state: None,
+        result: Some(TaskResultInput::try_new(draft.build()).unwrap()),
+        goal: None,
+    };
+    fixture
+        .state
+        .run_write(async |write| change_task(write, &fixture.agent, asking(task_id), changes).await)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn held_not_me_stays_shown_after_its_task_is_deleted() {
+    with_sqlite(async |fixture, _| shown_after_deletion(fixture).await).await;
+    with_postgres(shown_after_deletion).await;
+}
+
+async fn shown_after_deletion(fixture: &Fixture) {
+    let relayed = relayed_answer(fixture, true).await;
+    hold(&relayed).await;
+    let task_id = finish_asking_task(fixture, &relayed).await;
+    relayed
+        .state
+        .run_write(async |write| delete_task(write, &relayed.web, asking(&task_id)).await)
+        .await
+        .unwrap();
+    let shown = not_me_state(fixture, &relayed.id, relayed.decision).await;
+    assert_eq!(shown.as_deref(), Some("held"));
 }
 
 #[tokio::test]
