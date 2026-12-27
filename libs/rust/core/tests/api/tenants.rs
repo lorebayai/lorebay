@@ -3703,6 +3703,7 @@ async fn check_person_join(fixture: &Fixture) -> anyhow::Result<()> {
         })
         .await?;
     check_person_join_refusal(fixture, &person, &space.slug).await?;
+    check_direct_join_policy(fixture, &person, &space.id).await?;
     let records = Records::default();
     let recording = fixture.recording_state(&records);
     let joined = person_join(&recording, &person, &space.slug).await?;
@@ -3756,16 +3757,11 @@ async fn check_person_join_refusal(
     Ok(())
 }
 
-#[tokio::test]
-async fn direct_person_joins_return_same_policy_refusal_for_open_and_unknown_spaces() {
-    with_postgres(async |fixture| check_direct_join_policy(fixture).await.unwrap()).await;
-    with_sqlite(async |fixture, _| check_direct_join_policy(fixture).await.unwrap()).await;
-}
-
-async fn check_direct_join_policy(fixture: &Fixture) -> anyhow::Result<()> {
-    let (state, owner) = (&fixture.state, &fixture.person);
-    let open = create_space_as_owner(state, owner, NewSpace::new("Joinable".into(), None)?).await?;
-    let (person, _) = org_member(state, &Default::default(), owner, "joiner", &[]).await;
+async fn check_direct_join_policy(
+    fixture: &Fixture,
+    person: &Caller,
+    open: &str,
+) -> anyhow::Result<()> {
     let refused = fixture.state_with(Gates {
         caller_policy: Some(Arc::new(PersonWritePolicy {
             armed: AtomicBool::new(true),
@@ -3773,15 +3769,17 @@ async fn check_direct_join_policy(fixture: &Fixture) -> anyhow::Result<()> {
         })),
         ..Gates::default()
     });
-    for id in [Uuid::parse_str(&open.id)?, Uuid::now_v7()] {
+    for id in [Uuid::parse_str(open)?, Uuid::now_v7()] {
         let reference = id.to_string();
         let pinned = refused
             .run_write(async |write| {
-                lorebay_core::join_space_at_in(write, &person, &reference, id).await
+                lorebay_core::join_space_at_in(write, person, &reference, id).await
             })
             .await;
-        for result in [person_join(&refused, &person, &reference).await, pinned] {
-            let error = result.unwrap_err();
+        for result in [person_join(&refused, person, &reference).await, pinned] {
+            let error = result
+                .err()
+                .context("expected the caller policy to refuse the join")?;
             assert_eq!(error.code(), "test.policy_refused");
             assert_eq!(error.to_string(), "Refused by test policy.");
         }
