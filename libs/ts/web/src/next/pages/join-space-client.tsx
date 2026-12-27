@@ -16,10 +16,12 @@ export function JoinSpaceClient({
   namespace,
   space,
   linked,
+  frame = "shell",
 }: {
   namespace: string;
   space: DirectorySpace;
   linked: boolean;
+  frame?: "shell" | "standalone";
 }) {
   const t = useTranslations();
   const router = useRouter();
@@ -72,6 +74,7 @@ export function JoinSpaceClient({
     <JoinSpaceView
       space={space}
       linked={linked}
+      frame={frame}
       outcome={outcome}
       phone={phone}
       onJoin={() => {
