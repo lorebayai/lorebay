@@ -95,6 +95,13 @@ const environment = z.object({
   WEB__CONNECT__CHECK_INTERVAL_SECONDS: seconds(3),
   WEB__CONNECT__CHECK_DURATION_SECONDS: seconds(900),
   WEB__DELETED_NOTICE__LIFETIME_SECONDS: seconds(60),
+  // Browsers cap persistent cookies at 400 days.
+  WEB__LANGUAGE_COOKIE__LIFETIME_SECONDS: z
+    .string()
+    .regex(/^\d+$/)
+    .transform(Number)
+    .pipe(z.int().positive().max(34_560_000))
+    .default(31_536_000),
   WEB__LISTS__ROWS: wholeNumber(
     1,
     MAX_LIST_PAGE,
@@ -192,6 +199,8 @@ export interface Config extends WebSettings {
   };
   /** How long a one-time deletion notice cookie stays valid before it expires. */
   readonly deletedNotice: { readonly lifetimeSeconds: number };
+  /** How long the signed-out language cookie stays valid, capped at 400 days. */
+  readonly languageCookie: { readonly lifetimeSeconds: number };
   readonly actionsKey: string;
   readonly development: boolean;
   readonly localeFixture: boolean;
@@ -301,6 +310,9 @@ function buildConfig(values: z.output<typeof environment>): Config {
     }),
     deletedNotice: Object.freeze({
       lifetimeSeconds: values.WEB__DELETED_NOTICE__LIFETIME_SECONDS,
+    }),
+    languageCookie: Object.freeze({
+      lifetimeSeconds: values.WEB__LANGUAGE_COOKIE__LIFETIME_SECONDS,
     }),
     lists: Object.freeze({
       rows: values.WEB__LISTS__ROWS,

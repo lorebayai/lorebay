@@ -16,7 +16,10 @@ use crate::domain::account::account_scoped_record;
 use crate::domain::account_deletion::{refuse_deleted_identity, refuse_inactive_account};
 use crate::domain::primary_key;
 use crate::domain::recovery_proof::{RECOVERY_WINDOW, RecoveryProof, mint};
-use crate::domain::session::{DeviceSignIn, parse_client_agent, record_device, session_is_live};
+use crate::domain::session::{
+    DeviceSignIn, SessionError, SignInLanguages, adopt_languages, parse_client_agent,
+    record_device, session_is_live,
+};
 use crate::domain::stored::stored_time;
 use crate::domain::write::{PreparedWrite, finish_write};
 use crate::entity::{account, session};
@@ -58,6 +61,8 @@ pub(crate) struct HostedSessionInput<'a> {
     pub(crate) fresh_challenge: Option<Secret<&'a str>>,
     pub(crate) provider: Option<&'a str>,
     pub(crate) recovery_expires_at: Option<DateTime<Utc>>,
+    #[builder(default = SignInLanguages::default())]
+    pub(crate) languages: SignInLanguages,
 }
 
 #[derive(Debug, Error)]
@@ -149,6 +154,7 @@ pub(crate) async fn start_hosted_session(
         .auth_time(token.auth_time)
         .fresh_challenge(input.fresh_challenge.filter(|_| recovery.is_none()))
         .recovery(recovery)
+        .languages(input.languages)
         .now(now)
         .build();
     commit_first_use(state, account_id, &sign_in, device).await
@@ -166,6 +172,7 @@ struct HostedSignIn<'a> {
     auth_time: Option<i64>,
     fresh_challenge: Option<Secret<&'a str>>,
     recovery: Option<RecoveryProof>,
+    languages: SignInLanguages,
     now: DateTime<Utc>,
 }
 
@@ -303,6 +310,20 @@ async fn prepare_hosted_session(
     {
         return Err(HostedSessionError::SessionEnded);
     }
+    adopt_languages(
+        state,
+        transaction,
+        &account,
+        &sign_in.languages,
+        sign_in.now.fixed_offset(),
+    )
+    .await
+    .map_err(|error| match error {
+        SessionError::Inbound(error) => HostedSessionError::Inbound(error),
+        SessionError::Database(error) => HostedSessionError::Internal(error.into()),
+        SessionError::Internal(error) => HostedSessionError::Internal(error),
+        other => HostedSessionError::Internal(other.into()),
+    })?;
     let created = record_first_use(state, transaction, &account, sign_in, device).await?;
     accounts.mark_signed_in(&account).await?;
     Ok(created)

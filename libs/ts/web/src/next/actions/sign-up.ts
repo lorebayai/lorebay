@@ -2,6 +2,7 @@
 
 import { host } from "@host";
 import { isTimeZone } from "@lorebay/ui/format";
+import { getLocale } from "next-intl/server";
 import { z } from "zod";
 
 import { createAccount, startOidc } from "../../api/accounts";
@@ -10,6 +11,7 @@ import {
   releasedSurfaces,
   signUpOffered,
 } from "../../capabilities";
+import { languageVendorCodes } from "../../language-options";
 import {
   unsupportedRefusal,
   type SetupLinkContext,
@@ -17,6 +19,7 @@ import {
 } from "../../server/auth";
 import { readAccountDiscovery } from "../../server/discovery";
 import { gate } from "../../server/gate";
+import { signInLanguages } from "../../server/sign-in-languages";
 import {
   emailInput,
   signUpInput,
@@ -267,12 +270,14 @@ export async function signUpAction(
       !methods.oidc.some(({ id }) => id === input.data.provider)
     )
       return { ok: false, code: "unavailable", ...retry };
+    const uiLocale = languageVendorCodes[await getLocale()]?.identity;
     const result = await localAuthAction(
       () =>
         host.auth.signIn({
           method: "oidc",
           ...input.data,
           ...(botCheck && { botCheck }),
+          ...(uiLocale !== undefined && { uiLocale }),
         }),
       { device: true },
     );
@@ -328,8 +333,13 @@ export async function signUpAction(
     { next: nextPath, botCheck, replaces: signUp, setup },
   );
   if (!read.success) return { ...validationFailure(read.error), ...retry };
+  const languages = await signInLanguages();
   const result = await localAuthAction(
-    () => host.auth.handOffSignUp(read.form, setup),
+    () =>
+      host.auth.handOffSignUp(
+        { ...read.form, ...(languages && { languages }) },
+        setup,
+      ),
     { device: true, receipt: { ...receipt, requireSignUp: true } },
   );
   const refusedFields = Object.keys(result.fields ?? {});

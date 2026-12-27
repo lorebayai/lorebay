@@ -30,6 +30,7 @@ import {
   authRequest,
   withAuthPageRetry,
 } from "../auth/auth-page";
+import { SignedOutLanguage } from "../auth/signed-out-language";
 import { withAreas } from "../messages";
 import { NewPasswordClient, SetupLinkRefused } from "./new-password-client";
 import { SetupLinkClient } from "./setup-link-client";
@@ -41,9 +42,16 @@ const Page = withAuthPageRetry(async function SetupLinkPage() {
   const access = await gate("setup_link");
   if (access.kind === "notice") return <AuthLinkNotice access={access} />;
   const { path, url } = await authRequest();
+  const holdsCode =
+    url.searchParams.has("code") || url.searchParams.has("email");
   const code = readSetupCode(url.searchParams);
   const signInHref = access.viewer ? undefined : entryAddress("sign_in");
-  if (!code) return <SetupLinkRefused state="ended" signInHref={signInHref} />;
+  if (!code)
+    return (
+      <SignedOutLanguage show={!access.viewer} holdsCode={holdsCode}>
+        <SetupLinkRefused state="ended" signInHref={signInHref} />
+      </SignedOutLanguage>
+    );
   if (access.viewer)
     return signedInSetupLink(code, { path, viewerId: access.viewer.userId });
   const document = await readAccountDocument();
@@ -59,18 +67,25 @@ const Page = withAuthPageRetry(async function SetupLinkPage() {
         throw error;
       }));
 
-  if (link.kind === "account") return passwordPage(code, signInHref);
-  if (link.kind === "namespace")
-    return SignUpPageContent({
-      setup: { code },
-      entry: { org: link.org, namesAddress: link.namesAddress },
-    });
+  const body =
+    link.kind === "account" ? (
+      await passwordPage(code, signInHref)
+    ) : link.kind === "namespace" ? (
+      await SignUpPageContent({
+        setup: { code },
+        entry: { org: link.org, namesAddress: link.namesAddress },
+      })
+    ) : (
+      <SetupLinkRefused
+        state={link.kind}
+        sentence={link.sentence}
+        signInHref={signInHref}
+      />
+    );
   return (
-    <SetupLinkRefused
-      state={link.kind}
-      sentence={link.sentence}
-      signInHref={signInHref}
-    />
+    <SignedOutLanguage show holdsCode={holdsCode}>
+      {body}
+    </SignedOutLanguage>
   );
 });
 

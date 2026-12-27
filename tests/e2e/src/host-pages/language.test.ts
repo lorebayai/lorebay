@@ -62,4 +62,7 @@ test("web/host-pages/language: Use the signed-out choice after the browser sessi
 
   await page.goto(discovery.bases.web + "/sign-in");
   await expect(page.locator("html")).toHaveAttribute("lang", "qaa");
+  await expect(
+    page.getByRole("combobox", { name: "Language", exact: true }),
+  ).toHaveValue("qaa");
 });

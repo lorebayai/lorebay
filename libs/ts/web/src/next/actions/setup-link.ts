@@ -21,6 +21,7 @@ import { call, callWithStatus, WebApiError } from "../../server/caller";
 import { readDiscovery, readReleasedSurfaces } from "../../server/discovery";
 import { endSessionOnRefusal, requireViewer } from "../../server/session";
 import { setupLinkOffer } from "../../server/setup-link";
+import { signInLanguages } from "../../server/sign-in-languages";
 import {
   newPasswordInput,
   validation,
@@ -73,8 +74,14 @@ export async function setupPasswordAction(
       password: formText(form, "password") ?? "",
     });
   if (!input.success) return validationFailure(input.error);
+  const languages = await signInLanguages();
   return localAuthAction(
-    () => host.auth.recover({ step: "setup_password", ...input.data }),
+    () =>
+      host.auth.recover({
+        step: "setup_password",
+        ...input.data,
+        ...(languages && { languages }),
+      }),
     { device: true, builtInPassword: hosted ? undefined : input.data.password },
   );
 }
