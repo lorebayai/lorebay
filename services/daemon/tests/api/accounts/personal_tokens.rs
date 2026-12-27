@@ -638,6 +638,43 @@ async fn create_token_refuses_unknown_space_with_not_found() {
     server.stop().await;
 }
 
+#[tokio::test]
+async fn uuid_shaped_token_name_conflicts_on_duplicate_and_revokes_by_name() {
+    let (server, browser) = fresh().await;
+    let name = "11111111-1111-4111-8111-111111111111";
+    let created = token(&server, &browser, json!({"name":name})).await;
+    let dup = make(
+        &server,
+        &browser,
+        json!({"name":name}),
+        &Uuid::now_v7().to_string(),
+    )
+    .await;
+    assert_problem(dup, StatusCode::CONFLICT, "token.name_taken").await;
+    let revoked = server
+        .internal(
+            Method::POST,
+            &namespace_path(&format!("/tokens/{name}/revoke")),
+            "127.0.0.1",
+        )
+        .bearer_auth(browser["access_token"].as_str().unwrap())
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(revoked.status(), StatusCode::OK);
+    let refused = server
+        .json(
+            Method::GET,
+            "/v1/me/profile",
+            json!({}),
+            created["secret"].as_str(),
+        )
+        .await;
+    assert_problem(refused, StatusCode::UNAUTHORIZED, "token.revoked").await;
+    server.stop().await;
+}
+
 async fn assert_security_hidden(server: &Server, token: &Value, notice: &Value) {
     let path = namespace_path("/inbox");
     let page = list_page(server, token, &path, &[]).await;

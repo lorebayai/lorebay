@@ -411,7 +411,7 @@ async fn create_new(
         .connection(write.transaction())
         .build();
     repo.remove_expired_name(owner, &input.name, now).await?;
-    if repo.owned(owner, &input.name).await?.is_some() {
+    if repo.by_name(owner, &input.name).await?.is_some() {
         return Err(PersonalTokenError::NameTaken);
     }
     let secret = Secret::from(format!("lbt_{}.{}", owner.1, new_refresh_token()?.expose()));
