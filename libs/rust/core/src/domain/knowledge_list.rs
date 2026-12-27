@@ -102,7 +102,7 @@ pub async fn list_knowledge(
                     prefix: filters.prefix.as_deref(),
                     keyword: filters.keyword.as_ref().map(TaskKeyword::as_str),
                     after: after.as_deref(),
-                    limit: u64::from(options.page_size) + 1,
+                    limit: options.page_size + 1,
                 };
                 let mut rows = listed_rows((state, caller), handle, &found.space, request).await?;
                 let has_more = rows.len() > options.page_size as usize;
