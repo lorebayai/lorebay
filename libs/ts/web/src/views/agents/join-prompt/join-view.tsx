@@ -122,14 +122,14 @@ function ConnectedLine({
   const t = useTranslations();
   const text =
     justConnected && code === "claude-code"
-      ? t("web.agents.joinControl.connectedClaudeCode")
+      ? t("web.connectAi.control.connectedClaudeCode")
       : justConnected && code === "codex"
-        ? t("web.agents.joinControl.connectedCodex")
+        ? t("web.connectAi.control.connectedCodex")
         : justConnected && code === "antigravity"
-          ? t("web.agents.joinControl.connectedAntigravity")
+          ? t("web.connectAi.control.connectedAntigravity")
           : code === "other" || !code || !label
-            ? t("web.agents.joinControl.connected")
-            : t("web.agents.joinControl.connectedTool", { tool: label });
+            ? t("web.connectAi.control.connected")
+            : t("web.connectAi.control.connectedTool", { tool: label });
   return (
     <p
       className={styles.connected}
@@ -200,7 +200,7 @@ function SpacePicker({
   const label = useId();
   return (
     <div className={styles.field} data-phone={phone || undefined}>
-      <span id={label}>{t("web.agents.join.space")}</span>
+      <span id={label}>{t("web.connectAi.join.space")}</span>
       {targets.length > 1 ? (
         <Select
           value={target.id}
@@ -212,7 +212,7 @@ function SpacePicker({
           <SelectTrigger className={styles.picker} aria-labelledby={label}>
             <SelectValue>{target.name}</SelectValue>
           </SelectTrigger>
-          <SelectContent sheetTitle={t("web.agents.join.space")}>
+          <SelectContent sheetTitle={t("web.connectAi.join.space")}>
             <SelectList>
               {targets.map(({ id, name }) => (
                 <SelectItem key={id} value={id}>
@@ -250,7 +250,7 @@ function PluginSuggestion({
   return (
     <div className={styles.plugin}>
       <p>
-        {t.rich("web.agents.join.pluginSuggestionBody", {
+        {t.rich("web.connectAi.join.pluginSuggestionBody", {
           tool: codex ? "codex" : "claudeCode",
           strong: (chunks) => <strong>{chunks}</strong>,
         })}
@@ -259,7 +259,7 @@ function PluginSuggestion({
         <div className={styles.pluginCopy}>
           <AgentPromptCopy
             text={request}
-            label={t("web.agents.join.copyRequest")}
+            label={t("web.connectAi.join.copyRequest")}
             variant="secondary"
             size={phone ? "touch" : "lg"}
             disabled={offline}
@@ -269,8 +269,8 @@ function PluginSuggestion({
       </div>
       <p className={styles.hint}>
         {codex
-          ? t("web.agents.join.pluginHintCodex", { brand })
-          : t("web.agents.join.pluginHintClaudeCode", { brand })}
+          ? t("web.connectAi.join.pluginHintCodex", { brand })
+          : t("web.connectAi.join.pluginHintClaudeCode", { brand })}
       </p>
       {children}
     </div>
@@ -305,7 +305,7 @@ export function OfferedPlugin({
             plugin.onDismiss();
           }}
         >
-          {t("web.agents.join.notNow")}
+          {t("web.connectAi.join.notNow")}
         </Button>
       }
     />
@@ -327,7 +327,7 @@ export function PluginHint({
   const t = useTranslations();
   const brand = t("brand");
   const size = phone ? "touch" : "sm";
-  const suggested = t("web.agents.join.pluginSuggested");
+  const suggested = t("web.connectAi.join.pluginSuggested");
   return (
     <Popover presentation={phone ? "sheet" : "popover"}>
       <PopoverTrigger
@@ -346,14 +346,14 @@ export function PluginHint({
             <PopoverClose
               render={<Button size={phone ? "touch" : "lg"} variant="ghost" />}
             >
-              {t("web.agents.join.notNow")}
+              {t("web.connectAi.join.notNow")}
             </PopoverClose>
           }
         >
           <p className={styles.hint}>
             {tool === "codex"
-              ? t("web.agents.join.pluginAlreadyAddedCodex", { brand })
-              : t("web.agents.join.pluginAlreadyAddedClaudeCode")}
+              ? t("web.connectAi.join.pluginAlreadyAddedCodex", { brand })
+              : t("web.connectAi.join.pluginAlreadyAddedClaudeCode")}
           </p>
         </PluginSuggestion>
       </PopoverContent>
@@ -382,7 +382,7 @@ function JoinPrompt({
   return (
     <div className={styles.promptStack}>
       <div className={styles.field}>
-        <span id={label}>{t("web.agents.join.prompt")}</span>
+        <span id={label}>{t("web.connectAi.join.prompt")}</span>
         <JoinPromptPreview previewRef={field} labelledBy={label}>
           {text}
         </JoinPromptPreview>
@@ -390,7 +390,7 @@ function JoinPrompt({
       <CopyButton
         selectionRef={field}
         text={text}
-        label={t("web.agents.join.copyPromptForAgent")}
+        label={t("web.connectAi.join.copyPromptForAgent")}
         size={phone ? "touch" : "lg"}
         variant={primary ? "primary" : "secondary"}
         disabled={offline || !text}
@@ -399,10 +399,10 @@ function JoinPrompt({
       />
       <p className={styles.hint} role="status">
         {feedback === "failed"
-          ? t("web.agents.join.promptCopyFailed")
+          ? t("web.connectAi.join.promptCopyFailed")
           : feedback === "copied"
-            ? t("web.agents.join.promptCopied")
-            : t("web.agents.join.promptPasteHint")}
+            ? t("web.connectAi.join.promptCopied")
+            : t("web.connectAi.join.promptPasteHint")}
       </p>
       {plugin && (
         <OfferedPlugin
@@ -461,7 +461,7 @@ function ConnectAnother({
       ref={buttonRef}
       onClick={onClick}
     >
-      {t("web.agents.join.connectAnotherTool")}
+      {t("web.connectAi.join.connectAnotherTool")}
       <Icon icon={ChevronRight} className={styles.quietChevron} />
     </Button>
   );
@@ -489,7 +489,7 @@ export function JoinCard(props: JoinCardProps) {
     >
       <h2 className={styles.heading} id={heading}>
         <Link2 size={18} aria-hidden="true" />{" "}
-        {t("web.agents.join.joinFromChat")}
+        {t("web.connectAi.join.joinFromChat")}
       </h2>
       <SpacePicker {...props} />
       <Steps
@@ -498,7 +498,7 @@ export function JoinCard(props: JoinCardProps) {
           {
             id: "connect",
             state: connected ? "done" : "current",
-            title: t("web.agents.join.connectYourTool"),
+            title: t("web.connectAi.join.connectYourTool"),
             children: connected ? (
               <ConnectedLine label={connectedTool} code={connectedToolCode} />
             ) : (
@@ -520,7 +520,7 @@ export function JoinCard(props: JoinCardProps) {
                   ref={connectButton}
                   onClick={onConnect}
                 >
-                  {t("web.agents.join.connectTool")}
+                  {t("web.connectAi.join.connectTool")}
                 </Button>
               </div>
             ),
@@ -528,7 +528,7 @@ export function JoinCard(props: JoinCardProps) {
           {
             id: "join",
             state: connected ? "current" : "pending",
-            title: t("web.agents.join.pasteJoinPrompt"),
+            title: t("web.connectAi.join.pasteJoinPrompt"),
             children: connected ? (
               <>
                 {props.error ? (
@@ -585,7 +585,7 @@ export function AgentPromptCopy(
         <ManualCopy
           key={manualAttempt}
           value={props.text}
-          label={t("web.agents.join.textToCopyByHand")}
+          label={t("web.connectAi.join.textToCopyByHand")}
         />
       )}
     </>
@@ -658,9 +658,9 @@ function ConnectionCopy({
         onClick={() => void copy()}
       >
         {state === "copied"
-          ? t("web.agents.join.copied")
+          ? t("web.connectAi.join.copied")
           : state === "failed"
-            ? t("web.agents.connectStatus.tryAgain")
+            ? t("web.connectAi.status.tryAgain")
             : label}
       </Button>
       {state === "failed" && (
@@ -677,10 +677,10 @@ function ConnectionCopy({
           <ManualCopy
             key={manualAttempt}
             value={value}
-            label={t("web.agents.join.textToCopyByHand")}
+            label={t("web.connectAi.join.textToCopyByHand")}
           />
           <Button size={size} variant="ghost" onClick={accept}>
-            {t("web.agents.join.iCopiedIt")}
+            {t("web.connectAi.join.iCopiedIt")}
           </Button>
         </div>
       )}
@@ -689,7 +689,7 @@ function ConnectionCopy({
           refusal
             ? {
                 kind: "refused",
-                message: t("web.agents.join.saveConnectionStepFailed"),
+                message: t("web.connectAi.join.saveConnectionStepFailed"),
               }
             : undefined
         }
@@ -768,7 +768,7 @@ export function ToolList({
       {more.length > 0 && (
         <Disclosure open={moreOpen} onOpenChange={setMoreOpen}>
           <DisclosureTrigger variant="inline">
-            {t("web.agents.join.more")}
+            {t("web.connectAi.join.more")}
           </DisclosureTrigger>
           <DisclosurePanel>
             <div className={styles.toolOptions}>{more.map(choice)}</div>
@@ -853,16 +853,16 @@ function ClaudeSteps({
   );
   return (
     <section className={styles.stack}>
-      {phone && <p>{t("web.agents.join.claudePhoneHint")}</p>}
+      {phone && <p>{t("web.connectAi.join.claudePhoneHint")}</p>}
       <ol className={styles.instructions}>
         {managed ? (
           <>
             <li>
-              {t("web.agents.join.claudeManagedStep1")}
-              {copy(tool.address, t("web.agents.join.copyAddress"))}
+              {t("web.connectAi.join.claudeManagedStep1")}
+              {copy(tool.address, t("web.connectAi.join.copyAddress"))}
             </li>
             <li>
-              {t.rich("web.agents.join.claudeManagedStep2", {
+              {t.rich("web.connectAi.join.claudeManagedStep2", {
                 brand,
                 link: (chunks) => (
                   <VendorLink href="https://claude.ai/customize/connectors/yours">
@@ -875,7 +875,7 @@ function ClaudeSteps({
         ) : (
           <>
             <li>
-              {t.rich("web.agents.join.claudeSelfStep1", {
+              {t.rich("web.connectAi.join.claudeSelfStep1", {
                 link: (chunks) => (
                   <VendorLink href="https://claude.ai/customize/connectors">
                     {chunks}
@@ -884,15 +884,15 @@ function ClaudeSteps({
               })}
             </li>
             <li>
-              {t("web.agents.join.claudeSelfStep2")}
-              {copy(tool.name, t("web.agents.join.copyName"))}
-              {copy(tool.address, t("web.agents.join.copyAddress"))}
+              {t("web.connectAi.join.claudeSelfStep2")}
+              {copy(tool.name, t("web.connectAi.join.copyName"))}
+              {copy(tool.address, t("web.connectAi.join.copyAddress"))}
             </li>
           </>
         )}
         <li>
           <span id={promptLabel}>
-            {t("web.agents.join.claudeStep3", { brand })}
+            {t("web.connectAi.join.claudeStep3", { brand })}
           </span>
           <JoinPromptPreview previewRef={promptText} labelledBy={promptLabel}>
             {prompt}
@@ -902,7 +902,7 @@ function ClaudeSteps({
             text={prompt}
             selectionRef={promptText}
             persistFailure
-            label={t("web.agents.join.copyPrompt")}
+            label={t("web.connectAi.join.copyPrompt")}
             variant="primary"
             size={size}
             disabled={offline || !prompt}
@@ -921,15 +921,15 @@ function ClaudeSteps({
         }}
       >
         {managed
-          ? t("web.agents.join.manageSelf")
-          : t("web.agents.join.manageCompany")}
+          ? t("web.connectAi.join.manageSelf")
+          : t("web.connectAi.join.manageCompany")}
       </Button>
       {managed && isReleased("admin_links", released) && (
         <>
           <ConnectionCopy
             key={adminAddress ?? tool.adminHref}
             value={adminAddress ?? tool.adminHref}
-            label={t("web.agents.join.copyAdminLink")}
+            label={t("web.connectAi.join.copyAdminLink")}
             size={size}
             offline={offline}
             onCopied={onAdmin}
@@ -941,7 +941,7 @@ function ClaudeSteps({
                 followRouteLink(event, adminHref, navigation.onNavigate);
               }}
             >
-              {t("web.agents.join.openAdminInstructions")}
+              {t("web.connectAi.join.openAdminInstructions")}
             </Link>
           )}
         </>
@@ -982,18 +982,18 @@ export function AddressStep({
   const { skillHref } = tool;
   return (
     <section className={styles.stack}>
-      <p>{t("web.agents.join.addressStepHint")}</p>
+      <p>{t("web.connectAi.join.addressStepHint")}</p>
       <CopyValue
         value={tool.address}
-        label={t("web.agents.join.copyAddress")}
+        label={t("web.connectAi.join.copyAddress")}
         phone={phone}
         offline={offline}
         onCopied={onConnectStart}
       />
-      <p>{t("web.agents.join.addressStepBrowser")}</p>
+      <p>{t("web.connectAi.join.addressStepBrowser")}</p>
       {skillHref && isReleased("web", navigation.released) && (
         <p>
-          {t.rich("web.agents.join.addressStepSkill", {
+          {t.rich("web.connectAi.join.addressStepSkill", {
             brand: t("brand"),
             link: (chunks) => (
               <JoinSkillLink href={skillHref} navigation={navigation}>
@@ -1025,21 +1025,21 @@ export function WaitingStatus({
     return (
       <p className={styles.waiting} role="status">
         <Spinner size="md" />
-        {t("web.agents.connectStatus.waitingFor", { label })}
+        {t("web.connectAi.status.waitingFor", { label })}
       </p>
     );
   if (connection !== "expired") return null;
   return (
     <div className={styles.stack}>
       <p role="status">
-        {t("web.agents.connectStatus.notConnectedYet", { label })}
+        {t("web.connectAi.status.notConnectedYet", { label })}
       </p>
       <Button
         size={phone ? "touch" : "lg"}
         disabled={offline}
         onClick={onCheck}
       >
-        {t("web.agents.connectStatus.checkConnection")}
+        {t("web.connectAi.status.checkConnection")}
       </Button>
     </div>
   );
@@ -1213,15 +1213,15 @@ export function ClaudeConnect({
     return (
       <section className={styles.stack}>
         <p role="status">
-          {t("web.agents.join.waitingForAdmin", { label: tool.label })}
+          {t("web.connectAi.join.waitingForAdmin", { label: tool.label })}
         </p>
         <Button size={size} disabled={offline} onClick={onCheck}>
-          {t("web.agents.connectStatus.checkConnection")}
+          {t("web.connectAi.status.checkConnection")}
         </Button>
         <AgentPromptCopy
           text={address ?? tool.adminHref}
-          label={t("web.agents.join.copyLinkAgain")}
-          failedLabel={t("web.agents.connectStatus.tryAgain")}
+          label={t("web.connectAi.join.copyLinkAgain")}
+          failedLabel={t("web.connectAi.status.tryAgain")}
           size={size}
           disabled={offline}
         />
@@ -1301,7 +1301,7 @@ function AddressPanel({
         {
           id: "connect",
           state: connected ? "done" : "current",
-          title: t("web.agents.join.connectYourTool"),
+          title: t("web.connectAi.join.connectYourTool"),
           children: (
             <div className={styles.stack}>
               {connected ? (
@@ -1337,7 +1337,7 @@ function AddressPanel({
                     props.onViewChange("prompt");
                   }}
                 >
-                  {t("web.agents.join.continueToJoinPrompt")}
+                  {t("web.connectAi.join.continueToJoinPrompt")}
                 </Button>
               )}
             </div>
@@ -1346,7 +1346,7 @@ function AddressPanel({
         {
           id: "join",
           state: connected ? "current" : "pending",
-          title: t("web.agents.join.pasteJoinPrompt"),
+          title: t("web.connectAi.join.pasteJoinPrompt"),
           children: !connectView && (
             <div className={styles.stack}>
               <SpacePicker {...props} />
@@ -1369,7 +1369,7 @@ function ToolPanel({ tool, ...props }: JoinFlowProps & { tool: Tool }) {
   const t = useTranslations();
   // The code and address on this page belong to this server alone.
   if (!(props.ownServer ?? true))
-    return <p>{t("web.agents.join.otherServerHint")}</p>;
+    return <p>{t("web.connectAi.join.otherServerHint")}</p>;
   if (tool.kind === "message") return <MessagePanel {...props} tool={tool} />;
   if (tool.kind === "chat") return <ChatPanel {...props} tool={tool} />;
   return <AddressPanel {...props} tool={tool} />;
@@ -1380,7 +1380,7 @@ function GettingMessage() {
   return (
     <p className={styles.waiting} role="status">
       <Spinner size="md" />
-      {t("web.agents.connectStatus.gettingMessage")}
+      {t("web.connectAi.status.gettingMessage")}
     </p>
   );
 }
@@ -1406,7 +1406,7 @@ function JoinReadError({
           disabled={offline}
           onClick={onRetry}
         >
-          {t("web.agents.connectStatus.tryAgain")}
+          {t("web.connectAi.status.tryAgain")}
         </Button>
       )}
     </div>
@@ -1436,10 +1436,10 @@ export function JoinFlow(props: JoinFlowProps) {
     <AgentPane
       title={
         connectView
-          ? t("web.agents.join.connectTitle", {
+          ? t("web.connectAi.join.connectTitle", {
               namespace: `\u2068${namespace}\u2069`,
             })
-          : t("web.agents.join.copyJoinPrompt")
+          : t("web.connectAi.join.copyJoinPrompt")
       }
       variant={connectView ? "connect" : "join"}
       phone={phone}
@@ -1521,9 +1521,9 @@ export function JoinFlow(props: JoinFlowProps) {
         )}
         {connectView && (
           <details className={styles.advanced}>
-            <summary>{t("web.agents.join.useAnotherServer")}</summary>
+            <summary>{t("web.connectAi.join.useAnotherServer")}</summary>
             <label className={styles.field}>
-              {t("web.agents.join.serverAddress")}
+              {t("web.connectAi.join.serverAddress")}
               <Input
                 value={props.server}
                 onChange={(event) => {

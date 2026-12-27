@@ -384,6 +384,26 @@ export class TaskPage {
       .click();
   }
 
+  async sendOffer(
+    title: string,
+    username: string,
+    note: string,
+  ): Promise<void> {
+    await this.openMenu(title);
+    await this.page.getByRole("menuitem", { name: "Give to someone…" }).click();
+    await this.page
+      .getByRole("button", { name: "Choose a person", exact: true })
+      .click();
+    await this.page
+      .getByRole("option")
+      .filter({ hasText: `@${username}` })
+      .click();
+    await this.page
+      .getByRole("textbox", { name: "Note (optional)" })
+      .fill(note);
+    await this.page.getByRole("button", { name: "Send offer" }).click();
+  }
+
   private cancelItem(): Locator {
     return this.page.getByRole("menuitem", {
       name: "Cancel task…",

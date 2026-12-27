@@ -166,7 +166,7 @@ async fn finish_task_serializes_concurrent_finishes() {
     let mut expected = winner.clone();
     expected.as_object_mut().unwrap().remove("say");
     assert_eq!(
-        super::helpers::without_next_chat_hint(read(&server, &person, &task_key(1)).await),
+        super::helpers::without_reader_hints(read(&server, &person, &task_key(1)).await),
         expected
     );
     let history = list_page(
