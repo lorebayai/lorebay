@@ -185,6 +185,10 @@ type EditorSession = {
   draft: Draft;
   replacedRemoved?: { id: string; path?: string };
   pendingConflict?: KnowledgeConflict;
+  beforeUsingLatest?: Pick<
+    EditorSession,
+    "base" | "draft" | "version" | "pendingConflict"
+  >;
   pendingRemoved?: { who?: string; date?: string };
 };
 
@@ -794,11 +798,7 @@ function KnowledgeWorkspace({
           ? t("web.library.client.review")
           : t("web.library.client.seeYourChange"),
         href: changeHref,
-        open: () => {
-          leaveEditorFor(() => {
-            navigate(changeHref);
-          });
-        },
+        open: () => leaveWithConfirm(changeHref),
       }
     : undefined;
 
@@ -2284,9 +2284,31 @@ function KnowledgeWorkspace({
                       ),
                       version,
                       pendingConflict: undefined,
+                      beforeUsingLatest: keep
+                        ? undefined
+                        : {
+                            base: current.base,
+                            draft: current.draft,
+                            version: current.version,
+                            pendingConflict: current.pendingConflict,
+                          },
                     };
                   });
                 }}
+                onUndoUseLatest={
+                  editor.beforeUsingLatest &&
+                  (() => {
+                    setEditor((current) =>
+                      current?.beforeUsingLatest
+                        ? {
+                            ...current,
+                            ...current.beforeUsingLatest,
+                            beforeUsingLatest: undefined,
+                          }
+                        : current,
+                    );
+                  })
+                }
                 removed={removedEntry}
                 onKeepAsNew={() => {
                   setEditor((current) => {
@@ -2315,7 +2337,9 @@ function KnowledgeWorkspace({
                 }}
                 onUpdate={(draft) => {
                   setEditor((current) =>
-                    current ? { ...current, draft } : current,
+                    current
+                      ? { ...current, draft, beforeUsingLatest: undefined }
+                      : current,
                   );
                 }}
                 folderOf={(id) => folderByEntryId.get(id) ?? rootName}
