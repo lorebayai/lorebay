@@ -299,6 +299,44 @@ async fn reference_host_serves_discovery_hosted_orgs_and_caller_policy() -> Resu
 }
 
 #[tokio::test]
+async fn reference_host_offers_org_join_prompt_and_tool() -> Result<()> {
+    let server = start(TestConfig::from_environment(NamespaceMode::OrgAndPersonal)).await?;
+    let fixture = two_tenants(&server).await?;
+    let org = fixture.org_a.as_ref().unwrap();
+    let published = discovery(&server).await?;
+    assert_eq!(published["capabilities"]["org_join_prompt"], true);
+    let prompt = read(
+        &server,
+        &format!("/v1/namespaces/{}/join-prompt?tool=codex", org.slug),
+        &fixture.alice.browser,
+    )
+    .await?;
+    let words = text(&prompt, "prompt")?;
+    assert!(words.contains("Please join my organization"), "{words}");
+    assert!(words.contains("join_org"), "{words}");
+    assert!(words.contains(text(&published["bases"], "mcp")?), "{words}");
+    assert!(prompt["join_code"].is_null());
+    assert!(!words.contains("code "), "{words}");
+    let token = server
+        .host
+        .mint_token(&fixture.alice, org, AuthKind::AgentSignIn)
+        .await?;
+    let listed = server
+        .client
+        .post(format!("{}/{}/{}", server.mcp, org.slug, org.id))
+        .bearer_auth(&token.bearer)
+        .header("accept", "application/json, text/event-stream")
+        .json(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}))
+        .send()
+        .await?
+        .error_for_status()?
+        .text()
+        .await?;
+    assert!(listed.contains("\"name\":\"join_org\""), "{listed}");
+    server.finish().await
+}
+
+#[tokio::test]
 async fn reference_host_closed_sign_up_refuses_new_and_restores_existing_accounts() -> Result<()> {
     let (server, owner, existing, provider) = start_with_sign_up(
         TestConfig::from_environment(NamespaceMode::OrgAndPersonal),
