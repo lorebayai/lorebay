@@ -42,6 +42,7 @@ use super::support::{
 };
 use super::{run_jobs, signed_in_person, uploaded_named, version_scope};
 use crate::events::eventually;
+use crate::goals;
 use crate::helpers::{
     Fixture, Gates, Pause, SPACE, TIMEOUT, change_space_member_role, new_task, wait_for_events,
     with_blob_stores, with_local_blob_stores,
@@ -1292,7 +1293,7 @@ async fn goal_check_stale_attempt_does_not_end_store_on_goal_refusal() {
         let zero_state = office_state(fixture, false, Some(Duration::ZERO), Some(resolver.clone()));
         let plain = fixture.state_on(&fixture.database, Gates::default());
         plain
-            .run_write(async |w| set_goal(w, &fixture.person, SPACE, crate::goals::input()).await)
+            .run_write(async |w| set_goal(w, &fixture.person, SPACE, goals::input()).await)
             .await
             .unwrap();
         let file = start_goal_office_store(store, &zero_state, &person, "proof.docx").await;
