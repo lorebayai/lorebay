@@ -606,7 +606,7 @@ async fn ended_org_join(
         SpaceAccessError::AgentJoinWithdrawn {
             agent,
             space: namespace.name,
-            reason: withdrawal_reason(&request, catalogs, None),
+            reason: withdrawal_reason(&request, catalogs),
         }
     } else {
         SpaceAccessError::AgentDeclined {
