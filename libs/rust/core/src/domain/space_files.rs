@@ -280,7 +280,9 @@ pub async fn read_linked_file(
             CallTarget::Space(at.space),
             async |handle| {
                 let file = space_file_at(handle, caller, at).await?;
-                let out_of_range = version.is_some_and(|number| Some(number) > file.latest_version);
+                let out_of_range = version.is_some_and(|number| {
+                    number > 0 && file.latest_version.is_some_and(|latest| number > latest)
+                });
                 let selected = if out_of_range { None } else { version };
                 let tx = handle.transaction();
                 let (mut detail, _) = read_file_detail(state, tx, caller, &file, selected).await?;
@@ -290,7 +292,7 @@ pub async fn read_linked_file(
                     (detail, _) = read_file_detail(state, tx, caller, &file, None).await?;
                 }
                 let asked = if not_kept && matches!(detail, FileDetailBody::Live(_)) {
-                    version.map(|number| number as u64)
+                    version.and_then(|number| u64::try_from(number).ok())
                 } else {
                     None
                 };
