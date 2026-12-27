@@ -254,6 +254,11 @@ pub const FILE_BYTES_FREED: EventKind = EventKind {
     name: "file.bytes_freed",
     version: 1,
 };
+/// `RemoveFile`: a person removed a check file version.
+pub const FILE_REMOVED: EventKind = EventKind {
+    name: "file.removed",
+    version: 1,
+};
 /// `CompleteAgentFile`: a file committed.
 pub const FILE_UPLOADED: EventKind = EventKind {
     name: "file.uploaded",
@@ -571,6 +576,7 @@ const CORE_KINDS: &[EventKind] = &[
     COMMENT_REMOVED,
     FILE_BYTES_FREED,
     FILE_LINKED,
+    FILE_REMOVED,
     FILE_STORE_ENDED,
     FILE_VERSION_PREVIEW_CHANGED,
     FILE_UPLOADED,
@@ -716,6 +722,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::ChangeTenant => "ChangeTenant",
         WriteOperation::ClaimTask => "ClaimTask",
         WriteOperation::CompleteAgentFile => "CompleteAgentFile",
+        WriteOperation::RemoveFile => "RemoveFile",
         WriteOperation::CreateAccount => "CreateAccount",
         WriteOperation::AddRun => "AddRun",
         WriteOperation::CreateAgentSignIn => "CreateAgentSignIn",
@@ -868,6 +875,7 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::ChangeTenant => Some(TENANT_CHANGED),
         WriteOperation::ClaimTask => Some(TASK_CLAIMED),
         WriteOperation::CompleteAgentFile => Some(FILE_UPLOADED),
+        WriteOperation::RemoveFile => Some(FILE_REMOVED),
         WriteOperation::CreateAccount => Some(ACCOUNT_CREATED),
         WriteOperation::AddRun => None,
         WriteOperation::CreateAgentSignIn => None,
@@ -1132,6 +1140,7 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::ChangeTenant
         | WriteOperation::ClaimTask
         | WriteOperation::CompleteAgentFile
+        | WriteOperation::RemoveFile
         | WriteOperation::CreateAccount
         | WriteOperation::AddRun
         | WriteOperation::CreateAgentSignIn

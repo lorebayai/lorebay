@@ -210,7 +210,13 @@ fn existing_target() -> Expr {
         .from(file::Entity)
         .and_where(Expr::col((file::Entity, F::Id)).eq(Expr::col((Pins, P::TargetId))))
         .and_where(Expr::col((file::Entity, F::SpaceId)).eq(Expr::col((Pins, P::SpaceId))))
-        .and_where(Expr::col((file::Entity, F::TaskId)).eq(Expr::col((Pins, P::OuterId))))
+        .and_where(
+            Expr::col((file::Entity, F::TaskId))
+                .eq(Expr::col((Pins, P::OuterId)))
+                .or(Expr::col((file::Entity, F::TaskId))
+                    .is_null()
+                    .and(Expr::col((file::Entity, F::GoalId)).eq(Expr::col((Pins, P::OuterId))))),
+        )
         .and_where(F::LinkAddress.is_null().eq(P::TargetKind.eq("file")))
         .and_where(
             F::LinkAddress
