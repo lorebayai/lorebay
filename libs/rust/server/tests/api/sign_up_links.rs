@@ -572,3 +572,28 @@ async fn replaces_works_after_daily_email_limit_is_reached() {
     answer(server.confirm(&confirmation), StatusCode::CREATED).await;
     server.close().await;
 }
+
+#[tokio::test]
+async fn setup_link_confirmation_works_when_sign_up_surface_is_off() {
+    let server = SignUpServer::start(|config| {
+        config.release.insert("sign_up".into(), false);
+    })
+    .await;
+    let signup = server.setup(None, "alice").await;
+    assert_eq!(signup["email_confirmation"], "link_sent");
+    let first = code(&server.mail(1).await);
+    answer(
+        server
+            .request(Method::POST, "/v1/me/account/confirmation-links")
+            .json(&json!({"email":EMAIL})),
+        StatusCode::OK,
+    )
+    .await;
+    let resent = code(&server.mail(2).await);
+    missing(server.confirm(&first)).await;
+    answer(server.confirm(&resent), StatusCode::CREATED).await;
+    server
+        .password(EMAIL, PASSWORD, StatusCode::CREATED)
+        .await;
+    server.close().await;
+}

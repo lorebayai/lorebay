@@ -24,12 +24,15 @@ pub(crate) struct ConfirmationLinkRequest {
 }
 
 pub(super) fn require_confirmation(state: &AuthState) -> Result<(), AuthProblem> {
-    if !state
-        .library
-        .settings()
-        .released
-        .contains(Surface("sign_up"))
-        || state.identity.database_accounts.is_none()
+    let released = &state.library.settings().released;
+    if !released.contains(Surface("sign_in")) && !released.contains(Surface("sign_up")) {
+        return Err(feature_unsupported("sign_up").into());
+    }
+    require_confirmation_store(state)
+}
+
+pub(super) fn require_confirmation_store(state: &AuthState) -> Result<(), AuthProblem> {
+    if state.identity.database_accounts.is_none()
         || !state.account_store().capabilities().confirmation_link
     {
         return Err(feature_unsupported("sign_up").into());

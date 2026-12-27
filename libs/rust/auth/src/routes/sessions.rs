@@ -519,7 +519,15 @@ fn unaccepted_password_member(request: &SessionFields) -> Option<&str> {
 
 fn require_link_surface(state: &AuthState, request: &SessionFields) -> Result<(), AuthProblem> {
     if request.method == "email_link" {
-        return super::confirmation_links::require_confirmation(state);
+        if !state
+            .library
+            .settings()
+            .released
+            .contains(Surface("sign_in"))
+        {
+            return Err(feature_unsupported("sign_in").into());
+        }
+        return super::confirmation_links::require_confirmation_store(state);
     }
     let claimed = request.method == HOSTED_METHOD && request.recovery_expires_at.is_some();
     let released = &state.library.settings().released;
