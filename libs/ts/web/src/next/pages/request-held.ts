@@ -44,7 +44,11 @@ export function useHeldNotes() {
   const t = useTranslations();
   const [notes, setNotes] = useState<Readonly<Record<string, HeldNote>>>({});
 
+  // Outlives the note: the words may be recorded, so nothing may call them unsent.
+  const [lost, setLost] = useState<ReadonlySet<string>>(() => new Set());
+
   function note(key: string, value?: HeldNote) {
+    if (value === "unknown") setLost((before) => new Set(before).add(key));
     setNotes((before) => {
       if (before[key] === value) return before;
       const others = Object.entries(before).filter(([id]) => id !== key);
@@ -85,6 +89,7 @@ export function useHeldNotes() {
   return {
     notes,
     note,
+    lost,
     outcome(key: string | undefined): WriteOutcome | undefined {
       const value = key === undefined ? undefined : notes[key];
       return (

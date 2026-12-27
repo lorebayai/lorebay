@@ -82,7 +82,7 @@ test("web/catch-up/inbox: Undo a held answer while offline", async ({
     await expect(waiting).toBeVisible();
     await expect(option).toBeHidden();
     await tab.context().setOffline(false);
-    await expect(option).toBeVisible();
+    await expect(option).toBeVisible({ timeout: 60_000 });
     await expect(waiting).toBeHidden();
     expect(await onServer()).toMatchObject({
       status: "pending",

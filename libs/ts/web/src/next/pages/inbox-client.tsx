@@ -1258,9 +1258,12 @@ export function InboxClient({
       let response: InboxSubmission | undefined;
       if (isUndo(intent)) {
         const notMe = intent.kind === "not-me";
-        const held = notMe ? activeReversal : heldEntries.get(row);
+        // A new hold can be ahead of its row, which still shows the one taken back.
+        const until = notMe
+          ? activeReversal?.until
+          : (localDecision[row]?.held?.until ?? heldEntries.get(row)?.until);
         const late = notMe ? "lateNotMe" : "late";
-        response = await heldNotes.undo(row, held?.until ?? 0, deliver, late);
+        response = await heldNotes.undo(row, until ?? 0, deliver, late);
       } else {
         const sent = await answerResult(deliver);
         response = sent.result;
@@ -2538,6 +2541,7 @@ export function InboxClient({
       heldNotes={Object.fromEntries(
         Object.keys(heldNotes.notes).map((id) => [id, heldNotes.outcome(id)]),
       )}
+      lostReplies={heldNotes.lost}
       focusRetry={retryFocus || undefined}
       writeRetries={writeRetries}
       readError={readError && showText(t, readError)}

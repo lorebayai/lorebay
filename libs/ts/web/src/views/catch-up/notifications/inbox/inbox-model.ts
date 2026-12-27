@@ -161,6 +161,8 @@ interface InboxContentProps {
   takenBack?: string;
   /** Why a row's answer, its Undo or its Undo of Not me is cut off. */
   heldNotes?: Readonly<Record<string, WriteOutcome | undefined>>;
+  /** Requests where a reply was lost: their written words may be recorded. */
+  lostReplies?: ReadonlySet<string>;
   alsoDecide?: readonly Request[];
   chatHints?: Readonly<Record<string, string | undefined>>;
   management?: Readonly<

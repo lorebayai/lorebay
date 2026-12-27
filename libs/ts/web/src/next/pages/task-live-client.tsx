@@ -582,6 +582,7 @@ export function TaskLiveClient({
         onRetry={() => session?.retry()}
         answerRecord={answerRecord}
         answerNote={decision.answerNote}
+        lostReplies={decision.lostReplies}
         openRequestIds={
           canAct
             ? own

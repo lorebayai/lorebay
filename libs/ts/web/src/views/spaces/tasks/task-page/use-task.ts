@@ -342,6 +342,8 @@ export interface TaskPageViewProps extends SceneNavigation {
   answerRecord?: AnswerRecord | null;
   /** Why the answer or its Undo is cut off; "unknown" holds the options back. */
   answerNote?: WriteOutcome;
+  /** Requests where a reply was lost: their written words may be recorded. */
+  lostReplies?: ReadonlySet<string>;
   undoable?: boolean;
   /** Open Question IDs that can still be answered from this task page. */
   openRequestIds?: readonly string[];
@@ -944,7 +946,9 @@ export function useTask(
     ([id, draft]) =>
       draft.text.trim() &&
       (draft.kind === "answer" || draft.wasReadOnly) &&
-      !(draft.kind === "answer" ? openAnswerIds.includes(id) : ask?.id === id)
+      !(draft.kind === "answer"
+        ? openAnswerIds.includes(id) || props.lostReplies?.has(id)
+        : ask?.id === id)
         ? [{ id, ...draft }]
         : [],
   );

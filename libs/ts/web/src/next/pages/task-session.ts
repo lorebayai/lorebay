@@ -1370,6 +1370,7 @@ export function useTaskDecision(
   return {
     answerRecord,
     answerNote: heldNotes.outcome(activeRequestId),
+    lostReplies: heldNotes.lost,
     onAnswer: (ask: Ask, input: TaskAnswer, channel: string) =>
       answer(ask, input, channel),
     onUndoAnswer: (ask: Ask, record: AnswerRecord) => undo(ask, record),

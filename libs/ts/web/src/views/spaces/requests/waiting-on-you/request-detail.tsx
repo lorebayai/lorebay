@@ -103,6 +103,7 @@ export function RequestDetail({
   written,
   onWrite,
   answerSent,
+  answerMayHaveArrived,
   sending,
   notice,
   management,
@@ -150,6 +151,8 @@ export function RequestDetail({
   onWrite?: (text: string) => void;
   /** Whether a send from this component was accepted. */
   answerSent?: boolean;
+  /** Its reply was lost, so the written words can't be called unsent. */
+  answerMayHaveArrived?: boolean;
   /** Whether a send for this request is currently in flight. */
   sending?: boolean;
   notice?: Receipt;
@@ -241,6 +244,7 @@ export function RequestDetail({
   const keptAnswer = Boolean(
     draft.trim() &&
     !answerSent &&
+    !answerMayHaveArrived &&
     !sending &&
     !stepUp &&
     request.kind === "Question" &&

@@ -526,6 +526,7 @@ export function InboxRecord({
     <>
       <RequestDetail
         key={id}
+        answerMayHaveArrived={view.lostReplies?.has(id)}
         request={detailRequest}
         shortcuts={view.singleKeyShortcuts ?? view.shortcutsEnabled ?? true}
         answerScope={answerScope}

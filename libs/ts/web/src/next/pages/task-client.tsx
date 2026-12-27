@@ -952,6 +952,7 @@ export function TaskClient({
         onVerdict={review.onVerdict}
         answerRecord={decision.answerRecord}
         answerNote={decision.answerNote}
+        lostReplies={decision.lostReplies}
         openRequestIds={
           canAct
             ? waitingRequestsForReader(task.waiting_requests, reader).flatMap(

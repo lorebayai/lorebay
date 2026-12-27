@@ -880,6 +880,7 @@ export function FocusedRequestClient({
       actionsSuspended={busy || Boolean(closed) || unknown}
       writesClosed={Boolean(closed)}
       answerSent={acceptedSend === currentModel.id}
+      answerMayHaveArrived={heldNotes.lost.has(currentModel.id)}
       navigation={{ ...navigation, onNavigate }}
       phone={phone}
       error={displayedError}
