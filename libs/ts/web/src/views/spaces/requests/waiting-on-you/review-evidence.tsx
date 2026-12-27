@@ -68,7 +68,11 @@ import { redoLine } from "../../knowledge/review/review-model";
 import { declineKnowledge, ReasonForm } from "./decision-reason";
 
 import { keepTogether } from "../../space-words";
-import { markedRevision, textChange } from "./marked-difference";
+import {
+  foldedDifference,
+  markedRevision,
+  textChange,
+} from "./marked-difference";
 import { usePressHold } from "../use-press-hold";
 import decisionCss from "./decision-view.module.css";
 import css from "./review-evidence.module.css";
@@ -886,6 +890,7 @@ export function KnowledgeProposal({
     before &&
     !tooLarge &&
     change.text_changed &&
+    foldedDifference.test(rows.at(-1) ?? "") &&
     proposal.previousBody !== undefined &&
     typeof after === "string"
       ? { before: proposal.previousBody, after }
