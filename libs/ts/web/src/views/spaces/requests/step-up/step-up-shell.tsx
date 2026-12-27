@@ -134,9 +134,6 @@ export function StepUpShell({
         showTargetKey={kind === "goal"}
         openingLine={openingLine}
         navigation={navigation}
-        words={{
-          openedFrom: (from) => t("web.stepUp.openedFrom", { from }),
-        }}
       />
       {model.hears && (
         <p className={css.next} dir="auto">
@@ -195,7 +192,6 @@ export function StepUpShell({
         href={model.inboxHref}
         phone={phone}
         onNavigate={navigation.onNavigate}
-        words={{ back: t("web.stepUp.backToInbox") }}
       />
     </Frame>
   );

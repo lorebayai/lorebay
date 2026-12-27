@@ -23,6 +23,7 @@ import {
   type TaskClock,
 } from "./task-projection";
 import { standingVerdict } from "./task-review";
+import { channelWords } from "../../views/spaces/requests/goal-outcome";
 
 type OutlineObject = Outline["objects"][number];
 type OutlineFile = NonNullable<NonNullable<Outline["header"]>["files"]>[number];
@@ -285,7 +286,7 @@ function record(
       const { mark, by, answer } = decided(row.record, t);
       const detailParts = [
         answer && `“${asked}”`,
-        row.record.resolution.channel,
+        channelWords(t, row.record.resolution),
       ].filter((part): part is string => Boolean(part));
       return {
         ...base,

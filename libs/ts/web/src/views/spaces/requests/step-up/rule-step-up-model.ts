@@ -53,6 +53,8 @@ export type RuleStepUpDecidedChange = {
   decidedAt: string | null;
   time: string;
   channel?: string;
+  channel_code?: string | null;
+  channel_values?: Record<string, unknown>;
 };
 
 export type RuleStepUpChange =

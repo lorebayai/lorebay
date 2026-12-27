@@ -75,6 +75,7 @@ export function PriorVerdict({
                 who: record.who,
                 version: record.version,
                 when: record.when,
+                hasChannel: record.channel ? "yes" : "no",
                 channel: record.channel,
               })}
               {record.relayAttribution && ` · ${record.relayAttribution}`}

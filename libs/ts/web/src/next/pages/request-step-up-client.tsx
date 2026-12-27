@@ -1,6 +1,7 @@
 "use client";
 
 import { useTranslations } from "#translator";
+import type { Translate } from "@lorebay/ui/messages";
 import type { ReasonFieldValue } from "@lorebay/ui/reason-field";
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 
@@ -24,7 +25,6 @@ import {
   stripResumeParam,
 } from "../../shell/resume";
 import {
-  initialCardState,
   type RuleStepUpCardState,
   type RequestStepUpModel,
   type RuleStepUpOpenChange,
@@ -65,6 +65,89 @@ function scopeOf(model: RequestStepUpModel): RuleStepUpScope {
   };
 }
 
+type StoredErrorFallback =
+  | "approveUnknown"
+  | "approveUnavailable"
+  | "declineUnavailable"
+  | "refreshUnavailable"
+  | "revisedNotice";
+
+type StoredError = {
+  code?: string;
+  messageKey?: Parameters<Translate>[0];
+  detail?: string;
+  retryAtLabel?: string;
+  fallback?: StoredErrorFallback;
+};
+
+type StoredCardState = Omit<RuleStepUpCardState, "refusal" | "declineError"> & {
+  refusal?: StoredError;
+  declineError?: StoredError;
+};
+
+const initialStoredCard: StoredCardState = {
+  mode: "idle",
+  needsPassword: false,
+  password: "",
+  pending: false,
+};
+
+function resolveStoredError(
+  t: Translate,
+  kind: RequestStepUpModel["kind"],
+  error: StoredError,
+): string {
+  const translated = refusalText(t, error);
+  if (translated) return translated;
+  switch (error.fallback) {
+    case "approveUnknown":
+      return t("web.stepUp.approveUnknown", { brand: t("brand"), kind });
+    case "approveUnavailable":
+      return t(
+        kind === "goal"
+          ? "web.goalStepUp.approveUnavailable"
+          : "web.requestStepUp.dialog.approveUnavailable",
+        { brand: t("brand"), kind },
+      );
+    case "declineUnavailable":
+      return t(
+        kind === "goal"
+          ? "web.goalStepUp.declineUnavailable"
+          : "web.requestStepUp.dialog.declineUnavailable",
+        { brand: t("brand"), kind },
+      );
+    case "refreshUnavailable":
+      return t("web.stepUp.refreshUnavailable");
+    case "revisedNotice":
+      return t("web.requestStepUp.dialog.revisedNotice");
+    default:
+      return error.detail ?? "";
+  }
+}
+
+function renderCardState(
+  t: Translate,
+  kind: RequestStepUpModel["kind"],
+  card: StoredCardState,
+): RuleStepUpCardState {
+  return {
+    mode: card.mode,
+    needsPassword: card.needsPassword,
+    password: card.password,
+    pending: card.pending,
+    refusal: card.refusal
+      ? {
+          code: card.refusal.code ?? "unavailable",
+          detail: resolveStoredError(t, kind, card.refusal),
+          retryAtLabel: card.refusal.retryAtLabel,
+        }
+      : undefined,
+    declineError: card.declineError
+      ? resolveStoredError(t, kind, card.declineError)
+      : undefined,
+  };
+}
+
 export function RequestStepUpClient({
   initial,
   webBase,
@@ -84,7 +167,7 @@ export function RequestStepUpClient({
   const [notFound, setNotFound] = useState(false);
   const [offline, setOffline] = useState(false);
   const [refreshFailed, setRefreshFailed] = useState(false);
-  const [cards, setCards] = useState<Record<string, RuleStepUpCardState>>({});
+  const [cards, setCards] = useState<Record<string, StoredCardState>>({});
   const [signInNotice, setSignInNotice] = useState<RuleStepUpSignInNotice>();
   const approveKeys = useRef(new Map<string, string>());
   const heldRetries = useRef(new Map<string, RuleStepUpResumeEntry>());
@@ -129,11 +212,11 @@ export function RequestStepUpClient({
 
   function updateCard(
     changeId: string,
-    patch: (current: RuleStepUpCardState) => RuleStepUpCardState,
+    patch: (current: StoredCardState) => StoredCardState,
   ) {
     setCards((current) => ({
       ...current,
-      [changeId]: patch(current[changeId] ?? initialCardState),
+      [changeId]: patch(current[changeId] ?? initialStoredCard),
     }));
   }
 
@@ -156,7 +239,7 @@ export function RequestStepUpClient({
         setPasses(new Set());
       }
       updateCard(next.requestId, () => ({
-        ...initialCardState,
+        ...initialStoredCard,
         ...(pressedDetail
           ? { refusal: { code: "changed", detail: pressedDetail } }
           : {}),
@@ -166,11 +249,11 @@ export function RequestStepUpClient({
     setRefreshFailed(false);
     setModel(next);
     setCards((current) => {
-      const updated: Record<string, RuleStepUpCardState> = { ...current };
+      const updated: Record<string, StoredCardState> = { ...current };
       for (const item of next.changes) {
         if (item.id === pressedId) {
           updated[item.id] = {
-            ...initialCardState,
+            ...initialStoredCard,
             ...(pressedDetail
               ? { refusal: { code: "changed", detail: pressedDetail } }
               : {}),
@@ -179,7 +262,7 @@ export function RequestStepUpClient({
         }
         const prev = previousById.get(item.id);
         if (item.kind !== "open" || prev?.kind !== "open") {
-          updated[item.id] = initialCardState;
+          updated[item.id] = initialStoredCard;
           continue;
         }
         const revised = prev.hash !== item.hash;
@@ -188,12 +271,12 @@ export function RequestStepUpClient({
           prev.outdated !== item.outdated;
         if (revised || rightsChanged) {
           updated[item.id] = {
-            ...initialCardState,
+            ...initialStoredCard,
             ...(revised
               ? {
                   refusal: {
                     code: "changed",
-                    detail: t("web.requestStepUp.dialog.revisedNotice"),
+                    fallback: "revisedNotice",
                   },
                 }
               : {}),
@@ -216,19 +299,11 @@ export function RequestStepUpClient({
 
   function showNotRecorded(changeId: string, mode: "idle" | "confirming") {
     updateCard(changeId, () => ({
-      ...initialCardState,
+      ...initialStoredCard,
       mode,
       refusal: {
         code: "not_recorded",
-        detail: t(
-          model.kind === "goal"
-            ? "web.goalStepUp.approveUnavailable"
-            : "web.requestStepUp.dialog.approveUnavailable",
-          {
-            brand: t("brand"),
-            kind: model.kind,
-          },
-        ),
+        fallback: "approveUnavailable",
       },
     }));
   }
@@ -258,7 +333,7 @@ export function RequestStepUpClient({
             pending: true,
             refusal: {
               code: "refresh_failed",
-              detail: t("web.stepUp.refreshUnavailable"),
+              fallback: "refreshUnavailable",
             },
           }));
           return;
@@ -286,7 +361,7 @@ export function RequestStepUpClient({
   }
 
   function handleApprove(change: RuleStepUpOpenChange) {
-    const current = cards[change.id] ?? initialCardState;
+    const current = cards[change.id] ?? initialStoredCard;
     if (current.pending || offline) return;
     const scope = scopeOf(modelRef.current);
     const retry = heldRetries.current.get(change.id);
@@ -391,34 +466,24 @@ export function RequestStepUpClient({
       if (resumed && unknownOutcome) {
         heldRetries.current.set(changeId, attempt);
       }
-      const fallback =
-        resumed && unknownOutcome
-          ? t("web.stepUp.approveUnknown", {
-              brand: t("brand"),
-              kind: model.kind,
-            })
-          : t(
-              model.kind === "goal"
-                ? "web.goalStepUp.approveUnavailable"
-                : "web.requestStepUp.dialog.approveUnavailable",
-              {
-                brand: t("brand"),
-                kind: model.kind,
-              },
-            );
       updateCard(changeId, (state) => ({
         ...state,
         pending: false,
         password: "",
-        refusal: {
-          code: result.ok ? "unavailable" : result.code,
-          detail:
-            resumed && unknownOutcome
-              ? fallback
-              : result.ok
-                ? fallback
-                : (refusalText(t, result) ?? fallback),
-        },
+        refusal:
+          resumed && unknownOutcome
+            ? {
+                code: result.ok ? "unavailable" : result.code,
+                fallback: "approveUnknown",
+              }
+            : result.ok
+              ? { code: "unavailable", fallback: "approveUnavailable" }
+              : {
+                  code: result.code,
+                  messageKey: result.messageKey,
+                  detail: result.detail,
+                  fallback: "approveUnavailable",
+                },
       }));
       return;
     }
@@ -428,7 +493,7 @@ export function RequestStepUpClient({
       case "sign_in": {
         // A sign-in that came back and was not enough never leaves again by itself.
         if (resumed) {
-          updateCard(changeId, () => initialCardState);
+          updateCard(changeId, () => initialStoredCard);
           setSignInNotice("cant_approve");
           return;
         }
@@ -450,7 +515,7 @@ export function RequestStepUpClient({
         return;
       }
       case "other_account":
-        updateCard(changeId, () => initialCardState);
+        updateCard(changeId, () => initialStoredCard);
         setSignInNotice(
           resumed && attempt.sent ? "other_account_sent" : "other_account",
         );
@@ -477,17 +542,8 @@ export function RequestStepUpClient({
           pending: false,
           refusal: {
             code: outcome.code,
-            detail:
-              outcome.detail ??
-              t(
-                model.kind === "goal"
-                  ? "web.goalStepUp.approveUnavailable"
-                  : "web.requestStepUp.dialog.approveUnavailable",
-                {
-                  brand: t("brand"),
-                  kind: model.kind,
-                },
-              ),
+            detail: outcome.detail,
+            fallback: "approveUnavailable",
             retryAtLabel: outcome.retryAtLabel,
           },
         }));
@@ -506,7 +562,8 @@ export function RequestStepUpClient({
           password: "",
           refusal: {
             code: "refresh_failed",
-            detail: outcome.detail ?? t("web.stepUp.refreshUnavailable"),
+            detail: outcome.detail,
+            fallback: "refreshUnavailable",
           },
         }));
         return;
@@ -515,7 +572,7 @@ export function RequestStepUpClient({
         return;
       case "recorded_refresh_failed":
         setRefreshFailed(true);
-        updateCard(changeId, () => initialCardState);
+        updateCard(changeId, () => initialStoredCard);
         return;
       case "not_found":
         setNotFound(true);
@@ -532,7 +589,7 @@ export function RequestStepUpClient({
     selectedId: string | null,
     text?: string,
   ) {
-    const current = cards[change.id] ?? initialCardState;
+    const current = cards[change.id] ?? initialStoredCard;
     if (current.pending || offline) return;
     setSignInNotice(undefined);
     updateCard(change.id, (state) => ({
@@ -568,17 +625,9 @@ export function RequestStepUpClient({
         pending: false,
         refusal: {
           code: result.code,
-          detail:
-            refusalText(t, result) ??
-            t(
-              model.kind === "goal"
-                ? "web.goalStepUp.declineUnavailable"
-                : "web.requestStepUp.dialog.declineUnavailable",
-              {
-                brand: t("brand"),
-                kind: model.kind,
-              },
-            ),
+          messageKey: result.messageKey,
+          detail: result.detail,
+          fallback: "declineUnavailable",
         },
       }));
       return;
@@ -591,20 +640,11 @@ export function RequestStepUpClient({
           ...state,
           mode: "declining",
           pending: false,
-          declineError:
-            refusalText(t, {
-              detail: outcome.detail,
-              messageKey: outcome.messageKey,
-            }) ??
-            t(
-              model.kind === "goal"
-                ? "web.goalStepUp.declineUnavailable"
-                : "web.requestStepUp.dialog.declineUnavailable",
-              {
-                brand: t("brand"),
-                kind: model.kind,
-              },
-            ),
+          declineError: {
+            detail: outcome.detail,
+            messageKey: outcome.messageKey,
+            fallback: "declineUnavailable",
+          },
         }));
         return;
       case "changed":
@@ -619,7 +659,8 @@ export function RequestStepUpClient({
           pending: true,
           refusal: {
             code: "refresh_failed",
-            detail: outcome.detail ?? t("web.stepUp.refreshUnavailable"),
+            detail: outcome.detail,
+            fallback: "refreshUnavailable",
           },
         }));
         return;
@@ -628,7 +669,7 @@ export function RequestStepUpClient({
         return;
       case "recorded_refresh_failed":
         setRefreshFailed(true);
-        updateCard(changeId, () => initialCardState);
+        updateCard(changeId, () => initialStoredCard);
         return;
       case "not_found":
         setNotFound(true);
@@ -641,7 +682,7 @@ export function RequestStepUpClient({
 
   function handleGoalConfirm() {
     if (model.kind !== "goal" || !model.preview) return;
-    const card = cards[model.requestId] ?? initialCardState;
+    const card = cards[model.requestId] ?? initialStoredCard;
     if (card.pending || offline) return;
     const held = heldRetries.current.get(model.requestId);
     if (
@@ -686,7 +727,7 @@ export function RequestStepUpClient({
   }
   async function handleGoalNotYet(reason: string) {
     if (model.kind !== "goal") return;
-    const current = cards[model.requestId] ?? initialCardState;
+    const current = cards[model.requestId] ?? initialStoredCard;
     if (current.pending || offline) return;
     setSignInNotice(undefined);
     updateCard(model.requestId, (state) => ({
@@ -800,7 +841,7 @@ export function RequestStepUpClient({
         )
           setPasses(new Set(entry.passes));
         updateCard(attemptCard(entry), () => ({
-          ...initialCardState,
+          ...initialStoredCard,
           mode: "confirming",
           pending: true,
         }));
@@ -852,7 +893,11 @@ export function RequestStepUpClient({
           refreshFailed={refreshFailed}
           signInNotice={signInNotice}
           navigation={navigation}
-          card={cards[model.requestId] ?? initialCardState}
+          card={renderCardState(
+            t,
+            model.kind,
+            cards[model.requestId] ?? initialStoredCard,
+          )}
           passes={passes}
           onPasses={(key, checked) => {
             setPasses((current) => {
@@ -872,7 +917,7 @@ export function RequestStepUpClient({
               takeRuleStepUpResumes(scopeOf(model));
               stripResumeParam();
             }
-            updateCard(model.requestId, () => ({ ...initialCardState, mode }));
+            updateCard(model.requestId, () => ({ ...initialStoredCard, mode }));
           }}
           onPassword={(password) => {
             updateCard(model.requestId, (state) => ({ ...state, password }));
@@ -898,7 +943,12 @@ export function RequestStepUpClient({
           online={!offline}
           refreshFailed={refreshFailed}
           signInNotice={signInNotice}
-          cards={cards}
+          cards={Object.fromEntries(
+            Object.entries(cards).map(([id, card]) => [
+              id,
+              renderCardState(t, model.kind, card),
+            ]),
+          )}
           navigation={navigation}
           onRetryOnline={() => {
             setOffline(!navigator.onLine);
@@ -908,7 +958,7 @@ export function RequestStepUpClient({
           }}
           onOpenConfirm={(changeId) => {
             updateCard(changeId, () => ({
-              ...initialCardState,
+              ...initialStoredCard,
               mode: "confirming",
             }));
           }}
@@ -919,7 +969,7 @@ export function RequestStepUpClient({
               dropResume(retry.key);
               stripResumeParam();
             }
-            updateCard(changeId, () => initialCardState);
+            updateCard(changeId, () => initialStoredCard);
           }}
           onPasswordChange={(changeId, password) => {
             updateCard(changeId, (state) => ({ ...state, password }));
@@ -927,12 +977,12 @@ export function RequestStepUpClient({
           onApprove={handleApprove}
           onOpenDecline={(changeId) => {
             updateCard(changeId, () => ({
-              ...initialCardState,
+              ...initialStoredCard,
               mode: "declining",
             }));
           }}
           onCloseDecline={(changeId) => {
-            updateCard(changeId, () => initialCardState);
+            updateCard(changeId, () => initialStoredCard);
           }}
           onClearDeclineError={(changeId) => {
             updateCard(changeId, (state) => ({

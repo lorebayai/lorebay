@@ -6,6 +6,7 @@ import { Card } from "@lorebay/ui/card";
 import { Notice } from "@lorebay/ui/notice";
 import type { RouteNavigation } from "../../../../shell/route-navigation";
 import { ReasonForm } from "../waiting-on-you/decision-reason";
+import { channelWords } from "../goal-outcome";
 import { initials } from "../../../people/members/model";
 import { ProofCheck } from "./evidence";
 import { claimedChecks, matchedClaimPasses } from "./model";
@@ -109,12 +110,6 @@ export function GoalStepUpView({
                     base={webBase}
                     navigation={navigation}
                     spaceId={model.spaceId}
-                    words={{
-                      passed: t("web.goalStepUp.passed"),
-                      claimed: t("web.goalStepUp.claimed"),
-                      missing: t("web.goalStepUp.missingEvidence"),
-                      pass: t("web.goalStepUp.pass"),
-                    }}
                   />
                 ))}
               </ul>
@@ -152,7 +147,7 @@ export function GoalStepUpView({
                         initials: initials(resolution.by.name),
                       }
                     : undefined,
-                  channel: resolution.channel,
+                  channel: channelWords(t, resolution),
                   time: model.time,
                   dateTime: model.decidedAt ?? undefined,
                   detail:
@@ -160,7 +155,6 @@ export function GoalStepUpView({
                       ? resolution.outcome
                       : undefined,
                 }}
-                words={{ by: (name) => t("web.stepUp.by", { name }) }}
               />
             ) : model.status === "withdrawn" ? null : (
               <Notice tone="stale" title={t("web.stepUp.decidedStale")} />

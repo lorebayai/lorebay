@@ -86,85 +86,88 @@ export function Header({ view, level = 1 }: { view: TaskView; level?: 1 | 2 }) {
     scene.standingVerdictId === view.takeBackVerdictId
       ? view.takeBackVerdict
       : undefined;
-  const verdictChannel = scene.verdictChannel;
-  const verdict =
-    verdictChannel && statusName ? (
-      <>
-        {scene.verdictState ? (
-          <>
-            {t.rich("web.tasks.taskReview.standingVerdictLine", {
-              state: scene.verdictState,
-              version: scene.verdictVersion ?? view.version,
-              ownParty: scene.verdictOwnParty ? "yes" : "no",
-              declineCode: scene.verdictDeclineCode ?? "",
-              hasDuplicateKey: scene.verdictDeclineOfKey ? "yes" : "no",
-              duplicateKey: scene.verdictDeclineOfKey ?? "",
-              name: statusName,
-              date: scene.verdictDate ?? "",
-              who: () => (
-                <VerdictName name={statusName} channel={verdictChannel} />
-              ),
-            })}
-            {scene.verdictTag && ` · ${scene.verdictTag}`}
-            {recordedReason && (
-              <>
-                {" · "}
-                <q>{recordedReason}</q>
-              </>
-            )}
-          </>
-        ) : (
-          <>
-            <VerdictName name={statusName} channel={verdictChannel} />
-            {scene.verdictWords || recordedReason !== undefined ? (
-              <>
-                {" · "}
-                {scene.why}
-                {recordedReason && (
-                  <>
-                    {" · "}
-                    <q>{recordedReason}</q>
-                  </>
-                )}
-              </>
-            ) : (
-              <>
-                {" "}
-                <q>{scene.why}</q>
-              </>
-            )}
-          </>
-        )}
-        {" · "}
-        {scene.verdictChannel}
-        {scene.verdictRelayAttribution && ` · ${scene.verdictRelayAttribution}`}
-        {scene.verdictRelayQuote && relayBy && (
-          <>
-            {" · "}
-            {t.rich("web.tasks.taskReview.relayReply", {
-              who: relayBy,
-              bdi: (chunks) => <bdi>{chunks}</bdi>,
-              q: () => <q dir="auto">{scene.verdictRelayQuote}</q>,
-            })}
-          </>
-        )}
-        {notMe &&
-          (phone ? (
-            <span style={{ display: "block" }}>
-              <Button variant="ghost" size={view.buttonSize} onClick={notMe}>
-                {t("web.tasks.taskReview.notMe")}
-              </Button>
-            </span>
+  const verdictChannel = scene.verdictChannel ?? "";
+  const verdict = statusName ? (
+    <>
+      {scene.verdictState ? (
+        <>
+          {t.rich("web.tasks.taskReview.standingVerdictLine", {
+            state: scene.verdictState,
+            version: scene.verdictVersion ?? view.version,
+            ownParty: scene.verdictOwnParty ? "yes" : "no",
+            declineCode: scene.verdictDeclineCode ?? "",
+            hasDuplicateKey: scene.verdictDeclineOfKey ? "yes" : "no",
+            duplicateKey: scene.verdictDeclineOfKey ?? "",
+            name: statusName,
+            date: scene.verdictDate ?? "",
+            who: () => (
+              <VerdictName name={statusName} channel={verdictChannel} />
+            ),
+          })}
+          {scene.verdictTag && ` · ${scene.verdictTag}`}
+          {recordedReason && (
+            <>
+              {" · "}
+              <q>{recordedReason}</q>
+            </>
+          )}
+        </>
+      ) : (
+        <>
+          <VerdictName name={statusName} channel={verdictChannel} />
+          {scene.verdictWords || recordedReason !== undefined ? (
+            <>
+              {" · "}
+              {scene.why}
+              {recordedReason && (
+                <>
+                  {" · "}
+                  <q>{recordedReason}</q>
+                </>
+              )}
+            </>
           ) : (
             <>
               {" "}
-              <Button variant="ghost" size={view.buttonSize} onClick={notMe}>
-                {t("web.tasks.taskReview.notMe")}
-              </Button>
+              <q>{scene.why}</q>
             </>
-          ))}
-      </>
-    ) : undefined;
+          )}
+        </>
+      )}
+      {verdictChannel && (
+        <>
+          {" · "}
+          {verdictChannel}
+        </>
+      )}
+      {scene.verdictRelayAttribution && ` · ${scene.verdictRelayAttribution}`}
+      {scene.verdictRelayQuote && relayBy && (
+        <>
+          {" · "}
+          {t.rich("web.tasks.taskReview.relayReply", {
+            who: relayBy,
+            bdi: (chunks) => <bdi>{chunks}</bdi>,
+            q: () => <q dir="auto">{scene.verdictRelayQuote}</q>,
+          })}
+        </>
+      )}
+      {notMe &&
+        (phone ? (
+          <span style={{ display: "block" }}>
+            <Button variant="ghost" size={view.buttonSize} onClick={notMe}>
+              {t("web.tasks.taskReview.notMe")}
+            </Button>
+          </span>
+        ) : (
+          <>
+            {" "}
+            <Button variant="ghost" size={view.buttonSize} onClick={notMe}>
+              {t("web.tasks.taskReview.notMe")}
+            </Button>
+          </>
+        ))}
+    </>
+  ) : undefined;
   // A waiting review's bar, card or phone dock may quote the headline; the review dock has no words.
   const askQuotesHeadline =
     !view.receipt &&
