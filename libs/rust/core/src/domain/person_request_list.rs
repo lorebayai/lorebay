@@ -1029,10 +1029,11 @@ async fn projection_relays(
                 })
             })
             .collect();
-        super::read_not_me_states(
+        super::read_not_me_states_within(
             handle.transaction(),
             stored_id(tenant).ok_or(PersonRequestError::NotFound)?,
             stored_id(reader.person_id()).ok_or(PersonRequestError::NotFound)?,
+            reader.token_space(),
             &targets,
             state.settings(),
         )

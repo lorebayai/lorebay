@@ -292,13 +292,20 @@ async fn read_json_page(
         .await
         .map_err(|error| internal(&error, "list audit entries"))?;
     let hidden = if query.after.is_none() {
-        let counts = count_hidden_audit_entries(tx, query)
-            .await
-            .map_err(|error| internal(&error, "count hidden audit entries"))?;
-        Some(HiddenAuditEvents {
-            events: counts.events,
-            private_spaces: counts.private_spaces,
-        })
+        if context.token_space.is_some() {
+            Some(HiddenAuditEvents {
+                events: 0,
+                private_spaces: 0,
+            })
+        } else {
+            let counts = count_hidden_audit_entries(tx, query)
+                .await
+                .map_err(|error| internal(&error, "count hidden audit entries"))?;
+            Some(HiddenAuditEvents {
+                events: counts.events,
+                private_spaces: counts.private_spaces,
+            })
+        }
     } else {
         None
     };

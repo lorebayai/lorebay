@@ -1,6 +1,8 @@
 use std::collections::HashMap;
 
-use super::{DecisionTarget, NotMe, NotMeRead, PersonRequestPerson, read_not_me_states};
+use super::{
+    DecisionTarget, NotMe, NotMeRead, PersonRequestPerson, read_not_me_states_within,
+};
 use lorebay_types::{CursorBinding, SortKey, sha256_hex};
 use serde::Serialize;
 use typed_builder::TypedBuilder;
@@ -290,10 +292,11 @@ async fn history_not_me(
             })
         })
         .collect();
-    read_not_me_states(
+    read_not_me_states_within(
         handle.transaction(),
         super::stored::require_stored_id(&caller.tenant_id)?,
         reader,
+        caller.token_space(),
         &targets,
         state.settings(),
     )

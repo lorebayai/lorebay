@@ -186,6 +186,18 @@ pub async fn read_not_me_states(
     targets: &[DecisionTarget],
     settings: &LibrarySettings,
 ) -> Result<HashMap<DecisionTarget, NotMeRead>, PersonRequestError> {
+    read_not_me_states_within(c, tenant_id, reader, None, targets, settings).await
+}
+
+/// Reads exact decisions under the reader's current request access, narrowed to `token_space` if given.
+pub async fn read_not_me_states_within(
+    c: &impl ConnectionTrait,
+    tenant_id: Uuid,
+    reader: Uuid,
+    token_space: Option<Uuid>,
+    targets: &[DecisionTarget],
+    settings: &LibrarySettings,
+) -> Result<HashMap<DecisionTarget, NotMeRead>, PersonRequestError> {
     let mut out: HashMap<_, _> = targets
         .iter()
         .map(|target| (*target, NotMeRead::NotFound))
@@ -193,7 +205,8 @@ pub async fn read_not_me_states(
     if targets.is_empty() {
         return Ok(out);
     }
-    let Some(context) = not_me_read_context(c, tenant_id, reader, targets).await? else {
+    let Some(context) = not_me_read_context(c, tenant_id, reader, token_space, targets).await?
+    else {
         return Ok(out);
     };
     for target in targets {
@@ -206,6 +219,7 @@ async fn not_me_read_context(
     c: &impl ConnectionTrait,
     tenant: Uuid,
     reader: Uuid,
+    token_space: Option<Uuid>,
     targets: &[DecisionTarget],
 ) -> Result<Option<NotMeReadContext>, PersonRequestError> {
     let Some(reader) = not_me_reader(c, tenant, reader).await? else {
@@ -228,6 +242,7 @@ async fn not_me_read_context(
     let (requests, decisions) = not_me_requests(c, tenant, reader.id, &ids).await?;
     let relays: HashMap<_, _> = RequestRelayRepository::builder()
         .connection(c)
+        .token_space(token_space)
         .build()
         .for_reader(reader.id, &pairs)
         .await?

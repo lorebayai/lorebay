@@ -532,6 +532,11 @@ async fn token_search_and_audit_exclude_other_spaces_and_csv_is_control() {
         !scoped_audit.to_string().contains("Needle work"),
         "{scoped_audit}"
     );
+    assert_eq!(scoped_audit["hidden"]["events"], 0, "{scoped_audit}");
+    assert_eq!(
+        scoped_audit["hidden"]["private_spaces"], 0,
+        "{scoped_audit}"
+    );
 
     let response = server
         .client

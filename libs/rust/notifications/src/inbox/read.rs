@@ -7,7 +7,7 @@ use lorebay_core::{
     CallTarget, Caller, CallerError, DecisionTarget, InboxRecordFact, InboxRecordRef, InboxRecords,
     InboxScope, LibraryState, NotMe, NotMeRead, ProposalFacts, SpaceAccessError, SpaceError, Write,
     WriteCall, WriteOperation, Written, inbox_scope_in, inbox_task_record,
-    read_authorized_inbox_record, read_inbox_records_in, read_not_me_states, write_once,
+    read_authorized_inbox_record, read_inbox_records_in, read_not_me_states_within, write_once,
 };
 use lorebay_database::{begin_read, cursor_timestamp};
 use lorebay_http::{IdempotencyError, KeyedWrite, RecordedOutcome};
@@ -266,7 +266,8 @@ pub(crate) async fn show_inbox_update(
         update: &resolved.update,
     };
     let mut detail = build_update_detail(scope, &item, records, state.web_base.as_ref(), &locale);
-    (detail.not_me, detail.not_me_command) = inbox_not_me(state, scope, &resolved.fields).await?;
+    (detail.not_me, detail.not_me_command) =
+        inbox_not_me(state, scope, caller.token_space(), &resolved.fields).await?;
     Ok(detail)
 }
 
@@ -305,6 +306,7 @@ async fn check_token_update_space(
 async fn inbox_not_me(
     state: &NotificationsState,
     scope: &InboxScope,
+    token_space: Option<Uuid>,
     fields: &Fields,
 ) -> Result<(Option<Value>, Option<String>), InboxReadError> {
     let Some(target) = decision_target(fields) else {
@@ -313,10 +315,11 @@ async fn inbox_not_me(
     let tx = begin_read(state.database.connection())
         .await
         .map_err(anyhow::Error::from)?;
-    let mut states = read_not_me_states(
+    let mut states = read_not_me_states_within(
         &tx,
         scope.tenant_id,
         scope.person_id,
+        token_space,
         &[target],
         state.library.settings(),
     )

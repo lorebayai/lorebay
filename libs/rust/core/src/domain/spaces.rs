@@ -1271,7 +1271,7 @@ pub async fn read_space(
 }
 
 async fn has_reach(transaction: &DatabaseTransaction, caller: &Caller) -> Result<bool, DbErr> {
-    if caller.is_agent() {
+    if caller.is_agent() || caller.token_space().is_some() {
         return Ok(false);
     }
     Ok(PersonRepository::builder()
