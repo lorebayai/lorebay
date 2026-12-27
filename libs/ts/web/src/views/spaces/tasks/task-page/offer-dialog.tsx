@@ -15,6 +15,7 @@ import {
   DialogBackdrop,
   DialogContent,
   DialogDescription,
+  DialogFooter,
   DialogTitle,
 } from "@lorebay/ui/dialog";
 import { Input } from "@lorebay/ui/input";
@@ -262,7 +263,7 @@ export function OfferDialog({
               <OutcomeLine outcome={{ kind: "refused", message: refusal }} />
             )}
           </div>
-          <div className={css.actions}>
+          <DialogFooter className={css.actions}>
             <Button
               type="button"
               variant="secondary"
@@ -283,6 +284,7 @@ export function OfferDialog({
                 label={t("web.taskOffer.dialog.copy")}
                 selectionRef={prompt}
                 disabled={!canSubmit}
+                data-dialog-submit=""
               />
             ) : (
               <Button
@@ -295,7 +297,7 @@ export function OfferDialog({
                 {t("web.taskOffer.dialog.send")}
               </Button>
             )}
-          </div>
+          </DialogFooter>
         </form>
       </DialogContent>
     </Dialog>
