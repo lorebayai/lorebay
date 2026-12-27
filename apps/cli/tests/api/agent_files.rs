@@ -802,3 +802,36 @@ async fn open_file_version_not_kept() {
         .await;
     assert_json_error(&refused, 4, "not_found.generic");
 }
+
+#[tokio::test]
+async fn open_link_file_refuses_version() {
+    let server = Server::signed_in().await;
+    let space = create(&server, "Team").await;
+    let agent = server.agent("File agent").await;
+    let task = create_task(&server, &space, &agent, "Linked report").await;
+    let task_id = task["task_id"].as_str().unwrap();
+    let linked = server
+        .json(
+            Method::POST,
+            &format!("{}/tasks/{task_id}/link", space_path(&space)),
+            json!({"address": "https://example.com/report"}),
+            agent["access_token"].as_str(),
+        )
+        .await;
+    let web = server.credentials()["bases"]["web"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let address = format!(
+        "{web}/team/{space}/files/{}",
+        linked["key"].as_str().unwrap()
+    );
+    let opened = server.run(&["open", &address, "--json"]).await;
+    assert_success(&opened);
+    assert_eq!(body(&opened)["id"], linked["id"]);
+    for link in [&address, linked["short_link"].as_str().unwrap()] {
+        let versioned = format!("{link}?v=9");
+        let refused = server.run(&["open", &versioned, "--json"]).await;
+        assert_json_error(&refused, 4, "not_found.generic");
+    }
+}
