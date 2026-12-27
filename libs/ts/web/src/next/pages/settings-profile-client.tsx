@@ -250,6 +250,7 @@ export function SettingsProfileClient({
     viewerId,
     change: initialEmailChange,
   });
+  const [resumedEmailDraft, setResumedEmailDraft] = useState<string>();
   if (
     prevInitial !== initialAccount ||
     prevInitialEmail.viewerId !== viewerId ||
@@ -264,6 +265,9 @@ export function SettingsProfileClient({
         ? mergeEmailChange(current, initialEmailChange)
         : initialEmailChange,
     );
+    if (!sameViewer) {
+      setResumedEmailDraft(undefined);
+    }
   }
   const [panel, setPanel] = useState<ProfilePanel | null>(null);
   const [save, setSave] = useState<ProfileSaveState>();
@@ -554,6 +558,7 @@ export function SettingsProfileClient({
               mergeEmailChange(current, nextEmailChange),
             );
             setPanel(null);
+            setResumedEmailDraft(undefined);
             setSave({
               field,
               state: "saved",
@@ -610,6 +615,10 @@ export function SettingsProfileClient({
           } else {
             pendingRetry.current = null;
           }
+          if (resume) {
+            setResumedEmailDraft(resume.email);
+            setPanel("email");
+          }
           setSave({
             field,
             state: "error",
@@ -621,6 +630,10 @@ export function SettingsProfileClient({
         })
         .catch(() => {
           pendingRetry.current = { signature, key: idempotencyKey };
+          if (resume) {
+            setResumedEmailDraft(resume.email);
+            setPanel("email");
+          }
           setSave({
             field,
             state: "error",
@@ -667,6 +680,7 @@ export function SettingsProfileClient({
           }
           if (next !== panel) {
             pendingRetry.current = null;
+            if (next !== "email") setResumedEmailDraft(undefined);
             if (panel === "delete" && next !== "delete") {
               clearHeldDeletion();
               setDeleteError(undefined);
@@ -701,6 +715,7 @@ export function SettingsProfileClient({
             save={profileSaveText(t, save)}
             panel={panel}
             onPanelChange={handlePanelChange}
+            initialDraft={panel === "email" ? resumedEmailDraft : undefined}
             timeZones={timeZones}
             deviceZone={deviceZone || undefined}
             deviceZoneOffer={deviceZoneOffer}
