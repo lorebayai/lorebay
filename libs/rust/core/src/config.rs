@@ -13,14 +13,18 @@ use crate::domain::PERSON_SUBTASKS_MAX;
 
 pub use agents::*;
 pub use capacity::*;
+pub use files::*;
 pub use history::*;
 pub use requests::*;
+pub use spaces::*;
 pub use tasks::*;
 
 mod agents;
 mod capacity;
+mod files;
 mod history;
 mod requests;
+mod spaces;
 mod tasks;
 
 /// The server config's `core` section, as written; `check` builds the numbers.
@@ -41,15 +45,9 @@ pub struct Config {
     /// Rows one `core.files` purge step reads: 1 to `purge_batch_rows - 1`, 250 by default.
     #[builder(default = None)]
     pub file_purge_step_rows: Option<u32>,
-    /// The old slugs a namespace keeps, positive, 10 by default. Lowering it frees none; a namespace at or past it adds none.
-    #[builder(default = None)]
-    pub kept_slugs_max: Option<u32>,
     /// Rows one `core.home` space or record purge batch takes, and the row ceiling of one `core.files` step: 2 to 1000, 1000 by default.
     #[builder(default = None)]
     pub purge_batch_rows: Option<u32>,
-    /// How long a started file upload and its address last, `1s` to `24h`; `1h` by default.
-    #[builder(default = None)]
-    pub upload_store_lifetime: Option<DurationText>,
     /// The sub-tasks an agent's read of a task names before it counts the rest: 1 to 100, 10 by default.
     #[builder(default = None)]
     pub subtasks_named: Option<usize>,
@@ -96,7 +94,8 @@ pub struct Settings {
     pub previews_at_once: NonZeroUsize,
     pub pages: PageSizes,
     pub file_purge_step_rows: NonZeroU32,
-    pub kept_slugs_max: NonZeroU32,
+    /// From `files`: `FilesConfig::check` sets it.
+    pub files: FileSettings,
     pub purge_batch_rows: NonZeroU32,
     pub subtasks_named: NonZeroUsize,
     pub passage_lines_named: NonZeroUsize,
@@ -110,9 +109,10 @@ pub struct Settings {
     pub news_tasks_read: NonZeroUsize,
     /// From `requests`: `RequestsConfig::check` sets it.
     pub requests: RequestSettings,
+    /// From `spaces`: `SpacesConfig::check` sets it.
+    pub spaces: SpaceLimits,
     /// From `tasks`: `TasksConfig::check` sets it.
     pub tasks: TaskSettings,
-    pub upload_store_lifetime: Duration,
     /// From `history.changes`: `HistoryConfig::check` sets it and `catch_up`.
     pub changes_kept: Duration,
     pub catch_up: Duration,
@@ -151,18 +151,6 @@ impl Config {
             defaults.export_record_kept,
             DURATION_RANGE,
         );
-        let slugs = group.count(
-            "kept_slugs_max",
-            self.kept_slugs_max,
-            defaults.kept_slugs_max.get(),
-            1..,
-        );
-        let lifetime = group.duration(
-            "upload_store_lifetime",
-            self.upload_store_lifetime.as_ref(),
-            defaults.upload_store_lifetime,
-            UPLOAD_STORE_LIFETIME_RANGE,
-        );
         let (subtasks, passage_lines, named) = self.check_named_limits(group, &defaults);
         let (file_purge_step_rows, purge_batch_rows) = self.check_purge_limits(group, &defaults);
         let mut settings = Settings {
@@ -171,9 +159,7 @@ impl Config {
                 .unwrap_or(defaults.check_findings_shown),
             export_record_kept: export_record_kept.value,
             file_purge_step_rows,
-            kept_slugs_max: NonZeroU32::new(slugs.value).unwrap_or(defaults.kept_slugs_max),
             purge_batch_rows,
-            upload_store_lifetime: lifetime.value,
             subtasks_named: subtasks,
             passage_lines_named: passage_lines,
             other_agent_tasks_named: named,
@@ -319,7 +305,7 @@ impl Default for Settings {
             previews_at_once: DEFAULT_PREVIEWS_AT_ONCE,
             pages: PageSizes::default(),
             file_purge_step_rows: DEFAULT_FILE_PURGE_STEP_ROWS,
-            kept_slugs_max: DEFAULT_KEPT_SLUGS_MAX,
+            files: FileSettings::default(),
             purge_batch_rows: DEFAULT_PURGE_BATCH_ROWS,
             subtasks_named: DEFAULT_SUBTASKS_NAMED,
             passage_lines_named: DEFAULT_PASSAGE_LINES_NAMED,
@@ -332,8 +318,8 @@ impl Default for Settings {
             news_after_pause: DEFAULT_NEWS_AFTER_PAUSE,
             news_tasks_read: DEFAULT_NEWS_TASKS_READ,
             requests: RequestSettings::default(),
+            spaces: SpaceLimits::default(),
             tasks: TaskSettings::default(),
-            upload_store_lifetime: DEFAULT_UPLOAD_STORE_LIFETIME,
             changes_kept: DEFAULT_CHANGES_KEPT,
             catch_up: DEFAULT_CATCH_UP,
             audit_kept: MOMENT_HOLD,
@@ -354,7 +340,6 @@ const DEFAULT_AGENT_ACTIVITY_SAVED_EVERY: Duration = Duration::from_secs(60);
 const DEFAULT_CHECK_FINDINGS_SHOWN: NonZeroU32 = NonZeroU32::MIN.saturating_add(19);
 const DEFAULT_EXPORT_RECORD_KEPT: Duration = Duration::from_secs(30 * 86_400);
 const DEFAULT_FILE_PURGE_STEP_ROWS: NonZeroU32 = NonZeroU32::MIN.saturating_add(249);
-const DEFAULT_KEPT_SLUGS_MAX: NonZeroU32 = NonZeroU32::MIN.saturating_add(9);
 const DEFAULT_PURGE_BATCH_ROWS: NonZeroU32 = NonZeroU32::MIN.saturating_add(999);
 // `PurgeFunction::purge` removes at most 1,000 rows per transaction.
 const PURGE_BATCH_ROWS_MAX: u32 = 1_000;
@@ -381,8 +366,3 @@ const NEWS_AFTER_PAUSE_RANGE: RangeInclusive<Duration> =
     Duration::from_secs(60)..=Duration::from_secs(24 * 3600);
 const DEFAULT_NEWS_TASKS_READ: NonZeroUsize = NonZeroUsize::MIN.saturating_add(199);
 const NEWS_TASKS_READ_RANGE: RangeInclusive<usize> = 10..=1_000;
-// A multipart write must finish before the one-day lifecycle and local orphan cleanup.
-const UPLOAD_STORE_LIFETIME_RANGE: RangeInclusive<Duration> =
-    Duration::from_secs(1)..=Duration::from_secs(24 * 3600);
-// The address sends bytes without a token, so it lasts a short time.
-const DEFAULT_UPLOAD_STORE_LIFETIME: Duration = Duration::from_secs(3600);

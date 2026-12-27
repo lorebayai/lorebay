@@ -418,7 +418,7 @@ async fn tenant_keeps_only_so_many_old_slugs() {
         create(fixture, FIRST_TENANT_ID, "Acme", "acme")
             .await
             .unwrap();
-        for number in 1..=Settings::default().kept_slugs_max.get() {
+        for number in 1..=Settings::default().spaces.old_names_kept.get() {
             let slug = format!("acme-{number}");
             rename(fixture, FIRST_TENANT_ID, &slug).await.unwrap();
         }

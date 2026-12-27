@@ -230,7 +230,7 @@ impl ServerBuilder {
     pub async fn build(mut self) -> Result<Router> {
         self.build_settings()?;
         let bases = self.validate_static()?;
-        let (routers, ready, _, _) = self.assemble(bases).await?;
+        let (routers, ready, _, _) = Box::pin(self.assemble(bases)).await?;
         ready.store(true, Ordering::Release);
         Ok(routers.public)
     }
@@ -519,7 +519,7 @@ impl ServerBuilder {
         if shutdown_ready(shutdown.as_mut()).await {
             return Ok(());
         }
-        let (routers, ready, database, hub_stop) = self.assemble(bases).await?;
+        let (routers, ready, database, hub_stop) = Box::pin(self.assemble(bases)).await?;
         let result = async {
             if shutdown_ready(shutdown.as_mut()).await {
                 return Ok(());

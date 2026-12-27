@@ -8,6 +8,7 @@ use lorebay_types::{CursorBinding, SortKey, sha256_hex};
 use sea_orm::{DatabaseTransaction, DbErr, TryIntoModel};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
+use tokio::task::spawn_blocking;
 use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 use uuid::Uuid;
@@ -22,6 +23,7 @@ use super::goals::AchievementValues;
 use super::id::encode_task_id;
 use super::key::{ItemRef, KeyKind, format_key};
 use super::knowledge::readable_entries;
+use super::knowledge_diff::proposal_difference;
 use super::live::{readable_live_goals, readable_live_tasks};
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::people::people_names;
@@ -60,7 +62,7 @@ use crate::repository::{
 };
 use crate::{
     ActorChannel, AgentVendorMark, CallTarget, Caller, GoalTextPart, HostTarget, LibrarySettings,
-    LibraryState, OperationHandle, RequestAudience, VendorStrength,
+    LibraryState, OperationHandle, RequestAudience, SpaceLimits, VendorStrength,
 };
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
@@ -693,10 +695,11 @@ pub(super) enum RequestProjectionMode<'a> {
 }
 
 impl<'a> RequestProjectionMode<'a> {
+    /// Whose eyes the rows are read with.
     fn reader(self, caller: Option<&'a Caller>) -> Option<&'a Caller> {
         match self {
             Self::AgentSummary(agent) => Some(agent),
-            _ => caller,
+            Self::Full | Self::Inbox | Self::Summary => caller,
         }
     }
 }
@@ -736,6 +739,8 @@ pub(super) async fn project_requests_at(
     let (mut children, assignments, approvals, versions, duplicates) =
         projection_history((handle, state), reader, rows, &ids).await?;
     reopen_voided_proposals(&mut children, &holds, &picks)?;
+    let (children, versions, differences) =
+        compare_proposals((children, versions), state.settings().core.spaces).await?;
     let (verdicts, results, decline_tasks) = result_verdicts((handle, state), caller, rows).await?;
     let (relays, not_me) =
         projection_relays((handle, state), tenant, caller, (rows, &holds)).await?;
@@ -760,6 +765,7 @@ pub(super) async fn project_requests_at(
         vendor_marks: &extras.2,
         children: &children,
         versions: &versions,
+        differences: &differences,
         duplicates: &duplicates,
         assignments: &assignments,
         names: &names,
@@ -833,6 +839,40 @@ async fn project_parents(
             Ok(item)
         })
         .collect()
+}
+
+type ComparedProposals = (
+    Vec<(proposal::Model, Option<entry::Model>)>,
+    Vec<version::Model>,
+    HashMap<Uuid, Vec<String>>,
+);
+
+/// The proposals and versions given, with what each proposal changes in its entry.
+async fn compare_proposals(
+    (children, versions): (
+        Vec<(proposal::Model, Option<entry::Model>)>,
+        Vec<version::Model>,
+    ),
+    limits: SpaceLimits,
+) -> Result<ComparedProposals, PersonRequestError> {
+    if children.is_empty() {
+        return Ok((children, versions, HashMap::new()));
+    }
+    // Comparing long texts takes CPU for longer than an async worker may be held.
+    let compared = spawn_blocking(move || {
+        let differences = children
+            .iter()
+            .filter_map(|(child, entry)| {
+                let compared = (versions.as_slice(), limits);
+                let difference = proposal_difference(child, entry.as_ref()?, compared);
+                Some((child.id, difference))
+            })
+            .collect();
+        (children, versions, differences)
+    })
+    .await
+    .map_err(anyhow::Error::from)?;
+    Ok(compared)
 }
 
 type RelayedRequests = (
@@ -1069,6 +1109,7 @@ struct RequestProjection<'a> {
     vendor_marks: &'a HashMap<Uuid, AgentVendorMark>,
     children: &'a [(proposal::Model, Option<entry::Model>)],
     versions: &'a [version::Model],
+    differences: &'a HashMap<Uuid, Vec<String>>,
     duplicates: &'a [entry::Model],
     assignments: &'a [assignment::Model],
     names: &'a HashMap<String, String>,
@@ -2237,11 +2278,11 @@ impl RequestProjection<'_> {
                             })
                             .flatten(),
                     },
-                    difference: super::knowledge_diff::proposal_difference(
-                        child,
-                        entry,
-                        self.versions,
-                    ),
+                    difference: self
+                        .differences
+                        .get(&child.id)
+                        .cloned()
+                        .ok_or_else(|| anyhow::anyhow!("Proposal difference is missing"))?,
                 })
             })
             .collect::<Result<Vec<_>, PersonRequestError>>()?;

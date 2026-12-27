@@ -15,10 +15,15 @@ use super::kinds::PreviewFileKind;
 use super::plain_text::{preview_text, source_text};
 use super::renditions::Rendition;
 use super::svg::{FONTS, picture_of};
+use crate::PreviewWork;
 
 /// `None` when the text or its still passes its bound.
-pub(super) fn still(source: &[u8], kind: PreviewFileKind) -> Result<Option<Rendition>> {
-    let preview = match preview_text(&source_text(source)?, kind) {
+pub(super) fn still(
+    source: &[u8],
+    kind: PreviewFileKind,
+    work: &PreviewWork,
+) -> Result<Option<Rendition>> {
+    let preview = match preview_text(&source_text(source)?, kind, work) {
         Ok(preview) => preview,
         Err(AttemptFailure::OverBound) => return Ok(None),
         Err(AttemptFailure::Failed(error) | AttemptFailure::Unreached(error)) => return Err(error),
@@ -35,7 +40,12 @@ pub(super) fn still(source: &[u8], kind: PreviewFileKind) -> Result<Option<Rendi
         PreviewText::Markdown(text) => page.children(&text.blocks, 0),
         PreviewText::Table(_) => return Err(anyhow!("a table has no text still")),
     }
-    still_of(picture_of(page.canvas)?, &Facts::default(), encode_png)
+    still_of(
+        picture_of(page.canvas)?,
+        &Facts::default(),
+        encode_png,
+        work,
+    )
 }
 
 // A tile's frame is 4:3.
@@ -526,7 +536,8 @@ mod tests {
         let past: Vec<_> = cases
             .into_iter()
             .filter_map(|(case, kind, source)| {
-                let rendition = still(source.as_bytes(), kind).unwrap().unwrap();
+                let work = PreviewWork::default();
+                let rendition = still(source.as_bytes(), kind, &work).unwrap().unwrap();
                 let parts = read_pack(&rendition.bytes).unwrap();
                 let part = parts.iter().find(|part| part.name == "960").unwrap();
                 let picture = image::load_from_memory(part.bytes).unwrap().into_luma8();

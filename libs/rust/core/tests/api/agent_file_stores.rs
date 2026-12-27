@@ -14,15 +14,15 @@ use lorebay_core::{
 use lorebay_core::{
     AgentFile, AgentFileError, AgentFileName, AgentFileRead, AgentFileRole, AgentFileStore,
     AgentFileSummary, AgentFileText, AgentFileTextError, ByteRange, CallTarget, Caller, Comment,
-    CommentError, CommentRecordRef, CommentTarget, CreatedTask, FILE_LINKED, FileAt, FileStreams,
-    FileVersionState, LibraryState, LinkAddress, LinkAudience, LinkRole, LinkText, NewAgentFile,
-    NewAgentFileLink, NewAgentFileStore, NewSpace, PART_MIN_SIZE, PART_SIZE_LIMIT, PageOptions,
-    ResultDeliverable, STORE_SIZE_LIMIT, Space, SpaceFileFilters, StartedAgentFile, StorePart,
-    StoreReport, TargetKind, TaskEnding, TaskFinishInput, TaskResultDraft, TaskResultInput,
-    TenantDetails, TenantKind, TombstoneDeliverableRole, WriteOperation, authorize_repeat,
-    change_tenant, create_space, create_space_as_owner, create_task, delete_agent_file,
-    delete_task, delete_tenant, finish_task, get_file_storage, link_agent_file, list_comments,
-    list_space_files, list_task_files, parse_link_status_at, put_agent_file_part, read_agent_file,
+    CommentError, CommentRecordRef, CommentTarget, CreatedTask, FILE_LINKED, FileAt, FileSettings,
+    FileStreams, FileVersionState, LibraryState, LinkAddress, LinkAudience, LinkRole, LinkText,
+    NewAgentFile, NewAgentFileLink, NewAgentFileStore, NewSpace, PART_MIN_SIZE, PageOptions,
+    ResultDeliverable, Space, SpaceFileFilters, StartedAgentFile, StorePart, StoreReport,
+    TargetKind, TaskEnding, TaskFinishInput, TaskResultDraft, TaskResultInput, TenantDetails,
+    TenantKind, TombstoneDeliverableRole, WriteOperation, authorize_repeat, change_tenant,
+    create_space, create_space_as_owner, create_task, delete_agent_file, delete_task,
+    delete_tenant, finish_task, get_file_storage, link_agent_file, list_comments, list_space_files,
+    list_task_files, parse_link_status_at, put_agent_file_part, read_agent_file,
     read_agent_file_content, read_linked_agent_file, read_space, read_space_file,
     read_started_agent_file, read_task, report_agent_file, start_agent_file_store, tenants_by_id,
 };
@@ -1198,8 +1198,9 @@ async fn assert_caps(
     records: &Records,
     entitlements: &StoresRecorded,
 ) {
+    let files = FileSettings::default();
     assert_eq!(
-        start(store, state, task, STORE_SIZE_LIMIT + 1)
+        start(store, state, task, files.largest_file + 1)
             .await
             .unwrap_err()
             .code(),
@@ -1209,7 +1210,7 @@ async fn assert_caps(
     assert!(records.lock().unwrap().is_empty());
     let a = start(store, state, task, (10 * MIB) as u64).await.unwrap();
     assert_eq!(
-        put(store, task, &a, 0, vec![1; PART_SIZE_LIMIT as usize + 1])
+        put(store, task, &a, 0, vec![1; files.part_size as usize + 1])
             .await
             .unwrap_err()
             .code(),

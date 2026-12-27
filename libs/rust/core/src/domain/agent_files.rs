@@ -3,7 +3,7 @@ use std::slice::from_ref;
 use std::time::{Duration, SystemTime};
 
 use lorebay_http::ApiTime;
-use lorebay_messages::{Message, message};
+use lorebay_messages::{Message, Value, message};
 use lorebay_storage::{PurgeClass, Scope, ScopeKind, StorageError};
 use lorebay_types::Secret;
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr, IntoActiveModel, Set};
@@ -17,6 +17,7 @@ use super::agent_file_stores::cleanup_file_versions;
 use super::agent_names::{agent_name, agent_names_for_caller};
 use super::comments::lock_task_pins_and_comments;
 use super::file_gone::FILE_GONE_DELETED;
+use super::file_scan::format_decimal_mb;
 use super::key::{ItemRef, KeyKind, format_key};
 use super::people::people_names;
 use super::record_deletion::{DeletedRecord, RecordDeletion};
@@ -61,7 +62,7 @@ pub enum AgentFileError {
     #[error(transparent)]
     Database(#[from] DbErr),
     #[error("{}", self.message().english())]
-    FileTooLarge,
+    FileTooLarge { name: String, size: u64, limit: u64 },
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
     #[error("{}", self.message().english())]
@@ -81,7 +82,7 @@ pub enum AgentFileError {
     #[error("{}", self.message().english())]
     PartMisaligned,
     #[error("{}", self.message().english())]
-    PartTooLarge,
+    PartTooLarge { limit: u64 },
     #[error("{}", detail.english())]
     ScanUnfinished { detail: Message },
     #[error("{}", detail.english())]
@@ -347,11 +348,11 @@ impl AgentFileError {
             Self::InvalidCursor | Self::InvalidFilter(_) | Self::InvalidPageSize(_) => {
                 "validation.failed"
             }
-            Self::FileTooLarge => "file.too_large",
+            Self::FileTooLarge { .. } => "file.too_large",
             Self::LargerThanDeclared => "file.larger_than_declared",
             Self::PartChanged { .. } => "file.part_changed",
             Self::PartMisaligned => "file.part_misaligned",
-            Self::PartTooLarge => "validation.payload_too_large",
+            Self::PartTooLarge { .. } => "validation.payload_too_large",
             Self::ScanUnfinished { .. } => SCAN_UNFINISHED_CODE,
             Self::SecretFound { .. } => SECRET_FOUND_CODE,
             Self::SentBelowReceived { .. } => "validation.failed",
@@ -377,7 +378,13 @@ impl AgentFileError {
                 message!(messages, "storage-keys-unavailable")
             }
             Self::Storage(_) => Message::default(),
-            Self::FileTooLarge => message!(messages, "file-too-large"),
+            Self::FileTooLarge { name, size, limit } => message!(
+                messages,
+                "file-too-large",
+                name = Value::Text(name.clone()),
+                size = Value::Text(format_decimal_mb(*size)),
+                limit = Value::Size(*limit)
+            ),
             Self::InvalidCursor => message!(messages, "request-invalid-query-invalid-cursor"),
             Self::InvalidFilter(field) => match *field {
                 "task" => message!(messages, "core-validation-failed-file-filter-task"),
@@ -391,7 +398,9 @@ impl AgentFileError {
             Self::NotUploaded => message!(messages, "agent-file-not-uploaded"),
             Self::PartChanged { .. } => message!(messages, "file-part-changed"),
             Self::PartMisaligned => message!(messages, "file-part-misaligned"),
-            Self::PartTooLarge => message!(messages, "core-validation-payload-too-large-part"),
+            Self::PartTooLarge { .. } => {
+                message!(messages, "core-validation-payload-too-large-part")
+            }
             Self::ScanUnfinished { detail } | Self::SecretFound { detail } => detail.clone(),
             Self::SentBelowReceived { .. } => {
                 message!(messages, "core-validation-failed-sent-below-received")

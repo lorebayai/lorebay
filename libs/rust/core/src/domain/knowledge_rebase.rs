@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use sea_orm::{ActiveModelTrait, DatabaseTransaction, IntoActiveModel, Set};
 use serde_json::json;
+use tokio::task::spawn_blocking;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
@@ -23,8 +24,6 @@ use crate::repository::{
     RequestHoldRepository,
 };
 use crate::{Caller, RecordRef, Refs, Write, WriteOperation};
-
-const MAX_DIFF_EDIT_DISTANCE: usize = 2_000;
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -80,33 +79,54 @@ pub(super) async fn rebase_open_proposals(
     exclude: Option<Uuid>,
 ) -> Result<(), KnowledgeError> {
     let after = EntrySnapshot::read(write.transaction(), entry).await?;
+    let merge_words = write.state().settings().core.spaces.merge_words;
     let repository = KnowledgeProposalRepository::builder()
         .connection(write.transaction())
         .build();
+    let mut pending = repository.pending_for_entry_locked(entry.id).await?;
+    pending.retain(|proposal| Some(proposal.id) != exclude);
+    if pending.is_empty() {
+        return Ok(());
+    }
+    let before = before.clone();
+    // Merging long texts takes CPU for longer than an async worker may be held.
+    let (fitting, lost) =
+        spawn_blocking(move || rebase_all(pending, (&before, &after), merge_words))
+            .await
+            .map_err(anyhow::Error::from)?;
+    for proposal in fitting {
+        // Each proposal has its own merged body and base.
+        repository
+            .update(proposal.into_active_model().reset_all())
+            .await?;
+    }
+    record_out_of_date(write, caller, operation, entry, &lost).await
+}
+
+/// The proposals the change still lets fit, merged onto it, and those it stops fitting.
+fn rebase_all(
+    pending: Vec<proposal::Model>,
+    (before, after): (&EntrySnapshot, &EntrySnapshot),
+    merge_words: usize,
+) -> (Vec<proposal::Model>, Vec<LostProposal>) {
+    let mut fitting = Vec::new();
     let mut lost = Vec::new();
-    for proposal in repository.pending_for_entry_locked(entry.id).await? {
-        if Some(proposal.id) == exclude {
-            continue;
-        }
+    for proposal in pending {
         // Only the write that stops a proposal fitting tells its writer.
         let stops_fitting =
-            written_against(&proposal, before) && !written_against(&proposal, &after);
+            written_against(&proposal, before) && !written_against(&proposal, after);
         let newly_lost = stops_fitting.then_some(LostProposal {
             id: proposal.id,
             request_id: proposal.request_id,
             writer_id: proposal.requested_by,
             agent_id: proposal.requester_agent_id,
         });
-        if let Some(proposal) = rebased(proposal, before, &after) {
-            // Each proposal has its own merged body and base.
-            repository
-                .update(proposal.into_active_model().reset_all())
-                .await?;
-        } else {
-            lost.extend(newly_lost);
+        match rebased(proposal, (before, after), merge_words) {
+            Some(proposal) => fitting.push(proposal),
+            None => lost.extend(newly_lost),
         }
     }
-    record_out_of_date(write, caller, operation, entry, &lost).await
+    (fitting, lost)
 }
 
 struct LostProposal {
@@ -301,12 +321,17 @@ async fn settle_stale_parent(
     Ok(())
 }
 
-fn merge_body_passages(base: &str, current: &str, proposed: &str) -> Option<String> {
+fn merge_body_passages(
+    base: &str,
+    current: &str,
+    proposed: &str,
+    most_edits: usize,
+) -> Option<String> {
     let base: Vec<_> = base.split_inclusive('\n').collect();
     let current: Vec<_> = current.split_inclusive('\n').collect();
     let proposed: Vec<_> = proposed.split_inclusive('\n').collect();
-    let left = line_hunks(&base, &current)?;
-    let right = line_hunks(&base, &proposed)?;
+    let left = line_hunks(&base, &current, most_edits)?;
+    let right = line_hunks(&base, &proposed, most_edits)?;
     if left
         .iter()
         .any(|a| right.iter().any(|b| a.start <= b.end && b.start <= a.end))
@@ -327,7 +352,7 @@ fn merge_body_passages(base: &str, current: &str, proposed: &str) -> Option<Stri
     Some(result)
 }
 
-fn line_hunks<'a>(base: &[&str], changed: &[&'a str]) -> Option<Vec<Hunk<'a>>> {
+fn line_hunks<'a>(base: &[&str], changed: &[&'a str], most_edits: usize) -> Option<Vec<Hunk<'a>>> {
     let prefix = base.iter().zip(changed).take_while(|(a, b)| a == b).count();
     let suffix = base[prefix..]
         .iter()
@@ -337,7 +362,7 @@ fn line_hunks<'a>(base: &[&str], changed: &[&'a str]) -> Option<Vec<Hunk<'a>>> {
         .count();
     let old = &base[prefix..base.len() - suffix];
     let new = &changed[prefix..changed.len() - suffix];
-    let trace = myers_trace(old, new)?;
+    let trace = myers_trace(old, new, most_edits)?;
     let matches = matching_lines(old.len(), new.len(), &trace);
     let mut hunks = Vec::new();
     let (mut x, mut y) = (0, 0);
@@ -355,8 +380,13 @@ fn line_hunks<'a>(base: &[&str], changed: &[&'a str]) -> Option<Vec<Hunk<'a>>> {
     Some(hunks)
 }
 
-pub(super) fn myers_trace(old: &[&str], new: &[&str]) -> Option<Vec<Vec<isize>>> {
-    let limit = MAX_DIFF_EDIT_DISTANCE.min(old.len() + new.len());
+/// `None` when the two differ by more than `most_edits`.
+pub(super) fn myers_trace(
+    old: &[&str],
+    new: &[&str],
+    most_edits: usize,
+) -> Option<Vec<Vec<isize>>> {
+    let limit = most_edits.min(old.len() + new.len());
     let offset = limit + 1;
     let mut frontier = vec![0_isize; 2 * limit + 3];
     let mut trace = Vec::new();
@@ -426,8 +456,8 @@ pub(super) fn matching_lines(
 
 pub(super) fn rebased(
     mut proposal: proposal::Model,
-    before: &EntrySnapshot,
-    after: &EntrySnapshot,
+    (before, after): (&EntrySnapshot, &EntrySnapshot),
+    merge_words: usize,
 ) -> Option<proposal::Model> {
     if proposal.action != "change" || !written_against(&proposal, before) {
         return None;
@@ -447,6 +477,7 @@ pub(super) fn rebased(
             before.content.as_deref().unwrap_or_default(),
             after.content.as_deref().unwrap_or_default(),
             body,
+            merge_words,
         )
         .filter(|merged| merged.chars().count() <= KNOWLEDGE_CONTENT_MAX_CHARACTERS)?;
         proposal.new_content = Some(merged);

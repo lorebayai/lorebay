@@ -4,7 +4,7 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use futures_util::future::BoxFuture;
 use lorebay_jobs::{Job, JobContext, LeaseKey, ProcessRole, RunMode, every};
-use lorebay_renderer::{PreviewKind, RenditionKind};
+use lorebay_renderer::RenditionKind;
 use sea_orm::prelude::DateTimeWithTimeZone;
 use tokio::time::sleep;
 use uuid::Uuid;
@@ -14,7 +14,7 @@ use super::consumer::create_jobs;
 use super::dispatch::converted_pairs;
 use super::kinds::{Planned, plan, rendition_name};
 use crate::repository::{AgentFileVersionRepository, NamedVersion, RenderJobRepository};
-use crate::{LibraryState, PREVIEWS_SURFACE};
+use crate::{LibrarySettings, LibraryState, PREVIEWS_SURFACE};
 
 const PREVIEW_BACKFILL_LEASE: LeaseKey = LeaseKey::new(23);
 // A later pass takes an upload that an older server applied during a rolling restart.
@@ -109,8 +109,7 @@ async fn fill(
     version: &NamedVersion,
     made: &HashSet<(Uuid, String)>,
 ) -> Result<()> {
-    let renderer = &state.settings().preview_kinds;
-    let (number, missing) = match missing_jobs(version, renderer, made) {
+    let (number, missing) = match missing_jobs(version, state.settings(), made) {
         Ok(missing) => missing,
         Err(error) => {
             tracing::warn!(%error, version = %version.id, "could not read a version to backfill");
@@ -133,13 +132,15 @@ async fn fill(
 /// The version's number and the renditions it has no job for, in the order they are planned.
 fn missing_jobs(
     version: &NamedVersion,
-    renderer: &[PreviewKind],
+    settings: &LibrarySettings,
     made: &HashSet<(Uuid, String)>,
 ) -> Result<(i64, Vec<RenditionKind>)> {
     let number = version.version_number.context("version has no number")?;
     let size = u64::try_from(version.size.context("version has no size")?)?;
     let scanned = version.scanned == Some(true);
-    let Planned::Jobs(_, mut kinds) = plan(&version.file_name, size, renderer, scanned) else {
+    let sizes = (size, settings.core.files.largest_preview);
+    let renderer = &settings.preview_kinds;
+    let Planned::Jobs(_, mut kinds) = plan(&version.file_name, sizes, renderer, scanned) else {
         return Ok((number, Vec::new()));
     };
     kinds.retain(|&kind| !made.contains(&(version.id, rendition_name(kind).to_owned())));
@@ -181,8 +182,12 @@ async fn make_job(state: &LibraryState, version: (Uuid, i64), kind: RenditionKin
             let tx = write.transaction();
             // Dated at upload, the job would be claimed ahead of uploads already waiting.
             let now = database_now(tx).await?;
-            let renderer = &state.settings().preview_kinds;
-            create_jobs(tx, version, renderer, Some(kind), now).await?;
+            let settings = state.settings();
+            let planning = (
+                settings.preview_kinds.as_slice(),
+                settings.core.files.largest_preview,
+            );
+            create_jobs(tx, version, planning, Some(kind), now).await?;
             write.finish_without_record();
             Ok(())
         })

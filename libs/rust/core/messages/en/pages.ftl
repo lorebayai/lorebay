@@ -50,7 +50,11 @@ core-validation-failed-layout-page = Only the Overview has a layout.
 core-validation-failed-layout-revision = Open the layout again and save from there.
 core-validation-failed-layout-widget-offered = Choose a widget the Overview offers.
 core-validation-failed-layout-widgets-held = Save widgets the layout holds.
-core-validation-failed-layout-widgets-limit = A layout holds up to 50 widgets.
+core-validation-failed-layout-widgets-limit =
+    { $count ->
+        [one] A layout holds up to { $count } widget.
+       *[other] A layout holds up to { $count } widgets.
+    }
 core-validation-failed-pin-limit = Choose a limit from 1 to { $largest }.
 core-validation-failed-pin-target = Send a valid record target.
 core-validation-failed-pin-target-address = Send a valid record address.
@@ -68,9 +72,17 @@ core-validation-failed-seen-records-count = Give 1 to 1,000 public record IDs.
 core-validation-failed-template = Choose a template.
 home-layout-changed = Your Home changed on another device. Look it over and save again.
     .title = Home changed
-home-too-many-pins = Home holds up to 100 pins. Unpin one to pin another.
+home-too-many-pins =
+    { $count ->
+        [one] Home holds up to { $count } pin. Unpin one to pin another.
+       *[other] Home holds up to { $count } pins. Unpin one to pin another.
+    }
     .title = Too many pins
-home-too-many-widgets = Home holds up to 50 widgets. Remove one to add another.
+home-too-many-widgets =
+    { $count ->
+        [one] Home holds up to { $count } widget. Remove one to add another.
+       *[other] Home holds up to { $count } widgets. Remove one to add another.
+    }
     .title = Too many widgets
 layout-changed =
     .title = Layout changed

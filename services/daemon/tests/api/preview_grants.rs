@@ -680,7 +680,7 @@ async fn seed_t1_previews(
         }
         previews.push(preview_json(server, browser, id).await);
     }
-    let big = large_image(server, agent, task, "big.png").await;
+    let big = large_image(server, agent, task, ("big.png", 52_000_000)).await;
     let big_preview = preview_json(server, browser, big["file"]["id"].as_str().unwrap()).await;
     (previews, big_preview)
 }

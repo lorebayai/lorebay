@@ -23,9 +23,9 @@ use url::Url;
 
 use crate::agents::FeedToolLimits;
 use crate::capacity::ServerLimits;
+use crate::files::BuiltFiles;
 use crate::history::BuiltHistory;
-use crate::preview_grants::{DEFAULT_TAB_RENEWED_EVERY, TAB_RENEWED_EVERY_RANGE, TabRenewedEvery};
-use crate::{Agents, Capacity, History, Timers, bases, catalogs};
+use crate::{Agents, Capacity, Files, History, Timers, bases, catalogs};
 
 /// Persistence, public surface bases, upload settings and each crate's config section.
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
@@ -86,6 +86,10 @@ pub struct ServerConfig {
     pub agents: Agents,
     /// How long each record is kept.
     pub history: History,
+    /// The limits on files, previews and exports.
+    pub files: Files,
+    /// The limits of Home, Knowledge comparison and space pages.
+    pub spaces: lorebay_core::SpacesConfig,
     pub timers: Timers,
     pub live: lorebay_live::Config,
     pub notifications: lorebay_notifications::Config,
@@ -212,6 +216,8 @@ impl ServerConfig {
             .history
             .check(&mut group.group("history"), &mut core, &mut identity);
         core.viewers_asked = live.viewers_asked;
+        let files = self.files.check(&mut group.group("files"), &mut core);
+        self.spaces.check(&mut group.group("spaces"), &mut core);
         self.http.check(&mut group.group("http"));
         let agent_timers = self.check_agents_and_sign_in(group, &history, &mut core, &mut identity);
         let feed_limits = self.agents.check_feed(&mut group.group("agents"));
@@ -223,10 +229,7 @@ impl ServerConfig {
         if let Some(database) = &database {
             self.check_process_layout(database.backend(), group);
         }
-        self.check_host_paths_and_admins(group);
-        self.check_bases_and_origins(group);
-        let tab_renewed_every = self.check_previews(&mut group.group("previews"));
-        self.check_default_language(catalogs, group);
+        self.check_host_configuration(group, catalogs);
         let mut limits = http.limits;
         limits.write_replay = history.write_replay;
         Built {
@@ -234,6 +237,7 @@ impl ServerConfig {
             core,
             database,
             emails,
+            files,
             feed_limits,
             history,
             http: limits,
@@ -243,7 +247,6 @@ impl ServerConfig {
             mcp,
             server,
             storage,
-            tab_renewed_every,
         }
     }
 
@@ -325,7 +328,7 @@ impl ServerConfig {
             .transpose()
     }
 
-    fn check_host_paths_and_admins(&self, group: &mut Group<'_>) {
+    fn check_host_configuration(&self, group: &mut Group<'_>, catalogs: &Catalogs) {
         if self.data_directory.as_os_str().is_empty() {
             group.refuse("data_directory", "a nonempty directory path");
         }
@@ -363,6 +366,9 @@ impl ServerConfig {
         {
             group.refuse("resets", "each username without surrounding spaces");
         }
+        self.check_bases_and_origins(group);
+        self.check_previews(&mut group.group("previews"));
+        self.check_default_language(catalogs, group);
     }
 
     fn check_bases_and_origins(&self, group: &mut Group<'_>) {
@@ -447,7 +453,7 @@ impl ServerConfig {
         }
     }
 
-    fn check_previews(&self, group: &mut Group<'_>) -> TabRenewedEvery {
+    fn check_previews(&self, group: &mut Group<'_>) {
         self.previews.check(group);
         for (key, value) in [
             ("grant_key", &self.previews.grant_key),
@@ -459,13 +465,6 @@ impl ServerConfig {
                 group.refuse(key, "64 lowercase hexadecimal characters");
             }
         }
-        let every = group.duration(
-            "tab_renewed_every",
-            self.previews.tab_renewed_every.as_ref(),
-            DEFAULT_TAB_RENEWED_EVERY,
-            TAB_RENEWED_EVERY_RANGE,
-        );
-        TabRenewedEvery(every.value)
     }
 
     /// Gives the sidecar the Render listener's address to read from when `previews.render_source_url` is unset.
@@ -493,6 +492,7 @@ pub(crate) struct Built {
     core: lorebay_core::Settings,
     database: Option<DatabaseOptions>,
     emails: EmailSettings,
+    files: BuiltFiles,
     feed_limits: FeedToolLimits,
     history: BuiltHistory,
     http: HttpLimits,
@@ -502,7 +502,6 @@ pub(crate) struct Built {
     mcp: lorebay_mcp::Settings,
     server: ServerLimits,
     storage: lorebay_storage::Settings,
-    tab_renewed_every: TabRenewedEvery,
 }
 
 impl Built {
@@ -514,6 +513,7 @@ impl Built {
             parts.insert(database);
         }
         parts.insert(self.emails);
+        self.files.insert_into(parts);
         parts.insert(self.feed_limits);
         self.history.insert_into(parts);
         parts.insert(self.http);
@@ -523,7 +523,6 @@ impl Built {
         parts.insert(self.mcp);
         parts.insert(self.server);
         parts.insert(self.storage);
-        parts.insert(self.tab_renewed_every);
     }
 }
 

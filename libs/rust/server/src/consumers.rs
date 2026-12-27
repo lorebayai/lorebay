@@ -26,6 +26,9 @@ pub(crate) fn oss_consumers(
     let live = parts
         .get::<lorebay_live::Settings>()
         .context("missing live Settings")?;
+    let settings = parts
+        .get::<lorebay_core::Settings>()
+        .context("missing Core Settings")?;
     let audit_kinds = [
         lorebay_core::event_kinds(),
         lorebay_auth::event_kinds(),
@@ -37,10 +40,11 @@ pub(crate) fn oss_consumers(
     .filter(|(kind, _)| kind != REQUEST_HELD.name && kind != REQUEST_HOLD_TAKEN_BACK.name)
     .collect();
     Ok([
-        lorebay_core::consumers(renderer),
+        lorebay_core::consumers(renderer, settings.files.largest_preview),
         vec![lorebay_core::change_index_consumer(
             bus.clone(),
             [lorebay_auth::event_kinds(), lorebay_audit::event_kinds()],
+            settings.spaces.changes_grouped_within,
         )],
         lorebay_live::consumers(
             bus.clone(),

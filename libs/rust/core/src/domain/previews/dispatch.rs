@@ -101,8 +101,6 @@ impl From<StorageError> for AttemptFailure {
 
 const TICK: Duration = Duration::from_secs(1);
 const CLAIM: Duration = Duration::from_secs(60);
-// Ends before the claim lapses, so a slow attempt never overlaps its successor.
-const ATTEMPT_LIMIT: Duration = Duration::from_secs(50);
 const BUSY_WAIT: Duration = Duration::from_secs(1);
 const DOWN_WAIT: Duration = Duration::from_secs(60);
 
@@ -135,7 +133,7 @@ impl Attempt {
     }
 
     async fn render(&self) -> Result<()> {
-        let deadline = Instant::now() + ATTEMPT_LIMIT;
+        let deadline = Instant::now() + self.state.settings().core.files.preview_time;
         let Some(converted) = self.until(deadline, self.convert()).await else {
             return Ok(());
         };
@@ -217,25 +215,31 @@ impl Attempt {
             .find(|&kind| rendition_name(kind) == self.job.rendition_kind)
             .ok_or_else(none)?;
         let (version, name) = self.source().await?;
+        let files = self.state.settings().core.files;
+        let work = files.preview_work;
+        let bound = work.rendition_bound(wanted);
         let rendition = match (file_kind, wanted) {
-            (Csv, Text) => csv_table::convert(&self.streams, &version).await?.into(),
+            (Csv, Text) => csv_table::convert(&self.streams, &version, work)
+                .await?
+                .into(),
             (kind @ (Code | Json | Markdown | PlainText), Text) => {
-                plain_text::convert(&self.streams, &version, (kind, name))
+                plain_text::convert(&self.streams, &version, (kind, name), work)
                     .await?
                     .into()
             }
             (Image | Svg, Display | Still) | (Code | Json | Markdown | PlainText, Still) => {
-                image_process::convert(&self.streams, &version, (file_kind, wanted)).await?
+                let kinds = (file_kind, wanted);
+                image_process::convert(&self.streams, &version, kinds, &files).await?
             }
-            _ => self.render_rich(&name, (file_kind, wanted)).await?,
+            _ => self.render_rich(&name, (file_kind, wanted, bound)).await?,
         };
-        Ok((version, wanted.bound_limit(), rendition))
+        Ok((version, bound, rendition))
     }
 
     async fn render_rich(
         &self,
         name: &str,
-        kinds: (PreviewFileKind, RenditionKind),
+        kinds: (PreviewFileKind, RenditionKind, u64),
     ) -> Result<RenditionStream, AttemptFailure> {
         let renderer = self
             .context
