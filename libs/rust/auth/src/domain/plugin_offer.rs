@@ -158,12 +158,18 @@ pub(super) async fn mark_codex_offer_pending(
     });
     let mut earlier = earlier.peekable();
     let first = earlier.peek().is_none();
-    let carried = earlier.find(|row| row.ended_at.is_some() && codex_offer_is_pending(row));
-    let pending = first || carried.is_some();
-    if let Some(ended) = carried {
-        // Exchange serializes Codex sign-ins by account, so the pending offer can move just once.
-        repository.set_plugin_offer_pending(ended, false).await?;
-    }
+    // Sign-ins serialize by account. Lock the earlier row to recheck after any concurrent claim.
+    let pending = if let Some(prior) = earlier.find(codex_offer_is_pending)
+        && let Some(prior) = repository
+            .lock_for_update(prior.id)
+            .await?
+            .filter(codex_offer_is_pending)
+    {
+        repository.set_plugin_offer_pending(prior, false).await?;
+        true
+    } else {
+        first
+    };
     if pending {
         repository
             .set_plugin_offer_pending(connection, true)

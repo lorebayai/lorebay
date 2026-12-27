@@ -221,7 +221,7 @@ async fn finish_task_suggests_plugin_once_after_codex_creates_space() {
 }
 
 #[tokio::test]
-async fn finish_task_suggests_plugin_after_codex_reconnects_before_work() {
+async fn finish_task_suggests_plugin_after_codex_signs_in_again_before_work() {
     let mut fixture = Fixture::new().await;
     configure(&mut fixture.config);
     let users = write_users_file(fixture.directory.path(), "users.json", &["alice"]);
@@ -231,18 +231,6 @@ async fn finish_task_suggests_plugin_after_codex_reconnects_before_work() {
     let alice = browser_session(internal, "alice").await;
     let prompt = codex_join_prompt(internal, &alice).await;
     oauth_agent_connection((public, internal), &alice, &prompt, "Codex").await;
-    let sign_ins = "/v1/namespaces/team/sign-ins";
-    let listed = json_call(internal, ("GET", sign_ins), &alice, Value::Null, 200).await;
-    let first = listed["items"][0]["id"].as_str().unwrap();
-    let disconnect = format!("{sign_ins}/{first}/disconnect");
-    json_call(
-        internal,
-        ("POST", &disconnect),
-        &alice,
-        json!({"confirm":true}),
-        200,
-    )
-    .await;
     let tool = oauth_agent_connection((public, internal), &alice, &prompt, "Codex").await;
     let joined = mcp_tool_call(
         public,
