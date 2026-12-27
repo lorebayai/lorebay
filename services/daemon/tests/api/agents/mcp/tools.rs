@@ -13,8 +13,8 @@ use crate::helpers::{
     agent_path, assert_invalid_cursor_times, assert_problem, authorize_for, call, call_error,
     call_version, confirm_agent_join, connect_personal_agent, create_password_session_ok,
     create_space, create_space_with_slug, exchange_client_with, initialize, invoke, invoke_at,
-    list_page, list_response, login, mcp_path_for, namespace_path, namespace_space_path, request,
-    request_body, task_key, two_people, two_people_with_personal_spaces, without_marks,
+    list_page, list_response, login, mcp_call, mcp_path_for, namespace_path, namespace_space_path,
+    request, request_body, task_key, two_people, two_people_with_personal_spaces, without_marks,
 };
 use crate::spaces::create_with_visibility;
 use crate::tasks::helpers::{self as tasks, SPACE, tasks_path};
@@ -3245,18 +3245,13 @@ async fn start_task_and_schema_use_configured_title_length() {
     .await;
     let detail = error["errors"][0]["detail"].as_str().unwrap();
     assert!(detail.contains("401") && detail.contains("400"), "{error}");
-    let path = server.mcp_path().await;
-    let response = server
-        .client
-        .post(format!("http://{}{path}", server.address))
-        .bearer_auth(agent["access_token"].as_str().unwrap())
-        .header("accept", ACCEPT_TYPES)
-        .header(VERSION_HEADER, NEWEST_VERSION)
-        .header("mcp-method", "tools/list")
-        .json(&request_body("tools/list", NEWEST_VERSION))
-        .send()
-        .await
-        .unwrap();
+    let response = mcp_call(
+        &server,
+        "tools/list",
+        NEWEST_VERSION,
+        agent["access_token"].as_str().unwrap(),
+    )
+    .await;
     assert_eq!(response.status(), StatusCode::OK);
     let listed: Value = response.json().await.unwrap();
     let schema = listed["result"]["tools"]
