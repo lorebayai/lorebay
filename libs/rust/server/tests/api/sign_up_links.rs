@@ -635,3 +635,80 @@ async fn outside_account_takes_over_an_unconfirmed_sign_up() {
     missing(server.confirm(&first)).await;
     server.close().await;
 }
+
+#[tokio::test]
+async fn unconfirmed_sign_up_cannot_join_an_org_by_unique_name() {
+    let server = SignUpServer::start(|config| config.identity.sign_up = SignUpMode::Open).await;
+    let administrator = server.administrator().await;
+    answer(
+        server.signup(
+            "pending@example.com",
+            "pending-person",
+            json!({"name":"Pending"}),
+        ),
+        StatusCode::CREATED,
+    )
+    .await;
+    let add = || {
+        server
+            .request(Method::POST, "/v1/namespaces/team/people")
+            .bearer_auth(administrator["access_token"].as_str().unwrap())
+            .header("Idempotency-Key", Uuid::now_v7().to_string())
+            .json(&json!({"name":"Pending"}))
+    };
+    let refused = answer(add(), StatusCode::UNPROCESSABLE_ENTITY).await;
+    assert_eq!(refused["code"], "person.username_required");
+    let code = code(&server.mail(1).await);
+    answer(server.confirm(&code), StatusCode::CREATED).await;
+    answer(add(), StatusCode::CREATED).await;
+    server.close().await;
+}
+
+#[tokio::test]
+async fn ambiguous_name_omits_pending_sign_up_until_confirmation() {
+    let server = SignUpServer::start(|config| config.identity.sign_up = SignUpMode::Open).await;
+    let administrator = server.administrator().await;
+    for (count, username) in [(1, "first"), (2, "second")] {
+        answer(
+            server.signup(
+                &format!("{username}@example.com"),
+                username,
+                json!({"name":"Shared Name"}),
+            ),
+            StatusCode::CREATED,
+        )
+        .await;
+        answer(
+            server.confirm(&code(&server.mail(count).await)),
+            StatusCode::CREATED,
+        )
+        .await;
+    }
+    answer(
+        server.signup(
+            "pending@example.com",
+            "pending-person",
+            json!({"name":"Shared Name"}),
+        ),
+        StatusCode::CREATED,
+    )
+    .await;
+    let add = || {
+        server
+            .request(Method::POST, "/v1/namespaces/team/people")
+            .bearer_auth(administrator["access_token"].as_str().unwrap())
+            .json(&json!({"name":"Shared Name"}))
+    };
+    let choices = answer(add(), StatusCode::UNPROCESSABLE_ENTITY).await;
+    assert_eq!(choices["errors"].as_array().unwrap().len(), 2);
+    assert!(!choices.to_string().contains("pending-person"));
+    answer(
+        server.confirm(&code(&server.mail(3).await)),
+        StatusCode::CREATED,
+    )
+    .await;
+    let choices = answer(add(), StatusCode::UNPROCESSABLE_ENTITY).await;
+    assert_eq!(choices["errors"].as_array().unwrap().len(), 3);
+    assert!(choices.to_string().contains("pending-person"));
+    server.close().await;
+}

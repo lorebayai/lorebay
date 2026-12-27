@@ -17,6 +17,7 @@ use crate::domain::access::{AccessError, tenant_kind};
 use crate::domain::account::{OrgJoin, add_linked_person};
 use crate::domain::account_deletion::{refuse_deleted_account, refuse_inactive_account};
 use crate::domain::primary_key;
+use crate::domain::sign_up;
 use crate::domain::write::{PreparedWrite, finish_write};
 use crate::entity::{account, account_person};
 use crate::repository::account::AccountRepository;
@@ -220,7 +221,7 @@ pub(crate) async fn authorize_org_add(
         .await
         .map_err(OrgAddAuthError::Add)?;
     if let Some(target_id) = auth.target_account_id {
-        if target_account.is_none() {
+        if target_account.as_ref().is_none_or(sign_up::unconfirmed) {
             return Err(OrgAddAuthError::TargetMissing);
         }
         if let Err(error) = refuse_deleted_account(transaction, target_id).await {

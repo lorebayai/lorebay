@@ -27,6 +27,7 @@ use super::person_sign_in::{
 };
 use super::primary_key;
 use super::recovery_proof::{self, RecoveryProof};
+use super::sign_up::unconfirmed;
 use super::stored::{millis, stored_time};
 use super::token::{TokenKind, TokenSubject};
 use super::write::{PreparedWrite, finish_write};
@@ -419,6 +420,9 @@ pub(crate) async fn write_session_and_device(
     refuse_deleted_account(transaction, account.id).await?;
     if account.stopped_at.is_some() {
         return Err(SessionError::Failed);
+    }
+    if unconfirmed(&account) {
+        return Err(SessionError::EmailUnconfirmed);
     }
     let now = unix_millis(state.clock.now()).map_err(anyhow::Error::from)?;
     let signed_in_at = stored_time(now)?;
