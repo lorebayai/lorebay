@@ -1209,7 +1209,7 @@ async fn requests_answered_renders_inbox_email_and_omits_words_when_absent() -> 
         assert!(
             emails[0]
                 .text
-                .contains("Annual plans · T-59 Refunds batch 3")
+                .contains("This request is on T-59 Refunds batch 3 in Annual plans.")
         );
         assert!(
             emails[0]
@@ -1298,8 +1298,7 @@ fn requests_answered_words_dismissed_approved_and_declined() -> Result<()> {
             "Sam declined your request on T-59: \"Out of scope\" · Annual plans",
         ),
     ] {
-        let mut event =
-            resolved_event(op, req_kind, Some(SAM), Some(Uuid::now_v7()), "resolved")?;
+        let mut event = resolved_event(op, req_kind, Some(SAM), Some(Uuid::now_v7()), "resolved")?;
         event.recipients = vec![SAM];
         let fields = notice.handler.fields(&event).context("fields")?;
         let mut ctx = render_context()?;
@@ -1315,6 +1314,52 @@ fn requests_answered_words_dismissed_approved_and_declined() -> Result<()> {
             rendered
                 .subject
                 .render(&lorebay_messages::Locale::ENGLISH)
+                .as_deref(),
+            Some(expected)
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn requests_answered_context_lines_are_sentences() -> Result<()> {
+    let registry = TypeRegistry::new(core_types())?;
+    let notice = registry
+        .get(REQUESTS_ANSWERED_TYPE_KEY)
+        .context("missing type")?;
+    let base = sample_decision_facts()?;
+    for (target_key, target_title, space_id, expected) in [
+        (
+            Some("T-59"),
+            None,
+            Some(SPACE),
+            "This request is on T-59 in Annual plans.",
+        ),
+        (None, None, None, "This request is in Acme."),
+    ] {
+        let mut event = resolved_event(
+            "AnswerRequest",
+            "question",
+            Some(SAM),
+            Some(Uuid::now_v7()),
+            "resolved",
+        )?;
+        event.recipients = vec![SAM];
+        let fields = notice.handler.fields(&event).context("fields")?;
+        let mut ctx = render_context()?;
+        ctx.names = names();
+        ctx.decision = Some(Box::new(DecisionFacts {
+            target_key: target_key.map(str::to_owned),
+            target_title: target_title.map(str::to_owned),
+            space_id,
+            ..base.clone()
+        }));
+        let rendered = notice.handler.email_text(&fields, &ctx).context("email")?;
+        assert_eq!(
+            rendered
+                .lines
+                .first()
+                .and_then(|line| line.render(&lorebay_messages::Locale::ENGLISH))
                 .as_deref(),
             Some(expected)
         );

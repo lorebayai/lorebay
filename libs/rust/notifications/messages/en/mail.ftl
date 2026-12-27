@@ -462,9 +462,9 @@ notifications-answer-subject-target-words = { $kind ->
         [approved] { $decider } approved your request on { $target } · { $place }
        *[declined] { $decider } declined your request on { $target }: "{ $words }" · { $place }
     }
-notifications-answer-context = { $place }
-notifications-answer-context-target = { $place } · { $title }
-notifications-answer-context-keyed = { $place } · { $key } { $title }
+notifications-answer-context = This request is in { $place }.
+notifications-answer-context-target = This request is on { $title } in { $place }.
+notifications-answer-context-keyed = This request is on { $key } { $title } in { $place }.
 
 # Requests waiting on the reader, gathered in one mail or counted on one.
 notifications-batched-subject = More from { $agent } are waiting
