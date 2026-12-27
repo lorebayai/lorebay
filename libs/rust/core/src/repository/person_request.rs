@@ -337,21 +337,50 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         Ok(())
     }
 
-    pub async fn latest_offer_for_task(
+    pub async fn latest_offers_for_tasks(
         &self,
         tenant_id: Uuid,
-        task_id: Uuid,
-        since: DateTimeWithTimeZone,
-    ) -> Result<Option<Model>, DbErr> {
+        tasks: &[Uuid],
+    ) -> Result<Vec<Model>, DbErr> {
+        if tasks.is_empty() {
+            return Ok(Vec::new());
+        }
         Entity::find()
             .filter(Column::TenantId.eq(tenant_id))
-            .filter(Column::FromTaskId.eq(task_id))
+            .filter(Column::FromTaskId.is_in(tasks.iter().copied()))
             .filter(Column::TakeOptionId.is_not_null())
-            .filter(Column::CreatedAt.gte(since))
             .order_by_desc(Column::CreatedAt)
             .order_by_desc(Column::Id)
-            .one(self.connection)
+            .all(self.connection)
             .await
+    }
+
+    pub async fn end_taken_offer(&self, id: Uuid, now: DateTimeWithTimeZone) -> Result<(), DbErr> {
+        Entity::update_many()
+            .col_expr(Column::TakeEndedAt, Expr::value(now))
+            .filter(Column::Id.eq(id))
+            .exec(self.connection)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn end_taken_offers(
+        &self,
+        (tenant, person): (Uuid, Uuid),
+        spaces: &[Uuid],
+        now: DateTimeWithTimeZone,
+    ) -> Result<(), DbErr> {
+        Entity::update_many()
+            .col_expr(Column::TakeEndedAt, Expr::value(now))
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::SpaceId.is_in(spaces.iter().copied()))
+            .filter(Column::WaitsOn.eq(person))
+            .filter(Column::Status.eq("resolved"))
+            .filter(Expr::col(Column::ResolutionOptionId).equals(Column::TakeOptionId))
+            .filter(Column::TakeEndedAt.is_null())
+            .exec(self.connection)
+            .await?;
+        Ok(())
     }
 
     pub async fn clear_blocking(&self, ids: &[Uuid]) -> Result<(), DbErr> {

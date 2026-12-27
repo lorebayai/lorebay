@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::slice::from_ref;
 
 use lorebay_messages::{Value, message};
 use sea_orm::{ActiveModelTrait, IntoActiveModel};
@@ -8,6 +9,7 @@ use uuid::Uuid;
 
 use super::agent_names::{agent_name, stored_agent_names};
 use super::key::{KeyKind, format_key};
+use super::live::can_read_live_task;
 use super::people::people_names;
 use super::request_decide::{end_offer_rows, pending_offers};
 use super::space_state::{SpaceEntry, open_space};
@@ -16,6 +18,7 @@ use super::task_leases::{
     current_claim, current_flags, flag_event, reconcile_wait, renew, renew_lease_only,
     require_live_claim, settle_task_voids,
 };
+use super::task_offers::{latest_offers, taker};
 use super::task_state::record_state_change;
 use super::tasks::{TaskError, TaskRead, TaskTarget, ToolMarks, full_task};
 use crate::StoredReason;
@@ -114,6 +117,7 @@ async fn claim_planned_task(
     agent: Uuid,
     task: &mut space_task::Model,
 ) -> Result<(), TaskError> {
+    check_taken_offer(write, caller, task).await?;
     let time = write.now_millis()?;
     let offers = pending_offers(write.transaction(), task.id)
         .await
@@ -142,6 +146,46 @@ async fn claim_planned_task(
     task.started_at = task.started_at.or(Some(stored_time(time)?));
     task.claimed_at = Some(stored_time(time)?);
     Ok(())
+}
+
+async fn check_taken_offer(
+    write: &Write<'_>,
+    caller: &Caller,
+    task: &space_task::Model,
+) -> Result<(), TaskError> {
+    // Use the same clock that settles a held answer during offer withdrawal.
+    let now = write.pick_now().await?;
+    let tx = write.transaction();
+    let offers = latest_offers(tx, from_ref(task), now).await?;
+    let taken = offers
+        .get(&task.id)
+        .and_then(|offer| taker(offer).map(|person| (offer.id, person)));
+    let Some((offer, person)) = taken else {
+        return Ok(());
+    };
+    if person == require_stored_id(caller.person_id())? {
+        // The offer and a later return to Planned can share a timestamp.
+        PersonRequestRepository::builder()
+            .connection(tx)
+            .build()
+            .end_taken_offer(offer, stored_time(write.now_millis()?)?)
+            .await?;
+        return Ok(());
+    }
+    if !can_read_live_task(write.state(), write.handle(), caller, task).await? {
+        return Err(TaskError::NotFound);
+    }
+    let id = person.to_string();
+    let mut names = people_names(tx, &caller.tenant_id, from_ref(&id)).await?;
+    let name = names
+        .remove(&id)
+        .ok_or_else(|| anyhow::anyhow!("Missing offer recipient name"))?;
+    Err(TaskError::Taken(message!(
+        messages,
+        "task-taken",
+        person = Value::Text(name),
+        task = Value::Text(format_key(KeyKind::Task, task.number))
+    )))
 }
 
 async fn claim_locked(

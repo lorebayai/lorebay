@@ -5,7 +5,7 @@ use super::task_links::blocked_flags;
 use super::task_marks::{add_agent_marks, summary_slots};
 use std::collections::{HashMap, HashSet};
 
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use lorebay_types::{CursorBinding, SortKey};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{ConnectionTrait, DatabaseTransaction};
@@ -18,6 +18,7 @@ use super::short_links::{LinkKind, short_link_address};
 use super::space_access::{AuthorizedSpace, SpaceRole};
 use super::spaces::{SpaceIdentity, space_address, space_identity, space_namespace};
 use super::stored::{require_stored_id, stored_micros, stored_time, valid_wire_time};
+use super::task_offers::{latest_offers, taker};
 use super::task_review::{TaskReviewContext, apply_task_review, used_by_name};
 use super::tasks::{
     LIST_TASKS, conceal_task_request, filter_goal, filter_person_id, goals_for, listing_filter,
@@ -167,42 +168,55 @@ async fn run_list_task_groups(
     };
     let goal = filter_goal(handle, space_id, filters).await?;
     let db_now = live_database_now(handle.transaction()).await?;
-    let snapshot = TaskSnapshot::for_spaces(
-        handle.transaction(),
-        &[space_id],
-        None,
-        db_now,
-        state.settings().core.tasks.claim_lease,
-    )
-    .await?;
+    let tasks = &state.settings().core.tasks;
+    let tx = handle.transaction();
+    let reader = require_stored_id(caller.person_id())?;
+    let excluded = claimable_exclusions(tx, caller, space_id, filters, (reader, db_now)).await?;
+    let snapshot =
+        TaskSnapshot::for_spaces(tx, &[space_id], None, db_now, tasks.claim_lease).await?;
     let read = GroupRead {
         repository: TaskRepository::builder()
-            .connection(handle.transaction())
+            .connection(tx)
             .snapshot(Some(snapshot))
             .build(),
-        filter: listing_filter(filters, (person_id.as_deref(), goal), caller)?,
+        filter: listing_filter(filters, (person_id.as_deref(), goal), caller, &excluded)?,
         space_id,
         binding,
-        reader: require_stored_id(&caller.person_id)?,
+        reader,
         done_after: now
-            - i64::try_from(state.settings().core.tasks.done_shown_for.as_millis())
-                .map_err(anyhow::Error::from)?,
+            - i64::try_from(tasks.done_shown_for.as_millis()).map_err(anyhow::Error::from)?,
         page_size: options.page_size,
     };
     let (records, groups, next_cursor) = group_records(&read, group, after.as_ref()).await?;
     Ok(TaskGroups {
         space: Some(identity),
-        items: summaries(
-            handle,
-            (state, caller),
-            records,
-            (now, db_now, &state.settings().core.tasks),
-        )
-        .await?,
+        items: summaries(handle, (state, caller), records, (now, db_now, tasks)).await?,
         groups,
         next_cursor,
         prompt,
     })
+}
+
+async fn claimable_exclusions(
+    tx: &DatabaseTransaction,
+    caller: &Caller,
+    space: Uuid,
+    filters: &TaskFilters,
+    (reader, now): (Uuid, DateTime<Utc>),
+) -> Result<Vec<Uuid>, TaskError> {
+    if !filters.claimable {
+        return Ok(Vec::new());
+    }
+    let tasks = TaskRepository::builder()
+        .connection(tx)
+        .build()
+        .planned_with_offers(require_stored_id(&caller.tenant_id)?, space)
+        .await?;
+    Ok(latest_offers(tx, &tasks, now)
+        .await?
+        .into_iter()
+        .filter_map(|(id, row)| taker(&row).filter(|&person| person != reader).map(|_| id))
+        .collect())
 }
 
 fn empty_task_groups(

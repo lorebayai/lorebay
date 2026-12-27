@@ -160,6 +160,12 @@ pub(crate) const TASK_OTHER_SPONSOR: ErrorCode = ErrorCode {
     title: "Other sponsor",
     exit_code: 1,
 };
+pub(crate) const TASK_TAKEN: ErrorCode = ErrorCode {
+    code: "task.taken",
+    status: 409,
+    title: "Task taken",
+    exit_code: 1,
+};
 pub(crate) const TASK_RESULT_CHANGED: ErrorCode = ErrorCode {
     code: "task.result_changed",
     status: 409,
@@ -656,6 +662,7 @@ impl From<TaskError> for ApiProblem {
             TaskError::AlreadyDecided(_) => Self::new(REQUEST_ALREADY_DECIDED, error.message()),
             TaskError::GoalNotInForce(_) => Self::new(TASK_GOAL_NOT_IN_FORCE, error.message()),
             TaskError::OtherSponsor(_) => Self::new(TASK_OTHER_SPONSOR, error.message()),
+            TaskError::Taken(_) => Self::new(TASK_TAKEN, error.message()),
             TaskError::OwnPartyAccept(_) => Self::new(ACCESS_ROLE_NOT_ALLOWED, error.message()),
             TaskError::RelayNotAllowed(_) => Self::new(REQUEST_RELAY_NOT_ALLOWED, error.message()),
             TaskError::ResultChanged { .. } => Self::new(TASK_RESULT_CHANGED, error.message()),
