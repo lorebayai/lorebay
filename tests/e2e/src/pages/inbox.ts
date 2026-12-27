@@ -12,8 +12,8 @@ export async function revealAndClick(
   });
   const target = root.getByRole("button", { name: label, exact: true });
   for (let step = 0; step < 20; step += 1) {
+    await expect(showRest.or(target)).toBeVisible();
     if (await target.isVisible()) break;
-    await expect(showRest).toBeVisible();
     try {
       await showRest.click({ timeout: 1000 });
     } catch {
