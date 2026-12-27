@@ -17,8 +17,8 @@ use uuid::Uuid;
 
 use crate::entity::{
     agent, agent_session, agent_sign_in, agent_sign_in_agent as sign_in_link,
-    consent_hand_off as hand_off, device_sign_in_request as device_request, oauth_code,
-    person_sign_in, refresh_token_history as history, setup_link, setup_link_confirm as confirm,
+    device_sign_in_request as device_request, hand_off, oauth_code, person_sign_in,
+    refresh_token_history as history, setup_link, setup_link_confirm as confirm,
 };
 use crate::repository::account::AccountRepository;
 use crate::repository::account_change::AccountChangeRepository;

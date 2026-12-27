@@ -122,7 +122,7 @@ async fn remove_round(
     {
         Ok(removed) => tracing::info!(
             authorization_codes = removed.authorization_codes,
-            consent_hand_offs = removed.consent_hand_offs,
+            hand_offs = removed.hand_offs,
             device_sign_in_requests = removed.device_sign_in_requests,
             person_sign_ins = removed.person_sign_ins,
             agent_sign_ins = removed.agent_sign_ins,

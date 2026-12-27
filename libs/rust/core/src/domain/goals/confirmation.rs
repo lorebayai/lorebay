@@ -6,6 +6,7 @@ use std::slice::from_ref;
 
 use chrono::{DateTime, FixedOffset};
 use lorebay_messages::{Value as MessageValue, message};
+use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{ActiveModelTrait, ConnectionTrait, DbErr, IntoActiveModel, Set};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -772,15 +773,43 @@ pub(super) async fn new_request(
     let (number, link_token) = next_identifiers(write.transaction(), &space).await?;
     let values = values(checks);
     let now = stored_time(write.now_millis()?)?;
-    Ok(space_person_request::Model {
+    let opening = AchievementRequestOpening::builder()
+        .id(primary_key())
+        .number(number)
+        .link_token(link_token)
+        .requested_by(require_stored_id(caller.person_id())?)
+        .requester_agent_id(caller.agent_id())
+        .created_at(now)
+        .build();
+    Ok(achievement_request_model(goal, &values, revision, opening))
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct AchievementRequestOpening {
+    id: Uuid,
+    number: i64,
+    link_token: String,
+    requested_by: Uuid,
+    requester_agent_id: Option<Uuid>,
+    created_at: DateTimeWithTimeZone,
+}
+
+fn achievement_request_model(
+    goal: &space_goal::Model,
+    values: &AchievementValues,
+    revision: i64,
+    opening: AchievementRequestOpening,
+) -> space_person_request::Model {
+    space_person_request::Model {
         text_folded: String::new(),
-        id: primary_key(),
+        id: opening.id,
         tenant_id: goal.tenant_id,
         space_id: Some(goal.space_id),
-        number: Some(number),
-        link_token,
-        requested_by: require_stored_id(caller.person_id())?,
-        requester_agent_id: caller.agent_id(),
+        number: Some(opening.number),
+        link_token: opening.link_token,
+        requested_by: opening.requested_by,
+        requester_agent_id: opening.requester_agent_id,
         operation: None,
         arguments: None,
         opened_for_join: false,
@@ -800,7 +829,7 @@ pub(super) async fn new_request(
         reason_values: None,
         decided_by: None,
         decided_at: None,
-        created_at: now,
+        created_at: opening.created_at,
         target_version: revision,
         blocking: false,
         prompt: Some(values.label(None)),
@@ -818,6 +847,7 @@ pub(super) async fn new_request(
         resolution_decision: None,
         resolution_option_id: None,
         take_option_id: None,
+        take_ended_at: None,
         resolution_text: None,
         from_task_deleted: false,
         picked_up_at: None,
@@ -825,7 +855,7 @@ pub(super) async fn new_request(
         host_kind: None,
         host_target: None,
         host_target_kind: None,
-    })
+    }
 }
 
 async fn refresh(

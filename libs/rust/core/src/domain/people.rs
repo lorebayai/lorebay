@@ -825,6 +825,27 @@ pub async fn people_names<C: ConnectionTrait>(
         .collect())
 }
 
+/// Reads retained display names and whether each person has left the tenant.
+pub(crate) async fn people_with_former<C: ConnectionTrait>(
+    connection: &C,
+    tenant: &str,
+    ids: &[String],
+) -> Result<HashMap<String, (String, bool)>, DbErr> {
+    Ok(PersonRepository::builder()
+        .connection(connection)
+        .build()
+        .by_ids(tenant, ids)
+        .await?
+        .into_iter()
+        .map(|person| {
+            (
+                person.id.to_string(),
+                (person.name, person.removed_at.is_some()),
+            )
+        })
+        .collect())
+}
+
 /// The display name and username of each person in the tenant, without former members.
 pub async fn active_person_names<C: ConnectionTrait>(
     connection: &C,

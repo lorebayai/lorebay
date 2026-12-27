@@ -2,6 +2,7 @@ import { routePath } from "../routes";
 import { isReleased } from "../capabilities";
 import type { SpaceSection } from "../shell/app-frame";
 import type { AgentRecord } from "../views/agents/my-agents/model";
+import { entryPlace } from "../views/spaces/knowledge/library/model";
 import type {
   CommandPaletteGroup,
   CommandPaletteItem,
@@ -187,6 +188,7 @@ const namedGroups: readonly FrameSearchGroup[] = [
     label: "Knowledge",
     items: world.knowledge.map(({ id, title, space, path, by, state }) => ({
       ...inSpace(space),
+      description: entryPlace(spaceNames.get(space) ?? space, path),
       id: `${space}:entry:${id}`,
       href: routePath("knowledge", { namespace: world.org.slug, space, path }),
       title,
