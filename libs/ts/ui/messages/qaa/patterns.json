@@ -8,5 +8,8 @@
     "offlineDetail": "[qaa] {brand} shows what it last loaded and catches up when you’re back.",
     "errorTitle": "[qaa] {brand} couldn’t load this page",
     "errorDetail": "[qaa] It’s on our side, and nothing you did is lost. Try again in a minute."
+  },
+  "unsentWords": {
+    "notSent": "[qaa] Not sent from this page"
   }
 }
