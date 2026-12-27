@@ -22,6 +22,7 @@ use crate::repository::account::AccountRepository;
 use crate::repository::account_link::AccountLinkRepository;
 use crate::repository::agent_sign_in::AgentSignInRepository;
 use crate::repository::device_sign_in_request::DeviceSignInRequestRepository;
+use crate::repository::hand_off::HandOffRepository;
 use crate::repository::oauth_code::OauthCodeRepository;
 use crate::repository::person_sign_in::PersonSignInRepository;
 use crate::repository::refresh_token_history::RefreshTokenHistoryRepository;
@@ -39,7 +40,7 @@ pub enum CredentialCleanupError {
 #[builder(field_defaults(setter(into)))]
 pub struct RemovedCredentials {
     pub authorization_codes: u64,
-    pub consent_hand_offs: u64,
+    pub hand_offs: u64,
     pub person_sign_ins: u64,
     pub agent_sign_ins: u64,
     pub refresh_token_history: u64,
@@ -64,7 +65,7 @@ pub async fn remove_expired_credentials(
         batch: settings.accounts_batch,
     };
     remove_account_links(&target).await?;
-    let consent_hand_offs = remove_hand_offs(&target).await?;
+    let hand_offs = remove_hand_offs(&target).await?;
     let authorization_codes = remove_tenant_kind(&target, TenantCleanup::Codes).await?;
     let refresh_token_history = remove_refresh_history(&target).await?
         + remove_parent_refresh_history(
@@ -88,7 +89,7 @@ pub async fn remove_expired_credentials(
     let unused_clients = remove_unused_clients(&target, client_created_before).await?;
     Ok(RemovedCredentials::builder()
         .authorization_codes(authorization_codes)
-        .consent_hand_offs(consent_hand_offs)
+        .hand_offs(hand_offs)
         .person_sign_ins(person_sign_ins)
         .agent_sign_ins(agent_sign_ins)
         .device_sign_in_requests(device_sign_in_requests)
@@ -213,6 +214,7 @@ impl TenantCleanup {
 enum AccountCleanup {
     AccountLinks,
     DeviceRequests,
+    HandOffs,
     RefreshHistory,
 }
 
@@ -226,6 +228,10 @@ impl AccountCleanup {
             Self::DeviceRequests => CleanupMember {
                 operation: WriteOperation::DeleteExpiredDeviceSignInRequests,
                 kind: "device_sign_in_request",
+            },
+            Self::HandOffs => CleanupMember {
+                operation: WriteOperation::DeleteExpiredHandOffs,
+                kind: "hand_off",
             },
             Self::RefreshHistory => CleanupMember {
                 operation: WriteOperation::DeleteReplacedRefreshTokens,
@@ -254,6 +260,13 @@ impl AccountCleanup {
                     .connection(transaction)
                     .build()
                     .delete_expired_scoped(Some(account), ids, now)
+                    .await
+            }
+            Self::HandOffs => {
+                HandOffRepository::builder()
+                    .connection(transaction)
+                    .build()
+                    .delete_expired(ids, now)
                     .await
             }
             Self::RefreshHistory => {
@@ -388,17 +401,17 @@ impl ParentHistoryCleanup {
 
 #[derive(Clone, Copy)]
 enum ServerCleanup {
-    ConsentHandOffs,
     DeviceRequests,
+    HandOffs,
     UnusedClients { created_before: i64 },
 }
 
 impl ServerCleanup {
     const fn member(self) -> CleanupMember {
         match self {
-            Self::ConsentHandOffs => CleanupMember {
-                operation: WriteOperation::DeleteExpiredConsentHandOffs,
-                kind: "consent_hand_off",
+            Self::HandOffs => CleanupMember {
+                operation: WriteOperation::DeleteExpiredHandOffs,
+                kind: "hand_off",
             },
             Self::DeviceRequests => CleanupMember {
                 operation: WriteOperation::DeleteExpiredDeviceSignInRequests,
@@ -418,8 +431,8 @@ impl ServerCleanup {
         now: i64,
     ) -> Result<Vec<Uuid>, DbErr> {
         match self {
-            Self::ConsentHandOffs => {
-                crate::repository::consent_hand_off::ConsentHandOffRepository::builder()
+            Self::HandOffs => {
+                HandOffRepository::builder()
                     .connection(transaction)
                     .build()
                     .delete_expired(ids, now)
@@ -495,7 +508,9 @@ async fn remove_device_requests(target: &CleanupTarget<'_>) -> Result<u64, Crede
         after = page.last().map(|(id, _)| *id);
         let (owned, unowned) = split_device_page(page);
         if !owned.is_empty() {
-            removed += run_account_groups(target, AccountCleanup::DeviceRequests, owned).await?;
+            removed += run_account_groups(target, AccountCleanup::DeviceRequests, owned)
+                .await?
+                .0;
         }
         if !unowned.is_empty() {
             removed += run_server_batch(target, ServerCleanup::DeviceRequests, unowned).await?;
@@ -520,7 +535,9 @@ async fn remove_refresh_history(target: &CleanupTarget<'_>) -> Result<u64, Crede
         after = page.last().map(|(id, _)| *id);
         let groups = group_by_owner(page);
         if !groups.is_empty() {
-            removed += run_account_groups(target, AccountCleanup::RefreshHistory, groups).await?;
+            removed += run_account_groups(target, AccountCleanup::RefreshHistory, groups)
+                .await?
+                .0;
         }
         if !full {
             break;
@@ -637,15 +654,21 @@ async fn remove_hand_offs(target: &CleanupTarget<'_>) -> Result<u64, CredentialC
     let mut removed = 0;
     let mut after = None;
     loop {
-        let page = crate::repository::consent_hand_off::ConsentHandOffRepository::builder()
+        let page = HandOffRepository::builder()
             .connection(target.database.connection())
             .build()
             .expired_page(target.now, after, target.batch)
             .await?;
         let full = is_full_page(page.len(), target.batch);
-        after = page.last().copied();
-        if !page.is_empty() {
-            removed += run_server_batch(target, ServerCleanup::ConsentHandOffs, page).await?;
+        after = page.last().map(|(id, _)| *id);
+        let groups = group_by_owner(page);
+        if !groups.is_empty() {
+            let (owned, gone) =
+                run_account_groups(target, AccountCleanup::HandOffs, groups).await?;
+            removed += owned;
+            if !gone.is_empty() {
+                removed += run_server_batch(target, ServerCleanup::HandOffs, gone).await?;
+            }
         }
         if !full {
             break;
@@ -747,8 +770,9 @@ async fn run_account_groups(
     target: &CleanupTarget<'_>,
     cleanup: AccountCleanup,
     groups: BTreeMap<Uuid, Vec<Uuid>>,
-) -> Result<u64, CredentialCleanupError> {
+) -> Result<(u64, Vec<Uuid>), CredentialCleanupError> {
     let mut removed = 0;
+    let mut gone = Vec::new();
     for (account, ids) in groups {
         let transaction = target.database.begin_write().await?;
         match AccountRepository::builder()
@@ -760,6 +784,7 @@ async fn run_account_groups(
             Ok(Some(_)) => {}
             Ok(None) => {
                 rollback_cleanup(transaction).await;
+                gone.extend(ids);
                 continue;
             }
             Err(error) => {
@@ -786,7 +811,7 @@ async fn run_account_groups(
         )
         .await?;
     }
-    Ok(removed)
+    Ok((removed, gone))
 }
 
 async fn run_server_batch(

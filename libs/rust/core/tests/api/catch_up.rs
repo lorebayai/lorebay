@@ -3314,7 +3314,11 @@ async fn sams_harbor(fixture: &Fixture) -> (Caller, Caller) {
     (sam, harbor)
 }
 
-async fn index_feed(fixture: &Fixture, minimum: usize, wanted: impl Fn(&RecordRef) -> bool) {
+pub(crate) async fn index_feed(
+    fixture: &Fixture,
+    minimum: usize,
+    wanted: impl Fn(&RecordRef) -> bool,
+) {
     let matches = |event: &Event| event.refs.record.as_ref().is_some_and(&wanted);
     let events = wait_for_events(&fixture.database, minimum, matches)
         .await

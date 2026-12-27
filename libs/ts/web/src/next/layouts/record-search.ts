@@ -23,6 +23,7 @@ import {
 } from "../../api/search";
 import type { RouteId } from "../../routes";
 import { basedRouteHref } from "../../shell/route-navigation";
+import { entryPlace } from "../../views/spaces/knowledge/library/model";
 
 const labelKeys = {
   space: "web.shell.pageTitles.spaces",
@@ -167,7 +168,12 @@ export function useRecordSearch(
         id,
         title: hit.name,
         key: hit.key ?? undefined,
-        description: hit.kind === "space" ? undefined : hit.space.name,
+        description:
+          hit.kind === "space"
+            ? undefined
+            : hit.kind === "knowledge" && hit.path
+              ? entryPlace(hit.space.name, hit.path)
+              : hit.space.name,
         current: hit.space.id === spaceId,
         archived: hit.space_archived,
         icon: icons[hit.kind],

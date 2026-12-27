@@ -62,8 +62,8 @@ pub enum Relation {
     AgentSession,
     #[sea_orm(has_many = "super::agent_sign_in_agent::Entity")]
     AgentSignInAgent,
-    #[sea_orm(has_many = "super::consent_hand_off::Entity")]
-    ConsentHandOff,
+    #[sea_orm(has_many = "super::hand_off::Entity")]
+    HandOff,
     #[sea_orm(
         belongs_to = "super::oauth_client::Entity",
         from = "Column::OauthClientId",
@@ -90,9 +90,9 @@ impl Related<super::agent_sign_in_agent::Entity> for Entity {
     }
 }
 
-impl Related<super::consent_hand_off::Entity> for Entity {
+impl Related<super::hand_off::Entity> for Entity {
     fn to() -> RelationDef {
-        Relation::ConsentHandOff.def()
+        Relation::HandOff.def()
     }
 }
 

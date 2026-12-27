@@ -649,6 +649,7 @@ async fn change_knowledge_entry_numbers_versions_consecutively_when_changed_conc
             obj.remove("flags");
             obj.remove("review_date");
             obj.remove("can_mark");
+            obj.remove("linked_from");
         }
         assert_eq!(read_json, serde_json::to_value(changed).unwrap());
         assert_eq!(

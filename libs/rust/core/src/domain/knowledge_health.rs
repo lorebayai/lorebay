@@ -421,18 +421,18 @@ fn entry_flags_for(
     role: SpaceRole,
     data: &AssemblyData<'_>,
 ) -> Vec<KnowledgeFlag> {
-    let stats = data.link_stats.get(&row.id).copied().unwrap_or_default();
+    let stats = data.link_stats.get(&row.id);
     let review_date_passed = overdue_review_date(row, version, data.marks, data.today_utc);
     let second_party_reviewed =
         party.second_party || has_second_party_mark(data.marks, row.id, version.version);
     derive_flags(
         FlagInputs {
             open_proposals: data.proposal_counts.get(&row.id).copied().unwrap_or(0),
-            broken_links: stats.broken,
+            broken_links: stats.map_or(0, |stats| stats.broken),
             review_date_passed,
             second_party_reviewed,
             nested: row.path.contains('/'),
-            inbound_links: stats.inbound,
+            inbound_links: stats.map_or(0, |stats| stats.inbound.len() as u64),
         },
         role,
     )
