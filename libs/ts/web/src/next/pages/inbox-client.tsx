@@ -746,6 +746,9 @@ export function InboxClient({
             receivedAt: Date.now(),
           });
           if (result.value.kind === "request") settleFocused(result.value.row);
+          setTakenBackRow((row) =>
+            row === itemId(selected) ? undefined : row,
+          );
         } else {
           setFocus(undefined);
           const missing =
@@ -804,7 +807,9 @@ export function InboxClient({
   }
 
   function readAnswers(read: Parameters<typeof requestRowsOf>[0]) {
-    setTakenBackRow(undefined);
+    // The open record's own read comes after the list's and says whether Not me still holds.
+    const open = selectedRef.current && itemId(selectedRef.current);
+    setTakenBackRow((row) => (row === open ? row : undefined));
     setLocalDecision((before) =>
       Object.fromEntries(Object.entries(before).filter(([, { held }]) => held)),
     );
@@ -943,6 +948,7 @@ export function InboxClient({
       deadline?: string;
     }
   >();
+  const lapsed = new Map<string, Outcome>();
   for (const row of rowRequests) {
     if (row.state !== "open") continue;
     const isFocused = focusedRequest?.row.id === row.id;
@@ -953,7 +959,7 @@ export function InboxClient({
         : undefined;
     if (row.hold && !serverHold) continue;
     if (!serverHold && !local?.held) continue;
-    if (serverHold && expiredPicks[row.id] === serverHold.deadline) continue;
+    const counted = serverHold && expiredPicks[row.id] === serverHold.deadline;
     const holdClock = Object.hasOwn(holdClocks, row.id)
       ? holdClocks[row.id]
       : undefined;
@@ -966,7 +972,16 @@ export function InboxClient({
             ? deadlineOf(serverHold, focus.receivedAt)
             : undefined
         : undefined);
-    if (until === undefined || until <= expiredHoldAt) continue;
+    if (counted || (until !== undefined && until <= expiredHoldAt)) {
+      // A read can still show the hold after its count; the answer stands.
+      if (serverHold)
+        lapsed.set(row.id, {
+          verb: "Answered",
+          answer: serverHold.option.label,
+        });
+      continue;
+    }
+    if (until === undefined) continue;
     const binding = (isFocused ? decisionPolicy : decisionActions(row))?.inline
       ?.Answered;
     if (!binding) continue;
@@ -1956,6 +1971,10 @@ export function InboxClient({
       recordedRows.add(id);
       outcomes[id] = outcome;
     }
+  for (const [id, outcome] of lapsed) {
+    recordedRows.add(id);
+    outcomes[id] = outcome;
+  }
   if (focusedRequest && decisionPolicy) {
     const held = heldEntries.get(focusedRequest.row.id);
     decisions[focusedRequest.row.id] = held
@@ -2632,7 +2651,10 @@ export function InboxClient({
         )
           throw new Error("Inbox write refused");
       }}
-      takenBack={activeReversal?.row ?? takenBackRow}
+      takenBack={
+        activeReversal?.row ??
+        (reversalExpired ? timedReversal.row : takenBackRow)
+      }
       decisions={decisions}
       shortcutsEnabled={frame.singleKeyShortcuts}
       initiallyOpen={Boolean(addressed && selection)}
