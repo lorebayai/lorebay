@@ -1268,12 +1268,7 @@ async fn control_context(
             tenant.slug
         ))
         .role(caller.org_role)
-        .permissions(
-            write
-                .state()
-                .permissions(write.transaction(), caller)
-                .await?,
-        )
+        .permissions(Vec::new())
         .build();
     Ok(WriteContext {
         authority: PersonAuthority::Approved,
