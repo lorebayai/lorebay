@@ -215,6 +215,8 @@ export function WaitingList({
                 const request = item.request;
                 if (!request) return [];
                 const snapshot = receipt(item);
+                const outcome = outcomes[item.id];
+                const knowledgeDecisions = outcome?.knowledgeDecisions;
                 return (
                   <QueueRow
                     key={item.id}
@@ -228,16 +230,30 @@ export function WaitingList({
                       takenBack === item.id ? (
                         t("web.catchUp.inbox.takenBack")
                       ) : (
-                        <DotValues
-                          leads
-                          values={[
-                            snapshot.words,
-                            item.receipt?.channelCode === "web"
-                              ? t("web.catchUp.inbox.onTheWeb")
-                              : item.receipt?.channel &&
-                                lowerInitial(item.receipt.channel),
-                          ]}
-                        />
+                        <span
+                          className={
+                            knowledgeDecisions
+                              ? css.knowledgeReceipt
+                              : undefined
+                          }
+                        >
+                          <DotValues
+                            leads
+                            values={[
+                              knowledgeDecisions
+                                ? outcome.message
+                                : snapshot.words,
+                              ...(knowledgeDecisions?.map(
+                                ({ words }) => words,
+                              ) ?? []),
+                              !knowledgeDecisions &&
+                                (item.receipt?.channelCode === "web"
+                                  ? t("web.catchUp.inbox.onTheWeb")
+                                  : item.receipt?.channel &&
+                                    lowerInitial(item.receipt.channel)),
+                            ]}
+                          />
+                        </span>
                       )
                     }
                     pressed={!phone && selected === item.id}

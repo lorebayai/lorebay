@@ -6,6 +6,7 @@ import { formats } from "@lorebay/ui/format";
 import type { DecisionReview } from "../../api/decision-review";
 
 import {
+  inboxKnowledgeProposals,
   requiresInboxHandoff,
   type InboxDecision,
   type InboxRequest,
@@ -17,6 +18,7 @@ import {
   agentJoinName,
   knowledgeProposalName,
 } from "../../tables/request-name";
+import { isKnowledgeProposal } from "../../tables/request-notice";
 import { hasReview } from "../../tables/review-decision";
 import type { NotificationGroup } from "../../slots";
 import { refusalText } from "../../shell/action-result";
@@ -31,6 +33,7 @@ import type {
   InboxFilterChoices,
   InboxRequestActions,
 } from "../../views/catch-up/notifications/inbox/inbox-model";
+import { knowledgeReceipt } from "../../views/spaces/knowledge/review/receipt";
 import {
   spaceOnlyTarget,
   type Outcome,
@@ -407,6 +410,56 @@ export function requestView(
   };
 }
 
+function mixedKnowledgeOutcome(
+  t: Translate,
+  row: InboxRequest,
+  decision: string,
+) {
+  if (row.proposals.length < 2 || !isKnowledgeProposal(row)) return;
+  const proposals = inboxKnowledgeProposals.safeParse(row.proposals);
+  if (!proposals.success) return;
+  const approved = proposals.data.filter(({ status }) => status === "approved");
+  const declined = proposals.data.filter(({ status }) => status === "rejected");
+  if (!approved.length || !declined.length) return;
+  const closing =
+    decision === "approve_knowledge"
+      ? approved
+      : decision === "decline_knowledge"
+        ? declined
+        : [];
+  const [last, previous] = closing.toSorted(
+    (first, second) =>
+      Date.parse(second.decided_at ?? "") - Date.parse(first.decided_at ?? ""),
+  );
+  const title =
+    last && (!previous || last.decided_at !== previous.decided_at)
+      ? last.proposed_title
+      : undefined;
+  return {
+    summary: knowledgeReceipt(t, {
+      approved: approved.length,
+      declined: declined.length,
+      withdrawn: proposals.data.filter(({ status }) => status === "withdrawn")
+        .length,
+      stale: proposals.data.filter(({ status }) => status === "stale").length,
+    }),
+    closing: t("web.catchUp.inbox.closingKnowledgeDecision", {
+      decision,
+      named: title ? "yes" : "no",
+      title: title ? `\u2068${title}\u2069` : "",
+    }),
+    decisions: proposals.data.map((proposal) => ({
+      id: proposal.id,
+      words: t("web.catchUp.inbox.knowledgeChangeOutcome", {
+        title: `\u2068${proposal.proposed_title}\u2069`,
+        status: proposal.status,
+      }),
+      actor: proposal.decided_by,
+      reason: proposal.reject_reason,
+    })),
+  };
+}
+
 export function resolutionOutcome(
   t: Translate,
   row: InboxRequest,
@@ -423,6 +476,17 @@ export function resolutionOutcome(
       reason: outcome,
       showChannelSeparately: Boolean(resolution.relay?.attribution),
     });
+  const mixed = mixedKnowledgeOutcome(t, row, decision);
+  if (mixed)
+    return {
+      verb: "Resolved",
+      actor: by?.name,
+      answer: mixed.summary,
+      message: mixed.summary,
+      channel: channelWords(t, resolution),
+      knowledgeDecisions: mixed.decisions,
+      closingKnowledgeDecision: mixed.closing,
+    };
   const verb = verbForRequest(row, resolution.decision) ?? "Resolved";
   const answer = resolution.outcome_bare
     ? ""

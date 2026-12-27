@@ -5,7 +5,7 @@ import { Button } from "@lorebay/ui/button";
 import { CapabilityLine } from "@lorebay/ui/capability-line";
 import type { KindActor } from "@lorebay/ui/kind-mark";
 import { Link } from "@lorebay/ui/link";
-import { isolateValues, LtrValue } from "@lorebay/ui/ltr-value";
+import { DotValues, isolateValues, LtrValue } from "@lorebay/ui/ltr-value";
 import { Notice } from "@lorebay/ui/notice";
 import {
   ProvenanceLine,
@@ -219,6 +219,7 @@ export function RequestDetail({
   ) : outcome ? (
     <OutcomeLine
       words={
+        outcome.closingKnowledgeDecision ??
         outcome.rich ??
         outcome.message ??
         t.rich("web.requests.decisionView.receiptLine", {
@@ -546,7 +547,18 @@ export function RequestDetail({
           )}
         </>
       )}
-      {request.review || request.reviewError ? (
+      {outcome?.knowledgeDecisions ? (
+        <>
+          <strong>{outcome.message}</strong>
+          <ul className={css.knowledgeDecisions}>
+            {outcome.knowledgeDecisions.map(({ id, words, actor, reason }) => (
+              <li key={id} dir="auto">
+                <DotValues leads values={[words, actor, reason]} />
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : request.review || request.reviewError ? (
         <SelectedReview
           request={request}
           navigation={navigation}
