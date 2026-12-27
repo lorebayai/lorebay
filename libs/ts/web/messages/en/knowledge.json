@@ -8,6 +8,8 @@
   "movesTo": "Moves to {folder}.",
   "newAddress": "New address: <value>{path}</value>.",
   "newTitle": "New title: {title}",
+  "oldTitle": "Old title: {title}",
+  "oldAddress": "Old address: <value>{path}</value>.",
   "ruleMark": "{rule, select, becomes {Becomes a Rule.} stops {No longer a Rule.} other {Changes a Rule.}}",
   "removes": "Removes this entry.",
   "details": "Details",

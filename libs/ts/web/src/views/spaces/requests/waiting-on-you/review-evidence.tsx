@@ -15,6 +15,7 @@ import {
   DisclosurePanel,
   DisclosureTrigger,
 } from "@lorebay/ui/disclosure";
+import { FactList } from "@lorebay/ui/fact-list";
 import { HarnessLogo } from "@lorebay/ui/harness-logo";
 import { Link } from "@lorebay/ui/link";
 import { LtrValue } from "@lorebay/ui/ltr-value";
@@ -24,6 +25,7 @@ import {
 } from "@lorebay/ui/markdown-view";
 import { Notice } from "@lorebay/ui/notice";
 import { RelativeTime } from "@lorebay/ui/relative-time";
+import { SheetBand } from "@lorebay/ui/sheet-band";
 import { StatusLabel } from "@lorebay/ui/status-label";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { useFormats, type Formats } from "@lorebay/ui/format";
@@ -320,9 +322,12 @@ export function ResultReview({
   renderCheckpoint,
   headingLevel = 3,
   label,
+  sheet,
   ...context
 }: ReviewNavigation & {
   headingLevel?: EvidenceHeadingLevel;
+  /** Draws what is decided in a band, for a decision's own sheet. */
+  sheet?: { why?: ReactNode };
   /** The region's accessible name; distinct when two reviews share a page. */
   label?: string;
   review: ResultRead;
@@ -372,11 +377,26 @@ export function ResultReview({
       })
     : noneStated;
   const AskedHeading = section.heading;
-  return (
-    <section
-      aria-label={label ?? t("web.requestReview.evidence.defaultLabel")}
-      className={css.review}
-    >
+  const nextStep = {
+    term: t("web.requestReview.evidence.nextStep"),
+    description: result.next || <NoneStated />,
+  };
+  const confidence = result.confidence && {
+    term: t("web.requestReview.evidence.confidence"),
+    description: t("web.requestReview.evidence.confidenceLevel", {
+      level: result.confidence.level,
+    }),
+    reason: result.confidence.reason.trim()
+      ? t.rich("web.requestReview.evidence.agentSays", {
+          agent: task.agent.name,
+          text: result.confidence.reason,
+          bdi: (chunks) => <bdi>{chunks}</bdi>,
+          q: (chunks) => <q dir="auto">{chunks}</q>,
+        })
+      : undefined,
+  };
+  const decided = (
+    <>
       <Title className={css.title}>
         {t("web.requestReview.evidence.resultVersion", {
           version: result.version,
@@ -417,6 +437,21 @@ export function ResultReview({
             <span>{checksWords}</span>
           </div>
         </div>
+      )}
+    </>
+  );
+  return (
+    <section
+      aria-label={label ?? t("web.requestReview.evidence.defaultLabel")}
+      className={sheet ? [css.review, css.sheetReview].join(" ") : css.review}
+    >
+      {sheet ? (
+        <>
+          <SheetBand>{decided}</SheetBand>
+          {sheet.why}
+        </>
+      ) : (
+        decided
       )}
       <div className={css.sections}>
         <EvidenceSection
@@ -518,39 +553,49 @@ export function ResultReview({
             </ul>
           )}
         </EvidenceSection>
-        <DescriptionList
-          className={css.facts}
-          items={[
-            {
-              term: t("web.requestReview.evidence.nextStep"),
-              description: result.next || <NoneStated />,
-            },
-            ...(result.confidence
-              ? [
-                  {
-                    term: t("web.requestReview.evidence.confidence"),
-                    description: (
-                      <>
-                        {t("web.requestReview.evidence.confidenceLevel", {
-                          level: result.confidence.level,
-                        })}
-                        {result.confidence.reason.trim() && (
-                          <p className={css.muted}>
-                            {t.rich("web.requestReview.evidence.agentSays", {
-                              agent: task.agent.name,
-                              text: result.confidence.reason,
-                              bdi: (chunks) => <bdi>{chunks}</bdi>,
-                              q: (chunks) => <q dir="auto">{chunks}</q>,
-                            })}
-                          </p>
-                        )}
-                      </>
-                    ),
-                  },
-                ]
-              : []),
-          ]}
-        />
+        {sheet ? (
+          <>
+            <FactList
+              variant="sheet"
+              facts={[
+                { label: nextStep.term, value: nextStep.description },
+                ...(confidence
+                  ? [
+                      {
+                        label: confidence.term,
+                        value: confidence.description,
+                      },
+                    ]
+                  : []),
+              ]}
+            />
+            {confidence?.reason && (
+              <p className={css.muted}>{confidence.reason}</p>
+            )}
+          </>
+        ) : (
+          <DescriptionList
+            className={css.facts}
+            items={[
+              nextStep,
+              ...(confidence
+                ? [
+                    {
+                      term: confidence.term,
+                      description: (
+                        <>
+                          {confidence.description}
+                          {confidence.reason && (
+                            <p className={css.muted}>{confidence.reason}</p>
+                          )}
+                        </>
+                      ),
+                    },
+                  ]
+                : []),
+            ]}
+          />
+        )}
         <EvidenceSection
           {...section}
           label={t("web.requestReview.evidence.relatedTasks")}
@@ -785,11 +830,14 @@ export function KnowledgeProposal({
   takeBack,
   suspended,
   around,
+  sheet,
   headingLevel = 3,
   ...context
 }: ReviewNavigation & {
   /** Set where the page already gives the space and the asker: its why, and whether it names this proposal. */
   around?: { why?: string; named?: boolean };
+  /** Draws the evidence on a decision's own sheet, around what that page adds. */
+  sheet?: { why?: ReactNode; details?: ReactNode };
   headingLevel?: EvidenceHeadingLevel;
   proposal: Proposal;
   entries?: Readonly<Record<string, MarkdownEntryLink>>;
@@ -872,9 +920,30 @@ export function KnowledgeProposal({
     setDeclining(false);
     requestAnimationFrame(() => next.current?.focus());
   }
+  const state = proposal.state !== "open" && (
+    <span className={css.sectionMeta}>
+      {t("web.requestReview.evidence.proposalState", {
+        state: proposal.state,
+      })}
+    </span>
+  );
+  const facts = proposalFacts(proposal, {
+    around,
+    topLevel: topLevelText(t),
+  });
   const evidence = (
-    <div className={css.body}>
+    <div className={sheet ? css.sheetBody : css.body}>
       <ChangeToDecide
+        sheet={
+          sheet && {
+            ...sheet,
+            heading: !around?.named && (
+              <Title className={css.title} dir="auto">
+                {proposal.title} {state}
+              </Title>
+            ),
+          }
+        }
         context={
           !around && (
             <>
@@ -912,10 +981,7 @@ export function KnowledgeProposal({
             ? undefined
             : (proposal.rationale ?? undefined)
         }
-        facts={proposalFacts(proposal, {
-          around,
-          topLevel: topLevelText(t),
-        })}
+        facts={sheet ? withReplaced(proposal, facts) : facts}
         details={
           <>
             <p className={css.muted} dir="auto">
@@ -1107,7 +1173,7 @@ export function KnowledgeProposal({
       )}
     </div>
   );
-  if (around?.named)
+  if (around?.named || sheet)
     return (
       <div ref={root} className={css.proposal}>
         {evidence}
@@ -1119,13 +1185,7 @@ export function KnowledgeProposal({
         <DisclosureTrigger ref={heading} className={css.trigger}>
           <span className={css.sectionHead}>
             <span>{proposal.title}</span>
-            {proposal.state !== "open" && (
-              <span className={css.sectionMeta}>
-                {t("web.requestReview.evidence.proposalState", {
-                  state: proposal.state,
-                })}
-              </span>
-            )}
+            {state}
           </span>
         </DisclosureTrigger>
       </Title>
@@ -1134,6 +1194,23 @@ export function KnowledgeProposal({
       </DisclosurePanel>
     </Disclosure>
   );
+}
+
+/** A sheet shows both sides of a new name or address, not only where it lands. */
+function withReplaced(
+  { before, change: { entry } }: Proposal,
+  facts: ChangeFacts,
+): ChangeFacts {
+  if (!before || !entry) return facts;
+  const moved = before.path !== entry.path;
+  return {
+    ...facts,
+    address: moved ? entry.path : undefined,
+    was: {
+      title: before.name === entry.name ? undefined : before.name,
+      address: moved ? before.path : undefined,
+    },
+  };
 }
 
 type GoalRead = Extract<DecisionReview, { kind: "goal-terms" }>;
@@ -1297,8 +1374,11 @@ export function GoalProposal({
   review,
   showPreview = true,
   headingLevel = 3,
+  sheet,
 }: {
   headingLevel?: EvidenceHeadingLevel;
+  /** Draws the changed fields in a band, for a decision's own sheet. */
+  sheet?: { why?: ReactNode; claim?: string };
   review: Extract<DecisionReview, { kind: "goal" | "goal-terms" }>;
   showPreview?: boolean;
 }) {
@@ -1426,11 +1506,8 @@ export function GoalProposal({
   }
   const { change } = review;
   const { agent, for: person, at } = change.proposed_by;
-  return (
-    <section
-      aria-label={t("web.requestReview.evidence.goal.changeLabel")}
-      className={css.review}
-    >
+  const head = (
+    <>
       <Title className={css.title}>
         {keepTogether(
           t("web.requestReview.evidence.goal.changeTitle", {
@@ -1444,37 +1521,64 @@ export function GoalProposal({
         person={person.name}
         at={at}
       />
-      <p>
-        {t.rich("web.requestReview.evidence.goal.rationale", {
-          agent: agent.name,
-          text: change.rationale,
-          bdi: (chunks) => <bdi>{chunks}</bdi>,
-          q: (chunks) => <q dir="auto">{chunks}</q>,
-        })}
-      </p>
-      <dl className={css.changes}>
-        {change.fields.map((field, index) => (
-          <div key={index}>
-            <dt>
-              {t("web.requestReview.evidence.goal.field", {
-                name: field.field.toLowerCase(),
-                raw: field.field,
-              })}{" "}
-              {field.tag && (
-                <span className={css.aside}>{keepTogether(field.tag)}</span>
-              )}
-            </dt>
-            <dd>
-              <TermDifference
-                field={field.field}
-                before={field.before}
-                after={field.after}
-                headingLevel={headingLevel}
-              />
-            </dd>
-          </div>
-        ))}
-      </dl>
+    </>
+  );
+  const rationale = (
+    <p>
+      {t.rich("web.requestReview.evidence.goal.rationale", {
+        agent: agent.name,
+        text: change.rationale,
+        bdi: (chunks) => <bdi>{chunks}</bdi>,
+        q: (chunks) => <q dir="auto">{chunks}</q>,
+      })}
+    </p>
+  );
+  const fields = (
+    <dl className={css.changes}>
+      {change.fields.map((field, index) => (
+        <div key={index}>
+          <dt>
+            {t("web.requestReview.evidence.goal.field", {
+              name: field.field.toLowerCase(),
+              raw: field.field,
+            })}{" "}
+            {field.tag && (
+              <span className={css.aside}>{keepTogether(field.tag)}</span>
+            )}
+          </dt>
+          <dd>
+            <TermDifference
+              field={field.field}
+              before={field.before}
+              after={field.after}
+              headingLevel={headingLevel}
+            />
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+  return (
+    <section
+      aria-label={t("web.requestReview.evidence.goal.changeLabel")}
+      className={css.review}
+    >
+      {sheet ? (
+        <>
+          <SheetBand>
+            {head}
+            {fields}
+          </SheetBand>
+          {change.rationale !== sheet.claim && rationale}
+          {sheet.why}
+        </>
+      ) : (
+        <>
+          {head}
+          {rationale}
+          {fields}
+        </>
+      )}
       {!!change.effects.length && <TextLines lines={change.effects} />}
       {showPreview && (
         <>

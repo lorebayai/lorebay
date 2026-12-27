@@ -1,23 +1,74 @@
-.frame.frame[data-width="wide"] {
-  --focused-page-width: 568px;
-}
-
-.rule {
-  display: grid;
-  min-inline-size: 0;
-  gap: var(--space-xs);
-}
-
 .content {
-  display: grid;
+  display: flex;
+  flex-direction: column;
   min-inline-size: 0;
-  gap: var(--space-lg);
+  gap: var(--space-md);
+  margin-block-start: var(--space-xs);
 }
 
-.provenance {
+.decision {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-md);
   min-inline-size: 0;
-  gap: var(--space-2xs);
+  font: var(--type-body-lg);
+}
+
+.decision h2,
+.decision h3 {
+  margin: 0;
+  font: var(--type-headline-sm);
+}
+
+/* The arrow, not the button's padding, lines up with the sheet's edge. */
+.back {
+  margin-inline-start: calc(-1 * (var(--space-sm) + var(--space-border)));
+}
+
+.who {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  min-inline-size: 0;
+  gap: var(--space-3xs) var(--space-md);
+  margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.context {
+  flex: 1 1 12rem;
+  min-inline-size: 0;
+  margin: 0;
+}
+
+.context .author {
+  display: inline-flex;
+  margin-inline-end: var(--space-3xs);
+  color: var(--color-on-surface);
+  vertical-align: baseline;
+}
+
+/* A sheet never scrolls sideways, so a long name wraps. */
+.context .author :is(span, bdi) {
+  overflow-x: visible;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.context a {
+  color: inherit;
+}
+
+.age {
+  margin-inline-start: auto;
+  white-space: nowrap;
+}
+
+.details {
+  display: grid;
+  gap: var(--space-xs);
+  padding-block: var(--space-xs);
   color: var(--color-on-surface-muted);
   font: var(--type-body-sm);
 }
@@ -42,20 +93,6 @@
   outline: none;
 }
 
-.byline {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  min-inline-size: 0;
-  column-gap: var(--space-2xs);
-  color: var(--color-on-surface);
-}
-
-.age {
-  white-space: nowrap;
-}
-
-.context,
 .claim,
 .claim blockquote {
   margin: 0;
@@ -67,77 +104,9 @@
   font: var(--type-label-md);
 }
 
-.context a {
-  color: inherit;
-}
-
-.evidence {
-  display: grid;
-  gap: var(--space-sm);
-  min-inline-size: 0;
-  padding: var(--space-md);
-  border-radius: var(--radius-lg);
-  background: var(--color-surface-sunken);
-  font: var(--type-body-lg);
-}
-
-.evidence h2,
-.evidence h3 {
-  margin: 0;
-  font: var(--type-headline-sm);
-}
-
-.document {
-  display: flex;
-  align-items: center;
-  gap: var(--space-sm);
-  min-inline-size: 0;
-}
-
-.document > svg {
-  flex: none;
-  color: var(--color-primary);
-}
-
-.document p {
-  color: var(--color-on-surface-muted);
-}
-
 .policy {
   color: var(--color-on-surface-muted);
   font: var(--type-body-sm);
-}
-
-.ruleWords {
-  padding-block: var(--space-sm);
-  border-block: var(--space-border) solid var(--color-outline-subtle);
-}
-
-.facts {
-  display: grid;
-  gap: var(--space-xs);
-  margin: 0;
-}
-
-.facts > div {
-  display: grid;
-  grid-template-columns: minmax(0, 31%) minmax(0, 1fr);
-  align-items: baseline;
-  gap: var(--space-xs);
-}
-
-.facts[data-two-columns] > div {
-  grid-template-columns: minmax(0, 40%) minmax(0, 1fr);
-}
-
-.facts dt {
-  color: var(--color-on-surface-muted);
-  font: var(--type-label-md);
-}
-
-.facts dd {
-  margin: 0;
-  font: var(--type-body-md);
 }
 
 .effects {
@@ -199,34 +168,24 @@
   min-block-size: var(--space-target-touch);
 }
 
-.actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-xs);
-  min-inline-size: 0;
+.sheetActions {
+  margin-block-start: var(--space-xs);
 }
 
-.actions > p {
-  flex-basis: 100%;
+/* Two buttons share a row; a third leaves no room for their words. */
+.sheetActions:has(> button ~ button ~ button):not([data-measuring]) {
+  flex-direction: column;
 }
 
-/* A quiet button that starts a row lines its label up with the text above it. */
-.actions:not([data-phone]) > [data-variant="ghost"]:first-child {
-  margin-inline-start: calc(-1 * (var(--button-padding) + var(--space-border)));
+.sheetActions:has(> button ~ button ~ button):not([data-measuring]) > button {
+  inline-size: 100%;
 }
 
-.actions[data-phone] {
-  display: grid;
-}
-
-.inboxLink {
-  display: flex;
-  justify-content: start;
-  min-inline-size: 0;
-}
-
-.inboxLink > [data-variant="ghost"] {
-  margin-inline-start: calc(-1 * (var(--button-padding) + var(--space-border)));
+.count {
+  margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  text-align: center;
 }
 
 .next {
@@ -246,16 +205,18 @@
     max(clamp(var(--space-lg), 9dvh, 128px), env(safe-area-inset-bottom));
   padding-inline: max(var(--space-gutter), env(safe-area-inset-left))
     max(var(--space-gutter), env(safe-area-inset-right));
-  background: var(--color-surface);
+  background: var(--color-surface-tray);
 }
 
 .loading {
   display: grid;
-  inline-size: min(100%, 568px);
+  align-content: start;
+  inline-size: min(100%, var(--focused-page-sheet-width));
   min-inline-size: 0;
   min-block-size: min(76dvh, 660px);
   gap: var(--space-md);
-  padding: var(--space-lg);
+  padding: var(--focused-page-sheet-padding);
+  border-radius: var(--radius-xl);
 }
 
 .questionOptions {
@@ -275,18 +236,56 @@
   gap: var(--space-xs);
 }
 
+.replies {
+  display: grid;
+  gap: var(--space-sm);
+  margin: 0;
+}
+
+.replies > div {
+  display: grid;
+  gap: var(--space-3xs);
+}
+
+.replies dt {
+  color: var(--color-on-surface-muted);
+  font: var(--type-label-md);
+}
+
+.replies dd {
+  margin: 0;
+}
+
 @media (width <= 640px) {
+  .loadingPage {
+    padding: env(safe-area-inset-top) env(safe-area-inset-right)
+      env(safe-area-inset-bottom) env(safe-area-inset-left);
+    background: var(--color-surface-raised);
+  }
+
+  .loading {
+    padding: var(--space-lg) var(--focused-page-sheet-phone-padding);
+    border-radius: 0;
+    box-shadow: none;
+  }
+}
+
+/* The sheet is the screen: its buttons end it, one above the other. */
+@container (width <= 640px) {
   .content {
-    gap: var(--space-md);
+    flex: 1 0 auto;
   }
 
-  .document {
-    align-items: start;
+  .sheetActions {
+    margin-block-start: auto;
   }
 
-  .facts:not([data-two-columns]) > div {
-    grid-template-columns: minmax(0, 1fr);
-    gap: var(--space-3xs);
+  .sheetActions:not([data-measuring]) {
+    flex-direction: column;
+  }
+
+  .sheetActions:not([data-measuring]) > button {
+    inline-size: 100%;
   }
 }
 

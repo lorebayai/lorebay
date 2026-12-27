@@ -2,13 +2,13 @@
 
 import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
-import { Card } from "@lorebay/ui/card";
 import { Notice } from "@lorebay/ui/notice";
+import { SheetBand } from "@lorebay/ui/sheet-band";
 import type { RouteNavigation } from "../../../../shell/route-navigation";
 import { ReasonForm } from "../waiting-on-you/decision-reason";
 import { channelWords } from "../goal-outcome";
 import { initials } from "../../../people/members/model";
-import { ProofCheck } from "./evidence";
+import { ProofCheck, SheetDetails } from "./evidence";
 import { claimedChecks, matchedClaimPasses } from "./model";
 import type {
   GoalStepUpModel,
@@ -18,14 +18,15 @@ import type {
 import { Receipt } from "./step-up-view";
 import {
   resolveDeclineError,
+  SheetActions,
   StepUpShell,
   StepUpRefusal,
   StepUpPassword,
+  useOpenerLine,
   useStepUpCardFocus,
 } from "./step-up-shell";
 import css from "./step-up.module.css";
 import cardCss from "./rule-step-up.module.css";
-import goalCss from "./goal-step-up.module.css";
 
 export function GoalStepUpView({
   model,
@@ -75,7 +76,7 @@ export function GoalStepUpView({
     ? claimedChecks(preview).length - matchedClaimPasses(preview, passes).length
     : 0;
   const disabled = !online || card.pending;
-  const size = phone ? "touch" : "lg";
+  const opener = useOpenerLine(model.opener);
   const resolution = model.resolution;
   const move = (target: "confirm" | "decline" | "continue" | "settled") => {
     pendingFocusRef.current = { changeId: model.requestId, target };
@@ -85,7 +86,6 @@ export function GoalStepUpView({
       model={model}
       kind="goal"
       title={t("web.goalStepUp.goalTitle", { goal: model.target.title })}
-      phone={phone}
       online={online}
       allDecided={!pending}
       refreshFailed={refreshFailed}
@@ -94,9 +94,19 @@ export function GoalStepUpView({
       onRetryOnline={onRetryOnline}
     >
       {(model.status !== "withdrawn" || card.refusal) && (
-        <Card ref={bindCard(model.requestId)} className={cardCss.card}>
+        <div ref={bindCard(model.requestId)} className={cardCss.change}>
           {preview && (
             <>
+              <SheetBand>
+                {preview.effects.map((effect) => (
+                  <p key={effect}>{effect}</p>
+                ))}
+                {preview.spend.map((line) => (
+                  <p key={line} className={css.policy}>
+                    {line}
+                  </p>
+                ))}
+              </SheetBand>
               <ul className={css.checks}>
                 {preview.checks.map((check) => (
                   <ProofCheck
@@ -114,20 +124,9 @@ export function GoalStepUpView({
                   />
                 ))}
               </ul>
-              <ul className={css.effects}>
-                {preview.effects.map((effect) => (
-                  <li key={effect}>{effect}</li>
-                ))}
-              </ul>
-              {preview.spend.length > 0 && (
-                <ul className={css.effects}>
-                  {preview.spend.map((spend) => (
-                    <li key={spend}>{spend}</li>
-                  ))}
-                </ul>
-              )}
             </>
           )}
+          <SheetDetails>{pending && opener && <p>{opener}</p>}</SheetDetails>
           <StepUpRefusal refusal={card.refusal} onReload={onReload} />
           {!pending ? (
             resolution ? (
@@ -170,8 +169,8 @@ export function GoalStepUpView({
                 cancelLabel: t("web.stepUp.back"),
               }}
               phone={phone}
-              stacked
-              actionSize={size}
+              actionSize="page-action"
+              footer={SheetActions}
               focused={{ disabled, focusOnOpen: true }}
               disabled={disabled}
               error={resolveDeclineError(t, card.declineError)}
@@ -198,29 +197,27 @@ export function GoalStepUpView({
               {card.needsPassword && (
                 <StepUpPassword value={card.password} onChange={onPassword} />
               )}
-              <div className={goalCss.actions}>
-                <div className={goalCss.confirm}>
-                  <Button
-                    type="submit"
-                    variant="primary"
-                    size={size}
-                    disabled={disabled || left > 0}
-                    focusableWhenDisabled
-                    data-continue-action=""
-                  >
-                    {t("web.goalStepUp.confirmAchieved")}
-                  </Button>
-                  {left > 0 && (
-                    <span role="status">
-                      {t("web.goalStepUp.toCheck", { count: left })}
-                    </span>
-                  )}
-                </div>
+              {left > 0 && (
+                <p className={css.count} role="status">
+                  {t("web.goalStepUp.toCheck", { count: left })}
+                </p>
+              )}
+              <SheetActions>
+                <Button
+                  type="submit"
+                  variant="primary"
+                  size="page-action"
+                  disabled={disabled || left > 0}
+                  focusableWhenDisabled
+                  data-continue-action=""
+                >
+                  {t("web.goalStepUp.confirmAchieved")}
+                </Button>
                 {card.needsPassword ? (
                   <Button
                     type="button"
                     variant="secondary"
-                    size={size}
+                    size="page-action"
                     disabled={card.pending}
                     onClick={() => {
                       move("continue");
@@ -233,8 +230,8 @@ export function GoalStepUpView({
                   model.canNotYet && (
                     <Button
                       type="button"
-                      variant="ghost"
-                      size={size}
+                      variant="secondary"
+                      size="page-action"
                       disabled={disabled}
                       data-decline-action=""
                       onClick={() => {
@@ -245,10 +242,10 @@ export function GoalStepUpView({
                     </Button>
                   )
                 )}
-              </div>
+              </SheetActions>
             </form>
           )}
-        </Card>
+        </div>
       )}
     </StepUpShell>
   );

@@ -3,6 +3,8 @@
     "backToInbox": "Back to Inbox",
     "by": "by <bdi>{name}</bdi>{hasChannel, select, yes { {channel}} other {}}",
     "openedFrom": "Opened from {from}",
+    "asks": "<who></who> asks",
+    "details": "Details",
     "passed": ". Passed",
     "claimed": ". Claimed pass",
     "missingEvidence": "no evidence linked",
