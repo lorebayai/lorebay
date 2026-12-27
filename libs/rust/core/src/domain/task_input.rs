@@ -201,10 +201,6 @@ impl TaskResultInput {
         self.headline.as_deref()
     }
 
-    pub(super) fn open(&self) -> &[OpenNoteInput] {
-        &self.open
-    }
-
     pub(super) fn open_mut(&mut self) -> &mut [OpenNoteInput] {
         &mut self.open
     }

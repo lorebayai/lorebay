@@ -8,8 +8,8 @@ use lorebay_core::{
     AgentFileName, AgentFileStore, AgentFileSummary, CreatedTask, FileStreams, HistoryPageInput,
     LibraryState, NewAgentFile, NewAgentFileStore, NewCheckpoint, NotePassageInput, OpenNoteInput,
     ResultSection, StoreReport, TaskChanges, TaskEnding, TaskFinishInput, TaskInclude, TaskRead,
-    TaskResultDraft, TaskResultInput, WriteOperation, add_checkpoint, change_task, claim_task,
-    finish_task, read_checkpoint, read_task, read_task_history, read_task_results,
+    TaskResultDraft, TaskResultInput, TextSettings, WriteOperation, add_checkpoint, change_task,
+    claim_task, finish_task, read_checkpoint, read_task, read_task_history, read_task_results,
     renew_task_claim, report_agent_file, resolve_result_passages, start_agent_file_store,
 };
 use lorebay_storage::{
@@ -180,6 +180,106 @@ async fn resolve_result_passages_matches_nested_quotes_on_long_line() {
         assert_eq!(result, expected);
     })
     .await;
+}
+
+#[tokio::test]
+async fn resolve_result_passages_keeps_unchanged_quote_after_limit_drops() {
+    with_sqlite(async |f, _| unchanged_quote_after_limit_drops(f).await).await;
+    helpers::with_postgres(unchanged_quote_after_limit_drops).await;
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario checks unchanged passage lookup under lowered limit"
+)]
+async fn unchanged_quote_after_limit_drops(f: &Fixture) {
+    f.space().await;
+    let task = f.task("Lowered passage limit").await;
+    let quote = "q".repeat(120);
+    let file = upload_content(f, &task, format!("{quote}\n").as_bytes()).await;
+    let mut initial = quote_result(&file.key, std::slice::from_ref(&quote), None);
+    resolve_result_passages(
+        (&f.state, &f.streams),
+        &f.agent,
+        WriteOperation::ChangeTask,
+        target(&task),
+        &mut initial,
+    )
+    .await
+    .unwrap();
+    let save = TaskChanges::builder().result(Some(initial)).build();
+    f.state
+        .run_write(async |w| change_task(w, &f.agent, target(&task), save).await)
+        .await
+        .unwrap();
+
+    let lowered = f.state_with(Gates {
+        texts: Some(TextSettings {
+            passage: 50,
+            ..Default::default()
+        }),
+        ..Default::default()
+    });
+    let mut resend = quote_result_with(&file.key, Some("After"), ".", &quote);
+    resolve_result_passages(
+        (&lowered, &f.streams),
+        &f.agent,
+        WriteOperation::ChangeTask,
+        target(&task),
+        &mut resend,
+    )
+    .await
+    .unwrap();
+    let edit = TaskChanges::builder().result(Some(resend)).build();
+    let changed = lowered
+        .run_write(async |w| change_task(w, &f.agent, target(&task), edit).await)
+        .await
+        .unwrap();
+    let saved = changed.read.task.result.as_ref().unwrap();
+    assert_eq!(saved.headline.as_deref(), Some("After"));
+    assert_eq!(saved.open[0].passage.as_ref().unwrap().quote, quote);
+
+    let mut modified = quote_result_with(&file.key, None, "Changed", &quote);
+    let err = resolve_result_passages(
+        (&lowered, &f.streams),
+        &f.agent,
+        WriteOperation::ChangeTask,
+        target(&task),
+        &mut modified,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(err.code(), "validation.failed");
+    assert!(err.to_string().contains("120") && err.to_string().contains("50"));
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario helper builds quote-only passage result"
+)]
+fn quote_result_with(
+    file_key: &str,
+    headline: Option<&str>,
+    note_text: &str,
+    quote: &str,
+) -> TaskResultInput {
+    TaskResultInput::try_new(
+        TaskResultDraft::builder()
+            .headline(headline.map(str::to_owned))
+            .open(vec![
+                OpenNoteInput::builder()
+                    .text(note_text)
+                    .passage(Some(
+                        NotePassageInput::builder()
+                            .file(file_key.to_owned())
+                            .quote(quote.to_owned())
+                            .build(),
+                    ))
+                    .build(),
+            ])
+            .build(),
+    )
+    .unwrap()
 }
 
 #[expect(

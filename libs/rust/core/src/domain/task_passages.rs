@@ -21,15 +21,21 @@ use super::space_files::FileVisibility;
 use super::space_state::space_hold_at;
 use super::stored::stored_id;
 use super::task_access::{TaskAction, check_task_party};
-use super::task_input::validate_one_line;
 use super::task_leases::{task_claim, task_episodes};
-use super::task_result_sections::prepare_result_sections;
-use super::{NotePassageInput, OpenNoteInput, TaskError, TaskResultInput, TaskTarget};
-use crate::entity::{space_agent_file, space_agent_file_version, space_task};
+use super::task_result_sections::{open_note_matches, prepare_result_sections};
+use super::{
+    NotePassageInput, OpenNoteInput, TaskError, TaskResultInput, TaskTarget, TaskTextError,
+};
+use crate::entity::{
+    space_agent_file, space_agent_file_version, space_task, space_task_result_open_note,
+};
 use crate::operation::OperationAccess;
-use crate::repository::{AgentFileRepository, SpaceRepository};
+use crate::repository::{
+    AgentFileRepository, SpaceRepository, TaskResultOpenNoteRepository, TaskResultRepository,
+};
 use crate::{
-    AgentFileError, Caller, FileStreams, LibraryState, TextSanitizer, WriteOperation, messages,
+    AgentFileError, Caller, FileStreams, LibraryState, TextSanitizer, WriteOperation, check_length,
+    messages,
 };
 
 #[derive(Debug, Error)]
@@ -172,11 +178,12 @@ pub async fn resolve_result_passages(
                 return Ok(Vec::new());
             }
             let task_key = format_key(KeyKind::Task, task.number);
-            prepare_result_sections(&task_key, result.clone(), &mut TextSanitizer::new())?;
+            let prepared =
+                prepare_result_sections(&task_key, result.clone(), &mut TextSanitizer::new())?;
             collect_pending_quotes(
                 handle.transaction(),
                 &task,
-                result.open(),
+                &prepared.open,
                 state.settings().core.texts.passage,
             )
             .await
@@ -326,15 +333,31 @@ async fn collect_pending_quotes(
         .await?;
     let versions = FileVisibility::load(transaction, &files).await?;
     let task_key = format_key(KeyKind::Task, task.number);
-    let mut sanitizer = TextSanitizer::new();
+    let mut unchanged: Option<bool> = None;
     let mut by_file: HashMap<Uuid, usize> = HashMap::new();
     let mut pending: Vec<PendingFile> = Vec::new();
     for (index, note) in notes.iter().enumerate() {
         let Some(passage) = note.passage.as_ref().filter(|p| needs_line_lookup(p)) else {
             continue;
         };
-        let quote =
-            clean_search_quote(&task_key, index + 1, &passage.quote, &mut sanitizer, limit)?;
+        if let Err(length) = check_length(&passage.quote, limit) {
+            let matches = match unchanged {
+                Some(matches) => matches,
+                None => {
+                    let matches =
+                        open_matches_saved_draft(transaction, task.id, notes, &files, &versions)
+                            .await?;
+                    unchanged = Some(matches);
+                    matches
+                }
+            };
+            if !matches {
+                return Err(TaskError::Text {
+                    field: "result.open",
+                    error: TaskTextError::TooLong(length),
+                });
+            }
+        }
         let (file, version, number) =
             validate_passage_file(&files, &versions, (&task_key, index + 1), passage)?;
         let slot = if let Some(&slot) = by_file.get(&file.id) {
@@ -355,27 +378,72 @@ async fn collect_pending_quotes(
         };
         pending[slot].quotes.push(PendingQuote {
             note_index: index,
-            quote,
+            quote: passage.quote.clone(),
         });
     }
     Ok(pending)
 }
 
-fn clean_search_quote(
-    task_key: &str,
-    note_number: usize,
-    raw: &str,
-    sanitizer: &mut TextSanitizer,
-    limit: usize,
-) -> Result<String, TaskError> {
-    let mut quote = raw.to_owned();
-    let location = format!("{task_key}'s note {note_number} passage");
-    sanitizer.clean(&mut quote, &location);
-    validate_one_line(&quote, limit).map_err(|error| TaskError::Text {
-        field: "result.open",
-        error,
-    })?;
-    Ok(quote)
+async fn open_matches_saved_draft(
+    transaction: &DatabaseTransaction,
+    task_id: Uuid,
+    notes: &[OpenNoteInput],
+    files: &[space_agent_file::Model],
+    versions: &FileVisibility,
+) -> Result<bool, TaskError> {
+    let Some(draft) = TaskResultRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_task_version(task_id, 0)
+        .await?
+    else {
+        return Ok(false);
+    };
+    let prior = TaskResultOpenNoteRepository::builder()
+        .connection(transaction)
+        .build()
+        .for_results(from_ref(&draft.id))
+        .await?;
+    if notes.len() != prior.len() {
+        return Ok(false);
+    }
+    Ok(notes.iter().zip(&prior).all(|(note, row)| {
+        open_note_matches(note, row)
+            && passage_matches_draft_row(note.passage.as_ref(), row, files, versions)
+    }))
+}
+
+fn passage_matches_draft_row(
+    passage: Option<&NotePassageInput>,
+    row: &space_task_result_open_note::Model,
+    files: &[space_agent_file::Model],
+    versions: &FileVisibility,
+) -> bool {
+    match (passage, row.passage_file_id) {
+        (None, None) => true,
+        (Some(passage), Some(stored_file_id)) => {
+            if Some(passage.quote.as_str()) != row.passage_quote.as_deref() {
+                return false;
+            }
+            let Some(file) = find_passage_file(files, &passage.file) else {
+                return false;
+            };
+            if file.id != stored_file_id {
+                return false;
+            }
+            if !needs_line_lookup(passage) {
+                return passage.version == row.passage_version
+                    && passage.start == row.passage_start
+                    && passage.end == row.passage_end;
+            }
+            versions.deliverable(file)
+                && versions
+                    .version(file.id)
+                    .and_then(|version| version.version_number)
+                    == row.passage_version
+        }
+        _ => false,
+    }
 }
 
 async fn find_unique_quote_lines(
@@ -598,6 +666,16 @@ fn mark_matches(scan: &mut ScanContext<'_>, text: &str) -> Result<(), StorageErr
     Ok(())
 }
 
+fn find_passage_file<'a>(
+    files: &'a [space_agent_file::Model],
+    reference: &str,
+) -> Option<&'a space_agent_file::Model> {
+    match ItemRef::parse(KeyKind::File, reference) {
+        ItemRef::Key(number) => files.iter().find(|file| file.number == number),
+        ItemRef::Id(id) => stored_id(id).and_then(|id| files.iter().find(|file| file.id == id)),
+    }
+}
+
 fn validate_passage_file<'a>(
     files: &'a [space_agent_file::Model],
     versions: &'a FileVisibility,
@@ -611,15 +689,12 @@ fn validate_passage_file<'a>(
     ),
     TaskError,
 > {
-    let file = match ItemRef::parse(KeyKind::File, &passage.file) {
-        ItemRef::Key(number) => files.iter().find(|file| file.number == number),
-        ItemRef::Id(id) => stored_id(id).and_then(|id| files.iter().find(|file| file.id == id)),
-    }
-    .filter(|file| versions.deliverable(file))
-    .ok_or_else(|| TaskPassageError::NotDeliverable {
-        note: note_number,
-        task: task_key.to_owned(),
-    })?;
+    let file = find_passage_file(files, &passage.file)
+        .filter(|file| versions.deliverable(file))
+        .ok_or_else(|| TaskPassageError::NotDeliverable {
+            note: note_number,
+            task: task_key.to_owned(),
+        })?;
     let file_key = format_key(KeyKind::File, file.number);
     let kind = if file.link_address.is_some() {
         Some("link")
