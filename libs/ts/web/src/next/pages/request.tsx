@@ -100,7 +100,8 @@ async function RequestPage({ params }: { params: Promise<Params> }) {
         path: approvedDeletion ? `${req.target.path}/history` : req.target.path,
       }),
     );
-    if (!approvedDeletion) target.searchParams.set("request", requestKey);
+    if (!approvedDeletion || req.resolution?.relay)
+      target.searchParams.set("request", requestKey);
   } else if (
     focused &&
     (isKnowledgeProposal(req) || req.proposals.length > 0)
