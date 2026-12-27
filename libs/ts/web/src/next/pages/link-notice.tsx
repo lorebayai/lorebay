@@ -74,7 +74,6 @@ import {
   namespaceNotice,
   noticeWayBack,
 } from "./notice-namespace";
-import { isDeletedVersion } from "../handlers/file-content";
 import { DocumentRedirect } from "./document-redirect";
 import { FileNoticeClient } from "./file-notice-client";
 import { JoinSpaceClient } from "./join-space-client";
@@ -660,17 +659,7 @@ export default async function LinkNoticePage() {
         current,
         new URLSearchParams(search),
         access.kind === "open" && audience === "space_lead",
-      ).catch(async (error: unknown) => {
-        if (isDeletedVersion(error)) {
-          const t = await getTranslations();
-          return {
-            change: serverChange(
-              error.detail ?? t("web.account.linkChange.fileVersionDeleted"),
-            ),
-          };
-        }
-        throw error;
-      });
+      );
       return finishNotice(found, new URL(pathname, host.bases.web).pathname);
     }
     const fileNotice = (
