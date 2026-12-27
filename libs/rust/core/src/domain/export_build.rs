@@ -32,6 +32,7 @@ use serde::Serialize;
 use serde_json::json;
 use tokio::select;
 use tokio::time::{MissedTickBehavior, interval};
+use typed_builder::TypedBuilder;
 use uuid::Uuid;
 use zip::write::{SimpleFileOptions, StreamWriter};
 use zip::{CompressionMethod, DateTime as ZipDateTime, ZipWriter};
@@ -45,7 +46,7 @@ use super::export_tasks::{ExportTask, read_tasks};
 use super::exports::{KEPT_PAST_EXPIRY, export_scopes, tenant_scope};
 use super::key::{KeyKind, format_key};
 use super::person_request_list::{
-    approval_values, format_decline_reason, knowledge_decision_outcome,
+    approval_values, duplicate_entries, format_decline_reason, knowledge_decision_outcome,
 };
 use super::request_decide::{database_now, live_database_now};
 use crate::StoredReason;
@@ -57,9 +58,8 @@ use crate::entity::{
 use crate::operation::object_refs;
 use crate::repository::{
     AgentFileRepository, AgentFileVersionRepository, ExportContent, ExportRepository,
-    GoalRepository, KnowledgeProposalRepository, KnowledgeRepository, KnowledgeVersionRepository,
-    TaskRepository, TenantRepository, contents_match, current_identity_query, grouped_space_counts,
-    live_versions,
+    GoalRepository, KnowledgeProposalRepository, KnowledgeVersionRepository, TaskRepository,
+    TenantRepository, contents_match, current_identity_query, grouped_space_counts, live_versions,
 };
 use crate::{
     Actor, ActorChannel, AgentFileError, COMMENTS_SURFACE, Checkpoint, CommentRecordKind,
@@ -1292,10 +1292,10 @@ async fn read_batch(
         }
         Contents::Requests => {
             let query = request::Entity::find().filter(request::Column::SpaceId.eq(scope));
-            read_requests((tx, handle.catalogs()), query, after).await
+            read_requests(handle, state, query, after).await
         }
         Contents::NamespaceRequests => {
-            read_requests((tx, handle.catalogs()), namespace_requests(scope), after).await
+            read_requests(handle, state, namespace_requests(scope), after).await
         }
         Contents::Files => read_files(tx, scope, after).await,
     }
@@ -1308,10 +1308,12 @@ fn namespace_requests(tenant: Uuid) -> Select<request::Entity> {
 }
 
 async fn read_requests(
-    (tx, catalogs): (&DatabaseTransaction, &lorebay_messages::Catalogs),
+    handle: OperationHandle<'_>,
+    state: &LibraryState,
     query: Select<request::Entity>,
     after: Option<Uuid>,
 ) -> Result<(Vec<Entry>, Option<Uuid>)> {
+    let tx = handle.transaction();
     let rows = page(
         query.filter(exportable(
             ScopeKind::Record,
@@ -1329,12 +1331,15 @@ async fn read_requests(
         .map(|(id, task)| (id, format_key(KeyKind::Task, task.number)))
         .collect();
     let goals = goal_names(tx, &rows).await?;
-    let decisions = knowledge_request_decisions(tx, &rows).await?;
+    let decisions = knowledge_request_decisions(state, tx, &rows).await?;
     let entries = rows
         .into_iter()
         .map(|row| {
-            let decision = decisions.get(&row.id);
-            request_entry(row, &task_keys, &goals, catalogs, decision)
+            let proposals = decisions
+                .get(&row.id)
+                .map(Vec::as_slice)
+                .unwrap_or_default();
+            request_entry(row, &task_keys, &goals, handle.catalogs(), proposals)
         })
         .collect::<Result<_>>()?;
     Ok((entries, next))
@@ -1685,7 +1690,7 @@ fn request_entry(
     task_keys: &HashMap<Uuid, String>,
     goals: &HashMap<Uuid, String>,
     catalogs: &lorebay_messages::Catalogs,
-    decision: Option<&KnowledgeRequestDecision>,
+    proposals: &[KnowledgeRequestDecision],
 ) -> Result<Entry> {
     let values = (row.kind == "approval")
         .then(|| approval_values(row.values.as_ref()))
@@ -1698,12 +1703,19 @@ fn request_entry(
         .from_task_id
         .and_then(|task| task_keys.get(&task))
         .map(String::as_str);
-    let markdown = request_markdown(&row, &title, values.as_deref(), task_key, decision)?;
+    let markdown = request_markdown(&row, &title, values.as_deref(), task_key, proposals)?;
     let mut data = request_data(&row, (&key, &title), values.as_deref(), task_key, catalogs);
-    if let Some(decision) = decision {
-        data["decision"] = json!(decision.code);
-        data["reason"] = json!(decision.reason);
-        data["resolution_text"] = json!(decision.reason.as_ref().unwrap_or(&decision.label));
+    if !proposals.is_empty() {
+        data["proposals"] = json!(proposals);
+    }
+    if row.status == "resolved"
+        && let Some(closing) = proposals
+            .iter()
+            .find(|proposal| Some(proposal.decision_id) == row.decision_id)
+    {
+        data["decision"] = json!(closing.decision);
+        data["reason"] = json!(closing.reason);
+        data["resolution_text"] = json!(closing.text);
     }
     let parts = vec!["requests".to_owned(), row.id.to_string()];
     Ok(Entry::Text(Box::new(TextEntry {
@@ -1714,9 +1726,9 @@ fn request_entry(
                     .map(|id| (ScopeKind::Record, id)),
             )
             .chain(
-                decision
-                    .into_iter()
-                    .flat_map(|decision| decision.sources.iter().copied())
+                proposals
+                    .iter()
+                    .flat_map(KnowledgeRequestDecision::sources)
                     .map(|id| (ScopeKind::Record, id)),
             )
             .map(ExportContent::from)
@@ -1734,7 +1746,7 @@ fn request_markdown(
     title: &str,
     values: Option<&[ApprovalValue]>,
     task_key: Option<&str>,
-    decision: Option<&KnowledgeRequestDecision>,
+    proposals: &[KnowledgeRequestDecision],
 ) -> Result<String> {
     let mut markdown = format!("# {title}\n\nStatus: {}\n\n", row.status);
     if let Some(task_key) = task_key {
@@ -1754,13 +1766,14 @@ fn request_markdown(
         }
         writeln!(markdown)?;
     }
-    if let Some(decision) = decision {
-        writeln!(markdown, "Decision: {}\n", decision.label)?;
-        if let Some(reason) = &decision.reason {
-            writeln!(markdown, "{reason}\n")?;
-        }
-    } else if let Some(text) = &row.resolution_text {
+    if let Some(text) = &row.resolution_text {
         writeln!(markdown, "{text}\n")?;
+    }
+    for proposal in proposals {
+        proposal.write_markdown(&mut markdown)?;
+    }
+    if !proposals.is_empty() {
+        writeln!(markdown)?;
     }
     if let Some(at) = row.decided_at {
         let by = row
@@ -1771,16 +1784,33 @@ fn request_markdown(
     Ok(markdown)
 }
 
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 struct KnowledgeRequestDecision {
-    code: &'static str,
-    label: String,
+    id: Uuid,
+    entry_id: Uuid,
+    entry_key: String,
+    decision: &'static str,
     reason: Option<String>,
-    sources: Vec<Uuid>,
+    decided_by: Uuid,
+    decided_at: DateTimeWithTimeZone,
+    #[serde(skip)]
+    decision_id: Uuid,
+    #[serde(skip)]
+    label: String,
+    #[serde(skip)]
+    text: Option<String>,
+    #[serde(skip)]
+    duplicate_id: Option<Uuid>,
 }
 
 impl KnowledgeRequestDecision {
-    fn new(proposal: &proposal::Model, duplicate: Option<&knowledge::Model>) -> Self {
-        let (code, label) = knowledge_decision_outcome(&proposal.status, None);
+    fn from_proposal(
+        proposal: proposal::Model,
+        entry: &knowledge::Model,
+        duplicate: Option<&knowledge::Model>,
+    ) -> Option<Self> {
+        let (decision, label) = knowledge_decision_outcome(&proposal.status, None);
         let reason = proposal
             .decline_reason
             .as_deref()
@@ -1790,96 +1820,104 @@ impl KnowledgeRequestDecision {
             duplicate.map(|entry| entry.path.as_str()),
             proposal.reject_reason.as_deref(),
         );
-        let mut sources = vec![proposal.id, proposal.knowledge_id];
-        sources.extend(duplicate.map(|entry| entry.id));
-        Self {
-            code,
-            label,
-            reason,
-            sources,
-        }
+        Some(
+            Self::builder()
+                .id(proposal.id)
+                .entry_id(entry.id)
+                .entry_key(format_key(KeyKind::Knowledge, entry.number))
+                .decision(decision)
+                .reason(reason)
+                .decided_by(proposal.decided_by?)
+                .decided_at(proposal.decided_at?)
+                .decision_id(proposal.decision_id?)
+                .label(label)
+                .text(proposal.reject_reason)
+                .duplicate_id(duplicate.map(|entry| entry.id))
+                .build(),
+        )
     }
-}
 
-async fn closing_knowledge_proposals(
-    tx: &DatabaseTransaction,
-    rows: &[request::Model],
-) -> Result<Vec<proposal::Model>> {
-    let closing: HashMap<_, _> = rows
-        .iter()
-        .filter(|row| row.kind == "knowledge" && row.status == "resolved")
-        .filter_map(|row| row.decision_id.map(|id| (row.id, id)))
-        .collect();
-    if closing.is_empty() {
-        return Ok(Vec::new());
+    fn sources(&self) -> impl Iterator<Item = Uuid> {
+        [self.id, self.entry_id]
+            .into_iter()
+            .chain(self.duplicate_id)
     }
-    Ok(KnowledgeProposalRepository::builder()
-        .connection(tx)
-        .build()
-        .children(&closing.keys().copied().collect::<Vec<_>>())
-        .await?
-        .into_iter()
-        .map(|(proposal, _)| proposal)
-        .filter(|proposal| {
-            proposal
-                .decision_id
-                .is_some_and(|id| closing.get(&proposal.request_id) == Some(&id))
-                && matches!(
-                    proposal.status.as_str(),
-                    "approved" | "rejected" | "dismissed"
-                )
-        })
-        .collect())
+
+    fn write_markdown(&self, markdown: &mut String) -> Result<()> {
+        write!(
+            markdown,
+            "- {}: {} (by {} at {})",
+            self.entry_key, self.label, self.decided_by, self.decided_at
+        )?;
+        if let Some(reason) = &self.reason {
+            write!(markdown, " — {reason}")?;
+        }
+        writeln!(markdown)?;
+        Ok(())
+    }
 }
 
 async fn knowledge_request_decisions(
+    state: &LibraryState,
     tx: &DatabaseTransaction,
     rows: &[request::Model],
-) -> Result<HashMap<Uuid, KnowledgeRequestDecision>> {
-    let proposals = closing_knowledge_proposals(tx, rows).await?;
-    if proposals.is_empty() {
+) -> Result<HashMap<Uuid, Vec<KnowledgeRequestDecision>>> {
+    let requests: Vec<_> = rows
+        .iter()
+        .filter(|row| row.kind == "knowledge")
+        .map(|row| row.id)
+        .collect();
+    if requests.is_empty() {
         return Ok(HashMap::new());
     }
+    let proposals = KnowledgeProposalRepository::builder()
+        .connection(tx)
+        .build()
+        .children(&requests)
+        .await?
+        .into_iter()
+        .filter(|(proposal, _)| {
+            matches!(
+                proposal.status.as_str(),
+                "approved" | "rejected" | "dismissed"
+            )
+        })
+        .collect::<Vec<_>>();
     let erased = erased_export_ids(
         tx,
         ScopeKind::Record,
-        proposals.iter().flat_map(|proposal| {
-            [proposal.id, proposal.knowledge_id]
-                .into_iter()
-                .chain(proposal.decline_duplicate_of)
-        }),
+        proposals
+            .iter()
+            .flat_map(|(proposal, _)| [proposal.id, proposal.knowledge_id]),
     )
     .await?;
     let duplicates: BTreeSet<_> = proposals
         .iter()
-        .filter_map(|proposal| proposal.decline_duplicate_of)
-        .filter(|id| !erased.contains(id))
+        .filter_map(|(proposal, _)| proposal.decline_duplicate_of)
         .collect();
-    let duplicates = KnowledgeRepository::builder()
-        .connection(tx)
-        .build()
-        .by_ids(&duplicates.into_iter().collect::<Vec<_>>())
-        .await?
-        .into_iter()
-        .filter(|entry| entry.deleted_at.is_none() && entry.latest_version.is_some())
-        .map(|entry| (entry.id, entry))
-        .collect::<HashMap<_, _>>();
-    Ok(proposals
-        .iter()
-        .filter(|proposal| {
-            !erased.contains(&proposal.id) && !erased.contains(&proposal.knowledge_id)
-        })
-        .map(|proposal| {
-            let duplicate = proposal
-                .decline_duplicate_of
-                .and_then(|id| duplicates.get(&id))
-                .filter(|entry| entry.space_id == proposal.space_id);
-            (
-                proposal.request_id,
-                KnowledgeRequestDecision::new(proposal, duplicate),
-            )
-        })
-        .collect())
+    let duplicates =
+        duplicate_entries(state, tx, None, &duplicates.into_iter().collect::<Vec<_>>())
+            .await?
+            .into_iter()
+            .map(|entry| (entry.id, entry))
+            .collect::<HashMap<_, _>>();
+    let mut decisions = HashMap::<_, Vec<_>>::new();
+    for (proposal, entry) in proposals {
+        let Some(entry) =
+            entry.filter(|entry| !erased.contains(&proposal.id) && !erased.contains(&entry.id))
+        else {
+            continue;
+        };
+        let request = proposal.request_id;
+        let duplicate = proposal
+            .decline_duplicate_of
+            .and_then(|id| duplicates.get(&id));
+        if let Some(decision) = KnowledgeRequestDecision::from_proposal(proposal, &entry, duplicate)
+        {
+            decisions.entry(request).or_default().push(decision);
+        }
+    }
+    Ok(decisions)
 }
 
 fn request_data(
