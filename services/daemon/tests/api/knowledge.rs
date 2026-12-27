@@ -789,7 +789,7 @@ async fn create_knowledge_entry_returns_key_and_first_version() {
     );
     assert!(created["provenance"]["at"].is_string());
     assert_eq!(
-        read(&server, &owner, &by_key(&knowledge_key(1))).await,
+        without_health_fields(read(&server, &owner, &by_key(&knowledge_key(1))).await),
         created
     );
     let response = request(&server, &owner, Method::POST, &knowledge_path(),
@@ -805,7 +805,7 @@ async fn create_knowledge_entry_returns_key_and_first_version() {
     );
     created.as_object_mut().unwrap().remove("removed_text");
     assert_eq!(
-        read(&server, &owner, &by_key(&knowledge_key(2))).await,
+        without_health_fields(read(&server, &owner, &by_key(&knowledge_key(2))).await),
         created
     );
     assert_keyed_knowledge_writes(&server, &owner).await;

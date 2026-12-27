@@ -3,11 +3,12 @@ use std::sync::Arc;
 use chrono::{Duration, Utc};
 use lorebay_core::{
     Caller, DisplayNameChange, KnowledgeChanges, KnowledgeEntry, KnowledgeError, KnowledgeFlagCode,
-    KnowledgeHealth, KnowledgeHealthFilters, KnowledgeMarkOutcome, KnowledgeMarkTarget,
-    KnowledgeTarget, KnowledgeWriteOutcome, LibraryState, NewKnowledgeEntry, SpaceRole,
-    VersionedKnowledgeTarget, change_knowledge_entry, create_knowledge_entry,
-    delete_knowledge_entry, mark_knowledge_up_to_date, read_knowledge_entry, read_knowledge_health,
-    read_knowledge_mark_run, set_knowledge_review_date,
+    KnowledgeHealth, KnowledgeHealthFilters, KnowledgeMarkBatchResult, KnowledgeMarkOutcome,
+    KnowledgeMarkTarget, KnowledgeTarget, KnowledgeWriteOutcome, LibraryState, NewKnowledgeEntry,
+    SpaceRole, VersionedKnowledgeTarget, change_knowledge_entry, create_knowledge_entry,
+    delete_knowledge_entry, mark_knowledge_up_to_date, move_knowledge_entry, read_knowledge_entry,
+    read_knowledge_entry_by_id, read_knowledge_health, read_knowledge_mark_run,
+    set_knowledge_review_date,
 };
 
 use super::declined_duplicates::RefuseReadTarget;
@@ -301,10 +302,14 @@ async fn assert_visibility(fixture: &Fixture) {
     )
     .await;
     assert!(viewer_orphaned.page.items.is_empty());
+    assert_denied_source_and_target(fixture, &source.id, &child.id).await;
+}
+
+async fn assert_denied_source_and_target(fixture: &Fixture, source_id: &str, child_id: &str) {
     let denied_source = fixture.state_with(Gates {
         caller_policy: Some(Arc::new(RefuseReadTarget {
             operation: "get_knowledge",
-            target: source.id.clone(),
+            target: source_id.to_owned(),
             agent_only: false,
         })),
         ..Gates::default()
@@ -317,10 +322,24 @@ async fn assert_visibility(fixture: &Fixture) {
     .await;
     assert_eq!(after_source_hidden.entries, 1);
     assert_eq!(after_source_hidden.counts.orphaned, Some(1));
+    assert!(matches!(
+        read_knowledge_entry(
+            &denied_source,
+            &fixture.person,
+            SPACE,
+            KnowledgeTarget::new(None, Some(source_id.to_owned())).unwrap(),
+        )
+        .await,
+        Err(KnowledgeError::NotFound)
+    ));
+    assert!(matches!(
+        read_knowledge_entry_by_id(&denied_source, &fixture.person, source_id).await,
+        Err(KnowledgeError::Caller(_))
+    ));
     let denied_target = fixture.state_with(Gates {
         caller_policy: Some(Arc::new(RefuseReadTarget {
             operation: "get_knowledge",
-            target: child.id.clone(),
+            target: child_id.to_owned(),
             agent_only: false,
         })),
         ..Gates::default()
@@ -366,6 +385,58 @@ async fn review_date_passed_raises_clears_and_re_raises_on_reassign() {
     with_postgres(assert_review_date).await;
 }
 
+async fn set_date(
+    fixture: &Fixture,
+    caller: &lorebay_core::Caller,
+    entry_id: &str,
+    on: Option<chrono::NaiveDate>,
+) -> Result<KnowledgeEntry, KnowledgeError> {
+    fixture
+        .state
+        .run_write(async |write| {
+            set_knowledge_review_date(
+                write,
+                caller,
+                SPACE,
+                KnowledgeTarget::new(None, Some(entry_id.to_owned())).unwrap(),
+                on,
+            )
+            .await
+        })
+        .await
+}
+
+async fn mark_entry(
+    fixture: &Fixture,
+    caller: &lorebay_core::Caller,
+    targets: Vec<(&str, i64)>,
+) -> Result<KnowledgeMarkBatchResult, KnowledgeError> {
+    let items = targets
+        .into_iter()
+        .map(|(id, version)| {
+            KnowledgeMarkTarget::new(
+                KnowledgeTarget::new(None, Some(id.to_owned())).unwrap(),
+                version,
+            )
+        })
+        .collect();
+    fixture
+        .state
+        .run_write(async |write| mark_knowledge_up_to_date(write, caller, SPACE, items).await)
+        .await
+}
+
+async fn review_date_count(fixture: &Fixture) -> u64 {
+    health(
+        &fixture.state,
+        &fixture.person,
+        KnowledgeHealthFilters::default(),
+    )
+    .await
+    .counts
+    .review_date_passed
+}
+
 async fn assert_review_date(fixture: &Fixture) {
     fixture.space().await;
     let bob = person(fixture, "bob").await.unwrap();
@@ -376,129 +447,35 @@ async fn assert_review_date(fixture: &Fixture) {
     let today = Utc::now().date_naive();
     let first = seed_entry(&fixture.state, &fixture.person, "shipping", "Rules").await;
     let second = seed_entry(&fixture.state, &fixture.person, "returns", "Rules").await;
-    let contributor_refused = fixture
-        .state
-        .run_write(async |write| {
-            set_knowledge_review_date(
-                write,
-                &bob,
-                SPACE,
-                KnowledgeTarget::new(None, Some(first.id.clone())).unwrap(),
-                Some(yesterday),
-            )
-            .await
-        })
-        .await;
     assert!(matches!(
-        contributor_refused,
+        set_date(fixture, &bob, &first.id, Some(yesterday)).await,
         Err(KnowledgeError::Access(_))
     ));
-    fixture
-        .state
-        .run_write(async |write| {
-            set_knowledge_review_date(
-                write,
-                &fixture.person,
-                SPACE,
-                KnowledgeTarget::new(None, Some(first.id.clone())).unwrap(),
-                Some(yesterday),
-            )
-            .await
-        })
+    set_date(fixture, &fixture.person, &first.id, Some(yesterday))
         .await
         .unwrap();
-    fixture
-        .state
-        .run_write(async |write| {
-            set_knowledge_review_date(
-                write,
-                &fixture.person,
-                SPACE,
-                KnowledgeTarget::new(None, Some(second.id.clone())).unwrap(),
-                Some(today),
-            )
-            .await
-        })
+    set_date(fixture, &fixture.person, &second.id, Some(today))
         .await
         .unwrap();
-    let raised = health(
-        &fixture.state,
-        &fixture.person,
-        KnowledgeHealthFilters::default(),
-    )
-    .await;
-    assert_eq!(raised.counts.review_date_passed, 1);
-    let marked = fixture
-        .state
-        .run_write(async |write| {
-            mark_knowledge_up_to_date(
-                write,
-                &fixture.person,
-                SPACE,
-                vec![KnowledgeMarkTarget {
-                    target: KnowledgeTarget::new(None, Some(first.id.clone())).unwrap(),
-                    version: 1,
-                }],
-            )
-            .await
-        })
+    assert_eq!(review_date_count(fixture).await, 1);
+    let marked = mark_entry(fixture, &fixture.person, vec![(&first.id, 1)])
         .await
         .unwrap();
     assert_eq!(
         marked.entries[0].cleared,
         vec![KnowledgeFlagCode::ReviewDatePassed]
     );
-    let cleared = health(
-        &fixture.state,
-        &fixture.person,
-        KnowledgeHealthFilters::default(),
-    )
-    .await;
-    assert_eq!(cleared.counts.review_date_passed, 0);
+    assert_eq!(review_date_count(fixture).await, 0);
     // Clearing and reassigning the same overdue date must raise the flag again immediately.
-    fixture
-        .state
-        .run_write(async |write| {
-            set_knowledge_review_date(
-                write,
-                &fixture.person,
-                SPACE,
-                KnowledgeTarget::new(None, Some(first.id.clone())).unwrap(),
-                None,
-            )
-            .await
-        })
+    set_date(fixture, &fixture.person, &first.id, None)
         .await
         .unwrap();
-    fixture
-        .state
-        .run_write(async |write| {
-            set_knowledge_review_date(
-                write,
-                &fixture.person,
-                SPACE,
-                KnowledgeTarget::new(None, Some(first.id.clone())).unwrap(),
-                Some(yesterday),
-            )
-            .await
-        })
+    set_date(fixture, &fixture.person, &first.id, Some(yesterday))
         .await
         .unwrap();
-    let re_raised = health(
-        &fixture.state,
-        &fixture.person,
-        KnowledgeHealthFilters::default(),
-    )
-    .await;
-    assert_eq!(re_raised.counts.review_date_passed, 1);
+    assert_eq!(review_date_count(fixture).await, 1);
     edit_entry(&fixture.state, &fixture.person, &first, "Changed").await;
-    let after_edit = health(
-        &fixture.state,
-        &fixture.person,
-        KnowledgeHealthFilters::default(),
-    )
-    .await;
-    assert_eq!(after_edit.counts.review_date_passed, 0);
+    assert_eq!(review_date_count(fixture).await, 0);
 }
 
 #[tokio::test]
@@ -516,89 +493,50 @@ async fn assert_mark_rules(fixture: &Fixture) {
     let viewer = person(fixture, "viewer").await.unwrap();
     member(fixture, "viewer", SpaceRole::Viewer).await.unwrap();
     let entry = seed_entry(&fixture.state, &fixture.person, "guide", "Initial").await;
-    let viewer_refused = fixture
-        .state
-        .run_write(async |write| {
-            mark_knowledge_up_to_date(
-                write,
-                &viewer,
-                SPACE,
-                vec![KnowledgeMarkTarget {
-                    target: KnowledgeTarget::new(None, Some(entry.id.clone())).unwrap(),
-                    version: 1,
-                }],
-            )
-            .await
-        })
-        .await;
-    assert!(matches!(viewer_refused, Err(KnowledgeError::Access(_))));
-    let agent_refused = fixture
-        .state
-        .run_write(async |write| {
-            mark_knowledge_up_to_date(
-                write,
-                &fixture.agent,
-                SPACE,
-                vec![KnowledgeMarkTarget {
-                    target: KnowledgeTarget::new(None, Some(entry.id.clone())).unwrap(),
-                    version: 1,
-                }],
-            )
-            .await
-        })
-        .await;
-    assert!(matches!(agent_refused, Err(KnowledgeError::Caller(_))));
+    assert!(matches!(
+        mark_entry(fixture, &viewer, vec![(&entry.id, 1)]).await,
+        Err(KnowledgeError::Access(_))
+    ));
+    assert!(matches!(
+        mark_entry(fixture, &fixture.agent, vec![(&entry.id, 1)]).await,
+        Err(KnowledgeError::Caller(_))
+    ));
     // Owner's own mark records own_party and does not clear changed_since_marked_up_to_date.
-    let own = fixture
-        .state
-        .run_write(async |write| {
-            mark_knowledge_up_to_date(
-                write,
-                &fixture.person,
-                SPACE,
-                vec![KnowledgeMarkTarget {
-                    target: KnowledgeTarget::new(None, Some(entry.id.clone())).unwrap(),
-                    version: 1,
-                }],
-            )
-            .await
-        })
+    let own = mark_entry(fixture, &fixture.person, vec![(&entry.id, 1)])
         .await
         .unwrap();
     assert!(own.entries[0].cleared.is_empty());
-    assert_eq!(
-        health(
-            &fixture.state,
-            &fixture.person,
-            KnowledgeHealthFilters::default(),
-        )
-        .await
-        .counts
-        .changed_since_marked_up_to_date,
-        Some(1)
+    assert!(
+        own.entries[0]
+            .entry
+            .provenance
+            .as_ref()
+            .and_then(|p| p.marked_up_to_date.as_ref())
+            .is_some()
     );
+    assert_eq!(changed_count(fixture).await, Some(1));
+    assert_partly_done_replay(fixture, &bob, &entry).await;
+}
+
+async fn changed_count(fixture: &Fixture) -> Option<u64> {
+    health(
+        &fixture.state,
+        &fixture.person,
+        KnowledgeHealthFilters::default(),
+    )
+    .await
+    .counts
+    .changed_since_marked_up_to_date
+}
+
+async fn assert_partly_done_replay(
+    fixture: &Fixture,
+    bob: &lorebay_core::Caller,
+    entry: &KnowledgeEntry,
+) {
     // Missing first entry still marks the second entry and replays the exact refusal.
     let missing_id = uuid::Uuid::now_v7().to_string();
-    let batch = fixture
-        .state
-        .run_write(async |write| {
-            mark_knowledge_up_to_date(
-                write,
-                &bob,
-                SPACE,
-                vec![
-                    KnowledgeMarkTarget {
-                        target: KnowledgeTarget::new(None, Some(missing_id)).unwrap(),
-                        version: 1,
-                    },
-                    KnowledgeMarkTarget {
-                        target: KnowledgeTarget::new(None, Some(entry.id.clone())).unwrap(),
-                        version: 1,
-                    },
-                ],
-            )
-            .await
-        })
+    let batch = mark_entry(fixture, bob, vec![(&missing_id, 1), (&entry.id, 1)])
         .await
         .unwrap();
     assert_eq!(batch.outcome, KnowledgeMarkOutcome::PartlyDone);
@@ -609,21 +547,94 @@ async fn assert_mark_rules(fixture: &Fixture) {
     );
     assert_eq!(batch.refused.len(), 1);
     assert_eq!(batch.refused[0].index, 0);
-    let replay = read_knowledge_mark_run(&fixture.state, &bob, SPACE, batch.run_id)
+    // Edit to v2, then replay: must show current v2 and never leak v1.
+    edit_entry(&fixture.state, &fixture.person, entry, "Updated").await;
+    let replay = read_knowledge_mark_run(&fixture.state, bob, SPACE, batch.run_id)
         .await
         .unwrap();
     assert_eq!(replay.outcome, KnowledgeMarkOutcome::PartlyDone);
+    assert_eq!(replay.entries[0].entry.version, Some(2));
     assert_eq!(replay.entries[0].cleared, batch.entries[0].cleared);
     assert_eq!(replay.refused[0].code, batch.refused[0].code);
-    assert_eq!(
-        health(
-            &fixture.state,
-            &fixture.person,
-            KnowledgeHealthFilters::default(),
-        )
+    // Replaying through another person or wrong space must fail as not found.
+    assert!(matches!(
+        read_knowledge_mark_run(&fixture.state, &fixture.person, SPACE, batch.run_id).await,
+        Err(KnowledgeError::NotFound)
+    ));
+    assert_eq!(changed_count(fixture).await, Some(1));
+}
+
+#[tokio::test]
+async fn links_follow_moves_skip_images_and_code_and_dedupe_broken_paths() {
+    with_sqlite(async |fixture, _| assert_link_edge_cases(fixture).await).await;
+    with_postgres(assert_link_edge_cases).await;
+}
+
+async fn assert_link_edge_cases(fixture: &Fixture) {
+    fixture.space().await;
+    let moved_target = seed_entry(&fixture.state, &fixture.person, "guides/old-name", "A").await;
+    let img_target = seed_entry(&fixture.state, &fixture.person, "guides/img-only", "B").await;
+    let short_url = img_target.short_link.clone().unwrap();
+    let unhyphenated = moved_target.id.replace('-', "");
+    fixture
+        .state
+        .run_write(async |write| {
+            move_knowledge_entry(
+                write,
+                &fixture.person,
+                SPACE,
+                VersionedKnowledgeTarget::new(
+                    KnowledgeTarget::new(None, Some(moved_target.id.clone())).unwrap(),
+                    1,
+                )
+                .unwrap(),
+                "guides/new-name".to_owned(),
+            )
+            .await
+        })
         .await
-        .counts
-        .changed_since_marked_up_to_date,
-        Some(0)
+        .unwrap();
+    let source = seed_entry(
+        &fixture.state,
+        &fixture.person,
+        "overview",
+        &format!(
+            "[old](entry:guides/old-name) ![img]({short_url}) ``{short_url}`` [dup1](entry:guides/missing) [dup2](entry:Guides/Missing) [bad](entry:{unhyphenated})"
+        ),
+    )
+    .await;
+    let report = health(
+        &fixture.state,
+        &fixture.person,
+        KnowledgeHealthFilters::default(),
+    )
+    .await;
+    let src_item = report
+        .page
+        .items
+        .iter()
+        .find(|item| item.id == source.id)
+        .unwrap();
+    let broken_count = src_item
+        .flags
+        .iter()
+        .find(|f| f.flag == KnowledgeFlagCode::BrokenLink)
+        .and_then(|f| f.count)
+        .unwrap();
+    assert_eq!(broken_count, 2);
+    assert_flag_state(&report, &moved_target.id, false);
+    assert_flag_state(&report, &img_target.id, true);
+}
+
+fn assert_flag_state(report: &KnowledgeHealth, entry_id: &str, expect_orphaned: bool) {
+    let item = report
+        .page
+        .items
+        .iter()
+        .find(|item| item.id == entry_id)
+        .unwrap();
+    assert_eq!(
+        has_flag(&item.flags, KnowledgeFlagCode::Orphaned),
+        expect_orphaned
     );
 }

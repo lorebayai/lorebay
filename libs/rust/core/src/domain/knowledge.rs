@@ -301,6 +301,24 @@ pub async fn read_knowledge_entry_by_id(
     caller: &Caller,
     entry_id: &str,
 ) -> Result<KnowledgeEntry, KnowledgeError> {
+    read_by_id_mode(state, caller, entry_id, true).await
+}
+
+/// Reads an entry by its ID without person-only health enrichment, matching write responses on replay.
+pub async fn read_knowledge_entry_plain_by_id(
+    state: &LibraryState,
+    caller: &Caller,
+    entry_id: &str,
+) -> Result<KnowledgeEntry, KnowledgeError> {
+    read_by_id_mode(state, caller, entry_id, false).await
+}
+
+async fn read_by_id_mode(
+    state: &LibraryState,
+    caller: &Caller,
+    entry_id: &str,
+    enrich: bool,
+) -> Result<KnowledgeEntry, KnowledgeError> {
     state
         .run_read(
             caller,
@@ -321,7 +339,7 @@ pub async fn read_knowledge_entry_by_id(
                     path: None,
                     key: Some(entry_id.to_owned()),
                 };
-                entry_in_space((state, caller), handle, &space.to_string(), &target)
+                entry_in_space_mode((state, caller), handle, &space.to_string(), &target, enrich)
                     .await
                     .map_err(unknown_entry)
             },
@@ -1275,6 +1293,16 @@ async fn entry_in_space(
     space: &str,
     target: &KnowledgeTarget,
 ) -> Result<KnowledgeEntry, KnowledgeError> {
+    entry_in_space_mode((state, caller), handle, space, target, true).await
+}
+
+async fn entry_in_space_mode(
+    (state, caller): (&LibraryState, &Caller),
+    handle: OperationHandle<'_>,
+    space: &str,
+    target: &KnowledgeTarget,
+    enrich: bool,
+) -> Result<KnowledgeEntry, KnowledgeError> {
     let access = OperationAccess::Read(handle);
     let space = check_space(access, caller, space, READ_ROLES).await?;
     let repository = KnowledgeRepository::builder()
@@ -1289,32 +1317,13 @@ async fn entry_in_space(
     )
     .await?
     .ok_or(KnowledgeError::NotFound)?;
+    let entry = readable_entries(state, handle.transaction(), Some(caller), vec![entry])
+        .await?
+        .into_iter()
+        .next()
+        .ok_or(KnowledgeError::NotFound)?;
     if entry.latest_version.is_none() {
-        return Ok(KnowledgeEntry {
-            space: Some(space.identity(handle).await?),
-            rule: false,
-            rule_notice: None,
-            moved_notice: None,
-            id: entry.id.to_string(),
-            key: format_key(KeyKind::Knowledge, entry.number),
-            short_link: super::short_links::short_link(
-                state.settings(),
-                LinkKind::Knowledge,
-                &entry.link_token,
-            ),
-            name: resolved_display_name(&entry),
-            path: entry.path,
-            version: None,
-            kind: None,
-            state: KnowledgeEntryState::Proposed,
-            summary: None,
-            content: None,
-            provenance: None,
-            removed: None,
-            flags: None,
-            review_date: None,
-            can_mark: None,
-        });
+        return proposed_entry(state, handle, &space, entry).await;
     }
     let role = space.role;
     let version = latest(handle.transaction(), &entry).await?;
@@ -1322,13 +1331,11 @@ async fn entry_in_space(
     let entry_snapshot = entry.clone();
     let version_snapshot = version.clone();
     let mut named = named_entry((state, caller), handle, entry, version).await?;
-    if is_live {
+    if enrich && is_live {
         enrich_live_entry(
             (state, caller),
-            handle,
-            role,
-            &entry_snapshot,
-            &version_snapshot,
+            (handle, role),
+            (&entry_snapshot, &version_snapshot),
             &mut named,
         )
         .await?;
@@ -1336,12 +1343,43 @@ async fn entry_in_space(
     Ok(with_moved_notice(named, target))
 }
 
+async fn proposed_entry(
+    state: &LibraryState,
+    handle: OperationHandle<'_>,
+    space: &super::space_access::AuthorizedSpace,
+    entry: entry::Model,
+) -> Result<KnowledgeEntry, KnowledgeError> {
+    Ok(KnowledgeEntry {
+        space: Some(space.identity(handle).await?),
+        rule: false,
+        rule_notice: None,
+        moved_notice: None,
+        id: entry.id.to_string(),
+        key: format_key(KeyKind::Knowledge, entry.number),
+        short_link: super::short_links::short_link(
+            state.settings(),
+            LinkKind::Knowledge,
+            &entry.link_token,
+        ),
+        name: resolved_display_name(&entry),
+        path: entry.path,
+        version: None,
+        kind: None,
+        state: KnowledgeEntryState::Proposed,
+        summary: None,
+        content: None,
+        provenance: None,
+        removed: None,
+        flags: None,
+        review_date: None,
+        can_mark: None,
+    })
+}
+
 async fn enrich_live_entry(
     (state, caller): (&LibraryState, &Caller),
-    handle: OperationHandle<'_>,
-    role: SpaceRole,
-    entry: &entry::Model,
-    version: &version::Model,
+    (handle, role): (OperationHandle<'_>, SpaceRole),
+    (entry, version): (&entry::Model, &version::Model),
     named: &mut KnowledgeEntry,
 ) -> Result<(), KnowledgeError> {
     let tx = handle.transaction();

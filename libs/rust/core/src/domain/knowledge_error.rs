@@ -30,10 +30,10 @@ pub enum KnowledgeError {
     InvalidMarkBatch { limit: u64 },
     #[error("{}", self.message().english())]
     InvalidMarkVersionConflict,
-    #[error("{}", self.message().english())]
-    InvalidReviewDate,
     #[error(transparent)]
     InvalidPageSize(#[from] PageSizeError),
+    #[error("{}", self.message().english())]
+    InvalidReviewDate,
     #[error("{}", self.message().english())]
     NameTaken { deleted: bool },
     #[error("{}", self.message().english())]

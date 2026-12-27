@@ -352,6 +352,27 @@ impl<C: ConnectionTrait> KnowledgeRepository<'_, C> {
         Ok(())
     }
 
+    /// Locks and returns the specified space entries in ascending ID order using `NO KEY UPDATE`.
+    pub async fn lock_space_ids(
+        &self,
+        tenant_id: Uuid,
+        space_id: Uuid,
+        ids: &BTreeSet<Uuid>,
+    ) -> Result<Vec<Model>, DbErr> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut query = Entity::find()
+            .filter(Column::TenantId.eq(tenant_id))
+            .filter(Column::SpaceId.eq(space_id))
+            .filter(Column::Id.is_in(ids.iter().copied()))
+            .order_by_asc(Column::Id);
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            query = query.lock(LockType::NoKeyUpdate);
+        }
+        query.all(self.connection).await
+    }
+
     pub async fn lock_by_id(&self, id: &str) -> Result<Option<Model>, DbErr> {
         let Some(id) = stored_id(id) else {
             return Ok(None);

@@ -1452,10 +1452,10 @@ async fn seed_goal_and_knowledge(f: &Fixture) {
                     write,
                     &f.person,
                     SPACE,
-                    vec![KnowledgeMarkTarget {
-                        target: KnowledgeTarget::new(None, Some(written.entry.id)).unwrap(),
-                        version: 1,
-                    }],
+                    vec![KnowledgeMarkTarget::new(
+                        KnowledgeTarget::new(None, Some(written.entry.id)).unwrap(),
+                        1,
+                    )],
                 )
                 .await
             })

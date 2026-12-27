@@ -140,6 +140,7 @@ impl TryFrom<KnowledgeHealthItem> for KnowledgeHealthItemResponse {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct KnowledgeHealthResponse {
+    namespace_id: String,
     space_id: String,
     entries: u64,
     flagged: u64,
@@ -161,6 +162,7 @@ impl TryFrom<KnowledgeHealth> for KnowledgeHealthResponse {
             .map(TryInto::try_into)
             .collect::<Result<Vec<_>, ApiProblem>>()?;
         Ok(Self {
+            namespace_id: health.namespace_id,
             space_id: health.space_id,
             entries: health.entries,
             flagged: health.flagged,

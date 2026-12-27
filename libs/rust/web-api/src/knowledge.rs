@@ -7,28 +7,16 @@ use axum::{Json, Router};
 use lorebay_core::{
     CallOperation, Caller, CallerError, KNOWLEDGE_FIELDS_MAX_JSON_BYTES,
     KNOWLEDGE_NAME_MAX_CHARACTERS, KnowledgeChanges, KnowledgeEntry, KnowledgeEntryWrite,
-<<<<<<< HEAD
     KnowledgeError, KnowledgeFilters, KnowledgeListItem, KnowledgeMarkSummary,
-    KnowledgeProposalVendor, KnowledgeProvenance, KnowledgeRemoval, KnowledgeTarget,
-    KnowledgeVersion, KnowledgeVersionKind, KnowledgeWriteOutcome, KnowledgeWriter,
-    KnowledgeWriterAgent, LibraryState, NewKnowledgeEntry, PROPOSAL_RATIONALE_MAX_CHARACTERS,
-    PersonRequestPerson, SubmittedPersonRequest, VersionedKnowledgeTarget, change_knowledge_entry,
-    create_knowledge_entry, delete_knowledge_entry, entry_comment_address, list_knowledge,
-    list_knowledge_versions, move_knowledge_entry, read_knowledge_entry,
-    read_knowledge_entry_by_id, read_knowledge_version, read_space, read_submitted_person_requests,
-    resolve_knowledge_target_id, resolve_readable_knowledge_target_id, roll_back_knowledge_entry,
-=======
-    KnowledgeError, KnowledgeFilters, KnowledgeListItem, KnowledgeProposalVendor,
-    KnowledgeProvenance, KnowledgePutBack, KnowledgePutBackChange, KnowledgeRemoval,
-    KnowledgeTarget, KnowledgeVersion, KnowledgeVersionKind, KnowledgeWriteOutcome,
-    KnowledgeWriter, KnowledgeWriterAgent, LibraryState, NewKnowledgeEntry,
+    KnowledgeProposalVendor, KnowledgeProvenance, KnowledgePutBack, KnowledgePutBackChange,
+    KnowledgeRemoval, KnowledgeTarget, KnowledgeVersion, KnowledgeVersionKind,
+    KnowledgeWriteOutcome, KnowledgeWriter, KnowledgeWriterAgent, LibraryState, NewKnowledgeEntry,
     PROPOSAL_RATIONALE_MAX_CHARACTERS, PersonRequestPerson, SubmittedPersonRequest,
     VersionedKnowledgeTarget, change_knowledge_entry, create_knowledge_entry,
     delete_knowledge_entry, entry_comment_address, list_knowledge, list_knowledge_versions,
-    move_knowledge_entry, read_knowledge_entry, read_knowledge_entry_by_id, read_knowledge_version,
-    read_space, read_submitted_person_requests, resolve_knowledge_target_id,
-    resolve_readable_knowledge_target_id, roll_back_knowledge_entry,
->>>>>>> origin/main
+    move_knowledge_entry, read_knowledge_entry, read_knowledge_entry_plain_by_id,
+    read_knowledge_version, read_space, read_submitted_person_requests,
+    resolve_knowledge_target_id, resolve_readable_knowledge_target_id, roll_back_knowledge_entry,
 };
 use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, write_once};
 use lorebay_http::WriteOutcome;
@@ -1253,6 +1241,14 @@ async fn prepare_input<S: WebApiState>(
     let Some(action) = secondary_action.or(primary_action) else {
         return Err(ApiProblem::not_found());
     };
+    prepare_action_input(state, action, request).await
+}
+
+async fn prepare_action_input<S: WebApiState>(
+    state: &S,
+    action: EntryAction,
+    request: Request,
+) -> Result<(PreparedInput, bool), ApiProblem> {
     match action {
         EntryAction::Read => {
             let (mut parts, _) = request.into_parts();
@@ -1406,6 +1402,26 @@ async fn execute_operation<S: WebApiState>(
                 .await?
                 .into_response())
         }
+        (EntryAction::History, PreparedInput::HistoryOrRead { mut parts, .. }) => {
+            let page = PageQuery::from_request_parts(&mut parts, &state)
+                .await
+                .map_err(ApiProblem::from)?;
+            Ok(history(state_extract, caller, path, page)
+                .await?
+                .into_response())
+        }
+        (other, input) => {
+            execute_write_action((state_extract, caller), (path, other), (input, key)).await
+        }
+    }
+}
+
+async fn execute_write_action<S: WebApiState>(
+    (state_extract, caller): (State<S>, NamespaceCaller),
+    (path, action): (ApiPath<EntryPath>, EntryAction),
+    (prepared, key): (PreparedInput, Option<IdempotencyKey>),
+) -> Result<Response, ApiProblem> {
+    match (action, prepared) {
         (EntryAction::Change, PreparedInput::Change(body)) => {
             Ok(change(state_extract, caller, path, key, body)
                 .await?
@@ -1413,14 +1429,6 @@ async fn execute_operation<S: WebApiState>(
         }
         (EntryAction::Remove, PreparedInput::Remove(query)) => {
             Ok(remove(state_extract, caller, path, query, key)
-                .await?
-                .into_response())
-        }
-        (EntryAction::History, PreparedInput::HistoryOrRead { mut parts, .. }) => {
-            let page = PageQuery::from_request_parts(&mut parts, &state)
-                .await
-                .map_err(ApiProblem::from)?;
-            Ok(history(state_extract, caller, path, page)
                 .await?
                 .into_response())
         }
@@ -1710,7 +1718,8 @@ async fn replay_write_outcome<R>(
         ))
     } else {
         let entry =
-            read_knowledge_entry_by_id(library, caller, &outcome.result_ids[0].to_string()).await?;
+            read_knowledge_entry_plain_by_id(library, caller, &outcome.result_ids[0].to_string())
+                .await?;
         Ok(KnowledgeOutcome::Direct(map(entry)?))
     }
 }

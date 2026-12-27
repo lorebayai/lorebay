@@ -10,6 +10,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use crate::domain::stored::stored_id;
+use crate::entity::space_knowledge::Column as EntryColumn;
 use crate::entity::space_knowledge_version::{ActiveModel, Column, Entity, Model, Relation};
 use crate::entity::space_person_request::Column as PersonRequestColumn;
 
@@ -115,6 +116,34 @@ impl<C: ConnectionTrait> KnowledgeVersionRepository<'_, C> {
         self.find_by_number(entry, version)
             .await?
             .ok_or_else(|| DbErr::Type("Knowledge version is missing".to_owned()))
+    }
+
+    /// Maps each historical `path_key` left by a moved entry in `spaces` to the newest entry ID that left it.
+    pub async fn left_paths_in_spaces(
+        &self,
+        tenant_id: Uuid,
+        space_ids: &[Uuid],
+    ) -> Result<Vec<(Uuid, String, Uuid)>, DbErr> {
+        let mut rows = Vec::new();
+        for chunk in super::unique_uuids(space_ids).chunks(super::RESULT_BATCH) {
+            rows.extend(
+                Entity::find()
+                    .select_only()
+                    .column(EntryColumn::SpaceId)
+                    .column(Column::PathKey)
+                    .column(Column::KnowledgeId)
+                    .join(JoinType::InnerJoin, Relation::SpaceKnowledge.def())
+                    .filter(Column::TenantId.eq(tenant_id))
+                    .filter(EntryColumn::SpaceId.is_in(chunk.iter().copied()))
+                    .filter(Column::PathKey.is_not_null())
+                    .order_by_desc(Column::CreatedAt)
+                    .order_by_desc(Column::Id)
+                    .into_tuple::<(Uuid, String, Uuid)>()
+                    .all(self.connection)
+                    .await?,
+            );
+        }
+        Ok(rows)
     }
 
     pub async fn find_by_number(&self, entry: &str, version: i64) -> Result<Option<Model>, DbErr> {

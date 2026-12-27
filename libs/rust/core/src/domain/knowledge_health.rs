@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use lorebay_types::{CursorBinding, SortKey, sha256_hex};
 use sea_orm::DatabaseTransaction;
 use serde::Serialize;
@@ -140,6 +140,7 @@ pub struct KnowledgeHealthItem {
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct KnowledgeHealth {
+    pub namespace_id: String,
     pub space_id: String,
     pub entries: u64,
     pub flagged: u64,
@@ -168,7 +169,7 @@ struct AssemblyData<'a> {
     marks: &'a [mark::Model],
     summaries: HashMap<(Uuid, i64), KnowledgeMarkSummary>,
     person_id: Option<Uuid>,
-    today_utc: chrono::NaiveDate,
+    today_utc: NaiveDate,
     link_stats: HashMap<Uuid, EntryLinkStats>,
     proposal_counts: HashMap<Uuid, u64>,
 }
@@ -198,9 +199,11 @@ pub async fn read_knowledge_health(
                 let space_access =
                     check_space(OperationAccess::Read(handle), caller, space, READ_ROLES).await?;
                 caller.person()?;
-                let space_id = space_access.space.id;
-                let tenant_id = space_access.space.tenant_id;
-                let role = space_access.role;
+                let (tenant_id, space_id, role) = (
+                    space_access.space.tenant_id,
+                    space_access.space.id,
+                    space_access.role,
+                );
                 let binding = health_cursor_binding(caller, tenant_id, space_id, &filters);
                 let after = decode_health_cursor(&binding, options.cursor.as_deref())?;
                 let tx = handle.transaction();
@@ -216,20 +219,19 @@ pub async fn read_knowledge_health(
                 let computed = compute_health(
                     (state, tx, caller),
                     (tenant_id, space_id, role),
-                    &readable,
-                    &proposals,
+                    (&readable, &proposals),
                     now,
                 )
                 .await?;
-                let page = paginate_items(computed.ranked, &filters, &options, &binding, after);
                 Ok(KnowledgeHealth {
+                    namespace_id: tenant_id.to_string(),
                     space_id: space_id.to_string(),
                     entries: readable.len() as u64,
                     flagged: computed.flagged,
                     counts: computed.counts,
                     folders: computed.folders,
                     waits,
-                    page,
+                    page: paginate_items(computed.ranked, &filters, &options, &binding, after),
                 })
             },
         )
@@ -276,17 +278,11 @@ async fn readable_proposals(
 async fn compute_health(
     (state, tx, caller): (&LibraryState, &DatabaseTransaction, &Caller),
     (tenant_id, space_id, role): (Uuid, Uuid, SpaceRole),
-    entries: &[entry::Model],
-    proposals: &[OpenProposalMeta],
+    (entries, proposals): (&[entry::Model], &[OpenProposalMeta]),
     now: DateTime<Utc>,
 ) -> anyhow::Result<ComputedHealth> {
     if entries.is_empty() {
-        return Ok(ComputedHealth {
-            flagged: 0,
-            counts: KnowledgeHealthCounts::empty_for(role),
-            folders: Vec::new(),
-            ranked: Vec::new(),
-        });
+        return Ok(empty_health(role));
     }
     let pairs: Vec<(Uuid, i64)> = entries
         .iter()
@@ -301,21 +297,7 @@ async fn compute_health(
         .iter()
         .map(|row| ((row.knowledge_id, row.version), row))
         .collect();
-    let bodies: HashMap<Uuid, &str> = entries
-        .iter()
-        .filter_map(|row| {
-            let version = versions.get(&(row.id, row.latest_version?))?;
-            Some((row.id, version.content.as_deref()?))
-        })
-        .collect();
-    let sources: Vec<ProvenanceSource> = entries
-        .iter()
-        .filter_map(|row| {
-            Some(ProvenanceSource::from(
-                *versions.get(&(row.id, row.latest_version?))?,
-            ))
-        })
-        .collect();
+    let (bodies, sources) = extract_bodies_and_sources(entries, &versions);
     let parties = version_parties(tx, &sources).await?;
     let entry_ids: Vec<Uuid> = entries.iter().map(|row| row.id).collect();
     let marks = KnowledgeMarkRepository::builder()
@@ -323,28 +305,57 @@ async fn compute_health(
         .build()
         .for_entries(tenant_id, &entry_ids)
         .await?;
-    let parties_map = entry_mark_parties_map(entries, &parties);
-    let summaries = load_mark_summaries(tx, tenant_id, &marks, &parties_map).await?;
-    let link_context = LinkContext {
+    let summaries = load_mark_summaries(
+        tx,
+        tenant_id,
+        &marks,
+        &entry_mark_parties_map(entries, &parties),
+    )
+    .await?;
+    let context = LinkContext {
         tenant_id,
         space_id,
         web_base: Url::parse(&state.settings().web_base).ok(),
     };
-    let link_stats =
-        analyze_space_links((state, tx, caller), &link_context, entries, &bodies).await?;
-    let proposal_counts = count_proposals_by_entry(proposals);
-    let person_id = Uuid::parse_str(&caller.person_id).ok();
     let data = AssemblyData {
         versions,
         parties: &parties,
         marks: &marks,
         summaries,
-        person_id,
+        person_id: Uuid::parse_str(&caller.person_id).ok(),
         today_utc: now.date_naive(),
-        link_stats,
-        proposal_counts,
+        link_stats: analyze_space_links((state, tx, caller), &context, entries, &bodies).await?,
+        proposal_counts: count_proposals_by_entry(proposals),
     };
     Ok(assemble_health(state, role, entries, &data))
+}
+
+fn empty_health(role: SpaceRole) -> ComputedHealth {
+    ComputedHealth {
+        flagged: 0,
+        counts: KnowledgeHealthCounts::empty_for(role),
+        folders: Vec::new(),
+        ranked: Vec::new(),
+    }
+}
+
+fn extract_bodies_and_sources<'a>(
+    entries: &[entry::Model],
+    versions: &HashMap<(Uuid, i64), &'a version::Model>,
+) -> (HashMap<Uuid, &'a str>, Vec<ProvenanceSource>) {
+    let mut bodies = HashMap::new();
+    let mut sources = Vec::new();
+    for row in entries {
+        if let Some(version_number) = row.latest_version
+            && let Some(version) = versions.get(&(row.id, version_number))
+        {
+            if let Some(content) = version.content.as_deref() {
+                bodies.insert(row.id, content);
+            }
+            sources.push(ProvenanceSource::from(*version));
+        }
+    }
+    (bodies, sources)
 }
 
 fn count_proposals_by_entry(proposals: &[OpenProposalMeta]) -> HashMap<Uuid, u64> {
@@ -361,10 +372,8 @@ fn assemble_health(
     entries: &[entry::Model],
     data: &AssemblyData<'_>,
 ) -> ComputedHealth {
-    let mut counts = KnowledgeHealthCounts::empty_for(role);
-    let mut folders: BTreeMap<String, FolderAccumulator> = BTreeMap::new();
-    let mut ranked = Vec::new();
-    let mut flagged = 0_u64;
+    let mut result = empty_health(role);
+    let mut folders = BTreeMap::new();
     let mut party_iter = data.parties.iter();
     for row in entries {
         let Some(version_number) = row.latest_version else {
@@ -376,53 +385,57 @@ fn assemble_health(
         let Some(party) = party_iter.next() else {
             continue;
         };
-        let stats = data.link_stats.get(&row.id).copied().unwrap_or_default();
-        let nested = row.path.contains('/');
-        let review_date_passed = overdue_review_date(row, version, data.marks, data.today_utc);
-        let second_party_reviewed =
-            party.second_party || has_second_party_mark(data.marks, row.id, version_number);
-        let flags = derive_flags(
-            FlagInputs {
-                open_proposals: data.proposal_counts.get(&row.id).copied().unwrap_or(0),
-                broken_links: stats.broken,
-                review_date_passed,
-                second_party_reviewed,
-                nested,
-                inbound_links: stats.inbound,
-            },
-            role,
-        );
-        if nested {
+        let flags = entry_flags_for(row, version, party, role, data);
+        if row.path.contains('/') {
             record_folder(&mut folders, role, &row.path, &flags);
         }
-        if flags.is_empty() {
-            continue;
+        if !flags.is_empty() {
+            result.flagged += 1;
+            for flag in &flags {
+                result.counts.record(flag.flag);
+            }
+            let summary = data.summaries.get(&(row.id, version_number)).cloned();
+            let can_mark = can_mark_entry(role, data.person_id, party);
+            result.ranked.push(build_ranked_item(
+                state,
+                row,
+                version,
+                (summary, can_mark),
+                flags,
+            ));
         }
-        flagged += 1;
-        for flag in &flags {
-            counts.record(flag.flag);
-        }
-        let summary = data.summaries.get(&(row.id, version_number)).cloned();
-        let can_mark = can_mark_entry(role, data.person_id, party);
-        ranked.push(build_ranked_item(
-            state,
-            row,
-            version,
-            (summary, can_mark),
-            flags,
-        ));
     }
-    ranked.sort_by(|left, right| {
+    result.ranked.sort_by(|left, right| {
         left.sort_key
             .cmp(&right.sort_key)
             .then_with(|| left.id.cmp(&right.id))
     });
-    ComputedHealth {
-        flagged,
-        counts,
-        folders: finish_folders(folders),
-        ranked,
-    }
+    result.folders = finish_folders(folders);
+    result
+}
+
+fn entry_flags_for(
+    row: &entry::Model,
+    version: &version::Model,
+    party: &VersionParty,
+    role: SpaceRole,
+    data: &AssemblyData<'_>,
+) -> Vec<KnowledgeFlag> {
+    let stats = data.link_stats.get(&row.id).copied().unwrap_or_default();
+    let review_date_passed = overdue_review_date(row, version, data.marks, data.today_utc);
+    let second_party_reviewed =
+        party.second_party || has_second_party_mark(data.marks, row.id, version.version);
+    derive_flags(
+        FlagInputs {
+            open_proposals: data.proposal_counts.get(&row.id).copied().unwrap_or(0),
+            broken_links: stats.broken,
+            review_date_passed,
+            second_party_reviewed,
+            nested: row.path.contains('/'),
+            inbound_links: stats.inbound,
+        },
+        role,
+    )
 }
 
 fn record_folder(

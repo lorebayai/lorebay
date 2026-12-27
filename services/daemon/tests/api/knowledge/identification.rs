@@ -28,7 +28,7 @@ async fn knowledge_paths_keep_identity_and_display_overrides_when_moved() {
         "PRICING/PARTNER-PRICING",
     ] {
         assert_eq!(
-            read(&server, &alice, &format!("{root}/{target}")).await,
+            without_health_fields(read(&server, &alice, &format!("{root}/{target}")).await),
             first
         );
     }
@@ -170,14 +170,16 @@ async fn knowledge_identification_keeps_foreign_namespace_entries_unreachable() 
     );
     assert_eq!(call_error(&server, &agent, "propose_knowledge", json!({"rationale":"Improve the guide","task_id":task["task_id"],"action":"change","version":1,"target_entry_id":foreign,"content":"Forbidden"})).await["code"], "not_found.generic");
     assert_eq!(
-        internal_record(
-            &server,
-            &browser,
-            Method::GET,
-            &format!("/v1/namespaces/alice/spaces/boundary/knowledge/{foreign}"),
-            Value::Null
-        )
-        .await,
+        without_health_fields(
+            internal_record(
+                &server,
+                &browser,
+                Method::GET,
+                &format!("/v1/namespaces/alice/spaces/boundary/knowledge/{foreign}"),
+                Value::Null
+            )
+            .await
+        ),
         entries[1]
     );
     assert_foreign_left_path(&server, &alice, &browser).await;
@@ -277,7 +279,10 @@ async fn move_with_display_override(server: &Server, alice: &Value, first: &Valu
     assert_eq!(moved["version"], 3);
     let mut expected_moved = moved.clone();
     expected_moved["moved_notice"] = json!("This entry moved to pricing/new-rates.");
-    assert_eq!(read(server, alice, &entry).await, expected_moved);
+    assert_eq!(
+        without_health_fields(read(server, alice, &entry).await),
+        expected_moved
+    );
     let entry = format!("{root}/pricing/new-rates");
     let kept = change(server, alice, &entry, json!({"summary":"Updated"})).await;
     assert_eq!(kept["name"], "Partner rates");
@@ -492,14 +497,16 @@ async fn namespace_entries(server: &Server, browser: &Value) -> Vec<Value> {
         assert_eq!(entry["key"], "K-1");
         for target in ["pricing/guide.md", "K-1"] {
             assert_eq!(
-                internal_record(
-                    server,
-                    browser,
-                    Method::GET,
-                    &format!("{root}/{target}"),
-                    Value::Null
-                )
-                .await,
+                without_health_fields(
+                    internal_record(
+                        server,
+                        browser,
+                        Method::GET,
+                        &format!("{root}/{target}"),
+                        Value::Null
+                    )
+                    .await
+                ),
                 entry
             );
         }
@@ -691,7 +698,7 @@ async fn assert_proposal_tree_refused(server: &Server, alice: &Value, source: &V
     let mut waiting = source.clone();
     waiting["state"] = json!("change_waiting");
     assert_eq!(
-        read(server, alice, &format!("{root}/source")).await,
+        without_health_fields(read(server, alice, &format!("{root}/source")).await),
         waiting
     );
 }
@@ -727,7 +734,7 @@ async fn left_path_opens_entry_history_and_versions_until_moved_back() {
     let mut expected_moved = moved.clone();
     expected_moved["moved_notice"] = json!("This entry moved to pricing/discounts.");
     assert_eq!(
-        read(&server, &alice, &format!("{root}/orders/discounts")).await,
+        without_health_fields(read(&server, &alice, &format!("{root}/orders/discounts")).await),
         expected_moved
     );
     let mut expected_r1 = first;
@@ -795,7 +802,7 @@ async fn new_entry_at_left_path_opens_itself_without_notice() {
     .await;
     let replacement = seed(&server, &alice, "orders/discounts").await;
     let got = read(&server, &alice, &format!("{root}/orders/discounts")).await;
-    assert_eq!(got, replacement);
+    assert_eq!(without_health_fields(got.clone()), replacement);
     assert!(got.get("moved_notice").is_none());
     assert_eq!(
         list_page(

@@ -2,14 +2,16 @@ use axum::Json;
 use axum::extract::State;
 use chrono::NaiveDate;
 use lorebay_core::{
-    CallTarget, KnowledgeEntry, KnowledgeError, KnowledgeFlagCode, KnowledgeMarkBatchResult,
-    KnowledgeMarkCleared, KnowledgeMarkOutcome, KnowledgeMarkRefused, KnowledgeMarkTarget,
-    KnowledgeTarget, WriteCall, WriteOperation, Written, authorize_repeat,
-    mark_knowledge_up_to_date, read_knowledge_entry_by_id, read_knowledge_mark_run, read_space,
-    resolve_knowledge_target_id, set_knowledge_review_date, write_once,
+    CallTarget, KnowledgeEntry, KnowledgeError, KnowledgeFlagCode, KnowledgeInputError,
+    KnowledgeMarkBatchResult, KnowledgeMarkCleared, KnowledgeMarkOutcome, KnowledgeMarkRefused,
+    KnowledgeMarkTarget, KnowledgeTarget, WriteCall, WriteOperation, Written, authorize_repeat,
+    mark_knowledge_up_to_date, read_knowledge_entry_plain_by_id, read_knowledge_mark_run,
+    read_space, resolve_knowledge_target_id, resolve_mark_target_ids, set_knowledge_review_date,
+    write_once,
 };
 use lorebay_http::{IdempotencyKey, RecordedOutcome, WriteOutcome, present};
 use lorebay_problem::ProblemDocument;
+use lorebay_types::Reference;
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
@@ -37,19 +39,9 @@ pub(crate) struct ReviewDateRequest {
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct ReviewDateResponse {
     outcome: WriteOutcome,
+    namespace_id: String,
     #[serde(flatten)]
     entry: KnowledgeEntryResponse,
-}
-
-impl TryFrom<KnowledgeEntry> for ReviewDateResponse {
-    type Error = ApiProblem;
-
-    fn try_from(entry: KnowledgeEntry) -> Result<Self, Self::Error> {
-        Ok(Self {
-            outcome: WriteOutcome::Done,
-            entry: entry.try_into()?,
-        })
-    }
 }
 
 /// One additional entry to mark up to date alongside the path entry.
@@ -131,30 +123,31 @@ impl From<KnowledgeMarkRefused> for UpToDateRefusedEntryResponse {
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct UpToDateResponse {
     outcome: ApiUpToDateOutcome,
+    namespace_id: String,
     entries: Vec<UpToDateClearedEntryResponse>,
     refused: Vec<UpToDateRefusedEntryResponse>,
 }
 
-impl TryFrom<KnowledgeMarkBatchResult> for UpToDateResponse {
-    type Error = ApiProblem;
-
-    fn try_from(result: KnowledgeMarkBatchResult) -> Result<Self, Self::Error> {
-        let outcome = match result.outcome {
-            KnowledgeMarkOutcome::Done => ApiUpToDateOutcome::Done,
-            KnowledgeMarkOutcome::PartlyDone => ApiUpToDateOutcome::PartlyDone,
-        };
-        let entries = result
-            .entries
-            .into_iter()
-            .map(TryInto::try_into)
-            .collect::<Result<Vec<_>, ApiProblem>>()?;
-        let refused = result.refused.into_iter().map(Into::into).collect();
-        Ok(Self {
-            outcome,
-            entries,
-            refused,
-        })
-    }
+fn to_up_to_date_response(
+    namespace_id: String,
+    result: KnowledgeMarkBatchResult,
+) -> Result<UpToDateResponse, ApiProblem> {
+    let outcome = match result.outcome {
+        KnowledgeMarkOutcome::Done => ApiUpToDateOutcome::Done,
+        KnowledgeMarkOutcome::PartlyDone => ApiUpToDateOutcome::PartlyDone,
+    };
+    let entries = result
+        .entries
+        .into_iter()
+        .map(TryInto::try_into)
+        .collect::<Result<Vec<_>, ApiProblem>>()?;
+    let refused = result.refused.into_iter().map(Into::into).collect();
+    Ok(UpToDateResponse {
+        outcome,
+        namespace_id,
+        entries,
+        refused,
+    })
 }
 
 #[utoipa::path(
@@ -198,23 +191,7 @@ pub(crate) async fn review_date<S: WebApiState>(
         path.space.clone()
     };
     let target = path.target()?;
-    let ids = if key.is_some() {
-        let mut bound = vec![Uuid::parse_str(&space).map_err(anyhow::Error::from)?];
-        if let Some(entry_id) = resolve_knowledge_target_id(
-            state.library(),
-            &caller,
-            &space,
-            WriteOperation::ReviewDateKnowledge,
-            &target,
-        )
-        .await?
-        {
-            bound.push(entry_id);
-        }
-        bound
-    } else {
-        Vec::new()
-    };
+    let ids = review_date_key_ids(&state, &caller, key.is_some(), &space, &target).await?;
     let keyed = keyed_write(
         &caller,
         key,
@@ -244,18 +221,59 @@ pub(crate) async fn review_date<S: WebApiState>(
     let entry = match written {
         Written::First(entry) => entry,
         Written::Repeated(outcome) => {
-            authorize_repeat(
-                state.library(),
-                &caller,
-                WriteOperation::ReviewDateKnowledge,
-                CallTarget::Space(&space),
-            )
-            .await?;
-            read_knowledge_entry_by_id(state.library(), &caller, &outcome.result_ids[0].to_string())
-                .await?
+            replay_review_date(&state, &caller, &space, outcome.result_ids[0], on.clone()).await?
         }
     };
-    Ok(Json(entry.try_into()?))
+    Ok(Json(ReviewDateResponse {
+        outcome: WriteOutcome::Done,
+        namespace_id: caller.tenant_id.clone(),
+        entry: entry.try_into()?,
+    }))
+}
+
+async fn review_date_key_ids<S: WebApiState>(
+    state: &S,
+    caller: &lorebay_core::Caller,
+    keyed: bool,
+    space: &str,
+    target: &KnowledgeTarget,
+) -> Result<Vec<Uuid>, ApiProblem> {
+    if !keyed {
+        return Ok(Vec::new());
+    }
+    let mut bound = vec![Uuid::parse_str(space).map_err(anyhow::Error::from)?];
+    if let Some(entry_id) = resolve_knowledge_target_id(
+        state.library(),
+        caller,
+        space,
+        WriteOperation::ReviewDateKnowledge,
+        target,
+    )
+    .await?
+    {
+        bound.push(entry_id);
+    }
+    Ok(bound)
+}
+
+async fn replay_review_date<S: WebApiState>(
+    state: &S,
+    caller: &lorebay_core::Caller,
+    space: &str,
+    entry_id: Uuid,
+    on: Option<String>,
+) -> Result<KnowledgeEntry, ApiProblem> {
+    authorize_repeat(
+        state.library(),
+        caller,
+        WriteOperation::ReviewDateKnowledge,
+        CallTarget::Space(space),
+    )
+    .await?;
+    let mut entry =
+        read_knowledge_entry_plain_by_id(state.library(), caller, &entry_id.to_string()).await?;
+    entry.review_date = on;
+    Ok(entry)
 }
 
 #[utoipa::path(
@@ -289,17 +307,15 @@ pub(crate) async fn up_to_date<S: WebApiState>(
     key: Option<IdempotencyKey>,
     ApiJson(body): ApiJson<UpToDateRequest>,
 ) -> Result<Json<UpToDateResponse>, ApiProblem> {
-    let items = build_mark_targets(&path.entry, &body)?;
-    let space = if key.is_some() {
-        read_space(state.library(), &caller, &path.space).await?.id
-    } else {
-        path.space.clone()
-    };
-    let (ids, digest_items) = if key.is_some() {
-        resolve_key_binding(&state, &caller, &space, &items).await?
-    } else {
-        (Vec::new(), Vec::new())
-    };
+    let (raw_refs, mut items) = build_mark_targets(&path.entry, &body)?;
+    let space = read_space(state.library(), &caller, &path.space).await?.id;
+    let targets: Vec<KnowledgeTarget> = items.iter().map(|item| item.target.clone()).collect();
+    let resolved_ids = resolve_mark_target_ids(state.library(), &caller, &space, &targets).await?;
+    for (item, resolved) in items.iter_mut().zip(resolved_ids.iter().copied()) {
+        item.resolved_id = Some(resolved);
+    }
+    let (ids, digest_items) =
+        mark_key_binding(&space, &raw_refs, &resolved_ids, &items, key.is_some())?;
     let keyed = keyed_write(
         &caller,
         key,
@@ -338,37 +354,46 @@ pub(crate) async fn up_to_date<S: WebApiState>(
             read_knowledge_mark_run(state.library(), &caller, &space, outcome.result_ids[0]).await?
         }
     };
-    Ok(Json(result.try_into()?))
+    Ok(Json(to_up_to_date_response(
+        caller.tenant_id.clone(),
+        result,
+    )?))
 }
 
 #[derive(Serialize)]
 struct BoundMarkItem {
     entry_id: Option<String>,
+    requested_id: Option<String>,
     version: i64,
 }
 
-async fn resolve_key_binding<S: WebApiState>(
-    state: &S,
-    caller: &lorebay_core::Caller,
+fn mark_key_binding(
     space: &str,
+    raw_refs: &[String],
+    resolved_ids: &[Option<Uuid>],
     items: &[KnowledgeMarkTarget],
+    keyed: bool,
 ) -> Result<(Vec<Uuid>, Vec<BoundMarkItem>), ApiProblem> {
+    if !keyed {
+        return Ok((Vec::new(), Vec::new()));
+    }
     let mut ids = vec![Uuid::parse_str(space).map_err(anyhow::Error::from)?];
     let mut bound = Vec::with_capacity(items.len());
-    for item in items {
-        let resolved = resolve_knowledge_target_id(
-            state.library(),
-            caller,
-            space,
-            WriteOperation::UpToDateKnowledge,
-            &item.target,
-        )
-        .await?;
+    for ((raw, resolved), item) in raw_refs
+        .iter()
+        .zip(resolved_ids.iter().copied())
+        .zip(items.iter())
+    {
         if let Some(id) = resolved {
             ids.push(id);
         }
+        let requested_id = match Reference::parse(raw) {
+            Reference::Id(id) => Some(id.to_string()),
+            Reference::Name(_) => None,
+        };
         bound.push(BoundMarkItem {
             entry_id: resolved.map(|id| id.to_string()),
+            requested_id,
             version: item.version,
         });
     }
@@ -387,17 +412,23 @@ fn parse_review_date(raw: Option<&str>) -> Result<Option<NaiveDate>, ApiProblem>
 fn build_mark_targets(
     first_entry: &str,
     body: &UpToDateRequest,
-) -> Result<Vec<KnowledgeMarkTarget>, ApiProblem> {
-    let mut items = Vec::with_capacity(1 + body.entries.len());
-    items.push(KnowledgeMarkTarget {
-        target: KnowledgeTarget::from_reference(first_entry.to_owned())?,
-        version: body.version,
-    });
-    for extra in &body.entries {
-        items.push(KnowledgeMarkTarget {
-            target: KnowledgeTarget::from_reference(extra.entry.clone())?,
-            version: extra.version,
-        });
+) -> Result<(Vec<String>, Vec<KnowledgeMarkTarget>), ApiProblem> {
+    if body.version < 1 || body.entries.iter().any(|extra| extra.version < 1) {
+        return Err(KnowledgeInputError::Version.into());
     }
-    Ok(items)
+    let mut raw_refs = Vec::with_capacity(1 + body.entries.len());
+    let mut items = Vec::with_capacity(1 + body.entries.len());
+    raw_refs.push(first_entry.to_owned());
+    items.push(KnowledgeMarkTarget::new(
+        KnowledgeTarget::from_reference(first_entry.to_owned())?,
+        body.version,
+    ));
+    for extra in &body.entries {
+        raw_refs.push(extra.entry.clone());
+        items.push(KnowledgeMarkTarget::new(
+            KnowledgeTarget::from_reference(extra.entry.clone())?,
+            extra.version,
+        ));
+    }
+    Ok((raw_refs, items))
 }

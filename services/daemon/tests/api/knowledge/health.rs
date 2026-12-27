@@ -50,12 +50,28 @@ async fn knowledge_health_review_date_and_mark_up_to_date_over_http() {
     .await;
     assert_eq!(set_date["id"], entry["id"]);
     assert_eq!(set_date["review_date"], "2020-01-01");
+    assert!(set_date["namespace_id"].is_string());
 
     let health_resp = request(&server, &owner, Method::GET, &health_path, Value::Null).await;
     assert_eq!(health_resp.status(), StatusCode::OK);
     let health = health_resp.json::<Value>().await.unwrap();
     assert_eq!(health["entries"], 1);
     assert_eq!(health["counts"]["review_date_passed"], 1);
+    assert_eq!(health["namespace_id"], set_date["namespace_id"]);
+
+    assert_problem(
+        request(
+            &server,
+            &owner,
+            Method::POST,
+            &format!("{root}/{key}/up-to-date"),
+            json!({"version":0}),
+        )
+        .await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
 
     let missing = Uuid::now_v7();
     let marked_resp = request(
@@ -69,7 +85,9 @@ async fn knowledge_health_review_date_and_mark_up_to_date_over_http() {
     assert_eq!(marked_resp.status(), StatusCode::OK);
     let marked = marked_resp.json::<Value>().await.unwrap();
     assert_eq!(marked["outcome"], "partly_done");
+    assert_eq!(marked["namespace_id"], set_date["namespace_id"]);
     assert_eq!(marked["entries"].as_array().unwrap().len(), 1);
+    assert!(marked["entries"][0]["provenance"]["marked_up_to_date"].is_object());
     assert_eq!(marked["refused"][0]["index"], 0);
 
     let after_resp = request(&server, &owner, Method::GET, &health_path, Value::Null).await;

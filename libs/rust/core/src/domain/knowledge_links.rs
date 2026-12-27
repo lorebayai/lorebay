@@ -1,32 +1,31 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+use lorebay_types::{ParsedAddress, ParsedLink, Reference, parse_link_on_server};
 use percent_encoding::percent_decode_str;
-use pulldown_cmark::{Event, Parser, Tag};
+use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 use sea_orm::DatabaseTransaction;
 use url::Url;
 use uuid::Uuid;
 
-use lorebay_types::{ParsedAddress, ParsedLink, parse_link_on_server};
-
 use super::KnowledgeTarget;
 use super::key::{ItemRef, KeyKind, is_key_shaped};
-use super::knowledge::readable_entries;
+use super::knowledge::{readable_entries, readable_entry};
 use super::space_access::{READ_ROLES, readable_space_roles};
 use super::tenants::resolve_tenant;
 use crate::entity::space_knowledge as entry;
-use crate::repository::{KnowledgeRepository, SpaceSlugRepository};
+use crate::repository::{KnowledgeRepository, KnowledgeVersionRepository, SpaceSlugRepository};
 use crate::{Caller, LibraryState};
 
 /// A link destination extracted from an entry body that refers to a Knowledge entry.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub(super) enum LinkTarget {
     Entry(String),
-    Short(String),
     Page {
         namespace: String,
-        space: String,
         rest: Vec<String>,
+        space: String,
     },
+    Short(String),
 }
 
 /// The resolved link counts for one readable live entry.
@@ -41,10 +40,11 @@ pub(super) struct SpaceEntryIndex {
     pub by_id: HashMap<Uuid, entry::Model>,
     by_number: HashMap<i64, Uuid>,
     by_path_key: HashMap<String, Uuid>,
+    left_paths: HashMap<String, Uuid>,
 }
 
 impl SpaceEntryIndex {
-    pub fn from_entries(entries: &[entry::Model]) -> Self {
+    pub fn from_entries(entries: &[entry::Model], left_paths: HashMap<String, Uuid>) -> Self {
         let mut by_id = HashMap::with_capacity(entries.len());
         let mut by_number = HashMap::with_capacity(entries.len());
         let mut by_path_key = HashMap::with_capacity(entries.len());
@@ -59,23 +59,29 @@ impl SpaceEntryIndex {
             by_id,
             by_number,
             by_path_key,
+            left_paths,
         }
     }
 
     pub fn resolve_ref(&self, reference: &str) -> Option<Uuid> {
-        if let Ok(id) = Uuid::parse_str(reference) {
-            // UUID misses are final and never fall back to a path match.
+        if let Reference::Id(id) = Reference::parse(reference) {
+            // Canonical ID misses are final and never fall back to a path match.
             return self.by_id.contains_key(&id).then_some(id);
         }
         if is_key_shaped(KeyKind::Knowledge, reference) {
             return match ItemRef::parse(KeyKind::Knowledge, reference) {
                 ItemRef::Key(number) => self.by_number.get(&number).copied(),
-                ItemRef::Id(id) => Uuid::parse_str(id)
-                    .ok()
-                    .filter(|uuid| self.by_id.contains_key(uuid)),
+                ItemRef::Id(id) => match Reference::parse(id) {
+                    Reference::Id(uuid) => self.by_id.contains_key(&uuid).then_some(uuid),
+                    Reference::Name(_) => None,
+                },
             };
         }
-        self.by_path_key.get(&reference.to_lowercase()).copied()
+        let key = reference.to_lowercase();
+        self.by_path_key
+            .get(&key)
+            .copied()
+            .or_else(|| self.left_paths.get(&key).copied())
     }
 }
 
@@ -89,38 +95,93 @@ pub(super) struct LinkContext {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum TargetResolution {
-    SameSpace(Uuid),
-    OtherSpaceLive(Uuid),
     Broken,
+    ForeignNamespace,
+    OtherSpaceLive,
+    SameSpace(Uuid),
 }
 
-/// Extracts recognized Knowledge link destinations from a Markdown body.
+/// Extracts recognized Knowledge link destinations from parsed Markdown events only.
 pub(super) fn extract_links(body: &str, web_base: Option<&Url>) -> Vec<LinkTarget> {
     let mut found = Vec::new();
     let mut seen = HashSet::new();
     let mut push = |target: LinkTarget| {
-        if seen.insert(target.clone()) {
+        if seen.insert(normalized_link_key(&target)) {
             found.push(target);
         }
     };
-    let parser = Parser::new(body);
-    for event in parser {
-        if let Event::Start(Tag::Link { dest_url, .. }) = event
-            && let Some(target) = classify_destination(&dest_url, web_base)
-        {
-            push(target);
+    let mut in_link = 0_usize;
+    let mut in_image = 0_usize;
+    let mut in_code_block = 0_usize;
+    for event in Parser::new(body) {
+        match event {
+            Event::Start(Tag::Link { dest_url, .. }) => {
+                in_link += 1;
+                if in_image == 0
+                    && let Some(target) = classify_destination(&dest_url, web_base)
+                {
+                    push(target);
+                }
+            }
+            Event::End(TagEnd::Link) => in_link = in_link.saturating_sub(1),
+            Event::Start(Tag::Image { .. }) => in_image += 1,
+            Event::End(TagEnd::Image) => in_image = in_image.saturating_sub(1),
+            Event::Start(Tag::CodeBlock(_)) => in_code_block += 1,
+            Event::End(TagEnd::CodeBlock) => in_code_block = in_code_block.saturating_sub(1),
+            Event::Text(text) if in_link == 0 && in_image == 0 && in_code_block == 0 => {
+                if let Some(base) = web_base {
+                    scan_plain_text_for_urls(&text, base, &mut push);
+                }
+            }
+            _ => {}
         }
     }
-    extract_bare_urls(body, web_base, &mut push);
     found
+}
+
+fn normalized_link_key(target: &LinkTarget) -> String {
+    match target {
+        LinkTarget::Entry(raw) => {
+            let decoded = decode_percent(raw).unwrap_or_else(|| raw.clone());
+            let folded = if matches!(Reference::parse(&decoded), Reference::Id(_)) {
+                decoded
+            } else {
+                decoded.to_lowercase()
+            };
+            format!("e:{folded}")
+        }
+        LinkTarget::Short(token) => format!("s:{token}"),
+        LinkTarget::Page {
+            namespace,
+            space,
+            rest,
+        } => {
+            let ns = if matches!(Reference::parse(namespace), Reference::Id(_)) {
+                namespace.clone()
+            } else {
+                namespace.to_lowercase()
+            };
+            let sp = if matches!(Reference::parse(space), Reference::Id(_)) {
+                space.clone()
+            } else {
+                space.to_lowercase()
+            };
+            let joined = rest.join("/");
+            let path = if matches!(Reference::parse(&joined), Reference::Id(_)) {
+                joined
+            } else {
+                joined.to_lowercase()
+            };
+            format!("p:{ns}/{sp}/{path}")
+        }
+    }
 }
 
 fn classify_destination(dest: &str, web_base: Option<&Url>) -> Option<LinkTarget> {
     if let Some(rest) = dest.strip_prefix("entry:") {
         return Some(LinkTarget::Entry(rest.to_owned()));
     }
-    let base = web_base?;
-    classify_url(dest, base)
+    classify_url(dest, web_base?)
 }
 
 fn classify_url(raw: &str, web_base: &Url) -> Option<LinkTarget> {
@@ -128,10 +189,9 @@ fn classify_url(raw: &str, web_base: &Url) -> Option<LinkTarget> {
     if !matches!(parsed.scheme(), "http" | "https") {
         return None;
     }
-    let without_fragment = strip_fragment(raw);
+    let without_fragment = raw.split('#').next().unwrap_or(raw);
     let url = Url::parse(without_fragment).ok()?;
-    let link = parse_link_on_server(without_fragment, &url, web_base)?;
-    match link {
+    match parse_link_on_server(without_fragment, &url, web_base)? {
         ParsedLink::Short(short) if short.kind == "k" => Some(LinkTarget::Short(short.token)),
         ParsedLink::Address(address) => address_target(address),
         _ => None,
@@ -150,46 +210,14 @@ fn address_target(address: ParsedAddress) -> Option<LinkTarget> {
     }
     Some(LinkTarget::Page {
         namespace: namespace.clone(),
-        space: space.clone(),
         rest: rest.to_vec(),
+        space: space.clone(),
     })
 }
 
-fn strip_fragment(raw: &str) -> &str {
-    raw.split('#').next().unwrap_or(raw)
-}
-
-fn extract_bare_urls(body: &str, web_base: Option<&Url>, push: &mut impl FnMut(LinkTarget)) {
-    let Some(base) = web_base else {
-        return;
-    };
-    let mut in_code_fence = false;
-    for line in body.lines() {
-        let trimmed = line.trim_start();
-        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
-            in_code_fence = !in_code_fence;
-            continue;
-        }
-        if in_code_fence {
-            continue;
-        }
-        scan_line_for_urls(line, base, push);
-    }
-}
-
-fn scan_line_for_urls(line: &str, web_base: &Url, push: &mut impl FnMut(LinkTarget)) {
-    let mut in_code = false;
-    let mut rest = line;
+fn scan_plain_text_for_urls(text: &str, web_base: &Url, push: &mut impl FnMut(LinkTarget)) {
+    let mut rest = text;
     while !rest.is_empty() {
-        if let Some(after) = rest.strip_prefix('`') {
-            in_code = !in_code;
-            rest = after;
-            continue;
-        }
-        if in_code {
-            rest = &rest[rest.chars().next().map_or(1, char::len_utf8)..];
-            continue;
-        }
         if let Some(url) = match_bare_url(rest) {
             if let Some(target) = classify_url(url, web_base) {
                 push(target);
@@ -197,7 +225,8 @@ fn scan_line_for_urls(line: &str, web_base: &Url, push: &mut impl FnMut(LinkTarg
             rest = &rest[url.len()..];
             continue;
         }
-        rest = &rest[rest.chars().next().map_or(1, char::len_utf8)..];
+        let step = rest.chars().next().map_or(1, char::len_utf8);
+        rest = &rest[step..];
     }
 }
 
@@ -222,12 +251,22 @@ pub(super) async fn analyze_space_links(
     entries: &[entry::Model],
     bodies: &HashMap<Uuid, &str>,
 ) -> anyhow::Result<HashMap<Uuid, EntryLinkStats>> {
-    let index = SpaceEntryIndex::from_entries(entries);
-    let mut extracted = Vec::with_capacity(entries.len());
-    for row in entries {
-        let body = bodies.get(&row.id).copied().unwrap_or_default();
-        extracted.push((row.id, extract_links(body, context.web_base.as_ref())));
-    }
+    let readable_ids: HashSet<Uuid> = entries.iter().map(|row| row.id).collect();
+    let local_left = load_left_paths(tx, context.tenant_id, &[context.space_id])
+        .await?
+        .remove(&context.space_id)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|(_, id)| readable_ids.contains(id))
+        .collect();
+    let index = SpaceEntryIndex::from_entries(entries, local_left);
+    let extracted: Vec<(Uuid, Vec<LinkTarget>)> = entries
+        .iter()
+        .map(|row| {
+            let body = bodies.get(&row.id).copied().unwrap_or_default();
+            (row.id, extract_links(body, context.web_base.as_ref()))
+        })
+        .collect();
     let resolver = ExternalLinkResolver::load((state, tx, caller), context, &extracted).await?;
     let mut stats: HashMap<Uuid, EntryLinkStats> = entries
         .iter()
@@ -253,22 +292,13 @@ pub(super) async fn count_entry_broken_links(
     let pairs = [(source_id, targets)];
     let resolver = ExternalLinkResolver::load((state, tx, caller), context, &pairs).await?;
     let mut broken = 0_u64;
-    let mut seen_live = HashSet::new();
     let mut seen_broken = HashSet::new();
     for target in &pairs[0].1 {
         let resolved = resolver
             .resolve_single_entry((state, tx, caller), context, target)
             .await?;
-        match resolved {
-            TargetResolution::SameSpace(id) if id == source_id => {}
-            TargetResolution::SameSpace(id) | TargetResolution::OtherSpaceLive(id) => {
-                seen_live.insert(id);
-            }
-            TargetResolution::Broken => {
-                if seen_broken.insert(target) {
-                    broken += 1;
-                }
-            }
+        if resolved == TargetResolution::Broken && seen_broken.insert(normalized_link_key(target)) {
+            broken += 1;
         }
     }
     Ok(broken)
@@ -290,9 +320,9 @@ fn record_entry_links(
             TargetResolution::SameSpace(id) => {
                 inbound_targets.insert(id);
             }
-            TargetResolution::OtherSpaceLive(_) => {}
+            TargetResolution::OtherSpaceLive | TargetResolution::ForeignNamespace => {}
             TargetResolution::Broken => {
-                if broken_keys.insert(target) {
+                if broken_keys.insert(normalized_link_key(target)) {
                     broken += 1;
                 }
             }
@@ -304,10 +334,16 @@ fn record_entry_links(
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum NamespaceMatch {
+    Current,
+    Foreign,
+    Unknown,
+}
+
 struct ExternalLinkResolver {
-    tenant_id: Uuid,
     space_id: Uuid,
-    tenant_matches: HashMap<String, bool>,
+    namespaces: HashMap<String, NamespaceMatch>,
     space_ids: HashMap<String, Uuid>,
     allowed_spaces: HashSet<Uuid>,
     short_targets: HashMap<String, entry::Model>,
@@ -320,8 +356,8 @@ impl ExternalLinkResolver {
         context: &LinkContext,
         extracted: &[(Uuid, Vec<LinkTarget>)],
     ) -> anyhow::Result<Self> {
-        let (tokens, namespaces, space_refs) = collect_external_refs(extracted);
-        let tenant_matches = resolve_tenant_matches(tx, context.tenant_id, &namespaces).await?;
+        let (tokens, ns_names, space_refs) = collect_external_refs(extracted);
+        let namespaces = resolve_namespace_matches(tx, context.tenant_id, &ns_names).await?;
         let space_ids = resolve_space_ids(tx, context.tenant_id, &space_refs).await?;
         let short_rows = if tokens.is_empty() {
             Vec::new()
@@ -342,9 +378,8 @@ impl ExternalLinkResolver {
         let other_space_entries =
             load_other_spaces((state, tx, caller), context.tenant_id, &allowed_spaces).await?;
         Ok(Self {
-            tenant_id: context.tenant_id,
             space_id: context.space_id,
-            tenant_matches,
+            namespaces,
             space_ids,
             allowed_spaces,
             short_targets,
@@ -371,25 +406,20 @@ impl ExternalLinkResolver {
         target: &LinkTarget,
     ) -> anyhow::Result<TargetResolution> {
         match target {
-            LinkTarget::Entry(raw) => {
-                resolve_entry_in_db((state, tx, caller), context.space_id, raw).await
-            }
-            LinkTarget::Short(token) => {
-                let Some(row) = self.short_targets.get(token) else {
-                    return Ok(TargetResolution::Broken);
-                };
-                if row.space_id == context.space_id {
-                    Ok(TargetResolution::SameSpace(row.id))
-                } else {
-                    Ok(TargetResolution::OtherSpaceLive(row.id))
+            LinkTarget::Entry(raw) => resolve_entry_in_db((state, tx, caller), context, raw).await,
+            LinkTarget::Short(token) => Ok(match self.short_targets.get(token) {
+                None => TargetResolution::Broken,
+                Some(row) if row.space_id == context.space_id => {
+                    TargetResolution::SameSpace(row.id)
                 }
-            }
+                Some(_) => TargetResolution::OtherSpaceLive,
+            }),
             LinkTarget::Page {
                 namespace,
                 space,
                 rest,
             } => {
-                self.resolve_single_page((state, tx, caller), namespace, space, rest)
+                self.resolve_single_page((state, tx, caller), context, (namespace, space, rest))
                     .await
             }
         }
@@ -398,27 +428,30 @@ impl ExternalLinkResolver {
     async fn resolve_single_page(
         &self,
         (state, tx, caller): (&LibraryState, &DatabaseTransaction, &Caller),
-        namespace: &str,
-        space: &str,
-        rest: &[String],
+        context: &LinkContext,
+        (namespace, space, rest): (&str, &str, &[String]),
     ) -> anyhow::Result<TargetResolution> {
-        if !self.tenant_matches.get(namespace).copied().unwrap_or(false) {
-            return Ok(TargetResolution::Broken);
+        match self.namespaces.get(namespace).copied() {
+            Some(NamespaceMatch::Foreign) => return Ok(TargetResolution::ForeignNamespace),
+            Some(NamespaceMatch::Current) => {}
+            Some(NamespaceMatch::Unknown) | None => return Ok(TargetResolution::Broken),
         }
         let Some(&space_id) = self.space_ids.get(space) else {
             return Ok(TargetResolution::Broken);
         };
         if space_id == self.space_id {
-            return resolve_page_in_db((state, tx, caller), space_id, rest).await;
+            return resolve_page_in_db((state, tx, caller), context, rest).await;
         }
-        if !self.allowed_spaces.contains(&space_id) {
-            return Ok(TargetResolution::Broken);
-        }
-        let Some(index) = self.other_space_entries.get(&space_id) else {
+        let Some(index) = self
+            .allowed_spaces
+            .contains(&space_id)
+            .then(|| self.other_space_entries.get(&space_id))
+            .flatten()
+        else {
             return Ok(TargetResolution::Broken);
         };
         Ok(match resolve_page_segments(rest, index) {
-            Some(id) => TargetResolution::OtherSpaceLive(id),
+            Some(_) => TargetResolution::OtherSpaceLive,
             None => TargetResolution::Broken,
         })
     }
@@ -434,7 +467,7 @@ impl ExternalLinkResolver {
                 TargetResolution::Broken
             }
         } else if self.allowed_spaces.contains(&row.space_id) {
-            TargetResolution::OtherSpaceLive(row.id)
+            TargetResolution::OtherSpaceLive
         } else {
             TargetResolution::Broken
         }
@@ -447,28 +480,30 @@ impl ExternalLinkResolver {
         rest: &[String],
         local: &SpaceEntryIndex,
     ) -> TargetResolution {
-        let _ = self.tenant_id;
-        if !self.tenant_matches.get(namespace).copied().unwrap_or(false) {
-            return TargetResolution::Broken;
+        match self.namespaces.get(namespace).copied() {
+            Some(NamespaceMatch::Foreign) => return TargetResolution::ForeignNamespace,
+            Some(NamespaceMatch::Current) => {}
+            Some(NamespaceMatch::Unknown) | None => return TargetResolution::Broken,
         }
         let Some(&space_id) = self.space_ids.get(space) else {
             return TargetResolution::Broken;
         };
         if space_id == self.space_id {
-            return match resolve_page_segments(rest, local) {
-                Some(id) => TargetResolution::SameSpace(id),
-                None => TargetResolution::Broken,
-            };
+            return resolve_page_segments(rest, local)
+                .map_or(TargetResolution::Broken, TargetResolution::SameSpace);
         }
-        if !self.allowed_spaces.contains(&space_id) {
-            return TargetResolution::Broken;
-        }
-        let Some(index) = self.other_space_entries.get(&space_id) else {
+        let Some(index) = self
+            .allowed_spaces
+            .contains(&space_id)
+            .then(|| self.other_space_entries.get(&space_id))
+            .flatten()
+        else {
             return TargetResolution::Broken;
         };
-        match resolve_page_segments(rest, index) {
-            Some(id) => TargetResolution::OtherSpaceLive(id),
-            None => TargetResolution::Broken,
+        if resolve_page_segments(rest, index).is_some() {
+            TargetResolution::OtherSpaceLive
+        } else {
+            TargetResolution::Broken
         }
     }
 }
@@ -502,17 +537,18 @@ fn collect_external_refs(
     )
 }
 
-async fn resolve_tenant_matches(
+async fn resolve_namespace_matches(
     tx: &DatabaseTransaction,
     tenant_id: Uuid,
     namespaces: &[String],
-) -> anyhow::Result<HashMap<String, bool>> {
+) -> anyhow::Result<HashMap<String, NamespaceMatch>> {
     let tenant_text = tenant_id.to_string();
     let mut matches = HashMap::new();
     for name in namespaces {
         let matched = match resolve_tenant(tx, name).await {
-            Ok(tenant) => tenant.id == tenant_text,
-            Err(_) => false,
+            Ok(tenant) if tenant.id == tenant_text => NamespaceMatch::Current,
+            Ok(_) => NamespaceMatch::Foreign,
+            Err(_) => NamespaceMatch::Unknown,
         };
         matches.insert(name.clone(), matched);
     }
@@ -527,7 +563,7 @@ async fn resolve_space_ids(
     let mut ids = HashMap::new();
     let mut slugs = Vec::new();
     for reference in space_refs {
-        if let Ok(id) = Uuid::parse_str(reference) {
+        if let Reference::Id(id) = Reference::parse(reference) {
             ids.insert(reference.clone(), id);
         } else {
             slugs.push(reference.clone());
@@ -584,6 +620,27 @@ async fn filter_readable_shorts(
         .collect())
 }
 
+async fn load_left_paths(
+    tx: &DatabaseTransaction,
+    tenant_id: Uuid,
+    space_ids: &[Uuid],
+) -> anyhow::Result<HashMap<Uuid, HashMap<String, Uuid>>> {
+    let rows = KnowledgeVersionRepository::builder()
+        .connection(tx)
+        .build()
+        .left_paths_in_spaces(tenant_id, space_ids)
+        .await?;
+    let mut grouped: HashMap<Uuid, HashMap<String, Uuid>> = HashMap::new();
+    for (space_id, path_key, knowledge_id) in rows {
+        grouped
+            .entry(space_id)
+            .or_default()
+            .entry(path_key)
+            .or_insert(knowledge_id);
+    }
+    Ok(grouped)
+}
+
 async fn load_other_spaces(
     (state, tx, caller): (&LibraryState, &DatabaseTransaction, &Caller),
     tenant_id: Uuid,
@@ -599,13 +656,23 @@ async fn load_other_spaces(
         .live_in_spaces(tenant_id, &space_ids)
         .await?;
     let readable = readable_entries(state, tx, Some(caller), rows).await?;
+    let mut left_by_space = load_left_paths(tx, tenant_id, &space_ids).await?;
     let mut grouped: HashMap<Uuid, Vec<entry::Model>> = HashMap::new();
     for row in readable {
         grouped.entry(row.space_id).or_default().push(row);
     }
     Ok(grouped
         .into_iter()
-        .map(|(space_id, rows)| (space_id, SpaceEntryIndex::from_entries(&rows)))
+        .map(|(space_id, rows)| {
+            let live_ids: HashSet<Uuid> = rows.iter().map(|row| row.id).collect();
+            let left = left_by_space
+                .remove(&space_id)
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|(_, id)| live_ids.contains(id))
+                .collect();
+            (space_id, SpaceEntryIndex::from_entries(&rows, left))
+        })
         .collect())
 }
 
@@ -638,17 +705,17 @@ fn resolve_page_segments(rest: &[String], index: &SpaceEntryIndex) -> Option<Uui
 
 async fn resolve_entry_in_db(
     (state, tx, caller): (&LibraryState, &DatabaseTransaction, &Caller),
-    space_id: Uuid,
+    context: &LinkContext,
     raw: &str,
 ) -> anyhow::Result<TargetResolution> {
     let Some(decoded) = decode_percent(raw) else {
         return Ok(TargetResolution::Broken);
     };
-    if let Some(id) = lookup_readable_ref((state, tx, caller), space_id, &decoded).await? {
+    if let Some(id) = lookup_readable_ref((state, tx, caller), context, &decoded).await? {
         return Ok(TargetResolution::SameSpace(id));
     }
     if let Some(trimmed) = strip_entry_suffix(&decoded)
-        && let Some(id) = lookup_readable_ref((state, tx, caller), space_id, trimmed).await?
+        && let Some(id) = lookup_readable_ref((state, tx, caller), context, trimmed).await?
     {
         return Ok(TargetResolution::SameSpace(id));
     }
@@ -657,17 +724,17 @@ async fn resolve_entry_in_db(
 
 async fn resolve_page_in_db(
     (state, tx, caller): (&LibraryState, &DatabaseTransaction, &Caller),
-    space_id: Uuid,
+    context: &LinkContext,
     rest: &[String],
 ) -> anyhow::Result<TargetResolution> {
     let joined = rest.join("/");
-    if let Some(id) = lookup_readable_ref((state, tx, caller), space_id, &joined).await? {
+    if let Some(id) = lookup_readable_ref((state, tx, caller), context, &joined).await? {
         return Ok(TargetResolution::SameSpace(id));
     }
     if rest.len() > 1 && rest.last().is_some_and(|segment| segment == "history") {
         let without_history = rest[..rest.len() - 1].join("/");
         if let Some(id) =
-            lookup_readable_ref((state, tx, caller), space_id, &without_history).await?
+            lookup_readable_ref((state, tx, caller), context, &without_history).await?
         {
             return Ok(TargetResolution::SameSpace(id));
         }
@@ -677,19 +744,22 @@ async fn resolve_page_in_db(
 
 async fn lookup_readable_ref(
     (state, tx, caller): (&LibraryState, &DatabaseTransaction, &Caller),
-    space_id: Uuid,
+    context: &LinkContext,
     reference: &str,
 ) -> anyhow::Result<Option<Uuid>> {
     let Ok(target) = KnowledgeTarget::from_reference(reference.to_owned()) else {
         return Ok(None);
     };
-    let found = KnowledgeRepository::builder()
-        .connection(tx)
-        .build()
-        .target(&space_id.to_string(), &target, false)
-        .await?;
-    let Some(row) = found.filter(|row| row.latest_version.is_some() && row.deleted_at.is_none())
-    else {
+    let repo = KnowledgeRepository::builder().connection(tx).build();
+    let Some(row) = readable_entry(
+        &repo,
+        &context.tenant_id.to_string(),
+        &context.space_id.to_string(),
+        &target,
+        caller,
+    )
+    .await?
+    .filter(|row| row.latest_version.is_some() && row.deleted_at.is_none()) else {
         return Ok(None);
     };
     let readable = readable_entries(state, tx, Some(caller), vec![row]).await?;

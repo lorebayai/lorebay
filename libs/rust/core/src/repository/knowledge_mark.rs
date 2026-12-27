@@ -69,10 +69,12 @@ impl<C: ConnectionTrait> KnowledgeMarkRepository<'_, C> {
     pub async fn outcomes_for_run(
         &self,
         tenant_id: Uuid,
+        space_id: Uuid,
         run_id: Uuid,
     ) -> Result<Vec<outcome::Model>, DbErr> {
         outcome::Entity::find()
             .filter(outcome::Column::TenantId.eq(tenant_id))
+            .filter(outcome::Column::SpaceId.eq(space_id))
             .filter(outcome::Column::RunId.eq(run_id))
             .order_by_asc(outcome::Column::Position)
             .all(self.connection)

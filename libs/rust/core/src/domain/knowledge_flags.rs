@@ -111,29 +111,14 @@ pub(super) fn review_passed(
 
 /// Builds every flag raised by `inputs` in severity order.
 pub(super) fn derive_flags(inputs: FlagInputs, role: SpaceRole) -> Vec<KnowledgeFlag> {
-    let mut flags = Vec::new();
-    if inputs.open_proposals > 0 {
-        flags.push(counted_flag(
-            KnowledgeFlagCode::ChangeWaiting,
-            inputs.open_proposals,
-        ));
-    }
-    if inputs.broken_links > 0 {
-        flags.push(counted_flag(
-            KnowledgeFlagCode::BrokenLink,
-            inputs.broken_links,
-        ));
-    }
-    if let Some(date) = inputs.review_date_passed {
-        flags.push(review_date_flag(date));
-    }
+    let mut flags = derive_entry_flags(inputs);
     if !inputs.second_party_reviewed
         && KnowledgeFlagCode::ChangedSinceMarkedUpToDate.visible_to(role)
     {
-        flags.push(plain_flag(KnowledgeFlagCode::ChangedSinceMarkedUpToDate));
+        flags.push(plain_flag(PlainFlag::ChangedSinceMarkedUpToDate));
     }
     if inputs.nested && inputs.inbound_links == 0 && KnowledgeFlagCode::Orphaned.visible_to(role) {
-        flags.push(plain_flag(KnowledgeFlagCode::Orphaned));
+        flags.push(plain_flag(PlainFlag::Orphaned));
     }
     flags
 }
@@ -143,20 +128,27 @@ pub(super) fn derive_entry_flags(inputs: FlagInputs) -> Vec<KnowledgeFlag> {
     let mut flags = Vec::new();
     if inputs.open_proposals > 0 {
         flags.push(counted_flag(
-            KnowledgeFlagCode::ChangeWaiting,
+            CountedFlag::ChangeWaiting,
             inputs.open_proposals,
         ));
     }
     if inputs.broken_links > 0 {
-        flags.push(counted_flag(
-            KnowledgeFlagCode::BrokenLink,
-            inputs.broken_links,
-        ));
+        flags.push(counted_flag(CountedFlag::BrokenLink, inputs.broken_links));
     }
     if let Some(date) = inputs.review_date_passed {
         flags.push(review_date_flag(date));
     }
     flags
+}
+
+enum CountedFlag {
+    BrokenLink,
+    ChangeWaiting,
+}
+
+enum PlainFlag {
+    ChangedSinceMarkedUpToDate,
+    Orphaned,
 }
 
 fn review_date_flag(date: NaiveDate) -> KnowledgeFlag {
@@ -173,38 +165,40 @@ fn review_date_flag(date: NaiveDate) -> KnowledgeFlag {
     }
 }
 
-fn counted_flag(code: KnowledgeFlagCode, count: u64) -> KnowledgeFlag {
+fn counted_flag(kind: CountedFlag, count: u64) -> KnowledgeFlag {
     let value = Value::Count(i64::try_from(count).unwrap_or(i64::MAX));
-    let label = match code {
-        KnowledgeFlagCode::ChangeWaiting => {
-            message!(messages, "knowledge-flag-change-waiting", count = value)
-        }
-        KnowledgeFlagCode::BrokenLink => {
-            message!(messages, "knowledge-flag-broken-link", count = value)
-        }
-        _ => unreachable!("only change_waiting and broken_link carry a count"),
-    }
-    .english();
+    let (flag, label) = match kind {
+        CountedFlag::ChangeWaiting => (
+            KnowledgeFlagCode::ChangeWaiting,
+            message!(messages, "knowledge-flag-change-waiting", count = value),
+        ),
+        CountedFlag::BrokenLink => (
+            KnowledgeFlagCode::BrokenLink,
+            message!(messages, "knowledge-flag-broken-link", count = value),
+        ),
+    };
     KnowledgeFlag {
-        flag: code,
+        flag,
         count: Some(count),
-        label,
+        label: label.english(),
     }
 }
 
-fn plain_flag(code: KnowledgeFlagCode) -> KnowledgeFlag {
-    let label = match code {
-        KnowledgeFlagCode::ChangedSinceMarkedUpToDate => {
-            message!(messages, "knowledge-flag-changed-since-marked-up-to-date")
-        }
-        KnowledgeFlagCode::Orphaned => message!(messages, "knowledge-flag-orphaned"),
-        _ => unreachable!("unexpected plain flag"),
-    }
-    .english();
+fn plain_flag(kind: PlainFlag) -> KnowledgeFlag {
+    let (flag, label) = match kind {
+        PlainFlag::ChangedSinceMarkedUpToDate => (
+            KnowledgeFlagCode::ChangedSinceMarkedUpToDate,
+            message!(messages, "knowledge-flag-changed-since-marked-up-to-date"),
+        ),
+        PlainFlag::Orphaned => (
+            KnowledgeFlagCode::Orphaned,
+            message!(messages, "knowledge-flag-orphaned"),
+        ),
+    };
     KnowledgeFlag {
-        flag: code,
+        flag,
         count: None,
-        label,
+        label: label.english(),
     }
 }
 
