@@ -4,7 +4,7 @@ use sea_orm::sea_query::{
 };
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
-    PaginatorTrait, QueryFilter, QueryOrder, QuerySelect,
+    PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Select,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -277,14 +277,28 @@ impl<C: ConnectionTrait> GoalRepository<'_, C> {
         spaces: &[Uuid],
         people: &[Uuid],
     ) -> Result<Vec<Model>, DbErr> {
-        let mut query = Entity::find()
-            .filter(Column::SpaceId.is_in(spaces.iter().copied()))
-            .filter(Column::OwnerPersonId.is_in(people.iter().copied()))
-            .order_by_asc(Column::Id);
+        let mut query = self.owned_in_spaces_query(spaces, people);
         if self.connection.get_database_backend() == DbBackend::Postgres {
             query = query.lock(LockType::NoKeyUpdate);
         }
         query.all(self.connection).await
+    }
+
+    pub async fn owned_in_spaces_read(
+        &self,
+        spaces: &[Uuid],
+        people: &[Uuid],
+    ) -> Result<Vec<Model>, DbErr> {
+        self.owned_in_spaces_query(spaces, people)
+            .all(self.connection)
+            .await
+    }
+
+    fn owned_in_spaces_query(&self, spaces: &[Uuid], people: &[Uuid]) -> Select<Entity> {
+        Entity::find()
+            .filter(Column::SpaceId.is_in(spaces.iter().copied()))
+            .filter(Column::OwnerPersonId.is_in(people.iter().copied()))
+            .order_by_asc(Column::Id)
     }
 
     pub async fn pass_owner(

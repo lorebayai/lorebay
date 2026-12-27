@@ -13,6 +13,7 @@ import styles from "./agent-mark.module.css";
 
 export type AgentMarkProps = Omit<PartProps<"span">, "children"> & {
   name: string;
+  bareName?: string;
   letter?: string;
   tone?: Exclude<TileProps["tone"], "inverse">;
   /** Gives a stopped agent a sunken tile, outline ring, and muted ink. Overrides the tile tint. */
@@ -38,6 +39,7 @@ export type AgentMarkProps = Omit<PartProps<"span">, "children"> & {
 
 export function AgentMark({
   name,
+  bareName = name,
   letter,
   tone,
   muted,
@@ -76,7 +78,7 @@ export function AgentMark({
           <>
             <Tile
               className={styles.tile}
-              letter={letter ?? Array.from(name.trim())[0] ?? ""}
+              letter={letter ?? Array.from(bareName.trim())[0] ?? ""}
               tone={tone}
               size={header ? "md" : "sm"}
             />
@@ -93,7 +95,7 @@ export function AgentMark({
                   <HarnessLogo
                     harness={harness}
                     provenance={provenance}
-                    namedBy={name}
+                    namedBy={bareName}
                     presentation={
                       header ? "named" : nested || picker ? "nested" : "icon"
                     }

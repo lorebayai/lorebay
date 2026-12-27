@@ -9,7 +9,7 @@ use lorebay_core::{
     list_feed,
 };
 use lorebay_http::{CALLER_BROWSER_ONLY, malformed};
-use lorebay_messages::message;
+use lorebay_messages::{Value as MessageValue, message};
 use lorebay_problem::ProblemDocument;
 use serde::de::{MapAccess, Visitor};
 use serde::{Deserialize, Deserializer};
@@ -49,7 +49,7 @@ impl<'de> Deserialize<'de> for CatchUpQuery {
 }
 
 impl CatchUpQuery {
-    fn feed(mut self) -> Result<(FeedFilters, FeedPosition), ApiProblem> {
+    fn feed(mut self, filter_ids: usize) -> Result<(FeedFilters, FeedPosition), ApiProblem> {
         if self
             .fields
             .iter()
@@ -70,11 +70,16 @@ impl CatchUpQuery {
             let cards = self.fields.remove("cards").unwrap_or_default();
             let mut ids = BTreeSet::new();
             for (index, card) in cards.iter().flat_map(|cards| cards.split(',')).enumerate() {
-                if index == 100 {
+                if index == filter_ids {
                     return Err(ApiProblem::invalid(
                         "cards",
                         "invalid",
-                        message!(messages, "web-api-validation-failed-feed-cards"),
+                        message!(
+                            messages,
+                            "web-api-validation-failed-feed-cards",
+                            max =
+                                MessageValue::Count(i64::try_from(filter_ids).unwrap_or(i64::MAX))
+                        ),
                     ));
                 }
                 ids.insert(card.parse().map_err(|_| malformed())?);
@@ -227,7 +232,7 @@ pub(crate) async fn list<S: WebApiState>(
     ApiPath(namespace): ApiPath<String>,
     ApiQuery(query): ApiQuery<CatchUpQuery>,
 ) -> Result<Json<FeedPage>, ApiProblem> {
-    let (filters, position) = query.feed()?;
+    let (filters, position) = query.feed(state.library().settings().core.filter_ids)?;
     list_feed(state.library(), &caller, &namespace, filters, position)
         .await
         .map(Json)

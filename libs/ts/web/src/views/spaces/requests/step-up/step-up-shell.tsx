@@ -65,6 +65,7 @@ export function StepUpShell({
             kind: "agent" as const,
             name: model.asker.name,
             sponsor: model.asker.sponsorName,
+            bareName: model.asker.bareName,
             harness: model.asker.harness,
             tone: model.asker.tone,
           }
@@ -134,7 +135,6 @@ export function StepUpShell({
         openingLine={openingLine}
         navigation={navigation}
         words={{
-          forPerson: (name) => t("web.stepUp.forPerson", { name }),
           openedFrom: (from) => t("web.stepUp.openedFrom", { from }),
         }}
       />

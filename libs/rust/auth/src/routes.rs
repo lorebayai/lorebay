@@ -266,7 +266,7 @@ mod bot_checks;
 mod cli_steps;
 mod device_sign_in;
 mod openapi;
-mod people;
+pub(crate) mod people;
 mod person_sign_in;
 mod recovery_links;
 mod server_accounts;
@@ -278,6 +278,7 @@ mod username;
 mod users;
 
 /// Internal sign-up POST, gated by sign-in for setup links and by sign-up otherwise.
+/// Kept separate from `delete_account_route` so Hosts merging only account creation stay unchanged.
 pub fn create_account_route<S>() -> MethodRouter<S>
 where
     AuthState: FromRef<S>,

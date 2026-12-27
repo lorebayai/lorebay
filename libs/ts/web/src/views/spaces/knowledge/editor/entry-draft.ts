@@ -1,6 +1,7 @@
 import type { DatePickerProps } from "@lorebay/ui/date-picker";
 import type { Formats } from "@lorebay/ui/format";
 import type { Translate } from "@lorebay/ui/messages";
+import { viewStateKey } from "../../../../shell/route-navigation";
 import type { Entry } from "../library/model";
 
 export type Draft = Pick<Entry, "name" | "summary" | "body" | "rule"> & {
@@ -172,6 +173,68 @@ export function draftChanges(draft: Draft, base: Draft) {
         : draft.folder !== base.folder,
     rule: Boolean(draft.rule) !== Boolean(base.rule),
   };
+}
+
+export type KnowledgeDraftTarget =
+  | { mode: "landing" | "folder"; path: readonly string[] }
+  | {
+      mode: "entry";
+      path: readonly string[];
+      entry: Pick<Entry, "id" | "removed" | "proposed">;
+      version?: number;
+    }
+  | {
+      mode: "history";
+      path: readonly string[];
+      entry: Pick<Entry, "id">;
+      selected: number;
+    };
+
+export type RemoveTarget = { entryId: string; version: number };
+
+/** Keeps the previously shown entry while an editor is open and another record takes its path. */
+export function resolveKeptKnowledge<T extends KnowledgeDraftTarget>(
+  held: T | undefined,
+  resolved: T | undefined,
+  editorOpen: boolean,
+) {
+  const replaced =
+    editorOpen &&
+    held?.mode === "entry" &&
+    resolved !== undefined &&
+    (resolved.mode !== "entry" || resolved.entry.id !== held.entry.id);
+  const shown = replaced ? held : (resolved ?? held);
+  const gone = !resolved || replaced;
+  const routeKey = shown
+    ? viewStateKey(
+        shown.mode,
+        shown.path.join("/").toLowerCase(),
+        shown.mode === "entry" || shown.mode === "history"
+          ? shown.entry.id
+          : null,
+        shown.mode === "history" ? shown.selected : null,
+      )
+    : undefined;
+  return { replaced, shown, gone, routeKey };
+}
+
+/** True only while the open Remove dialog still points at the exact entry and version it opened with. */
+export function removeTargetMatches(
+  target: RemoveTarget | undefined,
+  resolved: KnowledgeDraftTarget,
+  gone: boolean,
+  canEditHere: boolean,
+): boolean {
+  return (
+    target !== undefined &&
+    !gone &&
+    canEditHere &&
+    resolved.mode === "entry" &&
+    !resolved.entry.removed &&
+    !resolved.entry.proposed &&
+    resolved.entry.id === target.entryId &&
+    (resolved.version ?? 1) === target.version
+  );
 }
 
 /** Moves a draft onto the newer version, keeping the person's own changes if `keep`. */

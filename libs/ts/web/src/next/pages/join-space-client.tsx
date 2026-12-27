@@ -16,10 +16,14 @@ export function JoinSpaceClient({
   namespace,
   space,
   linked,
+  frame = "shell",
+  reload = false,
 }: {
   namespace: string;
   space: DirectorySpace;
   linked: boolean;
+  frame?: "shell" | "standalone";
+  reload?: boolean;
 }) {
   const t = useTranslations();
   const router = useRouter();
@@ -44,6 +48,10 @@ export function JoinSpaceClient({
             name: `\u2068${space.name}\u2069`,
           }),
         );
+        if (reload) {
+          window.location.reload();
+          return;
+        }
         startTransition(() => {
           router.refresh();
         });
@@ -72,6 +80,7 @@ export function JoinSpaceClient({
     <JoinSpaceView
       space={space}
       linked={linked}
+      frame={frame}
       outcome={outcome}
       phone={phone}
       onJoin={() => {

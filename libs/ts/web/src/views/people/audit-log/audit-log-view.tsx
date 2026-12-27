@@ -43,7 +43,6 @@ import {
 import {
   auditActor,
   auditActorText,
-  personName,
   type AuditActorRecord,
   auditChoices,
   auditDate,
@@ -60,6 +59,7 @@ import styles from "./audit-log-view.module.css";
 export interface AuditLogViewProps
   extends PeopleNavigation, Pick<RouteNavigation, "permissions" | "spaces"> {
   namespace: PeopleNamespace;
+  reader?: string;
   phone?: boolean;
   /** The authorized page and aggregate after the caller applies filters and then the cursor. */
   events: readonly AuditEvent[];
@@ -98,16 +98,18 @@ function filterChoices(
 
 function EventTarget({
   target,
+  reader,
   base,
   navigation,
 }: {
   target: AuditTarget;
+  reader?: string;
   base: string;
   navigation: RouteNavigation;
 }) {
   const href = allowedRouteHref(base, navigation, target.href);
   const t = useTranslations();
-  const words = auditTarget(t, target);
+  const words = auditTarget(t, target, reader);
   if (!href)
     return target.kind === "object" && target.harness ? (
       <>
@@ -133,35 +135,32 @@ function EventTarget({
 
 function EventActor({
   actor,
+  reader,
   children,
 }: {
   actor: AuditActorRecord;
+  reader?: string;
   children: ReactNode;
 }) {
   const t = useTranslations();
-  const identity = auditActor(t, actor);
+  const identity = auditActor(t, actor, reader);
   const label =
-    actor.kind === "agent"
-      ? t.rich("web.audit.identity.sponsoredActor", {
-          sponsor: personName(t, actor.agent.sponsor),
-          agent: () => (
-            <>
-              <bdi>{identity.name}</bdi>
-              {identity.harness && (
-                <>
-                  {" "}
-                  <HarnessLogo
-                    harness={identity.harness}
-                    namedBy={identity.name}
-                  />
-                </>
-              )}
-            </>
-          ),
-        })
-      : actor.kind === "token"
-        ? auditActorText(t, actor)
-        : undefined;
+    actor.kind === "agent" ? (
+      <>
+        <bdi>{identity.name}</bdi>
+        {identity.harness && (
+          <>
+            {" "}
+            <HarnessLogo
+              harness={identity.harness}
+              namedBy={actor.agent.name}
+            />
+          </>
+        )}
+      </>
+    ) : actor.kind === "token" ? (
+      auditActorText(t, actor)
+    ) : undefined;
 
   return (
     <AuditActor actor={identity} label={label}>
@@ -256,6 +255,7 @@ export function AuditLogPager({
 
 export function AuditLogView({
   namespace,
+  reader,
   phone,
   events,
   hidden,
@@ -510,13 +510,14 @@ export function AuditLogView({
               <time dateTime={event.occurred_at}>
                 {auditDate(t, event.occurred_at, today, format)}
               </time>
-              <EventActor actor={event.actor}>
+              <EventActor actor={event.actor} reader={reader}>
                 {`\u00a0· ${peopleText(t, event.action)}`}
                 {event.target && (
                   <>
                     {"\u00a0· "}
                     <EventTarget
                       target={event.target}
+                      reader={reader}
                       base={webBase ?? frameBase}
                       navigation={{ ...navigation, namespace: namespace.slug }}
                     />

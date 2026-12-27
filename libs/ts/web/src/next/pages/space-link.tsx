@@ -26,8 +26,8 @@ async function SpaceLinkPage({
     if (access.kind === "notice") return access;
     const { token } = await params;
     const { slug: namespace } = await pageNamespace();
-    const link = await call(getLink, { namespace, token });
-    if (link.kind !== "space") notFound();
+    const link = await call(getLink, { namespace, token, expect: "s" });
+    if (link.kind !== "space" || link.join_offer) notFound();
     const space = await readSpaceAddress(
       link.namespace.slug,
       link.space.id,

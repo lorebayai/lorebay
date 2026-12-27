@@ -32,6 +32,17 @@ export const LinkedPhone: Story = {
   globals: onPhone,
 };
 
+export const RequestLink: Story = {
+  name: "A request link",
+  args: { state: "request-link" },
+};
+
+export const RequestLinkPhone: Story = {
+  name: "A request link on a phone",
+  args: { state: "request-link", phone: true },
+  globals: onPhone,
+};
+
 export const Joining: Story = { name: "Joining", args: { state: "joining" } };
 
 export const JoiningPhone: Story = {

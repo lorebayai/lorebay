@@ -1,5 +1,6 @@
 "use client";
 
+import { agentName } from "../../agent-name";
 import { useLocale, useTranslations } from "#translator";
 import type { FilterField, FilterOption } from "@lorebay/ui/filter-bar";
 import { useParams, useRouter } from "next/navigation";
@@ -126,20 +127,6 @@ function withChosen(
     : options;
 }
 
-function taskAgentLabel(
-  t: Translate,
-  name: string,
-  sponsor: { id: string; name: string } | undefined,
-  readerId: string | undefined,
-) {
-  return sponsor?.name && sponsor.id !== readerId
-    ? t("web.tasks.listFilters.agentFor", {
-        agent: name,
-        sponsor: sponsor.name,
-      })
-    : name;
-}
-
 function taskFilters(
   t: Translate,
   rows: readonly TaskSummary[],
@@ -151,10 +138,12 @@ function taskFilters(
     string,
     { name: string; sponsor?: { id: string; name: string } }
   >();
-  for (const { agent_id, agent_name, agent_sponsor } of rows) {
-    if (agent_id && agent_name) {
-      agents.set(agent_id, { name: agent_name, sponsor: agent_sponsor });
-    }
+  for (const {
+    agent_id: id,
+    agent_name: name,
+    agent_sponsor: sponsor,
+  } of rows) {
+    if (id && name) agents.set(id, { name, sponsor });
   }
   return [
     {
@@ -164,7 +153,7 @@ function taskFilters(
       options: withChosen(
         Array.from(agents, ([value, { name, sponsor }]) => ({
           value,
-          label: taskAgentLabel(t, name, sponsor, readerId),
+          label: agentName(t, name, sponsor, readerId),
         })),
         query.agent,
       ),
@@ -353,13 +342,15 @@ export function TasksClient({
   const fresh = new Set(unopened.map(({ task_id }) => task_id));
   const tasks = [
     ...unopened.map((summary) => ({
-      ...taskRow(locale, summary, scene.spaceId, now),
+      ...taskRow(locale, summary, scene.spaceId, now, t, readerId),
       unopened: true,
       pastDone: summary.group === null,
     })),
     ...rows
       .filter(({ task_id }) => !fresh.has(task_id))
-      .map((summary) => taskRow(locale, summary, scene.spaceId, now)),
+      .map((summary) =>
+        taskRow(locale, summary, scene.spaceId, now, t, readerId),
+      ),
   ];
   const inboxBase = moreUnopened && basedRouteHref(webBase, "inbox");
   const inbox = inboxBase

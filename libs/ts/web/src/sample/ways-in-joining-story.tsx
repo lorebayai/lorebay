@@ -12,10 +12,9 @@ import {
   connectorFixture,
   connectorStates,
   consentFixture,
+  consentNamespaces,
   consentStates,
   consentTools,
-  waysInFixture,
-  waysInNamespaces,
 } from "./ways-in";
 import styles from "./ways-in-joining-story.module.css";
 
@@ -51,7 +50,12 @@ function consentData(state: ConsentStoryState) {
       state === "short" ? consentFixture.short : consentFixture.worst;
     return {
       tool: { ...consentTools.cursor, name: data.tool, terms: undefined },
-      org: { ...consentFixture.org, name: data.org, initial: data.initial },
+      org: {
+        ...consentFixture.org,
+        name: data.org,
+        initial: data.initial,
+        address: data.address,
+      },
       request: { kind: "connect", person: data.person } as const,
     };
   }
@@ -167,13 +171,12 @@ function ConsentFlow({ state, outcome }: ConsentStoryProps) {
   }
 
   const choosingNamespace = state === "choose-org";
-  const options = waysInNamespaces(waysInFixture.demo);
+  const options = consentNamespaces;
   const selectedOrg = options.find(({ id }) => id === namespace);
   const shownOrg = choosingNamespace
     ? selectedOrg && {
-        name: selectedOrg.name,
+        ...selectedOrg,
         initial: selectedOrg.letter,
-        tone: selectedOrg.tone,
       }
     : org;
   const prompt = {

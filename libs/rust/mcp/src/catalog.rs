@@ -9,8 +9,8 @@ use lorebay_core::{
     AGENT_FILE_NAME_MAX_BYTES, AGENT_FILE_SUMMARY_MAX_CHARACTERS,
     CHECKPOINT_HEADLINE_MAX_CHARACTERS, CHECKPOINT_MAX_CHARACTERS, CallOperation, CallTarget,
     FileSettings, KEYWORD_MAX_CHARACTERS, LINK_ADDRESS_MAX_BYTES, LibrarySettings,
-    MAX_PEOPLE_FILTER_IDS, RESULT_HEADLINE_MAX_CHARACTERS, TASK_NOTE_MAX_CHARACTERS,
-    TASK_REASON_MAX_CHARACTERS, TITLE_MAX_CHARACTERS, TargetKind, TaskGroup, WriteOperation,
+    RESULT_HEADLINE_MAX_CHARACTERS, TASK_NOTE_MAX_CHARACTERS, TASK_REASON_MAX_CHARACTERS,
+    TITLE_MAX_CHARACTERS, TargetKind, TaskGroup, WriteOperation,
 };
 use lorebay_http::PageSizes;
 use lorebay_messages::{Locale, Value as MessageValue};
@@ -393,7 +393,7 @@ fn unsized_tools(settings: &LibrarySettings) -> Vec<(ToolName, Tool)> {
         list_spaces(),
         get_space(),
         list_members(),
-        list_people(),
+        list_people(settings.core.filter_ids),
         knowledge::ask_approval(),
         knowledge::ask_question(),
         knowledge::offer_task(),
@@ -600,7 +600,7 @@ fn tool(
     (name, definition)
 }
 
-fn list_people() -> (ToolName, Tool) {
+fn list_people(filter_ids: usize) -> (ToolName, Tool) {
     tool(
         ToolName::ListPeople,
         "List people in this namespace with display names, usernames, org roles, join and departure times, and live sponsored-agent counts. A space_role_cap is the highest space role a person can have; it is given to org admins' agents, and to others who send space_id for a space their person may add people to. A person's grants, reach and takes_ownerless, are given to org admins' agents only. Find by display name, never email. Filter by role or person_id, include former people with former, and order by name or role. Follow next_cursor with cursor and the same filters and sort to read the next page; total counts all matches.",
@@ -608,7 +608,7 @@ fn list_people() -> (ToolName, Tool) {
             "former": {"type":"boolean", "default":false},
             "find": {"type":"string", "description":"Find people by display name, never email address."},
             "role": {"type":"string", "enum":["admin", "member"]},
-            "person_id": {"type":"array", "items":{"type":"string", "format":"uuid"}, "minItems":1, "maxItems":MAX_PEOPLE_FILTER_IDS, "description":"Filter to 1 to 100 canonical lowercase hyphenated person UUIDs."},
+            "person_id": {"type":"array", "items":{"type":"string", "format":"uuid"}, "minItems":1, "maxItems":filter_ids, "description":format!("Filter to 1 to {filter_ids} canonical lowercase hyphenated person UUIDs.")},
             "sort": {"type":"string", "enum":["name", "role"], "default":"name"},
             "space_id": {"type":"string", "description":"A space ID from list_spaces, to get space_role_cap where your person may add people to it."}
         })),

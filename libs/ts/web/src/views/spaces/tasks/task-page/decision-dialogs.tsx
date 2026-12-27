@@ -69,6 +69,7 @@ export function CancelTaskDialog({
   harness,
   sponsor,
   sponsorIsViewer,
+  personIsAgentSponsor,
   pending = false,
   error,
   refused = false,
@@ -82,6 +83,7 @@ export function CancelTaskDialog({
   harness?: string;
   sponsor: string;
   sponsorIsViewer: boolean;
+  personIsAgentSponsor?: boolean;
   pending?: boolean;
   error?: string;
   /** Set once the server says the task can't be canceled, so a repeat can't help. */
@@ -132,18 +134,22 @@ export function CancelTaskDialog({
       description={
         <span className={css.cancelDescription}>
           <span className={css.people}>
-            {t.rich("web.tasks.cancelTask.actor", {
-              agent: () => (
-                <bdi>
-                  <Who name={agent} size="sm" harness={harness} />
-                </bdi>
-              ),
-              sponsor: () => (
-                <bdi>
-                  <Who name={sponsor} size="sm" />
-                </bdi>
-              ),
-            })}
+            {personIsAgentSponsor ? (
+              <Who name={agent} size="sm" harness={harness} />
+            ) : (
+              t.rich("web.tasks.cancelTask.actor", {
+                agent: () => (
+                  <bdi>
+                    <Who name={agent} size="sm" harness={harness} />
+                  </bdi>
+                ),
+                sponsor: () => (
+                  <bdi>
+                    <Who name={sponsor} size="sm" />
+                  </bdi>
+                ),
+              })
+            )}
           </span>
           <span>{consequence}</span>
         </span>

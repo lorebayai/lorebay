@@ -52,6 +52,7 @@ import {
   uniqueAgentRows,
   type AgentRosterPage,
 } from "../roster-page";
+import { useBlockedTaskLabel } from "../my-agents/agent-status-task";
 import {
   agentRegistryStatus,
   matchingRegistryAgents,
@@ -451,6 +452,7 @@ function RegistrySpaces({
 function RegistryRow({
   agent,
   detail,
+  navigation,
   viewerId,
   asOf,
   id,
@@ -463,6 +465,7 @@ function RegistryRow({
   agent: RegistryAgentRecord;
   called: string;
   detail?: RegistryStatusDetail;
+  navigation: RouteNavigation;
   viewerId: string;
   asOf: number;
   id: string;
@@ -472,6 +475,7 @@ function RegistryRow({
   phone: boolean;
 }) {
   const t = useTranslations();
+  const blocked = useBlockedTaskLabel(detail?.blockingTask, navigation);
   const format = useFormats();
   const { disconnected, spaces, private_spaces } = agent;
   const lastSeen = registryLastSeenInfo(agent, asOf);
@@ -540,30 +544,30 @@ function RegistryRow({
           <RegistryAgentStatus
             state={registryStatus(agent)}
             status={
-              disconnected ? (
-                t("web.agents.registry.disconnected", {
-                  actor:
-                    disconnected.by === viewerId
-                      ? "you"
-                      : disconnected.actor.kind,
-                  name:
-                    disconnected.actor.kind === "person"
-                      ? `\u2068${disconnected.actor.name}\u2069`
-                      : "",
-                  brand: t("brand"),
-                  hasDate: date ? "yes" : "no",
-                  date: date ?? "",
-                })
-              ) : agent.status === "idle" && !placed ? (
-                t("web.agents.registry.idleNoSpace")
-              ) : (
-                <StatusLabel
-                  object={object}
-                  state={state}
-                  who={detail?.who}
-                  since={since}
-                />
-              )
+              disconnected
+                ? t("web.agents.registry.disconnected", {
+                    actor:
+                      disconnected.by === viewerId
+                        ? "you"
+                        : disconnected.actor.kind,
+                    name:
+                      disconnected.actor.kind === "person"
+                        ? `\u2068${disconnected.actor.name}\u2069`
+                        : "",
+                    brand: t("brand"),
+                    hasDate: date ? "yes" : "no",
+                    date: date ?? "",
+                  })
+                : agent.status === "idle" && !placed
+                  ? t("web.agents.registry.idleNoSpace")
+                  : (blocked ?? (
+                      <StatusLabel
+                        object={object}
+                        state={state}
+                        who={detail?.who}
+                        since={since}
+                      />
+                    ))
             }
           />
         }
@@ -993,6 +997,7 @@ function RegistryScope({
                         : agent.name
                     }
                     detail={statusDetails?.[agent.id]}
+                    navigation={navigation}
                     viewerId={viewerId}
                     asOf={asOf}
                     selected={selected.some(({ id }) => id === agent.id)}

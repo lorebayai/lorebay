@@ -53,13 +53,14 @@ export type Task = {
   reason: string;
   agent: string;
   agentId?: string;
+  personId?: string;
   sponsor: string;
   group: TaskGroup;
   status: TaskStatus;
   goal?: string;
   goalId?: string;
   href?: string;
-  agentInfo?: { harness?: string; tint?: 1 | 2 | 3 };
+  agentInfo?: { harness?: string; tint?: 1 | 2 | 3; bareName?: string };
   mayReview?: boolean;
   mayAccept?: boolean;
   goalLabel?: string;
@@ -145,4 +146,10 @@ export function resultKind(
   if (file?.endsWith(".xlsx")) return "sheet";
   if (file?.endsWith(".pptx")) return "deck";
   return "document";
+}
+
+export function taskActorKey(task: Task): string {
+  if (task.agentId) return `agent:${task.agentId}`;
+  if (task.personId) return `person:${task.personId}`;
+  return task.agent;
 }

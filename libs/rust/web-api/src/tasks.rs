@@ -22,10 +22,10 @@ use lorebay_core::{
     TaskFailure, TaskFailureInput, TaskFailureSource, TaskFilters, TaskFinishInput, TaskFlag,
     TaskGoal, TaskGoalChange, TaskGroup, TaskGroupPage, TaskGroupQuery, TaskGroups, TaskHistory,
     TaskInclude, TaskIncludeRequest, TaskKeyword, TaskKnowledgeLink, TaskLink, TaskListPrompt,
-    TaskListPromptAgent, TaskNote, TaskOffer, TaskOutlineInput, TaskOutlineTextInput, TaskRead,
-    TaskReason, TaskResult, TaskResultDraft, TaskResultInput, TaskResultVersion, TaskReturnTag,
-    TaskReviewState, TaskState, TaskSummary, TaskTarget, TaskTextError, TaskTitle, TaskVerdict,
-    TaskVerdictOutcome, TaskVerdictPerson, TaskWaitingPerson, TaskWrite, TenantError,
+    TaskListPromptAgent, TaskNote, TaskOffer, TaskOffering, TaskOutlineInput, TaskOutlineTextInput,
+    TaskRead, TaskReason, TaskResult, TaskResultDraft, TaskResultInput, TaskResultVersion,
+    TaskReturnTag, TaskReviewState, TaskState, TaskSummary, TaskTarget, TaskTextError, TaskTitle,
+    TaskVerdict, TaskVerdictOutcome, TaskVerdictPerson, TaskWaitingPerson, TaskWrite, TenantError,
     TombstoneDeliverableRole, VerifiedActorKind, VerifiedAgentOutcome, VerifiedItem,
     VerifiedItemInput, VerifiedItemState, VerifiedOutcome, VerifyTaskInput, VerifyTaskResult,
     accept_task, add_checkpoint, cancel_task, change_task, claim_task, create_task, decline_task,
@@ -1165,6 +1165,22 @@ impl From<TaskOffer> for TaskOfferResponse {
     }
 }
 
+#[derive(Clone, Copy, Debug, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum TaskOfferingResponse {
+    ByAgent,
+    ByHand,
+}
+
+impl From<TaskOffering> for TaskOfferingResponse {
+    fn from(offering: TaskOffering) -> Self {
+        match offering {
+            TaskOffering::ByAgent => Self::ByAgent,
+            TaskOffering::ByHand => Self::ByHand,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, Deserialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
@@ -1185,6 +1201,10 @@ pub(crate) struct TaskResponse {
     hears_next_chat: Option<bool>,
     #[schema(required = true)]
     offer: Option<RequestRead<TaskOfferResponse>>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    offering: Option<TaskOfferingResponse>,
     space: TaskSpaceResponse,
     #[serde(flatten)]
     summary: SpaceTaskSummaryResponse,
@@ -1206,7 +1226,7 @@ pub(crate) struct TaskResponse {
     result_version: i64,
     verdicts: Vec<TaskVerdictResponse>,
     #[schema(required = true)]
-    used_by: Option<AgentIdentityResponse>,
+    used_by: Option<TaskConsumerResponse>,
     #[schema(required = true)]
     return_reason: Option<String>,
     #[schema(required = true)]
@@ -2407,14 +2427,32 @@ fn knowledge_responses(links: Vec<TaskKnowledgeLink>) -> Vec<TaskKnowledgeRespon
         .collect()
 }
 
+#[derive(Clone, Debug, Serialize, ToSchema)]
+struct TaskConsumerResponse {
+    id: String,
+    name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    sponsor: Option<PersonRef>,
+}
+
+impl TaskConsumerResponse {
+    fn new(agent: AgentIdentity, mark: Option<Box<AgentMark>>) -> Self {
+        Self {
+            id: agent.id,
+            name: agent.name,
+            sponsor: mark.map(|mark| mark.sponsor),
+        }
+    }
+}
+
 impl TryFrom<TaskRead> for TaskResponse {
     type Error = ApiProblem;
 
     fn try_from(read: TaskRead) -> Result<Self, Self::Error> {
         let task = read.task;
-        let flags = task.flags.clone();
         let mut summary = TaskSummary::from(task.clone());
-        summary.flags = flags;
+        summary.flags.clone_from(&task.flags);
         let page = read.outline.map(api_page).transpose()?;
         let preview = read.preview.map(TryInto::try_into).transpose()?;
         let (state_changed_agent_vendor, state_changed_agent_sponsor) =
@@ -2423,6 +2461,7 @@ impl TryFrom<TaskRead> for TaskResponse {
             .checkpoint_count(task.checkpoint_count)
             .waiting_requests(waiting_responses(read.waiting_requests))
             .offer(read.offer.map(|offer| offer.map(TaskOfferResponse::from)))
+            .offering(read.offering.map(Into::into))
             .space(TaskSpaceResponse::from(read.space))
             .state_changed_by(task.state_changed_by.clone())
             .state_changed_agent_id(task.state_changed_agent_id.clone())
@@ -2437,7 +2476,10 @@ impl TryFrom<TaskRead> for TaskResponse {
             )
             .result_version(task.result_version)
             .verdicts(api_items(task.verdicts)?)
-            .used_by(task.used_by.map(agent_identity))
+            .used_by(
+                task.used_by
+                    .map(|agent| TaskConsumerResponse::new(agent, task.used_by_mark)),
+            )
             .return_reason(task.return_reason)
             .return_tag(task.return_tag.map(Into::into))
             .failure(task.failure.clone().map(TaskFailureResponse::from))
@@ -2457,12 +2499,7 @@ impl TryFrom<TaskRead> for TaskResponse {
             .more_subtasks(task.more_subtasks)
             .knowledge(knowledge_responses(task.knowledge))
             .summary(SpaceTaskSummaryResponse::try_from(summary)?)
-            .files(
-                read.files
-                    .into_iter()
-                    .map(AgentFileResponse::try_from)
-                    .collect::<Result<Vec<_>, _>>()?,
-            )
+            .files(api_items(read.files)?)
             .outline(
                 page.map(TaskOutlineIncludeResponse::Page)
                     .or(preview.map(TaskOutlineIncludeResponse::Preview)),

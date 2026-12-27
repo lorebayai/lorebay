@@ -175,7 +175,7 @@ pub struct Halo {
 }
 
 impl SeenRead {
-    fn filters(&self) -> Result<FeedFilters, FeedError> {
+    fn filters(&self, filter_ids: usize) -> Result<FeedFilters, FeedError> {
         let filters = match self {
             Self::UnseenCards { filters, .. }
                 if filters.cards.is_none()
@@ -185,10 +185,12 @@ impl SeenRead {
             {
                 filters.clone()
             }
-            Self::CardStates { cards, .. } if (1..=100).contains(&cards.len()) => FeedFilters {
-                cards: Some(cards.iter().copied().collect()),
-                ..Default::default()
-            },
+            Self::CardStates { cards, .. } if (1..=filter_ids).contains(&cards.len()) => {
+                FeedFilters {
+                    cards: Some(cards.iter().copied().collect()),
+                    ..Default::default()
+                }
+            }
             Self::Counts {
                 space,
                 spaces,
@@ -218,12 +220,12 @@ impl SeenRead {
                 spaces,
                 limit,
                 cursor,
-            } if spaces.len() <= 100
+            } if spaces.len() <= filter_ids
                 && (spaces.is_empty() || (limit.is_none() && cursor.is_none())) =>
             {
                 FeedFilters::default()
             }
-            Self::Halos { ids } if (1..=100).contains(&ids.len()) => FeedFilters::default(),
+            Self::Halos { ids } if (1..=filter_ids).contains(&ids.len()) => FeedFilters::default(),
             _ => {
                 return Err(FeedError::Invalid(
                     "read",
@@ -231,7 +233,7 @@ impl SeenRead {
                 ));
             }
         };
-        filters.validate()?;
+        filters.validate(filter_ids)?;
         Ok(filters)
     }
 }
@@ -255,7 +257,7 @@ pub async fn get_since_you_looked(
     read: SeenRead,
 ) -> Result<SeenState, FeedError> {
     require_seen_state(state, caller)?;
-    let mut filters = read.filters()?;
+    let mut filters = read.filters(state.settings().core.filter_ids)?;
     let mut coverage = Coverage::default();
     let now = state.read_time();
     let (result, tenant) = state

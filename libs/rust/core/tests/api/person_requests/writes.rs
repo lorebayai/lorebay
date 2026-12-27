@@ -2,26 +2,27 @@ use chrono::{TimeDelta, Timelike, Utc};
 use futures_util::future::try_join_all;
 use lorebay_core::RemovalConfirmation;
 use lorebay_core::{
-    AgentIdentity, ApprovePersonRequestOutcome, Caller, CancelTaskInput, CreatedTask,
+    AgentIdentity, ApprovePersonRequestOutcome, AskQuestion, Caller, CancelTaskInput, CreatedTask,
     DeclineReason, DisplayNameChange, Event, KnowledgeChanges, KnowledgeEntryState,
     KnowledgeTarget, KnowledgeWriteOutcome, LibraryState, NewCheckpoint, NewKnowledgeEntry,
     NewSpace, NewTask, PageOptions, PersonDetails, PersonGrantChanges, PersonRequest,
-    PersonRequestAction, PersonRequestContent, PersonRequestError, PersonRequestRejection,
-    PersonRequestRevision, PersonRequestSource, PersonRequestStatus, PersonRequestTarget, Position,
-    ProposalRevisionsTarget, RevisedPersonRequest, SpaceAccessError, SpaceMemberError, SpaceRole,
-    SpaceRoleCapInput, SubmittedPersonRequest, TaskCancelCode, TaskCancelReason, TaskChanges,
-    TaskEnding, TaskFinishInput, TaskOutlineContent, TaskOutlineInput, TaskResultDraft,
-    TaskResultInput, TaskSettings, TaskTitle, TenantKind, VersionedKnowledgeTarget, WriteOperation,
-    add_checkpoint, add_person, add_space_member, approve_person_request, ask_question,
-    cancel_task, change_knowledge_entry, change_lapsed_claims, change_person, change_person_grants,
-    change_space_role_cap, change_task, claim_task, create_knowledge_entry, create_space_as_owner,
+    PersonRequestAction, PersonRequestContent, PersonRequestError, PersonRequestFilters,
+    PersonRequestRejection, PersonRequestRevision, PersonRequestSource, PersonRequestStatus,
+    PersonRequestTarget, Position, ProposalRevisionsTarget, RevisedPersonRequest, SpaceAccessError,
+    SpaceChanges, SpaceMemberError, SpaceRole, SpaceRoleCapInput, SubmittedPersonRequest,
+    TaskCancelCode, TaskCancelReason, TaskChanges, TaskEnding, TaskFinishInput, TaskOutlineContent,
+    TaskOutlineInput, TaskResultDraft, TaskResultInput, TaskSettings, TaskTitle, TenantKind,
+    VersionedKnowledgeTarget, WriteOperation, add_checkpoint, add_person, add_space_member,
+    approve_person_request, ask_question, cancel_task, change_knowledge_entry,
+    change_lapsed_claims, change_person, change_person_grants, change_space, change_space_role_cap,
+    change_task, claim_task, create_knowledge_entry, create_space_as_owner,
     create_space_as_owner_in, create_task, decode_task_id, delete_knowledge_entry, delete_task,
     deliver_ordinary_arrivals, finish_task, list_arrivals, list_knowledge_versions,
-    list_request_revisions, move_knowledge_entry, person_by_id, plan_task, read_events,
-    read_knowledge_entry, read_person_request, read_role, read_space, read_task, read_task_outline,
-    record_session_start_floor, reject_person_request, remove_person, remove_person_as,
-    remove_space_member, revise_person_request, roll_back_knowledge_entry, rule_knowledge,
-    submit_person_request, submit_person_requests, withdraw_person_request,
+    list_person_requests, list_request_revisions, move_knowledge_entry, person_by_id, plan_task,
+    read_events, read_knowledge_entry, read_person_request, read_role, read_space, read_task,
+    read_task_outline, record_session_start_floor, reject_person_request, remove_person,
+    remove_person_as, remove_space_member, revise_person_request, roll_back_knowledge_entry,
+    rule_knowledge, submit_person_request, submit_person_requests, withdraw_person_request,
 };
 use lorebay_http::PageSizes;
 use sea_orm::sea_query::{Alias, Asterisk, Expr, ExprTrait, Query};
@@ -33,7 +34,9 @@ use std::time::{Duration, SystemTime};
 use tokio::time::timeout;
 use uuid::Uuid;
 
-use super::super::catch_up::{index_change_at, read_seen, seen_at, space_counts};
+use super::super::catch_up::{
+    index_change_at, read_seen, seen_at, shared_channel_state, space_counts,
+};
 use super::super::events::{WAIT, eventually};
 use super::super::helpers::{
     Fixture, Gates, Pause, Records, RefuseRead, SPACE, admit_agent, browser,
@@ -1802,7 +1805,14 @@ async fn assert_inaccessible_arrivals(
         RemovalConfirmation::Confirmed,
     )
     .await?;
+    let renamed = SpaceChanges::new(None, None, Some("private-renamed".to_owned()), None, None)?;
+    fixture
+        .state
+        .run_write(async |w| change_space(w, &dave, SPACE, renamed).await)
+        .await?;
+    let shared = shared_channel_state(fixture);
     let arrivals = list_arrivals(&fixture.state, &fixture.agent, None).await?;
+    let shared_arrivals = list_arrivals(&shared, &fixture.agent, None).await?;
     let told: Vec<_> = arrivals
         .items
         .iter()
@@ -1810,6 +1820,11 @@ async fn assert_inaccessible_arrivals(
         .collect();
     let id = asked.person_request.details.id.as_str();
     assert_eq!(told, [("withdrawal", Some(id))]);
+    for item in [&arrivals.items[0], &shared_arrivals.items[0]] {
+        assert!(item.address.is_none());
+        let words = item.words.as_deref().unwrap_or_default();
+        assert!(!words.contains("private-renamed"), "{words}");
+    }
     assert_eq!(
         serde_json::to_value(&arrivals.items[0])?["short_link"],
         serde_json::to_value(&asked.person_request.details)?["short_link"]
@@ -1817,7 +1832,7 @@ async fn assert_inaccessible_arrivals(
     let current = read_person_request(
         &fixture.state,
         &dave,
-        SPACE,
+        "private-renamed",
         &asked.person_request.details.id,
     )
     .await?;
@@ -1830,6 +1845,73 @@ async fn assert_inaccessible_arrivals(
         current.details.proposals[0].status,
         PersonRequestStatus::Withdrawn
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn list_person_requests_cursor_survives_rename_and_rejects_old_slug() {
+    with_postgres(async |f| assert_cursor_rename(f).await.unwrap()).await;
+    with_sqlite(async |f, _| assert_cursor_rename(f).await.unwrap()).await;
+}
+
+async fn assert_cursor_rename(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    for question in ["First?", "Second?"] {
+        let input = AskQuestion::builder()
+            .to(&fixture.person.person_id)
+            .question(question.to_owned())
+            .options(Vec::new())
+            .build();
+        fixture
+            .state
+            .run_write(async |w| ask_question(w, &fixture.person, SPACE, input).await)
+            .await?;
+    }
+    let one = PageOptions::new(Some(1), None, PageSizes::default())?;
+    let first = list_person_requests(
+        &fixture.state,
+        &fixture.person,
+        SPACE,
+        one,
+        PersonRequestFilters::new(None, None)?,
+    )
+    .await?;
+    let cursor = first
+        .next_cursor
+        .ok_or_else(|| anyhow::anyhow!("second page cursor"))?;
+    let renamed = SpaceChanges::new(None, None, Some("renamed-space".to_owned()), None, None)?;
+    fixture
+        .state
+        .run_write(async |w| change_space(w, &fixture.person, SPACE, renamed).await)
+        .await?;
+    let next = PageOptions::new(Some(1), Some(cursor.clone()), PageSizes::default())?;
+    let second = list_person_requests(
+        &fixture.state,
+        &fixture.person,
+        "renamed-space",
+        next,
+        PersonRequestFilters::new(None, None)?,
+    )
+    .await?;
+    assert_eq!(second.items.len(), 1);
+    let release = Query::delete()
+        .from_table(Alias::new("space_slug"))
+        .and_where(Expr::col(Alias::new("slug")).eq(SPACE))
+        .to_owned();
+    fixture.database.execute(&release).await?;
+    let decoy = NewSpace::new("Decoy".to_owned(), Some(SPACE.to_owned()))?;
+    create_space_as_owner(&fixture.state, &fixture.person, decoy).await?;
+    let wrong = PageOptions::new(Some(1), Some(cursor), PageSizes::default())?;
+    let err = list_person_requests(
+        &fixture.state,
+        &fixture.person,
+        SPACE,
+        wrong,
+        PersonRequestFilters::new(None, None)?,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(err.code(), "request.invalid_query");
     Ok(())
 }
 

@@ -242,7 +242,6 @@ export default withAreas(
     "web.connectAi",
     "ui.diffView",
     "ui.files",
-    "ui.goals",
     "web.home",
     "ui.homeOnlyWidgets",
     "ui.homeWidgets",

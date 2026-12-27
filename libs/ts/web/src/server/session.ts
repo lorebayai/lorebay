@@ -7,7 +7,7 @@ import { cache } from "react";
 
 import { routePath } from "../routes";
 import type { Bases } from "../host";
-import { signInEndedHeader, webAddress } from "./address";
+import { accountDeletedHeader, signInEndedHeader, webAddress } from "./address";
 import { WebApiError } from "./caller";
 import type { SessionCookies } from "./session-cookie";
 
@@ -47,7 +47,11 @@ export const getViewer = cache(async (): Promise<Viewer | null> => {
 export async function requireViewer(path: string): Promise<Viewer> {
   const viewer = await getViewer();
   if (viewer) return viewer;
-  const address = (await headers()).has(signInEndedHeader)
+  const incoming = await headers();
+  if (incoming.has(accountDeletedHeader)) {
+    redirect(webAddress(host.bases, routePath("account_deleted")).href);
+  }
+  const address = incoming.has(signInEndedHeader)
     ? endedSignInAddress(host.bases, path)
     : signInAddress(host.bases, path, "sign_in");
   redirect(address.href);

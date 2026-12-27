@@ -210,8 +210,7 @@
       "feedGroupResultsAndTasks": "Results and tasks",
       "feedGroupGoals": "Goals",
       "feedGroupPeopleAndSpaces": "People and spaces",
-      "feedGroupSecurity": "Security",
-      "agentFor": "\u2068{agent}\u2069 for \u2068{sponsor}\u2069"
+      "feedGroupSecurity": "Security"
     }
   },
   "sentence": {
