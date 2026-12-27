@@ -124,19 +124,22 @@ export const AddFound: Story = {
   name: "Add people, a member found",
   tags: ["rtl"],
   args: { state: "add-found", addPeopleOutside: <FoundMemberFill /> },
-  async play({ canvasElement }) {
+  async play({ canvasElement, args }) {
     const page = within(canvasElement.ownerDocument.body);
     const sheet = await page.findByRole("dialog");
     const dialog = within(sheet);
     const find = () =>
       dialog.findByRole("button", { name: "‹addPeopleOutside›" });
     const hostAction = await find();
-    hostAction.focus();
-    await userEvent.keyboard("{Enter}");
+    if (args.phone) {
+      await userEvent.click(hostAction);
+    } else {
+      hostAction.focus();
+      await userEvent.keyboard("{Enter}");
+    }
     const input = dialog.getByRole("searchbox");
-    await expect(await dialog.findByRole("status")).toHaveTextContent(
-      foundMemberNote,
-    );
+    await dialog.findByText(foundMemberNote);
+    await expect(dialog.getByRole("status")).toHaveTextContent(foundMemberNote);
     await expect(sheet.contains(sheet.ownerDocument.activeElement)).toBe(true);
     await expect(dialog.getByRole("button", { name: /^Add$/u })).toBeEnabled();
     await userEvent.clear(input);
@@ -153,6 +156,7 @@ export const AddFound: Story = {
 export const AddFoundPhone: Story = {
   ...AddFound,
   name: "Add people, a member found on a phone",
+  tags: ["rtl"],
   args: { ...AddFound.args, phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
 };

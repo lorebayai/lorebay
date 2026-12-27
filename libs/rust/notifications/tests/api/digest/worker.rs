@@ -759,14 +759,11 @@ async fn digest_is_not_sent_when_its_only_news_is_erased() -> Result<()> {
             .digest_scopes
             .insert((ACCOUNT, tenant), current_org(tenant, "Acme"));
         directory.addresses.insert(ACCOUNT, TEST_ADDRESS.into());
-        let mut event = inbox_event(&template, at);
-        event.kind = "knowledge.declined".into();
-        event.refs.space_id = Some(Uuid::from_u128(30));
-        let proposal = RecordRef::builder().id(Uuid::from_u128(31)).kind("request");
-        event.refs.record = Some(proposal.key(Some("R-1".into())).build());
-        event
-            .metadata
-            .insert("decision".into(), Uuid::from_u128(32).to_string().into());
+        let event = declined_update(
+            inbox_event(&template, at),
+            Uuid::from_u128(30),
+            Uuid::from_u128(31),
+        );
         // No name for the decision: Core gives none for an erased proposal.
         let facts = CurrentNotification::Ready(NotificationFacts::default());
         directory.current_digest.insert((ACCOUNT, event.id), facts);
@@ -798,25 +795,13 @@ async fn digest_says_nothing_of_an_erased_proposal() -> Result<()> {
         let (template, mut directory) = fan_out(1)?;
         let tenant = template.tenant_id.context("missing tenant")?;
         let (person, space) = (template.recipients[0], Uuid::from_u128(30));
-        let (proposal, decision) = (Uuid::from_u128(31), Uuid::from_u128(32));
+        let proposal = Uuid::from_u128(31);
         add_member(&mut directory, ACCOUNT, tenant, person, "Europe/Berlin");
         directory
             .digest_scopes
             .insert((ACCOUNT, tenant), current_org(tenant, "Acme"));
         directory.addresses.insert(ACCOUNT, TEST_ADDRESS.into());
-        let mut erased = inbox_event(&template, at);
-        erased.kind = "knowledge.declined".into();
-        erased.refs.space_id = Some(space);
-        erased.refs.record = Some(
-            RecordRef::builder()
-                .id(proposal)
-                .kind("request")
-                .key(Some("R-1".into()))
-                .build(),
-        );
-        erased
-            .metadata
-            .insert("decision".into(), decision.to_string().into());
+        let erased = declined_update(inbox_event(&template, at), space, proposal);
         // Core omits the erased decision's title even when the space and decline words remain.
         let facts = NotificationFacts::builder()
             .names(BTreeMap::from([(space, named("Team"))]))
@@ -857,6 +842,22 @@ async fn digest_says_nothing_of_an_erased_proposal() -> Result<()> {
         Ok(())
     })
     .await
+}
+
+fn declined_update(mut event: Event, space: Uuid, request: Uuid) -> Event {
+    event.kind = "knowledge.declined".into();
+    event.refs.space_id = Some(space);
+    event.refs.record = Some(
+        RecordRef::builder()
+            .id(request)
+            .kind("request")
+            .key(Some("R-1".into()))
+            .build(),
+    );
+    event
+        .metadata
+        .insert("decision".into(), Uuid::from_u128(32).to_string().into());
+    event
 }
 
 fn approved_update(
