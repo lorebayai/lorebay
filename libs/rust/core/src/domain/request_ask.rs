@@ -1607,6 +1607,7 @@ fn new_request(
         resolution_decision: None,
         resolution_option_id: None,
         take_option_id: None,
+        take_ended_at: None,
         resolution_text: None,
         from_task_deleted: false,
         picked_up_at: None,
