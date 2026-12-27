@@ -1,5 +1,5 @@
 import type { CommentComposerDraft } from "@lorebay/ui/comment-composer";
-import { useCallback, useSyncExternalStore } from "react";
+import { useCallback, useState, useSyncExternalStore } from "react";
 
 const emptyDraft: CommentComposerDraft = { text: "", mentions: [] };
 const drafts = new Map<string, CommentComposerDraft>();
@@ -57,6 +57,9 @@ export function useCommentDraft(
   reply?: string,
 ) {
   const hasViewer = viewer.length > 0;
+  const [localDraft, setLocalDraft] =
+    useState<CommentComposerDraft>(emptyDraft);
+  const [localPending, setLocalPending] = useState<Promise<void>>();
   const key = [
     "lorebay.comment-draft",
     viewer,
@@ -80,19 +83,42 @@ export function useCommentDraft(
     () => (hasViewer ? readDraft(key) : emptyDraft),
     [hasViewer, key],
   );
-  const draft = useSyncExternalStore(subscribe, snapshot, () => emptyDraft);
+  const storedDraft = useSyncExternalStore(
+    subscribe,
+    snapshot,
+    () => emptyDraft,
+  );
   const postSnapshot = useCallback(
     () => (hasViewer ? posts.get(key)?.get(readDraft(key)) : undefined),
     [hasViewer, key],
   );
-  const pendingSend = useSyncExternalStore(
+  const storedPendingSend = useSyncExternalStore(
     subscribe,
     postSnapshot,
     () => undefined,
   );
+  const draft = hasViewer ? storedDraft : localDraft;
+  const pendingSend = hasViewer ? storedPendingSend : localPending;
 
   function submit(send: () => void | Promise<void>) {
-    if (!hasViewer) return Promise.resolve().then(send);
+    if (!hasViewer) {
+      if (localPending) return localPending;
+      const revision = localDraft;
+      const promise = Promise.resolve()
+        .then(send)
+        .then(() => {
+          setLocalDraft((current) =>
+            current === revision ? emptyDraft : current,
+          );
+        })
+        .finally(() => {
+          setLocalPending((current) =>
+            current === promise ? undefined : current,
+          );
+        });
+      setLocalPending(promise);
+      return promise;
+    }
     const revision = readDraft(key);
     const attempts =
       posts.get(key) ?? new Map<CommentComposerDraft, Promise<void>>();
@@ -119,7 +145,10 @@ export function useCommentDraft(
     pendingSend,
     submit,
     update: (next: CommentComposerDraft) => {
-      if (!hasViewer) return;
+      if (!hasViewer) {
+        setLocalDraft(next);
+        return;
+      }
       if (next.text || readDraft(key) === draft) saveDraft(key, next);
     },
   };

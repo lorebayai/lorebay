@@ -9,8 +9,6 @@ import {
   type ReactNode,
 } from "react";
 
-import { installBackStepGuard } from "./back-step";
-
 const InApp = createContext(false);
 export const AppNavigateScope = createContext<((href: string) => void) | null>(
   null,
@@ -65,7 +63,6 @@ function stayed() {
 
 // Next can turn a refresh into a load of this page, which would cancel the load the person started.
 if (typeof window !== "undefined") {
-  installBackStepGuard();
   window.addEventListener("beforeunload", () => {
     leaving = true;
   });
