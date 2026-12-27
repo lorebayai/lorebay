@@ -8,15 +8,9 @@ use super::{
     ResultConfidence, ResultDeliverable, ResultSection, TaskError, VerifiedItem, VerifiedItemInput,
     empty_sections_for, validate_nonempty_no_nul,
 };
-use crate::messages;
+use crate::{OverLimit, check_length, messages};
 
 pub const KEYWORD_MAX_CHARACTERS: usize = 200;
-pub const CHECKPOINT_HEADLINE_MAX_CHARACTERS: usize = 200;
-pub const CHECKPOINT_MAX_CHARACTERS: usize = 20_000;
-pub const RESULT_HEADLINE_MAX_CHARACTERS: usize = 200;
-pub const TASK_NOTE_MAX_CHARACTERS: usize = 20_000;
-pub const TASK_REASON_MAX_CHARACTERS: usize = 2_000;
-pub const TITLE_MAX_CHARACTERS: usize = 200;
 
 #[derive(Debug, Error)]
 #[non_exhaustive]
@@ -28,7 +22,7 @@ pub enum TaskTextError {
     #[error("{}", self.message().english())]
     NulByte,
     #[error("{}", self.message().english())]
-    TooLong(usize),
+    TooLong(OverLimit),
 }
 
 impl TaskTextError {
@@ -38,10 +32,11 @@ impl TaskTextError {
             Self::Empty => message!(messages, "core-validation-failed-empty"),
             Self::Newline => message!(messages, "core-validation-failed-single-line"),
             Self::NulByte => message!(messages, "core-validation-failed-nul-byte"),
-            Self::TooLong(max) => message!(
+            Self::TooLong(length) => message!(
                 messages,
                 "core-validation-failed-too-many-chars",
-                max = Value::Count(i64::try_from(*max).unwrap_or(i64::MAX))
+                max = Value::Count(i64::try_from(length.limit).unwrap_or(i64::MAX)),
+                actual = Value::Count(i64::try_from(length.actual).unwrap_or(i64::MAX))
             ),
         }
     }
@@ -150,7 +145,7 @@ impl TryFrom<String> for TaskTitle {
     type Error = TaskTextError;
 
     fn try_from(value: String) -> Result<Self, Self::Error> {
-        validate_text(&value, TITLE_MAX_CHARACTERS)?;
+        validate_text(&value)?;
         Ok(Self { value })
     }
 }
@@ -178,11 +173,9 @@ impl TaskResultInput {
             });
         }
         if let Some(headline) = &draft.headline {
-            validate_one_line(headline, RESULT_HEADLINE_MAX_CHARACTERS).map_err(|error| {
-                TaskError::Text {
-                    field: "result.headline",
-                    error,
-                }
+            validate_one_line_form(headline).map_err(|error| TaskError::Text {
+                field: "result.headline",
+                error,
             })?;
         }
         validate_draft_items(&draft)?;
@@ -343,7 +336,7 @@ impl TryFrom<String> for TaskReason {
     type Error = TaskTextError;
 
     fn try_from(value: String) -> Result<Self, Self::Error> {
-        validate_one_line(&value, TASK_REASON_MAX_CHARACTERS)?;
+        validate_one_line_form(&value)?;
         Ok(Self { value })
     }
 }
@@ -364,7 +357,7 @@ impl TryFrom<String> for TaskNote {
     type Error = TaskTextError;
 
     fn try_from(value: String) -> Result<Self, Self::Error> {
-        validate_text(&value, TASK_NOTE_MAX_CHARACTERS)?;
+        validate_text(&value)?;
         Ok(Self { value })
     }
 }
@@ -379,7 +372,7 @@ impl TryFrom<String> for CheckpointHeadline {
     type Error = TaskTextError;
 
     fn try_from(value: String) -> Result<Self, Self::Error> {
-        validate_one_line(&value, CHECKPOINT_HEADLINE_MAX_CHARACTERS)?;
+        validate_one_line_form(&value)?;
         Ok(Self { value })
     }
 }
@@ -438,26 +431,29 @@ impl TryFrom<String> for TaskKeyword {
     type Error = TaskTextError;
 
     fn try_from(value: String) -> Result<Self, Self::Error> {
-        validate_text(&value, KEYWORD_MAX_CHARACTERS)?;
+        validate_text(&value)?;
+        check_length(&value, KEYWORD_MAX_CHARACTERS).map_err(TaskTextError::TooLong)?;
         Ok(Self { value })
     }
 }
 
 pub(super) fn validate_one_line(value: &str, maximum: usize) -> Result<(), TaskTextError> {
-    validate_text(value, maximum)?;
+    validate_one_line_form(value)?;
+    check_length(value, maximum).map_err(TaskTextError::TooLong)
+}
+
+pub(super) fn validate_one_line_form(value: &str) -> Result<(), TaskTextError> {
+    validate_text(value)?;
     if value.contains(['\r', '\n']) {
         return Err(TaskTextError::Newline);
     }
     Ok(())
 }
 
-fn validate_text(value: &str, maximum: usize) -> Result<(), TaskTextError> {
+fn validate_text(value: &str) -> Result<(), TaskTextError> {
     super::reject_nul(value, || TaskTextError::NulByte)?;
     if value.trim().is_empty() {
         return Err(TaskTextError::Empty);
-    }
-    if value.chars().count() > maximum {
-        return Err(TaskTextError::TooLong(maximum));
     }
     Ok(())
 }

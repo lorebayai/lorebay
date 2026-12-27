@@ -50,13 +50,21 @@ pub async fn archive_space_in(
     let now = write.now_millis()?;
     let at = DateTime::from_timestamp_millis(now)
         .ok_or_else(|| anyhow::anyhow!("Invalid archive time"))?;
-    let mut plan = SpaceDeparture::read(write.transaction(), id)
-        .await
-        .map_err(anyhow::Error::from)?;
+    let mut plan = SpaceDeparture::read(
+        write.transaction(),
+        id,
+        write.state().settings().core.texts.reason,
+    )
+    .await
+    .map_err(anyhow::Error::from)?;
     if !confirm {
         return Err(SpaceError::ArchiveConfirm(plan.preview(write, id).await?));
     }
-    plan.lock(write.transaction()).await?;
+    plan.lock(
+        write.transaction(),
+        write.state().settings().core.texts.reason,
+    )
+    .await?;
     let effects = plan.end(write, caller, at, &authorized.space.name).await?;
     let mut model = authorized.space.into_active_model();
     model.state = Set("archived".into());

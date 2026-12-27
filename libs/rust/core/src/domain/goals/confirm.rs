@@ -41,7 +41,6 @@ use crate::domain::space_access::{
 use crate::domain::space_state::{SpaceEntry, open_space};
 use crate::domain::step_ups::{StepUpFor, StepUpTarget, spend_step_up, step_up_served};
 use crate::domain::stored::{require_stored_id, stored_id, stored_time};
-use crate::domain::task_input::{TASK_REASON_MAX_CHARACTERS, validate_one_line};
 use crate::entity::{space_goal, space_person_request, space_task};
 use crate::operation::object_refs;
 use crate::repository::{
@@ -50,8 +49,8 @@ use crate::repository::{
 };
 use crate::{
     CallTarget, Caller, LibraryState, OperationAccess, OperationHandle, PersonRequestError,
-    REQUEST_RESOLVED, SpaceAccessError, SpaceError, StepUpWait, TargetKind, TextSanitizer, Write,
-    WriteOperation, messages,
+    REQUEST_RESOLVED, SpaceAccessError, SpaceError, StepUpWait, TargetKind, Write, WriteOperation,
+    messages,
 };
 
 const CONFIRMED: &str = "confirm_goal";
@@ -183,13 +182,12 @@ pub async fn not_yet_goal(
     let operation = WriteOperation::NotYetGoal;
     let (space, row) = lock_decided_goal(write, caller, target, operation).await?;
     reject_person_quote(caller, input.quote.as_deref())?;
-    TextSanitizer::new().clean(&mut input.reason, "reason");
-    validate_one_line(&input.reason, TASK_REASON_MAX_CHARACTERS).map_err(|_| {
-        invalid(
-            "reason",
-            message!(messages, "core-validation-failed-goal-reason-line"),
-        )
-    })?;
+    super::input::clean_line(
+        &mut input.reason,
+        "reason",
+        write.state().settings().core.texts.reason,
+        message!(messages, "core-validation-failed-goal-reason-line"),
+    )?;
     let answer = Answer::NotYet(&input.reason);
     let (request, _, repeated) = resolve_goal_request(
         write,

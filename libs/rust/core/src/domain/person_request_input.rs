@@ -18,7 +18,6 @@ use super::{
 use super::knowledge_input::validate_rationale;
 use crate::{Caller, SpaceMemberError, TextSanitizer, messages};
 
-pub const PERSON_REQUEST_REASON_MAX_CHARACTERS: usize = 2000;
 // Matches the space_step_up_proposal_hash_check database ceiling.
 pub const PROPOSAL_HASH_MAX_CHARACTERS: usize = 256;
 
@@ -209,12 +208,11 @@ impl PersonRequestRejection {
         if (reason == Some(DeclineReason::Duplicate)) != duplicate_of.is_some() {
             return Err(PersonRequestError::InvalidDuplicateOf);
         }
-        if text.as_ref().is_some_and(|text| {
-            text.trim().is_empty()
-                || text.contains('\0')
-                || text.chars().count() > PERSON_REQUEST_REASON_MAX_CHARACTERS
-        }) {
-            return Err(PersonRequestError::InvalidReason);
+        if text
+            .as_ref()
+            .is_some_and(|text| text.trim().is_empty() || text.contains('\0'))
+        {
+            return Err(PersonRequestError::InvalidReason(None));
         }
         Ok(Self {
             quote: None,
@@ -282,7 +280,7 @@ pub enum PersonRequestError {
     #[error("{}", self.message().english())]
     InvalidProposal,
     #[error("{}", self.message().english())]
-    InvalidReason,
+    InvalidReason(Option<crate::OverLimit>),
     #[error(transparent)]
     Knowledge(KnowledgeError),
     #[error("{}", self.message().english())]
@@ -387,7 +385,7 @@ impl PersonRequestError {
             Self::ProposalStale => "knowledge.proposal_stale",
             Self::Space(error) => error.code(),
             Self::StalePlan => "server.timeout",
-            Self::InvalidHash | Self::InvalidDuplicateOf | Self::InvalidReason => {
+            Self::InvalidHash | Self::InvalidDuplicateOf | Self::InvalidReason(_) => {
                 "validation.failed"
             }
             Self::OwnParty { .. } => "person_request.own_party",
@@ -437,13 +435,8 @@ impl PersonRequestError {
             ),
             Self::InvalidPageSize(error) => error.message(),
             Self::InvalidProposal => message!(messages, "core-validation-failed-invalid-proposal"),
-            Self::InvalidReason => message!(
-                messages,
-                "core-validation-failed-decline-text",
-                max = Value::Count(
-                    i64::try_from(PERSON_REQUEST_REASON_MAX_CHARACTERS).unwrap_or(i64::MAX)
-                )
-            ),
+            Self::InvalidReason(Some(length)) => crate::TaskTextError::TooLong(*length).message(),
+            Self::InvalidReason(None) => message!(messages, "core-validation-failed-decline-text"),
             Self::Knowledge(error) => error.message(),
             Self::Member(error) => error.message(),
             Self::NameTaken => message!(messages, "knowledge-name-taken"),
@@ -518,6 +511,7 @@ pub(super) fn clean_rationale(
     rationale: Option<String>,
     sanitizer: &mut TextSanitizer,
     location: &str,
+    limit: usize,
 ) -> Result<Option<String>, KnowledgeInputError> {
     match (caller.is_agent(), rationale) {
         (false, Some(_)) => Err(KnowledgeInputError::NotAccepted("rationale")),
@@ -525,6 +519,13 @@ pub(super) fn clean_rationale(
         (true, None) => Err(KnowledgeInputError::Empty("rationale")),
         (true, Some(mut value)) => {
             sanitizer.clean(&mut value, location);
+            crate::check_length(&value, limit).map_err(|length| {
+                KnowledgeInputError::TooManyCharacters {
+                    field: "rationale",
+                    actual: length.actual,
+                    limit: length.limit,
+                }
+            })?;
             validate_rationale(&value).map(Some)
         }
     }

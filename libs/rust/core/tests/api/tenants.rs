@@ -339,7 +339,7 @@ async fn tenant_name_takes_100_characters() {
     }
     assert!(matches!(
         TenantDetails::new("界".repeat(101), "acme".to_owned().try_into().unwrap()),
-        Err(TenantInputError::NameTooLong)
+        Err(TenantInputError::NameTooLong(_))
     ));
     assert!(matches!(
         TenantDetails::new(" \t\n".to_owned(), "acme".to_owned().try_into().unwrap()),

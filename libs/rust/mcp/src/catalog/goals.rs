@@ -1,10 +1,10 @@
-use lorebay_core::{TASK_REASON_MAX_CHARACTERS, TaskSettings};
+use lorebay_core::{TaskSettings, TextSettings};
 use rmcp::model::Tool;
 use serde_json::json;
 
 use super::{ToolName, paged, tool};
 
-pub(super) fn tools(limits: &TaskSettings) -> Vec<(ToolName, Tool)> {
+pub(super) fn tools(limits: &TaskSettings, texts: &TextSettings) -> Vec<(ToolName, Tool)> {
     vec![
         get_goal(),
         goal_context(
@@ -25,19 +25,19 @@ pub(super) fn tools(limits: &TaskSettings) -> Vec<(ToolName, Tool)> {
         list_goals(),
         pursue_goal(),
         join_goal(),
-        release_goal(),
+        release_goal(texts),
         tool(
             ToolName::BindGoal,
             "Record the goal mode you run toward a goal you pursue; replaces your previous binding. Returns outcome done, goal_mode and bearings. Only the current pursuer can bind; it never achieves the goal.",
-            json!({"goal_id":{"type":"string"}, "goal_mode":{"type":"string", "minLength":1, "maxLength":200}}),
+            json!({"goal_id":{"type":"string"}, "goal_mode":{"type":"string", "minLength":1, "maxLength":texts.title}}),
             &["goal_id", "goal_mode"],
             false,
         ),
-        add_finding(),
-        add_round(),
-        revise_plan(limits),
-        confirm_goal(),
-        not_yet_goal(),
+        add_finding(texts),
+        add_round(texts),
+        revise_plan(limits, texts),
+        confirm_goal(texts),
+        not_yet_goal(texts),
     ]
 }
 
@@ -88,17 +88,17 @@ pub(super) fn join_goal() -> (ToolName, Tool) {
     )
 }
 
-pub(super) fn release_goal() -> (ToolName, Tool) {
+pub(super) fn release_goal(texts: &TextSettings) -> (ToolName, Tool) {
     tool(
         ToolName::ReleaseGoal,
         "Stop working on a goal you pursue, by goal_id, with a one-line reason saying why. Refused with goal.not_pursuer when you don't pursue it. Returns outcome done and the goal with released.",
-        json!({"goal_id":{"type":"string"}, "reason":{"type":"string", "minLength":1, "maxLength":TASK_REASON_MAX_CHARACTERS}}),
+        json!({"goal_id":{"type":"string"}, "reason":{"type":"string", "minLength":1, "maxLength":texts.reason}}),
         &["goal_id", "reason"],
         false,
     )
 }
 
-pub(super) fn add_finding() -> (ToolName, Tool) {
+pub(super) fn add_finding(texts: &TextSettings) -> (ToolName, Tool) {
     tool(
         ToolName::AddFinding,
         "Record what you found on a check of a goal you pursue or verify, by goal_id and check_id. Send verdict, pass or fail, or on a target check reading with value and unit, in the check's own unit. evidence is an http or https link; a pass without one counts as no pass. wording_version is the check's wording_version as you read it; a check reworded since is refused with goal.check_changed. Your pass is a claim until someone else checks it, unless you verify the goal and neither you nor the person you work for ever worked on it through any agent; your failure marks the check failed. Returns outcome done and the finding, the check and say, a sentence on what it means.",
@@ -106,7 +106,7 @@ pub(super) fn add_finding() -> (ToolName, Tool) {
             "goal_id":{"type":"string"},
             "check_id":{"type":"string"},
             "verdict":{"type":"string","enum":["pass","fail"]},
-            "reading":{"type":"object","properties":{"value":{"type":"number"},"unit":{"type":"string"}},"required":["value","unit"],"additionalProperties":false},
+            "reading":{"type":"object","properties":{"value":{"type":"number"},"unit":{"type":"string","maxLength":texts.unit}},"required":["value","unit"],"additionalProperties":false},
             "evidence":{"type":"string"},
             "wording_version":{"type":"integer","minimum":1}
         }),
@@ -115,30 +115,30 @@ pub(super) fn add_finding() -> (ToolName, Tool) {
     )
 }
 
-pub(super) fn add_round() -> (ToolName, Tool) {
-    let reading = json!({"type":"object","properties":{"value":{"type":"number"},"unit":{"type":"string"}},"required":["value","unit"],"additionalProperties":false});
+pub(super) fn add_round(texts: &TextSettings) -> (ToolName, Tool) {
+    let reading = json!({"type":"object","properties":{"value":{"type":"number"},"unit":{"type":"string","maxLength":texts.unit}},"required":["value","unit"],"additionalProperties":false});
     tool(
         ToolName::AddRound,
         "Record one round of pursuit on a goal you pursue, by goal_id, with a headline saying what you do now and optional decisions (dead_ends: one per line, each with its reason after ` · `), found facts, check findings (using check_id), used task results (using task_id and version), and plan_read_back (one-line handover read-back). Returns outcome done with the round id, number and recorded findings.",
         json!({
             "goal_id":{"type":"string"},
-            "headline":{"type":"string","minLength":1,"maxLength":200},
-            "decisions":{"type":"array","items":{"type":"object","properties":{"choice":{"type":"string"},"reason":{"type":"string"},"alternatives_ruled_out":{"type":"string"},"dead_ends":{"type":"string"}},"required":["choice"],"additionalProperties":false}},
-            "found":{"type":"array","items":{"type":"object","properties":{"words":{"type":"string"},"evidence_link":{"type":"string"}},"required":["words"],"additionalProperties":false}},
+            "headline":{"type":"string","minLength":1,"maxLength":texts.title},
+            "decisions":{"type":"array","items":{"type":"object","properties":{"choice":{"type":"string","maxLength":texts.note},"reason":{"type":"string","maxLength":texts.note},"alternatives_ruled_out":{"type":"string","maxLength":texts.note},"dead_ends":{"type":"string","maxLength":texts.note}},"required":["choice"],"additionalProperties":false}},
+            "found":{"type":"array","items":{"type":"object","properties":{"words":{"type":"string","maxLength":texts.note},"evidence_link":{"type":"string"}},"required":["words"],"additionalProperties":false}},
             "findings":{"type":"array","items":{"type":"object","properties":{"check_id":{"type":"string"},"verdict":{"type":"string","enum":["pass","fail"]},"reading":reading,"evidence":{"type":"string"},"wording_version":{"type":"integer","minimum":1}},"required":["check_id"],"additionalProperties":false}},
             "used":{"type":"array","items":{"type":"object","properties":{"task_id":{"type":"string"},"version":{"type":"integer","minimum":1}},"required":["task_id","version"],"additionalProperties":false}},
-            "plan_read_back":{"type":"string","minLength":1,"maxLength":20000}
+            "plan_read_back":{"type":"string","minLength":1,"maxLength":texts.note}
         }),
         &["goal_id", "headline"],
         false,
     )
 }
 
-pub(super) fn revise_plan(limits: &TaskSettings) -> (ToolName, Tool) {
+pub(super) fn revise_plan(limits: &TaskSettings, texts: &TextSettings) -> (ToolName, Tool) {
     let ids = json!({"type":"array","items":{"type":"string"}});
     let milestone = json!({
         "type":"object",
-        "properties":{"key":{"type":"string"}, "name":{"type":"string"}, "serves":ids},
+        "properties":{"key":{"type":"string"}, "name":{"type":"string","maxLength":texts.title}, "serves":ids},
         "required":["name"],
         "additionalProperties":false
     });
@@ -146,8 +146,8 @@ pub(super) fn revise_plan(limits: &TaskSettings) -> (ToolName, Tool) {
         "type":"object",
         "properties":{
             "task_id":{"type":"string"},
-            "title":{"type":"string"},
-            "brief":{"type":"string"},
+            "title":{"type":"string","maxLength":texts.title},
+            "brief":{"type":"string","maxLength":texts.brief},
             "blocked_by":ids,
             "serves":ids,
             "verifies":ids,
@@ -157,16 +157,17 @@ pub(super) fn revise_plan(limits: &TaskSettings) -> (ToolName, Tool) {
         },
         "additionalProperties":false
     });
+    let brief = texts.brief;
     let (milestones_max, items_max) = (limits.goal_plan_milestones, limits.goal_plan_items);
     tool(
         ToolName::RevisePlan,
         format!(
-            "Submit a full revised plan for a goal you pursue by goal_id against its base revision, with a one-line reason, optional round_cap, milestones (key M<n> or omitted for new, name, serves check IDs), and items (existing task_id or new title and brief, blocked_by task IDs or #<n>, serves/verifies check IDs, follows_up task ID, for person ID, milestone M<n> or #<n>). All references besides M<n> and #<n> take IDs alone. base is the number of the plan pursue_goal returns, or 0 while it has none; get_goal returns no plan. The items are the whole plan: leaving out a task of the base plan drops it, canceling it while planned and flagging it while working or waiting. An existing task takes no title, blocked_by or follows_up, and takes a brief only if neither it nor the base plan has one; give its milestone, serves and verifies again. #<n> counts from 1, and in blocked_by names an earlier item. At most {milestones_max} milestones, {items_max} items and 4,000 characters in a brief. On goal.plan_changed, read the plan with pursue_goal and revise from it. Returns outcome done with the recorded plan revision, created/canceled/flagged tasks, diff and say."
+            "Submit a full revised plan for a goal you pursue by goal_id against its base revision, with a one-line reason, optional round_cap, milestones (key M<n> or omitted for new, name, serves check IDs), and items (existing task_id or new title and brief, blocked_by task IDs or #<n>, serves/verifies check IDs, follows_up task ID, for person ID, milestone M<n> or #<n>). All references besides M<n> and #<n> take IDs alone. base is the number of the plan pursue_goal returns, or 0 while it has none; get_goal returns no plan. The items are the whole plan: leaving out a task of the base plan drops it, canceling it while planned and flagging it while working or waiting. An existing task takes no title, blocked_by or follows_up, and takes a brief only if neither it nor the base plan has one; give its milestone, serves and verifies again. #<n> counts from 1, and in blocked_by names an earlier item. At most {milestones_max} milestones, {items_max} items and {brief} characters in a brief. On goal.plan_changed, read the plan with pursue_goal and revise from it. Returns outcome done with the recorded plan revision, created/canceled/flagged tasks, diff and say."
         ),
         json!({
             "goal_id":{"type":"string"},
             "base":{"type":"integer","minimum":0},
-            "reason":{"type":"string","minLength":1,"maxLength":TASK_REASON_MAX_CHARACTERS},
+            "reason":{"type":"string","minLength":1,"maxLength":texts.reason},
             "round_cap":{"type":"integer","minimum":1},
             "milestones":{"type":"array","items":milestone},
             "items":{"type":"array","items":item}
@@ -176,7 +177,7 @@ pub(super) fn revise_plan(limits: &TaskSettings) -> (ToolName, Tool) {
     )
 }
 
-pub(super) fn confirm_goal() -> (ToolName, Tool) {
+pub(super) fn confirm_goal(texts: &TextSettings) -> (ToolName, Tool) {
     tool(
         ToolName::ConfirmGoal,
         "Confirm an active finite goal achieved on your person's word, by goal_id. First send without confirm to read the preview and revision (no quote needed), tell your person what confirming does, then send revision, confirm: true, and their exact words in quote. Never use this for your own judgment; a pursuing or asking agent, or any agent while a check has only a claimed pass, cannot confirm it.",
@@ -185,22 +186,22 @@ pub(super) fn confirm_goal() -> (ToolName, Tool) {
             "request":{"type":"string","description":"The Achievement request ID or key."},
             "revision":{"type":"integer","minimum":1,"maximum":i64::MAX,"description":"The revision returned by the preview."},
             "confirm":{"type":"boolean","default":false,"description":"True confirms; omit or false returns the preview without changing the goal."},
-            "quote":{"type":"string"}
+            "quote":{"type":"string", "maxLength":texts.note}
         }),
         &["goal_id"],
         false,
     )
 }
 
-pub(super) fn not_yet_goal() -> (ToolName, Tool) {
+pub(super) fn not_yet_goal(texts: &TextSettings) -> (ToolName, Tool) {
     tool(
         ToolName::NotYetGoal,
         "Record your person's Not yet answer on an Achievement request by goal_id, with a one-line reason and their exact words in quote. Never use this for your own judgment.",
         json!({
             "goal_id":{"type":"string"},
             "request":{"type":"string","description":"The Achievement request ID or key."},
-            "reason":{"type":"string","minLength":1,"maxLength":TASK_REASON_MAX_CHARACTERS},
-            "quote":{"type":"string"}
+            "reason":{"type":"string","minLength":1,"maxLength":texts.reason},
+            "quote":{"type":"string", "maxLength":texts.note}
         }),
         &["goal_id", "reason"],
         false,

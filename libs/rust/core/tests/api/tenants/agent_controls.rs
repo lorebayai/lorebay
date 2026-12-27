@@ -832,7 +832,11 @@ async fn end_remaining_memberships(fixture: &Fixture, actor: &Caller) -> Result<
         .agent_id(fixture.agent.agent()?)
         .space_id(None)
         .cause("agent_disconnected")
-        .reason(lorebay_core::agent_work_reason("an owner", None))
+        .reason(lorebay_core::agent_work_reason(
+            "an owner",
+            None,
+            lorebay_core::TextSettings::default().reason,
+        ))
         .actor_id(Some(actor.person_id.clone()))
         .now(chrono::Utc::now().timestamp_millis())
         .membership(lorebay_core::AgentMembershipEffect::Remove)

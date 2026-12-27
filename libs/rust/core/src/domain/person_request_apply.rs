@@ -280,7 +280,11 @@ async fn prepare_rejection(
     )?;
     model.decline_duplicate_of = duplicate;
     model.decline_reason = rejection.reason.map(|reason| reason.as_str().into());
-    let (rejection, removed) = clean_rejection(rejection, &format_key(KeyKind::Request, number))?;
+    let (rejection, removed) = clean_rejection(
+        rejection,
+        &format_key(KeyKind::Request, number),
+        write.state().settings().core.texts.reason,
+    )?;
     if model.action == "create" {
         KnowledgeRepository::builder()
             .connection(write.transaction())
@@ -1443,10 +1447,15 @@ async fn lock_proposal_parent(
 fn clean_rejection(
     mut rejection: PersonRequestRejection,
     key: &str,
+    limit: usize,
 ) -> Result<(PersonRequestRejection, Vec<String>), PersonRequestError> {
     let from_step_up_page = rejection.from_step_up_page;
     let mut sanitizer = TextSanitizer::new();
     sanitizer.clean_optional(&mut rejection.text, &format!("{key}'s decline reason"));
+    if let Some(text) = &rejection.text {
+        crate::check_length(text, limit)
+            .map_err(|length| PersonRequestError::InvalidReason(Some(length)))?;
+    }
     let mut rejection = PersonRequestRejection::new(
         rejection.hash,
         rejection.reason,

@@ -24,10 +24,7 @@ use super::task_access::{TaskAction, check_task_party};
 use super::task_input::validate_one_line;
 use super::task_leases::{task_claim, task_episodes};
 use super::task_result_sections::prepare_result_sections;
-use super::{
-    NotePassageInput, OpenNoteInput, PASSAGE_QUOTE_MAX_CHARACTERS, TaskError, TaskResultInput,
-    TaskTarget,
-};
+use super::{NotePassageInput, OpenNoteInput, TaskError, TaskResultInput, TaskTarget};
 use crate::entity::{space_agent_file, space_agent_file_version, space_task};
 use crate::operation::OperationAccess;
 use crate::repository::{AgentFileRepository, SpaceRepository};
@@ -176,7 +173,13 @@ pub async fn resolve_result_passages(
             }
             let task_key = format_key(KeyKind::Task, task.number);
             prepare_result_sections(&task_key, result.clone(), &mut TextSanitizer::new())?;
-            collect_pending_quotes(handle.transaction(), &task, result.open()).await
+            collect_pending_quotes(
+                handle.transaction(),
+                &task,
+                result.open(),
+                state.settings().core.texts.passage,
+            )
+            .await
         })
         .await?;
     let max_listed = state.settings().core.passage_lines_named.get();
@@ -314,6 +317,7 @@ async fn collect_pending_quotes(
     transaction: &DatabaseTransaction,
     task: &space_task::Model,
     notes: &[OpenNoteInput],
+    limit: usize,
 ) -> Result<Vec<PendingFile>, TaskError> {
     let files = AgentFileRepository::builder()
         .connection(transaction)
@@ -329,7 +333,8 @@ async fn collect_pending_quotes(
         let Some(passage) = note.passage.as_ref().filter(|p| needs_line_lookup(p)) else {
             continue;
         };
-        let quote = clean_search_quote(&task_key, index + 1, &passage.quote, &mut sanitizer)?;
+        let quote =
+            clean_search_quote(&task_key, index + 1, &passage.quote, &mut sanitizer, limit)?;
         let (file, version, number) =
             validate_passage_file(&files, &versions, (&task_key, index + 1), passage)?;
         let slot = if let Some(&slot) = by_file.get(&file.id) {
@@ -361,11 +366,12 @@ fn clean_search_quote(
     note_number: usize,
     raw: &str,
     sanitizer: &mut TextSanitizer,
+    limit: usize,
 ) -> Result<String, TaskError> {
     let mut quote = raw.to_owned();
     let location = format!("{task_key}'s note {note_number} passage");
     sanitizer.clean(&mut quote, &location);
-    validate_one_line(&quote, PASSAGE_QUOTE_MAX_CHARACTERS).map_err(|error| TaskError::Text {
+    validate_one_line(&quote, limit).map_err(|error| TaskError::Text {
         field: "result.open",
         error,
     })?;

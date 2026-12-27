@@ -1120,7 +1120,13 @@ async fn reject_person_request_records_optional_structured_reasons() {
                 "{}/decline",
                 proposal_path(&server, initial["key"].as_str().unwrap()).await
             );
-            assert_invalid_decline_requests(&server, &owner, &path).await;
+            assert_invalid_decline_requests(
+                &server,
+                &owner,
+                &path,
+                &initial["proposals"][0]["hash"],
+            )
+            .await;
             assert_decline_targets(
                 &server,
                 &owner,
@@ -1151,7 +1157,12 @@ async fn reject_person_request_records_optional_structured_reasons() {
     }
 }
 
-async fn assert_invalid_decline_requests(server: &Server, owner: &Value, decline_path: &str) {
+async fn assert_invalid_decline_requests(
+    server: &Server,
+    owner: &Value,
+    decline_path: &str,
+    hash: &Value,
+) {
     for field in ["reason", "duplicate_of", "text"] {
         assert_problem(
             request(
@@ -1171,7 +1182,7 @@ async fn assert_invalid_decline_requests(server: &Server, owner: &Value, decline
         json!({}),
         json!({"hash":"unread","text":""}),
         json!({"hash":"unread","text":" "}),
-        json!({"hash":"unread","text":"a".repeat(2001)}),
+        json!({"hash":hash,"text":"a".repeat(2001)}),
     ] {
         assert_problem(
             request(server, owner, Method::POST, decline_path, body).await,
@@ -1196,7 +1207,7 @@ async fn assert_invalid_decline_requests(server: &Server, owner: &Value, decline
     assert_eq!(problem["errors"][0]["field"], "text");
     assert_eq!(
         problem["errors"][0]["detail"],
-        "Provide text of 1 to 2000 characters without NUL bytes."
+        "Provide nonempty text without NUL bytes."
     );
 }
 

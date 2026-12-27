@@ -39,13 +39,12 @@ use crate::repository::{
 use crate::{
     AgentDepartureInput, AgentMembershipEffect, AgentMembershipError, CallContext, CallOperation,
     CallTarget, Caller, CallerError, FactName, HOST_WORDS_FACT, HostReason,
-    KnowledgeProposalVendor, LibraryState, OperationHandle, PERSON_REQUEST_REASON_MAX_CHARACTERS,
-    PageOptions, PageSizeError, Preview, Refs, SpaceAccessError, SpaceAdders, SpaceEntry,
-    SpaceReference, SpaceRole, SpaceRoleCap, SpaceVisibility, TargetSpace, TaskKeyword,
-    TenantError, TenantKind, TextSanitizer, Write, WriteAsk, WriteOperation, WriteSubject,
-    agent_work_reason, end_agent_work, end_locked_space_sponsored_agent_work, folded_words,
-    lock_tenant_for_person_change, lock_tenant_for_write, open_space, require_live_tenant,
-    resolve_space, retry_stale_plan,
+    KnowledgeProposalVendor, LibraryState, OperationHandle, PageOptions, PageSizeError, Preview,
+    Refs, SpaceAccessError, SpaceAdders, SpaceEntry, SpaceReference, SpaceRole, SpaceRoleCap,
+    SpaceVisibility, TargetSpace, TaskKeyword, TenantError, TenantKind, TextSanitizer, Write,
+    WriteAsk, WriteOperation, WriteSubject, agent_work_reason, end_agent_work,
+    end_locked_space_sponsored_agent_work, folded_words, lock_tenant_for_person_change,
+    lock_tenant_for_write, open_space, require_live_tenant, resolve_space, retry_stale_plan,
 };
 
 /// Names a sponsored agent, optionally bound to sponsor and agent IDs for a keyed write.
@@ -1215,7 +1214,11 @@ pub(crate) async fn change_agent_role(
             agent_id: agent_id.to_string(),
             space_id: Some(space_id.to_string()),
             cause: "agent_role_changed".into(),
-            reason: agent_work_reason(agent_name, Some(&space.name)),
+            reason: agent_work_reason(
+                agent_name,
+                Some(&space.name),
+                write.state().settings().core.texts.reason,
+            ),
             actor_id: Some(caller.person_id.clone()),
             now,
             membership: AgentMembershipEffect::Keep,
@@ -1351,7 +1354,7 @@ pub async fn remove_space_member_for_host(
     reason: HostReason,
 ) -> Result<(), SpaceMemberError> {
     write.begin_task_time(WriteOperation::RemoveMember)?;
-    let reason = clean_host_reason(reason)?;
+    let reason = clean_host_reason(reason, write.state().settings().core.texts.reason)?;
     let Some(target) = lock_host_removal_target(write, tenant, space, person).await? else {
         write.finish_without_record();
         return Ok(());
@@ -1373,7 +1376,7 @@ async fn remove_for_host(
     apply_member_removal(write, tenant, target, Remover::Host(reason)).await
 }
 
-fn clean_host_reason(mut reason: HostReason) -> Result<HostReason, SpaceMemberError> {
+fn clean_host_reason(mut reason: HostReason, limit: usize) -> Result<HostReason, SpaceMemberError> {
     if !valid_host_reason_code(reason.code) {
         return Err(SpaceMemberError::InvalidInput {
             field: "code",
@@ -1383,16 +1386,18 @@ fn clean_host_reason(mut reason: HostReason) -> Result<HostReason, SpaceMemberEr
     }
     TextSanitizer::new().clean(&mut reason.words, "member removal");
     let words = &reason.words;
-    if words.trim().is_empty()
-        || words.contains('\0')
-        || words.chars().count() > PERSON_REQUEST_REASON_MAX_CHARACTERS
-    {
+    if words.trim().is_empty() || words.contains('\0') {
         return Err(SpaceMemberError::InvalidInput {
             field: "words",
             code: "invalid",
             detail: message!(messages, "core-validation-failed-member-words"),
         });
     }
+    crate::check_length(words, limit).map_err(|length| SpaceMemberError::InvalidInput {
+        field: "words",
+        code: "invalid",
+        detail: crate::TaskTextError::TooLong(length).message(),
+    })?;
     Ok(reason)
 }
 

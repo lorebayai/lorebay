@@ -32,9 +32,7 @@ use crate::domain::space_access::{
     AuthorizedSpace, READ_ROLES, WRITE_ROLES, check_space_membership, local_viewer_refusal,
 };
 use crate::domain::stored::{require_stored_id, stored_id, stored_time};
-use crate::domain::task_input::{
-    TASK_REASON_MAX_CHARACTERS, TITLE_MAX_CHARACTERS, validate_one_line,
-};
+use crate::domain::task_input::validate_one_line;
 use crate::entity::{space_goal, space_goal_pursuit, space_person_request};
 use crate::operation::object_refs;
 use crate::repository::{
@@ -452,13 +450,12 @@ pub async fn release_goal(
     let (space, row) = enter(write, caller, target, WriteOperation::ReleaseGoal).await?;
     let current = require_release(write, caller, &row).await?;
     let mut reason = reason.to_owned();
-    TextSanitizer::new().clean(&mut reason, "reason");
-    validate_one_line(&reason, TASK_REASON_MAX_CHARACTERS).map_err(|_| {
-        invalid(
-            "reason",
-            message!(messages, "core-validation-failed-goal-reason-line"),
-        )
-    })?;
+    super::input::clean_line(
+        &mut reason,
+        "reason",
+        write.state().settings().core.texts.reason,
+        message!(messages, "core-validation-failed-goal-reason-line"),
+    )?;
     let now = health::now(write)?;
     let reason = StoredReason::Words(reason);
     let groups = BTreeMap::from([(&reason, vec![&current])]);
@@ -961,7 +958,7 @@ pub async fn bind_goal(
     let mut pursuit = require_mode_pursuer(write, caller, &row).await?;
     let mut mode = goal_mode.to_owned();
     TextSanitizer::new().clean(&mut mode, "goal_mode");
-    validate_one_line(&mode, TITLE_MAX_CHARACTERS)
+    validate_one_line(&mode, write.state().settings().core.texts.title)
         .map_err(|_| invalid("goal_mode", message!(messages, "goal-mode-one-line")))?;
     let mut active = pursuit.row.clone().into_active_model();
     active.goal_mode = Set(Some(mode));

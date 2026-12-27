@@ -14,7 +14,7 @@ use super::check_state::{
 };
 use super::confirmation::{self, Touched};
 use super::health;
-use super::input::{TEXT_LIMIT, UNIT_LIMIT, clean, invalid};
+use super::input::{clean, invalid};
 use super::pursuit::{PursuitTarget, enter, latest_row, named_agents, update_goal};
 use super::verifying::verifies;
 use super::words::{self, Names};
@@ -126,7 +126,14 @@ async fn validate_findings<'a>(
         .into_iter()
         .enumerate()
         .map(|(idx, item)| {
-            validate_finding(caller, row, &older, item).map_err(|err| (Some(idx), err))
+            validate_finding(
+                caller,
+                row,
+                &older,
+                item,
+                &write.state().settings().core.texts,
+            )
+            .map_err(|err| (Some(idx), err))
         })
         .collect()
 }
@@ -189,6 +196,7 @@ fn validate_finding<'a>(
     row: &space_goal::Model,
     older: &OlderWordings,
     item: FindingInput<'a>,
+    limits: &crate::TextSettings,
 ) -> Result<ValidatedFinding<'a>, GoalError> {
     require_wording(
         caller,
@@ -202,8 +210,10 @@ fn validate_finding<'a>(
         item.check,
         item.input.verdict,
         item.input.reading,
+        limits.unit,
     )?;
-    let (evidence_link, evidence_note) = evidence(caller, item.input.evidence, item.input.note)?;
+    let (evidence_link, evidence_note) =
+        evidence(caller, item.input.evidence, item.input.note, limits.reason)?;
     Ok(ValidatedFinding {
         check: item.check,
         round_id: item.round_id,
@@ -635,6 +645,7 @@ fn judge(
     check: &space_goal_term_check::Model,
     verdict: Option<GoalVerdict>,
     reading: Option<NewGoalReading>,
+    limit: usize,
 ) -> Result<Judged, GoalError> {
     if verdict.is_some() && reading.is_some() {
         return Err(invalid(
@@ -655,13 +666,14 @@ fn judge(
             )),
         };
     }
-    judge_reading(number, check, reading)
+    judge_reading(number, check, reading, limit)
 }
 
 fn judge_reading(
     number: i64,
     check: &space_goal_term_check::Model,
     reading: Option<NewGoalReading>,
+    limit: usize,
 ) -> Result<Judged, GoalError> {
     let (Some(expected), Some(target), Some(direction)) = (
         &check.target_unit,
@@ -691,7 +703,7 @@ fn judge_reading(
             message!(messages, "core-validation-failed-goal-reading-finite"),
         ));
     }
-    clean(&mut unit, "reading.unit", UNIT_LIMIT)?;
+    clean(&mut unit, "reading.unit", limit)?;
     if &unit != expected {
         return Err(GoalError::ReadingUnit {
             check: number,
@@ -712,6 +724,7 @@ fn evidence(
     caller: &Caller,
     link: Option<String>,
     note: Option<String>,
+    limit: usize,
 ) -> Result<(Option<String>, Option<String>), GoalError> {
     if caller.is_agent() && note.is_some() {
         #[expect(
@@ -729,7 +742,7 @@ fn evidence(
         })
         .transpose()?;
     let note = note
-        .map(|mut note| clean(&mut note, "note", TEXT_LIMIT).map(|()| note))
+        .map(|mut note| clean(&mut note, "note", limit).map(|()| note))
         .transpose()?;
     if !caller.is_agent() && link.is_none() && note.is_none() {
         return Err(invalid(

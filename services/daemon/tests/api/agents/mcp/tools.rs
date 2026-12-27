@@ -55,8 +55,15 @@ async fn call_start_task_fails_with_error_result_when_argument_is_unknown() {
         arguments["space_id"] = json!(server.space_id());
         let error = call_error(&server, &agent, "start_task", arguments).await;
         assert_eq!(error["code"], "validation.failed");
-        let response = request(&server, &agent, Method::POST, &tasks_path(), body).await;
+        let response = request(&server, &agent, Method::POST, &tasks_path(), body.clone()).await;
         let problem = assert_problem(response, status, code).await;
+        if body["title"]
+            .as_str()
+            .is_some_and(|title| title.len() == 201)
+        {
+            let detail = error["errors"][0]["detail"].as_str().unwrap();
+            assert!(detail.contains("201") && detail.contains("200"), "{error}");
+        }
         if status == StatusCode::UNPROCESSABLE_ENTITY {
             assert_eq!(problem["errors"], error["errors"]);
         } else {
@@ -3209,5 +3216,57 @@ async fn join_space_renames_self_without_code_and_reports_both_names() {
     assert_eq!(renamed["previous_name"], "Research agent");
     let started = call(&server, &agent, "get_session_start", json!({})).await;
     assert_eq!(started["agent"]["name"], "Comet");
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn start_task_and_schema_use_configured_title_length() {
+    let server = Server::executable_configured(None, |config| {
+        config["texts"]["title"] = json!(400);
+    })
+    .await;
+    let (server, person, agent) = tasks::setup_on(server).await;
+    let created = call(
+        &server,
+        &agent,
+        "start_task",
+        json!({"space_id":server.space_id(), "title":"中".repeat(400)}),
+    )
+    .await;
+    let stored = tasks::read(&server, &person, created["key"].as_str().unwrap()).await;
+    assert_eq!(stored["title"], "中".repeat(400));
+    let error = call_error(
+        &server,
+        &agent,
+        "start_task",
+        json!({"space_id":server.space_id(), "title":"中".repeat(401)}),
+    )
+    .await;
+    let detail = error["errors"][0]["detail"].as_str().unwrap();
+    assert!(detail.contains("401") && detail.contains("400"), "{error}");
+    let path = server.mcp_path().await;
+    let response = server
+        .client
+        .post(format!("http://{}{path}", server.address))
+        .bearer_auth(agent["access_token"].as_str().unwrap())
+        .header("accept", ACCEPT_TYPES)
+        .header(VERSION_HEADER, NEWEST_VERSION)
+        .header("mcp-method", "tools/list")
+        .json(&request_body("tools/list", NEWEST_VERSION))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let listed: Value = response.json().await.unwrap();
+    let schema = listed["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|tool| tool["name"] == "start_task")
+        .unwrap();
+    assert_eq!(
+        schema["inputSchema"]["properties"]["title"]["maxLength"],
+        400
+    );
     server.stop().await;
 }

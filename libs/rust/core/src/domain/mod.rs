@@ -152,7 +152,7 @@ pub use task_holds::*;
 pub use task_input::*;
 pub use task_leases::*;
 pub(crate) use task_links::PERSON_SUBTASKS_MAX;
-pub use task_links::{BRIEF_MAX_CHARACTERS, TaskKnowledgeLink, TaskLink};
+pub use task_links::{TaskKnowledgeLink, TaskLink};
 pub use task_list::*;
 pub use task_outline::*;
 pub use task_passages::{TaskPassageError, resolve_result_passages};

@@ -5,17 +5,15 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{any, get};
 use axum::{Json, Router};
 use lorebay_core::{
-    CallOperation, Caller, CallerError, KNOWLEDGE_FIELDS_MAX_JSON_BYTES,
-    KNOWLEDGE_NAME_MAX_CHARACTERS, KnowledgeChanges, KnowledgeEntry, KnowledgeEntryWrite,
+    CallOperation, Caller, CallerError, KnowledgeChanges, KnowledgeEntry, KnowledgeEntryWrite,
     KnowledgeError, KnowledgeFilters, KnowledgeListItem, KnowledgeProposalVendor,
     KnowledgeProvenance, KnowledgeRemoval, KnowledgeTarget, KnowledgeVersion, KnowledgeVersionKind,
     KnowledgeWriteOutcome, KnowledgeWriter, KnowledgeWriterAgent, LibraryState, NewKnowledgeEntry,
-    PROPOSAL_RATIONALE_MAX_CHARACTERS, PersonRequestPerson, SubmittedPersonRequest,
-    VersionedKnowledgeTarget, change_knowledge_entry, create_knowledge_entry,
-    delete_knowledge_entry, entry_comment_address, list_knowledge, list_knowledge_versions,
-    move_knowledge_entry, read_knowledge_entry, read_knowledge_entry_by_id, read_knowledge_version,
-    read_space, read_submitted_person_requests, resolve_knowledge_target_id,
-    roll_back_knowledge_entry,
+    PersonRequestPerson, SubmittedPersonRequest, VersionedKnowledgeTarget, change_knowledge_entry,
+    create_knowledge_entry, delete_knowledge_entry, entry_comment_address, list_knowledge,
+    list_knowledge_versions, move_knowledge_entry, read_knowledge_entry,
+    read_knowledge_entry_by_id, read_knowledge_version, read_space, read_submitted_person_requests,
+    resolve_knowledge_target_id, roll_back_knowledge_entry,
 };
 use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, write_once};
 use lorebay_http::WriteOutcome;
@@ -44,11 +42,6 @@ pub(crate) use not_me::{__path_not_me, not_me};
 
 pub(crate) use proposals::{__path_list_proposals, list_proposals};
 pub(crate) use rules::{__path_list_rules, __path_rule, list_rules, rule};
-
-// Requests also name a target entry; the envelope allowance covers field names and metadata.
-pub(crate) const KNOWLEDGE_BODY_MAX_BYTES: usize = KNOWLEDGE_FIELDS_MAX_JSON_BYTES
-    + (KNOWLEDGE_NAME_MAX_CHARACTERS + PROPOSAL_RATIONALE_MAX_CHARACTERS) * 12
-    + 1024;
 
 #[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder, Serialize)]
 #[builder(field_defaults(setter(into)))]
@@ -476,7 +469,7 @@ pub(crate) async fn create<S: WebApiState>(
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<SpacePath>,
     key: Option<IdempotencyKey>,
-    ApiJson(request): ApiJson<CreateRequest, KNOWLEDGE_BODY_MAX_BYTES>,
+    ApiJson(request): ApiJson<CreateRequest>,
 ) -> Result<(StatusCode, Json<KnowledgeCreateResponse>), ApiProblem> {
     let input = NewKnowledgeEntry::try_from(request.clone())?;
     let space = if key.is_some() {
@@ -608,7 +601,7 @@ pub(crate) async fn change<S: WebApiState>(
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<EntryPath>,
     key: Option<IdempotencyKey>,
-    ApiJson(request): ApiJson<ChangeRequest, KNOWLEDGE_BODY_MAX_BYTES>,
+    ApiJson(request): ApiJson<ChangeRequest>,
 ) -> Result<Response, ApiProblem> {
     let target = VersionedKnowledgeTarget::new(path.target()?, request.version)?;
     let changes = KnowledgeChanges::try_from(request.clone())?;
@@ -1040,7 +1033,7 @@ impl EntryAction {
 }
 
 enum PreparedInput {
-    Change(ApiJson<ChangeRequest, KNOWLEDGE_BODY_MAX_BYTES>),
+    Change(ApiJson<ChangeRequest>),
     HistoryOrRead {
         parts: Parts,
         read_query: Result<ApiQuery<ReadQuery>, ApiProblem>,

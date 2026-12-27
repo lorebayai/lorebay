@@ -568,7 +568,13 @@ pub async fn admit_named_agent(
 pub(super) fn check_agent_name(name: &str) -> Result<(), SpaceInputError> {
     if name.chars().count() > AGENT_NAME_MAX_CHARS {
         let field = "agent_name";
-        return Err(SpaceInputError::TooManyChars(field, AGENT_NAME_MAX_CHARS));
+        return Err(SpaceInputError::TooManyChars(
+            field,
+            crate::OverLimit {
+                actual: name.chars().count(),
+                limit: AGENT_NAME_MAX_CHARS,
+            },
+        ));
     }
     Ok(())
 }

@@ -766,3 +766,55 @@ async fn assert_finished_pages(state: &lorebay_core::LibraryState, caller: &Call
     assert_eq!(second.items[0].key, "G-1");
     assert!(second.next_cursor.is_none());
 }
+
+#[tokio::test]
+async fn change_goal_keeps_unchanged_text_after_limits_drop() {
+    databases(async |f| {
+        f.space().await;
+        let long = "x".repeat(1_000);
+        let mut initial = input();
+        initial.title = "t".repeat(150);
+        initial.outcome = long.clone();
+        initial.checks[0].wording = Some(long.clone());
+        initial.checks[0].evidence_needed = Some(long.clone());
+        set(f, &f.person, SPACE, initial).await.unwrap();
+        let state = f.state_with(Gates {
+            texts: Some(lorebay_core::TextSettings {
+                title: 20,
+                reason: 200,
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        let changes = GoalChanges {
+            version: 1,
+            title: Some("t".repeat(150)),
+            outcome: Some(long.clone()),
+            checks: vec![GoalCheckChange {
+                check: Some("C-1".into()),
+                wording: Some("Changed".into()),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        state
+            .run_write(async |write| change_goal(write, &f.person, SPACE, "G-1", changes).await)
+            .await
+            .unwrap();
+        let goal = get_goal(&state, &f.person, SPACE, "G-1", None)
+            .await
+            .unwrap()
+            .goal;
+        let value = serde_json::to_value(goal).unwrap();
+        assert_eq!(value["title"], "t".repeat(150));
+        assert_eq!(
+            value["checks"][0]["wording"]["parts"][0]["quoted"],
+            "Changed"
+        );
+        assert_eq!(
+            value["checks"][0]["evidence_needed"]["parts"][0]["quoted"],
+            long
+        );
+    })
+    .await;
+}

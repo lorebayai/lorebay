@@ -1533,3 +1533,61 @@ async fn arrivals_on(
         .map(|item| (item.kind, item.words.unwrap_or_default()))
         .collect()
 }
+
+#[tokio::test]
+async fn revise_plan_keeps_unchanged_milestone_after_title_limit_drops() {
+    databases(async |f| {
+        let t = team(f).await;
+        start(f, &t, vec![pass_fail("Done")]).await;
+        let names = ["a".repeat(150), "b".repeat(150)];
+        let plan = NewPlanRevision {
+            reason: "First plan".into(),
+            milestones: names
+                .iter()
+                .map(|name| NewPlanMilestone {
+                    name: name.clone(),
+                    serves: vec!["C-1".into()],
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        };
+        revise(&t.state, &t.quill, "G-1", plan).await.unwrap();
+        let state = f.state_with(Gates {
+            clock: Some(t.clock.clone()),
+            texts: Some(lorebay_core::TextSettings {
+                title: 20,
+                reason: 200,
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        let changed = revise(
+            &state,
+            &t.quill,
+            "G-1",
+            NewPlanRevision {
+                base: 1,
+                reason: "Rename first milestone".into(),
+                milestones: vec![
+                    NewPlanMilestone {
+                        key: Some("M1".into()),
+                        name: "Changed".into(),
+                        serves: vec!["C-1".into()],
+                    },
+                    NewPlanMilestone {
+                        key: Some("M2".into()),
+                        name: names[1].clone(),
+                        serves: vec!["C-1".into()],
+                    },
+                ],
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(changed.plan.milestones[0].name, "Changed");
+        assert_eq!(changed.plan.milestones[1].name, names[1]);
+    })
+    .await;
+}

@@ -26,14 +26,17 @@ use super::task_review::{
 use super::task_state::change_state;
 use super::tasks::{settle_task_requests, task_write_response};
 use super::{
-    CancelTaskInput, ParentTask, TASK_REASON_MAX_CHARACTERS, TaskError, TaskNote, TaskReason,
-    TaskResultInput, TaskState, TaskTarget, TaskTextError, TaskTitle, TaskWrite,
+    CancelTaskInput, ParentTask, TaskError, TaskNote, TaskReason, TaskResultInput, TaskState,
+    TaskTarget, TaskTextError, TaskTitle, TaskWrite,
 };
 use crate::StoredReason;
 use crate::entity::space_task as task;
 use crate::operation::boxed;
 use crate::repository::TaskRepository;
-use crate::{Caller, TextSanitizer, Write, WriteOperation, messages};
+use crate::{
+    Caller, TextSanitizer, TextSettings, Write, WriteOperation, check_changed, check_length,
+    messages,
+};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum TaskEnding {
@@ -218,7 +221,13 @@ async fn finish_active_task(
     let mut sanitizer = TextSanitizer::new();
     let key = format_key(KeyKind::Task, task.number);
     if let Some(title) = input.title {
-        apply_title(&mut task, title, &key, &mut sanitizer)?;
+        apply_title(
+            &mut task,
+            title,
+            &key,
+            &mut sanitizer,
+            write.state().settings().core.texts.title,
+        )?;
     }
     let has_result = input.result.is_some();
     if let Some(result) = input.result {
@@ -227,7 +236,12 @@ async fn finish_active_task(
             caller,
             &mut task,
             result,
-            (&key, now, &mut sanitizer),
+            (
+                &key,
+                now,
+                &mut sanitizer,
+                &write.state().settings().core.texts,
+            ),
         )
         .await?;
     }
@@ -347,7 +361,13 @@ async fn apply_ending(
             ))
         }
         TaskEnding::Failed(failure) => {
-            let reason = apply_failure(task, failure, key, sanitizer)?;
+            let reason = apply_failure(
+                task,
+                failure,
+                key,
+                sanitizer,
+                &write.state().settings().core.texts,
+            )?;
             change_state(
                 task,
                 TaskState::Failed,
@@ -365,10 +385,20 @@ pub(super) fn apply_title(
     title: TaskTitle,
     key: &str,
     sanitizer: &mut TextSanitizer,
+    limit: usize,
 ) -> Result<(), TaskError> {
-    let title: TaskTitle =
-        clean_task_text(title.into(), &format!("{key}'s title"), "title", sanitizer)?;
-    task.title = title.into();
+    let mut title = String::from(title);
+    sanitizer.clean(&mut title, &format!("{key}'s title"));
+    check_changed(&title, Some(&task.title), limit).map_err(|length| TaskError::Text {
+        field: "title",
+        error: TaskTextError::TooLong(length),
+    })?;
+    task.title = TaskTitle::try_from(title)
+        .map_err(|error| TaskError::Text {
+            field: "title",
+            error,
+        })?
+        .into();
     Ok(())
 }
 
@@ -377,12 +407,19 @@ pub(super) async fn apply_result(
     caller: &Caller,
     task: &mut task::Model,
     result: TaskResultInput,
-    (key, now, sanitizer): (&str, i64, &mut TextSanitizer),
+    (key, now, sanitizer, limits): (&str, i64, &mut TextSanitizer, &TextSettings),
 ) -> Result<(), TaskError> {
     let prepared = prepare_result_sections(key, result, sanitizer)?;
     let passage_file_ids = check_passages(transaction, task, &prepared.open).await?;
     task.result_headline = prepared.headline.clone();
-    upsert_draft_result(transaction, caller, task, (prepared, passage_file_ids), now).await?;
+    upsert_draft_result(
+        transaction,
+        caller,
+        task,
+        (prepared, passage_file_ids, limits),
+        now,
+    )
+    .await?;
     bump_result_revision(task, now)?;
     Ok(())
 }
@@ -403,8 +440,13 @@ pub(super) fn clean_task_text<T: TryFrom<String, Error = TaskTextError>>(
     location: &str,
     field: &'static str,
     sanitizer: &mut TextSanitizer,
+    limit: usize,
 ) -> Result<T, TaskError> {
     sanitizer.clean(&mut text, location);
+    check_length(&text, limit).map_err(|length| TaskError::Text {
+        field,
+        error: TaskTextError::TooLong(length),
+    })?;
     T::try_from(text).map_err(|error| TaskError::Text { field, error })
 }
 
@@ -466,6 +508,7 @@ pub(super) async fn apply_cancel(
                 &format!("{key}'s cancel reason"),
                 "reason.words",
                 cleaner,
+                write.state().settings().core.texts.reason,
             )?;
             let side_effects = side_effects
                 .map(|note| {
@@ -474,6 +517,7 @@ pub(super) async fn apply_cancel(
                         &format!("{key}'s side effects"),
                         "side_effects",
                         cleaner,
+                        write.state().settings().core.texts.note,
                     )
                 })
                 .transpose()?;
@@ -486,7 +530,7 @@ pub(super) async fn apply_cancel(
             let phrase = cancel_phrase(
                 write.transaction(),
                 caller,
-                row,
+                (row, write.state().settings().core.texts.reason),
                 code,
                 duplicate.as_ref().map(|target| target.number),
             )
@@ -503,6 +547,7 @@ pub(super) async fn apply_cancel(
                 &format!("{key}'s cancel reason"),
                 "reason",
                 cleaner,
+                write.state().settings().core.texts.reason,
             )?;
             row.cancel_code = None;
             row.cancel_words = None;
@@ -518,16 +563,18 @@ fn apply_failure(
     failure: TaskFailureInput,
     key: &str,
     sanitizer: &mut TextSanitizer,
+    limits: &TextSettings,
 ) -> Result<String, TaskError> {
     let reason: TaskReason = clean_task_text(
         failure.reason.into(),
         &format!("{key}'s failure reason"),
         "reason",
         sanitizer,
+        limits.reason,
     )?;
-    task.failure_tried = clean_optional_note(failure.tried, key, "tried", sanitizer)?;
-    task.failure_needs = clean_optional_note(failure.needs, key, "needs", sanitizer)?;
-    task.failure_next = clean_optional_note(failure.next, key, "next", sanitizer)?;
+    task.failure_tried = clean_optional_note(failure.tried, key, "tried", sanitizer, limits.note)?;
+    task.failure_needs = clean_optional_note(failure.needs, key, "needs", sanitizer, limits.note)?;
+    task.failure_next = clean_optional_note(failure.next, key, "next", sanitizer, limits.note)?;
     Ok(reason.into())
 }
 
@@ -536,6 +583,7 @@ fn clean_optional_note(
     key: &str,
     field: &'static str,
     sanitizer: &mut TextSanitizer,
+    limit: usize,
 ) -> Result<Option<String>, TaskError> {
     let note = note
         .map(|value| {
@@ -544,6 +592,7 @@ fn clean_optional_note(
                 &format!("{key}'s failure {field}"),
                 field,
                 sanitizer,
+                limit,
             )
         })
         .transpose()?;
@@ -606,7 +655,7 @@ fn invalid_duplicate_of() -> TaskError {
 async fn cancel_phrase(
     transaction: &DatabaseTransaction,
     caller: &Caller,
-    row: &task::Model,
+    (row, limit): (&task::Model, usize),
     code: TaskCancelCode,
     duplicate_of: Option<i64>,
 ) -> Result<StoredReason, TaskError> {
@@ -636,7 +685,7 @@ async fn cancel_phrase(
             .await?;
             let name = agent_name(&names, agent_id)?;
             let suffix = " won't do this";
-            let bounded = bounded_reason_name(&name, TASK_REASON_MAX_CHARACTERS - suffix.len());
+            let bounded = bounded_reason_name(&name, limit - suffix.len());
             Ok(StoredReason::coded(
                 "work_end.wont_do",
                 message!(messages, "work-end-wont-do", agent = Value::Text(bounded)),
@@ -649,7 +698,7 @@ async fn cancel_phrase(
                 .remove(&caller.person_id)
                 .ok_or_else(|| DbErr::Type("Missing caller person name".into()))?;
             let prefix = "stopped by ";
-            let bounded = bounded_reason_name(&name, TASK_REASON_MAX_CHARACTERS - prefix.len());
+            let bounded = bounded_reason_name(&name, limit - prefix.len());
             Ok(StoredReason::coded(
                 "work_end.stopped",
                 message!(messages, "work-end-stopped", name = Value::Text(bounded)),

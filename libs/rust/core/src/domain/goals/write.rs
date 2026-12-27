@@ -55,7 +55,11 @@ pub async fn set_goal(
     )
     .await?;
     let now = stored_time(write.now_millis()?)?;
-    validate(&mut input, now.with_timezone(&Utc).date_naive())?;
+    validate(
+        &mut input,
+        now.with_timezone(&Utc).date_naive(),
+        &write.state().settings().core.texts,
+    )?;
     let (deciders, gates) = resolve_people(write, caller, &authorized, &input).await?;
     let row = insert_goal(write, caller, authorized.space.id, &input, now).await?;
     insert_terms(write, caller, &row, &input, (gates, now)).await?;

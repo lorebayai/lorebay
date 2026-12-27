@@ -17,11 +17,11 @@ use super::file_gone::{FILE_GONE_DELETED, erased_values, gone_line};
 use super::id::primary_key;
 use super::key::{KeyKind, format_key};
 use super::space_files::{FileVisibility, SpaceFileSummary, file_summary};
-use super::task_input::validate_one_line;
+use super::task_input::validate_one_line_form;
 use super::task_passages::ResolvedPassage;
 use super::task_verified::{VerifiedItemInput, prepare_verified_items};
 use super::turned_down::TurnedDown;
-use super::{RESULT_HEADLINE_MAX_CHARACTERS, TaskError, TaskTextError, reject_nul};
+use super::{TaskError, TaskTextError, reject_nul};
 use crate::entity::{
     space_agent_file, space_agent_file_version, space_task, space_task_result,
     space_task_result_decision, space_task_result_deliverable, space_task_result_open_note,
@@ -33,9 +33,6 @@ use crate::repository::{
 };
 use crate::search_text::folded_text;
 use crate::{AgentFileError, Caller, TextSanitizer, messages};
-
-pub const RESULT_SECTION_MAX_CHARACTERS: usize = 20_000;
-pub const PASSAGE_QUOTE_MAX_CHARACTERS: usize = 300;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -293,18 +290,16 @@ pub(super) fn prepare_result_sections(
     let mut headline = draft.headline;
     sanitizer.clean_optional(&mut headline, &location);
     if let Some(headline) = &headline {
-        validate_one_line(headline, RESULT_HEADLINE_MAX_CHARACTERS).map_err(|error| {
-            TaskError::Text {
-                field: "result.headline",
-                error,
-            }
+        validate_one_line_form(headline).map_err(|error| TaskError::Text {
+            field: "result.headline",
+            error,
         })?;
     }
-    let decisions = prepare_decisions(key, draft.decisions, &location, sanitizer)?;
+    let decisions = prepare_decisions(draft.decisions, &location, sanitizer)?;
     let verified = prepare_verified_items(key, draft.verified, sanitizer)?;
-    let open = prepare_open_notes(key, draft.open, &location, sanitizer)?;
-    let next = clean_section_text(draft.next, (key, ResultSection::Next, &location), sanitizer)?;
-    let confidence = prepare_confidence(key, draft.confidence, &location, sanitizer)?;
+    let open = prepare_open_notes(draft.open, &location, sanitizer)?;
+    let next = clean_section_text(draft.next, (ResultSection::Next, &location), sanitizer)?;
+    let confidence = prepare_confidence(draft.confidence, &location, sanitizer)?;
     Ok(PreparedResultSections {
         headline,
         decisions,
@@ -313,6 +308,32 @@ pub(super) fn prepare_result_sections(
         next,
         confidence,
     })
+}
+
+pub(super) fn decision_matches(
+    item: &DecisionInput,
+    row: &space_task_result_decision::Model,
+) -> bool {
+    item.choice == row.choice
+        && item.reason == row.reason
+        && item.alternatives_ruled_out == row.alternatives_ruled_out
+        && item.dead_ends == row.dead_ends
+}
+
+pub(super) fn verified_matches(
+    item: &VerifiedItemInput,
+    row: &space_task_verified_item::Model,
+) -> bool {
+    item.what == row.what
+        && item.outcome.as_str() == row.agent_outcome
+        && item.evidence == row.evidence
+}
+
+pub(super) fn open_note_matches(
+    item: &OpenNoteInput,
+    row: &space_task_result_open_note::Model,
+) -> bool {
+    item.kind.as_str() == row.kind && item.text == row.text && item.if_happens == row.if_happens
 }
 
 pub(super) fn resolve_decision_checkpoints(
@@ -324,12 +345,7 @@ pub(super) fn resolve_decision_checkpoints(
         incoming,
         prior,
         latest_checkpoint,
-        |item, row| {
-            item.choice == row.choice
-                && item.reason == row.reason
-                && item.alternatives_ruled_out == row.alternatives_ruled_out
-                && item.dead_ends == row.dead_ends
-        },
+        decision_matches,
         |row| row.checkpoint_id,
     )
 }
@@ -343,11 +359,7 @@ pub(super) fn resolve_verified_checkpoints(
         incoming,
         prior,
         latest_checkpoint,
-        |item, row| {
-            item.what == row.what
-                && item.outcome.as_str() == row.agent_outcome
-                && item.evidence == row.evidence
-        },
+        verified_matches,
         |row| row.checkpoint_id,
     )
 }
@@ -361,11 +373,7 @@ pub(super) fn resolve_open_note_checkpoints(
         incoming,
         prior,
         latest_checkpoint,
-        |item, row| {
-            item.kind.as_str() == row.kind
-                && item.text == row.text
-                && item.if_happens == row.if_happens
-        },
+        open_note_matches,
         |row| row.checkpoint_id,
     )
 }
@@ -690,13 +698,11 @@ pub(super) fn empty_sections_for(result: &super::TaskResult) -> Vec<ResultSectio
 }
 
 fn prepare_decisions(
-    key: &str,
     items: Vec<DecisionInput>,
     location: &str,
     sanitizer: &mut TextSanitizer,
 ) -> Result<Vec<DecisionInput>, TaskError> {
     let mut prepared = Vec::with_capacity(items.len());
-    let mut total_chars = 0_usize;
     for item in items {
         let choice = clean_required_text(item.choice, "result.decisions", location, sanitizer)?;
         let reason = clean_optional_text(item.reason, "result.decisions", location, sanitizer)?;
@@ -708,10 +714,6 @@ fn prepare_decisions(
         )?;
         let dead_ends =
             clean_optional_text(item.dead_ends, "result.decisions", location, sanitizer)?;
-        total_chars += choice.chars().count()
-            + char_count(reason.as_deref())
-            + char_count(alternatives_ruled_out.as_deref())
-            + char_count(dead_ends.as_deref());
         prepared.push(DecisionInput {
             choice,
             reason,
@@ -719,18 +721,15 @@ fn prepare_decisions(
             dead_ends,
         });
     }
-    check_section_limit(key, ResultSection::Decisions, total_chars)?;
     Ok(prepared)
 }
 
 fn prepare_open_notes(
-    key: &str,
     items: Vec<OpenNoteInput>,
     location: &str,
     sanitizer: &mut TextSanitizer,
 ) -> Result<Vec<OpenNoteInput>, TaskError> {
     let mut prepared = Vec::with_capacity(items.len());
-    let mut total_chars = 0_usize;
     for item in items {
         let text = clean_required_text(item.text, "result.open", location, sanitizer)?;
         let if_happens = clean_optional_text(item.if_happens, "result.open", location, sanitizer)?;
@@ -744,13 +743,10 @@ fn prepare_open_notes(
         let passage = match item.passage {
             Some(passage) => {
                 let quote = clean_required_text(passage.quote, "result.open", location, sanitizer)?;
-                validate_one_line(&quote, PASSAGE_QUOTE_MAX_CHARACTERS).map_err(|error| {
-                    TaskError::Text {
-                        field: "result.open",
-                        error,
-                    }
+                validate_one_line_form(&quote).map_err(|error| TaskError::Text {
+                    field: "result.open",
+                    error,
                 })?;
-                total_chars += quote.chars().count();
                 Some(NotePassageInput {
                     file: passage.file,
                     version: passage.version,
@@ -761,7 +757,6 @@ fn prepare_open_notes(
             }
             None => None,
         };
-        total_chars += text.chars().count() + char_count(if_happens.as_deref());
         prepared.push(OpenNoteInput {
             kind: item.kind,
             text,
@@ -769,12 +764,10 @@ fn prepare_open_notes(
             passage,
         });
     }
-    check_section_limit(key, ResultSection::Open, total_chars)?;
     Ok(prepared)
 }
 
 fn prepare_confidence(
-    key: &str,
     confidence: Option<ResultConfidence>,
     location: &str,
     sanitizer: &mut TextSanitizer,
@@ -783,7 +776,6 @@ fn prepare_confidence(
         return Ok(None);
     };
     let reason = clean_required_text(confidence.reason, "result.confidence", location, sanitizer)?;
-    check_section_limit(key, ResultSection::Confidence, reason.chars().count())?;
     Ok(Some(ResultConfidence {
         level: confidence.level,
         reason,
@@ -792,14 +784,13 @@ fn prepare_confidence(
 
 fn clean_section_text(
     text: Option<String>,
-    (key, section, location): (&str, ResultSection, &str),
+    (section, location): (ResultSection, &str),
     sanitizer: &mut TextSanitizer,
 ) -> Result<Option<String>, TaskError> {
     let Some(text) = text else {
         return Ok(None);
     };
     let clean = clean_required_text(text, section.field_name(), location, sanitizer)?;
-    check_section_limit(key, section, clean.chars().count())?;
     Ok(Some(clean))
 }
 
@@ -832,19 +823,24 @@ fn clean_optional_text(
         .transpose()
 }
 
-fn check_section_limit(key: &str, section: ResultSection, actual: usize) -> Result<(), TaskError> {
-    if actual > RESULT_SECTION_MAX_CHARACTERS {
+pub(super) fn check_section_limit(
+    key: &str,
+    section: ResultSection,
+    actual: usize,
+    limit: usize,
+) -> Result<(), TaskError> {
+    if actual > limit {
         return Err(TaskError::ResultSectionTooLong {
             key: key.to_owned(),
             section,
             actual,
-            limit: RESULT_SECTION_MAX_CHARACTERS,
+            limit,
         });
     }
     Ok(())
 }
 
-fn char_count(text: Option<&str>) -> usize {
+pub(super) fn char_count(text: Option<&str>) -> usize {
     text.map_or(0, |value| value.chars().count())
 }
 

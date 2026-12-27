@@ -24,10 +24,7 @@ use super::request_routing::lock_held_void_entries;
 use super::space_access::{READ_ROLES, check_active_person, check_space_membership, tenant_space};
 use super::stored::{require_stored_id, stored_id, stored_time};
 use super::time::now_millis;
-use super::{
-    PERSON_REQUEST_REASON_MAX_CHARACTERS, PersonRequest, PersonRequestError, SpaceAccessError,
-    lock_tenant_for_write,
-};
+use super::{PersonRequest, PersonRequestError, SpaceAccessError, lock_tenant_for_write};
 use crate::entity::{space_knowledge_proposal as proposal, space_person_request as request};
 use crate::events::{REQUEST_RESOLVED, REQUEST_REVISED, REQUEST_WITHDRAWN};
 use crate::messages;
@@ -166,7 +163,7 @@ pub(super) async fn prepare_host_decision(
         &mut words,
         decision.location(),
         "words",
-        PERSON_REQUEST_REASON_MAX_CHARACTERS,
+        write.state().settings().core.texts.reason,
     )?;
     lock_tenant_for_write(write.transaction(), tenant)
         .await

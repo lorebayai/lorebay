@@ -12,9 +12,7 @@ use super::request_ask::{
 };
 use super::request_decide::named_request;
 use super::short_links::request_short_link;
-use super::{
-    CHECKPOINT_MAX_CHARACTERS, PersonRequestError, agent_join_destination, agent_only, people_names,
-};
+use super::{PersonRequestError, agent_join_destination, agent_only, people_names};
 use crate::domain::stored::{require_stored_id, stored_time};
 use crate::entity::{
     space_goal, space_knowledge, space_person_request, space_request_relay, space_task,
@@ -300,7 +298,7 @@ pub(super) async fn relay_words(
         &mut quote,
         &location,
         "quote",
-        CHECKPOINT_MAX_CHARACTERS,
+        write.state().settings().core.texts.note,
     )?;
     Ok(Some(RelayContext {
         sign_in,
