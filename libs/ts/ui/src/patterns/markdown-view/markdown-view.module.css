@@ -14,7 +14,11 @@
   margin-inline: auto;
 }
 
-.view:is([data-variant="compact"], [data-variant="card"]) {
+.view:is(
+  [data-variant="compact"],
+  [data-variant="card"],
+  [data-variant="review"]
+) {
   --prose-line: var(--markdown-view-compact-line-height);
 
   font: var(--type-body-md);
@@ -166,6 +170,16 @@
   white-space: pre;
 }
 
+.body pre.wrapCode {
+  overflow: visible;
+  text-indent: 2ch hanging;
+}
+
+.body pre.wrapCode code {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
 .tableScroll {
   overflow-x: auto;
   overscroll-behavior: contain;
@@ -200,6 +214,46 @@
 
 .tableScroll tbody tr:last-child td {
   border-block-end: 0;
+}
+
+.tableScroll[data-review] {
+  container-type: inline-size;
+  overflow: visible;
+}
+
+.tableScroll[data-review] table {
+  inline-size: 100%;
+  table-layout: fixed;
+}
+
+.tableScroll[data-review] :is(th, td) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  vertical-align: top;
+}
+
+.cellLabel {
+  display: none;
+}
+
+@container (width <= 480px) {
+  .tableScroll[data-review] :is(table, thead, tbody, tr, td) {
+    display: block;
+  }
+
+  .tableScroll[data-review] th {
+    display: inline-block;
+    max-inline-size: 100%;
+  }
+
+  .tableScroll[data-review] tr + tr {
+    border-block-start: var(--space-border) solid var(--color-outline-subtle);
+  }
+
+  .cellLabel {
+    display: inline;
+    font-weight: 600;
+  }
 }
 
 .external {

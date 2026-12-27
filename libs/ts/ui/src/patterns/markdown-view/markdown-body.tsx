@@ -5,7 +5,11 @@ import { Icon } from "../../icon";
 import { VisuallyHidden } from "../../primitives/visually-hidden";
 import { isolateValues } from "../../primitives/ltr-value";
 import styles from "./markdown-view.module.css";
-import { linkDestinationEnd } from "./link-destination";
+import {
+  bareAddress,
+  inlineLink,
+  linkDestinationEnd,
+} from "./link-destination";
 import { parseMarkdown, type MarkdownBlock } from "./parse-markdown";
 
 export interface MarkdownEntryLink {
@@ -53,8 +57,6 @@ function externalHref(href: string): string | undefined {
   }
 }
 
-/** A bare web address, without the punctuation that ends its sentence. */
-const address = /https?:\/\/(?:[^\s<>()]|\([^\s<>()]*\))+/.source;
 const punctuation = /[.,;:!?'"\]}。，、；：！？）」』】]/u;
 
 function BrokenLinkLabel() {
@@ -118,13 +120,15 @@ function link(text: string, target: string, entries: Entries | undefined) {
 export function renderMarkdownInline(
   text: string,
   entries: Entries | undefined,
+  showAddress?: (address: string) => ReactNode,
 ): ReactNode[] {
   const nodes: ReactNode[] = [];
   const marks = new RegExp(
-    `${/`([^`]+)`|\*\*(.+?)\*\*|(!?)\[([^\[\]]+)\]\(|\*([^*\s](?:[^*]*[^*\s])?)\*|(?<!\w)_([^_\s](?:[^_]*[^_\s])?)_(?!\w)/.source}|(${address})`,
+    `${/`([^`]+)`|\*\*(.+?)\*\*|(!?)\[([^\[\]]*)\]\(|\*([^*\s](?:[^*]*[^*\s])?)\*|(?<!\w)_([^_\s](?:[^_]*[^_\s])?)_(?!\w)/.source}|(${bareAddress})`,
     "g",
   );
   const findLinkEnd = linkDestinationEnd(text);
+  const reviewedLink = new RegExp(inlineLink.source, "yu");
   let offset = 0;
 
   for (let match = marks.exec(text); match; match = marks.exec(text)) {
@@ -151,21 +155,32 @@ export function renderMarkdownInline(
       );
     } else if (strong !== undefined) {
       node = (
-        <strong key={index}>{renderMarkdownInline(strong, entries)}</strong>
+        <strong key={index}>
+          {renderMarkdownInline(strong, entries, showAddress)}
+        </strong>
       );
     } else if (label !== undefined) {
-      const delimiter = findLinkEnd(end, !image);
-      if (delimiter < 0) {
+      reviewedLink.lastIndex = index;
+      const reviewed = showAddress && reviewedLink.exec(text);
+      const delimiter = reviewed
+        ? index + reviewed[0].length - 1
+        : findLinkEnd(end, !image);
+      if (delimiter < 0 || (!label && !showAddress)) {
         marks.lastIndex = index + 1;
         continue;
       }
       const href = text.slice(end, delimiter);
       end = delimiter + 1;
       marks.lastIndex = end;
-      node = image ? (
-        text.slice(index, end)
-      ) : (
-        <Fragment key={index}>{link(label, href, entries)}</Fragment>
+      node = (
+        <Fragment key={index}>
+          {image
+            ? showAddress
+              ? label
+              : text.slice(index, end)
+            : link(label, href, entries)}
+          {showAddress?.(href)}
+        </Fragment>
       );
     } else if (bare !== undefined) {
       // Trimmed one by one: a `+$` pattern takes quadratic time on a long run.
@@ -174,9 +189,17 @@ export function renderMarkdownInline(
       const url = bare.slice(0, length);
       end = index + url.length;
       marks.lastIndex = end;
-      node = <Fragment key={index}>{link(url, url, entries)}</Fragment>;
+      node = (
+        <Fragment key={index}>
+          {showAddress ? showAddress(url) : link(url, url, entries)}
+        </Fragment>
+      );
     } else if (emphasis !== undefined) {
-      node = <em key={index}>{renderMarkdownInline(emphasis, entries)}</em>;
+      node = (
+        <em key={index}>
+          {renderMarkdownInline(emphasis, entries, showAddress)}
+        </em>
+      );
     }
     nodes.push(
       ...isolateValues(text.slice(offset, index), String(offset)),
@@ -189,37 +212,57 @@ export function renderMarkdownInline(
   return nodes;
 }
 
-function Table({
+export function MarkdownTable({
   columns,
   rows,
   entries,
+  review,
+  renderCell = (text) => renderMarkdownInline(text, entries),
 }: Extract<MarkdownBlock, { kind: "table" }> & {
   entries: Entries | undefined;
+  review?: boolean;
+  renderCell?: (text: string) => ReactNode;
 }) {
   const t = useTranslations();
   return (
     <div
       className={styles.tableScroll}
-      tabIndex={0}
-      role="region"
-      aria-label={t("ui.patterns.markdownView.tableScroll")}
+      data-review={review || undefined}
+      tabIndex={review ? undefined : 0}
+      role={review ? undefined : "region"}
+      aria-label={
+        review ? undefined : t("ui.patterns.markdownView.tableScroll")
+      }
     >
-      <table>
+      <table role={review ? "table" : undefined}>
         <thead>
-          <tr>
+          <tr role={review ? "row" : undefined}>
             {columns.map((column, index) => (
-              <th scope="col" key={`${String(index)}:${column}`}>
-                <bdi>{renderMarkdownInline(column, entries)}</bdi>
+              <th
+                scope="col"
+                role={review ? "columnheader" : undefined}
+                key={`${String(index)}:${column}`}
+              >
+                <bdi>{renderCell(column)}</bdi>
               </th>
             ))}
           </tr>
         </thead>
         <tbody>
           {rows.map(({ line, cells }) => (
-            <tr key={line}>
+            <tr key={line} role={review ? "row" : undefined}>
               {cells.map((cell, index) => (
-                <td key={`${String(index)}:${cell}`}>
-                  <bdi>{renderMarkdownInline(cell, entries)}</bdi>
+                <td
+                  role={review ? "cell" : undefined}
+                  key={`${String(index)}:${cell}`}
+                >
+                  {review && columns[index] && (
+                    <bdi className={styles.cellLabel} aria-hidden="true">
+                      {columns[index]}
+                      {": "}
+                    </bdi>
+                  )}
+                  <bdi>{renderCell(cell)}</bdi>
                 </td>
               ))}
             </tr>
@@ -239,6 +282,7 @@ export type MarkdownBodyProps = {
   topDepth?: number | "first";
   entries: Entries | undefined;
   preserveListStart?: boolean;
+  review?: boolean;
 };
 
 export function headingRank(level: number, depth: number, topDepth: number) {
@@ -251,6 +295,7 @@ export function MarkdownBody({
   topDepth = 0,
   entries,
   preserveListStart = false,
+  review,
 }: MarkdownBodyProps) {
   const t = useTranslations();
   const blocks = parseMarkdown(markdown);
@@ -289,9 +334,10 @@ export function MarkdownBody({
       case "code":
         return (
           <pre
+            className={review ? styles.wrapCode : undefined}
             role="region"
             aria-label={t("ui.patterns.markdownView.codeBlock")}
-            tabIndex={0}
+            tabIndex={review ? undefined : 0}
             key={block.line}
             dir="ltr"
           >
@@ -324,7 +370,14 @@ export function MarkdownBody({
         );
       }
       case "table":
-        return <Table key={block.line} {...block} entries={entries} />;
+        return (
+          <MarkdownTable
+            key={block.line}
+            {...block}
+            entries={entries}
+            review={review}
+          />
+        );
     }
   });
 }

@@ -1035,7 +1035,7 @@ export function KnowledgeProposal({
                       markdown={entry.body}
                       entries={entries}
                       headingLevel={sub}
-                      variant="compact"
+                      variant="review"
                     />
                   ) : (
                     <LargeText which="text" {...entry.body.too_large} />
@@ -1067,7 +1067,7 @@ export function KnowledgeProposal({
               entries={entries}
               headingLevel={sub}
               topDepth="first"
-              variant="compact"
+              variant="review"
             />
           ) : (
             <LargeText which="text" {...entry.body.too_large} />
@@ -1082,7 +1082,7 @@ export function KnowledgeProposal({
               markdown={proposal.previousBody}
               entries={entries}
               headingLevel={sub}
-              variant="compact"
+              variant="review"
             />
           </EvidenceSection>
         )}

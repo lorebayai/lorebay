@@ -15,12 +15,16 @@ import { cx } from "../../styles/cx";
 import {
   headingRank,
   MarkdownBody,
+  MarkdownTable,
   renderMarkdownInline,
   type MarkdownEntryLink,
 } from "../markdown-view/markdown-body";
 import markdown from "../markdown-view/markdown-view.module.css";
-import { orderedListStart } from "../markdown-view/parse-markdown";
-import { blockMarkdown, type DiffRow } from "./diff";
+import {
+  orderedListStart,
+  parseMarkdown,
+} from "../markdown-view/parse-markdown";
+import { blockMarkdown, wholeLink, type DiffRow } from "./diff";
 import styles from "./diff-view.module.css";
 
 type Entries = Readonly<Record<string, MarkdownEntryLink>>;
@@ -28,6 +32,15 @@ type Unchanged = Extract<DiffRow, { kind: "unchanged" }>;
 type Changed = Exclude<DiffRow, Unchanged>;
 type Block = Unchanged["blocks"][number];
 type Side = "inline" | "before" | "after";
+
+const codePoint = (character: string) =>
+  `[U+${(character.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, "0")}]`;
+const invisible = /[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\p{Z}]/gu;
+const showAddress = (address: string) => (
+  <bdi dir="ltr" className={styles.address}>
+    {address.replace(invisible, codePoint)}
+  </bdi>
+);
 
 type BodyProps = {
   rows: readonly DiffRow[];
@@ -139,17 +152,17 @@ function RedlineBlock({
         </blockquote>
       );
     case "code":
-    case "table":
+    case "source":
       return (
         <div {...mark}>
           <pre
+            className={markdown.wrapCode}
             role="region"
             aria-label={
               block.kind === "code"
                 ? t("ui.diffView.diffView.codeBlock")
-                : t("ui.diffView.diffView.tableSource")
+                : t("ui.diffView.diffView.markdownSource")
             }
-            tabIndex={0}
             dir="ltr"
           >
             <code>{children}</code>
@@ -163,6 +176,31 @@ function RedlineBlock({
         </p>
       );
   }
+}
+
+function addressChange(
+  removed: string,
+  added: string,
+  side: Side,
+  entries?: Entries,
+) {
+  const text = side === "before" ? removed : added;
+  const [, image, label] = wholeLink.exec(text) ?? [];
+  return (
+    <>
+      {image ? label : renderMarkdownInline(text, entries)}
+      {side !== "after" && (
+        <DiffMark kind="removal">
+          {showAddress(wholeLink.exec(removed)?.[3] ?? removed)}
+        </DiffMark>
+      )}
+      {side !== "before" && (
+        <DiffMark kind="addition">
+          {showAddress(wholeLink.exec(added)?.[3] ?? added)}
+        </DiffMark>
+      )}
+    </>
+  );
 }
 
 function Redline({
@@ -185,21 +223,71 @@ function Redline({
         : row.after
       : row.block;
   const rich = block.kind !== "code" && block.kind !== "table";
-  const render = (text: string) =>
-    rich ? renderMarkdownInline(text, entries) : text;
+  const render = (text: string, changed = false) => {
+    if (block.kind === "source") {
+      const blankChange = changed && !text.trim();
+      return text.replace(invisible, (character) =>
+        /[ \t\n]/u.test(character) && !blankChange
+          ? character
+          : codePoint(character),
+      );
+    }
+    return rich
+      ? renderMarkdownInline(text, entries, changed ? showAddress : undefined)
+      : text;
+  };
+  if (block.kind === "table") {
+    const blocks =
+      row.kind === "changed" && side === "inline"
+        ? [row.before, row.after]
+        : [block];
+    return blocks.map((value, index) => {
+      const table = parseMarkdown(value.source)[0];
+      const mark =
+        row.kind === "removed" ||
+        side === "before" ||
+        (blocks.length === 2 && index === 0)
+          ? "removal"
+          : "addition";
+      return (
+        <div
+          key={index}
+          className={styles.redline}
+          data-change={mark === "removal" ? "removed" : "added"}
+        >
+          {table?.kind === "table" ? (
+            <MarkdownTable
+              {...table}
+              entries={entries}
+              review
+              renderCell={(text) => (
+                <DiffMark kind={mark}>
+                  {renderMarkdownInline(text, entries, showAddress)}
+                </DiffMark>
+              )}
+            />
+          ) : (
+            <DiffMark kind={mark}>{value.source}</DiffMark>
+          )}
+        </div>
+      );
+    });
+  }
   const content =
     row.kind === "changed" ? (
       row.spans.map((span, index) => (
         <Fragment key={index}>
           {"same" in span ? (
             render(span.same)
+          ) : span.addressOnly ? (
+            addressChange(span.removed, span.added, side, entries)
           ) : (
             <>
               {side !== "after" && span.removed && (
-                <DiffMark kind="removal">{render(span.removed)}</DiffMark>
+                <DiffMark kind="removal">{render(span.removed, true)}</DiffMark>
               )}
               {side !== "before" && span.added && (
-                <DiffMark kind="addition">{render(span.added)}</DiffMark>
+                <DiffMark kind="addition">{render(span.added, true)}</DiffMark>
               )}
             </>
           )}
@@ -207,7 +295,7 @@ function Redline({
       ))
     ) : (
       <DiffMark kind={row.kind === "added" ? "addition" : "removal"}>
-        {render(block.text)}
+        {render(block.text, true)}
       </DiffMark>
     );
   return (

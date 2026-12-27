@@ -43,3 +43,7 @@ export function* markdownLinks(markdown: string) {
     yield { name, target: prose.slice(start, end) };
   }
 }
+export const inlineLink =
+  /(!?)\[([^\[\]]*)\]\((<[^>\n]+>|entry:[^()\n]+|(?:[^()\s]|\([^()\s]*\))+)\)/u;
+
+export const bareAddress = /https?:\/\/(?:[^\s<>()]|\([^\s<>()]*\))+/.source;

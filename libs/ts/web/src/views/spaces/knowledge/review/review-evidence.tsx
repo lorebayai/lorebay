@@ -270,7 +270,7 @@ export function ChangeEvidence({
             entries={links}
             headingLevel={titleLevel === 2 ? 3 : 4}
             topDepth="first"
-            variant="compact"
+            variant="review"
           />
         ) : (
           !change.textUnchanged &&

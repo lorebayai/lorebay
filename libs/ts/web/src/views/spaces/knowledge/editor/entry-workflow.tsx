@@ -519,6 +519,7 @@ export function EntryHistory({
                 />
               ) : (
                 <MarkdownView
+                  variant="review"
                   markdown={chosenDraft.body}
                   entries={entryLinks}
                 />

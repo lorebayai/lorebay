@@ -1,3 +1,5 @@
+import { bareAddress, inlineLink } from "../markdown-view/link-destination";
+
 type Match = { before: number; after: number };
 
 const maxAlignmentCells = 250_000;
@@ -117,7 +119,8 @@ const quote = /^>\s?/u;
 const fence = /^```/u;
 const table = /^\s*\|/u;
 
-type BlockKind = "heading" | "item" | "quote" | "code" | "table" | "paragraph";
+type BlockKind =
+  "heading" | "item" | "quote" | "code" | "table" | "paragraph" | "source";
 
 type Block = {
   kind: BlockKind;
@@ -170,9 +173,7 @@ function blocks(markdown: string): Block[] {
       }
     }
 
-    const source = lines
-      .slice(start, cursor)
-      .join(kind === "paragraph" ? " " : "\n");
+    const source = lines.slice(start, cursor).join("\n");
     const text =
       kind === "heading"
         ? source.replace(heading, "")
@@ -180,7 +181,9 @@ function blocks(markdown: string): Block[] {
           ? source.replace(listItem, "")
           : kind === "quote"
             ? source.replace(/^>\s?/gmu, "").replaceAll("\n", " ")
-            : source;
+            : kind === "paragraph"
+              ? source.replaceAll("\n", " ")
+              : source;
     result.push({
       kind,
       source,
@@ -203,20 +206,34 @@ export function blockMarkdown(blocks: readonly Block[]) {
     .join("");
 }
 
-type Span = { same: string } | { removed: string; added: string };
+type Span =
+  { same: string } | { removed: string; added: string; addressOnly?: true };
 
 // Keep formatted inline spans together so each run can render its Markdown safely.
 const word =
   /!?\[[^\[\]]*\]\([^()[\]\s]*\)|\*\*[^*]+\*\*|\*[^*\n]+\*|`[^`]+`|[$#@]?[\p{L}\p{N}]+(?:['’.,:/-][\p{L}\p{N}]+)*%?|\s+|\S/gu;
+const markdownWord = new RegExp(
+  `${inlineLink.source}|${bareAddress}|${word.source}`,
+  "gu",
+);
+export const wholeLink = new RegExp(`^${inlineLink.source}$`, "u");
+
+function linkLabel(token: string) {
+  const link = wholeLink.exec(token);
+  return link ? `${link[1] ?? ""}[${link[2] ?? ""}]` : token;
+}
 
 function wordDiff(
   before: string,
   after: string,
   budget: AlignmentBudget,
+  markdown = false,
 ): Span[] {
-  const left = before.match(word) ?? [];
-  const right = after.match(word) ?? [];
-  const matches = matchingItems(left, right, budget);
+  const left = before.match(markdown ? markdownWord : word) ?? [];
+  const right = after.match(markdown ? markdownWord : word) ?? [];
+  const matches = markdown
+    ? matchingItems(left.map(linkLabel), right.map(linkLabel), budget)
+    : matchingItems(left, right, budget);
   matches.push({ before: left.length, after: right.length });
   const spans: Span[] = [];
   let i = 0;
@@ -230,10 +247,18 @@ function wordDiff(
     const next = matches[index + 1];
     const preceding = spans.at(-1);
 
-    if (same !== undefined) {
+    const replacement = right[match.after];
+    if (
+      same !== undefined &&
+      replacement !== undefined &&
+      same !== replacement
+    ) {
+      spans.push({ removed: same, added: replacement, addressOnly: true });
+    } else if (same !== undefined) {
       if (
         preceding &&
         "removed" in preceding &&
+        !preceding.addressOnly &&
         /^\s+$/u.test(same) &&
         next &&
         (next.before > match.before + 1 || next.after > match.after + 1)
@@ -254,7 +279,13 @@ function wordDiff(
     const previous = merged.at(-1);
     if (previous && "same" in previous && "same" in span) {
       previous.same += span.same;
-    } else if (previous && "removed" in previous && "removed" in span) {
+    } else if (
+      previous &&
+      "removed" in previous &&
+      "removed" in span &&
+      !previous.addressOnly &&
+      !span.addressOnly
+    ) {
       previous.removed += span.removed;
       previous.added += span.added;
     } else {
@@ -309,6 +340,24 @@ export type DiffRow =
   | { kind: "changed"; before: Block; after: Block; spans: Span[] }
   | { kind: "added" | "removed"; block: Block };
 
+const sourceSyntax = /<!--|^\s*\[[^\]\n]+\]:|\]\([^()[\]\n]*?\s["']/mu;
+
+function visibleBlock(block: Block, other?: Block): Block {
+  const marker = (block: Block) =>
+    block.kind === "code" || block.kind === "table"
+      ? block.source.split("\n")[block.kind === "code" ? 0 : 1]
+      : (block.kind === "item" ? listItem : heading).exec(block.source)?.[0];
+  return sourceSyntax.test(block.source) ||
+    !block.text.trim() ||
+    (other?.kind === block.kind &&
+      (marker(block) !== marker(other) ||
+        block.text === other.text ||
+        block.text.replace(/\s+/gu, " ").trim() ===
+          other.text.replace(/\s+/gu, " ").trim()))
+    ? { ...block, kind: "source", text: block.source }
+    : block;
+}
+
 export function diffMarkdown(
   previous: string,
   next: string,
@@ -329,8 +378,10 @@ export function diffMarkdown(
 
   for (const match of matches) {
     while (i < match.before || j < match.after) {
-      const left = i < match.before ? before[i] : undefined;
-      const right = j < match.after ? after[j] : undefined;
+      const old = i < match.before ? before[i] : undefined;
+      const next = j < match.after ? after[j] : undefined;
+      const left = old && visibleBlock(old, next);
+      const right = next && visibleBlock(next, old);
       if (
         left &&
         right &&
@@ -341,7 +392,14 @@ export function diffMarkdown(
           kind: "changed",
           before: left,
           after: right,
-          spans: wordDiff(left.text, right.text, budget),
+          spans: wordDiff(
+            left.text,
+            right.text,
+            budget,
+            left.kind !== "source" &&
+              left.kind !== "code" &&
+              left.kind !== "table",
+          ),
         });
         i++;
         j++;
@@ -363,5 +421,15 @@ export function diffMarkdown(
     i = match.before + 1;
     j = match.after + 1;
   }
+  if (previous !== next && rows.every((row) => row.kind === "unchanged"))
+    return (
+      [
+        ["removed", previous],
+        ["added", next],
+      ] as const
+    ).map(([kind, source]): DiffRow => ({
+      kind,
+      block: { kind: "source", source, text: source, lines: 1 },
+    }));
   return rows;
 }

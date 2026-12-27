@@ -24,7 +24,7 @@ export type MarkdownViewProps = Omit<PartProps<"div">, "children"> & {
   /** Supports three heading levels, paragraphs, emphasis, lists, pipe tables, quotes, code and links. */
   markdown: string;
   /** Card folds after twelve lines. Compact uses the same type without folding. */
-  variant?: "reading" | "compact" | "card";
+  variant?: "reading" | "compact" | "card" | "review";
   /** Heading level used for the first Markdown heading depth. */
   headingLevel?: 1 | 2 | 3 | 4;
   /** `"first"` gives `headingLevel` to the text's first heading, at whatever depth it starts. */
@@ -107,6 +107,7 @@ export function MarkdownView({
       topDepth={topDepth}
       entries={entries}
       preserveListStart
+      review={variant === "review"}
     />
   );
   return renderElement(
