@@ -104,6 +104,7 @@ export function useHeldNotes() {
     read(
       answered: (key: string) => boolean,
       open = (key: string) => !answered(key),
+      covered: (key: string) => boolean = () => true,
     ) {
       // A request read as still open never took the words that were sent.
       setLost((before) => {
@@ -115,6 +116,7 @@ export function useHeldNotes() {
         const kept = all.filter(
           ([key, value]) =>
             value === "offline" ||
+            (value === "unknown" && !covered(key)) ||
             (value === "late" && answered(key)) ||
             (value === "lateNotMe" && !answered(key)),
         );

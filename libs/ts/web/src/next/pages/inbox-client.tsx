@@ -687,6 +687,37 @@ export function InboxClient({
     selectedRef.current = selected;
   }, [selected]);
 
+  // A row past the first page is not in the read, which then says nothing about its answer.
+  function settleAnswers(rows: readonly InboxRequest[]) {
+    const covered = new Set(rows.map(({ id }) => id));
+    const unanswered = new Set(
+      rows.flatMap((row) =>
+        row.state === "open" && row.hold?.state !== "held" ? [row.id] : [],
+      ),
+    );
+    setFailedWrites((previous) =>
+      previous.filter(
+        ({ accepted }) =>
+          !accepted.lost ||
+          !covered.has(accepted.row) ||
+          unanswered.has(accepted.row),
+      ),
+    );
+    heldNotes.read(
+      (id) => !unanswered.has(id),
+      (id) => unanswered.has(id),
+      (id) => covered.has(id),
+    );
+  }
+
+  // Only the record's own read reaches such a row; for the others the list read is the later word.
+  const settleFocused = useEffectEvent((row: InboxRequest) => {
+    const listed = requestRowsOf(latest.current.data).some(
+      ({ id }) => id === row.id,
+    );
+    if (!listed && heldNotes.notes[row.id] === "unknown") settleAnswers([row]);
+  });
+
   const evictMention = useEffectEvent((id: string) => {
     const window = latest.current;
     publishWindow({
@@ -714,6 +745,7 @@ export function InboxClient({
             detail: result.value,
             receivedAt: Date.now(),
           });
+          if (result.value.kind === "request") settleFocused(result.value.row);
         } else {
           setFocus(undefined);
           const missing =
@@ -772,21 +804,11 @@ export function InboxClient({
   }
 
   function readAnswers(read: Parameters<typeof requestRowsOf>[0]) {
-    const unanswered = new Set(
-      requestRowsOf(read).flatMap((row) =>
-        row.state === "open" && row.hold?.state !== "held" ? [row.id] : [],
-      ),
-    );
     setTakenBackRow(undefined);
     setLocalDecision((before) =>
       Object.fromEntries(Object.entries(before).filter(([, { held }]) => held)),
     );
-    setFailedWrites((previous) =>
-      previous.filter(
-        ({ accepted }) => !accepted.lost || unanswered.has(accepted.row),
-      ),
-    );
-    heldNotes.read((id) => !unanswered.has(id));
+    settleAnswers(requestRowsOf(read));
   }
 
   async function refresh(
