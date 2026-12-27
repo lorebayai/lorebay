@@ -746,6 +746,7 @@ pub(super) enum Member {
     Id,
     OwnRole,
     RemovedActorName,
+    ReturnNeedsOk,
     RemovedAt,
     RemovedCause,
     Role,

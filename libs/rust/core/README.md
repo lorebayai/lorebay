@@ -87,10 +87,11 @@ historical names. Server registers Personal context purge.
 Core exports `VENDORS` and `derive_vendor_mark` for vendor marks; `Caller`
 carries an `AgentIdentity` stable across connections. An agent's space role is
 capped by its sponsor's current role. Names and attribution need no Auth tables;
-pending joins retain approvals. Owners and Admins decide pending joins; the
-assigned lead keeps waits and notices. Host approvals are independent; each
-person gives at most one OK. `approve_host_request` OKs a held join as the
-server; `withdraw_host_request` ends it. `ServerWords` replaces or suppresses
+pending joins retain approvals. Owners and Admins decide pending joins,
+including returns after a person removes an agent from a space. The assigned
+lead keeps waits and notices. Host approvals are independent, and each person
+gives at most one OK. `approve_host_request` OKs a held join as the server.
+`withdraw_host_request` ends it. `ServerWords` replaces or suppresses
 six Host instruction places. `create_space_for_agent` makes the sponsor Owner
 and admits the named agent. `remove_agent_for_sponsor`, for another sponsor's
 agent, requires `manage_agents`; apply `end_sponsored_agent_work` in its

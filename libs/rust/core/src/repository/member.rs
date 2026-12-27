@@ -243,16 +243,30 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
     pub async fn end_agents_with_cause(
         &self,
         ids: &[Uuid],
-        cause: &str,
+        (cause, return_needs_ok): (&str, bool),
         actor: Option<String>,
         now: i64,
     ) -> Result<(), DbErr> {
+        let actor = if return_needs_ok {
+            Expr::value(actor)
+        } else {
+            Expr::case(
+                Expr::col(Column::ReturnNeedsOk).eq(true),
+                Expr::col(Column::RemovedActorName),
+            )
+            .finally(Expr::value(actor))
+            .into()
+        };
         Entity::update_many()
             .col_expr(Column::State, Expr::value("removed"))
             .col_expr(Column::SessionStartDue, Expr::value(false))
             .col_expr(Column::UpdatedAt, Expr::value(stored_time(now)?))
             .col_expr(Column::RemovedCause, Expr::value(cause))
-            .col_expr(Column::RemovedActorName, Expr::value(actor))
+            .col_expr(Column::RemovedActorName, actor)
+            .col_expr(
+                Column::ReturnNeedsOk,
+                Expr::col(Column::ReturnNeedsOk).or(Expr::value(return_needs_ok)),
+            )
             .col_expr(
                 Column::RemovedAt,
                 // A waiting rejoin keeps its admission date, so no leave date lists it as former.

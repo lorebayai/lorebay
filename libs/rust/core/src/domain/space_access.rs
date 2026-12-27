@@ -31,7 +31,11 @@ pub enum SpaceAccessError {
     #[error("{}", self.message().english())]
     AgentDeclined { agent: String, space: String },
     #[error("{}", self.message().english())]
-    AgentDisconnected { agent: String, space: String },
+    AgentDisconnected {
+        agent: String,
+        space: String,
+        removed_by: Option<String>,
+    },
     #[error("{}", self.message().english())]
     AgentJoinWaiting { detail: Message },
     #[error("{}", self.message().english())]
@@ -130,9 +134,24 @@ impl SpaceAccessError {
                 space,
                 reason,
             } => agent_join_withdrawn_words(text(agent), text(space), reason.as_ref()),
-            Self::AgentDisconnected { agent, space } => message!(
+            Self::AgentDisconnected {
+                agent,
+                space,
+                removed_by: Some(actor),
+            } => message!(
                 messages,
                 "agent-disconnected",
+                agent = text(agent),
+                space = text(space),
+                actor = text(actor)
+            ),
+            Self::AgentDisconnected {
+                agent,
+                space,
+                removed_by: None,
+            } => message!(
+                messages,
+                "agent-disconnected-open",
                 agent = text(agent),
                 space = text(space)
             ),
