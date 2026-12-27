@@ -106,26 +106,32 @@ async fn resolve_remove_target(
     if let Some(target) = write.target(store).await? {
         return Ok(target);
     }
+    let lookup_path = space.path(&[FILES, file])?;
     let current = http
-        .authorized(
-            &space.session,
-            Method::GET,
-            &space.path(&[FILES, file])?,
-            None,
-        )
+        .authorized(&space.session, Method::GET, &lookup_path, None)
         .await?;
-    let space_id = required_text(&current["space"], "id")?;
-    let file_id = required_text(&current, "id")?;
-    let uuid = Uuid::parse_str(file_id).map_err(|_| invalid_response())?;
-    let path = format!(
-        "/v1/namespaces/{}/spaces/{space_id}/files/{file_id}",
-        space.session.sign_in.slug
-    );
-    let label = format!(
-        "{} {}",
-        display_value(&current["key"]),
-        display_value(&current["name"])
-    );
+    let (namespace_id, space_id, file_id, label) = if let (Some(space_id), Some(file_id)) =
+        (current["space"]["id"].as_str(), current["id"].as_str())
+    {
+        let ns = current["namespace"]["id"]
+            .as_str()
+            .unwrap_or(&space.session.sign_in.namespace);
+        let label = format!(
+            "{} {}",
+            display_value(&current["key"]),
+            display_value(&current["name"])
+        );
+        (
+            ns.to_owned(),
+            space_id.to_owned(),
+            file_id.to_owned(),
+            label,
+        )
+    } else {
+        resolve_erased_remove_target(http, space, &lookup_path).await?
+    };
+    let uuid = Uuid::parse_str(&file_id).map_err(|_| invalid_response())?;
+    let path = format!("/v1/namespaces/{namespace_id}/spaces/{space_id}/files/{file_id}");
     write
         .bind_target(
             store,
@@ -136,6 +142,40 @@ async fn resolve_remove_target(
                 .build(),
         )
         .await
+}
+
+async fn resolve_erased_remove_target(
+    http: &Http,
+    space: &Space,
+    lookup_path: &str,
+) -> Result<(String, String, String, String)> {
+    // An erased tombstone omits space/id on GET; resolve IDs via the authorized preview.
+    let preview_err = http
+        .authorized_without_key(
+            &space.session,
+            Method::DELETE,
+            lookup_path,
+            Some(&json!({"confirm": false})),
+        )
+        .await
+        .err()
+        .ok_or_else(invalid_response)?;
+    let item = remove_preview_file(&preview_err).ok_or(preview_err)?;
+    let ns = item["namespace_id"]
+        .as_str()
+        .unwrap_or(&space.session.sign_in.namespace)
+        .to_owned();
+    let space_id = item["space_id"]
+        .as_str()
+        .ok_or_else(invalid_response)?
+        .to_owned();
+    let file_id = item["id"].as_str().ok_or_else(invalid_response)?.to_owned();
+    let label = format!(
+        "{} {}",
+        display_value(&item["key"]),
+        display_value(&item["name"])
+    );
+    Ok((ns, space_id, file_id, label))
 }
 
 async fn confirm_remove(
@@ -155,10 +195,14 @@ async fn confirm_remove(
         .await
         .err()
         .ok_or_else(invalid_response)?;
+    let Some(preview) = confirm_required_preview(&preview_err) else {
+        return Err(preview_err);
+    };
     if matches!(mode, OutputMode::Json) {
         return Err(preview_err);
     }
-    output::confirm("Remove", label).map_err(|error| {
+    let prompt = format_remove_label(preview, label);
+    output::confirm("Remove", &prompt).map_err(|error| {
         if error.exit_code() == 2 {
             Failure::local(
                 CLI_USAGE,
@@ -168,6 +212,53 @@ async fn confirm_remove(
             error
         }
     })
+}
+
+fn confirm_required_preview(error: &Failure) -> Option<&[Value]> {
+    let body = error.body();
+    if body["status"] != 422 {
+        return None;
+    }
+    let needs_confirm = body["invalid_fields"]
+        .as_array()?
+        .iter()
+        .any(|field| field["field"] == "confirm" && field["code"] == "required");
+    if !needs_confirm {
+        return None;
+    }
+    body["preview"]
+        .as_array()
+        .filter(|items| !items.is_empty())
+        .map(Vec::as_slice)
+}
+
+fn remove_preview_file(error: &Failure) -> Option<&Value> {
+    confirm_required_preview(error)?
+        .iter()
+        .find(|item| item["kind"] == "file")
+}
+
+fn format_remove_label(preview: &[Value], fallback: &str) -> String {
+    let file = preview.iter().find(|item| item["kind"] == "file");
+    let finding = preview.iter().find(|item| item["kind"] == "finding");
+    let base = file.map_or_else(
+        || fallback.to_owned(),
+        |item| {
+            format!(
+                "{} {}",
+                display_value(&item["key"]),
+                display_value(&item["name"])
+            )
+        },
+    );
+    match finding {
+        Some(item) => format!(
+            "{base} (finding on {} · {})",
+            display_value(&item["goal_key"]),
+            display_value(&item["check_key"])
+        ),
+        None => base,
+    }
 }
 
 async fn locate(
