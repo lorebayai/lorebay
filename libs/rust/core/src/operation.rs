@@ -7,6 +7,7 @@ use std::result::Result;
 use std::slice::from_ref;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
 
 use anyhow::{Context, Result as InterfaceResult};
 use chrono::{DateTime, Utc};
@@ -227,17 +228,31 @@ impl Caller {
 /// Active person IDs mapped to account IDs and their namespace roles.
 pub type PersonIdentities = HashMap<Uuid, (Uuid, Option<OrgRole>)>;
 
-/// Carries the authenticated sign-in's offer eligibility to the MCP tool handler.
+/// Carries offer eligibility and the newly completed task's space through an MCP call.
 #[derive(Clone, Default)]
-pub struct TaskPluginOfferHint(Arc<AtomicBool>);
+pub struct TaskPluginOfferHint(Arc<TaskPluginOfferState>);
+
+#[derive(Default)]
+struct TaskPluginOfferState {
+    pending: AtomicBool,
+    space: OnceLock<String>,
+}
 
 impl TaskPluginOfferHint {
     pub fn mark_pending(&self) {
-        self.0.store(true, Ordering::Relaxed);
+        self.0.pending.store(true, Ordering::Relaxed);
     }
 
     pub fn is_pending(&self) -> bool {
-        self.0.load(Ordering::Relaxed)
+        self.0.pending.load(Ordering::Relaxed)
+    }
+
+    pub fn mark_completed(&self, space: String) {
+        let _ = self.0.space.set(space);
+    }
+
+    pub fn completed_space(&self) -> Option<&str> {
+        self.0.space.get().map(String::as_str)
     }
 }
 
@@ -841,9 +856,10 @@ impl LibraryState {
         &self,
         caller: &Caller,
         space: &str,
+        budget: Duration,
     ) -> Option<crate::PluginSuggestion> {
         let claim = self.claim_task_plugin_offer(caller);
-        match timeout(self.settings().core.quick_request_timeout, claim).await {
+        match timeout(budget, claim).await {
             Ok(Ok(true)) => Some(crate::plugin_suggestion(
                 "codex",
                 &self.settings().source_ref,

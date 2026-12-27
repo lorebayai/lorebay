@@ -1,14 +1,14 @@
 use lorebay_core::{
     AcceptTaskInput, CallTarget, Caller, DeclineTaskInput, FileStreams, LibraryState,
     ListedDirectoryPerson, NewTask, Page, PersonGrants, ReturnTaskInput, SpaceNews, SpaceRoleCap,
-    SpaceRoleCaps, TaskError, TaskGroups, TaskRead, TaskState, TaskTarget, TaskTitle,
-    TaskVerdictOutcome, TaskWrite, Write, WriteOperation, accept_task, add_checkpoint, cancel_task,
-    change_task, claim_task, create_task, decline_task, decode_task_id, encode_task_id,
-    finish_task_transition, goals_to_file_under, list_arrivals_with_news, list_directory_people,
-    list_space_members, list_spaces_filtered, list_task_groups, plan_task, read_checkpoint,
-    read_review_outcome, read_space, read_task_by_id, read_task_history, read_task_outline_text,
-    read_task_verdict, read_verified_item, resolve_result_passages, resolve_verified_item_id,
-    return_task, review_task, take_over_task, verify_task,
+    SpaceRoleCaps, TaskError, TaskGroups, TaskPluginOfferHint, TaskRead, TaskState, TaskTarget,
+    TaskTitle, TaskVerdictOutcome, TaskWrite, Write, WriteOperation, accept_task, add_checkpoint,
+    cancel_task, change_task, claim_task, create_task, decline_task, decode_task_id,
+    encode_task_id, finish_task_transition, goals_to_file_under, list_arrivals_with_news,
+    list_directory_people, list_space_members, list_spaces_filtered, list_task_groups, plan_task,
+    read_checkpoint, read_review_outcome, read_space, read_task_by_id, read_task_history,
+    read_task_outline_text, read_task_verdict, read_verified_item, resolve_result_passages,
+    resolve_verified_item_id, return_task, review_task, take_over_task, verify_task,
 };
 use lorebay_http::WriteResult;
 use rmcp::model::{CallToolResult, ContentBlock};
@@ -18,7 +18,6 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::arguments::Arguments;
-use super::attach_field;
 use super::catalog::{ToolName, WORK_FILE_NOTE};
 use super::error::ToolError;
 use super::idempotency::{
@@ -37,7 +36,7 @@ mod personal_context;
 )]
 pub(super) async fn call(
     state: &LibraryState,
-    (streams, offer_pending): (&FileStreams, bool),
+    (streams, offer_hint): (&FileStreams, Option<&TaskPluginOfferHint>),
     caller: &Caller,
     name: ToolName,
     arguments: Arguments,
@@ -72,7 +71,7 @@ pub(super) async fn call(
         ToolName::CreateTask => Box::pin(create(state, caller, &arguments)).await,
         ToolName::ChangeTask => Box::pin(change(state, streams, caller, &arguments)).await,
         ToolName::FinishTask => {
-            return Box::pin(finish(state, streams, caller, (&arguments, offer_pending))).await;
+            return Box::pin(finish(state, streams, caller, (&arguments, offer_hint))).await;
         }
         ToolName::CancelTask => Box::pin(cancel(state, caller, &arguments)).await,
         ToolName::ClaimTask => return Box::pin(hold(state, caller, &arguments)).await,
@@ -416,7 +415,7 @@ async fn finish(
     state: &LibraryState,
     streams: &FileStreams,
     caller: &Caller,
-    (arguments, offer_pending): (&Arguments, bool),
+    (arguments, offer_hint): (&Arguments, Option<&TaskPluginOfferHint>),
 ) -> Result<CallToolResult, ToolError> {
     let mut input = arguments.finish_task()?;
     input.validate()?;
@@ -440,18 +439,14 @@ async fn finish(
         Written::First(result) => result,
         Written::Repeated(_) => (repeated_task_write(state, caller, &task_id).await?, false),
     };
-    let offer_space = (offer_pending
-        && changed
+    if changed
         && read.read.task.state == TaskState::Done
-        && caller.agent.is_some())
-    .then(|| read.read.space.name.clone());
-    let mut answer = CallToolResult::structured(task_write_response(read)?);
-    if let Some(space) = offer_space
-        && let Some(offer) = state.take_task_plugin_offer(caller, &space).await
+        && caller.agent.is_some()
+        && let Some(hint) = offer_hint.filter(|hint| hint.is_pending())
     {
-        attach_field(&mut answer, "plugin_suggestion", value(&offer)?);
+        hint.mark_completed(read.read.space.name.clone());
     }
-    Ok(answer)
+    Ok(CallToolResult::structured(task_write_response(read)?))
 }
 
 async fn cancel(
