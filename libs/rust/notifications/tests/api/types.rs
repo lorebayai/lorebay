@@ -1146,6 +1146,7 @@ fn unreadable_required_cases() -> &'static [(
 )] {
     &[
         ("spaces.added", &["space_id"], &[]),
+        ("spaces.archived", &["space_id"], &[]),
         ("spaces.removed", &["space_id"], &[]),
         ("goals.changed", &["space_id", "goal_id"], &["goal_key"]),
         (
@@ -1289,7 +1290,7 @@ fn valid_fields(key: &str) -> BTreeMap<String, Value> {
             .collect()
     };
     let mut fields = match key {
-        "spaces.added" | "spaces.removed" => ids(&["space_id"]),
+        "spaces.added" | "spaces.archived" | "spaces.removed" => ids(&["space_id"]),
         "goals.changed" => ids(&["space_id", "goal_id"]),
         "tasks.finished" | "tasks.canceled" | "tasks.taken_over" => ids(&["space_id", "agent_id"]),
         "knowledge.out_of_date" => ids(&["space_id", "title_id"]),
@@ -1384,25 +1385,27 @@ type CatalogRow = (
 );
 
 fn catalog() -> Vec<CatalogRow> {
-    let security_email = EmailRule::Always {
-        footer: "Lorebay always sends security emails. You can't turn them off.".into(),
-        listed: None,
-        pace: EmailPace::AtOnce,
-    };
-    let access_email = EmailRule::Always {
-        footer:
-            "Lorebay always sends emails about changes to your access. You can't turn them off."
-                .into(),
-        listed: Some("changes to your access".into()),
-        pace: EmailPace::AtOnce,
-    };
-    let answers_email = EmailRule::Always {
-        footer: "Lorebay always sends answers to your requests.".into(),
-        listed: Some("answers to your requests".into()),
-        pace: EmailPace::AtOnce,
-    };
+    let security_email = always_at_once(
+        "Lorebay always sends security emails. You can't turn them off.",
+        None,
+    );
+    let access_email = always_at_once(
+        "Lorebay always sends emails about changes to your access. You can't turn them off.",
+        Some("changes to your access"),
+    );
+    let answers_email = always_at_once(
+        "Lorebay always sends answers to your requests.",
+        Some("answers to your requests"),
+    );
     let mut rows = activity_catalog().to_vec();
     rows.extend([
+        (
+            "space.archived",
+            "spaces.archived",
+            NotificationClass::Transactional,
+            UpdateKind::Space,
+            access_email.clone(),
+        ),
         (
             "request.resolved",
             "requests.answered",
@@ -1440,6 +1443,14 @@ fn catalog() -> Vec<CatalogRow> {
         ),
     ]);
     rows
+}
+
+fn always_at_once(footer: &str, listed: Option<&str>) -> EmailRule {
+    EmailRule::Always {
+        footer: footer.into(),
+        listed: listed.map(Into::into),
+        pace: EmailPace::AtOnce,
+    }
 }
 
 fn activity_catalog() -> [CatalogRow; 15] {
@@ -1758,6 +1769,49 @@ async fn agents_new_sign_in_emails_agent_link() -> Result<()> {
 
 fn mailed_sign_in() -> Result<(Arc<TestClock>, Directory, Event)> {
     mailed_event(sign_in_event(false)?)
+}
+
+#[tokio::test]
+async fn space_archived_mail_links_archived_space() -> Result<()> {
+    with_database(async |db| {
+        let mut event = member_event("space.archived", "archive_space", LARK, Some(SAM))?;
+        event.refs.record = Some(record("space", SPACE, None));
+        event.recipients = vec![SAM, LARK];
+        let (clock, mut directory, event) = mailed_event(event)?;
+        directory.accounts.insert(SAM, PAT_ACCOUNT);
+        directory
+            .addresses
+            .insert(PAT_ACCOUNT, "archiver@example.test".into());
+        let path = format!("{TENANT}/{SPACE}");
+        directory.space_paths.insert(SPACE, path.clone());
+        seed_directory(db, Some(TENANT), &directory).await?;
+        queue_mail(db, core_types(), &directory, &clock, from_ref(&event)).await?;
+        assert!(
+            list_deliveries(db.database.connection(), PAT_ACCOUNT)
+                .await?
+                .is_empty()
+        );
+        let notifier = Arc::new(CapturingNotifier::default());
+        let settings = worker_settings(directory, clock, notifier.clone(), None)?;
+        let jobs = run_worker(db, TypeRegistry::new(core_types())?, settings).await?;
+        let sent = delivery_when(db, LARK_ACCOUNT, |row| row.state == DeliveryState::Sent).await;
+        jobs.stop().await;
+        sent?;
+        let emails = notifier.emails();
+        let [email] = emails.as_slice() else {
+            anyhow::bail!("the archive sends one email");
+        };
+        assert_eq!(email.class, EmailClass::Transactional);
+        assert_eq!(email.to, "member@example.test");
+        assert_eq!(email.subject, "Sam archived Annual plans");
+        for part in [&email.text, &email.html] {
+            assert_eq!(part.matches(&email.subject).count(), 1);
+            assert!(part.contains("Berlin time"));
+            assert!(part.contains(&format!("{PREFIXED_BASE}{path}")));
+        }
+        Ok(())
+    })
+    .await
 }
 
 fn mailed_event(event: Event) -> Result<(Arc<TestClock>, Directory, Event)> {

@@ -142,7 +142,7 @@ pub use space_role_cap::*;
 pub use space_rows_purge::{
     delete_batch, purge_row_batches, require_deletion, space_rows_purge_functions,
 };
-pub(crate) use space_state::{ArchiveRule, archive_rule};
+pub(crate) use space_state::{ArchiveRule, HeldRequest, archive_rule};
 pub use space_state::{SpaceEntry, open_space};
 pub use spaces::*;
 pub(crate) use spaces::{build_space, created_join_waiting};

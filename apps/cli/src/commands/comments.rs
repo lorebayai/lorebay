@@ -422,7 +422,7 @@ async fn entry(store: &Store, supplied: Option<&str>, item: &str) -> Result<Reco
     }
     let body = read(&space, &space.knowledge_path(&entry, None)?).await?;
     // A folder lists its entries instead of being one.
-    if body["items"].is_array() {
+    if body["items"].is_array() || body.get("moved_notice").is_some() {
         return Err(Failure::not_found());
     }
     let key = required_text(&body, "key")?;

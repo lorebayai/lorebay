@@ -28,7 +28,7 @@ pub(crate) use requests::{
     WAITING_KEY, format_email_quote, is_question, is_request_type, is_waiting_question, stored_kind,
 };
 pub use setup_links::*;
-pub(crate) use spaces::{SPACES_ADDED, SPACES_REMOVED, added_to, addition};
+pub(crate) use spaces::{SPACES_ADDED, SPACES_ARCHIVED, SPACES_REMOVED, added_to, addition};
 pub(crate) use tasks::{TASKS_FINISHED, delivered_result, task_activity};
 pub(crate) use tenancy::REMOVED_FROM_ORG;
 
@@ -241,7 +241,7 @@ pub struct RenderContext {
     /// The current authorized path or reason for this proposal update.
     #[builder(default = None)]
     pub proposal: Option<ProposalFacts>,
-    /// Each space's `namespace/space` web path by space ID; only a digest reads them.
+    /// Each readable space's `namespace/space` web path by space ID.
     #[builder(default = BTreeMap::new())]
     pub space_paths: BTreeMap<Uuid, String>,
     /// What a request or reminder email states, read at send.

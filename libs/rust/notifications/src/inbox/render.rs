@@ -14,8 +14,9 @@ use url::Url;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use crate::email::action_url;
 use crate::repository::notification::StoredUpdate;
-use crate::types::task_activity;
+use crate::types::{SPACES_ARCHIVED, open_label, task_activity};
 use crate::{
     Channel, CommentNoticeFacts, DecisionFacts, Fields, NotificationsState, RenderContext,
     RenderedText, UpdateKind, with_moment_facts,
@@ -298,17 +299,30 @@ pub(crate) fn build_update_detail(
     web_base: Option<&Url>,
     locale: &Locale,
 ) -> InboxUpdateResponse {
-    let action = (*item.kind == UpdateKind::Security)
-        .then_some(item.rendered.action.as_ref())
-        .flatten()
-        .and_then(|a| a.link.as_ref())
-        .filter(|l| is_local_action(&l.url, web_base))
-        .map(|l| InboxActionResponse {
-            label: worded(&l.label, locale),
-            url: l.url.to_string(),
-        });
     let actor_info = actors(scope, item);
     let row = &item.update.row;
+    let action = if row.type_key == SPACES_ARCHIVED {
+        actor_info.space.as_ref().and_then(|space| {
+            let url = action_url(
+                web_base?,
+                &format!("{}/{}", scope.namespace.slug, space.slug),
+            )?;
+            Some(InboxActionResponse {
+                label: worded(&open_label(MessageValue::Text(space.name.clone())), locale),
+                url: url.to_string(),
+            })
+        })
+    } else {
+        (*item.kind == UpdateKind::Security)
+            .then_some(item.rendered.action.as_ref())
+            .flatten()
+            .and_then(|a| a.link.as_ref())
+            .filter(|l| is_local_action(&l.url, web_base))
+            .map(|l| InboxActionResponse {
+                label: worded(&l.label, locale),
+                url: l.url.to_string(),
+            })
+    };
     InboxUpdateResponse {
         account: actor_info.account,
         action,

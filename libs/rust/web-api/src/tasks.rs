@@ -843,6 +843,12 @@ pub(crate) struct VerifiedItemResponse {
     outcome: ApiVerifiedAgentOutcome,
     #[schema(required = true)]
     evidence: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[builder(default = None)]
+    evidence_file_key: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[builder(default = None)]
+    evidence_tombstone: Option<DeliverableTombstoneResponse>,
     #[schema(required = true)]
     checkpoint: Option<String>,
     state: ApiVerifiedItemState,
@@ -1700,6 +1706,11 @@ impl TryFrom<VerifiedItem> for VerifiedItemResponse {
             .what(item.what)
             .outcome(item.outcome)
             .evidence(item.evidence)
+            .evidence_file_key(item.evidence_file_key)
+            .evidence_tombstone(
+                item.evidence_tombstone
+                    .map(DeliverableTombstoneResponse::from),
+            )
             .checkpoint(item.checkpoint)
             .state(item.state)
             .state_line(item.state_line)
