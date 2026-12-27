@@ -764,3 +764,79 @@ async fn assert_uuid_case_and_emphasis(fixture: &Fixture) {
     assert_flag_state(&report, &target.id, false);
     assert_flag_state(&report, &draft.id, false);
 }
+
+#[tokio::test]
+async fn removed_parent_occupied_history_key_case_and_bold_image() {
+    with_sqlite(async |fixture, _| assert_removed_parent_and_link_order(fixture).await).await;
+    with_postgres(assert_removed_parent_and_link_order).await;
+}
+
+async fn assert_removed_parent_and_link_order(fixture: &Fixture) {
+    fixture.space().await;
+    let base = format!(
+        "{}/{}/{}/knowledge",
+        fixture.state.settings().web_base.trim_end_matches('/'),
+        fixture.person.tenant_id,
+        SPACE
+    );
+    let moved_hist = seed_entry(&fixture.state, &fixture.person, "guides/par/history", "H").await;
+    move_entry(fixture, &moved_hist, "archive/par-hist").await;
+    let parent = seed_entry(&fixture.state, &fixture.person, "guides/par", "P").await;
+    let del_target = VersionedKnowledgeTarget::new(
+        KnowledgeTarget::new(None, Some(parent.id.clone())).unwrap(),
+        parent.version.unwrap(),
+    )
+    .unwrap();
+    fixture
+        .state
+        .run_write(async |write| {
+            delete_knowledge_entry(write, &fixture.person, SPACE, del_target).await
+        })
+        .await
+        .unwrap();
+    assert_key_folder_emphasis_and_bold_image(fixture, &base, &moved_hist.id).await;
+}
+
+async fn assert_key_folder_emphasis_and_bold_image(
+    fixture: &Fixture,
+    base: &str,
+    moved_hist_id: &str,
+) {
+    let key_target = seed_entry(&fixture.state, &fixture.person, "guides/key-target", "K").await;
+    let setup = seed_entry(&fixture.state, &fixture.person, "guides/_draft_/setup", "S").await;
+    let bold_img = seed_entry(&fixture.state, &fixture.person, "guides/img-bold", "I").await;
+    let lower_key = key_target.key.to_lowercase();
+    let source = seed_entry(
+        &fixture.state,
+        &fixture.person,
+        "checker",
+        &format!(
+            "[bad](entry:{lower_key}) [good](entry:{}) See {base}/guides/_draft_/setup **![s]({base}/guides/img-bold)** {base}/guides/par/history",
+            key_target.key
+        ),
+    )
+    .await;
+    let report = health(
+        &fixture.state,
+        &fixture.person,
+        KnowledgeHealthFilters::default(),
+    )
+    .await;
+    let src = report
+        .page
+        .items
+        .iter()
+        .find(|i| i.id == source.id)
+        .unwrap();
+    let broken_count = src
+        .flags
+        .iter()
+        .find(|f| f.flag == KnowledgeFlagCode::BrokenLink)
+        .and_then(|f| f.count)
+        .unwrap();
+    assert_eq!(broken_count, 2);
+    assert_flag_state(&report, moved_hist_id, true);
+    assert_flag_state(&report, &key_target.id, false);
+    assert_flag_state(&report, &setup.id, false);
+    assert_flag_state(&report, &bold_img.id, true);
+}

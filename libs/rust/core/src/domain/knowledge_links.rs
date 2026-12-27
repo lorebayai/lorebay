@@ -42,10 +42,15 @@ pub(super) struct SpaceEntryIndex {
     by_number: HashMap<i64, Uuid>,
     by_path_key: HashMap<String, Uuid>,
     left_paths: HashMap<String, Uuid>,
+    occupied_paths: HashSet<String>,
 }
 
 impl SpaceEntryIndex {
-    pub fn from_entries(entries: &[entry::Model], left_paths: HashMap<String, Uuid>) -> Self {
+    pub fn from_entries(
+        entries: &[entry::Model],
+        left_paths: HashMap<String, Uuid>,
+        occupied_paths: HashSet<String>,
+    ) -> Self {
         let mut by_id = HashMap::with_capacity(entries.len());
         let mut by_number = HashMap::with_capacity(entries.len());
         let mut by_path_key = HashMap::with_capacity(entries.len());
@@ -61,7 +66,17 @@ impl SpaceEntryIndex {
             by_number,
             by_path_key,
             left_paths,
+            occupied_paths,
         }
+    }
+
+    pub fn is_occupied_path(&self, reference: &str) -> bool {
+        if matches!(Reference::parse(reference), Reference::Id(_))
+            || is_key_shaped(KeyKind::Knowledge, reference)
+        {
+            return false;
+        }
+        self.occupied_paths.contains(&reference.to_lowercase())
     }
 
     pub fn resolve_current_ref(&self, reference: &str) -> Option<Uuid> {
@@ -116,147 +131,101 @@ pub(super) fn extract_links(body: &str, web_base: Option<&Url>) -> Vec<LinkTarge
     let mut found = Vec::new();
     let mut seen = HashSet::new();
     let mut push = |target: LinkTarget| {
-        if seen.insert(normalized_link_key(&target)) {
+        if seen.insert(target.clone()) {
             found.push(target);
         }
     };
-    let mut scanner = LinkEventScanner {
-        body,
-        web_base,
-        in_link: 0,
-        in_image: 0,
-        in_code_block: 0,
-        pending: None,
-        open_styles: 0,
-    };
-    for (event, range) in Parser::new(body).into_offset_iter() {
-        scanner.handle(event, range, &mut push);
+    let excluded = collect_excluded_ranges(body, web_base, &mut push);
+    if let Some(base) = web_base {
+        let mut pos = 0_usize;
+        for range in excluded {
+            if range.start > pos {
+                scan_plain_text_for_urls(&body[pos..range.start], base, &mut push);
+            }
+            pos = pos.max(range.end);
+        }
+        if pos < body.len() {
+            scan_plain_text_for_urls(&body[pos..], base, &mut push);
+        }
     }
-    scanner.flush(&mut push);
     found
 }
 
-struct LinkEventScanner<'a> {
-    body: &'a str,
-    web_base: Option<&'a Url>,
-    in_link: usize,
-    in_image: usize,
-    in_code_block: usize,
-    pending: Option<(usize, usize)>,
-    open_styles: usize,
-}
-
-impl LinkEventScanner<'_> {
-    fn plain_text_active(&self) -> bool {
-        self.in_link == 0 && self.in_image == 0 && self.in_code_block == 0
-    }
-
-    fn handle(&mut self, event: Event<'_>, range: Range<usize>, push: &mut impl FnMut(LinkTarget)) {
+fn collect_excluded_ranges(
+    body: &str,
+    web_base: Option<&Url>,
+    push: &mut impl FnMut(LinkTarget),
+) -> Vec<Range<usize>> {
+    let mut excluded: Vec<Range<usize>> = Vec::new();
+    let mut in_image = 0_usize;
+    for (event, range) in Parser::new(body).into_offset_iter() {
         match event {
             Event::Start(Tag::Link { dest_url, .. }) => {
-                self.flush(push);
-                self.in_link += 1;
-                if self.in_image == 0
-                    && let Some(target) = classify_destination(&dest_url, self.web_base)
+                excluded.push(range);
+                if in_image == 0
+                    && let Some(target) = classify_destination(&dest_url, web_base)
                 {
                     push(target);
                 }
             }
-            Event::End(TagEnd::Link) => {
-                self.flush(push);
-                self.in_link = self.in_link.saturating_sub(1);
-            }
             Event::Start(Tag::Image { .. }) => {
-                self.flush(push);
-                self.in_image += 1;
+                excluded.push(range);
+                in_image += 1;
             }
-            Event::End(TagEnd::Image) => {
-                self.flush(push);
-                self.in_image = self.in_image.saturating_sub(1);
-            }
-            Event::Start(Tag::CodeBlock(_)) => {
-                self.flush(push);
-                self.in_code_block += 1;
-            }
-            Event::End(TagEnd::CodeBlock) => {
-                self.flush(push);
-                self.in_code_block = self.in_code_block.saturating_sub(1);
-            }
-            Event::Text(_) if self.plain_text_active() => self.extend_text(range, push),
-            Event::Start(Tag::Emphasis | Tag::Strong | Tag::Strikethrough)
-                if self.plain_text_active() =>
-            {
-                self.extend_style_open(range);
-            }
-            Event::End(TagEnd::Emphasis | TagEnd::Strong | TagEnd::Strikethrough)
-                if self.plain_text_active() =>
-            {
-                self.extend_style_close(range, push);
-            }
-            _ => self.flush(push),
+            Event::End(TagEnd::Image) => in_image = in_image.saturating_sub(1),
+            Event::Start(Tag::CodeBlock(_))
+            | Event::Code(_)
+            | Event::Html(_)
+            | Event::InlineHtml(_) => excluded.push(range),
+            _ => {}
         }
     }
-
-    fn extend_text(&mut self, range: Range<usize>, push: &mut impl FnMut(LinkTarget)) {
-        match self.pending {
-            Some((_, ref mut end)) if *end == range.start => *end = range.end,
-            Some(_) => {
-                self.flush(push);
-                self.pending = Some((range.start, range.end));
-                self.open_styles = 0;
-            }
-            None => {
-                self.pending = Some((range.start, range.end));
-                self.open_styles = 0;
-            }
-        }
-    }
-
-    fn extend_style_open(&mut self, range: Range<usize>) {
-        if let Some((_, ref mut end)) = self.pending
-            && *end == range.start
-        {
-            *end = range.end;
-            self.open_styles += 1;
-        }
-    }
-
-    fn extend_style_close(&mut self, range: Range<usize>, push: &mut impl FnMut(LinkTarget)) {
-        if self.open_styles > 0
-            && let Some((_, ref mut end)) = self.pending
-            && *end == range.start
-        {
-            *end = range.end;
-            self.open_styles -= 1;
-            return;
-        }
-        self.flush(push);
-    }
-
-    fn flush(&mut self, push: &mut impl FnMut(LinkTarget)) {
-        self.open_styles = 0;
-        let Some((start, end)) = self.pending.take() else {
-            return;
-        };
-        if let Some(base) = self.web_base {
-            scan_plain_text_for_urls(&self.body[start..end], base, push);
-        }
-    }
+    merge_ranges(excluded)
 }
 
-fn dedupe_segment(text: &str) -> String {
-    if Uuid::parse_str(text).is_ok() {
-        text.to_owned()
+fn merge_ranges(mut ranges: Vec<Range<usize>>) -> Vec<Range<usize>> {
+    ranges.sort_by_key(|range| (range.start, range.end));
+    let mut merged: Vec<Range<usize>> = Vec::with_capacity(ranges.len());
+    for range in ranges {
+        if let Some(last) = merged.last_mut()
+            && range.start <= last.end
+        {
+            last.end = last.end.max(range.end);
+            continue;
+        }
+        merged.push(range);
+    }
+    merged
+}
+
+fn is_key_like_any_case(segment: &str) -> bool {
+    let Some((prefix, digits)) = segment.split_once('-') else {
+        return false;
+    };
+    !prefix.is_empty()
+        && !digits.is_empty()
+        && prefix.bytes().all(|b| b.is_ascii_alphabetic())
+        && digits.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn dedupe_segment(segment: &str) -> String {
+    if Uuid::parse_str(segment).is_ok() || is_key_like_any_case(segment) {
+        segment.to_owned()
     } else {
-        text.to_lowercase()
+        segment.to_lowercase()
     }
 }
 
-fn normalized_link_key(target: &LinkTarget) -> String {
+fn broken_dedupe_key(target: &LinkTarget) -> String {
     match target {
         LinkTarget::Entry(raw) => {
             let decoded = decode_percent(raw).unwrap_or_else(|| raw.clone());
-            format!("e:{}", dedupe_segment(&decoded))
+            let folded = decoded
+                .split('/')
+                .map(dedupe_segment)
+                .collect::<Vec<_>>()
+                .join("/");
+            format!("e:{folded}")
         }
         LinkTarget::Short(token) => format!("s:{token}"),
         LinkTarget::Page {
@@ -264,10 +233,22 @@ fn normalized_link_key(target: &LinkTarget) -> String {
             space,
             rest,
         } => {
-            let ns = dedupe_segment(namespace);
-            let sp = dedupe_segment(space);
-            let joined = rest.join("/");
-            format!("p:{ns}/{sp}/{}", dedupe_segment(&joined))
+            let ns = if Uuid::parse_str(namespace).is_ok() {
+                namespace.clone()
+            } else {
+                namespace.to_lowercase()
+            };
+            let sp = if Uuid::parse_str(space).is_ok() {
+                space.clone()
+            } else {
+                space.to_lowercase()
+            };
+            let joined = rest
+                .iter()
+                .map(|seg| dedupe_segment(seg))
+                .collect::<Vec<_>>()
+                .join("/");
+            format!("p:{ns}/{sp}/{joined}")
         }
     }
 }
@@ -347,14 +328,18 @@ pub(super) async fn analyze_space_links(
     bodies: &HashMap<Uuid, &str>,
 ) -> anyhow::Result<HashMap<Uuid, EntryLinkStats>> {
     let readable_ids: HashSet<Uuid> = entries.iter().map(|row| row.id).collect();
-    let local_left = load_left_paths(tx, context.tenant_id, &[context.space_id])
-        .await?
+    let (mut left_by_space, mut occupied_by_space) =
+        load_left_paths(tx, context.tenant_id, &[context.space_id]).await?;
+    let local_left = left_by_space
         .remove(&context.space_id)
         .unwrap_or_default()
         .into_iter()
         .filter(|(_, id)| readable_ids.contains(id))
         .collect();
-    let index = SpaceEntryIndex::from_entries(entries, local_left);
+    let local_occupied = occupied_by_space
+        .remove(&context.space_id)
+        .unwrap_or_default();
+    let index = SpaceEntryIndex::from_entries(entries, local_left, local_occupied);
     let extracted: Vec<(Uuid, Vec<LinkTarget>)> = entries
         .iter()
         .map(|row| {
@@ -392,7 +377,7 @@ pub(super) async fn count_entry_broken_links(
         let resolved = resolver
             .resolve_single_entry((state, tx, caller), context, target)
             .await?;
-        if resolved == TargetResolution::Broken && seen_broken.insert(normalized_link_key(target)) {
+        if resolved == TargetResolution::Broken && seen_broken.insert(broken_dedupe_key(target)) {
             broken += 1;
         }
     }
@@ -417,7 +402,7 @@ fn record_entry_links(
             }
             TargetResolution::OtherSpaceLive | TargetResolution::ForeignNamespace => {}
             TargetResolution::Broken => {
-                if broken_keys.insert(normalized_link_key(target)) {
+                if broken_keys.insert(broken_dedupe_key(target)) {
                     broken += 1;
                 }
             }
@@ -715,11 +700,16 @@ async fn filter_readable_shorts(
         .collect())
 }
 
+type LeftAndOccupied = (
+    HashMap<Uuid, HashMap<String, Uuid>>,
+    HashMap<Uuid, HashSet<String>>,
+);
+
 async fn load_left_paths(
     tx: &DatabaseTransaction,
     tenant_id: Uuid,
     space_ids: &[Uuid],
-) -> anyhow::Result<HashMap<Uuid, HashMap<String, Uuid>>> {
+) -> anyhow::Result<LeftAndOccupied> {
     let occupied_rows = KnowledgeRepository::builder()
         .connection(tx)
         .build()
@@ -748,7 +738,7 @@ async fn load_left_paths(
             .entry(path_key)
             .or_insert(knowledge_id);
     }
-    Ok(grouped)
+    Ok((grouped, occupied))
 }
 
 async fn load_other_spaces(
@@ -766,7 +756,8 @@ async fn load_other_spaces(
         .live_in_spaces(tenant_id, &space_ids)
         .await?;
     let readable = readable_entries(state, tx, Some(caller), rows).await?;
-    let mut left_by_space = load_left_paths(tx, tenant_id, &space_ids).await?;
+    let (mut left_by_space, mut occupied_by_space) =
+        load_left_paths(tx, tenant_id, &space_ids).await?;
     let mut grouped: HashMap<Uuid, Vec<entry::Model>> = HashMap::new();
     for row in readable {
         grouped.entry(row.space_id).or_default().push(row);
@@ -781,7 +772,11 @@ async fn load_other_spaces(
                 .into_iter()
                 .filter(|(_, id)| live_ids.contains(id))
                 .collect();
-            (space_id, SpaceEntryIndex::from_entries(&rows, left))
+            let occupied = occupied_by_space.remove(&space_id).unwrap_or_default();
+            (
+                space_id,
+                SpaceEntryIndex::from_entries(&rows, left, occupied),
+            )
         })
         .collect())
 }
@@ -806,12 +801,18 @@ fn resolve_page_segments(rest: &[String], index: &SpaceEntryIndex) -> Option<Uui
     if let Some(id) = index.resolve_current_ref(&joined) {
         return Some(id);
     }
+    if index.is_occupied_path(&joined) {
+        return None;
+    }
     let parent = (rest.len() > 1 && rest.last().is_some_and(|segment| segment == "history"))
         .then(|| rest[..rest.len() - 1].join("/"));
-    if let Some(parent) = parent.as_deref()
-        && let Some(id) = index.resolve_current_ref(parent)
-    {
-        return Some(id);
+    if let Some(parent) = parent.as_deref() {
+        if let Some(id) = index.resolve_current_ref(parent) {
+            return Some(id);
+        }
+        if index.is_occupied_path(parent) {
+            return None;
+        }
     }
     if let Some(id) = index.resolve_left_ref(&joined) {
         return Some(id);

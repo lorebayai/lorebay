@@ -1,7 +1,8 @@
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::slice::from_ref;
 
 use chrono::{DateTime, NaiveDate, Utc};
+use lorebay_types::Reference;
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{DatabaseTransaction, IntoActiveModel, Set};
 use serde::Serialize;
@@ -10,6 +11,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::id::primary_key;
+use super::key::ItemRef;
 use super::knowledge::{
     SpaceWriteLock, knowledge_write_entry, knowledge_write_space_with_lock, latest,
     named_entries_bulk, named_entry, readable_entries, readable_entry,
@@ -181,36 +183,154 @@ pub async fn resolve_mark_target_ids(
                 let space_access =
                     check_space(OperationAccess::Read(handle), caller, space, WRITE_ROLES).await?;
                 caller.person()?;
-                let repo = KnowledgeRepository::builder()
-                    .connection(handle.transaction())
-                    .build();
-                let mut found = Vec::with_capacity(targets.len());
-                for target in targets {
-                    let row = readable_entry(
-                        &repo,
-                        &caller.tenant_id,
-                        &space_access.space.id.to_string(),
-                        target,
-                        caller,
-                    )
-                    .await?
-                    .filter(|row| row.deleted_at.is_none() && row.latest_version.is_some());
-                    let id = match row {
-                        Some(entry) => {
-                            readable_entries(state, handle.transaction(), Some(caller), vec![entry])
-                                .await?
-                                .into_iter()
-                                .next()
-                                .map(|entry| entry.id)
-                        }
-                        None => None,
-                    };
-                    found.push(id);
-                }
-                Ok(found)
+                bulk_resolve_targets(
+                    (state, caller),
+                    handle.transaction(),
+                    (space_access.space.tenant_id, space_access.space.id),
+                    targets,
+                )
+                .await
             },
         )
         .await
+}
+
+struct TargetLookupMaps {
+    by_id: HashMap<Uuid, entry::Model>,
+    by_number: HashMap<i64, entry::Model>,
+    by_path: HashMap<String, entry::Model>,
+    left_by_path: HashMap<String, entry::Model>,
+}
+
+async fn bulk_resolve_targets(
+    (state, caller): (&LibraryState, &Caller),
+    tx: &DatabaseTransaction,
+    (tenant_id, space_id): (Uuid, Uuid),
+    targets: &[KnowledgeTarget],
+) -> Result<Vec<Option<Uuid>>, KnowledgeError> {
+    let maps = load_target_maps(tx, (tenant_id, space_id), targets).await?;
+    let mut unique_live: HashMap<Uuid, entry::Model> = HashMap::new();
+    let mut chosen: Vec<Option<Uuid>> = Vec::with_capacity(targets.len());
+    for target in targets {
+        let row = pick_target_row(&maps, target);
+        let live_id = row
+            .filter(|entry| entry.deleted_at.is_none() && entry.latest_version.is_some())
+            .map(|entry| {
+                unique_live.entry(entry.id).or_insert_with(|| entry.clone());
+                entry.id
+            });
+        chosen.push(live_id);
+    }
+    let candidates: Vec<entry::Model> = unique_live.into_values().collect();
+    let readable: HashSet<Uuid> = if candidates.is_empty() {
+        HashSet::new()
+    } else {
+        readable_entries(state, tx, Some(caller), candidates)
+            .await?
+            .into_iter()
+            .map(|row| row.id)
+            .collect()
+    };
+    Ok(chosen
+        .into_iter()
+        .map(|id| id.filter(|uuid| readable.contains(uuid)))
+        .collect())
+}
+
+async fn load_target_maps(
+    tx: &DatabaseTransaction,
+    (tenant_id, space_id): (Uuid, Uuid),
+    targets: &[KnowledgeTarget],
+) -> Result<TargetLookupMaps, KnowledgeError> {
+    let (id_vec, num_vec, paths) = collect_target_keys(targets);
+    let repo = KnowledgeRepository::builder().connection(tx).build();
+    let by_id: HashMap<Uuid, entry::Model> = if id_vec.is_empty() {
+        HashMap::new()
+    } else {
+        repo.by_ids(&id_vec)
+            .await?
+            .into_iter()
+            .filter(|row| row.tenant_id == tenant_id && row.space_id == space_id)
+            .map(|row| (row.id, row))
+            .collect()
+    };
+    let by_number: HashMap<i64, entry::Model> = repo
+        .by_numbers_in_space(tenant_id, space_id, &num_vec)
+        .await?
+        .into_iter()
+        .map(|row| (row.number, row))
+        .collect();
+    let path_vec: Vec<String> = paths.iter().cloned().collect();
+    let by_path: HashMap<String, entry::Model> = repo
+        .by_path_keys(&space_id.to_string(), &path_vec)
+        .await?
+        .into_iter()
+        .filter(|row| row.tenant_id == tenant_id)
+        .filter_map(|row| Some((row.path_key.clone()?, row)))
+        .collect();
+    let missing_paths: Vec<String> = paths
+        .into_iter()
+        .filter(|key| !by_path.contains_key(key))
+        .collect();
+    let left_by_path: HashMap<String, entry::Model> = repo
+        .left_paths_in_space_for_keys(tenant_id, space_id, &missing_paths)
+        .await?
+        .into_iter()
+        .collect();
+    Ok(TargetLookupMaps {
+        by_id,
+        by_number,
+        by_path,
+        left_by_path,
+    })
+}
+
+fn collect_target_keys(targets: &[KnowledgeTarget]) -> (Vec<Uuid>, Vec<i64>, BTreeSet<String>) {
+    let mut ids = BTreeSet::new();
+    let mut numbers = BTreeSet::new();
+    let mut paths = BTreeSet::new();
+    for target in targets {
+        if let Some(path) = &target.path {
+            paths.insert(path.to_lowercase());
+            continue;
+        }
+        match target.item() {
+            Some(ItemRef::Key(num)) => {
+                numbers.insert(num);
+            }
+            Some(ItemRef::Id(raw)) => {
+                if let Reference::Id(uuid) = Reference::parse(raw) {
+                    ids.insert(uuid);
+                }
+            }
+            None => {}
+        }
+    }
+    (
+        ids.into_iter().collect(),
+        numbers.into_iter().collect(),
+        paths,
+    )
+}
+
+fn pick_target_row<'a>(
+    maps: &'a TargetLookupMaps,
+    target: &KnowledgeTarget,
+) -> Option<&'a entry::Model> {
+    if let Some(path) = &target.path {
+        let key = path.to_lowercase();
+        return maps
+            .by_path
+            .get(&key)
+            .or_else(|| maps.left_by_path.get(&key));
+    }
+    match target.item()? {
+        ItemRef::Key(num) => maps.by_number.get(&num),
+        ItemRef::Id(raw) => match Reference::parse(raw) {
+            Reference::Id(id) => maps.by_id.get(&id),
+            Reference::Name(_) => None,
+        },
+    }
 }
 
 /// Sets or clears a time-sensitive review date on a live Knowledge entry (leads only).

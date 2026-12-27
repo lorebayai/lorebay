@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use sea_orm::sea_query::{
     Alias, ColumnRef, Expr, ExprTrait, Func, IntoColumnRef, JoinType, LikeExpr, LockType,
@@ -197,6 +197,56 @@ impl<C: ConnectionTrait> KnowledgeRepository<'_, C> {
             .filter(Column::PathKey.is_in(keys))
             .all(self.connection)
             .await
+    }
+
+    /// Returns entries in `space_id` matching any of the given entry `numbers`.
+    pub async fn by_numbers_in_space(
+        &self,
+        tenant_id: Uuid,
+        space_id: Uuid,
+        numbers: &[i64],
+    ) -> Result<Vec<Model>, DbErr> {
+        if numbers.is_empty() {
+            return Ok(Vec::new());
+        }
+        Entity::find()
+            .filter(Column::TenantId.eq(tenant_id))
+            .filter(Column::SpaceId.eq(space_id))
+            .filter(Column::Number.is_in(numbers.iter().copied()))
+            .all(self.connection)
+            .await
+    }
+
+    /// Returns `(path_key, model)` pairs for historical paths occupied by prior versions in `space_id`.
+    pub async fn left_paths_in_space_for_keys(
+        &self,
+        tenant_id: Uuid,
+        space_id: Uuid,
+        keys: &[String],
+    ) -> Result<Vec<(String, Model)>, DbErr> {
+        if keys.is_empty() {
+            return Ok(Vec::new());
+        }
+        let rows = Entity::find()
+            .select_also(VersionEntity)
+            .join(JoinType::InnerJoin, Relation::SpaceKnowledgeVersion.def())
+            .filter(Column::SpaceId.eq(space_id))
+            .filter(VersionColumn::TenantId.eq(tenant_id))
+            .filter(VersionColumn::PathKey.is_in(keys))
+            .order_by_desc(VersionColumn::CreatedAt)
+            .order_by_desc(VersionColumn::Id)
+            .all(self.connection)
+            .await?;
+        let mut seen = HashSet::new();
+        let mut out = Vec::new();
+        for (entry, maybe_ver) in rows {
+            if let Some(key) = maybe_ver.map(|v| v.path_key)
+                && seen.insert(key.clone())
+            {
+                out.push((key, entry));
+            }
+        }
+        Ok(out)
     }
 
     pub async fn rules(
