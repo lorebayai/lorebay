@@ -64,7 +64,7 @@ pub enum ApprovePersonRequestOutcome {
 #[builder(field_defaults(setter(into)))]
 pub struct StepUpWait {
     pub waiting_on: String,
-    pub request_id: String,
+    pub request_id: Option<String>,
     pub short_link: Option<String>,
     pub detail: Message,
     /// Where the person approves, when only their click in a browser is missing.
@@ -1262,7 +1262,8 @@ async fn try_spend_rule_step_up(
             write.transaction(),
             caller,
             super::step_ups::StepUpFor {
-                request: parent.id,
+                request: Some(parent.id),
+                goal: None,
                 target: super::step_ups::StepUpTarget::Proposal {
                     proposal: model.id,
                     hash,
@@ -1302,7 +1303,7 @@ async fn try_spend_rule_step_up(
     write.finish_without_record();
     Ok(Some(StepUpWait {
         waiting_on,
-        request_id: parent.id.to_string(),
+        request_id: Some(parent.id.to_string()),
         short_link,
         detail,
         destination,

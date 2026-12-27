@@ -398,9 +398,17 @@ pub(super) async fn not_yet(
         quote: args.optional_string("quote"),
     };
     let operation = WriteOperation::NotYetGoal;
-    write_goal(state, caller, (args, operation), async |write, target| {
-        not_yet_goal(write, caller, target, input).await
-    })
+    write_goal(
+        state,
+        caller,
+        (args, operation),
+        async |write, target| match not_yet_goal(write, caller, target, input).await? {
+            ConfirmGoalOutcome::Done(goal) => Ok(*goal),
+            ConfirmGoalOutcome::Waiting(_) => Err(GoalError::Internal(anyhow::anyhow!(
+                "Agent decision cannot return waiting"
+            ))),
+        },
+    )
     .await
 }
 

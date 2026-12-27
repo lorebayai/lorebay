@@ -305,16 +305,16 @@ impl NewArrival {
         }
     }
 
-    /// Tells a goal's pursuing agent of a Not yet, naming the request that holds its reason.
+    /// Tells the pursuing agent of a Not yet, whose reason lives on its request or goal.
     pub(super) fn goal_not_yet(
         pursuit: (Uuid, Uuid),
-        (pursuit_id, request_id): (Uuid, Uuid),
+        (pursuit_id, request_id): (Uuid, Option<Uuid>),
         actor_person_id: Uuid,
         created_at: DateTimeWithTimeZone,
     ) -> Self {
         let source = (pursuit_id, None);
         Self {
-            request_id: Some(request_id),
+            request_id,
             ..Self::pursuit_notice("goal_not_yet", pursuit, source, actor_person_id, created_at)
         }
     }
@@ -1656,7 +1656,18 @@ fn filter_rows(
             latest_request_seq.insert(request_id, row.seq);
         }
     }
+    let mut latest_not_yet = HashMap::new();
+    for row in &rows {
+        if row.kind == "goal_not_yet" && row.request_id.is_none() {
+            latest_not_yet.insert(row.source_id, row.seq);
+        }
+    }
     rows.into_iter()
+        .filter(|row| {
+            row.kind != "goal_not_yet"
+                || row.request_id.is_some()
+                || latest_not_yet.get(&row.source_id) == Some(&row.seq)
+        })
         .filter(|row| row_reaches_caller(context, lookups, row, &latest_request_seq))
         .collect()
 }

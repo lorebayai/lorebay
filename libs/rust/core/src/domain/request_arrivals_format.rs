@@ -679,8 +679,11 @@ fn format_goal_notice(
                 changed_words(&goal_key, task_key.as_deref(), &actor, version)
             }
             "goal_not_yet" => {
-                let request = lookups.requests.get(&row.request_id?)?;
-                not_yet_words(&goal_key, request.resolution_text.as_deref()?, &actor)
+                let reason = match row.request_id {
+                    Some(id) => lookups.requests.get(&id)?.resolution_text.as_deref()?,
+                    None => goal.not_yet_reason.as_deref()?,
+                };
+                not_yet_words(&goal_key, reason, &actor)
             }
             _ => dropped_words(goal, &goal_key, task_key.as_deref(), &actor),
         }

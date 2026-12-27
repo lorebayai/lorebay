@@ -56,7 +56,9 @@ pub(crate) const STEP_UP_PASSWORD_MISMATCH: ErrorCode = ErrorCode {
 pub(crate) struct StepUpInput {
     pub address: IpAddr,
     pub tenant_id: Uuid,
-    pub request: String,
+    pub request: Option<String>,
+    pub goal: Option<String>,
+    pub space: Option<String>,
     pub decision: String,
     pub proposal: Option<String>,
     pub hash: Option<String>,
@@ -294,9 +296,22 @@ async fn prepare_step_up_call(
     lib_caller: &lorebay_core::Caller,
     input: &StepUpInput,
 ) -> Result<PreparedStepUpCall, StepUpError> {
-    let resolved =
-        read_person_request_in_namespace(&state.library, lib_caller, &input.request).await?;
-    let request_id = Uuid::parse_str(&resolved.details.id).map_err(anyhow::Error::from)?;
+    let resolved = if let Some(request) = input.request.as_deref() {
+        Some(read_person_request_in_namespace(&state.library, lib_caller, request).await?)
+    } else {
+        None
+    };
+    let request_id = if let Some(request) = &resolved {
+        Uuid::parse_str(&request.details.id).map_err(anyhow::Error::from)?
+    } else {
+        lorebay_core::read_goal_step_up_target(
+            &state.library,
+            lib_caller,
+            input.space.as_deref().ok_or(StepUpError::NotFound)?,
+            input.goal.as_deref().ok_or(StepUpError::NotFound)?,
+        )
+        .await?
+    };
     let target = step_up_target(input)?;
     let keyed = input
         .key
@@ -311,7 +326,9 @@ async fn prepare_step_up_call(
                 .ok_or(StepUpError::NotFound)?;
         return Ok(PreparedStepUpCall::Replay(step_up));
     }
-    check_step_up_target(state.library.settings(), &resolved, target)?;
+    if let Some(resolved) = &resolved {
+        check_step_up_target(state.library.settings(), resolved, target)?;
+    }
     Ok(PreparedStepUpCall::Proceed { request_id, keyed })
 }
 
@@ -375,7 +392,8 @@ async fn write_step_up_in(
                 write,
                 lib_caller,
                 CreateStepUpInput::builder()
-                    .request_id(request_id)
+                    .request_id(input.request.as_ref().map(|_| request_id))
+                    .goal_id(input.goal.as_ref().map(|_| request_id))
                     .target(step_up_target(input)?)
                     .build(),
                 async |tx| match proof {
@@ -630,7 +648,10 @@ fn keyed_step_up(
         .build();
     // Without a password the body holds no secret, so the key binds the version read.
     let digest = if input.password.is_none() || matches!(target, StepUpTarget::Goal) {
-        let body = json!({"decision": &input.decision, "hash": &input.hash});
+        let mut body = json!({"decision": &input.decision, "hash": &input.hash});
+        if input.goal.is_some() {
+            body["goal"] = json!(true);
+        }
         RequestDigest::of(&call, &body)
     } else {
         RequestDigest::route_only(&call)

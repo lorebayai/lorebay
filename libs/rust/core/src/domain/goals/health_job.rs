@@ -1,3 +1,4 @@
+use std::slice::from_ref;
 use std::time::{Duration, Instant};
 
 use anyhow::Context;
@@ -111,7 +112,9 @@ async fn refresh_health(
         .build()
         .states_at(&[(row.id, row.terms_version)])
         .await?;
-    let waiting = waiting_goals(write, &[row.id]).await?.contains(&row.id);
+    let waiting = waiting_goals(write, from_ref(&row))
+        .await?
+        .contains(&row.id);
     let pursuit = (latest.as_ref(), waiting);
     let at = (now, write.task_settings().stalled_after);
     let derived = health::for_goal(&row, &terms, pursuit, &standings, at);

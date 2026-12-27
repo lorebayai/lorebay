@@ -67,7 +67,7 @@ pub async fn add_finding(
     // The check is part of the address, so an unknown one is a missing record.
     let (number, worded) = check_by_reference(&row, &draft, &identities, check, "check")
         .map_err(|_| GoalError::NotFound)?;
-    let mut findings = record_findings(
+    let (mut findings, synced) = record_findings(
         write,
         (caller, &space),
         (&row, pursuer, WriteOperation::AddFinding),
@@ -82,7 +82,13 @@ pub async fn add_finding(
     .await
     .map_err(|(_, err)| err)?;
     let finding = findings.pop().ok_or(GoalError::NotFound)?;
-    let updated = update_goal(write, &row, pursuit.as_ref(), health::now(write)?).await?;
+    let now = health::now(write)?;
+    let updated = if let Some(columns) = synced.columns {
+        let (facts, active) = columns.apply(&row);
+        super::pursuit::apply_health(write, (&row, active, &facts), pursuit.as_ref(), now).await?
+    } else {
+        update_goal(write, &row, pursuit.as_ref(), now).await?
+    };
     let at = (write.transaction(), write.state());
     recorded(at, caller, updated, &space, finding).await
 }
@@ -346,9 +352,11 @@ pub(super) async fn record_findings(
         WriteOperation,
     ),
     items: Vec<FindingInput<'_>>,
-) -> Result<Vec<space_goal_finding::Model>, (Option<usize>, GoalError)> {
+) -> Result<(Vec<space_goal_finding::Model>, confirmation::Synced), (Option<usize>, GoalError)> {
     let findings = insert_findings(write, caller, (row, pursuer, operation), items).await?;
-    if !findings.is_empty() {
+    let synced = if findings.is_empty() {
+        confirmation::Synced::default()
+    } else {
         confirmation::sync(
             write,
             (caller, space),
@@ -356,9 +364,9 @@ pub(super) async fn record_findings(
             Touched::Finding(row.revision + 1),
         )
         .await
-        .map_err(|err| (None, err))?;
-    }
-    Ok(findings)
+        .map_err(|err| (None, err))?
+    };
+    Ok((findings, synced))
 }
 
 pub(super) async fn insert_findings(

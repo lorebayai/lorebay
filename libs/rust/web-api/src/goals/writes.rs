@@ -493,7 +493,7 @@ pub(crate) async fn release<S: WebApiState>(
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json", headers(("WWW-Authenticate" = String, description = "Bearer"))),
         (status = 402, description = "A refusal's own code for a limit", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 403, description = "access.role_not_allowed; request.relay_not_allowed; a refusal's own code for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "caller.person_only; access.role_not_allowed; request.relay_not_allowed; a refusal's own code for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 409, description = "goal.state_invalid; goal.not_ready; goal.check_changed; request.already_decided; request.already_stale; request.already_withdrawn; space.held; space.archived", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
@@ -525,10 +525,11 @@ pub(crate) async fn confirm<S: WebApiState>(
     params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("space" = String, Path, description = "Space slug or ID"), ("goal" = String, Path, description = "Goal key or ID"), ("Idempotency-Key" = Option<String>, Header, description = "A unique key for safe retries")),
     responses(
         (status = 200, body = WriteResult<Goal>),
+        (status = 202, body = WaitingApprovalResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json", headers(("WWW-Authenticate" = String, description = "Bearer"))),
         (status = 402, description = "A refusal's own code for a limit", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 403, description = "access.role_not_allowed; request.relay_not_allowed; a refusal's own code for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "caller.person_only; access.role_not_allowed; request.relay_not_allowed; a refusal's own code for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 409, description = "goal.state_invalid; goal.not_ready; request.already_decided; request.already_stale; request.already_withdrawn; space.held; space.archived", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
@@ -669,11 +670,12 @@ async fn record_cli_opener<S: WebApiState>(
     if caller.channel == Some(lorebay_core::ActorChannel::Cli)
         && let Applied::Waiting(wait) = applied
         && wait.destination.is_some()
+        && let Some(request_id) = &wait.request_id
     {
         lorebay_core::record_step_up_opener(
             state.library(),
             caller,
-            Uuid::parse_str(&wait.request_id).map_err(anyhow::Error::from)?,
+            Uuid::parse_str(request_id).map_err(anyhow::Error::from)?,
             None,
         )
         .await?;
@@ -744,7 +746,12 @@ async fn apply_action(
             );
         }
         GoalAction::NotYet(input) => {
-            lorebay_core::not_yet_goal(write, caller, pursuit, input).await
+            return Ok(
+                match lorebay_core::not_yet_goal(write, caller, pursuit, input).await? {
+                    ConfirmGoalOutcome::Done(goal) => Applied::Done(goal),
+                    ConfirmGoalOutcome::Waiting(wait) => Applied::Waiting(wait),
+                },
+            );
         }
         GoalAction::Change(input) => {
             lorebay_core::change_goal(write, caller, space, goal, input).await

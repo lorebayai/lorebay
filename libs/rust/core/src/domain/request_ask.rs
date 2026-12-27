@@ -851,7 +851,7 @@ pub async fn control_wait(
                 let person = approver_name(handle.transaction(), caller, row.requested_by).await?;
                 Ok(StepUpWait::builder()
                     .waiting_on(person)
-                    .request_id(id)
+                    .request_id(Some(id.to_owned()))
                     .short_link(request_short_link(state.settings(), &row.link_token))
                     .detail(agent_only(detail))
                     .destination(approval_page(at, &caller.tenant_id, &row).await?)

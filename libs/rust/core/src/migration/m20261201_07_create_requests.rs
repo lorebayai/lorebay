@@ -1919,7 +1919,8 @@ async fn create_step_up(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
         .table(S::Table)
         .col(uuid(S::Id).primary_key())
         .col(uuid(S::TenantId))
-        .col(uuid(S::RequestId))
+        .col(uuid_null(S::RequestId))
+        .col(uuid_null(S::GoalId))
         .col(uuid(S::SessionId))
         .col(text(S::Decision))
         .col(uuid_null(S::ProposalId))
@@ -1932,6 +1933,7 @@ async fn create_step_up(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
             Expr::col(S::Decision).is_in(["approve", "confirm"]),
         ))
         .check(("space_step_up_proposal_check", step_up_target_check()))
+        .check(("space_step_up_target_check", step_up_subject_check()))
         .check((
             "space_step_up_proposal_hash_check",
             length(S::ProposalHash).between(1, 256),
@@ -1958,8 +1960,32 @@ async fn create_step_up(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
             (SpaceKnowledgeProposal::TenantId, SpaceKnowledgeProposal::Id),
         ))
         .to_owned();
+    let mut table = table;
+    table.foreign_key(&mut composite_fk(
+        "space_step_up_tenant_id_goal_id_fkey",
+        S::Table,
+        (S::TenantId, S::GoalId),
+        SpaceGoal::Table,
+        (SpaceGoal::TenantId, SpaceGoal::Id),
+    ));
     manager.create_table(table).await?;
     create_step_up_indexes(manager).await
+}
+
+fn step_up_subject_check() -> Cond {
+    use SpaceStepUp as S;
+    Cond::any()
+        .add(
+            Cond::all()
+                .add(Expr::col(S::RequestId).is_not_null())
+                .add(Expr::col(S::GoalId).is_null()),
+        )
+        .add(
+            Cond::all()
+                .add(Expr::col(S::Decision).eq("confirm"))
+                .add(Expr::col(S::RequestId).is_null())
+                .add(Expr::col(S::GoalId).is_not_null()),
+        )
 }
 
 fn step_up_target_check() -> Cond {
@@ -1981,6 +2007,13 @@ fn step_up_target_check() -> Cond {
 
 async fn create_step_up_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
     use SpaceStepUp as S;
+    manager
+        .create_index(index(
+            "space_step_up_session_id_goal_id_idx",
+            S::Table,
+            [S::SessionId, S::GoalId],
+        ))
+        .await?;
     manager
         .create_index(index(
             "space_step_up_session_id_request_id_idx",

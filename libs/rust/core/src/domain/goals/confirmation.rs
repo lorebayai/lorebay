@@ -1,9 +1,9 @@
-//! The Achievement request through which a finite goal waits for its owner's confirmation.
+//! A finite goal's wait for its owner's confirmation, with or without an Achievement request.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::slice::from_ref;
 
-use sea_orm::{ActiveModelTrait, ConnectionTrait, DbErr, IntoActiveModel};
+use sea_orm::{ActiveModelTrait, ConnectionTrait, DbErr, IntoActiveModel, Set};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use typed_builder::TypedBuilder;
@@ -88,6 +88,55 @@ impl Touched {
         match self {
             Self::Finding(revision) | Self::Terms(revision) => Some(revision),
             Self::Nothing => None,
+        }
+    }
+}
+
+/// The goal-backed wait to save alongside the caller's own goal write.
+#[derive(Clone, Debug, Default, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(super) struct ConfirmationColumns {
+    pub state: Option<String>,
+    pub head: Option<String>,
+    pub claimed: Option<i32>,
+    pub version: Option<i64>,
+    pub independent: bool,
+}
+
+impl ConfirmationColumns {
+    pub fn apply(&self, row: &space_goal::Model) -> (space_goal::Model, space_goal::ActiveModel) {
+        let mut facts = row.clone();
+        facts.confirmation_state.clone_from(&self.state);
+        facts.confirmation_head.clone_from(&self.head);
+        facts.confirmation_claimed = self.claimed;
+        facts.confirmation_version = self.version;
+        facts.confirmation_independent = self.independent;
+        let mut active = row.clone().into_active_model();
+        active.confirmation_state = Set(facts.confirmation_state.clone());
+        active.confirmation_head = Set(facts.confirmation_head.clone());
+        active.confirmation_claimed = Set(facts.confirmation_claimed);
+        active.confirmation_version = Set(facts.confirmation_version);
+        active.confirmation_independent = Set(facts.confirmation_independent);
+        (facts, active)
+    }
+}
+
+/// The wait and any columns its caller must persist.
+#[derive(Clone, Debug, Default, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(super) struct Synced {
+    pub waiting: bool,
+    pub columns: Option<ConfirmationColumns>,
+}
+
+impl Synced {
+    fn cleared(goal: &space_goal::Model) -> Self {
+        Self {
+            waiting: false,
+            columns: goal
+                .confirmation_state
+                .is_some()
+                .then(ConfirmationColumns::default),
         }
     }
 }
@@ -316,7 +365,7 @@ pub(super) fn view(
     (names, reader): (&Names, &str),
 ) -> Result<(Option<GoalConfirmation>, Vec<GoalWaiting>), GoalError> {
     let Some(request) = request else {
-        return Ok((None, Vec::new()));
+        return goal_view(goal, names, reader);
     };
     let owner = words::person(names, goal.owner_person_id)?;
     if request.status == "pending" {
@@ -345,42 +394,86 @@ pub(super) fn view(
         return Ok((None, Vec::new()));
     };
     let by = words::person(names, request.decided_by.unwrap_or(goal.owner_person_id))?;
-    let not_yet = GoalNotYet {
-        words: format!(
-            "{} said not yet: '{reason}' · {}",
-            by.name,
-            format_month_day(at)
-        ),
+    let not_yet = not_yet_view(&by.name, at, reason);
+    Ok((Some(GoalConfirmation::NotYet { not_yet }), Vec::new()))
+}
+
+fn goal_view(
+    goal: &space_goal::Model,
+    names: &Names,
+    reader: &str,
+) -> Result<(Option<GoalConfirmation>, Vec<GoalWaiting>), GoalError> {
+    let confirmation = match goal.confirmation_state.as_deref() {
+        Some("waiting") => {
+            let owner = words::person(names, goal.owner_person_id)?;
+            let waiting_for = (owner.id.to_string() != reader).then_some(owner.name.as_str());
+            let values = AchievementValues {
+                checks: Vec::new(),
+                head: goal.confirmation_head.clone().unwrap_or_default(),
+                claimed: usize::try_from(goal.confirmation_claimed.unwrap_or_default())
+                    .unwrap_or_default(),
+            };
+            Some(GoalConfirmation::Label {
+                label: values.label(waiting_for),
+            })
+        }
+        Some("not_yet") if goal.state == "active" => {
+            let by = words::person(names, goal.not_yet_by.unwrap_or(goal.owner_person_id))?;
+            goal.not_yet_at
+                .zip(goal.not_yet_reason.clone())
+                .map(|(at, reason)| GoalConfirmation::NotYet {
+                    not_yet: not_yet_view(&by.name, at, reason),
+                })
+        }
+        _ => None,
+    };
+    Ok((confirmation, Vec::new()))
+}
+
+fn not_yet_view(by: &str, at: chrono::DateTime<chrono::FixedOffset>, reason: String) -> GoalNotYet {
+    GoalNotYet {
+        words: format!("{by} said not yet: '{reason}' · {}", format_month_day(at)),
         reason,
         at: words::api_time(at),
-    };
-    Ok((Some(GoalConfirmation::NotYet { not_yet }), Vec::new()))
+    }
 }
 
 /// Which of these goals wait for their owner's confirmation.
 pub(super) async fn waiting_goals(
     write: &Write<'_>,
-    goals: &[Uuid],
+    goals: &[space_goal::Model],
 ) -> Result<BTreeSet<Uuid>, DbErr> {
+    let ids: Vec<_> = goals.iter().map(|goal| goal.id).collect();
     let latest = PersonRequestRepository::builder()
         .connection(write.transaction())
         .build()
-        .latest_achievements_for_goals(goals)
+        .latest_achievements_for_goals(&ids)
         .await?;
     Ok(latest
         .into_iter()
         .filter(|(_, row)| row.status == "pending")
         .map(|(goal, _)| goal)
+        .chain(
+            goals
+                .iter()
+                .filter(|goal| goal.confirmation_state.as_deref() == Some("waiting"))
+                .map(|goal| goal.id),
+        )
         .collect())
 }
 
-/// Brings the goal's Achievement request up to date with its checks, and says whether it waits.
+/// Brings the goal's confirmation up to date; the caller saves any returned columns.
 pub(super) async fn sync(
     write: &mut Write<'_>,
     (caller, space): (&Caller, &AuthorizedSpace),
     goal: &space_goal::Model,
     touched: Touched,
-) -> Result<bool, GoalError> {
+) -> Result<Synced, GoalError> {
+    let released = write
+        .state()
+        .settings()
+        .released
+        .contains(ACHIEVEMENT_REQUESTS_SURFACE);
     let mut latest = PersonRequestRepository::builder()
         .connection(write.transaction())
         .build()
@@ -396,49 +489,125 @@ pub(super) async fn sync(
     if goal.state == "dropped"
         && let Some(open) = open
     {
-        let reason = format!("{} was dropped", goal_key(goal));
-        stale(write, caller, open, reason).await?;
-        return Ok(false);
+        stale(
+            write,
+            caller,
+            open,
+            format!("{} was dropped", goal_key(goal)),
+        )
+        .await?;
+        return Ok(Synced::cleared(goal));
     }
-    let released = &write.state().settings().released;
-    if goal.state != "active"
-        || goal.kind != "finite"
-        || open.is_none() && !released.contains(ACHIEVEMENT_REQUESTS_SURFACE)
-    {
-        return Ok(false);
+    if goal.state != "active" || goal.kind != "finite" {
+        return Ok(Synced::cleared(goal));
     }
     let checks = standing_checks(write, goal, space).await?;
-    if let Some(lost) = checks.iter().find(|check| !check.passes()) {
-        if let Some(open) = open {
-            let reason = lost_reason(goal, &open, &lost.check.key)?;
-            stale(write, caller, open, reason).await?;
-        }
-        return Ok(false);
+    if checks.is_empty() || checks.iter().any(|check| !check.passes()) {
+        stale_lost_pass(write, caller, goal, open, &checks).await?;
+        return Ok(if goal.confirmation_state.as_deref() == Some("waiting") {
+            Synced::cleared(goal)
+        } else {
+            Synced::default()
+        });
     }
-    if checks.is_empty() {
-        return Ok(false);
+    if !released {
+        return sync_goal_wait(write, goal, &checks, touched).await;
     }
+    let waiting = sync_request(write, caller, goal, (open, answered), (&checks, touched)).await?;
+    Ok(Synced {
+        waiting,
+        ..Synced::cleared(goal)
+    })
+}
+
+async fn sync_request(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    goal: &space_goal::Model,
+    (open, answered): (
+        Option<space_person_request::Model>,
+        Option<space_person_request::Model>,
+    ),
+    (checks, touched): (&[StandingCheck], Touched),
+) -> Result<bool, GoalError> {
     if let Some(open) = open {
-        refresh(write, caller, open, &checks, touched.revision()).await?;
-        return Ok(true);
+        refresh(write, caller, open, checks, touched.revision()).await?;
+    } else {
+        let answered = answered
+            .as_ref()
+            .filter(|row| row.resolution_decision.as_deref() == Some("not_yet_goal"))
+            .and_then(|row| row.goal_id.zip(row.decided_at));
+        if !matches!(touched, Touched::Finding(_)) && not_yet_stands(write, answered).await? {
+            return Ok(false);
+        }
+        open_request(
+            write,
+            caller,
+            goal,
+            (checks, touched.revision().unwrap_or(goal.revision)),
+        )
+        .await?;
     }
-    if !matches!(touched, Touched::Finding(_)) && not_yet_stands(write, answered.as_ref()).await? {
-        return Ok(false);
-    }
-    let revision = touched.revision().unwrap_or(goal.revision);
-    open_request(write, caller, goal, (&checks, revision)).await?;
     Ok(true)
+}
+
+async fn stale_lost_pass(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    goal: &space_goal::Model,
+    open: Option<space_person_request::Model>,
+    checks: &[StandingCheck],
+) -> Result<(), GoalError> {
+    if let Some(open) = open {
+        let lost = checks
+            .iter()
+            .find(|check| !check.passes())
+            .ok_or(GoalError::NotFound)?;
+        let reason = lost_reason(goal, &open, &lost.check.key)?;
+        stale(write, caller, open, reason).await?;
+    }
+    Ok(())
+}
+
+async fn sync_goal_wait(
+    write: &Write<'_>,
+    goal: &space_goal::Model,
+    checks: &[StandingCheck],
+    touched: Touched,
+) -> Result<Synced, GoalError> {
+    if goal.confirmation_state.as_deref() == Some("not_yet")
+        && !matches!(touched, Touched::Finding(_))
+        && not_yet_stands(write, goal.not_yet_at.map(|at| (goal.id, at))).await?
+    {
+        return Ok(Synced::default());
+    }
+    let values = values(checks);
+    let claimed = i32::try_from(values.claimed).map_err(anyhow::Error::from)?;
+    let changed = goal.confirmation_head.as_ref() != Some(&values.head)
+        || goal.confirmation_claimed != Some(claimed);
+    let version = if changed {
+        touched.revision().unwrap_or(goal.revision)
+    } else {
+        goal.confirmation_version.unwrap_or(goal.revision)
+    };
+    Ok(Synced {
+        waiting: true,
+        columns: Some(ConfirmationColumns {
+            state: Some("waiting".into()),
+            head: Some(values.head),
+            claimed: Some(claimed),
+            version: Some(version),
+            independent: goal.confirmation_independent,
+        }),
+    })
 }
 
 /// Whether the owner answered Not yet and no finding has come since.
 pub(super) async fn not_yet_stands(
     write: &Write<'_>,
-    answered: Option<&space_person_request::Model>,
+    answered: Option<(Uuid, chrono::DateTime<chrono::FixedOffset>)>,
 ) -> Result<bool, GoalError> {
-    let Some((goal, at)) = answered
-        .filter(|row| row.resolution_decision.as_deref() == Some("not_yet_goal"))
-        .and_then(|row| row.goal_id.zip(row.decided_at))
-    else {
+    let Some((goal, at)) = answered else {
         return Ok(false);
     };
     let findings = GoalFindingRepository::builder()

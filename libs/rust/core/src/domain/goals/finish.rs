@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use lorebay_messages::{Message, Value as MessageValue, message};
-use sea_orm::{DatabaseTransaction, DbErr, IntoActiveModel, Set};
+use sea_orm::{DatabaseTransaction, DbErr, Set};
 use serde_json::json;
 use uuid::Uuid;
 
@@ -211,7 +211,7 @@ async fn update_ended_goal(
     ending: &Ending,
     now: chrono::DateTime<chrono::Utc>,
 ) -> Result<space_goal::Model, GoalError> {
-    let mut active = row.clone().into_active_model();
+    let mut active = confirmation::ConfirmationColumns::default().apply(row).1;
     active.state = Set(ending.state().into());
     active.finished_at = Set(Some(now.fixed_offset()));
     active.finished_by_person_id = Set(Some(require_stored_id(caller.person_id())?));
@@ -455,7 +455,7 @@ pub async fn reopen_goal(
     facts.terms_version = draft.terms.version;
     facts.revision = row.revision + 1;
     let actor = (caller, &authorized);
-    let waiting = confirmation::sync(write, actor, &facts, Touched::Terms(facts.revision)).await?;
+    let synced = confirmation::sync(write, actor, &facts, Touched::Terms(facts.revision)).await?;
     let standings = GoalFindingRepository::builder()
         .connection(write.transaction())
         .build()
@@ -463,8 +463,8 @@ pub async fn reopen_goal(
         .await?;
     // A dropped goal holds no pursuit, and any earlier one ended before this new start.
     let at = (now, write.task_settings().stalled_after);
-    let derived = health::for_goal(&facts, &draft.terms, (None, waiting), &standings, at);
-    let mut active = row.clone().into_active_model();
+    let derived = health::for_goal(&facts, &draft.terms, (None, synced.waiting), &standings, at);
+    let mut active = synced.columns.unwrap_or_default().apply(&row).1;
     active.state = Set("active".into());
     active.active_since = Set(now.fixed_offset());
     active.terms_version = Set(draft.terms.version);

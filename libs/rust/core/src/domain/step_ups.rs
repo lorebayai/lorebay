@@ -16,12 +16,12 @@ use super::request_openings::ends_quietly;
 use super::space_access::{READ_ROLES, check_space};
 use super::stored::{require_stored_id, stored_id};
 use super::{PersonRequestError, PersonRequestStatus, RequestDecision};
-use crate::entity::{space_request_opener, space_step_up};
+use crate::entity::{space_goal, space_request_opener, space_step_up};
 use crate::operation::object_refs;
-use crate::repository::PersonRequestRepository;
+use crate::repository::{GoalRepository, PersonRequestRepository};
 use crate::{
     ActorChannel, CallTarget, Caller, LibrarySettings, LibraryState, SpaceEntry, TargetKind, Write,
-    WriteOperation,
+    WriteOperation, open_space,
 };
 
 pub const STEP_UP_APPROVE_DECISION: &str = "approve";
@@ -55,7 +55,10 @@ pub struct RequestStepUp {
 pub struct StepUp {
     pub id: String,
     pub decision: String,
-    pub request: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub request: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub goal: Option<String>,
     pub expires_at: ApiTime,
 }
 
@@ -69,8 +72,19 @@ pub struct CreatedStepUp {
 #[derive(Clone, Copy, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct CreateStepUpInput<'a> {
-    pub request_id: Uuid,
+    pub request_id: Option<Uuid>,
+    pub goal_id: Option<Uuid>,
     pub target: StepUpTarget<'a>,
+}
+
+impl CreateStepUpInput<'_> {
+    fn subject(self) -> Result<(TargetKind, Uuid), PersonRequestError> {
+        match (self.request_id, self.goal_id, self.target) {
+            (Some(id), None, _) => Ok((TargetKind::Request, id)),
+            (None, Some(id), StepUpTarget::Goal) => Ok((TargetKind::Goal, id)),
+            _ => Err(PersonRequestError::NotFound),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -90,7 +104,8 @@ impl StepUpTarget<'_> {
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct StepUpFor<'a> {
-    pub request: Uuid,
+    pub request: Option<Uuid>,
+    pub goal: Option<Uuid>,
     pub target: StepUpTarget<'a>,
 }
 
@@ -221,17 +236,30 @@ where
     if let StepUpTarget::Proposal { hash, .. } = input.target {
         validate_proposal_hash(hash)?;
     }
-    let request_id_str = input.request_id.to_string();
+    let (kind, id) = input.subject()?;
+    let request_id_str = id.to_string();
     write
         .begin_operation(
             caller,
             WriteOperation::CreateStepUp,
-            CallTarget::Object(TargetKind::Request, &request_id_str),
+            CallTarget::Object(kind, &request_id_str),
         )
         .await
         .map_err(PersonRequestError::from)?
         .map_err(PersonRequestError::from)?;
     let session_id = browser_session_id(caller)?;
+    if let Some(goal_id) = input.goal_id {
+        let goal = check_goal_step_up(write, caller, goal_id).await?;
+        check(write.transaction()).await?;
+        return insert_step_up(
+            write,
+            caller,
+            (None, Some(goal.id), Some(goal.space_id), goal.link_token),
+            (session_id, input.target),
+        )
+        .await
+        .map_err(Into::into);
+    }
     let (request, space) =
         read_request_in_tenant((write.handle(), write.state()), caller, &request_id_str).await?;
     check_step_up_target(write.state().settings(), &request, input.target)?;
@@ -239,37 +267,118 @@ where
         let authorized = check_space(write.access(), caller, &space.id, READ_ROLES)
             .await
             .map_err(PersonRequestError::from)?;
-        crate::open_space(
-            write,
-            authorized.space.id,
-            SpaceEntry::Target(authorized.role),
-        )
-        .await
-        .map_err(PersonRequestError::from)?;
+        let entry = SpaceEntry::Target(authorized.role);
+        open_space(write, authorized.space.id, entry)
+            .await
+            .map_err(PersonRequestError::from)?;
     }
     check(write.transaction()).await?;
+    let row = PersonRequestRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .read_in_tenant(&caller.tenant_id, &request.details.id)
+        .await
+        .map_err(PersonRequestError::from)?
+        .ok_or(PersonRequestError::NotFound)?;
     insert_step_up(
         write,
         caller,
-        &request.details.id,
+        (Some(row.id), None, row.space_id, row.link_token),
         (session_id, input.target),
     )
     .await
     .map_err(Into::into)
 }
 
+/// Resolves an owner's goal-bound step-up before the Host verifies a fresh sign-in.
+pub async fn read_goal_step_up_target(
+    state: &LibraryState,
+    caller: &Caller,
+    space: &str,
+    goal: &str,
+) -> Result<Uuid, PersonRequestError> {
+    state
+        .run_read(
+            caller,
+            "get_goal",
+            CallTarget::Space(space),
+            async |handle| {
+                let authorized = check_space(
+                    crate::OperationAccess::Read(handle),
+                    caller,
+                    space,
+                    READ_ROLES,
+                )
+                .await?;
+                let row = GoalRepository::builder()
+                    .connection(handle.transaction())
+                    .build()
+                    .by_space_and_number(authorized.space.id, goal)
+                    .await?
+                    .ok_or(PersonRequestError::NotFound)?;
+                require_goal_step_up(state.settings(), caller, &row)?;
+                Ok(row.id)
+            },
+        )
+        .await
+}
+
+fn require_goal_step_up(
+    settings: &LibrarySettings,
+    caller: &Caller,
+    row: &space_goal::Model,
+) -> Result<(), PersonRequestError> {
+    if !step_up_served(settings)
+        || settings
+            .released
+            .contains(crate::ACHIEVEMENT_REQUESTS_SURFACE)
+        || row.state != "active"
+        || row.kind != "finite"
+        || Some(row.owner_person_id) != stored_id(caller.person_id())
+        || row.confirmation_state.as_deref() != Some("waiting")
+        || row.confirmation_claimed.unwrap_or_default() <= 0
+    {
+        return Err(PersonRequestError::NotFound);
+    }
+    Ok(())
+}
+
+async fn check_goal_step_up(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    id: Uuid,
+) -> Result<space_goal::Model, PersonRequestError> {
+    let row = GoalRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .by_id(&id.to_string())
+        .await?
+        .filter(|row| Some(row.tenant_id) == stored_id(&caller.tenant_id))
+        .ok_or(PersonRequestError::NotFound)?;
+    let authorized = check_space(
+        write.access(),
+        caller,
+        &row.space_id.to_string(),
+        READ_ROLES,
+    )
+    .await?;
+    let row = GoalRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .lock_in_space(row.space_id, &id.to_string())
+        .await?
+        .ok_or(PersonRequestError::NotFound)?;
+    require_goal_step_up(write.state().settings(), caller, &row)?;
+    open_space(write, row.space_id, SpaceEntry::Target(authorized.role)).await?;
+    Ok(row)
+}
+
 async fn insert_step_up(
     write: &mut Write<'_>,
     caller: &Caller,
-    request_id: &str,
+    (request_id, goal_id, space_id, link_token): (Option<Uuid>, Option<Uuid>, Option<Uuid>, String),
     (session_id, target): (Uuid, StepUpTarget<'_>),
 ) -> Result<CreatedStepUp, PersonRequestError> {
-    let row = PersonRequestRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .read_in_tenant(&caller.tenant_id, request_id)
-        .await?
-        .ok_or(PersonRequestError::NotFound)?;
     let now = live_database_now(write.transaction()).await?;
     let expires_at = now + TimeDelta::minutes(STEP_UP_WINDOW_MINUTES);
     let id = primary_key();
@@ -281,7 +390,8 @@ async fn insert_step_up(
     space_step_up::Entity::insert(space_step_up::ActiveModel {
         id: Set(id),
         tenant_id: Set(tenant_id),
-        request_id: Set(row.id),
+        request_id: Set(request_id),
+        goal_id: Set(goal_id),
         session_id: Set(session_id),
         decision: Set(target.decision().to_owned()),
         proposal_id: Set(proposal_id),
@@ -295,16 +405,21 @@ async fn insert_step_up(
     write.record(
         WriteOperation::CreateStepUp,
         &caller.tenant_id,
-        vec![object_refs("request", row.id, row.space_id)],
+        vec![object_refs(
+            if goal_id.is_some() { "goal" } else { "request" },
+            goal_id.or(request_id).ok_or(PersonRequestError::NotFound)?,
+            space_id,
+        )],
     );
     Ok(CreatedStepUp {
         step_up: StepUp {
             id: id.to_string(),
             decision: target.decision().to_owned(),
-            request: row.id.to_string(),
+            request: request_id.map(|id| id.to_string()),
+            goal: goal_id.map(|id| id.to_string()),
             expires_at: ApiTime(expires_at),
         },
-        link_token: row.link_token,
+        link_token,
     })
 }
 
@@ -329,7 +444,8 @@ pub async fn read_step_up_by_id(
     Ok(row.map(|row| StepUp {
         id: row.id.to_string(),
         decision: row.decision,
-        request: row.request_id.to_string(),
+        request: row.request_id.map(|id| id.to_string()),
+        goal: row.goal_id.map(|id| id.to_string()),
         expires_at: ApiTime(row.expires_at.to_utc()),
     }))
 }
@@ -350,12 +466,18 @@ pub(super) async fn spend_step_up(
     pick.column(space_step_up::Column::Id)
         .from(space_step_up::Entity)
         .and_where(space_step_up::Column::SessionId.eq(session_id))
-        .and_where(space_step_up::Column::RequestId.eq(target.request))
         .and_where(space_step_up::Column::Decision.eq(target.target.decision()))
         .and_where(space_step_up::Column::SpentAt.is_null())
         .and_where(space_step_up::Column::ExpiresAt.gt(now.fixed_offset()))
         .order_by(space_step_up::Column::CreatedAt, Order::Asc)
         .limit(1);
+    if let Some(request) = target.request {
+        pick.and_where(space_step_up::Column::RequestId.eq(request));
+    } else if let Some(goal) = target.goal {
+        pick.and_where(space_step_up::Column::GoalId.eq(goal));
+    } else {
+        return Ok(false);
+    }
     if let StepUpTarget::Proposal { proposal, hash } = target.target {
         pick.and_where(space_step_up::Column::ProposalId.eq(proposal))
             .and_where(space_step_up::Column::ProposalHash.eq(hash));

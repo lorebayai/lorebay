@@ -723,7 +723,9 @@ pub(super) async fn apply_health(
         .build()
         .states_at(&[(facts.id, facts.terms_version)])
         .await?;
-    let waiting = waiting_goals(write, &[facts.id]).await?.contains(&facts.id);
+    let waiting = waiting_goals(write, slice::from_ref(facts))
+        .await?
+        .contains(&facts.id);
     let at = (now, write.task_settings().stalled_after);
     let derived = health::for_goal(facts, &terms, (latest, waiting), &standings, at);
     active.revision = Set(before.revision + 1);
@@ -904,8 +906,7 @@ async fn refresh_goals_health(
     {
         standings.entry(check.goal_id).or_default().push(check);
     }
-    let ids: Vec<_> = goals.iter().map(|goal| goal.id).collect();
-    let waiting = waiting_goals(write, &ids).await?;
+    let waiting = waiting_goals(write, &goals).await?;
     let operation = release_operation(write);
     let at = (now, write.task_settings().stalled_after);
     let mut updates: HashMap<health::Derived, Vec<Uuid>> = HashMap::new();
