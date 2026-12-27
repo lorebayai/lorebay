@@ -1115,6 +1115,7 @@ async fn assert_progress_round_and_restart(
     started_existing: &CreatedTask,
 ) {
     let round = NewRound {
+        spend: None,
         headline: "Use finished tasks".into(),
         used: vec![
             NewRoundUsed {
@@ -1272,6 +1273,7 @@ async fn takeover_pursuer_receives_handover_until_first_round_and_inherited_resu
         assert_eq!(got[0].0, "plan_result");
         assert!(got[0].1.contains("is done: 'Draft v1'"), "{got:?}");
         let round = NewRound {
+            spend: None,
             headline: "Read back plan".into(),
             plan_read_back: Some("Taking over G-1 to complete draft.".into()),
             ..Default::default()

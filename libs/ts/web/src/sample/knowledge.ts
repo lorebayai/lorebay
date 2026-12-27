@@ -3,10 +3,15 @@ import { routePath } from "../routes";
 import { basedRouteHref } from "../shell/route-navigation";
 import { agent, person, world } from "@lorebay/ui/story-data";
 import {
+  markdownLinks,
+  resolveMarkdownEntryLink,
+} from "@lorebay/ui/markdown-view";
+import {
   entryAddress,
   entriesIn,
   levelsAt,
   knowledgeHref,
+  knowledgeLinks,
   syntheticRulesFolderId,
   type Entry,
   type Folder,
@@ -22,6 +27,7 @@ import {
 } from "../views/spaces/knowledge/review/review-model";
 import type { CommentScenario } from "./comments";
 import { sampleFileAddress } from "./file-address";
+import { requiredFixture } from "./required-fixture";
 
 export type LinkedKnowledgeLibrary = {
   root?: Folder;
@@ -234,6 +240,69 @@ export function readableSpaceKnowledgeEntry(root: Folder, path: string) {
       (entry) =>
         entry.id === location.entryId && !entry.removed && !entry.proposed,
     );
+}
+
+export function knowledgeLinkSample() {
+  const root = spaceKnowledgeRoot("ops");
+  const policy = requiredFixture(
+    entriesIn(root).find(({ id }) => id === "refund-policy"),
+    "refund policy",
+  );
+  const vendorList = requiredFixture(root.entries[0], "vendor list");
+  const target = {
+    ...policy,
+    slug: policy.id,
+    id: "72aaf13d-3c8d-4731-a867-d1d4069cc814",
+    key: "K-12",
+  };
+  const slug = "refund-checklist";
+  const checklist = { ...policy, slug, name: "Refund checklist" };
+  const clientNotes = "Client notes (current)";
+  const folder = (
+    name: string,
+    id: string,
+    entries: readonly Entry[] = [],
+  ): Folder => ({
+    ...root,
+    id: name,
+    name,
+    folders: [],
+    entries: [...entries, { ...checklist, id }],
+  });
+  const links = {
+    "Read the refund policy": `${clientNotes}/${target.slug}`.toUpperCase(),
+    "See the policy in Client notes": `Client%20notes%20%28current%29/${target.slug}`,
+    "Check the approved policy": target.key,
+    "Open the current policy": target.id,
+    "See the refund policy": target.slug,
+  };
+  const ambiguousLabel = "Find the refund checklist";
+  const body = Object.entries({ ...links, [ambiguousLabel]: slug })
+    .map(([label, reference]) => `- [${label}](entry:${reference})`)
+    .join("\n");
+  const space = requiredFixture(
+    world.spaces.find(({ id }) => id === "ops"),
+    "Operations space",
+  );
+  const href = routePath("space", {
+    namespace: world.org.slug,
+    space: space.id,
+  });
+  return {
+    root: {
+      ...root,
+      entries: [{ ...vendorList, body }],
+      folders: [
+        folder(clientNotes, "d11c8080-5d5f-401a-84e0-4530e6fa306d", [target]),
+        folder("Archive", "b5474a36-3265-40bc-bee0-17de8aa2aab7"),
+      ],
+    },
+    space: { id: space.id, name: space.name, href },
+    entryId: vendorList.id,
+    targetHref: `${href}/knowledge/${encodeURIComponent(clientNotes)}/${target.slug}`,
+    labels: Object.keys(links),
+    ambiguousLabel,
+  };
 }
 
 export function hasSpaceKnowledgeFile(
@@ -823,18 +892,26 @@ const fresh = new Set([
   "refund-reply",
   "voice-examples",
 ]);
+function linkedEntryIds(root: Folder, entries: readonly Entry[]) {
+  const { markdown, addresses } = knowledgeLinks(root, "/knowledge", entries);
+  const byHref = new Map(addresses.map(({ href, entry }) => [href, entry.id]));
+  return (reference: string) => {
+    const link = resolveMarkdownEntryLink(markdown, reference);
+    return link && byHref.get(link.href);
+  };
+}
+
 function linksIn(
   body: string,
-  available: ReadonlySet<string>,
-): Entry["linksTo"] {
+  entryIdFor: (reference: string) => string | undefined,
+) {
   const links = new Map<string, NonNullable<Entry["linksTo"]>[number]>();
-  for (const match of body.matchAll(
-    /\[([^\]]+)\]\((?:entry:|\.\.?\/)([\w/-]+)\)/g,
-  )) {
-    const name = match[1];
-    const id = match[2]?.split("/").at(-1);
-    if (!name || !id) continue;
-    const entryId = available.has(id) ? id : undefined;
+  for (const { name, target } of markdownLinks(body)) {
+    const reference = target.startsWith("entry:")
+      ? target.slice("entry:".length)
+      : /^\.\.?\//u.test(target) && target.split("/").at(-1);
+    if (!reference) continue;
+    const entryId = entryIdFor(reference);
     const key = entryId
       ? `entry:${entryId}`
       : `broken:${name.toLocaleLowerCase()}`;
@@ -844,19 +921,13 @@ function linksIn(
 }
 
 export function incomingEntryLinks(entries: readonly Entry[], id: string) {
-  const target = new Set([id]);
-  const sources = new Map<string, Entry>();
-  for (const entry of entries) {
-    if (
+  return entries.filter(
+    (entry) =>
       entry.id !== id &&
       !entry.removed &&
       !entry.proposed &&
-      linksIn(entry.body, target)?.some(({ entryId }) => entryId === id)
-    ) {
-      sources.set(entry.id, entry);
-    }
-  }
-  return [...sources.values()];
+      entry.linksTo?.some(({ entryId }) => entryId === id),
+  );
 }
 
 function days(id: string, reads: number) {
@@ -1906,20 +1977,19 @@ export function projectLibrary(
     };
   };
   const projected = visit(root);
-  const available = new Set(
-    entriesIn(projected)
-      .filter(({ id, proposed }) => !proposed && !removed.has(id))
-      .map(({ id }) => id),
+  const entryIdFor = linkedEntryIds(
+    projected,
+    entriesIn(projected).filter(({ id }) => !removed.has(id)),
   );
   function projectLinks(folder: Folder): Folder {
     return {
       ...folder,
       entries: folder.entries.map((entry) => {
-        const linksTo = linksIn(entry.body, available);
+        const linksTo = linksIn(entry.body, entryIdFor);
         return {
           ...entry,
           linksTo,
-          flag: linksTo?.some(({ entryId }) => !entryId)
+          flag: linksTo.some(({ entryId }) => !entryId)
             ? "broken-links"
             : entry.flag === "broken-links"
               ? undefined

@@ -1,11 +1,14 @@
 use lorebay_core::{TASK_REASON_MAX_CHARACTERS, TaskSettings};
 use rmcp::model::Tool;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::{ToolName, paged, tool};
 
 pub(super) fn tools(limits: &TaskSettings) -> Vec<(ToolName, Tool)> {
     vec![
+        propose_goal(),
+        approve_goal(),
+        decline_goal(),
         get_goal(),
         goal_context(
             ToolName::GetGoalBearings,
@@ -35,6 +38,7 @@ pub(super) fn tools(limits: &TaskSettings) -> Vec<(ToolName, Tool)> {
         ),
         add_finding(),
         add_round(),
+        add_spend_report(),
         revise_plan(limits),
         confirm_goal(),
         not_yet_goal(),
@@ -122,6 +126,7 @@ pub(super) fn add_round() -> (ToolName, Tool) {
         "Record one round of pursuit on a goal you pursue, by goal_id, with a headline saying what you do now and optional decisions (dead_ends: one per line, each with its reason after ` · `), found facts, check findings (using check_id), used task results (using task_id and version), and plan_read_back (one-line handover read-back). Returns outcome done with the round id, number and recorded findings.",
         json!({
             "goal_id":{"type":"string"},
+            "spend": spend_schema(),
             "headline":{"type":"string","minLength":1,"maxLength":200},
             "decisions":{"type":"array","items":{"type":"object","properties":{"choice":{"type":"string"},"reason":{"type":"string"},"alternatives_ruled_out":{"type":"string"},"dead_ends":{"type":"string"}},"required":["choice"],"additionalProperties":false}},
             "found":{"type":"array","items":{"type":"object","properties":{"words":{"type":"string"},"evidence_link":{"type":"string"}},"required":["words"],"additionalProperties":false}},
@@ -207,6 +212,43 @@ pub(super) fn not_yet_goal() -> (ToolName, Tool) {
     )
 }
 
+fn marked_text() -> serde_json::Value {
+    json!({"type":"object","properties":{"parts":{"type":"array","minItems":1,"items":{"type":"object","properties":{"quoted":{"type":"string"},"inferred":{"type":"string"}},"additionalProperties":false,"oneOf":[{"type":"object","properties":{"quoted":{"type":"string"}},"required":["quoted"],"additionalProperties":false},{"type":"object","properties":{"inferred":{"type":"string"}},"required":["inferred"],"additionalProperties":false}]}}},"required":["parts"],"additionalProperties":false})
+}
+fn propose_goal() -> (ToolName, Tool) {
+    let text = marked_text();
+    tool(
+        ToolName::ProposeGoal,
+        "Propose a goal only when your person asks. Quote their words, mark inferences in text parts and add no budget they did not state. The goal waits on its owner; no work starts before approval. After approval ask whether to work on it.",
+        json!({
+            "space_id":{"type":"string"},"title":{"type":"string"},"outcome":text,"constraints":text,
+            "checks":{"type":"array","minItems":1,"items":{"type":"object","properties":{"wording":text,"evidence_needed":text,"kind":{"type":"string","enum":["pass_fail","judgment","target"]},"decider":{"type":"string"},"target":{"type":"object","properties":{"name":{"type":"string"},"unit":{"type":"string"},"direction":{"type":"string","enum":["at_least","at_most"]},"baseline":{"type":"number"},"baseline_unit":{"type":"string"},"target":{"type":"number"}},"required":["name","unit","direction","baseline","target"]}},"additionalProperties":false}},
+            "due":{"type":"string"},"cadence":{"type":"string"},"budget":{"type":"object","properties":{"amount":{"type":"number"},"unit":{"type":"string"},"words":text},"required":["amount","unit"],"additionalProperties":false},
+            "gates":{"type":"array","items":{"type":"object","properties":{"wording":text,"person":{"type":"string"}},"required":["wording","person"],"additionalProperties":false}}
+        }),
+        &["title", "outcome", "checks", "due"],
+        false,
+    )
+}
+fn approve_goal() -> (ToolName, Tool) {
+    tool(
+        ToolName::ApproveGoal,
+        "Relay your person's approval of the exact goal proposal version by goal_id, version and their exact words in quote. Never decide on your own. The proposing or pursuing agent cannot relay approval.",
+        json!({"goal_id":{"type":"string"},"version":{"type":"integer","minimum":1},"request":{"type":"string"},"quote":{"type":"string"}}),
+        &["goal_id", "version"],
+        false,
+    )
+}
+fn decline_goal() -> (ToolName, Tool) {
+    tool(
+        ToolName::DeclineGoal,
+        "Relay your person's decline of the exact goal proposal version by goal_id, version, one-line reason and their exact words in quote. Never decide on your own.",
+        json!({"goal_id":{"type":"string"},"version":{"type":"integer","minimum":1},"request":{"type":"string"},"reason":{"type":"string"},"quote":{"type":"string"}}),
+        &["goal_id", "version", "reason"],
+        false,
+    )
+}
+
 fn goal_context(name: ToolName, description: &str) -> (ToolName, Tool) {
     tool(
         name,
@@ -214,5 +256,24 @@ fn goal_context(name: ToolName, description: &str) -> (ToolName, Tool) {
         json!({"goal_id":{"type":"string"}}),
         &["goal_id"],
         true,
+    )
+}
+
+pub(super) fn spend_schema() -> Value {
+    json!({"type":"object","properties":{
+        "amount":{"type":"number","minimum":0},"unit":{"type":"string","maxLength":32},
+        "basis":{"type":"string","enum":["metered","estimated","subscription_share"]},
+        "as_of":{"type":"string"}}, "additionalProperties":false})
+}
+
+fn add_spend_report() -> (ToolName, Tool) {
+    let mut properties = spend_schema()["properties"].clone();
+    properties["goal_id"] = json!({"type":"string"});
+    tool(
+        ToolName::AddSpendReport,
+        "Record your cumulative spend on a goal you pursue or hold work under. Give amount, unit, basis and as_of. Reports replace your earlier cumulative figure in that unit, without converting units.",
+        properties,
+        &["goal_id"],
+        false,
     )
 }

@@ -28,6 +28,7 @@ import {
   type ReactNode,
 } from "react";
 import { HoldMove } from "../../../../shell/hold-move";
+import type { TaskFileAdding } from "./add-file";
 import type { FileRecord } from "./files-model";
 import type {
   HistoryChapter,
@@ -342,6 +343,7 @@ export interface TaskPageViewProps extends SceneNavigation {
   verifiedCount?: string;
   documents: readonly Doc[];
   files: readonly FileRecord[];
+  adding?: TaskFileAdding;
   planSheet: string;
   details?: {
     next: string;
@@ -899,10 +901,18 @@ export function useTask(
         ]),
       ),
     );
+  const [draftScope, setDraftScope] = useState(
+    `${props.spaceId}:${props.taskId}`,
+  );
+  const currentDraftScope = `${props.spaceId}:${props.taskId}`;
+  if (draftScope !== currentDraftScope) {
+    setDraftScope(currentDraftScope);
+    setRequestDrafts({});
+  }
   const readOnlyRequestDrafts = Object.entries(requestDrafts).flatMap(
     ([id, draft]) =>
-      draft.text &&
-      draft.wasReadOnly &&
+      draft.text.trim() &&
+      (draft.kind === "answer" || draft.wasReadOnly) &&
       !(draft.kind === "answer" ? openAnswerIds.includes(id) : ask?.id === id)
         ? [{ id, ...draft }]
         : [],
@@ -1582,6 +1592,7 @@ export function useTask(
     },
     previewFile,
     resultFile,
+    adding: props.adding,
     hasResultDocument,
     onResultPage,
     openFilePreview,

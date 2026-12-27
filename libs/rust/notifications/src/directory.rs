@@ -4,7 +4,9 @@ use std::fmt::{self, Debug, Formatter};
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use futures_util::future::{BoxFuture, ready};
-use lorebay_core::{Caller, CommentNoticeRemoval, InboxRecordFact, InboxTask, TargetKind};
+use lorebay_core::{
+    Caller, CommentNoticeRemoval, InboxRecordFact, InboxTask, ProposalFacts, TargetKind,
+};
 use lorebay_messages::{AccountLanguage, Value};
 use sea_orm::DatabaseTransaction;
 use serde::{Deserialize, Serialize};
@@ -296,8 +298,11 @@ pub enum CurrentNotification {
 #[derive(Clone, Debug, Default, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct NotificationFacts {
-    /// What the fields' IDs are called; a proposal notice's IDs give its entry's title and reason.
+    /// Display names by ID, including proposal entry titles.
     pub names: BTreeMap<Uuid, Value>,
+    /// The approved entry path or decline reason visible to this reader.
+    #[builder(default = None)]
+    pub proposal: Option<ProposalFacts>,
     #[builder(default = 0)]
     pub identical_open_requests: u32,
     /// What a request email of Core's request types states; a Ready answer for one without it retries.

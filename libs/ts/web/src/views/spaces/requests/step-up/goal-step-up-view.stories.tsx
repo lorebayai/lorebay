@@ -114,6 +114,19 @@ export const PasswordStepPhone: Story = {
   args: { ...password, phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
 };
+export const WrongPassword: Story = {
+  name: "Wrong password",
+  args: {
+    ...password,
+    card: {
+      ...password.card,
+      refusal: {
+        code: "step_up.password_mismatch",
+        detail: "That password doesn't match. Nothing was recorded.",
+      },
+    },
+  },
+};
 export const RevisedChecks: Story = {
   name: "Revised checks",
   args: {

@@ -259,17 +259,25 @@ pub(crate) async fn authorize_decision_repeat(
     .await?;
     require_decider(handle, caller, operation, &authorized, &row).await?;
     if caller.is_agent() {
-        let act = if operation == WriteOperation::ConfirmGoal {
-            RelayAct::ConfirmGoal
-        } else {
-            RelayAct::NotYetGoal
+        let act = match operation {
+            WriteOperation::ApproveGoal => RelayAct::ApproveGoal,
+            WriteOperation::DeclineGoal => RelayAct::DeclineGoal,
+            WriteOperation::ConfirmGoal => RelayAct::ConfirmGoal,
+            _ => RelayAct::NotYetGoal,
         };
-        let request = PersonRequestRepository::builder()
+        let repo = PersonRequestRepository::builder()
             .connection(handle.transaction())
-            .build()
-            .latest_achievements_for_goals(&[row.id])
-            .await?
-            .remove(&row.id);
+            .build();
+        let request = if matches!(
+            operation,
+            WriteOperation::ApproveGoal | WriteOperation::DeclineGoal
+        ) {
+            repo.goal_proposals(&[row.id]).await?.into_iter().next()
+        } else {
+            repo.latest_achievements_for_goals(&[row.id])
+                .await?
+                .remove(&row.id)
+        };
         let target = RelayTarget::Goal {
             goal: &row,
             request: request.as_ref(),
@@ -540,7 +548,7 @@ async fn record_claimed_passes(
 }
 
 /// Locks the space's member rows in `id` order, then the goal, for a decision only its owner takes.
-async fn lock_decided_goal(
+pub(super) async fn lock_decided_goal(
     write: &mut Write<'_>,
     caller: &Caller,
     target: PursuitTarget<'_>,
@@ -649,7 +657,7 @@ fn require_confirmable(row: &space_goal::Model) -> Result<(), GoalError> {
     Err(GoalError::StateInvalid(detail))
 }
 
-fn reject_person_quote(caller: &Caller, quote: Option<&str>) -> Result<(), GoalError> {
+pub(super) fn reject_person_quote(caller: &Caller, quote: Option<&str>) -> Result<(), GoalError> {
     if !caller.is_agent() && quote.is_some() {
         return Err(invalid(
             "quote",
@@ -696,7 +704,7 @@ async fn resolve_goal_request(
     }
 }
 
-fn stale_request_error(
+pub(super) fn stale_request_error(
     write: &Write<'_>,
     label: &str,
     row: &space_person_request::Model,
@@ -716,7 +724,7 @@ fn stale_request_error(
     ))
 }
 
-async fn withdrawn(
+pub(super) async fn withdrawn(
     write: &Write<'_>,
     caller: &Caller,
     row: &space_person_request::Model,
@@ -730,16 +738,17 @@ async fn withdrawn(
     })
 }
 
-async fn decided(
+pub(super) async fn decided(
     write: &Write<'_>,
     caller: &Caller,
     row: &space_person_request::Model,
 ) -> Result<GoalError, GoalError> {
     let answer = MessageValue::Text(
-        if row.resolution_decision.as_deref() == Some(CONFIRMED) {
-            "confirmed"
-        } else {
-            "not_yet"
+        match row.resolution_decision.as_deref() {
+            Some("approve_goal") => "approved",
+            Some("decline_goal") => "declined",
+            Some(CONFIRMED) => "confirmed",
+            _ => "not_yet",
         }
         .to_owned(),
     );
@@ -1007,7 +1016,10 @@ async fn preview(
         ("revision".to_owned(), json!(request.target_version)),
         ("checks".to_owned(), json!(checks)),
         ("effects".to_owned(), json!(effect_words)),
-        ("spend".to_owned(), json!([])),
+        (
+            "spend".to_owned(),
+            json!(super::spend_words::preview(write, caller, goal).await?),
+        ),
     ]);
     Ok((record, effects))
 }
@@ -1024,7 +1036,7 @@ fn preview_check(check: &StandingCheck) -> PreviewCheck {
     }
 }
 
-async fn resolve(
+pub(super) async fn resolve(
     write: &mut Write<'_>,
     caller: &Caller,
     (goal, mut row): (&space_goal::Model, space_person_request::Model),
@@ -1062,7 +1074,7 @@ async fn resolve(
     confirmation::save(write, caller, &row, REQUEST_RESOLVED).await
 }
 
-fn goal_relay_error(error: PersonRequestError) -> GoalError {
+pub(super) fn goal_relay_error(error: PersonRequestError) -> GoalError {
     match error {
         PersonRequestError::Caller(error) => GoalError::Caller(error),
         PersonRequestError::Database(error) => GoalError::Database(error),

@@ -12,6 +12,10 @@ pub(crate) struct GoalTermsRepository<'a, C> {
 }
 
 impl<C: ConnectionTrait> GoalTermsRepository<'_, C> {
+    pub async fn update(&self, row: ActiveModel) -> Result<Model, DbErr> {
+        row.update(self.connection).await
+    }
+
     pub async fn insert(&self, row: ActiveModel) -> Result<Model, DbErr> {
         row.insert(self.connection).await
     }

@@ -253,6 +253,9 @@ pub(super) enum SpaceKnowledge {
     Number,
     Path,
     PathKey,
+    ReviewDate,
+    ReviewDateId,
+    ReviewDateVersion,
     Rule,
     SpaceId,
     Table,
@@ -280,6 +283,37 @@ pub(super) enum SpaceKnowledgeVersion {
     TakesBack,
     TenantId,
     Version,
+}
+
+#[derive(DeriveIden)]
+pub(super) enum SpaceKnowledgeMark {
+    ClearedChanged,
+    ClearedReviewDate,
+    CreatedAt,
+    Id,
+    KnowledgeId,
+    MarkedBy,
+    OwnParty,
+    ReviewDate,
+    ReviewDateId,
+    SpaceId,
+    Table,
+    TenantId,
+    Version,
+}
+
+#[derive(DeriveIden)]
+pub(super) enum SpaceKnowledgeMarkOutcome {
+    CreatedAt,
+    EntryId,
+    Id,
+    MarkId,
+    Position,
+    RefusalCode,
+    RunId,
+    SpaceId,
+    Table,
+    TenantId,
 }
 
 #[derive(DeriveIden)]
@@ -1156,6 +1190,7 @@ pub(super) enum SpaceGoalTerms {
     Constraints,
     CreatedAt,
     Deadline,
+    DecisionId,
     Gates,
     GoalId,
     Id,
@@ -1231,4 +1266,23 @@ pub(super) enum SpaceTaskKnowledge {
     Table,
     TaskId,
     TenantId,
+}
+
+#[derive(DeriveIden)]
+pub(super) enum SpaceGoalSpendReport {
+    AgentId,
+    Amount,
+    AsOf,
+    Basis,
+    CheckpointId,
+    CreatedAt,
+    GoalId,
+    Id,
+    RoundId,
+    SpaceId,
+    SponsorPersonId,
+    Table,
+    TenantId,
+    Unit,
+    UnitKey,
 }

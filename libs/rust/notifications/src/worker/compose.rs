@@ -186,6 +186,7 @@ impl DeliveryWorker {
             released: self.settings.released.clone(),
             offers_email: true,
             names: facts.names,
+            proposal: facts.proposal,
             space_paths: BTreeMap::new(),
             request: facts.request,
             comment: facts.comment,
@@ -231,11 +232,12 @@ impl DeliveryWorker {
         if row.purpose == BATCHED_PURPOSE {
             return batch_text(row, context).map(Content::from);
         }
-        let fields =
+        let mut fields =
             serde_json::from_value::<Fields>(row.fields.clone()).map_err(|_| unrenderable())?;
         let addressed_context;
         let (action, language, context) = if row.recipient_kind == RECORD_RECIPIENT {
             let addressed = addressed_action(row, notice, context).await?;
+            fields.0.extend(addressed.fields.0);
             addressed_context = RenderContext {
                 names: addressed.names,
                 ..context.clone()
@@ -351,6 +353,7 @@ const WAITING_PATH: &str = "/inbox";
 /// What an addressed send answers for one record recipient.
 struct Addressed {
     action: Option<Action>,
+    fields: Fields,
     names: BTreeMap<Uuid, MessageValue>,
     language: AccountLanguage,
 }
@@ -539,10 +542,12 @@ async fn addressed_action(
         AddressedSend::Ended => Err(Resolution::Skipped(Reason::Ended)),
         AddressedSend::Owed {
             action,
+            fields,
             names,
             language,
         } => Ok(Addressed {
             action,
+            fields,
             names,
             language,
         }),

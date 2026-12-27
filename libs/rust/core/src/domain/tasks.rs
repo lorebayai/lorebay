@@ -108,6 +108,8 @@ pub enum TaskError {
     Database(#[from] DbErr),
     #[error(transparent)]
     Filter(#[from] TaskFilterError),
+    #[error(transparent)]
+    Goal(#[from] super::GoalError),
     GoalNotInForce(Message),
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
@@ -789,6 +791,10 @@ impl TaskError {
             Self::Filter(_) | Self::InvalidCursor | Self::InvalidPageSize(_) => {
                 "request.invalid_query"
             }
+            Self::Goal(super::GoalError::NotJoined(_)) => "goal.not_joined",
+            Self::Goal(super::GoalError::StateInvalid(_)) => "goal.state_invalid",
+            Self::Goal(super::GoalError::Validation { .. }) => "validation.failed",
+            Self::Goal(_) => "server.internal",
             Self::GoalNotInForce(_) => "task.goal_not_in_force",
             Self::NoChanges(_) => "request.invalid_body",
             Self::NotFound => "task.not_found",
@@ -814,6 +820,7 @@ impl TaskError {
     pub fn message(&self) -> Message {
         let number = |value: usize| Value::Number(i64::try_from(value).unwrap_or(i64::MAX));
         match self {
+            Self::Goal(error) => error.message(),
             Self::Access(error) => error.message(),
             Self::AlreadyDecided(detail)
             | Self::CancelPreview(detail)
@@ -1100,7 +1107,8 @@ pub async fn plan_task(
             .into());
     }
     if let Some(goal) = goal.as_ref() {
-        check_active_goal(write.transaction(), &caller.tenant_id, goal, GoalUse::Plan).await?;
+        let at = (write.transaction(), write.state().settings());
+        check_active_goal(at, &caller.tenant_id, goal, GoalUse::Plan).await?;
     }
     let content = PlannedContent {
         title: task.title,
@@ -1128,10 +1136,11 @@ pub async fn add_checkpoint(
         .begin_operation(caller, WriteOperation::AddCheckpoint, target.into())
         .await??;
     caller.agent()?;
-    let mut task = check_task(
+    let (mut task, goal) = super::task_access::check_task_spend(
         write.access(),
         caller,
         target.check(TaskAction::AppendCheckpoint),
+        input.spend.as_ref(),
     )
     .await?;
     super::task_leases::renew(write, caller, &mut task).await?;
@@ -1139,6 +1148,7 @@ pub async fn add_checkpoint(
     if let Some(body) = &input.body {
         check_checkpoint_body_length(&key, body.as_str())?;
     }
+    let spend = input.spend.clone();
     let transaction = write.transaction();
     let next_count = task
         .checkpoint_count
@@ -1157,6 +1167,16 @@ pub async fn add_checkpoint(
         (input, &key, time, next_count, chapter, &mut sanitizer),
     )
     .await?;
+    if let Some(spend) = spend {
+        super::goals::record_task_spend(
+            write,
+            caller,
+            goal.as_ref(),
+            spend,
+            super::goals::SpendSource::Checkpoint(checkpoint.id),
+        )
+        .await?;
+    }
     let task = if has_result {
         settle_task_requests(write, caller, task, true).await?
     } else {
@@ -1366,7 +1386,8 @@ async fn apply_goal_change(
         .into());
     }
     if let Some(goal) = goals.target.as_ref() {
-        check_active_goal(tx, &caller.tenant_id, goal, GoalUse::Change).await?;
+        let at = (tx, write.state().settings());
+        check_active_goal(at, &caller.tenant_id, goal, GoalUse::Change).await?;
     }
     task.goal_id = target_id;
     Ok(())
@@ -1913,7 +1934,7 @@ impl<'a> TaskCreation<'a> {
 }
 
 async fn resolve_start_goal(
-    transaction: &DatabaseTransaction,
+    (transaction, settings): (&DatabaseTransaction, &crate::LibrarySettings),
     tenant: &str,
     space: &space::Model,
     reference: &str,
@@ -1926,7 +1947,7 @@ async fn resolve_start_goal(
     else {
         return Err(missing_goal_validation(&space.name, reference));
     };
-    check_active_goal(transaction, tenant, &goal, GoalUse::Start).await?;
+    check_active_goal((transaction, settings), tenant, &goal, GoalUse::Start).await?;
     Ok(goal)
 }
 
@@ -1938,7 +1959,7 @@ enum GoalUse {
 }
 
 async fn check_active_goal(
-    transaction: &DatabaseTransaction,
+    (transaction, settings): (&DatabaseTransaction, &crate::LibrarySettings),
     tenant: &str,
     goal: &space_goal::Model,
     usage: GoalUse,
@@ -1947,6 +1968,22 @@ async fn check_active_goal(
         return Ok(());
     }
     let key = Value::Text(format_key(KeyKind::Goal, goal.number));
+    if goal.state == "proposed" {
+        let reason = super::goals::proposed_refusal((transaction, settings), goal)
+            .await
+            .map_err(anyhow::Error::from)?;
+        let action = match usage {
+            GoalUse::Change => "changed",
+            GoalUse::Plan => "planned",
+            GoalUse::Start => "started",
+        };
+        return Err(TaskError::GoalNotInForce(message!(
+            messages,
+            "task-goal-proposed-refusal",
+            action = Value::Text(action.to_owned()),
+            reason = Value::Message(reason)
+        )));
+    }
     let reason = goal
         .drop_reason
         .as_deref()
@@ -2176,7 +2213,7 @@ async fn create_new_task(
     let started_goal = match creation {
         TaskCreation::Started(Some(reference)) => Some(
             resolve_start_goal(
-                write.transaction(),
+                (write.transaction(), write.state().settings()),
                 &caller.tenant_id,
                 &authorized.space,
                 reference,
@@ -2667,6 +2704,27 @@ async fn add_plan_flag(
             .await
             .map_err(anyhow::Error::from)?;
         task.flags.extend(not_in_plan);
+        if let Some(goal) = GoalRepository::builder()
+            .connection(tx)
+            .build()
+            .by_id(&goal_id.to_string())
+            .await?
+            .filter(|g| g.state == "proposed")
+        {
+            let owner = goal_actor_name(tx, &caller.tenant_id, Some(goal.owner_person_id)).await?;
+            if let GoalDropper::Named(owner) = owner {
+                task.flags.push(crate::TaskFlag {
+                    kind: crate::TaskFlagKind::NotInForce,
+                    words: message!(
+                        messages,
+                        "task-goal-proposed-flag",
+                        goal = Value::Text(format_key(KeyKind::Goal, goal.number)),
+                        owner = Value::Text(owner)
+                    )
+                    .english(),
+                });
+            }
+        }
     }
     Ok(())
 }
@@ -3623,6 +3681,7 @@ fn clean_checkpoint(
 ) -> Result<NewCheckpoint, TaskError> {
     let location = format!("{key}'s checkpoint");
     let input = NewCheckpoint {
+        spend: None,
         headline: clean_task_text::<CheckpointHeadline>(
             input.headline.into(),
             &location,

@@ -95,10 +95,11 @@ pub(super) fn enum_value<T: DeserializeOwned>(value: &str) -> Result<T, GoalErro
 
 pub(super) fn health(
     row: &goal::Model,
-    deadline: Option<&str>,
+    terms: &terms::Model,
     (today, pursued): (chrono::NaiveDate, bool),
     // What the goal reads as in place of a rule's reason: its wait, or how it ended.
     instead: Option<String>,
+    figures: &[GoalSpendFigure],
 ) -> Result<GoalHealth, GoalError> {
     let rules: Vec<super::health::HealthRule> = row
         .health_rules
@@ -107,9 +108,28 @@ pub(super) fn health(
         .transpose()
         .map_err(anyhow::Error::from)?
         .unwrap_or_default();
-    let deadline =
-        deadline.and_then(|date| chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").ok());
+    let deadline = terms
+        .deadline
+        .as_deref()
+        .and_then(|date| chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").ok());
     let key = format_key(KeyKind::Goal, row.number);
+    let reason_for = |rule: &super::health::HealthRule| {
+        if matches!(rule, super::health::HealthRule::OverBudget) {
+            terms
+                .budget_amount
+                .zip(terms.budget_unit.as_deref())
+                .map_or_else(String::new, |(budget, unit)| {
+                    let total = figures
+                        .iter()
+                        .filter(|figure| figure.unit.to_lowercase() == unit.to_lowercase())
+                        .map(|figure| figure.amount)
+                        .sum();
+                    super::spend_words::over_budget_words(total, budget, unit)
+                })
+        } else {
+            rule.reason(deadline, today, &key)
+        }
+    };
     let listed = usize::from(instead.is_none());
     let reason = if let Some(instead) = instead {
         instead
@@ -124,11 +144,11 @@ pub(super) fn health(
                     "New · no agent yet".into()
                 }
             },
-            |rule| rule.reason(deadline, today, &key),
+            reason_for,
         )
     };
     Ok(GoalHealth {
-        health: row.health.as_deref().map(enum_value).transpose()?,
+        health: health_value(row)?,
         reason,
         stated: None,
         fired: rules
@@ -136,7 +156,7 @@ pub(super) fn health(
             .skip(listed)
             .map(|rule| GoalHealthReason {
                 health: rule.health(),
-                reason: rule.reason(deadline, today, &key),
+                reason: reason_for(rule),
             })
             .collect(),
         history: Vec::new(),
@@ -170,23 +190,18 @@ pub(super) fn finished(
     }
 }
 
+fn health_value(row: &goal::Model) -> Result<Option<GoalHealthValue>, GoalError> {
+    if row.state == "proposed" {
+        return Ok(Some(GoalHealthValue::Proposed));
+    }
+    row.health.as_deref().map(enum_value).transpose()
+}
+
 fn dropped(row: &goal::Model) -> String {
     format!(
         "Dropped: '{}'",
         row.drop_reason.as_deref().unwrap_or_default()
     )
-}
-
-pub(super) fn spend(budget: Option<GoalBudget>) -> GoalSpend {
-    GoalSpend {
-        budget,
-        total: None,
-        other_units: Vec::new(),
-        figures: Vec::new(),
-        coverage: None,
-        stopped: Vec::new(),
-        bounds: None,
-    }
 }
 
 pub(super) fn text(value: &Value, names: &Names) -> Result<GoalText, GoalError> {
@@ -407,6 +422,17 @@ pub(in crate::domain) fn goal_achieved_reason(goal_key: &str) -> StoredReason {
     )
 }
 
+pub(in crate::domain) fn goal_returned_reason(goal_key: &str) -> StoredReason {
+    StoredReason::coded(
+        "work_end.goal_returned_to_proposed",
+        message!(
+            messages,
+            "work-end-goal-returned-to-proposed",
+            goal = MessageValue::Text(goal_key.to_owned())
+        ),
+    )
+}
+
 pub(in crate::domain) fn plan_dropped_reason(agent: String) -> StoredReason {
     StoredReason::coded(
         "work_end.dropped_from_plan",
@@ -467,7 +493,9 @@ pub(super) fn api_time(time: DateTimeWithTimeZone) -> ApiTime {
 }
 
 fn ended_notice(goal: &goal::Model) -> &'static str {
-    if goal.state == "achieved" {
+    if goal.state == "proposed" {
+        "goal_returned"
+    } else if goal.state == "achieved" {
         "goal_achieved"
     } else {
         "goal_dropped"

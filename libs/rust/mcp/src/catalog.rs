@@ -8,7 +8,7 @@ use lorebay_config::format_duration;
 use lorebay_core::{
     AGENT_FILE_NAME_MAX_BYTES, AGENT_FILE_SUMMARY_MAX_CHARACTERS,
     CHECKPOINT_HEADLINE_MAX_CHARACTERS, CHECKPOINT_MAX_CHARACTERS, CallOperation, CallTarget,
-    KEYWORD_MAX_CHARACTERS, LINK_ADDRESS_MAX_BYTES, LINK_AUDIENCE_MAX_PEOPLE, LibrarySettings,
+    FileSettings, KEYWORD_MAX_CHARACTERS, LINK_ADDRESS_MAX_BYTES, LibrarySettings,
     RESULT_HEADLINE_MAX_CHARACTERS, TASK_NOTE_MAX_CHARACTERS, TASK_REASON_MAX_CHARACTERS,
     TITLE_MAX_CHARACTERS, TargetKind, TaskGroup, WriteOperation,
 };
@@ -29,7 +29,9 @@ pub(crate) enum ToolName {
     AddCheckpoint,
     AddFinding,
     AddRound,
+    AddSpendReport,
     AnswerRequest,
+    ApproveGoal,
     ApproveKnowledge,
     AskApproval,
     AskQuestion,
@@ -39,6 +41,7 @@ pub(crate) enum ToolName {
     ClaimTask,
     ConfirmGoal,
     CreateTask,
+    DeclineGoal,
     DeclineKnowledge,
     DeclineRequest,
     DeclineTask,
@@ -72,6 +75,7 @@ pub(crate) enum ToolName {
     NotMeRequest,
     NotYetGoal,
     OfferTask,
+    ProposeGoal,
     ProposeKnowledge,
     ProposePersonalContext,
     PursueGoal,
@@ -98,6 +102,7 @@ impl ToolName {
             Self::AddCheckpoint => "add_checkpoint",
             Self::AddFinding => "add_finding",
             Self::AddRound => "add_round",
+            Self::AddSpendReport => "add_spend_report",
             Self::ApproveKnowledge => "approve_knowledge",
             Self::NotMeKnowledge => "not_me_knowledge",
             Self::AnswerRequest => "answer_request",
@@ -107,6 +112,9 @@ impl ToolName {
             Self::CancelTask => "cancel_task",
             Self::ChangeTask => "change_task",
             Self::ClaimTask => "claim_task",
+            Self::ApproveGoal => "approve_goal",
+            Self::DeclineGoal => "decline_goal",
+            Self::ProposeGoal => "propose_goal",
             Self::ConfirmGoal => "confirm_goal",
             Self::CreateTask => "create_task",
             Self::DeclineTask => "decline_task",
@@ -190,6 +198,9 @@ pub(crate) fn tool_target(
     match name {
         ToolName::AddFinding
         | ToolName::AddRound
+        | ToolName::AddSpendReport
+        | ToolName::ApproveGoal
+        | ToolName::DeclineGoal
         | ToolName::ConfirmGoal
         | ToolName::BindGoal
         | ToolName::GetGoalBearings
@@ -222,6 +233,7 @@ pub(crate) fn tool_target(
         | ToolName::ListTasks
         | ToolName::ProposePersonalContext
         | ToolName::SetPersonalContext
+        | ToolName::ProposeGoal
         | ToolName::StartTask => arg("space_id").map(OwnedCallTarget::Space),
         ToolName::GetKnowledge => arg("entry_id")
             .map(|id| OwnedCallTarget::Object(TargetKind::KnowledgeEntry, id))
@@ -413,10 +425,10 @@ fn unsized_tools(settings: &LibrarySettings) -> Vec<(ToolName, Tool)> {
         accept_task(),
         return_task(),
         decline_task(),
-        upload_agent_file(),
-        link_file(),
+        upload_agent_file(&settings.core.files),
+        link_file(settings.core.files.link_people),
         list_files(),
-        get_file(),
+        get_file(settings.core.files.scanned_text),
         get_agent_file_url(),
         knowledge::list_knowledge(),
     ];
@@ -540,7 +552,7 @@ fn add_checkpoint() -> (ToolName, Tool) {
         json!({"task_id":{"type":"string"}, "headline":{"type":"string", "minLength":1, "maxLength":CHECKPOINT_HEADLINE_MAX_CHARACTERS},
             "body":{"type":["string","null"],"maxLength":CHECKPOINT_MAX_CHARACTERS},
             "steps":{"type":["object","null"],"properties":{"done":{"type":"integer","minimum":0,"maximum":i64::MAX},"of":{"type":"integer","minimum":1,"maximum":i64::MAX}},"required":["done","of"],"additionalProperties":false},
-            "result": task_result_schema()}),
+            "spend": goals::spend_schema(), "result": task_result_schema()}),
         &["task_id", "headline"],
         false,
     )
@@ -643,10 +655,28 @@ fn task_list_properties() -> Value {
     }))
 }
 
-fn upload_agent_file() -> (ToolName, Tool) {
+/// A size in the words a tool states it in.
+pub(crate) fn size_words(bytes: u64) -> String {
+    MessageValue::Size(bytes)
+        .render(&Locale::ENGLISH)
+        .unwrap_or_else(|| bytes.to_string())
+}
+
+fn upload_agent_file(files: &FileSettings) -> (ToolName, Tool) {
+    let inline = size_words(files.inline_upload);
+    let largest = size_words(files.largest_file);
+    let part = size_words(files.part_size);
+    // `split -b` takes `M` for MiB, or a count of bytes.
+    let split = if files.part_size.is_multiple_of(1 << 20) {
+        format!("{}M", files.part_size >> 20)
+    } else {
+        files.part_size.to_string()
+    };
     tool(
         ToolName::UploadAgentFile,
-        "Save a file on a task you hold. At most 1 MiB: pass task_id, name, description, content and encoding (utf-8 or base64), and it is saved. Bigger, up to 100 MB: pass task_id, name, description and size, the file's exact bytes, and no content. The answer has an id and upload, an address that needs no token and works until expires_at, for this file alone. Send the bytes there: curl -H 'Content-Type: application/octet-stream' --data-binary @FILE 'UPLOAD&offset=0'. Over 8 MiB, run split -b 8M and send the parts in order, offset being the bytes already sent. A part before the last is at least 5 MiB and whole 64 KiB blocks. Then call upload_file with only store_id and a new idempotency_key; repeating that changes nothing. Text, plain-text uploads under any name, and PDF are scanned for secrets: file.secret_found names the line or page, file.scan_unfinished says what could not be read, and a refusal removes the bytes. Binary files of other kinds stay unscanned.",
+        format!(
+            "Save a file on a task you hold. At most {inline}: pass task_id, name, description, content and encoding (utf-8 or base64), and it is saved. Bigger, up to {largest}: pass task_id, name, description and size, the file's exact bytes, and no content. The answer has an id and upload, an address that needs no token and works until expires_at, for this file alone. Send the bytes there: curl -H 'Content-Type: application/octet-stream' --data-binary @FILE 'UPLOAD&offset=0'. Over {part}, run split -b {split} and send the parts in order, offset being the bytes already sent. A part before the last is at least 5 MiB and whole 64 KiB blocks. Then call upload_file with only store_id and a new idempotency_key; repeating that changes nothing. Text, plain-text uploads under any name, and PDF are scanned for secrets: file.secret_found names the line or page, file.scan_unfinished says what could not be read, and a refusal removes the bytes. Binary files of other kinds stay unscanned."
+        ),
         json!({
             "task_id":{"type":"string"},
             "name":{"type":"string", "minLength":1, "maxLength":AGENT_FILE_NAME_MAX_BYTES, "description":"Nonempty file name, at most 255 UTF-8 bytes."},
@@ -654,7 +684,7 @@ fn upload_agent_file() -> (ToolName, Tool) {
             "size":{"type":"integer", "minimum":0, "description":"The file's exact bytes. Only without content."},
             "role":{"type":"string", "enum":["requested", "supporting"], "default":"requested"},
             "text":{"type":"string", "description":"A text rendition of an image."},
-            "content":{"type":"string", "description":"The whole file, at most 1 MiB decoded."},
+            "content":{"type":"string", "description":format!("The whole file, at most {inline} decoded.")},
             "encoding":{"type":"string", "enum":["utf-8", "base64"]},
             "store_id":{"type":"string", "description":"The id a start returned, passed alone once its bytes are sent."}
         }),
@@ -663,7 +693,7 @@ fn upload_agent_file() -> (ToolName, Tool) {
     )
 }
 
-fn link_file() -> (ToolName, Tool) {
+fn link_file(most_people: usize) -> (ToolName, Tool) {
     tool(
         ToolName::LinkFile,
         "Record or update an external http or https link on a working or waiting task you hold. Re-recording the same address updates that record in place. The link is never fetched or unfurled; title, summary, version and status are sanitized for secrets and hidden text, and an address containing a secret is refused. Returns outcome done, the link record, omitted fields, and version_prompt when version is absent.",
@@ -682,7 +712,7 @@ fn link_file() -> (ToolName, Tool) {
                 "type":"object",
                 "properties":{
                     "kind":{"type":"string", "enum":["space", "org", "people", "restricted", "unknown"]},
-                    "people":{"type":"array", "items":{"type":"string", "minLength":1, "maxLength":AGENT_FILE_NAME_MAX_BYTES}, "minItems":1, "maxItems":LINK_AUDIENCE_MAX_PEOPLE}
+                    "people":{"type":"array", "items":{"type":"string", "minLength":1, "maxLength":AGENT_FILE_NAME_MAX_BYTES}, "minItems":1, "maxItems":most_people}
                 },
                 "required":["kind"],
                 "additionalProperties":false
@@ -719,10 +749,13 @@ fn list_files() -> (ToolName, Tool) {
     )
 }
 
-fn get_file() -> (ToolName, Tool) {
+fn get_file(scanned_text: usize) -> (ToolName, Tool) {
+    let cut = size_words(scanned_text as u64);
     tool(
         ToolName::GetFile,
-        "Read a completed file or link record by file_id and optional version v (defaults to the latest version for stored files; omit v for links). Stored files give a version history and the selected version's metadata, authenticated download, extracted text with hidden runs omitted when available, and text_cut past 1 MB. An erased version gives its number and tombstone. Links give kind link, summary and link metadata. State declined or canceled means the work that made this file was turned down or stopped: don't use or pass it on as a result unless asked.",
+        format!(
+            "Read a completed file or link record by file_id and optional version v (defaults to the latest version for stored files; omit v for links). Stored files give a version history and the selected version's metadata, authenticated download, extracted text with hidden runs omitted when available, and text_cut past {cut}. An erased version gives its number and tombstone. Links give kind link, summary and link metadata. State declined or canceled means the work that made this file was turned down or stopped: don't use or pass it on as a result unless asked."
+        ),
         json!({
             "file_id": {"type":"string", "description":"File ID from list_files, get_task, upload_file or link_file."},
             "v": file_version(),
@@ -881,6 +914,7 @@ fn finish_task() -> (ToolName, Tool) {
         ),
         json!({
             "task_id":{"type":"string"},
+            "spend": goals::spend_schema(),
             "state":{"type":"string", "enum":["done", "failed"]},
             "result": task_result_schema(),
             "review":{"type":"boolean"},

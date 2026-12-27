@@ -37,7 +37,7 @@ use super::person_request_events::request_event_metadata;
 use super::person_request_input::validate_proposal_hash;
 use super::person_requests::person_request_result;
 use super::pins::remove_entry_pins;
-use super::request_decide::{HoldAction, settle_held_voids};
+use super::request_decide::{HoldAction, decision_name, settle_held_voids};
 use super::request_relays::{RelayAct, RelayContext, RelayTarget, kept_from_relay};
 use super::request_routing::lock_request_space_with_lock;
 use super::short_links::request_short_link;
@@ -119,9 +119,9 @@ pub async fn approve_person_request(
                 entry,
                 spent_step_up,
                 before_rule,
-            } => (entry, spent_step_up, before_rule),
+            } => (*entry, spent_step_up, before_rule),
             BoundProposalApply::Waiting(wait) => {
-                return Ok(ApprovePersonRequestOutcome::Waiting(wait));
+                return Ok(ApprovePersonRequestOutcome::Waiting(*wait));
             }
         };
     let (decision, removed_words) = persist_approval(
@@ -877,7 +877,7 @@ async fn check_parent_child_state(
         );
     }
     if parent.status != "pending" || child.status != "pending" {
-        return Err(PersonRequestError::Decided);
+        return Err(proposal_decided_error(write, child, operation).await?);
     }
     if operation == WriteOperation::RejectPersonRequest && parent.reverses_decision.is_some() {
         let number = parent.number.ok_or(PersonRequestError::NotFound)?;
@@ -891,6 +891,24 @@ async fn check_parent_child_state(
         ));
     }
     Ok(())
+}
+
+async fn proposal_decided_error(
+    write: &Write<'_>,
+    child: &proposal::Model,
+    operation: WriteOperation,
+) -> Result<PersonRequestError, PersonRequestError> {
+    if operation == WriteOperation::RevisePersonRequest
+        || !matches!(child.status.as_str(), "approved" | "rejected" | "dismissed")
+    {
+        return Ok(PersonRequestError::Decided);
+    }
+    Ok(PersonRequestError::AlreadyDecided(message!(
+        messages,
+        "request-already-decided-proposal",
+        decision = MessageValue::Text(child.status.clone()),
+        decider = decision_name(write, child.decided_by).await?
+    )))
 }
 
 async fn save_decision(
@@ -964,7 +982,6 @@ pub(super) fn keep_channel(
     model.decided_device = Set(decision.and_then(|child| child.decided_device.clone()));
     model.decided_tool = Set(decision.and_then(|child| child.decided_tool.clone()));
 }
-
 pub(super) async fn resolution_channel_and_tool(
     transaction: &DatabaseTransaction,
     caller: &Caller,
@@ -1188,11 +1205,11 @@ async fn apply_delete(
 
 enum BoundProposalApply {
     Applied {
-        entry: entry::Model,
+        entry: Box<entry::Model>,
         spent_step_up: bool,
         before_rule: bool,
     },
-    Waiting(StepUpWait),
+    Waiting(Box<StepUpWait>),
 }
 
 pub(super) async fn waiting_person_name(
@@ -1233,7 +1250,7 @@ async fn apply_bound_proposal(
     let mut spent_step_up = false;
     if super::knowledge_rules::is_rule_change(&entry, model) {
         if let Some(wait) = try_spend_rule_step_up(write, caller, parent, model, hash).await? {
-            return Ok(BoundProposalApply::Waiting(wait));
+            return Ok(BoundProposalApply::Waiting(Box::new(wait)));
         }
         spent_step_up = true;
     }
@@ -1269,7 +1286,7 @@ async fn apply_bound_proposal(
         .await?;
     }
     Ok(BoundProposalApply::Applied {
-        entry,
+        entry: Box::new(entry),
         spent_step_up,
         before_rule,
     })

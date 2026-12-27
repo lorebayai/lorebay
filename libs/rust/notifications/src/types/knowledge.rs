@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use lorebay_core::Event;
+use lorebay_core::{Event, ProposalFacts};
 use lorebay_messages::{Message, Value as MessageValue, message};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -14,9 +14,9 @@ use super::{
 use crate::messages;
 
 const ENTRY_KEY: &str = "entry_key";
-pub(crate) const KNOWLEDGE_DECLINED: &str = "knowledge.declined";
+const KNOWLEDGE_DECLINED: &str = "knowledge.declined";
 const KNOWLEDGE_OUT_OF_DATE: &str = "knowledge.out_of_date";
-/// The proposal's request: Core names under its ID why it was declined, or the approved entry's path.
+/// The proposal's request, used for Inbox record references.
 pub(crate) const PROPOSAL_ID: &str = "proposal_id";
 pub(crate) const PROPOSAL_KEY: &str = "proposal_key";
 /// The ID Core names with the entry's title: the entry's own, or the declining decision's.
@@ -140,13 +140,10 @@ impl TypeHandler for Outcome {
         let words = match self {
             Self::Approved => approved(Whose::of(fields, context)?, [actor, entry, space]),
             Self::Declined => {
-                // The names map also holds why it was declined, which is quoted words.
-                let why = context
-                    .name_value(fields.uuid(PROPOSAL_ID))
-                    .map(|why| match why {
-                        MessageValue::Text(words) => MessageValue::Quote(words),
-                        why => why,
-                    });
+                let why = match &context.proposal {
+                    Some(ProposalFacts::Declined { why }) => Some(MessageValue::Quote(why.clone())),
+                    _ => None,
+                };
                 declined(Whose::of(fields, context)?, why, [actor, entry, space])
             }
             Self::OutOfDate => out_of_date(Whose::of(fields, context)?, entry, space),
@@ -164,13 +161,14 @@ impl Outcome {
         context: &RenderContext,
         (space_id, title): (Uuid, &str),
     ) -> Option<Action> {
-        let path = (self == Self::Approved)
-            .then(|| context.name_value(fields.uuid(PROPOSAL_ID)))
-            .flatten();
+        let path = match (self, &context.proposal) {
+            (Self::Approved, Some(ProposalFacts::Approved { path })) => Some(path),
+            _ => None,
+        };
         let text = |words: &str| MessageValue::Text(words.into());
         let (name, page, label) = match (fields.text(PROPOSAL_KEY), path) {
             (Some(key), _) => (text(key), format!("/requests/{key}"), open_label(text(key))),
-            (None, Some(MessageValue::Text(path))) => (
+            (None, Some(path)) => (
                 text(title),
                 format!("/knowledge/{path}"),
                 open_label(text(title)),

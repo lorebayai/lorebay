@@ -3,12 +3,13 @@ use std::collections::{BTreeSet, HashMap};
 use lorebay_storage::{ErasureCause, Scope, ScopeKind, covering_tombstones};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QuerySelect};
+use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::DeclineReason;
 use super::knowledge::display_name_or_derived;
 use super::notification_reads::{READ_BATCH, TOMBSTONE_BATCH};
 use super::person_request_list::format_decline_reason;
+use super::{DeclineReason, ProposalFacts};
 use crate::entity::{space_knowledge as entry, space_knowledge_proposal as proposal};
 use crate::events::tombstone_read_error;
 
@@ -37,13 +38,20 @@ struct Entry {
     title: String,
 }
 
-/// What each proposal notice says, by event ID: its entry's title, under the entry's ID or the
-/// declining decision's, and under the request's ID why it was declined or the approved entry's path.
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(super) struct ProposalWords {
+    pub(super) title: (Uuid, String),
+    #[builder(default = None)]
+    pub(super) facts: Option<ProposalFacts>,
+}
+
+/// Each proposal notice's entry title and current facts, by event ID.
 /// A notice whose proposal, request or entry is erased or deleted says nothing of it.
 pub(super) async fn load_proposal_words(
     connection: &impl ConnectionTrait,
     sources: &[(Uuid, ProposalSource)],
-) -> Result<HashMap<Uuid, Vec<(Uuid, String)>>, DbErr> {
+) -> Result<HashMap<Uuid, ProposalWords>, DbErr> {
     let proposals = load_proposals(connection, sources).await?;
     let mut entry_ids = BTreeSet::new();
     let mut ids = BTreeSet::new();
@@ -113,23 +121,33 @@ impl ProposalSource {
         &self,
         row: Option<&proposal::Model>,
         entries: &HashMap<Uuid, Entry>,
-    ) -> Option<Vec<(Uuid, String)>> {
+    ) -> Option<ProposalWords> {
         match *self {
-            Self::Approved { request, entry, .. } => {
+            Self::Approved { entry, .. } => {
                 let found = entries.get(&entry)?;
-                let mut words = vec![(entry, found.title.clone())];
-                words.extend((!found.removed).then(|| (request, found.path.clone())));
-                Some(words)
+                Some(
+                    ProposalWords::builder()
+                        .title((entry, found.title.clone()))
+                        .facts((!found.removed).then(|| ProposalFacts::Approved {
+                            path: found.path.clone(),
+                        }))
+                        .build(),
+                )
             }
-            Self::OutOfDate { entry, .. } => {
-                Some(vec![(entry, entries.get(&entry)?.title.clone())])
-            }
-            Self::Declined { request, decision } => {
+            Self::OutOfDate { entry, .. } => Some(
+                ProposalWords::builder()
+                    .title((entry, entries.get(&entry)?.title.clone()))
+                    .build(),
+            ),
+            Self::Declined { decision, .. } => {
                 let row = row?;
                 let title = entries.get(&row.knowledge_id)?.title.clone();
-                let mut words = vec![(decision, title)];
-                words.extend(why(row, entries).map(|why| (request, why)));
-                Some(words)
+                Some(
+                    ProposalWords::builder()
+                        .title((decision, title))
+                        .facts(why(row, entries).map(|why| ProposalFacts::Declined { why }))
+                        .build(),
+                )
             }
         }
     }

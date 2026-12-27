@@ -182,7 +182,7 @@ export function HomeAtWork<T extends WidgetRequest>({
                       onOpen(
                         item.name,
                         update ?? taskName,
-                        `/agents/${item.id}`,
+                        item.href ?? `/agents/${item.id}`,
                       );
                   })
                 }

@@ -1,0 +1,53 @@
+.root {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-md);
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.back {
+  justify-self: start;
+  /* The ghost button's inset would set "Checks" off the column's edge. */
+  margin-inline-start: calc(-1 * var(--space-sm) - var(--space-border));
+}
+
+.heading {
+  margin: 0;
+  border-radius: var(--radius-md);
+  font: var(--type-headline-md);
+}
+
+.heading:focus-visible {
+  outline: var(--space-focus-ring) solid var(--color-primary);
+  outline-offset: var(--space-focus-offset);
+}
+
+.state {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  margin: 0;
+  font: var(--type-body-sm);
+  font-weight: 500;
+}
+
+.facts {
+  display: grid;
+  gap: var(--space-sm);
+  margin: 0;
+  font: var(--type-body-sm);
+}
+
+.facts dt {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
+}
+
+.facts dd {
+  margin: 0;
+}
+
+.action {
+  display: grid;
+}

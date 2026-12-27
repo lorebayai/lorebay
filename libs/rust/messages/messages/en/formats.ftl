@@ -9,8 +9,12 @@ formats-zoned-time = { $time } { $zone }
 formats-date-clock = { $date }, { $clock }
 formats-clock-on-date = { $clock } on { $date }
 
+formats-gibibytes = { $count } GiB
+formats-gigabytes = { $count } GB
+formats-kibibytes = { $count } KiB
 formats-kilobytes = { $count } KB
 formats-mebibytes = { $count } MiB
+formats-megabytes = { $count } MB
 formats-bytes = { $count } bytes
 
 # A length of time; $count picks the plural and $number is the count as written.

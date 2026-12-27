@@ -12,7 +12,6 @@ import { RequestChip } from "@lorebay/ui/request-chip";
 import { StateChip } from "@lorebay/ui/state-chip";
 import { Link } from "@lorebay/ui/link";
 import { Layers, ListTodo } from "lucide-react";
-import { useRouter } from "next/navigation";
 import {
   useEffect,
   useEffectEvent,
@@ -34,7 +33,7 @@ import {
   followRouteLink,
   type RouteNavigation,
 } from "../../shell/route-navigation";
-import { useAppRefresh } from "../../shell/navigation";
+import { useAppNavigate, useAppRefresh } from "../../shell/navigation";
 import {
   FeedView,
   type FeedDay,
@@ -567,7 +566,7 @@ export function FeedClient({
   const locale = useLocale();
   const maxUnseen = feedUnseenLimit(useWebSettings().lists.largeRows);
   const compare = formats(locale).compare;
-  const router = useRouter();
+  const navigate = useAppNavigate();
   const refresh = useAppRefresh();
   const narrow = usePhone();
   const panelPhone = useSidePanelPhone();
@@ -1234,9 +1233,7 @@ export function FeedClient({
               space: slug,
             }) ?? "",
         })),
-    onNavigate: (href: string) => {
-      router.push(href);
-    },
+    onNavigate: navigate,
   };
   const unread = new Set(shown.filter(unseen).map(({ card }) => card.id));
   const item = (card: FeedCard) =>

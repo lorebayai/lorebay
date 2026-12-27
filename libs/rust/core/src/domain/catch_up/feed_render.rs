@@ -620,6 +620,7 @@ impl Records {
                 )
                 .english()
             }
+            "spend_passed_budget" => message!(messages, "goal-spend-passed-budget").english(),
             "goal_achieved" => message!(messages, "core-feed-goal-achieved").english(),
             "goal_dropped" => message!(messages, "core-feed-goal-dropped").english(),
             "goal_reopened" => message!(messages, "core-feed-goal-reopened").english(),
@@ -1361,6 +1362,10 @@ impl Records {
                 (Some(goal), None) => format!("Asked to approve {goal}{suffix}"),
                 (None, None) => format!("Asked for approval{suffix}"),
             },
+            "goal_proposal" => format!(
+                "Proposed {}{suffix}",
+                goal_title.or(prompt).unwrap_or("a goal")
+            ),
             "achievement" => match (goal_title, prompt) {
                 (Some(goal), Some(prompt)) => {
                     format!("Asked to confirm {goal} · {prompt}{suffix}")
@@ -1555,7 +1560,7 @@ fn voided_decisions(
             stored_decision(row).filter(|id| {
                 matches!(
                     request.kind.as_str(),
-                    "achievement" | "approval" | "question" | "result"
+                    "achievement" | "goal_proposal" | "approval" | "question" | "result"
                 ) && request.decision_id != Some(*id)
             })
         })
@@ -1571,7 +1576,7 @@ fn relay_outcome(request: &request::Model, relay: &relay::Model) -> String {
             .and_then(|id| option_label(request, &id.to_string()))
             .unwrap_or_else(|| "Answered".into()),
         "approve_knowledge" => knowledge_decision_outcome("approved", None).1,
-        "approve_request" => "Approved".into(),
+        "approve_request" | "approve_goal" => "Approved".into(),
         "confirm_goal" => "Confirmed".into(),
         "decline_knowledge" => knowledge_decision_outcome("rejected", None).1,
         "not_yet_goal" => "Not yet".into(),

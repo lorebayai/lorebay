@@ -1089,6 +1089,7 @@ fn map_decisions(
             NotificationReadDecision::Denied => CurrentNotification::Denied,
             NotificationReadDecision::Ready {
                 mut names,
+                proposal,
                 unresolved_ids,
             } => {
                 for k in unresolved_ids {
@@ -1096,7 +1097,10 @@ fn map_decisions(
                         names.insert(k, v.clone());
                     }
                 }
-                let f = NotificationFacts::builder().names(as_values(names)).build();
+                let f = NotificationFacts::builder()
+                    .names(as_values(names))
+                    .proposal(proposal)
+                    .build();
                 CurrentNotification::Ready(f)
             }
         };

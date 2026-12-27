@@ -472,7 +472,12 @@ async fn discovery_from_any_base_names_the_others() {
                 let (status, headers, body) = call("GET", path, &host, bearer, Value::Null).await;
                 assert_eq!(status, 200, "{host}{path}");
                 assert_eq!(headers["content-type"], "application/json");
-                assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), expected);
+                let mut discovery: Value = serde_json::from_slice(&body).unwrap();
+                discovery["surfaces"]
+                    .as_array_mut()
+                    .unwrap()
+                    .sort_unstable_by(|left, right| left.as_str().cmp(&right.as_str()));
+                assert_eq!(discovery, expected);
                 assert_eq!(&body, canonical.get_or_insert_with(|| body.clone()));
             }
         }
@@ -554,7 +559,7 @@ async fn assert_preview_absent(
 fn default_discovery(bases: Value) -> Value {
     json!({
         "edition":"self-hosted", "bases":bases,
-        "surfaces":CORE_SURFACES.split_whitespace()
+        "surfaces":CORE_SURFACES.iter().copied()
             .filter(|name| !DEFAULT_OFF_SURFACES.split_whitespace().any(|off| off == *name)).collect::<Vec<_>>(),
         "capabilities":{
             "sign_up":"invite_only", "account":["password","email_verified","username_change"],

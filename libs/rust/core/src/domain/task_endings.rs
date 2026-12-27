@@ -14,7 +14,7 @@ use super::live::can_read_live_task;
 use super::people::people_names;
 use super::request_arrivals::NewArrival;
 use super::stored::{require_stored_id, stored_time, wire_time};
-use super::task_access::{TaskAccessError, TaskAction, check_task};
+use super::task_access::{TaskAccessError, TaskAction};
 use super::task_leases::{TASK_FINISHED, TaskFinishDelivery, renew, task_event_with_delivery};
 use super::task_passages::check_passages;
 use super::task_result_sections::prepare_result_sections;
@@ -70,6 +70,8 @@ pub enum TaskFailureSource {
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct TaskFinishInput {
+    #[builder(default = None)]
+    pub spend: Option<super::SpendInput>,
     #[builder(default = None)]
     pub title: Option<TaskTitle>,
     #[builder(default = None)]
@@ -149,6 +151,17 @@ pub async fn finish_task(
     target: TaskTarget<'_>,
     input: TaskFinishInput,
 ) -> Result<TaskWrite, TaskError> {
+    let (task, _) = finish_task_transition(write, caller, target, input).await?;
+    Ok(task)
+}
+
+/// Finishes a task and reports whether it made a new transition.
+pub async fn finish_task_transition(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    target: TaskTarget<'_>,
+    input: TaskFinishInput,
+) -> Result<(TaskWrite, bool), TaskError> {
     validate_finish_input(&input)?;
     write
         .begin_operation(caller, WriteOperation::FinishTask, target.into())
@@ -156,7 +169,13 @@ pub async fn finish_task(
     if input.review == Some(true) || input.reviewer.is_some() {
         prelock_review_space(write, caller, target).await?;
     }
-    let mut task = check_task(write.access(), caller, target.check(TaskAction::Change)).await?;
+    let (mut task, goal) = super::task_access::check_task_spend(
+        write.access(),
+        caller,
+        target.check(TaskAction::Change),
+        input.spend.as_ref(),
+    )
+    .await?;
     renew(write, caller, &mut task).await?;
     if task.state == "done"
         && matches!(input.ending, TaskEnding::Done)
@@ -164,14 +183,28 @@ pub async fn finish_task(
         && input.result.is_none()
         && input.review.is_none()
         && input.reviewer.is_none()
+        && input.spend.is_none()
     {
         write.finish_without_record();
-        return task_write_response(write, caller, task, Vec::new()).await;
+        let response = task_write_response(write, caller, task, Vec::new()).await?;
+        return Ok((response, false));
     }
     if !matches!(task.state.as_str(), "working" | "waiting") {
         return Err(TaskAccessError::StateInvalid(task.state).into());
     }
-    boxed(|| finish_active_task(write, caller, task, input)).await
+    let mut input = input;
+    if let Some(spend) = input.spend.take() {
+        super::goals::record_task_spend(
+            write,
+            caller,
+            goal.as_ref(),
+            spend,
+            super::goals::SpendSource::Task,
+        )
+        .await?;
+    }
+    let response = boxed(|| finish_active_task(write, caller, task, input)).await?;
+    Ok((response, true))
 }
 
 impl TaskFinishInput {

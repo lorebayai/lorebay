@@ -517,6 +517,7 @@ impl AddressRead for Confirmation {
                 .join("confirm")?;
             url.set_query(Some(TOKEN));
             Ok(AddressedSend::Owed {
+                fields: Fields::default(),
                 names: BTreeMap::new(),
                 language: AccountLanguage::default(),
                 action: Some(

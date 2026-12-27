@@ -1140,7 +1140,9 @@ export function TokensStory({ state }: Args) {
   const [localTokens, setTokens] = useState(() => accountTokens(state));
   const [localTerminals, setTerminals] = useState(() =>
     accountTerminals.filter(
-      ({ id }) => state !== "signed-out" || id !== "work-laptop",
+      ({ id }) =>
+        state !== "nothing-yet" &&
+        (state !== "signed-out" || id !== "work-laptop"),
     ),
   );
   const tokens = credentials

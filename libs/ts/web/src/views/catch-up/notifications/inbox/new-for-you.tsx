@@ -127,6 +127,7 @@ export function NewForYou({
               { spaceId: item.space },
             )}
             onNavigate={view.navigation.onNavigate}
+            phone={view.phone}
           />
         ))}
       </ul>

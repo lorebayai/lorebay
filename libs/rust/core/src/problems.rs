@@ -282,10 +282,10 @@ impl HomeError {
                 .build(),
             Self::NotFound => refusal("not_found.generic", 404, "Not found", 4, detail),
             Self::LayoutChanged => refusal("home.layout_changed", 409, "Home changed", 1, detail),
-            Self::TooManyWidgets => {
+            Self::TooManyWidgets(_) => {
                 refusal("home.too_many_widgets", 409, "Too many widgets", 1, detail)
             }
-            Self::TooManyPins => refusal("home.too_many_pins", 409, "Too many pins", 1, detail),
+            Self::TooManyPins(_) => refusal("home.too_many_pins", 409, "Too many pins", 1, detail),
             Self::Invalid { field, .. } => join_validation(field, "invalid", detail),
             Self::Unsupported => lorebay_http::feature_unsupported("home"),
         })
@@ -786,7 +786,9 @@ impl crate::GoalError {
             Self::ReadingUnit { .. } | Self::UnitMismatch { .. } => {
                 ("goal.unit_mismatch", 409, "Unit mismatch")
             }
-            Self::VersionChanged { .. } => ("goal.version_changed", 409, "Goal version changed"),
+            Self::VersionChanged { .. } | Self::ProposalVersionChanged { .. } => {
+                ("goal.version_changed", 409, "Goal version changed")
+            }
             _ => return None,
         })
     }

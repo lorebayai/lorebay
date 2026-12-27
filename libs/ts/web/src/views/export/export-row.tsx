@@ -57,6 +57,7 @@ export function exportDownloadHref(
   webBase: string,
   exportId: string,
   scope: ExportScope,
+  shownNamespaceId?: string,
 ): string {
   const url = new URL(
     webBase.replace(/\/+$/u, "") +
@@ -64,6 +65,7 @@ export function exportDownloadHref(
   );
   url.searchParams.set("namespace", scope.namespaceId);
   if (scope.kind === "space") url.searchParams.set("space", scope.spaceId);
+  if (shownNamespaceId) url.searchParams.set("shown", shownNamespaceId);
   return `${url.pathname}${url.search}`;
 }
 

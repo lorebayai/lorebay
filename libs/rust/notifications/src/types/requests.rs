@@ -27,6 +27,7 @@ const QUESTION: &str = "question";
 const APPROVAL: &str = "approval";
 const BLOCKED_GOAL: &str = "blocked_goal";
 const ACHIEVEMENT: &str = "achievement";
+const PROPOSAL: &str = "proposal";
 
 /// The key of the type that emails a request waiting on its reader.
 pub(crate) const WAITING_KEY: &str = "requests.waiting";
@@ -182,7 +183,10 @@ impl TypeHandler for Waiting {
                 .get(BLOCKING)
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
-        if !(matches!(kind, QUESTION | APPROVAL) || blocking) {
+        if !(matches!(kind, QUESTION | APPROVAL)
+            || blocking
+            || kind == PROPOSAL && event.metadata.get("goal_id").is_some_and(Value::is_string))
+        {
             return None;
         }
         let mut fields = request_fields(event, kind)?;
@@ -520,7 +524,7 @@ impl<'a> View<'a> {
         let words = MessageValue::Text(words);
         let (subject, heading) = match (self.kind, self.title()) {
             (QUESTION, title) => self.question(words, title),
-            (APPROVAL, title) => self.approval(words, title),
+            (APPROVAL | PROPOSAL, title) => self.approval(words, title),
             (_, Some(title)) => self.unblock_target(words, title),
             (_, None) => {
                 let whole = message!(
@@ -570,6 +574,14 @@ impl<'a> View<'a> {
 
     /// The subject and heading of a new approval request.
     fn approval(&self, words: MessageValue, title: Option<MessageValue>) -> (Message, Message) {
+        let title = title.filter(|_| {
+            self.kind != PROPOSAL
+                || self
+                    .request
+                    .target_title
+                    .as_deref()
+                    .is_none_or(|title| one_line(title) != one_line(&self.request.words))
+        });
         let subject = match title {
             Some(title) => message!(
                 messages,

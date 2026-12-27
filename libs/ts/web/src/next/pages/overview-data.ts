@@ -167,6 +167,7 @@ async function readWaiting(context: OverviewContext) {
       context.nowMs,
       undefined,
       context.readerPersonId,
+      timeZone,
     );
     // A row names its target beside these words, so they must not repeat it.
     const question =
@@ -523,7 +524,7 @@ export async function readPins(
       continue;
     }
     if (target.kind !== "file" && target.kind !== "link") continue;
-    const href = page(context, "file", { path: target.key });
+    const href = page(context, "file", { path: target.id });
     if (target.kind === "link") {
       pins.push({
         ...record,

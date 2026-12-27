@@ -46,16 +46,26 @@ Hosts serving the account pages must set `logging.serverFunctions` to `false` in
 
 Hosts alias `next-intl/config` to `@lorebay/web/next/request-config` under `turbopack.resolveAlias`. A Host lists the languages it words in `locales`, its own messages in `messages`, and its own `WEB__` environment schema in `Host.environment`, and words `roles`, `passwordRule`, `secondStepCodeRules` and a page's `searchName` in the locale each is given. A Host also re-exports `@lorebay/web/next/instrumentation-client` from `src/instrumentation-client.ts`, which holds the router's page reads until the server answers and tells a live stream when the page's read began. Without it, a connection that drops during a page read ends on the browser's error page, and a stream opened later in a page's life rereads the page once.
 
+Unknown `WEB__` keys stop startup.
+
 | Variable | Meaning |
 | --- | --- |
-| `WEB__BASES__WEB`, `…__API`, `…__MCP`, `…__PREVIEWS` | Public bases for web pages, Web API, MCP, and optional previews (uses web base when unset). |
-| `WEB__API__TIMEOUT`, `WEB__LISTS__*`, `WEB__LIVE__*`, `WEB__FORMS__*` | List sizes, waits and delays; see [Configuration reference](../../../docs/configuration.md#web). Unknown `WEB__` keys stop startup. |
-| `WEB__API__URL` | Origin of the Internal listener, with no path, query or credentials. |
-| `WEB__API__PASSWORD_TIMEOUT_MS` | How long saving a password waits for the API. Defaults to `15000`. |
-| `WEB__PROXY__TRUSTED_HOPS` | Number of entries trusted proxies append to `X-Forwarded-For`. Set `1` behind the Public listener's web proxy, which supplies one client address, or for direct local development. Set `0` to skip address forwarding. |
 | `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` | Key for Next.js Server Action IDs and closures, shared by every instance. |
-| `WEB__CONNECT__CHECK_INTERVAL_SECONDS`, `…_DURATION_SECONDS` | How often a page looks for the tool it's connecting, and for how long, at least the interval. Defaults `3` and `900`. |
-| `WEB__DELETED_NOTICE__LIFETIME_SECONDS`, `WEB__LANGUAGE_COOKIE__LIFETIME_SECONDS` | Lifetimes for the deletion notice cookie (default `60`) and signed-out language cookie (default `31536000`, max `34560000`). |
+| `WEB__API__PASSWORD_TIMEOUT_MS` | How long saving a password waits for the API. Defaults to `15000`. |
+| `WEB__API__TIMEOUT` | Wait for API calls; see [Configuration reference](../../../docs/configuration.md#web). |
+| `WEB__API__URL` | Origin of the Internal listener, with no path, query or credentials. |
+| `WEB__BASES__API` | Public base for the Web API. |
+| `WEB__BASES__MCP` | Public base for MCP. |
+| `WEB__BASES__PREVIEWS` | Optional public base for previews (uses web base when unset). |
+| `WEB__BASES__WEB` | Public base for web pages. |
+| `WEB__CONNECT__CHECK_DURATION_SECONDS` | How long a page looks for the tool it's connecting, at least the interval. Defaults to `900`. |
+| `WEB__CONNECT__CHECK_INTERVAL_SECONDS` | How often a page looks for the tool it's connecting. Defaults to `3`. |
+| `WEB__DELETED_NOTICE__LIFETIME_SECONDS` | Lifetime for the deletion notice cookie. Defaults to `60`. |
+| `WEB__FORMS__*` | Form waits and delays; see [Configuration reference](../../../docs/configuration.md#web). |
+| `WEB__LANGUAGE_COOKIE__LIFETIME_SECONDS` | Lifetime for the signed-out language cookie. Defaults to `31536000`, max `34560000`. |
+| `WEB__LISTS__*` | List sizes; see [Configuration reference](../../../docs/configuration.md#web). |
+| `WEB__LIVE__*` | Live waits and delays; see [Configuration reference](../../../docs/configuration.md#web). |
+| `WEB__PROXY__TRUSTED_HOPS` | Number of entries trusted proxies append to `X-Forwarded-For`. Set `1` behind the Public listener's web proxy, which supplies one client address, or for direct local development. Set `0` to skip address forwarding. |
 
 ## Invariants
 
@@ -71,7 +81,11 @@ When account creation returns a session, `handOffSignUp` sets its cookies and co
 
 What people read comes from ICU MessageFormat catalogs, `messages/<locale>/<area>.json` here and in `@lorebay/ui`, for the languages the root `locales.json` lists. Root lint compares each with English, fails on a key that is missing, unused or read outside its area, and limits the compressed size a page is sent.
 
-- A key is `<package>.<area>.<component>.<name>` in camelCase. A file reads only its own package and area’s keys (the table below, where “by name” means the files of `next/pages/`, `next/actions/`, `tables/` and `server/`, and the most specific entry wins), and `brand`, as full literals, with no namespace. Words from another area come through a function its owner exports, which takes the translator.
+- A key is `<package>.<area>.<component>.<name>` in camelCase. A file reads only
+  its own package and area’s keys (see
+  [messages/README.md](messages/README.md)), and `brand`, as full literals, with
+  no namespace. Words from another area come through a function its owner
+  exports, which takes the translator.
 - The browser gets the base areas on every page: `primitives`, `patterns`, `blocks`, `brand` and `shared` from `@lorebay/ui`, and `shell` from here. A page or layout adds the areas it draws with `withAreas` from `@lorebay/web/next/messages`, a Host's own included. An entry may name its package, such as `"ui.goals"` or `"web.goals"`, to send only that package’s messages; a bare name sends both. A server fallback uses the layout's areas or wraps itself in `withAreas` (as `settings-notifications-loading` does); a direct client error boundary (such as `apps/app/src/app/error.tsx`) uses base or ancestor layout messages. Split an area when pages that don't show its screen are sent more than they draw. Outside production, a missing message throws.
 - Components import `useTranslations` from `#translator`; async server components use `getTranslations` from `next-intl/server`.
 - Client components print dates, numbers and lists with `useFormats()` from `@lorebay/ui/format`, in the page's language and the person's time zone.
@@ -81,18 +95,4 @@ What people read comes from ICU MessageFormat catalogs, `messages/<locale>/<area
 - A Host gives its catalogs from `Host.messages` under its own top-level key, types them by adding its English to the global `LorebayMessages` interface, lays another language over English with `withEnglish` from `@lorebay/ui/messages`, checks them in its lint with `checkCatalogs` from `@lorebay/web/catalog-check`, and lints its app with `interfaceText` from `@lorebay/ui/eslint`. Its tasks take its `messages/**/*`, the root `locales.json` and `eslint.interface-text.js` as inputs, and it passes `frame.pageNames` to `createPageRoutes` where it lists pages.
 - A refused Server Action carries the API's words in `detail`, plus `messageKey` where the web words it; `refusalText` prints either. A page that calls another area's action names that area in `withAreas`.
 
-| Area | Its folders and files under `src/` |
-| --- | --- |
-| the folder's name | `views/{home,agents,people,account}/`, `views/spaces/<area>/`; in `@lorebay/ui`, `{primitives,patterns,blocks,brand,marketing}/`, `blocks/account/` included, and `product/<area>/` |
-| `account`, `accountAccess`, `agents`, `agentPages`, `connectAi` | `next/auth/`, `account*`, `auth*`, `forgot-password*`, `new-password*`, `second-step*`, `use-second-step*`, `settings*`, `personal*`, `sign-*`, `setup-link*`, `unsubscribe*`, `link-notice*`, `notice-change*`; `accountAccess`: `views/agents/joining/{consent-view,org-pick}`, `views/account/accounts/sign-in/cli-sign-in-view.*`, and by name `cli-code*`, `consent*`; `agents`: `agent*`, `my-agents*`, `connector*`, `use-agent*`, `use-join*`, `@lorebay/ui` `product/widgets/connected-tools/`; `agentPages`: `views/agents/{agent-view,disconnect}/`, `views/agents/joining/connector-view.*`, `views/agents/my-agents/failed-recovery.*`, `tables/connector.*`, and `agent*`, `my-agents*`, `connector*`, `use-agent*`, `use-join*`; `connectAi`: `views/agents/{connect-ai/,join-prompt/,joining/connector-view.*}` and by name `join-tools*`, `connect-ai*`, `use-join-control*` |
-| `apiReference`, `audit`, `catchUp` | `shell/api-reference/` and `api-reference*`; `views/people/audit-log/` and `audit*`; `views/catch-up/` and `inbox*`, `feed*` |
-| `dataExport` | `views/export/`, and by name `exports*`, `use-export*`, `export-{client,page,read}*`, `settings-export*`, `namespace-export*` |
-| `files`, `tasks`, `taskBoard`, `taskOffer`, `people`, `requests`, `requestPages`, `requestProjection` | by name `file*`, `notice-files*`; `task*`, `use-task*`; `taskBoard`: `views/spaces/tasks/tasks-board/`; `taskOffer`: `views/spaces/tasks/task-page/offer-*` and by name `task-offer*`; `core-roles.ts` and `member*`, `people*`; `request*`, `focused-request*`, `review-decision*`, `answer-action*`; `requestPages`: `views/spaces/requests/{waiting-on-people,hand-off,focused-request}/` and by name `request*`, `focused-request*`, `review-decision*`, `answer-action*`; `requestProjection`: `next/pages/request-projection.ts` |
-| `goalOutlines`, `goalPages` | `views/spaces/outlines/goal-live-view/`; `views/spaces/goals/{goal-page,goals-list}/` (not `goal-page/checks-tab.tsx`) |
-| `agentWidgets`, `fileWidgets`, `goalCards`, `goalChecks`, `goalLive` | `@lorebay/ui`: `product/widgets/{agent-spend,asked-by-you}/`, `product/agents/spend-figure/` (not `cumulative-label.ts`); `fileWidgets`: `product/widgets/{cant-open,evidence-for-checks,storage}/`; `goalCards`: `product/goals/{proposal-card,finding-form,span-strip,update-card,goal-history}/`; `goalChecks`: `product/goals/{check-row,target-readings}/`; `goalLive`: `product/goals/live-view/` |
-| `widgetPatterns`, `charts`, `goalCharts`, `diffView`, `markdownEditor` | `@lorebay/ui`: `patterns/widget-{grid,gallery}/`; `charts`: `patterns/{timeline-chart,line-chart,age-histogram,bar-series}/`; `goalCharts`: `patterns/{period-grid,map-graph}/`; `diffView`: `patterns/diff-view/`; `markdownEditor`: `patterns/markdown-editor/` |
-| `home`, `homeWidgets`, `homeOnlyWidgets`, `knowledge`, `knowledgeServer`, `library` | `start*`; `homeWidgets`: `product/widgets/goals/home-content.tsx`; `homeOnlyWidgets`: `product/widgets/{since-you-looked,live-now}/home-content.tsx`, `product/widgets/{this-week,done-lately,get-started}/`; `knowledge*`, `next/{actions,handlers}/personal-context*`; `knowledgeServer`: `server/knowledge{,-review}.ts`; `views/spaces/knowledge/{library,editor,health,personal-context}/`, `next/pages/knowledge*` |
-| `spaces`, `spaceManage`, `spaceOverview` | `widgets.ts`, `next/layouts/space*`, `next/pages/{file,task}-panel-error.tsx`, `views/spaces/{files/files-page/files-loading,tasks/task-page/task-loading,spaces/members/members-model,spaces/space-settings/space-settings-loading}.*`, rest of `views/spaces/`, `space*`, `unpin*`, `join-space*`, `namespace*`, `notice-namespace*`; `spaceManage`: `views/spaces/spaces/{space-settings,members,remove-someone}/`, `space-{settings,members}*` (not `-loading`); `spaceOverview`: `views/spaces/spaces/space-overview/` (not `model.ts`), `overview*`, `use-setup-card*`, `@lorebay/ui` `product/widgets/{waiting-on-people,deadlines,since-you-looked,knowledge-health,live-now}/` (`home-content.tsx` is `homeOnlyWidgets`) |
-| `shared`, `shell` | `@lorebay/ui` `product/agents/{harness-logo/,spend-figure/cumulative-label.ts}` and the short check-state labels from `product/goals/check-pips/`; `shell`: `next/pages/agent-panel-error.tsx`, `views/catch-up/catch-up/feed/feed-loading.tsx`, everything else |
-| `stepUp`, `goalStepUp`, `requestStepUp`, `requests` | shared, goal and Rule decision words in `views/spaces/requests/step-up/{rule-step-up,goal-step-up,step-up-shell}*` and by name `request-step-up*` |
-| `requestReview` | `views/spaces/requests/waiting-on-you/review-evidence.*` and shared receipt/provenance/proof-check words in `views/spaces/requests/step-up/{step-up-view,evidence}.*` (which also read `requestPages` for step-up screen words) |
+See [message areas](messages/README.md) for each area's folders and files.

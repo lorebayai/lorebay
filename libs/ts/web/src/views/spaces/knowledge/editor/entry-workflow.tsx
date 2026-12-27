@@ -519,6 +519,7 @@ export type EntryEditorPageProps = SceneNavigation & {
   folders: readonly (string | KnowledgeFolderOption)[];
   creating: boolean;
   canSetReviewDate: boolean;
+  canAttach?: boolean;
   canMarkRule?: boolean;
   namesFolder?: boolean;
   impact: ReturnType<typeof ruleImpact>;
@@ -527,6 +528,7 @@ export type EntryEditorPageProps = SceneNavigation & {
   removedSecrets?: number;
   conflict?: { latest: EntryParts; who?: string; date: string };
   onResolveConflict?: (keep: boolean) => void;
+  onUndoUseLatest?: () => void;
   removed?: { who?: string; date?: string };
   onKeepAsNew?: () => void;
   onUpdate: (draft: Draft) => void;
@@ -551,6 +553,7 @@ export function EntryEditorPage({
   folders,
   creating,
   canSetReviewDate,
+  canAttach,
   canMarkRule = true,
   namesFolder,
   impact,
@@ -559,6 +562,7 @@ export function EntryEditorPage({
   removedSecrets,
   conflict,
   onResolveConflict,
+  onUndoUseLatest,
   removed,
   onKeepAsNew,
   onUpdate,
@@ -593,7 +597,7 @@ export function EntryEditorPage({
       availableFolders={folders}
       folderOf={folderOf}
       phone={phone}
-      canAttach={isReleased("web_uploads", navigation.released)}
+      canAttach={canAttach ?? isReleased("web_uploads", navigation.released)}
       impact={impact}
       blocked={blocked}
       creating={creating}
@@ -604,6 +608,7 @@ export function EntryEditorPage({
       removedSecrets={removedSecrets}
       conflict={conflict}
       onResolveConflict={onResolveConflict}
+      onUndoUseLatest={onUndoUseLatest}
       removed={removed}
       onKeepAsNew={onKeepAsNew}
       today={today}
@@ -650,7 +655,7 @@ export function EntryEditorPage({
   return (
     <section className={css.page} data-workflow="editor">
       {spaceBanner}
-      <div className={css.editor}>{editor}</div>
+      <div data-page-column="editor">{editor}</div>
       {actions}
     </section>
   );

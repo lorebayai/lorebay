@@ -592,6 +592,10 @@
   text-align: match-parent;
 }
 .row[data-whole-reason] .reason {
+  display: block;
+  -webkit-line-clamp: unset;
+  line-clamp: unset;
+  overflow: visible;
   white-space: normal;
   overflow-wrap: anywhere;
 }
@@ -649,6 +653,42 @@
   }
   .row[data-wrap-reason]:not(:where([data-row-role][data-keep-end])) .chevron {
     grid-column: 4;
+  }
+  .row[data-no-leading][data-wrap-reason]:not([data-has-figure]):not(
+      [data-keep-end]
+    )
+    .rowButton {
+    grid-template-columns: minmax(0, 1fr) var(
+        --row-arrow-width,
+        var(--space-icon-sm)
+      );
+    grid-template-rows: auto auto auto;
+  }
+  .row[data-no-leading][data-wrap-reason]:not([data-has-figure]):not(
+      [data-keep-end]
+    )
+    .rowButton:not(:has(> .mark)) {
+    grid-template-rows: auto auto 0;
+  }
+  .row[data-no-leading][data-wrap-reason]:not([data-has-figure]):not(
+      [data-keep-end]
+    )
+    :is(.rowTitle, .reason) {
+    grid-column: 1;
+    overflow-wrap: anywhere;
+  }
+  .row[data-no-leading][data-wrap-reason]:not([data-has-figure]):not(
+      [data-keep-end]
+    )
+    .rowButton
+    > .mark {
+    grid-column: 1;
+  }
+  .row[data-no-leading][data-wrap-reason]:not([data-has-figure]):not(
+      [data-keep-end]
+    )
+    .chevron {
+    grid-column: 2;
   }
 }
 

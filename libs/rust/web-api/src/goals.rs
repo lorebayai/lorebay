@@ -2,6 +2,7 @@ pub(crate) mod bearings;
 pub(crate) mod findings;
 pub(crate) mod plans;
 pub(crate) mod rounds;
+pub(crate) mod spend;
 pub(crate) mod writes;
 
 use axum::extract::State;
@@ -10,8 +11,8 @@ use axum::routing::{get, patch, post};
 use axum::{Json, Router};
 use lorebay_core::{
     CallTarget, Caller, Goal, GoalCheckKind, GoalDirection, GoalPage, GoalQuery, GoalRead,
-    LibraryState, NewGoal, NewGoalBudget, NewGoalCheck, NewGoalGate, NewGoalTarget, Write,
-    WriteCall, WriteOperation, Written, write_once,
+    LibraryState, NewGoal, NewGoalBudget, NewGoalCheck, NewGoalGate, NewGoalTarget, ProposedGoal,
+    Write, WriteCall, WriteOperation, Written, write_once,
 };
 use lorebay_http::{IdempotencyKey, PageQuery, RecordedOutcome, WriteResult};
 use lorebay_problem::ProblemDocument;
@@ -31,7 +32,33 @@ const GOALS_ROUTE: &str = "/namespaces/{namespace}/spaces/{space}/goals";
 
 pub(crate) fn routes<S: WebApiState>() -> Router<S> {
     Router::new()
+        .route(spend::SPEND_ROUTE, post(spend::add::<S>))
         .route(GOALS_ROUTE, get(list::<S>).post(set::<S>))
+        .route(
+            "/namespaces/{namespace}/spaces/{space}/goals/propose",
+            post(propose::<S>),
+        )
+        .route("/namespaces/{namespace}/goals", get(list_namespace::<S>))
+        .route(
+            "/namespaces/{namespace}/spaces/{space}/goals/{goal}",
+            get(read::<S>).patch(writes::change::<S>),
+        )
+        .route(findings::FINDINGS_ROUTE, post(findings::add::<S>))
+        .route(plans::PLANS_ROUTE, post(plans::revise::<S>))
+        .route(rounds::ROUNDS_ROUTE, post(rounds::add::<S>))
+        .merge(goal_action_routes())
+}
+
+fn goal_action_routes<S: WebApiState>() -> Router<S> {
+    Router::new()
+        .route(
+            "/namespaces/{namespace}/spaces/{space}/goals/{goal}/approve",
+            post(writes::approve::<S>),
+        )
+        .route(
+            "/namespaces/{namespace}/spaces/{space}/goals/{goal}/decline",
+            post(writes::decline::<S>),
+        )
         .route(
             "/namespaces/{namespace}/spaces/{space}/goals/{goal}/gates",
             patch(writes::gates::<S>),
@@ -79,14 +106,6 @@ pub(crate) fn routes<S: WebApiState>() -> Router<S> {
         .route(
             "/namespaces/{namespace}/spaces/{space}/goals/{goal}/bind",
             post(writes::bind::<S>),
-        )
-        .route(findings::FINDINGS_ROUTE, post(findings::add::<S>))
-        .route(plans::PLANS_ROUTE, post(plans::revise::<S>))
-        .route(rounds::ROUNDS_ROUTE, post(rounds::add::<S>))
-        .route("/namespaces/{namespace}/goals", get(list_namespace::<S>))
-        .route(
-            "/namespaces/{namespace}/spaces/{space}/goals/{goal}",
-            get(read::<S>).patch(writes::change::<S>),
         )
 }
 
@@ -506,6 +525,91 @@ pub(crate) async fn set<S: WebApiState>(
     }
     let result = write_once(state.library(), call, async |write| {
         let goal = lorebay_core::set_goal(write, &caller, &space, request.into()).await?;
+        let outcome = RecordedOutcome::builder()
+            .status(201_u16)
+            .result_ids(vec![goal.id])
+            .build();
+        Ok::<_, ApiProblem>((goal, outcome))
+    })
+    .await?;
+    let goal = match result {
+        Written::First(goal) => goal,
+        Written::Repeated(outcome) => {
+            let id = outcome
+                .result_ids
+                .first()
+                .ok_or_else(|| anyhow::anyhow!("Missing recorded goal ID"))?;
+            lorebay_core::get_goal(state.library(), &caller, &space, &id.to_string(), None)
+                .await?
+                .goal
+        }
+    };
+    Ok((StatusCode::CREATED, Json(WriteResult::done(goal))))
+}
+
+#[utoipa::path(
+    post, path = "/v1/namespaces/{namespace}/spaces/{space}/goals/propose", operation_id = "propose_goal",
+    request_body = ProposedGoal,
+    params(("namespace" = String, Path, description = "The namespace's slug or ID"),
+        ("space" = String, Path, description = "The space slug or ID"),
+        ("Idempotency-Key" = Option<String>, Header, description = "A unique key for safe retries")),
+    responses(
+        (status = 201, body = WriteResult<Goal>),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json", headers(("WWW-Authenticate" = String, description = "Bearer"))),
+        (status = 402, description = "A refusal's own code for a limit", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "access.role_not_allowed; caller.person_only; a refusal's own code for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "space.held; space.archived; goal.unit_mismatch; goal.decider_not_allowed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying"))),
+    )
+)]
+pub(crate) async fn propose<S: WebApiState>(
+    State(state): State<S>,
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiPath(path): ApiPath<SpacePath>,
+    key: Option<IdempotencyKey>,
+    ApiJson(request): ApiJson<ProposedGoal>,
+) -> Result<(StatusCode, Json<WriteResult<Goal>>), ApiProblem> {
+    let space = if key.is_some() {
+        lorebay_core::read_space(state.library(), &caller, &path.space)
+            .await?
+            .id
+    } else {
+        path.space
+    };
+    let ids = if key.is_some() {
+        vec![Uuid::parse_str(&space).map_err(anyhow::Error::from)?]
+    } else {
+        Vec::new()
+    };
+    let keyed = keyed_write(
+        &caller,
+        key,
+        (
+            "POST",
+            "/namespaces/{namespace}/spaces/{space}/goals/propose",
+            ids,
+        ),
+        Some(&request),
+    )?;
+    let call = WriteCall {
+        caller: &caller,
+        keyed: keyed.as_ref(),
+        operation: WriteOperation::ProposeGoal,
+        target: CallTarget::Space(&space),
+    };
+    if key.is_some() {
+        lorebay_core::authorize_repeat(state.library(), &caller, call.operation, call.target)
+            .await?;
+    }
+    let result = write_once(state.library(), call, async |write| {
+        let goal = lorebay_core::propose_goal(write, &caller, &space, request).await?;
         let outcome = RecordedOutcome::builder()
             .status(201_u16)
             .result_ids(vec![goal.id])

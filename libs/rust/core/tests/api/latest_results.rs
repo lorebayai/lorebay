@@ -750,6 +750,7 @@ async fn finish(fixture: &Fixture, agent: &Caller, task: &str, reviewer: Option<
         .headline(Some("Done".to_owned()))
         .build();
     let ending = TaskFinishInput {
+        spend: None,
         title: None,
         result: Some(TaskResultInput::try_new(draft).unwrap()),
         review: None,

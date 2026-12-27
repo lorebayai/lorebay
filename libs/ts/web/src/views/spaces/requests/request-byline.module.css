@@ -18,3 +18,18 @@
   flex: none;
   white-space: pre;
 }
+
+.line[data-wrap] {
+  display: inline;
+}
+
+.line[data-wrap] .text {
+  display: inline;
+  overflow: visible;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.line[data-wrap] .fixed {
+  white-space: normal;
+}

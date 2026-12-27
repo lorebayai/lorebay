@@ -8,6 +8,7 @@ use lorebay_types::{CursorBinding, SortKey, sha256_hex};
 use sea_orm::{DatabaseTransaction, DbErr, TryIntoModel};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
+use tokio::task::spawn_blocking;
 use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 use uuid::Uuid;
@@ -22,6 +23,7 @@ use super::goals::AchievementValues;
 use super::id::encode_task_id;
 use super::key::{ItemRef, KeyKind, format_key};
 use super::knowledge::readable_entries;
+use super::knowledge_diff::proposal_difference;
 use super::knowledge_proposals::review_entry_links;
 use super::live::{readable_live_goals, readable_live_tasks};
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
@@ -62,7 +64,7 @@ use crate::repository::{
 };
 use crate::{
     ActorChannel, AgentVendorMark, CallTarget, Caller, GoalTextPart, HostTarget, LibrarySettings,
-    LibraryState, OperationHandle, RequestAudience, VendorStrength,
+    LibraryState, OperationHandle, RequestAudience, SpaceLimits, VendorStrength,
 };
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
@@ -71,6 +73,7 @@ pub enum DecisionBound {
     Agent { agent: String, space: String },
     Goal { goal: String },
     GoalRevision { goal: String, revision: i64 },
+    GoalVersion { goal: String, version: i64 },
     Proposal { proposal: String, hash: String },
     ProposalId { proposal: String },
     Task { task: String, version: i64 },
@@ -101,6 +104,8 @@ pub struct ProposalWordItem {
     pub id: String,
     pub target: ProposalWordTarget,
     pub difference: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub goal: Option<Box<super::Goal>>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -712,10 +717,11 @@ pub(super) enum RequestProjectionMode<'a> {
 }
 
 impl<'a> RequestProjectionMode<'a> {
+    /// Whose eyes the rows are read with.
     fn reader(self, caller: Option<&'a Caller>) -> Option<&'a Caller> {
         match self {
             Self::AgentSummary(agent) => Some(agent),
-            _ => caller,
+            Self::ActiveAgentSummary | Self::Full | Self::Inbox | Self::Summary => caller,
         }
     }
 }
@@ -749,12 +755,13 @@ pub(super) async fn project_requests_at(
     }
     let ids: Vec<_> = rows.iter().map(|row| row.id).collect();
     let (holds, picks) = project_picks(handle.transaction(), &ids, now).await?;
-    let rows = computed_requests(rows, &holds, &picks);
-    let rows = rows.as_slice();
+    let rows = &computed_requests(rows, &holds, &picks);
     let reader = mode.reader(caller);
     let (mut children, assignments, approvals, versions, duplicates, linkable_entries) =
         projection_history((handle, state), reader, rows, &ids).await?;
     reopen_voided_proposals(&mut children, &holds, &picks)?;
+    let (children, versions, differences) =
+        compare_proposals((children, versions), state.settings().core.spaces).await?;
     let (verdicts, results, decline_tasks) = result_verdicts((handle, state), caller, rows).await?;
     let (relays, not_me) =
         projection_relays((handle, state), tenant, caller, (rows, &holds)).await?;
@@ -780,6 +787,7 @@ pub(super) async fn project_requests_at(
         vendor_marks: &extras.2,
         children: &children,
         versions: &versions,
+        differences: &differences,
         duplicates: &duplicates,
         linkable_entries: &linkable_entries,
         assignments: &assignments,
@@ -862,6 +870,40 @@ async fn project_parents(
             Ok(item)
         })
         .collect()
+}
+
+type ComparedProposals = (
+    Vec<(proposal::Model, Option<entry::Model>)>,
+    Vec<version::Model>,
+    HashMap<Uuid, Vec<String>>,
+);
+
+/// The proposals and versions given, with what each proposal changes in its entry.
+async fn compare_proposals(
+    (children, versions): (
+        Vec<(proposal::Model, Option<entry::Model>)>,
+        Vec<version::Model>,
+    ),
+    limits: SpaceLimits,
+) -> Result<ComparedProposals, PersonRequestError> {
+    if children.is_empty() {
+        return Ok((children, versions, HashMap::new()));
+    }
+    // Comparing long texts takes CPU for longer than an async worker may be held.
+    let compared = spawn_blocking(move || {
+        let differences = children
+            .iter()
+            .filter_map(|(child, entry)| {
+                let compared = (versions.as_slice(), limits);
+                let difference = proposal_difference(child, entry.as_ref()?, compared);
+                Some((child.id, difference))
+            })
+            .collect();
+        (children, versions, differences)
+    })
+    .await
+    .map_err(anyhow::Error::from)?;
+    Ok(compared)
 }
 
 type RelayedRequests = (
@@ -1134,6 +1176,7 @@ struct RequestProjection<'a> {
     vendor_marks: &'a HashMap<Uuid, AgentVendorMark>,
     children: &'a [(proposal::Model, Option<entry::Model>)],
     versions: &'a [version::Model],
+    differences: &'a HashMap<Uuid, Vec<String>>,
     duplicates: &'a [entry::Model],
     linkable_entries: &'a HashSet<Uuid>,
     assignments: &'a [assignment::Model],
@@ -1384,6 +1427,8 @@ impl RequestProjection<'_> {
     ) -> Vec<RequestDecision> {
         if row.status != "pending" || self.held_spaces(row).next().is_some() {
             Vec::new()
+        } else if row.kind == "goal_proposal" {
+            self.goal_proposal_decisions(row)
         } else if row.kind == "achievement" {
             self.achievement_decisions(row)
         } else if row.kind == "result" {
@@ -1447,6 +1492,33 @@ impl RequestProjection<'_> {
     }
 
     /// Only the goal's owner confirms it or answers Not yet.
+    fn goal_proposal_decisions(&self, row: &space_person_request::Model) -> Vec<RequestDecision> {
+        if self.caller.is_none_or(|caller| {
+            caller.is_agent()
+                || self
+                    .goal(row)
+                    .is_none_or(|goal| goal.owner_person_id.to_string() != caller.person_id())
+                || Some(caller.person_id()) != row.waits_on.map(|id| id.to_string()).as_deref()
+        }) {
+            return Vec::new();
+        }
+        [
+            result_decision(
+                "approve_goal",
+                "Approve",
+                Vec::new(),
+                goal_version_bound(row),
+            ),
+            result_decision(
+                "decline_goal",
+                "Decline",
+                vec![DecisionRequiredParts::Name("reason".into())],
+                goal_version_bound(row),
+            ),
+        ]
+        .to_vec()
+    }
+
     fn achievement_decisions(&self, row: &space_person_request::Model) -> Vec<RequestDecision> {
         let owns = self
             .goal(row)
@@ -1483,6 +1555,9 @@ impl RequestProjection<'_> {
     }
 
     fn achievement_title(&self, row: &space_person_request::Model) -> Option<String> {
+        if row.kind != "achievement" {
+            return None;
+        }
         let goal = self.goal(row)?;
         let key = format_key(KeyKind::Goal, goal.number);
         let label = row.prompt.as_deref()?;
@@ -1713,6 +1788,8 @@ impl RequestProjection<'_> {
     fn resolution_bound(&self, row: &space_person_request::Model) -> DecisionBound {
         if row.kind == "agent_join" {
             agent_bound(row)
+        } else if row.kind == "goal_proposal" {
+            goal_version_bound(row)
         } else if row.kind == "achievement" {
             achievement_bound(row, row.resolution_decision.as_deref().unwrap_or_default())
         } else if row.kind == "result" {
@@ -1796,6 +1873,9 @@ impl RequestProjection<'_> {
         relay: &relay::Model,
         bare: &str,
     ) -> Option<String> {
+        if row.kind == "goal_proposal" && row.requester_agent_id == Some(relay.agent_id) {
+            return Some(format!("relayed by {bare}, which proposed it"));
+        }
         if row.kind == "achievement"
             && let Some(goal_id) = row.goal_id
             && self
@@ -2217,6 +2297,35 @@ impl RequestProjection<'_> {
     ) -> Result<Option<RequestWords>, PersonRequestError> {
         let words = match row.kind.as_str() {
             "agent_join" => self.join_approval_words(row)?,
+            "goal_proposal" => {
+                let goal = self.goal(row).ok_or(PersonRequestError::NotFound)?;
+                RequestWords::Proposal(ProposalWords {
+                    proposals: vec![ProposalWordItem {
+                        id: goal.id.to_string(),
+                        goal: None,
+                        target: ProposalWordTarget {
+                            kind: "goal".into(),
+                            id: goal.id.to_string(),
+                            key: format_key(KeyKind::Goal, goal.number),
+                            short_link: super::short_links::short_link(
+                                self.settings,
+                                super::LinkKind::Goal,
+                                &goal.link_token,
+                            ),
+                        },
+                        difference: row
+                            .values
+                            .as_ref()
+                            .and_then(|v| v.get("lines"))
+                            .cloned()
+                            .map(serde_json::from_value)
+                            .transpose()
+                            .map_err(anyhow::Error::from)?
+                            .unwrap_or_default(),
+                    }],
+                    note: None,
+                })
+            }
             "knowledge" => self.proposal_words(row)?,
             "approval"
                 if row.status == "pending" && row.operation.as_deref() == Some("leave_space") =>
@@ -2311,17 +2420,18 @@ impl RequestProjection<'_> {
                     .ok_or_else(|| anyhow::anyhow!("Proposal target is missing"))?;
                 Ok(ProposalWordItem {
                     id: child.id.to_string(),
+                    goal: None,
                     target: ProposalWordTarget {
                         kind: "entry".to_owned(),
                         id: entry.id.to_string(),
                         key: format_key(KeyKind::Knowledge, entry.number),
                         short_link: self.entry_short_link(entry),
                     },
-                    difference: super::knowledge_diff::proposal_difference(
-                        child,
-                        entry,
-                        self.versions,
-                    ),
+                    difference: self
+                        .differences
+                        .get(&child.id)
+                        .cloned()
+                        .ok_or_else(|| anyhow::anyhow!("Proposal difference is missing"))?,
                 })
             })
             .collect::<Result<Vec<_>, PersonRequestError>>()?;
@@ -3054,7 +3164,7 @@ pub(super) fn request_targets_task(kind: &str) -> bool {
 pub(super) fn request_wire_kind(row: &space_person_request::Model) -> &str {
     if matches!(row.kind.as_str(), "agent_join" | "approval") {
         "approval"
-    } else if row.kind == "knowledge" {
+    } else if matches!(row.kind.as_str(), "knowledge" | "goal_proposal") {
         "proposal"
     } else {
         &row.kind
@@ -3064,7 +3174,7 @@ pub(super) fn request_wire_kind(row: &space_person_request::Model) -> &str {
 fn request_wire_verb(kind: &str) -> &'static str {
     match kind {
         "agent_join" | "approval" => "approve",
-        "achievement" => "decide",
+        "achievement" | "goal_proposal" => "decide",
         "question" => "answer",
         "knowledge" | "result" => "review",
         _ => "review",
@@ -3158,6 +3268,13 @@ pub(super) fn format_decline_reason(
     match (label, text) {
         (Some(label), Some(text)) => Some(format!("{label}: {text}")),
         (label, text) => label.or_else(|| text.map(str::to_owned)),
+    }
+}
+
+fn goal_version_bound(row: &space_person_request::Model) -> DecisionBound {
+    DecisionBound::GoalVersion {
+        goal: row.goal_id.map(|id| id.to_string()).unwrap_or_default(),
+        version: row.target_version,
     }
 }
 

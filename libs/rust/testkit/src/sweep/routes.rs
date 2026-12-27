@@ -75,6 +75,22 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
         "POST",
         "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/rounds",
     ),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/goals/propose",
+    ),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/approve",
+    ),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/decline",
+    ),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/spend-reports",
+    ),
     ("POST", "/v1/namespaces/{namespace}/spaces/{space}/goals"),
     ("GET", "/v1/namespaces/{namespace}/spaces/{space}/goals"),
     (
@@ -170,6 +186,7 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
         "POST",
         "/v1/namespaces/{namespace}/spaces/{space}/requests/ask-approval",
     ),
+    ("POST", "/v1/namespaces/{namespace}/requests/ask-approval"),
     (
         "POST",
         "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/answer",
@@ -252,6 +269,10 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
         "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/content",
     ),
     ("GET", "/v1/namespaces/{namespace}/spaces/{space}/knowledge"),
+    (
+        "GET",
+        "/v1/namespaces/{namespace}/spaces/{space}/knowledge/health",
+    ),
     (
         "GET",
         "/v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals",
@@ -378,7 +399,15 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
     ),
     (
         "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/review-date",
+    ),
+    (
+        "POST",
         "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/rule",
+    ),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/up-to-date",
     ),
     ("POST", "/v1/namespaces/{namespace}/spaces/{space}/members"),
     (
@@ -842,6 +871,10 @@ pub(super) fn finding_body() -> Value {
     json!({"verdict":"pass", "evidence":"https://example.com/sweep", "wording_version":1})
 }
 
+pub(super) fn spend_body() -> Value {
+    json!({"amount":1,"unit":"usd","basis":"metered","as_of":"2026-01-01T00:00:00Z"})
+}
+
 pub(super) fn round_body() -> Value {
     json!({"headline":"foreign round"})
 }
@@ -922,8 +955,16 @@ fn namespace_payload(
         request.json(&finding_body())
     } else if template.ends_with("/plan/revisions") {
         request.json(&plan_body())
+    } else if template.ends_with("/spend-reports") {
+        request.json(&spend_body())
     } else if template.ends_with("/rounds") {
         request.json(&round_body())
+    } else if *method == Method::POST && template.ends_with("/goals/propose") {
+        request.json(&proposal_body())
+    } else if *method == Method::POST && template.ends_with("/goals/{goal}/approve") {
+        request.json(&json!({"version":1}))
+    } else if *method == Method::POST && template.ends_with("/goals/{goal}/decline") {
+        request.json(&json!({"version":1,"reason":"Not needed"}))
     } else if *method == Method::POST && template.ends_with("/goals") {
         request.json(&goal_body())
     } else if *method == Method::POST && template.ends_with("/pins") {
@@ -1289,4 +1330,8 @@ async fn provision_goal(server: &RunningServer, owner: &TokenHandle, base: &str)
             .await?,
     )
     .await
+}
+
+pub(super) fn proposal_body() -> Value {
+    json!({"title":"Proposed goal","outcome":{"parts":[{"quoted":"Ship the release"}]},"checks":[{"wording":{"parts":[{"inferred":"The release works"}]}}],"due":"2099-12-31"})
 }

@@ -11,7 +11,7 @@ use lorebay_core::{
     ActorChannel, AgentIdentity, AgentVendorMark, Caller, CallerError, CallerResolver,
     DeliveryAgentCheck, FreshAsk, FreshNeed, PersonIdentities, PersonalContextAccess,
     PersonalContextAgentWriter, PersonalContextVendor, RequestAudience, ServerWords,
-    VendorStrength, VerifiedDeliveryCaller,
+    TaskPluginOfferHint, VendorStrength, VerifiedDeliveryCaller,
 };
 use lorebay_database::Database;
 use lorebay_http::{ListenerKind, TargetNamespace};
@@ -32,6 +32,7 @@ use crate::domain::caller::load_verified_caller;
 use crate::domain::named_agents;
 use crate::domain::person_sign_in::LoginError;
 use crate::domain::personal_context::personal_context_access_in_transaction;
+use crate::domain::plugin_offer::take_codex_offer;
 use crate::domain::stored::stored_id;
 use crate::domain::{authorization_server_metadata, mcp_resource};
 use crate::entity::session;
@@ -376,7 +377,14 @@ pub(crate) async fn authenticate(
     if surface == MCP_SURFACE && verified.method != AGENT_SIGN_IN_METHOD {
         return Ok(None);
     }
-    match load_verified_caller(access, extensions.get::<TargetNamespace>(), verified).await {
+    match load_verified_caller(
+        access,
+        extensions.get::<TargetNamespace>(),
+        verified,
+        extensions.get::<TaskPluginOfferHint>(),
+    )
+    .await
+    {
         Ok(mut caller) => {
             match &mut caller {
                 VerifiedCaller::Agent(agent) => {
@@ -440,6 +448,17 @@ impl Debug for SignInResolver {
 }
 
 impl CallerResolver for SignInResolver {
+    fn take_task_plugin_offer<'a>(
+        &'a self,
+        transaction: &'a DatabaseTransaction,
+        caller: &'a Caller,
+    ) -> BoxFuture<'a, Result<bool>> {
+        Box::pin(async move {
+            let now = unix_millis(self.clock.now())?;
+            Ok(take_codex_offer(transaction, caller, now).await?)
+        })
+    }
+
     fn account_language(&self, account: Uuid) -> BoxFuture<'_, Result<AccountLanguage>> {
         Box::pin(async move { Ok(crate::account_language_in(&self.connection, account).await?) })
     }
