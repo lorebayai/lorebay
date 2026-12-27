@@ -16,7 +16,7 @@ import {
   type LanguageOption,
 } from "../../views/account/accounts/appearance/language-form";
 import { LanguageSlotContext } from "../../views/account/accounts/language-slot";
-import { signedOutLanguageAction } from "../actions/signed-out-language";
+import { signedOutLanguageAction } from "../actions/sign-in-language";
 import { stripCodeFromAddress } from "./use-auth-submission";
 
 export function LanguageSwitch({
