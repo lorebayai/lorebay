@@ -35,7 +35,7 @@ use crate::{
     OperationHandle, TargetKind, decode_task_id, encode_task_id,
 };
 
-// Bounds the bind parameters in queries for a set of targets.
+// Bounds query bind parameters and exclusion predicates independently of feed batch size.
 pub(super) const QUERY_PART: u64 = 128;
 use card::Column as D;
 use change::Column as C;
@@ -947,7 +947,7 @@ pub(super) async fn first_permitted_change(
             excluded = excluded.add(refused.excluded());
         }
         // A long card can contain more refused targets than fit in one query.
-        if excluded.len() >= access.state.settings().core.feed_batch as usize {
+        if excluded.len() >= QUERY_PART as usize {
             let key = Expr::tuple([col(C::EventTime), col(C::ChangeId)]);
             let bound = Expr::tuple([Expr::val(row.event_time), Expr::val(row.change_id)]);
             after = Cond::all().add(if ascending {

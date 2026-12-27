@@ -2261,6 +2261,90 @@ async fn check_erased_space(fixture: &Fixture, state: &LibraryState, note: &Even
 }
 
 #[tokio::test]
+async fn card_states_reads_past_many_refused_requests_when_feed_batch_is_thousand() {
+    with_sqlite(async |fixture, _| {
+        let base = (Utc::now() + TimeDelta::seconds(1))
+            .with_nanosecond(0)
+            .unwrap();
+        let card_id = seed_crowded_request_card(fixture, base).await;
+        let mut core = lorebay_core::Settings::default();
+        core.feed_batch = 1_000;
+        let denied = fixture.state_with(Gates {
+            seen_state: true,
+            hash_key: Some(seen_key()),
+            clock: Some(Arc::new(FixedClock((base + TimeDelta::days(15)).into()))),
+            core: Some(core),
+            caller_policy: Some(Arc::new(RefuseRead {
+                operation: "get_request",
+                space_id: None,
+            })),
+            ..Gates::default()
+        });
+        let states = read_seen(
+            &denied,
+            &fixture.person,
+            SeenRead::CardStates {
+                cards: vec![card_id],
+                mutes: SeenMutes::Apply,
+            },
+        )
+        .await;
+        assert_eq!(
+            states["items"],
+            json!([{"id": card_id, "unseen": false, "unseen_changes": []}])
+        );
+    })
+    .await;
+}
+
+async fn seed_crowded_request_card(fixture: &Fixture, base: DateTime<Utc>) -> Uuid {
+    use lorebay_core::{AskQuestion, ask_question, decode_task_id};
+
+    fixture.space().await;
+    let task = fixture.task("Crowded card").await;
+    for _ in 0..1_000 {
+        let input = AskQuestion::builder()
+            .to(fixture.person.person_id.clone())
+            .question("Which route?".to_owned())
+            .task_id(Some(task.task_id.clone()))
+            .build();
+        fixture
+            .state
+            .run_write(async |write| ask_question(write, &fixture.agent, SPACE, input).await)
+            .await
+            .unwrap();
+    }
+    let mut requests: Vec<_> = read_events(&fixture.database, Position::START, 2_000)
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|event| event.kind == "request.created")
+        .collect();
+    assert_eq!(requests.len(), 1_000);
+    let mut readable = feed_event(&requests[0], base);
+    readable.kind = "task.started".into();
+    readable.refs.record = Some(
+        RecordRef::builder()
+            .kind("task")
+            .id(decode_task_id(task.task_id.expose()).unwrap())
+            .build(),
+    );
+    readable.metadata.clear();
+    for (offset, event) in requests.iter_mut().enumerate() {
+        event.occurred_at = base + TimeDelta::milliseconds(offset as i64 + 1);
+    }
+    let consumer = change_index_consumer(Arc::new(Hints::default()), [], GROUPED_WITHIN);
+    let handler = consumer.after_commit().unwrap();
+    apply_batch(&fixture.runtime, handler, from_ref(&readable))
+        .await
+        .unwrap();
+    for chunk in requests.chunks(250) {
+        apply_batch(&fixture.runtime, handler, chunk).await.unwrap();
+    }
+    readable.id
+}
+
+#[tokio::test]
 async fn seen_point_follows_join_leave_and_rejoin() {
     with_postgres(check_seen_point).await;
     with_sqlite(async |fixture, _| check_seen_point(fixture).await).await;
