@@ -131,7 +131,10 @@ export function StepUpDecision({
         <div className={styles.decisionBody}>
           <p className={styles.source}>{source}</p>
           {body}
-          <DialogFooter className={styles.decisionActions}>
+          <DialogFooter
+            className={styles.decisionActions}
+            data-ends-as-dialog=""
+          >
             {actions}
           </DialogFooter>
         </div>

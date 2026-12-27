@@ -27,6 +27,10 @@ pub(crate) struct SandboxJob {
     pub(crate) extension: Option<String>,
     #[serde(deserialize_with = "deserialize_object")]
     pub(crate) limits: ConvertLimits,
+    /// Remaining request time left when the sandbox starts, bounding optional work against the sidecar's deadline.
+    #[builder(default = None)]
+    #[serde(default)]
+    pub(crate) time_left: Option<Duration>,
 }
 
 /// What the sandbox needs of the sidecar's settings, which it can't read itself.
@@ -36,6 +40,9 @@ pub(crate) struct ConvertLimits {
     pub(crate) page_time: Duration,
     pub(crate) probe_time: Duration,
     pub(crate) tool_poll: Duration,
+    #[builder(default = Duration::from_secs(2))]
+    #[serde(default = "default_optional_text_margin")]
+    pub(crate) optional_text_margin: Duration,
     /// The threads FFmpeg and LibreOffice run.
     pub(crate) threads: u32,
     /// The most bytes of a PDF LibreOffice writes.
@@ -65,6 +72,7 @@ impl ConvertLimits {
             .page_time(limits.page_time)
             .probe_time(limits.probe_time)
             .tool_poll(limits.tool_poll)
+            .optional_text_margin(limits.optional_text_margin)
             .threads(sandbox.cpus)
             // The PDF sits in scratch and in memory at once, which leaves PDFium room to draw it, or lopdf to parse
             // it for places.
@@ -82,6 +90,10 @@ const PDF_SHARE: u64 = 8;
 // Scaled as a ratio: a whole number of bytes per style would round the share up.
 const SHARE_MEMORY: u64 = 4 << 30;
 const SHARE_STYLES: u64 = 1_000_000;
+
+fn default_optional_text_margin() -> Duration {
+    Duration::from_secs(2)
+}
 
 #[cfg(test)]
 mod tests {
