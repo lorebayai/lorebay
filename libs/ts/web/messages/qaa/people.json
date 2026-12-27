@@ -4,9 +4,11 @@
     "openRequests": "[qaa] {count, plural, one {# open request passes on} other {# open requests pass on}}",
     "privateGoals": "[qaa] {goals, plural, one {# goal} other {# goals}} in {spaces, plural, one {# private space · Its space’s Owner} other {# private spaces · Their spaces’ Owners}}",
     "privateRequests": "[qaa] {requests, plural, one {# request} other {# requests}} in {spaces, plural, one {# private space · Its space’s Owner} other {# private spaces · Their spaces’ Owners}}",
+    "privateGoalsAndRequests": "[qaa] {goals, plural, one {# goal} other {# goals}} and {requests, plural, one {# request} other {# requests}} in {spaces, plural, one {# private space · Its space’s Owner} other {# private spaces · Their spaces’ Owners}}",
     "nothing": "[qaa] Nothing"
   },
   "memberEffects": {
+    "pursuits": "[qaa] {count, plural, one {# goal loses its agent} other {# goals lose their agent}}",
     "inPrivateSpaces": "[qaa] {spaces, plural, one {Work in # private space} other {Work in # private spaces}}",
     "withdrawnRequestsOutside": "[qaa] {count, plural, one {# request outside a space} other {# requests outside a space}}",
     "withdrawn": "[qaa] Withdrawn",

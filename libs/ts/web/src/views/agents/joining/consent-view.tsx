@@ -824,6 +824,7 @@ function Prompt({
             value={namespacePick.value}
             onChange={namespacePick.onChange}
             label={t("web.accountAccess.consent.prompt.namespace")}
+            placeholder={t("web.accountAccess.consent.prompt.chooseNamespace")}
             disabled={busy || offline}
           />
         ))}
