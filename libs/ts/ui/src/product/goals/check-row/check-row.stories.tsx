@@ -1,11 +1,17 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { ListChecks } from "lucide-react";
 import { useState } from "react";
+import { Button } from "../../../primitives/button";
 import { Card } from "../../../primitives/card";
 import { Tray, TrayHeader } from "../../../primitives/tray";
 import { VisuallyHidden } from "../../../primitives/visually-hidden";
+import { EnlargedText } from "../../story-data/enlarged-text";
 import { PhoneStoryShell } from "../../story-data/phone-story-shell";
+import { rightToLeft } from "../../story-data/right-to-left";
 import { agent, world } from "../../story-data/world";
+import type { CheckPipState } from "../check-pips";
+import { CheckListRow } from "./check-list-row";
+import { CheckPage } from "./check-page";
 import { CheckRow, type CheckRowProps } from "./check-row";
 import {
   judgmentRow,
@@ -261,30 +267,186 @@ export const Expanded: Story = {
   ),
 };
 
-export const Phone: Story = {
-  parameters: { phoneShell: true },
-  globals: { viewport: { value: "phone", isRotated: false } },
-  render: () => (
+type PhoneCheck = {
+  number: string;
+  state: CheckPipState;
+  title: string;
+  line: string;
+  proof?: string;
+  said?: string;
+};
+
+const pricingChecks: PhoneCheck[] = [
+  {
+    number: "C-1",
+    state: "passed",
+    title: pricingPassed.wording,
+    line: "Priya checked this Nov 15",
+    proof: pricingPassed.proof,
+    said: pricingPassed.finding.text,
+  },
+  {
+    number: "C-2",
+    state: "says",
+    title: says.wording,
+    line: "Quill says it passes, Nov 20",
+    proof: says.proof,
+    said: says.finding.text,
+  },
+  {
+    number: "C-3",
+    state: "unchecked",
+    title: pricingUnchecked.wording,
+    line: "Nobody has looked yet",
+    proof: pricingUnchecked.proof,
+  },
+  {
+    number: "C-4",
+    state: target.state,
+    title: target.wording,
+    line: "Elena checked 117 ms, at most 120 ms",
+    proof: target.proof,
+    said: target.finding.text,
+  },
+  {
+    number: "C-5",
+    state: judgment.state,
+    title: judgment.wording,
+    line: "Dana decides, not decided yet",
+    proof: judgment.proof,
+    said: judgment.finding.text,
+  },
+];
+
+const longChecks: PhoneCheck[] = [
+  {
+    number: "C-1",
+    state: "passed",
+    title: longContent.wording,
+    line: "Aleksandra Wiśniewska-Kowalczyk checked this Nov 21",
+    proof: longContent.proof,
+    said: longContent.finding.text,
+  },
+  {
+    number: "C-2",
+    state: "unchecked",
+    title: longContent.finding.evidence.label,
+    line: "Nobody has looked yet",
+  },
+];
+
+const rightToLeftChecks: PhoneCheck[] = [
+  {
+    number: "C-1",
+    state: "passed",
+    title: rightToLeft.titles.short,
+    line: rightToLeft.quotes[1] ?? "",
+    said: rightToLeft.paragraphs[0],
+  },
+  {
+    number: "C-2",
+    state: "unchecked",
+    title: rightToLeft.titles.long,
+    line: rightToLeft.quotes[0] ?? "",
+  },
+  {
+    number: "C-3",
+    state: "says",
+    title: rightToLeft.titles.withQuote,
+    line: rightToLeft.quotes[0] ?? "",
+  },
+];
+
+function PhoneChecks({
+  checks,
+  initial,
+}: {
+  checks: readonly PhoneCheck[];
+  initial?: string;
+}) {
+  const [openNumber, setOpenNumber] = useState(initial);
+  const open = checks.find(({ number }) => number === openNumber);
+  return (
     <PhoneStoryShell
       tab="Spaces"
       push={{ back: "Goals", title: "Crew pricing page" }}
     >
-      <section aria-label="Crew pricing page">
+      {open ? (
+        <CheckPage
+          headingLevel={2}
+          state={open.state}
+          title={open.title}
+          line={open.line}
+          number={open.number}
+          proof={open.proof}
+          onBack={() => {
+            setOpenNumber(undefined);
+          }}
+          action={
+            <Button variant="primary" size="touch">
+              Check this
+            </Button>
+          }
+        >
+          {open.said && <p dir="auto">{open.said}</p>}
+        </CheckPage>
+      ) : (
         <Tray>
           <TrayHeader icon={ListChecks} heading={<h2>Checks</h2>} />
-          <CheckList
-            rows={[
-              { id: "one-rule", row: pricingPassed },
-              { id: "says", row: says },
-              { id: "pricing-page", row: pricingUnchecked },
-              { id: "page-load", row: target },
-              { id: "page-copy", row: judgment },
-            ]}
-            initiallyOpen={["says"]}
-          />
+          <Card>
+            <ul className={styles.list}>
+              {checks.map(({ number, state, title, line }) => (
+                <li key={number}>
+                  <CheckListRow
+                    state={state}
+                    title={title}
+                    line={line}
+                    onClick={() => {
+                      setOpenNumber(number);
+                    }}
+                  />
+                </li>
+              ))}
+            </ul>
+          </Card>
         </Tray>
-      </section>
+      )}
     </PhoneStoryShell>
+  );
+}
+
+const phoneStory = {
+  parameters: { phoneShell: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+} satisfies Story;
+
+export const Phone: Story = {
+  ...phoneStory,
+  render: () => <PhoneChecks checks={pricingChecks} />,
+};
+
+export const PhoneCheckPage: Story = {
+  ...phoneStory,
+  render: () => <PhoneChecks checks={pricingChecks} initial="C-2" />,
+};
+
+export const PhoneLong: Story = {
+  ...phoneStory,
+  render: () => <PhoneChecks checks={longChecks} />,
+};
+
+export const PhoneRightToLeft: Story = {
+  ...phoneStory,
+  globals: { ...phoneStory.globals, direction: "rtl" },
+  render: () => <PhoneChecks checks={rightToLeftChecks} />,
+};
+
+export const PhoneLargeText: Story = {
+  ...phoneStory,
+  render: () => (
+    <EnlargedText>
+      <PhoneChecks checks={pricingChecks} />
+    </EnlargedText>
   ),
 };
 
