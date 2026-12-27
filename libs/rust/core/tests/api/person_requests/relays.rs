@@ -1398,10 +1398,12 @@ async fn seed_guide_and_relay_v2(
         })
         .await
         .unwrap();
-    let v1 = match created {
-        KnowledgeWriteOutcome::Direct(write) => write.entry,
-        KnowledgeWriteOutcome::Proposed(_) => panic!("expected direct create"),
-    };
+    let v1 = Some(created)
+        .and_then(|outcome| match outcome {
+            KnowledgeWriteOutcome::Direct(write) => Some(write.entry),
+            KnowledgeWriteOutcome::Proposed(_) => None,
+        })
+        .unwrap();
     let writer_agent = fixture.agent_named(contributor, "writer-agent").await;
     fixture.join_agent(&writer_agent, SPACE).await;
     let task = new_task(state, &writer_agent, "Update guide").await;

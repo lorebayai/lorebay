@@ -260,7 +260,12 @@ export function Byline({
               : provenance[0]?.date}
         </small>
         {putBack && !proposer && !onlyPutBack && (
-          <small className={styles.putBack}>{putBack}</small>
+          <small
+            className={styles.putBack}
+            aria-hidden={provenance.length > 0 || undefined}
+          >
+            {putBack}
+          </small>
         )}
       </span>
     </>
