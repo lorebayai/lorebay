@@ -190,7 +190,7 @@ async fn approve_request_withdraws_when_person_is_gone() {
 
 #[tokio::test]
 async fn approve_request_resolves_when_person_is_already_removed() {
-    let (server, owner, agent, bob) = setup().await;
+    let (server, owner, agent, bob) = setup_audited().await;
     let path = namespace_path(&format!("/people/{bob}"));
     let raised = waiting(request(&server, &agent, Method::DELETE, &path, json!({})).await).await;
     assert_eq!(
@@ -210,6 +210,7 @@ async fn approve_request_resolves_when_person_is_already_removed() {
         read_request(&server, &owner, &raised).await["status"],
         "resolved"
     );
+    assert_eq!(removal_events(&server, &owner, &bob, &[raised]).await, 1);
     server.stop().await;
 }
 
@@ -360,6 +361,8 @@ async fn approve_request_answers_approver_who_leaves() {
     let body = response.json::<Value>().await.unwrap();
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["status"], "resolved");
+    let bob = login(&server, "bob").await;
+    assert!(!person(&server, &bob, &alice).await["removed_at"].is_null());
     server.stop().await;
 }
 
