@@ -569,20 +569,7 @@ async fn seed_rule_proposal(auth: &AuthState) -> Result<SubmittedPersonRequest> 
     let alice = people_in_tenant(auth.database.connection(), &tenant)
         .await?
         .remove(0);
-    let caller = Caller {
-        token: None,
-        sign_in_device: None,
-        account_id: None,
-        person_id: alice.id,
-        person_sign_in_id: None,
-        tenant_id: tenant,
-        agent: None,
-        agent_sign_in_id: None,
-        agent_session_key: None,
-        channel: None,
-        tenant_kind: TenantKind::Org,
-        org_role: Some(OrgRole::Member),
-    };
+    let caller = rule_caller(alice.id, tenant);
     let space =
         create_space_as_owner(&auth.library, &caller, NewSpace::new("Team".into(), None)?).await?;
     let outcome = auth
@@ -624,6 +611,23 @@ async fn seed_rule_proposal(auth: &AuthState) -> Result<SubmittedPersonRequest> 
         })
         .await?
         .remove(0))
+}
+
+fn rule_caller(person_id: String, tenant_id: String) -> Caller {
+    Caller {
+        token: None,
+        sign_in_device: None,
+        account_id: None,
+        person_id,
+        person_sign_in_id: None,
+        tenant_id,
+        agent: None,
+        agent_sign_in_id: None,
+        agent_session_key: None,
+        channel: None,
+        tenant_kind: TenantKind::Org,
+        org_role: Some(OrgRole::Member),
+    }
 }
 
 async fn assert_resolved_people(

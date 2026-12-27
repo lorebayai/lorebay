@@ -43,7 +43,7 @@ pub(crate) fn on_server(
     };
     if (resolved.host_str(), resolved.port()) != (web.host_str(), web.port()) {
         let host = authority(&resolved);
-        let detail = if store.agent.is_some() {
+        let detail = if store.agent.is_some() || store.token.is_some() {
             format!(
                 "This link is for {host}, and this CLI is signed in to {}.",
                 authority(&web)
@@ -70,9 +70,14 @@ pub(crate) fn authority(url: &Url) -> String {
 const SCHEME_SEPARATOR: &str = "://";
 
 fn current_bases(store: &Store) -> Result<(String, Url)> {
-    if let Some(agent) = &store.agent {
-        let web = Url::parse(&agent.bases.web).map_err(|_| Failure::login_required())?;
-        return Ok((agent.bases.api.clone(), web));
+    let bases = store
+        .token
+        .as_ref()
+        .map(|token| &token.bases)
+        .or_else(|| store.agent.as_ref().map(|agent| &agent.bases));
+    if let Some(bases) = bases {
+        let web = Url::parse(&bases.web).map_err(|_| Failure::login_required())?;
+        return Ok((bases.api.clone(), web));
     }
     let saved = store.read()?;
     // Any sign-in has the server's bases, so a link opens while none is current.

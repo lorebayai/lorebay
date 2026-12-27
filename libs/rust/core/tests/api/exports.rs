@@ -14,10 +14,10 @@ use lorebay_core::{
     Event, Export, ExportError, ExportRead, ExportScope, ExportState, FileStreams, FreshAsk,
     KnowledgeProposal, KnowledgeTarget, KnowledgeWriteOutcome, LibraryState, NewKnowledgeEntry,
     OrgRole, PersonRequest, PersonRequestContent, PersonRequestRejection, PersonRequestSource,
-    SpaceRole, VersionedKnowledgeTarget, approve_person_request, create_export_in,
-    create_knowledge_entry, delete_knowledge_entry, export_location_owners, export_purge_functions,
-    get_export, read_export_content, reject_person_request, savable_exports_in,
-    submit_person_requests,
+    SpaceRole, TokenGrant, TokenIdentity, VersionedKnowledgeTarget, approve_person_request,
+    create_export_in, create_knowledge_entry, delete_knowledge_entry, export_location_owners,
+    export_purge_functions, get_export, read_export_content, reject_person_request,
+    savable_exports_in, submit_person_requests,
 };
 use lorebay_http::{
     DEFAULT_WRITE_REPLAY, IdempotencyCaller, IdempotencyKey, KeyedWrite, RequestDigest, RouteCall,
@@ -734,6 +734,28 @@ async fn savable_exports_leaves_out_export_when_host_refuses_its_download() {
         let asked = (&refusing as &dyn CallerPolicy, &Catalogs::new(&[]));
         let found = savable_exports_in(&tx, asked, person, &[export.id]).await;
         assert!(found.unwrap().is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn savable_exports_leaves_out_export_for_a_personal_token() {
+    with_blob_stores(async |store| {
+        store.fixture.space().await;
+        let state = fresh_state(store, Gates::default());
+        let person = &store.fixture.person;
+        let export = build_export(store, &state, person, ExportScope::Space(SPACE)).await;
+        assert!(savable(store, person, export.id).await);
+        let mut token_caller = person.clone();
+        token_caller.token = Some(
+            TokenIdentity::builder()
+                .id(Uuid::now_v7().to_string())
+                .name("release-bot")
+                .space(None)
+                .can(TokenGrant::ReadWrite)
+                .build(),
+        );
+        assert!(!savable(store, &token_caller, export.id).await);
     })
     .await;
 }

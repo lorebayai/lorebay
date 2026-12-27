@@ -21,10 +21,10 @@ use super::knowledge_proposals::authorize_claude_agent;
 const APPROVED_CHANNEL: &str = "on the step-up page";
 
 enum RuleMode {
-    TokenStepUp,
     NoShortLinks,
     Off,
     StepUp,
+    TokenStepUp,
 }
 
 struct RuleTeam {

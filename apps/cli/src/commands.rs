@@ -1,8 +1,8 @@
 use std::env;
 
 use crate::agent_shell::{self, Source};
-use crate::args::{Command, OutputMode};
-use crate::constants::{CALLER_PERSON_ONLY, FEATURE_UNSUPPORTED};
+use crate::args::{Command, OutputMode, SpaceCommand};
+use crate::constants::{CALLER_PERSON_ONLY, CLI_USAGE, FEATURE_UNSUPPORTED};
 use crate::credentials::Store;
 use crate::device;
 use crate::error::{Failure, Result};
@@ -54,7 +54,7 @@ pub(crate) async fn run(
     json: bool,
     matches: &clap::ArgMatches,
 ) -> Result<Outcome> {
-    let store = selected_store(namespace).await?;
+    let store = selected_store(&command, namespace).await?;
     let mode = if json {
         OutputMode::Json
     } else {
@@ -108,7 +108,7 @@ pub(crate) async fn run(
     }
 }
 
-async fn selected_store(namespace: Option<String>) -> Result<Store> {
+async fn selected_store(command: &Command, namespace: Option<String>) -> Result<Store> {
     let mut store = Store::from_environment()?;
     (store.namespace, store.agent) = (namespace, agent_shell::from_environment().await?);
     if let Some(value) = env::var_os(TOKEN_ENV) {
@@ -120,7 +120,17 @@ async fn selected_store(namespace: Option<String>) -> Result<Store> {
                     "Agents don't use personal tokens; each agent signs in as itself.",
                 ));
             }
-            None => store.token = Some(personal_token::sign_in(&value).await?),
+            None => {
+                if let Some(name) = device_local_command(command) {
+                    return Err(Failure::local(
+                        CLI_USAGE,
+                        format!(
+                            "LOREBAY_TOKEN is set, so `lorebay {name}` won't change saved sign-ins. Unset LOREBAY_TOKEN and try again."
+                        ),
+                    ));
+                }
+                store.token = Some(personal_token::sign_in(&value).await?);
+            }
         }
     }
     if store.token.is_some()
@@ -129,6 +139,17 @@ async fn selected_store(namespace: Option<String>) -> Result<Store> {
         personal_token::check_namespace(&store.session()?, namespace).await?;
     }
     Ok(store)
+}
+
+fn device_local_command(command: &Command) -> Option<&'static str> {
+    match command {
+        Command::Login { .. } => Some("login"),
+        Command::Logout { device: None } => Some("logout"),
+        Command::Space {
+            command: SpaceCommand::Use { .. },
+        } => Some("space use"),
+        _ => None,
+    }
 }
 
 pub(crate) fn unsupported(arguments: &[String]) -> Failure {

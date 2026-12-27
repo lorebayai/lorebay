@@ -769,11 +769,7 @@ impl AuthHarness {
         let mut parts = Parts::default();
         insert_config(&mut parts, &config, &SignInConfig::default())?;
         parts.insert(agent_timers());
-        parts.insert(
-            Released::builder()
-                .surfaces(HashSet::from([Surface("tokens")]))
-                .build(),
-        );
+        parts.insert(released_tokens());
         parts.insert(org_tenant.clone());
         parts.insert(db.database.clone());
         parts.insert(db.database.connection().clone());
@@ -2935,4 +2931,10 @@ async fn journaling_blobs(dir: &Path) -> Result<JournalingBlobStore> {
     let settings = StorageSettings::default();
     let blobs = default_blob_store(&storage, &settings).await?;
     Ok(JournalingBlobStore::new(blobs))
+}
+
+fn released_tokens() -> Released {
+    Released::builder()
+        .surfaces(HashSet::from([Surface("tokens")]))
+        .build()
 }

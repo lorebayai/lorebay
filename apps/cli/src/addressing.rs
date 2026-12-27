@@ -319,8 +319,8 @@ fn reference_conflict() -> Failure {
 }
 
 fn missing(store: &Store, need: String) -> Failure {
-    // An agent never takes the device's space, so it is not told to set one.
-    let advice = if store.agent.is_some() {
+    // An agent or personal token never takes the device's space, so it is not told to set one.
+    let advice = if store.agent.is_some() || store.token.is_some() {
         "Add --space <slug>."
     } else {
         "Add --space <slug>, or set one with lorebay space use <slug>."

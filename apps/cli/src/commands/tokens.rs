@@ -72,7 +72,7 @@ async fn create(
             format!("Token {name} already exists. Its secret is shown only when it is created.")
         }
     };
-    Ok(Outcome::sentence(body, human))
+    Ok(Outcome::text(body, human))
 }
 
 async fn list(store: &Store, page: &Page) -> Result<Outcome> {

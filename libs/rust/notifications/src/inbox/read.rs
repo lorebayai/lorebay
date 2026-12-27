@@ -228,30 +228,12 @@ pub(crate) async fn show_inbox_update(
     let canonical = parse_inbox_code(raw_code).ok_or(InboxReadError::InvalidCode)?;
     let reader = InboxReader::new(state, scope, account_id, caller)?;
     let base = render_context_for(state, account_id).await?;
-    if caller.token_space().is_some()
-        && let Some(update) = reader
-            .db
-            .find_code(account_id, &canonical)
-            .await
-            .map_err(anyhow::Error::from)?
-    {
-        reader.check_token_security(&update)?;
-        if update.row.tenant_id.is_none_or(|id| id == scope.tenant_id)
-            && let Some(space) = update.row.space_id
-        {
-            lorebay_core::read_space(library, caller, &space.to_string())
-                .await
-                .map_err(|error| match error {
-                    SpaceError::Caller(error)
-                    | SpaceError::Access(SpaceAccessError::Caller(error)) => {
-                        InboxReadError::Caller(error)
-                    }
-                    SpaceError::Access(SpaceAccessError::NotFound) | SpaceError::Tenant(_) => {
-                        InboxReadError::NotFound(raw_code.into())
-                    }
-                    error => InboxReadError::Unavailable(error.into()),
-                })?;
-        }
+    if caller.token_space().is_some() {
+        check_token_update_space(
+            (&reader, library, scope, caller),
+            (account_id, &canonical, raw_code),
+        )
+        .await?;
     }
 
     let resolved = reader
@@ -286,6 +268,37 @@ pub(crate) async fn show_inbox_update(
     let mut detail = build_update_detail(scope, &item, records, state.web_base.as_ref(), &locale);
     (detail.not_me, detail.not_me_command) = inbox_not_me(state, scope, &resolved.fields).await?;
     Ok(detail)
+}
+
+async fn check_token_update_space(
+    (reader, library, scope, caller): (&InboxReader<'_>, &LibraryState, &InboxScope, &Caller),
+    (account_id, canonical, raw_code): (Uuid, &str, &str),
+) -> Result<(), InboxReadError> {
+    let Some(update) = reader
+        .db
+        .find_code(account_id, canonical)
+        .await
+        .map_err(anyhow::Error::from)?
+    else {
+        return Ok(());
+    };
+    reader.check_token_security(&update)?;
+    if update.row.tenant_id.is_none_or(|id| id == scope.tenant_id)
+        && let Some(space) = update.row.space_id
+    {
+        lorebay_core::read_space(library, caller, &space.to_string())
+            .await
+            .map_err(|error| match error {
+                SpaceError::Caller(error) | SpaceError::Access(SpaceAccessError::Caller(error)) => {
+                    InboxReadError::Caller(error)
+                }
+                SpaceError::Access(SpaceAccessError::NotFound) | SpaceError::Tenant(_) => {
+                    InboxReadError::NotFound(raw_code.into())
+                }
+                error => InboxReadError::Unavailable(error.into()),
+            })?;
+    }
+    Ok(())
 }
 
 async fn inbox_not_me(

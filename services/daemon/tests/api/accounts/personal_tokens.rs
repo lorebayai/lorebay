@@ -68,6 +68,14 @@ async fn personal_token_is_shown_once_works_until_revoked_and_is_hidden_on_mcp()
     assert_eq!(listed["items"][0]["current"], true);
     assert!(listed["items"][0].get("secret").is_none());
     assert_token_pages(&server, &credentials).await;
+    assert_problem(
+        server
+            .json(Method::DELETE, "/v1/sign-in", json!({}), Some(bearer))
+            .await,
+        StatusCode::FORBIDDEN,
+        "token.control",
+    )
+    .await;
     let response = server
         .internal(
             Method::POST,

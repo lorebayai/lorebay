@@ -1,12 +1,14 @@
-use crate::agent_shell;
-use crate::helpers::create;
 use std::fs;
 use std::process::Output;
 
 use reqwest::Method;
 use serde_json::{Value, json};
 
-use crate::helpers::{CREDENTIALS_FILE, Server, assert_json_error, assert_success, body};
+use crate::agent_shell;
+use crate::helpers::{
+    CREDENTIALS_FILE, Server, assert_json_error, assert_success, body, create, create_task,
+    list_items,
+};
 
 async fn fresh() -> Server {
     Server::signed_in_with(
@@ -56,7 +58,11 @@ async fn token_commands_and_status_name_the_namespace_without_saving_the_secret(
     assert!(String::from_utf8_lossy(&text.stdout).contains("token weekly-report · used now"));
     let listed = server.run(&["token", "list", "--json"]).await;
     assert_success(&listed);
-    assert!(body(&listed).to_string().contains("weekly-report"));
+    assert!(
+        list_items(&listed)
+            .iter()
+            .any(|item| item["name"] == "weekly-report")
+    );
     assert_eq!(
         fs::read(server.home().join(CREDENTIALS_FILE)).unwrap(),
         saved
@@ -151,4 +157,93 @@ async fn an_agent_shell_refuses_a_personal_token() {
     let output = agent_shell::run_shell(&server, &env, &["status", "--json"]).await;
     assert_json_error(&output, 1, "caller.person_only");
     assert!(String::from_utf8_lossy(&output.stderr).contains("Agents don't use personal tokens"));
+}
+
+#[tokio::test]
+async fn token_refuses_device_local_commands_without_touching_saved_sign_ins() {
+    let server = fresh().await;
+    let saved = fs::read(server.home().join(CREDENTIALS_FILE)).unwrap();
+    let token = personal_token(&server).await;
+    let secret = token["secret"].as_str().unwrap();
+    for env_pair in [None, Some((secret, server.url.as_str()))] {
+        for command in [
+            &["login", "--json"][..],
+            &["logout", "--json"],
+            &["space", "use", "team", "--json"],
+        ] {
+            let mut cli = server.cli(command);
+            match env_pair {
+                None => {
+                    cli.env("LOREBAY_TOKEN", "");
+                }
+                Some((token_value, url)) => {
+                    cli.env("LOREBAY_TOKEN", token_value)
+                        .env("LOREBAY_SERVER", url);
+                }
+            }
+            let output = cli.output().await.unwrap();
+            let err = assert_json_error(&output, 2, "cli.usage");
+            assert!(
+                err["detail"]
+                    .as_str()
+                    .unwrap()
+                    .contains("Unset LOREBAY_TOKEN"),
+                "{err}"
+            );
+        }
+    }
+    let other_device = with_token(
+        &server,
+        &token,
+        &[
+            "logout",
+            "--device",
+            "Command line on an unnamed computer",
+            "--json",
+        ],
+    )
+    .await;
+    assert_json_error(&other_device, 1, "token.control");
+    assert_eq!(
+        fs::read(server.home().join(CREDENTIALS_FILE)).unwrap(),
+        saved
+    );
+}
+
+#[tokio::test]
+async fn token_opens_links_and_suggests_space_flag_without_saved_sign_ins() {
+    let server = fresh().await;
+    let slug = create(&server, "Annual plans").await;
+    let agent = server.agent("Harbor").await;
+    let task = create_task(&server, &slug, &agent, "Token link task").await;
+    let token = personal_token(&server).await;
+    fs::remove_file(server.home().join(CREDENTIALS_FILE)).unwrap();
+
+    let short = task["short_link"].as_str().unwrap();
+    let full = format!("{}/team/{slug}/tasks/T-1", server.url);
+    for link in [short, full.as_str()] {
+        let opened = with_token(&server, &token, &["open", link, "--json"]).await;
+        assert_success(&opened);
+        assert_eq!(body(&opened)["title"], "Token link task");
+    }
+
+    let mismatch = with_token(
+        &server,
+        &token,
+        &["open", "https://other.example.com/team/ops", "--json"],
+    )
+    .await;
+    let mismatch_err = assert_json_error(&mismatch, 3, "cli.login_required");
+    let detail = mismatch_err["detail"].as_str().unwrap();
+    assert!(
+        detail.contains("This link is for other.example.com"),
+        "{detail}"
+    );
+    assert!(!detail.contains("lorebay login"), "{detail}");
+
+    let missing = with_token(&server, &token, &["task", "list", "--json"]).await;
+    let missing_err = assert_json_error(&missing, 2, "cli.usage");
+    let detail = missing_err["detail"].as_str().unwrap();
+    assert!(detail.contains("Add --space <slug>."), "{detail}");
+    assert!(!detail.contains("lorebay space use"), "{detail}");
 }

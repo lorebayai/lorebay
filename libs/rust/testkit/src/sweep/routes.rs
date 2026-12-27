@@ -901,6 +901,8 @@ fn namespace_payload(
         request
             .header("content-type", "application/octet-stream")
             .body(Vec::new())
+    } else if *method == Method::POST && template.ends_with("/tokens") {
+        request.json(&json!({"name":"foreign-token"}))
     } else if *method == Method::POST && template.ends_with("/exports") {
         request.json(&json!({"space":target.space["slug"]}))
     } else if *method == Method::POST && template.ends_with("/people") {

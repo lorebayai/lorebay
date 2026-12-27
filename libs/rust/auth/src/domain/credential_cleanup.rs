@@ -130,8 +130,8 @@ struct CleanupMember {
 #[derive(Clone, Copy)]
 enum TenantCleanup {
     Codes,
-    PersonalTokens { cutoff: i64 },
     PersonSignIns { last_used_before: i64 },
+    PersonalTokens { cutoff: i64 },
 }
 
 impl TenantCleanup {

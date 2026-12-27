@@ -63,13 +63,15 @@ fn refusal(code: &'static str, sentence: lorebay_messages::Message) -> Refusal {
     clippy::too_many_lines,
     reason = "every write must be classified explicitly"
 )]
-fn local(call: &CallContext<'_>) -> Option<Refusal> {
-    let token = call.caller.token.as_ref()?;
+fn local(call: &CallContext<'_>) -> Result<bool, Refusal> {
+    let Some(token) = call.caller.token.as_ref() else {
+        return Ok(false);
+    };
     if call.operation == CallOperation::Read("get_export_content") {
-        return Some(token.control());
+        return Err(token.control());
     }
     let CallOperation::Write(operation) = call.operation else {
-        return None;
+        return Ok(false);
     };
     let namespace = match operation {
         WriteOperation::AddAccountEvent
@@ -159,7 +161,7 @@ fn local(call: &CallContext<'_>) -> Option<Refusal> {
         | WriteOperation::RestoreSpaceLayout
         | WriteOperation::RevokeExports
         | WriteOperation::RotateJoinCode
-        | WriteOperation::SetPersonalContext => return Some(token.control()),
+        | WriteOperation::SetPersonalContext => return Err(token.control()),
         WriteOperation::AcceptTask
         | WriteOperation::AddCheckpoint
         | WriteOperation::AddComment
@@ -228,7 +230,7 @@ fn local(call: &CallContext<'_>) -> Option<Refusal> {
         WriteOperation::CreateSpace | WriteOperation::JoinSpace => true,
     };
     if token.can == TokenGrant::Read {
-        return Some(refusal(
+        return Err(refusal(
             "token.read_only",
             message!(
                 messages,
@@ -237,28 +239,17 @@ fn local(call: &CallContext<'_>) -> Option<Refusal> {
             ),
         ));
     }
-    if namespace
-        && token
-            .space
-            .is_some_and(|id| call.space.as_ref().and_then(|s| stored_id(&s.id)) != Some(id))
-    {
-        return Some(token.space_only(&token.space.map(|id| id.to_string()).unwrap_or_default()));
-    }
-    None
+    Ok(namespace)
 }
 
 pub(crate) async fn single(
     tx: &DatabaseTransaction,
     call: &CallContext<'_>,
 ) -> anyhow::Result<Option<Refusal>> {
-    if let Some(refusal) = local(call) {
-        if refusal.code == "token.space_only"
-            && let Some(token) = &call.caller.token
-        {
-            return Ok(Some(space_refusal(tx, token).await?));
-        }
-        return Ok(Some(refusal));
-    }
+    let namespace_work = match local(call) {
+        Ok(namespace_work) => namespace_work,
+        Err(refusal) => return Ok(Some(refusal)),
+    };
     let Some(token) = call.caller.token.as_ref().filter(|t| t.space.is_some()) else {
         return Ok(None);
     };
@@ -266,7 +257,11 @@ pub(crate) async fn single(
         Some(space) => Some((*space).clone()),
         None => space_of_target(tx, call.caller, call.target).await?,
     };
-    if space.is_some_and(|s| stored_id(&s.id) != token.space) {
+    let outside = match space {
+        Some(s) => stored_id(&s.id) != token.space,
+        None => namespace_work,
+    };
+    if outside {
         return Ok(Some(space_refusal(tx, token).await?));
     }
     Ok(None)
@@ -299,7 +294,10 @@ pub(crate) async fn batch(
     let objects = object_spaces(tx, calls).await?;
     let refusals: Vec<_> = calls
         .iter()
-        .map(|call| local(call).or_else(|| outside_batch(call, &objects)))
+        .map(|call| match local(call) {
+            Err(refusal) => Some(refusal),
+            Ok(namespace_work) => outside_batch(call, &objects, namespace_work),
+        })
         .collect();
     let kept: Vec<_> = calls
         .iter()
@@ -331,6 +329,7 @@ pub(crate) async fn batch(
 fn outside_batch(
     call: &CallContext<'_>,
     objects: &HashMap<(Uuid, String, Uuid), Option<Uuid>>,
+    namespace_work: bool,
 ) -> Option<Refusal> {
     let token = call.caller.token.as_ref()?;
     let space = token.space?;
@@ -351,7 +350,7 @@ fn outside_batch(
                     .and_then(|tenant| objects.get(&(tenant, format!("{kind:?}"), id)))
             })
             .is_some_and(|id| *id != Some(space)),
-            CallTarget::None | CallTarget::ShortLink(_) => false,
+            CallTarget::None | CallTarget::ShortLink(_) => namespace_work,
         }
     };
     outside.then(|| token.space_only(&token.space.map(|id| id.to_string()).unwrap_or_default()))
@@ -373,7 +372,7 @@ async fn object_spaces(
         let ids: Vec<_> = calls
             .iter()
             .filter(|c| {
-                c.caller.token.as_ref().is_some_and(|t| t.space.is_some()) && local(c).is_none()
+                c.caller.token.as_ref().is_some_and(|t| t.space.is_some()) && local(c).is_ok()
             })
             .filter_map(|c| match c.target {
                 CallTarget::Object(k, id) if k == kind => {

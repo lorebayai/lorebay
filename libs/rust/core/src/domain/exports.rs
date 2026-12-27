@@ -603,6 +603,7 @@ pub async fn savable_exports_in(
     };
     if ids.is_empty()
         || caller.person().is_err()
+        || caller.token.is_some()
         || policy.allow(tx, &download).await? != Allowance::Allowed
     {
         return Ok(savable);

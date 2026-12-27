@@ -187,9 +187,9 @@ fn position_at(phase: &str, at: DateTime<Utc>, id: Uuid) -> KeysetPosition {
         .build()
 }
 
-fn cursor(
-    position: &KeysetPosition,
-) -> Result<(&str, Option<(chrono::DateTime<chrono::FixedOffset>, Uuid)>), ProblemResponse> {
+type CursorMark = (chrono::DateTime<chrono::FixedOffset>, Uuid);
+
+fn cursor(position: &KeysetPosition) -> Result<(&str, Option<CursorMark>), ProblemResponse> {
     let SortKey::Text(text) = &position.sort_key else {
         return Err(invalid_cursor());
     };

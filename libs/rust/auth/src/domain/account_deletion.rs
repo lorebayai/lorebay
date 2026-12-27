@@ -915,16 +915,7 @@ pub(super) async fn delete_account_rows(
     history.delete_by_sessions(&session_ids).await?;
     sessions.delete_by_account(account_id).await?;
     erase_person_sign_ins(transaction, &person_sign_in_ids).await?;
-    let repo = PersonalTokenRepository::builder()
-        .connection(transaction)
-        .build();
-    let ids = repo
-        .lock_account(account_id)
-        .await?
-        .into_iter()
-        .map(|row| row.id)
-        .collect::<Vec<_>>();
-    repo.delete_ids(&ids).await?;
+    delete_personal_tokens(transaction, account_id).await?;
     DeviceRepository::builder()
         .connection(transaction)
         .build()
@@ -963,6 +954,20 @@ pub(super) async fn delete_account_rows(
         .delete_by_account(account_id)
         .await?;
     accounts.delete(account_id).await?;
+    Ok(())
+}
+
+async fn delete_personal_tokens(transaction: &DatabaseTransaction, account_id: Uuid) -> Result<()> {
+    let repo = PersonalTokenRepository::builder()
+        .connection(transaction)
+        .build();
+    let ids = repo
+        .lock_account(account_id)
+        .await?
+        .into_iter()
+        .map(|row| row.id)
+        .collect::<Vec<_>>();
+    repo.delete_ids(&ids).await?;
     Ok(())
 }
 

@@ -1,4 +1,4 @@
-use lorebay_core::{Caller, TaskPluginOfferHint, TenantError, resolve_tenant};
+use lorebay_core::{Caller, TaskPluginOfferHint, TenantError, TokenIdentity, resolve_tenant};
 use lorebay_http::TargetNamespace;
 use sea_orm::{DatabaseTransaction, TransactionTrait};
 use thiserror::Error;
@@ -167,13 +167,7 @@ pub(crate) async fn load_verified_caller(
                 .build(),
         ));
     }
-    let sign_in = if verified.method == PERSONAL_TOKEN_METHOD {
-        PersonSignIn::Token(verified.token.ok_or(AccessError::Unauthorized)?)
-    } else if verified.method == CLI_SIGN_IN_METHOD {
-        PersonSignIn::Cli(session_id.to_string())
-    } else {
-        PersonSignIn::Session(session_id.to_string())
-    };
+    let sign_in = person_sign_in(&verified.method, verified.token, session_id)?;
     Ok(VerifiedCaller::Person(
         PersonCaller::builder()
             .expires_at(verified.expires_at)
@@ -191,6 +185,18 @@ pub(crate) async fn load_verified_caller(
             .sign_in(sign_in)
             .build(),
     ))
+}
+
+fn person_sign_in(
+    method: &str,
+    token: Option<TokenIdentity>,
+    session_id: Uuid,
+) -> Result<PersonSignIn, AccessError> {
+    match method {
+        PERSONAL_TOKEN_METHOD => Ok(PersonSignIn::Token(token.ok_or(AccessError::Unauthorized)?)),
+        CLI_SIGN_IN_METHOD => Ok(PersonSignIn::Cli(session_id.to_string())),
+        _ => Ok(PersonSignIn::Session(session_id.to_string())),
+    }
 }
 
 async fn browser_tenant(

@@ -1027,35 +1027,37 @@ fn request_resolution_columns(table: &mut TableCreateStatement) {
         .col(text_null(SpacePersonRequest::ResolutionText))
         .check((
             "space_person_request_resolution_text_check",
-            Cond::any()
-                .add(Expr::col(SpacePersonRequest::ResolutionText).is_null())
-                .add(
-                    Cond::all()
-                        .add(
-                            Expr::col(SpacePersonRequest::ResolutionDecision)
-                                .is_in(["decline_request", "decline_goal"]),
-                        )
-                        .add(length(SpacePersonRequest::ResolutionText).between(1, TEXT_CEILING)),
-                )
-                .add(
-                    Cond::all()
-                        .add(Expr::col(SpacePersonRequest::ResolutionDecision).eq("answer_request"))
-                        .add(length(SpacePersonRequest::ResolutionText).between(1, TEXT_CEILING)),
-                )
-                .add(
-                    Cond::all()
-                        .add(Expr::col(SpacePersonRequest::ResolutionDecision).eq("not_yet_goal"))
-                        .add(length(SpacePersonRequest::ResolutionText).between(1, TEXT_CEILING)),
-                )
-                .add(
-                    Cond::all()
-                        .add(
-                            Expr::col(SpacePersonRequest::ResolutionDecision).eq("approve_request"),
-                        )
-                        .add(Expr::col(SpacePersonRequest::DecidedBy).is_null())
-                        .add(length(SpacePersonRequest::ResolutionText).between(1, TEXT_CEILING)),
-                ),
+            request_resolution_text_check(),
         ));
+}
+
+fn request_resolution_text_check() -> Cond {
+    Cond::any()
+        .add(Expr::col(SpacePersonRequest::ResolutionText).is_null())
+        .add(
+            Cond::all()
+                .add(
+                    Expr::col(SpacePersonRequest::ResolutionDecision)
+                        .is_in(["decline_request", "decline_goal"]),
+                )
+                .add(length(SpacePersonRequest::ResolutionText).between(1, TEXT_CEILING)),
+        )
+        .add(
+            Cond::all()
+                .add(Expr::col(SpacePersonRequest::ResolutionDecision).eq("answer_request"))
+                .add(length(SpacePersonRequest::ResolutionText).between(1, TEXT_CEILING)),
+        )
+        .add(
+            Cond::all()
+                .add(Expr::col(SpacePersonRequest::ResolutionDecision).eq("not_yet_goal"))
+                .add(length(SpacePersonRequest::ResolutionText).between(1, TEXT_CEILING)),
+        )
+        .add(
+            Cond::all()
+                .add(Expr::col(SpacePersonRequest::ResolutionDecision).eq("approve_request"))
+                .add(Expr::col(SpacePersonRequest::DecidedBy).is_null())
+                .add(length(SpacePersonRequest::ResolutionText).between(1, TEXT_CEILING)),
+        )
 }
 
 fn request_hold() -> TableCreateStatement {
