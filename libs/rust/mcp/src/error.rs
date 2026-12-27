@@ -574,7 +574,6 @@ fn not_found_detail(code: &str, error: &(dyn Error + 'static)) -> String {
         "checkpoint.not_found" => "checkpoint",
         "verified_item.not_found" => "verified item",
         "knowledge.not_found" => "knowledge entry",
-        "knowledge.version_not_found" => "knowledge version",
         "person_request.not_found" => "request",
         "agent_file.not_found" => "file",
         "person.not_found" => "person",

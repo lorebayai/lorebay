@@ -309,14 +309,16 @@ pub(super) async fn load_facts(
     {
         standings.entry(check.goal_id).or_default().push(check);
     }
+    let mut by_tenant = HashMap::<_, Vec<_>>::new();
+    for goal in goals {
+        by_tenant.entry(goal.tenant_id).or_default().push(goal.id);
+    }
+    let reports = GoalSpendReportRepository::builder().connection(tx).build();
     let mut totals = HashMap::<_, HashMap<_, _>>::new();
-    for (goal, unit, amount) in GoalSpendReportRepository::builder()
-        .connection(tx)
-        .build()
-        .totals(&ids)
-        .await?
-    {
-        totals.entry(goal).or_default().insert(unit, amount);
+    for (tenant, ids) in by_tenant {
+        for (goal, unit, amount) in reports.totals(tenant, &ids).await? {
+            totals.entry(goal).or_default().insert(unit, amount);
+        }
     }
     Ok(LoadedFacts {
         terms,
