@@ -113,9 +113,9 @@ mod tests {
             &[],
         ),
         (
-            "a joiner before a presentation selector stays in the emoji sequence",
+            "a stray presentation selector after a joiner is hidden",
             "\u{1F468}\u{200D}\u{FE0F}",
-            &[],
+            &[(7, 10, HiddenKind::ZeroWidth)],
         ),
         (
             "a joiner before a black square keeps the black bird emoji",
