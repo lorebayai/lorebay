@@ -25,9 +25,11 @@ import {
   type MarkdownEntryLink,
 } from "@lorebay/ui/markdown-view";
 import { Notice } from "@lorebay/ui/notice";
+import type { ReasonFieldValue } from "@lorebay/ui/reason-field";
 import { RelativeTime } from "@lorebay/ui/relative-time";
 import { SheetBand } from "@lorebay/ui/sheet-band";
 import { StatusLabel } from "@lorebay/ui/status-label";
+import { UnsentWords } from "@lorebay/ui/unsent-words";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { useFormats, type Formats } from "@lorebay/ui/format";
 import {
@@ -66,7 +68,7 @@ import {
 } from "../../knowledge/review/change-to-decide";
 import { TakeBack } from "../../knowledge/review/review-change-actions";
 import { redoLine } from "../../knowledge/review/review-model";
-import { declineKnowledge, ReasonForm } from "./decision-reason";
+import { declineKnowledge, emptyReason, ReasonForm } from "./decision-reason";
 
 import { keepTogether } from "../../space-words";
 import { markedRevision, textChange } from "./marked-difference";
@@ -79,6 +81,17 @@ type ReviewNavigation = { navigation: RouteNavigation; spaceId: string };
 /** Level of the evidence's own heading; its sub-headings sit one below. */
 export type EvidenceHeadingLevel = 2 | 3;
 const headingTags = { 2: "h2", 3: "h3", 4: "h4" } as const;
+export type KnowledgeDeclineDrafts = {
+  get: (id: string, hash: string) => ReasonFieldValue;
+  set: (
+    id: string,
+    hash: string,
+    value: ReasonFieldValue,
+    title: string,
+  ) => void;
+  clear: (id: string, hash: string) => void;
+};
+
 export type KnowledgeReviewActions = {
   approve: (id: string) => (() => void) | undefined;
   decline: (
@@ -819,6 +832,7 @@ export function KnowledgeProposal({
   canDecline = false,
   takeBack,
   suspended,
+  declineDrafts,
   around,
   sheet,
   headingLevel = 3,
@@ -840,10 +854,28 @@ export function KnowledgeProposal({
   canDecline?: boolean;
   takeBack?: ReturnType<NonNullable<KnowledgeReviewActions["takeBack"]>>;
   suspended?: boolean;
+  declineDrafts?: KnowledgeDeclineDrafts;
 }) {
   const t = useTranslations();
   const format = useFormats();
   const [declining, setDeclining] = useState(false);
+  const [localDraft, setLocalDraft] = useState<ReasonFieldValue>(emptyReason);
+  const declineDraft =
+    declineDrafts?.get(proposal.id, proposal.change.hash) ?? localDraft;
+  const setDeclineDraft = (value: ReasonFieldValue) => {
+    if (declineDrafts)
+      declineDrafts.set(
+        proposal.id,
+        proposal.change.hash,
+        value,
+        proposal.title,
+      );
+    else setLocalDraft(value);
+  };
+  const clearDeclineDraft = () => {
+    if (declineDrafts) declineDrafts.clear(proposal.id, proposal.change.hash);
+    else setLocalDraft(emptyReason);
+  };
   const tooSoon = usePressHold(decidable ?? proposal.id);
   const heading = useRef<HTMLButtonElement>(null);
   const declineButton = useRef<HTMLButtonElement>(null);
@@ -1111,7 +1143,7 @@ export function KnowledgeProposal({
         )}
         <TextEnd textKey={readKey} />
       </ChangeToDecide>
-      {declining && decline ? (
+      {declining && declines ? (
         <div inert={suspended}>
           <ReasonForm
             form={{
@@ -1126,18 +1158,34 @@ export function KnowledgeProposal({
             phone={phone}
             stacked={phone}
             size="compact"
+            draft={{
+              value: declineDraft,
+              focus: true,
+              onValueChange: setDeclineDraft,
+            }}
             send={(reason, choice) => {
-              decline(reason, {
+              clearDeclineDraft();
+              declines(reason, {
                 reasonChoice: choice.selectedId,
                 reasonText: choice.text,
               });
               close(around?.named ? { current: paneHeading() } : heading);
             }}
             cancel={() => {
+              clearDeclineDraft();
               close(declineButton);
             }}
           />
         </div>
+      ) : !declines && declineDraft.text.trim() ? (
+        <UnsentWords
+          words={declineDraft.text}
+          phone={phone}
+          onDismiss={() => {
+            clearDeclineDraft();
+            setDeclining(false);
+          }}
+        />
       ) : (
         (approve || declines || takeBack) && (
           <div
@@ -1631,6 +1679,7 @@ export function SelectedReview({
   phone,
   knowledge,
   knowledgeSuspended,
+  declineDrafts,
   headShown,
   sheet,
 }: {
@@ -1639,6 +1688,7 @@ export function SelectedReview({
   phone: boolean;
   knowledge?: KnowledgeReviewActions;
   knowledgeSuspended?: boolean;
+  declineDrafts?: KnowledgeDeclineDrafts;
   /** The pane above already gives the request's space, asker, question and why. */
   headShown?: boolean;
   /** Bands what is decided on the request's sheet, with its why after the band. */
@@ -1699,6 +1749,7 @@ export function SelectedReview({
           decline={knowledge?.decline(proposal.id)}
           takeBack={knowledge?.takeBack?.(proposal.id)}
           suspended={knowledgeSuspended}
+          declineDrafts={declineDrafts}
         />
       ));
       return (
