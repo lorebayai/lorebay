@@ -74,10 +74,20 @@ test("web/shell/navigation: Approve in a tab while another tab shows my own name
   });
 
   await test.step("the first tab links, approves and reloads in its org", async () => {
-    await shell.areaLink("Inbox 1").click();
+    const link = shell.areaLink("Inbox 1");
+    await expect(link).toHaveAttribute(
+      "href",
+      new RegExp(`/inbox\\?namespace=${org.slug}$`, "u"),
+    );
+    await link.click();
     await expect(tab).toHaveURL(orgInbox);
     await inbox.select("Publish the release");
     await inbox.decide("Approve");
+    await expect(
+      tab.getByLabel("Selected record").getByRole("status"),
+    ).toContainText("approved");
+    await shell.expectNamespace(org.name);
+    expect(new URL(tab.url()).searchParams.get("namespace")).toBe(org.slug);
     await expect
       .poll(
         async () =>
