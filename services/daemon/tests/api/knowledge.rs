@@ -1861,6 +1861,16 @@ async fn move_knowledge_entry_keeps_key_and_adds_content_version() {
         read(&server, &owner, &format!("{}/docs/rule", knowledge_path())).await["rule"],
         true
     );
+    let history = list(
+        &server,
+        &owner,
+        &resource(&by_key(&knowledge_key(1)), "history"),
+    )
+    .await;
+    assert_eq!(history[0]["previous_path"], "docs/Guide.md");
+    assert!(history[0].get("previous_name").is_none());
+    assert_eq!(history[2]["previous_path"], "Guide");
+    assert!(history[2].get("previous_name").is_none());
 }
 
 #[tokio::test]
@@ -2463,7 +2473,7 @@ async fn assert_keyed_knowledge_writes(server: &Server, owner: &Value) {
             owner,
             (
                 Method::POST,
-                &format!("{collection}/Keyed%20guide/move"),
+                &format!("{collection}/Missing%20guide/move"),
                 &move_key,
             ),
             json!({"version":2,"to":"Moved keyed"}),
@@ -2473,6 +2483,21 @@ async fn assert_keyed_knowledge_writes(server: &Server, owner: &Value) {
         "not_found.generic",
     )
     .await;
+    assert_eq!(
+        idempotency::send(
+            server,
+            owner,
+            (
+                Method::POST,
+                &format!("{collection}/Keyed%20guide/move"),
+                &move_key,
+            ),
+            json!({"version":2,"to":"Moved keyed"}),
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
     idempotency::replay(
         server,
         owner,
@@ -2752,5 +2777,49 @@ async fn short_link_of_removed_entry_says_who_removed_it() {
     .await;
     let removed = call_error(&server, &agent, "get_link", json!({"link": short_link})).await;
     assert_eq!(removed, unknown);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn title_only_edit_records_version_and_refuses_stale_change() {
+    let server = two_people().await;
+    let owner = server.tokens().await;
+    create_space(&server, &owner, "Team").await;
+    space_member(&server, &owner, Method::POST, "admin").await;
+    let bob = login(&server, "bob").await;
+    seed(&server, &owner, "Guide").await;
+    let titled = change(
+        &server,
+        &owner,
+        &format!("{}/Guide", knowledge_path()),
+        json!({"name":"Partner pricing"}),
+    )
+    .await;
+    assert_eq!(titled["version"], 2);
+    assert_eq!(titled["name"], "Partner pricing");
+    let history = list(
+        &server,
+        &owner,
+        &resource(&by_key(&knowledge_key(1)), "history"),
+    )
+    .await;
+    assert_eq!(history.as_array().unwrap().len(), 2);
+    assert_eq!(history[0]["previous_name"], "Guide");
+    assert!(history[0].get("previous_path").is_none());
+    assert!(history[1].get("previous_name").is_none());
+    let conflict = assert_problem(
+        request(
+            &server,
+            &bob,
+            Method::PATCH,
+            &format!("{}/Guide", knowledge_path()),
+            json!({"version":1,"summary":"Stale"}),
+        )
+        .await,
+        StatusCode::CONFLICT,
+        "knowledge.version_changed",
+    )
+    .await;
+    assert!(conflict["detail"].as_str().unwrap().contains("version 2"));
     server.stop().await;
 }
