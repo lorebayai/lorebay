@@ -1,4 +1,5 @@
 use std::future::Future;
+use std::io::{Cursor, Read};
 use std::iter::repeat_with;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize};
@@ -11,9 +12,11 @@ use http::{Extensions, HeaderMap};
 use lorebay_core::{
     ActorChannel, AllowAll, Caller, CallerPolicy, CallerResolver, EXPORT_READY, Event, Export,
     ExportError, ExportRead, ExportScope, ExportState, FileStreams, FreshAsk,
-    KnowledgeWriteOutcome, LibraryState, NewKnowledgeEntry, OrgRole, SpaceRole, create_export_in,
-    create_knowledge_entry, export_location_owners, export_purge_functions, get_export,
-    read_export_content, savable_exports_in,
+    KnowledgeWriteOutcome, LibraryState, NewKnowledgeEntry, OrgRole, PersonRequestContent,
+    PersonRequestRejection, PersonRequestSource, SpaceRole, approve_person_request,
+    create_export_in, create_knowledge_entry, export_location_owners, export_purge_functions,
+    get_export, read_export_content, reject_person_request, savable_exports_in,
+    submit_person_request,
 };
 use lorebay_http::{
     DEFAULT_WRITE_REPLAY, IdempotencyCaller, IdempotencyKey, KeyedWrite, RequestDigest, RouteCall,
@@ -33,15 +36,17 @@ use sea_orm::{
     ConnectionTrait, DatabaseConnection, DatabaseTransaction, SqliteTransactionMode,
     TransactionOptions, TransactionTrait,
 };
+use serde_json::Value;
 use tokio::time::{Duration, sleep, timeout};
 use uuid::Uuid;
+use zip::ZipArchive;
 
-use super::agent_file_stores::support::{LostPart, StoreFixture, listing};
+use super::agent_file_stores::support::{LostPart, StoreFixture, bytes, listing};
 use super::agent_file_stores::{run_jobs, run_jobs_with, uploaded_as};
 use super::helpers::{
     Gates, Pause, Records, RefuseRead, SPACE, TIMEOUT, TestCallerResolver, browser,
     change_space_member_role, org_member, space_uuid, uid, wait_for_events, with_blob_stores,
-    with_postgres_blob_store,
+    with_local_blob_stores, with_postgres_blob_store,
 };
 use super::isolation::other_tenant;
 
@@ -63,6 +68,91 @@ impl CallerResolver for FreshResolver {
         _ask: FreshAsk<'a>,
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async { Ok(()) })
+    }
+}
+
+#[tokio::test]
+async fn space_export_includes_knowledge_request_decisions() {
+    with_local_blob_stores(async |store| {
+        store.fixture.space().await;
+        let state = fresh_state(store, Gates::default());
+        let owner = browser(&store.fixture.person);
+        let reason = "The guide needs a worked example.";
+        let cases = [
+            ("decline_knowledge", "Declined", Some(reason)),
+            ("approve_knowledge", "Approved", None),
+        ];
+        let mut requests = Vec::new();
+        for expected @ (_, label, decline) in cases {
+            let entry = NewKnowledgeEntry::new(label.into(), None, "Summary".into(), "Body".into())
+                .unwrap();
+            let content = PersonRequestContent::Create {
+                entry,
+                rationale: Some("Improve the guide".into()),
+            };
+            let request = state
+                .run_write(async |write| {
+                    let source = PersonRequestSource::Space(SPACE);
+                    submit_person_request(write, &store.fixture.agent, source, content).await
+                })
+                .await
+                .unwrap()
+                .person_request
+                .details;
+            let proposal = &request.proposals[0];
+            let hash = proposal.hash.clone();
+            if let Some(reason) = decline {
+                let rejection =
+                    PersonRequestRejection::new(hash, None, None, Some(reason.into())).unwrap();
+                state
+                    .run_write(async |write| {
+                        reject_person_request(write, &owner, SPACE, &proposal.id, rejection).await
+                    })
+                    .await
+                    .unwrap();
+            } else {
+                state
+                    .run_write(async |write| {
+                        approve_person_request(write, &owner, SPACE, &proposal.id, (hash, None))
+                            .await
+                    })
+                    .await
+                    .unwrap();
+            }
+            requests.push((request.id, expected));
+        }
+
+        let export = build_export(store, &state, &owner, ExportScope::Space(SPACE)).await;
+        let content =
+            read_export_content(&state, &store.streams, &owner, &export.id.to_string(), None)
+                .await
+                .unwrap();
+        let mut zip = ZipArchive::new(Cursor::new(bytes(content).await)).unwrap();
+        for (id, expected) in requests {
+            assert_knowledge_decision(&mut zip, &id, expected);
+        }
+    })
+    .await;
+}
+
+fn assert_knowledge_decision(
+    zip: &mut ZipArchive<Cursor<Vec<u8>>>,
+    id: &str,
+    (decision, label, reason): (&str, &str, Option<&str>),
+) {
+    let data: Value =
+        serde_json::from_reader(zip.by_name(&format!("requests/{id}.json")).unwrap()).unwrap();
+    assert_eq!(data["decision"], decision);
+    assert_eq!(data["reason"].as_str(), reason);
+    assert_eq!(data["resolution_text"], reason.unwrap_or(label));
+    let mut markdown = String::new();
+    zip.by_name(&format!("requests/{id}.md"))
+        .unwrap()
+        .read_to_string(&mut markdown)
+        .unwrap();
+    assert!(markdown.contains(&format!("Decision: {label}")));
+    if let Some(reason) = reason {
+        assert!(markdown.contains(reason));
     }
 }
 
