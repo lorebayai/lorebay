@@ -174,8 +174,7 @@ class Harness:
         command.append(f"--print={text}")
         return command
 
-    def _read_stream_with_timestamps(self, child):
-        timed_lines = []
+    def _read_stream_with_timestamps(self, child, timed_lines):
         stderr_chunks = []
 
         def drain_stdout():
@@ -198,7 +197,7 @@ class Harness:
             raise
         t_out.join(timeout=5)
         t_err.join(timeout=5)
-        return timed_lines, "".join(stderr_chunks)
+        return "".join(stderr_chunks)
 
     @staticmethod
     def _record_stream_hook_timing(timed_events):
@@ -245,12 +244,12 @@ class Harness:
         try:
             try:
                 if hook_timing and self.home["harness"] == "antigravity":
-                    timed_lines, stderr = self._read_stream_with_timestamps(child)
+                    stderr = self._read_stream_with_timestamps(child, timed_lines)
                     stdout = "".join(line for _, line in timed_lines)
                 else:
                     stdout, stderr = child.communicate(text if stdin_text else None, timeout=self.timeout)
             except (subprocess.TimeoutExpired, RunInterrupted):
-                if not timed_lines:
+                if not (hook_timing and self.home["harness"] == "antigravity"):
                     stop(child)
                     stdout, stderr = child.communicate(timeout=5)
                 raise
