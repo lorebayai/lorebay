@@ -600,6 +600,7 @@ export const inboxKnowledgeProposals = z.array(
     id: true,
     action: true,
     status: true,
+    target: true,
     proposed_title: true,
     decided_by: true,
     decided_at: true,
@@ -607,16 +608,17 @@ export const inboxKnowledgeProposals = z.array(
   }),
 );
 
-export function approvedSingleRemoval(row: {
+export function approvedRemovals(row: {
   state: string;
   proposals: readonly unknown[];
 }) {
-  if (row.state !== "resolved" || row.proposals.length !== 1) return;
+  if (row.state !== "resolved") return [];
   const parsed = inboxKnowledgeProposals.safeParse(row.proposals);
-  const proposal = parsed.success ? parsed.data[0] : undefined;
-  return proposal?.action === "delete" && proposal.status === "approved"
-    ? proposal
-    : undefined;
+  if (!parsed.success) return [];
+  return parsed.data.filter(
+    (proposal) =>
+      proposal.action === "delete" && proposal.status === "approved",
+  );
 }
 
 export const requestDetail = z.object({

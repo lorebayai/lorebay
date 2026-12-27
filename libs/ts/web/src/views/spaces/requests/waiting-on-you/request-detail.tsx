@@ -29,7 +29,6 @@ import { requestTargetHref } from "../request-target";
 import type { RequestReviewDecisions } from "./request-review";
 import { RequestRowHeld } from "@lorebay/ui/request-row";
 import { RequestPane, RequestRef, OutcomeLine } from "@lorebay/ui/request-pane";
-import { SheetBand } from "@lorebay/ui/sheet-band";
 import { UnsentWords } from "@lorebay/ui/unsent-words";
 import { WaitingHint } from "@lorebay/ui/waiting-card";
 import {
@@ -41,6 +40,7 @@ import {
   type RefObject,
 } from "react";
 import { useTranslations } from "#translator";
+import { ChangeToDecide } from "../../knowledge/review/change-to-decide";
 import { OwnAgentApprovalView } from "../own-agent-approval/own-agent-approval-view";
 import { ChangeActions, KnowledgeReview } from "./knowledge-review";
 import { emptyReason } from "./decision-reason";
@@ -563,6 +563,15 @@ export function RequestDetail({
               </li>
             ))}
           </ul>
+          {!request.review &&
+            !request.reviewError &&
+            !!request.removedKnowledge?.length && (
+              <RemovedKnowledgeEvidence
+                request={request}
+                navigation={navigation}
+                showHeading
+              />
+            )}
         </>
       ) : request.review || request.reviewError ? (
         <SelectedReview
@@ -574,11 +583,12 @@ export function RequestDetail({
           headShown
           sheet={{ why }}
         />
-      ) : request.removedKnowledge ? (
+      ) : request.removedKnowledge?.length ? (
         <RemovedKnowledgeEvidence
           request={request}
           navigation={navigation}
           why={why}
+          showHeading={request.removedKnowledge.length > 1}
         />
       ) : changes ? (
         <>
@@ -715,50 +725,89 @@ function RemovedKnowledgeEvidence({
   request,
   navigation,
   why,
+  showHeading = false,
 }: {
   request: Request;
   navigation: RouteNavigation;
-  why: ReactNode;
+  why?: ReactNode;
+  showHeading?: boolean;
 }) {
   const t = useTranslations();
   const base = useContext(FrameWebBase);
   const removed = request.removedKnowledge;
-  if (!removed) return null;
-  const href = requestTargetHref(base, navigation, request.target);
+  if (!removed?.length) return null;
   return (
     <>
-      <SheetBand>
-        <p className={css.evidence}>
-          {t("web.requests.resolved.removesEntry")}
-          {removed.rule && ` ${t("web.requests.resolved.stopsRule")}`}
-        </p>
-        {removed.body && (
-          <DiffView
-            path=""
-            title=""
-            entries={request.knowledgeEntries}
-            changes={[
-              { byline: null, body: { before: removed.body, after: "" } },
-            ]}
-            surface="embedded"
-            context={removed.rule ? "full" : "folded"}
-            header="legend"
-          />
-        )}
-        {href && (
-          <p className={css.evidence}>
-            <Link
-              href={href}
-              onClick={(event) => {
-                followRouteLink(event, href, navigation.onNavigate);
-              }}
-            >
-              {t("web.requests.resolved.viewHistory")}
-            </Link>
+      {removed.map((item, index) => {
+        const href = allowedRouteHref(
+          base,
+          navigation,
+          item.href,
+          ["knowledge", "request"],
+          { spaceId: request.target.spaceId },
+        );
+        const heading = showHeading && (
+          <p className={css.evidence} dir="auto">
+            {item.key && (
+              <>
+                <LtrValue>{item.key}</LtrValue>{" "}
+              </>
+            )}
+            {href ? (
+              <Link
+                href={href}
+                onClick={(event) => {
+                  followRouteLink(event, href, navigation.onNavigate);
+                }}
+              >
+                <bdi>{item.title}</bdi>
+              </Link>
+            ) : (
+              <bdi>{item.title}</bdi>
+            )}
           </p>
-        )}
-      </SheetBand>
-      {why}
+        );
+        return (
+          <ChangeToDecide
+            key={item.id}
+            sheet={{
+              heading: heading || undefined,
+              why: index === removed.length - 1 ? why : undefined,
+            }}
+            facts={{
+              rule: item.rule ? "stops" : undefined,
+              removes: true,
+            }}
+          >
+            {item.body && (
+              <DiffView
+                path=""
+                title=""
+                entries={request.knowledgeEntries}
+                changes={[
+                  { byline: null, body: { before: item.body, after: "" } },
+                ]}
+                surface="embedded"
+                context={item.rule ? "full" : "folded"}
+                header="legend"
+                headingLevel={2}
+              />
+            )}
+            {href && (
+              <p className={css.evidence}>
+                <Link
+                  href={href}
+                  onClick={(event) => {
+                    followRouteLink(event, href, navigation.onNavigate);
+                  }}
+                >
+                  {t("web.requests.resolved.viewHistory")}
+                </Link>
+              </p>
+            )}
+          </ChangeToDecide>
+        );
+      })}
     </>
   );
 }

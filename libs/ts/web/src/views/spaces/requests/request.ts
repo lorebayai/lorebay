@@ -132,10 +132,14 @@ export type Request = {
   alreadyHolds?: string;
   review?: DecisionReview;
   reviewError?: string;
-  removedKnowledge?: {
+  removedKnowledge?: readonly {
+    id: string;
+    key?: string;
+    title: string;
+    href?: string;
     rule?: boolean;
     body?: string;
-  };
+  }[];
   achievement?: {
     checks: readonly {
       key: string;
