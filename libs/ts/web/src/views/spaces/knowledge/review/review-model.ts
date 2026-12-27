@@ -113,6 +113,7 @@ export interface ReviewProposal {
     channel: string;
     sponsor: string;
     quote: string | null;
+    changeId?: string;
     takenBackBy?: string;
     notMe?: ReviewNotMeTarget;
   };

@@ -107,12 +107,15 @@ const isolate = (value: string) => `\u2068${value}\u2069`;
 function ApprovalRelay({
   relay,
   phone,
+  closingApproval = false,
   startNotMe,
 }: {
   relay: NonNullable<Proposal["approvalRelay"]>;
   phone: boolean;
+  closingApproval?: boolean;
   startNotMe?: StartReviewNotMe;
 }) {
+  const t = useTranslations();
   const words = useNotMeMessages();
   const [pending, setPending] = useState(false);
   const [failure, setFailure] = useState<string>();
@@ -121,6 +124,14 @@ function ApprovalRelay({
     <div className={css.outcomes}>
       <ProvenanceLine
         segments={[
+          ...(closingApproval
+            ? [
+                {
+                  kind: "text" as const,
+                  text: t("web.knowledgeReview.focusedReview.closingApproval"),
+                },
+              ]
+            : []),
           { kind: "channel", text: relay.channel },
           ...(relay.takenBackBy !== undefined
             ? [
@@ -1086,7 +1097,7 @@ export function FocusedReview({
     </CapabilityLine>
   );
   function changeFoot(change: Change) {
-    if (single && relay) {
+    if (relay && (single || proposal.approvalRelay?.changeId === change.id)) {
       return (
         <div className={css.outcomes}>
           <ReviewChangeActions change={change} {...actions} />
@@ -1344,6 +1355,7 @@ export function FocusedReview({
       <q>{proposal.rationale}</q>
     </p>
   ) : null;
+  const closingApproval = !single && !proposal.approvalRelay?.changeId;
   const relay = proposal.approvalRelay && (
     <ApprovalRelay
       key={viewStateKey(
@@ -1353,6 +1365,7 @@ export function FocusedReview({
       )}
       relay={proposal.approvalRelay}
       phone={phone}
+      closingApproval={closingApproval}
       startNotMe={onNotMe}
     />
   );
@@ -1368,7 +1381,7 @@ export function FocusedReview({
       </Heading>
       {pending.length === 0 && <p>{single ? entryTitle : proposal.title}</p>}
       {secondLine(single ? first : undefined)}
-      {!single && relay}
+      {closingApproval && relay}
       {notices}
       {outcome && <OutcomeLine outcome={outcome} />}
       {!single && rationale}
@@ -1617,7 +1630,6 @@ export function FocusedReview({
           </Heading>
           {reviewComplete && <p>{title}</p>}
           {secondLine(phoneChange)}
-          {!single && relay}
           {notices}
           {outcome && <OutcomeLine outcome={outcome} />}
           {reviewComplete && commentsLauncher}

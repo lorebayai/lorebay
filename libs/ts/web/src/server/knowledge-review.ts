@@ -262,15 +262,22 @@ function mapDecision(
 
 function approvalRelay(
   t: Translate,
-  resolution: SpaceRequestDetail["resolution"],
+  { resolution, proposals }: SpaceRequestDetail,
 ): ReviewProposal["approvalRelay"] {
   if (resolution?.decision !== "approve_knowledge" || !resolution.relay)
     return undefined;
   const target = resolution.not_me;
+  const matching = proposals.filter(
+    (proposal) =>
+      proposal.status === "approved" &&
+      target?.operation === "not_me_knowledge" &&
+      proposal.target.id === target.entry.id,
+  );
   return {
     channel: channelWords(t, resolution),
     sponsor: resolution.relay.sponsor.name,
     quote: resolution.relay.quote,
+    changeId: matching.length === 1 ? matching[0]?.id : undefined,
     takenBackBy: target?.state === "voided" ? target.voided_by.name : undefined,
     notMe:
       target?.state === "available" &&
@@ -873,7 +880,7 @@ export async function readKnowledgeReviewData({
         ? { adminDecides: true }
         : {}),
       changes,
-      approvalRelay: approvalRelay(t, req.resolution),
+      approvalRelay: approvalRelay(t, req),
       ...(condition ? { condition } : {}),
       ...(withdrawal ? { withdrawal } : {}),
     };
