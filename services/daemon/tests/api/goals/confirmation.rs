@@ -128,6 +128,62 @@ async fn answering_achievement_after_surface_turns_on_clears_goal_wait() {
 }
 
 #[tokio::test]
+async fn goal_step_up_replays_after_confirmation() {
+    let (server, person, agent) = setup_on(without_achievement_requests().await).await;
+    claim_pass(&server, &person, &agent).await;
+    body(
+        request(&server, &person, Method::POST, GOALS, input()).await,
+        StatusCode::CREATED,
+    )
+    .await;
+    let goal = list_page(&server, &person, &format!("{GOALS}/G-1"), &[]).await;
+    let web = create_session_with_link(&server, Some(link_token(&goal["short_link"]))).await;
+    let key = Uuid::now_v7().to_string();
+    let input = json!({"space":"team","goal":"G-1","decision":"confirm"});
+    let path = "/v1/namespaces/team/step-ups";
+    let headers = ("127.0.0.1", Some(key.as_str()), None);
+    let proof = body(
+        web_post_with(&server, &web, path, headers, input.clone()).await,
+        StatusCode::CREATED,
+    )
+    .await;
+    let confirmed = body(
+        web_post_with(
+            &server,
+            &web,
+            &format!("{GOALS}/G-1/confirm"),
+            ("127.0.0.1", None, Some("step-up")),
+            json!({"revision":goal["revision"],"passes":["C-1"],"confirm":true}),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(confirmed["state"], "achieved");
+    let replayed = body(
+        web_post_with(&server, &web, path, headers, input.clone()).await,
+        StatusCode::CREATED,
+    )
+    .await;
+    assert_eq!(replayed["id"], proof["id"]);
+    let mut changed = input.clone();
+    changed["goal"] = json!("G-2");
+    assert_problem(
+        web_post_with(&server, &web, path, headers, changed).await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "idempotency.key_reused",
+    )
+    .await;
+    assert_problem(
+        web_post_with(&server, &web, path, ("127.0.0.1", None, None), input).await,
+        StatusCode::NOT_FOUND,
+        "not_found.generic",
+    )
+    .await;
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn owner_confirms_on_the_goal_link_without_a_request() {
     let (server, person, agent) = setup_on(without_achievement_requests().await).await;
     let (findings, pass) = claim_pass(&server, &person, &agent).await;

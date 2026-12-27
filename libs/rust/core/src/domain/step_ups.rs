@@ -290,13 +290,13 @@ where
     .map_err(Into::into)
 }
 
-/// Resolves an owner's goal-bound step-up before the Host verifies a fresh sign-in.
+/// Returns current eligibility separately so Hosts can replay a recorded proof first.
 pub async fn read_goal_step_up_target(
     state: &LibraryState,
     caller: &Caller,
     space: &str,
     goal: &str,
-) -> Result<Uuid, PersonRequestError> {
+) -> Result<(Uuid, bool), PersonRequestError> {
     state
         .run_read(
             caller,
@@ -316,8 +316,8 @@ pub async fn read_goal_step_up_target(
                     .by_space_and_number(authorized.space.id, goal)
                     .await?
                     .ok_or(PersonRequestError::NotFound)?;
-                require_goal_step_up(state.settings(), caller, &row)?;
-                Ok(row.id)
+                let eligible = require_goal_step_up(state.settings(), caller, &row).is_ok();
+                Ok((row.id, eligible))
             },
         )
         .await

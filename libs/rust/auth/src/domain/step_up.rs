@@ -301,8 +301,11 @@ async fn prepare_step_up_call(
     } else {
         None
     };
-    let request_id = if let Some(request) = &resolved {
-        Uuid::parse_str(&request.details.id).map_err(anyhow::Error::from)?
+    let (request_id, eligible) = if let Some(request) = &resolved {
+        (
+            Uuid::parse_str(&request.details.id).map_err(anyhow::Error::from)?,
+            true,
+        )
     } else {
         lorebay_core::read_goal_step_up_target(
             &state.library,
@@ -325,6 +328,9 @@ async fn prepare_step_up_call(
                 .await?
                 .ok_or(StepUpError::NotFound)?;
         return Ok(PreparedStepUpCall::Replay(step_up));
+    }
+    if !eligible {
+        return Err(StepUpError::NotFound);
     }
     if let Some(resolved) = &resolved {
         check_step_up_target(state.library.settings(), resolved, target)?;
