@@ -5,9 +5,9 @@ use futures_util::{FutureExt, future::BoxFuture};
 use lorebay_core::{
     ApprovalValue, CallTarget, Caller, CallerError, ControlOperation, ControlRequest, OrgRole,
     OwnSubject, Person, PersonError, PersonRequestEntry, PersonRequestError, Refusal, RefusalKind,
-    ResolveAsk, ResolvedAsk, RoleChange, TenantError, TextSanitizer, Verdict, Write, WriteOperation,
-    active_person_by_username, lock_person_control_change, namespace_name, person_by_id,
-    resolve_tenant,
+    ResolveAsk, ResolvedAsk, RoleChange, TenantError, TextSanitizer, Verdict, Write,
+    WriteOperation, active_person_by_username, lock_person_control_change, namespace_name,
+    person_by_id, resolve_tenant,
 };
 use lorebay_http::present;
 use lorebay_messages::Message;

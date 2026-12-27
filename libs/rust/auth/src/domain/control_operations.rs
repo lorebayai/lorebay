@@ -526,7 +526,9 @@ async fn read_sign_in(
         .filter(|row| row.tenant_id == tenant))
 }
 
-pub(super) fn stored<T: DeserializeOwned>(request: &ControlRequest) -> Result<T, PersonRequestError> {
+pub(super) fn stored<T: DeserializeOwned>(
+    request: &ControlRequest,
+) -> Result<T, PersonRequestError> {
     serde_json::from_value(request.arguments.clone().unwrap_or_default())
         .map_err(|error| anyhow::Error::from(error).into())
 }
