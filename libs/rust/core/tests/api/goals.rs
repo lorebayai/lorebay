@@ -14,10 +14,12 @@ mod verifying;
 
 use lorebay_core::{
     Caller, Goal, GoalCheckKind, GoalDirection, GoalError, GoalQuery, GoalState, InboxRecordFact,
-    InboxRecordRef, NewGoal, NewGoalBudget, NewGoalCheck, NewGoalGate, NewGoalTarget, PageOptions,
+    InboxRecordRef, NewGoal, NewGoalBudget, NewGoalCheck, NewGoalGate, NewGoalTarget,
+    NotificationObjectKind, NotificationReadCandidate, NotificationReadDecision, PageOptions,
     RemovalConfirmation, SpaceRole, SpaceRoleCapInput, TenantKind, add_space_member, archive_space,
     change_space_role_cap, get_goal, inbox_scope, list_goals, list_namespace_goals,
-    read_inbox_record, remove_person, remove_space_member, restore_space, set_goal,
+    read_inbox_record, read_notifications_in, remove_person, remove_space_member, restore_space,
+    set_goal,
 };
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, LockType, Query};
 use sea_orm::{ConnectionTrait, TransactionTrait};
@@ -591,6 +593,57 @@ async fn read_goal_inbox_fact(
         })
         .await
         .unwrap()
+}
+
+#[tokio::test]
+async fn read_notifications_denies_foreign_organization_goals() {
+    databases(async |f| {
+        f.space().await;
+        let own = set(f, &f.person, SPACE, input()).await.unwrap();
+        let other = other_tenant(f).await;
+        let foreign = set(f, &other, SPACE, input()).await.unwrap();
+
+        let cand = |goal_id| {
+            NotificationReadCandidate::builder()
+                .id(uuid::Uuid::now_v7())
+                .agent_id(None)
+                .event_id(None)
+                .kind(NotificationObjectKind::Notice)
+                .refs(vec![("goal".into(), goal_id)])
+                .space_id(Some(own.space.id))
+                .type_key("goals.changed")
+                .build()
+        };
+        let (own_cand, missing_cand, foreign_cand) =
+            (cand(own.id), cand(uuid::Uuid::now_v7()), cand(foreign.id));
+        let candidates = [own_cand.clone(), missing_cand.clone(), foreign_cand.clone()];
+        let mut decisions = read_notifications_in(
+            &f.database,
+            Some(uid(&f.person.tenant_id)),
+            Some(uid(&f.person.person_id)),
+            &candidates,
+        )
+        .await
+        .unwrap();
+
+        match decisions.remove(&own_cand.id).unwrap() {
+            NotificationReadDecision::Ready { names, .. } => {
+                assert_eq!(names.get(&own.id).map(String::as_str), Some("Launch plan"));
+            }
+            NotificationReadDecision::Denied => {
+                panic!("expected own goal notification to be ready")
+            }
+        }
+        assert_eq!(
+            decisions.remove(&missing_cand.id),
+            Some(NotificationReadDecision::Denied)
+        );
+        assert_eq!(
+            decisions.remove(&foreign_cand.id),
+            Some(NotificationReadDecision::Denied)
+        );
+    })
+    .await;
 }
 
 async fn make_space(f: &Fixture, slug: &str) -> lorebay_core::Space {
