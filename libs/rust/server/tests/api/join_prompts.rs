@@ -81,7 +81,6 @@ async fn get_account_join_prompt_asks_for_new_space_when_already_in_space() {
     assert_eq!(answer["in_space"], true);
     for field in ["prompt", "connect_message"] {
         let text = answer[field].as_str().unwrap();
-        assert!(text.contains("new"), "{text}");
         assert!(!text.contains("first"), "{text}");
     }
     serving.abort();

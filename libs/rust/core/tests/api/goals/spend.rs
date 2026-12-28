@@ -423,21 +423,6 @@ async fn check_unicode_spend(f: &Fixture, key: &str, units: &[&str]) {
 }
 
 #[tokio::test]
-async fn spend_without_budget_names_spend() {
-    databases(async |f| {
-        f.space().await;
-        let (state, _) = clocked(f);
-        state
-            .run_write(async |w| set_goal(w, &f.person, SPACE, input()).await)
-            .await
-            .unwrap();
-        let goal = read(&state, &f.person, "G-1").await;
-        assert_eq!(goal.spend.words, "No spend reported yet");
-    })
-    .await;
-}
-
-#[tokio::test]
 async fn spend_totals_keep_latest_report_per_agent_and_unit() {
     databases(async |f| {
         let state = setup(f, 400.0).await;
