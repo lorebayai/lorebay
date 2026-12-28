@@ -591,7 +591,9 @@ function FileDetailView({
         mayReportLink={false}
         showVersions={!file.link}
         canCompare={false}
+        namespaceId={namespaceId}
         viewer={reader}
+        viewerId={reader}
         allFilesHref={inPanel ? undefined : allFilesHref}
         tasksHref={inPanel ? undefined : tasksHref}
         pinFor={(target) => {

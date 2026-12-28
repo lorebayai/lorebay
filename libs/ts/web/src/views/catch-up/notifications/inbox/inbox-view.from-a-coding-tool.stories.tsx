@@ -13,6 +13,7 @@ import {
   sharedFrame,
 } from "../../../../sample/frame";
 import { mountedStoryFrame } from "../../../../sample/frame-search";
+import { readToEnd } from "../../../../sample/story-read-first";
 import {
   ownAgentApprove,
   type OwnAgentCase,
@@ -251,7 +252,9 @@ async function checkApprove(
   label: string,
   title: string,
 ) {
-  const button = canvas.getByRole("button", { name: `${label}: ${title}` });
+  const name = `${label}: ${title}`;
+  if (!canvas.queryByRole("button", { name })) await readToEnd(canvas);
+  const button = await canvas.findByRole("button", { name });
   await expect(within(button).getByText(label, { exact: true })).toBeVisible();
   return button;
 }
