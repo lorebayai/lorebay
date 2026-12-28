@@ -15,7 +15,10 @@ import {
 } from "../flows";
 import { InboxPage } from "../pages/inbox";
 
-test("web/catch-up/inbox: held rows show as held with Undo after reload", async ({
+const undoButton = (row: Locator) =>
+  row.getByRole("button", { name: /^Undo\b/u });
+
+test("web/catch-up/inbox: held rows stay held across reload and selection changes, and beaten picks yield", async ({
   target,
   discovery,
   page,
@@ -38,10 +41,9 @@ test("web/catch-up/inbox: held rows show as held with Undo after reload", async 
   const relay = await connect(org, person, "Relay");
   await joinSpace(session, scout, space, "Scout");
   await joinSpace(session, relay, space, "Relay");
-  const spaces = toolRecord<{ items: readonly { caller_person_id: string }[] }>(
+  const me = toolRecord<{ items: readonly { caller_person_id: string }[] }>(
     await scout.call("list_spaces", {}),
-  );
-  const me = spaces.items[0]?.caller_person_id;
+  ).items[0]?.caller_person_id;
   const ask = async (question: string) =>
     toolRecord<{ id: string; key: string }>(
       await toolWrite(scout, "ask_question", {
@@ -55,79 +57,96 @@ test("web/catch-up/inbox: held rows show as held with Undo after reload", async 
         wait: false,
       }),
     );
-  await ask("Should Scout ship the release?");
+  const optionsOf = async (key: string) =>
+    cliRecord<{ words: { options: readonly { id: string; label: string }[] } }>(
+      await session.cli.run("request", "show", key, "--space", space.slug),
+    ).words.options;
+  const first = await ask("Should Scout ship the release?");
   const second = await ask("Should Scout update the changelog?");
-  const shownSecond = cliRecord<{
-    words: { options: readonly { id: string }[] };
-  }>(
-    await session.cli.run("request", "show", second.key, "--space", space.slug),
-  );
+  const secondOpts = await optionsOf(second.key);
   await toolWrite(relay, "answer_request", {
     request_id: second.id,
-    option: shownSecond.words.options[0]?.id,
+    option: secondOpts[0]?.id,
     quote: "Ship it.",
   });
 
   const inbox = new InboxPage(tab, web);
   const pane = tab.getByLabel("Selected record");
-  const undoButton = (row: Locator) =>
-    row.getByRole("button", { name: /^Undo\b/u });
 
-  await test.step("a held pick shows as answered with Undo in All after reload", async () => {
-    await inbox.open(org.slug);
+  await test.step("switching selection keeps a newly accepted Not me hold and Undo", async () => {
+    await inbox.open(org.slug, "waiting");
+    const resolvedToggle = tab.getByRole("button", { name: /^Resolved/u });
+    if ((await resolvedToggle.getAttribute("aria-expanded")) !== "true")
+      await resolvedToggle.click();
+    const resolvedRow = tab
+      .locator("[data-queue-row]")
+      .filter({ hasText: "Should Scout update the changelog?" })
+      .first()
+      .locator("..");
+    await resolvedRow.locator("[data-queue-row]").click();
+    await pane.getByRole("button", { name: "Not me", exact: true }).click();
+    await expect(
+      pane.getByRole("button", { name: "Undo", exact: true }),
+    ).toBeVisible();
+    // Immediately select the other row before the list refresh completes.
+    await inbox.select("Should Scout ship the release?");
+    await expect(resolvedRow).toContainText("Taken back");
+    await expect(undoButton(resolvedRow)).toBeVisible();
+    await undoButton(resolvedRow).click();
+    await expect(undoButton(resolvedRow)).toBeHidden();
+    await expect(resolvedRow).toContainText("Ship it");
+  });
+
+  await test.step("a reloaded relay notification in All keeps Taken back and Undo", async () => {
+    await inbox.open(org.slug, "all");
+    const noticeRow = tab
+      .locator("li")
+      .filter({ hasText: "recorded your answer" })
+      .first();
+    await noticeRow.locator("[data-all-row]").click();
+    await pane.getByRole("button", { name: "Not me", exact: true }).click();
+    await expect(
+      pane.getByRole("button", { name: "Undo", exact: true }),
+    ).toBeVisible();
+    await inbox.open(org.slug, "all");
+    // Ensure a different row is selected in All so the notice row is unselected.
+    await tab
+      .locator("li")
+      .filter({ hasText: "Should Scout update the changelog?" })
+      .first()
+      .locator("[data-all-row]")
+      .click();
+    await expect(noticeRow).toContainText("Taken back");
+    await expect(undoButton(noticeRow)).toBeVisible();
+    await undoButton(noticeRow).click();
+    await expect(undoButton(noticeRow)).toBeHidden();
+    await expect(noticeRow).toContainText("recorded your answer");
+  });
+
+  await test.step("a beaten pick does not replace the winning relay answer while offline", async () => {
+    await tab.clock.install();
+    await inbox.open(org.slug, "waiting");
     await inbox.select("Should Scout ship the release?");
     await pane.getByRole("button", { name: /Ship it/u }).click();
     await expect(
       pane.getByRole("button", { name: "Undo", exact: true }),
     ).toBeVisible();
-    await inbox.open(org.slug, "all");
+    const firstOpts = await optionsOf(first.key);
+    await toolWrite(relay, "answer_request", {
+      request_id: first.id,
+      option: firstOpts[1]?.id,
+      quote: "Hold it.",
+    });
+    await tab.getByRole("tab", { name: "All", exact: true }).click();
     const pickRow = tab
       .locator("li")
       .filter({ hasText: "Should Scout ship the release?" })
       .first();
-    await expect(pickRow).toContainText("Ship it");
-    await expect(undoButton(pickRow)).toBeVisible();
-  });
-
-  await test.step("a held Not me shows as Taken back with Undo without selecting it", async () => {
-    await inbox.open(org.slug, "all");
-    await inbox.select("Should Scout update the changelog?");
-    await pane.getByRole("button", { name: "Not me", exact: true }).click();
-    await expect(
-      pane.getByRole("button", { name: "Undo", exact: true }),
-    ).toBeVisible();
-    await inbox.open(org.slug, "waiting");
-    const resolvedToggle = tab.getByRole("button", { name: /^Resolved/u });
-    if (await resolvedToggle.isVisible()) {
-      const expanded = await resolvedToggle.getAttribute("aria-expanded");
-      if (expanded !== "true") await resolvedToggle.click();
-    }
-    const waitingNotMeRow = tab
-      .locator("[data-queue-row]")
-      .filter({ hasText: "Should Scout update the changelog?" })
-      .first()
-      .locator("..");
-    await expect(waitingNotMeRow).toContainText("Taken back");
-    await expect(undoButton(waitingNotMeRow)).toBeVisible();
-    await undoButton(waitingNotMeRow).click();
-    await expect(undoButton(waitingNotMeRow)).toBeHidden();
-  });
-
-  await test.step("a held Not me shows as Taken back with Undo in All after reload", async () => {
-    await inbox.open(org.slug, "all");
-    await inbox.select("Should Scout update the changelog?");
-    await pane.getByRole("button", { name: "Not me", exact: true }).click();
-    await expect(
-      pane.getByRole("button", { name: "Undo", exact: true }),
-    ).toBeVisible();
-    await inbox.open(org.slug, "all");
-    const allNotMeRow = tab
-      .locator("li")
-      .filter({ hasText: "Should Scout update the changelog?" })
-      .first();
-    await expect(allNotMeRow).toContainText("Taken back");
-    await expect(undoButton(allNotMeRow)).toBeVisible();
-    await undoButton(allNotMeRow).click();
-    await expect(undoButton(allNotMeRow)).toBeHidden();
+    await expect(pickRow).toContainText("Hold it");
+    await tab.context().setOffline(true);
+    await tab.clock.fastForward(15_000);
+    await expect(pickRow).toContainText("Hold it");
+    await expect(pickRow).not.toContainText("Ship it");
+    await tab.context().setOffline(false);
   });
 });

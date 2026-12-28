@@ -494,7 +494,7 @@ export function ActivityRow({
           {t("web.catchUp.inbox.undo")}
         </Button>
       )}
-      {mark && item.updateId && !isOpenRequest(item) && (
+      {mark && item.updateId && !isOpenRequest(item) && !undo && (
         <IconButton
           icon={unread ? MailOpen : BellRing}
           label={
