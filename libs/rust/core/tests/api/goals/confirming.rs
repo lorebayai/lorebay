@@ -182,6 +182,32 @@ async fn assert_waits_on_owner(f: &Fixture, t: &Team) {
 }
 
 #[tokio::test]
+async fn achievement_opened_by_owner_says_waiting_on_owner() {
+    databases(async |f| {
+        let t = team(f).await;
+        let harbor = f.agent_named(&f.person, "Harbor").await;
+        f.join_agent(&harbor, SPACE).await;
+        lorebay_core::deliver_ordinary_arrivals(&t.state, &harbor)
+            .await
+            .unwrap();
+        start(f, &t, vec![pass_fail("The release is usable")]).await;
+        record(&t, &f.person, "C-1", pass()).await;
+        let items = lorebay_core::list_arrivals(&t.state, &harbor, None)
+            .await
+            .unwrap()
+            .items;
+        let request = items
+            .iter()
+            .find(|item| item.kind == "request")
+            .expect("achievement arrival");
+        let words = request.words.as_deref().unwrap_or_default();
+        assert!(words.contains("waiting on alice"), "{words}");
+        assert!(!words.contains("asked by alice"), "{words}");
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn confirm_goal_achieves_goal_and_ends_its_work() {
     databases(async |f| {
         let t = waiting(f).await;

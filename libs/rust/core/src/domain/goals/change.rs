@@ -12,7 +12,7 @@ use super::health;
 use super::input::{
     clean, clean_changed, deciding_person, invalid, validate_check, validate_terms,
 };
-use super::pursuit::{latest_row, queue_pursuer_notice};
+use super::pursuit::{latest_row, queue_goal_agent_notices, queue_pursuer_notice};
 use super::read::render;
 use super::write::{enum_text, quoted};
 use super::{
@@ -779,10 +779,19 @@ async fn save_version(
         &open,
         Some(updated.terms_version),
     )?;
-    if let Some(pursuit) = latest.as_ref().filter(|pursuit| pursuit.ended_at.is_none()) {
+    let active_pursuit = latest.as_ref().filter(|pursuit| pursuit.ended_at.is_none());
+    if let Some(pursuit) = active_pursuit {
         let version = Some(updated.terms_version);
         queue_pursuer_notice(write, caller, "goal_changed", (pursuit, version), now)?;
     }
+    queue_goal_agent_notices(
+        write,
+        caller,
+        &updated,
+        active_pursuit.map(|pursuit| pursuit.agent_id),
+        (updated.terms_version, now),
+    )
+    .await?;
     write.record_metadata(
         operation,
         &caller.tenant_id,

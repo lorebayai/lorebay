@@ -20,7 +20,7 @@ use crate::operation::{ArrivalRoute, OperationHandle};
 use crate::repository::{
     AckSessionKey, AgentApprovalRepository, AgentArrivalRepository, GoalCheckRepository,
     GoalFindingRepository, GoalPlanRepository, GoalPursuitRepository, GoalRepository,
-    KnowledgeProposalRepository, MemberRepository, PersonRequestRepository,
+    GoalTermsRepository, KnowledgeProposalRepository, MemberRepository, PersonRequestRepository,
     RequestAssignmentRepository, RequestHoldRepository, RequestRelayRepository,
     SpaceSlugRepository, TaskRepository, TaskResultRepository, TaskVerdictRepository,
     WaitingAccess, WaitingRequestRepository, unique_uuids,
@@ -495,27 +495,33 @@ pub(super) fn queue_withdrawal(
     write.queue_arrival(row.tenant_id, item);
 }
 
-/// Tells a request's asking agent that a relayed decision on it was taken back, also where that
-/// agent's own write took it back.
+/// Tells a request's asking agent and the relaying agent that a relayed decision on it was taken
+/// back, also where an agent's own write took it back.
 pub(super) fn queue_taken_back(
     write: &mut Write<'_>,
     row: &space_person_request::Model,
-    decision: Uuid,
+    (decision, relay_agent): (Uuid, Uuid),
     actor: Uuid,
     at: DateTimeWithTimeZone,
 ) {
-    let Some(agent) = row.requester_agent_id else {
-        return;
-    };
-    let target = (row.space_id, agent);
+    let mut recipients = Vec::new();
+    if let Some(agent) = row.requester_agent_id {
+        recipients.push(agent);
+    }
+    if !recipients.contains(&relay_agent) {
+        recipients.push(relay_agent);
+    }
     let task = row.from_task_id.filter(|_| row.take_option_id.is_none());
-    let source = (row.id, task);
-    let answer = NewArrival::answer(target, source, Some(decision), Some(actor), at);
-    let item = NewArrival {
-        kind: "not_me",
-        ..answer
-    };
-    write.queue_arrival(row.tenant_id, item);
+    for agent in recipients {
+        let target = (row.space_id, agent);
+        let source = (row.id, task);
+        let answer = NewArrival::answer(target, source, Some(decision), Some(actor), at);
+        let item = NewArrival {
+            kind: "not_me",
+            ..answer
+        };
+        write.queue_arrival(row.tenant_id, item);
+    }
 }
 
 /// Lists arrivals strictly after `seen` (or the session's stored watermark) without advancing the watermark past returned items.
@@ -696,6 +702,7 @@ struct LoadedLookups {
     space_slugs: HashMap<Uuid, String>,
     tasks: HashMap<Uuid, space_task::Model>,
     goals: HashMap<Uuid, space_goal::Model>,
+    reopened_versions: HashSet<(Uuid, i64)>,
     plans: HashMap<Uuid, space_goal_plan::Model>,
     pursuits: HashMap<Uuid, space_goal_pursuit::Model>,
     flips: HashMap<Uuid, FlippedCheck>,
@@ -1192,6 +1199,7 @@ async fn load_lookups(
     let plans = load_plans(tx, rows).await?;
     let flips = load_flips((tx, state), caller, rows).await?;
     let goals = load_goals(tx, rows, &requests, (&pursuits, &flips, &plans)).await?;
+    let reopened_versions = load_reopened_versions(tx, rows, (&pursuits, &goals)).await?;
     let assignments = load_latest_assignments(tx, rows, &requests).await?;
     let mut proposals = load_proposals_by_request(tx, rows, &requests).await?;
     let duplicates = load_duplicate_entries(state, tx, caller, &proposals).await?;
@@ -1217,6 +1225,7 @@ async fn load_lookups(
         space_slugs,
         tasks,
         goals,
+        reopened_versions,
         plans,
         pursuits,
         flips,
@@ -1366,8 +1375,54 @@ fn notice_goal_id(
     match row.task_id {
         Some(_) => row.source_id,
         None if row.kind == CHECK_FLIPPED => Some(flips.get(&row.source_id?)?.finding.goal_id),
-        None => Some(pursuits.get(&row.source_id?)?.goal_id),
+        None => {
+            let id = row.source_id?;
+            pursuits
+                .get(&id)
+                .map_or(Some(id), |pursuit| Some(pursuit.goal_id))
+        }
     }
+}
+
+async fn load_reopened_versions(
+    tx: &DatabaseTransaction,
+    rows: &[agent_arrival::Model],
+    (pursuits, goals): (
+        &HashMap<Uuid, space_goal_pursuit::Model>,
+        &HashMap<Uuid, space_goal::Model>,
+    ),
+) -> Result<HashSet<(Uuid, i64)>, DbErr> {
+    let pairs: Vec<(Uuid, i64)> = rows
+        .iter()
+        .filter(|row| row.kind == "goal_changed")
+        .filter_map(|row| {
+            let source = row.source_id?;
+            let goal_id = match row.task_id {
+                Some(_) => source,
+                None => pursuits
+                    .get(&source)
+                    .map_or(source, |pursuit| pursuit.goal_id),
+            };
+            let version = row
+                .version
+                .or_else(|| Some(goals.get(&goal_id)?.terms_version))?;
+            Some((goal_id, version))
+        })
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    if pairs.is_empty() {
+        return Ok(HashSet::new());
+    }
+    Ok(GoalTermsRepository::builder()
+        .connection(tx)
+        .build()
+        .current_for(&pairs)
+        .await?
+        .into_iter()
+        .filter(|terms| terms.reopened_from_achieved)
+        .map(|terms| (terms.goal_id, terms.version))
+        .collect())
 }
 
 async fn load_goals(
@@ -2010,6 +2065,7 @@ fn assemble_items(
         space_slugs: &lookups.space_slugs,
         tasks: &lookups.tasks,
         goals: &lookups.goals,
+        reopened_versions: &lookups.reopened_versions,
         plans: &lookups.plans,
         pursuits: &lookups.pursuits,
         flips: &lookups.flips,

@@ -9,7 +9,9 @@ use uuid::Uuid;
 use super::change::{draft, goal_key, lock_owned_goal, next_version, require_state};
 use super::confirmation::{self, Touched};
 use super::health;
-use super::pursuit::{end_pursuits, pursuer_name, queue_pursuer_notice};
+use super::pursuit::{
+    end_pursuits, latest_row, pursuer_name, queue_goal_agent_notices, queue_pursuer_notice,
+};
 use super::read::render;
 use super::words::{
     goal_achieved_reason, goal_dropped_reason, goal_returned_reason, queue_goal_task_notices,
@@ -492,6 +494,19 @@ pub async fn reopen_goal(
         .build()
         .update(active)
         .await?;
+    let latest = latest_row(write, row.id).await?;
+    if let Some(pursuit) = latest.as_ref() {
+        let version = Some(updated.terms_version);
+        queue_pursuer_notice(write, caller, "goal_changed", (pursuit, version), now)?;
+    }
+    queue_goal_agent_notices(
+        write,
+        caller,
+        &updated,
+        latest.as_ref().map(|pursuit| pursuit.agent_id),
+        (updated.terms_version, now),
+    )
+    .await?;
     write.record_metadata(
         WriteOperation::ReopenGoal,
         &caller.tenant_id,

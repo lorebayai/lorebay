@@ -1181,6 +1181,7 @@ pub(super) async fn record_void(
     (relay, at): (relay::Model, i64),
 ) -> Result<(), PersonRequestError> {
     let decision = relay.id;
+    let relay_agent = relay.agent_id;
     let actor = require_stored_id(caller.person_id())?;
     RequestRelayRepository::builder()
         .connection(write.transaction())
@@ -1193,7 +1194,13 @@ pub(super) async fn record_void(
         &caller.tenant_id,
         void_fact(before, parent, decision),
     );
-    queue_taken_back(write, parent, decision, actor, stored_time(at)?);
+    queue_taken_back(
+        write,
+        parent,
+        (decision, relay_agent),
+        actor,
+        stored_time(at)?,
+    );
     Ok(())
 }
 
@@ -1239,7 +1246,12 @@ pub(super) async fn settle_void(
         )
         .await?
         .ok_or_else(|| anyhow::anyhow!("Held Not me has no relay"))?;
-    let (decision, holder, at) = (relay.id, hold.holder_person_id, deadline.timestamp_millis());
+    let (decision, relay_agent, holder, at) = (
+        relay.id,
+        relay.agent_id,
+        hold.holder_person_id,
+        deadline.timestamp_millis(),
+    );
     let before = row.clone();
     let knowledge = relay.operation == "decline_knowledge";
     // Reopening clears the decision time used to detect a gap between blockers.
@@ -1274,7 +1286,13 @@ pub(super) async fn settle_void(
         deadline,
         void_fact(&before, &parent, decision),
     );
-    queue_taken_back(write, &parent, decision, holder, deadline.fixed_offset());
+    queue_taken_back(
+        write,
+        &parent,
+        (decision, relay_agent),
+        holder,
+        deadline.fixed_offset(),
+    );
     queue_offer_void_withdrawal(write, &parent, at)?;
     // A Knowledge batch blocks no task.
     if !knowledge {

@@ -4,8 +4,8 @@ use lorebay_core::{
     LibraryState, NewCheckpoint, NewGoalGate, NewGoalUpdate, OfferTask, Position, ProposedGoal,
     TaskChanges, TaskFlagKind, TaskGoalChange, TaskState, add_checkpoint, add_goal_update,
     approve_goal, change_goal, change_goal_gates, change_task, claim_task, decline_goal,
-    deliver_ordinary_arrivals, drop_goal, get_goal, offer_task, propose_goal, pursue_goal,
-    read_events, read_person_request, read_task, reopen_goal,
+    deliver_ordinary_arrivals, drop_goal, get_goal, list_arrivals, offer_task, propose_goal,
+    pursue_goal, read_events, read_person_request, read_task, reopen_goal,
 };
 use serde_json::json;
 
@@ -189,10 +189,14 @@ async fn declined_goal_returns_to_proposed_when_taken_back() {
             .run_write(async |w| decline_goal(w, &r.juno, at(&goal.key), input).await)
             .await
             .unwrap();
+        assert_eq!(declined.health.reason, "Declined");
         let key = &goal.proposed.as_ref().unwrap().request.key;
         let decision = relayed_decision(&r, key).await;
+        deliver_ordinary_arrivals(&r.state, &r.juno).await.unwrap();
         let preview = super::confirming::confirm_not_me(&r, key, decision).await;
         assert_eq!(preview, vec![format!("Returns {} to Proposed.", goal.key)]);
+        let juno_arrivals = list_arrivals(&r.state, &r.juno, None).await.unwrap().items;
+        assert!(juno_arrivals.iter().any(|item| item.kind == "not_me"));
         let read = get_goal(&r.state, &r.sam, SPACE, &goal.key, None)
             .await
             .unwrap();

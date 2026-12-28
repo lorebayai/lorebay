@@ -819,3 +819,102 @@ async fn release_answers_bare_agent_name_to_another_persons_cli() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn changing_terms_and_reopening_tell_verifiers_and_last_pursuer() {
+    databases(async |f| {
+        let (_, quill) = sam_and_quill(f).await;
+        let (state, clock) = clocked(f);
+        let checker = f.agent_named(&f.person, "Verifier").await;
+        f.join_agent(&checker, SPACE).await;
+        assert!(arrivals_in(&state, &checker).await.is_empty());
+        pursue(&state, &quill, "G-1").await.unwrap();
+        state
+            .run_write(async |w| lorebay_core::join_goal(w, &checker, at("G-1")).await)
+            .await
+            .unwrap();
+        let changes = GoalChanges {
+            version: 1,
+            title: Some("Updated launch".into()),
+            ..GoalChanges::default()
+        };
+        state
+            .run_write(async |w| change_goal(w, &f.person, SPACE, "G-1", changes).await)
+            .await
+            .unwrap();
+        assert!(
+            arrivals_in(&state, &checker)
+                .await
+                .iter()
+                .any(|(k, words)| {
+                    k == "goal_changed" && words.contains("G-1 is at terms v2 now")
+                })
+        );
+        let pass = lorebay_core::NewFinding {
+            verdict: Some(lorebay_core::GoalVerdict::Pass),
+            evidence: Some("https://ci.example.com/1".into()),
+            wording_version: Some(2),
+            ..Default::default()
+        };
+        state
+            .run_write(async |w| {
+                lorebay_core::add_finding(w, &checker, at("G-1"), "C-1", pass).await
+            })
+            .await
+            .unwrap();
+        let preview = state
+            .run_write(async |w| {
+                lorebay_core::confirm_goal(
+                    w,
+                    &f.person,
+                    at("G-1"),
+                    lorebay_core::GoalConfirm::default(),
+                )
+                .await
+            })
+            .await
+            .unwrap_err();
+        let rev = match preview {
+            GoalError::ConfirmPreview { preview, .. } => preview["revision"].as_i64().unwrap(),
+            other => panic!("{other:?}"),
+        };
+        state
+            .run_write(async |w| {
+                let input = lorebay_core::GoalConfirm {
+                    revision: Some(rev),
+                    confirm: true,
+                    ..lorebay_core::GoalConfirm::default()
+                };
+                lorebay_core::confirm_goal(w, &f.person, at("G-1"), input).await
+            })
+            .await
+            .unwrap();
+        clock.advance(1);
+        state
+            .run_write(async |w| reopen_goal(w, &f.person, SPACE, "G-1").await)
+            .await
+            .unwrap();
+        assert!(arrivals_in(&state, &quill).await.iter().any(|(k, words)| {
+            k == "goal_changed" && words.contains("alice reopened G-1 at terms v3")
+        }));
+        assert!(
+            arrivals_in(&state, &checker)
+                .await
+                .iter()
+                .any(|(k, words)| {
+                    k == "goal_changed" && words.contains("alice reopened G-1 at terms v3")
+                })
+        );
+    })
+    .await;
+}
+
+async fn arrivals_in(state: &LibraryState, caller: &Caller) -> Vec<(String, String)> {
+    list_arrivals(state, caller, None)
+        .await
+        .unwrap()
+        .items
+        .into_iter()
+        .map(|item| (item.kind, item.words.unwrap_or_default()))
+        .collect()
+}

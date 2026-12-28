@@ -4971,3 +4971,146 @@ async fn goal_feed_page(f: &Fixture, state: &LibraryState, key: &str) -> lorebay
     .await
     .unwrap()
 }
+
+#[tokio::test]
+async fn feed_shows_declined_proposal_and_take_back_and_terms_change() {
+    with_sqlite(async |f, _| {
+        f.space().await;
+        let (state, juno) = super::person_requests::relay_state(f, Gates::default());
+        let proposer = f.agent_named(&f.person, "Proposer").await;
+        f.join_agent(&proposer, SPACE).await;
+        let input: lorebay_core::ProposedGoal = serde_json::from_value(json!({
+            "title": "Launch plan",
+            "outcome": {"parts": [{"quoted": "Ship the release"}]},
+            "checks": [{"wording": {"parts": [{"inferred": "The release is usable"}]}}],
+            "due": "2099-12-31"
+        }))
+        .unwrap();
+        let proposed = state
+            .run_write(async |w| lorebay_core::propose_goal(w, &proposer, SPACE, input).await)
+            .await
+            .unwrap();
+        let created_ev = latest_event(&f.database, "request.created").await;
+        let decline = lorebay_core::GoalDecline {
+            from_step_up_page: false,
+            request: None,
+            version: 1,
+            reason: "Too narrow".into(),
+            quote: Some("Too narrow".into()),
+        };
+        state
+            .run_write(async |w| {
+                lorebay_core::decline_goal(w, &juno, feed_goal_at(&proposed.key), decline).await
+            })
+            .await
+            .unwrap();
+        let resolved_ev = latest_event(&f.database, "request.resolved").await;
+        let req_id = resolved_ev.refs.record.as_ref().unwrap().id.to_string();
+        let decision = resolved_ev.metadata["decision"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let consumer = change_index_consumer(Arc::new(Hints::default()), [], GROUPED_WITHIN);
+        let handler = consumer.after_commit().unwrap();
+        let base = Utc::now();
+        apply_batch(
+            &f.runtime,
+            handler,
+            &[
+                feed_event(&created_ev, base),
+                feed_event(&resolved_ev, base + TimeDelta::seconds(1)),
+            ],
+        )
+        .await
+        .unwrap();
+        let page = goal_feed_page(f, &state, &proposed.key).await;
+        assert_eq!(page.items[0].record.state.as_deref(), Some("Declined"));
+        assert!(
+            page.items[0]
+                .lines
+                .iter()
+                .any(|line| line.text == "Declined Launch plan · Too narrow"),
+            "{:?}",
+            page.items[0].lines
+        );
+        assert!(
+            page.items[0]
+                .lines
+                .iter()
+                .any(|line| line.text == "Proposed Launch plan"),
+            "{:?}",
+            page.items[0].lines
+        );
+        assert!(
+            page.items[0]
+                .lines
+                .iter()
+                .all(|line| line.request.is_none()),
+            "{:?}",
+            page.items[0].lines
+        );
+        void_relayed_decision(f, &state, &req_id, decision, true).await;
+        let voided_ev = latest_event(&f.database, "request.decision_voided").await;
+        apply_batch(
+            &f.runtime,
+            handler,
+            &[feed_event(&voided_ev, base + TimeDelta::minutes(1))],
+        )
+        .await
+        .unwrap();
+        let after = goal_feed_page(f, &state, &proposed.key).await;
+        assert!(
+            after.items[0]
+                .lines
+                .iter()
+                .any(|line| line.text == "Took back decline on Launch plan (Not me)"),
+            "{:?}",
+            after.items[0].lines
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn feed_shows_goal_terms_changed_line() {
+    with_sqlite(async |f, _| {
+        f.space().await;
+        let goal = f
+            .state
+            .run_write(async |w| {
+                lorebay_core::set_goal(w, &f.person, SPACE, super::goals::input()).await
+            })
+            .await
+            .unwrap();
+        let changes = lorebay_core::GoalChanges {
+            version: 1,
+            title: Some("Updated launch".into()),
+            ..Default::default()
+        };
+        f.state
+            .run_write(async |w| {
+                lorebay_core::change_goal(w, &f.person, SPACE, &goal.key, changes).await
+            })
+            .await
+            .unwrap();
+        let ev = latest_event(&f.database, "goal.terms_changed").await;
+        let consumer = change_index_consumer(Arc::new(Hints::default()), [], GROUPED_WITHIN);
+        let handler = consumer.after_commit().unwrap();
+        apply_batch(&f.runtime, handler, &[feed_event(&ev, Utc::now())])
+            .await
+            .unwrap();
+        let page = goal_feed_page(f, &f.state, &goal.key).await;
+        assert_eq!(page.items[0].lines[0].text, "Changed terms to v2");
+    })
+    .await;
+}
+
+async fn latest_event(database: &sea_orm::DatabaseConnection, kind: &str) -> Event {
+    wait_for_events(database, 1, |event| event.kind == kind)
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|event| event.kind == kind)
+        .last()
+        .unwrap()
+}

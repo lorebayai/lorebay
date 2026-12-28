@@ -162,9 +162,11 @@ impl UpdateReads {
         let active = periods::active_periods(periods, row.active_since.with_timezone(&Utc));
         let first = active.first().map(|p| p.due_at);
         let ready = first.is_some_and(|due| due <= now);
+        let terms = self.terms.get(&row.id);
         let stated = self.updates.get(&row.id).filter(|u| {
             pursuer.is_some_and(|p| p.agent.id == u.agent_id && p.since <= api_time(u.created_at))
                 && u.stopped_reason.is_none()
+                && terms.is_none_or(|t| u.created_at >= t.made_at)
         });
         health.stated = stated.map(|u| {
             message!(

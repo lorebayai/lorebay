@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use chrono::Utc;
 use lorebay_http::ApiTime;
@@ -43,6 +43,7 @@ pub(super) struct ArrivalLookups<'a> {
     pub space_slugs: &'a HashMap<Uuid, String>,
     pub tasks: &'a HashMap<Uuid, space_task::Model>,
     pub goals: &'a HashMap<Uuid, space_goal::Model>,
+    pub reopened_versions: &'a HashSet<(Uuid, i64)>,
     pub plans: &'a HashMap<Uuid, space_goal_plan::Model>,
     pub pursuits: &'a HashMap<Uuid, space_goal_pursuit::Model>,
     pub flips: &'a HashMap<Uuid, FlippedCheck>,
@@ -668,7 +669,13 @@ fn format_goal_notice(
     };
     let goal_id = match task {
         Some(_) => row.source_id?,
-        None => lookups.pursuits.get(&row.source_id?)?.goal_id,
+        None => {
+            let id = row.source_id?;
+            lookups
+                .pursuits
+                .get(&id)
+                .map_or(id, |pursuit| pursuit.goal_id)
+        }
     };
     let goal = lookups.goals.get(&goal_id)?;
     if kind == "goal_ready"
@@ -724,7 +731,11 @@ fn private_goal_notice_words(
         "goal_achieved" => achieved_words(goal_key, task_key, &actor),
         "goal_changed" => {
             let version = row.version.unwrap_or(goal.terms_version);
-            changed_words(goal_key, task_key, &actor, version)
+            if lookups.reopened_versions.contains(&(goal.id, version)) {
+                reopened_words(goal_key, task_key, &actor, version)
+            } else {
+                changed_words(goal_key, task_key, &actor, version)
+            }
         }
         "goal_not_yet" => {
             let reason = match row.request_id {
@@ -749,6 +760,13 @@ fn changed_words(goal_key: &str, task_key: Option<&str>, actor: &str, version: i
     let with_task = task_key.map_or_else(String::new, |key| format!(" with {key}"));
     format!(
         "{goal_key} is at terms v{version} now, changed by {actor}. Read {goal_key} before you go on{with_task}."
+    )
+}
+
+fn reopened_words(goal_key: &str, task_key: Option<&str>, actor: &str, version: i64) -> String {
+    let with_task = task_key.map_or_else(String::new, |key| format!(" with {key}"));
+    format!(
+        "{actor} reopened {goal_key} at terms v{version}. Read {goal_key} before you go on{with_task}."
     )
 }
 
@@ -1161,7 +1179,7 @@ fn decided_clock(
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
+    use std::collections::{HashMap, HashSet};
 
     use chrono::{DateTime, FixedOffset};
     use sea_orm::prelude::DateTimeWithTimeZone;
@@ -1314,6 +1332,7 @@ mod tests {
         let pursuits = HashMap::from([(pursuit.id, pursuit)]);
         let goals = HashMap::from([(goal.id, goal)]);
         let (names, tasks, plans, flips, requests) = Default::default();
+        let reopened_versions = HashSet::new();
         let (assignments, proposals, duplicates, relays, verdicts) = Default::default();
         let (headlines, agents, plan_agents) = Default::default();
         let lookups = ArrivalLookups {
@@ -1322,6 +1341,7 @@ mod tests {
             space_slugs: &space_slugs,
             tasks: &tasks,
             goals: &goals,
+            reopened_versions: &reopened_versions,
             plans: &plans,
             pursuits: &pursuits,
             flips: &flips,
