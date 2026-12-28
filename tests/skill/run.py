@@ -1006,7 +1006,7 @@ def preflight(config, directory, locks, failures):
         if person["lock"] not in locks:
             listings[name] = None
             continue
-        listings[name] = check(f'CLI person {person["username"]} home {person["home"]}; check sign-in',
+        listings[name] = check("CLI sign-in; restore it outside the suite",
                                lambda i=("owner", "other", "admin").index(name):
                                clients.cli("agent", "list", "--namespace", config["namespace"], person=i))
     namespace = None
