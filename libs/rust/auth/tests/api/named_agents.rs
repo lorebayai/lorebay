@@ -1086,46 +1086,53 @@ async fn create_space_second_sign_in_other_person_cannot_open_or_confirm() -> Re
 async fn continue_link_in_wrong_account_returns_wrong_account() -> Result<()> {
     with_database(async |db| {
         let (harness, auth, _) = agent_org(db, &["alice", "eve"]).await?;
-        let alice_browser = create_browser_session(&auth, "alice").await?;
-        let eve_browser = create_browser_session(&auth, "eve").await?;
-        let prompt = team_prompt(&auth, &alice_browser).await?;
-        let tool = connection(&auth, token(&alice_browser)?, "Workbench").await?;
+        let alice = create_browser_session(&auth, "alice").await?;
+        let eve = create_browser_session(&auth, "eve").await?;
+        let (alice_tok, eve_tok) = (token(&alice)?, token(&eve)?);
+        let prompt = team_prompt(&auth, &alice).await?;
+        let tool = connection(&auth, alice_tok, "Workbench").await?;
         seed_joined_agent(&auth, &prompt, &tool, "Alpha").await?;
-        let (tok, _) = pending_hand_off(&auth, &alice_browser, &tool, &prompt, "Beta").await?;
-        let alice_personal = harness.personal_tenant("alice").await?.slug;
-        let read_path = format!("/me/sign-in-requests/{tok}");
-        let alice_post = format!("/namespaces/{alice_personal}/sign-ins");
-        let decision = json!({"request":tok,"decision":"connect"});
-        auth_json(
+        let waiting = join_new_agent(
             &auth,
-            (Method::GET, &read_path),
-            Value::Null,
-            Some(token(&alice_browser)?),
-            StatusCode::OK,
+            token(&tool)?,
+            (&prompt.space.id, &prompt.join_code),
+            "Beta",
+            StatusCode::ACCEPTED,
         )
         .await?;
-        for (method, path, body) in [
-            (Method::GET, read_path.as_str(), Value::Null),
-            (Method::POST, "/namespaces/org-a/sign-ins", decision.clone()),
-            (Method::POST, alice_post.as_str(), decision),
-        ] {
-            let err = auth_json(
-                &auth,
-                (method, path),
-                body,
-                Some(token(&eve_browser)?),
-                StatusCode::FORBIDDEN,
-            )
-            .await?;
+        let (tok, _, _) = read_hand_off(&auth, alice_tok, &waiting).await?;
+        let path = format!("/me/sign-in-requests/{tok}");
+        let alice_slug = harness.personal_tenant("alice").await?.slug;
+        let alice_post = format!("/namespaces/{alice_slug}/sign-ins");
+        let decision = json!({"request": tok, "decision": "connect"});
+        let get = || (Method::GET, path.as_str());
+        let post = (Method::POST, "/namespaces/org-a/sign-ins");
+        let reqs = [
+            (get(), Value::Null),
+            (post, decision.clone()),
+            ((Method::POST, alice_post.as_str()), decision),
+        ];
+        auth_json(&auth, get(), Value::Null, Some(alice_tok), StatusCode::OK).await?;
+        for (req, body) in reqs {
+            let err = auth_json(&auth, req, body, Some(eve_tok), StatusCode::FORBIDDEN).await?;
             assert_eq!(err["code"], "sign_in.wrong_account");
             assert!(err["detail"].as_str().context("detail")?.contains("eve"));
         }
-        mark_hand_off_taken(&auth, harness.clock.now(), &tok).await?;
+        confirm(&auth, alice_tok, &waiting, "connect").await?;
+        let used = auth_json(
+            &auth,
+            get(),
+            Value::Null,
+            Some(alice_tok),
+            StatusCode::CONFLICT,
+        )
+        .await?;
+        assert_eq!(used["code"], "sign_in.already_used");
         let err = auth_json(
             &auth,
-            (Method::GET, &read_path),
+            get(),
             Value::Null,
-            Some(token(&eve_browser)?),
+            Some(eve_tok),
             StatusCode::FORBIDDEN,
         )
         .await?;

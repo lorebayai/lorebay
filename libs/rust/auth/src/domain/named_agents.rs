@@ -2202,12 +2202,18 @@ async fn read_hand_off_row(
     }
 }
 
-/// Returns `WrongAccount` when `token` names a consent hand-off owned by another account.
-pub(crate) async fn hand_off_wrong_account(
+pub(crate) enum HandOffRefusal {
+    AlreadyUsed,
+    WrongAccount(AuthorizationError),
+}
+
+/// Distinguishes another account's consent hand-off or a confirmed one from an unknown token.
+pub(crate) async fn hand_off_refusal(
     state: &AuthState,
     caller: &VerifiedCaller,
     token: &str,
-) -> Result<Option<AuthorizationError>, AuthorizationError> {
+    expected_tenant: Option<&str>,
+) -> Result<Option<HandOffRefusal>, AuthorizationError> {
     let Ok(person) = caller.person() else {
         return Ok(None);
     };
@@ -2215,52 +2221,31 @@ pub(crate) async fn hand_off_wrong_account(
     let Some(row) = read_hand_off_row(&tx, token).await? else {
         return Ok(None);
     };
-    if row.kind != CONSENT_HAND_OFF_KIND || row.account_id.to_string() == person.account_id {
+    if row.kind != CONSENT_HAND_OFF_KIND {
         return Ok(None);
     }
-    let account_id = Uuid::parse_str(&person.account_id).map_err(anyhow::Error::from)?;
-    let error = wrong_account(&tx, account_id).await?;
+    if row.account_id.to_string() != person.account_id {
+        let account_id = Uuid::parse_str(&person.account_id).map_err(anyhow::Error::from)?;
+        let error = wrong_account(&tx, account_id).await?;
+        tx.commit().await?;
+        return Ok(Some(HandOffRefusal::WrongAccount(error)));
+    }
+    let used = expected_tenant.is_none_or(|t| row.tenant_id.is_some_and(|id| id.to_string() == t))
+        && (!matches!(person.sign_in, PersonSignIn::Cli(_))
+            || row
+                .tenant_id
+                .is_some_and(|id| id.to_string() == person.tenant_id))
+        && row.taken_at.is_some()
+        && row.answer.as_deref() == Some("connect");
+    let Some(tenant_id) = row.tenant_id.filter(|_| used) else {
+        return Ok(None);
+    };
+    let linked = super::access::linked_person(&tx, row.account_id, &tenant_id.to_string())
+        .await
+        .map_err(anyhow::Error::from)?
+        .is_some();
     tx.commit().await?;
-    Ok(Some(error))
-}
-
-pub(crate) async fn hand_off_used(
-    state: &AuthState,
-    caller: &VerifiedCaller,
-    token: &str,
-    expected_tenant: Option<&str>,
-) -> bool {
-    let Ok(person) = caller.person() else {
-        return false;
-    };
-    let Ok(tx) = state.database.connection().begin().await else {
-        return false;
-    };
-    let Some(row) = read_hand_off_row(&tx, token)
-        .await
-        .ok()
-        .flatten()
-        .filter(|r| {
-            r.kind == CONSENT_HAND_OFF_KIND
-                && r.account_id.to_string() == person.account_id
-                && expected_tenant.is_none_or(|t| r.tenant_id.is_some_and(|id| id.to_string() == t))
-                && (!matches!(person.sign_in, PersonSignIn::Cli(_))
-                    || r.tenant_id
-                        .is_some_and(|id| id.to_string() == person.tenant_id))
-                && r.taken_at.is_some()
-                && r.answer.as_deref() == Some("connect")
-        })
-    else {
-        return false;
-    };
-    let Some(tenant_id) = row.tenant_id else {
-        return false;
-    };
-    super::access::linked_person(&tx, row.account_id, &tenant_id.to_string())
-        .await
-        .ok()
-        .flatten()
-        .is_some()
+    Ok(linked.then_some(HandOffRefusal::AlreadyUsed))
 }
 
 async fn find_hand_off(

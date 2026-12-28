@@ -36,7 +36,7 @@ use crate::domain::authorization::{
 use crate::domain::caller::VerifiedCaller;
 use crate::domain::client_document::document_host;
 use crate::domain::named_agents::{
-    self, HandOffDecisionError, HandOffDecisionInput, NamedAgentError,
+    self, HandOffDecisionError, HandOffDecisionInput, HandOffRefusal, NamedAgentError,
 };
 use crate::domain::stored::wire_time;
 use crate::entity::hand_off;
@@ -242,9 +242,9 @@ async fn refuse_namespace(
     };
     match input.request {
         SignInRequestInput::HandOff(request_id) => {
-            match named_agents::hand_off_wrong_account(state, caller, &request_id).await {
-                Ok(Some(error)) => error.into(),
-                Ok(None) => not_found_problem().into(),
+            match named_agents::hand_off_refusal(state, caller, &request_id, None).await {
+                Ok(Some(HandOffRefusal::WrongAccount(error))) => error.into(),
+                Ok(Some(HandOffRefusal::AlreadyUsed) | None) => not_found_problem().into(),
                 Err(error) => error.into(),
             }
         }
@@ -331,15 +331,15 @@ async fn decide_link_request(
     {
         Ok(pair) => pair,
         Err(HandOffDecisionError::Named(NamedAgentError::NotFound)) => {
-            if let Some(error) =
-                named_agents::hand_off_wrong_account(state, caller, request_id).await?
-            {
-                return Err(error.into());
-            }
-            if named_agents::hand_off_used(state, caller, request_id, Some(tenant_id)).await {
-                return Err(AuthProblem::already_used());
-            }
-            return Err(super::agents::named_problem(NamedAgentError::NotFound));
+            return Err(
+                match named_agents::hand_off_refusal(state, caller, request_id, Some(tenant_id))
+                    .await?
+                {
+                    Some(HandOffRefusal::WrongAccount(error)) => error.into(),
+                    Some(HandOffRefusal::AlreadyUsed) => AuthProblem::already_used(),
+                    None => super::agents::named_problem(NamedAgentError::NotFound),
+                },
+            );
         }
         Err(HandOffDecisionError::FixedPosts) => {
             let detail = message!(messages, "auth-validation-failed-posts-connection");
@@ -559,15 +559,13 @@ pub(crate) async fn get_hand_off_request(
     let row = match named_agents::resolve_hand_off(&state, &caller, &request).await {
         Ok(row) => row,
         Err(NamedAgentError::NotFound) => {
-            if let Some(error) =
-                named_agents::hand_off_wrong_account(&state, &caller, &request).await?
-            {
-                return Err(error.into());
-            }
-            if named_agents::hand_off_used(&state, &caller, &request, None).await {
-                return Err(AuthProblem::already_used());
-            }
-            return Err(super::agents::named_problem(NamedAgentError::NotFound));
+            return Err(
+                match named_agents::hand_off_refusal(&state, &caller, &request, None).await? {
+                    Some(HandOffRefusal::WrongAccount(error)) => error.into(),
+                    Some(HandOffRefusal::AlreadyUsed) => AuthProblem::already_used(),
+                    None => super::agents::named_problem(NamedAgentError::NotFound),
+                },
+            );
         }
         Err(error) => return Err(super::agents::named_problem(error)),
     };
