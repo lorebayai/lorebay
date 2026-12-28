@@ -12,7 +12,7 @@ use tokio::time::timeout;
 use crate::helpers::{
     AGENT_FILE_BYTES, SECOND_USERNAME, Server, assert_json_error, assert_success, assert_usage,
     body, create, create_task, file_key, list_items, output_args, space_path,
-    task_with_agent_files,
+    task_with_agent_files, upload_task_agent_file,
 };
 use crate::network::Proxy;
 
