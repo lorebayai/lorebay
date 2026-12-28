@@ -43,7 +43,7 @@ pub(crate) struct SavedState {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[builder(default = Vec::new())]
     pub spaces: Vec<CachedSpace>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     #[builder(default = BTreeMap::new())]
     pub reviewed_proposals: BTreeMap<Uuid, ReviewedProposal>,
 }
