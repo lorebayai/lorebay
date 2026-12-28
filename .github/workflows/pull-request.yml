@@ -146,13 +146,27 @@ jobs:
         run: moon ci root:lint --downstream none
       - name: Run Lint Checks
         if: ${{ !cancelled() }}
-        run: moon exec :lint :check :plugin :stylelint --query "project!=[root,lorebay] && language!=rust" --ci --affected --on-failure continue --summary detailed --downstream none
+        run: moon exec :lint :check :plugin :stylelint --query "projectSource!~libs/ts/* && project!=[root,lorebay] && language!=rust" --ci --affected --on-failure continue --summary detailed --downstream none
 
-  # The require-ci ruleset requires this check by name, and a skipped job counts as passing,
-  # so it always runs and passes only when all three lint jobs passed.
+  # The web packages' typed ESLint takes minutes, so it runs beside lint-root.
+  lint-web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout Repo
+        uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          filter: blob:none
+      - name: Setup Moon
+        uses: $/.github/actions/setup-moon
+      - name: Lint Web Packages
+        run: moon exec :lint :stylelint --query "projectSource~libs/ts/*" --ci --affected --on-failure continue --summary detailed --downstream none
+
+  # A skipped job counts as passing, so this gate always runs and passes only when every lint job passed.
   lint:
     if: always()
-    needs: [lint-crates, lint-root, entities]
+    needs: [lint-crates, lint-root, lint-web, entities]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -160,8 +174,9 @@ jobs:
         env:
           CRATES_RESULT: ${{ needs.lint-crates.result }}
           ROOT_RESULT: ${{ needs.lint-root.result }}
+          WEB_RESULT: ${{ needs.lint-web.result }}
           ENTITIES_RESULT: ${{ needs.entities.result }}
-        run: test "$CRATES_RESULT" = success && test "$ROOT_RESULT" = success && test "$ENTITIES_RESULT" = success
+        run: test "$CRATES_RESULT" = success && test "$ROOT_RESULT" = success && test "$WEB_RESULT" = success && test "$ENTITIES_RESULT" = success
 
   typecheck:
     runs-on: ubuntu-latest
@@ -201,7 +216,7 @@ jobs:
 
   unit:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - name: Checkout Repo
         uses: actions/checkout@v7.0.1
@@ -274,8 +289,7 @@ jobs:
         if: ${{ !cancelled() && matrix.shard == 'cli' && steps.tests.outputs.affected == 'true' }}
         run: cargo test --package lorebay-cli --bins --locked
 
-  # The require-ci ruleset requires this check by name, and a skipped job counts as passing,
-  # so it always runs and passes only when every shard passed.
+  # A skipped job counts as passing, so this gate always runs and passes only when every shard passed.
   integration:
     if: always()
     needs: integration-shard
@@ -318,8 +332,7 @@ jobs:
           PART: ${{ matrix.shard }}
         run: moon run root:integration-postgres-batch -- "$PART" --affected
 
-  # The require-ci ruleset requires this check by name, and a skipped job counts as passing,
-  # so it always runs and passes only when every shard passed.
+  # A skipped job counts as passing, so this gate always runs and passes only when every shard passed.
   integration-postgres:
     if: always()
     needs: integration-postgres-shard
@@ -340,6 +353,7 @@ jobs:
         typecheck,
         build,
         lint-root,
+        lint-web,
         lint-crates,
         entities,
         unit,
@@ -348,6 +362,10 @@ jobs:
       ]
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
+      # Report Job Times reads this run's jobs and their logs.
+      actions: read
     steps:
       - name: Refuse Cancelled Run
         if: cancelled()
@@ -361,3 +379,9 @@ jobs:
         env:
           NEEDS: ${{ toJSON(needs) }}
         run: yq -o=json .jobs .github/workflows/pull-request.yml | python3 -B ci/check-ci.py
+      - name: Report Job Times
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B ci/report-times.py

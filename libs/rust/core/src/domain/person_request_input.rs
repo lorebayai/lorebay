@@ -1,4 +1,5 @@
 use lorebay_messages::{Message, Value, message};
+use lorebay_problem::Problem;
 use sea_orm::DbErr;
 use serde::Serialize;
 use thiserror::Error;
@@ -297,7 +298,7 @@ pub enum PersonRequestError {
     NameTaken,
     /// The person's own approval over a channel that isn't their browser; nothing was recorded.
     #[error("{}", self.message().english())]
-    NeedsClick(StepUpWait),
+    NeedsClick(Box<StepUpWait>),
     /// No page of this server could approve what was asked, so nothing was asked.
     #[error("{}", self.message().english())]
     NoApprovalPage(Message),
@@ -314,8 +315,14 @@ pub enum PersonRequestError {
         noun: Message,
         preview: Vec<Message>,
     },
+    /// A server layer's operation's own refusal, answered as it stands.
     #[error("{}", self.message().english())]
-    ProposalChanged { proposal: Box<KnowledgeProposal> },
+    Problem(Box<Problem>),
+    #[error("{}", self.message().english())]
+    ProposalChanged {
+        proposal: Box<KnowledgeProposal>,
+        difference: Vec<String>,
+    },
     #[error("{}", self.message().english())]
     ProposalStale,
     #[error("{}", self.message().english())]
@@ -372,6 +379,7 @@ impl PersonRequestError {
             Self::InvalidProposal => "validation.failed",
             Self::Withdrawn(_) => "request.already_withdrawn",
             Self::AmbiguousKey => "request.invalid_query",
+            Self::Problem(problem) => problem.code.code,
             Self::Access(error) => error.code(),
             Self::Caller(error) => error.code(),
             Self::Database(_) | Self::Internal(_) => "server.internal",
@@ -466,6 +474,7 @@ impl PersonRequestError {
                 agent_proposed: true,
             } => message!(messages, "core-access-role-not-allowed-own-proposal-agent"),
             Self::LeavePreviewChanged { detail, .. } => detail.clone(),
+            Self::Problem(problem) => problem.detail.clone(),
             Self::PreviewChanged { noun, .. } => message!(
                 messages,
                 "request-preview-changed",

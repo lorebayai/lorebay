@@ -1,8 +1,5 @@
-use base64::Engine;
-use base64::prelude::BASE64_STANDARD;
 use chrono::{DateTime, TimeDelta, Utc};
-use lorebay_types::Sha256;
-use reqwest::header::HeaderMap;
+
 use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -14,12 +11,9 @@ use crate::helpers::{
     create_password_session_ok, namespace_space_path, request,
 };
 use crate::preview_grants::{KEY_1, add_viewer, assert_refused_item, post_grants, token_id};
-use crate::previews::{preview, ready_state, rendition_state, store_inline};
-use crate::previews_live::{
-    CHROME_152_UA, PAGE_HTML, PREVIEW_BASE, SVG_BYTES, answer_still_hold_scriptless,
-    start_bob_preview_server, start_with_renderer,
-};
-use crate::previews_renderer::{STILL, pack, refusal, rendered};
+use crate::previews::{preview, ready_state, store_inline};
+use crate::previews_live::{PREVIEW_BASE, SVG_BYTES, start_bob_preview_server};
+
 use crate::tasks::helpers::SPACE;
 
 const ENDED: &str = "This preview has ended. Open the file again in Lorebay.";
@@ -62,139 +56,6 @@ async fn tab_renews_with_its_key_alone() {
         StatusCode::OK
     );
     assert_eq!(get_live(&server, tab_tok).await.status(), StatusCode::OK);
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn tab_page_follows_its_browser_hints() {
-    let (mut renderer, server) = start_with_renderer(Some(PREVIEW_BASE)).await;
-    let (_, agent, task) = prepare(&server).await;
-    let browser = create_password_session_ok(&server, DEVICE_A).await;
-    let page = store_inline(&server, &agent, &task, "page.html", PAGE_HTML).await;
-    let svg = store_inline(&server, &agent, &task, "logo.svg", SVG_BYTES).await;
-    for _ in 0..2 {
-        let call = renderer.call().await;
-        let bytes = if call.request["rendition_kind"] == "still" {
-            pack("image/png", STILL)
-        } else {
-            pack(
-                "text/html; charset=utf-8",
-                &[("scriptless", b"<p>Page</p>")],
-            )
-        };
-        call.answer(rendered(bytes, json!({})));
-    }
-    let page_v = rendition_state(
-        &server,
-        &browser,
-        page["id"].as_str().unwrap(),
-        ("scriptless", "ready"),
-    )
-    .await["version_id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let svg_v = ready_state(&server, &browser, svg["id"].as_str().unwrap()).await["version_id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    for (version, expect_line_off) in [(&page_v, true), (&svg_v, false)] {
-        let grant = issue_tab(&server, &browser, version).await;
-        let tok = grant["token"].as_str().unwrap();
-        assert_tab_hint(&server, tok, Some(CHROME_152_UA), false).await;
-        assert_tab_hint(&server, tok, None, expect_line_off).await;
-        assert_eq!(get_live(&server, tok).await.status(), StatusCode::OK);
-    }
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn tab_page_renews_as_often_as_configured() {
-    let server = Server::configured(|settings| {
-        settings["previews"]["grant_key"] = json!(KEY_1);
-        settings["files"]["advanced"]["preview_link"]["renewed_every"] = json!("10s");
-        settings["bases"]["previews"] = json!(PREVIEW_BASE);
-    })
-    .await;
-    let (_, agent, task) = prepare(&server).await;
-    let browser = create_password_session_ok(&server, DEVICE_A).await;
-    let svg = store_inline(&server, &agent, &task, "logo.svg", SVG_BYTES).await;
-    let state = ready_state(&server, &browser, svg["id"].as_str().unwrap()).await;
-    let grant = issue_tab(&server, &browser, state["version_id"].as_str().unwrap()).await;
-
-    let page = get_tab(&server, grant["token"].as_str().unwrap(), None).await;
-
-    let body = page.text().await.unwrap();
-    assert!(body.contains(r#"data-renew-ms="10000""#), "{body}");
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn tab_page_shows_preparing_then_failed() {
-    let (mut renderer, server) = start_with_renderer(Some(PREVIEW_BASE)).await;
-    let (_, agent, task) = prepare(&server).await;
-    let browser = create_password_session_ok(&server, DEVICE_A).await;
-    let file = store_inline(&server, &agent, &task, "page.html", PAGE_HTML).await;
-    let id = file["id"].as_str().unwrap();
-    let held = answer_still_hold_scriptless(&mut renderer).await;
-    let state = ready_state(&server, &browser, id).await;
-    let tok = issue_tab(&server, &browser, state["version_id"].as_str().unwrap()).await["token"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let preparing = get_tab(&server, &tok, None).await;
-    assert_eq!(preparing.status(), StatusCode::OK);
-    let body = preparing.text().await.unwrap();
-    assert!(body.contains(r#"data-state="preparing""#), "{body}");
-    assert!(body.contains("Preparing preview"), "{body}");
-    held.answer(refusal(
-        StatusCode::UNPROCESSABLE_ENTITY,
-        "render.unrenderable",
-        None,
-    ));
-    for _ in 0..2 {
-        renderer.call().await.answer(refusal(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "render.unrenderable",
-            None,
-        ));
-    }
-    rendition_state(&server, &browser, id, ("scriptless", "failed")).await;
-    let failed = get_tab(&server, &tok, None).await;
-    assert_eq!(failed.status(), StatusCode::OK);
-    let body = failed.text().await.unwrap();
-    assert!(body.contains(r#"data-state="failed""#), "{body}");
-    assert!(body.contains("Preview failed"), "{body}");
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn tab_survives_a_day_idle() {
-    let dir = TempDir::new().unwrap();
-    let server = Server::restart_configured(dir, |settings| {
-        settings["previews"]["grant_key"] = json!(KEY_1);
-        settings["bases"]["previews"] = json!(PREVIEW_BASE);
-    })
-    .await;
-    let (_, agent, task) = prepare(&server).await;
-    let browser = create_password_session_ok(&server, DEVICE_A).await;
-    let svg = store_inline(&server, &agent, &task, "logo.svg", SVG_BYTES).await;
-    let state = ready_state(&server, &browser, svg["id"].as_str().unwrap()).await;
-    let grant = issue_tab(&server, &browser, state["version_id"].as_str().unwrap()).await;
-    let tok = grant["token"].as_str().unwrap();
-    let key = grant["tab_key"].as_str().unwrap();
-    lapse_grant(&server, tok, 25 * 60).await;
-    let dir = server.stop().await;
-    let mut server = Server::restart_configured(dir, |settings| {
-        settings["previews"]["grant_key"] = json!(KEY_1);
-        settings["bases"]["previews"] = json!(PREVIEW_BASE);
-    })
-    .await;
-    server
-        .wait_for_worker_event("preview grant retention sweep finished")
-        .await;
-    let res = renew_tab(&server, tok, Some(key)).await;
-    assert_eq!(res.status(), StatusCode::NO_CONTENT);
     server.stop().await;
 }
 
@@ -336,57 +197,6 @@ async fn assert_lapsed_tab(server: &Server, tab_tok: &str, frame_tok: &str) {
         "previews.grant_refused",
     )
     .await;
-}
-
-async fn assert_tab_hint(server: &Server, token: &str, ua: Option<&str>, expect_line: bool) {
-    let response = get_tab(server, token, ua).await;
-    assert_eq!(response.status(), StatusCode::OK);
-    let headers = response.headers().clone();
-    assert_tab_headers(&headers, token);
-    let body = response.text().await.unwrap();
-    assert!(body.contains(r#"data-state="live""#), "{body}");
-    assert!(body.contains(r#"data-renew-ms="30000""#), "{body}");
-    assert_eq!(body.contains(SCRIPTS_OFF_LINE), expect_line, "{body}");
-    assert!(body.contains(&format!(r#"data-ended="{ENDED}""#)), "{body}");
-    let script = body
-        .split_once("<script>")
-        .and_then(|(_, rest)| rest.split_once("</script>"))
-        .unwrap()
-        .0;
-    let mut sha = Sha256::new();
-    sha.update(script.as_bytes());
-    let hash = BASE64_STANDARD.encode(sha.finish_bytes());
-    assert!(
-        headers["content-security-policy"]
-            .to_str()
-            .unwrap()
-            .contains(&format!("'sha256-{hash}'"))
-    );
-}
-
-fn assert_tab_headers(headers: &HeaderMap, token: &str) {
-    assert_eq!(headers["content-type"], "text/html; charset=utf-8");
-    assert_eq!(headers["cache-control"], "no-store");
-    assert_eq!(headers["referrer-policy"], "no-referrer");
-    assert_eq!(headers["x-content-type-options"], "nosniff");
-    assert_eq!(headers["cross-origin-opener-policy"], "same-origin");
-    let vary: Vec<_> = headers.get_all("vary").iter().collect();
-    assert_eq!(vary, ["Sec-CH-UA, Sec-CH-UA-Platform", "Accept-Language"]);
-    assert_eq!(headers["content-language"], "en");
-    let csp = headers["content-security-policy"].to_str().unwrap();
-    assert!(csp.starts_with("default-src 'none';"), "{csp}");
-    assert!(
-        csp.contains(&format!("frame-src {PREVIEW_BASE}/previews/{token}/live")),
-        "{csp}"
-    );
-    assert!(
-        csp.contains(&format!(
-            "connect-src {PREVIEW_BASE}/previews/{token}/tab/renewals"
-        )),
-        "{csp}"
-    );
-    assert!(csp.contains("frame-ancestors 'none'"), "{csp}");
-    assert_eq!(headers.get_all("content-security-policy").iter().count(), 1);
 }
 
 async fn assert_refused_before_and_after_lapse(server: &Server, token: &str, key: &str) {

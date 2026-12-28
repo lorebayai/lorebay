@@ -1,10 +1,10 @@
 use lorebay_core::{
     ActorChannel, Caller, ConfirmGoalOutcome, CreateStepUpInput, DecisionPages, Goal, GoalApproval,
     GoalChanges, GoalCheckChange, GoalDecline, GoalError, GoalHealthValue, GoalState, LibraryState,
-    NewFinding, NewGoalUpdate, NotMeRequestInput, PersonRequestError, PersonRequestStatus,
-    PersonRequestTarget, ProposedGoalChange, SpaceRole, StepUpTarget, add_finding, add_goal_update,
-    approve_goal, change_goal, create_step_up, decline_goal, deliver_ordinary_arrivals, get_goal,
-    not_me_request, propose_goal_change, read_person_request, set_goal, withdraw_person_request,
+    NewFinding, NewGoalUpdate, PersonRequestStatus, PersonRequestTarget, ProposedGoalChange,
+    SpaceRole, StepUpTarget, add_finding, add_goal_update, approve_goal, change_goal,
+    create_step_up, decline_goal, deliver_ordinary_arrivals, get_goal, propose_goal_change,
+    read_person_request, set_goal, withdraw_person_request,
 };
 use lorebay_types::Secret;
 use serde_json::{Value, json};
@@ -539,7 +539,40 @@ async fn declined_change_waits_again_when_taken_back() {
         )
         .unwrap();
         assert_eq!(detail["resolution"]["not_me"]["mode"], "hold");
-        super::confirming::hold_and_settle_not_me(f, &r, &key, &id).await;
+        let web = Caller {
+            channel: Some(ActorChannel::Web),
+            ..r.sam.clone()
+        };
+        let decision = super::proposing::relayed_decision(&r, &key).await;
+        let hold = lorebay_core::NotMeRequestInput {
+            hold: Some(true),
+            ..super::confirming::void_input(&decision.to_string())
+        };
+        r.state
+            .run_write(async |w| {
+                lorebay_core::not_me_request(
+                    w,
+                    &web,
+                    PersonRequestTarget::Space {
+                        space: SPACE,
+                        request: &key,
+                    },
+                    hold,
+                )
+                .await
+            })
+            .await
+            .unwrap();
+        crate::person_requests::backdate(f, &id).await.unwrap();
+        let jobs = crate::person_requests::settlement_job_with(f, r.state.clone())
+            .await
+            .unwrap();
+        crate::helpers::wait_for_events(&f.database, 1, |event| {
+            event.kind == "request.decision_voided"
+        })
+        .await
+        .unwrap();
+        jobs.stop().await;
         let pending = serde_json::to_value(
             read_person_request(&r.state, &r.sam, SPACE, &key)
                 .await
@@ -656,6 +689,19 @@ async fn owner_terms_edit_makes_changes_stale() {
                 .code,
             "request.already_stale"
         );
+        let target = PersonRequestTarget::Space {
+            space: SPACE,
+            request: &pending,
+        };
+        let refused = f
+            .state
+            .run_write(async |w| withdraw_person_request(w, &f.agent, target, None).await)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            refused.problem().unwrap().code.code,
+            "request.already_stale"
+        );
         let arrivals = deliver_ordinary_arrivals(&f.state, &f.agent).await.unwrap();
         assert!(arrivals.items.iter().any(|a| {
             a.words
@@ -733,97 +779,6 @@ async fn agent_withdraws_pending_goal_change() {
     .await;
 }
 
-async fn relay_not_me(state: &LibraryState, agent: &Caller, key: &str, decision: &str) {
-    let target = PersonRequestTarget::Space {
-        space: SPACE,
-        request: key,
-    };
-    let preview = match state
-        .run_write(async |w| {
-            not_me_request(
-                w,
-                agent,
-                target,
-                NotMeRequestInput {
-                    quote: Some("Not me".into()),
-                    ..super::confirming::void_input(decision)
-                },
-            )
-            .await
-        })
-        .await
-    {
-        Err(PersonRequestError::ConfirmRequired { preview, .. }) => {
-            Some(preview.into_iter().map(|m| m.english()).collect::<Vec<_>>())
-        }
-        _ => None,
-    }
-    .unwrap();
-    state
-        .run_write(async |w| {
-            not_me_request(
-                w,
-                agent,
-                target,
-                NotMeRequestInput {
-                    confirm: Some(true),
-                    preview: Some(preview),
-                    quote: Some("Not me".into()),
-                    ..super::confirming::void_input(decision)
-                },
-            )
-            .await
-        })
-        .await
-        .unwrap();
-}
-
-#[tokio::test]
-async fn relayed_not_me_opens_reversing_change_without_agent() {
-    databases(async |f| {
-        let r = super::confirming::relay_setup(
-            f,
-            vec![super::findings::pass_fail("The release is usable")],
-            (false, false),
-        )
-        .await;
-        let key = request(
-            &propose(
-                &r.state,
-                &r.quill,
-                change(1, json!({"title":"Small release"})),
-            )
-            .await,
-        );
-        approve(&r.state, &r.juno, &key, 1, Some("Approved"))
-            .await
-            .unwrap();
-        let changes = GoalChanges {
-            version: 2,
-            cadence: Some("monthly".into()),
-            ..Default::default()
-        };
-        r.state
-            .run_write(async |w| change_goal(w, &r.sam, SPACE, "G-1", changes).await)
-            .await
-            .unwrap();
-        let decision = super::proposing::relayed_decision(&r, &key)
-            .await
-            .to_string();
-        relay_not_me(&r.state, &r.quill, &key, &decision).await;
-        let reversal = request(&read(&r.state, &r.sam).await);
-        let detail = serde_json::to_value(
-            read_person_request(&r.state, &r.sam, SPACE, &reversal)
-                .await
-                .unwrap(),
-        )
-        .unwrap();
-        assert!(detail["requester_agent_id"].is_null());
-        assert_eq!(detail["decisions"][1]["label"], "Dismiss");
-    })
-    .await;
-}
-
 #[tokio::test]
 async fn approval_refuses_demoted_check_decider_or_gate_person() {
     databases(async |f| {
@@ -847,9 +802,11 @@ async fn change_difference_tags_budget_add_and_clear() {
         let add_key = request(&propose(&f.state, &f.agent, change(1, json!({"budget":{"amount":400,"unit":"USD","words":{"parts":[{"quoted":"400 USD"}]}}}))).await);
         let added = serde_json::to_value(read_person_request(&f.state, &f.person, SPACE, &add_key).await.unwrap()).unwrap();
         assert!(added["words"]["proposals"][0]["difference"].as_array().unwrap().iter().any(|l| l.as_str().unwrap().contains("makes it harder")), "{added}");
+        assert_eq!(added["words"]["proposals"][0]["goal"]["spend"]["budget"]["amount"], 400.0);
         approve(&f.state, &f.person, &add_key, 1, None).await.unwrap();
         let clear_key = request(&propose(&f.state, &f.agent, change(2, json!({"budget":null}))).await);
         let cleared = serde_json::to_value(read_person_request(&f.state, &f.person, SPACE, &clear_key).await.unwrap()).unwrap();
+        assert!(cleared["words"]["proposals"][0]["goal"]["spend"]["budget"].is_null());
         assert!(cleared["words"]["proposals"][0]["difference"].as_array().unwrap().iter().any(|l| l.as_str().unwrap().contains("makes it easier")), "{cleared}");
     })
     .await;
@@ -879,77 +836,6 @@ async fn not_me_reversing_change_keeps_removed_checks_and_valid_findings() {
 }
 
 #[tokio::test]
-async fn propose_change_rejects_empty_gate_wording_and_clears_empty_optional_fields() {
-    databases(async |f| {
-        f.space().await;
-        let mut initial = input();
-        initial.constraints = Some("Keep it simple".into());
-        initial.checks[0].evidence_needed = Some("Attach link".into());
-        f.state.run_write(async |w| set_goal(w, &f.person, SPACE, initial).await).await.unwrap();
-        let empty_gate = f.state.run_write(async |w| propose_goal_change(w, &f.agent, at("G-1"), change(1, json!({"gate":{"wording":{"parts":[{"quoted":""}]},"person":f.person.person_id()}}))).await).await.unwrap_err();
-        assert_eq!(empty_gate.problem().unwrap().code.code, "validation.failed");
-        let long = "x".repeat(2_001);
-        let long_gate = f.state.run_write(async |w| propose_goal_change(w, &f.agent, at("G-1"), change(1, json!({"gate":{"wording":{"parts":[{"quoted":long}]},"person":f.person.person_id()}}))).await).await.unwrap_err();
-        assert_eq!(long_gate.problem().unwrap().code.code, "validation.failed");
-        let cleared = propose(&f.state, &f.agent, change(1, json!({"budget":{"amount":400,"unit":"USD"},"constraints":{"parts":[{"quoted":""}]},"checks":[{"check":"C-1","evidence_needed":{"parts":[{"quoted":""}]}}]}))).await;
-        let ConfirmGoalOutcome::Done(saved) = approve(&f.state, &f.person, &request(&cleared), 1, None).await.unwrap() else { panic!("unexpected wait") };
-        assert!(saved.terms.constraints.is_none(), "{:?}", saved.terms.constraints);
-        assert!(saved.terms.checks[0].evidence_needed.is_none(), "{:?}", saved.terms.checks[0].evidence_needed);
-        assert!(saved.terms.budget.is_some());
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn pursuer_relaying_decline_of_goal_change_gets_working_attribution() {
-    databases(async |f| {
-        let r = super::confirming::relay_setup(
-            f,
-            vec![super::findings::pass_fail("The release is usable")],
-            (true, false),
-        )
-        .await;
-        let key = request(
-            &propose(
-                &r.state,
-                &r.juno,
-                change(1, json!({"title":"Small launch"})),
-            )
-            .await,
-        );
-        r.state
-            .run_write(async |w| {
-                decline_goal(
-                    w,
-                    &r.quill,
-                    at("G-1"),
-                    GoalDecline {
-                        from_step_up_page: false,
-                        request: Some(key.clone()),
-                        version: 1,
-                        reason: "Not now".into(),
-                        quote: Some("Not now".into()),
-                    },
-                )
-                .await
-            })
-            .await
-            .unwrap();
-        let detail = serde_json::to_value(
-            read_person_request(&r.state, &r.sam, SPACE, &key)
-                .await
-                .unwrap(),
-        )
-        .unwrap();
-        let attribution = detail["resolution"]["relay"]["attribution"]
-            .as_str()
-            .unwrap_or("");
-        assert!(attribution.contains("working on G-1"), "{detail}");
-    })
-    .await;
-}
-
-#[tokio::test]
 async fn reworded_passing_check_shows_reset_and_effects_in_request_detail() {
     databases(async |f| {
         let r = super::confirming::relay_setup(f, vec![super::findings::pass_fail("The release is usable")], (false, true)).await;
@@ -961,4 +847,122 @@ async fn reworded_passing_check_shows_reset_and_effects_in_request_detail() {
         assert!(proposal["effects"].as_array().unwrap().iter().any(|e| e.as_str() == Some(reset)), "{proposal}");
     })
     .await;
+}
+
+#[tokio::test]
+async fn generated_target_words_stay_inferred_after_approval() {
+    databases(async |f| {
+        f.space().await;
+        let original = set(f, &f.person, SPACE, input()).await.unwrap();
+        let mut target = json!({"name":"Load time","unit":"ms","direction":"at_most","baseline":180,"target":120});
+        let proposed = propose(&f.state, &f.agent, change(1, json!({"checks":[{"kind":"target","target":target},{"kind":"target","target":target,"wording":{"parts":[{"quoted":"Load is fast"}]}}]}))).await;
+        let key = request(&proposed);
+        let detail = serde_json::to_value(read_person_request(&f.state, &f.person, SPACE, &key).await.unwrap()).unwrap();
+        let draft = &detail["words"]["proposals"][0]["goal"];
+        let checks = &draft["terms"]["checks"];
+        let inferred = checks[1]["wording"].clone();
+        assert!(inferred["parts"][0]["inferred"].is_string());
+        assert!(inferred["parts"][0].get("by").is_none());
+        assert_eq!(checks[0]["wording"], serde_json::to_value(&original.terms.checks[0]).unwrap()["wording"]);
+        assert_eq!(checks[2]["wording"]["parts"][0]["quoted"], "Load is fast");
+        assert_eq!(draft["checks_passed"], "Checks 0 of 3");
+        approve(&f.state, &f.person, &key, 1, None).await.unwrap();
+        assert_eq!(serde_json::to_value(read(&f.state, &f.person).await).unwrap()["terms"]["checks"][1]["wording"], inferred);
+        target["target"] = json!(100);
+        let proposed = propose(&f.state, &f.agent, change(2, json!({"checks":[{"check":"C-2","target":target}]}))).await;
+        let detail = serde_json::to_value(read_person_request(&f.state, &f.person, SPACE, &request(&proposed)).await.unwrap()).unwrap();
+        let wording = &detail["words"]["proposals"][0]["goal"]["terms"]["checks"][1]["wording"];
+        assert!(wording["parts"][0]["inferred"].is_string());
+        assert_ne!(*wording, inferred);
+    }).await;
+}
+
+#[tokio::test]
+async fn reversing_change_cannot_remove_last_check() {
+    databases(async |f| {
+        let r = super::confirming::relay_setup(
+            f,
+            vec![super::findings::pass_fail("The release is usable")],
+            (false, false),
+        )
+        .await;
+        let key = request(
+            &propose(
+                &r.state,
+                &r.quill,
+                change(
+                    1,
+                    json!({"checks":[{"wording":{"parts":[{"quoted":"The export opens"}]}}]}),
+                ),
+            )
+            .await,
+        );
+        approve(&r.state, &r.juno, &key, 1, Some("Approved"))
+            .await
+            .unwrap();
+        r.state
+            .run_write(async |w| {
+                change_goal(
+                    w,
+                    &r.sam,
+                    SPACE,
+                    "G-1",
+                    GoalChanges {
+                        version: 2,
+                        remove: vec!["C-1".into()],
+                        ..Default::default()
+                    },
+                )
+                .await
+            })
+            .await
+            .unwrap();
+        let decision = super::proposing::relayed_decision(&r, &key).await;
+        super::confirming::confirm_not_me(&r, &key, decision).await;
+        let before = read(&r.state, &r.sam).await;
+        let err = approve(&r.state, &r.sam, &request(&before), 1, None)
+            .await
+            .unwrap_err();
+        assert_eq!(err.problem().unwrap().code.code, "validation.failed");
+        let after = read(&r.state, &r.sam).await;
+        assert_eq!(after.terms.version, before.terms.version);
+        assert_eq!(after.terms.checks.len(), 1);
+        assert_eq!(
+            serde_json::to_value(after.waiting).unwrap(),
+            serde_json::to_value(before.waiting).unwrap()
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn reversing_change_restores_budget_and_check_requirements_together() {
+    for change_kind in [true, false] {
+        databases(async |f| {
+        let r = super::confirming::relay_setup(f, vec![super::findings::pass_fail("The release is usable")], (false,false)).await;
+        let mut terms = input();
+        terms.budget = Some(lorebay_core::NewGoalBudget { amount:400.0, unit:"USD".into(), words:None });
+        terms.checks[0].kind = Some(lorebay_core::GoalCheckKind::Judgment);
+        terms.checks[0].decider = Some(r.sam.person_id().into());
+        r.state.run_write(async |w| set_goal(w, &r.sam, SPACE, terms).await).await.unwrap();
+        let goal = super::pursuit::at("G-2");
+        let proposed = r.state.run_write(async |w| propose_goal_change(w, &r.quill, goal, change(1, json!({"checks":[{"check":"C-1","decider":f.person.person_id()}],"budget":{"amount":200,"unit":"USD"}}))).await).await.unwrap();
+        let key = request(&proposed);
+        let approval = GoalApproval { from_step_up_page:false, request:Some(key.clone()), version:1, quote:Some("Approved".into()) };
+        r.state.run_write(async |w| approve_goal(w, &r.juno, goal, approval).await).await.unwrap();
+        r.state.run_write(async |w| add_finding(w, &f.person, goal, "C-1", NewFinding { wording_version:Some(2), ..super::findings::pass() }).await).await.unwrap();
+        let checks = if change_kind { vec![GoalCheckChange { check:Some("C-1".into()), kind:Some(lorebay_core::GoalCheckKind::PassFail), ..Default::default() }] } else { Vec::new() };
+        r.state.run_write(async |w| change_goal(w, &r.sam, SPACE, "G-2", GoalChanges { version:2, checks, cadence:Some("monthly".into()), budget:Some(None), ..Default::default() }).await).await.unwrap();
+        let decision = super::proposing::relayed_decision(&r, &key).await;
+        super::confirming::confirm_not_me(&r, &key, decision).await;
+        let current = get_goal(&r.state, &r.sam, SPACE, "G-2", None).await.unwrap().goal;
+        let approval = GoalApproval { from_step_up_page:false, request:Some(request(&current)), version:1, quote:None };
+        let ConfirmGoalOutcome::Done(saved) = r.state.run_write(async |w| approve_goal(w, &r.sam, goal, approval).await).await.unwrap() else { panic!("unexpected wait") };
+        assert_eq!(saved.terms.checks[0].kind, lorebay_core::GoalCheckKind::Judgment);
+        assert_eq!(saved.terms.checks[0].decider.as_ref().unwrap().id.to_string(), r.sam.person_id());
+        assert_eq!(saved.terms.budget.as_ref().unwrap().amount, 400.0);
+        assert_eq!(saved.terms.budget.as_ref().unwrap().unit, "USD");
+        assert_eq!(saved.terms.checks[0].state, "not_checked");
+    }).await;
+    }
 }

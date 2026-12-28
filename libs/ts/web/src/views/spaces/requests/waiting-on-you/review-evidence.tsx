@@ -857,6 +857,46 @@ function proposalFacts(
   };
 }
 
+/** Warning banner shown while a newer version of an open Knowledge change waits to be displayed. */
+export function RevisedNotice({
+  proposer,
+  revised,
+  className,
+  onShow,
+}: {
+  proposer: KnowledgeReview["proposed_by"];
+  revised: { at?: string | null; show: () => void };
+  className?: string;
+  onShow: () => void;
+}) {
+  const t = useTranslations();
+  return (
+    <Notice
+      className={className}
+      tone="warning"
+      role="status"
+      action={{
+        label: t("web.requestReview.evidence.showNewVersion"),
+        onClick: onShow,
+      }}
+    >
+      {revised.at
+        ? t.rich("web.requestReview.evidence.revisedSince", {
+            name: () => (
+              <bdi>
+                {proposer.kind === "lorebay" ? t("brand") : proposer.name}
+              </bdi>
+            ),
+            when: () =>
+              revised.at && (
+                <RelativeTime dateTime={revised.at} variant="sentence" />
+              ),
+          })
+        : t("web.requestReview.evidence.entryChanged")}
+    </Notice>
+  );
+}
+
 export function KnowledgeProposal({
   proposal,
   entries,
@@ -880,7 +920,7 @@ export function KnowledgeProposal({
   /** Set where the page already gives the space and the asker: its why, and whether it names this proposal. */
   around?: { why?: string; named?: boolean };
   /** Draws the evidence on a decision's own sheet, around what that page adds. */
-  sheet?: { why?: ReactNode; details?: ReactNode };
+  sheet?: { why?: ReactNode; details?: ReactNode; notice?: ReactNode };
   headingLevel?: EvidenceHeadingLevel;
   proposal: Proposal;
   entries?: Readonly<Record<string, MarkdownEntryLink>>;
@@ -936,13 +976,7 @@ export function KnowledgeProposal({
     byHand && open && (outdated || proposal.leftToAdmin)
       ? false
       : Boolean(declines || canDecline);
-  if (
-    !declining &&
-    declines &&
-    declineDrafts?.keeps &&
-    declineDraft.text.trim()
-  )
-    setDeclining("kept");
+  if (!declining && declines && declineDraft.text.trim()) setDeclining("kept");
   const line = !open
     ? undefined
     : proposal.unfit
@@ -1041,33 +1075,16 @@ export function KnowledgeProposal({
       when: () => <RelativeTime dateTime={revisedAt} />,
     });
   const revisedNotice = revised && (
-    <Notice
+    <RevisedNotice
+      proposer={proposer}
+      revised={revised}
       className={css.revised}
-      tone="warning"
-      role="status"
-      action={{
-        label: t("web.requestReview.evidence.showNewVersion"),
-        onClick: () => {
-          const heading = paneHeading();
-          revised.show();
-          requestAnimationFrame(() => heading?.focus());
-        },
+      onShow={() => {
+        const heading = paneHeading();
+        revised.show();
+        requestAnimationFrame(() => heading?.focus());
       }}
-    >
-      {revised.at
-        ? t.rich("web.requestReview.evidence.revisedSince", {
-            name: () => (
-              <bdi>
-                {proposer.kind === "lorebay" ? t("brand") : proposer.name}
-              </bdi>
-            ),
-            when: () =>
-              revised.at && (
-                <RelativeTime dateTime={revised.at} variant="sentence" />
-              ),
-          })
-        : t("web.requestReview.evidence.entryChanged")}
-    </Notice>
+    />
   );
   const evidence = (
     <div className={sheet ? css.sheetBody : css.body}>
@@ -1105,18 +1122,25 @@ export function KnowledgeProposal({
           )
         }
         notices={
-          line ? (
-            <Notice tone={outdated ? "warning" : "info"}>{line}</Notice>
-          ) : (
-            proposal.out_of_date &&
-            proposal.written_for !== null && (
-              <Notice tone="warning">
-                {t("web.requestReview.evidence.writtenForOutOfDate", {
-                  version: proposal.written_for,
-                })}
-              </Notice>
-            )
-          )
+          sheet?.notice ||
+          line ||
+          (proposal.out_of_date && proposal.written_for !== null) ? (
+            <>
+              {sheet?.notice && <Notice tone="info">{sheet.notice}</Notice>}
+              {line ? (
+                <Notice tone={outdated ? "warning" : "info"}>{line}</Notice>
+              ) : (
+                proposal.out_of_date &&
+                proposal.written_for !== null && (
+                  <Notice tone="warning">
+                    {t("web.requestReview.evidence.writtenForOutOfDate", {
+                      version: proposal.written_for,
+                    })}
+                  </Notice>
+                )
+              )}
+            </>
+          ) : undefined
         }
         summary={before ? undefined : entry?.summary}
         why={
@@ -1268,12 +1292,25 @@ export function KnowledgeProposal({
               onValueChange: setDeclineDraft,
             }}
             send={(reason, choice) => {
-              if (!declineDrafts?.keeps) clearDeclineDraft();
-              declines(reason, {
+              const next = around?.named ? { current: paneHeading() } : heading;
+              const fields = {
                 reasonChoice: choice.selectedId,
                 reasonText: choice.text,
-              });
-              close(around?.named ? { current: paneHeading() } : heading);
+              };
+              // The request's page reports the record, so its form holds the reason until then.
+              if (declineDrafts && !declineDrafts.keeps)
+                declines(reason, {
+                  ...fields,
+                  onRecorded: () => {
+                    clearDeclineDraft();
+                    close(next);
+                  },
+                });
+              else {
+                if (!declineDrafts) clearDeclineDraft();
+                declines(reason, fields);
+                close(next);
+              }
             }}
             cancel={() => {
               clearDeclineDraft();

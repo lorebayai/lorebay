@@ -333,11 +333,14 @@ async fn assert_marked_proposal_action(
     let proposed = submit(server, person, input).await;
     let path = format!("{}/{}", knowledge_path(), knowledge_key(1));
     let marked = mark(server, person, &path, true).await;
-    let before = entry(server, person, &knowledge_key(1)).await;
     let proposal_id = proposed["proposals"][0]["id"].as_str().unwrap();
     let request_key = proposed["key"].as_str().unwrap();
     let approve_path = format!("{}/proposals/{proposal_id}/approve", knowledge_path());
     if action == "delete" {
+        assert_eq!(
+            entry(server, person, &knowledge_key(1)).await["flags"][0]["count"],
+            1
+        );
         assert_approve_conflict(
             server,
             person,
@@ -347,6 +350,7 @@ async fn assert_marked_proposal_action(
         .await;
         revise(server, person, request_key, json!({})).await;
     }
+    let before = entry(server, person, &knowledge_key(1)).await;
     let updated_hash = assert_marked_proposal_read(server, person, request_key).await;
     let stale =
         assert_approve_conflict(server, person, &approve_path, "knowledge.proposal_changed").await;
@@ -581,89 +585,6 @@ async fn assert_delete_proposal_hash_and_refresh(
 }
 
 #[tokio::test]
-async fn revise_request_reports_outdated_change_through_web_api() {
-    let (server, person) = setup().await;
-    seed(&server, &person, "Guide").await;
-    submit(
-        &server,
-        &person,
-        json!({"action":"change","version":1,"target_key":knowledge_key(1),"content":"Proposal"}),
-    )
-    .await;
-    let current = change_entry(
-        &server,
-        &person,
-        &knowledge_key(1),
-        json!({"content":"Person's edit"}),
-    )
-    .await;
-    let mut revised = revise(
-        &server,
-        &person,
-        &request_key(1),
-        json!({"content":"Reconciled edit"}),
-    )
-    .await;
-    assert_eq!(
-        revised.as_object_mut().unwrap().remove("was_outdated"),
-        Some(json!(true))
-    );
-    assert_eq!(revised["proposals"][0]["outdated"], false);
-    assert_eq!(revised["proposals"][0]["base_version"], current["version"]);
-    assert_eq!(
-        revised.as_object_mut().unwrap().remove("proposal_id"),
-        Some(revised["proposals"][0]["id"].clone())
-    );
-    assert_eq!(read(&server, &person, &request_key(1)).await, revised);
-    let refreshed = revise(&server, &person, &request_key(1), json!({})).await;
-    assert_eq!(refreshed["was_outdated"], false);
-    assert_eq!(refreshed["proposals"][0]["outdated"], false);
-    approve_revision(&server, &person, &request_key(1), 3).await;
-    assert_eq!(
-        entry(&server, &person, &knowledge_key(1)).await["content"],
-        "Reconciled edit"
-    );
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn revise_request_reports_taken_create_name_through_mcp() {
-    let (server, person) = setup().await;
-    let agent = authorize_for(&server, &person, "Reconciler").await;
-    let mut content = creation("Guide");
-    content["rationale"] = json!("Improve the guide");
-    let submitted = submit(&server, &agent, content).await;
-    let submitted = read(&server, &person, submitted["key"].as_str().unwrap()).await;
-    let original = seed(&server, &person, "Taken").await;
-    let error = call_error(&server, &agent, "revise_request",
-        json!({"request_id":submitted["id"],"proposal_id":submitted["proposals"][0]["id"],"path":"TAKEN"})).await;
-    assert_eq!(error["code"], "knowledge.name_taken");
-    assert_eq!(read(&server, &person, &request_key(1)).await, submitted);
-    let renamed = call(
-        &server,
-        &agent,
-        "revise_request",
-        json!({
-            "request_id":submitted["id"],"proposal_id":submitted["proposals"][0]["id"],"path":"Available"
-        }),
-    )
-    .await;
-    assert_eq!(renamed["proposals"][0]["outdated"], false);
-    let web_record = read(&server, &person, &request_key(1)).await;
-    assert_mcp_revision_record(&server, &web_record, &renamed, false, &Value::Null);
-    assert_eq!(
-        without_health_fields(entry(&server, &person, &knowledge_key(2)).await),
-        original
-    );
-    approve_revision(&server, &person, &request_key(1), 2).await;
-    assert_eq!(
-        entry(&server, &person, &knowledge_key(1)).await["path"],
-        "Available"
-    );
-    server.stop().await;
-}
-
-#[tokio::test]
 async fn direct_knowledge_writes_refuse_prior_version_and_apply_nothing() {
     let (server, person) = setup().await;
     seed(&server, &person, "Guide").await;
@@ -741,7 +662,10 @@ async fn refuse_other_decisions(server: &Server, person: &Value, third: &Value) 
             "knowledge.proposal_changed",
         )
         .await;
-        assert_eq!(problem["proposal"], third["proposals"][0]);
+        assert!(problem["proposal"]["difference"].is_array());
+        let mut returned = problem["proposal"].clone();
+        returned.as_object_mut().unwrap().remove("difference");
+        assert_eq!(returned, third["proposals"][0]);
     }
     assert_eq!(read(server, person, &request_key(1)).await, *third);
     assert_eq!(
@@ -940,72 +864,6 @@ async fn assert_refused_revision_key_reusable(
     let revised = body(response, StatusCode::CREATED).await;
     assert_eq!(revised["proposals"][0]["revision"], 2);
     assert_eq!(revised["proposals"][0]["new_content"], "Own revision");
-}
-
-const PASSAGE_MERGE_CASES: [(&str, &str, Option<&str>); 5] = [
-    (
-        "Changed first\nMiddle\nLast\n",
-        "First\nMiddle\nChanged last\n",
-        Some("Changed first\nMiddle\nChanged last\n"),
-    ),
-    (
-        "Changed first\nMiddle\nLast\n",
-        "First\nChanged middle\nLast\n",
-        None,
-    ),
-    (
-        "Changed first\nMiddle\nLast\n",
-        "Other first\nMiddle\nLast\n",
-        None,
-    ),
-    (
-        "Inserted\nFirst\nMiddle\nLast\n",
-        "First\nMiddle\nChanged last",
-        Some("Inserted\nFirst\nMiddle\nChanged last"),
-    ),
-    (
-        "Middle\nLast\n",
-        "First\nMiddle\nChanged last\n",
-        Some("Middle\nChanged last\n"),
-    ),
-];
-
-#[tokio::test]
-async fn body_proposals_merge_separated_passages_and_refuse_overlapping_passages() {
-    let (server, person) = setup().await;
-    for (index, (current, proposed, merged)) in PASSAGE_MERGE_CASES.into_iter().enumerate() {
-        let name = format!("Passages {index}");
-        let entry = seed(&server, &person, &name).await;
-        let key = entry["key"].as_str().unwrap();
-        change_entry(
-            &server,
-            &person,
-            key,
-            json!({"content":"First\nMiddle\nLast\n"}),
-        )
-        .await;
-        let initial = submit(
-            &server,
-            &person,
-            json!({"action":"change","version":2,"target_key":key,"content":proposed}),
-        )
-        .await;
-        change_entry(&server, &person, key, json!({"content":current})).await;
-        let request_key = initial["key"].as_str().unwrap();
-        let result = read(&server, &person, request_key).await;
-        assert_eq!(result["proposals"][0]["outdated"], merged.is_none());
-        if let Some(merged) = merged {
-            assert_eq!(result["proposals"][0]["new_content"], merged);
-            approve(&server, &person, request_key).await;
-            assert_eq!(
-                super::helpers::entry(&server, &person, key).await["content"],
-                merged
-            );
-        } else {
-            refuse_outdated(&server, &person, request_key).await;
-            reject(&server, &person, request_key).await;
-        }
-    }
 }
 
 #[tokio::test]

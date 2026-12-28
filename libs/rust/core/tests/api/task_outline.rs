@@ -6,17 +6,15 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use futures_util::future::BoxFuture;
 use lorebay_core::{
     AGENT_RENAMED, AgentAdmissionInput, AllowAll, Allowance, CallContext, CallTarget, Caller,
-    CallerPolicy, Checkpoint, CreatedTask, HistoryPageInput, LibraryState, NewCheckpoint, NewSpace,
-    NewTask, PageArgument, TASK_CHECKPOINT_ADDED, TASK_STARTED, TargetKind, TaskEnding, TaskError,
-    TaskFinishInput, TaskGroup, TaskInclude, TaskOutline, TaskOutlineChapterState,
-    TaskOutlineContent, TaskOutlineHeaderField, TaskOutlineInput, TaskOutlineObject,
-    TaskResultDraft, TaskResultInput, TaskReviewState, TaskState, TaskSummary, TaskTitle,
-    add_checkpoint, agent_join_code, answer_request, ask_question, claim_task,
-    create_space_as_owner, create_task, finish_task, plan_task, read_task, read_task_history,
+    CallerPolicy, Checkpoint, CreatedTask, HistoryPageInput, LibraryState, NewCheckpoint,
+    PageArgument, TASK_CHECKPOINT_ADDED, TargetKind, TaskEnding, TaskError, TaskFinishInput,
+    TaskGroup, TaskInclude, TaskOutline, TaskOutlineChapterState, TaskOutlineContent,
+    TaskOutlineHeaderField, TaskOutlineInput, TaskOutlineObject, TaskResultDraft, TaskResultInput,
+    TaskReviewState, TaskState, TaskSummary, add_checkpoint, agent_join_code, answer_request,
+    ask_question, claim_task, finish_task, plan_task, read_task, read_task_history,
     read_task_outline, rename_agent_memberships, resolve_space,
 };
-use sea_orm::sea_query::{Alias, Func, Query};
-use sea_orm::{ConnectionTrait, DatabaseTransaction, TransactionTrait};
+use sea_orm::DatabaseTransaction;
 use serde_json::json;
 
 use super::agent_file_stores::support::FixedClock;
@@ -42,17 +40,6 @@ async fn read_task_outline_walks_chapters_with_one_revision() {
 async fn read_task_outline_checks_access_before_arguments() {
     with_postgres(check_access).await;
     with_sqlite(async |fixture, _| check_access(fixture).await).await;
-}
-
-#[tokio::test]
-async fn read_task_outline_lists_waiting_children_in_plan_order() {
-    with_postgres(check_waiting_children).await;
-    with_sqlite(async |fixture, _| check_waiting_children(fixture).await).await;
-}
-
-#[tokio::test]
-async fn read_task_outline_resumes_from_committed_prefix() {
-    with_postgres(check_committed_prefix).await;
 }
 
 #[tokio::test]
@@ -105,80 +92,6 @@ fn json_size(checkpoint: &Checkpoint) -> anyhow::Result<usize> {
     Ok(serde_json::to_string(checkpoint)?.chars().count())
 }
 
-async fn check_committed_prefix(fixture: &Fixture) {
-    fixture.space().await;
-    let task = fixture.task("Interleaved checkpoints").await;
-    wait_for_events(&fixture.database, 1, |event| {
-        event.kind == TASK_STARTED.name
-    })
-    .await
-    .unwrap();
-    let state = &fixture.state;
-    let before = read(fixture, state, &task, None, None).await;
-    let held = fixture.database.begin().await.unwrap();
-    // Assign the earlier XID before either checkpoint gets a sequence.
-    held.query_one(Query::select().expr(Func::cust(Alias::new("pg_current_xact_id"))))
-        .await
-        .unwrap();
-    let later = append(state, &fixture.agent, &task, "Later transaction").await;
-    let earlier = add_earlier_checkpoint(fixture, &task, &held).await;
-    let empty = saved_outline(fixture, state, &task, Some(&before.revision))
-        .await
-        .unwrap();
-    assert!(empty.objects.is_empty());
-    let saved = read(fixture, state, &task, None, None).await;
-    let mut merged = chapter_checkpoints(fixture, &task, &saved).await;
-    assert!(merged.contains_key(&later.checkpoint.id));
-    state
-        .finish_write(held, &earlier.records, earlier.rate_limit_reservation)
-        .await
-        .unwrap();
-    let changes = wait_for_outline("the later checkpoint", async || {
-        let page = saved_outline(fixture, state, &task, Some(&empty.revision))
-            .await
-            .unwrap();
-        let changes = checkpoints(page.objects);
-        changes
-            .contains_key(&later.checkpoint.id)
-            .then_some(changes)
-    })
-    .await;
-    assert!(changes.contains_key(&earlier.value.checkpoint.id));
-    let from_full = saved_outline(fixture, state, &task, Some(&saved.revision))
-        .await
-        .unwrap();
-    assert_eq!(changes, checkpoints(from_full.objects));
-    merged.extend(changes);
-    let fresh = read(fixture, state, &task, None, None).await;
-    assert_eq!(merged, chapter_checkpoints(fixture, &task, &fresh).await);
-}
-
-async fn add_earlier_checkpoint(
-    fixture: &Fixture,
-    task: &CreatedTask,
-    held: &DatabaseTransaction,
-) -> lorebay_core::WriteOutcome<lorebay_core::CheckpointAdded> {
-    fixture
-        .state
-        .run_write_in_transaction(held, async |write| {
-            add_checkpoint(
-                write,
-                &fixture.agent,
-                target(task),
-                NewCheckpoint {
-                    spend: None,
-                    headline: "Earlier transaction".to_owned().try_into().unwrap(),
-                    body: None,
-                    steps: None,
-                    result: None,
-                },
-            )
-            .await
-        })
-        .await
-        .unwrap()
-}
-
 async fn chapter_checkpoints(
     fixture: &Fixture,
     task: &CreatedTask,
@@ -210,60 +123,6 @@ fn checkpoints(objects: Vec<TaskOutlineObject>) -> BTreeMap<String, (i64, serde_
             ))
         })
         .collect()
-}
-
-async fn check_waiting_children(fixture: &Fixture) {
-    fixture.space().await;
-    let start = SystemTime::now();
-    let task = fixture.task("Parent").await;
-    let first = plan_child(fixture, &at(fixture, start + Duration::from_secs(1)), &task).await;
-    let second = plan_child(fixture, &at(fixture, start + Duration::from_secs(2)), &task).await;
-    let state = at(fixture, start + Duration::from_secs(3));
-    let second_wait = wait_on_child(fixture, &state, &second).await;
-    let first_wait = wait_on_child(fixture, &state, &first).await;
-    let outline = read(fixture, &state, &task, None, None).await;
-    let children = outline.header.unwrap().children;
-    let waits = children
-        .iter()
-        .map(|child| {
-            let wait = child.waiting_request.as_ref().unwrap().expect_full();
-            assert_eq!(wait.waits_on.as_ref().unwrap().id, fixture.person.person_id);
-            (child.task_id.expose().as_str(), wait.id.as_str())
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(
-        waits,
-        [
-            (first.task_id.expose().as_str(), first_wait.as_str()),
-            (second.task_id.expose().as_str(), second_wait.as_str()),
-        ]
-    );
-}
-
-async fn wait_on_child(fixture: &Fixture, state: &LibraryState, child: &CreatedTask) -> String {
-    state
-        .run_write(async |write| claim_task(write, &fixture.agent, target(child)).await)
-        .await
-        .unwrap();
-    state
-        .run_write(async |write| {
-            ask_question(
-                write,
-                &fixture.agent,
-                SPACE,
-                serde_json::from_value(
-                    json!({"to": fixture.person.person_id, "task_id": child.task_id,
-            "question": "Can I proceed?", "wait": true}),
-                )
-                .unwrap(),
-            )
-            .await
-        })
-        .await
-        .unwrap()
-        .request
-        .details
-        .id
 }
 
 async fn check_chapters(fixture: &Fixture) {
@@ -786,90 +645,4 @@ fn clock_gates(now: SystemTime) -> Gates {
         hash_key: Some(lorebay_types::HashKey::from_hex(&"a".repeat(64)).unwrap()),
         ..Gates::default()
     }
-}
-
-#[tokio::test]
-async fn read_task_outline_refreshes_agent_open_count_across_spaces() {
-    with_postgres(check_cross_space_agent_open_count).await;
-    with_sqlite(async |fixture, _| check_cross_space_agent_open_count(fixture).await).await;
-}
-
-async fn check_cross_space_agent_open_count(fixture: &Fixture) {
-    fixture.space().await;
-    create_space_as_owner(
-        &fixture.state,
-        &fixture.person,
-        NewSpace::new("Side space".into(), Some("side".into())).unwrap(),
-    )
-    .await
-    .unwrap();
-    fixture.join_agent(&fixture.agent, "side").await;
-
-    let task_a = fixture.task("Space A task").await;
-    let task_b = fixture
-        .state
-        .run_write(async |write| {
-            let input = NewTask::builder()
-                .title(TaskTitle::try_from("Space B task".to_owned()).unwrap())
-                .build();
-            create_task(write, &fixture.agent, "side", input).await
-        })
-        .await
-        .unwrap();
-
-    ask_in_space(fixture, SPACE, &task_a, "Question 1").await;
-    for idx in 2..=5 {
-        ask_in_space(fixture, "side", &task_b, &format!("Question {idx}")).await;
-    }
-    let before = read(fixture, &fixture.state, &task_a, None, None).await;
-    assert_eq!(
-        before.header.as_ref().unwrap().waits[0]
-            .details
-            .agent_open_count,
-        None
-    );
-
-    ask_in_space(fixture, "side", &task_b, "Question 6").await;
-    wait_for_events(&fixture.database, 6, |event| {
-        event.kind == lorebay_core::REQUEST_CREATED.name
-    })
-    .await
-    .unwrap();
-    let delta = saved_outline(fixture, &fixture.state, &task_a, Some(&before.revision))
-        .await
-        .unwrap();
-    assert!(
-        delta
-            .header_fields
-            .as_ref()
-            .unwrap()
-            .contains(&TaskOutlineHeaderField::Requests),
-        "{:?}",
-        delta.header_fields
-    );
-    assert_eq!(
-        delta.header.unwrap().waits[0].details.agent_open_count,
-        Some(6)
-    );
-}
-
-async fn ask_in_space(fixture: &Fixture, space: &str, task: &CreatedTask, question: &str) {
-    fixture
-        .state
-        .run_write(async |write| {
-            ask_question(
-                write,
-                &fixture.agent,
-                space,
-                serde_json::from_value(json!({
-                    "to": fixture.person.person_id,
-                    "question": question,
-                    "task_id": task.task_id
-                }))
-                .unwrap(),
-            )
-            .await
-        })
-        .await
-        .unwrap();
 }

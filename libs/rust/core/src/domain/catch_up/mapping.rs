@@ -36,7 +36,6 @@ const IGNORED: &[&str] = &[
     "goal.ready_to_confirm",
     "goal.update_missed",
     "goal.verifier_joined",
-    "goal.terms_changed",
     "goal.goal_mode_bound",
     "goal.owner_changed",
     "goal.set",
@@ -71,7 +70,6 @@ const IGNORED: &[&str] = &[
     "request.revised",
     "request.stale",
     "request.withdrawn",
-    "request.decision_voided",
     "space.archived",
     "space.changed",
     "space.created",
@@ -112,6 +110,7 @@ fn kind_mapping(kind: &str) -> Option<(&'static str, &'static str)> {
         "goal.achieved" => ("goal_updates", "goal_achieved"),
         "goal.dropped" => ("goal_updates", "goal_dropped"),
         "goal.reopened" => ("goal_updates", "goal_reopened"),
+        "goal.terms_changed" => ("goal_updates", "goal_terms_changed"),
         "plan.revised" => ("goal_updates", "plan_revision"),
         "finding.added" => ("goal_updates", "check_changed"),
         "goal.pursuit_started" => ("people_and_live_views", "goal_started"),
@@ -125,6 +124,7 @@ fn kind_mapping(kind: &str) -> Option<(&'static str, &'static str)> {
         "task.unclaimed" => ("people_and_live_views", "task_ended"),
         "request.created" => ("answers", "request_opened"),
         "request.resolved" => ("answers", "answer"),
+        "request.decision_voided" => ("answers", "decision_voided"),
         "knowledge.written" => ("knowledge", "knowledge_written"),
         "knowledge.edited" => ("knowledge", "knowledge_edited"),
         "knowledge.removed" => ("knowledge", "knowledge_removed"),
@@ -627,6 +627,7 @@ fn change_values(event: &Event) -> Value {
             "headline",
             "stated_health",
             "health",
+            "to_version",
         ]
         .into_iter()
         .filter_map(|field| {
@@ -665,6 +666,7 @@ fn change_value(event: &Event, field: &str) -> Option<Value> {
             json!(id(event, field)?)
         }
         "headline" => json!(input.as_str()?),
+        "to_version" => json!(input.as_i64()?),
         "health" | "stated_health" => json!(input.as_str().filter(|value| matches!(
             *value,
             "on_track" | "at_risk" | "off_track" | "update_missing" | "blocked_goal"

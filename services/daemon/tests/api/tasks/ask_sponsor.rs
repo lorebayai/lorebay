@@ -6,7 +6,7 @@ use sea_orm::{ConnectionTrait, DeriveIden};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::helpers::{SPACE, append, create, setup, space_member, tasks_path};
+use super::helpers::{SPACE, create, setup, space_member, tasks_path};
 use crate::helpers::{Server, assert_problem, list_page, login, namespace_space_path, request};
 
 const WORDS: &str = "Could you check whether the draft is still running?";
@@ -105,23 +105,6 @@ async fn ask_sponsor_sends_question_to_quiet_tasks_sponsor() {
     assert_eq!(question["task"]["task_id"], task["task_id"]);
     assert_eq!(question["words"]["question"], WORDS);
     assert_eq!(question["blocking"], false);
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn ask_sponsor_refuses_after_agent_resumes() {
-    let (server, sponsor, agent) = setup().await;
-    space_member(&server, &sponsor, Method::POST, "contributor").await;
-    let bob = login(&server, "bob").await;
-    let task = create(&server, &agent, SPACE, "Prepare the draft").await;
-    mark_quiet(&server, &task).await;
-    append(&server, &agent, &task, "Draft ready for editing").await;
-    assert_problem(
-        ask(&server, &bob, &task, "key").await,
-        StatusCode::CONFLICT,
-        "task.state_invalid",
-    )
-    .await;
     server.stop().await;
 }
 

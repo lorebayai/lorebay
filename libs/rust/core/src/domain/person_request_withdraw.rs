@@ -778,6 +778,8 @@ async fn withdraw_proposals_and_entries(
         model.status = Set("withdrawn".into());
         model.decided_by = Set(Some(actor));
         model.decided_at = Set(Some(stored_time(now)?));
+        model.held_edit = Set(None);
+        model.held_edit_by = Set(None);
         proposals.update(model).await?;
     }
     KnowledgeRepository::builder()

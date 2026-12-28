@@ -29,7 +29,7 @@ cargo run -p lorebay-cli -- space join acme/team # or: space use acme/team
 cargo run -p lorebay-cli -- space join-as-owner acme/payroll --yes # or: space leave acme/team --yes
 cargo run -p lorebay-cli -- export --space acme/team --to ./team.zip
 cargo run -p lorebay-cli -- person list
-cargo run -p lorebay-cli -- person add 'Lee Park' --username lee
+cargo run -p lorebay-cli -- person add 'Lee Park' --username lee # agent: asks
 cargo run -p lorebay-cli -- person change <person-id> --role admin # or: person remove 'Ana Ruiz'
 cargo run -p lorebay-cli -- server setup-link <person-id> # confirm in the browser to reset the person's sign-in
 cargo run -p lorebay-cli -- member list --space acme/team
@@ -69,7 +69,7 @@ cargo run -p lorebay-cli -- logout # or: logout --device sam-laptop
 ```
 Sign in per server and namespace with a device code; `login` uses the last
 server or asks. Commands use the namespace last signed in to or set by
-`space use`, kept by ID; `--namespace <slug or ID>` selects another once.
+`space use`, kept by ID; `--namespace <slug or ID>` selects another once, or preselects one on `login`.
 Fresh sign-in opens the browser; signing in again ends that device's prior
 sign-in. In Claude Code, Codex, and Antigravity outside its sandbox, commands
 act as the agent (`--rationale` on `request create`/`change`/`delete`).

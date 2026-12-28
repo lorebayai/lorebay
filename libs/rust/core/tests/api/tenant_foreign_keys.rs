@@ -475,6 +475,8 @@ enum SpaceKnowledgeProposal {
     DecidedBy,
     DeclineDuplicateOf,
     DeclineReason,
+    HeldEdit,
+    HeldEditBy,
     Id,
     KnowledgeId,
     NewContent,
@@ -4162,6 +4164,65 @@ async fn verify_space_knowledge_proposal(fixture: &Fixture, refs: &MkrRefs) {
         .await;
     }
     verify_space_knowledge_proposal_inserts(fixture, refs).await;
+    verify_space_knowledge_proposal_held_edit_by(fixture, refs).await;
+}
+
+async fn verify_space_knowledge_proposal_held_edit_by(fixture: &Fixture, refs: &MkrRefs) {
+    // Pending row with both held columns populated so the CHECK constraint cannot mask the FK.
+    let pending_id = Uuid::now_v7();
+    fixture
+        .database
+        .execute(
+            Query::insert()
+                .into_table(SpaceKnowledgeProposal::Table)
+                .columns([
+                    SpaceKnowledgeProposal::Id,
+                    SpaceKnowledgeProposal::TenantId,
+                    SpaceKnowledgeProposal::SpaceId,
+                    SpaceKnowledgeProposal::RequestId,
+                    SpaceKnowledgeProposal::Action,
+                    SpaceKnowledgeProposal::KnowledgeId,
+                    SpaceKnowledgeProposal::ClearDisplayName,
+                    SpaceKnowledgeProposal::Revision,
+                    SpaceKnowledgeProposal::NewPath,
+                    SpaceKnowledgeProposal::NewSummary,
+                    SpaceKnowledgeProposal::NewContent,
+                    SpaceKnowledgeProposal::RequestedBy,
+                    SpaceKnowledgeProposal::Status,
+                    SpaceKnowledgeProposal::HeldEdit,
+                    SpaceKnowledgeProposal::HeldEditBy,
+                    SpaceKnowledgeProposal::CreatedAt,
+                ])
+                .values_panic([
+                    pending_id.into(),
+                    refs.tenant_a.into(),
+                    refs.space_a.into(),
+                    refs.req_a_pending.into(),
+                    "create".into(),
+                    refs.entry_a_pub.into(),
+                    false.into(),
+                    1_i64.into(),
+                    "held-fk".into(),
+                    "s".into(),
+                    "c".into(),
+                    refs.person_a.into(),
+                    "pending".into(),
+                    serde_json::json!({}).into(),
+                    refs.person_a.into(),
+                    refs.now.into(),
+                ]),
+        )
+        .await
+        .unwrap();
+    exec_fk_error(
+        fixture,
+        Query::update()
+            .table(SpaceKnowledgeProposal::Table)
+            .value(SpaceKnowledgeProposal::HeldEditBy, refs.person_b)
+            .and_where(Expr::col(SpaceKnowledgeProposal::Id).eq(pending_id)),
+        "skp update held_edit_by",
+    )
+    .await;
 }
 
 async fn verify_space_knowledge_proposal_inserts(fixture: &Fixture, refs: &MkrRefs) {

@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::slice;
 
@@ -24,6 +25,7 @@ use super::id::encode_task_id;
 use super::key::{ItemRef, KeyKind, format_key};
 use super::knowledge::readable_entries;
 use super::knowledge_diff::proposal_difference;
+use super::knowledge_held_edit as held_edit;
 use super::knowledge_proposals::review_entry_links;
 use super::live::{readable_live_goals, readable_live_tasks};
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
@@ -61,9 +63,10 @@ use crate::operation::OperationAccess;
 use crate::repository::pending_attachments;
 use crate::repository::{
     AgentApprovalRepository, GoalPursuitRepository, GoalRepository, KnowledgeProposalRepository,
-    KnowledgeRepository, KnowledgeVersionRepository, PersonRequestAfter, PersonRequestListRequest,
-    PersonRequestRepository, RequestAssignmentRepository, RequestHoldRepository, SpaceRepository,
-    TaskRepository, TaskResultRepository, TaskVerdictRepository, WaitingRequestRepository,
+    KnowledgeRepository, KnowledgeVersionRepository, OpenProposalMeta, PersonRequestAfter,
+    PersonRequestListRequest, PersonRequestRepository, RequestAssignmentRepository,
+    RequestHoldRepository, SpaceRepository, TaskRepository, TaskResultRepository,
+    TaskVerdictRepository, WaitingRequestRepository,
 };
 use crate::{
     ActorChannel, AgentVendorMark, CallTarget, Caller, GoalTextPart, HostTarget, LibrarySettings,
@@ -437,6 +440,44 @@ pub struct RequestAssignment {
     pub at: i64,
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum ProposalEditState {
+    Edited,
+    #[default]
+    Unchanged,
+}
+
+impl ProposalEditState {
+    pub const fn is_edited(self) -> bool {
+        matches!(self, Self::Edited)
+    }
+
+    pub const fn is_unchanged(&self) -> bool {
+        matches!(self, Self::Unchanged)
+    }
+}
+
+pub(super) fn proposal_difference_for(
+    details: &PersonRequestListItem,
+    proposal_id: &str,
+) -> Vec<String> {
+    match &details.words {
+        Some(RequestWords::Proposal(words)) => words
+            .proposals
+            .iter()
+            .find(|item| item.id == proposal_id)
+            .map(|item| item.difference.clone())
+            .unwrap_or_default(),
+        _ => Vec::new(),
+    }
+}
+
+impl Serialize for ProposalEditState {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_bool(self.is_edited())
+    }
+}
+
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 #[expect(
@@ -482,6 +523,9 @@ pub struct KnowledgeProposal {
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub approval_mark: Option<String>,
+    #[builder(default = ProposalEditState::Unchanged)]
+    #[serde(skip_serializing_if = "ProposalEditState::is_unchanged")]
+    pub edited: ProposalEditState,
     pub reject_reason: Option<String>,
     pub decline_reason: Option<DeclineReason>,
     pub decline_duplicate_of: Option<DuplicateEntryRef>,
@@ -737,6 +781,8 @@ pub(super) enum RequestProjectionMode<'a> {
     /// A list read as the agent's sponsor, for this agent.
     AgentSummary(&'a Caller),
     Full,
+    /// Single-request reads that show the caller's own unapproved edit of a Rule change.
+    FullWithHeldEdits,
     Inbox,
     Summary,
 }
@@ -746,7 +792,11 @@ impl<'a> RequestProjectionMode<'a> {
     fn reader(self, caller: Option<&'a Caller>) -> Option<&'a Caller> {
         match self {
             Self::AgentSummary(agent) => Some(agent),
-            Self::ActiveAgentSummary | Self::Full | Self::Inbox | Self::Summary => caller,
+            Self::ActiveAgentSummary
+            | Self::Full
+            | Self::FullWithHeldEdits
+            | Self::Inbox
+            | Self::Summary => caller,
         }
     }
 }
@@ -782,8 +832,9 @@ pub(super) async fn project_requests_at(
     let (holds, picks) = project_picks(handle.transaction(), &ids, now).await?;
     let rows = &computed_requests(handle.transaction(), rows, &holds, &picks).await?;
     let reader = mode.reader(caller);
-    let (children, assignments, approvals, versions, duplicates, linkable_entries) =
+    let (mut children, assignments, approvals, versions, duplicates, linkable_entries) =
         projection_history((handle, state), reader, rows, (&ids, &holds, &picks)).await?;
+    apply_held_edits(mode, reader, &mut children);
     let (children, versions, differences) =
         compare_proposals((children, versions), state.settings().core.spaces).await?;
     let (verdicts, results, decline_tasks) = result_verdicts((handle, state), caller, rows).await?;
@@ -798,7 +849,7 @@ pub(super) async fn project_requests_at(
     let goal_pursuits = request_goal_pursuits(handle, rows, &relays).await?;
     let ctx = (tenant, caller, reader);
     let extras = load_request_extras((handle, state), ctx, (rows, &relays), (mode, now)).await?;
-    let projection = RequestProjection {
+    let data = ProjectionData {
         relays: &relays,
         not_me: &not_me,
         settings: state.settings(),
@@ -806,9 +857,6 @@ pub(super) async fn project_requests_at(
         picks: &picks,
         now,
         approvals: &approvals,
-        agents: &extras.0,
-        bare_agents: &extras.1,
-        vendor_marks: &extras.2,
         children: &children,
         versions: &versions,
         differences: &differences,
@@ -827,12 +875,130 @@ pub(super) async fn project_requests_at(
         results: &results,
         verdicts: &verdicts,
         decline_tasks: &decline_tasks,
-        agent_counts: &extras.3,
+        extras: &extras,
         caller,
         mode,
-        leave_projection: &extras.4,
     };
-    project_parents((handle, state), reader, &projection, rows).await
+    let projection = data.into_projection();
+    Box::pin(project_parents((handle, state), reader, &projection, rows)).await
+}
+
+struct ProjectionData<'a> {
+    relays: &'a HashMap<Uuid, relay::Model>,
+    not_me: &'a HashMap<super::DecisionTarget, super::NotMeRead>,
+    settings: &'a LibrarySettings,
+    holds: &'a [space_request_hold::Model],
+    picks: &'a HashMap<Uuid, EffectivePick>,
+    now: DateTime<Utc>,
+    approvals: &'a [space_agent_approval::Model],
+    children: &'a [(proposal::Model, Option<entry::Model>)],
+    versions: &'a [version::Model],
+    differences: &'a HashMap<Uuid, Vec<String>>,
+    duplicates: &'a [entry::Model],
+    linkable_entries: &'a HashSet<Uuid>,
+    assignments: &'a [assignment::Model],
+    names: &'a HashMap<String, String>,
+    former: &'a HashSet<String>,
+    roles: &'a HashMap<Uuid, Option<SpaceRole>>,
+    spaces: &'a HashMap<Uuid, SpaceIdentity>,
+    private: &'a HashSet<Uuid>,
+    attached: &'a HashMap<Uuid, Vec<Uuid>>,
+    tasks: &'a HashMap<Uuid, space_task::Model>,
+    goals: &'a HashMap<Uuid, space_goal::Model>,
+    goal_pursuits: &'a HashMap<Uuid, Vec<space_goal_pursuit::Model>>,
+    results: &'a HashMap<Uuid, space_task_result::Model>,
+    verdicts: &'a HashMap<Uuid, space_task_verdict::Model>,
+    decline_tasks: &'a HashMap<Uuid, ParentTask>,
+    extras: &'a RequestExtras,
+    caller: Option<&'a Caller>,
+    mode: RequestProjectionMode<'a>,
+}
+
+impl<'a> ProjectionData<'a> {
+    fn into_projection(self) -> RequestProjection<'a> {
+        RequestProjection {
+            relays: self.relays,
+            not_me: self.not_me,
+            settings: self.settings,
+            holds: self.holds,
+            picks: self.picks,
+            now: self.now,
+            approvals: self.approvals,
+            agents: &self.extras.0,
+            bare_agents: &self.extras.1,
+            vendor_marks: &self.extras.2,
+            children: self.children,
+            versions: self.versions,
+            differences: self.differences,
+            duplicates: self.duplicates,
+            linkable_entries: self.linkable_entries,
+            assignments: self.assignments,
+            names: self.names,
+            former: self.former,
+            roles: self.roles,
+            spaces: self.spaces,
+            private: self.private,
+            attached: self.attached,
+            tasks: self.tasks,
+            goals: self.goals,
+            goal_pursuits: self.goal_pursuits,
+            results: self.results,
+            verdicts: self.verdicts,
+            decline_tasks: self.decline_tasks,
+            agent_counts: &self.extras.3,
+            caller: self.caller,
+            mode: self.mode,
+            leave_projection: &self.extras.4,
+        }
+    }
+}
+
+fn apply_held_edits(
+    mode: RequestProjectionMode<'_>,
+    reader: Option<&Caller>,
+    children: &mut [(proposal::Model, Option<entry::Model>)],
+) {
+    if mode != RequestProjectionMode::FullWithHeldEdits {
+        return;
+    }
+    for (child, entry) in children {
+        if let Cow::Owned(overlaid) = held_edit::seen(child, reader, entry.as_ref()) {
+            *child = overlaid;
+        }
+    }
+}
+
+fn project_parent_row(
+    projection: &RequestProjection<'_>,
+    row: &space_person_request::Model,
+    (readable, readable_goals, browser_title): (&HashSet<Uuid>, &HashSet<Uuid>, bool),
+) -> Result<PersonRequestListItem, PersonRequestError> {
+    let mut read = row.clone();
+    let as_reader = projection.mode.reader(projection.caller);
+    withhold_change_words(&mut read, as_reader.is_some_and(|r| is_party(r, row)));
+    let mut item = projection.parent(&read)?;
+    let title = projection.source_task_title(row, readable);
+    if let (Some(task), Some(target)) = (&item.task, &mut item.target)
+        && target.kind == "task"
+        && target.id == task.task_id
+    {
+        target.title = title.clone().unwrap_or_else(|| task.key.clone());
+    }
+    if let Some(id) = row.goal_id
+        && !readable_goals.contains(&id)
+        && let Some(target) = &mut item.target
+        && target.kind == "goal"
+        && let Some(key) = &target.key
+    {
+        target.title.clone_from(key);
+        item.achievement_title = row.prompt.as_ref().map(|label| format!("{key}: {label}"));
+    }
+    if browser_title {
+        item.source_task_title = title;
+    }
+    item.source_task_deleted =
+        row.from_task_deleted && row.host_kind.is_none() && request_targets_task(&row.kind);
+    Ok(item)
 }
 
 async fn project_parents(
@@ -857,7 +1023,9 @@ async fn project_parents(
     let browser_title = reader.is_some_and(|reader| {
         matches!(
             projection.mode,
-            RequestProjectionMode::Inbox | RequestProjectionMode::Full
+            RequestProjectionMode::Inbox
+                | RequestProjectionMode::Full
+                | RequestProjectionMode::FullWithHeldEdits
         ) && !reader.is_agent()
             && reader.channel == Some(ActorChannel::Web)
     });
@@ -869,34 +1037,7 @@ async fn project_parents(
                     .space_id
                     .is_some_and(|id| projection.spaces.contains_key(&id))
         })
-        .map(|row| {
-            let mut read = row.clone();
-            let as_reader = projection.mode.reader(projection.caller);
-            withhold_change_words(&mut read, as_reader.is_some_and(|r| is_party(r, row)));
-            let mut item = projection.parent(&read)?;
-            let title = projection.source_task_title(row, &readable);
-            if let (Some(task), Some(target)) = (&item.task, &mut item.target)
-                && target.kind == "task"
-                && target.id == task.task_id
-            {
-                target.title = title.clone().unwrap_or_else(|| task.key.clone());
-            }
-            if let Some(id) = row.goal_id
-                && !readable_goals.contains(&id)
-                && let Some(target) = &mut item.target
-                && target.kind == "goal"
-                && let Some(key) = &target.key
-            {
-                target.title.clone_from(key);
-                item.achievement_title = row.prompt.as_ref().map(|label| format!("{key}: {label}"));
-            }
-            if browser_title {
-                item.source_task_title = title;
-            }
-            item.source_task_deleted =
-                row.from_task_deleted && row.host_kind.is_none() && request_targets_task(&row.kind);
-            Ok(item)
-        })
+        .map(|row| project_parent_row(projection, row, (&readable, &readable_goals, browser_title)))
         .collect()
 }
 
@@ -1557,7 +1698,7 @@ impl RequestProjection<'_> {
                 } else {
                     "Decline"
                 },
-                vec![DecisionRequiredParts::Name("reason".into())],
+                Vec::new(),
                 goal_version_bound(row),
             ),
         ]
@@ -2093,16 +2234,18 @@ impl RequestProjection<'_> {
         &self,
         row: &space_person_request::Model,
     ) -> Result<Vec<KnowledgeProposal>, PersonRequestError> {
-        self.children
-            .iter()
-            .filter(|(child, _)| child.request_id == row.id)
-            .map(|(child, entry)| {
-                let entry = entry
-                    .as_ref()
-                    .ok_or_else(|| anyhow::anyhow!("Proposal target is missing"))?;
-                self.child(child, entry, row.reverses_decision)
-            })
-            .collect::<Result<Vec<_>, PersonRequestError>>()
+        // Keep large proposal values out of nested fallible iterator frames.
+        let mut proposals = Vec::new();
+        for (child, entry) in self.children {
+            if child.request_id != row.id {
+                continue;
+            }
+            let entry = entry
+                .as_ref()
+                .ok_or_else(|| anyhow::anyhow!("Proposal target is missing"))?;
+            proposals.push(self.child(child, entry, row.reverses_decision)?);
+        }
+        Ok(proposals)
     }
 
     fn join_admission(&self, row: &space_person_request::Model) -> Option<crate::AgentAdmission> {
@@ -2252,9 +2395,12 @@ impl RequestProjection<'_> {
             proposed_title: proposed_title.to_owned(),
             clear_name: child.clear_display_name,
             new_summary: child.new_summary.clone(),
-            new_content: (self.mode == RequestProjectionMode::Full)
-                .then(|| child.new_content.clone())
-                .flatten(),
+            new_content: matches!(
+                self.mode,
+                RequestProjectionMode::Full | RequestProjectionMode::FullWithHeldEdits
+            )
+            .then(|| child.new_content.clone())
+            .flatten(),
             rule_change,
             new_rule: child.new_rule,
             base_version: child.base_version,
@@ -2268,6 +2414,11 @@ impl RequestProjection<'_> {
                 .is_some_and(|id| self.former.contains(&id.to_string())),
             decided_at: child.decided_at.map(wire_time),
             approval_mark,
+            edited: if child.edited {
+                ProposalEditState::Edited
+            } else {
+                ProposalEditState::Unchanged
+            },
             reject_reason: None,
             decline_reason: None,
             decline_duplicate_of: None,
@@ -2304,10 +2455,11 @@ impl RequestProjection<'_> {
                     Some(SpaceRole::Owner | SpaceRole::Admin | SpaceRole::Contributor)
                 )
             };
-        // Approving a reversal that no longer fits is refused, and it never reads as out of date.
-        let unfit_reversal = reverses.is_some() && proposal_outdated(child, entry);
+        // Approving a reversal that no longer fits or an outdated pending proposal is refused.
+        let blocked_outdated =
+            proposal_outdated(child, entry) && (reverses.is_some() || child.status == "pending");
         let can_approve = can_decide
-            && !unfit_reversal
+            && !blocked_outdated
             && (role != Some(SpaceRole::Contributor)
                 || reverses.is_some()
                 || child.requested_by.to_string() != caller.person_id);
@@ -3295,10 +3447,50 @@ fn proposal_target(
 }
 
 pub(super) fn proposal_outdated(child: &proposal::Model, entry: &entry::Model) -> bool {
-    child.action != "create"
-        && (entry.latest_version != child.base_version
-            || Some(&entry.path) != child.base_path.as_ref()
-            || entry.display_name != child.base_display_name)
+    proposal_basis_outdated(
+        &child.action,
+        (
+            child.base_version,
+            child.base_path.as_deref(),
+            child.base_display_name.as_deref(),
+        ),
+        (
+            entry.latest_version,
+            &entry.path,
+            entry.display_name.as_deref(),
+        ),
+    )
+}
+
+pub(crate) fn proposal_basis_outdated(
+    action: &str,
+    (base_version, base_path, base_display_name): (Option<i64>, Option<&str>, Option<&str>),
+    (latest_version, entry_path, entry_display_name): (Option<i64>, &str, Option<&str>),
+) -> bool {
+    action != "create"
+        && (latest_version != base_version
+            || Some(entry_path) != base_path
+            || entry_display_name != base_display_name)
+}
+
+pub(crate) fn open_proposal_outdated(meta: &OpenProposalMeta) -> bool {
+    // Only an effectively reopened approval resets its base on settle; pending proposals and
+    // effectively reopened declines keep their stored base and must still match the entry.
+    meta.status != "approved"
+        && meta.reverses_decision.is_none()
+        && proposal_basis_outdated(
+            &meta.action,
+            (
+                meta.base_version,
+                meta.base_path.as_deref(),
+                meta.base_display_name.as_deref(),
+            ),
+            (
+                meta.entry_latest_version,
+                &meta.entry_path,
+                meta.entry_display_name.as_deref(),
+            ),
+        )
 }
 
 pub(super) fn proposal_decision(

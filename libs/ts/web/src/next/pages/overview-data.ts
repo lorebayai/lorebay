@@ -1,4 +1,4 @@
-import { agentName } from "../../agent-name";
+import { agentName, feedAgentName } from "../../agent-name";
 import type { AtWorkNowRecord } from "@lorebay/ui/at-work-now";
 import type { LatestResult } from "@lorebay/ui/latest-results";
 import type { Translate } from "@lorebay/ui/messages";
@@ -411,8 +411,9 @@ async function readActivity(context: OverviewContext) {
                 kind: "agent" as const,
                 agent: {
                   ...spaceActor(name),
-                  name: agentName(
+                  name: feedAgentName(
                     context.t,
+                    line?.kind ?? "",
                     name,
                     actor.sponsor && {
                       id: actor.sponsor.id,

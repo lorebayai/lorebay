@@ -1276,10 +1276,17 @@ async fn draft_health(
         (state.read_time(), state.settings().core.tasks.stalled_after),
     );
     let updates = super::update_reads::load(tx, state, from_ref(row)).await?;
+    let reset_at = super::health::check_reset_times(tx, &[(row.id, row.terms_version)])
+        .await?
+        .get(&row.id)
+        .copied();
     super::health::apply_periods(
         (
             updates.periods.get(&row.id).map_or(&[][..], Vec::as_slice),
-            updates.updates.get(&row.id),
+            updates
+                .updates
+                .get(&row.id)
+                .filter(|u| super::health::update_is_current(u, reset_at)),
         ),
         row,
         latest.as_ref().map(|p| &p.row),

@@ -2,6 +2,7 @@ use crate::domain::space_access::AuthorizedSpace;
 use std::collections::{BTreeMap, BTreeSet};
 use std::slice::from_ref;
 
+use chrono::{DateTime, Utc};
 use lorebay_messages::{Message, Value as MessageValue, message};
 use sea_orm::{DatabaseTransaction, DbErr, Set};
 use serde_json::json;
@@ -10,7 +11,9 @@ use uuid::Uuid;
 use super::change::{draft, goal_key, lock_owned_goal, next_version, require_state};
 use super::confirmation::{self, Touched};
 use super::health;
-use super::pursuit::{end_pursuits, pursuer_name, queue_pursuer_notice};
+use super::pursuit::{
+    end_pursuits, latest_row, pursuer_name, queue_goal_agent_notices, queue_pursuer_notice,
+};
 use super::read::render;
 use super::words::{
     goal_achieved_reason, goal_dropped_reason, goal_returned_reason, queue_goal_task_notices,
@@ -507,6 +510,7 @@ pub(super) async fn reopen_locked(
         .build()
         .update(active)
         .await?;
+    notify_reopened(write, caller, &updated, now).await?;
     super::change_proposal::stale_changes(write, caller, &updated, None).await?;
     write.record_kind_metadata(
         write.current_operation().ok_or(GoalError::NotFound)?,
@@ -526,6 +530,30 @@ pub(super) async fn reopen_locked(
         updated,
         authorized,
         None,
+    )
+    .await
+}
+
+async fn notify_reopened(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    updated: &space_goal::Model,
+    now: DateTime<Utc>,
+) -> Result<(), GoalError> {
+    let latest = latest_row(write, updated.id).await?;
+    if let Some(pursuit) = latest.as_ref() {
+        let version = Some(updated.terms_version);
+        queue_pursuer_notice(write, caller, "goal_reopened", (pursuit, version), now)?;
+    }
+    queue_goal_agent_notices(
+        write,
+        caller,
+        updated,
+        (
+            "goal_reopened",
+            latest.as_ref().map(|pursuit| pursuit.agent_id),
+        ),
+        (Some(updated.terms_version), now),
     )
     .await
 }

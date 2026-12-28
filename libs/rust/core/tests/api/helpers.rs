@@ -57,7 +57,7 @@ use sea_orm::{
 use sea_orm_migration::{MigrationTrait, MigratorTrait, async_trait};
 use tokio::sync::{Notify, Semaphore, mpsc};
 use tokio::task::{JoinHandle, yield_now};
-use tokio::time::{sleep, timeout};
+use tokio::time::timeout;
 use url::Url;
 use uuid::Uuid;
 
@@ -191,10 +191,6 @@ impl Fixture {
             ..Gates::default()
         });
         (state, pid)
-    }
-
-    pub async fn wait_for_person_lock(&self, pid: i32) {
-        self.wait_for_tenant_lock(pid, "FOR NO KEY UPDATE").await;
     }
 
     pub async fn wait_for_tenant_lock(&self, pid: i32, mode: &str) {
@@ -563,13 +559,13 @@ pub struct Gates {
     pub clock: Option<Arc<dyn lorebay_types::Clock>>,
     pub person_time_zones: Option<Arc<dyn lorebay_core::PersonTimeZones>>,
     pub task_timers: Option<lorebay_core::TaskSettings>,
+    pub report_wait: Option<Duration>,
+    pub paces: Option<lorebay_core::Paces>,
     pub core: Option<lorebay_core::Settings>,
     pub texts: Option<lorebay_core::TextSettings>,
     pub request_reminder: Option<Duration>,
     pub changes_kept: Option<Duration>,
-    pub empty_commit_delay: Option<Duration>,
     pub begin_started: Option<Arc<Notify>>,
-    pub begin_finished: Option<Arc<Notify>>,
     pub before_begin: Option<Arc<Gate>>,
     pub commit_error: Option<&'static str>,
     pub before_commit: Option<Arc<Gate>>,
@@ -1096,9 +1092,6 @@ impl DatabaseTransactions for Transactions {
                     ..Default::default()
                 })
                 .await?;
-            if let Some(finished) = &self.gates.begin_finished {
-                finished.notify_one();
-            }
             if let Some(report) = &self.gates.report_pid {
                 let row = transaction
                     .query_one(Query::select().expr(Func::cust(Alias::new("pg_backend_pid"))))
@@ -1116,11 +1109,6 @@ impl DatabaseTransactions for Transactions {
         records: &'a [WriteRecord<'a>],
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
-            if records.is_empty()
-                && let Some(delay) = self.gates.empty_commit_delay
-            {
-                sleep(delay).await;
-            }
             if let Some(gate) = &self.gates.before_commit {
                 gate.hold().await?;
             }
@@ -1325,20 +1313,6 @@ pub async fn complete(
     .await
 }
 
-pub fn spawn_completion(
-    state: LibraryState,
-    streams: &FileStreams,
-    caller: &Caller,
-    task: &CreatedTask,
-    store: &str,
-) -> JoinHandle<Result<AgentFileCompleted, AgentFileError>> {
-    let streams = streams.clone();
-    let caller = caller.clone();
-    let task = task.clone();
-    let store = store.to_owned();
-    tokio::spawn(async move { complete(&state, &streams, &caller, target(&task), &store).await })
-}
-
 pub fn agent_file_input() -> NewAgentFile {
     NewAgentFile::builder()
         .file_name(AgentFileName::try_from("report.bin".to_owned()).unwrap())
@@ -1437,16 +1411,6 @@ pub async fn wait_until_after(then: i64) {
 
 pub fn title(value: &str) -> TaskTitle {
     value.to_owned().try_into().unwrap()
-}
-
-pub async fn backend_pid(transaction: &DatabaseTransaction) -> i32 {
-    transaction
-        .query_one(Query::select().expr(Func::cust(Alias::new("pg_backend_pid"))))
-        .await
-        .unwrap()
-        .unwrap()
-        .try_get_by_index(0)
-        .unwrap()
 }
 
 async fn migrated_sqlite() -> SqliteFile {
@@ -1560,12 +1524,14 @@ fn test_settings(gates: &mut Gates) -> LibrarySettings {
     if let Some(texts) = gates.texts.take() {
         core.texts = texts;
     }
+    core.paces = gates.paces.take().unwrap_or(core.paces);
     if let Some(reminder) = gates.request_reminder.take() {
         core.requests.remind_after = reminder;
     }
     if let Some(kept) = gates.changes_kept.take() {
         core.changes_kept = kept;
     }
+    core.report_wait = gates.report_wait.take().unwrap_or(core.report_wait);
     let mut surfaces = HashSet::from([
         lorebay_core::SHORT_LINKS_SURFACE,
         lorebay_core::COMMENTS_SURFACE,
@@ -1721,12 +1687,6 @@ pub async fn with_local_blob_stores(run: impl AsyncFn(&StoreFixture)) {
             continue;
         }
         with_blob_store(backend, "local", &run).await;
-    }
-}
-
-pub async fn with_postgres_blob_store(run: impl AsyncFn(&StoreFixture)) {
-    if env::var("LOREBAY_TEST_DATABASE").as_deref() != Ok("sqlite") {
-        with_blob_store("postgres", "local", &run).await;
     }
 }
 

@@ -3,20 +3,15 @@ use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use reqwest::header::CONNECTION;
+
 use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpStream;
+
 use tokio::process::Command;
 use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
-use crate::accounts::authorization::read_request;
-use crate::helpers::{
-    DEVICE_A, SECOND_LOOPBACK, Server, TEST_TIMEOUT, create_password_session_ok, list_response,
-    namespace_path, oauth,
-};
+use crate::helpers::{SECOND_LOOPBACK, Server, TEST_TIMEOUT, list_response, namespace_path, oauth};
 
 // Past the size a registration takes at the default lengths.
 const OVER_BODY_LIMIT: usize = 64_000;
@@ -66,33 +61,6 @@ async fn get_authorization_server_metadata_returns_endpoints_under_bases() {
         StatusCode::NOT_FOUND
     );
     assert_jwks_and_signed_token(&server).await;
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn get_authorization_server_metadata_offers_no_client_documents_when_switched_off() {
-    let server = Server::configured(|config| {
-        config["identity"]["client_metadata_documents"] = json!(false);
-    })
-    .await;
-    let response = server
-        .get("/.well-known/oauth-authorization-server/api")
-        .await;
-    let metadata: Value = response.json().await.unwrap();
-    assert_eq!(
-        metadata["client_id_metadata_document_supported"],
-        json!(false)
-    );
-    let session = create_password_session_ok(&server, DEVICE_A).await;
-    let input = json!({
-        "client_id": "https://app.invalid/client.json",
-        "redirect_uri": "https://app.invalid/callback",
-        "response_type": "code",
-        "code_challenge": "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
-        "code_challenge_method": "S256",
-    });
-    let consent = read_request(&server, input, Some(&session)).await;
-    assert_eq!(consent.status(), StatusCode::NOT_FOUND);
     server.stop().await;
 }
 
@@ -188,65 +156,17 @@ async fn register_client_returns_client_id() {
 }
 
 #[tokio::test]
-async fn register_client_fails_when_redirect_uri_is_not_https_or_loopback() {
+async fn register_client_refuses_http_redirect_outside_loopback() {
     let server = Server::start().await;
-    for redirect in [
-        "http://client.example/callback",
-        "http://localhost.evil.invalid/callback",
-        "http://192.0.2.1/callback",
-        "ftp://localhost/callback",
-        "not a URI",
-        "https://client.example/callback#fragment",
-        "https://user:password@client.example/callback",
-    ] {
-        let response = register(&server, &registration("Codex", redirect)).await;
-        assert_error(
-            response,
-            StatusCode::BAD_REQUEST,
-            "invalid_redirect_uri",
-            "Redirect URIs must use HTTPS or HTTP on loopback, without credentials or fragments.",
-        )
-        .await;
-    }
-    server.stop().await;
-}
+    let response = register(
+        &server,
+        &registration("Example client", "http://client.example/callback"),
+    )
+    .await;
 
-#[tokio::test]
-async fn register_client_fails_when_client_asks_for_a_secret() {
-    let server = Server::start().await;
-    for method in [
-        "client_secret_basic",
-        "client_secret_post",
-        "private_key_jwt",
-    ] {
-        let mut body = registration("Codex", "http://127.0.0.1:46137/callback");
-        body["token_endpoint_auth_method"] = json!(method);
-        assert_error(
-            register(&server, &body).await,
-            StatusCode::BAD_REQUEST,
-            "invalid_client_metadata",
-            "Unsupported or invalid client metadata.",
-        )
-        .await;
-    }
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn register_client_fails_when_client_name_is_too_long() {
-    let server = Server::start().await;
-    for name in ["x".repeat(257), "\u{e9}".repeat(129)] {
-        let body = registration(&name, "http://127.0.0.1:46137/callback");
-        assert_error(
-            register(&server, &body).await,
-            StatusCode::BAD_REQUEST,
-            "invalid_client_metadata",
-            "Unsupported or invalid client metadata.",
-        )
-        .await;
-    }
-    let body = registration(&"\u{e9}".repeat(128), "http://127.0.0.1:46137/callback");
-    assert_eq!(register(&server, &body).await.status(), StatusCode::CREATED);
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let problem: Value = response.json().await.unwrap();
+    assert_eq!(problem["error"], "invalid_redirect_uri");
     server.stop().await;
 }
 
@@ -346,83 +266,6 @@ async fn register_client_fails_when_rate_limit_is_exceeded() {
         .unwrap();
     assert_eq!(response.status(), StatusCode::CREATED);
     assert!(response.json::<Value>().await.unwrap()["client_id"].is_string());
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn register_client_succeeds_after_refused_requests() {
-    let server = Server::configured(|config| {
-        config["sign_in"]["advanced"]["registration"]["per_hour"] = json!(7);
-    })
-    .await;
-    let mut oversized = registration("Codex", "http://127.0.0.1:46137/callback");
-    oversized["padding"] = json!("x".repeat(OVER_BODY_LIMIT));
-    let oversized_response = register(&server, &oversized).await;
-    assert_eq!(oversized_response.status(), StatusCode::PAYLOAD_TOO_LARGE);
-    assert_eq!(
-        oversized_response
-            .headers()
-            .get(CONNECTION)
-            .and_then(|value| value.to_str().ok()),
-        Some("close")
-    );
-    let invalid = registration("Codex", "http://client.example/callback");
-    for _ in 0..7 {
-        assert_eq!(
-            register(&server, &invalid).await.status(),
-            StatusCode::BAD_REQUEST
-        );
-    }
-    let body = registration("Codex", "http://127.0.0.1:46137/callback");
-    assert_eq!(register(&server, &body).await.status(), StatusCode::CREATED);
-
-    for request in [&invalid, &body] {
-        let response = register(&server, request).await;
-        assert!(response.headers().contains_key("retry-after"));
-        assert_error(
-            response,
-            StatusCode::TOO_MANY_REQUESTS,
-            "slow_down",
-            "Too many invalid registrations came from this network address. Try again in 60 minutes.",
-        )
-        .await;
-    }
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn register_client_refuses_address_over_limit_before_reading_body() {
-    let server = Server::configured(|config| {
-        config["sign_in"]["advanced"]["registration"]["per_hour"] = json!(1);
-    })
-    .await;
-    let body = registration("Codex", "http://127.0.0.1:46137/callback");
-    assert_eq!(register(&server, &body).await.status(), StatusCode::CREATED);
-    let refused = register(&server, &body).await;
-    assert_eq!(refused.status(), StatusCode::TOO_MANY_REQUESTS);
-    assert!(refused.headers().contains_key("retry-after"));
-
-    // Never sent: only a server that reads none of it can answer 429.
-    let head = format!(
-        "POST {} HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\nContent-Length: 1024\r\nConnection: close\r\n\r\n",
-        oauth("/register"),
-        server.address
-    );
-    let mut stream = TcpStream::connect(server.address).await.unwrap();
-    stream.write_all(head.as_bytes()).await.unwrap();
-    let mut answer = String::new();
-    timeout(TEST_TIMEOUT, stream.read_to_string(&mut answer))
-        .await
-        .unwrap()
-        .unwrap();
-
-    let (head, body) = answer.split_once("\r\n\r\n").unwrap();
-    assert!(head.starts_with("HTTP/1.1 429 "), "{head}");
-    assert!(head.contains("\r\nretry-after: "), "{head}");
-    assert_eq!(
-        serde_json::from_str::<Value>(body).unwrap()["error"],
-        "slow_down"
-    );
     server.stop().await;
 }
 

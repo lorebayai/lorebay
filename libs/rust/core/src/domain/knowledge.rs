@@ -18,7 +18,9 @@ use super::knowledge_marks::{can_mark_entry, load_mark_summaries, overdue_review
 use super::knowledge_provenance::{
     ProvenanceSource, read_audience, read_provenance, version_parties,
 };
-use super::knowledge_rebase::{EntrySnapshot, rebase_open_proposals, stale_open_proposals};
+use super::knowledge_rebase::{
+    EntrySnapshot, check_edit_version, rebase_open_proposals, stale_open_proposals,
+};
 use super::live::{ReadRecord, readable_records};
 use super::person_requests::submit_in_space;
 use super::request_decide::live_database_now;
@@ -206,7 +208,7 @@ pub async fn change_knowledge_entry(
         return Err(KnowledgeInputError::NotAccepted("rule").into());
     }
     if role == SpaceRole::Contributor {
-        return submit_in_space(
+        return Box::pin(submit_in_space(
             write,
             caller,
             WriteOperation::ChangeKnowledgeEntry,
@@ -216,11 +218,11 @@ pub async fn change_knowledge_entry(
                 changes,
                 rationale: None,
             },
-        )
+        ))
         .await
         .map(|submitted| KnowledgeWriteOutcome::Proposed(Box::new(submitted)));
     }
-    check_version(&entry, target.version)?;
+    check_edit_version(write, &entry, target.version, &changes).await?;
     let mut sanitizer = TextSanitizer::new();
     let changes = clean_changes(changes, &mut sanitizer, &entry.path)?;
     let result = apply_direct_change(
@@ -471,7 +473,11 @@ pub async fn move_knowledge_entry(
         )
         .await;
     }
-    check_version(&entry, target.version)?;
+    if entry.latest_version != Some(target.version) {
+        let changes =
+            KnowledgeChanges::new(Some(to.clone()), DisplayNameChange::Keep, None, None, None)?;
+        check_edit_version(write, &entry, target.version, &changes).await?;
+    }
     KnowledgeProposalRepository::builder()
         .connection(write.transaction())
         .build()
@@ -884,11 +890,45 @@ pub(super) async fn ensure_path_available(
         .into_iter()
         .find(|holder| Some(holder.id.to_string().as_str()) != own_id)
     {
+        if (holder.latest_version.is_none() || holder.deleted_at.is_some())
+            && let Some((request_key, request_id)) =
+                waiting_create_request(transaction, holder.id).await?
+        {
+            return Err(KnowledgeError::NameTakenByProposal {
+                request_key,
+                request_id,
+            });
+        }
         return Err(KnowledgeError::NameTaken {
             deleted: holder.deleted_at.is_some(),
         });
     }
     Ok(())
+}
+
+async fn waiting_create_request(
+    transaction: &DatabaseTransaction,
+    entry_id: Uuid,
+) -> Result<Option<(String, String)>, KnowledgeError> {
+    let Some(parent_id) = KnowledgeProposalRepository::builder()
+        .connection(transaction)
+        .build()
+        .pending_create_parent_id_for_entry(entry_id)
+        .await?
+    else {
+        return Ok(None);
+    };
+    let parent = PersonRequestRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_ids(&[parent_id])
+        .await?
+        .into_iter()
+        .next();
+    Ok(parent.and_then(|row| {
+        let key = format_key(KeyKind::Request, row.number?);
+        Some((key, row.id.to_string()))
+    }))
 }
 
 pub(super) async fn insert_entry(

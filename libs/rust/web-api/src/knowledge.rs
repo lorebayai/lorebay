@@ -196,6 +196,9 @@ pub(crate) struct KnowledgeProvenanceResponse {
     written_by: Option<KnowledgeWriterResponse>,
     #[schema(required = true)]
     approved_by: Option<PersonRequestPerson>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    edited_by: Option<PersonRequestPerson>,
     at: ApiTime,
     #[schema(required = true)]
     channel: Option<String>,
@@ -384,6 +387,7 @@ impl TryFrom<KnowledgeProvenance> for KnowledgeProvenanceResponse {
         Ok(Self::builder()
             .written_by(provenance.written_by.map(Into::into))
             .approved_by(provenance.approved_by)
+            .edited_by(provenance.edited_by)
             .at(api_time(provenance.at)?)
             .channel(provenance.channel)
             .channel_code(provenance.channel_code)
@@ -1440,7 +1444,13 @@ async fn execute_operation<S: WebApiState>(
                 .into_response())
         }
         (other, input) => {
-            execute_write_action((state_extract, caller), (path, other), (input, key)).await
+            // Keep the large write future out of every enclosing dispatcher future.
+            Box::pin(execute_write_action(
+                (state_extract, caller),
+                (path, other),
+                (input, key),
+            ))
+            .await
         }
     }
 }

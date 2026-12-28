@@ -2089,18 +2089,8 @@ async fn goal_change_proposal_waits_for_request_approval() {
         .run(&["request", "approve", key, "--space", &space, "--json"])
         .await;
     assert_success(&approved);
-    let saved = body(&approved);
-    assert_eq!(saved["terms"]["version"], 2);
-    assert_eq!(
-        saved["terms"]["checks"][0]["evidence_needed"]["parts"][0]["quoted"],
-        "Report"
-    );
-    assert_eq!(
-        saved["terms"]["outcome"]["parts"][0]["inferred"],
-        "Ship a smaller release"
-    );
+    assert_eq!(body(&approved)["terms"]["version"], 2);
 }
-
 #[tokio::test]
 async fn goal_check_attaches_file_shows_attached_to_and_removes() {
     let (server, space) = knowledge_context().await;

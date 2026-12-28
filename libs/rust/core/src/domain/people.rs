@@ -18,7 +18,9 @@ use crate::domain::stored::{require_stored_id, stored_id, stored_time, wire_time
 use crate::entity::space_person;
 use crate::members::{depart_memberships, may_add_people_to};
 use crate::operation::object_refs;
-use crate::repository::{PeopleAfter, PeopleQuery, PersonListRow, PersonRepository};
+use crate::repository::{
+    KnowledgeProposalRepository, PeopleAfter, PeopleQuery, PersonListRow, PersonRepository,
+};
 use crate::{
     CallTarget, Caller, CallerError, LibraryState, OperationHandle, OrgRole, PersonAddOffer,
     PersonAddVia, TenantKind, Write, WriteOperation, WriteSubject, fold_letters, messages,
@@ -327,6 +329,25 @@ pub async fn add_person_for(
         Some(WriteSubject::AddPerson(offer)),
     )
     .await
+}
+
+/// Adds or restores a person as an approved `add_person` ask's own change, in the approval's write.
+pub async fn add_person_approved(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    id: &str,
+    input: PersonDetails,
+) -> Result<Person, PersonError> {
+    if write.current_operation() != Some(WriteOperation::AddPerson) {
+        return Err(anyhow::anyhow!("Only an approved add_person ask adds a person here").into());
+    }
+    write.check_tenant(&caller.tenant_id)?;
+    let target = PersonAddTarget::builder()
+        .tenant(caller.tenant_id.as_str())
+        .kind(caller.tenant_kind)
+        .id(id)
+        .build();
+    add_person_in_tenant(write, target, input).await
 }
 
 /// Adds the joiner under the verified setup-link offer supplied by the server layer.
@@ -1098,6 +1119,11 @@ async fn remove_person_in_tenant(
         .ok_or(PersonError::NotFound)?;
     let tenant_id = require_stored_id(tenant)?;
     if person.removed_at.is_some() {
+        KnowledgeProposalRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .clear_held_edits_in_tenant(tenant_id, person.id)
+            .await?;
         let pending_erasures =
             unjournaled_person_personal_context_erasures(write.transaction(), tenant_id, person.id)
                 .await
@@ -1111,6 +1137,11 @@ async fn remove_person_in_tenant(
     let retired_owner = person.context_owner;
     let registry = prepare_owner_erasure(write, tenant_id, retired_owner).await?;
     let model = mark_person_removed(write, person, departure).await?;
+    KnowledgeProposalRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .clear_held_edits_in_tenant(tenant_id, model.id)
+        .await?;
     if let Some(registry) = registry {
         record_owner_erasure(write, &registry, (tenant_id, model.id, retired_owner)).await?;
     }

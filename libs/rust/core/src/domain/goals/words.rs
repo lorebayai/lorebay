@@ -123,6 +123,13 @@ pub(super) fn health(
         instead
     } else if row.state == "dropped" {
         dropped(row)
+    } else if row.state == "declined" {
+        message!(
+            messages,
+            "goal-health-ended",
+            state = MessageValue::Text("declined".into())
+        )
+        .english()
     } else {
         reason_index.and_then(|index| rules.get(index)).map_or_else(
             || {

@@ -693,7 +693,7 @@ pub(super) async fn taken_back_for_click(
         .detail(detail)
         .destination(page)
         .build();
-    Ok(Some(PersonRequestError::NeedsClick(wait)))
+    Ok(Some(PersonRequestError::NeedsClick(Box::new(wait))))
 }
 
 /// Refuses an approval that no browser click made, saying where its person clicks.
@@ -743,5 +743,5 @@ pub(super) async fn needs_click(
         .detail(detail)
         .destination(page)
         .build();
-    Ok(PersonRequestError::NeedsClick(wait))
+    Ok(PersonRequestError::NeedsClick(Box::new(wait)))
 }

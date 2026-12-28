@@ -16,7 +16,8 @@ use lorebay_http::{
     invalid_limit, server_internal, server_timeout, validation_failed,
 };
 use lorebay_messages::{Message, Value as MessageValue, message};
-use lorebay_problem::{ErrorCode, InvalidField, PreviewItem, Problem};
+use lorebay_problem::{ErrorCode, InvalidField, PreviewItem, Problem, ProblemMembers};
+use serde_json::{Map, json};
 
 use crate::messages;
 
@@ -719,37 +720,64 @@ impl From<KnowledgeInputError> for ApiProblem {
 
 impl From<KnowledgeError> for ApiProblem {
     fn from(error: KnowledgeError) -> Self {
+        let detail = error.message();
         match error {
             KnowledgeError::Access(error) => error.into(),
             KnowledgeError::Caller(error) => error.into(),
             KnowledgeError::Input(error) => error.into(),
             KnowledgeError::InvalidCursor => invalid_cursor().into(),
-            KnowledgeError::InvalidFilter => Self::invalid("keyword", "invalid", error.message()),
-            KnowledgeError::InvalidHealthFlag => Self::invalid("flag", "invalid", error.message()),
-            KnowledgeError::InvalidHealthFolder => {
-                Self::invalid("folder", "invalid", error.message())
-            }
+            KnowledgeError::InvalidFilter => Self::invalid("keyword", "invalid", detail),
+            KnowledgeError::InvalidHealthFlag => Self::invalid("flag", "invalid", detail),
+            KnowledgeError::InvalidHealthFolder => Self::invalid("folder", "invalid", detail),
             KnowledgeError::InvalidMarkBatch { .. }
             | KnowledgeError::InvalidMarkVersionConflict => {
-                Self::invalid("entries", "invalid", error.message())
+                Self::invalid("entries", "invalid", detail)
             }
-            KnowledgeError::InvalidReviewDate => Self::invalid("on", "invalid", error.message()),
+            KnowledgeError::InvalidReviewDate => Self::invalid("on", "invalid", detail),
             KnowledgeError::InvalidPageSize(error) => invalid_limit(error.largest).into(),
-            KnowledgeError::NameTaken { .. } => Self::new(KNOWLEDGE_PATH_TAKEN, error.message()),
+            KnowledgeError::NameTaken { .. } => Self::new(KNOWLEDGE_PATH_TAKEN, detail),
+            KnowledgeError::NameTakenByProposal {
+                request_key,
+                request_id,
+            } => proposal_conflict(detail, request_key, request_id),
             KnowledgeError::NotFound => Self::not_found(),
-            KnowledgeError::OwnVersionMark => Self::new(ACCESS_ROLE_NOT_ALLOWED, error.message()),
+            KnowledgeError::OwnVersionMark => Self::new(ACCESS_ROLE_NOT_ALLOWED, detail),
             KnowledgeError::RulesLimitReached { .. } => {
-                Self::new(KNOWLEDGE_RULES_LIMIT_REACHED, error.message())
+                Self::new(KNOWLEDGE_RULES_LIMIT_REACHED, detail)
             }
             KnowledgeError::Unsupported => {
-                Self::new(lorebay_http::SERVER_FEATURE_UNSUPPORTED, error.message())
+                Self::new(lorebay_http::SERVER_FEATURE_UNSUPPORTED, detail)
             }
-            KnowledgeError::VersionChanged { .. } => {
-                Self::new(KNOWLEDGE_VERSION_CHANGED, error.message())
-            }
+            KnowledgeError::VersionChanged { .. } => Self::new(KNOWLEDGE_VERSION_CHANGED, detail),
+            KnowledgeError::MergeAvailable(current_version, merged) => Problem::builder()
+                .code(KNOWLEDGE_VERSION_CHANGED)
+                .detail(detail)
+                .members(
+                    ProblemMembers::try_from(Map::from_iter([
+                        ("merged".into(), json!(merged)),
+                        ("current_version".into(), json!(current_version)),
+                    ]))
+                    .unwrap_or_default(),
+                )
+                .build()
+                .into(),
             error => Self::internal(&error),
         }
     }
+}
+
+fn proposal_conflict(detail: Message, request_key: String, request_id: String) -> ApiProblem {
+    let mut problem = Problem::builder()
+        .code(KNOWLEDGE_PATH_TAKEN)
+        .detail(detail)
+        .build();
+    if let Ok(members) = ProblemMembers::try_from(Map::from_iter([
+        ("request_key".into(), json!(request_key)),
+        ("request_id".into(), json!(request_id)),
+    ])) {
+        problem.members = members;
+    }
+    problem.into()
 }
 
 impl From<PersonRequestError> for ApiProblem {
@@ -789,6 +817,7 @@ impl From<PersonRequestError> for ApiProblem {
             | PersonRequestError::InvalidDuplicateOf) => invalid_request_input(error),
             PersonRequestError::Knowledge(error) => error.into(),
             PersonRequestError::NotFound => Self::not_found(),
+            PersonRequestError::Problem(problem) => (*problem).into(),
             PersonRequestError::Task(error) => error.into(),
             error => Self::internal(&error),
         }

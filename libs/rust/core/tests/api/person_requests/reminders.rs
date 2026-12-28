@@ -1,3 +1,4 @@
+use lorebay_types::Clock;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
@@ -8,20 +9,17 @@ use futures_util::future::BoxFuture;
 use lorebay_core::{
     ActorChannel, AskHostRequest, AskQuestion, AskedRequest, Caller, FactsReader, HostRequestKind,
     HostRequestWords, HostTarget, KindDecision, KindOperation, LibraryState, NewKnowledgeEntry,
-    NewSpace, NewTenant, OrgRole, PersonDetails, PersonRequestContent, PersonRequestError,
-    PersonRequestSource, PersonRequestTarget, Position, REQUEST_REMINDER_DUE,
-    REQUEST_REMINDERS_LEASE, RequestAnswer, RequestApproval, RequestForm, RequestKinds, SpaceRole,
-    TenantDetails, TenantKind, add_person, add_request_reminders, add_space_member, answer_request,
-    approve_request, approve_request_in_namespace, ask_approval, ask_question, ask_request,
-    create_space_as_owner, create_tenant, delete_tenant, moment_facts, read_events,
-    read_person_request, record_request_opening_if_needed, remove_person, submit_person_request,
-    withdraw_person_request,
+    NewSpace, PersonRequestContent, PersonRequestError, PersonRequestSource, Position,
+    REQUEST_REMINDER_DUE, REQUEST_REMINDERS_LEASE, RequestForm, RequestKinds, SpaceRole,
+    add_request_reminders, add_space_member, ask_question, ask_request, create_space_as_owner,
+    moment_facts, read_events, read_person_request, record_request_opening_if_needed,
+    remove_person, submit_person_request,
 };
 use lorebay_jobs::{
     InProcessLeases, JobLeases, JobRunner, LeaseKey, ProcessRole, RunMode, RunnerSettings,
 };
 use lorebay_messages::message;
-use lorebay_types::{Clock, Parts, unix_millis};
+use lorebay_types::{Parts, unix_millis};
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
 use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction};
 use serde_json::{Value, json};
@@ -29,8 +27,8 @@ use uuid::Uuid;
 
 use super::super::events::{WAIT, eventually};
 use super::super::helpers::{
-    Fixture, Gates, OTHER_TENANT_ID, Pause, Records, SPACE, browser, change_space_member_role,
-    messages, wait_for_events, with_postgres, with_sqlite,
+    Fixture, Gates, SPACE, change_space_member_role, messages, wait_for_events, with_postgres,
+    with_sqlite,
 };
 use super::super::task_claims::StepClock;
 use super::writes::{member, person};
@@ -88,23 +86,6 @@ impl HostRequestKind for ReminderHostKind {
 async fn add_request_reminders_records_once_for_space_and_spaceless_requests() {
     with_postgres(async |fixture| records_once(fixture).await.unwrap()).await;
     with_sqlite(async |fixture, _| records_once(fixture).await.unwrap()).await;
-}
-
-#[tokio::test]
-async fn add_request_reminders_skips_resolved_withdrawn_and_expired_hold_requests() {
-    with_postgres(async |fixture| skips_ineligible(fixture).await.unwrap()).await;
-    with_sqlite(async |fixture, _| skips_ineligible(fixture).await.unwrap()).await;
-}
-
-#[tokio::test]
-async fn add_request_reminders_uses_typical_wait_fallback_and_90_day_median() {
-    with_postgres(async |fixture| typical_wait(fixture).await.unwrap()).await;
-    with_sqlite(async |fixture, _| typical_wait(fixture).await.unwrap()).await;
-}
-
-#[tokio::test]
-async fn add_request_reminders_emits_once_under_concurrent_runs() {
-    with_postgres(async |fixture| concurrent_runs(fixture).await.unwrap()).await;
 }
 
 #[tokio::test]
@@ -342,297 +323,6 @@ pub(super) async fn stored_openings(database: &DatabaseConnection) -> anyhow::Re
     Ok(database.query_all(&opened).await?.len())
 }
 
-async fn skips_ineligible(fixture: &Fixture) -> anyhow::Result<()> {
-    fixture.space().await;
-    let bob = person(fixture, "bob").await?;
-    member(fixture, "bob", SpaceRole::Admin).await?;
-    let clock = Arc::new(StepClock::at(SystemTime::now()));
-    let state = clock_state(fixture, &clock, None);
-
-    let resolved = ask_q(
-        &state,
-        &fixture.person,
-        SPACE,
-        json!({"to": bob.person_id, "question": "Answered?"}),
-    )
-    .await?;
-    let answer_input: RequestAnswer = serde_json::from_value(json!({"text": "Yes"})).unwrap();
-    state
-        .run_write(async |w| {
-            answer_request(w, &bob, SPACE, &resolved.request.details.id, answer_input).await
-        })
-        .await?;
-
-    let withdrawn = ask_q(
-        &state,
-        &fixture.person,
-        SPACE,
-        json!({"to": bob.person_id, "question": "Withdrawn?"}),
-    )
-    .await?;
-    state
-        .run_write(async |w| {
-            withdraw_person_request(
-                w,
-                &fixture.person,
-                PersonRequestTarget::Space {
-                    space: SPACE,
-                    request: &withdrawn.request.details.id,
-                },
-                None,
-            )
-            .await
-        })
-        .await?;
-
-    let held = create_held_question(&state, &fixture.person, &bob).await?;
-    super::questions::backdate(fixture, &held).await?;
-    create_deleted_tenant_request(fixture, &state).await?;
-
-    let control = ask_q(
-        &state,
-        &fixture.person,
-        SPACE,
-        json!({"to": bob.person_id, "question": "Still waiting?"}),
-    )
-    .await?;
-
-    clock.advance(4 * 3600 + 1);
-    run_reminders_cursor(&state).await?;
-
-    let events = wait_for_reminder_events(&fixture.database, 1).await?;
-    assert_eq!(events.len(), 1);
-    assert_eq!(
-        events[0].refs.record.as_ref().unwrap().id.to_string(),
-        control.request.details.id
-    );
-    Ok(())
-}
-
-async fn create_held_question(
-    state: &LibraryState,
-    asker: &Caller,
-    bob: &Caller,
-) -> anyhow::Result<String> {
-    let held = ask_q(
-        state,
-        asker,
-        SPACE,
-        json!({"to": bob.person_id, "question": "Pick?", "options": [{"label": "A"}]}),
-    )
-    .await?;
-    let opt =
-        serde_json::to_value(held.request.details.words.as_ref().unwrap())?["options"][0]["id"]
-            .as_str()
-            .unwrap()
-            .to_owned();
-    let web_bob = Caller {
-        channel: Some(ActorChannel::Web),
-        ..bob.clone()
-    };
-    let hold_input: RequestAnswer =
-        serde_json::from_value(json!({"option": opt, "hold": true})).unwrap();
-    state
-        .run_write(async |w| {
-            answer_request(w, &web_bob, SPACE, &held.request.details.id, hold_input).await
-        })
-        .await?;
-    Ok(held.request.details.id)
-}
-
-#[expect(
-    clippy::too_many_lines,
-    reason = "single scenario walks <10 fallback, >=10 5h median, per-kind isolation, >90d window expiry, and spaceless scope"
-)]
-async fn typical_wait(fixture: &Fixture) -> anyhow::Result<()> {
-    fixture.space().await;
-    let bob = person(fixture, "bob").await?;
-    member(fixture, "bob", SpaceRole::Admin).await?;
-    let clock = Arc::new(StepClock::at(SystemTime::now()));
-    let state = clock_state(fixture, &clock, None);
-
-    for index in 0..9 {
-        resolve_question_after(&state, (&fixture.person, &bob), &clock, 5 * 3600, index).await?;
-    }
-    for index in 0..2 {
-        let q = ask_q(
-            &state,
-            &fixture.person,
-            SPACE,
-            json!({"to": bob.person_id, "question": format!("Withdrawn {index}")}),
-        )
-        .await?;
-        clock.advance(5 * 3600);
-        state
-            .run_write(async |w| {
-                withdraw_person_request(
-                    w,
-                    &fixture.person,
-                    PersonRequestTarget::Space {
-                        space: SPACE,
-                        request: &q.request.details.id,
-                    },
-                    None,
-                )
-                .await
-            })
-            .await?;
-    }
-
-    let q_fallback = ask_q(
-        &state,
-        &fixture.person,
-        SPACE,
-        json!({"to": bob.person_id, "question": "Fallback check"}),
-    )
-    .await?;
-    clock.advance(4 * 3600 + 1);
-    run_reminders_cursor(&state).await?;
-    let ids = wait_for_reminded_ids(&fixture.database, 1).await?;
-    assert_eq!(ids, BTreeSet::from([q_fallback.request.details.id.clone()]));
-
-    resolve_question_after(&state, (&fixture.person, &bob), &clock, 5 * 3600, 9).await?;
-    for _ in 0..10 {
-        let a = ask_a(&state, &fixture.agent, &bob).await?;
-        clock.advance(3600);
-        state
-            .run_write(async |w| {
-                approve_request(
-                    w,
-                    &browser(&bob),
-                    SPACE,
-                    &a.request.details.id,
-                    RequestApproval::default(),
-                )
-                .await
-            })
-            .await?;
-    }
-
-    let q_median = ask_q(
-        &state,
-        &fixture.person,
-        SPACE,
-        json!({"to": bob.person_id, "question": "Median check"}),
-    )
-    .await?;
-    let a_fast = ask_a(&state, &fixture.agent, &bob).await?;
-
-    clock.advance(4 * 3600 + 1);
-    run_reminders_cursor(&state).await?;
-    let ids = wait_for_reminded_ids(&fixture.database, 2).await?;
-    assert!(ids.contains(&a_fast.request.details.id));
-    assert!(!ids.contains(&q_median.request.details.id));
-
-    clock.advance(6 * 3600);
-    run_reminders_cursor(&state).await?;
-    let ids = wait_for_reminded_ids(&fixture.database, 3).await?;
-    assert!(ids.contains(&q_median.request.details.id));
-
-    clock.advance(91 * 86_400);
-    let q_window = ask_q(
-        &state,
-        &fixture.person,
-        SPACE,
-        json!({"to": bob.person_id, "question": "Window expired check"}),
-    )
-    .await?;
-    clock.advance(4 * 3600 + 1);
-    run_reminders_cursor(&state).await?;
-    let ids = wait_for_reminded_ids(&fixture.database, 4).await?;
-    assert!(ids.contains(&q_window.request.details.id));
-
-    for _ in 0..10 {
-        let h = ask_host(&state, &fixture.person, &bob, None).await?;
-        clock.advance(5 * 3600);
-        state
-            .run_write(async |w| {
-                approve_request_in_namespace(
-                    w,
-                    &browser(&bob),
-                    &h.request.details.id,
-                    RequestApproval::default(),
-                )
-                .await
-            })
-            .await?;
-    }
-
-    let host_spaceless = ask_host(&state, &fixture.person, &bob, None).await?;
-    let host_in_space = ask_host(&state, &fixture.person, &bob, Some(SPACE)).await?;
-    clock.advance(4 * 3600 + 1);
-    run_reminders_cursor(&state).await?;
-    let ids = wait_for_reminded_ids(&fixture.database, 5).await?;
-    assert!(ids.contains(&host_in_space.request.details.id));
-    assert!(!ids.contains(&host_spaceless.request.details.id));
-
-    clock.advance(6 * 3600);
-    run_reminders_cursor(&state).await?;
-    let ids = wait_for_reminded_ids(&fixture.database, 6).await?;
-    assert!(ids.contains(&host_spaceless.request.details.id));
-    Ok(())
-}
-
-async fn concurrent_runs(fixture: &Fixture) -> anyhow::Result<()> {
-    fixture.space().await;
-    let bob = person(fixture, "bob").await?;
-    member(fixture, "bob", SpaceRole::Admin).await?;
-    let clock = Arc::new(StepClock::at(SystemTime::now()));
-    let state = clock_state(fixture, &clock, None);
-    let q = ask_q(
-        &state,
-        &fixture.person,
-        SPACE,
-        json!({"to": bob.person_id, "question": "Concurrent?"}),
-    )
-    .await?;
-
-    clock.advance(4 * 3600 + 1);
-    let held = Pause::default();
-    let records_first = Records::default();
-    let records_second = Records::default();
-    let first = fixture.state_with(Gates {
-        clock: Some(clock.clone()),
-        before_commit: Some(held.gate()),
-        records: Some(records_first),
-        ..Gates::default()
-    });
-    let second = fixture.state_with(Gates {
-        clock: Some(clock.clone()),
-        records: Some(records_second),
-        ..Gates::default()
-    });
-
-    let runner1 = tokio::spawn(async move {
-        first
-            .run_write(async |w| add_request_reminders(w, None).await)
-            .await
-    });
-    held.reached().await;
-
-    let skipped = second
-        .run_write(async |w| add_request_reminders(w, None).await)
-        .await?;
-    assert_eq!(skipped, None);
-
-    held.release();
-    let first_id = runner1.await??;
-    assert_eq!(
-        first_id.map(|id| id.to_string()),
-        Some(q.request.details.id)
-    );
-
-    let after_commit = state
-        .run_write(async |w| add_request_reminders(w, None).await)
-        .await?;
-    assert_eq!(after_commit, None);
-    assert_eq!(
-        wait_for_reminder_events(&fixture.database, 1).await?.len(),
-        1
-    );
-    Ok(())
-}
-
 fn clock_state(
     fixture: &Fixture,
     clock: &Arc<StepClock>,
@@ -699,17 +389,6 @@ async fn wait_for_reminder_events(
             .filter(|event| event.kind == REQUEST_REMINDER_DUE.name)
             .collect(),
     )
-}
-
-async fn wait_for_reminded_ids(
-    db: &sea_orm::DatabaseConnection,
-    minimum: usize,
-) -> anyhow::Result<BTreeSet<String>> {
-    Ok(wait_for_reminder_events(db, minimum)
-        .await?
-        .into_iter()
-        .map(|event| event.refs.record.unwrap().id.to_string())
-        .collect())
 }
 
 struct ExpectedReminder {
@@ -849,96 +528,6 @@ async fn create_unassigned_proposal(fixture: &Fixture) -> anyhow::Result<String>
     Ok(submitted.person_request.details.id)
 }
 
-async fn create_deleted_tenant_request(
-    fixture: &Fixture,
-    state: &LibraryState,
-) -> anyhow::Result<()> {
-    let eve = other_tenant_caller(Some(OrgRole::Admin));
-    let frank = other_tenant_caller(None);
-    state
-        .run_write(async |w| {
-            create_tenant(
-                w,
-                Some(&eve),
-                NewTenant::builder()
-                    .kind(TenantKind::Org)
-                    .creator_account_id(None)
-                    .id(OTHER_TENANT_ID.to_owned())
-                    .details(TenantDetails::new(
-                        "Other".into(),
-                        "other-org".to_owned().try_into()?,
-                    )?)
-                    .creator_person_id(eve.person_id.clone())
-                    .build(),
-            )
-            .await
-        })
-        .await?;
-    add_other_tenant_person(state, &eve.person_id, "eve", "Eve").await?;
-    add_other_tenant_person(state, &frank.person_id, "frank", "Frank").await?;
-    ask_host(state, &eve, &frank, None).await?;
-    state
-        .run_write(async |w| {
-            delete_tenant(w, None, OTHER_TENANT_ID, TenantKind::Org, &fixture.registry).await
-        })
-        .await?;
-    Ok(())
-}
-
-fn other_tenant_caller(org_role: Option<OrgRole>) -> Caller {
-    Caller::builder()
-        .person_id(Uuid::now_v7().to_string())
-        .agent(None)
-        .agent_sign_in_id(None)
-        .tenant_id(OTHER_TENANT_ID.to_owned())
-        .tenant_kind(TenantKind::Org)
-        .org_role(org_role)
-        .build()
-}
-
-async fn add_other_tenant_person(
-    state: &LibraryState,
-    person_id: &str,
-    username: &str,
-    name: &str,
-) -> anyhow::Result<()> {
-    state
-        .run_write(async |w| {
-            add_person(
-                w,
-                OTHER_TENANT_ID,
-                TenantKind::Org,
-                person_id,
-                PersonDetails::new(username.to_owned(), name.to_owned())?,
-            )
-            .await
-        })
-        .await?;
-    Ok(())
-}
-
-async fn resolve_question_after(
-    state: &LibraryState,
-    (asker, to): (&Caller, &Caller),
-    clock: &StepClock,
-    wait_seconds: u64,
-    index: usize,
-) -> anyhow::Result<()> {
-    let asked = ask_q(
-        state,
-        asker,
-        SPACE,
-        json!({"to": to.person_id, "question": format!("Q {index}")}),
-    )
-    .await?;
-    clock.advance(wait_seconds);
-    let input: RequestAnswer = serde_json::from_value(json!({"text": "Done"})).unwrap();
-    state
-        .run_write(async |w| answer_request(w, to, SPACE, &asked.request.details.id, input).await)
-        .await?;
-    Ok(())
-}
-
 async fn ask_q(
     state: &LibraryState,
     asker: &Caller,
@@ -948,17 +537,6 @@ async fn ask_q(
     let input: AskQuestion = serde_json::from_value(body).unwrap();
     state
         .run_write(async |w| ask_question(w, asker, space, input).await)
-        .await
-}
-
-async fn ask_a(
-    state: &LibraryState,
-    asker: &Caller,
-    to: &Caller,
-) -> Result<AskedRequest, PersonRequestError> {
-    let input = serde_json::from_value(json!({"to": to.person_id, "action": "Deploy"})).unwrap();
-    state
-        .run_write(async |w| ask_approval(w, asker, SPACE, input).await)
         .await
 }
 

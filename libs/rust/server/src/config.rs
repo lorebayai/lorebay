@@ -10,7 +10,7 @@ use lorebay_config::{
 };
 use lorebay_core::{TENANT_NAME_MAX_CHARS, TENANT_SLUG_MAX_BYTES, TenantSlug};
 use lorebay_database::{Backend, DatabaseOptions};
-use lorebay_http::{HttpLimits, HttpSettings};
+use lorebay_http::HttpSettings;
 use lorebay_jobs::{JobLimits, LeaseBackend, ProcessRole};
 use lorebay_live::LiveBusBackend;
 use lorebay_messages::{Catalogs, Locale};
@@ -191,7 +191,7 @@ impl ServerConfig {
 
     /// Runs `check`, returning the settings each crate built.
     pub(crate) fn check_parts(&self, group: &mut Group<'_>, catalogs: &Catalogs) -> Built {
-        let (http, request_timeout) = self.capacity.http().check(&mut group.group("capacity"));
+        let (mut http, request_timeout) = self.capacity.http().check(&mut group.group("capacity"));
         let (database, write_time) = DatabaseOptions::check(
             self.database_url.as_ref(),
             &self.capacity.database(),
@@ -232,8 +232,7 @@ impl ServerConfig {
             self.check_process_layout(database.backend(), group);
         }
         self.check_host_configuration(group, catalogs);
-        let mut limits = http.limits;
-        limits.write_replay = history.write_replay;
+        http.limits.write_replay = history.write_replay;
         Built {
             audit_export: self.check_audit_export(group),
             agent_timers,
@@ -243,7 +242,7 @@ impl ServerConfig {
             files,
             feed_limits,
             history,
-            http: limits,
+            http,
             identity,
             jobs,
             live,
@@ -308,6 +307,8 @@ impl ServerConfig {
         core.requests = self.requests.check(&mut group.group("requests"));
         core.write_time = write_time;
         core.quick_request_timeout = http.quick_request_timeout;
+        let request_timeout = http.limits.request_timeout;
+        core.report_wait = Duration::from_secs(25).min(request_timeout.saturating_mul(5) / 6);
         core.pages = http.limits.pages;
         let event_poll = self
             .capacity
@@ -334,6 +335,7 @@ impl ServerConfig {
         self.capacity
             .auth()
             .check(&mut group.group("capacity"), &mut identity);
+        identity.ipv6_group = http.ipv6_group;
         identity.quick_request_timeout = http.quick_request_timeout;
         identity.storage_timeout = storage.storage_timeout;
         identity.provider_timeout = storage.provider_timeout;
@@ -532,7 +534,7 @@ pub(crate) struct Built {
     files: BuiltFiles,
     feed_limits: FeedToolLimits,
     history: BuiltHistory,
-    http: HttpLimits,
+    http: HttpSettings,
     identity: lorebay_auth::Settings,
     jobs: JobLimits,
     live: lorebay_live::Settings,
@@ -554,6 +556,7 @@ impl Built {
         self.files.insert_into(parts);
         parts.insert(self.feed_limits);
         self.history.insert_into(parts);
+        parts.insert(self.http.limits);
         parts.insert(self.http);
         parts.insert(self.identity);
         parts.insert(self.jobs);

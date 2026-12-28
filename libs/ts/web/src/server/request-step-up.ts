@@ -360,6 +360,7 @@ export async function readRuleStepUp(
         space,
         request,
         viewerPersonId,
+        { includeHeldEdits: true },
       )
     : undefined;
   const linkNavigation: RouteNavigation = {
@@ -425,9 +426,11 @@ export async function readRuleStepUp(
       const isReversal = hasOp(item.decisions, "dismiss_knowledge");
       const canDecline =
         isReversal || hasOp(item.decisions, "decline_knowledge");
+      const reviewMatchesHash = review.change.hash === item.hash;
       const canApprove =
         review.complete &&
         hasOp(item.decisions, "approve_knowledge") &&
+        reviewMatchesHash &&
         stepUpApprove(item.id, item.hash);
       return {
         kind: "open",
@@ -440,6 +443,7 @@ export async function readRuleStepUp(
         isReversal,
         canApprove,
         canDecline,
+        edited: item.edited === true,
         proposal: review,
       };
     }

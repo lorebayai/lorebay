@@ -9,6 +9,15 @@ core-feed-removed = [qaa] Removed
 core-feed-goal-achieved = [qaa] Achieved
 core-feed-goal-dropped = [qaa] Dropped
 core-feed-goal-reopened = [qaa] Reopened
+core-feed-goal-terms-changed = [qaa] Changed terms to v{ $version }
+core-feed-decision-voided = [qaa] Took back { $noun } on { $title } (Not me)
+core-feed-decision-voided-plain = [qaa] Took back { $noun } (Not me)
+core-feed-decision-voided-removed = [qaa] Took back a decision on a removed request
+core-feed-goal-declined-reason = [qaa] Declined { $title } · { $reason }
+core-feed-goal-declined = [qaa] Declined { $title }
+core-feed-goal-declined-plain = [qaa] Declined a request
+core-feed-request-answered = [qaa] { $verb } { $title }
+core-feed-request-answered-plain = [qaa] { $verb } a request
 core-feed-goal-started = [qaa] Started working on { $goal }
 core-feed-goal-ended = [qaa] Stopped working on { $goal }
 core-feed-goal-health = [qaa]
@@ -38,7 +47,7 @@ goal-spend-time = [qaa] Give an RFC 3339 time no more than five minutes ahead.
 goal-spend-task-no-goal = [qaa] Spend needs a task filed under a goal.
 goal-spend-total = [qaa] Spend { $total } of { $budget }
 goal-spend-nothing-budget = [qaa] { $budget } budget · nothing reported
-goal-spend-nothing = [qaa] Nothing reported yet
+goal-spend-nothing = [qaa] No spend reported yet
 goal-spend-figure = [qaa] { $amount } · { $basis } · { $age }
 agent-spend-series = [qaa] Agent spend · { $agent } · { $days } days · { $amounts } · today incomplete
 goal-spend-over-budget = [qaa] Spend { $percent }% of budget
@@ -128,6 +137,7 @@ goal-update-done = [qaa] { $agent } reports done · { $passed } of { $total } ch
 
 goal-health-ended = [qaa] { $state ->
     [achieved] Achieved
+    [declined] Declined
     [proposed] Returned to proposed
    *[dropped] Dropped
 }

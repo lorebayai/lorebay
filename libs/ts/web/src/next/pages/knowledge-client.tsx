@@ -558,6 +558,7 @@ function KnowledgeWorkspace({
   const [dialog, setDialog] = useState<EntryDialog | undefined>(undefined);
   const publishingRef = useRef(false);
   const [publishOutcome, setPublishOutcome] = useState<GoalDecisionResult>();
+  const [publishProposalKey, setPublishProposalKey] = useState<string>();
   const sendingPublish = publishOutcome?.kind === "pending";
   const [takeBackDialog, setTakeBackDialog] = useState<
     TakeBackSession | undefined
@@ -568,6 +569,7 @@ function KnowledgeWorkspace({
     undefined,
   );
   const conflict = editor?.pendingConflict?.conflict;
+  const savedConflict = editor?.beforeUsingLatest?.pendingConflict;
   const removedEntry = editor?.pendingRemoved;
   const [pendingLeave, setPendingLeave] = useState<PendingLeave | undefined>(
     undefined,
@@ -1042,6 +1044,35 @@ function KnowledgeWorkspace({
     };
   }
 
+  function receiveConflict(
+    current: EditorSession,
+    pendingConflict: KnowledgeConflict | undefined,
+    sent: Draft,
+  ): EditorSession {
+    const merged = pendingConflict?.merged;
+    if (
+      !pendingConflict ||
+      merged === undefined ||
+      hasDraftChanges(current.draft, sent)
+    )
+      return { ...current, pendingConflict, beforeUsingLatest: undefined };
+    const { base, draft, version } = current;
+    const rebased = rebaseDraft(
+      draft,
+      base,
+      latestParts(pendingConflict.conflict),
+      true,
+    );
+    return {
+      ...current,
+      base: rebased.base,
+      draft: { ...rebased.draft, body: merged },
+      version: pendingConflict.version,
+      pendingConflict: undefined,
+      beforeUsingLatest: { base, draft, version, pendingConflict },
+    };
+  }
+
   function showReceipt(
     targetHref: string,
     next: BannerReceipt | undefined,
@@ -1374,6 +1405,7 @@ function KnowledgeWorkspace({
     if (publishingRef.current) return;
     publishingRef.current = true;
     setPublishOutcome({ kind: "pending" });
+    setPublishProposalKey(undefined);
     try {
       setPublishOutcome(await run());
     } catch {
@@ -1418,6 +1450,7 @@ function KnowledgeWorkspace({
         }
         dialog={dialog}
         waitingChanges={waitingChanges?.count}
+        waitingAuthors={waitingChanges?.authors}
         disabled={!canWrite && dialog !== "discard"}
         spaceName={spaceName}
         creating={editor?.creating}
@@ -1443,6 +1476,26 @@ function KnowledgeWorkspace({
         version={historySelection}
         phone={phone}
         contributor={contributor}
+        refusalAction={
+          publishProposalKey
+            ? {
+                label: t("web.library.confirm.openProposal", {
+                  request: publishProposalKey,
+                }),
+                onClick: () => {
+                  const href = basedRouteHref(webBase, "request", {
+                    namespace: scene.namespace,
+                    space: scene.spaceSlug,
+                    key: publishProposalKey,
+                  });
+                  if (!href) return;
+                  setDialog(undefined);
+                  setPublishProposalKey(undefined);
+                  navigate(href);
+                },
+              }
+            : undefined
+        }
         publish={
           !contributor || sendingPublish
             ? {
@@ -1462,6 +1515,7 @@ function KnowledgeWorkspace({
           setPendingLeave(undefined);
           if (dialog === "publish") {
             setPublishOutcome(undefined);
+            setPublishProposalKey(undefined);
             focusConfirmTrigger("publish");
           }
           if (dialog === "restore") {
@@ -1600,6 +1654,7 @@ function KnowledgeWorkspace({
           )
             return undefined;
 
+          setPublishProposalKey(undefined);
           const submitted = editor;
           const isSameSession = (
             current: EditorSession | undefined,
@@ -1747,6 +1802,7 @@ function KnowledgeWorkspace({
             isKeptCreate &&
             !result.ok &&
             result.code === "knowledge.path_taken" &&
+            !result.requestKey &&
             !hasAncestorConflict(writePath, takenPaths)
           ) {
             const refusedPaths = new Set(takenPaths);
@@ -1754,7 +1810,8 @@ function KnowledgeWorkspace({
               let tries = 1;
               tries < maxRecoveryPathAttempts &&
               !result.ok &&
-              result.code === "knowledge.path_taken";
+              result.code === "knowledge.path_taken" &&
+              !result.requestKey;
               tries += 1
             ) {
               if (!isSameSession(latestEditorRef.current, submitted)) {
@@ -1795,6 +1852,9 @@ function KnowledgeWorkspace({
             if (!isSameSession(latestEditorRef.current, submitted)) {
               return undefined;
             }
+            if (result.code === "knowledge.path_taken" && result.requestKey) {
+              setPublishProposalKey(result.requestKey);
+            }
             return finishWriteFailure(
               result,
               t("web.library.client.saveFailed", { brand: t("brand") }),
@@ -1815,19 +1875,19 @@ function KnowledgeWorkspace({
               detail: error,
               messageKey: errorKey,
             });
+            const base = {
+              ...submitted.base,
+              path,
+              folder: submitted.draft.folder,
+              folderPath: submitted.draft.folderPath,
+            };
             setEditor((active) =>
               isSameSession(active, submitted) && active
-                ? {
-                    ...active,
-                    version,
-                    pendingConflict: conflict,
-                    base: {
-                      ...submitted.base,
-                      path,
-                      folder: submitted.draft.folder,
-                      folderPath: submitted.draft.folderPath,
-                    },
-                  }
+                ? receiveConflict(
+                    { ...active, version, base },
+                    conflict,
+                    submitted.draft,
+                  )
                 : active,
             );
             setDialog(undefined);
@@ -1869,10 +1929,10 @@ function KnowledgeWorkspace({
             const current = latestEditorRef.current;
             if (!isSameSession(current, submitted)) return undefined;
             setDialog(undefined);
-            const { version, conflict } = result.value;
+            const pending = result.value;
             setEditor((active) =>
               isSameSession(active, submitted) && active
-                ? { ...active, pendingConflict: { version, conflict } }
+                ? receiveConflict(active, pending, submitted.draft)
                 : active,
             );
             return undefined;
@@ -2539,7 +2599,7 @@ function KnowledgeWorkspace({
                             base: current.base,
                             draft: current.draft,
                             version: current.version,
-                            pendingConflict: current.pendingConflict,
+                            pendingConflict: { version, conflict },
                           },
                     };
                   });
@@ -2557,6 +2617,11 @@ function KnowledgeWorkspace({
                         : current,
                     );
                   })
+                }
+                mergedBy={
+                  savedConflict?.merged === undefined
+                    ? undefined
+                    : (savedConflict.conflict.who ?? "")
                 }
                 removed={removedEntry}
                 onKeepAsNew={() => {
@@ -2616,7 +2681,10 @@ function KnowledgeWorkspace({
                     setEditor(undefined);
                     return;
                   }
-                  if (nextDialog === "publish") setPublishOutcome(undefined);
+                  if (nextDialog === "publish") {
+                    setPublishOutcome(undefined);
+                    setPublishProposalKey(undefined);
+                  }
                   setDialog(nextDialog);
                 }}
               />

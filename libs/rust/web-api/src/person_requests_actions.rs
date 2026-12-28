@@ -14,8 +14,9 @@ use lorebay_core::{
     Write, WriteCall, WriteOperation, Written, answer_request, answer_request_in_namespace,
     approve_request, approve_request_in_namespace, ask_control_operation, ask_question,
     ask_task_sponsor, check_archive_asker, control_wait, decline_request,
-    decline_request_in_namespace, offer_task, read_person_request, read_person_request_by_id,
-    read_person_request_in_namespace, read_space, resent_approval_words, write_once,
+    decline_request_in_namespace, offer_task, prepare_control_approval, read_person_request,
+    read_person_request_by_id, read_person_request_in_namespace, read_space, resent_approval_words,
+    write_once,
 };
 use lorebay_http::{IdempotencyKey, RecordedOutcome, WriteResult};
 use lorebay_messages::{Message, message};
@@ -839,7 +840,7 @@ async fn approve_outcome(
         ApproveRequestOutcome::Done(decided) | ApproveRequestOutcome::Withdrawn(decided) => {
             Ok(*decided)
         }
-        ApproveRequestOutcome::Waiting(wait) => Err(ApproveExit::Waiting(wait)),
+        ApproveRequestOutcome::Waiting(wait) => Err(ApproveExit::Waiting(Box::new(wait))),
     }
 }
 
@@ -941,6 +942,16 @@ async fn perform_prepared(
         _ if asking => StatusCode::CREATED,
         _ => StatusCode::OK,
     };
+    if let Action::Approve(input) = &action {
+        let target = match space.as_deref() {
+            Some(space) => PersonRequestTarget::Space {
+                space,
+                request: &request,
+            },
+            None => PersonRequestTarget::Id(&request),
+        };
+        prepare_control_approval(state, caller, target, keyed.as_ref(), input).await?;
+    }
     let written = write_once(state, call, async |write| {
         let result = action
             .write(write, caller, space.as_deref(), &request)
@@ -991,7 +1002,7 @@ async fn finish_action(
         Err(ApproveExit::Waiting(wait)) => {
             return Ok((
                 StatusCode::ACCEPTED,
-                Json(WaitingApprovalResponse::from(wait)),
+                Json(WaitingApprovalResponse::from(*wait)),
             )
                 .into_response());
         }

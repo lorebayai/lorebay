@@ -25,16 +25,6 @@ pub async fn mcp_call(server: &Server, method: &str, version: &str, token: &str)
     mcp_request(server, method, version, Some(token), None).await
 }
 
-pub async fn mcp_call_at(
-    server: &Server,
-    path: &str,
-    method: &str,
-    version: &str,
-    token: &str,
-) -> Response {
-    mcp_request_at((server, path), method, version, Some(token), None).await
-}
-
 pub async fn mcp_request(
     server: &Server,
     method: &str,

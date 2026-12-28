@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::slice;
 use std::slice::from_ref;
 
@@ -35,7 +35,10 @@ use crate::domain::stored::{require_stored_id, stored_id, stored_time};
 use crate::domain::task_input::validate_one_line_form;
 use crate::entity::{space_goal, space_goal_pursuit, space_person_request};
 use crate::operation::object_refs;
-use crate::repository::{GoalPursuitRepository, GoalRepository, MemberRepository, unique_uuids};
+use crate::repository::{
+    GoalFindingRepository, GoalPursuitRepository, GoalRepository, GoalVerifierRepository,
+    MemberRepository, unique_uuids,
+};
 use crate::{
     CallTarget, Caller, GOAL_PURSUIT_RELEASED, LibraryState, PersonRef, PersonRequestError,
     SpaceAccessError, SpaceEntry, SpaceRole, TargetKind, TaskTextError, TextSanitizer, Write,
@@ -762,6 +765,48 @@ pub(super) fn queue_pursuer_notice(
         at.fixed_offset(),
     );
     write.queue_arrival(require_stored_id(&caller.tenant_id)?, arrival);
+    Ok(())
+}
+
+/// Tells agents that verify or recorded a check finding on `goal` about changed terms, reopening,
+/// or return to Proposed.
+pub(super) async fn queue_goal_agent_notices(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    goal: &space_goal::Model,
+    (kind, skip_agent): (&'static str, Option<Uuid>),
+    (version, at): (Option<i64>, DateTime<Utc>),
+) -> Result<(), GoalError> {
+    let verifiers = GoalVerifierRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .for_goal(goal.id)
+        .await?;
+    let findings = GoalFindingRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .latest_by_wording(goal.id)
+        .await?;
+    let mut agents: BTreeSet<Uuid> = verifiers.into_iter().map(|row| row.agent_id).collect();
+    agents.extend(findings.into_iter().filter_map(|row| row.agent_id));
+    if let Some(skip) = skip_agent {
+        agents.remove(&skip);
+    }
+    if let Some(own) = caller.agent_id() {
+        agents.remove(&own);
+    }
+    let tenant = require_stored_id(&caller.tenant_id)?;
+    let actor = require_stored_id(caller.person_id())?;
+    for agent_id in agents {
+        let arrival = NewArrival::pursuit_notice(
+            kind,
+            (goal.space_id, agent_id),
+            (goal.id, version),
+            actor,
+            at.fixed_offset(),
+        );
+        write.queue_arrival(tenant, arrival);
+    }
     Ok(())
 }
 

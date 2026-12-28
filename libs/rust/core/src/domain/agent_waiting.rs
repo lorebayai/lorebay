@@ -355,14 +355,22 @@ pub(super) fn worded_request(
             .requester_agent_name
             .clone()
             .unwrap_or_else(|| item.requested_by.clone());
+        let origin = if item.kind == "achievement" && item.requester_agent_name.is_none() {
+            item.waits_on.as_ref().map_or_else(
+                || format!("asked by {asker}"),
+                |owner| format!("waiting on {}", owner.name),
+            )
+        } else {
+            format!("asked by {asker}")
+        };
         let blocking = if item.blocking { " · blocking" } else { "" };
         match (&item.space, &item.key) {
             (Some(space), Some(key)) => format!(
-                "{} · {} · asked by {asker}{blocking} · request_id: {} · {address} · {key}",
+                "{} · {} · {origin}{blocking} · request_id: {} · {address} · {key}",
                 space.name, item.verb, item.id
             ),
             _ => format!(
-                "{} · asked by {asker}{blocking} · request_id: {} · {address}",
+                "{} · {origin}{blocking} · request_id: {} · {address}",
                 item.verb, item.id
             ),
         }

@@ -1,6 +1,8 @@
 use std::collections::HashSet;
 use std::slice::from_ref;
 
+use chrono::{DateTime, Utc};
+
 use super::draft_serde;
 use lorebay_messages::{Message, Value as MessageValue, message};
 use sea_orm::{IntoActiveModel, Set};
@@ -14,7 +16,7 @@ use super::health;
 use super::input::{
     clean, clean_changed, deciding_person, invalid, validate_check, validate_terms,
 };
-use super::pursuit::{latest_row, queue_pursuer_notice};
+use super::pursuit::{latest_row, queue_goal_agent_notices, queue_pursuer_notice};
 use super::read::render;
 use super::write::{enum_text, quoted};
 use super::{
@@ -29,7 +31,10 @@ use crate::domain::space_access::{
     AuthorizedSpace, READ_ROLES, check_space, check_space_membership,
 };
 use crate::domain::stored::{require_stored_id, stored_id};
-use crate::entity::{space_goal, space_goal_check, space_goal_term_check, space_goal_terms};
+use crate::entity::{
+    space_goal, space_goal_check, space_goal_pursuit, space_goal_term_check, space_goal_terms,
+    space_task,
+};
 use crate::operation::object_refs;
 use crate::repository::{
     GoalCheckRepository, GoalRepository, GoalTermCheckRepository, GoalTermsRepository,
@@ -803,17 +808,7 @@ pub(super) async fn save_version(
         .build()
         .update(active)
         .await?;
-    super::words::queue_goal_task_notices(
-        write,
-        caller,
-        &updated,
-        &open,
-        Some(updated.terms_version),
-    )?;
-    if let Some(pursuit) = latest.as_ref().filter(|pursuit| pursuit.ended_at.is_none()) {
-        let version = Some(updated.terms_version);
-        queue_pursuer_notice(write, caller, "goal_changed", (pursuit, version), now)?;
-    }
+    notify_version_change(write, caller, (&updated, &open, latest.as_ref()), now).await?;
     super::change_proposal::stale_changes(write, caller, &updated, None).await?;
     write.record_kind_metadata(
         operation,
@@ -830,6 +825,41 @@ pub(super) async fn save_version(
     );
     let at = (write.transaction(), write.state(), caller);
     render(at, updated, space, None).await
+}
+
+async fn notify_version_change(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    (updated, open, latest): (
+        &space_goal::Model,
+        &[space_task::Model],
+        Option<&space_goal_pursuit::Model>,
+    ),
+    now: DateTime<Utc>,
+) -> Result<(), GoalError> {
+    super::words::queue_goal_task_notices(
+        write,
+        caller,
+        updated,
+        open,
+        Some(updated.terms_version),
+    )?;
+    let active_pursuit = latest.filter(|pursuit| pursuit.ended_at.is_none());
+    if let Some(pursuit) = active_pursuit {
+        let version = Some(updated.terms_version);
+        queue_pursuer_notice(write, caller, "goal_changed", (pursuit, version), now)?;
+    }
+    queue_goal_agent_notices(
+        write,
+        caller,
+        updated,
+        (
+            "goal_changed",
+            active_pursuit.map(|pursuit| pursuit.agent_id),
+        ),
+        (Some(updated.terms_version), now),
+    )
+    .await
 }
 
 /// Brings the confirmation request up to date with a new terms version.

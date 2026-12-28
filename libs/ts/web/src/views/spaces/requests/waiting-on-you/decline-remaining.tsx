@@ -10,27 +10,41 @@ import {
   DialogTrigger,
 } from "@lorebay/ui/dialog";
 import { useState } from "react";
+import type { KnowledgeReview } from "../../../../api/decision-review";
+import { useKeptDraft } from "../../../../shell/kept-draft";
 import type { Settled } from "../request";
+import type { useHeldRequest } from "../use-held";
 import { emptyReason, ReasonForm } from "./decision-reason";
 import css from "./decision-view.module.css";
-import type { KnowledgeReviewActions } from "./review-evidence";
+import { RevisedNotice, type KnowledgeReviewActions } from "./review-evidence";
 
 export function DeclineRemaining({
+  keptAs,
   proposals,
   knowledge,
   settled,
+  revised,
   phone,
 }: {
-  proposals: readonly { id: string; state: string; change: { hash: string } }[];
+  keptAs: string;
+  proposals: readonly {
+    id: string;
+    state: string;
+    revised_at?: string;
+    change: { hash: string };
+    proposed_by: KnowledgeReview["proposed_by"];
+  }[];
   knowledge?: KnowledgeReviewActions;
   settled: Settled;
+  revised?: ReturnType<typeof useHeldRequest>["revised"];
   phone: boolean;
 }) {
   const t = useTranslations();
   const [chosen, setChosen] = useState<string[]>([]);
-  const [draft, setDraft] = useState(emptyReason);
+  const [draft, setDraft] = useKeptDraft(keptAs, "remaining", emptyReason);
   const [sending, setSending] = useState(false);
-  const choices = proposals.flatMap(({ id, state, change }) => {
+  const choices = proposals.flatMap((proposal) => {
+    const { id, state, change } = proposal;
     if (
       state !== "open" ||
       settled[id] ||
@@ -38,14 +52,27 @@ export function DeclineRemaining({
     )
       return [];
     const send = knowledge?.decline(id);
-    return send ? [{ key: `${id}:${change.hash}`, send }] : [];
+    return send ? [{ key: `${id}:${change.hash}`, send, proposal }] : [];
   });
+  const revisedEntry = choices
+    .map(({ proposal }) => ({ proposal, revision: revised?.(proposal) }))
+    .find(
+      (
+        entry,
+      ): entry is {
+        proposal: (typeof choices)[number]["proposal"];
+        revision: NonNullable<
+          ReturnType<ReturnType<typeof useHeldRequest>["revised"]>
+        >;
+      } => entry.revision !== undefined,
+    );
+  const hasRevised = revisedEntry !== undefined;
   const sameChoices =
     chosen.length === choices.length &&
     chosen.every((key, index) => key === choices[index]?.key);
 
   async function decline(reason: string) {
-    if (!sameChoices || sending) return;
+    if (!sameChoices || sending || hasRevised) return;
     setSending(true);
     try {
       for (const { send } of choices) {
@@ -69,11 +96,17 @@ export function DeclineRemaining({
       open={chosen.length > 0 && (sameChoices || sending)}
       onOpenChange={(open, details) => {
         if (sending) details.cancel();
-        else setChosen(open ? choices.map(({ key }) => key) : []);
+        else
+          setChosen(open && !hasRevised ? choices.map(({ key }) => key) : []);
       }}
     >
       <DialogTrigger
-        render={<Button variant="secondary" disabled={!choices.length} />}
+        render={
+          <Button
+            variant="secondary"
+            disabled={!choices.length || hasRevised}
+          />
+        }
       >
         {t("web.requests.decisionView.declineEllipsis")}
       </DialogTrigger>
@@ -83,6 +116,16 @@ export function DeclineRemaining({
           <DialogTitle>{title}</DialogTitle>
         </DialogHeader>
         <DialogBody>
+          {revisedEntry && (
+            <RevisedNotice
+              proposer={revisedEntry.proposal.proposed_by}
+              revised={revisedEntry.revision}
+              onShow={() => {
+                setChosen([]);
+                revisedEntry.revision.show();
+              }}
+            />
+          )}
           <ReasonForm
             form={{
               label: t("web.requests.reasonForm.reason"),
@@ -95,6 +138,7 @@ export function DeclineRemaining({
             confirmation={{ tone: "danger", blockedLabel: title }}
             actionClassName={css.fullWidthDecision}
             disabled={sending || !sameChoices}
+            readOnly={hasRevised}
             draft={{ value: draft, onValueChange: setDraft, focus: true }}
             send={(reason) => {
               void decline(reason);
