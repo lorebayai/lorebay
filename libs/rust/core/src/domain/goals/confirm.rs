@@ -710,7 +710,7 @@ async fn record_claimed_passes(
     Ok(())
 }
 
-/// Locks the space's member rows in `id` order, then the goal, for a decision only its owner takes.
+/// Locks membership rows in ID order before the goal and its decision authorization.
 pub(super) async fn lock_decided_goal(
     write: &mut Write<'_>,
     caller: &Caller,
