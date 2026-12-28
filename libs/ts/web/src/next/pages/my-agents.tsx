@@ -16,7 +16,10 @@ import {
 } from "../../server/frame";
 import { gate } from "../../server/gate";
 import { pageNamespace, readNamespaces } from "../../server/namespace";
-import { readInitialJoin } from "../../server/join-prompt";
+import {
+  readInitialAccountJoin,
+  readInitialJoin,
+} from "../../server/join-prompt";
 import { endSessionOnRefusal, requireViewer } from "../../server/session";
 import { slotContext } from "../../slots";
 import { namespaceName } from "../../shell/namespace-name";
@@ -50,9 +53,11 @@ async function readJoinControl(
   namespace: string,
   memberSpaces: readonly AgentMemberSpace[],
   connectSpaceId: AgentsSearch["connect"],
+  orgJoin: boolean,
 ) {
   const presetSpace = defaultJoinSpace(memberSpaces, connectSpaceId);
-  if (!presetSpace) return undefined;
+  if (!presetSpace)
+    return orgJoin ? readInitialAccountJoin(address, namespace) : undefined;
   return readInitialJoin(address, namespace, presetSpace.id);
 }
 
@@ -87,6 +92,7 @@ async function readMyAgents(
     namespace.id,
     memberSpaces,
     search.connect,
+    discovery.capabilities.org_join_prompt,
   );
   const [initialPage, siblingCounts, initialJoin] = await Promise.all([
     call(listAgents, apiInput(namespace.slug, query)),
@@ -137,7 +143,9 @@ async function readMyAgents(
     );
   // Only a person in no space is offered it here; the rest have the setup card.
   const connect =
-    memberSpaces.length === 0 && initialPage.items.length === 0
+    memberSpaces.length === 0 &&
+    initialPage.items.length === 0 &&
+    !initialJoin?.account
       ? await readConnect(address, namespace)
       : undefined;
   const viewerId = namespace.person_id ?? viewer.userId;

@@ -15,6 +15,7 @@ import {
   type RouteNavigation,
 } from "../../shell/route-navigation";
 import { knowledgeLinks } from "../../views/spaces/knowledge/library/model";
+import { foldedDifference } from "../../views/spaces/requests/waiting-on-you/marked-difference";
 
 export async function readKnowledgeBatch(
   namespace: string,
@@ -48,20 +49,26 @@ export async function readKnowledgeBatch(
   const proposals = await Promise.all(
     group.proposals.map(async (proposal) => {
       const difference = proposal.change.difference;
+      const folded =
+        Array.isArray(difference) &&
+        proposal.change.text_changed &&
+        foldedDifference.test(difference.at(-1) ?? "");
       const previousBody =
-        !Array.isArray(difference) && proposal.written_for !== null
+        (folded && proposal.before !== null) ||
+        (!Array.isArray(difference) && proposal.written_for !== null)
           ? ((
               await call(readKnowledge, {
                 ...scope,
                 entry: proposal.entry.id,
-                r: proposal.written_for,
+                // Core compares an open proposal with the latest version, whatever it was written for.
+                r: folded ? undefined : (proposal.written_for ?? undefined),
               })
-            ).content ?? undefined)
+            ).content ?? "")
           : undefined;
       const complete =
         (proposal.change.entry === null ||
           typeof proposal.change.entry.body === "string") &&
-        (Array.isArray(difference) ||
+        ((Array.isArray(difference) && !folded) ||
           previousBody !== undefined ||
           proposal.written_for === null);
       const by = proposal.proposed_by;

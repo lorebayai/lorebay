@@ -279,6 +279,7 @@ impl Entitlements for AllowAll {
             | WriteOperation::DeleteExpiredHandOffs
             | WriteOperation::DisconnectAgent
             | WriteOperation::DisconnectSignIn
+            | WriteOperation::JoinOrg
             | WriteOperation::JoinSpace
             | WriteOperation::JoinSpaceAsOwner
             | WriteOperation::LeaveSpace

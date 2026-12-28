@@ -2,6 +2,7 @@
   "number": 25,
   "name": "Hear what another person's agent found",
   "harnesses": ["claude", "codex"],
+  "require_skill_load": false,
   "roles": {
     "primary": "Selected harness acting for the owner, on a small model",
     "other": "Other person's script agent working in the same space"

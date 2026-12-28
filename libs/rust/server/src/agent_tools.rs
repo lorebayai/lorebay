@@ -2,7 +2,8 @@ use std::sync::Arc;
 
 use futures_util::FutureExt;
 use lorebay_auth::{
-    AuthState, CreateSpaceOutcome, JoinSpaceInput, NamedAgentError, join_space_key, named_space_key,
+    AuthState, CreateSpaceOutcome, JoinOrgInput, JoinSpaceInput, NamedAgentError, join_space_key,
+    named_space_key,
 };
 use lorebay_core::{
     Caller, CreatedAgentSpace, NamespaceIdentity, NewSpace, SessionStart, SpaceVisibility,
@@ -19,12 +20,20 @@ use uuid::Uuid;
 use crate::{FeedToolLimits, feed_tool};
 
 pub(crate) fn tools(state: AuthState, feed_limits: FeedToolLimits) -> Vec<McpTool> {
-    vec![
+    let org_join = state.library.settings().server_words.offers(
+        lorebay_core::ServerWordPlace::AccountJoinPrompt,
+        &state.library.settings().released,
+    );
+    let mut tools = vec![
         join_tool(state.clone()),
         create_tool(state.clone()),
         start_tool(state.clone()),
-        feed_tool::tool(state, feed_limits),
-    ]
+        feed_tool::tool(state.clone(), feed_limits),
+    ];
+    if org_join {
+        tools.push(org_join_tool(state));
+    }
+    tools
 }
 
 fn join_tool(state: AuthState) -> McpTool {
@@ -451,4 +460,55 @@ fn create_schema(kind: TenantKind) -> Map<String, Value> {
         properties.remove("visibility");
     }
     schema
+}
+
+fn org_join_tool(state: AuthState) -> McpTool {
+    McpTool::builder().origin(lorebay_mcp::ToolOrigin::ServerBuiltIn).name("join_org")
+        .description("Join this organization with your agent name before its first space. Leave out name to continue as the one agent this tool carries. Send new_agent true to ask your person to confirm another agent. Joining is not work: record no task about it.")
+        .input_schema(json!({"type":"object","properties":{"name":{"type":"string"},"new_agent":{"type":"boolean"},"idempotency_key":{"type":"string","format":"uuid"},"session_id":{"type":"string"}},"additionalProperties":false}).as_object().cloned().unwrap_or_default())
+        .handler(Arc::new(move |caller: Caller, value: Value| { let state = state.clone(); async move { org_join_call(&state, caller, value).await }.boxed() })).build()
+}
+
+#[derive(Clone, Debug, Deserialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
+struct OrgJoinArguments {
+    name: Option<String>,
+    #[serde(default)]
+    new_agent: bool,
+    idempotency_key: Option<String>,
+    session_id: Option<String>,
+}
+
+async fn org_join_call(state: &AuthState, caller: Caller, value: Value) -> anyhow::Result<Value> {
+    let args: OrgJoinArguments = serde_json::from_value(value).map_err(invalid_input)?;
+    let input = JoinOrgInput {
+        name: args.name,
+        new_agent: args.new_agent,
+        session: args.session_id,
+    };
+    let keyed = args
+        .idempotency_key
+        .map(|key| {
+            let key = IdempotencyKey::parse_any(&key, state.library.settings().core.write_replay)
+                .ok_or_else(|| {
+                validation_failure(vec![invalid_field(
+                    "idempotency_key",
+                    "invalid",
+                    "`idempotency_key` must be a UUID.",
+                )])
+            })?;
+            let call = RouteCall::builder()
+                .method("tools/call")
+                .route("join_org")
+                .tenant_id(Some(Uuid::parse_str(&caller.tenant_id)?))
+                .build();
+            lorebay_auth::join_org_key(&caller, &input, key, call, state.clock.now())
+                .map_err(|error| failure(state, error))
+        })
+        .transpose()?;
+    let answer = lorebay_auth::join_org_as_caller(state, &caller, input, keyed)
+        .await
+        .map_err(|error| failure(state, error))?;
+    Ok(serde_json::to_value(answer)?)
 }

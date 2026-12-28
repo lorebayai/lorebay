@@ -1,7 +1,7 @@
 {
   "number": 19,
   "name": "Task claim lease renewal past access token expiry",
-  "harnesses": ["claude", "codex"],
+  "harnesses": ["claude", "codex", "antigravity"],
   "roles": {
     "primary": "Selected harness acting for the owner"
   },
