@@ -26,7 +26,11 @@ pub(super) async fn open(
     (goal, authorized): (&space_goal::Model, &AuthorizedSpace),
 ) -> Result<space_person_request::Model, GoalError> {
     let mut row = confirmation::new_request(write, caller, goal, (&[], 1)).await?;
-    let previous = requests(write.transaction(), &[goal.id]).await?;
+    let previous: Vec<_> = requests(write.transaction(), &[goal.id])
+        .await?
+        .into_iter()
+        .filter(|r| r.kind == "goal_proposal")
+        .collect();
     row.target_version = previous.iter().map(|r| r.target_version).max().unwrap_or(1);
     if let Some(previous) = previous.first() {
         row.requested_by = previous.requested_by;
@@ -177,7 +181,7 @@ pub(super) async fn views_for_requests(
         .collect();
     let names = people_with_former(tx, &caller.tenant_id, &people).await?;
     let mut views = HashMap::new();
-    for request in requests.iter().rev() {
+    for request in requests.iter().rev().filter(|r| r.kind == "goal_proposal") {
         let Some(goal) = goals
             .iter()
             .find(|g| g.state == "proposed" && Some(g.id) == request.goal_id)
@@ -221,6 +225,22 @@ pub(in crate::domain) async fn detail(
         READ_ROLES,
     )
     .await?;
+    let request = PersonRequestRepository::builder()
+        .connection(handle.transaction())
+        .build()
+        .by_id(&details.id)
+        .await?
+        .ok_or(crate::PersonRequestError::NotFound)?;
+    if request.kind == "goal_change" {
+        return Box::pin(super::change_proposal::detail(
+            (handle, state, caller),
+            (&row, &authorized),
+            (details, &request),
+        ))
+        .await
+        .map_err(anyhow::Error::from)
+        .map_err(Into::into);
+    }
     let goal = Box::pin(render(
         (handle.transaction(), state, caller),
         row,

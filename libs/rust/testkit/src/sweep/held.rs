@@ -256,6 +256,7 @@ const HELD_TOOLS: &[(&str, &str)] = &[
     ("approve_goal", "ApproveGoal"),
     ("decline_goal", "DeclineGoal"),
     ("propose_goal", "ProposeGoal"),
+    ("propose_goal_change", "ProposeGoalChange"),
     ("confirm_goal", "ConfirmGoal"),
     ("join_goal", "JoinGoal"),
     ("not_yet_goal", "NotYetGoal"),

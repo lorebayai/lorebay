@@ -530,6 +530,7 @@ pub(super) enum SpaceStepUp {
     Decision,
     ExpiresAt,
     GoalId,
+    GoalVersion,
     Id,
     ProposalHash,
     ProposalId,
@@ -1258,6 +1259,7 @@ pub(super) enum SpaceGoalTerms {
     Period,
     ReopenedFromAchieved,
     Table,
+    TakesBackDecisionId,
     TenantId,
     Title,
     Version,
@@ -1345,6 +1347,21 @@ pub(super) enum SpaceGoalSpendReport {
 }
 
 #[derive(DeriveIden)]
+pub(super) enum SpaceGoalProposalVersion {
+    AuthorAgentId,
+    AuthorPersonId,
+    BaseTermsVersion,
+    Draft,
+    DropReason,
+    Rationale,
+    RequestId,
+    Table,
+    TenantId,
+    Version,
+    WrittenAt,
+}
+
+#[derive(DeriveIden)]
 pub(super) enum SpaceGoalPeriod {
     CreatedAt,
     DueAt,
@@ -1362,6 +1379,7 @@ pub(super) enum SpaceGoalPeriod {
     TenantId,
     Zone,
 }
+
 #[derive(DeriveIden)]
 pub(super) enum SpaceGoalUpdate {
     AgentId,
@@ -1385,6 +1403,7 @@ pub(super) enum SpaceGoalUpdate {
     TenantId,
     Verified,
 }
+
 #[derive(DeriveIden)]
 pub(super) enum SpaceGoalUpdateResult {
     Table,

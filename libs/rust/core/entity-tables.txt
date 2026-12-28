@@ -43,6 +43,7 @@ space_goal_plan_item
 space_goal_plan_item_check
 space_goal_plan_milestone
 space_goal_plan_milestone_check
+space_goal_proposal_version
 space_goal_pursuit
 space_goal_round
 space_goal_round_decision

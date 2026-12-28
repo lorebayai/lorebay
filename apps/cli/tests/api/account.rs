@@ -22,12 +22,13 @@ async fn account_delete_prints_and_opens_the_step_up_link() -> Result<()> {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let link = fs::read_to_string(&marker)?;
+    let link = server.wait_for_browser_url(&marker).await;
     assert!(link.starts_with(&format!("{}/u/", server.url)));
     assert_eq!(
         String::from_utf8(output.stdout)?,
         format!("Open this link in a browser to delete your account: {link}\n")
     );
+    fs::remove_file(&marker)?;
     let output = server
         .cli(&["account", "delete", "--json"])
         .env("BROWSER", &opener)
@@ -36,7 +37,10 @@ async fn account_delete_prints_and_opens_the_step_up_link() -> Result<()> {
     assert_eq!(output.status.code(), Some(5));
     let answer = body(&output);
     assert_eq!(answer["outcome"], "waiting");
-    assert_eq!(answer["short_link"], fs::read_to_string(marker)?);
+    assert_eq!(
+        answer["short_link"],
+        server.wait_for_browser_url(&marker).await
+    );
     assert_success(&server.run(&["profile", "show", "--json"]).await);
     Ok(())
 }

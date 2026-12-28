@@ -79,7 +79,7 @@ pub struct ProposedGoalGate {
 }
 
 impl TextInput {
-    fn joined(&self) -> String {
+    pub(super) fn joined(&self) -> String {
         self.parts
             .iter()
             .map(|part| match part {
@@ -94,6 +94,10 @@ impl TextInput {
             TextInputPart::Quoted { quoted } => json!({"quoted":quoted,"by":caller.person_id()}),
             TextInputPart::Inferred { inferred } => json!({"inferred":inferred}),
         }).collect::<Vec<_>>()})
+    }
+
+    pub(super) fn nonempty_marked(&self, caller: &Caller) -> Option<Value> {
+        (!self.joined().trim().is_empty()).then(|| self.marked(caller))
     }
 }
 
@@ -243,13 +247,20 @@ fn validate_parts(input: &ProposedGoal) -> Result<(), GoalError> {
         )
         .chain(input.gates.iter().map(|g| &g.wording));
     for text in texts {
-        if text.parts.is_empty() {
+        text.validate()?;
+    }
+    Ok(())
+}
+
+impl TextInput {
+    pub(super) fn validate(&self) -> Result<(), GoalError> {
+        if self.parts.is_empty() {
             return Err(invalid(
                 "parts",
                 message!(messages, "core-validation-failed-goal-words-required"),
             ));
         }
-        let original = text.joined();
+        let original = self.joined();
         let mut cleaned = original.clone();
         crate::TextSanitizer::new().clean(&mut cleaned, "parts");
         if original != cleaned {
@@ -258,6 +269,6 @@ fn validate_parts(input: &ProposedGoal) -> Result<(), GoalError> {
                 message!(messages, "core-validation-failed-goal-proposal-clean-parts"),
             ));
         }
+        Ok(())
     }
-    Ok(())
 }

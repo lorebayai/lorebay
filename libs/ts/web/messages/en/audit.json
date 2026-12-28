@@ -125,6 +125,8 @@
     "goalProposed": "Proposed a goal",
     "goalApproved": "Approved a goal",
     "goalDeclined": "Declined a goal",
+    "goalChangeProposed": "Proposed a goal change",
+    "goalChangeDeclined": "Declined a goal change",
     "goalAchieved": "Marked a goal achieved",
     "goalDropped": "Dropped a goal",
     "goalModeBound": "Started a goal mode",

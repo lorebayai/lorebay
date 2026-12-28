@@ -53,6 +53,7 @@ impl Arguments {
     pub fn ask_input<T: DeserializeOwned>(&self) -> Result<T, ToolError> {
         let mut values = self.values.clone();
         values.remove("space_id");
+        values.remove("goal_id");
         values.remove("idempotency_key");
         values.remove("agent_id");
         values.remove("session_id");

@@ -24,7 +24,8 @@ use crate::entity::{
     space_goal_period as goal_period, space_goal_plan as plan, space_goal_plan_drop as plan_drop,
     space_goal_plan_item as plan_item, space_goal_plan_item_check as plan_item_check,
     space_goal_plan_milestone as plan_milestone,
-    space_goal_plan_milestone_check as plan_milestone_check, space_goal_pursuit as pursuit,
+    space_goal_plan_milestone_check as plan_milestone_check,
+    space_goal_proposal_version as goal_proposal_version, space_goal_pursuit as pursuit,
     space_goal_round as round, space_goal_round_decision as round_decision,
     space_goal_round_found as round_found, space_goal_spend_report as spend_report,
     space_goal_term_check as term_check, space_goal_terms as terms,
@@ -520,6 +521,19 @@ fn task_child_batch(id: Uuid, step: usize, limit: u64) -> DeleteStatement {
 
 // A proposal leaves no earlier than its kept revisions, so none of its text outlives it.
 async fn clear_proposals(tx: &DatabaseTransaction, id: Uuid, limit: u64) -> Result<u64, DbErr> {
+    let versions = delete_batch(
+        goal_proposal_version::Entity,
+        goal_proposal_version::Column::RequestId.in_subquery(ids(
+            request::Entity,
+            request::Column::Id,
+            request::Column::SpaceId.eq(id),
+        )),
+        limit,
+    );
+    let removed = tx.execute(&versions).await?.rows_affected();
+    if removed != 0 {
+        return Ok(removed);
+    }
     let scope = proposal::Column::SpaceId.eq(id);
     let revisions = delete_batch(
         proposal_revision::Entity,
