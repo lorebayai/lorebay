@@ -1,5 +1,6 @@
 use std::net::{Ipv4Addr, Ipv6Addr};
 
+use icu_properties::{CodePointSetData, props::DefaultIgnorableCodePoint};
 use lorebay_core::{VendorMark, VendorStrength, derive_vendor_mark};
 use lorebay_http::RateLimitReservation;
 use lorebay_types::{
@@ -174,9 +175,10 @@ pub(crate) fn wire_client_id(client: &Model) -> String {
 
 // Lorebay's own CLI uses device sign-in, outside the externally registered OAuth clients.
 pub(crate) fn oauth_tool_name(name: &str) -> &str {
+    let ignorable = CodePointSetData::new::<DefaultIgnorableCodePoint>();
     let visible = shown_characters(
         name.chars()
-            .filter(|ch| !matches!(ch, '\u{17b4}' | '\u{17b5}' | '\u{200c}' | '\u{200d}')),
+            .filter(|&character| !ignorable.contains(character)),
     );
     if visible.trim().to_ascii_lowercase().starts_with("lorebay") {
         "Unverified tool"

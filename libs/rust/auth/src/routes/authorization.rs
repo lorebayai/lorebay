@@ -466,7 +466,8 @@ struct PersonResponse {
     name: String,
 }
 
-#[derive(Clone, Debug, Serialize, ToSchema)]
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 struct ExistingToolResponse {
     id: String,
     name: String,
@@ -708,11 +709,12 @@ async fn hand_off_existing_tool(
         .max_by_key(|sign_in| (sign_in.ended_at.is_none(), sign_in.created_at, sign_in.id))
         .map(|sign_in| {
             let name = oauth_tool_name(&sign_in.tool_name).to_owned();
-            ExistingToolResponse {
-                id: sign_in.id.to_string(),
-                reported_name: (name != sign_in.tool_name).then_some(sign_in.tool_name),
-                name,
-            }
+            let reported_name = (name != sign_in.tool_name).then_some(sign_in.tool_name);
+            ExistingToolResponse::builder()
+                .id(sign_in.id.to_string())
+                .name(name)
+                .reported_name(reported_name)
+                .build()
         }))
 }
 

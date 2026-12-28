@@ -255,6 +255,10 @@ async fn consent_labels_external_tools_using_the_lorebay_name_as_unverified() ->
         for (name, expected) in [
             ("  lOrE\u{200d}bAy Workspace  ", "Unverified tool"),
             ("Lo\u{17b4}reba\u{17b5}y Studio", "Unverified tool"),
+            (
+                "Lo\u{2065}re\u{fff0}ba\u{fff8}y Workshop",
+                "Unverified tool",
+            ),
             ("Claude Code (lorebay-acme)", "Claude Code (lorebay-acme)"),
         ] {
             let client = register_named_client(&auth, name).await?;
