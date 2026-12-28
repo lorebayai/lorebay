@@ -119,7 +119,11 @@ export type KnowledgeReviewActions = {
   approve: (id: string) => (() => void) | undefined;
   decline: (
     id: string,
-  ) => ((reason: string, fields?: DecisionDetails) => void) | undefined;
+  ) =>
+    | ((reason: string, fields?: DecisionDetails) => void)
+    | ((reason: string, fields?: DecisionDetails) => Promise<boolean>)
+    | undefined;
+  canBatchDecline?: (id: string) => boolean;
   /** Set where the reader may take the change back. */
   takeBack?: (id: string) => (() => Promise<GoalDecisionResult>) | undefined;
 };

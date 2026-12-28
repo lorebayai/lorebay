@@ -18,12 +18,15 @@ use crate::args::{
 use crate::constants::{
     AGENT_NOT_WAITING, CLI_CANCELLED, CLI_USAGE, CODE, DESTINATION, NAMESPACES, OUTCOME_WAITING,
     REQUEST_ALREADY_DECIDED, REQUEST_ALREADY_STALE, REQUEST_ALREADY_WITHDRAWN, REQUEST_GROUP,
+    USAGE_EXIT,
 };
-use crate::credentials::{Session, Store, WriteTarget, WriteTargetKind};
+use crate::credentials::{
+    ReviewedProposal, Session, StateAccess, Store, WriteTarget, WriteTargetKind,
+};
 use crate::error::{Failure, Result};
 use crate::http::{Http, invalid_response, on_bases};
 use crate::login::launch_browser;
-use crate::output::{self, Field, Fields, Outcome, Render};
+use crate::output::{self, AfterOutput, Field, Fields, Outcome, ProposalReviewDelivery, Render};
 use crate::writes::WriteKey;
 
 use super::goals;
@@ -72,7 +75,17 @@ pub(super) async fn run(
             space,
             person_request,
             no_wait,
-        } => approve(store, (space, person_request), no_wait).await,
+            version,
+        } => {
+            approve(
+                store,
+                (space, person_request),
+                version.as_deref(),
+                no_wait,
+                mode,
+            )
+            .await
+        }
         PersonRequestCommand::Decline {
             space,
             person_request,
@@ -349,13 +362,9 @@ async fn asked_goal(
 }
 
 pub(super) async fn show(space: &Space, person_request: &str) -> Result<Outcome> {
-    request(
-        &space.session,
-        (Method::GET, space.path(&[PERSON_REQUESTS, person_request])?),
-        None,
-        None,
-    )
-    .await
+    let place = RequestPlace::Space(space.clone());
+    let current = place.read(person_request).await?;
+    Ok(reviewed_outcome(place.session(), current))
 }
 
 pub(super) async fn request(
@@ -381,7 +390,6 @@ pub(super) fn request_outcome(response: Value) -> Outcome {
     {
         return Outcome::sentence(response.clone(), say);
     }
-    let request = body;
     // The server says why a Rule change can't be approved when it serves no step-up page.
     let unapprovable = body["say"].is_string();
     let mut values = [
@@ -396,20 +404,20 @@ pub(super) fn request_outcome(response: Value) -> Outcome {
         ("Decisions", "decisions"),
     ]
     .into_iter()
+    .filter(|(_, field)| *field != "decisions" || body["proposals"][0].is_null())
     .map(|(label, field)| {
         let value = match field {
-            "key" => request_label(request).unwrap_or_default().to_owned(),
-            "decisions" => decision_line(request, unapprovable),
-            _ => person_request_field(request, field),
+            "key" => request_label(body).unwrap_or_default().to_owned(),
+            "decisions" => decision_line(body, unapprovable),
+            _ => person_request_field(body, field),
         };
         Field::SingleLine(label, value)
     })
     .collect::<Vec<_>>();
-    let words = space_field(request)
-        .into_iter()
-        .chain(words_fields(request));
+    let words = space_field(body).into_iter().chain(words_fields(body));
     values.splice(1..1, words);
-    values.extend(assignment_fields(request));
+    values.extend(assignment_fields(body));
+    values.extend(answer_fields(body));
     for proposal in body["proposals"].as_array().into_iter().flatten() {
         values.extend(proposal_fields(&body["words"], proposal, unapprovable));
     }
@@ -419,13 +427,30 @@ pub(super) fn request_outcome(response: Value) -> Outcome {
     if let Some(note) = body["words"]["note"].as_str() {
         values.push(Field::SingleLine("Note", note.to_owned()));
     }
-    if let Some(was_outdated) = body.get("was_outdated") {
-        values.push(Field::SingleLine(
-            "Was outdated",
-            display_value(was_outdated),
-        ));
+    for (label, field) in [
+        ("Was outdated", "was_outdated"),
+        ("Approval version", APPROVAL_VERSION),
+    ] {
+        if let Some(value) = body.get(field) {
+            values.push(Field::SingleLine(label, display_value(value)));
+        }
     }
     Outcome::new(response, Fields::builder().values(values).build())
+}
+
+fn answer_fields(request: &Value) -> impl Iterator<Item = Field> {
+    let resolution = &request["resolution"];
+    let answered = resolution["decision"] == "answer_request";
+    [
+        ("Answer", &resolution["outcome"]),
+        ("Channel", &resolution["channel"]),
+        ("Quoted words", &resolution["relay"]["quote"]),
+    ]
+    .into_iter()
+    .filter_map(move |(label, value)| {
+        let text = value.as_str().filter(|_| answered)?;
+        Some(Field::Multiline(label, multiline_indent(text)))
+    })
 }
 
 // Words such as "Archive this space" leave the space to this line.
@@ -440,10 +465,11 @@ pub(super) fn outdated_guidance(failure: Failure) -> Failure {
         return failure;
     }
     failure.context(
-        "Read the parent request and current entry, then revise the selected proposal with --proposal-id and reconciled changes before approving its new hash."
+        "Read the parent request and current entry. The original submitter can revise the proposal with --proposal-id and reconciled changes. Review the revision before approving it."
     )
 }
 
+const APPROVAL_VERSION: &str = "approval_version";
 const PERSON_REQUESTS: &str = "requests";
 const WAITING_VERBS: [&str; 4] = ["answer", "approve", "review", "decide"];
 
@@ -455,13 +481,45 @@ pub(super) async fn show_request(
     let named = records::named(store, supplied, person_request, RecordKind::Request).await?;
     let store = &named.store;
     let (place, key) = RequestPlace::named(store, named.space.as_deref(), &named.item).await?;
-    request(
-        place.session(),
-        (Method::GET, place.path(&[&key])?),
-        None,
-        None,
-    )
-    .await
+    let current = place.read(&key).await?;
+    Ok(reviewed_outcome(place.session(), current))
+}
+
+fn single_proposal(request: &Value) -> Option<&Value> {
+    let [proposal] = request["proposals"].as_array()?.as_slice() else {
+        return None;
+    };
+    Some(proposal)
+}
+
+fn proposal_review(request: &Value) -> Option<(Uuid, ReviewedProposal)> {
+    let proposal = single_proposal(request)?;
+    Some((
+        Uuid::parse_str(request["id"].as_str()?).ok()?,
+        ReviewedProposal::builder()
+            .id(Uuid::parse_str(proposal["id"].as_str()?).ok()?)
+            .revision(proposal["revision"].as_i64()?)
+            .hash(proposal["hash"].as_str()?)
+            .build(),
+    ))
+}
+
+fn reviewed_outcome(session: &Session, mut current: Value) -> Outcome {
+    let Some((request, proposal)) = proposal_review(&current) else {
+        return request_outcome(current);
+    };
+    if single_proposal(&current).is_some_and(|proposal| can_approve(&current, proposal)) {
+        current[APPROVAL_VERSION] = json!(proposal.mark(request));
+    }
+    let mut outcome = request_outcome(current);
+    outcome.ending = Some(AfterOutput::RememberProposal(Box::new(
+        ProposalReviewDelivery::builder()
+            .session(session.clone())
+            .request(request)
+            .proposal(proposal)
+            .build(),
+    )));
+    outcome
 }
 
 async fn withdraw(store: &Store, space: Option<&str>, person_request: &str) -> Result<Outcome> {
@@ -683,8 +741,8 @@ async fn list(
             .path(space.path(&[PERSON_REQUESTS])?)
             .command(command)
             .query(query)
-            .columns(vec!["Key", "Status", "Waits on", "Proposals"])
-            .fields(vec!["key", "status", "waits_on", "proposals"])
+            .columns(vec!["Key", "Status", "Waits on", "Ask", "Proposals"])
+            .fields(vec!["key", "status", "waits_on", "ask", "proposals"])
             .display_field(person_request_field as fn(&Value, &str) -> String)
             .build(),
     )
@@ -700,8 +758,8 @@ async fn waiting_on_you(store: &Store, page: Page, mode: OutputMode) -> Result<O
             "request list --namespace {}",
             output::shell_word(&session.sign_in.slug)
         ))
-        .columns(vec!["Key", "Space", "To do", "Blocking", "Asked by"])
-        .fields(vec!["key", "space", "verb", "blocking", "asker"])
+        .columns(vec!["Key", "Space", "To do", "Ask", "Blocking", "Asked by"])
+        .fields(vec!["key", "space", "verb", "ask", "blocking", "asker"])
         .display_field(waiting_field as fn(&Value, &str) -> String)
         .build();
     let body = read_page(&session, &page, &listing).await?;
@@ -756,6 +814,7 @@ fn wait_age(now: &Value, asked_at: &Value) -> Result<String> {
 fn waiting_field(request: &Value, field: &str) -> String {
     match field {
         "asker" => display_value(&request["asker"]["name"]),
+        "ask" => one_line(ask_text(request)),
         "blocking" if request["blocking"] == true => "yes".to_owned(),
         "blocking" => "no".to_owned(),
         "key" => request_label(request).unwrap_or_default().to_owned(),
@@ -785,6 +844,7 @@ fn person_request_field(request: &Value, field: &str) -> String {
         ),
         "waits_on" if request["waits_on"].is_null() => "Unassigned".to_owned(),
         "waits_on" => display_value(&request["waits_on"]["name"]),
+        "ask" => one_line(ask_text(request)),
         "target" => format!(
             "{} {}",
             display_value(&request["target"]["key"]),
@@ -797,7 +857,7 @@ fn person_request_field(request: &Value, field: &str) -> String {
                     .iter()
                     .map(proposal_summary)
                     .collect::<Vec<_>>()
-                    .join("\n")
+                    .join(" · ")
             })
             .unwrap_or_default(),
         "rationale" => proposal_rationale(request),
@@ -806,19 +866,65 @@ fn person_request_field(request: &Value, field: &str) -> String {
     }
 }
 
+fn ask_text(request: &Value) -> String {
+    let words = &request["words"];
+    if let Some(proposals) = request["proposals"]
+        .as_array()
+        .filter(|items| !items.is_empty())
+    {
+        return proposals
+            .iter()
+            .map(|proposal| {
+                format!(
+                    "{} {}",
+                    display_value(&proposal["action"]),
+                    display_value(&proposal["proposed_title"])
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+    }
+    [
+        &words["question"],
+        &words["action"],
+        &words["headline"],
+        &request["target"]["title"],
+    ]
+    .into_iter()
+    .find_map(Value::as_str)
+    .unwrap_or_default()
+    .to_owned()
+}
+
 fn decision_line(record: &Value, unapprovable: bool) -> String {
     record["decisions"]
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|decision| {
-            !(unapprovable
-                && decision["operation"] == "approve_knowledge"
-                && decision["requires_step_up"] == true)
-        })
+        .filter(|decision| visible_decision(record, decision, unapprovable))
         .map(decision_label)
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+fn visible_decision(record: &Value, decision: &Value, unapprovable: bool) -> bool {
+    decision["operation"] != "approve_knowledge"
+        || (record["outdated"] != true && !(unapprovable && decision["requires_step_up"] == true))
+}
+
+fn can_approve(request: &Value, proposal: &Value) -> bool {
+    proposal["decisions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|decision| {
+            decision["operation"] == "approve_knowledge"
+                && visible_decision(proposal, decision, request["say"].is_string())
+        })
+}
+
+fn one_line(text: String) -> String {
+    text.replace("\r\n", " ").replace(['\r', '\n'], " ")
 }
 
 fn decision_label(decision: &Value) -> String {
@@ -835,7 +941,7 @@ fn decision_label(decision: &Value) -> String {
 }
 
 fn proposal_summary(proposal: &Value) -> String {
-    format!(
+    one_line(format!(
         "{} {} {} revision {} {} {} outdated {} {}",
         display_value(&proposal["id"]),
         display_value(&proposal["target"]["key"]),
@@ -845,7 +951,7 @@ fn proposal_summary(proposal: &Value) -> String {
         display_value(&proposal["action"]),
         display_value(&proposal["outdated"]),
         display_value(&proposal["new_summary"])
-    )
+    ))
 }
 
 fn proposal_rationale(proposal: &Value) -> String {
@@ -1112,7 +1218,9 @@ fn withdrawn_while_waiting() -> Failure {
 async fn approve(
     store: &Store,
     (supplied, key): (Option<String>, String),
+    version: Option<&str>,
     no_wait: bool,
+    mode: OutputMode,
 ) -> Result<Outcome> {
     let named = records::named(store, supplied.as_deref(), &key, RecordKind::Request).await?;
     let store = &named.store;
@@ -1121,6 +1229,9 @@ async fn approve(
         Some(current) => current,
         None => place.read(&key).await?,
     };
+    if let Some(preview) = verify_proposal_read(place.session(), &current, version, mode).await? {
+        return Ok(preview);
+    }
     if current["target"]["kind"] == "goal" && current["kind"] == "proposal" {
         let goal = current["target"]["id"]
             .as_str()
@@ -1146,6 +1257,91 @@ async fn approve(
     }
     let text = receipt_line(&body, "approve");
     Ok(Outcome::sentence(body, text))
+}
+
+async fn verify_proposal_read(
+    session: &Session,
+    current: &Value,
+    version: Option<&str>,
+    mode: OutputMode,
+) -> Result<Option<Outcome>> {
+    let Some(child) = single_proposal(current) else {
+        return if version.is_none() {
+            Ok(None)
+        } else {
+            Err(Failure::Usage(
+                "--version applies to a single Knowledge proposal.".into(),
+            ))
+        };
+    };
+    let (request, proposal) = proposal_review(current).ok_or_else(invalid_response)?;
+    let seen = session
+        .store
+        .with_state(session.sign_in.id, StateAccess::ReadOnly, |state| {
+            Ok((
+                false,
+                state.and_then(|state| state.reviewed_proposals.get(&request).cloned()),
+            ))
+        })?;
+    let mark = proposal.mark(request);
+    if version.map_or(seen.as_ref() == Some(&proposal), |version| version == mark) {
+        return Ok(None);
+    }
+    if !can_approve(current, child) {
+        return unavailable_proposal_approval(current, child).map(Some);
+    }
+    let detail = if version.is_some() || seen.is_some() {
+        "This proposal changed since you read it. Review the current proposal, then run approve again."
+    } else {
+        "Review this proposal, then run approve again."
+    };
+    let mut preview = current.clone();
+    preview[APPROVAL_VERSION] = json!(mark);
+    if matches!(mode, OutputMode::Human) {
+        output::success(mode, request_outcome(preview.clone()))?;
+    }
+    output::failure(
+        mode,
+        &Failure::local(CLI_USAGE, detail).local_with_preview(preview),
+    )?;
+    // The refusal has reached the caller, so a save failure can't replace it.
+    let _ = session.remember_proposal(request, proposal).await;
+    Ok(Some(Outcome::streamed_with_code(USAGE_EXIT)))
+}
+
+fn unavailable_proposal_approval(current: &Value, child: &Value) -> Result<Outcome> {
+    if child["outdated"] == true {
+        return Err(outdated_guidance(Failure::local(
+            "knowledge.proposal_out_of_date",
+            "The entry changed since this proposal was written.",
+        )));
+    }
+    let (code, detail) = match child["status"].as_str() {
+        Some("withdrawn") => (REQUEST_ALREADY_WITHDRAWN, "This request was withdrawn."),
+        Some("stale") => (
+            "knowledge.proposal_stale",
+            "This proposal is already stale.",
+        ),
+        Some("pending") => {
+            if let Some(detail) = current["say"].as_str() {
+                return Ok(Outcome::sentence(
+                    json!({
+                        "outcome": OUTCOME_WAITING,
+                        "request_id": current["id"],
+                        "waiting_on": current["waits_on"]["name"],
+                        "detail": detail,
+                    }),
+                    detail,
+                ));
+            }
+            (
+                "access.role_not_allowed",
+                "You can't approve this Knowledge proposal.",
+            )
+        }
+        _ => (REQUEST_ALREADY_DECIDED, "This proposal is already decided."),
+    };
+    Err(Failure::local(code, detail))
 }
 
 fn is_agent_join(current: &Value) -> bool {
@@ -1314,7 +1510,12 @@ async fn send_decision(
     prefetched: Option<Value>,
 ) -> Result<(WriteTarget, Value)> {
     let http = Http::new()?;
-    let write = WriteKey::begin(store, &place.session().sign_in, None).await?;
+    let digest = prefetched
+        .as_ref()
+        .filter(|_| action == "approve")
+        .and_then(proposal_review)
+        .map(|(request, proposal)| proposal.fingerprint(request));
+    let write = WriteKey::begin(store, &place.session().sign_in, digest.as_deref()).await?;
     let result = async {
         let target = match write.target(store).await? {
             Some(target) => target,
@@ -1563,7 +1764,16 @@ fn proposal_fields(words: &Value, proposal: &Value, unapprovable: bool) -> Vec<F
     .filter(|(_, field)| *field != "new_rule" || !proposal["new_rule"].is_null())
     .flat_map(|(label, field)| {
         let value = match field {
-            "decisions" => decision_line(proposal, unapprovable),
+            "decisions" => {
+                let decisions = decision_line(proposal, unapprovable);
+                if decisions.is_empty() {
+                    return [None, None];
+                }
+                format!(
+                    "{}: {decisions}",
+                    display_value(&proposal["proposed_title"])
+                )
+            }
             _ => person_request_field(proposal, field),
         };
         if field == "new_content" {
