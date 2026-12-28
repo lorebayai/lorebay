@@ -761,17 +761,11 @@ impl Action {
             (Self::Approve(input), space) => {
                 approve_outcome(write, caller, space, request, input).await?
             }
-            (Self::Decline(input), Some(space)) => {
-                decline_request(write, caller, space, request, input)
-                    .await
-                    .map_err(ApiProblem::from)
-                    .map_err(ApproveExit::Problem)?
-            }
-            (Self::Decline(input), None) => {
-                decline_request_in_namespace(write, caller, request, input)
-                    .await
-                    .map_err(ApiProblem::from)
-                    .map_err(ApproveExit::Problem)?
+            (Self::Decline(input), space) => {
+                let target = space.map_or(PersonRequestTarget::Id(request), |space| {
+                    PersonRequestTarget::Space { space, request }
+                });
+                decline_outcome(write, caller, target, input).await?
             }
             (Self::Offer(input), Some(space)) => {
                 return asked(offer_task(write, caller, space, input).await);
@@ -817,6 +811,24 @@ async fn approve_outcome(
         }
         ApproveRequestOutcome::Waiting(wait) => Err(ApproveExit::Waiting(wait)),
     }
+}
+
+async fn decline_outcome(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    target: PersonRequestTarget<'_>,
+    input: RequestDecline,
+) -> Result<DecidedRequest, ApproveExit> {
+    match target {
+        PersonRequestTarget::Space { space, request } => {
+            decline_request(write, caller, space, request, input).await
+        }
+        PersonRequestTarget::Id(request) => {
+            decline_request_in_namespace(write, caller, request, input).await
+        }
+    }
+    .map_err(ApiProblem::from)
+    .map_err(ApproveExit::Problem)
 }
 
 /// An agent's call of a person's own route asks for that change in place of making it.
