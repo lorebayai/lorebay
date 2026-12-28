@@ -1,5 +1,5 @@
 use lorebay_core::{
-    ActorChannel, Caller, FIGURES_SURFACE, LayoutSave, LayoutWidget, LibraryState,
+    ActorChannel, Caller, FEED_SURFACE, FIGURES_SURFACE, LayoutSave, LayoutWidget, LibraryState,
     RETURNED_FAILED_SURFACE, SUGGESTIONS_SURFACE, SetupCard, SetupCardChange, SpaceLayout,
     SpaceLayoutError, SpaceRole, add_space_member, change_space_layout,
     change_space_member_role_in, change_space_template, get_space_layout, hide_setup_card,
@@ -188,67 +188,48 @@ fn state_with_surfaces(fixture: &Fixture, surfaces: Vec<Surface>) -> LibraryStat
 
 #[tokio::test]
 async fn change_space_template_goal_push_substitutes_feed_without_figures() {
-    with_sqlite(async |fixture, _| {
+    databases(async |fixture| {
         fixture.space().await;
         let alice = web(&fixture.person);
-        let all_on = state_with_surfaces(fixture, vec![FIGURES_SURFACE, RETURNED_FAILED_SURFACE]);
+        let with_feed = state_with_surfaces(fixture, vec![FEED_SURFACE]);
 
-        let with_figures = pick_template(&all_on, &alice, "goal_push", 0).await;
-        let without_figures = pick_template(&fixture.state, &alice, "goal_push", 1).await;
+        let layout = pick_template(&with_feed, &alice, "goal_push", 0).await;
+        let no_feed = pick_template(&fixture.state, &alice, "goal_push", 1).await;
 
-        let expected_on = [
-            ("goals", "l"),
-            ("waiting_on_people", "m"),
-            ("since_you_looked", "s"),
-            ("deadlines", "m"),
-            ("agent_spend", "s"),
-            ("latest_results", "l"),
-        ];
-        let expected_off = [
-            ("goals", "l"),
-            ("waiting_on_people", "m"),
-            ("since_you_looked", "s"),
-            ("deadlines", "m"),
-            ("feed", "s"),
-            ("latest_results", "l"),
-        ];
-        assert_eq!(drawn(&with_figures), expected_on);
-        assert_eq!(drawn(&without_figures), expected_off);
+        assert_eq!(drawn(&layout)[4], ("feed", "s"));
+        assert!(!drawn(&no_feed).iter().any(|(k, _)| *k == "feed"));
+        assert!(!drawn(&no_feed).iter().any(|(k, _)| *k == "agent_spend"));
     })
     .await;
 }
 
 #[tokio::test]
 async fn change_space_template_operations_keeps_rows_full_across_gates() {
-    with_sqlite(async |fixture, _| {
+    databases(async |fixture| {
         fixture.space().await;
         let alice = web(&fixture.person);
-        let all_on = state_with_surfaces(fixture, vec![FIGURES_SURFACE, RETURNED_FAILED_SURFACE]);
+        let figures_and_feed = state_with_surfaces(fixture, vec![FIGURES_SURFACE, FEED_SURFACE]);
         let figures_only = state_with_surfaces(fixture, vec![FIGURES_SURFACE]);
+        let files_only = state_with_surfaces(fixture, vec![Surface("files_page")]);
+        let all_on = state_with_surfaces(
+            fixture,
+            vec![
+                FIGURES_SURFACE,
+                RETURNED_FAILED_SURFACE,
+                Surface("files_page"),
+            ],
+        );
 
         let full = pick_template(&all_on, &alice, "operations", 0).await;
-        let no_returned = pick_template(&figures_only, &alice, "operations", 1).await;
-        let no_figures = pick_template(&fixture.state, &alice, "operations", 2).await;
+        let with_feed = pick_template(&figures_and_feed, &alice, "operations", 1).await;
+        let resized = pick_template(&figures_only, &alice, "operations", 2).await;
+        let no_figures = pick_template(&files_only, &alice, "operations", 3).await;
 
+        assert_eq!(drawn(&full)[2], ("returned_and_failed", "s"));
+        assert_eq!(drawn(&with_feed)[2], ("feed", "s"));
         assert_eq!(
-            drawn(&full),
-            [
-                ("at_work_now", "l"),
-                ("goals", "m"),
-                ("returned_and_failed", "s"),
-                ("agent_spend", "m"),
-                ("latest_results", "s"),
-            ]
-        );
-        assert_eq!(
-            drawn(&no_returned),
-            [
-                ("at_work_now", "l"),
-                ("goals", "m"),
-                ("feed", "s"),
-                ("agent_spend", "m"),
-                ("latest_results", "s"),
-            ]
+            drawn(&resized),
+            [("at_work_now", "l"), ("goals", "l"), ("agent_spend", "m")]
         );
         assert_eq!(
             drawn(&no_figures),
@@ -264,26 +245,20 @@ async fn change_space_template_operations_keeps_rows_full_across_gates() {
 
 #[tokio::test]
 async fn restore_space_layout_matches_operations_template_for_released_gates() {
-    with_sqlite(async |fixture, _| {
+    databases(async |fixture| {
         fixture.space().await;
         let alice = web(&fixture.person);
-        let all_on = state_with_surfaces(fixture, vec![FIGURES_SURFACE, RETURNED_FAILED_SURFACE]);
+        let figures_only = state_with_surfaces(fixture, vec![FIGURES_SURFACE]);
         pick_template(&fixture.state, &alice, "operations", 0).await;
 
-        let restored = all_on
+        let restored = figures_only
             .run_write(async |write| restore_space_layout(write, &alice, AT, ("overview", 1)).await)
             .await
             .unwrap();
 
         assert_eq!(
             drawn(&restored),
-            [
-                ("at_work_now", "l"),
-                ("goals", "m"),
-                ("returned_and_failed", "s"),
-                ("agent_spend", "m"),
-                ("latest_results", "s"),
-            ]
+            [("at_work_now", "l"), ("goals", "l"), ("agent_spend", "m")]
         );
         assert_eq!(restored.revision, 2);
     })

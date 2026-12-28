@@ -1,7 +1,9 @@
-use lorebay_types::Released;
+use lorebay_types::{Released, Surface};
 
 use super::LayoutWidget;
-use crate::{FIGURES_SURFACE, HomeFilters, RETURNED_FAILED_SURFACE};
+use crate::{FEED_SURFACE, FIGURES_SURFACE, HomeFilters, RETURNED_FAILED_SURFACE};
+
+const FILES_PAGE_SURFACE: Surface = Surface("files_page");
 
 pub(super) const BALANCED: &str = "balanced";
 
@@ -58,26 +60,63 @@ const TEMPLATES: &[(&str, &[(&str, &str)])] = &[
     ),
 ];
 
+fn operations_widgets(released: &Released) -> Vec<(&'static str, &'static str)> {
+    let figures = released.contains(FIGURES_SURFACE);
+    let returned = figures && released.contains(RETURNED_FAILED_SURFACE);
+    let feed = released.contains(FEED_SURFACE);
+    let files = released.contains(FILES_PAGE_SURFACE);
+    let mut out = vec![("at_work_now", "l")];
+    let mut feed_used = false;
+    if returned {
+        out.extend([("goals", "m"), ("returned_and_failed", "s")]);
+    } else if figures && feed {
+        out.extend([("goals", "m"), ("feed", "s")]);
+        feed_used = true;
+    } else if !figures && files {
+        out.extend([("goals", "m"), ("latest_results", "s")]);
+    } else {
+        out.push(("goals", "l"));
+    }
+    if figures {
+        out.push(("agent_spend", "m"));
+        if files {
+            out.push(("latest_results", "s"));
+        } else if feed && !feed_used {
+            out.push(("feed", "s"));
+        }
+    }
+    out
+}
+
 /// A template's widgets in order for the released surfaces, without instance IDs; `None` for an unknown code.
 pub(super) fn widgets(code: &str, released: &Released) -> Option<Vec<LayoutWidget>> {
     let (_, widgets) = TEMPLATES.iter().find(|(key, _)| *key == code)?;
-    let figures = released.contains(FIGURES_SURFACE);
-    let returned = figures && released.contains(RETURNED_FAILED_SURFACE);
-    let list = widgets.iter().filter_map(|&(kind, size)| {
-        let kind = match (code, kind) {
-            ("goal_push", "agent_spend") if !figures => "feed",
-            ("operations", "returned_and_failed" | "agent_spend") if !figures => return None,
-            ("operations", "returned_and_failed") if !returned => "feed",
-            _ => kind,
-        };
-        Some(LayoutWidget {
-            instance_id: None,
-            kind: kind.to_owned(),
-            size: size.to_owned(),
-            filters: HomeFilters::new(),
-        })
-    });
-    Some(list.collect())
+    let pairs: Vec<(&str, &str)> = if code == "operations" {
+        operations_widgets(released)
+    } else {
+        let figures = released.contains(FIGURES_SURFACE);
+        let feed = released.contains(FEED_SURFACE);
+        widgets
+            .iter()
+            .filter_map(|&(kind, size)| {
+                if code == "goal_push" && kind == "agent_spend" && !figures {
+                    return feed.then_some(("feed", size));
+                }
+                Some((kind, size))
+            })
+            .collect()
+    };
+    Some(
+        pairs
+            .into_iter()
+            .map(|(kind, size)| LayoutWidget {
+                instance_id: None,
+                kind: kind.to_owned(),
+                size: size.to_owned(),
+                filters: HomeFilters::new(),
+            })
+            .collect(),
+    )
 }
 
 #[cfg(test)]
