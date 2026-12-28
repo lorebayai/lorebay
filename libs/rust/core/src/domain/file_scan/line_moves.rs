@@ -6,41 +6,74 @@ use lopdf::content::Operation;
 #[derive(Default)]
 pub(super) struct LineMoves {
     font_size: f32,
-    y: f32,
-    scale: f32,
+    leading: f32,
+    /// The text line matrix `[a b c d e f]`.
+    line: [f32; 6],
     shown: bool,
 }
 
 impl LineMoves {
     pub(super) fn starts_line(&mut self, op: &Operation) -> bool {
         let number = |index: usize| op.operands.get(index).and_then(|v| v.as_float().ok());
-        let y = match op.operator.as_str() {
+        let across = match op.operator.as_str() {
             "BT" => {
-                (self.y, self.scale, self.shown) = (0.0, 1.0, false);
+                (self.line, self.shown) = ([1.0, 0.0, 0.0, 1.0, 0.0, 0.0], false);
                 None
             }
             "Tf" => {
                 self.font_size = number(1).map_or(self.font_size, f32::abs);
                 None
             }
-            "Tj" | "TJ" | "'" | "\"" => {
+            "TL" => {
+                self.leading = number(0).unwrap_or(self.leading);
+                None
+            }
+            "Tj" | "TJ" => {
                 self.shown = true;
                 None
             }
-            "Td" | "TD" => number(1).map(|ty| self.y + ty * self.scale),
+            // Text extraction ends the line at these itself.
+            "T*" => {
+                self.advance(0.0, -self.leading);
+                None
+            }
+            "'" | "\"" => {
+                self.advance(0.0, -self.leading);
+                self.shown = true;
+                None
+            }
+            "Td" | "TD" => number(0).zip(number(1)).map(|(x, y)| {
+                if op.operator == "TD" {
+                    self.leading = -y;
+                }
+                self.advance(x, y);
+                y
+            }),
             "Tm" => {
-                self.scale = number(3).unwrap_or(self.scale);
-                number(5)
+                let numbers: Vec<_> = op
+                    .operands
+                    .iter()
+                    .filter_map(|v| v.as_float().ok())
+                    .collect();
+                numbers.try_into().ok().map(|line| self.place(line))
             }
             _ => None,
         };
-        let Some(y) = y else {
-            return false;
-        };
         // A superscript or subscript moves by half the font size at most.
-        let moved = (y - self.y).abs() > self.font_size * self.scale.abs() / 2.0;
-        self.y = y;
-        moved && self.shown
+        self.shown && across.is_some_and(|across| across.abs() > self.font_size / 2.0)
+    }
+
+    fn advance(&mut self, x: f32, y: f32) {
+        let [a, b, c, d, e, f] = self.line;
+        self.line = [a, b, c, d, e + x * a + y * c, f + x * b + y * d];
+    }
+
+    /// Sets the line matrix and returns how far across its baseline the line moved, in text space.
+    fn place(&mut self, line: [f32; 6]) -> f32 {
+        let [a, b, c, d, e, f] = line;
+        let [.., old_e, old_f] = self.line;
+        self.line = line;
+        (a * (f - old_f) - b * (e - old_e)) / (a * d - b * c)
     }
 }
 

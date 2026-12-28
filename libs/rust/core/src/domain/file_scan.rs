@@ -1398,6 +1398,14 @@ mod tests {
                 "/F1 12 Tf <D6D0CEC4> Tj 0 -14 Td <D6D0CEC4> Tj",
                 "中文\n中文\n",
             ),
+            (
+                "/F2 12 Tf 14 TL 1 0 0 1 72 700 Tm (One) Tj T* (tw) Tj 1 0 0 1 84 686 Tm (o) Tj",
+                "One\ntwo\n",
+            ),
+            (
+                "/F2 12 Tf 0 1 -1 0 300 100 Tm (Turned) Tj 0 -14 Td (text) Tj",
+                "Turned\ntext\n",
+            ),
         ];
         for (show, expected) in cases {
             let pdf = legacy_pdf("GBK-EUC-H", &[&format!("BT {show} ET")]);
