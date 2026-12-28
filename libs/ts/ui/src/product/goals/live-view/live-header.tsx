@@ -734,6 +734,7 @@ export interface TaskLiveHeaderProps {
   task: {
     title: string;
     status: TaskLiveStatus;
+    quietWords?: string;
     elapsed: string;
     attempt: number;
     terminal?: "done" | "failed" | "canceled";
@@ -820,7 +821,7 @@ function TaskHeading({
                       : Clock
               }
             />
-            <strong>{t(taskStatusKeys[task.status])}</strong>
+            <strong>{task.quietWords ?? t(taskStatusKeys[task.status])}</strong>
             {task.elapsed && <span>{task.elapsed}</span>}
             {task.attempt >= 2 && (
               <span>

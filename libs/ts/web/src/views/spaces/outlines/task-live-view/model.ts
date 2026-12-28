@@ -135,6 +135,7 @@ export interface TaskLiveChild {
     | "Planned"
     | "Working"
     | "Quiet";
+  quietWords?: string;
   chapter: string;
   actor: string;
   harness?: string;
@@ -229,6 +230,7 @@ export interface TaskLiveScene {
     | "Canceled"
     | "Returned"
     | "Declined";
+  quietWords?: string;
   agent: string;
   harness?: string;
   sponsor: string;
@@ -384,9 +386,9 @@ const childStatusKeys = {
 
 export function childStatusLabel(
   t: Translate,
-  status: TaskLiveChild["status"],
+  { status, quietWords }: Pick<TaskLiveChild, "status" | "quietWords">,
 ) {
-  return t(childStatusKeys[status]);
+  return quietWords ?? t(childStatusKeys[status]);
 }
 
 export function isolateText(value: string) {

@@ -24,7 +24,7 @@ import {
   type TaskClock,
 } from "./task-projection";
 import { standingVerdict } from "./task-review";
-import { isQuietTask } from "./tasks-data";
+import { isQuietTask, quietWords } from "./tasks-data";
 import { channelWords } from "../../views/spaces/requests/goal-outcome";
 
 type OutlineObject = Outline["objects"][number];
@@ -710,6 +710,7 @@ function children(
     title: child.title,
     headline: child.latest_checkpoint?.headline ?? child.state_reason ?? "",
     status: isQuietTask(child) ? "Quiet" : childStatuses[child.state],
+    quietWords: quietWords(child),
     chapter: String(planned.get(child.task_id) ?? ""),
     ...actorOf(liveAgent(t, child, reader)),
     waitingOn: child.waiting_request?.waits_on?.name,
@@ -854,6 +855,7 @@ export function projectLiveScene({
     href: taskHref,
     liveHref,
     status: liveStatus,
+    quietWords: quietWords(task),
     agent: agent.name,
     harness: agent.harness,
     sponsor: task.person,
