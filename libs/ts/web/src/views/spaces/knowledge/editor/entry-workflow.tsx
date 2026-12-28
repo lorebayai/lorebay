@@ -552,6 +552,7 @@ export type EntryEditorPageProps = SceneNavigation & {
   conflict?: { latest: EntryParts; who?: string; date: string };
   onResolveConflict?: (keep: boolean) => void;
   onUndoUseLatest?: () => void;
+  mergedBy?: string;
   removed?: { who?: string; date?: string };
   onKeepAsNew?: () => void;
   onUpdate: (draft: Draft) => void;
@@ -587,6 +588,7 @@ export function EntryEditorPage({
   conflict,
   onResolveConflict,
   onUndoUseLatest,
+  mergedBy,
   removed,
   onKeepAsNew,
   onUpdate,
@@ -634,6 +636,7 @@ export function EntryEditorPage({
       conflict={conflict}
       onResolveConflict={onResolveConflict}
       onUndoUseLatest={onUndoUseLatest}
+      mergedBy={mergedBy}
       removed={removed}
       onKeepAsNew={onKeepAsNew}
       today={today}

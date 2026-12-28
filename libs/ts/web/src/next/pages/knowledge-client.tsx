@@ -568,6 +568,7 @@ function KnowledgeWorkspace({
     undefined,
   );
   const conflict = editor?.pendingConflict?.conflict;
+  const savedConflict = editor?.beforeUsingLatest?.pendingConflict;
   const removedEntry = editor?.pendingRemoved;
   const [pendingLeave, setPendingLeave] = useState<PendingLeave | undefined>(
     undefined,
@@ -1039,6 +1040,38 @@ function KnowledgeWorkspace({
       rule: latest.rule,
       folder: folderLabel(resolved.root, folderPath, rootName),
       folderPath,
+    };
+  }
+
+  function receiveConflict(
+    current: EditorSession,
+    pendingConflict: KnowledgeConflict,
+    sent: Draft,
+  ): EditorSession {
+    if (
+      pendingConflict.merged === undefined ||
+      hasDraftChanges(current.draft, sent)
+    )
+      return { ...current, pendingConflict, beforeUsingLatest: undefined };
+    const { version, conflict, merged } = pendingConflict;
+    const { base, draft } = rebaseDraft(
+      current.draft,
+      current.base,
+      latestParts(conflict),
+      true,
+    );
+    return {
+      ...current,
+      base,
+      draft: { ...draft, body: merged },
+      version,
+      pendingConflict: undefined,
+      beforeUsingLatest: {
+        base: current.base,
+        draft: current.draft,
+        version: current.version,
+        pendingConflict,
+      },
     };
   }
 
@@ -1869,10 +1902,10 @@ function KnowledgeWorkspace({
             const current = latestEditorRef.current;
             if (!isSameSession(current, submitted)) return undefined;
             setDialog(undefined);
-            const { version, conflict } = result.value;
+            const pending = result.value;
             setEditor((active) =>
               isSameSession(active, submitted) && active
-                ? { ...active, pendingConflict: { version, conflict } }
+                ? receiveConflict(active, pending, submitted.draft)
                 : active,
             );
             return undefined;
@@ -2539,7 +2572,7 @@ function KnowledgeWorkspace({
                             base: current.base,
                             draft: current.draft,
                             version: current.version,
-                            pendingConflict: current.pendingConflict,
+                            pendingConflict: { version, conflict },
                           },
                     };
                   });
@@ -2557,6 +2590,11 @@ function KnowledgeWorkspace({
                         : current,
                     );
                   })
+                }
+                mergedBy={
+                  savedConflict?.merged === undefined
+                    ? undefined
+                    : (savedConflict.conflict.who ?? "")
                 }
                 removed={removedEntry}
                 onKeepAsNew={() => {

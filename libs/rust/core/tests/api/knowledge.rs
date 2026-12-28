@@ -610,6 +610,55 @@ async fn create_knowledge_entry_keeps_one_entry_when_one_name_is_created_concurr
 }
 
 #[tokio::test]
+async fn stale_knowledge_edit_offers_merge_for_separate_lines() {
+    with_sqlite(async |fixture, _| {
+        assert_stale_knowledge_edit(fixture, "A\n\nMine", Some("Latest\n\nMine")).await;
+    })
+    .await;
+    with_postgres(async |fixture| {
+        assert_stale_knowledge_edit(fixture, "A\n\nMine", Some("Latest\n\nMine")).await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn stale_knowledge_edit_refuses_overlap_without_writing() {
+    with_sqlite(async |fixture, _| {
+        assert_stale_knowledge_edit(fixture, "Mine\n\nC", None).await;
+    })
+    .await;
+    with_postgres(async |fixture| assert_stale_knowledge_edit(fixture, "Mine\n\nC", None).await)
+        .await;
+}
+
+async fn assert_stale_knowledge_edit(fixture: &Fixture, draft: &str, merged: Option<&str>) {
+    fixture.space().await;
+    let (state, caller) = (&fixture.state, &fixture.person);
+    create(state, caller, "Guide", "Initial", "A\n\nC")
+        .await
+        .unwrap();
+    change(state, caller, Some("Latest\n\nC"), None, 1)
+        .await
+        .unwrap();
+    let error = change(state, caller, Some(draft), None, 1)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "knowledge.version_changed");
+    match error {
+        KnowledgeError::MergeAvailable(2, text) => {
+            assert_eq!(Some(text.as_str()), merged);
+        }
+        KnowledgeError::VersionChanged { current_version: 2 } => assert_eq!(merged, None),
+        other => panic!("Unexpected refusal: {other}"),
+    }
+    let current = read_knowledge_entry(state, caller, SPACE, target().unwrap())
+        .await
+        .unwrap();
+    assert_eq!(current.version, Some(2));
+    assert_eq!(current.content.as_deref(), Some("Latest\n\nC"));
+}
+
+#[tokio::test]
 async fn change_knowledge_entry_numbers_versions_consecutively_when_changed_concurrently() {
     with_postgres(async |fixture| {
         fixture.space().await;

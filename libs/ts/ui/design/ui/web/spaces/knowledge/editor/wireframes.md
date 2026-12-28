@@ -27,7 +27,9 @@ changes. Where both changed a part, it reads "You both changed the text. Keeping
 your draft makes the change below.", naming the parts, with the
 difference from the latest version to the draft for those parts alone. Where
 they didn't, it reads "Keeping your draft keeps Dana Brooks’s changes too."
-Nothing merges two texts.
+When the server can merge the edits, the editor shows the merged draft, the
+difference from the version in force, and Undo. The writer publishes the draft
+after reviewing it.
 
 If the entry was removed while open in the editor, sending says who removed it
 and when (where known), keeps everything typed, disables Publish or Ask for

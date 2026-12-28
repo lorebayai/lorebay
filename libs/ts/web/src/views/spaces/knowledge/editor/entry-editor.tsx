@@ -216,8 +216,11 @@ function ConflictSection({
       {lost.length > 0 ? (
         <>
           <p>
-            {t("web.library.editor.conflictBothChanged", {
+            {t.rich("web.library.editor.conflictBothChanged", {
               parts: format.list(lostWords, "and"),
+              hasWho: who ? "yes" : "no",
+              who: who ?? "",
+              person: (chunks) => <bdi>{chunks}</bdi>,
             })}
           </p>
           <DiffView
@@ -341,6 +344,7 @@ export function EntryEditor({
   conflict,
   onResolveConflict,
   onUndoUseLatest,
+  mergedBy,
   removed,
   onKeepAsNew,
   availableFolders,
@@ -369,6 +373,7 @@ export function EntryEditor({
   conflict?: { latest: EntryParts; who?: string; date: string };
   onResolveConflict?: (keep: boolean) => void;
   onUndoUseLatest?: () => void;
+  mergedBy?: string;
   removed?: { who?: string; date?: string };
   onKeepAsNew?: () => void;
   availableFolders: readonly (string | KnowledgeFolderOption)[];
@@ -898,8 +903,34 @@ export function EntryEditor({
             onClick: onUndoUseLatest,
           }}
         >
-          {t("web.library.editor.usingLatestVersion")}
+          {mergedBy === undefined
+            ? t("web.library.editor.usingLatestVersion")
+            : t.rich("web.library.editor.mergedVersion", {
+                hasWho: mergedBy ? "yes" : "no",
+                who: mergedBy,
+                person: (chunks) => <bdi>{chunks}</bdi>,
+              })}
         </Notice>
+      )}
+      {mergedBy !== undefined && (
+        <DiffView
+          path={draft.folder}
+          title={draft.name}
+          entries={markdownLinks}
+          header="legend"
+          surface="embedded"
+          changes={[
+            {
+              byline: null,
+              fields: conflictFields(t, initial, {
+                ...draft,
+                path: draft.path ?? "",
+                rule: Boolean(draft.rule),
+              }),
+              body: { before: initial.body, after: draft.body },
+            },
+          ]}
+        />
       )}
       <MarkdownEditor
         value={draft.body}

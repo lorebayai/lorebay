@@ -16,6 +16,7 @@ use super::knowledge::{
     check_version, clean_changes, clean_new_entry, ensure_path_available, insert_entry,
 };
 use super::knowledge_input::stored_derived_display_name;
+use super::knowledge_rebase::check_edit_version;
 use super::person_request_events::request_event_metadata;
 use super::person_request_input::{PersonRequestStatus, clean_rationale};
 use super::person_request_list::{
@@ -979,14 +980,7 @@ async fn prepare_batch(
     let mut rule_change = false;
     // Creates reserve their K-key and expose each reserved path to the next item.
     for content in contents {
-        let proposal = proposed_model(
-            (write.transaction(), core.short_link_tries),
-            caller,
-            &parent,
-            content,
-            entries,
-        )
-        .await?;
+        let proposal = proposed_model(write, caller, &parent, content, entries).await?;
         rule_change |= proposal.new_rule.is_some()
             || entries
                 .iter()
@@ -1213,7 +1207,8 @@ async fn lock_targets(
     Ok(entries)
 }
 
-fn proposal_basis(
+async fn proposal_basis(
+    write: &Write<'_>,
     content: &PersonRequestContent,
     entries: &[entry::Model],
 ) -> Result<(Option<i64>, Option<String>), PersonRequestError> {
@@ -1223,7 +1218,14 @@ fn proposal_basis(
             target, rationale, ..
         }
         | PersonRequestContent::Delete { target, rationale } => {
-            check_version(&target_entry(&target.target, entries)?, target.version)?;
+            let entry = target_entry(&target.target, entries)?;
+            if let PersonRequestContent::Change { changes, .. } = content
+                && write.caller().is_some_and(|caller| !caller.is_agent())
+            {
+                check_edit_version(write, &entry, target.version, changes).await?;
+            } else {
+                check_version(&entry, target.version)?;
+            }
             (Some(target.version), rationale.clone())
         }
     };
@@ -1231,13 +1233,15 @@ fn proposal_basis(
 }
 
 async fn proposed_model(
-    (transaction, tries): (&DatabaseTransaction, usize),
+    write: &Write<'_>,
     caller: &Caller,
     parent: &person_request::Model,
     content: PersonRequestContent,
     entries: &[entry::Model],
 ) -> Result<proposal::Model, PersonRequestError> {
-    let (version, rationale) = proposal_basis(&content, entries)?;
+    let (version, rationale) = proposal_basis(write, &content, entries).await?;
+    let transaction = write.transaction();
+    let tries = write.state().settings().core.short_link_tries;
     let (action, entry, changes) =
         proposal_content((transaction, tries), parent, content, entries).await?;
     if action == "change" {
