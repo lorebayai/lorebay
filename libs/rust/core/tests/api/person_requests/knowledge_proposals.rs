@@ -779,7 +779,7 @@ async fn summary_with_diff_marks_keeps_its_review_row() {
         assert_eq!(review["change"]["text_changed"], false);
         assert_eq!(
             review["change"]["difference"],
-            serde_json::json!([r"Summary: Use \{+x+\} syntax"])
+            serde_json::json!([r"Summary: Use \{+x\+} syntax"])
         );
     })
     .await;
