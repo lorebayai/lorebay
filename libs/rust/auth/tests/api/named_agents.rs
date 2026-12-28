@@ -32,8 +32,8 @@ use lorebay_core::{
     RouteAsk, SpaceAccessError, SpaceJoinPrompt, SpaceRole, SpaceVisibility,
     VersionedKnowledgeTarget, WaitingRequestFilters, Write, WriteOperation, WriteScope,
     approve_request_in_namespace, ask_request, create_knowledge_entry, create_space_as_owner,
-    get_space_join_prompt, list_waiting_requests, read_person_request_by_id, read_space,
-    remove_person, rotate_space_join_code, rule_knowledge, submit_person_request,
+    get_space_join_prompt, join_space_in, list_waiting_requests, read_person_request_by_id,
+    read_space, remove_person, rotate_space_join_code, rule_knowledge, submit_person_request,
 };
 use lorebay_jobs::{JobRunner, jobs};
 use lorebay_messages::{Value as MessageValue, message};
@@ -3127,6 +3127,29 @@ async fn removed_sponsor_cannot_join_or_confirm_before_host_check() -> Result<()
         let notice = first["notice"].as_str().context("departure notice")?;
         assert!(notice.starts_with("eve was removed from Team."), "{notice}");
         assert_eq!(repeated["notice"], notice);
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn departure_notice_follows_a_sponsor_who_can_or_did_return() -> Result<()> {
+    with_database(async |db| {
+        let (_, auth, alice, sponsor, tool) = nonmember_sponsor(db).await?;
+        let prompt = team_prompt(&auth, &alice).await?;
+        let space = &prompt.space.id;
+        join_agent_id(&auth, &prompt, &tool, "Alpha").await?;
+        let (recipients, confirmed) = (Default::default(), RemovalConfirmation::Confirmed);
+        lorebay_core::leave_space(&auth.library, &sponsor, space, &recipients, confirmed).await?;
+        let gone = start(&auth, token(&tool)?, "").await?;
+        let gone = gone["notice"].as_str().context("departure notice")?;
+        assert!(gone.contains("join prompt"), "{gone}");
+        auth.library
+            .run_write(async |write| join_space_in(write, &sponsor, space).await)
+            .await?;
+        let back = start(&auth, token(&tool)?, "").await?;
+        let back = back["notice"].as_str().context("departure notice")?;
+        assert!(back.starts_with("eve is back in Team."), "{back}");
         Ok(())
     })
     .await

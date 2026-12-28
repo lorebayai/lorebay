@@ -7,12 +7,14 @@ use uuid::Uuid;
 use super::agent_space_access::agent_memberships;
 use super::stored::{require_stored_id, stored_time};
 use crate::entity::{agent_departure_notice, member, space};
+use crate::members::{read_role, sponsor_may_join_open};
 use crate::repository::{
     AgentDepartureNoticeRepository, MemberRepository, PersonRepository, SpaceRepository,
     TenantRepository,
 };
 use crate::{
     AgentDepartureInput, Caller, CallerError, LibraryState, Refusal, RefusalKind, SpaceAccessError,
+    TenantError,
 };
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -82,15 +84,66 @@ pub async fn read_departure_notice_in(
     {
         return Ok(None);
     }
+    let departed = match row.cause.as_str() {
+        "sponsor_left" => Some("left"),
+        "sponsor_removed" => Some("was removed from"),
+        _ => None,
+    };
+    let way_back = match departed {
+        Some(action) => {
+            let names = (row.agent_name.as_str(), row.sponsor_name.as_str(), action);
+            Box::pin(way_back(transaction, caller, row.space_id, names)).await?
+        }
+        None => None,
+    };
     Ok(Some(ConsumedDeparture {
         code: if row.cause == "agent_removed" {
             "agent.disconnected"
         } else {
             "space.sponsor_removed"
         },
-        sentence: departure_sentence(&row),
+        sentence: way_back.unwrap_or_else(|| departure_sentence(&row)),
         space_id: row.space_id.to_string(),
     }))
+}
+
+/// What a departed sponsor's agent is told once the sponsor needs no one's help to be there.
+async fn way_back(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    space_id: Uuid,
+    (agent, sponsor, departed): (&str, &str, &str),
+) -> Result<Option<String>, SpaceAccessError> {
+    let id = space_id.to_string();
+    let Some(space) = SpaceRepository::builder()
+        .connection(transaction)
+        .build()
+        .live_by_id(&id)
+        .await?
+    else {
+        return Ok(None);
+    };
+    let name = &space.name;
+    match read_role(transaction, caller.person_id(), &id).await? {
+        Some(_) => Ok(Some(format!(
+            "{sponsor} is back in {name}. Pasting the space's join prompt again brings {agent} back."
+        ))),
+        None => {
+            let membership = MemberRepository::builder()
+                .connection(transaction)
+                .build()
+                .any_by_space_and_account(&id, caller.person_id())
+                .await?;
+            match sponsor_may_join_open(transaction, caller, &space, membership.as_ref()).await {
+                Ok(true) => Ok(Some(format!(
+                    "{sponsor} {departed} {name}. Pasting the space's join prompt again adds both {sponsor} and {agent} back."
+                ))),
+                // A sponsor who left the org can't join by themself.
+                Ok(false) | Err(SpaceAccessError::Tenant(TenantError::NotFound)) => Ok(None),
+                Err(error) => Err(error),
+            }
+        }
+    }
 }
 
 pub(super) async fn clear_departure(
@@ -203,11 +256,11 @@ fn departure_notices(
         .collect()
 }
 
-pub(crate) fn removed_member_error(
+pub(crate) async fn removed_member_error(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
     member: &member::Model,
-    agent: String,
-    space: String,
-    sponsor: String,
+    (agent, space, sponsor): (String, String, String),
 ) -> SpaceAccessError {
     if matches!(
         member.removed_cause.as_deref(),
@@ -218,9 +271,14 @@ pub(crate) fn removed_member_error(
         } else {
             "was removed from"
         };
-        SpaceAccessError::SponsorRemoved(format!(
-            "{sponsor} {action} {space}. {agent} can't work there now; an owner or admin of {space} can add {sponsor} back."
-        ))
+        let names = (agent.as_str(), sponsor.as_str(), action);
+        match Box::pin(way_back(transaction, caller, member.space_id, names)).await {
+            Ok(Some(sentence)) => SpaceAccessError::SponsorRemoved(sentence),
+            Ok(None) => SpaceAccessError::SponsorRemoved(format!(
+                "{sponsor} {action} {space}. {agent} can't work there now; an owner or admin of {space} can add {sponsor} back."
+            )),
+            Err(error) => error,
+        }
     } else {
         SpaceAccessError::AgentDisconnected {
             agent,

@@ -2947,12 +2947,11 @@ async fn sponsor_not_member_error(
             Ok(None) => String::new(),
             Err(error) => return AgentMembershipError::Internal(error.into()),
         };
-        return AgentMembershipError::Space(super::agent_departure_notice::removed_member_error(
-            member,
-            agent_name.to_owned(),
-            space.name.clone(),
-            sponsor,
-        ));
+        let names = (agent_name.to_owned(), space.name.clone(), sponsor);
+        return AgentMembershipError::Space(
+            super::agent_departure_notice::removed_member_error(transaction, caller, member, names)
+                .await,
+        );
     }
     AgentMembershipError::SponsorNotMember
 }

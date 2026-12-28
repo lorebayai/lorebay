@@ -779,7 +779,11 @@ async fn assert_sponsor_departure_words(fixture: &Fixture, canceled: &[String]) 
             sentence.contains(&format!("alice {verb} Team.")),
             "{sentence}"
         );
-        assert!(sentence.contains("an owner or admin of Team can add alice back."));
+        assert_eq!(
+            sentence.contains("an owner or admin of Team can add alice back."),
+            verb != "left",
+            "{sentence}"
+        );
         assert!(!sentence.contains("Server admin"));
         if verb == "left" {
             end_remaining_memberships(fixture, &observer).await?;
