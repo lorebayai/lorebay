@@ -277,6 +277,7 @@ work-end-no-change = No change was made. { $holds ->
 work-end-control-target-gone = The target no longer exists.
 
 request-stale-goal-dropped = { $goal } was dropped
+request-stale-entry-removed = { $entry } was removed
 request-stale-goal-returned-to-proposed = { $goal } returned to Proposed
 request-stale-check-lost-pass = { $goal }'s { $check } lost its pass
 request-stale-check-has-no-pass = { $goal }'s { $check } has no pass
