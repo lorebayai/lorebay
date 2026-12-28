@@ -11,14 +11,14 @@ use lorebay_auth::{
     AuthState, ClaimsConfig, ConfirmLinkEmail, NewOrg, NewSetupLink, OrgRole, SetupLinkAcceptance,
     SetupLinkError, SetupLinkJoined, SetupLinkUsed, SetupLinkUsedCallback,
     accept_setup_link_in_transaction, confirm_link_send_in, create_org, create_setup_link,
-    give_setup_link, read_setup_link_in,
+    end_setup_links_in, give_setup_link, read_setup_link_by_confirm_code_in, read_setup_link_in,
 };
 use lorebay_core::{
     ActorChannel, AllowAll, Allowance, AskHostRequest, CallContext, Caller, CallerPolicy,
     ChangeConsumer, Event, HostRequestKind, HostRequestWords, KindDecision, KindDecisionAsk,
     KindOperation, PersonAddOffer, PersonAddVia, PersonRequestError, Refusal, RequestApproval,
     RequestForm, RequestKinds, RouteAsk, TenantDetails, TenantKind, Write,
-    approve_request_in_namespace, ask_request, remove_person,
+    approve_request_in_namespace, ask_request, lock_tenant_for_person_change, remove_person,
 };
 use lorebay_database::begin_read;
 use lorebay_messages::message;
@@ -31,7 +31,7 @@ use uuid::Uuid;
 
 use super::super::helpers::{
     TestDatabase, auth_request_with_headers, create_browser_session, messages, response_json,
-    token, wait_for_events, with_database,
+    token, token_sub, wait_for_events, with_database,
 };
 use super::driver::IdentityDriver;
 use crate::org_creation::{TestHostRows, create_host_rows, host_row_count, setup_link_rule};
@@ -408,6 +408,58 @@ async fn approve_request_gives_no_setup_link_in_another_organization() -> Result
             ..InviteKind::new(&driver)
         };
         refuses_to_give(&driver, account, kind).await
+    })
+    .await
+}
+
+#[tokio::test]
+async fn approve_request_commits_readable_setup_link() -> Result<()> {
+    with_database(async |db| {
+        let (driver, _, org, account) = fixture(db).await?;
+        let kind = Arc::new(InviteKind::new(&driver));
+        let kinds: Vec<Arc<dyn HostRequestKind>> = vec![kind.clone()];
+        let state = driver.state_with_kinds(Arc::new(AllowAll), RequestKinds::from(kinds))?;
+        let (_, owner) = invite_owner(&state, account).await?;
+        let owner_org = Uuid::parse_str(&owner.tenant_id)?;
+        let request = ask_invite(&state, &owner, &owner.person_id).await?;
+        approve(&state, &owner, &request).await?;
+        let ids = kind.given.lock().await;
+        let [id] = ids.as_slice() else {
+            anyhow::bail!("expected one given setup link");
+        };
+        let read = begin_read(state.database.connection()).await?;
+        let view = read_setup_link_in(&read, &state, owner_org, *id, Some(account)).await?;
+        assert!(!view.ended);
+        let _ = org;
+        read.commit().await?;
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn end_setup_links_scopes_revocation_to_owner_organization() -> Result<()> {
+    with_database(async |db| {
+        let (driver, _, org, _account) = fixture(db).await?;
+        let mut state = driver.state().clone();
+        state.confirm_link_email = ConfirmLinkEmail(true);
+        let state = &state;
+        let link = create_setup_link(state, offer(org, OrgRole::Member)).await?;
+        let holder = create_browser_session(state, "bob").await?;
+        let key = Uuid::now_v7().to_string();
+        let confirm = confirm_code(state, link.id, token(&holder)?, &key).await?;
+        let bob = token_sub(&holder)?;
+        let other = Uuid::now_v7();
+        driver.create_org(other, "other-offer-org").await?;
+        for (tenant, expected) in [(other, Ok(())), (org, Err("not_found.generic"))] {
+            let tx = state.database.begin_write().await?;
+            lock_tenant_for_person_change(&tx, &tenant.to_string()).await?;
+            end_setup_links_in(&tx, state, tenant, &[link.id]).await?;
+            let found = read_setup_link_by_confirm_code_in(&tx, state, org, bob, &confirm).await;
+            assert_eq!(found.map(drop).map_err(|error| error.code()), expected);
+            tx.commit().await?;
+        }
+        driver.finish().await
     })
     .await
 }

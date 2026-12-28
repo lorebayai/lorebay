@@ -150,8 +150,6 @@ impl InvitationFixture {
     }
 }
 
-// Seed the concurrent claim after the lookup, inside each attempt, so both real inserts conflict.
-
 fn outside() -> OutsideAccount {
     OutsideAccount::builder()
         .issuer("https://id.example.com")

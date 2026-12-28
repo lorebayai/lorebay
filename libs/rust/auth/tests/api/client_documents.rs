@@ -271,6 +271,69 @@ async fn token_refuses_code_when_document_no_longer_lists_its_redirect_address()
 }
 
 #[tokio::test]
+async fn token_refuses_run_code_when_app_document_was_refused() -> Result<()> {
+    with_database(async |db| {
+        let mut harness = AuthHarness::new(db).await?;
+        harness.sign_in.fresh_for = Some("15m".into());
+        let config = harness.state.config.clone();
+        let store = harness.store.clone();
+        harness.configure(config, store, Vec::new()).await?;
+        let seed = Uuid::now_v7();
+        harness.create_org(seed, "seed").await?;
+        let people = [&["alice"], OTHERS.as_slice()].concat();
+        let (_, mut parts) = harness.apply_org(seed, "seed", &people).await?;
+        let documents = Arc::new(Documents::default());
+        parts.insert(documents.clone() as Arc<dyn ClientDocumentSource>);
+        let state = auth_state(&parts)?;
+        let mut apps = Apps {
+            harness,
+            state,
+            documents,
+            session: String::new(),
+            elapsed: Duration::ZERO,
+        };
+        apps.advance(Duration::ZERO).await?;
+        apps.documents
+            .publish(APP, document(APP, "Claude Code", CALLBACK));
+        apps.consent(APP, CALLBACK, StatusCode::OK).await?;
+        let code = apps.code(APP, CALLBACK).await?;
+        let tool = apps.exchange(APP, CALLBACK, &code, StatusCode::OK).await?;
+        let person = super::helpers::cli_sign_in(&apps.state, "alice").await?;
+        let owner =
+            super::tokens::token_caller(&apps.state, super::helpers::token(&person)?, "seed")
+                .await?;
+        let library = &apps.state.library;
+        lorebay_core::create_space_as_owner(
+            library,
+            &owner,
+            lorebay_core::NewSpace::new("Team".into(), None)?,
+        )
+        .await?;
+        let prompt = lorebay_core::get_space_join_prompt(library, &owner, "team").await?;
+        super::named_agents::seed_joined_agent(&apps.state, &prompt, &tool, "Moss").await?;
+        let path = "/namespaces/seed/agents/Moss/runs";
+        let run = apps
+            .call(Method::POST, path, json!({}), StatusCode::CREATED)
+            .await?;
+        apps.documents
+            .set(APP, Err(ClientDocumentFetchError::Response));
+        apps.advance(STALE).await?;
+        apps.consent(APP, CALLBACK, StatusCode::UNPROCESSABLE_ENTITY)
+            .await?;
+
+        let form = json!({
+            "grant_type": "urn:lorebay:params:oauth:grant-type:run-code",
+            "client_id": APP,
+            "code": run["code"],
+        });
+        let refused = apps.grant(form, StatusCode::BAD_REQUEST).await?;
+        assert_eq!(refused["error"], "invalid_grant");
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
 async fn get_sign_in_request_limits_document_reads_when_account_made_ten() -> Result<()> {
     with_database(async |db| {
         let mut apps = Apps::new(db).await?;

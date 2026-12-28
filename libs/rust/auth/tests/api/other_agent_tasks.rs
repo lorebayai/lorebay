@@ -1,6 +1,7 @@
 use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result};
+use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
 use lorebay_auth::AuthState;
 use lorebay_core::{Caller, SpaceJoinPrompt, SpaceRole, add_space_member};
@@ -11,7 +12,8 @@ use super::helpers::{
     AuthHarness, TestDatabase, aligned_now, cli_sign_in, resolve_agent, token, with_database,
 };
 use super::named_agents::{
-    agent_org, connection, create_named_task, seed_joined_agent, start, team_prompt,
+    agent_org, connect_posting_sign_in, connection, create_named_task, seed_joined_agent, start,
+    start_query, team_prompt,
 };
 use super::tokens::token_caller;
 
@@ -127,6 +129,28 @@ async fn session_start_names_no_task_to_teammates_agent() -> Result<()> {
         team.task_started(&claude, space, title, 11).await?;
 
         let response = start(&team.auth, token(&quill.tool)?, "").await?;
+
+        assert!(response.get("other_agent_tasks").is_none(), "{response}");
+        assert!(!response.to_string().contains(title), "{response}");
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn session_start_names_no_other_agent_task_to_posting_sign_in() -> Result<()> {
+    with_database(async |db| {
+        let team = Team::new(db, &["alice"]).await?;
+        let tool = connection(&team.auth, token(&team.alice)?, "Workbench").await?;
+        seed_joined_agent(&team.auth, &team.prompt, &tool, "Harbor").await?;
+        let claude = team.chat(&team.alice, &team.prompt, "Claude Code").await?;
+        let title = "Book van for the christening";
+        team.task_started(&claude, &team.prompt.space.id, title, 11)
+            .await?;
+        let posting = connect_posting_sign_in(&team.auth, &team.alice, &team.prompt).await?;
+
+        let response =
+            start_query(&team.auth, token(&posting)?, "?space=team", StatusCode::OK).await?;
 
         assert!(response.get("other_agent_tasks").is_none(), "{response}");
         assert!(!response.to_string().contains(title), "{response}");

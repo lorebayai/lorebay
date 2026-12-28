@@ -8,8 +8,9 @@ use chrono::Utc;
 use futures_util::future::BoxFuture;
 use lorebay_auth::{
     AccountEmail, AccountInbound, AccountMail, AddOrgPersonError, Config, ConfiguredSignUp,
-    CreatedOrg, DatabaseAccounts, NewOrg, OrgPersonJoin, OrgRole, SignUpMode, add_org_person,
-    create_org,
+    CreateOrgError, CreatedOrg, DatabaseAccounts, NewOrg, NewSetupLink, OrgPersonJoin, OrgRole,
+    SetupLinkAcceptance, SetupLinkError, SignUpMode, accept_setup_link_in_transaction,
+    add_org_person, create_org, create_setup_link, preview_add_person,
 };
 use lorebay_core::{ActorChannel, Caller, TenantDetails, TenantKind};
 use lorebay_types::{Released, Secret, Surface};
@@ -244,4 +245,72 @@ async fn server_setup_link_refuses_pending_account_without_resetting_password() 
     .await
 }
 
-// The public reset API cannot issue an account-bound link to a pending account.
+#[tokio::test]
+async fn create_org_refuses_pending_creator_until_confirmation() -> Result<()> {
+    with_database(async |db| {
+        let mut fixture = EmailFixture::new(db).await?;
+        let code = fixture.sign_up(EMAIL).await?;
+        let org = EmailFixture::new_org(fixture.pending_id().await?)?;
+        assert!(matches!(
+            create_org(&fixture.harness.state, org.clone()).await,
+            Err(CreateOrgError::NotFound)
+        ));
+        fixture.confirm(&code, StatusCode::CREATED).await?;
+        assert_eq!(
+            create_org(&fixture.harness.state, org)
+                .await?
+                .person
+                .username,
+            "pending"
+        );
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn setup_acceptance_refuses_pending_account_until_confirmation() -> Result<()> {
+    with_database(async |db| {
+        let mut fixture = EmailFixture::new(db).await?;
+        let org = fixture.org().await?;
+        let code = fixture.sign_up(EMAIL).await?;
+        let state = &fixture.harness.state;
+        let tenant: Uuid = org.tenant.id.parse()?;
+        let link = create_setup_link(
+            state,
+            NewSetupLink::builder()
+                .tenant_id(tenant)
+                .role(OrgRole::Member)
+                .build(),
+        )
+        .await?;
+        let request = SetupLinkAcceptance::builder()
+            .account_id(fixture.pending_id().await?)
+            .tenant_id(tenant)
+            .link(link.id)
+            .revision(link.revision)
+            .code(link.code)
+            .channel(ActorChannel::Web)
+            .build();
+        let tx = state.database.begin_write().await?;
+        assert!(matches!(
+            preview_add_person(state, &tx, &request).await,
+            Err(SetupLinkError::NotFound)
+        ));
+        assert!(matches!(
+            accept_setup_link_in_transaction(state, &tx, request.clone()).await,
+            Err(SetupLinkError::NotFound)
+        ));
+        tx.rollback().await?;
+        fixture.confirm(&code, StatusCode::CREATED).await?;
+        let tx = state.database.begin_write().await?;
+        preview_add_person(state, &tx, &request).await?;
+        let outcome = accept_setup_link_in_transaction(state, &tx, request).await?;
+        state
+            .library
+            .finish_write(tx, &outcome.records, outcome.rate_limit_reservation)
+            .await?;
+        Ok(())
+    })
+    .await
+}

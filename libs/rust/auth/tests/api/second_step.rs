@@ -1,7 +1,11 @@
+use std::collections::HashSet;
+use std::time::Duration;
+
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
 use lorebay_auth::{
-    AccountInbound, AuthState, InboundError, SecondStepPass, delete_account, session_is_live_in,
+    AccountInbound, AuthState, InboundError, SecondStepPass, delete_account, live_sessions_in,
+    session_is_live_in,
 };
 use sea_orm::ConnectionTrait;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
@@ -81,6 +85,8 @@ async fn change_session_refuses_session_that_is_not_live() -> Result<()> {
         let idle_limit = auth.settings.browser_idle;
 
         assert!(session_is_live_in(database, account, token_sid(&current)?, idle_limit).await?);
+        let ids = [token_sid(&current)?, token_sid(&ended)?, token_sid(&idle)?];
+        assert_bulk_live_sessions(&auth, ids, idle_limit).await?;
         for session in [
             Uuid::now_v7(),
             token_sid(&other)?,
@@ -108,6 +114,23 @@ async fn change_session_refuses_session_that_is_not_live() -> Result<()> {
         Ok(())
     })
     .await
+}
+
+async fn assert_bulk_live_sessions(
+    auth: &AuthState,
+    [current, ended, idle]: [Uuid; 3],
+    idle_limit: Duration,
+) -> Result<()> {
+    let ids = [Uuid::now_v7(), current, ended, idle];
+    let live = live_sessions_in(
+        auth.database.connection(),
+        auth.clock.now(),
+        &ids,
+        idle_limit,
+    )
+    .await?;
+    assert_eq!(live, HashSet::from([current]));
+    Ok(())
 }
 
 async fn mark(

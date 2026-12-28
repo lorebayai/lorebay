@@ -213,15 +213,29 @@ async fn remove_person_asks_fresh_sign_in_when_policy_requires_one() -> Result<(
 #[tokio::test]
 async fn org_member_by_address_hides_members_in_other_organizations() -> Result<()> {
     with_database(async |db| {
-        let (harness, state, _, other) = fixture(db, &["alice", "bob"]).await?;
+        let (harness, state, org, other) = fixture(db, &["alice", "bob"]).await?;
         let alice = harness.personal_tenant("alice").await?;
         let account = harness.account_id_from_records(&alice.id)?;
         assign_first_verified_email(&state, account).await?;
 
         let read = begin_read(state.database.connection()).await?;
-        let member =
+        let own =
+            org_member_by_address_in(&read, &state, &org.tenant.id, "alice@example.com").await?;
+        assert_eq!(
+            own.as_ref().map(|m| m.person_id.as_str()),
+            Some(org.person.id.as_str())
+        );
+        let foreign =
             org_member_by_address_in(&read, &state, &other.tenant.id, "alice@example.com").await?;
-        assert!(member.is_none());
+        assert!(foreign.is_none());
+        let local_members = org_members_in(&read, &org.tenant.id).await?;
+        assert!(local_members.iter().any(|m| m.person_id == org.person.id));
+        assert!(local_members.iter().all(|m| m.person_id != other.person.id));
+        let other_members = org_members_in(&read, &other.tenant.id).await?;
+        assert!(other_members.iter().all(|m| {
+            m.person_id != org.person.id
+                && m.verified_address.as_deref() != Some("alice@example.com")
+        }));
         Ok(())
     })
     .await

@@ -297,6 +297,42 @@ async fn change_password_returns_fresh_sign_in_required_when_recovery_is_not_tru
 }
 
 #[tokio::test]
+async fn create_session_returns_validation_failed_when_recovery_token_has_fresh_method()
+-> Result<()> {
+    with_database(async |db| {
+        let driver = hosted_driver(db).await?;
+        let claims = outside_claims(&driver, "alice", "password").await?;
+        let bearer = driver.issue(&claims).await?;
+        let deadline = Some(in_seconds(&driver, 1800));
+        let status = StatusCode::UNPROCESSABLE_ENTITY;
+        let problem = hosted_session(&driver, &bearer, deadline, status).await?;
+        assert_eq!(problem["code"], "validation.failed");
+        driver.finish().await
+    })
+    .await
+}
+
+#[tokio::test]
+async fn create_session_returns_validation_failed_past_hour_from_token_sign_in() -> Result<()> {
+    with_database(async |db| {
+        let driver = hosted_driver(db).await?;
+        let mut claims = outside_claims(&driver, "alice", "otp").await?;
+        let signed_in = driver.state().clock.now() - Duration::from_secs(3000);
+        claims["auth_time"] = json!(signed_in.duration_since(UNIX_EPOCH)?.as_secs());
+        let bearer = driver.issue(&claims).await?;
+        let status = StatusCode::UNPROCESSABLE_ENTITY;
+        let late = Some(in_seconds(&driver, 601));
+        let problem = hosted_session(&driver, &bearer, late, status).await?;
+        assert_eq!(problem["code"], "validation.failed");
+
+        let within = Some(in_seconds(&driver, 600));
+        hosted_session(&driver, &bearer, within, StatusCode::CREATED).await?;
+        driver.finish().await
+    })
+    .await
+}
+
+#[tokio::test]
 async fn change_password_sets_password_by_setup_code_when_recovery_is_off() -> Result<()> {
     with_database(async |db| {
         let driver = database_driver(db).await?;

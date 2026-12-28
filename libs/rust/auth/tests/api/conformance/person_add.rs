@@ -259,17 +259,6 @@ async fn listed_people(state: &AuthState, org: &str, bearer: &str) -> Result<Vec
     Ok(body["items"].as_array().context("items")?.clone())
 }
 
-async fn add_to_studio(
-    state: &AuthState,
-    bearer: &str,
-    body: Value,
-    status: StatusCode,
-) -> Result<Value> {
-    let path = "/namespaces/studio/people";
-    let response = auth_request(state, Method::POST, path, body, Some(bearer)).await?;
-    response_json(response, status).await
-}
-
 async fn refresh_cli(state: &AuthState, tokens: &Value) -> Result<Value> {
     let form = json!({"grant_type": "refresh_token", "client_id": "lorebay-cli",
         "refresh_token": tokens["refresh_token"]});
@@ -389,13 +378,40 @@ async fn add_person_gives_setup_link_to_new_account() -> Result<()> {
         let cli = refresh_cli(orgs.state(), &signed_in).await?;
 
         let lee = json!({"name": "Lee Park", "username": "lee"});
-        let added = add_to_studio(orgs.state(), token(&cli)?, lee, StatusCode::CREATED).await?;
+        let key = Uuid::now_v7().to_string();
+        let headers = [("Idempotency-Key", key.as_str())];
+        let added = response_json(
+            auth_request_with_headers(
+                orgs.state(),
+                (Method::POST, "/namespaces/studio/people"),
+                lee.clone(),
+                Some(token(&cli)?),
+                &headers,
+            )
+            .await?,
+            StatusCode::CREATED,
+        )
+        .await?;
 
         assert_eq!(added["setup_link"]["username"], "lee");
         let expires: DateTime<Utc> =
             serde_json::from_value(added["setup_link"]["expires_at"].clone())?;
         let lifetime = expires - DateTime::<Utc>::from(later);
         assert!((lifetime - TimeDelta::hours(72)).abs() < TimeDelta::seconds(1));
+        let replay = response_json(
+            auth_request_with_headers(
+                orgs.state(),
+                (Method::POST, "/namespaces/studio/people"),
+                lee,
+                Some(token(&cli)?),
+                &headers,
+            )
+            .await?,
+            StatusCode::CREATED,
+        )
+        .await?;
+        assert_eq!(replay["person"], added["person"]);
+        assert!(replay.get("setup_link").is_none());
         let code = setup_code(&added)?;
         let set = patch_by_code(&orgs.driver, &code, "lee chose this one").await?;
         response_json(set, StatusCode::OK).await?;

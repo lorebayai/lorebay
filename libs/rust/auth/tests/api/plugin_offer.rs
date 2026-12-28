@@ -55,8 +55,6 @@ async fn get_sign_in_holds_plugin_request_for_sponsor_alone() -> Result<()> {
     .await
 }
 
-// Waiting out the refresh lifetime would expire the first organization's sign-in too.
-
 async fn claude_code(auth: &AuthState, person: &Value) -> Result<Value> {
     declared_connection(auth, token(person)?, "Claude Code", "claude-code").await
 }

@@ -336,3 +336,63 @@ async fn create_setup_link_returns_not_found_when_caller_is_outside_server_org()
     })
     .await
 }
+
+#[tokio::test]
+async fn create_setup_link_omits_address_when_request_repeats() -> Result<()> {
+    make_database(async |driver| {
+        let server = Server::new(driver).await?;
+        let person = server.add_bob(driver).await?;
+        let state = positive_window(driver);
+        let (bearer, key, first) = confirmed(&state, "alice", &person, "bob").await?;
+        driver.take_events();
+
+        let (status, repeated) = ask(&state, &server.bob.to_string(), &bearer, key).await?;
+
+        assert_eq!(status, StatusCode::CREATED, "{repeated}");
+        assert!(repeated.get("setup_link").is_none());
+        assert_eq!(repeated["account"], first["account"]);
+        assert!(driver.take_events().is_empty());
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn create_setup_link_returns_admin_only_when_member_names_another() -> Result<()> {
+    make_database(async |driver| {
+        let server = Server::new(driver).await?;
+        server.add_bob(driver).await?;
+        let state = positive_window(driver);
+        let bob = personal_cli(&state, "bob").await?;
+
+        let (status, refusal) = ask(&state, "alice", token(&bob)?, new_key()).await?;
+
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(refusal["code"], "setup_link.admin_only");
+        assert_eq!(account(driver, "alice").await?, Some(server.alice));
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn create_setup_link_returns_person_only_when_agent_calls() -> Result<()> {
+    make_database(async |driver| {
+        let server = Server::new(driver).await?;
+        server.add_bob(driver).await?;
+        let (_, agent) = driver.credentials("alice").await?;
+
+        let refusal = auth_json(
+            driver.state(),
+            (Method::POST, "/server/accounts/bob/setup-links"),
+            Value::Null,
+            Some(agent.expose()),
+            StatusCode::FORBIDDEN,
+        )
+        .await?;
+        assert_eq!(refusal["code"], "setup_link.person_only");
+        assert_eq!(account(driver, "bob").await?, Some(server.bob));
+        Ok(())
+    })
+    .await
+}

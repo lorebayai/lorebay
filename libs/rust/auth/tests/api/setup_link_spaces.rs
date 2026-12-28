@@ -1,20 +1,29 @@
-use anyhow::Result;
+use std::collections::HashSet;
+use std::sync::Arc;
+
+use anyhow::{Context, Result};
+use axum::http::{Method, StatusCode};
 use lorebay_auth::{
-    AuthState, NewSetupLink, SetupLinkAcceptance, SetupLinkAccepted, SetupLinkError,
-    SetupLinkGiven, VerifiedCaller, accept_setup_link_in_transaction, accepted_spaces_in,
-    create_setup_link, live_setup_link_ids_in, read_setup_link_in, setup_link_offers_in,
+    AccountStore, AuthState, NewAccount, NewSetupLink, SetupLinkAcceptance, SetupLinkAccepted,
+    SetupLinkError, SetupLinkGiven, VerifiedCaller, accept_setup_link_in_transaction,
+    accepted_spaces_in, create_setup_link, live_setup_link_ids_in, read_setup_link_in,
+    setup_link_offers_in,
 };
 use lorebay_core::{
     ActorChannel, Caller, NewSpace, OperationWriteRecord, OrgRole, SetupLinkSpace,
-    SetupLinkSpaceOffer, SpaceRole, add_space_member, archive_space, create_space_as_owner,
+    SetupLinkSpaceOffer, SpaceChanges, SpaceRole, SpaceVisibility, add_space_member, archive_space,
+    change_space, create_space_as_owner,
 };
 use lorebay_database::begin_read;
+use lorebay_http::RateLimitStore;
+use lorebay_types::Secret;
+use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::account_deletion::org_person_identity;
 use super::helpers::{
-    AuthHarness, TestDatabase, change_space_member_role, create_browser_session, token,
-    with_database,
+    AuthHarness, TestDatabase, auth_request, auth_request_with_headers, change_space_member_role,
+    create_browser_session, response_json, token, with_database,
 };
 use super::org_people::make_org;
 
@@ -47,11 +56,16 @@ async fn setup_link_adds_its_spaces() -> Result<()> {
 async fn setup_link_live_ids_hide_links_from_another_organization() -> Result<()> {
     with_database(async |db| {
         let team = Team::new(db).await?;
+        let used = team.give(&[]).await?;
+        team.accept("dana", &used).await?;
         let link = team.give(&[]).await?;
         let rival = make_org(&team.harness, "bob", "rival").await?;
         let tenant = Uuid::parse_str(&rival.tenant.id)?;
 
         let tx = begin_read(team.state.database.connection()).await?;
+        let own =
+            live_setup_link_ids_in(&tx, &team.state, team.tenant, &[used.id, link.id]).await?;
+        assert_eq!(own, HashSet::from([link.id]));
         let ids = live_setup_link_ids_in(&tx, &team.state, tenant, &[link.id]).await?;
         assert!(ids.is_empty());
         Ok(())
@@ -63,11 +77,19 @@ async fn setup_link_live_ids_hide_links_from_another_organization() -> Result<()
 async fn setup_link_stored_offers_return_not_found_in_another_organization() -> Result<()> {
     with_database(async |db| {
         let team = Team::new(db).await?;
-        let link = team.give(&[]).await?;
+        let design = team.space("design", &[]).await?;
+        let other = team.space("other", &[]).await?;
         let rival = make_org(&team.harness, "bob", "rival").await?;
         let tenant = Uuid::parse_str(&rival.tenant.id)?;
+        let foreign_giver = Uuid::parse_str(&rival.person.id)?;
+        let alice = Uuid::parse_str(&team.alice.person_id)?;
+        let valid = offer(design, SpaceRole::Viewer, Some(alice));
+        let invalid = offer(other, SpaceRole::Viewer, Some(foreign_giver));
+        let link = team.give(&[valid, invalid]).await?;
 
         let tx = begin_read(team.state.database.connection()).await?;
+        let offers = setup_link_offers_in(&tx, team.tenant, link.id).await?;
+        assert_eq!(offers, [valid]);
         assert!(matches!(
             setup_link_offers_in(&tx, tenant, link.id).await,
             Err(SetupLinkError::NotFound)
@@ -75,6 +97,124 @@ async fn setup_link_stored_offers_return_not_found_in_another_organization() -> 
         Ok(())
     })
     .await
+}
+
+#[tokio::test]
+async fn setup_link_recipient_may_choose_only_local_open_spaces() -> Result<()> {
+    with_database(async |db| {
+        let team = Team::new(db).await?;
+        let launch = team.space("launch", &[]).await?;
+        let (vault, foreign) = private_and_foreign_spaces(&team).await?;
+        let link = team.give(&[]).await?;
+        let code = link.code.as_ref().context("code")?.expose();
+        let path = format!("/me/setup-links/by-code?code={code}");
+        let read =
+            response_json(auth_request(&team.harness.state, Method::GET, &path, Value::Null, None).await?, StatusCode::OK).await?;
+        let open_ids: Vec<&str> = read["open_spaces"]
+            .as_array()
+            .context("open_spaces")?
+            .iter()
+            .filter_map(|s| s["id"].as_str())
+            .collect();
+        assert!(open_ids.contains(&launch.to_string().as_str()));
+
+        let newcomer = newcomer_session(&team).await?;
+        let bearer = token(&newcomer)?;
+        for bad in [vault, foreign] {
+            let body = json!({"setup_link": link.id, "revision": link.revision, "code": code, "spaces": [bad]});
+            let refusal = accept_via_http(&team.harness.state, bearer, body, StatusCode::NOT_FOUND).await?;
+            assert_eq!(refusal["code"], "not_found.generic");
+        }
+        let body = json!({"setup_link": link.id, "revision": link.revision, "code": code, "spaces": [launch]});
+        let joined = accept_via_http(&team.harness.state, bearer, body, StatusCode::CREATED).await?;
+        let granted = joined["spaces"]
+            .as_array()
+            .context("spaces")?
+            .iter()
+            .any(|s| s["id"] == launch.to_string());
+        assert!(granted, "{joined}");
+        Ok(())
+    })
+    .await
+}
+
+async fn private_and_foreign_spaces(team: &Team) -> Result<(Uuid, Uuid)> {
+    team.space("vault", &[]).await?;
+    let changes = SpaceChanges::with_access(
+        None,
+        None,
+        None,
+        (None, None),
+        (Some(SpaceVisibility::Private), None, None),
+    )?;
+    let vault = team
+        .state
+        .library
+        .run_write(async |write| change_space(write, &team.alice, "vault", changes).await)
+        .await?
+        .id
+        .parse::<Uuid>()?;
+    let _rival = make_org(&team.harness, "bob", "rival").await?;
+    let rival_owner = caller_in(&team.state, "bob", "rival").await?;
+    let foreign = create_space_as_owner(
+        &team.state.library,
+        &rival_owner,
+        NewSpace::new("Foreign".into(), None)?,
+    )
+    .await?
+    .id
+    .parse::<Uuid>()?;
+    Ok((vault, foreign))
+}
+
+async fn accept_via_http(
+    state: &AuthState,
+    bearer: &str,
+    body: Value,
+    status: StatusCode,
+) -> Result<Value> {
+    let key = Uuid::now_v7().to_string();
+    let response = auth_request_with_headers(
+        state,
+        (Method::POST, "/namespaces/studio/people"),
+        body,
+        Some(bearer),
+        &[("Idempotency-Key", key.as_str())],
+    )
+    .await?;
+    response_json(response, status).await
+}
+
+async fn newcomer_session(team: &Team) -> Result<Value> {
+    let state = &team.harness.state;
+    let accounts = team
+        .harness
+        .store
+        .clone()
+        .database_accounts()
+        .context("database accounts")?;
+    let limits = team
+        .harness
+        .parts
+        .get::<Arc<dyn RateLimitStore>>()
+        .context("missing RateLimitStore")?;
+    accounts
+        .bind(
+            state.database.clone(),
+            &state.config,
+            &state.settings,
+            (state.clock.clone(), limits),
+        )
+        .await?;
+    let library = Arc::new(state.library.clone());
+    accounts.bind_library(&library)?;
+    let erin = NewAccount::builder()
+        .username("erin")
+        .email(None)
+        .password(Some(Secret::from("test-password".to_owned())))
+        .build();
+    accounts.create(None, erin).await?;
+    create_browser_session(state, "erin").await
 }
 
 #[tokio::test]

@@ -1324,8 +1324,6 @@ async fn refresh_web_response(state: &AuthState, refresh_token: &str) -> Result<
     .await
 }
 
-// Holding a row on SQLite takes the database's write lock; plain `with_database` has no observer there.
-
 /// A server whose `sign_in.cli_idle` is `idle`, with alice signed in on a command line at `at`.
 async fn cli_signed_in_with_idle(
     db: &TestDatabase,
@@ -3599,11 +3597,6 @@ async fn second_sign_in_request_id(
         .context("req")?
         .to_owned())
 }
-
-#[expect(
-    clippy::disallowed_methods,
-    reason = "sea-query has no deferred-FK trigger DDL for testing commit-time failures"
-)]
 
 async fn start_shared_key_servers(
     db: &TestDatabase,

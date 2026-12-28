@@ -1893,10 +1893,6 @@ async fn rename_refuses_agent_removed_from_space() -> Result<()> {
 
 #[expect(
     clippy::too_many_lines,
-    reason = "rename waits for the member before taking space locks and needs no person lock"
-)]
-#[expect(
-    clippy::too_many_lines,
     reason = "one held administrative removal before rename with public refusal and roster readbacks on both databases"
 )]
 async fn removed_membership_refuses_rename(
@@ -2099,11 +2095,6 @@ pub(super) async fn declared_connection(
     )
     .await
 }
-
-#[expect(
-    clippy::too_many_lines,
-    reason = "a call before cleanup and a refresh beside it, followed by terminal cleanup"
-)]
 
 impl CallerPolicy for JoinLimit {
     fn permissions<'a>(
@@ -4113,6 +4104,44 @@ async fn assert_posting_sign_in_omits_personal_context(
     assert!(posted["rules"].is_array());
     assert_absent_private(&posted, alice_text);
     Ok(())
+}
+
+#[tokio::test]
+async fn session_start_check_checks_joined_and_unjoined_spaces() -> Result<()> {
+    with_database(async |db| {
+        let (harness, auth, _) = agent_org(db, &["alice"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let owner = token_caller(&auth, token(&alice)?, "org-a").await?;
+        let team = team_prompt(&auth, &alice).await?;
+        let unjoined = create_space_as_owner(
+            &auth.library,
+            &owner,
+            NewSpace::new("Unjoined".into(), None)?,
+        )
+        .await?;
+        let conn = connection(&auth, token(&alice)?, "Workbench").await?;
+        seed_joined_agent(&auth, &team, &conn, "Harbor").await?;
+        let _ = harness;
+
+        let checked = start_query(
+            &auth,
+            token(&conn)?,
+            "?check=true&space=team",
+            StatusCode::OK,
+        )
+        .await?;
+        assert_eq!(checked["space"]["id"], team.space.id);
+        let refused = start_query(
+            &auth,
+            token(&conn)?,
+            &format!("?check=true&space={}", unjoined.id),
+            StatusCode::NOT_FOUND,
+        )
+        .await?;
+        assert_eq!(refused["code"], "not_found.generic");
+        Ok(())
+    })
+    .await
 }
 
 /// Alice's sign-in that posts where others read, connected as her agent Harbor.
