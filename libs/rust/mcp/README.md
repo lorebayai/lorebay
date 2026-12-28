@@ -52,9 +52,8 @@ and `list_goals` have separate space rules. With `operation`, `ask_approval`
 needs `space_id` for a space change, including `remove_agent`;
 `disconnect_agent`, `disconnect_sign_in`, `add_person`, `remove_person` and
 `change_person` take none. Removing or changing a person takes `person`; a
-change also takes `name`, `role`
-(`admin` or `member`), or both. Targets are stored by
-ID, and the person's browser approval makes the change. A Question with
+change also takes `name`, `role` (`admin` or `member`), or both. Targets are
+stored by ID; the person's browser approval makes the change. A Question with
 `task_id` and `wait: true`, or an Approval with `task_id`, holds its holder's
 task Waiting. Reads list `waiting_requests`; resolving its last blocking
 request resumes it. `change_task` cannot set or clear Waiting; `goal_id`
