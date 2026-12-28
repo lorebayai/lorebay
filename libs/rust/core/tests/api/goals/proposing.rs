@@ -1,7 +1,7 @@
 use lorebay_core::{
     Caller, Goal, GoalApproval, GoalDecline, GoalError, GoalState, LibraryState, ProposedGoal,
     TaskFlagKind, TaskState, approve_goal, decline_goal, deliver_ordinary_arrivals, get_goal,
-    propose_goal, pursue_goal, read_person_request, read_task,
+    list_arrivals, propose_goal, pursue_goal, read_person_request, read_task,
 };
 use serde_json::json;
 
@@ -212,10 +212,14 @@ async fn declined_goal_returns_to_proposed_when_taken_back() {
             .run_write(async |w| decline_goal(w, &r.juno, at(&goal.key), input).await)
             .await
             .unwrap();
+        assert_eq!(declined.health.reason, "Declined");
         let key = &goal.proposed.as_ref().unwrap().request.key;
         let decision = relayed_decision(&r, key).await;
+        deliver_ordinary_arrivals(&r.state, &r.juno).await.unwrap();
         let preview = super::confirming::confirm_not_me(&r, key, decision).await;
         assert_eq!(preview, vec![format!("Returns {} to Proposed.", goal.key)]);
+        let juno_arrivals = list_arrivals(&r.state, &r.juno, None).await.unwrap().items;
+        assert!(juno_arrivals.iter().any(|item| item.kind == "not_me"));
         let read = get_goal(&r.state, &r.sam, SPACE, &goal.key, None)
             .await
             .unwrap();
@@ -281,6 +285,38 @@ async fn not_me_returns_goal_to_proposed_with_its_work() {
         assert_eq!(achievement["reason_values"], json!({"goal":goal.key}));
         assert_previous_version_refused(&r, &read).await;
         assert_returned_notice(&r, &read).await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn not_me_approval_tells_verifier() {
+    databases(async |f| {
+        let r = super::confirming::relay_setup(
+            f,
+            vec![super::findings::pass_fail("The release is usable")],
+            (false, false),
+        )
+        .await;
+        let checker = f.agent_named(&r.sam, "Verifier").await;
+        f.join_agent(&checker, SPACE).await;
+        let goal = propose(&r.state, &r.quill).await;
+        approve(&r.state, &r.juno, &goal, Some("Approved"), 1)
+            .await
+            .unwrap();
+        r.state
+            .run_write(async |w| lorebay_core::join_goal(w, &checker, at(&goal.key)).await)
+            .await
+            .unwrap();
+        deliver_ordinary_arrivals(&r.state, &checker).await.unwrap();
+        let key = &goal.proposed.as_ref().unwrap().request.key;
+        let decision = relayed_decision(&r, key).await;
+        super::confirming::confirm_not_me(&r, key, decision).await;
+        let items = deliver_ordinary_arrivals(&r.state, &checker)
+            .await
+            .unwrap()
+            .items;
+        assert!(items.iter().any(|a| a.kind == "goal_returned"));
     })
     .await;
 }

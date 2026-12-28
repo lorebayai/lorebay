@@ -3016,10 +3016,10 @@ impl<'a> Write<'a> {
                     && (kind != crate::TASK_FLAGS_CHANGED || self.task_operation.is_none())
             })
             .cloned();
-        let operation = source
-            .as_ref()
-            .map(|record| record.operation)
-            .unwrap_or(self.task_operation()?);
+        let operation = match &source {
+            Some(record) => record.operation,
+            None => self.task_operation()?,
+        };
         self.record_kind_metadata(operation, kind, tenant, parts);
         if let Some(source) = source
             && let Some(record) = self.records.last_mut()

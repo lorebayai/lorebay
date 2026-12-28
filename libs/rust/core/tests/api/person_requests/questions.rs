@@ -2005,3 +2005,52 @@ async fn assert_identical_pending_questions(fixture: &Fixture) {
 
     assert_eq!(matched, HashSet::from([(second, person_id)]));
 }
+
+#[tokio::test]
+async fn record_request_pickup_succeeds_when_sibling_pick_hold_is_due() {
+    with_postgres(assert_pickup_with_due_sibling_pick).await;
+    with_sqlite(async |fixture, _| assert_pickup_with_due_sibling_pick(fixture).await).await;
+}
+
+async fn assert_pickup_with_due_sibling_pick(fixture: &Fixture) {
+    fixture.space().await;
+    let task = fixture.task("Deploy release").await;
+    let held = question(
+        fixture,
+        &fixture.agent,
+        &fixture.person,
+        json!({"question":"Choose route", "options":[{"label":"East"},{"label":"West"}], "task_id":task.task_id, "wait":true}),
+    )
+    .await
+    .unwrap();
+    let held_id = &held.request.details.id;
+    let option = serde_json::to_value(held.request.details.words.as_ref().unwrap()).unwrap()
+        ["options"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let approved = approval(fixture, &fixture.agent, &fixture.person, Some(&task))
+        .await
+        .unwrap();
+    let approved_id = &approved.request.details.id;
+    let web = browser(&fixture.person);
+    fixture
+        .state
+        .run_write(async |write| {
+            approve_request(write, &web, SPACE, approved_id, RequestApproval::default()).await
+        })
+        .await
+        .unwrap();
+    answer(fixture, &web, held_id, json!({"option":option,"hold":true}))
+        .await
+        .unwrap();
+    backdate(fixture, held_id).await.unwrap();
+
+    let pickup = fixture
+        .state
+        .run_write(async |write| record_request_pickup(write, &fixture.agent, approved_id).await)
+        .await
+        .unwrap();
+
+    assert!(pickup.is_some());
+}

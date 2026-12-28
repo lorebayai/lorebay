@@ -920,7 +920,7 @@ export function KnowledgeProposal({
   /** Set where the page already gives the space and the asker: its why, and whether it names this proposal. */
   around?: { why?: string; named?: boolean };
   /** Draws the evidence on a decision's own sheet, around what that page adds. */
-  sheet?: { why?: ReactNode; details?: ReactNode };
+  sheet?: { why?: ReactNode; details?: ReactNode; notice?: ReactNode };
   headingLevel?: EvidenceHeadingLevel;
   proposal: Proposal;
   entries?: Readonly<Record<string, MarkdownEntryLink>>;
@@ -1122,18 +1122,25 @@ export function KnowledgeProposal({
           )
         }
         notices={
-          line ? (
-            <Notice tone={outdated ? "warning" : "info"}>{line}</Notice>
-          ) : (
-            proposal.out_of_date &&
-            proposal.written_for !== null && (
-              <Notice tone="warning">
-                {t("web.requestReview.evidence.writtenForOutOfDate", {
-                  version: proposal.written_for,
-                })}
-              </Notice>
-            )
-          )
+          sheet?.notice ||
+          line ||
+          (proposal.out_of_date && proposal.written_for !== null) ? (
+            <>
+              {sheet?.notice && <Notice tone="info">{sheet.notice}</Notice>}
+              {line ? (
+                <Notice tone={outdated ? "warning" : "info"}>{line}</Notice>
+              ) : (
+                proposal.out_of_date &&
+                proposal.written_for !== null && (
+                  <Notice tone="warning">
+                    {t("web.requestReview.evidence.writtenForOutOfDate", {
+                      version: proposal.written_for,
+                    })}
+                  </Notice>
+                )
+              )}
+            </>
+          ) : undefined
         }
         summary={before ? undefined : entry?.summary}
         why={

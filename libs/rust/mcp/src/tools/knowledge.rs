@@ -678,10 +678,11 @@ pub(super) async fn approve(
         CallTarget::Space(&space),
     );
     let written = match write_once(state, call, async |write| {
-        let lorebay_core::ApprovePersonRequestOutcome::Done { request, removed } =
-            lorebay_core::approve_person_request(write, caller, &space, &proposal, input)
-                .await
-                .map_err(ApproveExit::from)?
+        let lorebay_core::ApprovePersonRequestOutcome::Done {
+            request, removed, ..
+        } = lorebay_core::approve_person_request(write, caller, &space, &proposal, input)
+            .await
+            .map_err(ApproveExit::from)?
         else {
             return Err(ApproveExit::Tool(ToolError::internal()));
         };

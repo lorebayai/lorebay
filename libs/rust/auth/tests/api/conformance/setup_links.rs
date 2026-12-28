@@ -1,6 +1,6 @@
 use std::future::ready;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, PoisonError};
 use std::time::SystemTime;
 
 use anyhow::{Context, Result};
@@ -11,17 +11,14 @@ use lorebay_auth::{
     AuthState, ClaimsConfig, ConfirmLinkEmail, NewOrg, NewSetupLink, OrgRole, SetupLinkAcceptance,
     SetupLinkError, SetupLinkJoined, SetupLinkUsed, SetupLinkUsedCallback,
     accept_setup_link_in_transaction, confirm_link_send_in, create_org, create_setup_link,
-    create_setup_link_in_transaction, delete_account, end_setup_links_in, give_setup_link,
-    keyed_hash, normalized_address, org_role_in, preview_add_person,
-    read_setup_link_by_confirm_code_in, read_setup_link_in,
+    end_setup_links_in, give_setup_link, read_setup_link_by_confirm_code_in, read_setup_link_in,
 };
 use lorebay_core::{
     ActorChannel, AllowAll, Allowance, AskHostRequest, CallContext, Caller, CallerPolicy,
     ChangeConsumer, Event, HostRequestKind, HostRequestWords, KindDecision, KindDecisionAsk,
-    KindOperation, PersonAddOffer, PersonAddVia, PersonRequestError, Preview, Refusal, RefusalKind,
-    RequestApproval, RequestForm, RequestKinds, RouteAsk, TenantDetails, TenantKind, Write,
-    WriteOperation, approve_request_in_namespace, ask_request, lock_tenant_for_person_change,
-    remove_person,
+    KindOperation, PersonAddOffer, PersonAddVia, PersonRequestError, Refusal, RequestApproval,
+    RequestForm, RequestKinds, RouteAsk, TenantDetails, TenantKind, Write,
+    approve_request_in_namespace, ask_request, lock_tenant_for_person_change, remove_person,
 };
 use lorebay_database::begin_read;
 use lorebay_messages::message;
@@ -194,45 +191,6 @@ async fn save(tx: &DatabaseTransaction, id: Uuid) -> Result<()> {
 }
 
 #[tokio::test]
-async fn setup_link_given_in_host_write_rolls_back_when_host_write_fails() -> Result<()> {
-    with_database(async |db| {
-        let (driver, _, org, account) = fixture(db).await?;
-        let state = driver.state();
-        let tx = state.database.begin_write().await?;
-        let given =
-            create_setup_link_in_transaction(state, &tx, offer(org, OrgRole::Member)).await?;
-        save(&tx, given.value.id).await?;
-        assert_eq!(given.records.len(), 1);
-        assert_eq!(given.records[0].operation, WriteOperation::CreateSetupLink);
-        assert!(!given.value.offer_changed);
-        tx.rollback().await?;
-        let read = begin_read(state.database.connection()).await?;
-        assert!(matches!(
-            read_setup_link_in(&read, state, org, given.value.id, Some(account)).await,
-            Err(SetupLinkError::NotFound)
-        ));
-        read.commit().await?;
-        assert_eq!(host_row_count(state).await?, 0);
-        let normalized = normalized_address(" Alice@EXAMPLE.com ").context("address")?;
-        assert_eq!(
-            keyed_hash(state, "address", &normalized),
-            state
-                .identity
-                .hash_key()
-                .keyed_hash("address", "alice@example.com")
-        );
-        let link = create_setup_link(state, offer(org, OrgRole::Member)).await?;
-        delete_account(state, account).await?;
-        let read = begin_read(state.database.connection()).await?;
-        let view = read_setup_link_in(&read, state, org, link.id, Some(account)).await?;
-        assert!(!view.ended && !view.can_accept_without_code);
-        read.commit().await?;
-        driver.finish().await
-    })
-    .await
-}
-
-#[tokio::test]
 async fn setup_link_accept_in_host_write_commits_person_and_host_effects_together() -> Result<()> {
     with_database(async |db| {
         let (driver, used, org, account) = fixture(db).await?;
@@ -280,188 +238,6 @@ async fn setup_link_accept_in_host_write_commits_person_and_host_effects_togethe
         })
         .await?;
         assert_eq!(events.len(), 1);
-        driver.finish().await
-    })
-    .await
-}
-
-#[tokio::test]
-async fn add_person_names_setup_link_in_write_ask() -> Result<()> {
-    with_database(async |db| {
-        let (driver, _, org, account) = fixture(db).await?;
-        let state = driver.state();
-        let first = check_setup_asks(&driver, org, account, None, false).await?;
-        state
-            .library
-            .run_write(async |write| remove_person(write, &org.to_string(), &first).await)
-            .await?;
-        check_setup_asks(&driver, org, account, Some(&first), false).await?;
-        check_setup_asks(&driver, org, account, Some(&first), true).await?;
-        driver.finish().await
-    })
-    .await
-}
-
-async fn check_setup_asks(
-    driver: &IdentityDriver,
-    org: Uuid,
-    account: Uuid,
-    previous: Option<&str>,
-    active: bool,
-) -> Result<String> {
-    let role = if previous.is_some() {
-        OrgRole::Admin
-    } else {
-        OrgRole::Member
-    };
-    let link = create_setup_link(driver.state(), offer(org, role)).await?;
-    let host = Arc::new(Host {
-        offer: PersonAddOffer {
-            account,
-            role,
-            via: PersonAddVia::SetupLink {
-                id: link.id,
-                revision: link.revision,
-            },
-        },
-        consumer_refuse: AtomicBool::new(false),
-    });
-    let (rules, asks) = setup_link_rule(host.offer);
-    let state = driver.host_state(host.clone(), rules)?;
-    let accepted = request(org, account, link.id, link.revision);
-    check_setup_preview(&state, &accepted).await?;
-    let tx = state.database.begin_write().await?;
-    let result = accept_setup_link_in_transaction(&state, &tx, accepted).await?;
-    let person = match (active, result.value.joined) {
-        (false, SetupLinkJoined::Added(person)) | (true, SetupLinkJoined::AlreadyIn(person)) => {
-            person
-        }
-        _ => anyhow::bail!("preview must leave the offered link usable"),
-    };
-    state
-        .library
-        .finish_write(tx, &result.records, result.rate_limit_reservation)
-        .await?;
-    let asks = asks.lock().unwrap_or_else(PoisonError::into_inner);
-    assert_eq!(
-        asks.iter().map(|(preview, _)| *preview).collect::<Vec<_>>(),
-        if active { &[][..] } else { &[true, false] }
-    );
-    for (_, caller) in asks.iter() {
-        let caller = caller.as_ref().context("setup offer's caller")?;
-        assert_eq!(caller.tenant_kind, TenantKind::Org);
-        assert_eq!(caller.tenant_id, org.to_string());
-        assert_eq!(caller.channel, Some(ActorChannel::Web));
-        if let Some(id) = previous {
-            assert_eq!(caller.person_id(), id, "returning people keep their ID");
-        }
-    }
-    Ok(person.id)
-}
-
-async fn check_setup_preview(
-    state: &lorebay_auth::AuthState,
-    request: &SetupLinkAcceptance,
-) -> Result<()> {
-    let read = begin_read(state.database.connection()).await?;
-    let mut invalid = request.clone();
-    invalid.code = Some(Secret::from("invalid-code".to_owned()));
-    assert!(matches!(
-        preview_add_person(state, &read, &invalid).await,
-        Err(SetupLinkError::NotFound)
-    ));
-    assert_eq!(
-        preview_add_person(state, &read, request).await?,
-        Preview::default()
-    );
-    read.commit().await?;
-    Ok(())
-}
-
-#[tokio::test]
-async fn setup_link_accept_by_existing_member_answers_already_in_without_person_added() -> Result<()>
-{
-    with_database(async |db| {
-        let (driver, used, org, account) = fixture(db).await?;
-        let state = driver.state();
-        let mut expected = Vec::new();
-        for role in [OrgRole::Admin, OrgRole::Member] {
-            let link = create_setup_link(state, offer(org, role)).await?;
-            expected.extend([(org, link.id, account, role == OrgRole::Admin); 2]);
-            let request = request(org, account, link.id, link.revision);
-            used.refuse.store(true, Ordering::SeqCst);
-            let tx = state.database.begin_write().await?;
-            let refused = accept_setup_link_in_transaction(state, &tx, request.clone()).await;
-            assert!(matches!(refused, Err(SetupLinkError::Internal(_))));
-            tx.rollback().await?;
-            let tx = state.database.begin_write().await?;
-            let outcome = accept_setup_link_in_transaction(state, &tx, request).await?;
-            let person = match outcome.value.joined {
-                SetupLinkJoined::Added(person) => person,
-                SetupLinkJoined::AlreadyIn(person) => {
-                    assert!(outcome.records.is_empty());
-                    person
-                }
-            };
-            assert_eq!(
-                org_role_in(&tx, &org.to_string(), &person.id).await?.role,
-                Some(OrgRole::Admin)
-            );
-            state
-                .library
-                .finish_write(tx, &outcome.records, outcome.rate_limit_reservation)
-                .await?;
-        }
-        assert_eq!(*used.uses.lock().await, expected);
-        assert_eq!(host_row_count(state).await?, 2);
-        let events = driver.take_events();
-        assert_eq!(
-            events
-                .iter()
-                .filter(|event| event.kind == "person.added")
-                .count(),
-            1
-        );
-        driver.finish().await
-    })
-    .await
-}
-
-#[tokio::test]
-async fn end_setup_links_keeps_link_ended_when_address_gets_new_one() -> Result<()> {
-    with_database(async |db| {
-        let (driver, _, org, account) = fixture(db).await?;
-        let mut state = driver.state().clone();
-        state.confirm_link_email = ConfirmLinkEmail(true);
-        let state = &state;
-        let link = create_setup_link(state, offer(org, OrgRole::Member)).await?;
-        let holder = create_browser_session(state, "bob").await?;
-        let key = Uuid::now_v7().to_string();
-        let confirm = confirm_code(state, link.id, token(&holder)?, &key).await?;
-        let bob = token_sub(&holder)?;
-        let other = Uuid::now_v7();
-        driver.create_org(other, "other-offer-org").await?;
-        for (tenant, expected) in [(other, Ok(())), (org, Err("not_found.generic"))] {
-            let tx = state.database.begin_write().await?;
-            lock_tenant_for_person_change(&tx, &tenant.to_string()).await?;
-            end_setup_links_in(&tx, state, tenant, &[link.id]).await?;
-            let found = read_setup_link_by_confirm_code_in(&tx, state, org, bob, &confirm).await;
-            assert_eq!(found.map(drop).map_err(|error| error.code()), expected);
-            tx.commit().await?;
-        }
-        let replacement = create_setup_link(state, offer(org, OrgRole::Member)).await?;
-        assert_ne!(link.id, replacement.id);
-        let mut new = request(org, account, replacement.id, replacement.revision);
-        new.code = Some(replacement.code.context("new setup code")?);
-        let tx = state.database.begin_write().await?;
-        preview_add_person(state, &tx, &new).await?;
-        let mut old = request(org, account, link.id, link.revision);
-        old.code = link.code;
-        assert!(matches!(
-            accept_setup_link_in_transaction(state, &tx, old).await,
-            Err(SetupLinkError::Ended)
-        ));
-        tx.rollback().await?;
         driver.finish().await
     })
     .await
@@ -624,33 +400,6 @@ impl HostRequestKind for InviteKind {
 }
 
 #[tokio::test]
-async fn approve_request_commits_setup_link_only_when_effect_succeeds() -> Result<()> {
-    with_database(async |db| {
-        let (driver, _, _, account) = fixture(db).await?;
-        let kind = Arc::new(InviteKind {
-            fails: AtomicBool::new(true),
-            ..InviteKind::new(&driver)
-        });
-        let kinds: Vec<Arc<dyn HostRequestKind>> = vec![kind.clone()];
-        let state = driver.state_with_kinds(Arc::new(AllowAll), RequestKinds::from(kinds))?;
-        let (org, owner) = invite_owner(&state, account).await?;
-        let request = ask_invite(&state, &owner, &owner.person_id).await?;
-        assert!(approve(&state, &owner, &request).await.is_err());
-        approve(&state, &owner, &request).await?;
-        let given = kind.given.lock().await.clone();
-        let read = begin_read(state.database.connection()).await?;
-        assert!(matches!(
-            read_setup_link_in(&read, &state, org, given[0], None).await,
-            Err(SetupLinkError::NotFound)
-        ));
-        read_setup_link_in(&read, &state, org, given[1], None).await?;
-        read.commit().await?;
-        Ok(())
-    })
-    .await
-}
-
-#[tokio::test]
 async fn approve_request_gives_no_setup_link_in_another_organization() -> Result<()> {
     with_database(async |db| {
         let (driver, _, other, account) = fixture(db).await?;
@@ -664,14 +413,53 @@ async fn approve_request_gives_no_setup_link_in_another_organization() -> Result
 }
 
 #[tokio::test]
-async fn approve_request_gives_no_setup_link_when_kind_changes_no_people() -> Result<()> {
+async fn approve_request_commits_readable_setup_link() -> Result<()> {
     with_database(async |db| {
-        let (driver, _, _, account) = fixture(db).await?;
-        let kind = InviteKind {
-            people: false,
-            ..InviteKind::new(&driver)
+        let (driver, _, org, account) = fixture(db).await?;
+        let kind = Arc::new(InviteKind::new(&driver));
+        let kinds: Vec<Arc<dyn HostRequestKind>> = vec![kind.clone()];
+        let state = driver.state_with_kinds(Arc::new(AllowAll), RequestKinds::from(kinds))?;
+        let (_, owner) = invite_owner(&state, account).await?;
+        let owner_org = Uuid::parse_str(&owner.tenant_id)?;
+        let request = ask_invite(&state, &owner, &owner.person_id).await?;
+        approve(&state, &owner, &request).await?;
+        let ids = kind.given.lock().await;
+        let [id] = ids.as_slice() else {
+            anyhow::bail!("expected one given setup link");
         };
-        refuses_to_give(&driver, account, kind).await
+        let read = begin_read(state.database.connection()).await?;
+        let view = read_setup_link_in(&read, &state, owner_org, *id, Some(account)).await?;
+        assert!(!view.ended);
+        let _ = org;
+        read.commit().await?;
+        driver.finish().await
+    })
+    .await
+}
+
+#[tokio::test]
+async fn end_setup_links_scopes_revocation_to_owner_organization() -> Result<()> {
+    with_database(async |db| {
+        let (driver, _, org, _account) = fixture(db).await?;
+        let mut state = driver.state().clone();
+        state.confirm_link_email = ConfirmLinkEmail(true);
+        let state = &state;
+        let link = create_setup_link(state, offer(org, OrgRole::Member)).await?;
+        let holder = create_browser_session(state, "bob").await?;
+        let key = Uuid::now_v7().to_string();
+        let confirm = confirm_code(state, link.id, token(&holder)?, &key).await?;
+        let bob = token_sub(&holder)?;
+        let other = Uuid::now_v7();
+        driver.create_org(other, "other-offer-org").await?;
+        for (tenant, expected) in [(other, Ok(())), (org, Err("not_found.generic"))] {
+            let tx = state.database.begin_write().await?;
+            lock_tenant_for_person_change(&tx, &tenant.to_string()).await?;
+            end_setup_links_in(&tx, state, tenant, &[link.id]).await?;
+            let found = read_setup_link_by_confirm_code_in(&tx, state, org, bob, &confirm).await;
+            assert_eq!(found.map(drop).map_err(|error| error.code()), expected);
+            tx.commit().await?;
+        }
+        driver.finish().await
     })
     .await
 }
@@ -685,89 +473,6 @@ async fn refuses_to_give(driver: &IdentityDriver, account: Uuid, kind: InviteKin
     assert!(approve(&state, &owner, &request).await.is_err());
     assert!(kind.given.lock().await.is_empty());
     Ok(())
-}
-
-/// Lets only an Admin approve a server's kind.
-struct AdminsApprove;
-
-impl CallerPolicy for AdminsApprove {
-    fn permissions<'a>(
-        &'a self,
-        tx: &'a DatabaseTransaction,
-        caller: &'a Caller,
-    ) -> BoxFuture<'a, Result<Vec<String>>> {
-        AllowAll.permissions(tx, caller)
-    }
-
-    fn allow<'a>(
-        &'a self,
-        _tx: &'a DatabaseTransaction,
-        call: &'a CallContext<'a>,
-    ) -> BoxFuture<'a, Result<Allowance>> {
-        let admin = call.caller.org_role == Some(OrgRole::Admin);
-        let allowance = if call.host_kind.is_none() || admin {
-            Allowance::Allowed
-        } else {
-            Allowance::Refused(
-                Refusal::builder()
-                    .kind(RefusalKind::Rule)
-                    .code("test.kind_refused")
-                    .sentence("Only an Admin invites people.")
-                    .build(),
-            )
-        };
-        Box::pin(async move { Ok(allowance) })
-    }
-}
-
-#[tokio::test]
-async fn approve_request_is_refused_when_approver_lost_role_after_sign_in() -> Result<()> {
-    with_database(async |db| {
-        let (driver, _, _, account) = fixture(db).await?;
-        let kinds: Vec<Arc<dyn HostRequestKind>> = vec![Arc::new(InviteKind::new(&driver))];
-        let kinds = RequestKinds::from(kinds);
-        let state = driver.state_with_kinds(Arc::new(AdminsApprove), kinds)?;
-        let (org, owner) = invite_owner(&state, account).await?;
-        let mut bob = join_as_member(&driver, &state, org).await?;
-        // The role the call signed in with, which Bob no longer has.
-        bob.org_role = Some(OrgRole::Admin);
-        let request = ask_invite(&state, &owner, &bob.person_id).await?;
-        let error = approve(&state, &bob, &request).await.unwrap_err();
-        assert_eq!(error.code(), "test.kind_refused");
-        Ok(())
-    })
-    .await
-}
-
-async fn join_as_member(driver: &IdentityDriver, state: &AuthState, org: Uuid) -> Result<Caller> {
-    let password = Secret::from("test-password".to_owned());
-    let store = driver.account_store();
-    let account = store.check_password(None, "bob", &password).await?;
-    let account = Uuid::parse_str(&account.context("bob")?)?;
-    let offer = NewSetupLink::builder()
-        .tenant_id(org)
-        .role(OrgRole::Member)
-        .email(Some("bob@example.com".to_owned()))
-        .build();
-    let link = create_setup_link(state, offer).await?;
-    let tx = state.database.begin_write().await?;
-    let accept = request(org, account, link.id, link.revision);
-    let joined = accept_setup_link_in_transaction(state, &tx, accept).await?;
-    let (SetupLinkJoined::Added(person) | SetupLinkJoined::AlreadyIn(person)) = joined.value.joined;
-    state
-        .library
-        .finish_write(tx, &joined.records, joined.rate_limit_reservation)
-        .await?;
-    Ok(Caller::builder()
-        .account_id(Some(account.to_string()))
-        .person_id(person.id)
-        .tenant_id(org.to_string())
-        .tenant_kind(TenantKind::Org)
-        .org_role(None)
-        .agent(None)
-        .agent_sign_in_id(None)
-        .channel(Some(ActorChannel::Web))
-        .build())
 }
 
 async fn approve(

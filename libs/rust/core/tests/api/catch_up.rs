@@ -3319,3 +3319,236 @@ async fn resolve_viewer_scopes_omits_task_denied_by_host_policy() {
     with_postgres(scenario).await;
     with_sqlite(async |fixture, _| scenario(fixture).await).await;
 }
+
+#[tokio::test]
+async fn declined_proposal_and_take_back_show_on_feed() {
+    with_sqlite(async |f, _| {
+        f.space().await;
+        let (state, juno) = super::person_requests::relays::relay_state(f, Gates::default());
+        let (key, created_ev, resolved_ev) = propose_and_decline(f, &state, &juno).await;
+        let req_id = resolved_ev.refs.record.as_ref().unwrap().id.to_string();
+        let decision = resolved_ev.metadata["decision"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let consumer = change_index_consumer(Arc::new(Hints::default()), [], GROUPED_WITHIN);
+        let handler = consumer.after_commit().unwrap();
+        let base = Utc::now();
+        apply_batch(
+            &f.runtime,
+            handler,
+            &[
+                feed_event(&created_ev, base),
+                feed_event(&resolved_ev, base + TimeDelta::seconds(1)),
+            ],
+        )
+        .await
+        .unwrap();
+        let page = goal_feed_page(f, &state, &key).await;
+        let texts: Vec<_> = page.items[0]
+            .lines
+            .iter()
+            .map(|l| l.text.as_str())
+            .collect();
+        assert_eq!(page.items[0].record.state.as_deref(), Some("Declined"));
+        assert!(
+            texts.contains(&"Declined Launch plan · Too narrow"),
+            "{texts:?}"
+        );
+        assert!(texts.contains(&"Proposed Launch plan"), "{texts:?}");
+        assert!(page.items[0].lines.iter().all(|l| l.request.is_none()));
+        void_relayed_decision(f, &state, &req_id, decision).await;
+        let voided_ev = latest_event(&f.database, "request.decision_voided").await;
+        apply_batch(
+            &f.runtime,
+            handler,
+            &[feed_event(&voided_ev, base + TimeDelta::minutes(1))],
+        )
+        .await
+        .unwrap();
+        let after = goal_feed_page(f, &state, &key).await;
+        assert!(
+            after.items[0].lines.iter().any(|l| {
+                l.kind == "decision_voided" && l.text == "Took back decline on Launch plan (Not me)"
+            }),
+            "{:?}",
+            after.items[0].lines
+        );
+    })
+    .await;
+}
+
+async fn propose_and_decline(
+    f: &Fixture,
+    state: &LibraryState,
+    juno: &Caller,
+) -> (String, Event, Event) {
+    let proposer = f.agent_named(&f.person, "Proposer").await;
+    f.join_agent(&proposer, SPACE).await;
+    let input: lorebay_core::ProposedGoal = serde_json::from_value(json!({
+        "title": "Launch plan",
+        "outcome": {"parts": [{"quoted": "Ship the release"}]},
+        "checks": [{"wording": {"parts": [{"inferred": "The release is usable"}]}}],
+        "due": "2099-12-31"
+    }))
+    .unwrap();
+    let proposed = state
+        .run_write(async |w| lorebay_core::propose_goal(w, &proposer, SPACE, input).await)
+        .await
+        .unwrap();
+    let created_ev = latest_event(&f.database, "request.created").await;
+    let decline = lorebay_core::GoalDecline {
+        from_step_up_page: false,
+        request: None,
+        version: 1,
+        reason: "Too narrow".into(),
+        quote: Some("Too narrow".into()),
+    };
+    state
+        .run_write(async |w| {
+            lorebay_core::decline_goal(w, juno, feed_goal_at(&proposed.key), decline).await
+        })
+        .await
+        .unwrap();
+    let resolved_ev = latest_event(&f.database, "request.resolved").await;
+    (proposed.key, created_ev, resolved_ev)
+}
+
+#[tokio::test]
+async fn feed_shows_goal_terms_changed_line() {
+    with_sqlite(async |f, _| {
+        f.space().await;
+        let goal = f
+            .state
+            .run_write(async |w| {
+                lorebay_core::set_goal(w, &f.person, SPACE, super::goals::input()).await
+            })
+            .await
+            .unwrap();
+        let changes = lorebay_core::GoalChanges {
+            version: 1,
+            title: Some("Updated launch".into()),
+            ..Default::default()
+        };
+        f.state
+            .run_write(async |w| {
+                lorebay_core::change_goal(w, &f.person, SPACE, &goal.key, changes).await
+            })
+            .await
+            .unwrap();
+        let ev = latest_event(&f.database, "goal.terms_changed").await;
+        let consumer = change_index_consumer(Arc::new(Hints::default()), [], GROUPED_WITHIN);
+        let handler = consumer.after_commit().unwrap();
+        apply_batch(&f.runtime, handler, &[feed_event(&ev, Utc::now())])
+            .await
+            .unwrap();
+        let page = goal_feed_page(f, &f.state, &goal.key).await;
+        assert_eq!(page.items[0].lines[0].text, "Changed terms to v2");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn relayed_free_text_answer_keeps_its_words() {
+    with_sqlite(async |f, _| {
+        f.space().await;
+        let (state, juno) = super::person_requests::relays::relay_state(f, Gates::default());
+        let input = lorebay_core::AskQuestion::builder()
+            .to(f.person.person_id.clone())
+            .question("Which way?".to_owned())
+            .build();
+        let asked = state
+            .run_write(async |w| lorebay_core::ask_question(w, &f.agent, SPACE, input).await)
+            .await
+            .unwrap();
+        let id = asked.request.details.id;
+        let answer = lorebay_core::RequestAnswer {
+            text: Some("East".into()),
+            quote: Some("Go East.".into()),
+            ..Default::default()
+        };
+        state
+            .run_write(async |w| lorebay_core::answer_request(w, &juno, SPACE, &id, answer).await)
+            .await
+            .unwrap();
+        let created = latest_event(&f.database, "request.created").await;
+        let resolved = latest_event(&f.database, "request.resolved").await;
+        let consumer = change_index_consumer(Arc::new(Hints::default()), [], GROUPED_WITHIN);
+        let handler = consumer.after_commit().unwrap();
+        let base = Utc::now();
+        let batch = [
+            feed_event(&created, base),
+            feed_event(&resolved, base + TimeDelta::seconds(1)),
+        ];
+        apply_batch(&f.runtime, handler, &batch).await.unwrap();
+        let page = read_feed(f, &state, FeedFilters::default()).await;
+        let texts: Vec<_> = page.items[0]
+            .lines
+            .iter()
+            .flat_map(|l| {
+                let folded = l.folded.iter().map(|child| child.text.as_str());
+                [l.text.as_str()].into_iter().chain(folded)
+            })
+            .collect();
+        assert!(texts.contains(&"Answered “Which way?” · East"), "{texts:?}");
+    })
+    .await;
+}
+
+async fn goal_feed_page(f: &Fixture, state: &LibraryState, key: &str) -> lorebay_core::FeedPage {
+    list_feed(
+        state,
+        &f.person,
+        "team",
+        goal_filter(key),
+        FeedPosition::default(),
+    )
+    .await
+    .unwrap()
+}
+
+async fn void_relayed_decision(
+    fixture: &Fixture,
+    state: &LibraryState,
+    req_uuid: &str,
+    decision: String,
+) {
+    use lorebay_core::{
+        NotMeRequestInput, PersonRequestError, PersonRequestTarget, not_me_request,
+    };
+    let target = PersonRequestTarget::Id(req_uuid);
+    let void = |confirm: Option<bool>, preview: Option<Vec<String>>| NotMeRequestInput {
+        decision: Some(decision.clone()),
+        quote: None,
+        hold: None,
+        undo: None,
+        confirm,
+        preview,
+    };
+    let err = state
+        .run_write(async |w| not_me_request(w, &fixture.person, target, void(None, None)).await)
+        .await
+        .unwrap_err();
+    let preview = match err {
+        PersonRequestError::ConfirmRequired { preview, .. } => {
+            Some(preview.iter().map(Message::english).collect())
+        }
+        _ => None,
+    }
+    .unwrap();
+    state
+        .run_write(async |w| {
+            not_me_request(w, &fixture.person, target, void(Some(true), Some(preview))).await
+        })
+        .await
+        .unwrap();
+}
+
+async fn latest_event(database: &sea_orm::DatabaseConnection, kind: &str) -> Event {
+    wait_for_events(database, 1, |event| event.kind == kind)
+        .await
+        .unwrap()
+        .into_iter()
+        .rfind(|event| event.kind == kind)
+        .unwrap()
+}

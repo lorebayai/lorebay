@@ -817,7 +817,10 @@ impl crate::PersonRequestError {
                 problem.preview = Some(preview.iter().map(preview_line).collect());
                 Some(problem)
             }
-            Self::ProposalChanged { proposal } => proposal_changed_problem(proposal),
+            Self::ProposalChanged {
+                proposal,
+                difference,
+            } => proposal_changed_problem(proposal, difference),
             _ => None,
         }
     }
@@ -833,7 +836,10 @@ pub fn mark_general_role_refusal(problem: &mut Problem) {
     }
 }
 
-fn proposal_changed_problem(proposal: &KnowledgeProposal) -> Option<Problem> {
+fn proposal_changed_problem(
+    proposal: &KnowledgeProposal,
+    difference: &[String],
+) -> Option<Problem> {
     let mut value = serde_json::to_value(proposal).ok()?;
     let object = value.as_object_mut()?;
     for field in ["created_at", "revised_at", "decided_at"] {
@@ -841,6 +847,9 @@ fn proposal_changed_problem(proposal: &KnowledgeProposal) -> Option<Problem> {
             let formatted = serde_json::to_value(ApiTime::from_millis(millis)?).ok()?;
             object.insert(field.to_owned(), formatted);
         }
+    }
+    if !difference.is_empty() {
+        object.insert("difference".into(), json!(difference));
     }
     let mut problem = refusal(
         "knowledge.proposal_changed",
