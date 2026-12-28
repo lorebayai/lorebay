@@ -43,6 +43,20 @@ pub(super) fn tools(limits: &TaskSettings, texts: &TextSettings) -> Vec<(ToolNam
         revise_plan(limits, texts),
         confirm_goal(texts),
         not_yet_goal(texts),
+        tool(
+            ToolName::BlockGoal,
+            "Block a goal you pursue on a non-Viewer person of its space, with exactly what you need. Returns the goal and its waiting requests.",
+            json!({"goal_id":{"type":"string"},"on":{"type":"string"},"needs":{"type":"string","minLength":1,"maxLength":texts.note}}),
+            &["goal_id", "on", "needs"],
+            false,
+        ),
+        tool(
+            ToolName::AnswerGoal,
+            "Relay your person's answer to a blocked goal with quote. Only the person named by the request may answer. Give request when several wait on your person. Returns the goal; the current pursuer hears the answer at its next call.",
+            json!({"goal_id":{"type":"string"},"request":{"type":"string"},"answer":{"type":"string","minLength":1,"maxLength":texts.note},"quote":{"type":"string","maxLength":texts.note}}),
+            &["goal_id", "answer"],
+            false,
+        ),
     ]
 }
 

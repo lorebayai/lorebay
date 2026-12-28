@@ -678,3 +678,40 @@ struct GoalUpdateArguments {
     #[serde(flatten)]
     input: lorebay_core::NewGoalUpdate,
 }
+
+pub(super) async fn block(
+    state: &LibraryState,
+    caller: &Caller,
+    args: &Arguments,
+) -> Result<Value, ToolError> {
+    let input = lorebay_core::GoalBlock {
+        on: args.string("on")?,
+        needs: args.string("needs")?,
+    };
+    write_goal(
+        state,
+        caller,
+        (args, WriteOperation::BlockGoal),
+        async |write, target| lorebay_core::block_goal(write, caller, target, input).await,
+    )
+    .await
+}
+
+pub(super) async fn answer(
+    state: &LibraryState,
+    caller: &Caller,
+    args: &Arguments,
+) -> Result<Value, ToolError> {
+    let input = lorebay_core::GoalAnswer {
+        request: args.optional_string("request"),
+        answer: args.string("answer")?,
+        quote: args.optional_string("quote"),
+    };
+    write_goal(
+        state,
+        caller,
+        (args, WriteOperation::AnswerGoal),
+        async |write, target| lorebay_core::answer_goal(write, caller, target, input).await,
+    )
+    .await
+}

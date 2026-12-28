@@ -81,6 +81,12 @@ async fn read_updates_due(
             agent,
         )
         .await?;
+    let ids = periods.iter().map(|(id, _, _, _)| *id).collect::<Vec<_>>();
+    let rests = super::requests::rest_until(handle.transaction(), &ids, state.read_time()).await?;
+    let periods = periods
+        .into_iter()
+        .filter(|(id, _, _, _)| !rests.contains_key(id))
+        .collect::<Vec<_>>();
     let keys = periods
         .iter()
         .map(|(id, _, _, _)| id.to_string())

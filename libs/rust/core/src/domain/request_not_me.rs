@@ -951,8 +951,8 @@ async fn not_me_decision(
     let removed = context.map_or_else(Vec::new, |context| context.removed);
     let at = write.now_millis()?;
     let before = row.clone();
-    let parent = if row.kind == "achievement" {
-        Box::pin(super::goals::reopen_achievement(
+    let parent = if matches!(row.kind.as_str(), "achievement" | "blocked_goal") {
+        Box::pin(super::goals::reopen_goal_request(
             write,
             row,
             relay.person_id,
@@ -1299,8 +1299,8 @@ async fn reopen_for_void(
             at,
         )
         .await
-    } else if before.kind == "achievement" {
-        Box::pin(super::goals::reopen_achievement(
+    } else if matches!(before.kind.as_str(), "achievement" | "blocked_goal") {
+        Box::pin(super::goals::reopen_goal_request(
             write,
             before.clone(),
             relay.person_id,

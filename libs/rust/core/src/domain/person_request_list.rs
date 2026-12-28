@@ -90,6 +90,7 @@ pub enum DecisionBound {
 pub enum RequestWords {
     Achievement(AchievementWords),
     Approval(ApprovalWords),
+    BlockedGoal { needs: String },
     Proposal(ProposalWords),
     Question(QuestionWords),
     Result(ResultWords),
@@ -1541,6 +1542,17 @@ impl RequestProjection<'_> {
         if !row.blocking || row.status != "pending" {
             return Vec::new();
         }
+        if let Some(goal) = self.goal(row) {
+            return vec![RequestHeldUp {
+                id: goal.id.to_string(),
+                key: format_key(KeyKind::Goal, goal.number),
+                short_link: super::short_links::short_link(
+                    self.settings,
+                    super::short_links::LinkKind::Goal,
+                    &goal.link_token,
+                ),
+            }];
+        }
         self.task(row)
             .map(|task| RequestHeldUp {
                 id: task.task_id,
@@ -1596,6 +1608,20 @@ impl RequestProjection<'_> {
             Vec::new()
         } else if row.kind == "goal_proposal" {
             self.goal_proposal_decisions(row)
+        } else if row.kind == "blocked_goal" {
+            if row.waits_on.map(|id| id.to_string()).as_deref()
+                != self.caller.map(Caller::person_id)
+            {
+                return Vec::new();
+            }
+            vec![result_decision(
+                "answer_goal",
+                "Answer",
+                vec![DecisionRequiredParts::Name("answer".into())],
+                DecisionBound::Goal {
+                    goal: row.goal_id.map(|id| id.to_string()).unwrap_or_default(),
+                },
+            )]
         } else if row.kind == "achievement" {
             self.achievement_decisions(row)
         } else if row.kind == "result" {
@@ -1957,7 +1983,7 @@ impl RequestProjection<'_> {
             agent_bound(row)
         } else if row.kind == "goal_proposal" {
             goal_version_bound(row)
-        } else if row.kind == "achievement" {
+        } else if matches!(row.kind.as_str(), "achievement" | "blocked_goal") {
             achievement_bound(row, row.resolution_decision.as_deref().unwrap_or_default())
         } else if row.kind == "result" {
             row.from_task_id.and_then(|id| self.tasks.get(&id)).map_or(
@@ -2043,7 +2069,7 @@ impl RequestProjection<'_> {
         if row.kind == "goal_proposal" && row.requester_agent_id == Some(relay.agent_id) {
             return Some(format!("relayed by {bare}, which proposed it"));
         }
-        if row.kind == "achievement"
+        if matches!(row.kind.as_str(), "achievement" | "blocked_goal")
             && let Some(goal_id) = row.goal_id
             && self
                 .goal_pursuits
@@ -2944,7 +2970,8 @@ async fn request_goal_pursuits(
     let ids: Vec<Uuid> = rows
         .iter()
         .filter(|row| {
-            row.kind == "achievement" && row.decision_id.is_some_and(|id| relays.contains_key(&id))
+            matches!(row.kind.as_str(), "achievement" | "blocked_goal")
+                && row.decision_id.is_some_and(|id| relays.contains_key(&id))
         })
         .filter_map(|row| row.goal_id)
         .collect::<BTreeSet<_>>()
@@ -2964,7 +2991,7 @@ async fn request_goal_pursuits(
 
 fn achievement_bound(row: &space_person_request::Model, operation: &str) -> DecisionBound {
     let goal = row.goal_id.map(|id| id.to_string()).unwrap_or_default();
-    if operation == "not_yet_goal" {
+    if matches!(operation, "not_yet_goal" | "answer_goal") {
         DecisionBound::Goal { goal }
     } else {
         DecisionBound::GoalRevision {
@@ -3063,6 +3090,9 @@ fn request_words(
     row: &space_person_request::Model,
 ) -> Result<Option<RequestWords>, PersonRequestError> {
     let words = match row.kind.as_str() {
+        "blocked_goal" => RequestWords::BlockedGoal {
+            needs: row.prompt.clone().unwrap_or_default(),
+        },
         "achievement" => RequestWords::Achievement(AchievementWords {
             checks: AchievementValues::read(row)?.checks,
         }),

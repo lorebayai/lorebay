@@ -1069,7 +1069,11 @@ fn eligible(
                         && member.role == "contributor"
                         && (matches!(
                             request.kind.as_str(),
-                            "achievement" | "goal_proposal" | "approval" | "question"
+                            "blocked_goal"
+                                | "achievement"
+                                | "goal_proposal"
+                                | "approval"
+                                | "question"
                         ) || request.reverses_decision.is_some()
                             || member.account_id != request.requested_by)))
         })

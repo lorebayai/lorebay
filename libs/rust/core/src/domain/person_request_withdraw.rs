@@ -675,6 +675,16 @@ async fn withdrawal_parent(
     .ok_or(PersonRequestError::NotFound)?;
     check_withdrawal_access(write.access(), caller, &observed).await?;
     let locked_spaces = lock_attached_join_spaces(write, &observed).await?;
+    if let Some(goal) = observed.goal_id {
+        crate::repository::GoalRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .lock_in_space(
+                observed.space_id.ok_or(PersonRequestError::NotFound)?,
+                &goal.to_string(),
+            )
+            .await?;
+    }
     if let Some(task) = observed.from_task_id {
         TaskRepository::builder()
             .connection(write.transaction())

@@ -36,6 +36,24 @@ pub(super) async fn run(
     matches: &ArgMatches,
 ) -> Result<Outcome> {
     match command {
+        GoalCommand::Block { target, on, needs } => {
+            let (space, goal) = goal_named(store, &target).await?;
+            block_action((&space, &goal), "block", json!({"on":on,"needs":needs})).await
+        }
+        GoalCommand::Answer {
+            target,
+            request,
+            answer,
+            quote,
+        } => {
+            let (space, goal) = goal_named(store, &target).await?;
+            block_action(
+                (&space, &goal),
+                "answer",
+                json!({"request":request,"answer":answer,"quote":quote}),
+            )
+            .await
+        }
         GoalCommand::Propose(options) => {
             set_goal_input(
                 store,
@@ -91,6 +109,24 @@ async fn run_existing(
     matches: &ArgMatches,
 ) -> Result<Outcome> {
     match command {
+        GoalCommand::Block { target, on, needs } => {
+            let (space, goal) = goal_named(store, &target).await?;
+            block_action((&space, &goal), "block", json!({"on":on,"needs":needs})).await
+        }
+        GoalCommand::Answer {
+            target,
+            request,
+            answer,
+            quote,
+        } => {
+            let (space, goal) = goal_named(store, &target).await?;
+            block_action(
+                (&space, &goal),
+                "answer",
+                json!({"request":request,"answer":answer,"quote":quote}),
+            )
+            .await
+        }
         GoalCommand::Propose(_)
         | GoalCommand::Approve { .. }
         | GoalCommand::Decline { .. }
@@ -1898,4 +1934,17 @@ async fn update(store: &Store, options: GoalUpdateOptions) -> Result<Outcome> {
         body,
         GoalLines::builder().lines(lines).build(),
     ))
+}
+
+pub(super) async fn block_action(
+    (space, goal): (&Space, &str),
+    action: &str,
+    input: Value,
+) -> Result<Outcome> {
+    let path = space.path(&[GOALS, goal, action])?;
+    let body = Http::new()?
+        .authorized(&space.session, Method::POST, &path, Some(&input))
+        .await?;
+    let line = record_line(&body);
+    Ok(goal_outcome(body, vec![line]))
 }

@@ -40,6 +40,7 @@ use crate::{
 
 #[derive(Clone, Copy, Debug)]
 pub(super) enum PursuerAction {
+    Blocks,
     Plan,
     Rounds,
     Updates,
@@ -48,6 +49,7 @@ pub(super) enum PursuerAction {
 impl PursuerAction {
     const fn kind(self) -> &'static str {
         match self {
+            Self::Blocks => "blocks",
             Self::Plan => "plan",
             Self::Rounds => "rounds",
             Self::Updates => "updates",

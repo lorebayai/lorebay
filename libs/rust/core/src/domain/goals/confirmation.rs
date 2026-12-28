@@ -435,6 +435,7 @@ pub(super) fn view(
                     .map(|number| format_key(KeyKind::Request, number))
                     .unwrap_or_default(),
             },
+            needs: None,
             kind: request_wire_kind(request).into(),
             waits_on: words::person(names, request.waits_on.unwrap_or(goal.owner_person_id))?,
             since: words::api_time(request.created_at),
@@ -869,7 +870,7 @@ async fn sync_request(
         if !matches!(touched, Touched::Finding(_)) && not_yet_stands(write, answered).await? {
             return Ok(Synced::default());
         }
-        open_request(
+        super::requests::open_achievement(
             write,
             caller,
             goal,
@@ -1050,7 +1051,7 @@ pub(super) fn apply_checks(
     changed
 }
 
-fn values(checks: &[StandingCheck]) -> AchievementValues {
+pub(super) fn values(checks: &[StandingCheck]) -> AchievementValues {
     let claimed = checks
         .iter()
         .filter(|check| check.claimant().is_some())
@@ -1107,135 +1108,6 @@ pub(super) fn lost_reason(
         )
     };
     Ok(StoredReason::coded(code, reason))
-}
-
-async fn open_request(
-    write: &mut Write<'_>,
-    caller: &Caller,
-    goal: &space_goal::Model,
-    (checks, revision): (&[StandingCheck], i64),
-) -> Result<(), GoalError> {
-    let row = new_request(write, caller, goal, (checks, revision)).await?;
-    PersonRequestRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .insert_many(vec![row.clone().into_active_model()])
-        .await?;
-    let arrival = NewArrival::request(
-        row.space_id,
-        goal.owner_person_id,
-        row.id,
-        None,
-        row.created_at,
-    );
-    write.queue_arrival(row.tenant_id, arrival);
-    let refs = vec![object_refs("request", row.id, row.space_id)];
-    let metadata = request_event_metadata(&row, REQUEST_CREATED, false);
-    let operation = write
-        .current_operation()
-        .ok_or_else(|| anyhow::anyhow!("Missing goal operation"))?;
-    write.record_kind_metadata(
-        operation,
-        REQUEST_CREATED,
-        &caller.tenant_id,
-        (refs, metadata),
-    );
-    Ok(())
-}
-
-pub(super) async fn new_request(
-    write: &Write<'_>,
-    caller: &Caller,
-    goal: &space_goal::Model,
-    (checks, revision): (&[StandingCheck], i64),
-) -> Result<space_person_request::Model, GoalError> {
-    let space = goal.space_id.to_string();
-    let (number, link_token) = next_identifiers(write, &space).await?;
-    let values = values(checks);
-    let now = stored_time(write.now_millis()?)?;
-    let opening = AchievementRequestOpening::builder()
-        .id(primary_key())
-        .number(number)
-        .link_token(link_token)
-        .requested_by(require_stored_id(caller.person_id())?)
-        .requester_agent_id(caller.agent_id())
-        .created_at(now)
-        .build();
-    Ok(achievement_request_model(goal, &values, revision, opening))
-}
-
-#[derive(Clone, Debug, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
-struct AchievementRequestOpening {
-    id: Uuid,
-    number: i64,
-    link_token: String,
-    requested_by: Uuid,
-    requester_agent_id: Option<Uuid>,
-    created_at: DateTimeWithTimeZone,
-}
-
-fn achievement_request_model(
-    goal: &space_goal::Model,
-    values: &AchievementValues,
-    revision: i64,
-    opening: AchievementRequestOpening,
-) -> space_person_request::Model {
-    space_person_request::Model {
-        text_folded: String::new(),
-        id: opening.id,
-        tenant_id: goal.tenant_id,
-        space_id: Some(goal.space_id),
-        number: Some(opening.number),
-        link_token: opening.link_token,
-        requested_by: opening.requested_by,
-        requester_agent_id: opening.requester_agent_id,
-        operation: None,
-        arguments: None,
-        opened_for_join: false,
-        reverses_decision: None,
-        from_task_id: None,
-        open_task_id: None,
-        goal_id: Some(goal.id),
-        opened_by: None,
-        opened_at: None,
-        opening_id: None,
-        waits_on: Some(goal.owner_person_id),
-        status: "pending".into(),
-        kind: "achievement".into(),
-        cause: None,
-        reason: None,
-        reason_code: None,
-        reason_values: None,
-        decided_by: None,
-        decided_at: None,
-        created_at: opening.created_at,
-        target_version: revision,
-        blocking: false,
-        prompt: Some(values.label(None)),
-        why: None,
-        meanwhile: None,
-        if_no_answer_text: None,
-        if_no_answer_at: None,
-        options: None,
-        values: Some(json!(values)),
-        details: None,
-        decided_channel: None,
-        decided_device: None,
-        decided_tool: None,
-        decision_id: None,
-        resolution_decision: None,
-        resolution_option_id: None,
-        take_option_id: None,
-        take_ended_at: None,
-        resolution_text: None,
-        from_task_deleted: false,
-        picked_up_at: None,
-        reminded_at: None,
-        host_kind: None,
-        host_target: None,
-        host_target_kind: None,
-    }
 }
 
 async fn refresh(

@@ -19,6 +19,7 @@ pub use bearings::{
     GoalBearings, GoalDeadEnds, GoalDoneCondition, get_goal_bearings, get_goal_dead_ends,
     get_goal_done_condition,
 };
+pub use block::{GoalAnswer, GoalBlock, answer_goal, block_goal};
 pub(crate) use change::authorize_owner_repeat;
 pub use change::{change_goal, change_goal_gates};
 pub(crate) use confirm::authorize_decision_repeat;
@@ -43,7 +44,7 @@ pub(in crate::domain) use findings::{
 };
 pub use finish::{drop_goal, reopen_goal};
 pub use health_job::{CHANGE_GOAL_HEALTH_LEASE, ChangeGoalHealthJob, change_goal_health};
-pub(in crate::domain) use not_me::{not_me_goal, reopen_achievement};
+pub(in crate::domain) use not_me::not_me_goal;
 pub(in crate::domain) use not_me_proposal::not_me_goal_proposal;
 pub(in crate::domain) use plan::{
     current_plan_pursuer, current_plan_pursuers, left_out_drop_agent, not_in_plan_flag,
@@ -60,6 +61,7 @@ pub use pursuit::{
 pub(super) use pursuit::{end_departed_pursuits, named_agents};
 pub(in crate::domain) use pursuit::{refresh_if_reopened, refresh_reopened_many};
 pub use read::{get_goal, get_goal_by_id, list_goals, list_namespace_goals};
+pub(in crate::domain) use requests::reopen as reopen_goal_request;
 pub use rounds::{add_round, read_round};
 pub(super) use spend::{AMOUNT_PRECISION, SPEND_REPORT_COVERAGE};
 pub use spend::{RecordedSpendReport, SpendInput, add_spend_report, read_spend_report};
@@ -76,6 +78,7 @@ pub(in crate::domain) use plan::compute_diff;
 pub(in crate::domain) use read::summaries_with_updates;
 
 mod bearings;
+mod block;
 mod change;
 mod check_state;
 mod confirm;
@@ -96,6 +99,7 @@ mod proposal;
 mod propose;
 mod pursuit;
 mod read;
+mod requests;
 mod rounds;
 mod spend;
 mod spend_words;
@@ -1039,6 +1043,8 @@ pub struct GoalWaiting {
     pub waits_on: PersonRef,
     /// When this pursuit or wait began, in RFC 3339 UTC.
     pub since: ApiTime,
+    /// What the person needs to supply for a blocked goal; null for other kinds.
+    pub needs: Option<String>,
 }
 
 /// A request identity.
@@ -1593,6 +1599,8 @@ pub enum GoalError {
     #[error("{}", self.message().english())]
     NotFound,
     #[error("{}", .0.english())]
+    NotDecider(Message),
+    #[error("{}", .0.english())]
     NotJoined(Message),
     #[error("{}", .0.english())]
     NotPursuer(Message),
@@ -1707,6 +1715,7 @@ impl GoalError {
             | Self::Pursued(detail)
             | Self::RelayNotAllowed(detail)
             | Self::StepUpRelay { detail, .. }
+            | Self::NotDecider(detail)
             | Self::RequestDecided(detail)
             | Self::RequestStale(detail)
             | Self::RequestWithdrawn(detail)

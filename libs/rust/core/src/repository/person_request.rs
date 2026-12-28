@@ -11,7 +11,7 @@ use sea_orm::sea_query::{
 };
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
-    QueryFilter, QueryOrder, QuerySelect, QueryTrait, Set, UpdateMany,
+    QueryFilter, QueryOrder, QuerySelect, QueryTrait, RelationTrait, Set, UpdateMany,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -142,6 +142,69 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             .filter(Column::Kind.is_in(["question", "approval"]))
             .filter(held_void_scope())
             .order_by_desc(Column::Blocking)
+            .order_by_asc(Column::CreatedAt)
+            .order_by_asc(Column::Id);
+        let status = self.status(&query, now).await?;
+        query
+            .filter(status.eq("pending"))
+            .all(self.connection)
+            .await
+    }
+
+    pub async fn open_blocks(
+        &self,
+        goals: &[Uuid],
+        now: DateTime<Utc>,
+    ) -> Result<Vec<(Uuid, DateTime<chrono::FixedOffset>, String)>, DbErr> {
+        use crate::entity::{space_goal as goal, space_goal_terms as terms};
+        if goals.is_empty() {
+            return Ok(Vec::new());
+        }
+        let query = Entity::find()
+            .filter(Column::GoalId.is_in(goals.iter().copied()))
+            .filter(Column::Kind.eq("blocked_goal"));
+        let status = self.status(&query, now).await?;
+        query
+            .filter(status.eq("pending"))
+            .join(
+                sea_orm::JoinType::InnerJoin,
+                Entity::belongs_to(goal::Entity)
+                    .from(Column::GoalId)
+                    .to(goal::Column::Id)
+                    .into(),
+            )
+            .join(
+                sea_orm::JoinType::InnerJoin,
+                Entity::belongs_to(terms::Entity)
+                    .from(Column::GoalId)
+                    .to(terms::Column::GoalId)
+                    .on_condition(|_, _| {
+                        Expr::col((terms::Entity, terms::Column::Version))
+                            .equals((goal::Entity, goal::Column::TermsVersion))
+                            .into()
+                    })
+                    .into(),
+            )
+            .select_only()
+            .column(Column::GoalId)
+            .column(Column::CreatedAt)
+            .column_as(terms::Column::Cadence, "cadence")
+            .into_tuple()
+            .all(self.connection)
+            .await
+    }
+
+    pub async fn open_for_goals(
+        &self,
+        goals: &[Uuid],
+        now: DateTime<Utc>,
+    ) -> Result<Vec<Model>, DbErr> {
+        if goals.is_empty() {
+            return Ok(Vec::new());
+        }
+        let query = Entity::find()
+            .filter(Column::GoalId.is_in(goals.iter().copied()))
+            .filter(Column::FromTaskId.is_null())
             .order_by_asc(Column::CreatedAt)
             .order_by_asc(Column::Id);
         let status = self.status(&query, now).await?;
@@ -1349,7 +1412,7 @@ fn folded_request_text(model: &ActiveModel) -> String {
     let options = model.options.try_as_ref().and_then(Option::as_ref);
     let values = model.values.try_as_ref().and_then(Option::as_ref);
     match model.kind.try_as_ref().map(String::as_str) {
-        Some("question") => {
+        Some("question" | "blocked_goal") => {
             fields.extend(
                 [
                     &model.prompt,

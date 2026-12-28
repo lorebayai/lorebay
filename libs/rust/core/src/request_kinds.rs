@@ -21,6 +21,7 @@ pub const CORE_REQUEST_KINDS: &[&str] = &[
     "result",
     "goal_proposal",
     "achievement",
+    "blocked_goal",
 ];
 
 /// Callbacks run inside Core's decision transaction and may touch only the host's rows.

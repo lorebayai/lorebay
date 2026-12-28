@@ -703,6 +703,8 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::DeclineGoal => "DeclineGoal",
         WriteOperation::ProposeGoal => "ProposeGoal",
         WriteOperation::ConfirmGoal => "ConfirmGoal",
+        WriteOperation::AnswerGoal => "AnswerGoal",
+        WriteOperation::BlockGoal => "BlockGoal",
         WriteOperation::NotYetGoal => "NotYetGoal",
         WriteOperation::AddFinding => "AddFinding",
         WriteOperation::AddRound => "AddRound",
@@ -868,6 +870,14 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::ProposeGoal => Some(GOAL_PROPOSED),
         WriteOperation::ApproveGoal | WriteOperation::DeclineGoal => None,
         WriteOperation::ConfirmGoal => Some(GOAL_ACHIEVED),
+        WriteOperation::AnswerGoal => Some(EventKind {
+            name: "goal.unblocked",
+            version: 1,
+        }),
+        WriteOperation::BlockGoal => Some(EventKind {
+            name: "goal.blocked",
+            version: 1,
+        }),
         WriteOperation::NotYetGoal => Some(GOAL_NOT_YET),
         WriteOperation::AddFinding => Some(FINDING_ADDED),
         WriteOperation::AddRound => Some(ROUND_ADDED),
@@ -1128,6 +1138,8 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::DeclineGoal
         | WriteOperation::ProposeGoal
         | WriteOperation::ConfirmGoal
+        | WriteOperation::AnswerGoal
+        | WriteOperation::BlockGoal
         | WriteOperation::NotYetGoal
         | WriteOperation::AddFinding
         | WriteOperation::AddRound

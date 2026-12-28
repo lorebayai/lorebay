@@ -72,6 +72,8 @@ pub(crate) enum ToolName {
     ListTasks,
     NotMeKnowledge,
     NotMeRequest,
+    AnswerGoal,
+    BlockGoal,
     NotYetGoal,
     OfferTask,
     ProposeGoal,
@@ -120,6 +122,8 @@ impl ToolName {
             Self::DeclineTask => "decline_task",
             Self::DeclineKnowledge => "decline_knowledge",
             Self::NotMeRequest => "not_me_request",
+            Self::AnswerGoal => "answer_goal",
+            Self::BlockGoal => "block_goal",
             Self::NotYetGoal => "not_yet_goal",
             Self::OfferTask => "offer_task",
             Self::FinishTask => "finish_task",
@@ -209,6 +213,8 @@ pub(crate) fn tool_target(
         | ToolName::GetGoalDoneCondition
         | ToolName::GetGoal
         | ToolName::JoinGoal
+        | ToolName::AnswerGoal
+        | ToolName::BlockGoal
         | ToolName::NotYetGoal
         | ToolName::PursueGoal
         | ToolName::ReleaseGoal
