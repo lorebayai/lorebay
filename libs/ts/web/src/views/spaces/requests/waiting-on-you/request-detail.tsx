@@ -69,11 +69,12 @@ import {
   type KnowledgeReviewActions,
 } from "./review-evidence";
 import { knowledgeChangeReadKey, requestReadKey } from "../read-first-keys";
+import { useHeldRequest } from "../use-held";
 import { usePressHold } from "../use-press-hold";
 import css from "./request-detail.module.css";
 
 export function RequestDetail({
-  request,
+  request: latestRequest,
   shortcuts,
   answerScope,
   actor,
@@ -169,6 +170,7 @@ export function RequestDetail({
   readOnlyHint?: string;
 }) {
   const t = useTranslations();
+  const { request, revised } = useHeldRequest(latestRequest);
   const ownAnswer = {
     id: "own",
     label: t("web.requests.inlineDecision.writeOwnAnswer"),
@@ -696,6 +698,7 @@ export function RequestDetail({
           phone={phone}
           knowledge={waiting && !actionOverride ? knowledgeReview : undefined}
           knowledgeSuspended={actionsSuspended}
+          revised={revised}
           declineDrafts={declineDrafts}
           headShown
           sheet={{ why }}

@@ -73,6 +73,7 @@ import { declineKnowledge, emptyReason, ReasonForm } from "./decision-reason";
 import { keepTogether } from "../../space-words";
 import { markedRevision, textChange } from "./marked-difference";
 import { proposalReadKey } from "../read-first-keys";
+import type { useHeldRequest } from "../use-held";
 import { usePressHold } from "../use-press-hold";
 import decisionCss from "./decision-view.module.css";
 import css from "./review-evidence.module.css";
@@ -831,7 +832,8 @@ export function KnowledgeProposal({
   decline,
   canDecline = false,
   takeBack,
-  suspended,
+  suspended: paused,
+  revised,
   declineDrafts,
   around,
   sheet,
@@ -854,10 +856,13 @@ export function KnowledgeProposal({
   canDecline?: boolean;
   takeBack?: ReturnType<NonNullable<KnowledgeReviewActions["takeBack"]>>;
   suspended?: boolean;
+  /** Set while a newer text waits for `show`; no `at` when the entry changed, not the proposer. */
+  revised?: { at?: string | null; show: () => void };
   declineDrafts?: KnowledgeDeclineDrafts;
 }) {
   const t = useTranslations();
   const format = useFormats();
+  const suspended = paused || Boolean(revised);
   const [declining, setDeclining] = useState(false);
   const [localDraft, setLocalDraft] = useState<ReasonFieldValue>(emptyReason);
   const declineDraft =
@@ -971,6 +976,35 @@ export function KnowledgeProposal({
     t.rich("web.requestReview.evidence.revisedAt", {
       when: () => <RelativeTime dateTime={revisedAt} />,
     });
+  const revisedNotice = revised && (
+    <Notice
+      className={css.revised}
+      tone="warning"
+      role="status"
+      action={{
+        label: t("web.requestReview.evidence.showNewVersion"),
+        onClick: () => {
+          const heading = paneHeading();
+          revised.show();
+          requestAnimationFrame(() => heading?.focus());
+        },
+      }}
+    >
+      {revised.at
+        ? t.rich("web.requestReview.evidence.revisedSince", {
+            name: () => (
+              <bdi>
+                {proposer.kind === "lorebay" ? t("brand") : proposer.name}
+              </bdi>
+            ),
+            when: () =>
+              revised.at && (
+                <RelativeTime dateTime={revised.at} variant="sentence" />
+              ),
+          })
+        : t("web.requestReview.evidence.entryChanged")}
+    </Notice>
+  );
   const evidence = (
     <div className={sheet ? css.sheetBody : css.body}>
       <ChangeToDecide
@@ -1153,6 +1187,7 @@ export function KnowledgeProposal({
         )}
         <TextEnd textKey={readKey} />
       </ChangeToDecide>
+      {revisedNotice}
       {declining && declines ? (
         <div inert={suspended}>
           <ReasonForm
@@ -1689,6 +1724,7 @@ export function SelectedReview({
   phone,
   knowledge,
   knowledgeSuspended,
+  revised,
   declineDrafts,
   headShown,
   sheet,
@@ -1698,6 +1734,7 @@ export function SelectedReview({
   phone: boolean;
   knowledge?: KnowledgeReviewActions;
   knowledgeSuspended?: boolean;
+  revised?: ReturnType<typeof useHeldRequest>["revised"];
   declineDrafts?: KnowledgeDeclineDrafts;
   /** The pane above already gives the request's space, asker, question and why. */
   headShown?: boolean;
@@ -1758,6 +1795,7 @@ export function SelectedReview({
           decidable={decidable}
           decline={knowledge?.decline(proposal.id)}
           takeBack={knowledge?.takeBack?.(proposal.id)}
+          revised={revised?.(proposal)}
           suspended={knowledgeSuspended}
           declineDrafts={declineDrafts}
         />

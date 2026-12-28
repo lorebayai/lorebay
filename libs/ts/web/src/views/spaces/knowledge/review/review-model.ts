@@ -68,6 +68,7 @@ export interface ReviewChange {
   /** Populated when an individual change inside an active batch was withdrawn. */
   withdrawn?: ProposalWithdrawal;
   revision?: string;
+  revisedAt?: string;
   stepUp?: { href?: string };
   /** This server offers no way to approve the change. */
   unapprovable?: boolean;

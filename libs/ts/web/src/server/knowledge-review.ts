@@ -842,6 +842,7 @@ export async function readKnowledgeReviewData({
             }
           : {}),
         revision: String(item.revision),
+        ...(item.revised_at ? { revisedAt: item.revised_at } : {}),
         ...(rights(item).mayTakeBack ? { mayTakeBack: true } : {}),
         ...(item.rule_change
           ? stepUpReleased && req.short_link

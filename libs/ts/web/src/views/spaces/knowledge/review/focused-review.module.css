@@ -348,6 +348,10 @@
   );
 }
 
+.held {
+  margin-block-end: var(--space-sm);
+}
+
 .review[data-phone] .paneBody:not([data-pinned]) {
   padding-block-end: max(var(--space-md), env(safe-area-inset-bottom));
 }

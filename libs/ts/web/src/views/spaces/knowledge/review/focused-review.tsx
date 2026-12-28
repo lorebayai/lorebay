@@ -31,6 +31,8 @@ import {
 import { Link } from "@lorebay/ui/link";
 import { MarkdownView } from "@lorebay/ui/markdown-view";
 import { LtrValue } from "@lorebay/ui/ltr-value";
+import { Notice } from "@lorebay/ui/notice";
+import { RelativeTime } from "@lorebay/ui/relative-time";
 import { OutcomeLine, type WriteOutcome } from "@lorebay/ui/outcome-line";
 import { ProvenanceLine } from "@lorebay/ui/provenance-line";
 import {
@@ -52,6 +54,7 @@ import {
   type Ref,
 } from "react";
 import { isReleased } from "../../../../capabilities";
+import { useHeld } from "../../requests/use-held";
 import { FrameWebBase } from "../../../../shell/app-frame";
 import {
   allowedRouteHref,
@@ -211,7 +214,7 @@ function ChangeRowLabel({
 }
 
 export function FocusedReview({
-  proposal,
+  proposal: latestProposal,
   decisions: allDecisions,
   opening,
   context,
@@ -263,6 +266,34 @@ export function FocusedReview({
 }) {
   const t = useTranslations();
   const format = useFormats();
+  const revisionsOf = (of: Proposal) => of.changes.map(changeRevision).join();
+  // A change rewritten because its entry changed keeps its revision.
+  const texts = (of: Proposal) =>
+    JSON.stringify(
+      of.changes.map((change) => [
+        changeRevision(change),
+        change.summary,
+        change.before,
+        change.after,
+      ]),
+    );
+  const revisedSince = latestProposal.changes
+    .map((change) => change.revisedAt)
+    .sort()
+    .at(-1);
+  // A revised change stays as it was read until its reader asks for the new one.
+  const {
+    shown: proposal,
+    held,
+    show,
+  } = useHeld(
+    latestProposal,
+    (drawn) =>
+      drawn.id === latestProposal.id &&
+      latestProposal.condition !== "decided" &&
+      !latestProposal.erasure &&
+      texts(drawn) !== texts(latestProposal),
+  );
   const inheritedBase = useContext(FrameWebBase);
   const base = context.webBase ?? inheritedBase;
   const { navigation } = context;
@@ -465,6 +496,7 @@ export function FocusedReview({
   const hasPendingUnapprovable = pending.some((change) => change.unapprovable);
   const approvable = changes.some((change) => !change.unapprovable);
   const batchReady =
+    !held &&
     !ownParty &&
     !viewer &&
     !reversalBlocked &&
@@ -554,7 +586,7 @@ export function FocusedReview({
       batchReady,
       pending,
       approvalAllowed: !ownParty && !reversalBlocked,
-      decisionAllowed: !writesClosed && !viewer && !decidedElsewhere,
+      decisionAllowed: !held && !writesClosed && !viewer && !decidedElsewhere,
     };
     if (lostViewed) onViewedChange?.([...seen.keys()]);
   });
@@ -728,6 +760,11 @@ export function FocusedReview({
     };
   }
 
+  function showNewVersion() {
+    settleFocus.current = commentsSheet ? "sheet" : "heading";
+    show();
+  }
+
   function submitBatch() {
     const active = latest.current;
     if (
@@ -760,6 +797,7 @@ export function FocusedReview({
   }
 
   const actions = {
+    held,
     decisions,
     phone,
     single,
@@ -865,8 +903,27 @@ export function FocusedReview({
       pending.length === 0 &&
       stale.length === 0 &&
       completedAction;
-    const pinned = (foot || completed) && (
+    const pinned = (held || foot || completed) && (
       <>
+        {held && (
+          <Notice className={css.held} tone="warning" role="status">
+            {revisionsOf(proposal) === revisionsOf(latestProposal)
+              ? t("web.knowledgeReview.focusedReview.entryChanged")
+              : t.rich("web.knowledgeReview.focusedReview.revisedSince", {
+                  name: () => <bdi>{latestProposal.agent}</bdi>,
+                  when: () =>
+                    revisedSince && (
+                      <RelativeTime
+                        dateTime={revisedSince}
+                        variant="sentence"
+                      />
+                    ),
+                })}{" "}
+            <Link render={<button type="button" />} onClick={showNewVersion}>
+              {t("web.knowledgeReview.focusedReview.showNewVersion")}
+            </Link>
+          </Notice>
+        )}
         {foot}
         {completed}
       </>
@@ -1273,6 +1330,7 @@ export function FocusedReview({
             textKey={changeKeys[first.id]}
             size={actionSize}
             variant="primary"
+            disabled={held}
             onClick={() => {
               if (!isTextRead(changeKeys[first.id])) return;
               if (rule) openStepUp(first);
@@ -1303,6 +1361,7 @@ export function FocusedReview({
         )}
         <Button
           size={actionSize}
+          disabled={held}
           onClick={() => {
             finish(first, { kind: "declined" });
           }}
@@ -1360,7 +1419,7 @@ export function FocusedReview({
           textKey={confirmKey}
           size={actionSize}
           variant="primary"
-          disabled={!impact || Boolean(impact.restriction)}
+          disabled={held || !impact || Boolean(impact.restriction)}
           data-agent-confirm={`${operation}-rule`}
           onClick={() => {
             if (!impact || impact.restriction || !isTextRead(confirmKey))
@@ -1431,7 +1490,14 @@ export function FocusedReview({
 
   const notices = (
     <>
-      {proposal.condition === "revised" && (
+      {!held && revisedSince && pending.length > 0 && (
+        <p className={css.outcome}>
+          {t.rich("web.knowledgeReview.focusedReview.revisedAt", {
+            when: () => <RelativeTime dateTime={revisedSince} />,
+          })}
+        </p>
+      )}
+      {!held && proposal.condition === "revised" && (
         <p className={css.outcome} role="status">
           {t("web.knowledgeReview.focusedReview.revisedNotice", {
             approvable: approvable ? "yes" : "no",
@@ -1684,7 +1750,7 @@ export function FocusedReview({
                     needsRest={Boolean(firstUnread)}
                     variant="primary"
                     size="touch"
-                    disabled={!firstUnread && !batchReady}
+                    disabled={held || (!firstUnread && !batchReady)}
                     onShowRest={() => {
                       if (firstUnread) revealChange(firstUnread.id);
                     }}
@@ -1852,7 +1918,7 @@ export function FocusedReview({
           }
           nextChange={nextChange}
           onReviewReady={() => focusReady.current?.focus()}
-          approveRemaining={submitBatch}
+          approveRemaining={held ? undefined : submitBatch}
           actionSize="lg"
           canApprove={!hasPendingRule}
           canReviewMore={hasPendingRule}
