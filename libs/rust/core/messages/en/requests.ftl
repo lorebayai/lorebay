@@ -20,6 +20,8 @@ core-access-role-not-allowed-own-proposal = You proposed this, so an owner or ad
 core-access-role-not-allowed-own-proposal-agent = Your agent proposed this, so an owner or admin approves it
 core-caller-browser-only-request-click = Only a click in your browser approves { $request }: { $link }.
 core-caller-browser-only-request-click-refused = Only a click in your browser approves { $request }: { $link }. Nothing was approved.
+request-taken-back-click = { $person } took this answer back. Only { $person } can decide it now, in the browser at { $link }. Give { $person } the link; a yes in chat doesn't count.
+request-taken-back-click-no-page = { $person } took this answer back. Only { $person } can decide it now, in the browser. A yes in chat doesn't count.
 core-server-feature-unsupported-approval-page = Nothing was asked. A person approves only on the web, and this Lorebay server shows no page for it. Don't do it on a yes in chat. Tell { $person } that whoever runs this server has to turn on its web pages first.
 core-server-feature-unsupported-rule-step-up = Rule changes can't be approved here yet. You can still decline this one.
 core-offer-question = Will you take { $task }?
@@ -42,7 +44,7 @@ core-validation-failed-batch-filter = Expected a request key or ID.
 core-validation-failed-blank-field = { $field } must contain text without NUL bytes.
 core-validation-failed-control-operation = Ask for change_space, rotate_join_code, add_member, change_member, remove_member, leave_space or archive_space here.
 core-validation-failed-decision-id = Provide a decision UUID.
-core-validation-failed-decline-text = Provide text of 1 to { $max } characters without NUL bytes.
+core-validation-failed-decline-text = Provide nonempty text without NUL bytes.
 core-validation-failed-distinct-options = Option labels must be distinct.
 core-validation-failed-duplicate-of = Name a live published entry in this space.
 core-validation-failed-either-part = { $first } or { $second }
@@ -78,6 +80,7 @@ core-validation-failed-pick-held = This Question already has a held pick.
 core-validation-failed-pick-option = A held pick requires an option.
 core-validation-failed-preview-only = A { $kind ->
     [goal] goal confirmation
+    [offer] task offer
    *[verdict] verdict
 } cannot be held or undone; confirm its preview to take it back.
 core-validation-failed-proposal-grouping = Expected 'batch' or 'folder'.
@@ -102,6 +105,7 @@ core-validation-failed-withdraw-result = Result requests cannot be withdrawn.
 knowledge-proposal-out-of-date = Needs redoing · the entry changed since.
     .title = Proposal out of date
 knowledge-proposal-out-of-date-version = Needs redoing · the entry changed since (written for version { $version }).
+knowledge-proposal-revise-needs-content = Read version { $version } of the entry first, then revise this proposal with content.
 knowledge-proposal-stale = Entry was removed.
     .title = Proposal stale
 person-request-not-found = Request not found
@@ -166,6 +170,8 @@ request-not-decider-waits-unnamed = This request waits on its decider; its decid
 request-preview-changed = What taking back the { $noun } does changed; read the new preview, then confirm.
     .title = Preview changed
 request-archive-prompt = Archive this space
+request-archive-label-effect = What happens
+request-archive-effect = Archiving makes this space read-only and removes it from the space switcher. An Owner can restore it. Restoring keeps canceled tasks canceled, withdrawn requests withdrawn, and agents disconnected.
 request-archive-label-agents = Agents to disconnect
 request-archive-label-tasks = Tasks to cancel
 request-archive-label-planned = Planned tasks to return
@@ -190,6 +196,7 @@ request-take-back-activates-goal = Makes { $goal } active again with its checks 
 request-take-back-and-removes = { $preview }; the Proposal removes the entry
 request-take-back-decision-id = Decision { $id }
 request-take-back-keeps-attempt = Keeps the next attempt on { $task } ({ $state })
+request-take-back-keeps-claim = Keeps the claim on { $task } ({ $state })
 request-take-back-keeps-goal = Keeps { $goal } { $state ->
     [proposed] proposed
     [active] active
@@ -208,6 +215,7 @@ request-take-back-removed = { $name } was removed since; takes back v{ $version 
 request-take-back-removes = Removes { $name } and reopens { $asker }'s change
 request-take-back-reopens = Reopens { $request } waiting on { $person }
 request-take-back-reopens-owner = Reopens { $request } waiting on its owner
+request-take-back-releases-offer = Releases { $task }, so others can claim it
 request-take-back-restores = Restores v{ $version } of { $name } and reopens { $asker }'s change
 request-take-back-returns-agent = Returns { $agent } to { $goal }
 request-take-back-returns-pursuer = Returns the pursuing agent to { $goal }
@@ -216,6 +224,7 @@ request-take-back-reverses-withdrawn = Keeps v{ $latest } of { $name } and opens
 request-take-back-stale-state = Marks { $request } stale, since { $task } is { $state }
 request-take-back-stale-version = Marks { $request } stale, since { $task } is at v{ $version }
 request-take-back-unreviews = Makes { $task }'s v{ $version } unreviewed again
+request-take-back-withdraws-offer = Withdraws { $request } instead of reopening it; the offer can no longer be taken or declined
 # What names a request that has no key, inside another sentence.
 request-unnamed = { $place ->
     [this] this request

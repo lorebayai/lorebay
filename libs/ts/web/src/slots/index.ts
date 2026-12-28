@@ -52,9 +52,9 @@ export interface AddPeopleForm {
   readonly spaceRole: string;
   readonly availableRoles: readonly string[];
   readonly phone: boolean;
-  /** Selects by ID once listed and shows one sentence beside Add. Editing clears both.
+  /** Selects by ID, and optional role capped to what the picker allows, once listed and shows one sentence beside Add. Editing clears them.
    * This callback applies only to the revision of trimmed `text` that supplied it. */
-  readonly pick: (personId: string, note?: string) => void;
+  readonly pick: (personId: string, note?: string, role?: string) => void;
   readonly close: () => void;
 }
 

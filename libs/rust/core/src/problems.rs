@@ -720,6 +720,7 @@ impl crate::GoalError {
                 problem.preview = Some(lines.collect());
                 problem
             }
+            Self::File(_) => return None,
             Self::Validation { field, detail } => lorebay_http::validation_failed(vec![
                 InvalidField::builder()
                     .field(field.clone())
@@ -768,6 +769,7 @@ impl crate::GoalError {
                 ("goal.check_changed", 409, "Check changed")
             }
             Self::DeciderNotAllowed(_) => ("goal.decider_not_allowed", 409, "Decider not allowed"),
+            Self::NeedsClick(_) => ("caller.browser_only", 403, "Browser required"),
             Self::NotJoined(_) => ("goal.not_joined", 409, "Not joined"),
             Self::NotReady(_) => ("goal.not_ready", 409, "Goal not ready"),
             Self::RequestDecided(_) => ("request.already_decided", 409, "Already decided"),

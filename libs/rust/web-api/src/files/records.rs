@@ -111,6 +111,10 @@ pub(crate) struct SpaceFileResponse {
     link: Option<LinkRecordResponse>,
     created_at: ApiTime,
     completed_at: ApiTime,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    restored_from: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    restored_from_version: Option<u64>,
 }
 
 impl TryFrom<SpaceFileSummary> for SpaceFileResponse {
@@ -141,6 +145,8 @@ impl TryFrom<SpaceFileSummary> for SpaceFileResponse {
             link: file.file.link.map(TryInto::try_into).transpose()?,
             created_at: api_time(file.file.created_at)?,
             completed_at: api_time(file.file.completed_at)?,
+            restored_from: file.file.restored_from,
+            restored_from_version: file.file.restored_from_version,
         })
     }
 }
@@ -175,7 +181,7 @@ pub(crate) struct LiveFileDetailResponse {
     #[schema(required = true)]
     task: Option<FileTaskResponse>,
     #[schema(required = true)]
-    attached_to: Option<serde_json::Value>,
+    attached_to: Option<lorebay_core::FileAttachment>,
     versions: Vec<FileVersionResponse>,
     #[serde(skip_serializing_if = "Option::is_none")]
     hidden_runs: Option<u64>,
@@ -184,13 +190,13 @@ pub(crate) struct LiveFileDetailResponse {
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
-struct FileVersionActorResponse {
+pub(super) struct FileVersionActorResponse {
     id: String,
     name: String,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
-struct FileVersionVendorResponse {
+pub(super) struct FileVersionVendorResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     code: Option<String>,
     name: String,
@@ -200,7 +206,7 @@ struct FileVersionVendorResponse {
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
-enum FileVersionAuthorResponse {
+pub(super) enum FileVersionAuthorResponse {
     Agent {
         id: String,
         name: String,
@@ -243,7 +249,7 @@ impl From<FileVersionAuthor> for FileVersionAuthorResponse {
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
 #[serde(untagged)]
-enum FileVersionResponse {
+pub(super) enum FileVersionResponse {
     Erased(ErasedVersionResponse),
     Live {
         id: String,
@@ -254,6 +260,10 @@ enum FileVersionResponse {
         hash: String,
         scanned: bool,
         state: ApiFileVersionState,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        restored_from: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        restored_from_version: Option<u64>,
     },
 }
 
@@ -277,6 +287,8 @@ impl TryFrom<FileVersion> for FileVersionResponse {
                 hash,
                 scanned,
                 state,
+                restored_from,
+                restored_from_version,
             } => Ok(Self::Live {
                 id,
                 number,
@@ -285,6 +297,8 @@ impl TryFrom<FileVersion> for FileVersionResponse {
                 hash,
                 scanned,
                 state: state.into(),
+                restored_from,
+                restored_from_version,
                 author: Box::new(author.into()),
             }),
         }

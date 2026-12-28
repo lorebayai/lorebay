@@ -389,12 +389,7 @@ async fn add_approval_details(
     else {
         return Ok(());
     };
-    let party = if caller.is_agent() {
-        is_asking_agent(caller, &row)
-    } else {
-        decider || row.requested_by.to_string() == caller.person_id()
-    };
-    if !party {
+    if !is_party(caller, &row) {
         return Ok(());
     }
     if let Some(control) = control_operations::of(state.settings(), &row)? {
@@ -447,6 +442,31 @@ pub(super) async fn add_control_details(
             .await?;
     }
     Ok(())
+}
+
+/// The asking agent, or a person the request is asked for or waits on.
+pub(super) fn is_party(caller: &Caller, row: &person_request::Model) -> bool {
+    if caller.is_agent() {
+        return is_asking_agent(caller, row);
+    }
+    stored_id(caller.person_id()).is_some_and(|person| person_is_party(person, row))
+}
+
+pub(super) fn person_is_party(person: Uuid, row: &person_request::Model) -> bool {
+    row.requested_by == person || row.waits_on == Some(person)
+}
+
+/// A private change's decision and withdrawal words go to its parties alone, on every read.
+pub(super) fn withhold_change_words(row: &mut person_request::Model, party: bool) {
+    if party || row.details.is_none() {
+        return;
+    }
+    row.resolution_text = None;
+    (row.reason, row.reason_code, row.reason_values) = (None, None, None);
+    // A server's withdrawal without its words would read as the asker's own, so it names no one.
+    if row.cause.take().is_some() {
+        row.decided_by = None;
+    }
 }
 
 /// An unnamed agent asked nothing, though a person's request names no agent either.
@@ -675,11 +695,12 @@ fn clean_proposal(
     caller: &Caller,
     sanitizer: &mut TextSanitizer,
     location: &str,
+    title_limit: usize,
 ) -> Result<PersonRequestContent, PersonRequestError> {
     Ok(match content {
         PersonRequestContent::Create { entry, rationale } => PersonRequestContent::Create {
             entry: clean_new_entry(entry, sanitizer, location)?,
-            rationale: clean_rationale(caller, rationale, sanitizer, location)?,
+            rationale: clean_rationale(caller, rationale, sanitizer, location, title_limit)?,
         },
         PersonRequestContent::Change {
             target,
@@ -688,11 +709,11 @@ fn clean_proposal(
         } => PersonRequestContent::Change {
             target,
             changes: clean_changes(changes, sanitizer, location)?,
-            rationale: clean_rationale(caller, rationale, sanitizer, location)?,
+            rationale: clean_rationale(caller, rationale, sanitizer, location, title_limit)?,
         },
         PersonRequestContent::Delete { target, rationale } => PersonRequestContent::Delete {
             target,
-            rationale: clean_rationale(caller, rationale, sanitizer, location)?,
+            rationale: clean_rationale(caller, rationale, sanitizer, location, title_limit)?,
         },
     })
 }
@@ -947,7 +968,15 @@ async fn prepare_batch(
     let location = format!("{}'s proposal", format_key(KeyKind::Request, number));
     let contents = contents
         .into_iter()
-        .map(|content| clean_proposal(content, caller, &mut sanitizer, &location))
+        .map(|content| {
+            clean_proposal(
+                content,
+                caller,
+                &mut sanitizer,
+                &location,
+                write.state().settings().core.texts.title,
+            )
+        })
         .collect::<Result<Vec<_>, PersonRequestError>>()?;
     let mut rule_change = false;
     // Creates reserve their K-key and expose each reserved path to the next item.
@@ -1051,7 +1080,8 @@ pub(super) fn decided(
     if details.status == PersonRequestStatus::Pending {
         return (None, None);
     }
-    (decider, row.decided_at.map(wire_time))
+    let withheld = row.cause.is_some() && details.cause.is_none();
+    (decider.filter(|_| !withheld), row.decided_at.map(wire_time))
 }
 
 async fn submission_space(
@@ -1131,6 +1161,7 @@ pub(super) fn new_parent(
         resolution_decision: None,
         resolution_option_id: None,
         take_option_id: None,
+        take_ended_at: None,
         resolution_text: None,
         from_task_deleted: false,
         picked_up_at: None,

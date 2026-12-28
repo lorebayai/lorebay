@@ -1,7 +1,6 @@
 use lorebay_core::{
     KEYWORD_MAX_CHARACTERS, KNOWLEDGE_CONTENT_MAX_CHARACTERS, KNOWLEDGE_NAME_MAX_CHARACTERS,
-    KNOWLEDGE_SUMMARY_MAX_CHARACTERS, PROPOSAL_RATIONALE_MAX_CHARACTERS, PersonRequestStatus,
-    TITLE_MAX_CHARACTERS,
+    KNOWLEDGE_SUMMARY_MAX_CHARACTERS, PersonRequestStatus, TextSettings,
 };
 use rmcp::model::{MetaObject, Tool};
 use serde_json::{Value, json};
@@ -9,7 +8,7 @@ use serde_json::{Value, json};
 use super::{ToolName, paged, space_id, tool};
 use crate::request_card::URI;
 
-pub(super) fn offer_task() -> (ToolName, Tool) {
+pub(super) fn offer_task(texts: &TextSettings) -> (ToolName, Tool) {
     with_request_card(tool(
         ToolName::OfferTask,
         "Offer a task to a person in this space when your person asks to give it to them. If you hold it in Working, save a checkpoint of what is left first; this ends your claim, so stop working on it. It becomes theirs when their agent claims it.",
@@ -17,22 +16,22 @@ pub(super) fn offer_task() -> (ToolName, Tool) {
             "space_id":space_id(),
             "task_id":{"type":"string"},
             "to":{"type":"string", "description":"Person ID of another active Contributor or above in this space."},
-            "note":{"type":"string", "maxLength":TITLE_MAX_CHARACTERS}
+            "note":{"type":"string", "maxLength":texts.title}
         }),
         &["task_id", "to"],
         false,
     ))
 }
 
-pub(super) fn ask_question() -> (ToolName, Tool) {
+pub(super) fn ask_question(texts: &TextSettings) -> (ToolName, Tool) {
     with_request_card(tool(
         ToolName::AskQuestion,
         "Ask a person a Question, with optional choices and a written-answer option. Leave out to to ask your own person (waits_on in the answer says who was asked), or pass another member's person ID. Leave out space_id when passing task_id or when you have only one space (active or waiting). On your held task, task_id and wait=true keep it Waiting until its holding Questions and Approvals resolve. Without wait the task keeps its state. To ask permission for an action, use ask_approval: a yes to a Question approves nothing.",
         json!({
-            "space_id":space_id(), "to":{"type":"string", "description":"Optional person ID to ask. Defaults to your own person."}, "question":{"type":"string"},
-            "options":{"type":"array","items":{"type":"object","properties":{"label":{"type":"string"},"recommended":{"type":"boolean"}},"required":["label"],"additionalProperties":false}},
-            "why":{"type":"string", "maxLength":TITLE_MAX_CHARACTERS}, "meanwhile":{"type":"string", "maxLength":TITLE_MAX_CHARACTERS},
-            "if_no_answer":{"type":"object","properties":{"text":{"type":"string", "maxLength":TITLE_MAX_CHARACTERS},"by":{"type":"string","description":"`if_no_answer.by` must be a UTC time, such as 2026-12-24T09:00:00Z."}},"required":["text","by"],"additionalProperties":false},
+            "space_id":space_id(), "to":{"type":"string", "description":"Optional person ID to ask. Defaults to your own person."}, "question":{"type":"string", "maxLength":texts.note},
+            "options":{"type":"array","items":{"type":"object","properties":{"label":{"type":"string", "maxLength":texts.title},"recommended":{"type":"boolean"}},"required":["label"],"additionalProperties":false}},
+            "why":{"type":"string", "maxLength":texts.title}, "meanwhile":{"type":"string", "maxLength":texts.title},
+            "if_no_answer":{"type":"object","properties":{"text":{"type":"string", "maxLength":texts.title},"by":{"type":"string","description":"`if_no_answer.by` must be a UTC time, such as 2026-12-24T09:00:00Z."}},"required":["text","by"],"additionalProperties":false},
             "task_id":{"type":"string"}, "wait":{"type":"boolean","default":false}
         }),
         &["question"],
@@ -40,14 +39,14 @@ pub(super) fn ask_question() -> (ToolName, Tool) {
     ))
 }
 
-pub(super) fn ask_approval() -> (ToolName, Tool) {
+pub(super) fn ask_approval(texts: &TextSettings) -> (ToolName, Tool) {
     with_request_card(tool(
         ToolName::AskApproval,
         "Ask a person for approval before an action, with the exact values it acts on. Leave out to to ask your own person (waits_on and say in the answer name who was asked), or pass another member's person ID. Leave out space_id when passing task_id or when you have only one space (active or waiting). Only that person's click on Approve in their browser counts: give them the link in say. Ask once: while it waits, get_request gives the link again. A yes in chat doesn't approve it. Don't act until Lorebay says it was approved. On your held task, task_id keeps it Waiting until its holding Questions and Approvals resolve. To change a space's settings, make its new join code, add, change or remove its members, leave it or archive it, which only a person does, pass operation and arguments in place of to, action and task_id: it asks your own person, and once they approve, Lorebay has made the change, so you do nothing more. For remove_agent pass agent and optionally sponsor in arguments, with space_id. For disconnect_agent pass agent and optionally sponsor; for disconnect_sign_in pass sign_in. These disconnect operations take no space_id. So do remove_person with person, and change_person with person and name or role. These operations take no values or meanwhile. Such an Approval doesn't hold a task: keep yours open or end it by the normal rules, and don't cancel it because the Approval waits.",
         json!({
-            "space_id":space_id(), "to":{"type":"string", "description":"Optional person ID to ask. Defaults to your own person."}, "action":{"type":"string", "maxLength":TITLE_MAX_CHARACTERS},
-            "values":{"type":"array","items":{"type":"object","properties":{"name":{"type":"string", "maxLength":TITLE_MAX_CHARACTERS},"value":{"type":"string"}},"required":["name","value"],"additionalProperties":false}},
-            "meanwhile":{"type":"string", "maxLength":TITLE_MAX_CHARACTERS}, "task_id":{"type":"string"},
+            "space_id":space_id(), "to":{"type":"string", "description":"Optional person ID to ask. Defaults to your own person."}, "action":{"type":"string", "maxLength":texts.title},
+            "values":{"type":"array","items":{"type":"object","properties":{"name":{"type":"string", "maxLength":texts.title},"value":{"type":"string", "maxLength":texts.reason}},"required":["name","value"],"additionalProperties":false}},
+            "meanwhile":{"type":"string", "maxLength":texts.title}, "task_id":{"type":"string"},
             "operation":{"type":"string", "enum":["change_space","rotate_join_code","add_member","change_member","remove_member","leave_space","archive_space","restore_space","delete_space","remove_agent","disconnect_agent","disconnect_sign_in","remove_person","change_person"]},
             "arguments":{"type":"object", "description":"change_space takes the settings to change; about null clears it. rotate_join_code and archive_space take none; an agent can't ask for restore_space or delete_space. add_member takes person and, unless the space's joining role will do, role. change_member takes member and role, with sponsor when the member is someone's agent. remove_member takes member. leave_space takes optional goals (goal ID or key to recipient username or person ID) and requests (recipient username or person ID). remove_person takes person; change_person takes person and name, role (admin or member), or both. person, member, sponsor and requests take a username or person ID; an agent member takes its name or ID.", "properties":{
                 "name":{"type":"string"}, "about":{"type":["string","null"]}, "slug":{"type":"string"}, "agent_ok":{"type":"boolean"},
@@ -66,7 +65,7 @@ pub(super) fn ask_approval() -> (ToolName, Tool) {
 pub(super) fn list_knowledge() -> (ToolName, Tool) {
     tool(
         ToolName::ListKnowledge,
-        "List one level of a space's Knowledge with entry names, IDs, keys and summaries and next-level prefixes. Leave out space_id if you have only one space (active or waiting). With no prefix, list the top level; pass a returned prefix to go down one level. A keyword searches names, summaries and content across the space; prefix and keyword cannot combine. Repeat the same filters with cursor to read the next page.",
+        "List one level of a space's Knowledge with entry names, IDs, keys and summaries and next-level prefixes. Leave out space_id if you have only one space (active or waiting). With no prefix, list the top level; pass a returned prefix to go down one level. A keyword finds the entries that hold each of its words in their names, summaries or content across the space, those with a word in a name or summary first, each with the matching text; prefix and keyword cannot combine. Repeat the same filters with cursor to read the next page.",
         paged(json!({
             "space_id":space_id(),
             "prefix":{"type":"string", "minLength":1, "maxLength":KNOWLEDGE_NAME_MAX_CHARACTERS + 1},
@@ -87,7 +86,7 @@ pub(super) fn get_knowledge() -> (ToolName, Tool) {
     )
 }
 
-pub(super) fn propose_knowledge() -> (ToolName, Tool) {
+pub(super) fn propose_knowledge(texts: &TextSettings) -> (ToolName, Tool) {
     with_request_card(tool(
         ToolName::ProposeKnowledge,
         "Request a Knowledge change using task_id, not a space ID or task key. action create requires path, summary and content. action change requires exactly one of target_path or target_entry_id and at least one replacement path, name, summary, content or rule. action delete requires exactly one target and no replacement fields. Content is nonempty Markdown, at most 50,000 characters. A link to another entry is [name](entry:<entry ID>) or [Onboarding](entry:guides/onboarding). Only your party's tasks accept submissions, including finished tasks. Knowledge proposals never hold a task Waiting. Only the holder submits from a held task. Returns the pending request and task title; Knowledge changes only after a person approves it.",
@@ -95,7 +94,7 @@ pub(super) fn propose_knowledge() -> (ToolName, Tool) {
             "task_id":{"type":"string"},
             "action":{"type":"string", "enum":["change", "create", "delete"]},
             "version":{"type":"integer", "minimum":1, "maximum":i64::MAX, "description":"Entry version read, required for change or delete; refused if it is no longer in force."},
-            "rationale":{"type":"string", "minLength":1, "maxLength":PROPOSAL_RATIONALE_MAX_CHARACTERS, "description":"One-line reason for the proposal."},
+            "rationale":{"type":"string", "minLength":1, "maxLength":texts.title, "description":"One-line reason for the proposal."},
             "target_path":path(), "target_entry_id":entry_id(), "name":display_name(), "path":path(),
             "summary":{"type":"string", "minLength":1, "maxLength":KNOWLEDGE_SUMMARY_MAX_CHARACTERS},
             "content":{"type":"string", "minLength":1, "maxLength":KNOWLEDGE_CONTENT_MAX_CHARACTERS,
@@ -134,7 +133,7 @@ pub(super) fn get_person_request() -> (ToolName, Tool) {
 pub(super) fn revise_person_request() -> (ToolName, Tool) {
     with_request_card(tool(
         ToolName::RevisePersonRequest,
-        "Revise one pending child you proposed with propose_knowledge by request_id and proposal_id. Replace any provided path, name, summary, content or rule (change proposals only); omit replacement fields to refresh its target version and name. A delete request takes no replacement fields. Keeps the key, raises the revision and records your agent name. Returns was_outdated for the request before this revision and outdated for the request after it. No earlier revision is kept. A stale proposal answers knowledge.proposal_stale.",
+        "Revise one pending child you proposed with propose_knowledge by request_id and proposal_id. Replace any provided path, name, summary, content or rule (change proposals only); omit replacement fields to refresh a fresh proposal or a delete request. An outdated change proposal requires content after reading the version in force. A delete request takes no replacement fields. Keeps the key, raises the revision and records your agent name. Returns was_outdated for the request before this revision and outdated for the request after it. No earlier revision is kept. A stale proposal answers knowledge.proposal_stale.",
         json!({"request_id":request_id(), "proposal_id": {"type":"string","format":"uuid","description":"The child proposal ID returned by propose_knowledge or get_request, whose proposal includes its current hash."}, "name":display_name(), "path":path(),
             "summary":{"type":"string", "minLength":1, "maxLength":KNOWLEDGE_SUMMARY_MAX_CHARACTERS},
             "content":{"type":"string", "minLength":1, "maxLength":KNOWLEDGE_CONTENT_MAX_CHARACTERS},
@@ -225,67 +224,67 @@ fn display_name() -> Value {
         "description":"Display name override. Null clears the override."})
 }
 
-pub(super) fn decline_knowledge() -> (ToolName, Tool) {
+pub(super) fn decline_knowledge(texts: &TextSettings) -> (ToolName, Tool) {
     with_request_card(tool(
         ToolName::DeclineKnowledge,
         "Record your person's own decline of a Knowledge proposal in their name, with their exact words in quote. Never use this for your own judgment. Leave out space_id to take it from proposal_id. Read the proposal and send its current hash.",
         json!({"space_id":space_id(), "proposal_id":{"type":"string","format":"uuid"},
             "hash":{"type":"string"}, "reason":{"type":"string","enum":["duplicate","not_true","wrong_place","not_needed"]},
-            "duplicate_of":{"type":"string"}, "text":{"type":"string"}, "quote":{"type":"string"}}),
+            "duplicate_of":{"type":"string"}, "text":{"type":"string", "maxLength":texts.reason}, "quote":{"type":"string", "maxLength":texts.note}}),
         &["proposal_id", "hash"],
         false,
     ))
 }
 
-pub(super) fn not_me_request() -> (ToolName, Tool) {
+pub(super) fn not_me_request(texts: &TextSettings) -> (ToolName, Tool) {
     with_request_card(tool(
         ToolName::NotMeRequest,
-        "Take back a decision recorded in your person's name, on their word. Leave out decision to take back the latest one. For a relayed task verdict or goal confirmation, first send without confirm to read the preview (no quote needed), tell your person what voiding does, then send confirm: true, that preview, and their exact words in quote. A trailing \"Decision <id>\" preview line identifies the decision; pass it back in preview without reading it out as an effect.",
+        "Take back a decision recorded in your person's name, on their word. Leave out decision to take back the latest one. For a relayed task offer, verdict or goal confirmation, first send without confirm to read the preview (no quote needed), tell your person what voiding does, then send confirm: true, that preview, and their exact words in quote. A trailing \"Decision <id>\" preview line identifies the decision; pass it back in preview without reading it out as an effect.",
         json!({"request_id":request_id(), "decision":{"type":"string","format":"uuid","description":"Optional decision ID; defaults to the latest decision recorded in your person's name."},
             "confirm":{"type":"boolean"}, "preview":{"type":"array","items":{"type":"string"}},
-            "quote":{"type":"string"}}),
+            "quote":{"type":"string", "maxLength":texts.note}}),
         &["request_id"],
         false,
     ))
 }
 
-pub(super) fn answer_request() -> (ToolName, Tool) {
+pub(super) fn answer_request(texts: &TextSettings) -> (ToolName, Tool) {
     with_request_card(tool(
         ToolName::AnswerRequest,
         "Record your person's own answer to a Question that asks them, in their name, with their exact words in quote, and either the option those words choose or text for a written answer. An offer accepts only one of its two options, not written text. Only what they said in answer to this Question counts: never use their words about something else, or your own judgment.",
-        json!({"request_id":request_id(), "option":{"type":"string"}, "text":{"type":"string"},
-            "quote":{"type":"string"}, "version":{"type":"integer","minimum":1}}),
+        json!({"request_id":request_id(), "option":{"type":"string"}, "text":{"type":"string", "maxLength":texts.note},
+            "quote":{"type":"string", "maxLength":texts.note}, "version":{"type":"integer","minimum":1}}),
         &["request_id"],
         false,
     ))
 }
 
-pub(super) fn decline_request() -> (ToolName, Tool) {
+pub(super) fn decline_request(texts: &TextSettings) -> (ToolName, Tool) {
     with_request_card(tool(
         ToolName::DeclineRequest,
         "Record your person's own no to an Approval that asks them, or dismiss a Question whose source task finished Done, in their name, with their exact words in quote. Only what they said in answer to this request counts: never use their words about something else, or your own judgment. No tool records a yes: your person clicks Approve at the request's link. A no to a change of a space's settings, join code or members is recorded there too, not by a tool.",
-        json!({"request_id":request_id(), "reason":{"type":"string"}, "quote":{"type":"string"},
+        json!({"request_id":request_id(), "reason":{"type":"string", "maxLength":texts.reason}, "quote":{"type":"string", "maxLength":texts.note},
             "version":{"type":"integer","minimum":1}}),
         &["request_id"],
         false,
     ))
 }
 
-pub(super) fn approve_knowledge() -> (ToolName, Tool) {
+pub(super) fn approve_knowledge(texts: &TextSettings) -> (ToolName, Tool) {
     with_request_card(tool(
         ToolName::ApproveKnowledge,
         "Record your person's own approval of a Knowledge proposal in their name, with their exact words in quote. Never use your own judgment. Leave out space_id to take it from proposal_id. A Rule change, a change you proposed, or removing an entry already removed is refused. Read the proposal and send its current hash. This is a review, so your person's yes in chat counts.",
-        json!({"space_id":space_id(), "proposal_id":{"type":"string","format":"uuid"}, "hash":{"type":"string"}, "quote":{"type":"string"}}),
+        json!({"space_id":space_id(), "proposal_id":{"type":"string","format":"uuid"}, "hash":{"type":"string"}, "quote":{"type":"string", "maxLength":texts.note}}),
         &["proposal_id", "hash"],
         false,
     ))
 }
 
-pub(super) fn not_me_knowledge() -> (ToolName, Tool) {
+pub(super) fn not_me_knowledge(texts: &TextSettings) -> (ToolName, Tool) {
     tool(
         ToolName::NotMeKnowledge,
         "Take back a relayed Knowledge approval on your person's word. Leave out space_id to take it from entry_id. First send without confirm; no quote is needed to read the preview. Tell your person what voiding does, then send confirm: true with their own words in quote.",
-        json!({"space_id":space_id(), "entry_id":entry_id(), "version":{"type":"integer","minimum":1}, "confirm":{"type":"boolean","default":false}, "quote":{"type":"string"}}),
+        json!({"space_id":space_id(), "entry_id":entry_id(), "version":{"type":"integer","minimum":1}, "confirm":{"type":"boolean","default":false}, "quote":{"type":"string", "maxLength":texts.note}}),
         &["entry_id", "version"],
         false,
     )

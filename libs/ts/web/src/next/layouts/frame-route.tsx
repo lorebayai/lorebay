@@ -445,10 +445,15 @@ export default function FrameRoute({
   );
   const restoringRef = useRef(latestNavigation().kept === true);
   const signingOut = useRef(false);
+  const leavingSession = useRef(false);
   const signInHref = base + routePath("sign_in");
+  const isSessionEnding = useCallback(
+    () => signingOut.current || leavingSession.current,
+    [],
+  );
   const leaveSignedOut = useCallback(
     (destination: "sign_in" | "reload") => {
-      if (signingOut.current) return;
+      if (isSessionEnding()) return;
       signingOut.current = true;
       flushSync(() => {
         setRegisteredView(undefined);
@@ -457,7 +462,7 @@ export default function FrameRoute({
       if (destination === "sign_in") window.location.replace(signInHref);
       else window.location.reload();
     },
-    [signInHref],
+    [isSessionEnding, signInHref],
   );
   useSignOutListener(basePath, () => {
     leaveSignedOut("sign_in");
@@ -466,8 +471,9 @@ export default function FrameRoute({
   // Leaving for a page the server can't send ends on the browser's error page, so ask first.
   const askServer = useCallback(
     async (url: URL, signal?: AbortSignal) => {
+      if (signal?.aborted || isSessionEnding()) return undefined;
       const response = await fetch(url, { signal }).catch(() => undefined);
-      if (signal?.aborted) return undefined;
+      if (signal?.aborted || isSessionEnding()) return undefined;
       if (response?.status === 401) {
         leaveSignedOut("reload");
         return undefined;
@@ -485,7 +491,7 @@ export default function FrameRoute({
       }
       return answer;
     },
-    [leaveSignedOut],
+    [isSessionEnding, leaveSignedOut],
   );
   // A refresh also drops the pages Next keeps for Back and Forward, so only a later hint ages one.
   const hinted = useRef(false);
@@ -519,7 +525,7 @@ export default function FrameRoute({
     watchPopstate: true,
     shouldRetry: isOffline,
     checkOnMount: restoring,
-    stopped: () => signingOut.current,
+    stopped: () => signingOut.current || leavingSession.current,
     onHide: () => {
       restoringRef.current = true;
       flushSync(() => {
@@ -529,7 +535,8 @@ export default function FrameRoute({
     onLook: async (signal, fromRetry) => {
       const change = noteChange();
       const answer = await askServer(sessionAddress(base, reader), signal);
-      if (signal.aborted || signingOut.current) return false;
+      if (signal.aborted || signingOut.current || leavingSession.current)
+        return false;
       if (answer) {
         if (fromRetry) refreshPage(reread, change);
         return true;
@@ -810,6 +817,7 @@ export default function FrameRoute({
         signal.aborted ||
         countsScope.current !== scope ||
         signingOut.current ||
+        leavingSession.current ||
         leavingNamespace.current === namespaceId
       )
         return;
@@ -1282,6 +1290,12 @@ export default function FrameRoute({
       if (leavingNamespace.current === id) leavingNamespace.current = undefined;
     };
   }, []);
+  const leaveSession = useCallback(() => {
+    leavingSession.current = true;
+    return () => {
+      leavingSession.current = false;
+    };
+  }, []);
   const scope = settingsRouteScope(entry);
   const [deletedBanner, setDeletedBanner] = useState(
     deleted ? { ...deleted, path } : undefined,
@@ -1351,6 +1365,7 @@ export default function FrameRoute({
                 lastSpace,
                 navigate: follow,
                 leave,
+                leaveSession,
               }}
             >
               <CountOfflineNotice value={countNotice}>

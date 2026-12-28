@@ -142,40 +142,48 @@ async fn asking(server: &Server, args: &[&str]) -> (Child, File, Lines<BufReader
 
 #[tokio::test]
 async fn request_not_me_takes_back_a_relayed_answer_without_asking() {
-    for offer in [false, true] {
-        let (server, space) = knowledge_context().await;
-        let team = Team::new(&server, space).await;
-        let key = if offer {
-            contributor(&server, &team.space).await;
-            let harbor = server.agent_as("Offerer", SECOND_USERNAME).await;
-            let task = create_task(&server, &team.space, &harbor, "Handed over").await;
-            let path = format!("tasks/{}/offer", task["task_id"].as_str().unwrap());
-            let input = json!({"to":team.person(&server.username).await});
-            let asked = team.post(&harbor, &path, input).await;
-            let key = asked["key"].as_str().unwrap();
-            let input = json!({"option":asked["words"]["take_option_id"],"quote":"Take it."});
-            team.post(&team.juno, &format!("requests/{key}/answer"), input)
-                .await;
-            key.to_owned()
-        } else {
-            team.relayed_answer().await
-        };
-        let args = ["request", "not-me", &key, "--space", &team.space, "--json"];
+    let (server, space) = knowledge_context().await;
+    let team = Team::new(&server, space).await;
+    let key = team.relayed_answer().await;
+    let args = ["request", "not-me", &key, "--space", &team.space, "--json"];
 
-        let output = server.run(&args).await;
+    let output = server.run(&args).await;
 
-        assert_success(&output);
-        assert!(output.stderr.is_empty());
-        assert_eq!(body(&output)["key"], key.as_str());
-        let shown = team.shown(&key).await;
-        if offer {
-            assert_eq!(body(&output)["status"], "withdrawn");
-            assert_eq!(shown["cause"], "not_me");
-        } else {
-            assert_eq!(body(&output)["status"], "pending");
-            assert_eq!(shown["waits_on"]["id"], team.person(&server.username).await);
-        }
-    }
+    assert_success(&output);
+    assert!(output.stderr.is_empty());
+    assert_eq!(body(&output)["key"], key.as_str());
+    let shown = team.shown(&key).await;
+    assert_eq!(body(&output)["status"], "pending");
+    assert_eq!(shown["waits_on"]["id"], team.person(&server.username).await);
+}
+
+#[tokio::test]
+async fn request_not_me_previews_and_withdraws_a_relayed_offer() {
+    let (server, space) = knowledge_context().await;
+    let team = Team::new(&server, space).await;
+    contributor(&server, &team.space).await;
+    let harbor = server.agent_as("Offerer", SECOND_USERNAME).await;
+    let task = create_task(&server, &team.space, &harbor, "Handed over").await;
+    let path = format!("tasks/{}/offer", task["task_id"].as_str().unwrap());
+    let input = json!({"to":team.person(&server.username).await});
+    let asked = team.post(&harbor, &path, input).await;
+    let key = asked["key"].as_str().unwrap().to_owned();
+    let input = json!({"option":asked["words"]["take_option_id"],"quote":"Take it."});
+    team.post(&team.juno, &format!("requests/{key}/answer"), input)
+        .await;
+    let args = ["request", "not-me", &key, "--space", &team.space];
+
+    let output = terminal_answer(&server, &args, b"y\n").await;
+
+    assert_success(&output);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains(&format!("Withdraws {key} instead of reopening it")),
+        "{stderr}"
+    );
+    let shown = team.shown(&key).await;
+    assert_eq!(shown["status"], "withdrawn");
+    assert_eq!(shown["cause"], "not_me");
 }
 
 #[tokio::test]
@@ -267,16 +275,29 @@ async fn request_not_me_refuses_another_runs_confirmed_knowledge_version() {
     let server = &proxy.server;
     let space = create(server, "Team").await;
     let team = Team::new(server, space).await;
-    let (entry, key) = team.relayed_approval().await;
-    let args = ["request", "not-me", &key, "--space", &team.space, "--json"];
+    let (first_entry, _key) = team.relayed_approval().await;
+    let args = [
+        "knowledge",
+        "not-me",
+        "guide.md",
+        "--version",
+        "2",
+        "--space",
+        &team.space,
+        "--json",
+    ];
     let (mut first, mut keyboard, mut shown) = asking(server, &args).await;
-    let path = format!("knowledge/{entry}/not-me");
-    let input = json!({"version":2,"confirm":true});
-    team.post(&server.credentials(), &path, input).await;
-    let pending = team.shown(&key).await;
-    team.approve(&team.juno, &pending, Some("Approve the change again."))
-        .await;
-    assert_eq!(show_entry(server, &team.space, &entry).await["version"], 4);
+    let move_args = [
+        "knowledge",
+        "move",
+        &first_entry,
+        "--space",
+        &team.space,
+        "--to",
+        "old-guide.md",
+    ];
+    assert_success(&server.run(&move_args).await);
+    let (entry, _key2) = team.relayed_approval().await;
 
     let (mut other, mut answer, _preview) = asking(server, &args).await;
     proxy.fault.store(LOSE_KNOWLEDGE_WRITE, Ordering::SeqCst);
@@ -284,7 +305,7 @@ async fn request_not_me_refuses_another_runs_confirmed_knowledge_version() {
     let lost = timeout(WAIT, other.wait()).await.unwrap().unwrap();
     assert_eq!(lost.code(), Some(8));
     let current = show_entry(server, &team.space, &entry).await;
-    assert_eq!(current["version"], 5);
+    assert_eq!(current["version"], 3);
     keyboard.write_all(b"y\n").unwrap();
     let status = timeout(WAIT, first.wait()).await.unwrap().unwrap();
 
@@ -308,18 +329,11 @@ async fn request_not_me_does_not_replay_another_runs_completed_receipt() {
     let (entry, key) = team.relayed_approval().await;
     let args = ["request", "not-me", &key, "--space", &team.space, "--json"];
     let (mut first, mut keyboard, _shown) = asking(&server, &args).await;
-    let path = format!("knowledge/{entry}/not-me");
-    let input = json!({"version":2,"confirm":true});
-    team.post(&server.credentials(), &path, input).await;
-    let pending = team.shown(&key).await;
-    team.approve(&team.juno, &pending, Some("Approve the change again."))
-        .await;
-    assert_eq!(show_entry(&server, &team.space, &entry).await["version"], 4);
 
     let other = terminal_answer(&server, &args, b"y\n").await;
     assert_success(&other);
     let current = show_entry(&server, &team.space, &entry).await;
-    assert_eq!(current["version"], 5);
+    assert_eq!(current["version"], 3);
     keyboard.write_all(b"y\n").unwrap();
     let status = timeout(WAIT, first.wait()).await.unwrap().unwrap();
 

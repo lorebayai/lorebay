@@ -54,14 +54,18 @@ export class TaskPage {
 
   /** Expects every headline in the finished run's outline, and nothing still live. */
   async expectWholeOutline(headlines: readonly string[]): Promise<void> {
-    await this.page.getByRole("radio", { name: "Outline" }).click();
     const outline = this.page.getByRole("region", { name: "Task outline" });
+    if (!(await outline.isVisible()))
+      await this.page.getByRole("radio", { name: "Outline" }).click();
     const more = outline.getByRole("button", { name: /more chapters?$/iu });
     for (const headline of headlines) {
       const chapter = outline.getByText(headline, { exact: true }).first();
       await expect(chapter.or(more).first()).toBeVisible();
-      if (!(await chapter.isVisible())) await more.click();
-      await expect(chapter).toBeVisible();
+      while (!(await chapter.isVisible())) {
+        const label = await more.textContent();
+        await more.click();
+        await expect(chapter.or(more).first()).not.toHaveText(label ?? "");
+      }
     }
     await expect(this.page.getByText("Now", { exact: true })).toHaveCount(0);
   }
@@ -327,10 +331,16 @@ export class TaskPage {
     await expect(this.page.getByText(text, { exact: true })).toBeVisible();
   }
 
-  async openHistory(): Promise<void> {
-    await this.page
-      .getByRole("button", { name: /^(Open outline|History)/ })
-      .click();
+  async openHistory(title: string, count: number): Promise<void> {
+    const name = `History ${String(count)}`;
+    const history = this.page.getByRole("button", { name, exact: true });
+    if (await history.isVisible()) await history.click();
+    else {
+      await this.openMenu(title);
+      await this.page
+        .getByRole("menuitem", { name: "History", exact: true })
+        .click();
+    }
     await expect(
       this.page.getByRole("heading", { name: "How it got here" }),
     ).toBeVisible();
@@ -360,13 +370,6 @@ export class TaskPage {
     await expect(this.chapters().locator('[aria-current="step"]')).toHaveText(
       headline,
     );
-  }
-
-  /** Expects the History button to count every checkpoint of the task. */
-  async expectCheckpointCount(count: number): Promise<void> {
-    await expect(
-      this.page.getByRole("button", { name: `History ${String(count)}` }),
-    ).toBeVisible();
   }
 
   async nextChapter(): Promise<void> {

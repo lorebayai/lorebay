@@ -241,6 +241,8 @@ notifications-change-declined = { $actor } declined your change to { $title } ·
 notifications-change-declined-why = { $actor } declined your change to { $title }: "{ $why }" · { $space }
 notifications-change-declined-agent = { $actor } declined { $agent }'s change to { $title } · { $space }
 notifications-change-declined-agent-why = { $actor } declined { $agent }'s change to { $title }: "{ $why }" · { $space }
+notifications-change-ended = Your change to { $title } ended when { $actor } removed the entry · { $space }
+notifications-change-ended-agent = { $actor } removed { $title }, ending { $agent }'s change · { $space }
 notifications-proposal-outdated = Your proposal on { $title } needs redoing: another version landed first · { $space }
 notifications-proposal-outdated-agent = { $agent }'s proposal on { $title } needs redoing: another version landed first · { $space }
 notifications-proposal-outdated-unnamed-agent = Your agent's proposal on { $title } needs redoing: another version landed first · { $space }
@@ -493,7 +495,6 @@ notifications-relay-subject = { $count ->
     }
 # Joins one more agent or space to those before it.
 notifications-relay-names = { $list }, { $next }
-notifications-relay-entry-place = { $agent } · { $space }
 
 # Summary email. $org and $namespace name an org, and $date is the day it covers up to.
 notifications-digest-nothing = { $org }: nothing new · { $date }
@@ -552,13 +553,63 @@ notifications-relayed-decision =
         [accept_task] acceptance
         [decline_task] decline
         [return_task] return
+        [approve_goal] approval
+        [decline_goal] decline
         [confirm_goal] confirmation
         [not_yet_goal] Not yet
        *[other] decision
     }: { $words }{ $voided ->
-        [true] (taken back)
+        [true] { " " }(taken back)
        *[false] { "" }
     }
 notifications-relayed-words = "{ $words }"
 notifications-relayed-option-words = "{ $option }": "{ $words }"
 notifications-relayed-place = { $place }
+
+notifications-relay-entry-decision =
+    Your { $operation ->
+        [answer_request] answer
+        [decline_request] decline
+        [dismiss_question] dismissal
+        [approve_request] approval
+        [approve_knowledge] approval
+        [decline_knowledge] decline
+        [accept_task] acceptance
+        [decline_task] decline
+        [return_task] return
+        [approve_goal] approval
+        [decline_goal] decline
+        [confirm_goal] confirmation
+        [not_yet_goal] Not yet
+       *[other] decision
+    } was recorded{ $voided ->
+        [true] { " " }(taken back)
+       *[false] { "" }
+    }.
+notifications-relay-entry-target =
+    { $has_asker ->
+        [true] { $asker } asked about { $target }.
+       *[false] This decision concerns { $target }.
+    }
+notifications-relay-entry-provenance =
+    Recorded at { $time } by { $agent }{ $has_vendor ->
+        [true] { " " }({ $vendor })
+       *[false] { "" }
+    }.
+notifications-relay-entry-words = Your words: “{ $words }”.
+
+notifications-relay-open = Open in Lorebay
+notifications-relay-entry-record =
+    { $kind ->
+        [question] this question
+        [approval] this request
+       *[other] this decision
+    }
+
+notifications-relay-entry-answer =
+    Your answer was recorded: “{ $answer }”{ $voided ->
+        [true] { " " }(taken back)
+       *[false] { "" }
+    }.
+
+notifications-relay-entry-space = This decision was recorded in { $space }.

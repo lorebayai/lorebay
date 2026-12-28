@@ -60,6 +60,7 @@ use support::{
 };
 
 mod previews;
+mod restore;
 pub(crate) mod support;
 
 const MIB: usize = 1024 * 1024;
@@ -86,7 +87,7 @@ const SCAN_REFUSALS: &[(&str, &[u8], &str, &str)] = &[
         "broken.pdf",
         b"broken".as_slice(),
         "file.scan_unfinished",
-        "text layer",
+        "as a PDF",
     ),
 ];
 

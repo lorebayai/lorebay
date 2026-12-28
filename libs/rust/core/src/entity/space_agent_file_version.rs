@@ -14,7 +14,8 @@ pub struct Model {
     #[sea_orm(unique_key = "space_agent_file_version_tenant_id_id_key")]
     pub tenant_id: Uuid,
     pub space_id: Uuid,
-    pub task_id: Uuid,
+    pub task_id: Option<Uuid>,
+    pub goal_id: Option<Uuid>,
     #[sea_orm(unique_key = "space_agent_file_version_file_id_version_number_key")]
     pub file_id: Uuid,
     #[sea_orm(unique_key = "space_agent_file_version_file_id_version_number_key")]
@@ -22,9 +23,12 @@ pub struct Model {
     pub erased_at: Option<DateTimeWithTimeZone>,
     #[sea_orm(column_type = "Text", nullable)]
     pub tombstone_code: Option<String>,
+    pub removed_by: Option<Uuid>,
     pub agent_id: Option<Uuid>,
     pub person_id: Option<Uuid>,
     pub person_sign_in_id: Option<Uuid>,
+    #[sea_orm(column_type = "JsonBinary", nullable)]
+    pub attach_call: Option<Json>,
     #[sea_orm(column_type = "Text", nullable)]
     pub summary: Option<String>,
     #[sea_orm(column_type = "Text", nullable)]
@@ -56,10 +60,20 @@ pub struct Model {
     pub end_code: Option<String>,
     #[sea_orm(column_type = "JsonBinary", nullable)]
     pub end_values: Option<Json>,
+    pub restored_from: Option<i64>,
+    pub restored_agent_id: Option<Uuid>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
 pub enum Relation {
+    #[sea_orm(
+        belongs_to = "super::space_agent_file::Entity",
+        from = "(Column::TenantId, Column::SpaceId, Column::GoalId, Column::FileId)",
+        to = "(super::space_agent_file::Column::TenantId, super::space_agent_file::Column::SpaceId, super::space_agent_file::Column::GoalId, super::space_agent_file::Column::Id)",
+        on_update = "NoAction",
+        on_delete = "NoAction"
+    )]
+    SpaceAgentFile2,
     #[sea_orm(
         belongs_to = "super::space_agent_file::Entity",
         from = "(Column::TenantId, Column::SpaceId, Column::TaskId, Column::FileId)",
@@ -67,7 +81,7 @@ pub enum Relation {
         on_update = "NoAction",
         on_delete = "NoAction"
     )]
-    SpaceAgentFile,
+    SpaceAgentFile1,
     #[sea_orm(
         belongs_to = "super::space_person::Entity",
         from = "(Column::TenantId, Column::PersonId)",
@@ -75,19 +89,15 @@ pub enum Relation {
         on_update = "NoAction",
         on_delete = "NoAction"
     )]
-    SpacePerson,
-}
-
-impl Related<super::space_agent_file::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::SpaceAgentFile.def()
-    }
-}
-
-impl Related<super::space_person::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::SpacePerson.def()
-    }
+    SpacePerson2,
+    #[sea_orm(
+        belongs_to = "super::space_person::Entity",
+        from = "(Column::TenantId, Column::RemovedBy)",
+        to = "(super::space_person::Column::TenantId, super::space_person::Column::Id)",
+        on_update = "NoAction",
+        on_delete = "NoAction"
+    )]
+    SpacePerson1,
 }
 
 impl ActiveModelBehavior for ActiveModel {}

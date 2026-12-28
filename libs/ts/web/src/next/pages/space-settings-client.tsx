@@ -2,6 +2,7 @@
 
 import { writesClosed } from "../../api/space-settings";
 import { useTranslations } from "#translator";
+import { archiveEffect } from "../../views/spaces/spaces/space-archive-words";
 import type { Translate } from "@lorebay/ui/messages";
 import { CopyButton } from "@lorebay/ui/copy-button";
 import { Banner } from "@lorebay/ui/banner";
@@ -1275,9 +1276,9 @@ export function SpaceSettingsClient({
       dialog: {
         tone: "danger",
         title: t("web.spaceManage.archive.confirmTitle", { space: space.name }),
-        description: personal
-          ? t("web.spaceManage.archive.descriptionPersonal")
-          : t("web.spaceManage.archive.descriptionOrg"),
+        variant: "counted-effects",
+        layout: "sectioned",
+        description: archiveEffect(t),
         confirmLabel: t("web.spaceManage.archive.confirmLabel"),
         cancelLabel: t("web.spaceManage.archive.cancelLabel"),
         confirmLoading: pending?.kind === "archive" || undefined,
@@ -1292,38 +1293,43 @@ export function SpaceSettingsClient({
             void requestArchive({ id });
           }
         },
-        consequences: (
-          <ul>
-            <li>
-              {t("web.spaceManage.archive.agentsDisconnected", {
-                count: counts.agents_disconnected,
-              })}
-            </li>
-            <li>
-              {t("web.spaceManage.archive.tasksCanceled", {
-                count: counts.tasks_canceled,
-              })}
-            </li>
-            {counts.planned_tasks_returned > 0 && (
-              <li>
-                {t("web.spaceManage.archive.plannedTasksReturned", {
-                  count: counts.planned_tasks_returned,
-                })}
-              </li>
-            )}
-            <li>
-              {t("web.spaceManage.archive.requestsWithdrawn", {
-                count: counts.requests_withdrawn,
-              })}
-            </li>
-            <li>
-              {t("web.spaceManage.archive.goalsFrozen", {
-                count: counts.goals_frozen,
-              })}
-            </li>
-            {!personal && <li>{t("web.spaceManage.archive.notified")}</li>}
-          </ul>
-        ),
+        sections: [
+          {
+            heading: t("web.spaceManage.archive.effectsHeading"),
+            content: (
+              <ul>
+                <li>
+                  {t("web.spaceManage.archive.agentsDisconnected", {
+                    count: counts.agents_disconnected,
+                  })}
+                </li>
+                <li>
+                  {t("web.spaceManage.archive.tasksCanceled", {
+                    count: counts.tasks_canceled,
+                  })}
+                </li>
+                {counts.planned_tasks_returned > 0 && (
+                  <li>
+                    {t("web.spaceManage.archive.plannedTasksReturned", {
+                      count: counts.planned_tasks_returned,
+                    })}
+                  </li>
+                )}
+                <li>
+                  {t("web.spaceManage.archive.requestsWithdrawn", {
+                    count: counts.requests_withdrawn,
+                  })}
+                </li>
+                <li>
+                  {t("web.spaceManage.archive.goalsFrozen", {
+                    count: counts.goals_frozen,
+                  })}
+                </li>
+                {!personal && <li>{t("web.spaceManage.archive.notified")}</li>}
+              </ul>
+            ),
+          },
+        ],
         children: error && (
           <Notice role="alert" tone="danger" variant="tinted">
             {error}
@@ -1410,7 +1416,6 @@ export function SpaceSettingsClient({
         "web.spaceManage.settingsClient.newJoinCodeDescription",
         {
           space: space.name,
-          code: joinPrompt.join_code,
           bdi: (chunks) => <bdi>{chunks}</bdi>,
         },
       ),
@@ -1594,7 +1599,7 @@ export function SpaceSettingsClient({
                 {
                   id: "archive",
                   label: t("web.spaceManage.archive.rowLabel"),
-                  value: t("web.spaceManage.archive.rowValue"),
+                  value: archiveEffect(t),
                   action: mayArchive ? (
                     <Button
                       ref={archiveButton}

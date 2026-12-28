@@ -26,12 +26,20 @@ use crate::problem::{
     read_json, require_non_empty,
 };
 
+type StepUpReferences = (Option<String>, Option<String>, Option<String>);
+
 #[derive(Clone, Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 struct CreateStepUpRequest {
     #[serde(default, deserialize_with = "present")]
-    #[schema(value_type = String)]
+    #[schema(value_type = Option<String>, nullable = false)]
     request: Option<Value>,
+    #[serde(default, deserialize_with = "present")]
+    #[schema(value_type = Option<String>, nullable = false)]
+    goal: Option<Value>,
+    #[serde(default, deserialize_with = "present")]
+    #[schema(value_type = Option<String>, nullable = false)]
+    space: Option<Value>,
     #[serde(default, deserialize_with = "present")]
     #[schema(value_type = String)]
     decision: Option<Value>,
@@ -52,7 +60,10 @@ struct StepUpResponse {
     outcome: WriteOutcome,
     id: String,
     decision: String,
-    request: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    request: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    goal: Option<String>,
     expires_at: ApiTime,
 }
 
@@ -86,15 +97,19 @@ struct StepUpResponse {
     extensions(("x-internal" = json!(true))),
 )]
 /// Records a step-up for approving a Rule change or confirming a goal achieved.
-/// Send `approve` with `proposal` and `hash`, or `confirm` without either field.
+/// Send `approve` with `request`, `proposal` and `hash`, or `confirm` with `request` or `goal` and `space`.
 ///
 /// Accounts without a password must send an `Idempotency-Key` on the first call, or receive
-/// `422 validation.failed` before any challenge. On `403 session.fresh_sign_in_required`, a Host
-/// requests forced reauthentication, registers a new session with `fresh_challenge` on
-/// `POST /v1/me/sessions` (reusing a registered session returns it before binding), maps the
-/// issuer's qualifying interactive first-factor methods in `fresh_methods` (default empty), and
-/// for string-only `amr` lists all methods and enables `fresh_auth_time` (default off). Retry
-/// this route with the original `Idempotency-Key`.
+/// `422 validation.failed` before any challenge. On `403 session.fresh_sign_in_required`,
+/// request forced reauthentication where supported. `fresh_provider_round_trip` records the
+/// Host's acceptance of a round trip that can reuse an open issuer session. Binding still
+/// requires a qualifying sign-in time after the refusal.
+/// Register a new session with `fresh_challenge` on `POST /v1/me/sessions` (reusing a registered
+/// session returns it before binding).
+/// List qualifying first-factor methods in `fresh_methods` (default empty).
+/// For string-only `amr`, list all methods and enable `fresh_auth_time` (default off).
+/// Enable `fresh_without_auth_time` (default off) to bind using a qualifying timed `amr` entry alone.
+/// Retry this route with the original `Idempotency-Key`.
 pub(crate) async fn create(
     State(state): State<AuthState>,
     (account, caller): (SignedInAccount, VerifiedCaller),
@@ -115,6 +130,7 @@ pub(crate) async fn create(
         .id(step_up.id)
         .decision(step_up.decision)
         .request(step_up.request)
+        .goal(step_up.goal)
         .expires_at(step_up.expires_at)
         .build();
     Ok((StatusCode::CREATED, no_store_headers(), Json(response)).into_response())
@@ -126,10 +142,10 @@ fn parse_input(
     key: Option<IdempotencyKey>,
     body: &CreateStepUpRequest,
 ) -> Result<StepUpInput, AuthProblem> {
-    let request = required_text_field("request", body.request.as_ref())?;
+    let (request, goal, space) = parse_references(body)?;
     let decision = required_text_field("decision", body.decision.as_ref())?;
     let (proposal, hash) = match decision.as_str() {
-        "approve" => (
+        "approve" if request.is_some() => (
             Some(required_text_field("proposal", body.proposal.as_ref())?),
             Some(required_text_field("hash", body.hash.as_ref())?),
         ),
@@ -167,12 +183,39 @@ fn parse_input(
         .address(address)
         .tenant_id(tenant_id)
         .request(request)
+        .goal(goal)
+        .space(space)
         .decision(decision)
         .proposal(proposal)
         .hash(hash)
         .password(password)
         .key(key)
         .build())
+}
+
+fn parse_references(body: &CreateStepUpRequest) -> Result<StepUpReferences, AuthProblem> {
+    let (request, goal, space) = match (&body.request, &body.goal, &body.space) {
+        (Some(request), None, None) => (
+            Some(required_text_field("request", Some(request))?),
+            None,
+            None,
+        ),
+        (None, Some(goal), space) => (
+            None,
+            Some(required_text_field("goal", Some(goal))?),
+            Some(required_text_field("space", space.as_ref())?),
+        ),
+        (None, None, _) => (Some(required_text_field("request", None)?), None, None),
+        _ => {
+            return Err(field_problem(
+                "request",
+                "invalid",
+                message!(messages, "auth-validation-failed-step-up-target"),
+            )
+            .into());
+        }
+    };
+    Ok((request, goal, space))
 }
 
 fn required_text_field(field: &str, value: Option<&Value>) -> Result<String, AuthProblem> {

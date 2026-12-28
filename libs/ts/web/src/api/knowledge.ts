@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { Endpoint } from "./endpoint";
 import { knowledgeProposalReview, vendor } from "./decision-review";
 import { targetWrites } from "./inbox-decisions";
-import { asker, notMe } from "./requests";
+import { asker, notMe, requestDetailResolution } from "./requests";
 
 const time = z.iso.datetime({ precision: 3 });
 
@@ -30,11 +30,16 @@ const listItem = z.object({
   name: z.string(),
   key: z.string().optional(),
   summary: z.string().optional(),
+  snippet: z.string().optional(),
 });
 
 const versionKind = z.enum(["content", "deletion"]);
 
-const named = z.object({ id: z.string(), name: z.string() });
+const named = z.object({
+  id: z.string(),
+  name: z.string(),
+  former: z.boolean().optional(),
+});
 
 const knowledgePutBack = z.object({
   change: z.enum(["restored", "taken_back"]),
@@ -152,6 +157,8 @@ export const listKnowledge = {
   input: scope.extend(paging.shape).extend({
     prefix: z.string().optional(),
     keyword: z.string().optional(),
+    q: z.string().optional(),
+    folder: z.string().optional(),
   }),
   answer: page(listItem),
   surface: "web_api",
@@ -364,6 +371,7 @@ const spaceRequestDetail = spaceRequest.extend({
   from_task_key: nullableStr.optional(),
   decided_by: nullableStr,
   decided_at: time.nullable(),
+  resolution: requestDetailResolution.nullish(),
 });
 
 export const listKnowledgeRequests = {

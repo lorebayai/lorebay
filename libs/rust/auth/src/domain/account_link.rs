@@ -18,6 +18,8 @@ use crate::repository::account::AccountRepository;
 use crate::repository::account_email_change::AccountEmailChangeRepository;
 use crate::repository::account_link::AccountLinkRepository;
 
+pub(crate) const EMAIL_CHANGE: &str = "email_change";
+pub(crate) const EMAIL_CHANGE_LABEL: &str = "account-link.email_change";
 pub(crate) const RECOVERY: &str = "recovery";
 pub(crate) const SIGN_UP: &str = "sign_up";
 pub(crate) const SIGN_UP_LABEL: &str = "account-link.sign_up";
@@ -33,6 +35,8 @@ pub(crate) struct IssueLink<'a> {
     pub purpose: &'a str,
     #[builder(default = None)]
     pub sign_up_hash: Option<String>,
+    #[builder(default = None)]
+    pub new_address: Option<&'a str>,
     pub address_key: &'a str,
     pub hash_key: &'a HashKey,
     pub expires_at: DateTime<Utc>,
@@ -46,7 +50,7 @@ pub(crate) async fn issue_in(
     input: IssueLink<'_>,
     reservations: &mut Vec<RateLimitReservation>,
 ) -> anyhow::Result<Option<AccountEmail>> {
-    let Some(address) = input.account.email.as_ref() else {
+    let Some(address) = input.new_address.or(input.account.email.as_deref()) else {
         return Ok(None);
     };
     if !reserve_address_email(
@@ -73,6 +77,7 @@ pub(crate) async fn issue_in(
                     .keyed_hash(label(input.purpose), code.expose()),
             ),
             sign_up_hash: input.sign_up_hash,
+            new_address: input.new_address.map(str::to_owned),
             expires_at: input.expires_at.fixed_offset(),
             created_at: input.now.fixed_offset(),
             updated_at: input.now.fixed_offset(),
@@ -80,12 +85,14 @@ pub(crate) async fn issue_in(
         .await?;
     Ok(Some(
         AccountEmail::builder()
-            .kind(if input.purpose == SIGN_UP {
+            .kind(if input.purpose == EMAIL_CHANGE {
+                crate::AccountEmailKind::EmailChange
+            } else if input.purpose == SIGN_UP {
                 crate::AccountEmailKind::SignUp
             } else {
                 crate::AccountEmailKind::Recovery
             })
-            .address(address.clone())
+            .address(address)
             .code(code)
             .expires_at(input.expires_at)
             .language(account_language_from(
@@ -134,6 +141,7 @@ pub(crate) async fn save_receipt_in(
             purpose: SIGN_UP.into(),
             code_hash: None,
             sign_up_hash: Some(sign_up_hash),
+            new_address: None,
             expires_at: expires_at.fixed_offset(),
             created_at: now.fixed_offset(),
             updated_at: now.fixed_offset(),
@@ -155,7 +163,7 @@ pub(crate) async fn end_password_links_in(
     tx: &DatabaseTransaction,
     account: Uuid,
 ) -> Result<(), DbErr> {
-    end_in(tx, account, &[RECOVERY]).await?;
+    end_in(tx, account, &[RECOVERY, EMAIL_CHANGE]).await?;
     AccountEmailChangeRepository { connection: tx }
         .delete_by_account(account)
         .await
@@ -170,7 +178,9 @@ impl Debug for IssueLink<'_> {
 }
 
 fn label(purpose: &str) -> &'static str {
-    if purpose == SIGN_UP {
+    if purpose == EMAIL_CHANGE {
+        EMAIL_CHANGE_LABEL
+    } else if purpose == SIGN_UP {
         SIGN_UP_LABEL
     } else {
         RECOVERY_LABEL

@@ -234,6 +234,10 @@
     "decline": "Decline…",
     "closeTab": "You can close this tab."
   },
+  "readFirst": {
+    "showRest": "Show the rest",
+    "endOfText": "End of the text"
+  },
   "stepUpGate": {
     "title": "Sign in again to continue",
     "failed": "That sign-in didn't finish. Try again.",
@@ -269,6 +273,9 @@
   },
   "spend": {
     "totalToDate": "Total to date"
+  },
+  "person": {
+    "formerName": "{name} · former member"
   },
   "waitingCard": {
     "undo": "Undo"

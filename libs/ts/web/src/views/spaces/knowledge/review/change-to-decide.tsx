@@ -6,6 +6,7 @@ import {
   DisclosurePanel,
   DisclosureTrigger,
 } from "@lorebay/ui/disclosure";
+import { FactList, type Fact } from "@lorebay/ui/fact-list";
 import { LtrValue } from "@lorebay/ui/ltr-value";
 import type { Translate } from "@lorebay/ui/messages";
 import { SheetBand } from "@lorebay/ui/sheet-band";
@@ -33,12 +34,66 @@ export function actText(t: Translate, act: ChangeAct) {
   return t("web.knowledge.act", { act });
 }
 
+export function actInText(
+  t: Translate,
+  act: ChangeAct,
+  space: string,
+  opts?: { newRule?: boolean; link?: (name: ReactNode) => ReactNode },
+) {
+  const link = opts?.link ?? ((name: ReactNode) => <bdi>{name}</bdi>);
+  if (act === "new" && opts?.newRule) {
+    return t.rich("web.knowledge.newRuleIn", { space, link });
+  }
+  return t.rich("web.knowledge.actIn", { act, space, link });
+}
+
+export function ruleRowLabels(t: Translate) {
+  return {
+    whoReads: t("web.knowledge.whoReads"),
+    everyAgent: t("web.knowledge.everyAgent"),
+    rulesLimit: t("web.knowledge.rulesLimit"),
+    limitChange: (before: string, after: string) =>
+      t("web.knowledge.limitChange", { before, after }),
+  };
+}
+
 export function topLevelText(t: Translate) {
   return t("web.knowledge.topLevel");
 }
 
 export function writtenForText(t: Translate, version: number) {
   return t("web.knowledge.writtenFor", { version });
+}
+
+function renderSentence(sentence: ReactNode) {
+  return (
+    <bdi>
+      {typeof sentence !== "string" || /\p{Sentence_Terminal}$/u.test(sentence)
+        ? sentence
+        : `${sentence}.`}
+    </bdi>
+  );
+}
+
+function SummaryDiff({
+  summary,
+  className,
+}: {
+  summary: { before: string; after: string };
+  className?: string;
+}) {
+  return (
+    <div className={className}>
+      <DiffView
+        path=""
+        title=""
+        changes={[{ byline: null, body: summary }]}
+        surface="embedded"
+        context="full"
+        header="legend"
+      />
+    </div>
+  );
 }
 
 function Facts({
@@ -51,7 +106,12 @@ function Facts({
   effects = [],
   removes,
   was,
-}: ChangeFacts) {
+  hideSummary = false,
+  separateEffects = false,
+}: ChangeFacts & {
+  hideSummary?: boolean;
+  separateEffects?: boolean;
+}) {
   const t = useTranslations();
   const sentences = [
     goesIn && t("web.knowledge.goesIn", { folder: goesIn }),
@@ -67,22 +127,27 @@ function Facts({
   ].filter(Boolean);
   return (
     <>
-      {sentences.length > 0 && (
-        <p>
-          {sentences.map((sentence, index) => (
-            <Fragment key={index}>
-              {index > 0 && " "}
-              {/* Not every server sentence ends with a full stop. */}
-              <bdi>
-                {typeof sentence !== "string" ||
-                /\p{Sentence_Terminal}$/u.test(sentence)
-                  ? sentence
-                  : `${sentence}.`}
-              </bdi>
-            </Fragment>
-          ))}
-        </p>
-      )}
+      {sentences.length > 0 &&
+        (separateEffects ? (
+          <div className={css.factLines}>
+            {sentences.map((sentence, index) => (
+              <p key={index} dir="auto">
+                {/* Not every server sentence ends with a full stop. */}
+                {renderSentence(sentence)}
+              </p>
+            ))}
+          </div>
+        ) : (
+          <p>
+            {sentences.map((sentence, index) => (
+              <Fragment key={index}>
+                {index > 0 && " "}
+                {/* Not every server sentence ends with a full stop. */}
+                {renderSentence(sentence)}
+              </Fragment>
+            ))}
+          </p>
+        ))}
       {title && <p dir="auto">{t("web.knowledge.newTitle", { title })}</p>}
       {was?.title && (
         <p dir="auto">{t("web.knowledge.oldTitle", { title: was.title })}</p>
@@ -95,16 +160,7 @@ function Facts({
           })}
         </p>
       )}
-      {summary && (
-        <DiffView
-          path=""
-          title=""
-          changes={[{ byline: null, body: summary }]}
-          surface="embedded"
-          context="full"
-          header="legend"
-        />
-      )}
+      {!hideSummary && summary && <SummaryDiff summary={summary} />}
     </>
   );
 }
@@ -113,28 +169,53 @@ function Facts({
 export function ChangeToDecide({
   context,
   notices,
+  kindLine,
   summary,
   why,
   facts,
+  attachments,
+  ruleText,
   details,
   detailsOpen,
   sheet,
+  end,
   children,
 }: {
   context?: ReactNode;
   notices?: ReactNode;
+  kindLine?: ReactNode;
   summary?: string;
   why?: string;
   facts: ChangeFacts;
-  details: ReactNode;
+  attachments?: ReactNode;
+  /** Sets the reading size for a Rule's text inside the change. */
+  ruleText?: boolean;
+  details?: ReactNode;
   detailsOpen?: boolean;
   /** Fills a band with what changes, for a decision on its own sheet. */
-  sheet?: { heading?: ReactNode; why?: ReactNode; details?: ReactNode };
+  sheet?: {
+    heading?: ReactNode;
+    why?: ReactNode;
+    rows?: readonly Fact[];
+    underRows?: ReactNode;
+    details?: ReactNode;
+  };
+  /** Read sentinels that sit after everything the person must read. */
+  end?: ReactNode;
   children?: ReactNode;
 }) {
   const t = useTranslations();
-  const summaryLine = summary && <p dir="auto">{summary}</p>;
+  const summaryLine = summary && (
+    <p dir="auto" className={sheet ? css.summary : undefined}>
+      {summary}
+    </p>
+  );
   const quote = why && <q>{why}</q>;
+  const body = ruleText ? (
+    <div className={css.ruleText}>{children}</div>
+  ) : (
+    children
+  );
   return (
     <div className={css.change}>
       {context && <p className={css.context}>{context}</p>}
@@ -142,31 +223,48 @@ export function ChangeToDecide({
       {sheet ? (
         <>
           <SheetBand>
+            {kindLine && <p className={css.kindLine}>{kindLine}</p>}
             {sheet.heading}
-            {summaryLine}
-            <Facts {...facts} />
-            {children}
+            {body}
+            {summaryLine ??
+              (facts.summary && (
+                <SummaryDiff
+                  summary={facts.summary}
+                  className={css.summaryDiff}
+                />
+              ))}
+            {attachments}
+            <Facts {...facts} hideSummary separateEffects />
+            {end}
           </SheetBand>
           {sheet.why}
           {quote}
+          {sheet.rows && sheet.rows.length > 0 && (
+            <FactList variant="sheet" facts={sheet.rows} />
+          )}
+          {sheet.underRows}
         </>
       ) : (
         <>
           {summaryLine}
           {quote}
           <Facts {...facts} />
-          {children}
+          {attachments}
+          {body}
+          {end}
         </>
       )}
-      <Disclosure defaultOpen={detailsOpen}>
-        <DisclosureTrigger>{t("web.knowledge.details")}</DisclosureTrigger>
-        <DisclosurePanel>
-          <div className={css.details}>
-            {details}
-            {sheet?.details}
-          </div>
-        </DisclosurePanel>
-      </Disclosure>
+      {(details || sheet?.details) && (
+        <Disclosure defaultOpen={detailsOpen}>
+          <DisclosureTrigger>{t("web.knowledge.details")}</DisclosureTrigger>
+          <DisclosurePanel>
+            <div className={css.details}>
+              {details}
+              {sheet?.details}
+            </div>
+          </DisclosurePanel>
+        </Disclosure>
+      )}
     </div>
   );
 }

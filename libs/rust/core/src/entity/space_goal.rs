@@ -30,6 +30,19 @@ pub struct Model {
     pub revision: i64,
     pub next_check_number: i64,
     #[sea_orm(column_type = "Text", nullable)]
+    pub confirmation_state: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub confirmation_head: Option<String>,
+    pub confirmation_claimed: Option<i32>,
+    #[sea_orm(column_type = "JsonBinary", nullable)]
+    pub confirmation_checks: Option<Json>,
+    pub confirmation_version: Option<i64>,
+    pub confirmation_independent: bool,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub not_yet_reason: Option<String>,
+    pub not_yet_at: Option<DateTimeWithTimeZone>,
+    pub not_yet_by: Option<Uuid>,
+    #[sea_orm(column_type = "Text", nullable)]
     pub health: Option<String>,
     #[sea_orm(column_type = "JsonBinary", nullable)]
     pub health_rules: Option<Json>,
@@ -57,6 +70,8 @@ pub enum Relation {
         on_delete = "NoAction"
     )]
     Space,
+    #[sea_orm(has_many = "super::space_agent_file::Entity")]
+    SpaceAgentFile,
     #[sea_orm(has_many = "super::space_goal_check::Entity")]
     SpaceGoalCheck,
     #[sea_orm(has_many = "super::space_goal_finding::Entity")]
@@ -82,6 +97,14 @@ pub enum Relation {
         on_update = "NoAction",
         on_delete = "NoAction"
     )]
+    SpacePerson4,
+    #[sea_orm(
+        belongs_to = "super::space_person::Entity",
+        from = "(Column::TenantId, Column::NotYetBy)",
+        to = "(super::space_person::Column::TenantId, super::space_person::Column::Id)",
+        on_update = "NoAction",
+        on_delete = "NoAction"
+    )]
     SpacePerson3,
     #[sea_orm(
         belongs_to = "super::space_person::Entity",
@@ -101,6 +124,8 @@ pub enum Relation {
     SpacePerson1,
     #[sea_orm(has_many = "super::space_person_request::Entity")]
     SpacePersonRequest,
+    #[sea_orm(has_many = "super::space_step_up::Entity")]
+    SpaceStepUp,
     #[sea_orm(has_many = "super::space_task::Entity")]
     SpaceTask,
 }
@@ -108,6 +133,12 @@ pub enum Relation {
 impl Related<super::space::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::Space.def()
+    }
+}
+
+impl Related<super::space_agent_file::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceAgentFile.def()
     }
 }
 
@@ -168,6 +199,12 @@ impl Related<super::space_goal_verifier::Entity> for Entity {
 impl Related<super::space_person_request::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpacePersonRequest.def()
+    }
+}
+
+impl Related<super::space_step_up::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceStepUp.def()
     }
 }
 

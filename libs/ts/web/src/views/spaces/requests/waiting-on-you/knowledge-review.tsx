@@ -9,8 +9,16 @@ import {
   AccordionTrigger,
 } from "@lorebay/ui/accordion";
 import { Button } from "@lorebay/ui/button";
+import {
+  isTextRead,
+  ReadFirstButton,
+  showRest,
+  TextEnd,
+  useTextRead,
+} from "@lorebay/ui/read-first";
 import { DiffView } from "@lorebay/ui/diff-view";
 import { useFormats } from "@lorebay/ui/format";
+import { SheetBand } from "@lorebay/ui/sheet-band";
 import {
   useEffect,
   useEffectEvent,
@@ -41,6 +49,7 @@ export function KnowledgeReview({
   declining,
   setDeclining,
   locked,
+  textKeys,
 }: {
   changes: Changes;
   entries?: Request["knowledgeEntries"];
@@ -57,6 +66,7 @@ export function KnowledgeReview({
   declining: string;
   setDeclining: (id: string) => void;
   locked: boolean;
+  textKeys?: Readonly<Record<string, string>>;
 }) {
   const t = useTranslations();
   const body = useRef<HTMLDivElement>(null);
@@ -102,6 +112,7 @@ export function KnowledgeReview({
           const seen = viewed.includes(id);
           const accept = approve(id);
           const reject = decline(id);
+          const textKey = textKeys?.[id];
           return (
             <AccordionItem key={id} value={id}>
               <AccordionHeader>
@@ -128,27 +139,32 @@ export function KnowledgeReview({
                   </span>
                 </AccordionTrigger>
               </AccordionHeader>
-              <AccordionPanel>
-                {id === openChange && (
-                  <span className={css.diffEnd} ref={startOfDiff} />
-                )}
-                <DiffView
-                  entries={entries}
-                  title={title}
-                  path={targetTitle}
-                  changes={[
-                    {
-                      byline: asker,
-                      body: { before, after },
-                    },
-                  ]}
-                  surface="embedded"
-                  context="full"
-                  header="legend"
-                />
-                {id === openChange && (
-                  <span className={css.diffEnd} ref={endOfDiff} />
-                )}
+              <AccordionPanel className={css.changePanel}>
+                <SheetBand>
+                  {id === openChange && (
+                    <span className={css.diffEnd} ref={startOfDiff} />
+                  )}
+                  <DiffView
+                    entries={entries}
+                    title={title}
+                    path={targetTitle}
+                    changes={[
+                      {
+                        byline: asker,
+                        body: { before, after },
+                      },
+                    ]}
+                    surface="embedded"
+                    context="full"
+                    header="legend"
+                  />
+                  {id === openChange && (
+                    <>
+                      <span className={css.diffEnd} ref={endOfDiff} />
+                      {textKey && <TextEnd textKey={textKey} />}
+                    </>
+                  )}
+                </SheetBand>
                 {!locked &&
                   !outcome &&
                   (declining === id && reject ? (
@@ -180,39 +196,46 @@ export function KnowledgeReview({
                       }}
                     />
                   ) : (
-                    <div className={css.actions} data-change>
-                      {accept && (
-                        <Button
-                          size="sm"
-                          onClick={(event) => {
-                            if (!tooSoon(event.detail > 0)) accept();
-                          }}
-                        >
-                          {t("web.requests.knowledgeReview.approve")}
-                        </Button>
-                      )}
-                      {reject && (
-                        <Button
-                          size="sm"
-                          data-decline-change
-                          onClick={() => {
-                            setDeclining(id);
-                          }}
-                        >
-                          {t("web.requests.decisionView.declineEllipsis")}
-                        </Button>
-                      )}
-                      {!seen && (
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          onClick={() => {
-                            view(id);
-                          }}
-                        >
-                          {t("web.requests.knowledgeReview.markViewed")}
-                        </Button>
-                      )}
+                    <div className={css.changeActions}>
+                      <ActionRow>
+                        {accept && (
+                          <ReadFirstButton
+                            textKey={textKey}
+                            variant="primary"
+                            data-dialog-submit=""
+                            onClick={(event) => {
+                              if (
+                                !isTextRead(textKey) ||
+                                tooSoon(event.detail > 0)
+                              )
+                                return;
+                              accept();
+                            }}
+                          >
+                            {t("web.requests.knowledgeReview.approve")}
+                          </ReadFirstButton>
+                        )}
+                        {reject && (
+                          <Button
+                            data-decline-change
+                            onClick={() => {
+                              setDeclining(id);
+                            }}
+                          >
+                            {t("web.requests.decisionView.declineEllipsis")}
+                          </Button>
+                        )}
+                        {!seen && (
+                          <Button
+                            variant="ghost"
+                            onClick={() => {
+                              view(id);
+                            }}
+                          >
+                            {t("web.requests.knowledgeReview.markViewed")}
+                          </Button>
+                        )}
+                      </ActionRow>
                     </div>
                   ))}
               </AccordionPanel>
@@ -238,6 +261,9 @@ export function ChangeActions({
   actionRef,
   className,
   progressClassName,
+  textKeys,
+  openKey,
+  onShowRest,
   dialog,
   dialogShell,
   dialogCancel,
@@ -255,18 +281,32 @@ export function ChangeActions({
   actionRef?: Ref<HTMLButtonElement>;
   className?: string;
   progressClassName?: string;
+  textKeys?: Readonly<Record<string, string>>;
+  openKey?: string;
+  onShowRest?: () => void;
 }) {
   const t = useTranslations();
   const { number } = useFormats();
   const progressId = useId();
   const keyboardReview = useRef(false);
+  const openRead = useTextRead(openKey);
   const open = changes.filter(({ id }) => !settled[id]);
   const seen = changes.filter(({ id }) => viewed.includes(id)).length;
   const viewedAll = open.every(({ id }) => viewed.includes(id));
-  const ready = canApprove && viewedAll && !!approveRemaining;
-  // Also from when Next change turns into Approve on the same button.
+  const readAll = !textKeys || open.every(({ id }) => isTextRead(textKeys[id]));
+  const ready = canApprove && viewedAll && readAll && !!approveRemaining;
+  const showRestOpen = openKey !== undefined && openRead === false;
+  const needsRead = !readAll;
+  const stateToken = ready
+    ? "ready"
+    : needsRead
+      ? "read"
+      : viewedAll
+        ? "more"
+        : "next";
+  // Also from when Show the rest / Next change turns into Approve on the same button.
   const tooSoon = usePressHold(
-    `${String(ready)}:${open.map(({ id }) => id).join()}`,
+    `${stateToken}:${open.map(({ id }) => id).join()}`,
   );
 
   useLayoutEffect(() => {
@@ -302,12 +342,22 @@ export function ChangeActions({
       dialogCancel={dialogCancel}
     >
       {dialog && progress}
-      {(ready || !viewedAll || canReviewMore) && (
-        <Button
+      {(ready || needsRead || !viewedAll || canReviewMore) && (
+        <ReadFirstButton
           ref={actionRef}
+          textKey={showRestOpen || ready ? openKey : undefined}
+          needsRest={showRestOpen || needsRead}
           variant="primary"
           size={actionSize}
           aria-describedby={progressId}
+          onShowRest={() => {
+            if (showRestOpen) {
+              if (onShowRest) onShowRest();
+              else if (openKey) showRest(openKey);
+              return;
+            }
+            nextChange();
+          }}
           onClick={(event) => {
             const pointer = event.detail > 0;
             if (!ready) {
@@ -332,7 +382,7 @@ export function ChangeActions({
                     })
                   : t("web.requests.knowledgeReview.approveLastOne")))
             : t("web.requests.knowledgeReview.nextChange")}
-        </Button>
+        </ReadFirstButton>
       )}
       {!dialog && !above && progress}
     </ActionRow>

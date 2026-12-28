@@ -63,6 +63,13 @@ export function quietWords(
   return task.flags.find((flag) => flag.kind === "quiet")?.words || undefined;
 }
 
+export function isQuietTask({
+  state,
+  flags,
+}: Pick<TaskSummary, "state" | "flags">) {
+  return state === "working" && flags.some(({ kind }) => kind === "quiet");
+}
+
 function ageAt(locale: string, at: string | undefined, now: number) {
   if (!at) return { minutes: undefined, age: undefined };
   const parsed = Date.parse(at);
@@ -131,9 +138,7 @@ function reviewRowFields(
       ? summary.waiting_request?.waits_on
       : summary.review_request?.waits_on;
   const latest = summary.latest_checkpoint;
-  const quiet =
-    summary.state === "working" &&
-    summary.flags.some(({ kind }) => kind === "quiet");
+  const quiet = isQuietTask(summary);
   const quietFlag = quietWords(summary);
   return {
     status: quiet ? "quiet" : summary.state,
@@ -149,6 +154,15 @@ function reviewRowFields(
     minutes: stateTiming.minutes,
     age: quietFlag ? undefined : stateTiming.age,
   };
+}
+
+export function taskOwnerSponsor(
+  task: { person_id: string; person_former?: boolean },
+  sponsor: { id: string; name: string; former?: boolean } | null | undefined,
+) {
+  return sponsor && sponsor.id === task.person_id && task.person_former
+    ? { ...sponsor, former: true }
+    : sponsor;
 }
 
 export function taskAgent(task: TaskSummary) {

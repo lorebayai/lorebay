@@ -355,6 +355,7 @@ impl AccountStore for DatabaseAccounts {
         ];
         if self.mail.get().is_some() {
             features.push(AccountFeature::Recovery);
+            features.push(AccountFeature::EmailChange);
         }
         AccountStoreCapabilities::builder()
             .features(features)
@@ -415,7 +416,9 @@ impl AccountStore for DatabaseAccounts {
     fn flow_mode(&self, flow: AccountFlow) -> Option<FlowMode> {
         match flow {
             AccountFlow::SessionToken | AccountFlow::SignUp => Some(FlowMode::Run),
-            AccountFlow::Recovery if self.mail.get().is_some() => Some(FlowMode::Run),
+            AccountFlow::EmailChange | AccountFlow::Recovery if self.mail.get().is_some() => {
+                Some(FlowMode::Run)
+            }
             _ => None,
         }
     }

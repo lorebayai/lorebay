@@ -568,7 +568,13 @@ pub async fn admit_named_agent(
 pub(super) fn check_agent_name(name: &str) -> Result<(), SpaceInputError> {
     if name.chars().count() > AGENT_NAME_MAX_CHARS {
         let field = "agent_name";
-        return Err(SpaceInputError::TooManyChars(field, AGENT_NAME_MAX_CHARS));
+        return Err(SpaceInputError::TooManyChars(
+            field,
+            crate::OverLimit {
+                actual: name.chars().count(),
+                limit: AGENT_NAME_MAX_CHARS,
+            },
+        ));
     }
     Ok(())
 }
@@ -2064,6 +2070,7 @@ fn build_host_request_model(
         decision_id: None,
         resolution_option_id: None,
         take_option_id: None,
+        take_ended_at: None,
         from_task_deleted: false,
         picked_up_at: None,
         reminded_at: None,
@@ -2252,6 +2259,7 @@ fn join_request_model(
         decision_id: None,
         resolution_option_id: None,
         take_option_id: None,
+        take_ended_at: None,
         from_task_deleted: false,
         picked_up_at: None,
         reminded_at: None,

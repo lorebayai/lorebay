@@ -46,6 +46,7 @@ import { kindLabel } from "../../views/catch-up/notifications/inbox/inbox-model"
 import { agePast, requestPage } from "./home-data";
 import { requestView } from "./inbox-projection";
 import { taskAgent } from "./task-projection";
+import { isQuietTask } from "./tasks-data";
 
 export type OverviewContext = {
   namespace: string;
@@ -413,7 +414,10 @@ async function readActivity(context: OverviewContext) {
                   name: agentName(
                     context.t,
                     name,
-                    actor.sponsor,
+                    actor.sponsor && {
+                      id: actor.sponsor.id,
+                      name: actor.sponsor.name,
+                    },
                     context.readerPersonId,
                   ),
                   harness: actor.vendor?.name,
@@ -505,7 +509,7 @@ export async function readPins(
         ...record,
         kind: "live-view",
         href: page(context, "task_live", { key: target.key }),
-        state: task.state,
+        state: isQuietTask(task) ? "quiet" : task.state,
         by:
           agent.id && agent.name
             ? {

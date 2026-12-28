@@ -22,6 +22,7 @@ use lorebay_storage::{
     lock_scope_for_publish, matching_tombstone_up_to, non_removal_tombstones, queue_erased_bytes,
     record_bytes, seal_part, sealed_len, take_bytes,
 };
+use lorebay_types::shown_characters;
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{
     ColumnTrait, DatabaseTransaction, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder,
@@ -48,11 +49,12 @@ use super::key::{KeyKind, format_key};
 use super::person_request_list::{
     approval_values, duplicate_entries, format_decline_reason, knowledge_decision_outcome,
 };
+use super::person_requests::{person_is_party, withhold_change_words};
 use super::request_decide::{database_now, live_database_now};
 use crate::StoredReason;
 use crate::entity::{
     event, export, space, space_agent_file as file, space_agent_file_version as version,
-    space_knowledge as knowledge, space_knowledge_proposal as proposal,
+    space_goal, space_knowledge as knowledge, space_knowledge_proposal as proposal,
     space_person_request as request, space_task as task,
 };
 use crate::operation::object_refs;
@@ -1123,7 +1125,8 @@ impl ExportWriter<'_> {
             let (batch, next) = archive
                 .context
                 .step(self.state.run_server_read(async |handle| {
-                    read_batch(handle, self.state, id, contents, after).await
+                    let scope = (id, self.attempt.row.started_by);
+                    read_batch(handle, self.state, scope, contents, after).await
                 }))
                 .await?;
             let scopes = batch
@@ -1218,10 +1221,15 @@ impl ExportWriter<'_> {
         else {
             return Ok(None);
         };
+        let record_id = file
+            .version
+            .task_id
+            .or(file.version.goal_id)
+            .context("Missing export file parent record")?;
         self.index(
             archive.context,
             &[
-                (ScopeKind::Record, file.version.task_id).into(),
+                (ScopeKind::Record, record_id).into(),
                 (ScopeKind::File, file.parent.id).into(),
                 (ScopeKind::Version, file.version.id).into(),
             ],
@@ -1240,7 +1248,12 @@ impl ExportWriter<'_> {
         let mut item = manifest_item(
             file.parent.id,
             format_key(KeyKind::File, file.parent.number),
-            file.parent.file_name.clone().unwrap_or(name),
+            file.parent
+                .file_name
+                .as_deref()
+                .map(|raw| shown_characters(raw.chars()))
+                .filter(|clean| !matches!(clean.trim(), "" | "." | ".."))
+                .unwrap_or_else(|| name.clone()),
         );
         item.path = path;
         Ok(Some(item))
@@ -1278,7 +1291,7 @@ impl ExportWriter<'_> {
 async fn read_batch(
     handle: OperationHandle<'_>,
     state: &LibraryState,
-    scope: Uuid,
+    (scope, starter): (Uuid, Uuid),
     contents: Contents,
     after: Option<Uuid>,
 ) -> Result<(Vec<Entry>, Option<Uuid>)> {
@@ -1292,10 +1305,10 @@ async fn read_batch(
         }
         Contents::Requests => {
             let query = request::Entity::find().filter(request::Column::SpaceId.eq(scope));
-            read_requests(handle, state, query, after).await
+            read_requests((handle, state), starter, query, after).await
         }
         Contents::NamespaceRequests => {
-            read_requests(handle, state, namespace_requests(scope), after).await
+            read_requests((handle, state), starter, namespace_requests(scope), after).await
         }
         Contents::Files => read_files(tx, scope, after).await,
     }
@@ -1308,8 +1321,8 @@ fn namespace_requests(tenant: Uuid) -> Select<request::Entity> {
 }
 
 async fn read_requests(
-    handle: OperationHandle<'_>,
-    state: &LibraryState,
+    (handle, state): (OperationHandle<'_>, &LibraryState),
+    starter: Uuid,
     query: Select<request::Entity>,
     after: Option<Uuid>,
 ) -> Result<(Vec<Entry>, Option<Uuid>)> {
@@ -1334,7 +1347,10 @@ async fn read_requests(
     let decisions = knowledge_request_decisions(state, tx, &rows).await?;
     let entries = rows
         .into_iter()
-        .map(|row| {
+        .map(|mut row| {
+            // Only its starter can download an export.
+            let party = person_is_party(starter, &row);
+            withhold_change_words(&mut row, party);
             let proposals = decisions
                 .get(&row.id)
                 .map(Vec::as_slice)
@@ -1440,7 +1456,8 @@ async fn read_files(
     let query = live_versions().filter(version::Column::SpaceId.eq(space));
     let rows = page(query, version::Column::Id, after).all(tx).await?;
     let next = rows.last().map(|row| row.id);
-    let tasks = live_tasks(tx, rows.iter().map(|row| row.task_id)).await?;
+    let tasks = live_tasks(tx, rows.iter().filter_map(|row| row.task_id)).await?;
+    let goals = live_goals(tx, rows.iter().filter_map(|row| row.goal_id)).await?;
     let mut ids: Vec<_> = rows.iter().map(|row| row.file_id).collect();
     ids.sort_unstable();
     ids.dedup();
@@ -1455,7 +1472,11 @@ async fn read_files(
     let entries = rows
         .into_iter()
         .filter_map(|version| {
-            let task_token = tasks.get(&version.task_id)?.link_token.clone();
+            let task_token = match (version.task_id, version.goal_id) {
+                (Some(task_id), None) => tasks.get(&task_id)?.link_token.clone(),
+                (None, Some(goal_id)) => goals.get(&goal_id)?.link_token.clone(),
+                _ => return None,
+            };
             let parent = parents.get(&version.file_id)?.clone();
             Some(Entry::File {
                 file: Box::new(ExportFile { parent, version }),
@@ -1482,6 +1503,25 @@ async fn goal_names(
             let key = format_key(KeyKind::Goal, goal.number);
             (goal.id, format!("{key} {}", goal.title))
         })
+        .collect())
+}
+
+async fn live_goals(
+    tx: &DatabaseTransaction,
+    ids: impl Iterator<Item = Uuid>,
+) -> Result<HashMap<Uuid, space_goal::Model>> {
+    let mut ids = ids.collect::<Vec<_>>();
+    ids.sort_unstable();
+    ids.dedup();
+    let erased = erased_export_ids(tx, ScopeKind::Record, ids.iter().copied()).await?;
+    Ok(GoalRepository::builder()
+        .connection(tx)
+        .build()
+        .by_ids(&ids)
+        .await?
+        .into_iter()
+        .filter(|goal| !erased.contains(&goal.id))
+        .map(|goal| (goal.id, goal))
         .collect())
 }
 
@@ -2096,8 +2136,11 @@ impl Paths {
             } else {
                 format!(" ({number})")
             };
-            let extension = truncate_segment(extension, 199 - suffix.len());
-            let stem = truncate_segment(stem, 200 - suffix.len() - extension.len());
+            let extension =
+                shown_characters(truncate_segment(extension, 199 - suffix.len()).chars());
+            let stem = shown_characters(
+                truncate_segment(stem, 200 - suffix.len() - extension.len()).chars(),
+            );
             let path = format!("{prefix}{stem}{suffix}{extension}");
             if self.used.insert(path.to_lowercase()) {
                 return path;
@@ -2108,24 +2151,39 @@ impl Paths {
 }
 
 fn safe_segment(segment: &str) -> String {
-    let segment = segment.trim_start_matches('.');
-    let segment: String = segment
-        .chars()
-        .map(|ch| {
-            if matches!(ch, '/' | '\\' | ':') || ch.is_control() {
-                '-'
-            } else {
-                ch
-            }
-        })
-        .collect();
-    let segment = truncate_segment(&segment, 200);
+    let segment = shown_characters(segment.chars().map(|ch| {
+        if matches!(ch, '/' | '\\' | ':') || ch.is_control() {
+            '-'
+        } else {
+            ch
+        }
+    }));
+    let segment = truncate_segment(
+        segment.trim_start_matches(['.', '\u{FE0E}', '\u{FE0F}']),
+        200,
+    );
+    let segment = shown_characters(segment.chars());
     if segment.is_empty() {
         return "_".to_owned();
     }
-    segment.to_owned()
+    segment
 }
 
 fn truncate_segment(segment: &str, bytes: usize) -> &str {
     &segment[..segment.floor_char_boundary(bytes)]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::safe_segment;
+
+    #[test]
+    fn safe_segment_removes_hidden_characters_before_trimming_dots() {
+        assert_eq!(safe_segment("a\u{202e}\u{200b}fdp.txt"), "afdp.txt");
+        assert_eq!(safe_segment("\u{202e}..foo"), "foo");
+        assert_eq!(safe_segment(".\u{fe0f}.bashrc"), "bashrc");
+        for raw in ["\u{202e}..", ".\u{fe0f}.."] {
+            assert_eq!(safe_segment(raw), "_", "{raw:?}");
+        }
+    }
 }

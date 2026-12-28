@@ -7,6 +7,7 @@ use lorebay_messages::{Message, Value, message};
 use lorebay_storage::PurgeClass;
 use lorebay_types::{CursorBinding, Reference, Secret, SortKey, is_id_shaped, sha256_hex};
 use sea_orm::entity::prelude::DateTimeWithTimeZone;
+use sea_orm::sea_query::SelectStatement;
 use sea_orm::{ActiveModelTrait, DatabaseTransaction, DbErr, IntoActiveModel, Set};
 use serde::ser::SerializeMap;
 use serde::{Serialize, Serializer};
@@ -19,14 +20,15 @@ use super::agent_files::{agent_file_refs, file_person_names};
 use super::agent_names::{agent_name, agent_names_for_caller};
 use super::agent_waiting::waiting_words_input;
 use super::comments::lock_task_pins_and_comments;
-use super::goals::{GoalQuery, list_goals};
+use super::goals::{GoalQuery, SpendSource, list_goals, record_task_spend};
 use super::id::{decode_task_id, encode_task_id, primary_key, random_task_id};
 use super::key::{KeyKind, format_key};
 use super::live::{can_read_live_task, readable_live_tasks};
 use super::pagination::{
     Page, PageOptions, PageSizeError, cursor_binding, decode_keyset, encode_keyset,
 };
-use super::people::{people_names, person_by_id, person_by_username};
+use super::people::{people_names, people_with_former, person_by_id, person_by_username};
+use super::person_request_apply::StepUpWait;
 use super::record_deletion::{DeletedRecord, RecordDeletion};
 use super::request_decide::{end_offers, live_database_now, replay_end_offers};
 use super::request_reads::{conceals_request_details, waiting_notice};
@@ -50,6 +52,7 @@ use super::task_links::{
     resolve_blockers,
 };
 use super::task_marks::{add_agent_marks, checkpoint_slot, read_slots, summary_slots};
+use super::task_offers::latest_offer;
 use super::task_result_sections::ResultSection;
 use super::task_results::{
     checkpoint_results, delete_results_for_task, filter_task_files, hydrate_task_results,
@@ -60,11 +63,11 @@ use super::task_state::change_state;
 use super::task_verdicts::{TaskReturnTag, TaskVerdict, VerdictResultMeta, build_task_verdicts};
 use super::turned_down::TurnedDown;
 use super::{
-    AgentCheckpointPreview, AgentFile, AgentMark, CHECKPOINT_MAX_CHARACTERS, CallerError,
-    CheckpointBody, CheckpointHeadline, CheckpointSize, CheckpointSteps, NewCheckpoint,
-    TaskCancelCode, TaskCancellation, TaskFailure, TaskFailureSource, TaskFilterError, TaskFilters,
-    TaskGroup, TaskKeyword, TaskKnowledgeLink, TaskLink, TaskPassageError, TaskResult,
-    TaskResultInput, TaskResultVersion, TaskState, TaskTextError, TaskTitle, VerifiedAgentOutcome,
+    AgentCheckpointPreview, AgentFile, AgentMark, CallerError, CheckpointBody, CheckpointHeadline,
+    CheckpointSize, CheckpointSteps, NewCheckpoint, TaskCancelCode, TaskCancellation, TaskFailure,
+    TaskFailureSource, TaskFilterError, TaskFilters, TaskGroup, TaskKeyword, TaskKnowledgeLink,
+    TaskLink, TaskPassageError, TaskResult, TaskResultInput, TaskResultVersion, TaskState,
+    TaskTextError, TaskTitle, VerifiedAgentOutcome,
 };
 use crate::StoredReason;
 use crate::domain::stored::{require_stored_id, stored_time, valid_wire_time, wire_time};
@@ -116,6 +119,9 @@ pub enum TaskError {
     InvalidCursor,
     #[error(transparent)]
     InvalidPageSize(#[from] PageSizeError),
+    /// The person's own verdict over a channel that isn't their browser; nothing was recorded.
+    #[error("{}", self.message().english())]
+    NeedsClick(StepUpWait),
     #[error(transparent)]
     NoChanges(#[from] TaskChangeError),
     NotAbandoned(Message),
@@ -137,6 +143,7 @@ pub enum TaskError {
         limit: usize,
     },
     ReviewOpen(Message),
+    Taken(Message),
     #[error("{error}")]
     Text {
         field: &'static str,
@@ -389,6 +396,10 @@ pub struct Task {
     pub return_tag: Option<TaskReturnTag>,
     pub person: String,
     pub person_id: String,
+    /// Present only when the task's person has left or was removed from the tenant.
+    #[builder(default = false)]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub person_former: bool,
     pub agent_id: Option<String>,
     pub holder: Option<String>,
     pub state_reason: Option<String>,
@@ -796,6 +807,7 @@ impl TaskError {
             Self::Goal(super::GoalError::Validation { .. }) => "validation.failed",
             Self::Goal(_) => "server.internal",
             Self::GoalNotInForce(_) => "task.goal_not_in_force",
+            Self::NeedsClick(_) => "caller.browser_only",
             Self::NoChanges(_) => "request.invalid_body",
             Self::NotFound => "task.not_found",
             Self::OtherSponsor(_) => "task.other_sponsor",
@@ -806,6 +818,7 @@ impl TaskError {
             Self::VerifiedItemNotFound => "verified_item.not_found",
             Self::ResultChanged { .. } => "task.result_changed",
             Self::ReviewOpen(_) => "task.review_open",
+            Self::Taken(_) => "task.taken",
             Self::NotAbandoned(_) => "task.not_abandoned",
             Self::CancelPreview(_) => "validation.failed",
             Self::CheckpointTooLong { .. }
@@ -830,6 +843,7 @@ impl TaskError {
             | Self::OwnPartyAccept(detail)
             | Self::RelayNotAllowed(detail)
             | Self::ReviewOpen(detail)
+            | Self::Taken(detail)
             | Self::Validation { detail, .. }
             | Self::VersionChanged(detail) => detail.clone(),
             Self::Caller(error) => error.message(),
@@ -845,6 +859,7 @@ impl TaskError {
             Self::Filter(error) => error.message(),
             Self::InvalidCursor => message!(messages, "request-invalid-query-invalid-cursor"),
             Self::InvalidPageSize(error) => error.message(),
+            Self::NeedsClick(wait) => wait.detail.clone(),
             Self::NoChanges(error) => error.message(),
             Self::NotFound => message!(messages, "task-not-found"),
             Self::Passage(error) => error.message(),
@@ -1145,9 +1160,6 @@ pub async fn add_checkpoint(
     .await?;
     super::task_leases::renew(write, caller, &mut task).await?;
     let key = format_key(KeyKind::Task, task.number);
-    if let Some(body) = &input.body {
-        check_checkpoint_body_length(&key, body.as_str())?;
-    }
     let spend = input.spend.clone();
     let transaction = write.transaction();
     let next_count = task
@@ -1158,24 +1170,27 @@ pub async fn add_checkpoint(
         .checked_add(1)
         .ok_or_else(|| DbErr::Type("Checkpoint chapters exhausted".into()))?;
     let mut sanitizer = TextSanitizer::new();
-    let input = clean_checkpoint(input, &key, &mut sanitizer)?;
+    let limits = &write.state().settings().core.texts;
+    let input = clean_checkpoint(input, &key, &mut sanitizer, limits)?;
     let time = checkpoint_time(&task, write.now_millis()?)?;
     let (checkpoint, task, has_result) = save_checkpoint_and_result(
         transaction,
         caller,
         task,
-        (input, &key, time, next_count, chapter, &mut sanitizer),
+        (
+            input,
+            &key,
+            time,
+            next_count,
+            chapter,
+            &mut sanitizer,
+            limits,
+        ),
     )
     .await?;
     if let Some(spend) = spend {
-        super::goals::record_task_spend(
-            write,
-            caller,
-            goal.as_ref(),
-            spend,
-            super::goals::SpendSource::Checkpoint(checkpoint.id),
-        )
-        .await?;
+        let source = SpendSource::Checkpoint(checkpoint.id);
+        record_task_spend(write, caller, goal.as_ref(), spend, source).await?;
     }
     let task = if has_result {
         settle_task_requests(write, caller, task, true).await?
@@ -1195,13 +1210,14 @@ async fn save_checkpoint_and_result(
     transaction: &DatabaseTransaction,
     caller: &Caller,
     mut task: task::Model,
-    (input, key, time, next_count, chapter, sanitizer): (
+    (input, key, time, next_count, chapter, sanitizer, limits): (
         NewCheckpoint,
         &str,
         i64,
         i64,
         i64,
         &mut TextSanitizer,
+        &crate::TextSettings,
     ),
 ) -> Result<(checkpoint::Model, task::Model, bool), TaskError> {
     let headline = String::from(input.headline);
@@ -1228,7 +1244,7 @@ async fn save_checkpoint_and_result(
             caller,
             &mut task,
             result,
-            (key, time, sanitizer),
+            (key, time, sanitizer, limits),
         )
         .await?;
         snapshot_draft(transaction, &task, checkpoint.id).await?;
@@ -1328,7 +1344,14 @@ async fn apply_task_changes(
     let result = if action == TaskAction::File {
         Ok((changed, Vec::new()))
     } else {
-        changed_task(tx, caller, changed, rest, write.now_millis()?).await
+        changed_task(
+            tx,
+            caller,
+            changed,
+            rest,
+            (write.now_millis()?, &write.state().settings().core.texts),
+        )
+        .await
     };
     match result {
         Err(TaskError::Access(error @ TaskAccessError::Waiting { .. })) => {
@@ -2178,7 +2201,12 @@ pub(in crate::domain) async fn create_goal_planned_tasks(
     let mut models = Vec::with_capacity(planned.len());
     for ((number, (title, brief)), token) in (first..).zip(planned).zip(tokens) {
         let content = (title, Some(brief));
-        let (title, brief) = clean_text(content, number, &mut TextSanitizer::new())?;
+        let (title, brief) = clean_text(
+            content,
+            number,
+            &mut TextSanitizer::new(),
+            &write.state().settings().core.texts,
+        )?;
         let ids = (goal.space_id, Some(goal.id));
         let mut model = creation.model(caller, ids, (number, title, token), now)?;
         model.brief = Set(brief);
@@ -2229,7 +2257,12 @@ async fn create_new_task(
     let link_token = reserve_link_token(write.transaction(), LinkKind::Task).await?;
     let number = take_task_number(write.transaction(), space_id).await?;
     let mut sanitizer = TextSanitizer::new();
-    let (title, brief) = clean_text((content.title, content.brief), number, &mut sanitizer)?;
+    let (title, brief) = clean_text(
+        (content.title, content.brief),
+        number,
+        &mut sanitizer,
+        &write.state().settings().core.texts,
+    )?;
     let now = write.now_millis()?;
     let mut model = creation.model(
         caller,
@@ -2288,10 +2321,11 @@ fn clean_text(
     (title, brief): (TaskTitle, Option<String>),
     number: i64,
     sanitizer: &mut TextSanitizer,
+    limits: &crate::TextSettings,
 ) -> Result<(TaskTitle, Option<String>), TaskError> {
-    let title = clean_created_title(title, number, sanitizer)?;
+    let title = clean_created_title(title, number, sanitizer, limits.title)?;
     let brief = brief
-        .map(|brief| clean_brief(brief, number, sanitizer))
+        .map(|brief| clean_brief(brief, number, sanitizer, limits.brief))
         .transpose()?;
     Ok((title, brief))
 }
@@ -2318,12 +2352,17 @@ fn clean_created_title(
     title: TaskTitle,
     number: i64,
     sanitizer: &mut TextSanitizer,
+    limit: usize,
 ) -> Result<TaskTitle, TaskError> {
     let mut title = String::from(title);
     sanitizer.clean(
         &mut title,
         &format!("{}'s title", format_key(KeyKind::Task, number)),
     );
+    crate::check_length(&title, limit).map_err(|length| TaskError::Text {
+        field: "title",
+        error: TaskTextError::TooLong(length),
+    })?;
     TaskTitle::try_from(title).map_err(|error| TaskError::Text {
         field: "title",
         error,
@@ -2335,7 +2374,7 @@ async fn changed_task(
     caller: &Caller,
     mut task: task::Model,
     changes: TaskChanges,
-    now: i64,
+    (now, limits): (i64, &crate::TextSettings),
 ) -> Result<(task::Model, Vec<String>), TaskError> {
     check_task_changes(&task)?;
     if let Some(state) = changes.state {
@@ -2344,7 +2383,7 @@ async fn changed_task(
     let mut sanitizer = TextSanitizer::new();
     let key = format_key(KeyKind::Task, task.number);
     if let Some(title) = changes.title {
-        apply_title(&mut task, title, &key, &mut sanitizer)?;
+        apply_title(&mut task, title, &key, &mut sanitizer, limits.title)?;
     }
     if let Some(result) = changes.result {
         apply_result(
@@ -2352,7 +2391,7 @@ async fn changed_task(
             caller,
             &mut task,
             result,
-            (&key, now, &mut sanitizer),
+            (&key, now, &mut sanitizer, limits),
         )
         .await?;
     }
@@ -2365,6 +2404,17 @@ pub(super) async fn names_for(
     tasks: &[task::Model],
     state_changers: impl Iterator<Item = String>,
 ) -> anyhow::Result<HashMap<String, String>> {
+    Ok(names_for_with_former(caller, handle, tasks, state_changers)
+        .await?
+        .0)
+}
+
+async fn names_for_with_former(
+    caller: &Caller,
+    handle: OperationHandle<'_>,
+    tasks: &[task::Model],
+    state_changers: impl Iterator<Item = String>,
+) -> anyhow::Result<(HashMap<String, String>, HashSet<String>)> {
     let tenant = &caller.tenant_id;
     let mut ids: Vec<String> = tasks
         .iter()
@@ -2380,9 +2430,16 @@ pub(super) async fn names_for(
     ids.sort_unstable();
     ids.dedup();
     if ids.is_empty() {
-        return Ok(HashMap::new());
+        return Ok((HashMap::new(), HashSet::new()));
     }
-    let mut names = people_names(handle.transaction(), tenant, &ids).await?;
+    let mut names = HashMap::new();
+    let mut former = HashSet::new();
+    for (id, (name, is_former)) in people_with_former(handle.transaction(), tenant, &ids).await? {
+        if is_former {
+            former.insert(id.clone());
+        }
+        names.insert(id, name);
+    }
     let mut spaces = tasks.iter().map(|task| task.space_id).collect::<Vec<_>>();
     spaces.sort_unstable();
     spaces.dedup();
@@ -2392,7 +2449,7 @@ pub(super) async fn names_for(
             .into_iter()
             .map(|(id, name)| (id.to_string(), name)),
     );
-    Ok(names)
+    Ok((names, former))
 }
 
 pub(super) async fn readable_tasks(
@@ -2606,13 +2663,13 @@ async fn read_full_task(
         .effective_open_for_tasks(&[task.id], db_now)
         .await?;
     let open_result = open_result_for_done(tx, &task).await?;
-    let latest_offer = latest_task_offer(tx, &task, db_now).await?;
+    let latest_offer = latest_offer(tx, &task, db_now).await?;
     let refs = FullTaskRequestRefs::builder()
         .holding(holding.as_slice())
         .open_result(open_result.as_ref())
         .latest_offer(latest_offer.as_ref())
         .build();
-    let names = full_task_names(caller, handle, &task, refs).await?;
+    let (names, person_former) = full_task_names(caller, handle, &task, refs).await?;
     let space = space_identity(handle, &task.space_id.to_string()).await?;
     let files = completed_agent_files(tx, state.settings(), caller, &task).await?;
     let silent_flag =
@@ -2631,6 +2688,7 @@ async fn read_full_task(
         true,
         (&parents, &goals),
     )?;
+    task.person_former = person_former;
     task.result = result;
     task.flags.extend(silent_flag);
     add_task_links(
@@ -2890,34 +2948,6 @@ pub(super) fn apply_returned_task_reason(
     Ok(())
 }
 
-async fn latest_task_offer(
-    tx: &DatabaseTransaction,
-    task: &task::Model,
-    db_now: chrono::DateTime<chrono::Utc>,
-) -> Result<Option<space_person_request::Model>, TaskError> {
-    if task.state != "planned" {
-        return Ok(None);
-    }
-    let Some(row) = PersonRequestRepository::builder()
-        .connection(tx)
-        .build()
-        .latest_offer_for_task(task.tenant_id, task.id, task.state_changed_at)
-        .await?
-    else {
-        return Ok(None);
-    };
-    let effective = super::person_request_list::effective_requests(tx, from_ref(&row), db_now)
-        .await?
-        .into_iter()
-        .next();
-    Ok(effective.filter(|row| {
-        row.status == "pending"
-            || (row.status == "resolved"
-                && row.take_option_id.is_some()
-                && row.resolution_option_id == row.take_option_id)
-    }))
-}
-
 fn build_task_offer(
     row: Option<space_person_request::Model>,
     names: &HashMap<String, String>,
@@ -2959,7 +2989,7 @@ async fn full_task_names(
     handle: OperationHandle<'_>,
     task: &task::Model,
     requests: FullTaskRequestRefs<'_>,
-) -> Result<HashMap<String, String>, TaskError> {
+) -> Result<(HashMap<String, String>, bool), TaskError> {
     let extra = task
         .state_changed_by
         .map(|id| id.to_string())
@@ -2982,7 +3012,9 @@ async fn full_task_names(
                 .and_then(|row| row.waits_on)
                 .map(|id| id.to_string()),
         );
-    Ok(names_for(caller, handle, from_ref(task), extra).await?)
+    let (names, former) = names_for_with_former(caller, handle, from_ref(task), extra).await?;
+    let person_former = former.contains(&task.person_id.to_string());
+    Ok((names, person_former))
 }
 
 pub(super) async fn task_request_words(
@@ -3441,6 +3473,7 @@ pub(super) fn listing_filter<'a>(
     filters: &'a TaskFilters,
     (person_id, goal): (Option<&'a str>, Option<GoalFilter>),
     caller: &'a Caller,
+    excluded: Option<&'a SelectStatement>,
 ) -> Result<TaskListFilter<'a>, TaskError> {
     let own_agent_id = (filters.own && caller.is_agent())
         .then(|| caller.agent())
@@ -3457,6 +3490,7 @@ pub(super) fn listing_filter<'a>(
         own_agent_id,
         keyword: filters.keyword.as_ref().map(TaskKeyword::as_str),
         goal,
+        excluded,
     })
 }
 
@@ -3678,6 +3712,7 @@ fn clean_checkpoint(
     input: NewCheckpoint,
     key: &str,
     sanitizer: &mut TextSanitizer,
+    limits: &crate::TextSettings,
 ) -> Result<NewCheckpoint, TaskError> {
     let location = format!("{key}'s checkpoint");
     let input = NewCheckpoint {
@@ -3687,18 +3722,25 @@ fn clean_checkpoint(
             &location,
             "headline",
             sanitizer,
+            limits.title,
         )?,
         body: input
             .body
             .map(|body| {
-                clean_task_text::<CheckpointBody>(body.into(), &location, "body", sanitizer)
+                clean_task_text::<CheckpointBody>(
+                    body.into(),
+                    &location,
+                    "body",
+                    sanitizer,
+                    usize::MAX,
+                )
             })
             .transpose()?,
         steps: input.steps,
         result: input.result,
     };
     if let Some(body) = &input.body {
-        check_checkpoint_body_length(key, body.as_str())?;
+        check_checkpoint_body_length(key, body.as_str(), limits.note)?;
     }
     Ok(input)
 }
@@ -3715,13 +3757,13 @@ fn checkpoint_time(task: &task::Model, now: i64) -> Result<i64, TaskError> {
     ))
 }
 
-fn check_checkpoint_body_length(key: &str, body: &str) -> Result<(), TaskError> {
+fn check_checkpoint_body_length(key: &str, body: &str, limit: usize) -> Result<(), TaskError> {
     let actual = body.chars().count();
-    if actual > CHECKPOINT_MAX_CHARACTERS {
+    if actual > limit {
         return Err(TaskError::CheckpointTooLong {
             key: key.to_owned(),
             actual,
-            limit: CHECKPOINT_MAX_CHARACTERS,
+            limit,
         });
     }
     Ok(())

@@ -4,6 +4,12 @@ import { useTranslations } from "#translator";
 import { useFormats } from "@lorebay/ui/format";
 import { AnswerOptions } from "@lorebay/ui/answer-options";
 import { Button } from "@lorebay/ui/button";
+import {
+  isTextRead,
+  ReadFirstButton,
+  readFirstKey,
+  TextEnd,
+} from "@lorebay/ui/read-first";
 import { CapabilityLine } from "@lorebay/ui/capability-line";
 import { Field, FieldLabel } from "@lorebay/ui/field";
 import { IconButton } from "@lorebay/ui/icon-button";
@@ -178,10 +184,11 @@ export function TaskQuestionControls({
             : undefined
         }
       />
+      <OutcomeLine outcome={view.answerNote} />
       <div className={css.questionOptions}>
         <div
           ref={options}
-          inert={Boolean(answer) || busy}
+          inert={Boolean(answer) || busy || view.answerNote?.kind === "unknown"}
           data-resolved={Boolean(answer) || undefined}
         >
           <AnswerOptions
@@ -235,7 +242,8 @@ export function TaskQuestionControls({
               verb={t("web.tasks.taskPage.answeredVerb")}
               detail={answer.words}
               until={answer.due}
-              paused={busy}
+              // The count runs on while a cut-off Undo waits for the network.
+              paused={busy && !view.answerNote}
               undoRef={undoRef}
               onUndo={() => {
                 if (busy) return;
@@ -358,10 +366,22 @@ function ScopedApproval({ view, ask }: { view: TaskView; ask: Ask }) {
     ? t("web.tasks.taskPage.you")
     : ask.answerer || view.scene.viewer;
   const busy = view.requestPending;
+  const readKey = readFirstKey(
+    "task-approval",
+    view.spaceId,
+    view.scene.id,
+    ask.id,
+    approval.amount ?? "",
+    approval.payee ?? "",
+    approval.gate ?? "",
+    JSON.stringify(approval.values ?? []),
+    JSON.stringify(approval.preview ?? []),
+  );
 
   return (
     <div className={css.content}>
       <TaskApprovalEvidence approval={approval} meanwhile={ask.meanwhile} />
+      <TextEnd textKey={readKey} />
       <OutcomeLine
         outcome={
           view.requestError
@@ -460,19 +480,26 @@ function ScopedApproval({ view, ask }: { view: TaskView; ask: Ask }) {
         </form>
       ) : (
         <div className={css.actions} data-phone={view.phone || undefined}>
-          <Button
+          <ReadFirstButton
+            textKey={readKey}
             variant="primary"
             size={view.buttonSize}
             data-approval-approve=""
             disabled={!eligible || busy}
             onClick={(event) => {
-              if (!eligible || busy || tooSoon(event.detail > 0)) return;
+              if (
+                !eligible ||
+                busy ||
+                !isTextRead(readKey) ||
+                tooSoon(event.detail > 0)
+              )
+                return;
               if (view.canApprovePayment) view.decidePayment("approve_request");
               else view.setStepUp(true);
             }}
           >
             {t("web.tasks.taskPage.approveAct")}
-          </Button>
+          </ReadFirstButton>
           {view.canDeclinePayment && (
             <Button
               ref={declineTrigger}

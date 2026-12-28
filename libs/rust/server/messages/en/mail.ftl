@@ -2,9 +2,6 @@
 
 server-confirm-link-reason = Lorebay always sends confirm links. You're receiving this email because someone asked to confirm joining an org with this address; ignore it if that wasn't you.
 
-# A relay copy's entry where the decision has no words.
-server-relay-decision-recorded = Decision recorded
-
 # A summary email's rows for the requests waiting on the reader.
 server-digest-row-title = { $title }
 server-digest-a-task = a task
@@ -36,3 +33,6 @@ server-existing-account-subject = You already have a Lorebay account
 server-existing-account-title = You already have an account
 server-existing-account-body = Someone tried to sign up for Lorebay with this address, which already has an account. Sign in the way you usually do, or ignore this email if it wasn't you.
 server-existing-account-action = Sign in
+
+server-email-change-subject = Confirm your new email for Lorebay
+server-email-change-body = Someone asked to use this address for a Lorebay account. This link works once, until { $time }. If it wasn't you, ignore this email.

@@ -185,7 +185,7 @@ export function ChapterBody({
                   actor={actor(child.actor, child.harness)}
                   title={child.title}
                   label={child.title}
-                  taskRecord={{ meta: childStatusLabel(t, child.status) }}
+                  taskRecord={{ meta: childStatusLabel(t, child) }}
                   onClick={() => {
                     open({ kind: "child", id: child.id });
                   }}

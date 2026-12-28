@@ -113,7 +113,12 @@ impl AccountInbound {
             return Ok(PreparedWrite::empty(()));
         }
 
-        account_link::end_in(transaction, account_id, &[RECOVERY, account_link::SIGN_UP]).await?;
+        account_link::end_in(
+            transaction,
+            account_id,
+            &[RECOVERY, account_link::SIGN_UP, account_link::EMAIL_CHANGE],
+        )
+        .await?;
 
         let previous = account
             .email

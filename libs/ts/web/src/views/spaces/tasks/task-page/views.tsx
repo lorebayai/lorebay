@@ -773,10 +773,10 @@ export function NowView({
                 <strong>
                   {content.waitingFor && scene.ask ? (
                     <QuestionDetails ask={scene.ask}>
-                      <q>{scene.ask.title}</q>
+                      <q dir="auto">{scene.ask.title}</q>
                     </QuestionDetails>
                   ) : (
-                    content.headline
+                    <bdi>{content.headline}</bdi>
                   )}
                 </strong>
               </p>

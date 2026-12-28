@@ -25,11 +25,13 @@ use super::request_decide::{
     HoldAction, effectively_pending_ids, settle_held_voids, settle_or_take_back_hold,
     withdraw_offer_rows,
 };
-use super::request_not_me::apply_due_void;
+use super::request_not_me::{apply_due_void, closing_voids};
 use super::space_access::{
     AuthorizedSpace, SpaceAccessError, SpaceRole, check_space_membership, tenant_space,
 };
 use super::stored::require_stored_id;
+use super::task_leases::reconcile_request;
+use super::task_offers::end_lost_keeping;
 use super::time::now_millis;
 use super::{
     PersonRequestError, lock_tenant_for_person_change, lock_tenant_for_space_state,
@@ -245,7 +247,7 @@ pub(crate) async fn pass_ineligible_requests(
         .build()
         .active_for_requests(&pending.iter().map(|row| row.id).collect::<Vec<_>>())
         .await?;
-    let now = stored_time(write.now_millis()?)?.with_timezone(&chrono::Utc);
+    let now = stored_time(write.now_millis()?)?.with_timezone(&Utc);
     for mut row in pending {
         let Some(space_id) = row.space_id else {
             continue;
@@ -269,19 +271,13 @@ pub(crate) async fn pass_ineligible_requests(
         else {
             continue;
         };
-        if let Some(hold) = holds.remove(&row.id).filter(|hold| hold.kind == "pick") {
-            settle_or_take_back_hold(write, &mut row, now, HoldAction::TakeBack, hold).await?;
-        }
-        if row.take_option_id.is_some() {
-            if row.status == "pending" && waiter == Some(row.requested_by) {
-                returned_offers.push(row);
-                continue;
-            }
-        } else {
-            // A task can be shared by several requests and reconciliation sees prior settlements.
-            super::task_leases::reconcile_request(write, &row).await?;
-        }
+        let hold = holds.remove(&row.id);
+        settle_passing_request(write, &mut row, hold, now).await?;
         if row.status != "pending" {
+            continue;
+        }
+        if row.take_option_id.is_some() && waiter == Some(row.requested_by) {
+            returned_offers.push(row);
             continue;
         }
         let assignment = assignment_model(row.tenant_id, row.id, from, to, cause)?;
@@ -291,7 +287,24 @@ pub(crate) async fn pass_ineligible_requests(
         handoffs.push(handoff_record(&row, waiter, cause));
     }
     withdraw_returned_offers(write, tenant, returned_offers, now).await?;
-    commit_handoffs(write, tenant, &changes, assignments, (handoffs, arrivals)).await
+    commit_handoffs(write, tenant, &changes, assignments, (handoffs, arrivals)).await?;
+    end_lost_keeping(write, tenant, spaces, person).await
+}
+
+async fn settle_passing_request(
+    write: &mut Write<'_>,
+    row: &mut space_person_request::Model,
+    hold: Option<space_request_hold::Model>,
+    now: DateTime<Utc>,
+) -> anyhow::Result<()> {
+    if let Some(hold) = hold.filter(|hold| hold.kind == "pick") {
+        settle_or_take_back_hold(write, row, now, HoldAction::TakeBack, hold).await?;
+    }
+    if row.take_option_id.is_none() {
+        // A task can be shared by several requests and reconciliation sees prior settlements.
+        reconcile_request(write, row).await?;
+    }
+    Ok(())
 }
 
 async fn withdraw_returned_offers(
@@ -799,7 +812,7 @@ pub(crate) fn passing_request_groups(
 
 type SpaceRosters = HashMap<Uuid, Vec<member::Model>>;
 
-/// A holder who may no longer decide loses their Not me, whoever the request waits on.
+/// A holder who may no longer decide loses their Not me; one that closes its request counts now.
 async fn take_back_lost_holds(
     write: &mut Write<'_>,
     pending: &mut [space_person_request::Model],
@@ -811,15 +824,21 @@ async fn take_back_lost_holds(
         .filter(|row| row.status == "resolved" && row.goal_id.is_some())
         .map(|row| row.id)
         .collect();
+    let held: Vec<_> = pending
+        .iter()
+        .filter(|row| row.status == "resolved")
+        .collect();
+    let closing = closing_voids(write.transaction(), &held).await?;
     settle_held_voids(write, pending, |row, hold| {
         let roster = row.space_id.and_then(|space| rosters.get(&space));
         let rule_change = rule_requests.contains(&row.id);
         let lost = hold.holder_person_id == person
             && roster.is_some_and(|roster| !holder_may_wait(row, roster, hold, rule_change));
-        if lost {
-            HoldAction::TakeBack
-        } else {
-            HoldAction::Keep
+        match (lost, closing.contains(&row.id)) {
+            (false, _) => HoldAction::Keep,
+            (true, false) => HoldAction::TakeBack,
+            // The holder can't Undo anymore, so it counts now.
+            (true, true) => HoldAction::Freeze,
         }
     })
     .await?;

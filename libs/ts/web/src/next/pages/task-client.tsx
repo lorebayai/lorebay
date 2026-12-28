@@ -419,18 +419,16 @@ export function TaskClient({
     refresh,
     clock.timeZone,
     reader,
+    waitingRequests,
+    Object.values(waitingRequests ?? {}).flatMap(({ id, status }) =>
+      status === "pending" ? [id] : [],
+    ),
   );
   const taskHref = sceneRouteHref(webBase, scene, "task", task.key);
   const fullTaskHref = taskHref
     ? (URL.parse(taskHref, webBase)?.href ?? taskHref)
     : undefined;
-  const navigation =
-    cancel.held && !writable
-      ? {
-          ...scene.navigation,
-          permissions: new Set([...(permissions ?? []), "write_content"]),
-        }
-      : scene.navigation;
+  const navigation = scene.navigation;
   const downloadUrl = (fileId: string, version?: number) => {
     return version === undefined
       ? undefined
@@ -850,7 +848,7 @@ export function TaskClient({
         historyPage={historyPage}
         canAct={canAct}
         readOnly={Boolean(space.closed)}
-        canCancelTask={canCancel || (!space.closed && cancel.held)}
+        canCancelTask={canCancel}
         offer={{
           ...offer,
           people: offerPeople,
@@ -956,6 +954,8 @@ export function TaskClient({
         }}
         onVerdict={review.onVerdict}
         answerRecord={decision.answerRecord}
+        answerNote={decision.answerNote}
+        lostReplies={decision.lostReplies}
         openRequestIds={
           canAct
             ? waitingRequestsForReader(task.waiting_requests, reader).flatMap(
@@ -982,6 +982,7 @@ export function TaskClient({
         onTest={allowCheck ? review.onTest : undefined}
       />
       <FocusedRequestClient
+        key={focusedRequest?.id}
         variant="drawer"
         model={focusedRequest}
         closed={space.closed}

@@ -3,7 +3,8 @@ use std::time::{Duration, SystemTime};
 use chrono::{DateTime, FixedOffset};
 use lorebay_core::{AccountCall, CallerError, WriteOperation};
 use lorebay_http::{
-    Claim, IdempotencyError, IdempotencyKey, KeyedWrite, RecordedOutcome, claim_write, find_outcome,
+    ApiTime, Claim, IdempotencyError, IdempotencyKey, KeyedWrite, RecordedOutcome, claim_write,
+    find_outcome,
 };
 use lorebay_types::{Secret, unix_millis};
 use sea_orm::ActiveValue::{Set, Unchanged};
@@ -54,6 +55,11 @@ pub(crate) enum EmailChangeError {
     Caller(#[from] CallerError),
     #[error(transparent)]
     Idempotency(#[from] IdempotencyError),
+    #[error("email change rate limit exceeded")]
+    Locked {
+        retry_after: Duration,
+        retry_at: ApiTime,
+    },
     #[error("account not found")]
     NotFound,
     #[error(transparent)]
@@ -102,6 +108,9 @@ pub(crate) async fn request_email_change(
     state: &AuthState,
     input: EmailChangeInput,
 ) -> Result<Option<Uuid>, EmailChangeError> {
+    if state.identity.database_accounts.is_some() {
+        return super::local_email_change::request(state, &input).await;
+    }
     let claim = match acquire_email_change(state, &input).await? {
         SettledWrite::Committed(claim) => claim,
         SettledWrite::Replayed(pending_id) => return Ok(pending_id),
@@ -170,6 +179,30 @@ pub(crate) fn has_live_claim(
         && account
             .hosted_change_claim_expires_at
             .is_some_and(|expires_at| expires_at > now))
+}
+
+pub(super) async fn store_pending_change(
+    transaction: &DatabaseTransaction,
+    input: &EmailChangeInput,
+    (started_at, lifetime): (DateTime<FixedOffset>, Duration),
+    addresses: &[String],
+) -> Result<Uuid, EmailChangeError> {
+    let pending_id = primary_key();
+    let expires_at = started_at + lifetime;
+    let addresses = serde_json::to_value(addresses).map_err(anyhow::Error::from)?;
+    AccountEmailChangeRepository::builder()
+        .connection(transaction)
+        .build()
+        .replace(account_email_change::Model {
+            id: pending_id,
+            account_id: input.account_id,
+            new_address: input.address.clone(),
+            addresses,
+            started_at,
+            expires_at,
+        })
+        .await?;
+    Ok(pending_id)
 }
 
 async fn acquire_email_change(
@@ -273,8 +306,8 @@ async fn finish_success_in_tx(
     let pending_id = if email_change.addresses.is_empty() || already_confirmed {
         None
     } else {
-        let claim = (claim, state.settings.links.email_change);
-        Some(store_pending_change(transaction, input, claim, &email_change.addresses).await?)
+        let timing = (claim.started_at, state.settings.links.email_change);
+        Some(store_pending_change(transaction, input, timing, &email_change.addresses).await?)
     };
     if let Some(run) = run {
         run.record(
@@ -358,30 +391,6 @@ async fn settle_write<T>(
             Err(error)
         }
     }
-}
-
-async fn store_pending_change(
-    transaction: &DatabaseTransaction,
-    input: &EmailChangeInput,
-    (claim, lifetime): (ActiveClaim, Duration),
-    addresses: &[String],
-) -> Result<Uuid, EmailChangeError> {
-    let pending_id = primary_key();
-    let expires_at = claim.started_at + lifetime;
-    let addresses = serde_json::to_value(addresses).map_err(anyhow::Error::from)?;
-    AccountEmailChangeRepository::builder()
-        .connection(transaction)
-        .build()
-        .replace(account_email_change::Model {
-            id: pending_id,
-            account_id: input.account_id,
-            new_address: input.address.clone(),
-            addresses,
-            started_at: claim.started_at,
-            expires_at,
-        })
-        .await?;
-    Ok(pending_id)
 }
 
 async fn replay_or_in_progress(

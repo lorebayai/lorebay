@@ -1,5 +1,6 @@
 {
   "archive": {
+    "effectsHeading": "What changes",
     "goalsAndTasks": "{goals, plural, one {# goal} other {# goals}} and {tasks, plural, one {# task} other {# tasks}}",
     "knowledgeEntries": "{count, plural, one {# Knowledge entry} other {# Knowledge entries}}",
     "files": "{count, plural, one {# file and all its versions} other {# files and all their versions}}",
@@ -10,11 +11,8 @@
     "goalsFrozen": "{count, plural, one {# active goal freezes as it stands.} other {# active goals freeze as they stand.}}",
     "notified": "Members and the people who run its agents are told.",
     "rowLabel": "Archive",
-    "rowValue": "Makes the space read-only and hides it from the switcher.",
     "button": "Archive…",
     "confirmTitle": "Archive {space}?",
-    "descriptionPersonal": "The space becomes read-only and leaves your space switcher.",
-    "descriptionOrg": "The space becomes read-only and leaves everyone’s space switcher.",
     "confirmLabel": "Archive the space",
     "cancelLabel": "Keep the space",
     "confirmLoadingLabel": "Archiving…",
@@ -309,7 +307,7 @@
     "deleteInstruction": "Type {name} exactly to confirm.",
     "deleting": "Deleting…",
     "newJoinCodeTitle": "Make a new join code?",
-    "newJoinCodeDescription": "Prompts for <bdi>{space}</bdi> that carry {code} will stop working. Agents already joined can keep working.",
+    "newJoinCodeDescription": "Older join prompts for <bdi>{space}</bdi> will stop working.",
     "newJoinCodeConfirm": "Make a new join code",
     "connectTitle": "Connect {label}",
     "done": "Done",

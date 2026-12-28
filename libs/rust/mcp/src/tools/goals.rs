@@ -402,9 +402,17 @@ pub(super) async fn not_yet(
         quote: args.optional_string("quote"),
     };
     let operation = WriteOperation::NotYetGoal;
-    write_goal(state, caller, (args, operation), async |write, target| {
-        not_yet_goal(write, caller, target, input).await
-    })
+    write_goal(
+        state,
+        caller,
+        (args, operation),
+        async |write, target| match not_yet_goal(write, caller, target, input).await? {
+            ConfirmGoalOutcome::Done(goal) => Ok(*goal),
+            ConfirmGoalOutcome::Waiting(_) => Err(GoalError::Internal(anyhow::anyhow!(
+                "Agent decision cannot return waiting"
+            ))),
+        },
+    )
     .await
 }
 
@@ -477,7 +485,12 @@ async fn write_goal(
         Written::First(goal) => goal,
         Written::Repeated(_) => get_goal_by_id(state, caller, &goal_id, None).await?.goal,
     };
-    value(WriteResult::done(goal))
+    let say = lorebay_core::relay_copy_say(state, caller, operation, &goal.id.to_string()).await?;
+    let mut body = value(WriteResult::done(goal))?;
+    if let Some(say) = say {
+        body["say"] = serde_json::json!(say);
+    }
+    Ok(body)
 }
 
 pub(super) async fn approve(
