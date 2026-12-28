@@ -7,7 +7,17 @@ use lorebay_renderer::{SandboxConfig, SandboxRuntime, SidecarConfig};
 use reqwest::{Client, StatusCode};
 use wiremock::MockServer;
 
-use crate::helpers::{TestSidecar, mount_engine_ready};
+use crate::helpers::{TestSidecar, image_output, mount_engine_ready};
+
+#[tokio::test]
+async fn renderer_image_contains_third_party_notices() -> Result<()> {
+    image_output(
+        "test -s /usr/share/doc/pdfium/LICENSE && test -s /usr/share/doc/pdfium/licenses/abseil.txt && grep -q 'axum' /usr/share/doc/lorebay-renderer/THIRD-PARTY-NOTICES.txt",
+        b"",
+    )
+    .await?;
+    Ok(())
+}
 
 #[test]
 fn sidecar_config_refuses_every_wrong_key_at_once() -> Result<()> {

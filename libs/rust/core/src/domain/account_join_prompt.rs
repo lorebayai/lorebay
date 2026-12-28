@@ -100,18 +100,6 @@ fn first_space_words(
             address,
         },
     );
-    let message = tool.and_then(|tool| {
-        join_prompt_connect::connect_message(
-            state,
-            tool,
-            &ConnectMessage {
-                goal: ConnectGoal::CreateFirstSpace,
-                namespace_id: &namespace.id,
-                namespace_slug: &namespace.slug,
-                address,
-            },
-        )
-    });
     let input = ServerWordsInput::builder()
         .namespace(namespace.slug.clone())
         .namespace_id(namespace.id.clone())
@@ -119,14 +107,29 @@ fn first_space_words(
         .in_space(in_space)
         .sponsor_can_create_spaces(true)
         .build();
-    let prompt = state
-        .settings()
-        .server_words
-        .entry_words(
-            ServerWordPlace::AccountJoinPrompt,
-            &input,
-            &state.settings().released,
+    let host_prompt = state.settings().server_words.entry_words(
+        ServerWordPlace::AccountJoinPrompt,
+        &input,
+        &state.settings().released,
+    );
+    let goal = match host_prompt.as_ref() {
+        Some(Some(prompt)) if !prompt.is_empty() => ConnectGoal::AccountJoin { prompt },
+        Some(_) => return (None, None),
+        None => ConnectGoal::CreateFirstSpace,
+    };
+    let message = tool.and_then(|tool| {
+        join_prompt_connect::connect_message(
+            state,
+            tool,
+            &ConnectMessage {
+                goal,
+                namespace_id: &namespace.id,
+                namespace_slug: &namespace.slug,
+                address,
+            },
         )
+    });
+    let prompt = host_prompt
         .unwrap_or(Some(prompt))
         .filter(|words| !words.is_empty());
     (prompt, message)
