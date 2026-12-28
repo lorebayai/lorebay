@@ -562,25 +562,7 @@ async fn hand_off_response(
     let person = linked_person(&transaction, row.account_id, &tenant_id)
         .await?
         .ok_or_else(not_found_problem)?;
-    let carried = named_agents::carried_agents(&transaction, row.tenant_id, sign_in.id)
-        .await
-        .map_err(super::agents::named_problem)?;
-    let named = if row.kind == "second_sign_in" {
-        let agent = row.agent_id.ok_or_else(not_found_problem)?;
-        crate::repository::agent::AgentRepository::builder()
-            .connection(&transaction)
-            .build()
-            .by_ids(row.tenant_id, &[agent])
-            .await
-            .map_err(|error| internal_problem(&error, "consent agent"))?
-            .into_iter()
-            .next()
-    } else {
-        carried
-            .into_iter()
-            .find(|agent| agent.disconnected_at.is_none())
-    }
-    .ok_or_else(not_found_problem)?;
+    let named = hand_off_named_agent(&transaction, row, sign_in.id).await?;
     let existing_tool =
         hand_off_existing_tool(state, &transaction, row, &named, sign_in.id).await?;
     let agent = hand_off_agent(state, &transaction, row, named).await?;
@@ -598,6 +580,32 @@ async fn hand_off_response(
         agent,
         existing_tool,
     ))
+}
+
+async fn hand_off_named_agent(
+    transaction: &sea_orm::DatabaseTransaction,
+    row: &hand_off::Model,
+    sign_in_id: Uuid,
+) -> Result<agent::Model, AuthProblem> {
+    if row.kind == "second_sign_in" {
+        let agent = row.agent_id.ok_or_else(not_found_problem)?;
+        return crate::repository::agent::AgentRepository::builder()
+            .connection(transaction)
+            .build()
+            .by_ids(row.tenant_id, &[agent])
+            .await
+            .map_err(|error| internal_problem(&error, "consent agent"))?
+            .into_iter()
+            .next()
+            .ok_or_else(|| not_found_problem().into());
+    }
+    let carried = named_agents::carried_agents(transaction, row.tenant_id, sign_in_id)
+        .await
+        .map_err(super::agents::named_problem)?;
+    carried
+        .into_iter()
+        .find(|agent| agent.disconnected_at.is_none())
+        .ok_or_else(|| not_found_problem().into())
 }
 
 async fn hand_off_sign_in(
