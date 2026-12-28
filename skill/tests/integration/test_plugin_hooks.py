@@ -785,7 +785,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
             self.assertEqual(manifest.read_bytes(), original)
             stale = subprocess.run(["bash", str(script), "--check-version"], capture_output=True, text=True)
             self.assertNotEqual(stale.returncode, 0)
-            self.assertIn("version", stale.stderr)
+            self.assertIn("main's stamp workflow writes it with --stamp", stale.stderr)
             subprocess.run(["bash", str(script), "--stamp"], check=True)
             stamped = manifest.read_bytes()
             self.assertNotEqual(stamped, original)
@@ -797,7 +797,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
             manifest.write_text(json.dumps(data))
             empty = subprocess.run(["bash", str(script)], capture_output=True, text=True)
             self.assertNotEqual(empty.returncode, 0)
-            self.assertIn("version", empty.stderr)
+            self.assertIn("keep main's version line", empty.stderr)
 
     def test_plugin_check_refuses_unknown_flags(self):
         for flag in ("--check_version", "--check"):
