@@ -219,7 +219,7 @@ async fn read_resource_fails_when_uri_is_unknown() {
 fn introduction(server: &Server) -> String {
     let web = server.public_url.trim_end_matches('/');
     format!(
-        "{INTRODUCTION}\n\nFor a colleague to connect their own tool, give them My agents: {web}/agents?namespace=<organization>."
+        "{INTRODUCTION} For a colleague to connect their own tool, give them My agents: {web}/agents?namespace=<organization>."
     )
 }
 
