@@ -2296,10 +2296,8 @@ async fn create_new_task(
         vec![object_refs("task", task.id, Some(space_id))],
     );
     let parent = visible_created_parent(write, caller, creation.parent()).await?;
-    let mut created = CreatedTask::from_model(
-        (task, parent, goal.map(TaskGoal::from)),
-        write.state().settings(),
-    );
+    let goal = goal.map(TaskGoal::from);
+    let mut created = CreatedTask::from_model((task, parent, goal), write.state().settings());
     created.removed = sanitizer.into_removals();
     Ok(created)
 }

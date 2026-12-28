@@ -1430,12 +1430,10 @@ pub(in crate::domain) async fn preflight_goal_file_report(
         .build()
         .at_version(row.id, row.terms_version)
         .await?;
-    let Some(worded) = term_checks
+    let worded = term_checks
         .iter()
         .find(|check| check.check_id == call.check_id)
-    else {
-        return Err(GoalError::NotFound);
-    };
+        .ok_or(GoalError::NotFound)?;
     let older =
         load_older_wordings_tx(handle.transaction(), &[(worded, call.wording_version)]).await?;
     validate_finding(
