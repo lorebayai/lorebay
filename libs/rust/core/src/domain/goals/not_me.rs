@@ -310,10 +310,35 @@ async fn apply_plan(
         )
         .await
         .map_err(anyhow::Error::from)?;
+        notify_restored(write, caller, &facts, restored.as_ref(), now_utc).await?;
         parent
     } else {
         plan.request.clone()
     };
     record_void(write, caller, (&plan.request, &after), (plan.relay, now_ms)).await?;
     not_me_result(write, caller, &after, removed).await
+}
+
+async fn notify_restored(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    facts: &space_goal::Model,
+    restored: Option<&space_goal_pursuit::Model>,
+    now_utc: chrono::DateTime<chrono::Utc>,
+) -> Result<(), PersonRequestError> {
+    if let Some(pursuit) = restored {
+        let version = Some(facts.terms_version);
+        pursuit::queue_pursuer_notice(write, caller, "goal_reopened", (pursuit, version), now_utc)
+            .map_err(anyhow::Error::from)?;
+    }
+    pursuit::queue_goal_agent_notices(
+        write,
+        caller,
+        facts,
+        ("goal_reopened", restored.map(|p| p.agent_id)),
+        (Some(facts.terms_version), now_utc),
+    )
+    .await
+    .map_err(anyhow::Error::from)?;
+    Ok(())
 }

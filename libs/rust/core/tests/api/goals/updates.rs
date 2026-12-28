@@ -424,3 +424,105 @@ async fn foreign_results(f: &Fixture, state: &LibraryState) -> Vec<String> {
         other_space.task_id.expose().to_owned(),
     ]
 }
+
+#[tokio::test]
+async fn changing_terms_clears_earlier_stated_health() {
+    databases(async |f| {
+        let (state, clock) = setup(f, "weekly").await;
+        send(&state, &f.agent, report(GoalHealthValue::OnTrack))
+            .await
+            .unwrap();
+        let goal = read(&state, &f.person, "G-1").await;
+        assert!(goal.health.stated.is_some());
+        assert_eq!(goal.health.health, Some(GoalHealthValue::OnTrack));
+        clock.advance(10);
+        let title_only = lorebay_core::GoalChanges {
+            version: 1,
+            title: Some("Renamed launch".into()),
+            ..Default::default()
+        };
+        state
+            .run_write(async |w| {
+                lorebay_core::change_goal(w, &f.person, SPACE, "G-1", title_only).await
+            })
+            .await
+            .unwrap();
+        let renamed = read(&state, &f.person, "G-1").await;
+        assert!(renamed.health.stated.is_some());
+        assert_eq!(renamed.health.health, Some(GoalHealthValue::OnTrack));
+        clock.advance(10);
+        let changes = lorebay_core::GoalChanges {
+            version: 2,
+            checks: vec![lorebay_core::GoalCheckChange {
+                check: Some("C-1".into()),
+                wording: Some("Every test passes in staging".into()),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        state
+            .run_write(async |w| {
+                lorebay_core::change_goal(w, &f.person, SPACE, "G-1", changes).await
+            })
+            .await
+            .unwrap();
+        let goal = read(&state, &f.person, "G-1").await;
+        assert!(goal.health.stated.is_none());
+        assert!(!goal.health.reason.contains("says"));
+        assert_eq!(goal.health.health, None);
+        clock.advance(8 * 24 * 3600);
+        tick(&state).await;
+        let captured = read(&state, &f.person, "G-1").await;
+        assert_eq!(captured.health.history.len(), 1);
+        assert_eq!(
+            captured.health.history[0].health,
+            Some(GoalHealthValue::OnTrack)
+        );
+        assert!(
+            !captured.health.history[0].reason.contains("says"),
+            "{}",
+            captured.health.history[0].reason
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn removing_reset_check_keeps_earlier_stated_health_cleared() {
+    databases(async |f| {
+        let (state, clock) = setup(f, "weekly").await;
+        send(&state, &f.agent, report(GoalHealthValue::OnTrack))
+            .await
+            .unwrap();
+        clock.advance(10);
+        let edit = lorebay_core::GoalChanges {
+            version: 1,
+            checks: vec![lorebay_core::GoalCheckChange {
+                check: Some("C-2".into()),
+                wording: Some("The rollout docs are published".into()),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        state
+            .run_write(async |w| lorebay_core::change_goal(w, &f.person, SPACE, "G-1", edit).await)
+            .await
+            .unwrap();
+        clock.advance(10);
+        let remove = lorebay_core::GoalChanges {
+            version: 2,
+            remove: vec!["C-2".into()],
+            ..Default::default()
+        };
+        state
+            .run_write(async |w| {
+                lorebay_core::change_goal(w, &f.person, SPACE, "G-1", remove).await
+            })
+            .await
+            .unwrap();
+        let goal = read(&state, &f.person, "G-1").await;
+        assert!(goal.health.stated.is_none());
+        assert_eq!(goal.health.health, None);
+    })
+    .await;
+}
