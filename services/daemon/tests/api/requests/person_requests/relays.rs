@@ -1382,3 +1382,97 @@ async fn held_not_me_and_its_undo_wake_holder_stream_alone() {
         "{heard:?}"
     );
 }
+
+#[tokio::test]
+async fn reversing_decider_change_clears_previous_deciders_finding() {
+    let (server, sam, juno, harbor, _) = setup_team().await;
+    let relayer = authorize_for(&server, &sam, "Quill").await;
+    let bob = login(&server, "bob").await;
+    let target = json!({"space_id":server.space_id()});
+    let space = call(&server, &harbor, "get_space", target).await;
+    let goals = format!("{}/goals", namespace_space_path("team"));
+    let terms = json!({"title":"Launch plan","outcome":"Ship the release","checks":[{"wording":"Ready","kind":"judgment","decider":TEST_USERNAME},{"wording":"Shipped"}],"due":"2099-12-31"});
+    request(&server, &sam, Method::POST, &goals, terms)
+        .await
+        .error_for_status()
+        .unwrap();
+    let path = format!("{goals}/G-1");
+    let goal = list_page(&server, &sam, &path, &[]).await;
+    let proposed = call(&server, &juno, "propose_goal_change", json!({"goal_id":goal["id"],"version":1,"rationale":"Ask Bob to decide", "checks":[{"check":"C-1","decider":space["caller_person_id"]}]})).await;
+    let key = proposed["waiting"][0]["request"]["key"].as_str().unwrap();
+    call(
+        &server,
+        &relayer,
+        "approve_goal",
+        json!({"goal_id":goal["id"],"request":proposed["waiting"][0]["request"]["id"],"version":1,"quote":"Approved"}),
+    )
+    .await;
+    request(
+        &server,
+        &bob,
+        Method::POST,
+        &format!("{path}/checks/C-1/findings"),
+        json!({"verdict":"pass","evidence":"https://ci.example.com/1","wording_version":2}),
+    )
+    .await
+    .error_for_status()
+    .unwrap();
+    request(
+        &server,
+        &sam,
+        Method::PATCH,
+        &path,
+        json!({"version":2,"cadence":"monthly"}),
+    )
+    .await
+    .error_for_status()
+    .unwrap();
+    let decided = read(&server, &sam, key).await;
+    take_back_goal_change(&server, &sam, &decided).await;
+    let current = list_page(&server, &sam, &path, &[]).await;
+    let reversal = &current["waiting"][0];
+    request(
+        &server,
+        &sam,
+        Method::POST,
+        &format!("{path}/approve"),
+        json!({"request":reversal["request"]["key"],"version":1}),
+    )
+    .await
+    .error_for_status()
+    .unwrap();
+    let saved = list_page(&server, &sam, &path, &[]).await;
+    assert_eq!(saved["checks"][0]["state"], "not_checked", "{saved}");
+    assert_eq!(saved["terms"]["cadence"], "monthly");
+    server.stop().await;
+}
+
+async fn take_back_goal_change(server: &Server, person: &Value, decided: &Value) {
+    let path = format!("{}/not-me", by_key(decided["id"].as_str().unwrap()));
+    let decision = &decided["resolution"]["not_me"]["decision"];
+    let preview = assert_problem(
+        request(
+            server,
+            person,
+            Method::POST,
+            &path,
+            json!({"decision":decision}),
+        )
+        .await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    body(
+        request(
+            server,
+            person,
+            Method::POST,
+            &path,
+            json!({"decision":decision,"confirm":true,"preview":preview["preview"]}),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+}

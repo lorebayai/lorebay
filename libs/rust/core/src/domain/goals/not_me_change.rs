@@ -204,7 +204,7 @@ async fn open_reversing(
     let approved: Draft = serde_json::from_value(version.draft.ok_or(GoalError::NotFound)?)
         .map_err(anyhow::Error::from)?;
     let mut reversing = current.clone();
-    super::reversing::reverse(&mut reversing, &before, &approved);
+    super::reversing::reverse(&mut reversing, &before, &approved)?;
     if super::difference::lines(&current, &reversing).is_empty() {
         return Ok(());
     }

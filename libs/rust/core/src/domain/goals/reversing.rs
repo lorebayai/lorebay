@@ -1,6 +1,11 @@
-use super::change::Draft;
+use super::GoalError;
+use super::change::{Draft, preserve_check, text_words};
 
-pub(super) fn reverse(current: &mut Draft, before: &Draft, approved: &Draft) {
+pub(super) fn reverse(
+    current: &mut Draft,
+    before: &Draft,
+    approved: &Draft,
+) -> Result<(), GoalError> {
     macro_rules! fields {
         ($($field:ident),* $(,)?) => { $(if before.terms.$field != approved.terms.$field {
             current.terms.$field.clone_from(&before.terms.$field);
@@ -16,7 +21,7 @@ pub(super) fn reverse(current: &mut Draft, before: &Draft, approved: &Draft) {
         budget_unit,
         budget_words
     );
-    reverse_checks(current, before, approved);
+    reverse_checks(current, before, approved)?;
     if let Some(gates) = current.terms.gates.as_array_mut()
         && let Some(added) = approved.terms.gates.as_array()
     {
@@ -31,9 +36,10 @@ pub(super) fn reverse(current: &mut Draft, before: &Draft, approved: &Draft) {
             })
         });
     }
+    Ok(())
 }
 
-fn reverse_checks(current: &mut Draft, before: &Draft, approved: &Draft) {
+fn reverse_checks(current: &mut Draft, before: &Draft, approved: &Draft) -> Result<(), GoalError> {
     for after in &approved.checks {
         let old = before.checks.iter().find(|c| c.check_id == after.check_id);
         let Some(old) = old else {
@@ -45,7 +51,7 @@ fn reverse_checks(current: &mut Draft, before: &Draft, approved: &Draft) {
             .iter_mut()
             .find(|c| c.check_id == after.check_id)
         {
-            let prev_wording = check.wording.clone();
+            let previous = check.clone();
             macro_rules! check_fields {
                 ($($field:ident),* $(,)?) => { $(if old.$field != after.$field {
                     check.$field.clone_from(&old.$field);
@@ -62,9 +68,9 @@ fn reverse_checks(current: &mut Draft, before: &Draft, approved: &Draft) {
                 target_value,
                 decider_person_id
             );
-            if check.wording != prev_wording {
-                check.wording_version = 0;
-            }
+            let evidence = check.evidence_needed.as_ref().map(text_words).transpose()?;
+            check.wording_version = 0;
+            preserve_check(&previous, check, &evidence)?;
         }
     }
     for old in before
@@ -78,4 +84,5 @@ fn reverse_checks(current: &mut Draft, before: &Draft, approved: &Draft) {
             current.checks.push(restored);
         }
     }
+    Ok(())
 }
