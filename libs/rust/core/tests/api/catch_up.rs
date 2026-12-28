@@ -2866,7 +2866,7 @@ async fn agent_reads_removed_knowledge_title_unless_shared_channel() {
 }
 
 #[tokio::test]
-async fn list_feed_names_approved_change_by_folder_and_entry() {
+async fn list_feed_names_approved_change_by_folder_and_approved_title() {
     with_postgres(check_approved_change_line).await;
     with_sqlite(async |fixture, _| check_approved_change_line(fixture).await).await;
 }
@@ -2874,7 +2874,8 @@ async fn list_feed_names_approved_change_by_folder_and_entry() {
 async fn check_approved_change_line(fixture: &Fixture) {
     fixture.space().await;
     approve_date_change(fixture).await;
-    index_feed(fixture, 2, |record| record.kind == "knowledge").await;
+    rename_date_entry(fixture).await;
+    index_feed(fixture, 3, |record| record.kind == "knowledge").await;
     index_feed(fixture, 3, |record| record.kind == "request").await;
 
     for kinds in [vec![], vec!["knowledge".to_owned()]] {
@@ -2907,6 +2908,26 @@ async fn approve_date_change(fixture: &Fixture) {
     let proposal = &submitted.person_request.details.proposals[0];
     let hash = proposal.hash.clone();
     approve(&fixture.state, &fixture.person, &proposal.id, hash)
+        .await
+        .unwrap();
+}
+
+async fn rename_date_entry(fixture: &Fixture) {
+    let changes = KnowledgeChanges::new(
+        None,
+        DisplayNameChange::Set("Launch day".to_owned()),
+        None,
+        None,
+        None,
+    )
+    .unwrap();
+    let entry = KnowledgeTarget::new(None, Some("K-1".into())).unwrap();
+    let target = VersionedKnowledgeTarget::new(entry, 2).unwrap();
+    fixture
+        .state
+        .run_write(async |write| {
+            change_knowledge_entry(write, &fixture.person, SPACE, target, changes).await
+        })
         .await
         .unwrap();
 }

@@ -405,8 +405,7 @@ impl Records {
         records.load_goal_states(access).await?;
         records.load_update_notes(access).await?;
         records.load_sent_back(access, cards.clone()).await?;
-        let mut scopes = records.scopes(rows, cards, explicit_space);
-        scopes.push(tenant_scope(tenant));
+        let scopes = records.scopes(rows, cards, tenant, explicit_space);
         records.words = Words::load(access, &scopes).await?;
         Ok(records)
     }
@@ -953,6 +952,7 @@ impl Records {
         &self,
         rows: impl Iterator<Item = &'a change::Model> + Clone,
         cards: impl Iterator<Item = &'a card::Model> + Clone,
+        tenant: Uuid,
         explicit_space: Option<Uuid>,
     ) -> Vec<Scope> {
         rows.clone()
@@ -1004,6 +1004,7 @@ impl Records {
                     .copied()
                     .map(record_scope),
             )
+            .chain([tenant_scope(tenant)])
             .collect()
     }
 
@@ -1531,7 +1532,8 @@ impl Records {
                 knowledge_rule_sentence(self.reader_kind, &row.values, &title)
             }
             "knowledge_approved" => {
-                knowledge_approved_sentence(self.reader_kind, &row.values, &entry_place(entry))
+                let place = entry_place(record.path.as_deref(), &title);
+                knowledge_approved_sentence(self.reader_kind, &row.values, &place)
             }
             _ => title,
         })
@@ -2354,11 +2356,11 @@ fn knowledge_rule_sentence(reader: ReaderKind, values: &Value, title: &str) -> S
 }
 
 // An entry's own name says little without its folders.
-fn entry_place(entry: &knowledge::Model) -> String {
-    let folders = entry.path.rsplit('/').skip(1);
+fn entry_place(path: Option<&str>, title: &str) -> String {
+    let folders = path.into_iter().flat_map(|path| path.rsplit('/').skip(1));
     let mut names: Vec<_> = folders.map(derive_knowledge_display_name).collect();
     names.reverse();
-    names.push(resolved_display_name(entry));
+    names.push(title.to_owned());
     names.join(" › ")
 }
 
