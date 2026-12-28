@@ -41,6 +41,7 @@ import { TrayHeader } from "@lorebay/ui/tray";
 import { useContext, useState, type ReactNode } from "react";
 import { isReleased } from "../../../capabilities";
 import { FrameWebBase } from "../../../shell/app-frame";
+import { reportedToolNameDetail } from "../../../shell/oauth-tool-words";
 import {
   allowedRouteHref,
   followRouteLink,
@@ -53,7 +54,6 @@ import { AgentFocusedRequest, inlineAgentRequest } from "./agent-request";
 import { useBlockedTaskLabel } from "./agent-status-task";
 import type { AgentActions, AgentRecord, AgentStatus as Status } from "./model";
 import styles from "./agent-detail.module.css";
-import { reportedToolNameLabel } from "../../../shell/oauth-tool-words";
 
 export const statusTones: Partial<Record<Status, AgentStatusTone>> = {
   "Waiting on you": "waiting",
@@ -655,9 +655,8 @@ function AgentRecordCards({
                       {signInDetail(t, tool.detail, tool.personalContext)}
                       {tool.reportedName && (
                         <span>
-                          {" · "}
-                          {reportedToolNameLabel(t)}{" "}
-                          <bdi>{tool.reportedName}</bdi>
+                          <br />
+                          {reportedToolNameDetail(tool.reportedName, t)}
                         </span>
                       )}
                       {tool.pluginRequest && (
@@ -762,7 +761,7 @@ function AgentRecordCards({
                       {reportedName && (
                         <>
                           {" · "}
-                          {reportedToolNameLabel(t)} <bdi>{reportedName}</bdi>
+                          {reportedToolNameDetail(reportedName, t)}
                         </>
                       )}
                     </p>
@@ -1123,7 +1122,7 @@ function AgentRecordFacts({
                 {item.reportedName && (
                   <small>
                     {" · "}
-                    {reportedToolNameLabel(t)} <bdi>{item.reportedName}</bdi>
+                    {reportedToolNameDetail(item.reportedName, t)}
                   </small>
                 )}
                 {personalContextLabel(t, item.personalContext) && (

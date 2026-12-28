@@ -43,10 +43,10 @@ import {
   type SubmitEventHandler,
   type ReactNode,
 } from "react";
+import { reportedToolNameLabel } from "../../../shell/oauth-tool-words";
 import { consentRefusalKeys } from "../../../tables/consent";
 import { OrgPick, type OrgOption } from "./org-pick";
 import styles from "./consent-view.module.css";
-import { reportedToolNameLabel } from "../../../shell/oauth-tool-words";
 
 export type ConsentTool = {
   name: string;

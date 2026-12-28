@@ -6,7 +6,7 @@
   "oauthTool": {
     "unverified": "Unverified tool",
     "reportedName": "Name supplied by the tool",
-    "reportedNameDetail": "The tool supplied the name {name}"
+    "reportedNameDetail": "The tool supplied the name “{name}”."
   },
   "agent": {
     "forPerson": "\u2068{person}\u2069's \u2068{agent}\u2069",
