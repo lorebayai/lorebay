@@ -2,7 +2,6 @@ use std::collections::{BTreeMap, HashMap};
 use std::mem::take;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
-use std::{env, fs};
 
 use anyhow::{Context, Result};
 use chrono::{DateTime, TimeDelta, Utc};
@@ -93,9 +92,6 @@ async fn digest_counts_work_outside_goals_as_news() -> Result<()> {
         assert!(email.html.contains("Ops: 4 tasks done, 1 failed"));
         let preview = email.html.split("</div>").next().unwrap_or_default();
         assert!(preview.contains("Ops: 4 tasks done, 1 failed"), "{preview}");
-        if let Ok(path) = env::var("LOREBAY_DIGEST_EVIDENCE") {
-            fs::write(path, &email.html)?;
-        }
         Ok(())
     })
     .await
@@ -620,9 +616,6 @@ fn assert_messages(mail: &[RenderedEmail], tenant: Uuid) -> Result<()> {
             .find("Annual plans: 4 tasks done, 1 failed")
             .context("outside work")?;
         assert!(requests < updates && updates < goals && goals < more && more < outside);
-        if let Ok(path) = env::var("LOREBAY_DIGEST_GOALS_EVIDENCE") {
-            fs::write(path, &email.html)?;
-        }
         for part in [&email.text, &email.html] {
             assert!(part.contains("Waiting on you (7)"));
             assert!(part.contains("+2 more waiting on you"));
