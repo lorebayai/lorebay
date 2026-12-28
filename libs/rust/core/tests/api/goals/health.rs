@@ -1,6 +1,6 @@
 use lorebay_core::{archive_space, restore_space};
 use std::sync::Arc;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use chrono::DateTime;
 use lorebay_core::{LibraryState, SpaceHoldScope, change_goal_health, change_space_hold};
@@ -623,14 +623,20 @@ async fn goal_health_counts_failed_tasks_across_revisions_and_refreshes_once() {
             let (state, clock) = failure_setup(f).await;
             assert_rule(&state, &f.person, ("G-1", "tasks in a row failed"), false).await;
             if lapse {
-                clock.advance(DAY + 1801);
+                clock.advance(2 * DAY + 1);
                 state
                     .run_write(async |w| lorebay_core::change_lapsed_claims(w, None).await)
                     .await
                     .unwrap();
-                let task = lorebay_core::read_task(&state, &f.person, SPACE, "T-3", None).await.unwrap().task;
+                let task = lorebay_core::read_task(&state, &f.person, SPACE, "T-3", None)
+                    .await
+                    .unwrap()
+                    .task;
                 assert_eq!(task.state, lorebay_core::TaskState::Failed, "{task:?}");
             } else {
+                clock.advance(3600);
+                tick(&state).await;
+                assert_rule(&state, &f.person, ("G-1", "written nothing"), true).await;
                 let input = lorebay_core::SpendInput::builder()
                     .amount(Some(1.0))
                     .unit(Some("USD".into()))
@@ -644,22 +650,36 @@ async fn goal_health_counts_failed_tasks_across_revisions_and_refreshes_once() {
                 goal.health.health,
                 Some(lorebay_core::GoalHealthValue::AtRisk)
             );
-            assert_eq!(goal.health.reason, "3 tasks in a row failed on C-1");
-            let events = wait_for_events(&f.database, 1, |e| {
-                e.kind == "goal.health_changed" && e.metadata["to"] == "at_risk"
-            })
-            .await
-            .unwrap();
-            assert_eq!(
-                events
-                    .iter()
-                    .filter(|e| e.kind == "goal.health_changed" && e.metadata["to"] == "at_risk")
-                    .count(),
-                1
-            );
+            assert!(has_reason(&goal, "3 tasks in a row failed on C-1"));
+            assert_failure_events(f, lapse).await;
         })
         .await;
     }
+}
+
+async fn assert_failure_events(f: &Fixture, lapse: bool) {
+    let completed = if lapse {
+        "task.finished"
+    } else {
+        "spend_report.added"
+    };
+    let events = wait_for_events(&f.database, 1, |e| {
+        e.kind == completed && (e.operation == "ChangeLapsedClaims" || !lapse)
+    })
+    .await
+    .unwrap();
+    let operation = if lapse {
+        "ChangeLapsedClaims"
+    } else {
+        "FinishTask"
+    };
+    assert_eq!(
+        events
+            .iter()
+            .filter(|e| e.kind == "goal.health_changed" && e.operation == operation)
+            .count(),
+        usize::from(lapse)
+    );
 }
 
 #[tokio::test]
@@ -749,7 +769,18 @@ async fn freeze_health_hold(f: &Fixture, id: &str) {
 }
 
 async fn failure_setup(f: &Fixture) -> (LibraryState, Arc<StepClock>) {
-    let (state, clock) = rules_goal(f, "2026-12-31", "daily").await;
+    f.space().await;
+    let clock = clock();
+    let state = f.state_with(Gates {
+        clock: Some(clock.clone()),
+        task_timers: Some(lorebay_core::TaskSettings {
+            claim_lease: Duration::from_secs(DAY),
+            goal_silent_after: Duration::from_secs(3600),
+            ..Default::default()
+        }),
+        ..Gates::default()
+    });
+    set_rules_goal(f, &state, "2026-12-31", "daily").await;
     clock.advance(36 * 3600);
     failure_plan(f, &state).await;
     for key in ["T-1", "T-2"] {
@@ -763,7 +794,14 @@ async fn failure_setup(f: &Fixture) -> (LibraryState, Arc<StepClock>) {
             .unwrap();
         fail_health_task(f, &state, key, None).await;
     }
-    super::tasks::start(&state, &f.agent, SPACE, "Final release attempt", Some("G-1")).await;
+    super::tasks::start(
+        &state,
+        &f.agent,
+        SPACE,
+        "Final release attempt",
+        Some("G-1"),
+    )
+    .await;
     let input = lorebay_core::NewPlanRevision {
         base: 1,
         reason: "Retry the remaining route".into(),
