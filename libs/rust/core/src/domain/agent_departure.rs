@@ -2551,13 +2551,25 @@ async fn locked_sponsored_removal(
     }
     require_sponsored_removal_permission(write, &fresh_caller, &member, person.name, &space.name)
         .await?;
-    super::space_state::open_spaces_for(
+    let opened = super::space_state::open_spaces_for(
         write,
         &[space.id],
         crate::SpaceEntry::Other,
         Some(&fresh_caller),
     )
-    .await?;
+    .await;
+    if matches!(&opened, Err(SpaceAccessError::Archived { .. }))
+        && read_role(
+            write.transaction(),
+            fresh_caller.person_id(),
+            &space.id.to_string(),
+        )
+        .await?
+        .is_none()
+    {
+        return Err(SpaceAccessError::unnamed_archive().into());
+    }
+    opened?;
     Ok((
         super::spaces::space_identity(write.handle(), &space.id.to_string()).await?,
         member,
