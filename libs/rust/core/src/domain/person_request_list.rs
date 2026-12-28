@@ -27,7 +27,7 @@ use super::knowledge_diff::proposal_difference;
 use super::knowledge_proposals::review_entry_links;
 use super::live::{readable_live_goals, readable_live_tasks};
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
-use super::people::{people_with_former, split_former};
+use super::people::names_and_former;
 use super::person_requests::{is_party, withhold_change_words};
 use super::request_decide::{decision_outcome, live_database_now, option_label, own_words};
 use super::request_not_me::{
@@ -774,9 +774,8 @@ pub(super) async fn project_requests_at(
     let (holds, picks) = project_picks(handle.transaction(), &ids, now).await?;
     let rows = &computed_requests(handle.transaction(), rows, &holds, &picks).await?;
     let reader = mode.reader(caller);
-    let (mut children, assignments, approvals, versions, duplicates, linkable_entries) =
-        projection_history((handle, state), reader, rows, &ids).await?;
-    reopen_voided_proposals(&mut children, &holds, &picks)?;
+    let (children, assignments, approvals, versions, duplicates, linkable_entries) =
+        projection_history((handle, state), reader, rows, (&ids, &holds, &picks)).await?;
     let (children, versions, differences) =
         compare_proposals((children, versions), state.settings().core.spaces).await?;
     let (verdicts, results, decline_tasks) = result_verdicts((handle, state), caller, rows).await?;
@@ -784,8 +783,7 @@ pub(super) async fn project_requests_at(
         projection_relays((handle, state), tenant, caller, (rows, &holds)).await?;
     let mut people = projection_people(rows, &children, &assignments, &approvals);
     extend_projection_people(&mut people, rows, &holds, &verdicts, &relays);
-    let people = people_with_former(handle.transaction(), tenant, &people).await?;
-    let (names, former) = split_former(people);
+    let (names, former) = names_and_former(handle.transaction(), tenant, &people).await?;
     let ((spaces, private), roles, tasks, attached) =
         projection_context(handle, caller, rows, mode).await?;
     let goals = request_goals(handle, rows).await?;
@@ -3113,9 +3111,13 @@ async fn projection_history(
     (handle, state): (OperationHandle<'_>, &LibraryState),
     reader: Option<&Caller>,
     rows: &[space_person_request::Model],
-    ids: &[Uuid],
+    (ids, holds, picks): (
+        &[Uuid],
+        &[space_request_hold::Model],
+        &HashMap<Uuid, EffectivePick>,
+    ),
 ) -> Result<RequestHistory, PersonRequestError> {
-    let children = KnowledgeProposalRepository::builder()
+    let mut children = KnowledgeProposalRepository::builder()
         .connection(handle.transaction())
         .build()
         .children(ids)
@@ -3153,6 +3155,7 @@ async fn projection_history(
             .chain(duplicates.iter()),
     )
     .await?;
+    reopen_voided_proposals(&mut children, holds, picks)?;
     Ok((
         children,
         assignments,

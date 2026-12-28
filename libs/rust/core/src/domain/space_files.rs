@@ -20,7 +20,7 @@ use super::id::{decode_task_id, encode_task_id};
 use super::key::{ItemRef, KeyKind, format_key};
 use super::knowledge_proposals::{KnowledgeProposalActor, KnowledgeProposalVendor};
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
-use super::people::{people_with_former, split_former};
+use super::people::names_and_former;
 use super::request_decide::live_database_now;
 use super::space_access::{READ_ROLES, check_space};
 use super::spaces::space_identity;
@@ -523,8 +523,8 @@ async fn load_check_attachment(
         .and_then(|v| v.completed_at)
         .or_else(|| finding.as_ref().map(|f| f.created_at))
         .ok_or(AgentFileError::NotFound)?;
-    let people = people_with_former(tx, &caller.tenant_id, &[attacher_id.to_string()]).await?;
-    let (people, former) = split_former(people);
+    let (people, former) =
+        names_and_former(tx, &caller.tenant_id, &[attacher_id.to_string()]).await?;
     let mut attached_by = file_adder(Some(attacher_id), &people)?;
     attached_by.former = former.contains(&attached_by.id);
     let attachment = FileAttachment {
@@ -579,7 +579,7 @@ pub(super) async fn file_history(
             .chain(file.recorded_for_person_id)
             .map(|id| id.to_string())
             .collect();
-        let (people, former) = split_former(people_with_former(tx, &tenant, &sponsor).await?);
+        let (people, former) = names_and_former(tx, &tenant, &sponsor).await?;
         return Ok((Vec::new(), marked_agent(found, &people, &former)?, former));
     };
     let rows = AgentFileVersionRepository::builder()
@@ -608,7 +608,7 @@ pub(super) async fn file_history(
         .chain(shown_mark.map(|mark| mark.sponsor_id))
         .map(|id| id.to_string())
         .collect();
-    let (people, former) = split_former(people_with_former(tx, &tenant, &people).await?);
+    let (people, former) = names_and_former(tx, &tenant, &people).await?;
     let mark = marked_agent(shown_mark, &people, &former)?;
     let versions = versions
         .into_iter()

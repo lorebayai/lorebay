@@ -846,10 +846,13 @@ pub(crate) async fn people_with_former<C: ConnectionTrait>(
         .collect())
 }
 
-/// Splits [`people_with_former`] into each person's name and the people who have left.
-pub(crate) fn split_former(
-    people: HashMap<String, (String, bool)>,
-) -> (HashMap<String, String>, HashSet<String>) {
+/// Each person's name, and the IDs of those who have left the tenant.
+pub(crate) async fn names_and_former<C: ConnectionTrait>(
+    connection: &C,
+    tenant: &str,
+    ids: &[String],
+) -> Result<(HashMap<String, String>, HashSet<String>), DbErr> {
+    let people = people_with_former(connection, tenant, ids).await?;
     let former = people
         .iter()
         .filter(|(_, (_, former))| *former)
@@ -859,7 +862,7 @@ pub(crate) fn split_former(
         .into_iter()
         .map(|(id, (name, _))| (id, name))
         .collect();
-    (names, former)
+    Ok((names, former))
 }
 
 /// The display name and username of each person in the tenant, without former members.
