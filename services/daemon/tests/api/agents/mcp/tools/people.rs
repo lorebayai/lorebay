@@ -82,10 +82,9 @@ async fn directory_agents(server: &Server) -> (Value, Value) {
 }
 
 async fn assert_directory_pages(server: &Server, viewer: &Value, live: &Value) {
-    assert_eq!(
-        call(server, viewer, "list_spaces", json!({})).await["items"][0]["role"],
-        "viewer"
-    );
+    let spaces = call(server, viewer, "list_spaces", json!({})).await;
+    assert_eq!(spaces["items"][0]["role"], "viewer");
+    assert_eq!(spaces["items"][0]["agent_role"], "viewer");
     let first = people_page(server, viewer, json!({"limit":2})).await;
     assert_eq!(first["total"], 3);
     assert_eq!(first["items"][0]["username"], "alice");

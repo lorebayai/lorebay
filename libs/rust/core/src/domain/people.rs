@@ -30,6 +30,7 @@ use super::personal_context_erasure::{
     unjournaled_person_personal_context_erasures,
 };
 use super::space_role_cap::{SpaceRoleCap, record_space_role_cap};
+use super::spaces::{SpaceError, read_directory_space};
 use super::tenants::{TenantError, lock_tenant_for_person_change, require_live_tenant};
 use super::time::now_millis;
 
@@ -564,6 +565,9 @@ pub async fn list_directory_people(
         .run_read(caller, "list_people", CallTarget::None, async |handle| {
             let tenant_id = require_stored_id(&caller.tenant_id)?;
             let space = prepared.options.space.clone();
+            if let Some(space) = space.as_deref() {
+                require_visible_space(state, handle, caller, space).await?;
+            }
             let space_role_caps =
                 visible_space_role_caps(state, handle, caller, space.as_deref()).await?;
             let page = run_people_page(
@@ -605,6 +609,19 @@ pub async fn list_directory_people(
                 .build())
         })
         .await
+}
+
+async fn require_visible_space(
+    state: &LibraryState,
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    space: &str,
+) -> Result<(), PersonError> {
+    match read_directory_space(state, handle, caller, space, false).await {
+        Ok(_) => Ok(()),
+        Err(SpaceError::Access(error)) => Err(error.into()),
+        Err(error) => Err(anyhow::Error::from(error).into()),
+    }
 }
 
 /// Org admins and their agents see every cap; anyone else only through a space they may add to.
