@@ -1960,6 +1960,19 @@ async fn create_request_relay(manager: &SchemaManager<'_>) -> Result<(), DbErr> 
             Relay::Table,
             [Relay::TenantId, Relay::RequestId, Relay::VoidedAt],
         ))
+        .await?;
+    manager
+        .create_index(index(
+            "space_request_relay_tenant_space_person_created_idx",
+            Relay::Table,
+            [
+                Relay::TenantId,
+                Relay::SpaceId,
+                Relay::PersonId,
+                Relay::CreatedAt,
+                Relay::Id,
+            ],
+        ))
         .await
 }
 

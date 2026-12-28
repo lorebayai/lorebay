@@ -12,10 +12,7 @@ use super::space_access::{READ_ROLES, check_space};
 use super::stored::{require_stored_id, stored_time};
 use crate::entity::space_knowledge_read as read;
 use crate::repository::{KnowledgeReadRepository, ReadKey, TaskRepository};
-use crate::{
-    CallTarget, Caller, LibraryState, OperationAccess, SpaceEntry, Write, WriteOperation,
-    open_space,
-};
+use crate::{CallTarget, Caller, LibraryState, OperationAccess, Write, WriteOperation};
 
 /// Agent reads summary for one Knowledge entry over the configured reads window.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, TypedBuilder)]
@@ -212,17 +209,11 @@ async fn insert_reads(
     entry_ids: &[Uuid],
 ) -> Result<(), KnowledgeError> {
     write.begin_side_write(caller, WriteOperation::RecordKnowledgeReads)?;
-    let space_access = check_space(
+    check_space(
         OperationAccess::Write(write),
         caller,
         &space_id.to_string(),
         READ_ROLES,
-    )
-    .await?;
-    open_space(
-        write,
-        space_access.space.id,
-        SpaceEntry::Target(space_access.role),
     )
     .await?;
     let created_at = stored_time(

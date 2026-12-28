@@ -228,15 +228,18 @@ pub(super) async fn person_requests(
             )
             .await?,
         ),
-        Some("relayed") => page_response(
-            lorebay_core::list_relayed_decisions(
-                state,
-                caller,
-                &arguments.space_id()?,
-                arguments.page()?,
+        Some("relayed") => {
+            arguments.refuse_fields(&["status", "keyword"])?;
+            page_response(
+                lorebay_core::list_relayed_decisions(
+                    state,
+                    caller,
+                    &arguments.space_id()?,
+                    arguments.page()?,
+                )
+                .await?,
             )
-            .await?,
-        ),
+        }
         Some(_) => Err(ToolError::validation_field(
             "view",
             "invalid",

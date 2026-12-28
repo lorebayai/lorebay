@@ -837,7 +837,10 @@ async fn assert_mark_not_me_flow(
         .await
         .unwrap();
     assert_eq!(relayed.items.len(), 1);
-    assert_eq!(relayed.items[0].mark, selector);
+    assert_eq!(
+        relayed.items[0].not_me.mark.as_deref(),
+        Some(selector.as_str())
+    );
     assert!(matches!(
         not_me_mark_call(state, bob, entry_id, &selector, true).await,
         Err(lorebay_core::PersonRequestError::NotFound)
