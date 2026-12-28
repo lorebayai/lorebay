@@ -976,13 +976,7 @@ export function KnowledgeProposal({
     byHand && open && (outdated || proposal.leftToAdmin)
       ? false
       : Boolean(declines || canDecline);
-  if (
-    !declining &&
-    declines &&
-    declineDrafts?.keeps &&
-    declineDraft.text.trim()
-  )
-    setDeclining("kept");
+  if (!declining && declines && declineDraft.text.trim()) setDeclining("kept");
   const line = !open
     ? undefined
     : proposal.unfit
@@ -1291,12 +1285,25 @@ export function KnowledgeProposal({
               onValueChange: setDeclineDraft,
             }}
             send={(reason, choice) => {
-              if (!declineDrafts?.keeps) clearDeclineDraft();
-              declines(reason, {
+              const next = around?.named ? { current: paneHeading() } : heading;
+              const fields = {
                 reasonChoice: choice.selectedId,
                 reasonText: choice.text,
-              });
-              close(around?.named ? { current: paneHeading() } : heading);
+              };
+              // The request's page reports the record, so its form holds the reason until then.
+              if (declineDrafts && !declineDrafts.keeps)
+                declines(reason, {
+                  ...fields,
+                  onRecorded: () => {
+                    clearDeclineDraft();
+                    close(next);
+                  },
+                });
+              else {
+                if (!declineDrafts) clearDeclineDraft();
+                declines(reason, fields);
+                close(next);
+              }
             }}
             cancel={() => {
               clearDeclineDraft();

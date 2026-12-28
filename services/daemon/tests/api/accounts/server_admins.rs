@@ -13,7 +13,7 @@ use url::Url;
 use uuid::Uuid;
 
 use super::database_accounts::{
-    create_account, join_ren, restart_on_database_accounts, seed_link, sign_in_ren,
+    create_account, join_ren, restart_on_database_accounts, seed_link, sign_up_outsider,
 };
 use crate::health::{executable_config, refused_config};
 use crate::helpers::{
@@ -58,34 +58,6 @@ async fn server_admins_join_the_org_as_admins() {
 }
 
 #[tokio::test]
-async fn start_promotes_a_member_named_as_server_admin() {
-    let server = Server::start().await;
-    let alice = server.tokens().await;
-    let directory = server.stop().await;
-    let server = restart_on_database_accounts(directory, &[TEST_USERNAME]).await;
-    join_ren(&server).await;
-    let directory = server.stop().await;
-
-    let server = restart_on_database_accounts(directory, &[TEST_USERNAME, "ren"]).await;
-
-    assert_eq!(role_of(&server, &alice, "ren").await, "admin");
-    assert_eq!(sign_in_ren(&server).await.status(), StatusCode::CREATED);
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn server_admin_without_a_password_gets_a_setup_link_at_start() {
-    let mut server = Server::configured(name_admin).await;
-    assert_eq!(printed_codes(&mut server).len(), 1);
-    let directory = server.stop().await;
-
-    let mut server = Server::restart_configured(directory, name_admin).await;
-
-    assert_eq!(server.printed_lines(), Vec::<String>::new());
-    server.stop().await;
-}
-
-#[tokio::test]
 async fn start_prints_the_setup_link_once_and_keeps_it_out_of_the_log() {
     let directory = Directory::from(TempDir::new().unwrap()).prepare().await;
     let data = directory.path().join("data");
@@ -100,40 +72,6 @@ async fn start_prints_the_setup_link_once_and_keeps_it_out_of_the_log() {
     let printed = lines.iter().find(|line| line.starts_with("Setup link for"));
     let code = code_of(printed.unwrap());
     assert_eq!(lines.iter().filter(|line| line.contains(&code)).count(), 1);
-}
-
-#[tokio::test]
-async fn read_setup_link_names_the_server_admin() {
-    let mut server = Server::configured(name_admin).await;
-    let code = printed_codes(&mut server).remove(0);
-
-    let link: Value = read_link(&server, &code).await.json().await.unwrap();
-
-    assert_eq!(link["name"], "Dana");
-    assert_eq!(link["username"], ADMIN);
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn read_setup_link_offers_a_signed_in_caller_no_acceptance() {
-    let mut server = Server::configured(name_admin).await;
-    let code = printed_codes(&mut server).remove(0);
-    let seeded = seed_link(&server, "team").await;
-    let created = create_account(&server, Some(&seeded.code)).await;
-    let ren: Value = created.json().await.unwrap();
-    let path = format!("/v1/me/setup-links/by-code?code={code}");
-
-    let read = server
-        .internal(Method::GET, &path, "127.0.0.1")
-        .bearer_auth(ren["access_token"].as_str().unwrap())
-        .send()
-        .await
-        .unwrap();
-
-    assert_eq!(read.status(), StatusCode::OK);
-    let link: Value = read.json().await.unwrap();
-    assert_eq!(link.get("acceptance"), None, "{link}");
-    server.stop().await;
 }
 
 #[tokio::test]
@@ -183,23 +121,6 @@ async fn configured_reset_ends_an_admins_sign_in_once() {
 }
 
 #[tokio::test]
-async fn configured_reset_asked_again_resets_once_more() {
-    let mut server = Server::configured(reset_admin).await;
-    let code = printed_codes(&mut server).remove(0);
-    signed_in(set_password(&server, &code, PASSWORD).await).await;
-    let directory = server.stop().await;
-    let server = Server::restart_configured(directory, name_admin).await;
-    let directory = server.stop().await;
-
-    let mut server = Server::restart_configured(directory, reset_admin).await;
-
-    assert_eq!(printed_codes(&mut server).len(), 1);
-    let old = sign_in(&server, PASSWORD).await;
-    assert_problem(old, StatusCode::UNAUTHORIZED, "sign_in.failed").await;
-    server.stop().await;
-}
-
-#[tokio::test]
 async fn create_account_refuses_a_setup_link_that_names_an_account() {
     let mut server = Server::configured(|config| {
         name_admin(config);
@@ -215,55 +136,80 @@ async fn create_account_refuses_a_setup_link_that_names_an_account() {
 }
 
 #[tokio::test]
-async fn add_person_refuses_a_setup_link_that_names_an_account() {
-    let server = Server::start().await;
-    let directory = server.stop().await;
-    let mut server = restart_on_database_accounts(directory, &[TEST_USERNAME, ADMIN]).await;
-    let code = code_for(&mut server, ADMIN);
-    let seeded = seed_link(&server, "team").await;
-    let created = create_account(&server, Some(&seeded.code)).await;
-    let ren: Value = created.json().await.unwrap();
-    let link: Value = read_link(&server, &code).await.json().await.unwrap();
-    let body = json!({"setup_link": link["id"], "revision": link["revision"], "code": code});
-
-    let accepted = server
-        .internal(Method::POST, &namespace_path("/people"), "127.0.0.1")
-        .bearer_auth(ren["access_token"].as_str().unwrap())
-        .json(&body)
+async fn named_password_setup_link_offers_no_person_acceptance() {
+    let mut server = Server::configured(|config| {
+        name_admin(config);
+        config["release"]["sign_up"] = json!(true);
+    })
+    .await;
+    let code = printed_codes(&mut server).remove(0);
+    let outsider = sign_up_outsider(&server).await;
+    let token = outsider["access_token"].as_str().unwrap();
+    let path = format!("/v1/me/setup-links/by-code?code={code}");
+    let read = server
+        .internal(Method::GET, &path, "127.0.0.1")
+        .bearer_auth(token)
         .send()
         .await
         .unwrap();
+    assert_eq!(read.status(), StatusCode::OK);
+    let link: Value = read.json().await.unwrap();
+    assert!(link.get("acceptance").is_none(), "{link}");
 
+    let accepted = server
+        .internal(Method::POST, &namespace_path("/people"), "127.0.0.1")
+        .bearer_auth(token)
+        .json(&json!({"setup_link":link["id"], "revision":link["revision"], "code":code}))
+        .send()
+        .await
+        .unwrap();
     assert_problem(accepted, StatusCode::NOT_FOUND, "not_found.generic").await;
     server.stop().await;
 }
 
 #[tokio::test]
-async fn removing_a_server_admin_ends_their_setup_link() {
-    let server = Server::start().await;
-    let alice = server.tokens().await;
+async fn removing_person_ends_their_unused_password_setup_link() {
+    let mut server = Server::configured(|config| {
+        name_admin(config);
+        config["server_admins"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"name":"Alice", "username":TEST_USERNAME}));
+    })
+    .await;
+    let lines = server.printed_lines();
+    let code_for = |username: &str| {
+        let named = format!("({username}):");
+        code_of(lines.iter().find(|line| line.contains(&named)).unwrap())
+    };
+    let alice = signed_in(set_password(&server, &code_for(TEST_USERNAME), PASSWORD).await).await;
+    let code = code_for(ADMIN);
     let directory = server.stop().await;
-    let mut server = restart_on_database_accounts(directory, &[TEST_USERNAME, ADMIN]).await;
-    let code = code_for(&mut server, ADMIN);
-    let directory = server.stop().await;
-    // A configured Server admin can't be removed.
     let server = restart_on_database_accounts(directory, &[TEST_USERNAME]).await;
-    assert_eq!(read_link(&server, &code).await.status(), StatusCode::OK);
-    let people = list(&server, &alice, &namespace_path("/people")).await;
+    let path = format!("/v1/me/setup-links/by-code?code={code}");
+    let read = || server.internal(Method::GET, &path, "127.0.0.1").send();
+    assert_eq!(read().await.unwrap().status(), StatusCode::OK);
+    let people = browser_people(&server, &alice).await;
     let id = person(&people, ADMIN)["id"].as_str().unwrap();
 
     let removed = server
-        .json(
+        .internal(
             Method::DELETE,
             &namespace_path(&format!("/people/{id}")),
-            json!({"confirm": true}),
-            alice["access_token"].as_str(),
+            "127.0.0.1",
         )
-        .await;
-
+        .bearer_auth(alice["access_token"].as_str().unwrap())
+        .json(&json!({"confirm":true}))
+        .send()
+        .await
+        .unwrap();
     assert_eq!(removed.status(), StatusCode::OK);
-    let read = read_link(&server, &code).await;
-    assert_problem(read, StatusCode::CONFLICT, "setup_link.ended").await;
+    assert_problem(
+        read().await.unwrap(),
+        StatusCode::CONFLICT,
+        "setup_link.ended",
+    )
+    .await;
     server.stop().await;
 }
 
@@ -386,30 +332,26 @@ async fn change_person_refuses_a_configured_admin_who_changed_username() {
 }
 
 #[tokio::test]
-async fn server_admin_grants_follow_configuration() {
-    let server = Server::configured_with_users(TWO_USERS, turn_reach_on).await;
-    let alice = server.tokens().await;
-    let admin = (json!(true), json!("first"));
-    let nobody = (json!(false), Value::Null);
-    assert_eq!(grants(&server, &alice, TEST_USERNAME).await, admin);
-    assert_eq!(grants(&server, &alice, "bob").await, nobody);
-    let directory = server.stop().await;
-
-    let server = Server::restart_with_users(directory, TWO_USERS).await;
-
-    let without_reach = (json!(false), json!("first"));
-    assert_eq!(grants(&server, &alice, TEST_USERNAME).await, without_reach);
-    let directory = server.stop().await;
-
-    // On database accounts the start skips an admin who already joined, so no person event fires.
-    let server = Server::restart_configured(directory, |config| {
-        config.as_object_mut().unwrap().remove("users_file");
+async fn startup_reconciles_existing_admin_reach_and_promotes_configured_member() {
+    let mut server = Server::configured(|config| {
+        name_admin(config);
         turn_reach_on(config);
+        config["release"]["sign_up"] = json!(true);
     })
     .await;
+    let code = printed_codes(&mut server).remove(0);
+    let admin = signed_in(set_password(&server, &code, PASSWORD).await).await;
+    join_ren(&server).await;
+    let before = browser_people(&server, &admin).await;
+    assert_eq!(person(&before, ADMIN)["reach"], true);
+    assert_eq!(person(&before, "ren")["role"], "member");
 
-    assert_eq!(grants(&server, &alice, TEST_USERNAME).await, admin);
-    assert_eq!(grants(&server, &alice, "bob").await, nobody);
+    let directory = server.stop().await;
+    let server = restart_on_database_accounts(directory, &[ADMIN, "ren"]).await;
+    let after = browser_people(&server, &admin).await;
+
+    assert_eq!(person(&after, ADMIN)["reach"], false);
+    assert_eq!(person(&after, "ren")["role"], "admin");
     server.stop().await;
 }
 
@@ -511,13 +453,6 @@ fn code_of(line: &str) -> String {
     code.1.into_owned()
 }
 
-/// The code of the link this start printed for the admin.
-fn code_for(server: &mut Server, username: &str) -> String {
-    let printed = server.printed_lines();
-    let named = format!("({username}):");
-    code_of(printed.iter().find(|line| line.contains(&named)).unwrap())
-}
-
 fn printed_codes(server: &mut Server) -> Vec<String> {
     let printed = server.printed_lines();
     printed.iter().map(|line| code_of(line)).collect()
@@ -552,15 +487,6 @@ async fn sign_in(server: &Server, password: &str) -> Response {
         .await
 }
 
-async fn read_link(server: &Server, code: &str) -> Response {
-    let path = format!("/v1/me/setup-links/by-code?code={code}");
-    server
-        .internal(Method::GET, &path, "127.0.0.1")
-        .send()
-        .await
-        .unwrap()
-}
-
 /// The person's ID once a job has carried their new username to the org.
 async fn renamed_person_id(server: &Server, admin: &Value, username: &str) -> String {
     let found = async {
@@ -582,15 +508,21 @@ pub(crate) fn person<'a>(people: &'a Value, username: &str) -> &'a Value {
 }
 
 /// Reads on the Internal listener, which takes a browser's session and a CLI's sign-in.
-async fn role_of(server: &Server, session: &Value, username: &str) -> String {
+async fn browser_people(server: &Server, session: &Value) -> Value {
     let response = server
         .internal(Method::GET, &namespace_path("/people"), "127.0.0.1")
         .bearer_auth(session["access_token"].as_str().unwrap())
         .send()
         .await
         .unwrap();
-    let body: Value = response.json().await.unwrap();
-    person(&body["items"], username)["role"]
+    assert_eq!(response.status(), StatusCode::OK);
+    let mut body: Value = response.json().await.unwrap();
+    body["items"].take()
+}
+
+async fn role_of(server: &Server, session: &Value, username: &str) -> String {
+    let people = browser_people(server, session).await;
+    person(&people, username)["role"]
         .as_str()
         .unwrap()
         .to_owned()

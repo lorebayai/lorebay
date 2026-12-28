@@ -900,10 +900,10 @@ fn answer_words(
             if request.resolution_decision.as_deref() == Some("approve_goal") {
                 format!("{who} approved {goal}. Ask {who} whether you should work on it.")
             } else {
-                format!(
-                    "{who} declined {goal}: '{}'.",
-                    request.resolution_text.as_deref().unwrap_or_default()
-                )
+                match request.resolution_text.as_deref() {
+                    Some(reason) => format!("{who} declined {goal}: '{reason}'."),
+                    None => format!("{who} declined {goal}."),
+                }
             }
         }),
         "question" => voided_relay_words(row, request, label, lookups).unwrap_or_else(|| {

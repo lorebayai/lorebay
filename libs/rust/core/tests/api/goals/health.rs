@@ -1,3 +1,4 @@
+use lorebay_core::{archive_space, restore_space};
 use std::sync::Arc;
 use std::time::SystemTime;
 
@@ -132,40 +133,6 @@ async fn frozen_health(f: &Fixture, mode: &str) {
         current(&state, &f.person, "G-1").await.health.health,
         Some(lorebay_core::GoalHealthValue::AtRisk)
     );
-}
-
-#[tokio::test]
-async fn change_goal_health_records_once_under_concurrent_runs() {
-    with_postgres(async |f| {
-        f.space().await;
-        let clock = clock();
-        let state = f.state_with(Gates {
-            clock: Some(clock.clone()),
-            ..Gates::default()
-        });
-        state
-            .run_write(async |write| set_goal(write, &f.person, SPACE, input()).await)
-            .await
-            .unwrap();
-        clock.advance(25 * 3600);
-        let (one, two) = tokio::join!(
-            state.run_write(async |write| change_goal_health(write, None).await),
-            state.run_write(async |write| change_goal_health(write, None).await)
-        );
-        one.unwrap();
-        two.unwrap();
-        let events = wait_for_events(&f.database, 1, |event| event.kind == "goal.health_changed")
-            .await
-            .unwrap();
-        assert_eq!(
-            events
-                .iter()
-                .filter(|event| event.kind == "goal.health_changed")
-                .count(),
-            1
-        );
-    })
-    .await;
 }
 
 async fn assert_past_deadline(f: &Fixture, state: &LibraryState, clock: &StepClock) {

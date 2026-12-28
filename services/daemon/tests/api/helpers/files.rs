@@ -7,12 +7,6 @@ use url::Url;
 
 use super::{Server, TEST_TIMEOUT};
 
-pub fn file_url(server: &Server, url: &str) -> Url {
-    let mut url = Url::parse(url).unwrap();
-    url.set_port(Some(server.address.port())).unwrap();
-    url
-}
-
 pub async fn upload(
     server: &Server,
     agent: &Value,

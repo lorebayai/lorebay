@@ -3,8 +3,8 @@ use serde_json::{Value, json};
 
 use crate::helpers::{
     DEVICE_A, Server, assert_problem, create_password_session_ok, create_space, grant_reach, list,
-    list_page, login, namespace_path, namespace_space_path, observe_postgres_event_log, request,
-    two_people, walk, without_join_times,
+    list_page, login, namespace_path, namespace_space_path, request, two_people, walk,
+    without_join_times,
 };
 use crate::idempotency::replay;
 use crate::requests::inbox::wait_for_inbox_update;
@@ -124,7 +124,6 @@ async fn join_space_as_owner_makes_caller_owner_when_caller_has_reach() {
 }
 
 async fn assert_join_moment(server: &Server, owner_web: &Value) {
-    let _event_log_visibility = observe_postgres_event_log().await;
     let sentence = "bob joined Team as an Owner through reach into every space";
     let inbox = wait_for_inbox_update(
         server,

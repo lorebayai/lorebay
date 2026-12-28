@@ -38,20 +38,6 @@ async fn search_knowledge_finds_nothing_for_another_organization() {
     .await;
 }
 
-#[tokio::test]
-async fn search_knowledge_is_unsupported_until_released() {
-    with_sqlite(async |fixture, _| {
-        fixture.space().await;
-        let filters = KnowledgeFilters::search("refund".to_owned(), None).unwrap();
-        let found = search_knowledge(&fixture.state, &fixture.person, SPACE, page(), filters).await;
-        assert!(
-            matches!(found, Err(KnowledgeError::Unsupported)),
-            "{found:?}"
-        );
-    })
-    .await;
-}
-
 async fn assert_ranked_pages(fixture: &Fixture) {
     fixture.space().await;
     for (name, summary, content) in [

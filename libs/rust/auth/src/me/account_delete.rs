@@ -38,15 +38,14 @@ use crate::domain::named_agents::build_keyed_write;
 use crate::domain::people_admin::merge_sponsored_agents;
 use crate::oauth::no_store_headers;
 use crate::problem::{
-    ACCOUNT_CONFIRM_MISMATCH, AuthProblem, field_not_accepted_message, field_problem,
-    idempotency_problem, internal_problem, read_json, string_field_message,
+    ACCOUNT_CONFIRM_MISMATCH, AuthProblem, PERSON_USERS_FILE, field_not_accepted_message,
+    field_problem, idempotency_problem, internal_problem, read_json, string_field_message,
 };
 use crate::repository::account::AccountRepository;
 use crate::repository::account_person::{AccountPersonRepository, AccountPersonRow};
 use crate::repository::agent::AgentRepository;
 use crate::repository::agent_sign_in::{AgentSignInRepository, SignInKind};
 use crate::repository::person_sign_in::PersonSignInRepository;
-use crate::routes::people::PERSON_USERS_FILE;
 use crate::{AuthState, PeopleSource, messages};
 
 const DELETE_ACCOUNT_ROUTE: &str = "/v1/me/account";

@@ -16,6 +16,7 @@ use super::knowledge::{
     check_version, clean_changes, clean_new_entry, ensure_path_available, insert_entry,
 };
 use super::knowledge_input::stored_derived_display_name;
+use super::knowledge_rebase::check_edit_version;
 use super::person_request_events::request_event_metadata;
 use super::person_request_input::{PersonRequestStatus, clean_rationale};
 use super::person_request_list::{
@@ -781,9 +782,20 @@ async fn prepare_batches(
     let parents = submission_parents(write, caller, space, task_id, contents.len()).await?;
     let mut contents = contents.into_iter();
     let mut batches = Vec::new();
+    let is_agent = caller.is_agent();
     for parent in parents {
-        let count = if caller.is_agent() { contents.len() } else { 1 };
-        let batch = contents.by_ref().take(count).collect();
+        let count = if is_agent { contents.len() } else { 1 };
+        let batch: Vec<_> = contents.by_ref().take(count).collect();
+        if !is_agent
+            && let [
+                PersonRequestContent::Change {
+                    target, changes, ..
+                },
+            ] = batch.as_slice()
+        {
+            let entry = target_entry(&target.target, &entries)?;
+            check_edit_version(write, &entry, target.version, changes).await?;
+        }
         batches.push(prepare_batch(write, caller, parent, batch, &entries).await?);
     }
     Ok(batches)
