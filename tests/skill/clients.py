@@ -6,6 +6,7 @@ import os
 import queue
 import re
 import secrets
+import shlex
 import ssl
 import subprocess
 import threading
@@ -95,19 +96,26 @@ class Clients:
         return {}
 
     def cli(self, *args, person=0, home=None, failure=None) -> Any:
-        child = subprocess.run(
-            [self.executable, *map(str, args), "--json"],
-            env=self.environment(person, home), capture_output=True, text=True, timeout=60, check=False,
-            **self.process_options(person, home),
-        )
-        if failure is not None:
-            require(child.returncode != 0, f"CLI {args[:2]} unexpectedly succeeded")
-            error = json.loads(child.stderr.strip().splitlines()[-1])
-            require(error.get("exit_code") == child.returncode, "CLI problem exit code differs from process exit")
-            require(error.get("status") in failure, f"CLI {args[:2]} returned {error.get('status')}")
-            return error
-        require(child.returncode == 0, f"CLI {args[:2]} failed: {self.redact(child.stderr)}")
-        records = [json.loads(line) for line in child.stdout.splitlines() if line.strip()]
+        command = [self.executable, *map(str, args), "--json"]
+        records = []
+        while True:
+            child = subprocess.run(
+                command, env=self.environment(person, home), capture_output=True, text=True, timeout=60, check=False,
+                **self.process_options(person, home),
+            )
+            if failure is not None:
+                require(child.returncode != 0, f"CLI {args[:2]} unexpectedly succeeded")
+                error = json.loads(child.stderr.strip().splitlines()[-1])
+                require(error.get("exit_code") == child.returncode, "CLI problem exit code differs from process exit")
+                require(error.get("status") in failure, f"CLI {args[:2]} returned {error.get('status')}")
+                return error
+            require(child.returncode == 0, f"CLI {args[:2]} failed: {self.redact(child.stderr)}")
+            page = [json.loads(line) for line in child.stdout.splitlines() if line.strip()]
+            records.extend(page)
+            continuation = next((row["next"] for row in page if set(row) == {"next"}), None)
+            if args[:2] != ("agent", "list") or not continuation:
+                break
+            command = [self.executable, *shlex.split(continuation)[1:]]
         if len(args) > 1 and (
             str(args[1]) in {"list", "history", "deleted"} or "--results" in map(str, args)
         ):

@@ -6,6 +6,7 @@ import { Button } from "@lorebay/ui/button";
 import { Icon } from "@lorebay/ui/icon";
 import { IconButton } from "@lorebay/ui/icon-button";
 import { Link } from "@lorebay/ui/link";
+import { MarkdownView } from "@lorebay/ui/markdown-view";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { BellRing, CircleAlert, MailOpen } from "lucide-react";
 import { useContext, type RefObject, type ReactNode } from "react";
@@ -749,6 +750,14 @@ export function ActivityDetail({
               {!phone && open}
             </div>
           )}
+      {item.approvedText?.summary && <p>{item.approvedText.summary}</p>}
+      {item.approvedText?.content && (
+        <MarkdownView
+          markdown={item.approvedText.content}
+          headingLevel={3}
+          variant="review"
+        />
+      )}
       {!!item.records?.length && (
         <ul>
           {item.records.map((record, index) => {

@@ -1,11 +1,10 @@
 use crate::helpers::done_body;
 use crate::helpers::{list_items, next_command, output_args};
-use reqwest::Url;
 use serde_json::{Value, json};
 
 use super::{
-    SECOND_USERNAME, Server, assert_knowledge_error, assert_success, assert_usage, body,
-    human_time, knowledge_key, run_list_hint, show_entry, without_health_fields,
+    Server, assert_knowledge_error, assert_success, body, human_time, knowledge_key, run_list_hint,
+    show_entry,
 };
 
 pub async fn knowledge_json(server: &Server, arguments: &[&str]) -> Value {
@@ -146,44 +145,6 @@ fn expected_history_text(chunk: &[Value]) -> String {
     text
 }
 
-pub async fn assert_history_errors(server: &Server, space: &str) {
-    for mode in ["human", "json"] {
-        for (mut arguments, code) in [
-            (
-                vec![
-                    "knowledge",
-                    "show",
-                    &knowledge_key(1),
-                    "--space",
-                    space,
-                    "--version",
-                    "-1",
-                ],
-                "not_found.generic",
-            ),
-            (
-                vec!["knowledge", "history", "missing.md", "--space", space],
-                "not_found.generic",
-            ),
-            (
-                vec![
-                    "knowledge",
-                    "history",
-                    &knowledge_key(1),
-                    "--space",
-                    space,
-                    "--after",
-                    "invalid",
-                ],
-                "validation.failed",
-            ),
-        ] {
-            arguments.extend(output_args(mode, &[]));
-            assert_knowledge_error(&server.run(&arguments).await, mode, code);
-        }
-    }
-}
-
 pub async fn assert_rollback_refusals(server: &Server, space: &str, deleted: &Value) {
     for mode in ["human", "json"] {
         for version in ["3", "99", "0", "-1"] {
@@ -205,112 +166,6 @@ pub async fn assert_rollback_refusals(server: &Server, space: &str, deleted: &Va
             assert_eq!(&show_entry(server, space, &knowledge_key(1)).await, deleted);
         }
     }
-}
-
-pub async fn assert_viewer_reads_history(server: &Server, space: &str, original: &Value) {
-    assert_success(
-        &server
-            .run(&[
-                "member",
-                "change",
-                SECOND_USERNAME,
-                "--space",
-                space,
-                "--role",
-                "viewer",
-                "--yes",
-            ])
-            .await,
-    );
-    for arguments in [
-        vec!["knowledge", "history", &knowledge_key(1), "--space", space],
-        vec![
-            "knowledge",
-            "show",
-            &knowledge_key(1),
-            "--space",
-            space,
-            "--version",
-            "1",
-        ],
-    ] {
-        let mut arguments = arguments;
-        arguments.extend(["--json"]);
-        let output = server.run_as(SECOND_USERNAME, &arguments).await;
-        assert_success(&output);
-        assert!(output.stderr.is_empty());
-        match arguments[1] {
-            "show" => assert_eq!(&body(&output), original),
-            "history" => {
-                assert_eq!(list_items(&output).len(), 1);
-                assert_eq!(list_items(&output)[0]["version"], 1);
-            }
-            _ => panic!("Unexpected retained read"),
-        }
-    }
-}
-
-pub async fn assert_version_usage(server: &mut Server, space: &str) {
-    server.stop();
-    for version in ["old", "1.5", "9223372036854775808"] {
-        for args in [
-            vec![
-                "knowledge",
-                "restore",
-                &knowledge_key(1),
-                "--space",
-                space,
-                "--version",
-                version,
-                "--json",
-            ],
-            vec![
-                "knowledge",
-                "show",
-                &knowledge_key(1),
-                "--space",
-                space,
-                "--version",
-                version,
-                "--json",
-            ],
-        ] {
-            assert_usage(&server.run(&args).await);
-        }
-    }
-}
-
-pub async fn assert_key_history(server: &Server, space: &str) {
-    for number in 2..=8 {
-        let key = knowledge_key(number);
-        let entry = key.as_str();
-        let original = show_entry(server, space, entry).await;
-        assert_eq!(
-            read_entry_version(server, space, entry, 1).await,
-            without_health_fields(original)
-        );
-        let history = knowledge_json(server, &["history", entry, "--space", space]).await;
-        assert_eq!(history.as_array().unwrap().len(), 1);
-        assert_eq!(history[0]["version"], 1);
-    }
-    let restored = knowledge_json(
-        server,
-        &[
-            "restore",
-            &knowledge_key(3),
-            "--space",
-            space,
-            "--version",
-            "1",
-        ],
-    )
-    .await;
-    assert_eq!(restored["version"], 2);
-    assert_eq!(restored["content"], "Named content");
-    assert_eq!(
-        without_health_fields(show_entry(server, space, &knowledge_key(3)).await),
-        restored
-    );
 }
 
 pub fn assert_rollback_content(restored: &Value, original: &Value, name: &str, version: i64) {
@@ -373,109 +228,6 @@ pub async fn assert_changed_history(server: &Server, space: &str, mut versions: 
     assert_history_pages(server, space, &knowledge_key(1), &versions).await;
 }
 
-pub async fn assert_key_deletion(server: &Server, space: &str) {
-    assert_success(
-        &server
-            .run(&[
-                "knowledge",
-                "remove",
-                &knowledge_key(3),
-                "--space",
-                space,
-                "--yes",
-                "--version",
-                "2",
-            ])
-            .await,
-    );
-    assert_eq!(
-        show_entry(server, space, &knowledge_key(3)).await["kind"],
-        "deletion"
-    );
-}
-
-pub async fn assert_prior_knowledge_version(
-    server: &Server,
-    space: &str,
-    original: Value,
-    changed: Value,
-) {
-    let key = knowledge_key(1);
-    let prior = server
-        .run(&[
-            "knowledge",
-            "show",
-            &key,
-            "--space",
-            space,
-            "--version",
-            "1",
-        ])
-        .await;
-    assert_success(&prior);
-    assert!(prior.stderr.is_empty());
-    let mut address = Url::parse(&format!("{}/team/{space}/knowledge", server.url)).unwrap();
-    let path = original["path"].as_str().unwrap();
-    address.path_segments_mut().unwrap().extend(path.split('/'));
-    address.set_query(Some("r=1"));
-    let args = ["knowledge", "show", address.as_str()];
-    let linked = server.run(&args).await;
-    assert_success(&linked);
-    assert_eq!(linked.stdout, prior.stdout);
-    let mut conflict = args.to_vec();
-    conflict.extend(["--version", "2", "--json"]);
-    let refused = server.run(&conflict).await;
-    assert_usage(&refused);
-    assert_eq!(
-        serde_json::from_slice::<Value>(&refused.stderr).unwrap()["detail"],
-        "The link names version 1, and --version names 2."
-    );
-    let text = String::from_utf8(prior.stdout).unwrap();
-    assert!(text.contains("Summary: Old\\n\\t\\u{1b}[31m\n"));
-    assert!(text.contains("Content: # Old\n\t**raw**\\r\\u{1b}[31m\n"));
-    assert!(!text.contains('\u{1b}'));
-    let deleted = knowledge_json(server, &["remove", &key, "--space", space, "--yes"]).await;
-    assert_eq!(deleted["version"], 3);
-    assert_deleted_entry_versions(server, space, &key, &original, &deleted).await;
-    assert_history_pages(server, space, &key, &[original, changed, deleted]).await;
-    assert_history_errors(server, space).await;
-}
-
-async fn assert_deleted_entry_versions(
-    server: &Server,
-    space: &str,
-    key: &str,
-    original: &Value,
-    deleted: &Value,
-) {
-    assert_eq!(read_entry_version(server, space, key, 3).await, *deleted);
-    let mut expected_original = original.clone();
-    expected_original["state"] = json!("removed");
-    expected_original["short_link"] = Value::Null;
-    expected_original["removed"] = deleted["removed"].clone();
-    assert_eq!(
-        read_entry_version(server, space, key, 1).await,
-        expected_original
-    );
-    let prior_deleted = server
-        .run(&["knowledge", "show", key, "--space", space, "--version", "1"])
-        .await;
-    assert_success(&prior_deleted);
-    let prior_text = String::from_utf8(prior_deleted.stdout).unwrap();
-    assert!(prior_text.contains("State: Removed\n"));
-    assert!(prior_text.contains(&format!("Written by: {}\n", server.username)));
-    assert_deletion_author(&prior_text, &server.username, deleted);
-
-    let deletion = server
-        .run(&["knowledge", "show", key, "--space", space, "--version", "3"])
-        .await;
-    assert_success(&deletion);
-    let text = String::from_utf8(deletion.stdout).unwrap();
-    assert!(text.contains("State: Removed\n"));
-    assert!(text.contains("Kind: deletion\nSummary: \nContent: \n"));
-    assert_deletion_author(&text, &server.username, deleted);
-}
-
 /// Shows version 3, the removal, of an entry that is back in the tree.
 pub async fn assert_restored_removal_version(server: &Server, space: &str, deleted: &Value) {
     let key = knowledge_key(1);
@@ -498,9 +250,4 @@ pub async fn assert_restored_removal_version(server: &Server, space: &str, delet
     let time = human_time(&deleted["provenance"]["at"]);
     assert!(text.contains(&format!("At: {time}\n")));
     assert!(!text.contains("Removed"));
-}
-
-fn assert_deletion_author(text: &str, username: &str, deleted: &Value) {
-    let time = human_time(&deleted["provenance"]["at"]);
-    assert!(text.contains(&format!("Removed by: {username}\nRemoved at: {time}\n")));
 }

@@ -10,6 +10,7 @@ import {
   focusedQuill,
   focusedRecoverySample,
   focusedRelayedReceipt,
+  focusedResearchSpace,
   focusedResolvedOutcome,
   focusedResolvedReceipt,
   focusedScout,
@@ -334,6 +335,25 @@ export const RelayedPagePhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
+export const TakenBackPage: Story = {
+  name: "Standalone request page · earlier answer taken back",
+  args: {
+    ...QuestionPage.args,
+    request: {
+      ...focusedStandaloneQuestion,
+      takenBackDecisions: [
+        {
+          id: focusedStandaloneQuestion.id,
+          words: `${focusedResolvedOutcome.answer} · Taken back by ${focusedHarbor.sponsor} (Not me)`,
+        },
+      ],
+    },
+  },
+  play: async ({ canvas }) => {
+    await expect(canvas.getByText(/Taken back by/)).toBeVisible();
+  },
+};
+
 export const RelayedDrawer: Story = {
   name: "Request drawer · relayed decision with Not me",
   args: {
@@ -547,6 +567,53 @@ const knowledgeChange: Request = {
   ...focusedTaskApproval,
   ...reviewRequests.oneChange,
   kind: "Review",
+};
+
+export const KnowledgeReopened: Story = {
+  name: "Standalone request page · Knowledge change reopened",
+  args: {
+    ...ApprovalPage.args,
+    actor: focusedQuill.actor,
+    provenance: focusedQuill.provenance,
+    space: focusedResearchSpace,
+    back: {
+      href: focusedResearchSpace.href,
+      label: `Back to ${focusedResearchSpace.label}`,
+    },
+    request: {
+      ...focusedKnowledgeBatch,
+      question:
+        reviewRequests.oneChange.review.proposals[0]?.title ??
+        focusedKnowledgeBatch.question,
+      review: {
+        kind: "knowledge",
+        proposals: reviewRequests.oneChange.review.proposals.map(
+          (proposal) => ({
+            ...proposal,
+            takenBackBy: focusedHarbor.sponsor,
+          }),
+        ),
+      },
+    },
+    knowledgeReview: {
+      approve: () => () => undefined,
+      decline: () => undefined,
+    },
+  },
+  async play({ canvasElement }) {
+    const page = within(canvasElement.ownerDocument.body);
+    await expect(page.getByText(/Taken back by/)).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Approve change" }),
+    ).toBeEnabled();
+  },
+};
+
+export const KnowledgeReopenedPhone: Story = {
+  ...KnowledgeReopened,
+  name: "Phone · Knowledge change reopened",
+  args: { ...KnowledgeReopened.args, phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
 };
 
 export const KnowledgeRevisedWhileOpen: Story = {

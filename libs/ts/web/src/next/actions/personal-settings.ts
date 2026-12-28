@@ -16,7 +16,7 @@ import {
 import { changeNotificationSettings } from "../../api/notifications";
 import { emailOffered, isReleased } from "../../capabilities";
 import type { WebMessageKey } from "../../../messages";
-import { routePath } from "../../routes";
+import { matchRoute, routePath } from "../../routes";
 import {
   accountDeletedCookie,
   accountDeletedCookiePath,
@@ -137,7 +137,17 @@ const deleteAccountInput = z
   .object({
     viewerId: z.string().min(1),
     idempotencyKey: z.uuidv7(),
-    returnPath: z.enum([routePath("settings"), routePath("settings_profile")]),
+    returnPath: z.string().refine((path) => {
+      const match = matchRoute(path);
+      return (
+        match !== null &&
+        path === routePath(match.id, match.params) &&
+        (match.id === "settings" ||
+          match.id === "settings_profile" ||
+          (match.id === "step_up_link" &&
+            /^[0-9a-hjkmnp-tv-z]{8}$/u.test(match.params.token ?? "")))
+      );
+    }),
     confirm: z.string(),
   })
   .strict();
@@ -510,7 +520,11 @@ export async function deleteAccountAction(raw: {
   }
   const { viewerId, idempotencyKey, returnPath, confirm } = parsed.data;
   const route =
-    returnPath === routePath("settings") ? "settings" : "settings_profile";
+    returnPath === routePath("settings")
+      ? "settings"
+      : returnPath === routePath("settings_profile")
+        ? "settings_profile"
+        : "step_up_link";
   let refusalKey: WebMessageKey | undefined;
   const result = await answerAction(
     async (): Promise<
@@ -532,7 +546,11 @@ export async function deleteAccountAction(raw: {
         gate(route),
         readReleasedSurfaces(),
       ]);
-      if (access.kind !== "open" || !isReleased("account_deletion", released)) {
+      if (
+        access.kind !== "open" ||
+        !isReleased("account_deletion", released) ||
+        (route === "step_up_link" && !isReleased("short_links", released))
+      ) {
         return {
           featureUnsupported:
             "Account deletion isn’t available on this web host.",

@@ -354,7 +354,7 @@ async fn standalone_verdict_relays(
     Ok(RequestRelayRepository::builder()
         .connection(c)
         .build()
-        .by_ids(decision_ids)
+        .by_ids(tenant, decision_ids)
         .await?
         .into_iter()
         .filter(|row| row.tenant_id == tenant && row.request_id.is_none())

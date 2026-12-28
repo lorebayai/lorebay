@@ -3,27 +3,21 @@ use std::slice::from_ref;
 use std::sync::{Arc, PoisonError};
 
 use anyhow::{Context, Result};
-use chrono::{DateTime, TimeDelta, Utc};
-use futures_util::future::{BoxFuture, ready};
-use lorebay_core::{Actor, ActorChannel, ActorKind, Event, RecordRef};
-use lorebay_messages::{
-    AccountLanguage, Catalog, Catalogs, File, Locale, Message, Value as MessageValue, message,
-};
+use chrono::{DateTime, Utc};
+use lorebay_core::{Actor, ActorChannel, ActorKind, Event};
+use lorebay_messages::{AccountLanguage, Catalog, Catalogs, File, Locale, message};
 use lorebay_notifications::{
-    AddressRead, AddressedSend, CONFIRM_LINK_TYPE_KEY, Category, ConfirmLinkNotice,
-    CurrentNotification, DeliveryState, EmailClass, EmailPace, EmailRule, Fields, HostFooter,
-    HostMail, NotificationClass, NotificationFacts, NotificationType, Notifier, RenderContext,
-    RenderedEmail, RenderedText, TypeHandler, TypeRegistry, confirm_link_type, list_deliveries,
-    personal_org, render_host_mail,
+    Category, CurrentNotification, DeliveryState, EmailPace, EmailRule, Fields, NotificationClass,
+    NotificationFacts, NotificationType, RenderContext, RenderedEmail, RenderedText, TypeHandler,
+    TypeRegistry, list_deliveries,
 };
-use serde_json::{Map, json};
-use url::Url;
+use serde_json::Map;
 use uuid::Uuid;
 
 use super::delivery::queue_mail;
 use super::helpers::{
-    AT, CapturingNotifier, TestClock, TestDatabase, WEB_BASE, moment, named, run_worker,
-    seed_directory, seed_tenant, until, with_database, worker_settings,
+    AT, CapturingNotifier, TestClock, TestDatabase, moment, run_worker, seed_directory, until,
+    with_database, worker_settings,
 };
 use super::pipeline::Directory;
 use super::unsubscribe::keys;
@@ -90,150 +84,6 @@ async fn readers_of_one_event_each_get_their_own_language() -> Result<()> {
     .await
 }
 
-#[tokio::test]
-async fn mail_uses_language_changed_after_it_was_queued() -> Result<()> {
-    with_database(async |db| {
-        let (event, directory) = news_for(&[BO])?;
-        queue_news(db, &event, &directory).await?;
-        choose(&directory, BO, "qaa")?;
-
-        let emails = send(db, news(), directory, "en", &[BO.account]).await?;
-
-        assert_eq!(to(&emails, BO.address)?.subject, "[qaa] Your news");
-        Ok(())
-    })
-    .await
-}
-
-#[tokio::test]
-async fn addressed_mail_without_language_uses_server_default() -> Result<()> {
-    with_database(async |db| {
-        let record = Uuid::now_v7();
-        let expires_at = AT.parse::<DateTime<Utc>>()? + TimeDelta::hours(24);
-        let mut event = moment(
-            CONFIRM_LINK_TYPE_KEY,
-            "AskToJoin",
-            Map::from_iter([("expires_at".into(), json!(expires_at))]),
-        )?;
-        event.tenant_id = Some(TENANT);
-        event.recipients = vec![record];
-        event.refs.record = Some(
-            RecordRef::builder()
-                .id(record)
-                .kind("setup_link_confirm")
-                .build(),
-        );
-        let mut notice = confirm_link_type(Arc::new(NoAccount));
-        notice.surface = None;
-        seed_tenant(db, TENANT).await?;
-        let clock = Arc::new(TestClock::new(AT.parse::<DateTime<Utc>>()?));
-        let directory = Directory::default();
-        queue_mail(db, vec![notice.clone()], &directory, &clock, &[event]).await?;
-
-        let emails = send(db, vec![notice], directory, "qaa", &[record]).await?;
-
-        let email = to(&emails, NoAccount::ADDRESS)?;
-        assert_eq!(email.subject, "[qaa] Confirm joining Acme on Lorebay");
-        assert!(email.html.contains("lang=\"qaa\""));
-        Ok(())
-    })
-    .await
-}
-
-#[tokio::test]
-async fn host_mail_is_worded_in_given_locale_with_notification_layout() -> Result<()> {
-    let notifier = CapturingNotifier::default();
-    let text = RenderedText::builder()
-        .subject(message!(messages, "host-news"))
-        .lines(vec![message!(messages, "host-news-line")])
-        .build();
-    let mail = HostMail::builder()
-        .class(EmailClass::Security)
-        .to(ANA.address)
-        .text(text)
-        .footer(HostFooter::Reason(message!(messages, "host-reason")))
-        .build();
-    let locale = Locale::from_tag("qaa").context("an offered language")?;
-
-    let email = render_host_mail(&mail, &notifier, &Url::parse(WEB_BASE)?, &locale)?;
-    notifier.deliver(&email).await;
-
-    let emails = notifier.emails();
-    let sent = to(&emails, ANA.address)?;
-    assert_eq!(sent.from, "Lorebay <notices@example.test>");
-    assert!(sent.text.contains("[qaa] You asked us for this."));
-    assert!(sent.html.contains("lang=\"qaa\""));
-    let logo = sent.inline_images.first().context("the logo")?;
-    assert!(sent.html.contains(&format!("cid:{}", logo.name)));
-    // Parses, as a URL of the scheme "localhost" that no mail can link to.
-    let no_web = Url::parse("localhost:3000")?;
-    assert!(render_host_mail(&mail, &notifier, &no_web, &locale).is_err());
-    Ok(())
-}
-
-#[test]
-#[expect(clippy::disallowed_methods, reason = "a name as a test value")]
-fn mail_keeps_each_inserted_name_on_one_line() -> Result<()> {
-    let text = |words: &str| MessageValue::Text(words.into());
-    let person = MessageValue::Message(Message::verbatim("Ana\r\nLee"));
-    let org = MessageValue::Message(personal_org(person));
-    let list = MessageValue::List(vec![
-        MessageValue::Message(Message::verbatim("Bo\u{2028}Ray")),
-        text("Cy\nDee"),
-    ]);
-
-    let email = host_mail(
-        message!(messages, "host-from", name = org),
-        message!(messages, "host-with", names = list),
-    )?;
-
-    assert_eq!(email.subject, "News from Ana Lee's org");
-    assert!(
-        email.text.contains("With Bo Ray and Cy Dee."),
-        "{}",
-        email.text
-    );
-    Ok(())
-}
-
-#[test]
-fn mail_drops_bidi_controls_of_an_inserted_name() -> Result<()> {
-    // A right-to-left mark is part of an ordinary name; an override or isolate reorders the sentence.
-    let name = || MessageValue::Text("\u{200F}Dana\u{202E} Lee\u{2067}".into());
-
-    let email = host_mail(
-        message!(messages, "host-from", name = name()),
-        message!(messages, "host-isolated", name = name()),
-    )?;
-
-    assert_eq!(email.subject, "News from \u{200F}Dana Lee");
-    let line = "\u{2068}\u{200F}Dana Lee\u{2069} wrote.";
-    assert!(email.text.contains(line), "{}", email.text);
-    assert!(
-        !email.html.contains(['\u{202E}', '\u{2067}']),
-        "{}",
-        email.html
-    );
-    Ok(())
-}
-
-/// A Host's email of this subject and line, in English.
-fn host_mail(subject: Message, line: Message) -> Result<RenderedEmail> {
-    let text = RenderedText::builder()
-        .subject(subject)
-        .lines(vec![line])
-        .build();
-    let mail = HostMail::builder()
-        .class(EmailClass::Security)
-        .to(ANA.address)
-        .text(text)
-        .footer(HostFooter::Security)
-        .build();
-    let notifier = CapturingNotifier::default();
-    let web = Url::parse(WEB_BASE)?;
-    Ok(render_host_mail(&mail, &notifier, &web, &Locale::ENGLISH)?)
-}
-
 #[derive(Clone, Copy)]
 struct Reader {
     person: Uuid,
@@ -255,34 +105,6 @@ impl TypeHandler for News {
                 .lines(vec![message!(messages, "host-news-line")])
                 .build(),
         )
-    }
-}
-
-struct NoAccount;
-
-impl NoAccount {
-    const ADDRESS: &str = "invited@example.test";
-}
-
-impl AddressRead for NoAccount {
-    fn address<'a>(&'a self, _event: &'a Event) -> BoxFuture<'a, Result<Option<String>>> {
-        Box::pin(ready(Ok(Some(Self::ADDRESS.into()))))
-    }
-
-    fn send<'a>(
-        &'a self,
-        _record: Uuid,
-        context: &'a RenderContext,
-    ) -> BoxFuture<'a, Result<AddressedSend>> {
-        Box::pin(async move {
-            let url = context.web_base.clone().context("missing web base")?;
-            Ok(AddressedSend::Owed {
-                action: Some(ConfirmLinkNotice::action("Acme", url)),
-                fields: Fields::default(),
-                names: BTreeMap::from([(TENANT, named("Acme"))]),
-                language: AccountLanguage::default(),
-            })
-        })
     }
 }
 

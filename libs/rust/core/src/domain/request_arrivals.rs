@@ -1,6 +1,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
+use jiff::tz::TimeZone;
 use lorebay_http::ApiTime;
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{DatabaseTransaction, DbErr, Set};
@@ -1016,7 +1017,8 @@ async fn render_rows(
         (&context, &filtered, &lookups.requests),
     )
     .await?;
-    assemble_items(state.settings(), &context, &lookups, filtered)
+    let zone = state.reader_zone(handle.transaction(), caller).await?;
+    assemble_items(state.settings(), &context, &lookups, filtered, zone)
 }
 
 /// Unlinks a duplicate's target the agent cannot read, so that no decline names it.
@@ -1222,9 +1224,10 @@ async fn load_lookups(
     rows: &[agent_arrival::Model],
 ) -> Result<LoadedLookups, PersonRequestError> {
     let tx = handle.transaction();
+    let tenant = require_stored_id(&caller.tenant_id)?;
     let mut requests = load_requests(tx, rows).await?;
     let mut tasks = load_tasks(tx, rows, &requests).await?;
-    let verdicts = load_sent_back(tx, context.agent_id, rows, &mut tasks).await?;
+    let verdicts = load_sent_back(tx, (tenant, context.agent_id), rows, &mut tasks).await?;
     let result_headlines = load_plan_result_headlines(tx, rows).await?;
     let pursuits = load_pursuits(tx, rows).await?;
     let plans = load_plans(tx, rows).await?;
@@ -1234,7 +1237,7 @@ async fn load_lookups(
     let (mut proposals, stale_entries) = load_proposals_by_request(tx, rows, &requests).await?;
     let duplicates = load_duplicate_entries(state, tx, caller, &proposals).await?;
     let expired_picks = apply_due_holds(tx, (&mut requests, &mut proposals), context.now).await?;
-    let relays = load_relays(tx, rows, &requests, &proposals).await?;
+    let relays = load_relays(tx, tenant, rows, &requests, &proposals).await?;
     let relay_spaces: Vec<_> = relays.values().map(|relay| relay.space_id).collect();
     let agents = agent_names(tx, &unique_uuids(&relay_spaces)).await?;
     let plan_spaces: Vec<_> = plans.values().map(|plan| plan.space_id).collect();
@@ -1442,6 +1445,7 @@ async fn load_goals(
 
 async fn load_relays(
     tx: &DatabaseTransaction,
+    tenant: Uuid,
     rows: &[agent_arrival::Model],
     requests: &HashMap<Uuid, space_person_request::Model>,
     proposals: &HashMap<Uuid, Vec<space_knowledge_proposal::Model>>,
@@ -1474,7 +1478,7 @@ async fn load_relays(
     Ok(RequestRelayRepository::builder()
         .connection(tx)
         .build()
-        .by_ids(&ids)
+        .by_ids(tenant, &ids)
         .await?
         .into_iter()
         .map(|row| (row.id, row))
@@ -1511,7 +1515,7 @@ async fn load_tasks(
 /// Loads the return and decline verdicts to word, adding each duplicate's target to `tasks`.
 async fn load_sent_back(
     tx: &DatabaseTransaction,
-    agent_id: Uuid,
+    reader: (Uuid, Uuid),
     rows: &[agent_arrival::Model],
     tasks: &mut HashMap<Uuid, space_task::Model>,
 ) -> Result<HashMap<Uuid, space_task_verdict::Model>, DbErr> {
@@ -1526,7 +1530,7 @@ async fn load_sent_back(
         .build()
         .by_ids(&ids)
         .await?;
-    let untold = untold_voided(tx, agent_id, &ids).await?;
+    let untold = untold_voided(tx, reader, &ids).await?;
     verdicts.retain(|row| !untold.contains(&row.id));
     let targets: Vec<Uuid> = verdicts
         .iter()
@@ -1545,13 +1549,13 @@ async fn load_sent_back(
 /// decision that was taken back, and then the taking back.
 async fn untold_voided(
     tx: &DatabaseTransaction,
-    agent_id: Uuid,
+    (tenant, agent_id): (Uuid, Uuid),
     ids: &[Uuid],
 ) -> Result<HashSet<Uuid>, DbErr> {
     let mut voided = RequestRelayRepository::builder()
         .connection(tx)
         .build()
-        .by_ids(ids)
+        .by_ids(tenant, ids)
         .await?;
     voided.retain(|relay| relay.voided_at.is_some());
     // By the relay's own request: the batch need not hold a row that names it.
@@ -2070,6 +2074,7 @@ fn assemble_items(
     context: &ArrivalContext,
     lookups: &LoadedLookups,
     filtered: Vec<agent_arrival::Model>,
+    zone: TimeZone,
 ) -> Result<RenderedArrivals, PersonRequestError> {
     let format_lookups = ArrivalLookups {
         settings,
@@ -2092,6 +2097,7 @@ fn assemble_items(
         plan_agents: &lookups.plan_agents,
         words_input: &context.words_input,
         audience: context.audience,
+        zone,
     };
     let mut unreadable_count = 0_u64;
     let mut last_unreadable: Option<agent_arrival::Model> = None;
