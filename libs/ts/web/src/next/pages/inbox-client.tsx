@@ -412,13 +412,15 @@ function syncHolds(
     const byId = new Map(rows.map((r) => [r.id, r]));
     for (const [k, e] of Object.entries(base)) {
       if (named.has(k)) continue;
+      // Once an Undo is forgotten, the record read while the answer was held looks stale.
       if (
-        e.state === "held" &&
-        e.acceptedAt !== undefined &&
-        (gen === undefined || gen <= e.acceptedAt) &&
-        !(e.target
-          ? byId.get(e.requestId)?.resolution?.not_me?.state === "voided"
-          : isPickEnded(byId.get(e.requestId), e.deadline))
+        e.state === "undone" ||
+        (e.state === "held" &&
+          e.acceptedAt !== undefined &&
+          (gen === undefined || gen <= e.acceptedAt) &&
+          !(e.target
+            ? byId.get(e.requestId)?.resolution?.not_me?.state === "voided"
+            : isPickEnded(byId.get(e.requestId), e.deadline)))
       )
         next[k] = e;
       else changed = true;
@@ -458,13 +460,17 @@ function sameReversal(left: NotMe, right: NotMe) {
 function decidedOn(item: InboxItem) {
   if (!("row" in item)) return [item.update.id];
   const { id, state, space, target, hold, decisions, resolution } = item.row;
+  // A held or taken-back answer leaves the choices as they were.
+  // Dimming them while the record is read again loses a quick press.
+  const outcome =
+    hold?.state === "held" || hold?.state === "taken_back" ? undefined : hold;
   return [
     id,
     state,
     space?.id,
     target?.version,
-    hold?.state,
-    hold?.deadline,
+    outcome?.state,
+    outcome?.deadline,
     decisions.map((decision) => [
       decision.operation,
       decision.bound,
