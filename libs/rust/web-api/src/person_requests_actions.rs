@@ -101,7 +101,7 @@ pub(crate) struct AskSponsorBody {
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
-struct SponsorSnapshot {
+pub(crate) struct SponsorSnapshot {
     #[schema(value_type = String, format = "uuid")]
     person_id: Uuid,
     #[schema(value_type = String, format = "uuid")]
