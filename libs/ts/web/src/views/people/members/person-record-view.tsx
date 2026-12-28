@@ -972,6 +972,7 @@ function Record({
       {showRecord && removalReview && (
         <MemberEffects
           phone={phone}
+          viewerId={viewerId}
           name={person.name}
           organization={person.organization}
           impact={
