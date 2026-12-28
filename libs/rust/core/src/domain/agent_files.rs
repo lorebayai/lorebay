@@ -779,20 +779,19 @@ pub(super) async fn insert_registration(
             error: AgentFileTextError::Empty,
         });
     }
-    let tries = write.state().settings().core.short_link_tries;
+    let core = &write.state().settings().core;
     let transaction = write.transaction();
     let mut sanitizer = TextSanitizer::new();
     let name = clean_file_name(input.file_name, &mut sanitizer)?;
     let file = if agent.is_some() {
-        open_store_admission((transaction, tries), &task, name).await?
+        open_store_admission((transaction, core.short_link_tries), &task, name).await?
     } else {
-        open_person_store((transaction, tries), &task, name).await?
+        open_person_store((transaction, core.short_link_tries), &task, name).await?
     };
     let key = format_key(KeyKind::File, file.number);
-    let summary_limit = write.state().settings().core.texts.summary;
     let summary = input
         .summary
-        .map(|summary| clean_file_summary(summary, &key, &mut sanitizer, summary_limit))
+        .map(|summary| clean_file_summary(summary, &key, &mut sanitizer, core.texts.summary))
         .transpose()?;
     let mut text = input.text.map(String::from);
     sanitizer.clean_optional(&mut text, &format!("{key}'s image text"));

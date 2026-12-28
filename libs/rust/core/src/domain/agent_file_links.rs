@@ -456,15 +456,15 @@ fn clean_link_input(
             texts.link_detail,
         ),
     )?;
-    let status_at =
-        input
-            .status_at
-            .map(stored_time)
-            .transpose()
-            .map_err(|_| AgentFileError::Text {
+    let status_at = input
+        .status_at
+        .map(|millis| {
+            stored_time(millis).map_err(|_| AgentFileError::Text {
                 field: "status_at",
                 error: AgentFileTextError::InvalidTimestamp,
-            })?;
+            })
+        })
+        .transpose()?;
     let (audience, audience_people) = encode_audience(audience)?;
     Ok(CleanedLinkInput {
         fields: CleanedLinkFields {
