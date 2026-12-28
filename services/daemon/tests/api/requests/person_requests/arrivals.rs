@@ -83,7 +83,7 @@ pub(super) fn assert_waiting_notice(value: &Value) {
     assert_request_notice(value, "A request is waiting");
 }
 
-fn assert_request_notice(value: &Value, prefix: &str) {
+pub(super) fn assert_request_notice(value: &Value, prefix: &str) {
     let mut value = value.clone();
     value.as_object_mut().unwrap().remove("arrived");
     assert_eq!(value.as_object().unwrap().len(), 2, "{value}");
@@ -1267,5 +1267,43 @@ async fn shared_pending_membership_cannot_probe_request_keys() {
     }
     assert_eq!(refusals[0], refusals[1]);
     assert!(refusals[0].0.is_client_error(), "{refusals:?}");
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn shared_withdraw_repeats_answer_notices_through_http_and_mcp() {
+    let (server, owner, _) = fixture().await;
+    let shared = connect_shared_agent(&server, &owner).await;
+    let task = create_task(&server, &shared, "team", "Draft guide").await;
+    for channel in ["http", "mcp"] {
+        let mut proposal = creation(&format!("Withdraw {channel}"));
+        proposal["rationale"] = json!("Improve the guide");
+        let pending = submit(&server, &shared, super::helpers::with_task(proposal, &task)).await;
+        let key = Uuid::now_v7().to_string();
+        let path = format!(
+            "{}/{}/withdraw",
+            requests_path(),
+            pending["id"].as_str().unwrap()
+        );
+        let args = json!({"request_id":pending["id"],"idempotency_key":key});
+        for pass in 0..2 {
+            let mut answer = if channel == "http" {
+                let response = send(&server, &shared, (Method::POST, &path, &key), json!({})).await;
+                let status = response.status();
+                let answer: Value = response.json().await.unwrap();
+                assert_eq!(status, StatusCode::OK, "{answer}");
+                answer
+            } else {
+                call(&server, &shared, "withdraw_request", args.clone()).await
+            };
+            assert_eq!(answer["outcome"], "done", "{answer}");
+            if pass == 1 {
+                answer.as_object_mut().unwrap().remove("outcome");
+                answer.as_object_mut().unwrap().remove("next_calls");
+                answer.as_object_mut().unwrap().remove("space_context");
+                assert_request_notice(&answer, "A request has ended");
+            }
+        }
+    }
     server.stop().await;
 }
