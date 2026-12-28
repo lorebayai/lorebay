@@ -3755,7 +3755,8 @@ function playReviewFormsLoseAccess(phone: boolean): NonNullable<Story["play"]> {
       name: "What should change?",
     });
     await userEvent.type(changeBox, "Clarify the rollout check.");
-    await userEvent.click(sheet.getByRole("button", { name: /^Tested/u }));
+    if (!phone)
+      await userEvent.click(sheet.getByRole("button", { name: /^Tested/u }));
     await userEvent.click(
       await sheet.findByRole("button", { name: /Reads clearly/u }),
     );
