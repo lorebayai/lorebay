@@ -148,6 +148,7 @@ request-decision-noun = { $operation ->
     [confirm_goal] confirmation
     [not_yet_goal] Not yet
     [return_task] request for changes
+    [dismiss_goal] dismissal
     [dismiss_question] dismissal
    *[decline] decline
 }
@@ -278,6 +279,7 @@ work-end-no-change = No change was made. { $holds ->
 work-end-control-target-gone = The target no longer exists.
 
 request-stale-goal-dropped = { $goal } was dropped
+request-stale-entry-removed = { $entry } was removed
 request-stale-goal-returned-to-proposed = { $goal } returned to Proposed
 request-stale-check-lost-pass = { $goal }'s { $check } lost its pass
 request-stale-check-has-no-pass = { $goal }'s { $check } has no pass
@@ -285,6 +287,8 @@ core-request-already-stale-reason = Nothing was recorded. { $request } went stal
 request-already-withdrawn-reason-period = Nothing was recorded. { $request } was withdrawn: { $reason }.
 work-end-task-ended = { $task } ended
 
+request-stale-goal-ended = { $goal } was { $state }
+request-stale-goal-terms-changed = { $goal } is at terms v{ $version }
 request-feed-taken-back = { $answer } · taken back by { $name } (Not me)
 request-feed-taken-back-unnamed = { $answer } · taken back (Not me)
 request-relayed-answer-quote = Relayed words “{ $quote }”

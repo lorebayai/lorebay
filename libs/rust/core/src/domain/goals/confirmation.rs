@@ -35,8 +35,8 @@ use crate::domain::stored::{require_stored_id, stored_time};
 use crate::entity::{space_goal, space_goal_finding, space_person_request};
 use crate::operation::object_refs;
 use crate::repository::{
-    GoalCheckRepository, GoalFindingRepository, GoalRepository, GoalTermCheckRepository,
-    PersonRequestRepository,
+    CheckStanding, GoalCheckRepository, GoalFindingRepository, GoalRepository,
+    GoalTermCheckRepository, PersonRequestRepository,
 };
 use crate::{
     ACHIEVEMENT_REQUESTS_SURFACE, AchievementCheck, Caller, EventKind, GOAL_READY_TO_CONFIRM,
@@ -522,6 +522,33 @@ pub(super) async fn waiting_goals(
         .collect())
 }
 
+pub(super) async fn draft_waiting(
+    tx: &DatabaseTransaction,
+    goal: &space_goal::Model,
+    (check_count, standings): (usize, &[CheckStanding]),
+) -> Result<bool, GoalError> {
+    if goal.state != "active"
+        || goal.kind != "finite"
+        || check_count == 0
+        || standings.len() != check_count
+        || standings
+            .iter()
+            .any(|check| !matches!(check.state.as_str(), PASSED | CLAIMED_PASS))
+    {
+        return Ok(false);
+    }
+    let latest = PersonRequestRepository::builder()
+        .connection(tx)
+        .build()
+        .latest_achievements_for_goals(&[goal.id])
+        .await?
+        .remove(&goal.id);
+    if latest.as_ref().is_some_and(|row| row.status == "pending") {
+        return Ok(true);
+    }
+    Ok(!not_yet_stands(tx, latest_not_yet(goal, latest.as_ref())).await?)
+}
+
 /// Refreshes an open Achievement request or goal-backed wait after an attached check file is removed.
 ///
 /// Advances both the goal revision and target version when displayed evidence changes,
@@ -871,7 +898,9 @@ async fn sync_request(
     if let Some(open) = open {
         refresh(write, caller, open, checks, touched.revision()).await?;
     } else {
-        if !matches!(touched, Touched::Finding(_)) && not_yet_stands(write, answered).await? {
+        if !matches!(touched, Touched::Finding(_))
+            && not_yet_stands(write.transaction(), answered).await?
+        {
             return Ok(Synced::default());
         }
         open_request(
@@ -921,7 +950,9 @@ async fn sync_goal_wait(
 ) -> Result<Synced, GoalError> {
     let (goal, answered, answered_request_id) =
         (wait.goal, wait.answered, wait.answered_request_id);
-    if !matches!(touched, Touched::Finding(_)) && not_yet_stands(write, answered).await? {
+    if !matches!(touched, Touched::Finding(_))
+        && not_yet_stands(write.transaction(), answered).await?
+    {
         return Ok(Synced::default());
     }
     let values = values(checks);
@@ -1022,14 +1053,14 @@ async fn tell_pursuer_goal_ready(
 
 /// Whether the owner answered Not yet and no finding has come since.
 pub(super) async fn not_yet_stands(
-    write: &Write<'_>,
+    tx: &DatabaseTransaction,
     answered: Option<(Uuid, chrono::DateTime<chrono::FixedOffset>)>,
 ) -> Result<bool, GoalError> {
     let Some((goal, at)) = answered else {
         return Ok(false);
     };
     let findings = GoalFindingRepository::builder()
-        .connection(write.transaction())
+        .connection(tx)
         .build()
         .latest_by_wording(goal)
         .await?;

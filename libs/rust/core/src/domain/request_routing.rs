@@ -588,7 +588,7 @@ fn planned_pass(
     {
         return None;
     }
-    if row.kind == "goal_proposal" {
+    if row.kind == "goal_proposal" || row.kind == "goal_change" {
         return Some(goal_recipient.or_else(|| {
             row.space_id
                 .and_then(|space| super::goals::goal_successor(roster, space, removing_lead).ok())
@@ -887,7 +887,9 @@ async fn take_back_lost_holds(
     .await?;
     let reopened: Vec<Uuid> = pending
         .iter()
-        .filter(|row| was_resolved.contains(&row.id) && row.status == "pending")
+        .filter(|row| {
+            row.kind == "achievement" && was_resolved.contains(&row.id) && row.status == "pending"
+        })
         .filter_map(|row| row.goal_id)
         .collect();
     super::goals::refresh_reopened_many(write, &reopened).await?;
@@ -1069,7 +1071,11 @@ fn eligible(
                         && member.role == "contributor"
                         && (matches!(
                             request.kind.as_str(),
-                            "achievement" | "goal_proposal" | "approval" | "question"
+                            "achievement"
+                                | "goal_proposal"
+                                | "goal_change"
+                                | "approval"
+                                | "question"
                         ) || request.reverses_decision.is_some()
                             || member.account_id != request.requested_by)))
         })
@@ -1081,7 +1087,7 @@ async fn proposal_goal_owners(
 ) -> Result<HashMap<Uuid, Uuid>, DbErr> {
     let ids: Vec<_> = pending
         .iter()
-        .filter(|r| r.kind == "goal_proposal")
+        .filter(|r| matches!(r.kind.as_str(), "goal_proposal" | "goal_change"))
         .filter_map(|r| r.goal_id)
         .collect();
     Ok(GoalRepository::builder()

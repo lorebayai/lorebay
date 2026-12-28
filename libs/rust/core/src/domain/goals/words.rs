@@ -346,6 +346,7 @@ pub(super) fn terms(
             channel: row.made_channel.clone(),
             relayed: None,
             edited: None,
+            taken_back: None,
         },
     })
 }

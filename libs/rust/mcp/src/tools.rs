@@ -67,6 +67,9 @@ pub(super) async fn call(
         ToolName::RevisePlan => Box::pin(goals::revise_plan(state, caller, &arguments)).await,
         ToolName::ApproveGoal => Box::pin(goals::approve(state, caller, &arguments)).await,
         ToolName::DeclineGoal => Box::pin(goals::decline(state, caller, &arguments)).await,
+        ToolName::ProposeGoalChange => {
+            Box::pin(goals::propose_change(state, caller, &arguments)).await
+        }
         ToolName::ProposeGoal => Box::pin(goals::propose(state, caller, &arguments)).await,
         ToolName::ConfirmGoal => Box::pin(goals::confirm(state, caller, &arguments)).await,
         ToolName::NotYetGoal => Box::pin(goals::not_yet(state, caller, &arguments)).await,

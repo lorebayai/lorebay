@@ -1,6 +1,8 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use futures_util::{FutureExt, future::BoxFuture};
+use lorebay_messages::{Value as MessageValue, message};
+use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{ActiveModelTrait, DatabaseTransaction, IntoActiveModel, Set};
 use serde_json::json;
 use tokio::task::spawn_blocking;
@@ -13,7 +15,8 @@ use super::knowledge_input::KNOWLEDGE_CONTENT_MAX_CHARACTERS;
 use super::person_request_apply::{keep_channel, told};
 use super::person_request_events::request_event_metadata;
 use super::request_decide::{HoldAction, settle_held_voids};
-use super::stored::stored_time;
+use super::stored::{stored_id, stored_time};
+use super::stored_reason::StoredReason;
 use super::time::now_millis;
 use super::{DisplayNameChange, KnowledgeChanges, KnowledgeError, PersonRequestError};
 use crate::entity::{
@@ -22,6 +25,7 @@ use crate::entity::{
 use crate::events::{
     EventKind, KNOWLEDGE_OUT_OF_DATE, KNOWLEDGE_PROPOSAL_ENDED, REQUEST_RESOLVED, REQUEST_STALE,
 };
+use crate::messages;
 use crate::operation::object_refs;
 use crate::repository::{
     KnowledgeProposalRepository, KnowledgeVersionRepository, PersonRequestRepository,
@@ -259,6 +263,7 @@ pub(super) async fn stale_open_proposals(
         .map(|child| child.request_id)
         .collect::<BTreeSet<_>>();
     let now_ms = now_millis()?;
+    let now_at = stored_time(now_ms)?;
     proposals
         .stale_ids(
             &children.iter().map(|child| child.id).collect::<Vec<_>>(),
@@ -271,6 +276,7 @@ pub(super) async fn stale_open_proposals(
         .await?;
     if matches!(end, ProposalEnd::Stale) {
         record_removal_notices(write, caller, operation, entry, (&parents, &children));
+        queue_stale_agent_arrivals(write, caller, entry, (&parents, &children), now_at);
     }
     // Parents keep distinct states, deciders and decision times after their children settle.
     for parent in parents {
@@ -342,6 +348,37 @@ fn record_removal_notices(
     }
 }
 
+fn queue_stale_agent_arrivals(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    entry: &entry::Model,
+    (parents, children): (&[request::Model], &[proposal::Model]),
+    at: DateTimeWithTimeZone,
+) {
+    let tasks: HashMap<Uuid, Option<Uuid>> = parents
+        .iter()
+        .map(|parent| (parent.id, parent.from_task_id))
+        .collect();
+    let actor = stored_id(caller.person_id());
+    let arrivals: Vec<_> = children
+        .iter()
+        .filter_map(|child| {
+            let agent_id = child.requester_agent_id?;
+            let task_id = tasks.get(&child.request_id).copied().flatten();
+            Some(super::request_arrivals::NewArrival::answer(
+                (Some(entry.space_id), agent_id),
+                (child.request_id, task_id),
+                Some(child.id),
+                actor,
+                (at, None),
+            ))
+        })
+        .collect();
+    if !arrivals.is_empty() {
+        write.queue_arrivals(entry.tenant_id, arrivals);
+    }
+}
+
 /// A failed settle keeps its access, database and Knowledge errors in a Knowledge write.
 pub(super) fn settle_error(error: PersonRequestError) -> KnowledgeError {
     match error {
@@ -351,6 +388,18 @@ pub(super) fn settle_error(error: PersonRequestError) -> KnowledgeError {
         PersonRequestError::Knowledge(error) => error,
         error => KnowledgeError::Internal(error.into()),
     }
+}
+
+fn entry_removed_reason(entry: &entry::Model) -> StoredReason {
+    let entry_key = format_key(KeyKind::Knowledge, entry.number);
+    StoredReason::coded(
+        "request_stale.entry_removed",
+        message!(
+            messages,
+            "request-stale-entry-removed",
+            entry = MessageValue::Text(entry_key)
+        ),
+    )
 }
 
 fn settle_stale_parent<'a>(
@@ -393,6 +442,12 @@ fn settle_stale_parent<'a>(
         model.decision_id = Set(last.and_then(|child| child.decision_id));
         keep_channel(&mut model, last);
         model.status = Set(if last.is_some() { "resolved" } else { "stale" }.into());
+        if last.is_none() {
+            let (words, code, values) = entry_removed_reason(entry).columns();
+            model.reason = Set(words);
+            model.reason_code = Set(code);
+            model.reason_values = Set(values);
+        }
         model.open_task_id = Set(None);
         model.waits_on = Set(None);
         model.decided_by = Set(last.and_then(|child| child.decided_by));

@@ -53,6 +53,10 @@ pub(crate) fn routes<S: WebApiState>() -> Router<S> {
             "/namespaces/{namespace}/spaces/{space}/goals/propose",
             post(propose::<S>),
         )
+        .route(
+            "/namespaces/{namespace}/spaces/{space}/goals/{goal}/changes",
+            post(writes::propose_change::<S>),
+        )
         .route("/namespaces/{namespace}/goals", get(list_namespace::<S>))
         .route(
             "/namespaces/{namespace}/spaces/{space}/goals/{goal}",

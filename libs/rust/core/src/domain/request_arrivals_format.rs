@@ -51,6 +51,7 @@ pub(super) struct ArrivalLookups<'a> {
     pub requests: &'a HashMap<Uuid, space_person_request::Model>,
     pub assignments: &'a HashMap<Uuid, space_request_assignment::Model>,
     pub proposals: &'a HashMap<Uuid, Vec<space_knowledge_proposal::Model>>,
+    pub stale_entries: &'a HashMap<Uuid, String>,
     pub duplicates: &'a HashMap<Uuid, String>,
     pub relays: &'a HashMap<Uuid, space_request_relay::Model>,
     pub verdicts: &'a HashMap<Uuid, space_task_verdict::Model>,
@@ -217,7 +218,11 @@ pub(super) fn format_taken_back(
         let label = request_name(request);
         let label = label.as_deref().unwrap_or("The request");
         let label = relay_change_label(label, relay);
-        let noun = decision_noun(&request.kind, Some(&relay.operation)).english();
+        let noun = decision_noun(
+            (&request.kind, request.reverses_decision),
+            Some(&relay.operation),
+        )
+        .english();
         let actor = person_name(lookups.names, row.actor_person_id);
         match address.as_deref() {
             Some(address) => format!(
@@ -290,7 +295,12 @@ pub(super) fn format_answer(
         private_short_link(lookups, request)
     };
     let shared = lookups.audience == RequestAudience::SharedChannel;
-    let words = if shared {
+    let words = if shared && request.status == "stale" {
+        address.as_deref().map_or_else(
+            || "A request has ended".to_owned(),
+            |address| generic_request_notice(address, crate::PersonRequestStatus::Stale),
+        )
+    } else if shared {
         address.as_deref().map_or_else(
             || "A request was decided".to_owned(),
             |address| format!("A request was decided · open in Lorebay: {address}"),
@@ -974,6 +984,7 @@ fn answer_words(
     let label = name.as_deref().unwrap_or("The request");
     match request.kind.as_str() {
         "knowledge" => knowledge_answer_words(row, request, label, lookups),
+        "goal_change" => goal_change_answer_words(row, request, label, lookups),
         "goal_proposal" => voided_relay_words(row, request, label, lookups).unwrap_or_else(|| {
             let who = person_name(lookups.names, request.decided_by.or(row.actor_person_id));
             let goal = request
@@ -1022,6 +1033,35 @@ fn answer_words(
     }
 }
 
+fn stale_knowledge_words(
+    row: &agent_arrival::Model,
+    request: &space_person_request::Model,
+    label: &str,
+    lookups: &ArrivalLookups<'_>,
+) -> Option<String> {
+    let list = lookups.proposals.get(&request.id)?;
+    let item = row.source_id.and_then(|id| {
+        list.iter()
+            .find(|proposal| proposal.id == id && proposal.status == "stale")
+    })?;
+    let decider = person_name(lookups.names, row.actor_person_id.or(request.decided_by));
+    let time = arrival_time(item.decided_at.unwrap_or(row.created_at), lookups);
+    let entry_ref = lookups.stale_entries.get(&item.knowledge_id).map_or_else(
+        || item.knowledge_id.to_string(),
+        |key| format!("{key} ({})", item.knowledge_id),
+    );
+    if list.len() > 1 {
+        return Some(format!(
+            "Proposal for entry {entry_ref} in {label} ({}) ended by {decider} at {time}: the entry was removed",
+            request.id
+        ));
+    }
+    Some(format!(
+        "{label} ({}) ended by {decider} at {time}: entry {entry_ref} was removed",
+        request.id
+    ))
+}
+
 fn relayed_knowledge_answer_words(
     row: &agent_arrival::Model,
     request: &space_person_request::Model,
@@ -1056,6 +1096,9 @@ fn knowledge_answer_words(
     label: &str,
     lookups: &ArrivalLookups<'_>,
 ) -> String {
+    if let Some(words) = stale_knowledge_words(row, request, label, lookups) {
+        return words;
+    }
     let proposals = lookups
         .proposals
         .get(&request.id)
@@ -1271,6 +1314,57 @@ fn arrival_time(at: DateTimeWithTimeZone, lookups: &ArrivalLookups<'_>) -> Strin
     agent_time(at.to_utc(), &lookups.zone, TimeStyle::Offset)
 }
 
+fn goal_change_answer_words(
+    row: &agent_arrival::Model,
+    request: &space_person_request::Model,
+    label: &str,
+    lookups: &ArrivalLookups<'_>,
+) -> String {
+    if let Some(words) = voided_relay_words(row, request, label, lookups) {
+        return words;
+    }
+    let goal = request.goal_id.and_then(|id| lookups.goals.get(&id));
+    if request.status == "stale" {
+        let reason = StoredReason::request(request)
+            .map(|r| r.message(&lookups.settings.catalogs).english())
+            .unwrap_or_default();
+        let again = goal
+            .filter(|g| g.state == "active")
+            .map_or(String::new(), |g| {
+                format!(
+                    " Read {} and propose the change again.",
+                    format_key(KeyKind::Goal, g.number)
+                )
+            });
+        return format!("{label} went stale: {reason}.{again}");
+    }
+    let who = person_name(lookups.names, request.decided_by.or(row.actor_person_id));
+    let channel = channel_words(request, lookups);
+    let at = arrival_time(request.decided_at.unwrap_or(row.created_at), lookups);
+    if request.resolution_decision.as_deref() == Some("approve_goal") {
+        let key = goal
+            .map(|g| format_key(KeyKind::Goal, g.number))
+            .unwrap_or_default();
+        let result = if request
+            .values
+            .as_ref()
+            .is_some_and(|v| v["drop_reason"].is_string())
+        {
+            format!("{key} is dropped.")
+        } else {
+            format!("{key} is at terms v{}.", row.version.unwrap_or_default())
+        };
+        format!("{label} approved by {who} {channel} at {at}. {result}")
+    } else {
+        let reason = request
+            .resolution_text
+            .as_deref()
+            .filter(|r| !r.is_empty())
+            .map_or(String::new(), |r| format!(": '{r}'"));
+        format!("{label} declined by {who} {channel} at {at}{reason}")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
@@ -1427,7 +1521,8 @@ mod tests {
         let pursuits = HashMap::from([(pursuit.id, pursuit)]);
         let goals = HashMap::from([(goal.id, goal)]);
         let (names, tasks, plans, flips, requests) = Default::default();
-        let (assignments, proposals, duplicates, relays, verdicts) = Default::default();
+        let (assignments, proposals, stale_entries, duplicates, relays, verdicts) =
+            Default::default();
         let (headlines, agents, plan_agents) = Default::default();
         let lookups = ArrivalLookups {
             settings: &settings,
@@ -1441,6 +1536,7 @@ mod tests {
             requests: &requests,
             assignments: &assignments,
             proposals: &proposals,
+            stale_entries: &stale_entries,
             duplicates: &duplicates,
             relays: &relays,
             verdicts: &verdicts,

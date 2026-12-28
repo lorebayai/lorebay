@@ -770,6 +770,8 @@ impl crate::GoalError {
                 ("goal.check_changed", 409, "Check changed")
             }
             Self::DeciderNotAllowed(_) => ("goal.decider_not_allowed", 409, "Decider not allowed"),
+            Self::ChangeStale { .. } => ("goal.change_stale", 409, "Change stale"),
+            Self::GatesOwnerOnly(_) => ("goal.gates_owner_only", 403, "Gates owner only"),
             Self::NeedsClick(_) => ("caller.browser_only", 403, "Browser required"),
             Self::NotJoined(_) => ("goal.not_joined", 409, "Not joined"),
             Self::NotReady(_) => ("goal.not_ready", 409, "Goal not ready"),
@@ -817,6 +819,13 @@ impl crate::PersonRequestError {
                 problem.preview = Some(preview.iter().map(preview_line).collect());
                 Some(problem)
             }
+            Self::GoalVersionChanged { .. } => Some(refusal(
+                "goal.version_changed",
+                409,
+                "Version changed",
+                1,
+                self.message(),
+            )),
             Self::ProposalChanged {
                 proposal,
                 difference,
