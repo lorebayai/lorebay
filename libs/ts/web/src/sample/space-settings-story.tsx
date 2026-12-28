@@ -1,3 +1,8 @@
+import { useTranslations } from "#translator";
+import {
+  archiveEffect,
+  restoredSpaceWords,
+} from "../views/spaces/spaces/space-archive-words";
 import { englishTranslator } from "./translator";
 import { useSampleCopy } from "./frame-search";
 import { crewJoinCode, crewJoinPrompt } from "./crew-join-prompt";
@@ -270,6 +275,8 @@ function SpaceSettingsScenario({
   visibilityConfirmNotice?: ReactNode;
   initialPhoneSection?: "general" | "access" | "agents" | "danger" | "advanced";
 }) {
+  const t = useTranslations();
+  const archiveWords = archiveEffect(t);
   const routeScope = intersectSampleRouteScope(useContext(SampleRouteScope));
   const personal = state.startsWith("personal");
   const served = state === "as-served";
@@ -500,9 +507,7 @@ function SpaceSettingsScenario({
 
   function restore() {
     if (!ownsLifecycle() || !setSpace(restoredSpace)) return;
-    setReceipt(
-      "Space restored. Goals resume, and withdrawn requests stay withdrawn. Copy the new join prompt to bring agents back.",
-    );
+    setReceipt(restoredSpaceWords(t, space.name));
   }
 
   function text(
@@ -833,7 +838,7 @@ function SpaceSettingsScenario({
         {
           id: "archive",
           label: "Archive",
-          value: "Keeps everything here read-only.",
+          value: archiveWords,
           action: mayArchive ? (
             <Button
               variant={phone ? "ghost" : "secondary"}
@@ -970,36 +975,43 @@ function SpaceSettingsScenario({
         dialog: {
           tone: "danger",
           title: `Archive ${space.name}?`,
-          description: personal
-            ? "The space becomes read-only and leaves your space switcher."
-            : "The space becomes read-only and leaves everyone’s space switcher and Rowanfield’s default spaces.",
+          description: archiveWords,
+          variant: "counted-effects",
+          layout: "sectioned",
           confirmLabel: "Archive the space",
           cancelLabel: "Keep the space",
-          consequences: (
-            <>
-              <ul>
-                <li>
-                  {connected.length} agents disconnect and {activeTaskCount}{" "}
-                  working tasks are canceled.
-                </li>
-                <li>
-                  {requestCount} open requests are withdrawn. The asking agents
-                  are told.
-                </li>
-                <li>{activeGoalCount} active goals freeze as they stand.</li>
-                {!personal && (
+          sections: [
+            {
+              heading: t("web.spaceManage.archive.effectsHeading"),
+              content: (
+                <ul>
                   <li>
-                    Members and the people who run its agents get one email.
+                    {t("web.spaceManage.archive.agentsDisconnected", {
+                      count: connected.length,
+                    })}
                   </li>
-                )}
-              </ul>
-              <p>
-                {personal
-                  ? "Restore it from Archived in your spaces."
-                  : "Restore it from Archived in Rowanfield’s spaces."}
-              </p>
-            </>
-          ),
+                  <li>
+                    {t("web.spaceManage.archive.tasksCanceled", {
+                      count: activeTaskCount,
+                    })}
+                  </li>
+                  <li>
+                    {t("web.spaceManage.archive.requestsWithdrawn", {
+                      count: requestCount,
+                    })}
+                  </li>
+                  <li>
+                    {t("web.spaceManage.archive.goalsFrozen", {
+                      count: activeGoalCount,
+                    })}
+                  </li>
+                  {!personal && (
+                    <li>{t("web.spaceManage.archive.notified")}</li>
+                  )}
+                </ul>
+              ),
+            },
+          ],
           onConfirm: () => {
             if (!ownsLifecycle()) return;
             const at = Date.now();
