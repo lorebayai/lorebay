@@ -917,7 +917,11 @@ here.
   content-height card up to 620px wide, including on a phone. Put Back to
   goal with the brand and retain the checks, evidence and consequences
   above the actions.
-  Second step, authenticator recovery and Account deleted use the
+  A Knowledge change band reads what the change does and where, the entry
+  name where no header already names it, the text (larger for a Rule), the
+  summary, attachments and individual effect lines. In Knowledge review,
+  pending Rule changes add "Who reads it" and "Rules limit" rows with a
+  meter below the reason and before Details. Second step, authenticator recovery and Account deleted use the
   `outcome` appearance. Bring the desktop card up to the wordmark and leave
   24px between the phone card and its actions.
 - **Standalone form and card actions.** Use 40px on desktop and at least
@@ -1199,12 +1203,13 @@ here.
   an email, grid for a sheet, slide for a deck, media for an image or video,
   source mark for a link, and bundle for an archive. A draft has a dashed
   cover. A mark at the row's edge adds a fact the group does not give.
-- **Link cards.** The tray names the source and shows the full host. The
-  sheet shows the recorded title and agent, the version or dated live status,
-  access, any check copy and reports, then the external Open action. The
-  report folds in place and can be withdrawn. On a phone, Open takes the
-  full width above the report action. In the task's Links group, keep
-  the source cover, title and full host on the file row.
+- **Link cards.** A plain source line with the full host sits above one
+  sheet. The sheet shows the recorded title and agent, the version or dated
+  live status, access, any check copy, reports separated by a top divider,
+  and full-width actions with Open last on computer and first below 480px.
+  The report action is outlined, folds its notice in place and can be
+  withdrawn. In the task's Links group, keep the source cover, title and
+  full host on the file row.
 - **File previews.** Keep the file in a sunken frame below its source and
   storage details. Page through PDFs with the two-column rail above 720px of
   available width and with the pager at narrower widths. At 480px and below,

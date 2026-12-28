@@ -60,8 +60,8 @@ accept, above its actions.
   Each tested item names who checked it, then what the task's agent says, with
   the agent's evidence. A failed item says who reported the failure, with their
   note and evidence, before the agent's.
-- A Knowledge change shows why, what approving does besides changing the
-  text, and the text. A new entry also shows its summary and reads as plain
+- A Knowledge change shows what it does and where, the text, summary and
+  other changes in one band, then why. A new entry also shows its summary and reads as plain
   text, a change marks what it removes and adds and folds its unchanged parts,
   and a Rule change is shown whole. Details, closed at first, holds the key and
   path, the version the change was written for, similar entries or “None
