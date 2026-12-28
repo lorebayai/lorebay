@@ -163,21 +163,23 @@ async fn assert_declined_entry_probes(
 ) {
     let missing = format!("{root}/never-effective-missing");
     for probe_path in [declined_path, &missing] {
-        for (method, url, expected, code) in [
+        for (method, url, input, expected, code) in [
             (
                 Method::PUT,
                 probe_path.to_owned(),
+                Value::Null,
                 StatusCode::METHOD_NOT_ALLOWED,
                 "validation.method_not_allowed",
             ),
             (
                 Method::DELETE,
                 format!("{probe_path}/history"),
+                json!({}),
                 StatusCode::NOT_FOUND,
                 "not_found.generic",
             ),
         ] {
-            let response = request(server, owner, method, &url, Value::Null).await;
+            let response = request(server, owner, method, &url, input).await;
             assert_problem(response, expected, code).await;
         }
     }
