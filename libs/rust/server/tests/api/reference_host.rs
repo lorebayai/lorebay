@@ -1,22 +1,24 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use anyhow::{Result, ensure};
+use anyhow::{Context as _, Result, ensure};
 use lorebay_auth::TenantDeletionError;
 use lorebay_core::lock_tenant_for_deletion;
 use lorebay_database::{Database, DatabaseOptions};
 use lorebay_testkit::{
-    IsolationLedger as Ledger, NamespaceMode, TestConfig, TokenHandle,
-    assert_isolation_problem as problem, isolation_text as text, read_isolation_json as read,
-    run_isolation_sweep,
+    AuthKind, IsolationLedger as Ledger, NamespaceMode, PersonHandle, RunningServer, TestConfig,
+    TokenHandle, assert_isolation_problem as problem, isolation_text as text,
+    read_isolation_json as read, run_isolation_sweep_with_peer, two_tenants,
 };
 use reqwest::{Method, StatusCode};
 use sea_orm::ConnectionTrait;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
-use serde_json::json;
+use serde_json::{Value, json};
 use uuid::Uuid;
 
 use self::confirmation::{SlugMismatch, confirmed_org};
-use crate::helpers::reference_host::{DEVICE, body, start, start_with_fresh_sign_in};
+use crate::helpers::reference_host::{
+    DEVICE, body, foreign_person, namespace, start, start_with_fresh_sign_in,
+};
 
 #[path = "../../examples/reference_host/org_deletion/confirmation.rs"]
 mod confirmation;
@@ -41,11 +43,39 @@ fn assert_host_cases_complete(ledger: &Ledger) -> Result<()> {
 async fn isolation_sweep_org_and_user_namespace() -> Result<()> {
     let config = TestConfig::from_environment(NamespaceMode::OrgAndPersonal);
     let server = start(config).await?;
-    let result = run_isolation_sweep(&server).await;
+    let result = async {
+        let fixture = two_tenants(&server).await?;
+        let org_a = fixture.org_a.as_ref().context("missing org_a")?;
+        let created = create_org(&server, &fixture.carol).await?;
+        let org_b = namespace(&created["tenant"])?;
+        let ledger = run_isolation_sweep_with_peer(&server, &fixture, &org_b).await?;
+        foreign_person(&server, &fixture.alice, org_a, &fixture.carol, &org_b).await?;
+        foreign_person(&server, &fixture.carol, &org_b, &fixture.alice, org_a).await?;
+        Ok::<_, anyhow::Error>(ledger)
+    }
+    .await;
     server.finish().await?;
     let ledger = result?;
     assert_host_cases_complete(&ledger)?;
     Ok(())
+}
+
+async fn create_org(server: &RunningServer, owner: &PersonHandle) -> Result<Value> {
+    let cli = server
+        .host
+        .mint_token(owner, &owner.personal, AuthKind::CliDevice)
+        .await?;
+    body(
+        server
+            .client
+            .post(format!("{}/v1/ref/orgs", server.public_api))
+            .bearer_auth(&cli.bearer)
+            .json(&json!({"name":"Independent org","slug":format!("second-{}",Uuid::now_v7().simple())}))
+            .send()
+            .await?,
+        StatusCode::CREATED,
+    )
+    .await
 }
 
 #[tokio::test]

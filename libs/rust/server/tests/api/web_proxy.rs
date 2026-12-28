@@ -2,7 +2,6 @@ use std::convert::Infallible;
 use std::future::Future;
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use axum::Router;
 use axum::body::{Body, Bytes, to_bytes};
@@ -36,17 +35,16 @@ async fn web_fallback_streams_browser_requests_and_responses() {
     let mut fixture = Fixture::new().await;
     fixture.config.bases.web = Some("https://lorebay.example.com:8443".into());
     let uploaded = Arc::new(Notify::new());
-    let sent = Arc::new(AtomicUsize::new(0));
     let release = Arc::new(Notify::new());
     let (observed, mut records) = mpsc::unbounded_channel();
     let app = Router::new().fallback({
         let uploaded = uploaded.clone();
-        let transfer = (sent.clone(), release.clone());
+        let release = release.clone();
         move |request: Request| {
             let uploaded = uploaded.clone();
-            let transfer = transfer.clone();
+            let release = release.clone();
             let observed = observed.clone();
-            record_stream(request, uploaded, transfer, observed)
+            record_stream(request, uploaded, release, observed)
         }
     });
     let (origin, upstream) = serve(app).await;
@@ -62,7 +60,7 @@ async fn web_fallback_streams_browser_requests_and_responses() {
     let outgoing = stream_request(&public, gated_body("first", "last", uploaded));
     let response = bounded(client.request(outgoing)).await.unwrap();
     assert_browser_request(bounded(records.recv()).await.unwrap());
-    assert_streamed_response(response.map(Body::new), sent, release).await;
+    assert_streamed_response(response.map(Body::new), release).await;
     assert!(records.try_recv().is_err(), "redirect must not be followed");
     serving.abort();
     upstream.abort();
@@ -156,7 +154,7 @@ fn assert_absent(headers: &HeaderMap, names: &str) {
 async fn record_stream(
     request: Request,
     uploaded: Arc<Notify>,
-    transfer: (Arc<AtomicUsize>, Arc<Notify>),
+    release: Arc<Notify>,
     observed: mpsc::UnboundedSender<(Method, Uri, HeaderMap)>,
 ) -> Response {
     let (parts, body) = request.into_parts();
@@ -190,7 +188,7 @@ async fn record_stream(
         .header("proxy-authenticate", "hidden")
         .body(Body::from_stream(
             stream::iter([Ok::<_, axum::Error>(Bytes::from("page"))])
-                .chain(measured_body(transfer.0, transfer.1).into_data_stream()),
+                .chain(measured_body(release).into_data_stream()),
         ))
         .unwrap()
 }
@@ -221,11 +219,7 @@ fn assert_browser_request((method, uri, headers): (Method, Uri, HeaderMap)) {
     );
 }
 
-async fn assert_streamed_response(
-    response: Response,
-    sent: Arc<AtomicUsize>,
-    release: Arc<Notify>,
-) {
+async fn assert_streamed_response(response: Response, release: Arc<Notify>) {
     assert_eq!(response.status(), StatusCode::TEMPORARY_REDIRECT);
     assert_eq!(response.headers()["location"], "/sign-in?next=%2Fhome");
     let cookies: Vec<_> = response.headers().get_all("set-cookie").iter().collect();
@@ -237,10 +231,6 @@ async fn assert_streamed_response(
     assert_eq!(response.headers()[TRANSFER_ENCODING], "chunked");
     let mut body = response.into_body().into_data_stream();
     assert_eq!(bounded(body.next()).await.unwrap().unwrap(), "page");
-    assert!(
-        sent.load(Ordering::Acquire) < CHUNKS,
-        "upstream response was read eagerly"
-    );
     release.notify_one();
     let count = timeout(HttpLimits::default().request_timeout, async {
         let mut count = 0;
@@ -278,17 +268,15 @@ fn stream_request(public: &str, body: Body) -> Request {
         .unwrap()
 }
 
-fn measured_body(sent: Arc<AtomicUsize>, release: Arc<Notify>) -> Body {
+fn measured_body(release: Arc<Notify>) -> Body {
     let bytes = Bytes::from(vec![b'x'; CHUNK_SIZE]);
     Body::from_stream(stream::iter(0..CHUNKS).then(move |index| {
-        let sent = sent.clone();
         let release = release.clone();
         let bytes = bytes.clone();
         async move {
             if index + 1 == CHUNKS {
                 release.notified().await;
             }
-            sent.fetch_add(1, Ordering::AcqRel);
             Ok::<_, Infallible>(bytes)
         }
     }))

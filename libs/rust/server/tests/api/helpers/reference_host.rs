@@ -15,6 +15,7 @@ use uuid::Uuid;
 use self::identity_fixture::{FakeIssuer, IssuerGuard, TestSigningKey};
 use self::process::{Process, TIMEOUT};
 
+pub use cases::foreign_person;
 use credentials::caller_token;
 
 mod cases;
@@ -277,7 +278,7 @@ pub async fn body(response: Response, expected: StatusCode) -> Result<Value> {
     Ok(body)
 }
 
-fn namespace(value: &Value) -> Result<OrgHandle> {
+pub fn namespace(value: &Value) -> Result<OrgHandle> {
     Ok(OrgHandle::builder()
         .id(text(value, "id")?)
         .slug(text(value, "slug")?)

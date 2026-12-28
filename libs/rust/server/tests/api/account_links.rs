@@ -3,13 +3,18 @@ use std::time::Duration;
 
 use anyhow::Result;
 use axum::extract::FromRef;
-use lorebay_auth::{AuthState, NewSetupLink, OrgRole, create_setup_link};
+use chrono::{TimeDelta, Utc};
+use lorebay_auth::{
+    AccountInbound, AuthState, NewSetupLink, OrgRole, create_setup_link, give_server_admin_link,
+};
 use lorebay_server::{Server, ServerConfig};
 use lorebay_testkit::MailStub;
 use reqwest::{Client, Method, RequestBuilder, StatusCode};
+use sea_orm::ConnectionTrait;
+use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
 use serde_json::{Value, json};
 use tokio::task::JoinHandle;
-use tokio::time::Instant;
+use tokio::time::{Instant, sleep};
 use url::Url;
 use uuid::Uuid;
 
@@ -213,6 +218,135 @@ async fn recovery_link_signs_in_for_a_new_password() {
     );
     missing(server.confirm(&code)).await;
     server.close().await;
+}
+
+#[tokio::test]
+async fn unused_recovery_link_ends_on_expiry_reset_and_email_change() {
+    let server =
+        RecoveryServer::start(|config| config.sign_in.fresh_for = Some("15m".into())).await;
+    let session = server.sign_up().await;
+    let profile = answer(
+        server
+            .request(Method::GET, "/v1/me/profile")
+            .bearer_auth(session["access_token"].as_str().unwrap()),
+        StatusCode::OK,
+    )
+    .await;
+    let account = profile["id"].as_str().unwrap().parse().unwrap();
+
+    // 1. Seeded expiry invalidates an unused recovery code.
+    done(server.recovery(EMAIL)).await;
+    let expired = server.code(1).await;
+    let tx = server.auth.database.begin_write().await.unwrap();
+    let expire = Query::update()
+        .table(Alias::new("account_link"))
+        .value(
+            Alias::new("expires_at"),
+            Utc::now().fixed_offset() - TimeDelta::days(1),
+        )
+        .and_where(Expr::col(Alias::new("purpose")).eq("recovery"))
+        .to_owned();
+    tx.execute(&expire).await.unwrap();
+    server.auth.database.commit_write(tx).await.unwrap();
+    missing(server.confirm(&expired)).await;
+
+    // 2. Confirmed address change ends an unused recovery code.
+    done(server.recovery(EMAIL)).await;
+    let after_email = server.code(2).await;
+    AccountInbound::new(server.auth.clone())
+        .change_account_email(account, "alice-new@example.com", Utc::now())
+        .await
+        .unwrap();
+    missing(server.confirm(&after_email)).await;
+
+    // 3. Recovery + password change invalidates a pending email-change code.
+    assert_recovery_ends_email_change(&server, &session).await;
+
+    // 4. Password reset via setup link ends an unused recovery code.
+    let before = server.mail.messages().len();
+    done(server.recovery("alice-new@example.com")).await;
+    let mails = server
+        .mail
+        .wait_for_messages(before + 1, MAIL_BUDGET)
+        .await
+        .unwrap();
+    let after_reset = code_in_mail(&mails[before]).unwrap();
+    give_server_admin_link(
+        &server.auth,
+        server.auth.org_tenant.get().unwrap(),
+        account,
+        async |_| Ok(true),
+    )
+    .await
+    .unwrap();
+    missing(server.confirm(&after_reset)).await;
+    server.close().await;
+}
+
+async fn assert_recovery_ends_email_change(server: &RecoveryServer, session: &Value) {
+    answer(
+        server
+            .request(Method::PATCH, "/v1/me/profile")
+            .bearer_auth(session["access_token"].as_str().unwrap())
+            .header("Idempotency-Key", Uuid::now_v7().to_string())
+            .json(&json!({"email": "alice-third@example.com"})),
+        StatusCode::OK,
+    )
+    .await;
+    let email_change_code = mail_code(&server.mail, "alice-third@example.com").await;
+    done(server.recovery("alice-new@example.com")).await;
+    let recovery_code = mail_code(&server.mail, "alice-new@example.com").await;
+    let recovered = answer(server.confirm(&recovery_code), StatusCode::CREATED).await;
+    answer(
+        server
+            .request(Method::PATCH, "/v1/me/password")
+            .bearer_auth(recovered["access_token"].as_str().unwrap())
+            .header("Idempotency-Key", Uuid::now_v7().to_string())
+            .json(&json!({
+                "password": NEW_PASSWORD,
+                "recovery_reference": recovered["recovery_reference"],
+            })),
+        StatusCode::OK,
+    )
+    .await;
+    missing(
+        server
+            .request(Method::POST, "/v1/me/email-changes/confirm")
+            .json(&json!({"code": email_change_code})),
+    )
+    .await;
+}
+
+async fn mail_code(mail: &MailStub, to: &str) -> String {
+    let deadline = Instant::now() + MAIL_BUDGET;
+    loop {
+        if let Some(code) = mail
+            .messages()
+            .iter()
+            .rev()
+            .filter(|msg| msg.to.as_deref() == Some(to))
+            .find_map(code_in_mail)
+        {
+            return code;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for code mail to {to}"
+        );
+        sleep(Duration::from_millis(25)).await;
+    }
+}
+
+fn code_in_mail(msg: &lorebay_testkit::RecordedMail) -> Option<String> {
+    let url = msg
+        .text
+        .as_deref()?
+        .split_whitespace()
+        .filter_map(|word| Url::parse(word).ok())
+        .find(|url| url.query_pairs().any(|(k, _)| k == "code"))?;
+    url.query_pairs()
+        .find(|(k, _)| k == "code")
+        .map(|(_, v)| v.into_owned())
 }
 
 #[tokio::test]

@@ -267,6 +267,29 @@ async fn sign_up_sends_a_confirmation_link() {
 }
 
 #[tokio::test]
+async fn confirmation_resend_replaces_pending_code() {
+    let server = SignUpServer::start(|config| config.identity.sign_up = SignUpMode::Open).await;
+    answer(
+        server.signup(EMAIL, "alice", json!({})),
+        StatusCode::CREATED,
+    )
+    .await;
+    let first = code(&server.mail(1).await);
+    let result = answer(
+        server
+            .request(Method::POST, "/v1/me/account/confirmation-links")
+            .json(&json!({"email": EMAIL})),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(result, json!({"outcome": "done"}));
+    let replacement = code(&server.mail(2).await);
+    missing(server.confirm(&first)).await;
+    answer(server.confirm(&replacement), StatusCode::CREATED).await;
+    server.close().await;
+}
+
+#[tokio::test]
 async fn sign_up_for_an_address_with_an_account_gets_the_same_answer() {
     let server = SignUpServer::start(|config| config.identity.sign_up = SignUpMode::Open).await;
     server.setup(Some(EMAIL), "alice").await;

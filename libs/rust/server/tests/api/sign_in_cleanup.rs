@@ -94,6 +94,54 @@ async fn deleted_tenant_skips_cleanup_and_keeps_referenced_client() {
     fixture.close().await;
 }
 
+#[tokio::test]
+async fn lapsed_run_code_frees_its_place() -> Result<()> {
+    let mut fixture = Fixture::new().await;
+    fixture.config.agents.sign_ins_per_person = Some(2);
+    fixture.config.sign_in.fresh_for = Some("15m".into());
+    with_auth(&fixture, async |auth, _| {
+        let bearer = log_in(&auth).await?;
+        let team = auth.org_tenant.get().context("missing team")?.to_owned();
+        let alice = people_in_tenant(auth.database.connection(), &team)
+            .await?
+            .into_iter()
+            .find(|person| person.username == "alice")
+            .context("missing alice person")?;
+        let prompt = create_team_space_prompt(&auth, &team, &alice.id, "Team", "team").await?;
+        let body = json!({"client_name": "Moss", "software_id": "claude-code",
+            "redirect_uris": [CREDENTIAL_REDIRECT], "token_endpoint_auth_method": "none"});
+        let registered =
+            credential_request(&auth, (Method::POST, "/oauth/register", body, None)).await?;
+        let client = credential_body(registered, StatusCode::CREATED).await?;
+        let client = client["client_id"].as_str().context("client id")?;
+        let code = approve_code(&auth, client, &bearer).await?;
+        let tokens = exchange_code(&auth, client, &code).await?;
+        let access = tokens["access_token"].as_str().context("access token")?;
+        join_team_space(&auth, access, &prompt, "Moss", StatusCode::OK).await?;
+
+        let browser = browser_for(&auth, &bearer).await?;
+        let path = "/namespaces/team/agents/Moss/runs";
+        let run = team_post(&auth, &browser, path, json!({})).await?;
+        let capped = credential_request(
+            &auth,
+            (Method::POST, path, json!({}), Some(browser.as_str())),
+        )
+        .await?;
+        assert_eq!(capped.status(), StatusCode::PAYMENT_REQUIRED);
+
+        let id = Uuid::parse_str(run["sign_in"]["id"].as_str().context("run id")?)?;
+        let lapses = ("agent_sign_in", "run_code_expires_at");
+        set_table_time(&auth, lapses, id, epoch_time()?).await?;
+        assert_eq!(run_cleanup(&auth).await?.agent_sign_ins, 1);
+
+        team_post(&auth, &browser, path, json!({})).await?;
+        Ok(())
+    })
+    .await?;
+    fixture.close().await;
+    Ok(())
+}
+
 async fn with_cleanup_auth(
     fixture: &Fixture,
     run: impl AsyncFnOnce(AuthState) -> Result<()>,

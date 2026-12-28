@@ -24,27 +24,15 @@ pub async fn caller_token(
         return Ok(token);
     }
     let path = format!("/v1/namespaces/{}/spaces", namespace.slug);
-    let spaces = read(server, &path, &person.browser).await?;
-    let space = if let Some(space) = spaces["items"].as_array().and_then(|items| {
-        items.iter().find(|space| {
-            space["role"].is_string()
-                && !space["name"]
-                    .as_str()
-                    .is_some_and(|name| name.starts_with("Frozen "))
-        })
-    }) {
-        space.clone()
-    } else {
-        body(
-            server
-                .request(Method::POST, &path, Some(&person.browser))
-                .json(&json!({"name":"Host case admission"}))
-                .send()
-                .await?,
-            StatusCode::CREATED,
-        )
-        .await?
-    };
+    let space = body(
+        server
+            .request(Method::POST, &path, Some(&person.browser))
+            .json(&json!({"name": format!("Host case {}", Uuid::now_v7().simple())}))
+            .send()
+            .await?,
+        StatusCode::CREATED,
+    )
+    .await?;
     let prompt = read(
         server,
         &format!("{path}/{}/join-prompt?tool=other", text(&space, "slug")?),

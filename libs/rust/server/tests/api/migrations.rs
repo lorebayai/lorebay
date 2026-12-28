@@ -6,7 +6,10 @@ use chrono::Utc;
 use lorebay_database::{DatabaseOptions, HostMigrations, MIGRATION_LOCK, MigrateError, migrate};
 use lorebay_server::{MigrationRefusal, OssMigrator, Server, ServerError};
 use lorebay_testkit::database::{PostgresDatabase, SqliteFile, postgres, sqlite};
-use sea_orm::sea_query::{Alias, ColumnDef, Expr, ExprTrait, Func, IntoIden, Query, Table};
+use sea_orm::sea_query::{
+    Alias, ColumnDef, Expr, ExprTrait, ForeignKey as ForeignKeyBuilder, Func, IntoIden, Query,
+    Table,
+};
 use sea_orm::{
     ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend, DbErr, DynIden,
     TransactionTrait,
@@ -530,6 +533,21 @@ async fn host_migration_changing_an_oss_table_fails_startup_with_its_name() {
     }
 }
 
+#[tokio::test]
+async fn host_foreign_key_into_an_oss_table_fails_startup_with_its_name() {
+    let fixture = ServerFixture::unmigrated().await;
+    let error = Server::builder(fixture.config.clone())
+        .migrations(HostMigrations::of::<ReferencingHost>())
+        .build()
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(error.downcast_ref::<ServerError>(), Some(ServerError::HostForeignKeyIntoOssTable { table, oss_table }) if table == "ref_child" && oss_table == "space_tenant")
+    );
+    assert_rolled_back(&fixture).await;
+    fixture.close().await;
+}
+
 async fn assert_rolled_back(fixture: &ServerFixture) {
     let options = DatabaseOptions::from_url(fixture.config.database_url.clone().unwrap()).unwrap();
     let database = options.connect_for_migrations().await.unwrap();
@@ -539,6 +557,7 @@ async fn assert_rolled_back(fixture: &ServerFixture) {
 
 struct ChangingHost;
 struct DroppingHost;
+struct ReferencingHost;
 
 macro_rules! host_migrator {
     ($host:ty, $migration:ty) => {
@@ -556,6 +575,7 @@ macro_rules! host_migrator {
 
 host_migrator!(ChangingHost, AddColumn);
 host_migrator!(DroppingHost, DropTable);
+host_migrator!(ReferencingHost, ForeignKey);
 
 #[derive(Default)]
 struct AddColumn;
@@ -569,6 +589,13 @@ struct DropTable;
 impl MigrationName for DropTable {
     fn name(&self) -> &str {
         "ref_droptable"
+    }
+}
+#[derive(Default)]
+struct ForeignKey;
+impl MigrationName for ForeignKey {
+    fn name(&self) -> &str {
+        "ref_foreignkey"
     }
 }
 
@@ -594,6 +621,26 @@ impl MigrationTrait for DropTable {
                 Table::drop()
                     .table(Alias::new("space_tenant"))
                     .cascade()
+                    .to_owned(),
+            )
+            .await
+    }
+}
+
+#[async_trait::async_trait]
+impl MigrationTrait for ForeignKey {
+    async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        manager
+            .create_table(
+                Table::create()
+                    .table(Alias::new("ref_child"))
+                    .col(ColumnDef::new(Alias::new("tenant_id")).uuid())
+                    .foreign_key(
+                        ForeignKeyBuilder::create()
+                            .name("ref_child_tenant_fkey")
+                            .from(Alias::new("ref_child"), Alias::new("tenant_id"))
+                            .to(Alias::new("space_tenant"), Alias::new("id")),
+                    )
                     .to_owned(),
             )
             .await

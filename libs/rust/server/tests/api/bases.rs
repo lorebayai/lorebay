@@ -17,7 +17,7 @@ use crate::web_proxy::serve;
 type Reply = (StatusCode, HeaderMap, Bytes);
 
 #[tokio::test]
-async fn same_paths_under_one_two_and_three_hosts() {
+async fn same_paths_under_one_and_multiple_hosts() {
     for bases in [
         json!({"web":"http://127.0.0.1"}),
         json!({"web":"http://127.0.0.1", "api":"http://127.0.0.1:9/", "mcp":"http://127.0.0.1:10/agents", "previews":"http://127.0.0.1:11"}),

@@ -158,6 +158,27 @@ async fn list_audit_events_refuses_another_orgs_log() {
         );
     }
 
+    let visible_slug = create_space(world.public, &world.alice, "Agent Audit Space").await["slug"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let alice_agent = connect_agent(
+        (world.public, world.internal),
+        "alice",
+        &visible_slug,
+        "Scout",
+    )
+    .await;
+    let raw = raw_get(
+        world.internal,
+        "/v1/namespaces/team/audit-events",
+        &alice_agent,
+        "",
+    )
+    .await;
+    let refusal = mounted_body(&raw, 403);
+    assert_eq!(refusal["code"], "caller.person_only", "{refusal}");
+
     world.shutdown().await;
 }
 

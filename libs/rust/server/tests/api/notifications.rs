@@ -373,12 +373,6 @@ async fn namespace_id(internal: SocketAddr, token: &str, slug: &str) -> Result<S
         .map(str::to_owned)
 }
 
-/// Alice's digest setup with a question and a goal waiting on her, its server stopped.
-
-/// Bob, a Contributor in Alice's Team space, proposes an entry under each path.
-
-/// The agent asks Alice two questions, one of them blocking, and hands her a result to review.
-
 /// Has the person's own agent join a new space; returns its token and the space's ID.
 async fn agent_in_space(
     (public, internal): (SocketAddr, SocketAddr),
@@ -414,8 +408,6 @@ async fn give_address(auth: &AuthState, username: &str) -> Result<Uuid> {
         .await?;
     Ok(account)
 }
-
-/// Gives the person an address and a digest that is due within a timer's length.
 
 /// Creates the Cartography org with alice as its admin and bob as a member; returns alice in it.
 async fn second_org(auth: &AuthState, alice: &str, bob: &str) -> Result<Caller> {
@@ -491,10 +483,6 @@ async fn create_export_emails_download_link_to_person_who_started_it_on_web() ->
     fixture.close().await;
     Ok(())
 }
-
-/// Sets a decided email to be decided a second time.
-
-/// The export's email once the worker has decided it.
 
 /// A server with transactional mail whose users file holds alice.
 fn export_config(fixture: &Fixture, stub: &MailStub) -> Result<ServerConfig> {
