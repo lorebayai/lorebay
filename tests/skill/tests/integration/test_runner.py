@@ -64,16 +64,30 @@ class RunnerTest(unittest.TestCase):
             for reason in ("authentication failed", "You've hit your usage limit"):
                 with self.subTest(harness=harness, flags=flags, reason=reason), tempfile.TemporaryDirectory() as tmp:
                     root = Path(tmp)
-                    with _deployment(root, harness, flags=[*flags, "--model-error=" + reason]) as (config, callers):
-                        config.update(output=str(root / "output"), scenarios=[1], harnesses=[harness])
+                    errors = [*flags, "--model-error=" + reason, "--model-error-on=Stop with model error"]
+                    with _deployment(root, harness, flags=errors) as (config, callers):
+                        config.update(output=str(root / "output"), scenarios=[1, 2], harnesses=[harness])
                         scenario = SCENARIO | {"harnesses": [harness]}
-                        with mock.patch.object(_run, "load_scenarios", return_value=[scenario]), \
+                        stopped = scenario | {"number": 2, "steps": [{"turn": "Stop with model error"}]}
+                        with mock.patch.object(_run, "load_scenarios", return_value=[scenario, stopped]), \
                                 contextlib.redirect_stdout(io.StringIO()):
                             with self.assertRaisesRegex(RuntimeError, "home .*model sign-in or usage"):
                                 _run.execute(config, callers)
                     turns = [json.loads(line)["turn"] for line in (root / "log.jsonl").read_text().splitlines()]
-                    self.assertEqual(sum(turn.startswith("Call Lorebay join_space") for turn in turns), 1)
-                    self.assertEqual(len(list((root / "output").glob("run-*/*/transcript.json"))), 1)
+                    self.assertEqual(sum(turn.startswith("Call Lorebay join_space") for turn in turns), 2)
+                    self.assertEqual(len(list((root / "output").glob("run-*/*/transcript.json"))), 2)
+                    report_path = next((root / "output").glob("run-*/results.json"))
+                    report = json.loads(report_path.read_text())
+                    self.assertIn("model sign-in or usage", report["error"])
+                    self.assertEqual([(row["id"], row["automation"]) for row in report["scenarios"]],
+                                     [(f"01-{harness}", "pass")])
+                    verdict_path = report_path.with_name("verdict.json")
+                    verdict = json.loads(verdict_path.read_text())
+                    verdict["scenarios"][0]["answers"] = [True]
+                    verdict_path.write_text(json.dumps(verdict))
+                    with mock.patch.object(_run, "load_scenarios", return_value=[scenario, stopped]), \
+                            contextlib.redirect_stdout(io.StringIO()):
+                        self.assertEqual(_run.verdict(report_path.parent), 1)
 
     def test_recovered_model_errors_continue_run(self):
         for harness in ("claude", "codex"):
@@ -135,5 +149,6 @@ class RunnerTest(unittest.TestCase):
                     mock.patch.object(_run, "execute", side_effect=AssertionError("Scenario must not run")), \
                     contextlib.redirect_stdout(output):
                 self.assertEqual(_run.run(config), 1)
-            for text in ("homes-claude", "script_agents-owner", "close the session", "CLI person other", "Sign-in expired"):
+            for text in ("homes-claude", "script_agents-owner", "close the session",
+                         "CLI person other", "Sign-in expired"):
                 self.assertIn(text, output.getvalue())

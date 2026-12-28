@@ -1095,36 +1095,41 @@ def execute(config, callers_for_attempt):
     def clean(text):
         return sanitize(text, ())
 
-    # A disconnecting scenario leaves its harness agent signed out, so it runs after all others.
-    for scenario in sorted(load_scenarios(), key=lambda row: any(map(_disconnects_agent, row["steps"]))):
-        if scenario["number"] not in config["scenarios"]:
-            continue
-        for selected in config["harnesses"]:
-            if selected not in scenario["harnesses"]:
+    try:
+        # A disconnecting scenario leaves its harness agent signed out, so it runs after all others.
+        for scenario in sorted(load_scenarios(), key=lambda row: any(map(_disconnects_agent, row["steps"]))):
+            if scenario["number"] not in config["scenarios"]:
                 continue
-            identifier = f'{scenario["number"]:02d}-{selected}'
-            attempts = []
-            for number in (1, 2):
-                directory = root / f"{identifier}-attempt-{number}"
-                directory.mkdir(mode=0o700)
-                with tempfile.TemporaryDirectory(prefix="runtime-", dir=directory) as temporary:
-                    runtime = Path(temporary)
-                    result = attempt(config, scenario, selected, runtime, directory, callers_for_attempt)
-                attempts.append({"passed": result["passed"], "transcript": str(directory / "transcript.json")})
-                if result["passed"] or result["disconnected"]:
-                    break
-            status = ("pass on rerun" if len(attempts) == 2 else "pass") if attempts[-1]["passed"] else "fail"
-            report["scenarios"].append({"id": identifier, "automation": status, "attempts": attempts})
-            if result["disconnected"] and not result["passed"]:
-                note = "the agent was disconnected on purpose; authorize it again before a rerun"
-                report["scenarios"][-1]["note"] = note
-                print(f"{identifier}: {note}", flush=True)
-            questions.append({"id": identifier, "questions": scenario["questions"],
-                              "answers": [None] * len(scenario["questions"])})
-            print(f"{identifier}: {status}; person's verdict pending", flush=True)
-    write(root / "results.json", report, clean)
-    write(root / "verdict.json", {"scenarios": questions}, clean)
-    print(f"Evidence and verdict: {root}", flush=True)
+            for selected in config["harnesses"]:
+                if selected not in scenario["harnesses"]:
+                    continue
+                identifier = f'{scenario["number"]:02d}-{selected}'
+                attempts = []
+                for number in (1, 2):
+                    directory = root / f"{identifier}-attempt-{number}"
+                    directory.mkdir(mode=0o700)
+                    with tempfile.TemporaryDirectory(prefix="runtime-", dir=directory) as temporary:
+                        runtime = Path(temporary)
+                        result = attempt(config, scenario, selected, runtime, directory, callers_for_attempt)
+                    attempts.append({"passed": result["passed"], "transcript": str(directory / "transcript.json")})
+                    if result["passed"] or result["disconnected"]:
+                        break
+                status = ("pass on rerun" if len(attempts) == 2 else "pass") if attempts[-1]["passed"] else "fail"
+                report["scenarios"].append({"id": identifier, "automation": status, "attempts": attempts})
+                if result["disconnected"] and not result["passed"]:
+                    note = "the agent was disconnected on purpose; authorize it again before a rerun"
+                    report["scenarios"][-1]["note"] = note
+                    print(f"{identifier}: {note}", flush=True)
+                questions.append({"id": identifier, "questions": scenario["questions"],
+                                  "answers": [None] * len(scenario["questions"])})
+                print(f"{identifier}: {status}; person's verdict pending", flush=True)
+    except BaseException as error:
+        report["error"] = clean(str(error) or type(error).__name__)
+        raise
+    finally:
+        write(root / "results.json", report, clean)
+        write(root / "verdict.json", {"scenarios": questions}, clean)
+        print(f"Evidence and verdict: {root}", flush=True)
     return 1 if any(row["automation"] == "fail" for row in report["scenarios"]) else 2
 
 
@@ -1134,7 +1139,10 @@ def verdict(directory):
     by_id = {row["id"]: row for row in responses}
     expected_questions = {f'{scenario["number"]:02d}-{harness}': scenario["questions"]
                           for scenario in load_scenarios() for harness in scenario["harnesses"]}
-    passed = bool(report["scenarios"]) and len(by_id) == len(responses) == len(report["scenarios"])
+    passed = (not report.get("error") and bool(report["scenarios"])
+              and len(by_id) == len(responses) == len(report["scenarios"]))
+    if report.get("error"):
+        print("FAIL run stopped: " + report["error"])
     for row in report["scenarios"]:
         response = by_id.get(row["id"], {})
         questions = response.get("questions", [])

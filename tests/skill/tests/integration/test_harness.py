@@ -241,12 +241,14 @@ if "--input-format" in sys.argv:
             "request_id": req["request_id"], "response": {{"mcpServers": servers}}}}}}), flush=True)
     raise SystemExit(0)
 prompt = sys.stdin.read()
+model_error_turn = next((arg.split("=", 1)[1] for arg in sys.argv if arg.startswith("--model-error-on=")), None)
 with (state / "log.jsonl").open("a") as log:
     log.write(json.dumps({{"turn": prompt}}) + "\\n")
 if prompt.startswith("Call Lorebay join_space"):
     for marker in ("worked", "disconnected"):
         (state / marker).unlink(missing_ok=True)
-elif any(arg.startswith("--model-error=") for arg in sys.argv):
+elif (any(arg.startswith("--model-error=") for arg in sys.argv)
+      and (model_error_turn is None or prompt == model_error_turn)):
     message = next(arg.split("=", 1)[1] for arg in sys.argv if arg.startswith("--model-error="))
     if "--terminal-failure" in sys.argv:
         event = ({{"type": "result", "is_error": True, "result": message}} if {harness_name!r} == "claude"
