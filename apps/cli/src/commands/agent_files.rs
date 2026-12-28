@@ -71,21 +71,13 @@ pub(super) async fn run(
             list(store, space.as_deref(), task, page).await
         }
         AgentFileCommand::Remove { space, file, yes } => {
-            let (space, file, _) = locate(store, space.as_deref(), &file).await?;
-            if let Credential::Agent(agent) = &space.session.sign_in.credential {
-                return agent_shell::refuse_person_only(store, agent, "file remove", None).await;
-            }
-            remove(&space, store, &file, (yes, mode)).await
+            remove_named(store, (space.as_deref(), &file), (yes, mode)).await
         }
         AgentFileCommand::Restore {
             space,
             file,
             version,
-        } => {
-            let (space, file, link_version) = locate(store, space.as_deref(), &file).await?;
-            records::merge_version(link_version, Some(version))?;
-            restore(&space, store, &file, version).await
-        }
+        } => restore_named(store, (space.as_deref(), &file), version).await,
         AgentFileCommand::Search {
             words,
             space,
@@ -97,6 +89,28 @@ pub(super) async fn run(
         }
         AgentFileCommand::Storage { space } => storage(store, space.as_deref()).await,
     }
+}
+
+async fn restore_named(
+    store: &Store,
+    (space, file): (Option<&str>, &str),
+    version: i64,
+) -> Result<Outcome> {
+    let (space, file, link_version) = locate(store, space, file).await?;
+    records::merge_version(link_version, Some(version))?;
+    restore(&space, store, &file, version).await
+}
+
+async fn remove_named(
+    store: &Store,
+    (space, file): (Option<&str>, &str),
+    options: (bool, OutputMode),
+) -> Result<Outcome> {
+    let (space, file, _) = locate(store, space, file).await?;
+    if let Credential::Agent(agent) = &space.session.sign_in.credential {
+        return agent_shell::refuse_person_only(store, agent, "file remove", None).await;
+    }
+    remove(&space, store, &file, options).await
 }
 
 async fn compare(
