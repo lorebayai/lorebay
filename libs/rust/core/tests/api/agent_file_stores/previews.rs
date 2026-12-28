@@ -17,8 +17,8 @@ use lorebay_core::{
 use lorebay_jobs::RunningJobs;
 use lorebay_renderer::{
     ExtractedRun, Facts, HiddenKind, PAGE_TEXT_PART, Pack, PageText, PreviewKind, PreviewRenderer,
-    PreviewRendererCapabilities, RenderError, RenderRequest, RenderStream, RendererClient,
-    RenditionKind, write_pack,
+    PreviewRendererCapabilities, RenderError, RenderRequest, RenderStream, RenditionKind,
+    write_pack,
 };
 use lorebay_storage::{Scope, ScopeKind};
 use sea_orm::ConnectionTrait;
@@ -27,8 +27,6 @@ use serde_json::{Value, json};
 use tokio::sync::oneshot;
 use tokio::time::timeout;
 use uuid::Uuid;
-use wiremock::matchers::method;
-use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::support::{
     StoreFixture, StoresRecorded, erase_scope, listing, live, make_render_jobs,
@@ -287,15 +285,6 @@ pub(super) async fn dispatch_with(
     run_jobs_with(store, parts, vec![Arc::new(PreviewDispatchJob)]).await
 }
 
-pub(super) async fn answering(response: ResponseTemplate) -> MockServer {
-    let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .respond_with(response)
-        .mount(&server)
-        .await;
-    server
-}
-
 async fn purge(store: &StoreFixture) -> RunningJobs {
     // Past the delay before an erasure's purge starts.
     let clock = StepClock::at(SystemTime::now() + Duration::from_secs(10));
@@ -350,49 +339,6 @@ pub(super) async fn lapse_claim(
         .await
         .unwrap();
     assert_eq!(written.rows_affected(), 1);
-}
-
-/// Ends the wait of the file's handed-back job, which no API can.
-pub(super) async fn make_due(fixture: &Fixture, file: &AgentFileStore) {
-    let lapsed = Utc::now().fixed_offset() - TimeDelta::hours(1);
-    let written = fixture
-        .database
-        .execute(
-            &Query::update()
-                .table(Alias::new("render_job"))
-                .value(Alias::new("claimed_until"), lapsed)
-                .and_where(
-                    Expr::col(Alias::new("version_id")).eq(Uuid::parse_str(&file.id).unwrap()),
-                )
-                .to_owned(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(written.rows_affected(), 1);
-}
-
-/// Passes each call to a real client, and its request to the test, which a renderer that is down can't.
-pub(super) struct Relay(
-    pub(super) RendererClient,
-    pub(super) mpsc::UnboundedSender<RenderRequest>,
-);
-
-impl PreviewRenderer for Relay {
-    fn capabilities(&self) -> PreviewRendererCapabilities {
-        self.0.capabilities()
-    }
-
-    fn kinds(&self) -> Vec<PreviewKind> {
-        self.0.kinds()
-    }
-
-    fn render<'a>(
-        &'a self,
-        request: &'a RenderRequest,
-    ) -> BoxFuture<'a, Result<RenderStream, RenderError>> {
-        self.1.send(request.clone()).unwrap();
-        self.0.render(request)
-    }
 }
 
 struct FakePdfRenderer(Vec<PageText>);

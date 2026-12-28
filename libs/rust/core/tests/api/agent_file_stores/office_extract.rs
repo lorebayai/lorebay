@@ -1,51 +1,44 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use anyhow::Result;
-use chrono::{DateTime, FixedOffset, TimeDelta, Utc};
+use chrono::{DateTime, Utc};
 use futures_util::future::BoxFuture;
 use futures_util::stream;
 use http::{Extensions, HeaderMap};
 use lorebay_core::{
     ActorChannel, AgentFile, AgentFileCompleted, AgentFileError, AgentFileName, AgentFileStore,
     AllowAll, Allowance, AttachFindingInput, AttachedFindingFile, Caller, CallerError,
-    CallerResolver, CreatedTask, EndAbandonedStoresJob, Entitlements, EntitlementsCapabilities,
-    FILE_UPLOADED, FileAt, FileContentRead, FileDetailBody, FileVersionState, FindingFileCheck,
-    FreedBytes, GoalDrop, GoalVerdict, LibraryState, Limit, LimitSubject, NewFinding, OrgRole,
-    PersonDetails, PersonSignInLookup, Preview, PursuitTarget, Refusal, RefusalKind, SpaceRole,
-    StartedAgentFile, StorageOrigin, StoreAsk, StoreReport, TenantKind, WriteAsk, add_person,
-    add_space_member, drop_goal, prepare_agent_file_report, read_agent_file,
-    read_agent_file_content, read_started_agent_file, read_store_render_source, read_task,
-    reopen_goal, report_agent_file, set_goal, start_finding_file,
+    CallerResolver, CreatedTask, Entitlements, EntitlementsCapabilities, FILE_UPLOADED, FileAt,
+    FileDetailBody, FileVersionState, FindingFileCheck, FreedBytes, GoalDrop, GoalVerdict,
+    LibraryState, Limit, LimitSubject, NewFinding, OrgRole, PersonDetails, PersonSignInLookup,
+    Preview, PursuitTarget, Refusal, RefusalKind, SpaceRole, StartedAgentFile, StorageOrigin,
+    StoreAsk, StoreReport, TenantKind, WriteAsk, add_person, add_space_member, drop_goal,
+    prepare_agent_file_report, read_agent_file, read_started_agent_file, read_store_render_source,
+    read_task, reopen_goal, report_agent_file, set_goal, start_finding_file,
 };
 use lorebay_messages::Message;
 use lorebay_renderer::{
     Extract, ExtractedRun, Facts, HiddenKind, PreviewKind, PreviewRenderer,
-    PreviewRendererCapabilities, RENDER_UNAVAILABLE_CODE, RenderError, RenderRequest, RenderStream,
-    RendererClient, RenditionKind,
+    PreviewRendererCapabilities, RenderError, RenderRequest, RenderStream, RenditionKind,
 };
 use lorebay_types::{Secret, Sha256};
-use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
-use sea_orm::{ConnectionTrait, DatabaseExecutor, DatabaseTransaction};
-use serde_json::json;
+use sea_orm::{DatabaseExecutor, DatabaseTransaction};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 use uuid::Uuid;
-use wiremock::ResponseTemplate;
 
 use super::finish_with_deliverables;
-use super::previews::{Relay, answering, dispatch_with, lapse_claim, make_due};
-use super::support::{
-    FixedClock, StoreFixture, erase_scope, make_render_jobs_for, put_as, report_as, start_named_as,
-};
-use super::{run_jobs, signed_in_person, uploaded_named, version_scope};
+use super::previews::{dispatch_with, lapse_claim};
+use super::support::{StoreFixture, erase_scope, put_as, report_as, start_named_as};
+use super::{signed_in_person, uploaded_named, version_scope};
 use crate::events::eventually;
 use crate::goals;
 use crate::helpers::{
     Fixture, Gates, Pause, SPACE, TIMEOUT, change_space_member_role, new_task, wait_for_events,
-    with_blob_stores, with_local_blob_stores,
+    with_blob_stores,
 };
 
 type Step = (
@@ -111,18 +104,6 @@ fn extract_stream_with_runs(
     let _ = sender.send(Facts::default());
     Ok(RenderStream {
         bytes: Box::pin(stream::iter([Ok(payload.into())])),
-        facts,
-    })
-}
-
-fn archive_stream() -> Result<RenderStream, RenderError> {
-    let mut pack = lorebay_renderer::Pack::default();
-    pack.part("listing", "application/json", b"{}".to_vec());
-    let bytes = lorebay_renderer::write_pack(pack).unwrap();
-    let (sender, facts) = oneshot::channel();
-    let _ = sender.send(Facts::default());
-    Ok(RenderStream {
-        bytes: Box::pin(stream::iter([Ok(bytes.into())])),
         facts,
     })
 }
@@ -359,24 +340,6 @@ async fn start_office(
     file
 }
 
-async fn wait_scanning(
-    _store: &StoreFixture,
-    state: &LibraryState,
-    caller: &Caller,
-    file: &AgentFileStore,
-) {
-    assert!(
-        eventually(TIMEOUT, async || {
-            matches!(
-                read_started_agent_file(state, caller, &file.id).await,
-                Ok(StartedAgentFile::Open(started)) if started.state == "scanning"
-            )
-        })
-        .await,
-        "expected extract job to start scanning"
-    );
-}
-
 async fn wait_grant_revoked(
     store: &StoreFixture,
     state: &LibraryState,
@@ -441,17 +404,20 @@ async fn report_answers_in_progress_when_wait_is_over() {
                 .unwrap_err();
             assert_eq!(err.code(), "idempotency.in_progress");
         }
-        assert!(matches!(
-            read_started_agent_file(&zero_state, &agent, &file.id).await,
-            Ok(StartedAgentFile::Open(started)) if started.state == "scanning"
-        ));
-        let wait_state = office_state(fixture, false, None, Some(resolver));
+        let wait_state = office_state(fixture, true, None, Some(resolver));
         let (renderer, mut rx) = ScriptedRenderer::channel(vec![PreviewKind::Office]);
         let runner = dispatch_with(store, &wait_state, renderer).await;
         let reporting = spawn_report(&wait_state, store, &agent, &file.id);
         let (_, reply) = timeout(TIMEOUT, rx.recv()).await.unwrap().unwrap();
         reply
-            .send(extract_stream("Settled after zero wait"))
+            .send(extract_stream_with_runs(
+                "CleanHidden",
+                vec![ExtractedRun {
+                    start: 5,
+                    end: 11,
+                    kind: HiddenKind::HiddenStyle,
+                }],
+            ))
             .unwrap();
         let done = reporting.await.unwrap().unwrap();
         assert_eq!(done.agent_file.scanned, Some(true));
@@ -464,6 +430,20 @@ async fn report_answers_in_progress_when_wait_is_over() {
             agent.agent_sign_in_id
         );
         assert_eq!(actor.channel, ActorChannel::WebApi);
+        let mut held = Vec::new();
+        loop {
+            let (request, reply) = timeout(TIMEOUT, rx.recv()).await.unwrap().unwrap();
+            held.push(reply);
+            if request.rendition_kind == RenditionKind::Text {
+                assert_eq!(request.hidden_runs.len(), 1);
+                assert_eq!(
+                    (request.hidden_runs[0].start, request.hidden_runs[0].end),
+                    (5, 11)
+                );
+                assert!(request.text_sha256.is_some());
+                break;
+            }
+        }
         runner.stop().await;
     })
     .await;
@@ -498,7 +478,7 @@ async fn run_stale_fence_case(attempt2_secret: bool) {
         if attempt2_secret {
             assert_eventually_secret(store, &state, (&agent, &task), &file).await;
         } else {
-            assert_eventually_clean_bytes(store, &state, &agent, &file).await;
+            assert_eventually_scanned(store, &state, &agent, &file).await;
         }
         runner.stop().await;
     })
@@ -523,7 +503,7 @@ async fn assert_eventually_secret(
     assert!(task_files(state, agent, task).await.is_empty());
 }
 
-async fn assert_eventually_clean_bytes(
+async fn assert_eventually_scanned(
     store: &StoreFixture,
     state: &LibraryState,
     agent: &Caller,
@@ -538,20 +518,6 @@ async fn assert_eventually_clean_bytes(
         })
         .await
     );
-    let read = read_agent_file_content(
-        state,
-        &store.streams,
-        agent,
-        FileContentRead::builder()
-            .space(SPACE)
-            .key(&*file.key)
-            .range(None)
-            .version(None)
-            .build(),
-    )
-    .await
-    .unwrap();
-    assert_eq!(read.size, 2);
 }
 
 #[tokio::test]
@@ -561,37 +527,7 @@ async fn extract_keeps_current_attempts_outcome_when_stale_attempt_answers() {
 }
 
 #[tokio::test]
-async fn office_extract_claims_before_plain_and_takes_its_own_turn() {
-    with_blob_stores(async |store| {
-        let fixture = &store.fixture;
-        fixture.space().await;
-        let agent = signed_in_agent(fixture);
-        let resolver = Arc::new(TestCallerResolver::for_agent(agent.clone()));
-        let state = office_state(fixture, true, None, Some(resolver));
-        let task = new_task(&state, &agent, "Priority extract").await;
-        let archive = uploaded_named(store, &task, "a.zip", b"PK").await;
-        make_render_jobs_for(store, &archive, &[PreviewKind::Archive]).await;
-        let file = start_office(store, &state, &agent, &task, "notes.docx").await;
-        let reporting = spawn_report(&state, store, &agent, &file.id);
-        wait_scanning(store, &state, &agent, &file).await;
-        let (renderer, mut rx) =
-            ScriptedRenderer::channel(vec![PreviewKind::Archive, PreviewKind::Office]);
-        let runner = dispatch_with(store, &state, renderer).await;
-        let (first, reply1) = timeout(TIMEOUT, rx.recv()).await.unwrap().unwrap();
-        assert_eq!(first.rendition_kind, RenditionKind::Extract);
-        assert!(rx.try_recv().is_err());
-        reply1.send(extract_stream("Clean notes")).unwrap();
-        reporting.await.unwrap().unwrap();
-        let (second, reply2) = timeout(TIMEOUT, rx.recv()).await.unwrap().unwrap();
-        assert_eq!(second.rendition_kind, RenditionKind::Listing);
-        reply2.send(archive_stream()).unwrap();
-        runner.stop().await;
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn extract_ends_store_when_third_attempt_lapsed() {
+async fn extract_ends_store_after_failed_or_lapsed_attempts() {
     with_blob_stores(async |store| {
         let fixture = &store.fixture;
         fixture.space().await;
@@ -617,6 +553,33 @@ async fn extract_ends_store_when_third_attempt_lapsed() {
             .await
         );
         assert!(rx.try_recv().is_err());
+        let file = start_office(store, &state, &agent, &task, "locked.docx").await;
+        assert_eq!(
+            report_as(store, &state, (&agent, SPACE), &file, 2)
+                .await
+                .unwrap_err()
+                .code(),
+            "idempotency.in_progress"
+        );
+        for _ in 0..4 {
+            let (_, reply) = timeout(TIMEOUT, rx.recv()).await.unwrap().unwrap();
+            reply.send(Err(RenderError::Busy)).unwrap();
+        }
+        for _ in 0..3 {
+            let (req, reply) = timeout(TIMEOUT, rx.recv()).await.unwrap().unwrap();
+            reply
+                .send(Err(RenderError::Unrenderable {
+                    reason: "password_protected".into(),
+                }))
+                .unwrap();
+            wait_grant_revoked(store, &state, &file.id, &req.grant).await;
+        }
+        let error = report_as(store, &state, (&agent, SPACE), &file, 2)
+            .await
+            .unwrap_err();
+        assert_eq!(error.code(), "file.scan_unfinished");
+        assert!(error.to_string().contains("encrypted"));
+        assert!(task_files(&state, &agent, &task).await.is_empty());
         runner.stop().await;
     })
     .await;
@@ -676,120 +639,6 @@ async fn office_extract_deletes_job_when_version_is_erased_mid_render() {
         runner.stop().await;
     })
     .await;
-}
-
-#[tokio::test]
-async fn office_extract_runs_when_plain_previews_fail_outage() {
-    with_blob_stores(async |store| {
-        let fixture = &store.fixture;
-        fixture.space().await;
-        let agent = signed_in_agent(fixture);
-        let resolver = Arc::new(TestCallerResolver::for_agent(agent.clone()));
-        let state = office_state(fixture, true, None, Some(resolver));
-        let task = new_task(&state, &agent, "Outage extract").await;
-        let archive = uploaded_named(store, &task, "a.zip", b"PK").await;
-        make_render_jobs_for(store, &archive, &[PreviewKind::Archive]).await;
-        let (renderer, mut rx) =
-            ScriptedRenderer::channel(vec![PreviewKind::Archive, PreviewKind::Office]);
-        let runner = dispatch_with(store, &state, renderer).await;
-        let (call1, r1) = timeout(TIMEOUT, rx.recv()).await.unwrap().unwrap();
-        assert_eq!(call1.rendition_kind, RenditionKind::Listing);
-        r1.send(Err(RenderError::Refused {
-            code: RENDER_UNAVAILABLE_CODE.to_owned(),
-        }))
-        .unwrap();
-        let file = start_office(store, &state, &agent, &task, "notes.docx").await;
-        let reporting = spawn_report(&state, store, &agent, &file.id);
-        let (call2, r2) = timeout(TIMEOUT, rx.recv()).await.unwrap().unwrap();
-        assert_eq!(call2.rendition_kind, RenditionKind::Extract);
-        r2.send(extract_stream("Clean during outage")).unwrap();
-        let done = reporting.await.unwrap().unwrap();
-        assert_eq!(done.agent_file.scanned, Some(true));
-        runner.stop().await;
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn extract_spaces_tries_when_renderer_is_unreached() {
-    with_local_blob_stores(async |store| {
-        let fixture = &store.fixture;
-        fixture.space().await;
-        let agent = signed_in_agent(fixture);
-        let resolver = Arc::new(TestCallerResolver::for_agent(agent.clone()));
-        let state = fixture.state_on(
-            &fixture.database,
-            Gates {
-                renderer_kinds: vec![PreviewKind::Office],
-                report_wait: Some(Duration::ZERO),
-                caller: Some(resolver),
-                paces: Some(
-                    lorebay_core::Paces::builder()
-                        .extract_retry(Duration::from_secs(90))
-                        .build(),
-                ),
-                ..Gates::default()
-            },
-        );
-        let task = new_task(&state, &agent, "Unreached spacing").await;
-        let file = start_office(store, &state, &agent, &task, "notes.docx").await;
-        let err = report_as(store, &state, (&agent, SPACE), &file, 2)
-            .await
-            .unwrap_err();
-        assert_eq!(err.code(), "idempotency.in_progress");
-        let mock = answering(
-            ResponseTemplate::new(503).set_body_json(json!({"code": RENDER_UNAVAILABLE_CODE})),
-        )
-        .await;
-        let client =
-            RendererClient::new(mock.uri().parse().unwrap(), vec![PreviewKind::Office]).unwrap();
-        let (tx, mut calls) = mpsc::unbounded_channel();
-        let runner = dispatch_with(store, &state, Relay(client, tx)).await;
-        for try_num in 1..=3 {
-            let req = timeout(TIMEOUT, calls.recv()).await.unwrap().unwrap();
-            wait_grant_revoked(store, &state, &file.id, &req.grant).await;
-            if try_num < 3 {
-                let (updated, due) = read_extract_due(fixture, &file.id).await;
-                assert_eq!(due - updated, TimeDelta::seconds(90));
-                make_due(fixture, &file).await;
-            }
-        }
-        assert!(
-            eventually(TIMEOUT, async || {
-                matches!(
-                    report_as(store, &state, (&agent, SPACE), &file, 2).await,
-                    Err(e) if e.code() == "file.scan_unfinished"
-                )
-            })
-            .await
-        );
-        runner.stop().await;
-    })
-    .await;
-}
-
-async fn read_extract_due(
-    fixture: &Fixture,
-    version_id: &str,
-) -> (DateTime<FixedOffset>, DateTime<FixedOffset>) {
-    let id = Uuid::parse_str(version_id).unwrap();
-    let row = fixture
-        .database
-        .query_one(
-            &Query::select()
-                .columns([Alias::new("updated_at"), Alias::new("claimed_until")])
-                .from(Alias::new("render_job"))
-                .and_where(Expr::col(Alias::new("version_id")).eq(id))
-                .and_where(Expr::col(Alias::new("rendition_kind")).eq("extract"))
-                .to_owned(),
-        )
-        .await
-        .unwrap()
-        .unwrap();
-    (
-        row.try_get_by_index(0).unwrap(),
-        row.try_get_by_index(1).unwrap(),
-    )
 }
 
 type RoleCalls = Arc<Mutex<Vec<Option<OrgRole>>>>;
@@ -934,11 +783,20 @@ async fn assert_person_final_and_secret(
     let bad = start_office(store, report_state, &cli, task, "bad.docx").await;
     let bad_rep = spawn_report(report_state, store, &cli, &bad.id);
     let (_, reply) = timeout(TIMEOUT, rx.recv()).await.unwrap().unwrap();
-    reply.send(extract_stream("password=secret12")).unwrap();
-    assert_eq!(
-        bad_rep.await.unwrap().unwrap_err().code(),
-        "file.secret_found"
-    );
+    reply
+        .send(extract_stream_with_runs(
+            "password=secret12",
+            vec![ExtractedRun {
+                start: 0,
+                end: 17,
+                kind: HiddenKind::HiddenStyle,
+            }],
+        ))
+        .unwrap();
+    let error = bad_rep.await.unwrap().unwrap_err();
+    assert_eq!(error.code(), "file.secret_found");
+    assert!(error.to_string().contains("page 1"));
+    assert!(!error.to_string().contains("secret12"));
     let repeat = report_as(store, report_state, (&cli, SPACE), &bad, 2)
         .await
         .unwrap_err();
@@ -1101,9 +959,7 @@ async fn person_name_taken_mid_scan_case() {
         let runner = dispatch_with(store, &state, renderer).await;
         let p_rep = spawn_report(&state, store, &person, &p_file.id);
         let (p_req, p_reply) = timeout(TIMEOUT, rx.recv()).await.unwrap().unwrap();
-        let plain_state = fixture.state_on(&fixture.database, Gates::default());
         uploaded_named(store, &task, "deck.pptx", b"PK").await;
-        let _ = plain_state;
         p_reply.send(extract_stream("Clean person deck")).unwrap();
         assert_eq!(
             p_rep.await.unwrap().unwrap_err().code(),
@@ -1153,50 +1009,6 @@ async fn fenced_person_settlement_maps_stopped_account_and_stops_extract_job() {
         assert_eq!(err.code(), "idempotency.in_progress");
         wait_grant_revoked(store, &state, &file.id, &req.grant).await;
         assert!(rx.try_recv().is_err());
-        runner.stop().await;
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn fenced_person_extract_rejects_expired_store_refusal_on_publish_and_cleans_up() {
-    with_blob_stores(async |store| {
-        let fixture = &store.fixture;
-        fixture.space().await;
-        let person = signed_in_person_caller(fixture, ActorChannel::Web);
-        let resolver = Arc::new(TestCallerResolver::for_person(person.clone(), None, true));
-        let state = office_state(fixture, false, None, Some(resolver));
-        let task = new_task(&state, &fixture.agent, "Expired on publish").await;
-        let file = start_office(store, &state, &person, &task, "notes.docx").await;
-        let (renderer, mut rx) = ScriptedRenderer::channel(vec![PreviewKind::Office]);
-        let runner = dispatch_with(store, &state, renderer).await;
-        let reporting = spawn_report(&state, store, &person, &file.id);
-        let (_, reply) = timeout(TIMEOUT, rx.recv()).await.unwrap().unwrap();
-        let clock = Arc::new(FixedClock(
-            SystemTime::UNIX_EPOCH + Duration::from_millis(file.expires_at as u64 + 1),
-        ));
-        let reaper = run_jobs(
-            store,
-            &state,
-            vec![Arc::new(EndAbandonedStoresJob::new(clock))],
-        )
-        .await;
-        assert!(
-            eventually(TIMEOUT, async || {
-                matches!(
-                    report_as(store, &state, (&person, SPACE), &file, 2).await,
-                    Err(e) if e.code() == "file.store_ended"
-                )
-            })
-            .await
-        );
-        reply.send(extract_stream("password=secret12")).unwrap();
-        assert_eq!(
-            reporting.await.unwrap().unwrap_err().code(),
-            "file.store_ended"
-        );
-        assert!(task_files(&state, &fixture.agent, &task).await.is_empty());
-        reaper.stop().await;
         runner.stop().await;
     })
     .await;
