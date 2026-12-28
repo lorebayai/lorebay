@@ -1,3 +1,4 @@
+import type { Dialog } from "@playwright/test";
 import { expect, test } from "../fixtures";
 import {
   createEntry,
@@ -33,7 +34,10 @@ test("core/spaces/knowledge: Keep the publish confirmation through resize and na
   await writer.setViewportSize({ width: 390, height: 844 });
   await knowledge.openLanding(org.slug, space.slug);
   const written = "Review the checklist before the launch.";
-  await knowledge.startEntry("Launch checklist", written);
+  await knowledge.startEntry(
+    "Launch checklist",
+    `${written}\n\n[Read the handoff](entry:handoff)`,
+  );
 
   await knowledge.withHeldPublish("Launch checklist", async (confirmation) => {
     await expect(
@@ -50,6 +54,11 @@ test("core/spaces/knowledge: Keep the publish confirmation through resize and na
       inline.getByRole("button", { name: "Publishing…" }),
     ).toBeVisible();
     await expect(inline.getByRole("button", { name: "Cancel" })).toBeDisabled();
+    const acceptLeave = (dialog: Dialog) => dialog.accept();
+    writer.on("dialog", acceptLeave);
+    await inline.getByRole("link", { name: "Read the handoff" }).click();
+    writer.off("dialog", acceptLeave);
+    await expect(inline).toBeVisible();
 
     await writer.goBack();
     await expect(inline).toBeVisible();

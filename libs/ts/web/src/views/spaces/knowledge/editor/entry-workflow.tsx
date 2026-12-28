@@ -11,6 +11,7 @@ import {
 import { AddressStateView } from "../../../../shell/not-found/address-state-view";
 import {
   allowedRouteHref,
+  isPlainLinkClick,
   sceneScopeKey,
   viewStateKey,
   type SceneNavigation,
@@ -1171,6 +1172,15 @@ export function EntryConfirmation({
     <form
       id={formId}
       className={css.confirmationForm}
+      onClick={(event) => {
+        if (
+          sendingPublish &&
+          isPlainLinkClick(event) &&
+          event.target instanceof Element &&
+          event.target.closest("a[href]:not([target]):not([download])")
+        )
+          event.preventDefault();
+      }}
       onSubmit={(event) => {
         event.preventDefault();
         if (impact.restriction || (pathTaken && (!normalizedPath || collision)))
