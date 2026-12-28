@@ -12,9 +12,9 @@ use uuid::Uuid;
 use crate::accounts::account_stop::cli_login_in;
 use crate::agents::agent_files::helpers::{prepare, registration};
 use crate::helpers::{
-    DEVICE_A, NEWEST_VERSION, Server, TEST_PASSWORD, TEST_TIMEOUT, TEST_USERNAME, assert_problem,
-    call, create_password_session_for, create_password_session_ok, list_page, namespace_space_path,
-    request, request_body,
+    DEVICE_A, NEWEST_VERSION, STARTUP_TIMEOUT, Server, TEST_PASSWORD, TEST_TIMEOUT, TEST_USERNAME,
+    assert_problem, call, create_password_session_for, create_password_session_ok, list_page,
+    namespace_space_path, request, request_body,
 };
 use crate::previews::{preview, preview_text, ready_state, rendition_state};
 use crate::previews_renderer::{
@@ -162,18 +162,22 @@ async fn report_until_settled<F>(mut make_req: F) -> reqwest::Response
 where
     F: FnMut() -> RequestBuilder,
 {
-    loop {
-        let resp = make_req().send().await.unwrap();
-        if resp.status() != StatusCode::SERVICE_UNAVAILABLE {
-            return resp;
+    timeout(STARTUP_TIMEOUT, async {
+        loop {
+            let resp = make_req().send().await.unwrap();
+            if resp.status() != StatusCode::SERVICE_UNAVAILABLE {
+                return resp;
+            }
+            let body: Value = resp.json().await.unwrap();
+            let code = body["code"].as_str().unwrap_or_default();
+            assert!(
+                matches!(code, "idempotency.in_progress" | "server.timeout"),
+                "{body}"
+            );
         }
-        let body: Value = resp.json().await.unwrap();
-        let code = body["code"].as_str().unwrap_or_default();
-        assert!(
-            matches!(code, "idempotency.in_progress" | "server.timeout"),
-            "{body}"
-        );
-    }
+    })
+    .await
+    .expect("Office Web API upload did not settle before the overall deadline")
 }
 
 async fn mcp_until_settled(server: &Server, agent: &Value, args: Value) -> Value {
@@ -181,32 +185,36 @@ async fn mcp_until_settled(server: &Server, agent: &Value, args: Value) -> Value
     let mut body = request_body("tools/call", NEWEST_VERSION);
     body["params"]["name"] = json!("upload_file");
     body["params"]["arguments"] = args;
-    loop {
-        let resp = server
-            .client
-            .post(&url)
-            .bearer_auth(agent["access_token"].as_str().unwrap())
-            .header("accept", "application/json, text/event-stream")
-            .header("mcp-protocol-version", NEWEST_VERSION)
-            .header("mcp-method", "tools/call")
-            .header("mcp-name", "upload_file")
-            .json(&body)
-            .send()
-            .await
-            .unwrap();
-        if resp.status() == StatusCode::SERVICE_UNAVAILABLE {
-            let err: Value = resp.json().await.unwrap();
-            assert_eq!(err["code"], "server.timeout");
-            continue;
+    timeout(STARTUP_TIMEOUT, async {
+        loop {
+            let resp = server
+                .client
+                .post(&url)
+                .bearer_auth(agent["access_token"].as_str().unwrap())
+                .header("accept", "application/json, text/event-stream")
+                .header("mcp-protocol-version", NEWEST_VERSION)
+                .header("mcp-method", "tools/call")
+                .header("mcp-name", "upload_file")
+                .json(&body)
+                .send()
+                .await
+                .unwrap();
+            if resp.status() == StatusCode::SERVICE_UNAVAILABLE {
+                let err: Value = resp.json().await.unwrap();
+                assert_eq!(err["code"], "server.timeout");
+                continue;
+            }
+            let value: Value = resp.json().await.unwrap();
+            if value["result"]["isError"] == true
+                && value["result"]["structuredContent"]["code"] == "idempotency.in_progress"
+            {
+                continue;
+            }
+            return value;
         }
-        let value: Value = resp.json().await.unwrap();
-        if value["result"]["isError"] == true
-            && value["result"]["structuredContent"]["code"] == "idempotency.in_progress"
-        {
-            continue;
-        }
-        return value;
-    }
+    })
+    .await
+    .expect("Office MCP upload did not settle before the overall deadline")
 }
 
 async fn wait_grant_revoked(server: &Server, source: &str, grant: &str) {
