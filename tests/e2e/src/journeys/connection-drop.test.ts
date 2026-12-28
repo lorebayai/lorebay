@@ -165,6 +165,7 @@ test("web/shell/not-found: Retrying a publish whose reply was dropped finishes a
   await knowledge.startEntry("Lost reply notes", written);
 
   let dropped = false;
+  let committedStatus = 0;
   const dropOnce = async (route: Route) => {
     const request = route.request();
     if (
@@ -173,7 +174,8 @@ test("web/shell/not-found: Retrying a publish whose reply was dropped finishes a
       "next-action" in request.headers()
     ) {
       dropped = true;
-      await route.fetch();
+      const response = await route.fetch();
+      committedStatus = response.status();
       await route.abort("connectionreset");
       return;
     }
@@ -187,10 +189,16 @@ test("web/shell/not-found: Retrying a publish whose reply was dropped finishes a
   await expect(
     confirm.getByRole("button", { name: "Check again" }),
   ).toBeVisible();
+  expect(committedStatus).toBeGreaterThanOrEqual(200);
+  expect(committedStatus).toBeLessThan(300);
   await session.page.unroute("**/*", dropOnce);
 
-  // Canceling back to the editor after the page refreshed must still allow retrying the same title.
+  // Confirm the refreshed folder already lists the saved entry, so the retry
+  // genuinely exercises skipping the client's duplicate-title check.
   await confirm.getByRole("button", { name: "Cancel" }).click();
+  await expect(
+    session.page.getByText("After Lost reply notes", { exact: true }),
+  ).toBeVisible();
   await knowledge.submit("Publish");
   await expect(knowledge.entryMoreButton("Lost reply notes")).toBeVisible();
   await knowledge.expectEntryText(written);
