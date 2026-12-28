@@ -91,6 +91,11 @@ mod goals;
     reason = "this integration target uses fixture assertions that must fail the scenario"
 )]
 mod helpers;
+#[expect(
+    clippy::unwrap_used,
+    reason = "hidden-text scenario setup and assertions must fail the test"
+)]
+mod hidden_text;
 mod host_checks;
 #[expect(
     clippy::unwrap_used,
@@ -248,7 +253,10 @@ async fn create_space_for_agent_refuses_agent_name_over_100_characters() {
             refused,
             Err(SpaceError::Input(SpaceInputError::TooManyChars(
                 "agent_name",
-                100
+                lorebay_core::OverLimit {
+                    actual: 101,
+                    limit: 100
+                }
             )))
         ));
     })
@@ -3705,4 +3713,69 @@ async fn assert_returned_survives_done_window(
         .await
         .unwrap();
     assert_eq!(retained.task.group, Some(TaskGroup::Returned));
+}
+
+#[tokio::test]
+async fn cancel_task_bounds_composed_name_when_reason_is_lowered() {
+    with_postgres(async |fixture| assert_bounded_stop_reason(fixture).await).await;
+    with_sqlite(async |fixture, _| assert_bounded_stop_reason(fixture).await).await;
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario setup and API assertions fail the test"
+)]
+async fn assert_bounded_stop_reason(fixture: &helpers::Fixture) {
+    fixture.space().await;
+    fixture
+        .state
+        .run_write(async |write| {
+            lorebay_core::change_person_with_role(
+                write,
+                &fixture.person.tenant_id,
+                fixture.person.person_id(),
+                lorebay_core::PersonChange::builder()
+                    .details(PersonDetails::new("alice".into(), "n".repeat(300)).unwrap())
+                    .role(lorebay_core::RoleChange::Unchanged)
+                    .build(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let state = fixture.state_with(Gates {
+        texts: Some(lorebay_core::TextSettings {
+            reason: 200,
+            ..Default::default()
+        }),
+        ..Default::default()
+    });
+    let task = new_task(&state, &fixture.agent, "Stop this work").await;
+    state
+        .run_write(async |write| {
+            cancel_task(
+                write,
+                &fixture.agent,
+                target(&task),
+                lorebay_core::CancelTaskInput::builder()
+                    .reason(lorebay_core::TaskCancelReason::Agent {
+                        code: lorebay_core::TaskCancelCode::Stopped,
+                        words: TaskReason::try_from("Stop".to_owned()).unwrap(),
+                        of: None,
+                    })
+                    .build(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let task = read_task(&state, &fixture.person, SPACE, &task.key, None)
+        .await
+        .unwrap()
+        .task;
+    assert_eq!(task.state, TaskState::Canceled);
+    let reason = task.state_reason.unwrap();
+    assert!(reason.starts_with("stopped by "), "{reason}");
+    assert_eq!(reason.chars().count(), 200);
+    assert!(reason.contains('…'), "{reason}");
 }

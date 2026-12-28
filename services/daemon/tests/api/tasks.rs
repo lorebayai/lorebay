@@ -33,6 +33,7 @@ mod passages;
 mod planned;
 mod reasons;
 mod results;
+mod text_lengths;
 mod verdict_relays;
 
 #[tokio::test]

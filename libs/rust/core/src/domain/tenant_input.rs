@@ -14,7 +14,7 @@ pub enum TenantInputError {
     EmptyName,
     IdShapedSlug,
     InvalidSlug,
-    NameTooLong,
+    NameTooLong(crate::OverLimit),
     NulByte,
     ReservedSlug,
 }
@@ -31,10 +31,11 @@ impl TenantInputError {
                 "core-validation-failed-tenant-slug",
                 max = count(TENANT_SLUG_MAX_BYTES)
             ),
-            Self::NameTooLong => message!(
+            Self::NameTooLong(length) => message!(
                 messages,
                 "core-validation-failed-too-many-chars",
-                max = count(TENANT_NAME_MAX_CHARS)
+                max = count(length.limit),
+                actual = count(length.actual)
             ),
             Self::NulByte => message!(messages, "core-validation-failed-nul-byte"),
             Self::ReservedSlug => message!(messages, "core-validation-failed-tenant-slug-reserved"),
@@ -55,7 +56,10 @@ impl TenantDetails {
             return Err(TenantInputError::EmptyName);
         }
         if name.chars().count() > TENANT_NAME_MAX_CHARS {
-            return Err(TenantInputError::NameTooLong);
+            return Err(TenantInputError::NameTooLong(crate::OverLimit {
+                actual: name.chars().count(),
+                limit: TENANT_NAME_MAX_CHARS,
+            }));
         }
         Ok(Self { name, slug })
     }

@@ -39,11 +39,15 @@ export function Cover({
     >
       <div>
         {note && (
-          <p data-short={Boolean(fullNote) || undefined} title={fullNote}>
+          <p
+            dir="auto"
+            data-short={Boolean(fullNote) || undefined}
+            title={fullNote}
+          >
             {note}
           </p>
         )}
-        <h2>{title}</h2>
+        <h2 dir="auto">{title}</h2>
       </div>
       {children}
     </header>

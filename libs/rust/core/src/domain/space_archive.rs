@@ -63,9 +63,13 @@ pub async fn archive_space_in(
         write.finish_without_record();
         return read_result(write, caller, authorized).await;
     }
-    let plan = SpaceDeparture::read(write.transaction(), id)
-        .await
-        .map_err(anyhow::Error::from)?;
+    let plan = SpaceDeparture::read(
+        write.transaction(),
+        id,
+        write.state().settings().core.texts.reason,
+    )
+    .await
+    .map_err(anyhow::Error::from)?;
     if !confirm {
         return Err(SpaceError::ArchiveConfirm(plan.preview(write, id).await?));
     }
@@ -273,11 +277,15 @@ async fn resolve_archive(
 ) -> Result<ResolvedAsk, PersonRequestError> {
     let space = ask.space()?;
     let NoArguments {} = parse(ask.arguments)?;
-    let preview = SpaceDeparture::read(write.transaction(), space)
-        .await
-        .map_err(anyhow::Error::from)?
-        .preview(write, space)
-        .await?;
+    let preview = SpaceDeparture::read(
+        write.transaction(),
+        space,
+        write.state().settings().core.texts.reason,
+    )
+    .await
+    .map_err(anyhow::Error::from)?
+    .preview(write, space)
+    .await?;
     let values = [
         (
             message!(messages, "request-archive-label-agents"),
@@ -332,9 +340,13 @@ async fn approve_archive(
         &[SpaceRole::Owner],
     )
     .await?;
-    let plan = SpaceDeparture::read(write.transaction(), space)
-        .await
-        .map_err(anyhow::Error::from)?;
+    let plan = SpaceDeparture::read(
+        write.transaction(),
+        space,
+        write.state().settings().core.texts.reason,
+    )
+    .await
+    .map_err(anyhow::Error::from)?;
     archive_locked(write, approver, authorized, plan).await?;
     Ok(())
 }
@@ -350,7 +362,11 @@ async fn archive_locked(
     let now = write.now_millis()?;
     let at = DateTime::from_timestamp_millis(now)
         .ok_or_else(|| anyhow::anyhow!("Invalid archive time"))?;
-    plan.lock(write.transaction()).await?;
+    plan.lock(
+        write.transaction(),
+        write.state().settings().core.texts.reason,
+    )
+    .await?;
     let effects = plan.end(write, caller, at, &authorized.space.name).await?;
     let mut model = authorized.space.into_active_model();
     model.state = Set("archived".into());

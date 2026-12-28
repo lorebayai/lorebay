@@ -202,6 +202,37 @@ export const listTasks = {
   caller: "web_session",
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;
 
+const taskOutcomeKind = z.enum(["declined", "failed", "returned"]);
+
+export const taskOutcomeItem = z.object({
+  id: z.string(),
+  kind: taskOutcomeKind,
+  at: z.string(),
+  task: z.object({ id: z.string(), key: z.string(), title: z.string() }),
+  result: z.object({ id: z.string(), version: z.number().int() }).nullable(),
+  agent: z.object({ id: z.string(), name: z.string() }).nullable(),
+  reason_code: z.string().nullable(),
+  reason: z.string().nullable(),
+});
+
+export type TaskOutcomeItem = z.output<typeof taskOutcomeItem>;
+
+export const listTaskOutcomes = {
+  method: "GET",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/tasks/outcomes",
+  input: scope.extend({
+    limit: z.number().int().min(1).max(100).optional(),
+    cursor: z.string().optional(),
+  }),
+  answer: z.object({
+    space: z.object({ id: z.string(), slug: z.string(), name: z.string() }),
+    items: z.array(taskOutcomeItem),
+    next_cursor: z.string().nullable(),
+  }),
+  surface: "returned_failed",
+  caller: "web_session",
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
 export const taskCheckpoint = z.object({
   id: z.string(),
   at: z.string(),

@@ -163,6 +163,7 @@ impl ControlOperation for RemoveAgent {
                 ask.approver,
                 &stored.agent_id.to_string(),
                 &ask.space()?.to_string(),
+                write.state().settings().core.texts.reason,
             )
             .await
             .map_err(agent_error)?;
@@ -315,6 +316,7 @@ impl ControlOperation for RemoveAgent {
                 approver,
                 &stored.agent_id.to_string(),
                 &space.to_string(),
+                write.state().settings().core.texts.reason,
             )
             .await
             .map_err(agent_error)?;
