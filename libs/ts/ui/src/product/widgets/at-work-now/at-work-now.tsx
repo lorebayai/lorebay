@@ -403,7 +403,11 @@ export function AtWorkNow({
         entry.state === "joined" && entry.age.minutes < 24 * 60,
     )
     .sort((a, b) => a.age.minutes - b.age.minutes);
-  const agentCount = new Set(scopedRecords.map(({ agent }) => agent.id)).size;
+  const agentCount = new Set(
+    scopedRecords.flatMap(({ agent, state }) =>
+      state === "quiet" ? [] : [agent.id],
+    ),
+  ).size;
   const spaces = new Map(
     scopedRecords.map(({ space }) => [space.id, space.name]),
   );
@@ -450,7 +454,7 @@ export function AtWorkNow({
   };
   const displayState =
     (state == null || state.kind === "ready") &&
-    !agentCount &&
+    !scopedRecords.length &&
     !quiet.length &&
     !history.length
       ? emptyState
@@ -476,11 +480,13 @@ export function AtWorkNow({
   const body = (
     <div className={styles.content}>
       <div className={styles.main}>
-        {agentCount > 0 && (
+        {scopedRecords.length > 0 && (
           <div className={styles.summary}>
-            <p className={styles.lead} dir="auto">
-              {lead}
-            </p>
+            {(!atLeast || agentCount > 0) && (
+              <p className={styles.lead} dir="auto">
+                {lead}
+              </p>
+            )}
             <CountStrip
               name={t("ui.widgets.atWorkNow.byGroupName")}
               variant={size === "phone" ? "words" : "thin"}
@@ -524,13 +530,13 @@ export function AtWorkNow({
             })}
           </div>
         )}
-        {!agentCount &&
+        {!scopedRecords.length &&
           !joins.length &&
           !quiet.length &&
           history.length > 0 && (
             <QuietAgents message={t("ui.widgets.atWorkNow.noCurrentAgents")} />
           )}
-        {!agentCount && !joins.length && quiet.length > 0 && (
+        {!scopedRecords.length && !joins.length && quiet.length > 0 && (
           <QuietAgents
             message={t("ui.widgets.atWorkNow.idleAgents", {
               count: quiet.length,
@@ -584,7 +590,7 @@ export function AtWorkNow({
         }
       }
       loadingPlaceholder={
-        state?.kind === "loading" && (agentCount || quiet.length)
+        state?.kind === "loading" && (scopedRecords.length || quiet.length)
           ? body
           : undefined
       }
