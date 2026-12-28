@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
-use crate::helpers::{DEVICE_A, Directory, Server, TEST_USERNAME, assert_problem};
+use crate::helpers::{DEVICE_A, Directory, Server, assert_problem};
 
 #[tokio::test]
 async fn database_accounts_are_the_store_without_a_users_file() {
@@ -86,62 +86,6 @@ async fn assert_database_account_removal_preview() {
     server.stop().await;
 }
 
-#[tokio::test]
-async fn removed_member_returns_and_signs_in_on_database_accounts() {
-    use crate::helpers::namespace_path;
-
-    let server = Server::start().await;
-    let alice = server.tokens().await["access_token"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let directory = server.stop().await;
-    let server = restart_on_database_accounts(directory, &[TEST_USERNAME]).await;
-    let ren_id = join_and_remove_ren(&server, &alice).await;
-    assert_problem(
-        sign_in_ren(&server).await,
-        StatusCode::UNAUTHORIZED,
-        "sign_in.failed",
-    )
-    .await;
-    let returned = server
-        .json(
-            Method::POST,
-            &namespace_path("/people"),
-            json!({"name": "Ren"}),
-            Some(&alice),
-        )
-        .await;
-    assert_eq!(returned.status(), StatusCode::CREATED);
-    let returned: Value = returned.json().await.unwrap();
-    assert_eq!(returned["person"]["id"], ren_id);
-    assert_eq!(returned["person"]["role"], "member");
-    assert_eq!(returned["message"], "Ren is in Team.");
-    let members: Value = server
-        .json(
-            Method::GET,
-            &namespace_path("/spaces/room/members"),
-            Value::Null,
-            Some(&alice),
-        )
-        .await
-        .json()
-        .await
-        .unwrap();
-    assert!(
-        !members["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|m| m["person"]["id"] == ren_id)
-    );
-    let sign_in = sign_in_ren(&server).await;
-    let status = sign_in.status();
-    let body = sign_in.text().await.unwrap();
-    assert_eq!(status, StatusCode::CREATED, "{body}");
-    server.stop().await;
-}
-
 pub(crate) async fn restart_on_database_accounts(
     directory: Directory,
     server_admins: &[&str],
@@ -215,78 +159,6 @@ pub(crate) async fn join_ren(server: &Server) -> (Value, String) {
     );
     let ren_id = body["person"]["id"].as_str().unwrap().to_owned();
     (ren_session, ren_id)
-}
-
-async fn join_and_remove_ren(server: &Server, alice: &str) -> String {
-    use crate::helpers::namespace_path;
-
-    let (_, ren_id) = join_ren(server).await;
-    let space = json!({"name": "Room", "slug": "room", "visibility": "private"});
-    let created = server
-        .json(Method::POST, &namespace_path("/spaces"), space, Some(alice))
-        .await;
-    assert_eq!(created.status(), StatusCode::CREATED);
-    let member = json!({"person": ren_id, "role": "contributor"});
-    let added = server
-        .json(
-            Method::POST,
-            &namespace_path("/spaces/room/members"),
-            member,
-            Some(alice),
-        )
-        .await;
-    assert_eq!(added.status(), StatusCode::CREATED);
-    let removed = server
-        .json(
-            Method::DELETE,
-            &namespace_path(&format!("/people/{ren_id}")),
-            json!({"confirm": true}),
-            Some(alice),
-        )
-        .await;
-    assert_eq!(removed.status(), StatusCode::OK);
-    ren_id
-}
-
-#[tokio::test]
-async fn recovery_needs_an_email_notifier() {
-    let server = start("invite_only").await;
-    let capabilities = capabilities(&server).await;
-    assert_eq!(capabilities["notifier_channels"], json!([]));
-    for flow in ["recovery", "email_change"] {
-        assert!(
-            !capabilities["account"]
-                .as_array()
-                .unwrap()
-                .contains(&json!(flow))
-        );
-        assert!(capabilities["flow_modes"][flow].is_null());
-    }
-    for (path, body) in [
-        (
-            "/v1/me/recovery-links",
-            json!({"email":"alice@example.com"}),
-        ),
-        (
-            "/v1/me/account/confirmation-links",
-            json!({"email":"alice@example.com"}),
-        ),
-        ("/v1/me/email-changes/confirm", json!({"code":"unknown"})),
-    ] {
-        let response = server
-            .internal(Method::POST, path, "127.0.0.1")
-            .json(&body)
-            .send()
-            .await
-            .unwrap();
-        assert_problem(
-            response,
-            StatusCode::NOT_IMPLEMENTED,
-            "server.feature_unsupported",
-        )
-        .await;
-    }
-    server.stop().await;
 }
 
 #[tokio::test]

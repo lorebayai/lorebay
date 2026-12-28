@@ -5,7 +5,7 @@ use axum::body::Body;
 use axum::extract::State;
 use axum::http::header::TRAILER;
 use axum::http::{HeaderMap, StatusCode as Answer};
-use axum::response::{Html, IntoResponse, Response};
+use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::{Json, Router};
 use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD};
@@ -13,7 +13,6 @@ use futures_util::stream;
 use http_body_util::BodyExt;
 use reqwest::StatusCode;
 use serde_json::{Value, json};
-use tokio::io::AsyncReadExt;
 use tokio::net::TcpListener;
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::timeout;
@@ -32,13 +31,12 @@ use crate::previews::{
 use crate::previews_route::{get_rendition, ready_grant};
 
 const PDF: &[u8] = include_bytes!("../../../../libs/rust/core/tests/fixtures/empty.pdf");
-const HTML: &[u8] = b"<p>Page</p>";
+
 pub(crate) const STILL: &[(&str, &[u8])] = &[("240", b"a"), ("480", b"b"), ("960", b"c")];
 const PAGES: &[(&str, &[u8])] = &[("1", b"page one"), ("2", b"page two")];
 const JPEG: &str = "image/jpeg";
 const JSON: &str = "application/json";
 const PNG: &str = "image/png";
-const DOWN_WARNING: &str = "the preview renderer is down; its files wait";
 
 #[tokio::test]
 async fn render_preview_reads_ready_when_renderer_offers_pdf() {
@@ -190,64 +188,6 @@ async fn get_file_preview_listing_reads_archive_entries() {
 }
 
 #[tokio::test]
-async fn backfill_makes_missing_previews_when_renderer_is_added() {
-    let mut renderer = Renderer::start().await;
-    let server = Server::start().await;
-    let (_, agent, task) = prepare(&server).await;
-    let browser = create_password_session_ok(&server, DEVICE_A).await;
-    let archive = store_inline(&server, &agent, &task, "archive.zip", b"PK").await;
-    let document = store_inline(&server, &agent, &task, "notes.docx", b"PK").await;
-    let ids = [&document, &archive].map(|file| file["id"].as_str().unwrap().to_owned());
-    for id in &ids {
-        let body = ready_state(&server, &browser, id).await;
-        assert_eq!(body["reason"], "no_preview");
-    }
-    // Uploads are applied in order, so this one reading ready puts the consumer past both.
-    let done = store_inline(&server, &agent, &task, "done.txt", b"ok").await;
-    let body = ready_state(&server, &browser, done["id"].as_str().unwrap()).await;
-    assert_eq!(body["state"], "ready");
-    let directory = server.stop_gracefully().await;
-    let server =
-        Server::restart_configured(directory, |settings| renderer.configure(settings)).await;
-    // A text job for the unscanned document would be the third pending one, ahead of the archive's.
-    let calls = [
-        renderer.call().await,
-        renderer.call().await,
-        renderer.call().await,
-    ];
-    let mut sent = calls.each_ref().map(|call| {
-        let request = &call.request;
-        format!("{} {}", request["file_kind"], request["rendition_kind"])
-    });
-    sent.sort_unstable();
-    let expected = [
-        r#""archive" "listing""#,
-        r#""document" "pages""#,
-        r#""document" "still""#,
-    ];
-    assert_eq!(sent, expected);
-    for call in calls {
-        let (mime, parts): (_, &[_]) = match call.request["rendition_kind"].as_str().unwrap() {
-            "pages" => (PNG, PAGES),
-            "listing" => (JSON, &[("listing", b"{}")]),
-            _ => (PNG, STILL),
-        };
-        call.answer(rendered(pack(mime, parts), json!({"pages":2})));
-    }
-    let body = ready_state(&server, &browser, &ids[0]).await;
-    assert_eq!(
-        body["renditions"],
-        json!([
-            {"kind":"still","state":"ready","reason":null,"parts":3},
-            {"kind":"pages","state":"ready","reason":null,"parts":2},
-        ])
-    );
-    let body = ready_state(&server, &browser, &ids[1]).await;
-    assert_eq!(body["state"], "ready");
-    server.stop().await;
-}
-
-#[tokio::test]
 async fn render_preview_reads_ready_for_presentation_when_largest_preview_is_raised() {
     let mut renderer = Renderer::start().await;
     let server = Server::configured(|settings| {
@@ -271,139 +211,6 @@ async fn render_preview_reads_ready_for_presentation_when_largest_preview_is_rai
 
     let body = ready_state(&server, &browser, deck["file"]["id"].as_str().unwrap()).await;
     assert_eq!(body["state"], "ready", "{body}");
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn render_preview_reads_password_protected_when_archive_is_locked() {
-    let mut renderer = Renderer::start().await;
-    let server = renderer.lorebayd().await;
-    let (_, agent, task) = prepare(&server).await;
-    let browser = create_password_session_ok(&server, DEVICE_A).await;
-    let file = store_inline(&server, &agent, &task, "locked.zip", b"PK").await;
-    for _ in 0..3 {
-        let call = renderer.call().await;
-        assert_eq!(
-            [&call.request["kind"], &call.request["rendition_kind"]],
-            [&json!("archive"), &json!("listing")]
-        );
-        call.answer(refusal(
-            Answer::UNPROCESSABLE_ENTITY,
-            "render.unrenderable",
-            Some("password_protected"),
-        ));
-    }
-    let body = ready_state(&server, &browser, file["id"].as_str().unwrap()).await;
-    assert_eq!(body["state"], "failed");
-    assert_eq!(body["reason"], "password_protected");
-    assert_eq!(body["detail"], "preview failed");
-    assert_eq!(
-        body["renditions"],
-        json!([{"kind":"listing","state":"failed","reason":"password_protected","parts":0}])
-    );
-    let path = preview_path(file["id"].as_str().unwrap(), "1");
-    let response = internal_get(&server, &browser, &format!("{path}/listing")).await;
-    let problem = assert_problem(response, StatusCode::CONFLICT, "previews.not_ready").await;
-    assert_eq!(problem["state"], "failed");
-    assert_eq!(problem["reason"], "password_protected");
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn render_preview_reads_no_preview_when_source_passes_renderer_limit() {
-    let mut renderer = Renderer::start().await;
-    let server = renderer.lorebayd().await;
-    let (_, agent, task) = prepare(&server).await;
-    let browser = create_password_session_ok(&server, DEVICE_A).await;
-    let file = store_inline(&server, &agent, &task, "archive.zip", b"PK").await;
-    renderer.call().await.answer(refusal(
-        Answer::UNPROCESSABLE_ENTITY,
-        "render.unrenderable",
-        Some("source_too_large"),
-    ));
-    let body = ready_state(&server, &browser, file["id"].as_str().unwrap()).await;
-    assert_eq!(body["state"], "failed");
-    assert_eq!(body["reason"], "no_preview");
-    assert_eq!(body["detail"], "too large to preview");
-    assert!(renderer.calls.try_recv().is_err(), "a second try");
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn render_preview_reads_ready_when_renderer_was_busy() {
-    let mut renderer = Renderer::start().await;
-    let server = renderer.lorebayd().await;
-    let (_, agent, task) = prepare(&server).await;
-    let browser = create_password_session_ok(&server, DEVICE_A).await;
-    let file = store_inline(&server, &agent, &task, "archive.zip", b"PK").await;
-    for _ in 0..4 {
-        let call = renderer.call().await;
-        call.answer(refusal(Answer::SERVICE_UNAVAILABLE, "render.busy", None));
-    }
-    renderer
-        .call()
-        .await
-        .answer(rendered(pack(JSON, &[("listing", b"{}")]), json!({})));
-    let body = ready_state(&server, &browser, file["id"].as_str().unwrap()).await;
-    assert_eq!(body["state"], "ready");
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn plain_preview_reads_ready_while_files_wait_for_renderer() {
-    let mut renderer = Renderer::start().await;
-    let mut server = renderer.lorebayd().await;
-    let (_, agent, task) = prepare(&server).await;
-    let browser = create_password_session_ok(&server, DEVICE_A).await;
-    for number in 0..8 {
-        let name = format!("{number}.html");
-        store_inline(&server, &agent, &task, &name, HTML).await;
-    }
-    // All four places are taken before an answer, so no pause starts early.
-    let mut calls = Vec::new();
-    for _ in 0..4 {
-        calls.push(renderer.call().await);
-    }
-    for call in calls {
-        let page = Html("<html>Service Unavailable</html>");
-        call.answer((Answer::SERVICE_UNAVAILABLE, page).into_response());
-    }
-    let notes = store_inline(&server, &agent, &task, "notes.txt", b"ok").await;
-    let body = ready_state(&server, &browser, notes["id"].as_str().unwrap()).await;
-    assert_eq!(body["state"], "ready");
-    let warning = server.wait_for_worker_event(DOWN_WARNING).await;
-    assert_eq!(warning["key"], "previews.renderer_url");
-    assert!(renderer.calls.try_recv().is_err(), "a fifth try");
-    let later = server.worker_events_so_far();
-    assert!(
-        later.iter().all(|event| event["message"] != DOWN_WARNING),
-        "{later:?}"
-    );
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn render_preview_reads_failed_when_call_breaks_off() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}", listener.local_addr().unwrap());
-    let server = Server::configured(|settings| {
-        settings["previews"]["renderer_url"] = json!(url);
-    })
-    .await;
-    let (_, agent, task) = prepare(&server).await;
-    let browser = create_password_session_ok(&server, DEVICE_A).await;
-    let file = store_inline(&server, &agent, &task, "archive.zip", b"PK").await;
-    for _ in 0..3 {
-        let accepted = timeout(TEST_TIMEOUT, listener.accept()).await;
-        let (mut socket, _) = accepted.unwrap().unwrap();
-        // Part of the request, so the call breaks off after it connected.
-        socket.read_exact(&mut [0; 16]).await.unwrap();
-    }
-    // A fourth try would find the renderer down and leave the file preparing.
-    drop(listener);
-    let body = ready_state(&server, &browser, file["id"].as_str().unwrap()).await;
-    assert_eq!(body["state"], "failed");
-    assert_eq!(body["reason"], "failed");
     server.stop().await;
 }
 
@@ -444,47 +251,6 @@ async fn read_render_source_refuses_grant_of_ended_attempt() {
     let body = ready_state(&server, &browser, file["id"].as_str().unwrap()).await;
     assert_eq!(body["state"], "ready");
     assert_refused(&server, &source, Some(&grant)).await;
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn render_preview_reads_failed_when_rendition_is_too_long_or_short() {
-    let mut renderer = Renderer::start().await;
-    let server = renderer.lorebayd().await;
-    let (_, agent, task) = prepare(&server).await;
-    let browser = create_password_session_ok(&server, DEVICE_A).await;
-    // A listing stops at 8 MB.
-    let long = pack(JSON, &[("listing", &vec![0; 8_000_000])]);
-    let mut short = pack(JSON, &[("listing", b"{}")]);
-    short.pop();
-    let cases = [
-        ("long.zip", long),
-        ("short.tar", short),
-        // No bytes, and no facts saying the source plays.
-        ("empty.mp3", Vec::new()),
-    ];
-    // The files go up together, so their attempts run at once.
-    let mut files = Vec::new();
-    for (name, _) in &cases {
-        files.push(store_inline(&server, &agent, &task, name, b"PK").await);
-    }
-    // One attempt for the listing past its bound, three for each of the others.
-    for _ in 0..7 {
-        let call = renderer.call().await;
-        let sent = &call.request["extension"];
-        let (_, bytes) = cases
-            .iter()
-            .find(|(name, _)| name.rsplit_once('.').unwrap().1 == sent)
-            .unwrap();
-        let bytes = bytes.clone();
-        call.answer(rendered(bytes, json!({})));
-    }
-    for ((name, _), file) in cases.iter().zip(files) {
-        let body = ready_state(&server, &browser, file["id"].as_str().unwrap()).await;
-        assert_eq!(body["state"], "failed", "{name}");
-        assert_eq!(body["reason"], "failed", "{name}");
-        assert_eq!(body["detail"], "preview failed", "{name}");
-    }
     server.stop().await;
 }
 

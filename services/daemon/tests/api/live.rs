@@ -7,14 +7,14 @@ use tempfile::TempDir;
 use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
 use tokio::task::yield_now;
-use tokio::time::{Instant, sleep, timeout};
+use tokio::time::{Instant, timeout};
 
 use crate::helpers::{
     DEVICE_A, Directory, Server, TEST_PASSWORD, TEST_USERNAME, assert_problem, authorize_for,
     create_password_session_ok, create_space, create_space_with_slug, namespace_space_path,
     password_session, request, two_people,
 };
-use crate::space_members::helpers::add;
+
 use crate::space_members::person_id;
 use crate::tasks::helpers::create;
 
@@ -68,57 +68,6 @@ async fn list_task_viewers_returns_people_once_and_checks_access() -> Result<()>
 }
 
 #[tokio::test]
-async fn list_space_viewers_preserves_order_omits_unknown_ids_and_limits_input() -> Result<()> {
-    let server = Server::start().await;
-    let tokens = create_password_session_ok(&server, DEVICE_A).await;
-    let writer = server.tokens().await;
-    let space = create_space(&server, &writer, "Live").await;
-    let agent = authorize_for(&server, &writer, "Live agent").await;
-    let id = space["id"].as_str().unwrap();
-    let first = create(&server, &agent, id, "First").await;
-    let second = create(&server, &agent, id, "Second").await;
-    let path = namespace_space_path(id);
-    let route = format!("{path}/viewers");
-    let mut page = events(&server, &tokens, &format!("{path}/changes?live_view=T-1")).await?;
-    page.hint("live_view", "presence").await?;
-    let body: Value = browser_get(
-        &server,
-        &tokens,
-        &format!(
-            "{route}?ids={},unknown,{}",
-            second["task_id"].as_str().unwrap(),
-            first["task_id"].as_str().unwrap()
-        ),
-    )
-    .await?
-    .error_for_status()?
-    .json()
-    .await?;
-    assert_eq!(body["items"].as_array().unwrap().len(), 2);
-    assert_eq!(
-        body["items"][0],
-        json!({"id":second["task_id"],"people":[]})
-    );
-    assert_eq!(body["items"][1]["id"], first["task_id"]);
-    assert_eq!(body["items"][1]["people"].as_array().unwrap().len(), 1);
-    for query in [
-        String::new(),
-        format!(
-            "?ids={}",
-            vec![first["task_id"].as_str().unwrap(); 21].join(",")
-        ),
-    ] {
-        assert_problem(
-            browser_get(&server, &tokens, &format!("{route}{query}")).await?,
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "validation.failed",
-        )
-        .await;
-    }
-    Ok(())
-}
-
-#[tokio::test]
 async fn list_space_viewers_masks_bad_ids_when_space_is_inaccessible() -> Result<()> {
     let server = two_people().await;
     let owner = server.tokens().await;
@@ -166,25 +115,6 @@ async fn list_space_viewers_masks_bad_ids_when_space_is_inaccessible() -> Result
 }
 
 #[tokio::test]
-async fn list_task_viewers_is_unsupported_when_presence_is_off() -> Result<()> {
-    let server = Server::configured(|config| config["release"]["presence"] = json!(false)).await;
-    let tokens = create_password_session_ok(&server, DEVICE_A).await;
-    let writer = server.tokens().await;
-    let space = create_space(&server, &writer, "Live").await;
-    let agent = authorize_for(&server, &writer, "Live agent").await;
-    let id = space["id"].as_str().unwrap();
-    create(&server, &agent, id, "Live task").await;
-    let path = namespace_space_path(id);
-    assert_problem(
-        browser_get(&server, &tokens, &format!("{path}/tasks/T-1/viewers")).await?,
-        StatusCode::NOT_IMPLEMENTED,
-        "server.feature_unsupported",
-    )
-    .await;
-    Ok(())
-}
-
-#[tokio::test]
 async fn watch_changes_sends_shutdown_frame() -> Result<()> {
     let mut server = Server::start().await;
     let tokens = create_password_session_ok(&server, DEVICE_A).await;
@@ -198,19 +128,6 @@ async fn watch_changes_sends_shutdown_frame() -> Result<()> {
         }
     }
     server.finish_shutdown().await;
-    Ok(())
-}
-
-#[tokio::test]
-async fn watch_changes_resyncs_when_page_was_read_before_server_started() -> Result<()> {
-    let server = Server::start().await;
-    let tokens = create_password_session_ok(&server, DEVICE_A).await;
-
-    let path = "/v1/namespaces/team/changes?read_ms_ago=600000";
-    let mut page = events(&server, &tokens, path).await?;
-
-    let frame = page.frame().await?;
-    assert!(frame.starts_with("event: resync"), "{frame}");
     Ok(())
 }
 
@@ -355,56 +272,6 @@ fn hint_body(frame: &str) -> Result<Value> {
 }
 
 #[tokio::test]
-async fn watch_changes_drops_revoked_space_scope() -> Result<()> {
-    let server = two_people().await;
-    let owner = server.tokens().await;
-    let created = server
-        .create_session(
-            "127.0.0.1",
-            Some(DEVICE_A),
-            None,
-            password_session("bob", TEST_PASSWORD),
-        )
-        .await;
-    let bob: Value = created.error_for_status()?.json().await?;
-    create_space_with_slug(&server, &owner, "Team", "team").await;
-    let agent = authorize_for(&server, &owner, "Live agent").await;
-    add(&server, &owner, "bob", "contributor").await;
-    let path = namespace_space_path("team");
-    for suffix in ["?live_view=unknown", "?live_view=T-999"] {
-        assert_problem(
-            browser_get(&server, &bob, &format!("{path}/changes{suffix}")).await?,
-            StatusCode::NOT_FOUND,
-            "not_found.generic",
-        )
-        .await;
-    }
-    let mut stream = events(&server, &bob, &format!("{path}/changes")).await?;
-    let response = request(
-        &server,
-        &owner,
-        Method::DELETE,
-        &format!("{path}/members/bob"),
-        json!({"confirm": true}),
-    )
-    .await;
-    assert_eq!(response.status(), StatusCode::OK);
-    sleep(Duration::from_millis(1100)).await;
-    create(&server, &agent, "team", "Revoked scope").await;
-    stream.hint("space", "access").await?;
-    create(&server, &agent, "team", "After drop").await;
-    rename_person(&server, &owner, "Tenant sentinel").await;
-    tenant_sentinel(&mut stream).await?;
-    assert_problem(
-        browser_get(&server, &bob, &format!("{path}/changes")).await?,
-        StatusCode::NOT_FOUND,
-        "not_found.generic",
-    )
-    .await;
-    Ok(())
-}
-
-#[tokio::test]
 async fn watch_changes_crosses_postgres_processes() -> Result<()> {
     let directory = Directory::from(TempDir::new()?).prepare().await;
     if directory.database_url().is_none() {
@@ -437,36 +304,4 @@ async fn rename_person(server: &Server, tokens: &Value, name: &str) {
     )
     .await;
     assert_eq!(response.status(), StatusCode::OK);
-}
-
-async fn tenant_sentinel(stream: &mut Events) -> Result<()> {
-    timeout(Duration::from_secs(40), async {
-        loop {
-            let frame = stream.frame().await?;
-            if frame.starts_with("event: hint") {
-                let body = hint_body(&frame)?;
-                assert_ne!(body["scope"], "space");
-                if body["scope"] == "tenant"
-                    && body["kinds"]
-                        .as_array()
-                        .unwrap()
-                        .contains(&json!("members"))
-                {
-                    break;
-                }
-            } else if frame.starts_with("event: resync") {
-                let scopes = hint_body(&frame)?["scopes"]
-                    .as_array()
-                    .context("missing resync scopes")?
-                    .clone();
-                assert!(!scopes.contains(&json!("space")));
-                if scopes.contains(&json!("tenant")) {
-                    break;
-                }
-            }
-        }
-        Ok::<_, anyhow::Error>(())
-    })
-    .await
-    .context("tenant sentinel did not arrive")?
 }

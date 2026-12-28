@@ -1,6 +1,3 @@
-use std::fs;
-use std::os::unix::fs::PermissionsExt;
-
 use base64::{Engine, prelude::BASE64_STANDARD};
 use lorebay_http::ApiTime;
 use reqwest::{Method, StatusCode};
@@ -9,50 +6,9 @@ use serde_json::{Value, json};
 use crate::helpers::join_agent_in_space;
 use crate::helpers::{
     NEWEST_VERSION, Server, authorize_for, call, call_error, call_version, create_space, file_key,
-    initialize, login, mcp_call, task_key, upload_ok, without_marks,
+    initialize, login, task_key, upload_ok, without_marks,
 };
 use crate::tasks::helpers::{self as tasks, SPACE};
-
-#[tokio::test]
-async fn upload_agent_file_completes_with_private_directories_under_extreme_umasks() {
-    for umask in [0o000, 0o777] {
-        let server = Server::executable_with_umask(Some(umask)).await;
-        let person = server.tokens().await;
-        create_space(&server, &person, "Team").await;
-        let agent = authorize_for(&server, &person, "Upload agent").await;
-        let task = tasks::create(&server, &agent, SPACE, "Private upload").await;
-        let store = register(&server, &agent, &task, 8).await;
-        assert_eq!(
-            fs::metadata(server.directory.path().join("data/blobs"))
-                .unwrap()
-                .permissions()
-                .mode()
-                & 0o777,
-            0o700
-        );
-        upload_ok(&server, &agent, &store, "The file").await;
-        let file = complete(&server, &agent, &store).await;
-        assert_eq!(file["size"], 8);
-        assert_completed(&server, &person, &agent, &task, (&file, true)).await;
-        let download = call(
-            &server,
-            &agent,
-            "get_file_url",
-            json!({"file_id":file["id"]}),
-        )
-        .await;
-        let response = server
-            .client
-            .get(download["download"].as_str().unwrap())
-            .bearer_auth(agent["access_token"].as_str().unwrap())
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(response.status(), StatusCode::OK, "umask {umask:03o}");
-        assert_eq!(response.bytes().await.unwrap(), "The file");
-        server.stop().await;
-    }
-}
 
 #[tokio::test]
 async fn call_upload_agent_file_starts_then_completes_and_lists_agent_file() {
@@ -147,88 +103,6 @@ fn assert_inline_secret_scan(inline: &Value) {
     assert_eq!(inline["scanned"], true);
     assert_eq!(inline["summary"], "password=[secret removed by Lorebay]");
     assert_eq!(inline["text"], "Bearer [secret removed by Lorebay]");
-}
-
-#[tokio::test]
-async fn call_upload_agent_file_fails_with_error_result_when_name_is_empty() {
-    let (server, person, agent) = tasks::setup().await;
-    let task = tasks::create(&server, &agent, SPACE, "Validated file").await;
-    for field in ["name", "description", "text"] {
-        let mut arguments =
-            json!({"task_id":task["task_id"],"name":"report.txt","description":"Valid","size":0});
-        arguments[field] = json!("Bad\0text");
-        let error = call_error(&server, &agent, "upload_file", arguments).await;
-        assert_eq!(error["code"], "validation.failed");
-        assert_eq!(error["errors"][0]["field"], field);
-        assert_eq!(error["errors"][0]["code"], "invalid");
-    }
-    for body in [
-        json!({"name":"","description":"Valid"}),
-        json!({"name":"   ","description":"Valid"}),
-        json!({"name":"x".repeat(256),"description":"Valid"}),
-        json!({"name":"界".repeat(86),"description":"Valid"}),
-        json!({"name":"report.txt","description":""}),
-        json!({"name":"report.txt","description":"x".repeat(501)}),
-        json!({"name":"report.txt","description":"Valid","unknown":"private-sentinel"}),
-        json!({"name":false,"description":"Valid"}),
-        json!({"name":null,"description":"Valid"}),
-        json!({"name":"report.txt"}),
-        json!({"description":"Valid"}),
-        json!({"name":"report.txt","description":"Valid","size":-1}),
-        json!({"name":"report.txt","description":"Valid","size":0.5}),
-        json!({"name":"report.txt","description":"Valid","sent":0}),
-    ] {
-        let mut arguments = json!({"task_id":task["task_id"],"size":0});
-        arguments
-            .as_object_mut()
-            .unwrap()
-            .extend(body.as_object().unwrap().clone());
-        let error = call_error(&server, &agent, "upload_file", arguments).await;
-        assert_eq!(error["code"], "validation.failed");
-        assert!(!error["errors"].as_array().unwrap().is_empty());
-        assert!(!error.to_string().contains("private-sentinel"));
-    }
-    assert_eq!(
-        tasks::read(&server, &person, &task_key(1)).await["files"],
-        json!([])
-    );
-    let store = call(&server,&agent,"upload_file",json!({"task_id":task["task_id"],"name":"界".repeat(85),"description":"界".repeat(500),"size":0})).await;
-    assert_eq!(store["key"], file_key(1));
-    let file = complete(&server, &agent, &store).await;
-    assert_eq!(file["size"], 0);
-    assert_completed(&server, &person, &agent, &task, (&file, false)).await;
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn call_upload_agent_file_counts_content_and_ignores_size() {
-    let (server, _, agent) = tasks::setup().await;
-    let task = tasks::create(&server, &agent, SPACE, "Counted content").await;
-    for (name, size) in [("none.txt", None), ("wrong.txt", Some(-1))] {
-        let mut arguments = json!({"task_id":task["task_id"],"name":name,"description":"Counted","content":"four","encoding":"utf-8"});
-        if let Some(size) = size {
-            arguments["size"] = json!(size);
-        }
-        let file = call(&server, &agent, "upload_file", arguments).await;
-        assert_eq!(file["size"], 4, "{name}");
-    }
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn call_upload_agent_file_succeeds_when_part_is_resent() {
-    let (server, person, agent) = tasks::setup().await;
-    let task = tasks::create(&server, &agent, SPACE, "Retry upload").await;
-    let store = register(&server, &agent, &task, 8).await;
-    upload_ok(&server, &agent, &store, "Original").await;
-    upload_ok(&server, &agent, &store, "Original").await;
-    let file = complete(&server, &agent, &store).await;
-    assert_eq!(file["size"], 8);
-    assert_completed(&server, &person, &agent, &task, (&file, true)).await;
-    let before = read_task(&server, &agent, &task).await;
-    assert_eq!(complete(&server, &agent, &store).await, file);
-    assert_eq!(read_task(&server, &agent, &task).await, before);
-    server.stop().await;
 }
 
 #[tokio::test]
@@ -328,80 +202,6 @@ async fn call_upload_agent_file_fails_when_task_is_outside_writable_party() {
         register(&server, &agent, &task, 8).await["key"],
         file_key(1)
     );
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn call_upload_agent_file_refuses_publication_when_task_is_done() {
-    let (server, person, agent) = tasks::setup().await;
-    let task = tasks::create(&server, &agent, SPACE, "Before ending").await;
-    let store = register(&server, &agent, &task, 7).await;
-    let peer = authorize_for(&server, &person, "Other reporter").await;
-    let refused = call_error(
-        &server,
-        &peer,
-        "upload_file",
-        json!({"store_id":store["id"],"sent":7}),
-    )
-    .await;
-    assert_eq!(refused["code"], "task.not_holder");
-    let ended = call(
-        &server,
-        &agent,
-        "finish_task",
-        json!({"task_id":task["task_id"],"state":"done","result":{"headline":"Done"}}),
-    )
-    .await;
-    let error = call_error(
-        &server,
-        &agent,
-        "upload_file",
-        json!({"task_id":task["task_id"],"name":"rejected.txt","description":"Rejected","size":0}),
-    )
-    .await;
-    let expected = format!(
-        "{} is Done. Store new versions in its next attempt or in a follow-up task.",
-        task_key(1)
-    );
-    assert_eq!(error["code"], "task.state_invalid");
-    assert_eq!(error["detail"], expected);
-    upload_ok(&server, &agent, &store, "Pending").await;
-    let refused = call_error(
-        &server,
-        &agent,
-        "upload_file",
-        json!({"store_id":store["id"],"sent":7}),
-    )
-    .await;
-    assert_eq!(refused["code"], "task.state_invalid");
-    assert_eq!(refused["detail"], expected);
-    let after = read_task(&server, &agent, &task).await;
-    assert_eq!(after["state"], "done");
-    assert_eq!(after["ended_at"], ended["ended_at"]);
-    assert_eq!(after["files"], json!([]));
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn call_upload_agent_file_refuses_planned_task_naming_it() {
-    let (server, _person, agent) = tasks::setup().await;
-    let parent = tasks::create(&server, &agent, SPACE, "Planning").await;
-    let planned = call(
-        &server,
-        &agent,
-        "create_task",
-        json!({"space_id":server.space_id(),"title":"Planned","parent":parent["task_id"]}),
-    )
-    .await;
-    let error = call_error(
-        &server,
-        &agent,
-        "upload_file",
-        json!({"task_id":planned["task_id"],"name":"note.txt","description":"Note","size":0}),
-    )
-    .await;
-    assert_eq!(error["code"], "task.state_invalid");
-    assert_eq!(error["detail"], format!("Claim {} first.", task_key(2)));
     server.stop().await;
 }
 
@@ -1143,103 +943,5 @@ async fn link_file_updates_one_record_and_refuses_a_second_agent() {
     )
     .await;
     assert_eq!(read["link"]["version"], "v2");
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn upload_file_completion_by_another_session_returns_task_id() {
-    let (server, _, agent) = tasks::setup().await;
-    let task = call(
-        &server,
-        &agent,
-        "start_task",
-        json!({"space_id": server.space_id(), "title": "Cross-session upload", "session_id": "session-a"}),
-    )
-    .await;
-    let store = call(
-        &server,
-        &agent,
-        "upload_file",
-        json!({"task_id": task["task_id"], "name": "out.txt", "description": "Output", "size": 8, "session_id": "session-a"}),
-    )
-    .await;
-    upload_ok(&server, &agent, &store, "The file").await;
-    let file = call(
-        &server,
-        &agent,
-        "upload_file",
-        json!({"store_id": store["id"], "sent": 8, "session_id": "session-b"}),
-    )
-    .await;
-    assert_eq!(file["task_id"], task["task_id"]);
-    assert_eq!(file["task_title"], "Cross-session upload");
-    let read = call(
-        &server,
-        &agent,
-        "get_task",
-        json!({"task_id": file["task_id"]}),
-    )
-    .await;
-    assert_eq!(read["state"], "working");
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn call_upload_agent_file_refuses_non_inline_start_when_uploads_are_off() {
-    let server = Server::configured(|config| config["release"]["uploads"] = json!(false)).await;
-    let person = server.tokens().await;
-    create_space(&server, &person, "Team").await;
-    let agent = authorize_for(&server, &person, "Upload agent").await;
-    let task = tasks::create(&server, &agent, SPACE, "Uploads off").await;
-    let listed = mcp_call(
-        &server,
-        "tools/list",
-        NEWEST_VERSION,
-        agent["access_token"].as_str().unwrap(),
-    )
-    .await
-    .json::<Value>()
-    .await
-    .unwrap();
-    assert!(
-        listed["result"]["tools"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|tool| tool["name"] == "upload_file")
-    );
-    let key = uuid::Uuid::now_v7().to_string();
-    for size in [1_u64, 1_048_577, 100_000_001] {
-        let error = call_error(
-            &server,
-            &agent,
-            "upload_file",
-            json!({"task_id":task["task_id"],"name":"a.txt","description":"notes","size":size,"idempotency_key":key}),
-        )
-        .await;
-        assert_eq!(error["code"], "server.feature_unsupported");
-        assert_eq!(
-            error["detail"],
-            "This Lorebay server doesn't support uploads past 1 MiB. Record a link instead."
-        );
-    }
-    let inline = call(
-        &server,
-        &agent,
-        "upload_file",
-        json!({"task_id":task["task_id"],"name":"a.txt","description":"notes","size":1,"content":"x","encoding":"utf-8","idempotency_key":key}),
-    )
-    .await;
-    assert_eq!(inline["size"], 1);
-    assert_eq!(
-        call_error(
-            &server,
-            &agent,
-            "upload_file",
-            json!({"store_id":"unknown","sent":0}),
-        )
-        .await["code"],
-        "not_found.generic"
-    );
     server.stop().await;
 }

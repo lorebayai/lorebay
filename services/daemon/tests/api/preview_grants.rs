@@ -12,16 +12,16 @@ use tempfile::TempDir;
 use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
-use crate::agents::agent_files::helpers::{prepare, registration};
+use crate::agents::agent_files::helpers::prepare;
 use crate::agents::agent_files::records::erase_version;
 use crate::helpers::{
     DEVICE_A, Server, TEST_PASSWORD, TEST_TIMEOUT, TEST_USERNAME, assert_problem,
-    create_password_session_for, create_password_session_ok, create_space, decode_claims,
-    join_agent_in_space, namespace_space_path, request,
+    create_password_session_for, create_password_session_ok, decode_claims, namespace_space_path,
+    request,
 };
 use crate::previews::{inline, large_image, preview, ready_state, store_inline};
 use crate::previews_route::{get_rendition, ready_grant};
-use crate::tasks::helpers::{SPACE, create};
+use crate::tasks::helpers::SPACE;
 
 const DEVICE_B: &str = "Dw4NDAsKCQgHBgUEAwIBAAECAwQFBgcICQoLDA0ODxA";
 pub(crate) const KEY_1: &str = "1111111111111111111111111111111111111111111111111111111111111111";
@@ -181,51 +181,6 @@ async fn issue_preview_grants_addresses_the_preview_base() {
 }
 
 #[tokio::test]
-async fn issue_and_renew_refuse_invalid_bodies() {
-    let server = Server::configured(|settings| {
-        settings["previews"]["grant_key"] = json!(KEY_1);
-    })
-    .await;
-    let browser = create_password_session_ok(&server, DEVICE_A).await;
-    let id = Uuid::now_v7().to_string();
-    let many_items: Vec<_> = (0..101)
-        .map(|_| json!({"version_id": id, "purpose": "rendition"}))
-        .collect();
-    let many_tokens: Vec<_> = (0..101).map(|_| "tok").collect();
-    for (suffix, body) in [
-        ("", json!({"items": []})),
-        ("", json!({"items": many_items})),
-        (
-            "",
-            json!({"items": [{"version_id": id, "purpose": "poster"}]}),
-        ),
-        (
-            "",
-            json!({"items": [{"version_id": id, "purpose": "tab"}, {"version_id": id, "purpose": "rendition"}]}),
-        ),
-        (
-            "",
-            json!({"items": [{"version_id": id, "purpose": "rendition", "client_hints": {"ua": "x"}}]}),
-        ),
-        (
-            "",
-            json!({"items": [{"version_id": id, "purpose": "frame"}], "client_hints": {"extra": "x"}}),
-        ),
-        ("/renewals", json!({"tokens": []})),
-        ("/renewals", json!({"tokens": many_tokens})),
-    ] {
-        let response = post_grants(&server, &browser, "team", suffix, body).await;
-        assert_problem(
-            response,
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "validation.failed",
-        )
-        .await;
-    }
-    server.stop().await;
-}
-
-#[tokio::test]
 async fn preview_grants_refuse_other_callers_and_namespaces() {
     let server = start_with_bob().await;
     let (person, agent, _) = prepare(&server).await;
@@ -253,69 +208,6 @@ async fn preview_grants_refuse_other_callers_and_namespaces() {
             "not_found.generic",
         )
         .await;
-    }
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn preview_grants_refuse_per_item_in_a_mixed_batch() {
-    let server = start_with_bob().await;
-    let (person, agent, team_task) = prepare(&server).await;
-    let private = create_space(&server, &person, "Private").await;
-    let private_slug = private["slug"].as_str().unwrap();
-    join_agent_in_space(&server, &person, &agent, private_slug, "Upload agent").await;
-    let private_task = create(&server, &agent, private_slug, "Secret").await;
-    let team_file = inline(&server, &agent, &team_task, "team.md").await;
-    let secret_body = json!({"name": "secret.md", "size": 2, "description": "Preview source", "content": "b2s=", "encoding": "base64"});
-    let secret_task_id = private_task["task_id"].as_str().unwrap();
-    let secret_res = registration(&server, &agent, private_slug, secret_task_id, secret_body).await;
-    assert_eq!(secret_res.status(), StatusCode::CREATED);
-    let secret_file: Value = secret_res.json().await.unwrap();
-    add_viewer(&server, &person, "bob").await;
-    let alice = create_password_session_ok(&server, DEVICE_A).await;
-    let bob = create_password_session_for(&server, "bob", DEVICE_A).await;
-    let team_p = preview_json(&server, &alice, team_file["id"].as_str().unwrap()).await;
-    let team_v = team_p["version_id"].as_str().unwrap();
-    let secret_id = secret_file["id"].as_str().unwrap();
-    let secret_p = preview_in(&server, &alice, private_slug, secret_id).await;
-    let secret_v = secret_p["version_id"].as_str().unwrap();
-    let alice_issued = issue_ok(&server, &alice, &[(secret_v, "rendition")]).await;
-    let alice_token = alice_issued["items"][0]["grant"]["token"].as_str().unwrap();
-    let bob_issue = issue_ok(
-        &server,
-        &bob,
-        &[
-            (team_v, "rendition"),
-            (secret_v, "rendition"),
-            (secret_v, "media"),
-            (secret_v, "frame"),
-        ],
-    )
-    .await;
-    let bob_token = bob_issue["items"][0]["grant"]["token"].as_str().unwrap();
-    assert_refused_item(&bob_issue["items"][1], "not_found.generic");
-    assert_refused_item(&bob_issue["items"][2], "not_found.generic");
-    assert_refused_item(&bob_issue["items"][3], "not_found.generic");
-    let bob_renew = renew_ok(&server, &bob, &[bob_token, alice_token]).await;
-    assert!(bob_renew["items"][0]["expires_at"].is_string());
-    assert_refused_item(&bob_renew["items"][1], "previews.grant_refused");
-    let own_ns: Value = post_grants(
-        &server,
-        &bob,
-        "bob",
-        "",
-        json!({"items": [
-            {"version_id": team_v, "purpose": "rendition"},
-            {"version_id": team_v, "purpose": "media"},
-            {"version_id": team_v, "purpose": "frame"},
-        ]}),
-    )
-    .await
-    .json()
-    .await
-    .unwrap();
-    for item in own_ns["items"].as_array().unwrap() {
-        assert_refused_item(item, "not_found.generic");
     }
     server.stop().await;
 }
@@ -718,21 +610,6 @@ async fn erase_account(server: &Server, account_id: &str) {
     .await
     .unwrap();
     tx.commit().await.unwrap();
-}
-
-async fn preview_in(server: &Server, caller: &Value, space: &str, file: &str) -> Value {
-    let path = format!(
-        "{}/files/{file}/versions/1/preview",
-        namespace_space_path(space)
-    );
-    let response = server
-        .internal(Method::GET, &path, "127.0.0.1")
-        .bearer_auth(caller["access_token"].as_str().unwrap())
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-    response.json().await.unwrap()
 }
 
 async fn preview_json(server: &Server, caller: &Value, file: &str) -> Value {

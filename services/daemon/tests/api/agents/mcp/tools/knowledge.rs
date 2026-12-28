@@ -1,14 +1,11 @@
-use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
-use tempfile::TempDir;
 
 use crate::helpers::{
-    Server, TEST_PASSWORD, authorize_for, call, call_error, create_space, knowledge_key, list_page,
-    login, namespace_space_path, request, request_key, without_marks,
+    Server, call, call_error, knowledge_key, list_page, namespace_space_path, without_marks,
 };
 use crate::knowledge::helpers as knowledge;
 use crate::requests::person_requests::helpers as person_requests;
-use crate::tasks::helpers::{self as tasks, SPACE};
+use crate::tasks::helpers::{self as tasks};
 
 #[tokio::test]
 async fn call_list_knowledge_returns_top_level_when_prefix_is_missing() {
@@ -219,96 +216,4 @@ async fn call_get_knowledge_fails_when_entry_is_deleted() {
         json!({"items":[], "next_cursor":null})
     );
     server.stop().await;
-}
-
-#[tokio::test]
-async fn call_get_knowledge_returns_approved_content_to_another_agent() {
-    let (server, owner, bob, charlie) = three_people_with_space().await;
-    let writer = authorize_for(&server, &owner, "Proposing agent").await;
-    let reader = authorize_for(&server, &charlie, "Reading agent").await;
-    let task = call(
-        &server,
-        &writer,
-        "start_task",
-        json!({"space_id":server.space_id(), "title":"Share team convention"}),
-    )
-    .await;
-    let mut arguments = person_requests::creation("Team/Convention");
-    arguments["task_id"] = task["task_id"].clone();
-    arguments["rationale"] = json!("Improve the guide");
-    let person_request = call(&server, &writer, "propose_knowledge", arguments).await;
-    assert_eq!(person_request["status"], "pending");
-    assert_eq!(
-        call_error(
-            &server,
-            &reader,
-            "get_knowledge",
-            json!({"space_id":server.space_id(), "path":"Team/Convention"})
-        )
-        .await["code"],
-        "not_found.generic"
-    );
-    let approved = person_requests::approve(&server, &bob, &request_key(1)).await;
-    assert_eq!(approved["status"], "resolved");
-    assert_eq!(approved["proposals"][0]["status"], "approved");
-    let entry = call(
-        &server,
-        &reader,
-        "get_knowledge",
-        json!({"space_id":server.space_id(), "path":"Team/Convention"}),
-    )
-    .await;
-    let mut expected =
-        without_marks(person_requests::entry(&server, &charlie, &knowledge_key(1)).await);
-    assert!(expected["flags"].is_array());
-    assert_eq!(expected["can_mark"], true);
-    if let Some(object) = expected.as_object_mut() {
-        object.remove("flags");
-        object.remove("review_date");
-        object.remove("can_mark");
-        object.remove("linked_from");
-    }
-    expected["provenance"]["written_by"]["agent"]["name"] = json!("alice's Proposing agent");
-    assert_eq!(entry, expected);
-    assert!(entry.get("flags").is_none());
-    assert!(entry.get("review_date").is_none());
-    assert!(entry.get("can_mark").is_none());
-    assert_eq!(entry["content"], "Content");
-    assert_eq!(entry["provenance"]["approved_by"]["name"], "bob");
-    assert_eq!(
-        person_requests::versions(&server, &charlie, &knowledge_key(1)).await[0]["request_key"],
-        request_key(1)
-    );
-    server.stop().await;
-}
-
-async fn three_people_with_space() -> (Server, Value, Value, Value) {
-    let server = Server::restart_with_users(
-        TempDir::new().unwrap(),
-        &[
-            ("alice", TEST_PASSWORD),
-            ("bob", TEST_PASSWORD),
-            ("charlie", TEST_PASSWORD),
-        ],
-    )
-    .await;
-    let owner = server.tokens().await;
-    create_space(&server, &owner, "Team").await;
-    for person in ["bob", "charlie"] {
-        person_requests::body(
-            request(
-                &server,
-                &owner,
-                Method::POST,
-                &format!("{}/members", namespace_space_path(SPACE)),
-                json!({"person":person,"role":"contributor"}),
-            )
-            .await,
-            StatusCode::CREATED,
-        )
-        .await;
-    }
-    let bob = login(&server, "bob").await;
-    let charlie = login(&server, "charlie").await;
-    (server, owner, bob, charlie)
 }

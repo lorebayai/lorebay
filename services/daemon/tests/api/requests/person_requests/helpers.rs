@@ -12,8 +12,6 @@ use crate::helpers::{
     request_key, two_people,
 };
 
-pub const BODY_LIMIT: usize = 1024 * 1024;
-
 /// Sam and Juno, and Dana's agent Harbor holding a task in their space.
 pub async fn setup_team() -> (Server, Value, Value, Value, Value) {
     let server = two_people().await;
@@ -199,18 +197,6 @@ pub async fn submit_from_task(server: &Server, agent: &Value, task: &Value) -> V
         StatusCode::CREATED,
     )
     .await
-}
-
-pub async fn raw(server: &Server, caller: &Value, path: &str, body: String) -> Response {
-    server
-        .client
-        .post(format!("{}{path}", server.api_base()))
-        .bearer_auth(caller["access_token"].as_str().unwrap())
-        .header("content-type", "application/json")
-        .body(body)
-        .send()
-        .await
-        .unwrap()
 }
 
 pub async fn submit_deleted_targets(server: &Server, owner: &Value, agent: &Value, task: &Value) {

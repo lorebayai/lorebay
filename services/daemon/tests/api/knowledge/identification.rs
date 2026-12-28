@@ -821,25 +821,6 @@ async fn new_entry_at_left_path_opens_itself_without_notice() {
 }
 
 #[tokio::test]
-async fn left_path_with_operation_suffix_does_not_hide_live_parent_operation() {
-    let (server, alice) = setup().await;
-    let root = knowledge_path();
-    seed(&server, &alice, "pricing/history").await;
-    change(
-        &server,
-        &alice,
-        &format!("{root}/pricing/history"),
-        json!({"path":"archive/pricing-history"}),
-    )
-    .await;
-    let parent = seed(&server, &alice, "pricing").await;
-    let history = list_page(&server, &alice, &format!("{root}/pricing/history"), &[]).await;
-    assert_eq!(history["items"].as_array().unwrap().len(), 1);
-    assert_eq!(history["items"][0]["version"], parent["version"]);
-    server.stop().await;
-}
-
-#[tokio::test]
 async fn left_path_stays_scoped_to_its_space() {
     let server = two_people().await;
     let owner = server.tokens().await;

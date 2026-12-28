@@ -9,8 +9,7 @@ use serde_json::{Value, json};
 pub use addresses::*;
 pub use database::{
     Directory, backdate_device_last_signed_in, demote_space_owners, grant_org_admin, grant_reach,
-    inject_legacy_personal_context_text, observe_postgres_event_log, pause_postgres_event_log,
-    promote_person_admin, sqlite_database, wait_for_postgres_locks,
+    inject_legacy_personal_context_text, promote_person_admin,
 };
 pub use files::*;
 pub use fixtures::{password_hash, write_users};

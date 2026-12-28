@@ -3,6 +3,7 @@ use std::fs;
 use std::net::{SocketAddr, TcpListener};
 use std::ops::Deref;
 use std::os::unix::fs::DirBuilderExt;
+
 use std::path::Path;
 use std::thread;
 
@@ -10,18 +11,16 @@ use anyhow::{Result, ensure};
 use chrono::{TimeDelta, Utc};
 use lorebay_testkit::DbBackend;
 use lorebay_testkit::database::{PostgresDatabase, PostgresTemplate, SqliteTemplate, postgres};
-use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, Query};
+use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
 use sea_orm::{ConnectOptions, ConnectionTrait, Database, DatabaseConnection};
 use serde_json::{Value, json};
 use tempfile::{TempDir, tempdir};
 use tokio::process::Command;
 use tokio::runtime::Builder;
-use tokio::sync::{RwLock, RwLockReadGuard, RwLockWriteGuard};
-use tokio::task::yield_now;
 use tokio::time::timeout;
 use uuid::Uuid;
 
-use super::{STARTUP_TIMEOUT, Server, TEST_TIMEOUT, list_page, namespace_path};
+use super::{STARTUP_TIMEOUT, Server, list_page, namespace_path};
 
 pub async fn grant_org_admin(server: &Server, person: &Value, username: &str) {
     let people = list_page(server, person, &namespace_path("/people"), &[]).await;
@@ -267,44 +266,6 @@ async fn connect_postgres(url: &str) -> DatabaseConnection {
     Database::connect(options)
         .await
         .expect("the scenario's database accepts connections")
-}
-
-static EVENT_LOG_VISIBILITY: RwLock<()> = RwLock::const_new(());
-
-/// Lets event log consumers see commits while no Postgres test holds an old transaction open.
-pub async fn observe_postgres_event_log() -> RwLockReadGuard<'static, ()> {
-    EVENT_LOG_VISIBILITY.read().await
-}
-
-/// Blocks event log readers while this test keeps a Postgres transaction open in the shared cluster.
-pub async fn pause_postgres_event_log() -> RwLockWriteGuard<'static, ()> {
-    EVENT_LOG_VISIBILITY.write().await
-}
-
-pub async fn wait_for_postgres_locks(database: &DatabaseConnection, expected: usize) {
-    timeout(TEST_TIMEOUT, async {
-        loop {
-            let waiting = database
-                .query_all(
-                    Query::select()
-                        .column(Alias::new("pid"))
-                        .from(Alias::new("pg_stat_activity"))
-                        .and_where(
-                            Expr::col(Alias::new("datname"))
-                                .eq(Func::cust(Alias::new("current_database"))),
-                        )
-                        .and_where(Expr::col(Alias::new("wait_event_type")).eq("Lock")),
-                )
-                .await
-                .unwrap();
-            if waiting.len() == expected {
-                break;
-            }
-            yield_now().await;
-        }
-    })
-    .await
-    .unwrap();
 }
 
 pub async fn inject_legacy_personal_context_text(server: &Server, person_id: &str, text: &str) {

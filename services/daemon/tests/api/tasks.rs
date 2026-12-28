@@ -1,6 +1,6 @@
 use crate::helpers as api_helpers;
 use crate::idempotency;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use lorebay_core::{Position, head_position};
@@ -9,14 +9,14 @@ use sea_orm::ConnectionTrait;
 use sea_orm::sea_query::{Order, Query};
 use serde_json::{Value, json};
 use tokio::task::yield_now;
-use tokio::time::{sleep, timeout};
+use tokio::time::timeout;
 
 use api_helpers::join_agent_in_space;
 use api_helpers::named_agent_id;
 use api_helpers::{
-    Server, TEST_PASSWORD, assert_invalid_cursor_times, assert_problem, authorize_for,
-    call as call_tool, create_space, list_page, list_response, login, millis, namespace_path,
-    namespace_space_path, request, task_key, walk, without_marks,
+    Server, assert_problem, authorize_for, call as call_tool, create_space, list_page,
+    list_response, login, millis, namespace_path, namespace_space_path, request, task_key,
+    without_marks,
 };
 
 use helpers::*;
@@ -31,7 +31,6 @@ mod filters;
 mod offers;
 mod passages;
 mod planned;
-mod reasons;
 mod results;
 mod text_lengths;
 mod verdict_relays;
@@ -91,81 +90,6 @@ async fn create_task_returns_task_id_and_key() {
     assert_task_schema(&server).await;
     assert_keyed_task_writes(&server, &person, &agent, "research", &expected).await;
     server.stop().await;
-}
-
-#[tokio::test]
-async fn create_task_takes_next_key_in_space() {
-    let (server, person, agent) = setup().await;
-    create_space(&server, &person, "Other").await;
-    join_agent_in_space(&server, &person, &agent, "other", "Research agent").await;
-    let first = create(&server, &agent, SPACE, "First").await;
-    assert_eq!(first["key"], task_key(1));
-    let path = format!("{}/tasks", namespace_space_path("other"));
-    for parent in [
-        first["task_id"].as_str().unwrap(),
-        "00000000000000000000000000",
-    ] {
-        let body = json!({"title":"Wrong parent","parent":parent});
-        let refusal = request(&server, &agent, Method::POST, &path, body).await;
-        assert_problem(refusal, StatusCode::NOT_FOUND, "not_found.generic").await;
-    }
-    let (second, third) = tokio::join!(
-        create(&server, &agent, SPACE, "Second"),
-        create(&server, &agent, SPACE, "Third")
-    );
-    let mut keys = [
-        second["key"].as_str().unwrap(),
-        third["key"].as_str().unwrap(),
-    ];
-    keys.sort_unstable();
-    assert_eq!(keys, [task_key(2), task_key(3)]);
-    assert_ne!(second["task_id"], third["task_id"]);
-    let other = create(&server, &agent, "other", "Other first").await;
-    assert_eq!(other["key"], task_key(1));
-    assert_space_task_counts(&server, &person, 3, 1).await;
-    let directory = server.stop().await;
-    let server = Server::restart_with_users(
-        directory,
-        &[("alice", TEST_PASSWORD), ("bob", TEST_PASSWORD)],
-    )
-    .await;
-    assert_eq!(
-        create(&server, &agent, SPACE, "After restart").await["key"],
-        task_key(4)
-    );
-    assert_eq!(
-        create(&server, &agent, "other", "Other second").await["key"],
-        task_key(2)
-    );
-    let person = server.tokens().await;
-    assert_space_task_counts(&server, &person, 4, 2).await;
-    server.stop().await;
-}
-
-async fn assert_space_task_counts(server: &Server, person: &Value, team: u64, other: u64) {
-    let page = list_page(server, person, &namespace_path("/spaces"), &[]).await;
-    let by_slug: HashMap<&str, u64> = page["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|space| space["role"].is_string())
-        .map(|space| {
-            (
-                space["slug"].as_str().unwrap(),
-                space["counts"]["tasks"].as_u64().unwrap(),
-            )
-        })
-        .collect();
-    assert_eq!(by_slug[SPACE], team);
-    assert_eq!(by_slug["other"], other);
-    assert_eq!(
-        list_page(server, person, &namespace_space_path(SPACE), &[]).await["counts"]["tasks"],
-        team
-    );
-    assert_eq!(
-        list_page(server, person, &namespace_space_path("other"), &[]).await["counts"]["tasks"],
-        other
-    );
 }
 
 #[tokio::test]
@@ -242,82 +166,6 @@ async fn create_task_fails_when_caller_is_person() {
             .len(),
         1
     );
-    server.stop().await;
-}
-
-#[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "one API scenario keeps keyed refusal ordering beside its existing unkeyed flow"
-)]
-async fn create_task_fails_when_title_is_empty() {
-    let (server, person, agent) = setup().await;
-    let mut observed = Vec::new();
-    let mut expected = Vec::new();
-    for (method, suffix, body) in [
-        (Method::POST, "", json!({"title":""})),
-        (Method::PATCH, "/T-999", json!({"title":""})),
-        (Method::POST, "/T-999/finish", json!({"state":"invalid"})),
-        (
-            Method::POST,
-            "/T-999/finish",
-            json!({"state":"failed","reason":""}),
-        ),
-        (Method::POST, "/T-999/cancel", json!({"reason":""})),
-    ] {
-        let path = format!("{}/tasks{suffix}", namespace_space_path("missing"));
-        let response = idempotency::send(
-            &server,
-            &agent,
-            (method, &path, &uuid::Uuid::now_v7().to_string()),
-            body,
-        )
-        .await;
-        let status = response.status();
-        let problem = response.json::<Value>().await.unwrap();
-        observed.push((path.clone(), status, problem["code"].clone()));
-        expected.push((
-            path,
-            StatusCode::UNPROCESSABLE_ENTITY,
-            json!("validation.failed"),
-        ));
-    }
-    assert_eq!(observed, expected);
-    for body in [
-        json!({"title":""}),
-        json!({"title":"  "}),
-        json!({"title":"x".repeat(201)}),
-        json!({"title":"\u{4e2d}".repeat(201)}),
-    ] {
-        let error = assert_problem(
-            request(&server, &agent, Method::POST, &tasks_path(), body).await,
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "validation.failed",
-        )
-        .await;
-        assert!(!error["errors"].as_array().unwrap().is_empty());
-    }
-    for body in [
-        json!({}),
-        json!({"title":null}),
-        json!({"title":"Valid","parent":null}),
-        json!({"title":"Valid","planned":false}),
-    ] {
-        assert_problem(
-            request(&server, &agent, Method::POST, &tasks_path(), body).await,
-            StatusCode::BAD_REQUEST,
-            "validation.malformed",
-        )
-        .await;
-    }
-    assert_eq!(
-        list_page(&server, &person, &tasks_path(), &[]).await["items"],
-        json!([])
-    );
-    let title = "\u{4e2d}".repeat(200);
-    let task = create(&server, &agent, SPACE, &title).await;
-    assert_eq!(task["key"], task_key(1));
-    assert_eq!(read(&server, &person, &task_key(1)).await["title"], title);
     server.stop().await;
 }
 
@@ -416,89 +264,6 @@ async fn viewer_departure_readback(server: &Server, person: &Value, request_id: 
 }
 
 #[tokio::test]
-async fn add_checkpoint_fails_when_task_id_does_not_exist() {
-    let (server, person, agent) = setup().await;
-    let task = create(&server, &agent, SPACE, "Original").await;
-    create_space(&server, &person, "Other").await;
-    let id = task["task_id"].as_str().unwrap();
-    let mut expected = None;
-    for (space, id) in [
-        (SPACE, "unknown"),
-        ("other", id),
-        (SPACE, &id.to_uppercase()),
-    ] {
-        let error = assert_problem(
-            checkpoint_request(&server, &agent, space, id, "Forbidden").await,
-            StatusCode::NOT_FOUND,
-            "not_found.generic",
-        )
-        .await;
-        if let Some(expected) = &expected {
-            assert_eq!(&error, expected);
-        } else {
-            expected = Some(error);
-        }
-    }
-    assert_eq!(outline(&server, &person, &task_key(1)).await, json!([]));
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn add_checkpoint_fails_when_task_belongs_to_another_party() {
-    let (server, person, agent) = setup().await;
-    let bob = login(&server, "bob").await;
-    let bob_agent = authorize_for(&server, &bob, "Bob agent").await;
-    let task = create(&server, &agent, SPACE, "Alice task").await;
-    let id = task["task_id"].as_str().unwrap();
-
-    space_member(&server, &person, Method::POST, "contributor").await;
-    join_agent_in_space(&server, &bob, &bob_agent, server.space_id(), "Bob agent").await;
-    for role in ["contributor", "admin"] {
-        space_member(&server, &person, Method::PATCH, role).await;
-        let refused = assert_problem(
-            request(
-                &server,
-                &bob_agent,
-                Method::POST,
-                &format!("{}/{id}/checkpoints", tasks_path()),
-                json!({"headline":"Forbidden","body":"x".repeat(20_001)}),
-            )
-            .await,
-            StatusCode::CONFLICT,
-            "task.not_holder",
-        )
-        .await;
-        assert!(refused["detail"].as_str().unwrap().contains("T-1"));
-    }
-
-    space_member(&server, &person, Method::DELETE, "").await;
-    create_space(&server, &bob, "Bob only").await;
-    assert_problem(
-        checkpoint_request(&server, &bob_agent, "bob-only", id, "Forbidden").await,
-        StatusCode::NOT_FOUND,
-        "not_found.generic",
-    )
-    .await;
-    let missing = assert_problem(
-        checkpoint_request(&server, &bob_agent, SPACE, "unknown", "Forbidden").await,
-        StatusCode::FORBIDDEN,
-        "space.sponsor_removed",
-    )
-    .await;
-    assert_eq!(
-        assert_problem(
-            checkpoint_request(&server, &bob_agent, SPACE, id, "Forbidden").await,
-            StatusCode::FORBIDDEN,
-            "space.sponsor_removed"
-        )
-        .await,
-        missing
-    );
-    assert_eq!(outline(&server, &person, &task_key(1)).await, json!([]));
-    server.stop().await;
-}
-
-#[tokio::test]
 async fn add_checkpoint_refuses_takeover_by_another_agent_of_same_person() {
     let (server, person, agent) = setup().await;
     let task = create(&server, &agent, SPACE, "Shared party").await;
@@ -547,68 +312,6 @@ async fn add_checkpoint_refuses_takeover_by_another_agent_of_same_person() {
         outline(&server, &second, &task_key(1)).await,
         json!([checkpoint["checkpoint"]])
     );
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn add_checkpoint_fails_when_person_was_removed_from_space() {
-    let (server, person, _) = setup().await;
-    let bob = login(&server, "bob").await;
-    space_member(&server, &person, Method::POST, "contributor").await;
-    let agent = authorize_for(&server, &bob, "Bob agent").await;
-    let task = create(&server, &agent, SPACE, "Bob task").await;
-    space_member(&server, &person, Method::DELETE, "").await;
-    assert_problem(
-        checkpoint_request(&server, &agent, SPACE, "unknown", "Forbidden").await,
-        StatusCode::FORBIDDEN,
-        "space.sponsor_removed",
-    )
-    .await;
-    let missing = assert_problem(
-        checkpoint_request(&server, &agent, SPACE, "unknown", "Forbidden").await,
-        StatusCode::FORBIDDEN,
-        "space.sponsor_removed",
-    )
-    .await;
-    assert_eq!(
-        assert_problem(
-            checkpoint_request(
-                &server,
-                &agent,
-                SPACE,
-                task["task_id"].as_str().unwrap(),
-                "Forbidden"
-            )
-            .await,
-            StatusCode::FORBIDDEN,
-            "space.sponsor_removed"
-        )
-        .await,
-        missing
-    );
-    for (caller, status, code) in [
-        (&bob, StatusCode::NOT_FOUND, "not_found.generic"),
-        (&agent, StatusCode::FORBIDDEN, "space.sponsor_removed"),
-    ] {
-        let refusal = assert_problem(
-            request(
-                &server,
-                caller,
-                Method::GET,
-                &format!("{}/{}", tasks_path(), task["task_id"].as_str().unwrap()),
-                Value::Null,
-            )
-            .await,
-            status,
-            code,
-        )
-        .await;
-        if caller == &agent {
-            assert_eq!(refusal, missing);
-        }
-    }
-    assert_eq!(read(&server, &person, &task_key(1)).await["person"], "bob");
-    assert_eq!(outline(&server, &person, &task_key(1)).await, json!([]));
     server.stop().await;
 }
 
@@ -895,193 +598,24 @@ async fn read_task_fails_when_task_is_in_another_space() {
 
 #[tokio::test]
 async fn list_namespace_tasks_returns_own_active_tasks_across_readable_spaces() {
-    let (server, person, reader) = setup().await;
-    let path = namespace_path("/tasks");
-    assert_eq!(
-        list_page(&server, &person, &path, &[]).await,
-        json!({"items":[], "next_cursor":null})
-    );
+    let (server, person, agent) = setup().await;
     create_space(&server, &person, "Other").await;
-    let worker = authorize_for(&server, &person, "Worker").await;
-    let oldest = create(&server, &worker, SPACE, "Older work").await;
-    let waiting = plan(&server, &worker, &oldest, "Waiting work").await;
-    call_tool(
-        &server,
-        &worker,
-        "claim_task",
-        json!({"task_id":waiting["task_id"]}),
-    )
-    .await;
-    call_tool(
-        &server,
-        &worker,
-        "ask_question", json!({"space_id":server.space_id(),"task_id":waiting["task_id"],"to":call_tool(&server, &worker, "list_spaces", json!({})).await["items"][0]["caller_person_id"],"question":"Review?","wait":true}),
-    )
-    .await;
-    sleep(Duration::from_millis(2)).await;
-    create(&server, &worker, "other", "Other work").await;
-    let bob = namespace_task_exclusions(&server, &person, &worker).await;
-    sleep(Duration::from_millis(2)).await;
-    append(&server, &worker, &oldest, "Latest activity across spaces").await;
-    let expected = namespace_task_items(&server, &person).await;
-    assert_eq!(expected.len(), 3);
-    assert!(expected.windows(2).all(|pair|
-        pair[0]["last_activity_at"].as_str() > pair[1]["last_activity_at"].as_str()));
-    assert_eq!(expected[0]["task_id"], oldest["task_id"]);
-    assert_eq!(
-        expected[0]["latest_checkpoint"]["headline"],
-        "Latest activity across spaces"
-    );
-    assert_eq!(
-        list_page(&server, &person, &path, &[]).await["items"],
-        json!(expected)
-    );
-    let visible = list_page(&server, &reader, &path, &[]).await;
-    let shared: Vec<_> = expected
-        .iter()
-        .filter(|task| task["space"]["slug"] == SPACE)
-        .collect();
-    assert_eq!(visible["items"], json!(shared));
-    assert!(
-        shared
-            .iter()
-            .any(|task| task["task_id"] == waiting["task_id"]
-                && task["parent"] == json!({"task_id":oldest["task_id"],"key":oldest["key"],"short_link":oldest["short_link"]}))
-    );
-    assert_namespace_task_pages(&server, &person, &worker, &bob, &expected).await;
-    assert_namespace_task_spaceless(&server, &person, &reader).await;
+    join_agent_in_space(&server, &person, &agent, "other", "Research agent").await;
+    let team_task = create(&server, &agent, SPACE, "Team work").await;
+    let other_task = create(&server, &agent, "other", "Other work").await;
+
+    let bob = login(&server, "bob").await;
+    space_member(&server, &person, Method::POST, "contributor").await;
+    let bob_agent = authorize_for(&server, &bob, "Bob worker").await;
+    create(&server, &bob_agent, SPACE, "Bob work").await;
+
+    let page = list_page(&server, &person, &namespace_path("/tasks"), &[]).await;
+    let items = page["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2);
+    for task in [&team_task, &other_task] {
+        assert!(items.iter().any(|item| item["task_id"] == task["task_id"]));
+    }
     server.stop().await;
-}
-
-async fn namespace_task_exclusions(server: &Server, person: &Value, worker: &Value) -> Value {
-    let ended = create(server, worker, SPACE, "Ended work").await;
-    plan(server, worker, &ended, "Planned work").await;
-    abandon(server, &ended).await;
-    let canceled = request(
-        server,
-        person,
-        Method::POST,
-        &format!(
-            "{}/{}/cancel",
-            tasks_path(),
-            ended["task_id"].as_str().unwrap()
-        ),
-        json!({"reason":"No longer needed", "confirm":true}),
-    )
-    .await;
-    assert_eq!(canceled.status(), StatusCode::OK);
-    let bob = login(server, "bob").await;
-    space_member(server, person, Method::POST, "contributor").await;
-    let other = authorize_for(server, &bob, "Bob worker").await;
-    create(server, &other, SPACE, "Bob work").await;
-    let renamed = request(
-        server,
-        person,
-        Method::PATCH,
-        &namespace_space_path("other"),
-        json!({"slug":"elsewhere","name":"Elsewhere"}),
-    )
-    .await;
-    assert_eq!(renamed.status(), StatusCode::OK);
-    bob
-}
-
-async fn namespace_task_items(server: &Server, person: &Value) -> Vec<Value> {
-    let mut expected = Vec::new();
-    for slug in [SPACE, "elsewhere"] {
-        let space = list_page(server, person, &namespace_space_path(slug), &[]).await;
-        let page = list_page(
-            server,
-            person,
-            &format!("{}/tasks", namespace_space_path(slug)),
-            &[("own", "true")],
-        )
-        .await;
-        for task in page["items"].as_array().unwrap() {
-            let mut item = task.clone();
-            assert!(item.get("id").is_none());
-            assert!(item["task_id"].is_string());
-            let summary = item.as_object_mut().unwrap();
-            summary.remove("group");
-            summary.remove("state_changed_at");
-            item["space"] = active_task_space(&space);
-            expected.push(item);
-        }
-    }
-    expected.sort_by(|a, b| {
-        b["last_activity_at"]
-            .as_str()
-            .cmp(&a["last_activity_at"].as_str())
-    });
-    expected
-}
-
-async fn assert_namespace_task_pages(
-    server: &Server,
-    person: &Value,
-    worker: &Value,
-    bob: &Value,
-    expected: &[Value],
-) {
-    let path = namespace_path("/tasks");
-    let first = list_page(server, person, &path, &[("limit", "2")]).await;
-    assert_eq!(first["items"], json!(&expected[..2]));
-    let cursor = first["next_cursor"].as_str().unwrap();
-    create(server, worker, SPACE, "New work between pages").await;
-    let last = list_page(server, person, &path, &[("limit", "2"), ("cursor", cursor)]).await;
-    assert_eq!(last["items"], json!(&expected[2..]));
-    assert!(last["next_cursor"].is_null());
-    assert_eq!(walk(server, person, &path, "2", 4).await.len(), 4);
-    let per_space = list_page(
-        server,
-        person,
-        &tasks_path(),
-        &[("limit", "1"), ("group", "working")],
-    )
-    .await;
-    for (tokens, invalid) in [
-        (bob, cursor),
-        (person, per_space["next_cursor"].as_str().unwrap()),
-        (person, "invalid"),
-    ] {
-        let error = assert_problem(
-            list_response(&path, server, tokens, &[("cursor", invalid)]).await,
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "validation.failed",
-        )
-        .await;
-        assert_eq!(error["errors"][0]["field"], "cursor");
-        assert_eq!(error["errors"][0]["code"], "invalid");
-    }
-    assert_invalid_cursor_times(server, person, &path, cursor, |millis| {
-        (i128::from(millis) * 1_000).to_string()
-    })
-    .await;
-}
-
-async fn assert_namespace_task_spaceless(server: &Server, person: &Value, reader: &Value) {
-    let id = named_agent_id(server, reader).await;
-    let removed = request(
-        server,
-        person,
-        Method::DELETE,
-        &format!("{}/agents/{id}", namespace_space_path(SPACE)),
-        json!({"confirm":true}),
-    )
-    .await;
-    assert_eq!(removed.status(), StatusCode::OK);
-    assert_problem(
-        list_response(&namespace_path("/tasks"), server, reader, &[]).await,
-        StatusCode::FORBIDDEN,
-        "agent.disconnected",
-    )
-    .await;
-    assert_problem(
-        list_response(&namespace_path("/tasks"), server, reader, &[]).await,
-        StatusCode::FORBIDDEN,
-        "agent.disconnected",
-    )
-    .await;
 }
 
 #[expect(

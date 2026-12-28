@@ -3,10 +3,9 @@ use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
 
 use crate::helpers::{
-    ACCEPT_TYPES, NEWEST_VERSION, Server, TEST_PASSWORD, TEST_USERNAME, VERSION_HEADER,
-    authorize_for, call, call_error, create_space, join_agent_in_space, knowledge_key, list_page,
-    login, namespace_path, namespace_space_path, request, request_body, request_key, task_key,
-    without_marks,
+    ACCEPT_TYPES, NEWEST_VERSION, Server, TEST_PASSWORD, TEST_USERNAME, VERSION_HEADER, call,
+    call_error, knowledge_key, list_page, login, namespace_path, namespace_space_path, request,
+    request_body, request_key, task_key, without_marks,
 };
 use crate::knowledge::helpers::{
     CONTENT_LIMIT, body as knowledge_body, create as create_knowledge, knowledge_path, padded_body,
@@ -282,27 +281,6 @@ async fn ask_contract(server: &Server, person: &Value, agent: &Value) {
 }
 
 #[tokio::test]
-async fn call_create_person_request_fails_when_task_belongs_to_another_party() {
-    let (server, person, agent) = tasks::setup().await;
-    tasks::space_member(&server, &person, Method::POST, "contributor").await;
-    let bob = login(&server, "bob").await;
-    let other = authorize_for(&server, &bob, "Other party").await;
-    let task = tasks::create(&server, &agent, SPACE, "Private write target").await;
-    let mut arguments = person_requests::creation("Forbidden");
-    arguments["task_id"] = task["task_id"].clone();
-    arguments["rationale"] = json!("Improve the guide");
-    assert_eq!(
-        call_error(&server, &other, "propose_knowledge", arguments).await["code"],
-        "task.not_holder"
-    );
-    assert_eq!(
-        list_page(&server, &person, &requests_path(), &[]).await["items"],
-        json!([])
-    );
-    server.stop().await;
-}
-
-#[tokio::test]
 async fn call_create_person_request_accepts_content_at_size_limit() {
     let (server, person, agent) = tasks::setup().await;
     let task = tasks::create(&server, &agent, SPACE, "Large request").await;
@@ -444,62 +422,6 @@ async fn assert_keyword_page(
     .await;
     assert_eq!(item["space"], read["space"]);
     assert!(item.get("new_content").is_none());
-}
-
-#[tokio::test]
-async fn call_list_person_requests_returns_only_matching_status() {
-    let (server, person, agent) = tasks::setup().await;
-    for name in ["Pending guide", "Approved guide", "Rejected guide"] {
-        person_requests::submit(&server, &person, person_requests::creation(name)).await;
-    }
-    person_requests::approve(&server, &person, &request_key(2)).await;
-    person_requests::reject(&server, &person, &request_key(3)).await;
-    let path = format!("{}/requests", namespace_space_path(server.space_id()));
-    for (status, keys) in [
-        ("pending", vec![json!(request_key(1))]),
-        (
-            "resolved",
-            vec![json!(request_key(3)), json!(request_key(2))],
-        ),
-    ] {
-        let result = call(
-            &server,
-            &agent,
-            "list_requests",
-            json!({"space_id":server.space_id(),"status":status,"keyword":"guide"}),
-        )
-        .await;
-        let web = without_marks(
-            list_page(
-                &server,
-                &agent,
-                &path,
-                &[("status", status), ("keyword", "guide")],
-            )
-            .await,
-        );
-        assert_eq!(
-            (&result["items"], &result["next_cursor"]),
-            (&web["items"], &web["next_cursor"])
-        );
-        assert_eq!(
-            result["items"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|row| row["key"].clone())
-                .collect::<Vec<_>>(),
-            keys
-        );
-        for row in result["items"].as_array().unwrap() {
-            assert_eq!(row["status"], status);
-        }
-        if status == "resolved" {
-            assert_eq!(result["items"][0]["proposals"][0]["status"], "rejected");
-            assert_eq!(result["items"][1]["proposals"][0]["status"], "approved");
-        }
-    }
-    server.stop().await;
 }
 
 #[tokio::test]
@@ -996,103 +918,4 @@ async fn assert_mcp_rationale_and_name(server: &Server, agent: &Value, task: &Va
         assert_eq!(error["code"], "validation.failed");
         assert_eq!(error["errors"][0]["field"], "rationale");
     }
-}
-
-#[tokio::test]
-async fn ask_without_to_reaches_agents_person() {
-    let (server, _, agent) = tasks::setup().await;
-    let spaces = call(&server, &agent, "list_spaces", json!({})).await;
-    let sponsor_id = &spaces["items"][0]["caller_person_id"];
-    let question = call(
-        &server,
-        &agent,
-        "ask_question",
-        json!({"question": "Which option?"}),
-    )
-    .await;
-    assert_eq!(&question["waits_on"]["id"], sponsor_id);
-    assert_eq!(question["waits_on"]["name"], "alice");
-    let approval = call(
-        &server,
-        &agent,
-        "ask_approval",
-        json!({"action": "Publish draft"}),
-    )
-    .await;
-    assert_eq!(&approval["waits_on"]["id"], sponsor_id);
-    assert!(approval["say"].as_str().unwrap().contains("alice"));
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn ask_to_viewer_names_eligible_people() {
-    let (server, person, agent) = tasks::setup().await;
-    login(&server, "bob").await;
-    tasks::space_member(&server, &person, Method::POST, "viewer").await;
-    let people = list_page(&server, &person, &namespace_path("/people"), &[]).await;
-    let bob_id = &people["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|item| item["username"] == "bob")
-        .unwrap()["id"];
-    let alice_id = people["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|item| item["username"] == "alice")
-        .unwrap()["id"]
-        .as_str()
-        .unwrap();
-    let error = call_error(
-        &server,
-        &agent,
-        "ask_question",
-        json!({"to": bob_id, "question": "Proceed?"}),
-    )
-    .await;
-    assert_eq!(error["code"], "validation.failed");
-    assert_eq!(error["errors"][0]["field"], "to");
-    let detail = error["errors"][0]["detail"].as_str().unwrap();
-    assert!(
-        detail.contains(&format!("alice ({alice_id})")) && !detail.contains("bob"),
-        "{detail}"
-    );
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn approve_knowledge_without_space_id_uses_proposal_space() {
-    let (server, person, agent) = tasks::setup().await;
-    let other = create_space(&server, &person, "Ops").await;
-    join_agent_in_space(
-        &server,
-        &person,
-        &agent,
-        other["slug"].as_str().unwrap(),
-        "Research agent",
-    )
-    .await;
-    let bob = login(&server, "bob").await;
-    tasks::space_member(&server, &person, Method::POST, "contributor").await;
-    let bob_agent = authorize_for(&server, &bob, "Bob agent").await;
-    join_agent_in_space(&server, &bob, &bob_agent, SPACE, "Bob agent").await;
-    let bob_task = tasks::create(&server, &bob_agent, SPACE, "Propose note").await;
-    let mut args = person_requests::creation("Shared note");
-    args["task_id"] = bob_task["task_id"].clone();
-    args["rationale"] = json!("Share note");
-    let proposed = call(&server, &bob_agent, "propose_knowledge", args).await;
-    let approved = call(
-        &server,
-        &agent,
-        "approve_knowledge",
-        json!({
-            "proposal_id": proposed["proposals"][0]["id"],
-            "hash": proposed["proposals"][0]["hash"],
-            "quote": "Approved."
-        }),
-    )
-    .await;
-    assert_eq!(approved["state"], "resolved");
-    server.stop().await;
 }

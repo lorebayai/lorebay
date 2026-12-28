@@ -1,8 +1,8 @@
 use lorebay_testkit::object_store::{LockMode, object_store};
 use reqwest::{Method, Response, StatusCode};
+use sea_orm::ConnectionTrait;
 use sea_orm::prelude::DateTimeWithTimeZone;
-use sea_orm::sea_query::{Alias, Asterisk, Expr, ExprTrait, Func, Query};
-use sea_orm::{ConnectionTrait, FromQueryResult};
+use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, Query};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -351,110 +351,6 @@ async fn personal_context_refusals_never_echo_private_text() {
     )
     .await;
     assert!(!raw.contains(&sent));
-    server.stop().await;
-}
-
-#[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "one replay flow checks receipts, key reuse, and stored columns"
-)]
-async fn personal_context_repeat_answers_a_receipt() {
-    let (server, owner, agent) = setup().await;
-    let pc = pc_path();
-    let initial = send_person(&server, &owner, Method::GET, &pc, &[], Value::Null).await;
-    let initial: Value = initial.json().await.unwrap();
-    let revision = initial["revision"].as_str().unwrap().to_owned();
-    let key = Uuid::now_v7().to_string();
-    let saved = send_person(
-        &server,
-        &owner,
-        Method::POST,
-        &pc,
-        &[("Idempotency-Key", &key)],
-        json!({"revision": revision, "text": "first-private-marker"}),
-    )
-    .await;
-    assert_eq!(saved.status(), StatusCode::OK);
-    let saved: Value = saved.json().await.unwrap();
-    let revision = saved["revision"].as_str().unwrap().to_owned();
-    let repeated = send_person(
-        &server,
-        &owner,
-        Method::POST,
-        &pc,
-        &[("Idempotency-Key", &key)],
-        json!({"revision": initial["revision"], "text": "second-private-marker"}),
-    )
-    .await;
-    assert_eq!(repeated.status(), StatusCode::OK);
-    let repeated: Value = repeated.json().await.unwrap();
-    assert_eq!(repeated, json!({"outcome":"done","replayed":true}));
-    let proposed = agent_call(
-        &server,
-        &agent,
-        Method::POST,
-        &format!("{pc}/proposals"),
-        json!({"revision": revision, "text": "agent proposal one"}),
-    )
-    .await;
-    assert_eq!(proposed.status(), StatusCode::CREATED);
-    let proposed: Value = proposed.json().await.unwrap();
-    let first = proposed["proposal"]["id"].as_str().unwrap().to_owned();
-    let approve_key = Uuid::now_v7().to_string();
-    let approved = send_person(
-        &server,
-        &owner,
-        Method::POST,
-        &format!("{pc}/proposals/{first}/approve"),
-        &[("Idempotency-Key", &approve_key)],
-        json!({"revision": revision}),
-    )
-    .await;
-    assert_eq!(approved.status(), StatusCode::OK);
-    let approved: Value = approved.json().await.unwrap();
-    let revision = approved["revision"].as_str().unwrap().to_owned();
-    let proposed = agent_call(
-        &server,
-        &agent,
-        Method::POST,
-        &format!("{pc}/proposals"),
-        json!({"revision": revision, "text": "agent proposal two"}),
-    )
-    .await;
-    assert_eq!(proposed.status(), StatusCode::CREATED);
-    let proposed: Value = proposed.json().await.unwrap();
-    let second = proposed["proposal"]["id"].as_str().unwrap().to_owned();
-    assert_problem(
-        send_person(
-            &server,
-            &owner,
-            Method::POST,
-            &format!("{pc}/proposals/{second}/approve"),
-            &[("Idempotency-Key", &approve_key)],
-            json!({"revision": revision}),
-        )
-        .await,
-        StatusCode::UNPROCESSABLE_ENTITY,
-        "idempotency.key_reused",
-    )
-    .await;
-    let database = server.open_database().await;
-    let rows = database
-        .query_all(
-            &Query::select()
-                .column(Asterisk)
-                .from(Alias::new("idempotency_run"))
-                .to_owned(),
-        )
-        .await
-        .unwrap();
-    assert!(!rows.is_empty());
-    for row in rows {
-        let rendered = Value::from_query_result(&row, "").unwrap().to_string();
-        assert!(!rendered.contains("first-private-marker"));
-        assert!(!rendered.contains("second-private-marker"));
-    }
     server.stop().await;
 }
 

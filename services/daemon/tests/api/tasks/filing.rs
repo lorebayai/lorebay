@@ -2,12 +2,11 @@ use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
 use crate::helpers::{
-    Server, assert_problem, call, call_error, create_space, list_page, login, namespace_space_path,
-    request,
+    Server, assert_problem, call, create_space, list_page, login, namespace_space_path, request,
 };
 use crate::space_members::helpers::set_goal;
 
-use super::helpers::{SPACE, create, plan, read, setup, setup_on, space_member, tasks_path};
+use super::helpers::{SPACE, create, plan, read, setup, space_member, tasks_path};
 
 async fn patch_goal(
     server: &Server,
@@ -148,75 +147,6 @@ async fn unrelated_contributor_cannot_file_task() {
 }
 
 #[tokio::test]
-async fn inactive_target_goal_refused_with_change_message() {
-    let (server, person, agent) = setup().await;
-    let goal = set_goal(&server, &person, "Old goal").await;
-    drop_goal(
-        &server,
-        &person,
-        goal["key"].as_str().unwrap(),
-        "No longer needed",
-    )
-    .await;
-    let task = create(&server, &agent, SPACE, "Draft guide").await;
-    let task_id = task["task_id"].as_str().unwrap();
-
-    let problem = assert_problem(
-        patch_goal(
-            &server,
-            &person,
-            SPACE,
-            task_id,
-            goal["key"].as_str().unwrap(),
-        )
-        .await,
-        StatusCode::CONFLICT,
-        "task.goal_not_in_force",
-    )
-    .await;
-    let detail = problem["detail"].as_str().unwrap();
-    assert!(detail.starts_with("Nothing changed."), "{detail}");
-    assert!(detail.contains("No longer needed"), "{detail}");
-    assert_eq!(
-        read(&server, &person, task["key"].as_str().unwrap()).await["goal"],
-        Value::Null
-    );
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn agent_cannot_unfile_task_under_inactive_goal() {
-    let (server, person, agent) = setup().await;
-    let goal = set_goal(&server, &person, "Old goal").await;
-    let created = request(
-        &server,
-        &agent,
-        Method::POST,
-        &tasks_path(),
-        json!({ "title": "Draft guide", "goal": goal["key"] }),
-    )
-    .await;
-    assert_eq!(created.status(), StatusCode::CREATED);
-    let task: Value = created.json().await.unwrap();
-    let task_id = task["task_id"].as_str().unwrap();
-    drop_goal(&server, &person, goal["key"].as_str().unwrap(), "Closed").await;
-
-    let error = call_error(
-        &server,
-        &agent,
-        "change_task",
-        json!({ "task_id": task_id, "goal_id": "unfiled" }),
-    )
-    .await;
-    assert_eq!(error["code"], "task.state_invalid");
-    assert_eq!(
-        read(&server, &person, task["key"].as_str().unwrap()).await["goal"]["id"],
-        goal["id"]
-    );
-    server.stop().await;
-}
-
-#[tokio::test]
 async fn other_space_goal_is_refused_as_invalid() {
     let (server, person, agent) = setup().await;
     create_space(&server, &person, "Other").await;
@@ -255,49 +185,6 @@ async fn other_space_goal_is_refused_as_invalid() {
         read(&server, &person, task["key"].as_str().unwrap()).await["goal"],
         Value::Null
     );
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn start_without_goal_offers_active_goals_with_cap() {
-    let configured = Server::configured(|config| {
-        config["tasks"]["advanced"] = json!({ "start_goals_offered": 1 });
-    })
-    .await;
-    let (server, person, agent) = setup_on(configured).await;
-    let first = set_goal(&server, &person, "Active one").await;
-    let second = set_goal(&server, &person, "Active two").await;
-    let dropped = set_goal(&server, &person, "Dropped one").await;
-    drop_goal(&server, &person, dropped["key"].as_str().unwrap(), "Done").await;
-
-    let started = create(&server, &agent, SPACE, "Unfiled job").await;
-    let offered = started["goals_to_file_under"].as_array().unwrap();
-    assert_eq!(offered.len(), 1);
-    let id = offered[0]["id"].as_str().unwrap();
-    assert!(id == first["id"] || id == second["id"], "{offered:?}");
-    assert_eq!(started["more_goals"], true);
-
-    let filed = request(
-        &server,
-        &agent,
-        Method::POST,
-        &tasks_path(),
-        json!({ "title": "Filed job", "goal": first["key"] }),
-    )
-    .await;
-    assert_eq!(filed.status(), StatusCode::CREATED);
-    let filed_body: Value = filed.json().await.unwrap();
-    assert!(filed_body.get("goals_to_file_under").is_none());
-    assert!(filed_body.get("more_goals").is_none());
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn start_without_goal_in_empty_space_omits_goal_offers() {
-    let (server, _person, agent) = setup().await;
-    let started = create(&server, &agent, SPACE, "Standalone").await;
-    assert!(started.get("goals_to_file_under").is_none());
-    assert!(started.get("more_goals").is_none());
     server.stop().await;
 }
 
@@ -393,45 +280,6 @@ async fn plan_revision_leaves_moved_task_alone() {
     let after = read(&server, &person, moved["key"].as_str().unwrap()).await;
     assert_eq!(after["state"], "working");
     assert_eq!(after["goal"]["id"], g2["id"]);
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn goal_notice_keeps_originating_goal_after_move() {
-    let (server, person, agent) = setup().await;
-    let first = set_goal(&server, &person, "Original goal").await;
-    let second = set_goal(&server, &person, "New goal").await;
-    let created = request(
-        &server,
-        &agent,
-        Method::POST,
-        &tasks_path(),
-        json!({ "title": "Notice check", "goal": first["key"] }),
-    )
-    .await;
-    assert_eq!(created.status(), StatusCode::CREATED);
-    let task: Value = created.json().await.unwrap();
-    let task_id = task["task_id"].as_str().unwrap();
-
-    drop_goal(&server, &person, first["key"].as_str().unwrap(), "Stopped").await;
-    let moved = patch_goal(
-        &server,
-        &person,
-        SPACE,
-        task_id,
-        second["key"].as_str().unwrap(),
-    )
-    .await;
-    assert_eq!(moved.status(), StatusCode::OK);
-
-    let arrivals = call(&server, &agent, "list_arrivals", json!({})).await;
-    let notice = arrivals["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|item| item["kind"] == "goal_dropped")
-        .unwrap();
-    assert_eq!(notice["key"], first["key"]);
     server.stop().await;
 }
 

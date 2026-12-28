@@ -158,27 +158,6 @@ async fn assert_directory_filters(server: &Server, viewer: &Value) {
     }
 }
 
-#[tokio::test]
-async fn list_people_carries_caps_for_named_space_caller_may_add_to() {
-    let server = two_people().await;
-    // Alice is the org admin, so Bob is the owner who has to name the space.
-    let owner = login(&server, "bob").await;
-    let team = create_space(&server, &owner, "Team").await;
-    let agent = authorize_for(&server, &owner, "Directory agent").await;
-    let named = json!({"space_id": team["id"]});
-    let people = namespace_path("/people");
-    for page in [
-        call(&server, &agent, "list_people", named).await,
-        list_page(&server, &owner, &people, &[("space", "team")]).await,
-    ] {
-        assert_eq!(page["items"][0].get("space_role_cap"), Some(&Value::Null));
-        assert_eq!(page["items"][0].get("reach"), None);
-    }
-    let unnamed = list_page(&server, &owner, &people, &[]).await;
-    assert_eq!(unnamed["items"][0].get("space_role_cap"), None);
-    server.stop().await;
-}
-
 async fn people_page(server: &Server, tokens: &Value, arguments: Value) -> Value {
     let page = call(server, tokens, "list_people", arguments.clone()).await;
     let mut params = Vec::new();

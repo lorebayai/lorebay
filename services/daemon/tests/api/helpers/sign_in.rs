@@ -1,3 +1,4 @@
+use sea_orm::ExprTrait;
 use std::net::{IpAddr, Ipv4Addr};
 
 use anyhow::{Result, ensure};
@@ -7,8 +8,8 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use lorebay_types::sha256_hex;
 use reqwest::{Method, RequestBuilder, Response, StatusCode};
+use sea_orm::ConnectionTrait;
 use sea_orm::sea_query::{Alias, Expr, Query, SimpleExpr};
-use sea_orm::{ConnectionTrait, ExprTrait};
 use serde_json::{Value, json};
 use typed_builder::TypedBuilder;
 use url::{Url, form_urlencoded};

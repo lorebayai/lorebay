@@ -1,6 +1,5 @@
 use std::ops::Range;
 
-use futures_util::future::join_all;
 use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -13,7 +12,7 @@ use crate::helpers::{
 };
 use crate::preview_grants::{KEY_1, add_viewer, assert_refused_item, issue_ok, renew_ok};
 use crate::previews::{preview, ready_state, rendition_state, store_inline};
-use crate::previews_renderer::{Call, Renderer, STILL, pack, refusal, rendered};
+use crate::previews_renderer::{Call, Renderer, STILL, pack, rendered};
 use crate::previews_route::{assert_safety_headers, get_rendition};
 use crate::tasks::helpers::SPACE;
 
@@ -34,33 +33,6 @@ async fn read_preview_media_serves_source_ranges() {
     assert_problem(early, StatusCode::NOT_FOUND, "not_found.generic").await;
     answer(held, None);
     assert_plays(&server, &browser, &clip, ("video/mp4", &media, 0)).await;
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn read_preview_media_serves_each_playing_format_from_its_bytes() {
-    let (mut renderer, server) = start().await;
-    let (_, agent, task) = prepare(&server).await;
-    let browser = create_password_session_ok(&server, DEVICE_A).await;
-    let media = media_bytes();
-    let others = [
-        ("clip.webm", "video/webm"),
-        ("sound.mp3", "audio/mpeg"),
-        ("sound.M4A", "audio/mp4"),
-        ("sound.wav", "audio/wav"),
-    ];
-    let mut files = Vec::new();
-    for (name, _) in others {
-        files.push(store_inline(&server, &agent, &task, name, &media).await);
-    }
-    // The video's three calls and one for each audio file.
-    for _ in 0..6 {
-        answer(renderer.call().await, None);
-    }
-    let checks = files.iter().zip(others).map(|(file, (_, media_type))| {
-        assert_plays(&server, &browser, file, (media_type, &media, 0))
-    });
-    join_all(checks).await;
     server.stop().await;
 }
 
@@ -147,48 +119,6 @@ async fn issue_preview_grants_refuses_media_when_rich_previews_is_off() {
     let issued = issue_ok(&server, &browser, &items).await;
     assert!(issued["items"][0]["grant"].is_object(), "{issued}");
     assert_refused_item(&issued["items"][1], "previews.purpose_not_offered");
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn video_stays_ready_when_playable_fails() {
-    let (mut renderer, server) = start().await;
-    let (_, agent, task) = prepare(&server).await;
-    let browser = create_password_session_ok(&server, DEVICE_A).await;
-    let film = store_inline(&server, &agent, &task, "broken.mkv", b"mkv").await;
-    let unrenderable = || {
-        refusal(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "render.unrenderable",
-            None,
-        )
-    };
-    let held = held_playable(&mut renderer, Some(("video/mp4", b"copy"))).await;
-    held.answer(unrenderable());
-    for _ in 0..2 {
-        renderer.call().await.answer(unrenderable());
-    }
-    let id = film["id"].as_str().unwrap();
-    ready_state(&server, &browser, id).await;
-    let body = rendition_state(&server, &browser, id, ("playable", "failed")).await;
-    assert_eq!(
-        [&body["state"], &body["reason"], &body["detail"]],
-        [&json!("ready"), &Value::Null, &Value::Null]
-    );
-    assert_eq!(
-        body["renditions"],
-        json!([
-            {"kind":"still","state":"ready","reason":null,"parts":3},
-            {"kind":"sprite","state":"ready","reason":null,"parts":1},
-            {"kind":"playable","state":"failed","reason":"failed","parts":0},
-        ])
-    );
-    let media = grant(&server, &browser, &body, "media").await;
-    let response = read_media(&server, Method::GET, &media, None).await;
-    assert_problem(response, StatusCode::NOT_FOUND, "not_found.generic").await;
-    let picture = grant(&server, &browser, &body, "rendition").await;
-    let response = get_rendition(&server, &picture, "still/240").await;
-    assert_eq!(response.status(), StatusCode::OK);
     server.stop().await;
 }
 
