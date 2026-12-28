@@ -738,7 +738,7 @@ function taskReference(
       ? agentName(t, link.agent_name, link.agent_sponsor, reader)
       : undefined,
     harness: link.agent_vendor?.name,
-    state: taskStatusLabel(t, link.state),
+    state: taskStatusLabel(t, link.quiet ? "quiet" : link.state),
   };
 }
 

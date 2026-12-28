@@ -40,6 +40,10 @@ pub struct TaskLink {
     pub short_link: Option<String>,
     pub title: String,
     pub state: TaskState,
+    /// Whether the linked task is working without recent writes.
+    #[builder(default)]
+    #[serde(skip)]
+    pub quiet: bool,
     /// A blocker's holder or else planner; a sub-task's current or last holder, none while Planned.
     pub agent_name: Option<String>,
     /// The ID of the agent `agent_name` names.
@@ -588,6 +592,7 @@ async fn linked_tasks(
                     TaskState::try_from(row.state.as_str())
                         .map_err(|_| anyhow::anyhow!("Invalid task state"))?,
                 )
+                .quiet(row.state == "working" && row.quiet)
                 .agent_name(agent.map(|id| agent_name(&names, id)).transpose()?)
                 .agent_id(agent.map(|id| id.to_string()))
                 .build();
