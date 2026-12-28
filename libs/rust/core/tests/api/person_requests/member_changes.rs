@@ -425,10 +425,7 @@ async fn shows_removal(fixture: &Fixture) -> anyhow::Result<()> {
     change_space_member_role(state, &owner, SPACE, "bob", viewer).await?;
 
     let id = pending().await?.remove(0).request.context("second ask")?;
-    assert_ne!(
-        row(fixture, &id, "Removed by").await?,
-        row(fixture, &id, "Sponsor").await?
-    );
+    assert_eq!(row(fixture, &id, "Removed by").await?, "alice");
     assert_eq!(row(fixture, &id, "Role").await?, "Viewer");
     decide_agent_join(state, &owner, &id, false).await?;
     change_space_member_role(state, &owner, SPACE, "bob", SpaceRole::Contributor).await?;
