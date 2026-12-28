@@ -63,7 +63,7 @@ import type { AppFrameProps } from "../../shell/app-frame";
 import { PageRoutesContext } from "../../shell/page-routes";
 import { useLiveStream } from "../../live/live-stream";
 import { latestNavigation } from "../../live/navigation-start";
-import { bindPageReader } from "../../live/page-reads";
+import { bindPageReader, sessionAddress } from "../../live/page-reads";
 import { readerChangedHeader } from "../../live/session-headers";
 import { liveStreamAddress } from "../../live/scope";
 import { useWebSettings } from "../../shell/web-settings";
@@ -216,12 +216,6 @@ function sameRouteMatch(
     leftKeys.length === rightKeys.length &&
     leftKeys.every((key) => left.params[key] === right.params[key])
   );
-}
-
-function sessionAddress(base: string, reader: string) {
-  const url = new URL(base + "/web/counts");
-  url.searchParams.set("reader", reader);
-  return url;
 }
 
 function countsAddress(base: string, namespaceId: string, reader: string) {
@@ -554,11 +548,9 @@ export default function FrameRoute({
   // A refresh also drops the pages Next keeps for Back and Forward, so only a later hint ages one.
   const hinted = useRef(false);
   const reread = useCallback(() => {
-    // A refresh may return a sign-in redirect before the draft sees the sign-out.
-    if (draftSession.current.held || hasDraft()) return;
     hinted.current = false;
     router.refresh();
-  }, [draftSession, hasDraft, router]);
+  }, [router]);
   const refresh = useCallback(() => {
     const change = noteChange();
     void askServer(countsAddress(base, namespaceId, reader)).then(

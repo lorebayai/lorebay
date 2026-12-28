@@ -11,7 +11,12 @@ import {
 import { flushSync } from "react-dom";
 
 import { latestNavigation } from "../live/navigation-start";
-import { bindPageReader, firstRetryMs, nextRetryMs } from "../live/page-reads";
+import {
+  bindPageReader,
+  firstRetryMs,
+  nextRetryMs,
+  sessionAddress,
+} from "../live/page-reads";
 import { readerChangedHeader } from "../live/session-headers";
 import { routePath } from "../routes";
 import { navigationTarget } from "../routes/web-address";
@@ -279,9 +284,9 @@ export function useSignOutRedirect(
     onLook: async (signal) => {
       if (reader === undefined) return true;
       const { generation, held: wasHeld } = draftSession.current;
-      const url = new URL(base + "/web/counts");
-      url.searchParams.set("reader", reader);
-      const response = await fetch(url, { signal }).catch(() => undefined);
+      const response = await fetch(sessionAddress(base, reader), {
+        signal,
+      }).catch(() => undefined);
       if (
         signal.aborted ||
         signedOutRef.current ||

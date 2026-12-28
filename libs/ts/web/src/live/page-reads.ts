@@ -5,6 +5,7 @@ import {
   actionSessionHeader,
   pageDraftHeader,
   pageReaderHeader,
+  readerChangedHeader,
 } from "./session-headers";
 
 let signedInPage:
@@ -22,6 +23,12 @@ export function bindPageReader(page: NonNullable<typeof signedInPage>) {
   return () => {
     if (signedInPage === page) signedInPage = undefined;
   };
+}
+
+export function sessionAddress(base: string, reader: string): URL {
+  const url = new URL(base + "/web/counts");
+  url.searchParams.set("reader", reader);
+  return url;
 }
 
 function readRetryMs(
@@ -140,7 +147,27 @@ export function holdPageReads(): void {
             pathname === latestNavigation().to &&
             pathname !== window.location.pathname;
           await (arriving ? rootRow(response) : response.clone().arrayBuffer());
-          if (readStillAllowed?.() !== false) return response;
+          let accepted = true;
+          if (
+            page &&
+            signedInPage === page &&
+            readStillAllowed?.() !== false &&
+            page.hasDraft()
+          ) {
+            // The render may carry a sign-in redirect before the sign-out signal arrives.
+            const answer = await send(sessionAddress(page.base, page.reader), {
+              cache: "no-store",
+              signal: init?.signal,
+            }).catch(() => undefined);
+            accepted = answer?.status === 204;
+            if (
+              answer?.status === 401 &&
+              signedInPage === page &&
+              readStillAllowed?.() !== false
+            )
+              page.onEnded(answer.headers.has(readerChangedHeader));
+          }
+          if (accepted && readStillAllowed?.() !== false) return response;
           void response.body?.cancel();
         }
       } catch (error) {
