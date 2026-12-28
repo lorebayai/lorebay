@@ -29,14 +29,7 @@ pub(super) async fn run(command: TaskCommand, store: &Store, mode: OutputMode) -
             run_verdict(command, store).await
         }
         TaskCommand::AskSponsor { space, task, words } => {
-            let (space, task) = task_named(store, space.as_deref(), &task).await?;
-            person_requests::request(
-                &space.session,
-                (Method::POST, space.path(&[TASKS, &task, "ask-sponsor"])?),
-                Some(&json!({ "words": words })),
-                None,
-            )
-            .await
+            ask_sponsor(store, space.as_deref(), &task, &words).await
         }
         TaskCommand::Cancel {
             space,
@@ -86,6 +79,18 @@ pub(super) async fn run(command: TaskCommand, store: &Store, mode: OutputMode) -
             ..
         } => run_verify(space, task, (item, pass, evidence, note, version), store).await,
     }
+}
+
+async fn ask_sponsor(
+    store: &Store,
+    space: Option<&str>,
+    task: &str,
+    words: &str,
+) -> Result<Outcome> {
+    let (space, task) = task_named(store, space, task).await?;
+    let path = space.path(&[TASKS, &task, "ask-sponsor"])?;
+    let payload = json!({ "words": words });
+    person_requests::request(&space.session, (Method::POST, path), Some(&payload), None).await
 }
 
 async fn run_cancel(
