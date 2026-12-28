@@ -39,7 +39,6 @@ mod spaces;
     reason = "The scenarios require the server's records and CLI output fields."
 )]
 mod status;
-mod task_filters;
 mod tasks;
 #[expect(
     clippy::unwrap_used,

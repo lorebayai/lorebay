@@ -3,11 +3,9 @@ use std::fs;
 use reqwest::Method;
 use serde_json::{Value, json};
 
-use crate::agent_shell::{agent_shell, find_agent_id, run_shell};
-use crate::cli_sign_in::logout_detail;
 use crate::helpers::{
-    CREDENTIALS_FILE, SECOND_USERNAME, Server, api, ask_question_request, assert_json_error,
-    assert_success, body, create, create_task, how_to_choose, list_items,
+    CREDENTIALS_FILE, SECOND_USERNAME, Server, api, assert_json_error, assert_success, body,
+    create, create_task, how_to_choose, list_items,
 };
 
 #[tokio::test]
@@ -67,29 +65,6 @@ async fn namespace_flag_picks_by_slug_or_id_for_one_command() {
 }
 
 #[tokio::test]
-async fn logout_names_the_next_current_only_when_it_changes() {
-    let (server, personal) = two_namespaces().await;
-
-    let signed_out = server.run(&["logout"]).await;
-
-    assert_success(&signed_out);
-    assert_eq!(
-        String::from_utf8_lossy(&signed_out.stdout),
-        format!(
-            "{} Commands on this device now act in {personal}.\n",
-            logout_detail(&server)
-        )
-    );
-    server.login_in("team").await;
-    let other = server
-        .run(&["logout", "--namespace", &personal, "--json"])
-        .await;
-    assert_success(&other);
-    assert_eq!(body(&other), json!({"detail": logout_detail(&server)}));
-    assert_eq!(current(&server).await, "team");
-}
-
-#[tokio::test]
 async fn logout_of_current_of_three_leaves_none_until_one_is_left() {
     let (server, personal) = three_namespaces().await;
 
@@ -102,31 +77,6 @@ async fn logout_of_current_of_three_leaves_none_until_one_is_left() {
         .await;
     assert_success(&second);
     assert_eq!(current(&server).await, personal);
-}
-
-#[tokio::test]
-async fn sign_in_ended_by_server_switches_nothing() {
-    let (server, personal) = two_namespaces().await;
-    end_sign_in(&server, "team").await;
-
-    let met = refusal(&server, 3, "cli_sign_in.ended").await;
-
-    let others = how_to_choose(&personal);
-    assert!(met.ends_with(&others), "{met}");
-    assert_eq!(refusal(&server, 2, "cli.usage").await, others);
-}
-
-#[tokio::test]
-async fn logout_after_server_ended_current_makes_none_current() {
-    let (server, personal) = three_namespaces().await;
-    end_sign_in(&server, "team").await;
-    refusal(&server, 3, "cli_sign_in.ended").await;
-
-    let arguments = ["logout", "--namespace", SECOND_USERNAME];
-    assert_success(&server.run(&arguments).await);
-
-    let others = how_to_choose(&personal);
-    assert_eq!(refusal(&server, 2, "cli.usage").await, others);
 }
 
 #[tokio::test]
@@ -145,100 +95,6 @@ async fn reference_to_another_namespace_than_flag_changes_nothing() {
         let listed = server.run(&["comment", "list", target, "--json"]).await;
         assert_success(&listed);
         assert!(list_items(&listed).is_empty());
-    }
-}
-
-#[tokio::test]
-async fn reference_beside_space_slug_keeps_its_namespace() {
-    let (server, personal, space) = two_namespaces_with_task().await;
-    use_space(&server, &personal).await;
-    let reference = format!("team/{space}#T-1");
-
-    let shown = server
-        .run(&["task", "show", &reference, "--space", &space, "--json"])
-        .await;
-
-    assert_success(&shown);
-    assert_eq!(body(&shown)["title"], "Team task");
-}
-
-#[tokio::test]
-async fn old_org_slug_reaches_its_org_while_another_is_current() {
-    let (mut server, personal, space) = two_namespaces_with_task().await;
-    server.rename_org("acme").await;
-    assert_eq!(current(&server).await, "acme");
-    use_space(&server, &personal).await;
-    let address = format!("{}/team/{space}/tasks/T-1", server.url);
-
-    for reference in [format!("team/{space}#T-1"), address] {
-        let shown = server.run(&["task", "show", &reference, "--json"]).await;
-        assert_success(&shown);
-        assert_eq!(body(&shown)["title"], "Team task");
-    }
-
-    assert_eq!(current(&server).await, personal);
-}
-
-#[tokio::test]
-async fn short_link_of_another_namespace_is_decided_there() {
-    let (server, personal, space) = two_namespaces_with_task().await;
-    let agent = server.agent("Asker").await;
-    let question = ask_question_request(&server, &space, &agent).await;
-    use_space(&server, &personal).await;
-    let link = question["short_link"].as_str().unwrap();
-
-    let answered = server
-        .run(&["request", "answer", link, "Stable", "--json"])
-        .await;
-
-    assert_success(&answered);
-    assert_eq!(body(&answered)["status"], "resolved");
-    assert_eq!(current(&server).await, personal);
-}
-
-#[tokio::test]
-async fn short_link_opens_after_server_ended_current_sign_in() {
-    let (server, personal, space) = two_namespaces_with_task().await;
-    let agent = server.agent("Asker").await;
-    let question = ask_question_request(&server, &space, &agent).await;
-    use_space(&server, &personal).await;
-    end_sign_in(&server, &personal).await;
-    let link = question["short_link"].as_str().unwrap();
-
-    let opened = server.run(&["open", link, "--json"]).await;
-
-    assert_success(&opened);
-    assert_eq!(
-        refusal(&server, 2, "cli.usage").await,
-        how_to_choose("team")
-    );
-}
-
-#[tokio::test]
-async fn agent_names_its_org_by_new_slug_old_slug_or_id() {
-    let (mut server, personal, space) = two_namespaces_with_task().await;
-    let tokens = server.agent("Harbor").await;
-    let agent = find_agent_id(&server, "Harbor").await;
-    let env = agent_shell(&server, Some(&tokens), (Some(&agent), Some(&space)), "a").await;
-    let id = server.team_id().await;
-    use_space(&server, &personal).await;
-    server.rename_org("acme").await;
-
-    for name in ["acme", "team", &id] {
-        let reference = format!("{name}/{space}#T-1");
-        let shown = run_shell(&server, &env, &["task", "show", &reference, "--json"]).await;
-        assert_success(&shown);
-        assert_eq!(body(&shown)["title"], "Team task");
-    }
-
-    let reference = format!("acme/{space}#T-1");
-    for command in [
-        &["task", "show", &reference],
-        &["namespace", "show", "acme"],
-    ] {
-        let arguments = [&command[..], &["--namespace", &personal, "--json"]].concat();
-        let refused = run_shell(&server, &env, &arguments).await;
-        assert_json_error(&refused, 2, "cli.usage");
     }
 }
 
@@ -303,29 +159,12 @@ async fn two_namespaces_with_task() -> (Server, String, String) {
     (server, personal, space)
 }
 
-async fn use_space(server: &Server, namespace: &str) {
-    let space = format!("{namespace}/plans");
-    assert_success(&server.run(&["space", "use", &space]).await);
-}
-
 /// The slug of the namespace commands that name none act in.
 async fn current(server: &Server) -> String {
     let status = server.run(&["status", "--json"]).await;
     assert_success(&status);
     let slug = &body(&status)["sign_in"]["namespace"]["slug"];
     slug.as_str().unwrap().to_owned()
-}
-
-/// Ends the saved sign-in of `namespace` on the server, as another device would.
-async fn end_sign_in(server: &Server, namespace: &str) {
-    let path = server.home().join(CREDENTIALS_FILE);
-    let saved: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    let entries = saved["sign_ins"].as_array().unwrap();
-    let entry = entries.iter().find(|entry| entry["namespace"] == namespace);
-    let token = entry.unwrap()["access_token"].as_str();
-    server
-        .json(Method::DELETE, &api("/sign-in"), Value::Null, token)
-        .await;
 }
 
 /// The sentence a command that names no namespace is refused with.

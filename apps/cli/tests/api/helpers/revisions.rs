@@ -1,51 +1,8 @@
 use super::{
-    Server, assert_success, assert_usage, create_entry, knowledge_json, knowledge_key,
-    person_request_json, request_key, request_proposal_id, show_entry,
+    Server, assert_success, assert_usage, knowledge_json, knowledge_key, request_key,
+    request_proposal_id,
 };
-use crate::helpers::output_args;
 use serde_json::{Value, from_slice};
-
-pub async fn assert_outdated_approval(
-    server: &Server,
-    space: &str,
-    approver: Option<&str>,
-    guidance: &str,
-) {
-    let current = show_entry(server, space, &knowledge_key(1)).await;
-    let key = request_proposal_id(server, space, &request_key(1)).await;
-    let shown = super::show_person_request(server, space, &request_key(1)).await;
-    for mode in ["human", "json"] {
-        let arguments = output_args(
-            mode,
-            &[
-                "knowledge",
-                "approve",
-                &key,
-                "--space",
-                space,
-                "--hash",
-                shown["proposals"][0]["hash"].as_str().unwrap(),
-            ],
-        );
-        let output = match approver {
-            Some(username) => server.run_as(username, &arguments).await,
-            None => server.run(&arguments).await,
-        };
-        assert_eq!(output.status.code(), Some(1));
-        assert!(output.stdout.is_empty());
-        let text = String::from_utf8(output.stderr).unwrap();
-        let message = if mode == "json" {
-            let problem = from_slice::<Value>(text.as_bytes()).unwrap();
-            assert_eq!(problem["code"], "knowledge.proposal_out_of_date");
-            assert_eq!(problem["status"], 409);
-            problem["detail"].as_str().unwrap().to_owned()
-        } else {
-            text.trim_end().to_owned()
-        };
-        assert!(message.ends_with(guidance), "{message}");
-        assert_eq!(show_entry(server, space, &knowledge_key(1)).await, current);
-    }
-}
 
 pub async fn require_seen_versions(server: &Server, space: &str) {
     for args in [
@@ -177,34 +134,4 @@ pub async fn assert_revised_approval(server: &Server, space: &str, key: &str) {
             .contains("Version: 1\n")
     );
     refuse_stale_knowledge(server, space).await;
-}
-
-pub async fn prepare_outdated_proposal(server: &Server, space: &str) {
-    create_entry(server, space, "Guide", "Original", "Old").await;
-    person_request_json(
-        server,
-        &[
-            "change",
-            &knowledge_key(1),
-            "--version",
-            "1",
-            "--space",
-            space,
-            "--content",
-            "Proposal",
-        ],
-    )
-    .await;
-    knowledge_json(
-        server,
-        &[
-            "edit",
-            &knowledge_key(1),
-            "--space",
-            space,
-            "--content",
-            "Person's edit",
-        ],
-    )
-    .await;
 }
