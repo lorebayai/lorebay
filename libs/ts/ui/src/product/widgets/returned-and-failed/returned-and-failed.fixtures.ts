@@ -1,7 +1,10 @@
 import {
+  agentOutcomes,
+  emptyAgentOutcomes,
   goalOutcomes,
   unfiledOutcome,
   worstGoalOutcomes,
+  type AgentOutcome,
 } from "../../story-data/outcome-examples";
 import { worstAgentRoster } from "../../story-data/roster-examples";
 import { world } from "../../story-data/world";
@@ -97,39 +100,23 @@ function namedAgent(id: string) {
   return { id: found.id, agent: found.name, agentHref: `/agents/${found.id}` };
 }
 
-export const storyReturnedAndFailedAgents = [
-  {
-    ...namedAgent("juno"),
-    current: 0,
-    currentKinds: agentCounts({}),
-  },
-  {
-    ...namedAgent("pixel"),
-    current: 4,
-    previous: 1,
-    currentKinds: agentCounts({
-      resultsReturned: 2,
-      resultsDeclined: 1,
-      tasksFailed: 1,
-    }),
-    previousKinds: agentCounts({ resultsReturned: 1 }),
-  },
-  {
-    ...namedAgent("quill"),
-    current: 3,
-    previous: 4,
-    currentKinds: agentCounts({ resultsReturned: 2, tasksCanceled: 1 }),
-    previousKinds: agentCounts({ resultsReturned: 3, tasksFailed: 1 }),
-  },
-] satisfies readonly ReturnedAndFailedAgentRecord[];
+function agentOutcomeRecord({ id, current, previous }: AgentOutcome) {
+  const total = (kinds: AgentOutcome["current"]) =>
+    Object.values(kinds).reduce<number>((sum, count) => sum + count, 0);
+  return {
+    ...namedAgent(id),
+    current: total(current),
+    currentKinds: agentCounts(current),
+    ...(previous
+      ? { previous: total(previous), previousKinds: agentCounts(previous) }
+      : {}),
+  };
+}
 
-export const storyReturnedAndFailedAgentsEmpty = [
-  { ...namedAgent("juno"), current: 0, currentKinds: agentCounts({}) },
-  {
-    ...namedAgent("pixel"),
-    current: 0,
-    previous: 0,
-    currentKinds: agentCounts({}),
-    previousKinds: agentCounts({}),
-  },
-] satisfies readonly ReturnedAndFailedAgentRecord[];
+export const storyReturnedAndFailedAgents = agentOutcomes.map(
+  agentOutcomeRecord,
+) satisfies readonly ReturnedAndFailedAgentRecord[];
+
+export const storyReturnedAndFailedAgentsEmpty = emptyAgentOutcomes.map(
+  agentOutcomeRecord,
+) satisfies readonly ReturnedAndFailedAgentRecord[];
