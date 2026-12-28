@@ -271,6 +271,8 @@ work-end-no-change = No change was made. { $holds ->
     [in-org] { $name } is already in { $place }.
     [member] { $name } is already a member of { $place }.
     [not-member] { $name } is no longer a member of { $place }.
+    [person-removed] The person is already removed.
+    [person-change] The person already has that name and role.
     [out] The agent is already out of this space.
     [role] { $name } already has the { $role } role in { $place }.
     [settings] { $name } already has these settings.
