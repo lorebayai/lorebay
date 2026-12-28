@@ -79,7 +79,7 @@
     },
     "archived": {
       "title": "This space was archived",
-      "lead": "Ask an owner or admin to restore it, or use a link for another space."
+      "lead": "Ask a space Owner to restore it, then get a new link."
     },
     "wrongAccount": {
       "switch": "Use another account"
@@ -141,13 +141,13 @@
     "codeHint": "Your terminal shows it.",
     "lapsedTitle": "This code has lapsed",
     "usedTitle": "This code was already used",
-    "usedLead": "You already confirmed this sign-in.",
+    "usedLead": "You already confirmed this code.",
     "declinedStep": "Not confirmed.",
     "declinedStepLead": "The {brand} CLI won't go on.",
     "declined": "The {brand} CLI is not signed in",
     "signedInStep": "Confirmed.",
     "signedInStepLead": "Go back to the {brand} CLI.",
-    "signedIn": "The {brand} CLI on <device></device> is signed in.",
+    "signedIn": "Confirmed for the {brand} CLI on <device></device>. Go back to the {brand} CLI.",
     "closeThis": "You can close this.",
     "decisionFailed": "We couldn’t make that decision.",
     "tryAgain": "Try again.",

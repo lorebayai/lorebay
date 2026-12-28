@@ -11,6 +11,7 @@ import { gate, withEndedNotice } from "../../server/gate";
 import { endSessionOnRefusal } from "../../server/session";
 import { namespaceName } from "../../shell/namespace-name";
 import {
+  consentStopState,
   ConsentView,
   type ConsentRequest,
   type ConsentTool,
@@ -146,16 +147,11 @@ async function consentPageContent({ token }: { token?: string }) {
   } catch (error) {
     endSessionOnRefusal(error, path);
     if (!(error instanceof WebApiError)) throw error;
-    if (error.code === "sign_in.already_used")
-      return <ConsentView state="used" />;
-    if (error.code === "space.archived")
-      return <ConsentView state="archived" />;
-    if (
-      error.code === "not_found.generic" ||
-      error.code === "validation.failed" ||
-      error.code === "space.join_code_invalid"
-    )
-      return <ConsentView state="lapsed" />;
+    const stopped =
+      error.code === "validation.failed"
+        ? "lapsed"
+        : consentStopState(error.code);
+    if (stopped) return <ConsentView state={stopped} />;
     if (error.code === "sign_in.wrong_account" && error.detail)
       return (
         <ConsentWrongAccount

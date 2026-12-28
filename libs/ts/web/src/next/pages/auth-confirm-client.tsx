@@ -33,24 +33,22 @@ export function InvalidAuthLink({
 } = {}) {
   const t = useTranslations();
   useStripCode();
+  const desc = sendNewLink
+    ? "web.account.emailLink.invalidNewLinkDescription"
+    : "web.account.emailLink.invalidDescription";
+  const label = sendNewLink
+    ? "web.account.emailLink.sendNewLink"
+    : "web.account.emailLink.signIn";
   return (
     <AccountFocused
       title={t("web.account.emailLink.invalidTitle")}
       titleSize="section"
-      description={
-        <FocusedPageLead>
-          {t("web.account.emailLink.invalidDescription")}
-        </FocusedPageLead>
-      }
+      description={<FocusedPageLead>{t(desc)}</FocusedPageLead>}
       actionLayout="stack"
       primaryAction={
         href && (
           <Button size="lg" variant="primary" render={<a href={href} />}>
-            {t(
-              sendNewLink
-                ? "web.account.emailLink.sendNewLink"
-                : "web.account.emailLink.signIn",
-            )}
+            {t(label)}
           </Button>
         )
       }

@@ -334,18 +334,22 @@ export function CliCodeView({
   );
 }
 
+function CliCodeNotice({ title, lead }: { title: string; lead: string }) {
+  return (
+    <AccountFocused
+      title={title}
+      titleSize="section"
+      description={<FocusedPageLead>{lead}</FocusedPageLead>}
+    />
+  );
+}
+
 export function CliCodeLapsedView() {
   const t = useTranslations();
   return (
-    <AccountFocused
+    <CliCodeNotice
       title={t("web.accountAccess.cliCode.lapsedTitle")}
-      titleSize="section"
-      description={
-        <FocusedPageLead>
-          {t("web.accountAccess.cliCode.refusal")}{" "}
-          {t("web.accountAccess.cliCode.refusalAction")}
-        </FocusedPageLead>
-      }
+      lead={`${t("web.accountAccess.cliCode.refusal")} ${t("web.accountAccess.cliCode.refusalAction")}`}
     />
   );
 }
@@ -353,15 +357,9 @@ export function CliCodeLapsedView() {
 export function CliCodeUsedView() {
   const t = useTranslations();
   return (
-    <AccountFocused
+    <CliCodeNotice
       title={t("web.accountAccess.cliCode.usedTitle")}
-      titleSize="section"
-      description={
-        <FocusedPageLead>
-          {t("web.accountAccess.cliCode.usedLead")}{" "}
-          {t("web.accountAccess.cliCode.closeThis")}
-        </FocusedPageLead>
-      }
+      lead={`${t("web.accountAccess.cliCode.usedLead")} ${t("web.accountAccess.cliCode.closeThis")}`}
     />
   );
 }

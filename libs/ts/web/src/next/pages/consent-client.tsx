@@ -13,6 +13,7 @@ import {
 } from "../../shell/sign-out-signal";
 
 import {
+  consentStopState,
   ConsentView,
   type ConsentPostDestination,
   type ConsentRequest,
@@ -136,6 +137,8 @@ export function ConsentClient({
     review: reviewing,
   };
   let body;
+  const stopped =
+    result?.ok === false ? consentStopState(result.code) : undefined;
   if (outcome?.kind === "connected" || outcome?.kind === "canceled")
     body = (
       <>
@@ -149,16 +152,7 @@ export function ConsentClient({
         />
       </>
     );
-  else if (result?.ok === false && result.code === "sign_in.already_used")
-    body = <ConsentView state="used" />;
-  else if (result?.ok === false && result.code === "space.archived")
-    body = <ConsentView state="archived" />;
-  else if (
-    result?.ok === false &&
-    (result.code === "not_found.generic" ||
-      result.code === "space.join_code_invalid")
-  )
-    body = <ConsentView state="lapsed" />;
+  else if (stopped) body = <ConsentView state={stopped} />;
   else if (
     result?.ok === false &&
     result.code === "sign_in.wrong_account" &&
