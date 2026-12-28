@@ -638,7 +638,10 @@ async fn archive(store: &Store, target: &str, yes: bool, mode: OutputMode) -> Re
         let answer = http
             .authorized(&space.session, Method::POST, &path, Some(&json!({})))
             .await?;
-        return Ok(Outcome::completion_with_body(answer, "Archive approval requested."));
+        return Ok(Outcome::completion_with_body(
+            answer,
+            "Archive approval requested.",
+        ));
     }
     let response = http
         .authorized_without_key(
@@ -674,7 +677,10 @@ fn confirm_archive(preview: &Value, space: &str, yes: bool, mode: OutputMode) ->
     } else if !matches!(mode, OutputMode::Json) {
         let counts = &preview[0];
         let mut stderr = io::stderr().lock();
-        writeln!(stderr, "Archiving makes this space read-only. An Owner can restore it. Restoring keeps canceled tasks canceled, withdrawn requests withdrawn, and agents disconnected.")?;
+        writeln!(
+            stderr,
+            "Archiving makes this space read-only. An Owner can restore it. Restoring keeps canceled tasks canceled, withdrawn requests withdrawn, and agents disconnected."
+        )?;
         writeln!(
             stderr,
             "Agents to disconnect: {}",
