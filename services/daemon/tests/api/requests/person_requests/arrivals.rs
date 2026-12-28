@@ -8,10 +8,11 @@ use uuid::Uuid;
 use super::helpers::{approve, body, creation, requests_path, submit, submit_path};
 use crate::exports::browser_request;
 use crate::helpers::{
-    DEVICE_A, REDIRECT_URI, Server, assert_problem, authorize_for, authorize_for_client_with, call,
-    call_error, confirm_agent_join, create_password_session_for, create_password_session_ok,
-    create_space, create_space_with_slug, join_agent_in_space, list_page, login, named_agent_id,
-    namespace_path, namespace_space_path, request, two_people, two_people_with_personal_spaces,
+    DEVICE_A, NEWEST_VERSION, REDIRECT_URI, Server, assert_problem, authorize_for,
+    authorize_for_client_with, call, call_error, confirm_agent_join, create_password_session_for,
+    create_password_session_ok, create_space, create_space_with_slug, invoke, join_agent_in_space,
+    list_page, login, named_agent_id, namespace_path, namespace_space_path, request, two_people,
+    two_people_with_personal_spaces,
 };
 use crate::idempotency::send;
 use crate::requests::person_requests::actions::person_id;
@@ -369,8 +370,17 @@ async fn get_request_reads_approved_archive_after_restore() {
     let short_link = asked["short_link"].as_str().unwrap();
     let (web, _) = short_link.split_once("/r/").unwrap();
     let address = format!("{web}/team?request={id}");
-    for link in [short_link, &address] {
-        let opened = call(&server, &agent, "get_link", json!({"link":link})).await;
+    for (kind, link) in [("short", short_link), ("namespace", address.as_str())] {
+        let reply = invoke(
+            &server,
+            &agent,
+            "get_link",
+            json!({"link":link}),
+            NEWEST_VERSION,
+        )
+        .await;
+        assert_eq!(reply["isError"], false, "{kind} link: {reply}");
+        let opened = &reply["structuredContent"];
         assert_eq!(opened["id"], id);
         assert_eq!(opened["address"], address);
         assert!(opened["space"].is_null());
