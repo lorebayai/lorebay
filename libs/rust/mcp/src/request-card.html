@@ -380,8 +380,6 @@
       /** @type {Map<number, Reply>} */
       const replies = new Map();
       /** @type {RequestLookup | undefined} */
-      let inputLookup;
-      /** @type {RequestLookup | undefined} */
       let requestLookup;
       /** @type {RequestSnapshot | undefined} */
       let snapshot;
@@ -915,38 +913,30 @@
         if (originalToolFinished) return;
 
         switch (method) {
-          case "ui/notifications/tool-input": {
-            const args = object(object(params)?.arguments);
-            const requestId = text(args?.request_id);
-            if (requestId) inputLookup = { request_id: requestId };
-            break;
-          }
           case "ui/notifications/tool-result": {
             originalToolFinished = true;
             snapshot = requestSnapshot(params);
-            requestLookup = snapshot?.lookup ?? inputLookup;
+            requestLookup = snapshot?.lookup;
             showRequest();
             break;
           }
           case "ui/notifications/tool-cancelled":
             originalToolFinished = true;
-            requestLookup = inputLookup;
-            showRequest(false);
+            settle();
             break;
         }
       }
 
-      /** @param {boolean} showTransportError */
-      function showRequest(showTransportError = true) {
+      function showRequest() {
         if (requestLookup && object(hostCapabilities?.serverTools)) {
-          void refresh(requestLookup, showTransportError);
+          void refresh(requestLookup);
         } else {
           settle();
         }
       }
 
-      /** @param {RequestLookup} lookup @param {boolean} showTransportError */
-      async function refresh(lookup, showTransportError) {
+      /** @param {RequestLookup} lookup */
+      async function refresh(lookup) {
         const generation = ++refreshGeneration;
         let refreshed;
         try {
@@ -958,7 +948,7 @@
           );
         } catch {
           if (generation !== refreshGeneration) return;
-          settle(snapshot || showTransportError ? unreachableMessage : "");
+          settle(unreachableMessage);
           return;
         }
         if (generation !== refreshGeneration) return;

@@ -30,7 +30,9 @@ use super::knowledge_proposals::review_entry_links;
 use super::live::{readable_live_goals, readable_live_tasks};
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::people::names_and_former;
-use super::person_requests::{is_party, withhold_change_words};
+use super::person_requests::{
+    is_approved_archive, is_asking_agent, is_party, withhold_change_words,
+};
 use super::request_decide::{decision_outcome, live_database_now, option_label, own_words};
 use super::request_not_me::{
     apply_due_void, apply_offer_void_meta, close_void, closing_voids, reopened_proposal,
@@ -408,6 +410,7 @@ pub struct PersonRequestEntry {
     pub short_link: Option<String>,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub path: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
     pub title: String,
     pub version: Option<i64>,
 }
@@ -1421,7 +1424,7 @@ impl RequestProjection<'_> {
             hold: self.hold(row)?,
             kind: request_wire_kind(row).into(),
             verb: request_wire_verb(&row.kind).into(),
-            space: self.space_identity(row.space_id)?,
+            space: self.space_identity(row)?,
             blocking: request_blocking(row),
             holds_up: self.holds_up(row),
             due: row.if_no_answer_at.map(|at| ApiTime(at.to_utc())),
@@ -1521,9 +1524,10 @@ impl RequestProjection<'_> {
 
     fn space_identity(
         &self,
-        space_id: Option<Uuid>,
+        row: &space_person_request::Model,
     ) -> Result<Option<SpaceIdentity>, PersonRequestError> {
-        space_id
+        row.space_id
+            .filter(|_| !self.archive_receipt_only(row))
             .map(|id| {
                 let mut space = self
                     .spaces
@@ -1536,6 +1540,14 @@ impl RequestProjection<'_> {
                 Ok(space)
             })
             .transpose()
+    }
+
+    fn archive_receipt_only(&self, row: &space_person_request::Model) -> bool {
+        is_approved_archive(row)
+            && row.space_id.is_some_and(|id| !self.can_read_space(id))
+            && self
+                .caller
+                .is_some_and(|caller| is_asking_agent(caller, row))
     }
 
     fn holds_up(&self, row: &space_person_request::Model) -> Vec<RequestHeldUp> {
@@ -1830,7 +1842,11 @@ impl RequestProjection<'_> {
             key: None,
             short_link: None,
             path: String::new(),
-            title: space.name.clone(),
+            title: if self.archive_receipt_only(row) {
+                String::new()
+            } else {
+                space.name.clone()
+            },
             version: Some(1),
         })
     }

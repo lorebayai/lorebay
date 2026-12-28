@@ -19,7 +19,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::arguments::Arguments;
-use super::catalog::{ToolName, WORK_FILE_NOTE};
+use super::catalog::{OwnedCallTarget, ToolName, WORK_FILE_NOTE};
 use super::error::ToolError;
 use super::idempotency::{
     Written, find_repeat, first_id, record_id, recorded, recorded_ids, write_once,
@@ -39,7 +39,7 @@ pub(super) async fn call(
     state: &LibraryState,
     (streams, offer_hint): (&FileStreams, Option<&TaskPluginOfferHint>),
     caller: &Caller,
-    name: ToolName,
+    (name, delivery_target): (ToolName, &mut Option<OwnedCallTarget>),
     arguments: Arguments,
 ) -> Result<CallToolResult, ToolError> {
     // Boxed, or every arm's future would sit in this function's stack frame.
@@ -134,7 +134,13 @@ pub(super) async fn call(
             return Box::pin(knowledge::withdraw(state, caller, &arguments)).await;
         }
         ToolName::GetPersonRequest => {
-            return Box::pin(knowledge::person_request(state, caller, &arguments)).await;
+            return Box::pin(knowledge::person_request(
+                state,
+                caller,
+                &arguments,
+                delivery_target,
+            ))
+            .await;
         }
         ToolName::GetPersonalContext => {
             return Box::pin(personal_context::get(state, caller, &arguments)).await;
@@ -428,11 +434,11 @@ async fn finish(
     caller: &Caller,
     (arguments, offer_hint): (&Arguments, Option<&TaskPluginOfferHint>),
 ) -> Result<CallToolResult, ToolError> {
+    let task_id = arguments.task_id()?;
     let mut input = arguments.finish_task()?;
     input.validate()?;
     let call = (arguments, WriteOperation::FinishTask);
     resolve_if_fresh((state, streams), caller, call, input.result.as_mut()).await?;
-    let task_id = arguments.string("task_id")?;
     let call = arguments.write_call(caller, WriteOperation::FinishTask, target(&task_id));
     let (read, changed) = match write_once(state, call, async |write| {
         let (read, changed) = Box::pin(finish_task_transition(
@@ -498,7 +504,7 @@ async fn task(
         read_task_by_id(
             state,
             caller,
-            &arguments.string("task_id")?,
+            &arguments.task_id()?,
             arguments.include(caller)?,
         )
         .await?,
