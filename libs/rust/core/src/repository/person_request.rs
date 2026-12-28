@@ -535,10 +535,22 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         if stored_id(person).is_none() {
             return Ok(Vec::new());
         }
+        let mut readable = Condition::any()
+            .add(Column::SpaceId.in_subquery(readable_spaces_subquery(person, agent)));
+        if let Some(agent) = agent {
+            readable = readable.add(
+                Condition::all()
+                    .add(Column::RequesterAgentId.eq(agent))
+                    .add(Column::RequestedBy.eq(stored_id(person)))
+                    .add(Column::Operation.eq("archive_space"))
+                    .add(Column::ResolutionDecision.eq("approve_request"))
+                    .add(Column::SpaceId.in_subquery(readable_spaces_subquery(person, None))),
+            );
+        }
         Entity::find()
             .filter(Column::TenantId.eq(stored_id(tenant)))
             .filter(Column::Number.eq(number))
-            .filter(Column::SpaceId.in_subquery(readable_spaces_subquery(person, agent)))
+            .filter(readable)
             .limit(2)
             .all(self.connection)
             .await

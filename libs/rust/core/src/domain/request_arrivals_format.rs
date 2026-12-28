@@ -971,17 +971,7 @@ fn knowledge_answer_words(
         };
         return format!("{label} {verb} by {decider} at {time}");
     }
-    let named_change = exact.map(|proposal| {
-        let path = proposal
-            .new_path
-            .as_deref()
-            .or(proposal.base_path.as_deref());
-        let id = proposal.id;
-        match path {
-            Some(path) => format!("{label} change to {path} (proposal {id})"),
-            None => format!("{label} proposal {id}"),
-        }
-    });
+    let named_change = exact.map(|proposal| knowledge_change_label(label, proposal));
     let label = named_change.as_deref().unwrap_or(label);
     let proposal = exact.or_else(|| {
         lookups
@@ -1007,6 +997,18 @@ fn knowledge_answer_words(
     match proposal.and_then(|item| knowledge_decline_reason(item, lookups.duplicates)) {
         Some(reason) => format!("{label} declined by {decider} at {time}: '{reason}'"),
         None => format!("{label} declined by {decider} at {time}"),
+    }
+}
+
+fn knowledge_change_label(label: &str, proposal: &space_knowledge_proposal::Model) -> String {
+    let path = proposal
+        .new_path
+        .as_deref()
+        .or(proposal.base_path.as_deref());
+    let id = proposal.id;
+    match path {
+        Some(path) => format!("{label} change to {path} (proposal {id})"),
+        None => format!("{label} proposal {id}"),
     }
 }
 

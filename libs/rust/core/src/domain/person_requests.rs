@@ -483,6 +483,31 @@ pub(super) fn is_asking_agent(caller: &Caller, row: &person_request::Model) -> b
         .is_some_and(|agent| row.requester_agent_id == Some(agent))
 }
 
+pub(super) fn is_approved_archive(row: &person_request::Model) -> bool {
+    row.operation.as_deref() == Some("archive_space")
+        && row.resolution_decision.as_deref() == Some("approve_request")
+}
+
+pub(super) async fn reads_archive_approval(
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    row: &person_request::Model,
+) -> Result<bool, PersonRequestError> {
+    let Some(space) = row.space_id.filter(|_| {
+        is_approved_archive(row)
+            && is_asking_agent(caller, row)
+            && stored_id(caller.person_id()) == Some(row.requested_by)
+    }) else {
+        return Ok(false);
+    };
+    let tenant = require_stored_id(&caller.tenant_id)?;
+    Ok(
+        crate::read_roles_in_spaces(handle.transaction(), tenant, row.requested_by, &[space])
+            .await?
+            .contains_key(&space),
+    )
+}
+
 pub(super) async fn read_request_in_tenant(
     (handle, state): (OperationHandle<'_>, &LibraryState),
     caller: &Caller,
@@ -1350,7 +1375,7 @@ pub(in crate::domain) async fn request_in_space(
             .await?
             .iter()
             .any(|approval| approval.person_id.to_string() == caller.person_id());
-    if assigned {
+    if assigned || reads_archive_approval(handle, caller, &row).await? {
         super::space_access::check_active_person(handle, caller).await?;
         let request = person_request_result(
             &caller.tenant_id,

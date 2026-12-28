@@ -41,6 +41,7 @@ use super::goals::named_agents;
 use super::live::readable_live_tasks;
 use super::people::people_names;
 use super::person_request_list::{RequestProjectionMode, project_requests_at};
+use super::person_requests::is_approved_archive;
 use super::request_arrivals_format::{
     ArrivalLookups, FlippedCheck, format_acceptance, format_answer, format_cancellation,
     format_check_flipped, format_goal_achieved, format_goal_changed, format_goal_dropped,
@@ -686,7 +687,7 @@ struct ArrivalContext {
     allowed_agent_spaces: HashSet<Uuid>,
     join_answer_spaces: HashSet<Uuid>,
     withdrawal_spaces: HashSet<Uuid>,
-    archive_cancellation_spaces: HashSet<Uuid>,
+    archive_notice_spaces: HashSet<Uuid>,
     eligible_sponsor_spaces: HashSet<Uuid>,
     readable_waiting_spaces: HashSet<Uuid>,
 }
@@ -921,6 +922,7 @@ async fn acknowledge_session(
         return Ok(ack);
     };
     if seen.seq <= ack.seen_seq && !is_archive_cancellation(&seen) {
+        repo.acknowledge_ids(key, &[id]).await?;
         return Ok(ack);
     }
     repo.acknowledge_upto(key, (ack.seen_seq, seen.seq)).await?;
@@ -1062,8 +1064,7 @@ async fn load_context(
         .collect();
     let spaces =
         load_agent_arrival_spaces(state, tx, caller, (agent_id, person_id), &space_ids).await?;
-    let archive_spaces =
-        archive_cancellation_spaces(tx, caller, person_id, (rows, &spaces)).await?;
+    let archive_spaces = archive_notice_spaces(tx, caller, person_id, (rows, &spaces)).await?;
     let eligible = WaitingRequestRepository::builder()
         .now(now)
         .connection(tx)
@@ -1083,7 +1084,7 @@ async fn load_context(
         allowed_agent_spaces: spaces.active,
         join_answer_spaces: spaces.join_answer,
         withdrawal_spaces: spaces.withdrawal,
-        archive_cancellation_spaces: archive_spaces,
+        archive_notice_spaces: archive_spaces,
         eligible_sponsor_spaces: eligible.into_iter().collect(),
         readable_waiting_spaces: readable.into_iter().collect(),
     })
@@ -1093,7 +1094,19 @@ fn is_archive_cancellation(row: &agent_arrival::Model) -> bool {
     row.kind == "cancellation" && row.source_id.is_some() && row.source_id == row.space_id
 }
 
-async fn archive_cancellation_spaces(
+fn is_archive_answer(row: &agent_arrival::Model, lookups: &LoadedLookups) -> bool {
+    row.kind == "answer"
+        && row
+            .request_id
+            .and_then(|id| lookups.requests.get(&id))
+            .is_some_and(|request| {
+                is_approved_archive(request)
+                    && request.space_id == row.space_id
+                    && request.requester_agent_id == row.agent_id
+            })
+}
+
+async fn archive_notice_spaces(
     tx: &DatabaseTransaction,
     caller: &Caller,
     person_id: Uuid,
@@ -1101,7 +1114,7 @@ async fn archive_cancellation_spaces(
 ) -> Result<HashSet<Uuid>, PersonRequestError> {
     let candidates: Vec<_> = rows
         .iter()
-        .filter(|row| is_archive_cancellation(row))
+        .filter(|row| row.kind == "answer" || is_archive_cancellation(row))
         .filter_map(|row| row.space_id)
         .filter(|space| spaces.withdrawal.contains(space))
         .collect();
@@ -1117,7 +1130,7 @@ async fn archive_cancellation_spaces(
 struct AgentArrivalSpaces {
     active: HashSet<Uuid>,
     join_answer: HashSet<Uuid>,
-    /// Memberships that may still receive withdrawals and archive cancellations after departure.
+    /// Memberships that may still receive withdrawals and archive notices after departure.
     withdrawal: HashSet<Uuid>,
 }
 
@@ -1834,7 +1847,7 @@ fn row_reaches_caller(
         return row.agent_id == Some(context.agent_id)
             && row
                 .space_id
-                .is_some_and(|id| context.archive_cancellation_spaces.contains(&id))
+                .is_some_and(|id| context.archive_notice_spaces.contains(&id))
             && row
                 .task_id
                 .and_then(|id| lookups.tasks.get(&id))
@@ -1843,6 +1856,12 @@ fn row_reaches_caller(
                         && task.state_reason_code.as_deref() == Some(SPACE_ARCHIVED_REASON)
                         && task.ended_at == Some(row.created_at)
                 });
+    }
+    if is_archive_answer(row, lookups) {
+        return row.agent_id == Some(context.agent_id)
+            && row
+                .space_id
+                .is_some_and(|id| context.archive_notice_spaces.contains(&id));
     }
     if row
         .space_id
@@ -2040,7 +2059,10 @@ fn assemble_items(
             continue;
         }
         if let Some(item) = render_agent_row(&row, &format_lookups)? {
-            if row.route == "session" || is_archive_cancellation(&row) {
+            if row.route == "session"
+                || is_archive_cancellation(&row)
+                || is_archive_answer(&row, lookups)
+            {
                 acknowledge_ids.push(row.id);
             }
             ordered.push((row.seq, item));

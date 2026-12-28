@@ -5,14 +5,15 @@ use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::helpers::{approve, body, creation, read, requests_path, submit};
+use super::helpers::{approve, body, creation, read, requests_path, submit, web_post};
 use super::knowledge_proposals::authorize_claude_agent;
+use crate::exports::browser_request;
 use crate::helpers::{
     DEVICE_A, NEWEST_VERSION, REDIRECT_URI, Server, assert_problem, authorize_for,
     authorize_for_client, authorize_for_client_with, call, call_error, confirm_agent_join,
-    create_password_session_ok, create_space, create_space_with_slug, exchange_client_with, invoke,
-    join_agent_in_space, list_page, login, named_agent_id, namespace_path, namespace_space_path,
-    request, two_people,
+    create_password_session_for, create_password_session_ok, create_space, create_space_with_slug,
+    exchange_client_with, invoke, join_agent_in_space, list_page, login, named_agent_id,
+    namespace_path, namespace_space_path, request, two_people, two_people_with_personal_spaces,
 };
 use crate::requests::person_requests::actions::person_id;
 use crate::tasks::helpers::{abandon, create as create_task, space_member, tasks_path};
@@ -807,6 +808,81 @@ async fn archive_cancellation_reaches_a_fresh_agent_session() {
     let next = list_arrivals_mcp(&server, &agent, "another", None).await;
     assert_eq!(next["items"], json!([]));
     server.stop().await;
+}
+
+#[tokio::test]
+async fn archive_approval_reaches_asking_agent_once() {
+    let (server, _, agent) = fixture().await;
+    let asked = approve_archive_ask(&server, &agent).await;
+    let start = call(
+        &server,
+        &agent,
+        "get_session_start",
+        json!({"session_id":"fresh"}),
+    )
+    .await;
+    let items = start["arrived"]["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0]["request_id"], asked["id"]);
+    assert!(items[0]["words"].as_str().unwrap().contains("approved"));
+    let next = list_arrivals_mcp(&server, &agent, "another", None).await;
+    assert_eq!(next["items"], json!([]));
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn get_request_reads_own_approved_archive() {
+    let (server, owner, agent) = fixture().await;
+    let other = authorize_for(&server, &owner, "Other helper").await;
+    let asked = approve_archive_ask(&server, &agent).await;
+    for reference in [&asked["key"], &asked["id"]] {
+        let args = json!({"request_id":reference});
+        let read = call(&server, &agent, "get_request", args.clone()).await;
+        assert_eq!(read["id"], asked["id"]);
+        assert_eq!(read["status"], "resolved");
+        let refusal = call_error(&server, &other, "get_request", args).await;
+        assert!(refusal["id"].is_null());
+    }
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn archived_approval_is_not_found_in_another_namespace() {
+    let server = two_people_with_personal_spaces().await;
+    let owner = server.tokens().await;
+    create_space(&server, &owner, "Team").await;
+    let agent = authorize_for(&server, &owner, "Arrival agent").await;
+    let asked = approve_archive_ask(&server, &agent).await;
+    let bob = create_password_session_for(&server, "bob", DEVICE_A).await;
+    let path = format!(
+        "/v1/namespaces/bob/requests/{}",
+        asked["id"].as_str().unwrap()
+    );
+    let refused = browser_request(&server, &bob, Method::GET, &path)
+        .send()
+        .await
+        .unwrap();
+    assert_problem(refused, StatusCode::NOT_FOUND, "not_found.generic").await;
+    server.stop().await;
+}
+
+async fn approve_archive_ask(server: &Server, agent: &Value) -> Value {
+    let args =
+        json!({"space_id":server.space_id(), "operation":"archive_space", "session_id":"asking"});
+    let asked = call(server, agent, "ask_approval", args).await;
+    let request = &asked["request"];
+    let path = format!(
+        "{}/{}/approve",
+        requests_path(),
+        request["id"].as_str().unwrap()
+    );
+    let owner = create_password_session_ok(server, DEVICE_A).await;
+    body(
+        web_post(server, &owner, &path, json!({})).await,
+        StatusCode::OK,
+    )
+    .await;
+    request.clone()
 }
 
 #[tokio::test]
