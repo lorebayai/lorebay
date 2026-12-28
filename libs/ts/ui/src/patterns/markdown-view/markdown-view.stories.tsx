@@ -53,6 +53,7 @@ export const LinkAgainstAddress: Story = {
       "https://docs.example/start[Guide](https://help.example/pay)",
       "https://docs.example/start [Guide](https://help.example/pay)",
       "HTTPS://docs.example/start",
+      "https://docs.example/search?q=items[0]()",
     ].join("\n\n"),
   },
   play: async ({ canvasElement }) => {
@@ -60,7 +61,12 @@ export const LinkAgainstAddress: Story = {
       Array.from(line.querySelectorAll("a"), (a) => a.getAttribute("href")),
     );
     const both = ["https://docs.example/start", "https://help.example/pay"];
-    await expect(drawn).toEqual([both, both, ["https://docs.example/start"]]);
+    await expect(drawn).toEqual([
+      both,
+      both,
+      ["https://docs.example/start"],
+      ["https://docs.example/search?q=items[0]()"],
+    ]);
   },
 };
 
