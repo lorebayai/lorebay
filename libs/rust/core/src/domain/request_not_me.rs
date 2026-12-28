@@ -935,7 +935,6 @@ async fn not_me_decision(
         lock_decision_target(write, caller, target, WriteOperation::NotMeRequest).await?;
     let hold = settle_for_not_me(write, &mut row, (recorded.id, step)).await?;
     if step == NotMeStep::Undo {
-        super::task_leases::reconcile_request(write, &row).await?;
         super::goals::refresh_request_goals(write, from_ref(&row)).await?;
         return judge_undo(write, caller, &row, (hold, recorded)).await;
     }
