@@ -23,7 +23,9 @@ use super::personal_context::{
     PersonalContextDelivery, PersonalContextError, read_personal_context_for_delivery,
 };
 use super::request_arrivals::{record_session_start_floor, record_session_start_floor_in};
-use super::space_access::{READ_ROLES, SpaceAccessError, check_space_unlocked, refuse_membership};
+use super::space_access::{
+    AuthorizedSpace, READ_ROLES, SpaceAccessError, check_space_unlocked, refuse_membership,
+};
 use super::space_news::{SpaceNews, start_space_news};
 use super::space_state::{SpaceEntry, open_space};
 use super::spaces::{Space, SpaceError, SpaceIdentity, read_agent_session_start_spaces_in};
@@ -524,31 +526,9 @@ async fn read_delivery_snapshot(
                 return Ok(None);
             };
             let space_id_str = space_uuid.to_string();
-            let authorized = check_space_unlocked(
-                OperationAccess::Read(handle),
-                caller,
-                &space_id_str,
-                READ_ROLES,
-            )
-            .await;
-            let authorized = match authorized {
-                Ok(authorized) => authorized,
-                Err(error) => {
-                    if matches!(
-                        error,
-                        SpaceAccessError::Archived { .. }
-                            | SpaceAccessError::AgentDisconnected { .. }
-                            | SpaceAccessError::NotFound
-                    ) && super::reads_archive_target(handle, caller, target).await?
-                    {
-                        return Ok(None);
-                    }
-                    if let Some(refusal) = crate::archived_agent_refusal(tx, caller, target).await?
-                    {
-                        return Err(DeliveryError::Caller(refusal));
-                    }
-                    return Err(map_space_access_error(error));
-                }
+            let Some(authorized) = delivery_space(handle, caller, target, &space_id_str).await?
+            else {
+                return Ok(None);
             };
             allow_session_start_space(state, tx, caller, &space_id_str).await?;
             let Some(snapshot_admission) =
@@ -571,6 +551,34 @@ async fn read_delivery_snapshot(
             })))
         })
         .await
+}
+
+async fn delivery_space(
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    target: CallTarget<'_>,
+    space: &str,
+) -> Result<Option<AuthorizedSpace>, DeliveryError> {
+    match check_space_unlocked(OperationAccess::Read(handle), caller, space, READ_ROLES).await {
+        Ok(authorized) => Ok(Some(authorized)),
+        Err(error) => {
+            if matches!(
+                error,
+                SpaceAccessError::Archived { .. }
+                    | SpaceAccessError::AgentDisconnected { .. }
+                    | SpaceAccessError::NotFound
+            ) && super::reads_archive_target(handle, caller, target).await?
+            {
+                return Ok(None);
+            }
+            if let Some(refusal) =
+                crate::archived_agent_refusal(handle.transaction(), caller, target).await?
+            {
+                return Err(DeliveryError::Caller(refusal));
+            }
+            Err(map_space_access_error(error))
+        }
+    }
 }
 
 async fn snapshot_missing_delivery(
