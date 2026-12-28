@@ -1034,7 +1034,7 @@ impl Records {
         self.relays_by_decision = RequestRelayRepository::builder()
             .connection(access.tx)
             .build()
-            .by_ids(&ids.into_iter().collect::<Vec<_>>())
+            .by_ids(access.tenant, &ids.into_iter().collect::<Vec<_>>())
             .await?
             .into_iter()
             .map(|row| (row.id, row))

@@ -1185,17 +1185,21 @@ async fn projection_relays(
     let repository = RequestRelayRepository::builder()
         .connection(handle.transaction())
         .build();
-    let mut history = repository.by_ids(&relay_ids).await?;
-    if matches!(
-        mode,
-        RequestProjectionMode::Full
-            | RequestProjectionMode::FullWithHeldEdits
-            | RequestProjectionMode::Inbox
-    ) {
-        let requests: Vec<_> = rows.iter().map(|row| row.id).collect();
-        let tenant = stored_id(tenant).ok_or(PersonRequestError::NotFound)?;
-        history.extend(repository.voided_for_requests(tenant, &requests).await?);
-    }
+    let tenant = stored_id(tenant).ok_or(PersonRequestError::NotFound)?;
+    let mut history = repository.by_ids(tenant, &relay_ids).await?;
+    let requests: Vec<_> =
+        rows.iter()
+            .filter(|row| match mode {
+                RequestProjectionMode::Full
+                | RequestProjectionMode::FullWithHeldEdits
+                | RequestProjectionMode::Inbox => true,
+                RequestProjectionMode::Summary => row.kind == "knowledge",
+                RequestProjectionMode::ActiveAgentSummary
+                | RequestProjectionMode::AgentSummary(_) => false,
+            })
+            .map(|row| row.id)
+            .collect();
+    history.extend(repository.voided_for_requests(tenant, &requests).await?);
     let relays: HashMap<_, _> = history.into_iter().map(|relay| (relay.id, relay)).collect();
     let not_me = if let Some(reader) = caller.filter(|caller| !caller.is_agent()) {
         let targets: Vec<_> = relays
@@ -1210,7 +1214,7 @@ async fn projection_relays(
             .collect();
         super::read_not_me_states(
             handle.transaction(),
-            stored_id(tenant).ok_or(PersonRequestError::NotFound)?,
+            tenant,
             stored_id(reader.person_id()).ok_or(PersonRequestError::NotFound)?,
             &targets,
             state.settings(),

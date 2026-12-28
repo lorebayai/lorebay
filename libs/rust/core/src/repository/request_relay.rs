@@ -80,11 +80,12 @@ impl<C: ConnectionTrait> RequestRelayRepository<'_, C> {
         query.one(self.connection).await
     }
 
-    pub async fn by_ids(&self, ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
+    pub async fn by_ids(&self, tenant: Uuid, ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
         let mut rows = Vec::new();
         for chunk in ids.chunks(super::RESULT_BATCH) {
             rows.extend(
                 Entity::find()
+                    .filter(Column::TenantId.eq(tenant))
                     .filter(Column::Id.is_in(chunk.iter().copied()))
                     .all(self.connection)
                     .await?,

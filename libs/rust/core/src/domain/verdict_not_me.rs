@@ -81,7 +81,8 @@ async fn build_plan(
         .by_task_version(task.id, request.target_version)
         .await?
         .ok_or(PersonRequestError::NotFound)?;
-    let (standing, _) = standing_verdicts_for_result(write.transaction(), result.id).await?;
+    let (standing, _) =
+        standing_verdicts_for_result(write.transaction(), request.tenant_id, result.id).await?;
     let remaining_verdict = standing.into_iter().rfind(|item| item.id != relay.id);
     let request_after = if remaining_verdict.is_some() {
         RequestAfter::StayResolved

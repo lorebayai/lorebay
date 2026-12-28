@@ -482,7 +482,7 @@ async fn apply_verdict(
         .await?
         .ok_or_else(|| anyhow::anyhow!("Done task missing latest result"))?;
     let (open_request, standing) =
-        lock_request_and_verdicts(write.transaction(), task.id, result_row.id).await?;
+        lock_request_and_verdicts(write.transaction(), task, result_row.id).await?;
     let caller_person_id = require_stored_id(caller.person_id())?;
     let same_party = result_row.person_id == caller_person_id;
     let relay = prepare_relay_verdict(
@@ -609,6 +609,7 @@ async fn prepare_relay_verdict(
 
 pub(super) async fn standing_verdicts_for_result(
     transaction: &DatabaseTransaction,
+    tenant: Uuid,
     result_id: Uuid,
 ) -> Result<(Vec<space_task_verdict::Model>, i64), DbErr> {
     let all = TaskVerdictRepository::builder()
@@ -621,7 +622,7 @@ pub(super) async fn standing_verdicts_for_result(
     let voided: HashSet<Uuid> = RequestRelayRepository::builder()
         .connection(transaction)
         .build()
-        .by_ids(&ids)
+        .by_ids(tenant, &ids)
         .await?
         .into_iter()
         .filter(|relay| relay.voided_at.is_some())
@@ -636,16 +637,16 @@ pub(super) async fn standing_verdicts_for_result(
 
 async fn lock_request_and_verdicts(
     transaction: &DatabaseTransaction,
-    task_id: Uuid,
+    task: &space_task::Model,
     result_id: Uuid,
 ) -> Result<(Option<space_person_request::Model>, StandingVerdicts), TaskError> {
     let open_request = PersonRequestRepository::builder()
         .connection(transaction)
         .build()
-        .lock_open_result_for_task(task_id)
+        .lock_open_result_for_task(task.id)
         .await?;
     let (mut standing, highest_sequence) =
-        standing_verdicts_for_result(transaction, result_id).await?;
+        standing_verdicts_for_result(transaction, task.tenant_id, result_id).await?;
     let latest = standing.pop();
     let previous_revision = standing.last().map_or(0, |row| row.sequence);
     Ok((
@@ -1428,7 +1429,7 @@ pub(super) async fn build_verdicts_by_result(
     let relays: HashMap<Uuid, space_request_relay::Model> = RequestRelayRepository::builder()
         .connection(transaction)
         .build()
-        .by_ids(&verdict_ids)
+        .by_ids(require_stored_id(tenant)?, &verdict_ids)
         .await?
         .into_iter()
         .map(|row| (row.id, row))

@@ -18,6 +18,7 @@ use crate::repository::RequestRelayRepository;
 #[derive(Clone, Copy)]
 pub(super) enum ProposalSource {
     Approved {
+        tenant: Uuid,
         request: Uuid,
         entry: Uuid,
         decision: Uuid,
@@ -46,6 +47,8 @@ pub(super) struct ProposalWords {
     #[builder(default = None)]
     pub(super) facts: Option<ProposalFacts>,
 }
+
+type TakenBackApprovals = HashMap<(Uuid, Uuid, Uuid, Uuid), Uuid>;
 
 /// Each proposal notice's entry title and current facts, by event ID.
 /// A notice whose proposal, request or entry is erased or deleted says nothing of it.
@@ -78,10 +81,13 @@ pub(super) async fn load_proposal_words(
     let words = sources.iter().filter_map(|(event, source)| {
         let reopened = match source {
             ProposalSource::Approved {
+                tenant,
                 request,
                 entry,
                 decision,
-            } => taken_back.get(&(*request, *entry, *decision)).copied(),
+            } => taken_back
+                .get(&(*tenant, *request, *entry, *decision))
+                .copied(),
             _ => None,
         };
         let rows: Vec<_> = source.proposals(&proposals, reopened).collect();
@@ -171,28 +177,40 @@ impl ProposalSource {
 async fn taken_back_approvals(
     connection: &impl ConnectionTrait,
     sources: &[(Uuid, ProposalSource)],
-) -> Result<HashMap<(Uuid, Uuid, Uuid), Uuid>, DbErr> {
-    let decisions: Vec<_> = sources
-        .iter()
-        .filter_map(|(_, source)| match source {
-            ProposalSource::Approved { decision, .. } => Some(*decision),
-            _ => None,
-        })
-        .collect();
-    Ok(RequestRelayRepository::builder()
+) -> Result<TakenBackApprovals, DbErr> {
+    let mut decisions_by_tenant: HashMap<_, BTreeSet<_>> = HashMap::new();
+    for (_, source) in sources {
+        if let ProposalSource::Approved {
+            tenant, decision, ..
+        } = *source
+        {
+            decisions_by_tenant
+                .entry(tenant)
+                .or_default()
+                .insert(decision);
+        }
+    }
+    let repository = RequestRelayRepository::builder()
         .connection(connection)
-        .build()
-        .by_ids(&decisions)
-        .await?
-        .into_iter()
-        .filter(|relay| relay.operation == "approve_knowledge" && relay.voided_at.is_some())
-        .filter_map(|relay| {
-            Some((
-                (relay.request_id?, relay.knowledge_id?, relay.id),
-                relay.proposal_id?,
-            ))
-        })
-        .collect())
+        .build();
+    let mut taken_back = HashMap::new();
+    for (tenant, decisions) in decisions_by_tenant {
+        let relays = repository
+            .by_ids(tenant, &decisions.into_iter().collect::<Vec<_>>())
+            .await?;
+        taken_back.extend(
+            relays
+                .into_iter()
+                .filter(|relay| relay.operation == "approve_knowledge" && relay.voided_at.is_some())
+                .filter_map(|relay| {
+                    Some((
+                        (tenant, relay.request_id?, relay.knowledge_id?, relay.id),
+                        relay.proposal_id?,
+                    ))
+                }),
+        );
+    }
+    Ok(taken_back)
 }
 
 fn why(row: &proposal::Model, entries: &HashMap<Uuid, Entry>) -> Option<String> {

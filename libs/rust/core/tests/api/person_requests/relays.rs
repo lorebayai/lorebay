@@ -467,9 +467,9 @@ async fn read_not_me_states_answers_knowledge_targets() {
     with_postgres(knowledge_states).await;
 }
 
-async fn approval_batch(fixture: &Fixture, state: &LibraryState) -> PersonRequest {
+async fn approval_batch(fixture: &Fixture, state: &LibraryState) -> (PersonRequest, Caller) {
     let harbor = fixture.agent_named(&fixture.person, "Harbor").await;
-    state
+    let request = state
         .run_write(async |write| {
             lorebay_core::submit_person_requests(
                 write,
@@ -485,7 +485,8 @@ async fn approval_batch(fixture: &Fixture, state: &LibraryState) -> PersonReques
         .await
         .unwrap()
         .remove(0)
-        .person_request
+        .person_request;
+    (request, harbor)
 }
 
 async fn relay_approval(
@@ -566,7 +567,7 @@ async fn approval_decision(fixture: &Fixture, pending: &PersonRequest) -> Uuid {
 
 async fn knowledge_states(fixture: &Fixture) {
     let (state, agent) = setup(fixture).await;
-    let pending = approval_batch(fixture, &state).await;
+    let (pending, _) = approval_batch(fixture, &state).await;
     relay_approval(&state, &agent, &pending, 0).await;
     relay_approval(&state, &fixture.person, &pending, 1).await;
     let available = approval_decision(fixture, &pending).await;
@@ -1090,6 +1091,11 @@ async fn reversing_approval(
         .person_request;
     relay_approval(state, agent, &pending, 0).await;
     let entry = &pending.details.proposals[0].target.id;
+    edit_approved_entry(state, &fixture.person, entry).await;
+    take_back_approval(state, &fixture.person, entry, 1).await
+}
+
+async fn edit_approved_entry(state: &LibraryState, person: &Caller, entry: &str) {
     let changes = lorebay_core::KnowledgeChanges::new(
         None,
         lorebay_core::DisplayNameChange::Keep,
@@ -1102,10 +1108,10 @@ async fn reversing_approval(
         .run_write(async |write| {
             lorebay_core::change_knowledge_entry(
                 write,
-                &fixture.person,
+                person,
                 SPACE,
                 lorebay_core::VersionedKnowledgeTarget::new(
-                    lorebay_core::KnowledgeTarget::from_reference(entry.clone()).unwrap(),
+                    lorebay_core::KnowledgeTarget::from_reference(entry.to_owned()).unwrap(),
                     1,
                 )
                 .unwrap(),
@@ -1115,7 +1121,58 @@ async fn reversing_approval(
         })
         .await
         .unwrap();
-    take_back_approval(state, &fixture.person, entry, 1).await
+}
+
+#[tokio::test]
+async fn resolved_batch_summary_marks_the_taken_back_approval_for_its_agent() {
+    with_sqlite(async |fixture, _| assert_batch_summary_take_back(fixture).await).await;
+    with_postgres(assert_batch_summary_take_back).await;
+}
+
+async fn assert_batch_summary_take_back(fixture: &Fixture) {
+    use lorebay_core::{PageOptions, PersonRequestFilters, list_person_requests};
+    use lorebay_http::PageSizes;
+
+    let (state, relayer) = setup(fixture).await;
+    let (request, proposer) = approval_batch(fixture, &state).await;
+    relay_approval(&state, &relayer, &request, 0).await;
+    relay_approval(&state, &fixture.person, &request, 1).await;
+    let entry = &request.details.proposals[0].target.id;
+    edit_approved_entry(&state, &fixture.person, entry).await;
+    take_back_approval(&state, &fixture.person, entry, 1).await;
+
+    let proposer = Caller {
+        channel: Some(ActorChannel::Mcp),
+        ..proposer
+    };
+    let page = list_person_requests(
+        &state,
+        &proposer,
+        SPACE,
+        PageOptions::new(None, None, PageSizes::default()).unwrap(),
+        PersonRequestFilters::new(Some(PersonRequestStatus::Resolved), None).unwrap(),
+    )
+    .await
+    .unwrap();
+    let batch = page
+        .items
+        .iter()
+        .find(|item| item.id == request.details.id)
+        .unwrap();
+    let relayed = batch
+        .proposals
+        .iter()
+        .find(|item| &item.target.id == entry)
+        .unwrap();
+    assert_eq!(relayed.status, PersonRequestStatus::Approved);
+    assert!(relayed.taken_back_by.is_some());
+    let direct = batch
+        .proposals
+        .iter()
+        .find(|item| item.id == request.details.proposals[1].id)
+        .unwrap();
+    assert!(direct.taken_back_by.is_none());
+    assert!(batch.resolution.as_ref().unwrap().relay.is_none());
 }
 
 #[tokio::test]
