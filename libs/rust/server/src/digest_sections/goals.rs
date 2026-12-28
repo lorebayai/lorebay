@@ -101,30 +101,10 @@ impl ServerDigestSections {
                 health = Value::Message(health(goal.health.as_deref()))
             ));
         }
-        if goal.results > 0 || goal.answers > 0 || goal.knowledge > 0 {
-            let recent = goal
-                .update
-                .as_ref()
-                .is_some_and(|update| update.at >= ask.window.start);
-            let counts = if recent {
-                message!(
-                    messages,
-                    "server-digest-goals-counts",
-                    results = Value::Count(goal.results),
-                    answers = Value::Count(goal.answers),
-                    knowledge = Value::Count(goal.knowledge)
-                )
-            } else {
-                message!(
-                    messages,
-                    "server-digest-goals-other-counts",
-                    answers = Value::Count(goal.answers),
-                    knowledge = Value::Count(goal.knowledge)
-                )
-            };
-            if recent || goal.answers > 0 || goal.knowledge > 0 {
-                lines.push(counts);
-            }
+        let recent = goal.update.as_ref().is_some_and(|update| update.at >= ask.window.start);
+        let counts = activity_counts(goal, recent);
+        if !counts.is_empty() {
+            lines.push(message!(messages, "server-digest-goals-counts", counts = Value::List(counts)));
         }
         for (unit, amount) in &goal.spend {
             lines.push(message!(
@@ -199,4 +179,15 @@ fn reported_amount(amount: f64, unit: &str) -> String {
     } else {
         format!("{amount} {unit}")
     }
+}
+
+fn activity_counts(goal: &GoalDigestRow, recent: bool) -> Vec<Value> {
+    [
+        (if recent { goal.results } else { 0 }, "results"),
+        (goal.answers, "answers"),
+        (goal.knowledge, "knowledge"),
+    ].into_iter().filter(|(count, _)| *count > 0).map(|(count, kind)| {
+        Value::Message(message!(messages, "server-digest-goals-count",
+            count = Value::Count(count), kind = Value::Text(kind.into())))
+    }).collect()
 }

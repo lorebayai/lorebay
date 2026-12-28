@@ -46,30 +46,30 @@ server-digest-goals-outside = { $space }: { $done ->
 server-digest-goals-update = { $headline } — { $author }, { $health }.
 server-digest-goals-derived = The rules say this goal is { $health }.
 server-digest-goals-no-update-since = { $results ->
+    [0] No goal update since { $date }.
     [one] No goal update since { $date }; 1 result in this digest.
    *[other] No goal update since { $date }; { $results } results in this digest.
     }
 server-digest-goals-no-update = { $results ->
+    [0] No goal update yet.
     [one] No goal update yet; 1 result.
    *[other] No goal update yet; { $results } results.
     }
-server-digest-goals-counts = { $results ->
-    [one] 1 result
-   *[other] { $results } results
-    }, { $answers ->
-    [one] 1 answer
-   *[other] { $answers } answers
-    }, { $knowledge ->
-    [one] 1 Knowledge change
-   *[other] { $knowledge } Knowledge changes
-    }.
-server-digest-goals-other-counts = { $answers ->
-    [one] 1 answer
-   *[other] { $answers } answers
-    }, { $knowledge ->
-    [one] 1 Knowledge change
-   *[other] { $knowledge } Knowledge changes
-    }.
+server-digest-goals-counts = { $counts }.
+server-digest-goals-count = { $kind ->
+    [results] { $count ->
+        [one] 1 result
+       *[other] { $count } results
+        }
+    [answers] { $count ->
+        [one] 1 answer
+       *[other] { $count } answers
+        }
+   *[knowledge] { $count ->
+        [one] 1 Knowledge change
+       *[other] { $count } Knowledge changes
+        }
+    }
 server-digest-goals-spend = Reported spend is { $amount }.
 server-digest-goals-health = { $health ->
     [on_track] On track
