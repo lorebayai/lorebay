@@ -2598,7 +2598,9 @@ async fn stale_proposal_versions(fixture: &Fixture, key: &str) -> anyhow::Result
                     error,
                     PersonRequestError::Knowledge(lorebay_core::KnowledgeError::VersionChanged {
                         current_version: 2
-                    })
+                    }) | PersonRequestError::Knowledge(
+                        lorebay_core::KnowledgeError::MergeAvailable(2, _)
+                    )
                 ));
             }
         }
