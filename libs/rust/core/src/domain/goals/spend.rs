@@ -14,13 +14,13 @@ use super::change::{goal_key, require_state};
 use super::confirmation::ConfirmationColumns;
 use super::findings::readable_goal;
 use super::health;
-use super::input::{UNIT_LIMIT, clean, invalid};
+use super::input::{clean, clean_form, invalid};
 use super::pursuit::{enter, latest_row, update_goal};
 use super::{GoalError, PursuitTarget};
 use crate::LibraryState;
 use crate::domain::id::primary_key;
 use crate::domain::stored::require_stored_id;
-use crate::entity::{space_goal, space_goal_spend_report};
+use crate::entity::{space_goal, space_goal_spend_report, space_goal_terms};
 use crate::operation::object_refs;
 use crate::repository::{GoalSpendReportRepository, GoalTermsRepository, TaskRepository};
 use crate::{CallTarget, Caller, SPEND_REPORT_ADDED, TargetKind, Write, WriteOperation, messages};
@@ -40,7 +40,7 @@ pub struct SpendInput {
     /// A finite cumulative amount, at least zero.
     #[builder(default = None)]
     pub amount: Option<f64>,
-    /// The reported unit, at most 32 characters; units match without case.
+    /// The reported unit; new units use the configured length and units match without case.
     #[builder(default = None)]
     pub unit: Option<String>,
     /// One of metered, estimated or subscription_share.
@@ -128,8 +128,20 @@ pub(super) async fn record(
     check_reporter(write, caller, goal).await?;
     require_state(write, goal).await?;
     let now = health::now(write)?;
-    let input = validate(input, now).map_err(|error| prefixed(error, source))?;
-    let before = budget_total(write, goal).await?;
+    let terms = GoalTermsRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .at_version(goal.id, goal.terms_version)
+        .await?
+        .ok_or(GoalError::NotFound)?;
+    let input = validate(
+        input,
+        now,
+        write.state().settings().core.texts.unit,
+        terms.budget_unit.as_deref(),
+    )
+    .map_err(|error| prefixed(error, source))?;
+    let before = budget_total(write, &terms).await?;
     let report = insert(write, caller, goal, input, source).await?;
     let latest = latest_row(write, goal.id).await?;
     let updated = match columns {
@@ -140,7 +152,7 @@ pub(super) async fn record(
         }
         None => update_goal(write, goal, latest.as_ref(), now).await?,
     };
-    let after = budget_total(write, goal).await?;
+    let after = budget_total(write, &terms).await?;
     let passed = before
         .zip(after)
         .is_some_and(|((budget, before), (_, after))| {
@@ -201,7 +213,12 @@ async fn check_reporter(
     )))
 }
 
-fn validate(mut input: SpendInput, now: DateTime<Utc>) -> Result<SpendInput, GoalError> {
+fn validate(
+    mut input: SpendInput,
+    now: DateTime<Utc>,
+    unit_limit: usize,
+    budget_unit: Option<&str>,
+) -> Result<SpendInput, GoalError> {
     for (field, missing) in [
         ("amount", input.amount.is_none()),
         ("unit", input.unit.is_none()),
@@ -223,7 +240,10 @@ fn validate(mut input: SpendInput, now: DateTime<Utc>) -> Result<SpendInput, Goa
         return Err(invalid("amount", message!(messages, "goal-spend-amount")));
     }
     if let Some(unit) = &mut input.unit {
-        clean(unit, "unit", UNIT_LIMIT)?;
+        clean_form(unit, "unit")?;
+        if budget_unit.is_none_or(|stored| unit.to_lowercase() != stored.to_lowercase()) {
+            clean(unit, "unit", unit_limit)?;
+        }
     }
     if !matches!(
         input.basis.as_deref(),
@@ -256,21 +276,15 @@ fn prefixed(error: GoalError, source: SpendSource) -> GoalError {
 
 async fn budget_total(
     write: &Write<'_>,
-    goal: &space_goal::Model,
+    terms: &space_goal_terms::Model,
 ) -> Result<Option<(f64, f64)>, GoalError> {
-    let terms = GoalTermsRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .at_version(goal.id, goal.terms_version)
-        .await?
-        .ok_or(GoalError::NotFound)?;
-    let Some((budget, unit)) = terms.budget_amount.zip(terms.budget_unit) else {
+    let Some((budget, unit)) = terms.budget_amount.zip(terms.budget_unit.as_deref()) else {
         return Ok(None);
     };
     let totals = GoalSpendReportRepository::builder()
         .connection(write.transaction())
         .build()
-        .totals(goal.tenant_id, &[goal.id])
+        .totals(terms.tenant_id, &[terms.goal_id])
         .await?;
     let unit_key = unit.to_lowercase();
     Ok(Some((

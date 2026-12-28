@@ -582,8 +582,7 @@ fn version_checks(table: &mut TableCreateStatement) {
             "space_agent_file_version_delete_reason_check",
             Expr::col(Version::DeleteReason)
                 .is_null()
-                .or(length(Version::DeleteReason)
-                    .between(1, crate::TASK_REASON_MAX_CHARACTERS as u32)),
+                .or(length(Version::DeleteReason).between(1, TEXT_CEILING)),
         ))
         .check((
             "space_agent_file_version_completed_check",

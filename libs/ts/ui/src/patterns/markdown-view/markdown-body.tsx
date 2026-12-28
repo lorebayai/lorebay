@@ -1,5 +1,5 @@
 import { BookOpen } from "lucide-react";
-import { Fragment, type CSSProperties, type ReactNode } from "react";
+import { Fragment, type ReactNode } from "react";
 import { useTranslations } from "#translator";
 import { Icon } from "../../icon";
 import { VisuallyHidden } from "../../primitives/visually-hidden";
@@ -238,7 +238,6 @@ export type MarkdownBodyProps = {
   /** The Markdown depth that takes `headingLevel`, or `"first"` for the first heading's; shallower headings take it too. */
   topDepth?: number | "first";
   entries: Entries | undefined;
-  preserveListStart?: boolean;
 };
 
 export function headingRank(level: number, depth: number, topDepth: number) {
@@ -250,7 +249,6 @@ export function MarkdownBody({
   headingLevel,
   topDepth = 0,
   entries,
-  preserveListStart = false,
 }: MarkdownBodyProps) {
   const t = useTranslations();
   const blocks = parseMarkdown(markdown);
@@ -301,21 +299,12 @@ export function MarkdownBody({
       case "bullet-list":
       case "ordered-list": {
         const List = block.kind === "bullet-list" ? "ul" : "ol";
-        const start =
-          preserveListStart && block.kind === "ordered-list"
-            ? block.start
-            : undefined;
         return (
           <List
             role="list"
             key={block.line}
             dir="auto"
-            start={start}
-            style={
-              start === undefined
-                ? undefined
-                : ({ "--markdown-list-offset": start - 1 } as CSSProperties)
-            }
+            start={block.kind === "ordered-list" ? block.start : undefined}
           >
             {block.items.map(({ line, text }) => (
               <li key={line}>{renderMarkdownInline(text, entries)}</li>

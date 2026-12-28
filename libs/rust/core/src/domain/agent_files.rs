@@ -70,7 +70,7 @@ pub enum AgentFileError {
     #[error(transparent)]
     InvalidPageSize(#[from] super::PageSizeError),
     #[error("{}", self.message().english())]
-    InvalidReason,
+    InvalidReason(Option<crate::OverLimit>),
     #[error("{}", self.message().english())]
     LargerThanDeclared,
     #[error("{}", self.message().english())]
@@ -391,7 +391,7 @@ impl AgentFileError {
             Self::InvalidCursor | Self::InvalidFilter(_) | Self::InvalidPageSize(_) => {
                 "validation.failed"
             }
-            Self::DeleteConfirm(_) | Self::InvalidReason => "validation.failed",
+            Self::DeleteConfirm(_) | Self::InvalidReason(_) => "validation.failed",
             Self::FileTooLarge { .. } => "file.too_large",
             Self::GoalRefused { .. } => "validation.failed",
             Self::LargerThanDeclared => "file.larger_than_declared",
@@ -426,7 +426,8 @@ impl AgentFileError {
             }
             Self::Storage(_) => Message::default(),
             Self::DeleteConfirm(_) => message!(messages, "file-delete-confirm"),
-            Self::InvalidReason => message!(messages, "file-delete-reason"),
+            Self::InvalidReason(Some(length)) => crate::TaskTextError::TooLong(*length).message(),
+            Self::InvalidReason(None) => message!(messages, "file-delete-reason"),
             Self::FileTooLarge { name, size, limit } => message!(
                 messages,
                 "file-too-large",
@@ -533,13 +534,13 @@ pub(super) async fn insert_registration(
         });
     }
     let transaction = write.transaction();
-    let name = input.file_name.into();
+    let mut sanitizer = TextSanitizer::new();
+    let name = clean_file_name(input.file_name, &mut sanitizer)?;
     let file = if agent.is_some() {
         open_store_admission(transaction, &task, name).await?
     } else {
         open_person_store(transaction, &task, name).await?
     };
-    let mut sanitizer = TextSanitizer::new();
     let key = format_key(KeyKind::File, file.number);
     let summary = input
         .summary
@@ -931,6 +932,20 @@ pub(super) async fn path_file(
         .in_space(&space.space.id.to_string(), item)
         .await?
         .ok_or(AgentFileError::NotFound)
+}
+
+fn clean_file_name(
+    name: AgentFileName,
+    sanitizer: &mut TextSanitizer,
+) -> Result<String, AgentFileError> {
+    let mut name = String::from(name);
+    sanitizer.clean(&mut name, "the file's name");
+    AgentFileName::try_from(name)
+        .map(String::from)
+        .map_err(|error| AgentFileError::Text {
+            field: "name",
+            error,
+        })
 }
 
 fn clean_file_summary(

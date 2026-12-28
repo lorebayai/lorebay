@@ -7,8 +7,7 @@ use crate::helpers::{
 };
 
 pub const CONTENT_LIMIT: usize = 50_000;
-pub const ENTRY_BODY_LIMIT: usize =
-    12 * CONTENT_LIMIT + 12 * (200 + 200 + 120 + 200 + 200) + 6 + 1024;
+pub const ENTRY_BODY_LIMIT: usize = 1024 * 1024;
 
 pub fn knowledge_path() -> String {
     format!("{}/knowledge", namespace_space_path("team"))

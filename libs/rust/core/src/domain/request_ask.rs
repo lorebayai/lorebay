@@ -1,3 +1,4 @@
+use crate::TextSettings;
 use chrono::{DateTime, Utc};
 use std::collections::BTreeSet;
 use std::fmt::Display;
@@ -40,10 +41,7 @@ use super::stored::stored_time;
 use super::stored::{require_stored_id, stored_id};
 use super::task_access::{TaskAccessError, TaskStateHint, resolve_task};
 use super::task_leases::put_down;
-use super::{
-    CHECKPOINT_MAX_CHARACTERS, PERSON_REQUEST_REASON_MAX_CHARACTERS, PersonRequest,
-    PersonRequestError, PersonRequestStatus, StepUpWait, TITLE_MAX_CHARACTERS, agent_only,
-};
+use super::{PersonRequest, PersonRequestError, PersonRequestStatus, StepUpWait, agent_only};
 use crate::entity::{space, space_goal, space_person_request, space_task};
 use crate::messages;
 use crate::operation::OperationAccess;
@@ -249,7 +247,7 @@ pub async fn ask_request(
             .await?
         }
     };
-    let cleaner = prepare_host_words(&mut row, input.words)?;
+    let cleaner = prepare_host_words(&mut row, input.words, &write.state().settings().core.texts)?;
     let blocking = input.blocking.unwrap_or_else(|| kind.blocking());
     row.blocking = blocking
         && task
@@ -287,7 +285,7 @@ pub async fn ask_question(
         "question",
     )
     .await?;
-    let cleaner = prepare_question(&mut row, input)?;
+    let cleaner = prepare_question(&mut row, input, &write.state().settings().core.texts)?;
     row.blocking &= task
         .as_ref()
         .is_some_and(|task| is_task_holding_caller(caller, task));
@@ -322,8 +320,9 @@ pub async fn offer_task(
     )
     .await?;
     let mut task = task.ok_or(TaskAccessError::NotFound)?;
+    let limits = write.state().settings().core.texts.clone();
     let task_key = format_key(KeyKind::Task, task.number);
-    let (note, mut cleaner) = clean_offer_note(&task_key, input.note)?;
+    let (note, mut cleaner) = clean_offer_note(&task_key, input.note, &limits)?;
     if goal.is_some_and(|goal| goal.state != "active") {
         return Err(TaskAccessError::invalid_state(task.state, TaskStateHint::GoalInactive).into());
     }
@@ -336,15 +335,7 @@ pub async fn offer_task(
         "planned" => {}
         _ => return Err(TaskAccessError::StateInvalid(task.state).into()),
     }
-    let offered_again = crate::StoredReason::coded(
-        "request_withdrawn.offered_again",
-        message!(
-            messages,
-            "request-withdrawn-offered-again",
-            task = MessageValue::Text(task_key.clone())
-        ),
-    );
-    end_offers(write, caller, &task, ("offered_again", &offered_again)).await?;
+    withdraw_prior_offers(write, caller, &task, &task_key).await?;
     let space_id = authorized.space.id.to_string();
     let (number, link_token) = next_identifiers(write.transaction(), &space_id).await?;
     // A different server may have recorded the task's last state change.
@@ -357,24 +348,37 @@ pub async fn offer_task(
         offered_at.to_utc(),
     )?;
     let ask = offer_question(&task_key, recipient, note);
-    prepare_question_with(&mut row, ask, &mut cleaner, "note")?;
+    prepare_question_with(&mut row, ask, &mut cleaner, "note", &limits)?;
     row.take_option_id = first_option_id(&row);
     persist_ask(write, caller, row, WriteOperation::AskQuestion, cleaner).await
+}
+
+async fn withdraw_prior_offers(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    task: &space_task::Model,
+    task_key: &str,
+) -> Result<(), PersonRequestError> {
+    let offered_again = crate::StoredReason::coded(
+        "request_withdrawn.offered_again",
+        message!(
+            messages,
+            "request-withdrawn-offered-again",
+            task = MessageValue::Text(task_key.to_owned())
+        ),
+    );
+    end_offers(write, caller, task, ("offered_again", &offered_again)).await?;
+    Ok(())
 }
 
 fn clean_offer_note(
     task_key: &str,
     mut note: Option<String>,
+    limits: &TextSettings,
 ) -> Result<(Option<String>, TextSanitizer), PersonRequestError> {
     let mut cleaner = TextSanitizer::new();
     let location = format!("{task_key}'s offer");
-    clean_optional(
-        &mut cleaner,
-        &mut note,
-        &location,
-        "note",
-        TITLE_MAX_CHARACTERS,
-    )?;
+    clean_optional(&mut cleaner, &mut note, &location, "note", limits.title)?;
     check_why_line(note.as_deref(), "note")?;
     Ok((note, cleaner))
 }
@@ -445,7 +449,7 @@ pub async fn ask_approval(
         "approval",
     )
     .await?;
-    let cleaner = prepare_approval(&mut row, input)?;
+    let cleaner = prepare_approval(&mut row, input, &write.state().settings().core.texts)?;
     row.blocking = task
         .as_ref()
         .is_some_and(|task| is_task_holding_caller(caller, task));
@@ -688,26 +692,47 @@ async fn limit_control_ask(
     Ok(())
 }
 
+pub(super) fn clean_control_words(
+    removed: &mut TextSanitizer,
+    prompt: &mut String,
+    values: &mut [ApprovalValue],
+    location: &str,
+) {
+    removed.clean(prompt, location);
+    for value in values {
+        removed.clean(&mut value.name, location);
+        removed.clean(&mut value.value, location);
+    }
+}
+
 fn prepare_control_words(
     row: &mut space_person_request::Model,
     resolved: ResolvedAsk,
 ) -> Result<TextSanitizer, PersonRequestError> {
-    row.arguments = Some(resolved.arguments);
+    let mut removed = resolved.removed;
+    let label = row.number.map_or_else(
+        || "the request".to_owned(),
+        |number| format_key(KeyKind::Request, number),
+    );
+    let location = format!("{label}'s approval");
+    let mut prompt = resolved.prompt;
     let mut values = resolved.values;
+    clean_control_words(&mut removed, &mut prompt, &mut values, &location);
+    row.arguments = Some(resolved.arguments);
     if resolved.concerns_person {
         let change = ApprovalValue {
             name: "Change".into(),
-            value: resolved.prompt,
+            value: prompt,
         };
         values.insert(0, change);
         row.details = Some(serde_json::to_value(&values).map_err(anyhow::Error::from)?);
         values.clear();
         row.prompt = Some(message!(messages, "core-request-private-change").english());
     } else {
-        row.prompt = Some(resolved.prompt);
+        row.prompt = Some(prompt);
     }
     row.values = Some(serde_json::to_value(values).map_err(anyhow::Error::from)?);
-    Ok(resolved.removed)
+    Ok(removed)
 }
 
 /// Returns the canonical Inbox destination for a namespace.
@@ -1296,6 +1321,7 @@ fn clean_options(
     cleaner: &mut TextSanitizer,
     mut options: Vec<AskQuestionOption>,
     location: &str,
+    limits: &TextSettings,
 ) -> Result<Vec<serde_json::Value>, PersonRequestError> {
     let mut labels = BTreeSet::new();
     let mut recommended = 0;
@@ -1305,7 +1331,7 @@ fn clean_options(
             &mut option.label,
             location,
             "options.label",
-            TITLE_MAX_CHARACTERS,
+            limits.title,
         )
         .map_err(|error| match error {
             PersonRequestError::Validation { .. } => {
@@ -1732,9 +1758,10 @@ fn check_why_line(why: Option<&str>, field: &'static str) -> Result<(), PersonRe
 fn prepare_question(
     row: &mut space_person_request::Model,
     input: AskQuestion,
+    limits: &TextSettings,
 ) -> Result<TextSanitizer, PersonRequestError> {
     let mut cleaner = TextSanitizer::new();
-    prepare_question_with(row, input, &mut cleaner, "why")?;
+    prepare_question_with(row, input, &mut cleaner, "why", limits)?;
     Ok(cleaner)
 }
 
@@ -1743,6 +1770,7 @@ fn prepare_question_with(
     mut input: AskQuestion,
     cleaner: &mut TextSanitizer,
     why_field: &'static str,
+    limits: &TextSettings,
 ) -> Result<(), PersonRequestError> {
     if input.wait && row.from_task_id.is_none() {
         return Err(invalid(
@@ -1760,16 +1788,10 @@ fn prepare_question_with(
         &mut input.question,
         &location,
         "question",
-        CHECKPOINT_MAX_CHARACTERS,
+        limits.note,
     )?;
     if why_field != "note" {
-        clean_optional(
-            cleaner,
-            &mut input.why,
-            &location,
-            why_field,
-            TITLE_MAX_CHARACTERS,
-        )?;
+        clean_optional(cleaner, &mut input.why, &location, why_field, limits.title)?;
         check_why_line(input.why.as_deref(), why_field)?;
     }
     clean_optional(
@@ -1777,7 +1799,7 @@ fn prepare_question_with(
         &mut input.meanwhile,
         &location,
         "meanwhile",
-        TITLE_MAX_CHARACTERS,
+        limits.title,
     )?;
     if let Some(fallback) = &mut input.if_no_answer {
         clean_text(
@@ -1785,10 +1807,10 @@ fn prepare_question_with(
             &mut fallback.text,
             &location,
             "if_no_answer.text",
-            TITLE_MAX_CHARACTERS,
+            limits.title,
         )?;
     }
-    let options = clean_options(cleaner, input.options, &location)?;
+    let options = clean_options(cleaner, input.options, &location, limits)?;
     row.prompt = Some(input.question);
     row.why = input.why;
     row.meanwhile = input.meanwhile;
@@ -1807,6 +1829,7 @@ fn prepare_question_with(
 fn prepare_approval(
     row: &mut space_person_request::Model,
     mut input: AskApproval,
+    limits: &TextSettings,
 ) -> Result<TextSanitizer, PersonRequestError> {
     let mut cleaner = TextSanitizer::new();
     let label = row.number.map_or_else(
@@ -1819,14 +1842,14 @@ fn prepare_approval(
         &mut input.action,
         &location,
         "action",
-        TITLE_MAX_CHARACTERS,
+        limits.title,
     )?;
     clean_optional(
         &mut cleaner,
         &mut input.meanwhile,
         &location,
         "meanwhile",
-        TITLE_MAX_CHARACTERS,
+        limits.title,
     )?;
     for value in &mut input.values {
         clean_text(
@@ -1834,14 +1857,14 @@ fn prepare_approval(
             &mut value.name,
             &location,
             "values.name",
-            TITLE_MAX_CHARACTERS,
+            limits.title,
         )?;
         clean_text(
             &mut cleaner,
             &mut value.value,
             &location,
             "values.value",
-            PERSON_REQUEST_REASON_MAX_CHARACTERS,
+            limits.reason,
         )?;
     }
     row.prompt = Some(input.action);
@@ -1853,6 +1876,7 @@ fn prepare_approval(
 fn prepare_host_words(
     row: &mut space_person_request::Model,
     words: HostRequestWords,
+    limits: &TextSettings,
 ) -> Result<TextSanitizer, PersonRequestError> {
     match words {
         HostRequestWords::Question {
@@ -1873,6 +1897,7 @@ fn prepare_host_words(
                 task_id: None,
                 wait: false,
             },
+            limits,
         ),
         HostRequestWords::Approval {
             action,
@@ -1887,6 +1912,7 @@ fn prepare_host_words(
                 meanwhile,
                 task_id: None,
             },
+            limits,
         ),
     }
 }

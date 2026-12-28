@@ -1675,13 +1675,12 @@ async fn purge_origins(
         .collect())
 }
 
-async fn purge_versions(
+async fn lock_purge_versions(
     tx: &DatabaseTransaction,
+    versions: &AgentFileVersionRepository<'_, DatabaseTransaction>,
     request: &PurgeRequest<'_>,
     keys: &[PurgeKey],
-    rule: FilePurgeRule,
-    settlement: &StorageSettlement<'_>,
-) -> Result<usize, StorageError> {
+) -> Result<(Vec<file::Model>, Vec<version::Model>), StorageError> {
     let target_ids: BTreeSet<Uuid> = keys
         .iter()
         .filter_map(|key| match key.cursor {
@@ -1696,7 +1695,6 @@ async fn purge_versions(
         .lock_by_ids_asc(&parent_ids.iter().copied().collect::<Vec<_>>())
         .await
         .map_err(storage_db)?;
-    let versions = AgentFileVersionRepository::builder().connection(tx).build();
     if request.scope.kind == ScopeKind::Version
         && let Some(file_id) = parent_ids.iter().next().copied()
         && let Some((next_id, _)) = versions
@@ -1706,13 +1704,25 @@ async fn purge_versions(
     {
         lock_ids.push(next_id);
     }
-    let rows: Vec<_> = versions
+    let rows = versions
         .lock_ids(lock_ids)
         .await
         .map_err(storage_db)?
         .into_iter()
         .filter(|row| target_ids.contains(&row.id))
         .collect();
+    Ok((parents, rows))
+}
+
+async fn purge_versions(
+    tx: &DatabaseTransaction,
+    request: &PurgeRequest<'_>,
+    keys: &[PurgeKey],
+    rule: FilePurgeRule,
+    settlement: &StorageSettlement<'_>,
+) -> Result<usize, StorageError> {
+    let versions = AgentFileVersionRepository::builder().connection(tx).build();
+    let (parents, rows) = lock_purge_versions(tx, &versions, request, keys).await?;
     check_version_owners(keys, &parents, &rows)?;
     let now = purge_time(tx).await?;
     let mut erased_at = now;
@@ -2184,9 +2194,14 @@ async fn read_report_store(
                         check_file_report((state, handle), task, caller).await?;
                         check_report_name(&parent, &row)?;
                     } else if parent.goal_id.is_some() {
-                        super::goals::preflight_goal_file_report(handle, caller, &parent, &row)
-                            .await
-                            .map_err(goal_preflight_error)?;
+                        super::goals::preflight_goal_file_report(
+                            (state, handle),
+                            caller,
+                            &parent,
+                            &row,
+                        )
+                        .await
+                        .map_err(goal_preflight_error)?;
                     }
                 }
                 Ok::<_, AgentFileError>((parent, row))

@@ -34,10 +34,14 @@ impl From<AgentFileError> for ApiProblem {
                 ]);
                 problem.into()
             }
-            AgentFileError::InvalidReason => Self::invalid(
+            AgentFileError::InvalidReason(over) => Self::invalid(
                 "reason",
-                "required",
-                AgentFileError::InvalidReason.message(),
+                if over.is_some() {
+                    "too_long"
+                } else {
+                    "required"
+                },
+                AgentFileError::InvalidReason(over).message(),
             ),
             AgentFileError::Text { field, error } => {
                 Self::invalid(field, "invalid", error.message())

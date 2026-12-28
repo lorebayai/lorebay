@@ -298,7 +298,11 @@ export function Reading({
       data-phone={phone || undefined}
       data-reading=""
     >
-      {summary && <p className={styles.lede}>{summary}</p>}
+      {summary && (
+        <p className={styles.lede} dir="auto">
+          {summary}
+        </p>
+      )}
       <Byline {...byline} phone={phone} actions={menuInByline && menu} />
       {rule && (
         <p className={styles.note}>

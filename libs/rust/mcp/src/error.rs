@@ -430,7 +430,7 @@ impl From<PersonRequestError> for ToolError {
             PersonRequestError::InvalidDuplicateOf => {
                 Self::validation_field("duplicate_of", "invalid", &error.to_string())
             }
-            PersonRequestError::InvalidReason => {
+            PersonRequestError::InvalidReason(_) => {
                 Self::validation_field("text", "invalid", &error.to_string())
             }
             PersonRequestError::InvalidOptionLabel { index } => Self::validation_field(

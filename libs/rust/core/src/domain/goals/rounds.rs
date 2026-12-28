@@ -21,9 +21,9 @@ use crate::domain::id::primary_key;
 use crate::domain::key::{KeyKind, format_key};
 use crate::domain::space_access::AuthorizedSpace;
 use crate::domain::stored::require_stored_id;
-use crate::domain::task_input::{CHECKPOINT_HEADLINE_MAX_CHARACTERS, validate_one_line};
+use crate::domain::task_input::validate_one_line;
 use crate::domain::task_links::tasks_by_reference;
-use crate::domain::task_result_sections::{DecisionInput, RESULT_SECTION_MAX_CHARACTERS};
+use crate::domain::task_result_sections::DecisionInput;
 use crate::entity::{
     space, space_goal, space_goal_finding, space_goal_pursuit, space_goal_round,
     space_goal_round_decision, space_goal_round_found, space_task,
@@ -77,7 +77,7 @@ pub async fn add_round(
         .await?
         + 1;
     let mut cleaned = clean_round(
-        &row,
+        (&row, &write.state().settings().core.texts),
         number,
         (input.headline, input.plan_read_back),
         input.decisions,
@@ -192,19 +192,19 @@ pub(super) async fn require_pursuer(
 }
 
 fn clean_round(
-    row: &space_goal::Model,
+    (row, limits): (&space_goal::Model, &crate::TextSettings),
     number: i64,
     (headline, plan_read_back): (String, Option<String>),
     decisions: Vec<DecisionInput>,
     found: Vec<NewRoundFound>,
 ) -> Result<CleanedRound, GoalError> {
     let mut sanitizer = TextSanitizer::new();
-    let headline = clean_headline(headline, &mut sanitizer)?;
-    let plan_read_back = clean_read_back(plan_read_back, &mut sanitizer)?;
+    let headline = clean_headline(headline, &mut sanitizer, limits.title)?;
+    let plan_read_back = clean_read_back(plan_read_back, &mut sanitizer, limits.note)?;
     let mut total_chars = headline.chars().count() + char_len(plan_read_back.as_deref());
     let decisions = clean_decisions(decisions, &mut total_chars, &mut sanitizer)?;
     let found = clean_found(found, &mut total_chars, &mut sanitizer)?;
-    if total_chars > RESULT_SECTION_MAX_CHARACTERS {
+    if total_chars > limits.note {
         let to_num = |value: usize| MessageValue::Number(i64::try_from(value).unwrap_or(i64::MAX));
         return Err(invalid(
             "round",
@@ -214,7 +214,7 @@ fn clean_round(
                 goal = MessageValue::Text(goal_key(row)),
                 number = MessageValue::Count(number),
                 count = to_num(total_chars),
-                limit = to_num(RESULT_SECTION_MAX_CHARACTERS),
+                limit = to_num(limits.note),
             ),
         ));
     }
@@ -229,6 +229,7 @@ fn clean_round(
 fn clean_read_back(
     read_back: Option<String>,
     sanitizer: &mut TextSanitizer,
+    limit: usize,
 ) -> Result<Option<String>, GoalError> {
     let Some(mut text) = read_back else {
         return Ok(None);
@@ -240,10 +241,14 @@ fn clean_read_back(
         ));
     }
     sanitizer.clean(&mut text, "plan_read_back");
-    validate_one_line(&text, RESULT_SECTION_MAX_CHARACTERS).map_err(|_| {
+    validate_one_line(&text, limit).map_err(|error| {
         invalid(
             "plan_read_back",
-            message!(messages, "core-validation-failed-goal-read-back-line"),
+            if matches!(error, crate::TaskTextError::TooLong(_)) {
+                error.message()
+            } else {
+                message!(messages, "core-validation-failed-goal-read-back-line")
+            },
         )
     })?;
     Ok(Some(text))
@@ -252,6 +257,7 @@ fn clean_read_back(
 fn clean_headline(
     mut headline: String,
     sanitizer: &mut TextSanitizer,
+    limit: usize,
 ) -> Result<String, GoalError> {
     if headline.contains('\0') {
         return Err(invalid(
@@ -269,8 +275,7 @@ fn clean_headline(
             ),
         ));
     }
-    validate_one_line(&headline, CHECKPOINT_HEADLINE_MAX_CHARACTERS)
-        .map_err(|error| invalid("headline", error.message()))?;
+    validate_one_line(&headline, limit).map_err(|error| invalid("headline", error.message()))?;
     Ok(headline)
 }
 

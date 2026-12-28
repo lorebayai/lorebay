@@ -56,7 +56,8 @@ impl ControlOperation for DeleteFile {
         async move {
             let space = ask.space()?;
             let mut arguments: Arguments = parse(ask.arguments)?;
-            arguments.reason = deletion_reason(arguments.reason)?;
+            arguments.reason =
+                deletion_reason(arguments.reason, write.state().settings().core.texts.reason)?;
             let file = AgentFileRepository::builder()
                 .connection(write.transaction())
                 .build()

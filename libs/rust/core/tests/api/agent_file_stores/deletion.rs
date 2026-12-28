@@ -213,14 +213,16 @@ async fn current_version_states(
     )
     .await
     .unwrap();
-    let FileDetailBody::Live(detail) = read.detail else {
-        panic!("expected live file detail");
-    };
-    let history = detail.versions.iter().find_map(|version| match version {
-        FileVersion::Live {
-            number: 1, state, ..
-        } => Some(*state),
-        _ => None,
-    });
-    (detail.file.file.state, history)
+    match read.detail {
+        FileDetailBody::Live(detail) => {
+            let history = detail.versions.iter().find_map(|version| match version {
+                FileVersion::Live {
+                    number: 1, state, ..
+                } => Some(*state),
+                _ => None,
+            });
+            (detail.file.file.state, history)
+        }
+        FileDetailBody::Erased(_) => (None, None),
+    }
 }

@@ -19,15 +19,15 @@ use super::space_files::space_file_at;
 use super::space_layout::require_lead;
 use super::stored::{require_stored_id, stored_time};
 use super::task_access::TaskAction;
-use super::task_input::{TASK_REASON_MAX_CHARACTERS, validate_one_line};
+use super::task_input::validate_one_line;
 use crate::entity::{space_agent_file as file, space_agent_file_version as version};
 use crate::repository::{
     AgentFileRepository, AgentFileVersionRepository, GoalFindingRepository, PinRepository,
     TaskRepository, TaskResultDeliverableRepository,
 };
 use crate::{
-    AgentFileError, CallTarget, Caller, FileAt, PINS_SURFACE, TaskTarget, TextSanitizer, Write,
-    WriteOperation,
+    AgentFileError, CallTarget, Caller, FileAt, PINS_SURFACE, TaskTarget, TaskTextError,
+    TextSanitizer, Write, WriteOperation,
 };
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -85,14 +85,16 @@ pub async fn delete_file_version(
     }
     let space = check_space(write.access(), caller, at.space, READ_ROLES).await?;
     require_lead(&space)?;
-    input.reason = deletion_reason(input.reason)?;
+    input.reason = deletion_reason(input.reason, write.state().settings().core.texts.reason)?;
     delete_file_version_locked(write, caller, observed.id, &input).await
 }
 
-pub(super) fn deletion_reason(mut reason: String) -> Result<String, AgentFileError> {
+pub(super) fn deletion_reason(mut reason: String, limit: usize) -> Result<String, AgentFileError> {
     TextSanitizer::new().clean(&mut reason, "reason");
-    validate_one_line(&reason, TASK_REASON_MAX_CHARACTERS)
-        .map_err(|_| AgentFileError::InvalidReason)?;
+    validate_one_line(&reason, limit).map_err(|error| match error {
+        TaskTextError::TooLong(over) => AgentFileError::InvalidReason(Some(over)),
+        _ => AgentFileError::InvalidReason(None),
+    })?;
     Ok(reason)
 }
 
