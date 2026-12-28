@@ -18,6 +18,26 @@ SCENARIO = {
 }
 
 
+@contextlib.contextmanager
+def _preflight_deployment(root):
+    with _deployment(root, "claude", "codex") as (config, _callers):
+        config.update(origin=config["mcp"].split("/mcp/")[0], authority=None, cli=str(root / "cli.py"),
+                      scenarios=[1], harnesses=["claude", "codex"], output=str(root / "output"))
+        config.pop("mcp")
+        scenario = SCENARIO | {"harnesses": ["claude", "codex"]}
+        for section in ("people", "script_agents", "homes"):
+            for name, profile in config[section].items():
+                home = root / (section + "-" + name)
+                home.mkdir()
+                profile["lock"] = str(root / (section + "-" + name + ".lock"))
+                if section != "homes":
+                    profile["home"] = str(home)
+        config["script_agents"]["owner"]["command"] = [sys.executable, "-c",
+            'print(\'{"result":{"tools":[{"name":"start_task"}]}}\')']
+        with mock.patch.object(_run, "load_scenarios", return_value=[scenario]):
+            yield config
+
+
 class RunnerTest(unittest.TestCase):
     def test_attempt_archives_after_pass_failure_and_error(self):
         for outcome in ("pass", "failure", "error"):
@@ -72,28 +92,15 @@ class RunnerTest(unittest.TestCase):
     def test_preflight_names_failures_and_runs_no_scenario(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            with _deployment(root, "claude", "codex") as (config, _callers):
-                config.update(origin=config["mcp"].split("/mcp/")[0], authority=None, cli=str(root / "cli.py"),
-                              scenarios=[1], harnesses=["claude", "codex"], output=str(root / "output"))
-                config.pop("mcp")
-                scenario = SCENARIO | {"harnesses": ["claude", "codex"]}
-                for section in ("people", "script_agents", "homes"):
-                    for name, profile in config[section].items():
-                        home = root / (section + "-" + name)
-                        home.mkdir()
-                        profile["lock"] = str(root / (section + "-" + name + ".lock"))
-                        if section != "homes":
-                            profile["home"] = str(home)
-                config["script_agents"]["owner"]["command"] = [sys.executable, "-c",
-                    'print(\'{"result":{"tools":[]}}\')']
+            with _preflight_deployment(root) as config:
+                config["script_agents"]["owner"]["command"][-1] = 'print(\'{"result":{"tools":[]}}\')'
                 Path(config["people"]["other"]["home"], "signed-out").touch()
                 skill = root / "SKILL.md"
                 skill.write_text("Old skill")
                 config["homes"]["claude"]["skill"] = str(skill)
                 config["homes"]["codex"]["command"].append("--model-error=authentication failed")
                 output = io.StringIO()
-                with mock.patch.object(_run, "load_scenarios", return_value=[scenario]), \
-                        mock.patch.object(_run, "execute", side_effect=AssertionError("Scenario must not run")), \
+                with mock.patch.object(_run, "execute", side_effect=AssertionError("Scenario must not run")), \
                         contextlib.redirect_stdout(output):
                     self.assertEqual(_run.run(config), 1)
                 for text in ("CLI person other", "Sign-in expired", "Script agent owner", "No Lorebay tools",
@@ -101,20 +108,26 @@ class RunnerTest(unittest.TestCase):
                     self.assertIn(text, output.getvalue())
                 commands = [json.loads(line) for line in (root / "commands.jsonl").read_text().splitlines()]
                 self.assertFalse(any(row[:2] == ["space", "create"] for row in commands))
-                Path(config["people"]["other"]["home"], "signed-out").unlink()
-                config["homes"]["claude"]["skill"] = config["homes"]["codex"]["skill"]
-                config["homes"]["codex"]["command"].pop()
-                config["script_agents"]["owner"]["command"][-1] = (
-                    'print(\'{"result":{"tools":[{"name":"start_task"}]}}\')')
-                with mock.patch.object(_run, "load_scenarios", return_value=[scenario]):
-                    self.assertEqual(_run.run(config, preflight_only=True), 0)
-                    (root / "agent-rows.json").write_text(json.dumps([
-                        {"name": "A", "state": "connected", "connection": "waiting_for_ok"},
-                        {"name": "C", "state": "connected", "connection": "connected"},
-                    ]))
-                    with contextlib.redirect_stdout(output):
-                        self.assertEqual(_run.run(config), 1)
-                    self.assertIn("waits for OK", output.getvalue())
-                lock = config["homes"]["claude"]["lock"]
-                with HomeLock(lock), self.assertRaisesRegex(HomeInUse, "homes-claude.*close the session"):
-                    _run.run(config)
+
+    def test_preflight_only_accepts_healthy_homes_without_running_scenario(self):
+        with tempfile.TemporaryDirectory() as tmp, _preflight_deployment(Path(tmp)) as config:
+            with mock.patch.object(_run, "execute", side_effect=AssertionError("Scenario must not run")):
+                self.assertEqual(_run.run(config, preflight_only=True), 0)
+
+    def test_preflight_refuses_agent_waiting_for_ok(self):
+        with tempfile.TemporaryDirectory() as tmp, _preflight_deployment(Path(tmp)) as config:
+            (Path(tmp) / "agent-rows.json").write_text(json.dumps([
+                {"name": "A", "state": "connected", "connection": "waiting_for_ok"},
+                {"name": "C", "state": "connected", "connection": "connected"},
+            ]))
+            output = io.StringIO()
+            with mock.patch.object(_run, "execute", side_effect=AssertionError("Scenario must not run")), \
+                    contextlib.redirect_stdout(output):
+                self.assertEqual(_run.run(config), 1)
+            self.assertIn("waits for OK", output.getvalue())
+
+    def test_busy_home_refusal_names_home(self):
+        with tempfile.TemporaryDirectory() as tmp, _preflight_deployment(Path(tmp)) as config:
+            lock = config["homes"]["claude"]["lock"]
+            with HomeLock(lock), self.assertRaisesRegex(HomeInUse, "homes-claude.*close the session"):
+                _run.run(config)
