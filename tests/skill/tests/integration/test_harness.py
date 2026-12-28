@@ -1057,7 +1057,7 @@ print(json.dumps({{"type": "thread.started", "thread_id": {session_id!r}}}))
         for kind, scenario in (
             ("plain", {"starting_state": [], "steps": [{"turn": "go", "expect": []}]}),
             ("git", {"repos": ["repo-a"], "worktrees": ["wt-a"], "folders": ["wt-a/sub"], "starting_state": [],
-                     "steps": [{"folder_setup": {"folder": "{wt-a/sub}", "space": "sub-sp"},
+                     "steps": [{"folder_setup": {"folder": "{wt-a/sub}", "space": "sub-sp", "space_id": "sub-id"},
                                 "workdir": "{wt-a/sub}", "turn": "go", "expect": []}]}),
         ):
             with self.subTest(kind=kind), tempfile.TemporaryDirectory() as tmp:
@@ -1092,14 +1092,28 @@ print(json.dumps({{"type": "thread.started", "thread_id": {session_id!r}}}))
                 doc = json.loads(choices_file.read_text(encoding="utf-8"))
                 proj_key = str(seen["proj"].resolve())
                 if kind == "plain":
-                    self.assertEqual((doc["folders"][proj_key]["space_slug"], doc["folders"][proj_key]["agent_id"]),
-                                     ("sp", "ag-1"))
+                    self.assertEqual(
+                        (doc["folders"][proj_key]["space_id"], doc["folders"][proj_key]["space_slug"],
+                         doc["folders"][proj_key]["agent_id"]),
+                        ("s1", "sp", "ag-1"),
+                    )
                     dirs = [seen["proj"]]
                 else:
                     dirs = [seen["proj"], seen["proj"].parent / "repo-a", seen["proj"].parent / "wt-a" / "sub"]
-                    self.assertEqual(doc["repositories"][proj_key]["space_slug"], "sp")
-                    self.assertEqual(doc["repositories"][str(dirs[1].resolve())]["space_slug"], "sp")
-                    self.assertEqual(doc["folders"][str(dirs[2].resolve())]["space_slug"], "sub-sp")
+                    self.assertEqual(
+                        (doc["repositories"][proj_key]["space_id"], doc["repositories"][proj_key]["space_slug"]),
+                        ("s1", "sp"),
+                    )
+                    self.assertEqual(
+                        (doc["repositories"][str(dirs[1].resolve())]["space_id"],
+                         doc["repositories"][str(dirs[1].resolve())]["space_slug"]),
+                        ("s1", "sp"),
+                    )
+                    self.assertEqual(
+                        (doc["folders"][str(dirs[2].resolve())]["space_id"],
+                         doc["folders"][str(dirs[2].resolve())]["space_slug"]),
+                        ("sub-id", "sub-sp"),
+                    )
                 for folder in dirs:
                     self.assertNotIn("Lorebay space:", (folder / "AGENTS.md").read_text(encoding="utf-8"))
                     self.assertEqual(os.readlink(folder / "CLAUDE.md"), "AGENTS.md")

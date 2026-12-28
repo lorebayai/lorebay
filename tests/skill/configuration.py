@@ -102,7 +102,7 @@ def load_scenarios():
                 fs = step["folder_setup"]
                 require(
                     isinstance(fs, dict)
-                    and {"folder", "space"} <= set(fs) <= {"folder", "space", "space_id"}
+                    and set(fs) == {"folder", "space", "space_id"}
                     and all(isinstance(fs[k], str) and fs[k] for k in fs),
                     "Invalid folder_setup",
                 )

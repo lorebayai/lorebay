@@ -195,7 +195,7 @@ def _seed_choices(home, directory, home_name, project, repo_paths, space, space_
 def _setup_folder_override(setup, home, project, namespace, mcp_url, variables):
     folder = Path(expand(setup["folder"], variables)).resolve()
     space = expand(setup["space"], variables)
-    space_id = expand(setup["space_id"], variables) if setup.get("space_id") else None
+    space_id = expand(setup["space_id"], variables)
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     _write_agent_instructions(folder)
     choice_files = _state_files(home, "choices")
