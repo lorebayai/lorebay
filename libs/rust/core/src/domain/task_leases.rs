@@ -1192,8 +1192,7 @@ fn record_task_transition(
         && (row.state != "done"
             || match delivery {
                 TaskFinishDelivery::WithoutReview => direct,
-                TaskFinishDelivery::OpenedResult => true,
-                TaskFinishDelivery::NoReviewerYet => false,
+                TaskFinishDelivery::NoReviewerYet | TaskFinishDelivery::OpenedResult => true,
             }))
         || (kind == TASK_CANCELED
             && write.current_operation() == Some(WriteOperation::CancelTask)

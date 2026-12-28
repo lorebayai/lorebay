@@ -109,6 +109,7 @@ export function UploadRows({
       {adding.rows.map((row) => {
         const displayName = row.assignedName ?? row.name;
         const isolated = isolate(displayName);
+        const renamed = displayName !== row.name;
         const progressLabel = t("web.taskFiles.sendingProgress", {
           name: isolated,
         });
@@ -123,9 +124,14 @@ export function UploadRows({
         const statusLabel =
           row.phase === "queued"
             ? t("web.taskFiles.queued")
-            : row.phase === "sent"
-              ? t("web.taskFiles.sent", { name: isolated })
-              : undefined;
+            : row.phase !== "sent"
+              ? undefined
+              : renamed
+                ? t("web.taskFiles.renamed", {
+                    original: isolate(row.name),
+                    name: isolated,
+                  })
+                : t("web.taskFiles.sent", { name: isolated });
         return (
           <FileUploadRow
             key={row.key}
@@ -150,7 +156,7 @@ export function UploadRows({
             onDismiss={() => {
               adding.onDismiss(row.key);
             }}
-            onRefresh={adding.onRefresh}
+            onRefresh={renamed ? undefined : adding.onRefresh}
           />
         );
       })}

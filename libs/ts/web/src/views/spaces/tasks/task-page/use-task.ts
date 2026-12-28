@@ -222,7 +222,7 @@ export interface TaskPageViewProps extends SceneNavigation {
   /** The selected result version, for a sheet that covers it. */
   resultParts?: {
     headline?: string | null;
-    deliverables: readonly unknown[];
+    deliverables: readonly { role?: string }[];
     decisions: readonly unknown[];
   };
   liveResult?: LiveTaskResultBinding;

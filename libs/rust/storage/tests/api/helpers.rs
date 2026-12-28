@@ -1,20 +1,17 @@
 use std::env;
 use std::io::{self, Write};
-use std::ops::Range;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use bytes::Bytes;
-use futures_util::future::{BoxFuture, pending, ready};
-use futures_util::{FutureExt, StreamExt, TryStreamExt, stream};
+use futures_util::{StreamExt, TryStreamExt, stream};
 use lorebay_database::{Database as RuntimeDatabase, DatabaseOptions, HostMigrations, migrate};
 use lorebay_storage::Settings as StorageSettings;
 use lorebay_storage::{
-    BlobPage, BlobStore, BlobStoreCapabilities, BlobStoreKind, ByteStream, Config, JournalPage,
-    Part, S3BlobStore, S3Config, StorageError, Upload, default_blob_store,
+    BlobStore, BlobStoreKind, ByteStream, Config, S3BlobStore, S3Config, StorageError,
+    default_blob_store,
 };
 use lorebay_storage::{LocalKeyFile, Scope, ScopeChain, ScopeKind, migrations};
 use lorebay_testkit::database::{PostgresDatabase, postgres};
@@ -23,9 +20,7 @@ use lorebay_types::Clock;
 use sea_orm::DatabaseConnection;
 use sea_orm_migration::{MigrationTrait, MigratorTrait, async_trait};
 use tempfile::{TempDir, tempdir};
-use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::time::{Instant, sleep};
-use tracing::subscriber::NoSubscriber;
 use uuid::Uuid;
 
 pub const TIMEOUT: Duration = Duration::from_secs(20);
@@ -33,7 +28,6 @@ pub const TIMEOUT: Duration = Duration::from_secs(20);
 pub struct KeyDatabase {
     pub database: DatabaseConnection,
     pub runtime: RuntimeDatabase,
-    pub options: DatabaseOptions,
     pub directory: TempDir,
     postgres: Option<PostgresDatabase>,
 }
@@ -92,44 +86,6 @@ pub struct TestClock(Mutex<SystemTime>);
 
 pub struct LogWriter(pub Arc<Mutex<Vec<u8>>>);
 
-pub struct LogCapture {
-    pub dispatch: tracing::Dispatch,
-    pub output: Arc<Mutex<Vec<u8>>>,
-    _uncaptured: tracing::Dispatch,
-}
-
-impl LogCapture {
-    pub fn new() -> Self {
-        let output = Arc::new(Mutex::new(Vec::new()));
-        let captured = output.clone();
-        let dispatch = tracing::Dispatch::new(
-            tracing_subscriber::fmt()
-                .without_time()
-                .with_ansi(false)
-                .with_writer(move || LogWriter(captured.clone()))
-                .finish(),
-        );
-        // A second dispatch makes tracing check the active subscriber per event.
-        let uncaptured = tracing::Dispatch::new(NoSubscriber::default());
-        Self {
-            dispatch,
-            output,
-            _uncaptured: uncaptured,
-        }
-    }
-
-    pub fn text(&self) -> String {
-        String::from_utf8(self.output.lock().unwrap().clone()).unwrap()
-    }
-}
-
-/// A blob store whose parts fail and whose first abort never ends; it reports each abort's
-/// number as the abort starts.
-pub struct StallingAborts {
-    aborts: AtomicUsize,
-    started: UnboundedSender<usize>,
-}
-
 impl Write for LogWriter {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         self.0.lock().unwrap().extend_from_slice(bytes);
@@ -138,109 +94,6 @@ impl Write for LogWriter {
 
     fn flush(&mut self) -> io::Result<()> {
         Ok(())
-    }
-}
-
-impl StallingAborts {
-    pub fn new() -> (Arc<Self>, UnboundedReceiver<usize>) {
-        let (started, receiver) = unbounded_channel();
-        let store = Self {
-            aborts: AtomicUsize::new(0),
-            started,
-        };
-        (Arc::new(store), receiver)
-    }
-}
-
-impl BlobStore for StallingAborts {
-    fn capabilities(&self) -> BlobStoreCapabilities {
-        BlobStoreCapabilities {
-            conditional_writes: true,
-            erasure_journal: None,
-        }
-    }
-
-    fn abort<'a>(&'a self, _upload: &'a Upload) -> BoxFuture<'a, Result<(), StorageError>> {
-        let number = self.aborts.fetch_add(1, Ordering::SeqCst) + 1;
-        self.started.send(number).unwrap();
-        if number == 1 {
-            pending().boxed()
-        } else {
-            ready(Ok(())).boxed()
-        }
-    }
-
-    fn append_journal<'a>(
-        &'a self,
-        _name: &'a str,
-        _entry: Bytes,
-    ) -> BoxFuture<'a, Result<(), StorageError>> {
-        refuse()
-    }
-
-    fn list_journal<'a>(
-        &'a self,
-        _after: &'a str,
-        _cursor: Option<&'a str>,
-    ) -> BoxFuture<'a, Result<JournalPage, StorageError>> {
-        refuse()
-    }
-
-    fn complete<'a>(
-        &'a self,
-        _upload: &'a Upload,
-        _parts: Vec<Part>,
-    ) -> BoxFuture<'a, Result<(), StorageError>> {
-        refuse()
-    }
-
-    fn create<'a>(
-        &'a self,
-        _location: &'a str,
-        _bytes: Bytes,
-    ) -> BoxFuture<'a, Result<(), StorageError>> {
-        refuse()
-    }
-
-    fn create_multipart<'a>(
-        &'a self,
-        location: &'a str,
-    ) -> BoxFuture<'a, Result<Upload, StorageError>> {
-        let upload = Upload {
-            location: location.to_owned(),
-            upload_id: "stalling".to_owned(),
-        };
-        ready(Ok(upload)).boxed()
-    }
-
-    fn delete<'a>(&'a self, _location: &'a str) -> BoxFuture<'a, Result<(), StorageError>> {
-        refuse()
-    }
-
-    fn list<'a>(
-        &'a self,
-        _prefix: &'a str,
-        _cursor: Option<&'a str>,
-    ) -> BoxFuture<'a, Result<BlobPage, StorageError>> {
-        refuse()
-    }
-
-    fn put_part<'a>(
-        &'a self,
-        _upload: &'a Upload,
-        _number: u32,
-        _bytes: Bytes,
-    ) -> BoxFuture<'a, Result<Part, StorageError>> {
-        refuse()
-    }
-
-    fn read<'a>(
-        &'a self,
-        _location: &'a str,
-        _range: Option<Range<u64>>,
-        _max_bytes: u64,
-    ) -> BoxFuture<'a, Result<ByteStream<'static>, StorageError>> {
-        refuse()
     }
 }
 
@@ -272,7 +125,6 @@ impl KeyDatabase {
         Self {
             database: runtime.connection().clone(),
             runtime,
-            options,
             directory,
             postgres,
         }
@@ -421,10 +273,6 @@ const ACCESS_KEY_ID: &str = "fake-access-key";
 const POLL: Duration = Duration::from_millis(100);
 const REGION: &str = "us-east-1";
 const SECRET_ACCESS_KEY: &str = "fake-secret-key";
-
-fn refuse<'a, T: Send + 'a>() -> BoxFuture<'a, Result<T, StorageError>> {
-    ready(Err(StorageError::Unsupported("stalling store"))).boxed()
-}
 
 struct StorageMigrator;
 

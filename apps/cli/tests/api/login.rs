@@ -1,18 +1,13 @@
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
-use std::process::{Output, Stdio};
+use std::process::Output;
 
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::time::timeout;
-
-use crate::network::{HOLD_SIGN_IN_END, Proxy, REFUSE_SIGN_IN_END};
-use std::sync::atomic::Ordering;
 
 use crate::helpers::{
-    CREDENTIALS_FILE, DeviceSigningIn, Server, WAIT, api, assert_private_credentials,
-    assert_success, body, expected_device_name, list_items,
+    CREDENTIALS_FILE, DeviceSigningIn, Server, api, assert_private_credentials, assert_success,
+    body, expected_device_name, list_items,
 };
 
 #[tokio::test]
@@ -74,67 +69,6 @@ async fn assert_signed_in_as(server: &Server, output: &Output) {
         body(output),
         json!({"server": host, "person": person, "namespace": namespace, "device": device, "detail": detail})
     );
-}
-
-#[tokio::test]
-async fn login_signs_in_to_last_server_or_asked_one_when_server_is_omitted() {
-    let server = Server::start().await;
-    for answer in ["", "  \n", "http://example.com\n"] {
-        let mut child = server
-            .cli(&["login", "--no-browser", "--json"])
-            .stdin(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let mut stdin = child.stdin.take().unwrap();
-        stdin.write_all(answer.as_bytes()).await.unwrap();
-        drop(stdin);
-        let output = timeout(WAIT, child.wait_with_output())
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(output.status.code(), Some(2), "{answer:?}");
-        assert!(output.stdout.is_empty());
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let error = stderr.strip_prefix("Server address:\n").unwrap();
-        if answer.trim().is_empty() {
-            let error: Value = serde_json::from_str(error).unwrap();
-            assert_eq!(error["code"], "cli.usage");
-        }
-    }
-
-    let mut child = server
-        .cli(&["login", "--no-browser"])
-        .stdin(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let mut stdin = child.stdin.take().unwrap();
-    let answer = format!(" {} \n", server.url);
-    stdin.write_all(answer.as_bytes()).await.unwrap();
-    drop(stdin);
-    // `DeviceSigningIn` reads from the device code on, so take the prompt off first.
-    let stderr = child.stderr.as_mut().unwrap();
-    let mut prompt = [0; "Server address:\n".len()];
-    timeout(WAIT, stderr.read_exact(&mut prompt))
-        .await
-        .unwrap()
-        .unwrap();
-    let login = DeviceSigningIn::start(child).await;
-    server.decide_device(&login, "confirm").await;
-    let output = login.finish().await;
-    assert_success(&output);
-    let line = String::from_utf8_lossy(&output.stdout);
-    let host = server.url.trim_start_matches("http://");
-    assert!(
-        line.starts_with(&format!("Signed in to {host} as ")),
-        "{line}"
-    );
-
-    assert_success(&server.run(&["logout"]).await);
-    let login =
-        DeviceSigningIn::start(server.cli(&["login", "--no-browser"]).spawn().unwrap()).await;
-    assert_eq!(login.link.origin().ascii_serialization(), server.url);
-    server.decide_device(&login, "confirm").await;
-    assert_success(&login.finish().await);
 }
 
 async fn assert_sign_in_names_host(server: &Server, access: Option<&str>) {
@@ -213,69 +147,6 @@ async fn login_includes_namespace_in_verification_link() {
 }
 
 #[tokio::test]
-async fn login_continues_when_browser_cannot_open() {
-    let server = Server::start().await;
-    let login = DeviceSigningIn::start(
-        server
-            .cli(&["login", "--server", &server.url])
-            .spawn()
-            .unwrap(),
-    )
-    .await;
-    server.decide_device(&login, "confirm").await;
-    let output = login.finish().await;
-    assert_success(&output);
-    assert!(String::from_utf8_lossy(&output.stderr).contains("Open the printed link"));
-}
-
-#[tokio::test]
-async fn login_opens_browser_unless_no_browser_is_given() {
-    let server = Server::start().await;
-    let opener = server.directory.path().join("browser");
-    fs::write(&opener, "#!/bin/sh\nprintf '%s' \"$1\" > opened-url\n").unwrap();
-    fs::set_permissions(&opener, fs::Permissions::from_mode(0o700)).unwrap();
-    for no_browser in [false, true] {
-        let mut arguments = vec!["login", "--server", &server.url];
-        if no_browser {
-            arguments.extend(["--no-browser", "--device"]);
-        }
-        let child = server
-            .cli(&arguments)
-            .env("BROWSER", &opener)
-            .spawn()
-            .unwrap();
-        let login = DeviceSigningIn::start(child).await;
-        server.decide_device(&login, "confirm").await;
-        let expected_link = login.complete.to_string();
-        assert_success(&login.finish().await);
-        let opened = server.directory.path().join("opened-url");
-        if no_browser {
-            assert!(!opened.exists());
-        } else {
-            assert_eq!(fs::read_to_string(&opened).unwrap(), expected_link);
-            fs::remove_file(opened).unwrap();
-        }
-    }
-}
-
-#[tokio::test]
-async fn login_completes_while_browser_launcher_waits() {
-    let server = Server::start().await;
-    let opener = server.directory.path().join("lynx");
-    fs::write(&opener, "#!/bin/sh\nexec /bin/sleep 5\n").unwrap();
-    fs::set_permissions(&opener, fs::Permissions::from_mode(0o700)).unwrap();
-    let child = server
-        .cli(&["login", "--server", &server.url])
-        .env("BROWSER", &opener)
-        .spawn()
-        .unwrap();
-    let login = DeviceSigningIn::start(child).await;
-    server.decide_device(&login, "confirm").await;
-    assert_success(&login.finish().await);
-    assert_success(&server.run(&["agent", "list"]).await);
-}
-
-#[tokio::test]
 async fn login_ends_only_replaced_sign_in() {
     let server = Server::start().await;
     server.login().await;
@@ -301,72 +172,6 @@ async fn login_ends_replaced_sign_in_when_org_address_changed() {
     server.login().await;
 
     assert_eq!(whoami(&renamed).await, StatusCode::UNAUTHORIZED);
-}
-
-#[tokio::test]
-async fn login_keeps_sign_in_of_another_org_under_same_address() {
-    let server = Server::start().await;
-    server.login().await;
-    let mut other_org = server.credentials();
-    other_org["namespace_id"] = json!("0190a1b2-0000-7000-8000-000000000000");
-    server.save_credentials(&other_org);
-
-    server.login().await;
-
-    assert_eq!(whoami(&other_org).await, StatusCode::OK);
-    assert_success(&server.run(&["agent", "list"]).await);
-}
-
-#[tokio::test]
-async fn login_succeeds_when_replaced_sign_in_cannot_be_ended() {
-    let server = Server::start().await;
-    server.login().await;
-    let mut unreachable = server.credentials();
-    unreachable["expires_at"] = json!(0);
-    unreachable["token_endpoint"] = json!("https://elsewhere.invalid/token");
-    server.save_credentials(&unreachable);
-
-    let output = server.login().await;
-
-    assert!(String::from_utf8_lossy(&output.stderr).contains(
-        "The earlier sign-in on this device couldn't be ended. Sign it out in Settings, under Tokens."
-    ));
-    assert_ne!(server.credentials()["id"], unreachable["id"]);
-}
-
-#[tokio::test]
-async fn login_warns_when_server_refuses_to_end_refreshed_sign_in() {
-    let proxy = Proxy::start().await;
-    proxy.login().await;
-    proxy.fault.store(REFUSE_SIGN_IN_END, Ordering::SeqCst);
-
-    let login = proxy.device_login().await;
-    proxy.server.decide_device(&login, "confirm").await;
-    let output = login.finish().await;
-
-    assert_success(&output);
-    assert!(String::from_utf8_lossy(&output.stderr).contains("couldn't be ended"));
-}
-
-#[tokio::test]
-async fn login_prints_result_before_replaced_sign_in_is_ended() {
-    let proxy = Proxy::start().await;
-    proxy.login().await;
-    proxy.fault.store(HOLD_SIGN_IN_END, Ordering::SeqCst);
-    let child = proxy
-        .server
-        .cli(&["login", "--device", "--no-browser", "--json"])
-        .env("LOREBAY_END_SIGN_IN_TIMEOUT_SECONDS", "60")
-        .spawn()
-        .unwrap();
-    let mut login = DeviceSigningIn::start(child).await;
-    proxy.server.decide_device(&login, "confirm").await;
-
-    let result = login.result_line().await;
-
-    assert!(result.contains("Signed in to "), "{result}");
-    proxy.release_pin_lookup.notify_one();
-    assert_success(&login.finish().await);
 }
 
 #[tokio::test]

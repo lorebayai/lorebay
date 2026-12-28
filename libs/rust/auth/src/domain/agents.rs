@@ -37,7 +37,7 @@ use super::caller::{PersonCallerError, VerifiedCaller};
 use super::personal_context::is_personal_tool;
 use super::plugin_offer::awaits_plugin;
 use super::stored::{require_stored_id, stored_id, stored_time, wire_time};
-use super::wire_client_id;
+use super::{oauth_tool_name, wire_client_id};
 use crate::entity::{agent, agent_sign_in, agent_sign_in_agent, oauth_client};
 use crate::messages;
 use crate::problem::one_value_message;
@@ -498,6 +498,10 @@ pub(crate) struct AgentSignIn {
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct Tool {
     pub name: String,
+    /// The supplied name when the display name is replaced.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub reported_name: Option<String>,
     pub software_id: Option<String>,
     pub version: Option<String>,
 }
@@ -2117,7 +2121,7 @@ fn agent_ending(agent: &agent::Model) -> Option<Ending> {
 fn agent_vendor(agent: &agent::Model, index: &AgentFactsIndex<'_>, now: i64) -> AgentVendor {
     AgentVendor {
         code: agent.vendor_code.clone(),
-        name: agent.vendor_name.clone(),
+        name: oauth_tool_name(&agent.vendor_name).to_owned(),
         strength: index.weakest_live_strength(agent.id, now),
     }
 }
@@ -2403,18 +2407,20 @@ fn project_connection(
     let disconnects_at = (state == "unused")
         .then(|| disconnect_time(row, time.timers))
         .transpose()?;
+    let name = oauth_tool_name(&row.tool_name);
     Ok(AgentSignIn {
         id: row.id.to_string(),
         sponsor: row.sponsor_person_id.to_string(),
         client_id: wire_client_id(client),
         tool: Tool {
-            name: row.tool_name.clone(),
+            name: name.to_owned(),
+            reported_name: (name != row.tool_name).then(|| row.tool_name.clone()),
             software_id: row.tool_code.clone(),
             version: row.software_version.clone(),
         },
         vendor: Vendor {
             code: row.vendor_code.clone(),
-            name: row.vendor_name.clone(),
+            name: oauth_tool_name(&row.vendor_name).to_owned(),
             strength: row.vendor_strength.clone(),
         },
         kind: row.kind.clone(),

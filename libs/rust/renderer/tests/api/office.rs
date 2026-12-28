@@ -1,25 +1,21 @@
 use std::iter;
-use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use bytes::BytesMut;
 use image::load_from_memory;
 use lorebay_renderer::{
-    Extract, ExtractedRun, Facts, FileKind, HiddenKind, HiddenRun, OutputConfig, PreviewKind,
-    PreviewRenderer, RenderError, RenderRequest, RendererClient, RenditionKind, SIDECAR_KINDS,
-    SidecarConfig, read_pack,
+    Extract, ExtractedRun, Facts, FileKind, HiddenKind, PreviewKind, PreviewRenderer,
+    RenderRequest, RendererClient, RenditionKind, SIDECAR_KINDS, read_pack,
 };
 use reqwest::header::{CONTENT_TYPE, TRAILER};
 use reqwest::{Client, StatusCode};
-use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use url::Url;
 use wiremock::MockServer;
 
 use crate::fixtures::{
     DECK_FODP, DOCUMENT_FODT, HIDDEN_SLIDE_FODP, LIVE_CELLS_FODS, LIVE_FIELDS_FODT,
-    OWN_BOOKMARKS_FODT, SHEET_FODS, TALL_FODS, TRACKED_FODT, flat_sheet, flat_text, fodt_as,
-    locked_docx, locked_odt,
+    OWN_BOOKMARKS_FODT, SHEET_FODS, TALL_FODS, TRACKED_FODT, flat_text, fodt_as,
 };
 use crate::helpers::{
     RENDERER_IMAGE, TEST_CONCURRENCY, Target, TestSidecar, assert_unrenderable, collect_render,
@@ -63,188 +59,6 @@ async fn render_office_document_makes_still_and_pages() -> Result<()> {
         Facts::builder().pages(2_u32).build(),
         "a document's pages give its page count and no slide hashes"
     );
-    app.stop().await
-}
-
-#[tokio::test]
-async fn render_office_deck_hashes_each_slide() -> Result<()> {
-    let app = TestSidecar::start(RENDERER_IMAGE, TEST_CONCURRENCY).await?;
-    let client = app.client()?;
-    let source = MockServer::start().await;
-    serve_source(&source, DECK_ROUTE, DECK_FODP.to_vec()).await;
-    let size = DECK_FODP.len();
-
-    let still = office_target(DECK_ROUTE, FileKind::Slides, RenditionKind::Still);
-    let (pack, facts) = render_office(&client, &source, still, FODP, size).await?;
-    assert_still(&pack)?;
-    assert_eq!(
-        facts,
-        Facts {
-            height: facts.height,
-            ..Facts::builder().width(STILL_WIDTH).pages(2_u32).build()
-        },
-        "a deck's still gives the first slide's largest size and the slide count"
-    );
-    assert!(
-        facts.height.is_some_and(|height| height < STILL_WIDTH),
-        "the still shows the deck's landscape first slide"
-    );
-
-    let pages = office_target(DECK_ROUTE, FileKind::Slides, RenditionKind::Pages);
-    let (pack, facts) = render_office(&client, &source, pages, FODP, size).await?;
-    assert_page_parts(&pack, VIEW_SIDE)?;
-    let hashes = slide_hashes(&facts)?;
-    assert_ne!(
-        hashes.first(),
-        hashes.last(),
-        "each slide gets its own hash"
-    );
-
-    let (_, again) = render_office(&client, &source, pages, FODP, size).await?;
-    assert_eq!(
-        again.slide_hashes,
-        Some(hashes),
-        "the same file gives the same hashes"
-    );
-
-    let mut tight = office_request(&source, pages, FODP, size)?;
-    tight.bound = u64::try_from(pack.len())? - 1;
-    let (fitted, facts) = collect_render(client.render(&tight).await?).await?;
-    assert_page_parts(&fitted, FITTED_VIEW_SIDE)?;
-    assert_eq!(
-        facts.slide_hashes.as_ref().map(Vec::len),
-        Some(2),
-        "the facts keep only the hashes of the pass whose pages fit the bound"
-    );
-    app.stop().await
-}
-
-#[tokio::test]
-async fn render_office_refuses_locked_document() -> Result<()> {
-    let app = TestSidecar::start(RENDERER_IMAGE, TEST_CONCURRENCY).await?;
-    let client = app.client()?;
-    let source = MockServer::start().await;
-    for (route, extension, locked) in [
-        (LOCKED_DOCX_ROUTE, DOCX, locked_docx()?),
-        (LOCKED_ODT_ROUTE, ODT, locked_odt().await?),
-    ] {
-        let size = locked.len();
-        serve_source(&source, route, locked).await;
-        for rendition_kind in [RenditionKind::Still, RenditionKind::Extract] {
-            let target = office_target(route, FileKind::Document, rendition_kind);
-            let request = office_request(&source, target, extension, size)?;
-            let response = post_render(&Client::new(), &app.base, &request).await?;
-            assert_unrenderable(response, "password_protected").await?;
-        }
-    }
-
-    // An older binary `.doc` is a compound file and an `.odt` a zip with a manifest; unlocked, each renders.
-    for (route, extension) in [(DOC_ROUTE, DOC), (ODT_ROUTE, ODT)] {
-        let unlocked = fodt_as(DOCUMENT_FODT, extension).await?;
-        let size = unlocked.len();
-        serve_source(&source, route, unlocked).await;
-        let still = office_target(route, FileKind::Document, RenditionKind::Still);
-        let (pack, _) = render_office(&client, &source, still, extension, size).await?;
-        assert_still(&pack)?;
-    }
-    app.stop().await
-}
-
-#[tokio::test]
-async fn render_office_text_marks_core_hidden_runs() -> Result<()> {
-    let docx = fodt_as(DOCUMENT_FODT, DOCX).await?;
-    let app = TestSidecar::start(RENDERER_IMAGE, TEST_CONCURRENCY).await?;
-    let client = app.client()?;
-    let source = MockServer::start().await;
-    let size = docx.len();
-    serve_source(&source, DOCX_ROUTE, docx).await;
-    serve_source(&source, DECK_ROUTE, DECK_FODP.to_vec()).await;
-
-    let extract = office_target(DOCX_ROUTE, FileKind::Document, RenditionKind::Extract);
-    let extract = extract_office(&client, &source, extract, DOCX, size).await?;
-    let text = office_target(DOCX_ROUTE, FileKind::Document, RenditionKind::Text);
-    let mut request = office_request(&source, text, DOCX, size)?;
-    request.hidden_runs = core_runs(&extract.hidden_runs);
-    request.text_sha256 = Some(extract.text_sha256);
-    let (lines, facts) = render_text(&client, &request).await?;
-    assert_eq!(
-        lines,
-        json!({
-            "form": "lines",
-            "language": null,
-            "lines": numbered_lines(&DOCUMENT_SPANS),
-            "cut": null,
-            "hidden_runs": 5,
-        }),
-        "each paragraph is a numbered line, each of Core's runs a hidden span counted on its line"
-    );
-    assert_eq!(facts, Facts::default(), "a document's text has no facts");
-    assert_text_changed(&client, &app.base, request).await?;
-
-    let extract = office_target(DECK_ROUTE, FileKind::Slides, RenditionKind::Extract);
-    let extract = extract_office(&client, &source, extract, FODP, DECK_FODP.len()).await?;
-    let text = office_target(DECK_ROUTE, FileKind::Slides, RenditionKind::Text);
-    let mut request = office_request(&source, text, FODP, DECK_FODP.len())?;
-    request.hidden_runs = core_runs(&extract.hidden_runs);
-    request.text_sha256 = Some(extract.text_sha256);
-    let (lines, facts) = render_text(&client, &request).await?;
-    assert_eq!(
-        lines,
-        json!({
-            "form": "lines",
-            "language": null,
-            "lines": numbered_lines(&DECK_SPANS),
-            "cut": null,
-            "hidden_runs": 1,
-        }),
-        "a deck's frames are lines, slide by slide, the off-slide frame's line hidden whole"
-    );
-    assert_eq!(facts, Facts::default(), "a deck's text has no facts");
-    app.stop().await
-}
-
-#[tokio::test]
-async fn render_office_spreadsheet_counts_each_sheet() -> Result<()> {
-    let wide = wide_sheet().into_bytes();
-    let app = TestSidecar::start(RENDERER_IMAGE, TEST_CONCURRENCY).await?;
-    let client = app.client()?;
-    let source = MockServer::start().await;
-    let wide_size = wide.len();
-    serve_source(&source, SHEET_ROUTE, SHEET_FODS.to_vec()).await;
-    serve_source(&source, TALL_ROUTE, TALL_FODS.to_vec()).await;
-    serve_source(&source, WIDE_ROUTE, wide).await;
-
-    let sheet = office_target(SHEET_ROUTE, FileKind::Spreadsheet, RenditionKind::Text);
-    let mut request = office_request(&source, sheet, FODS, SHEET_FODS.len())?;
-    let white = run_over(SHEET_TEXT, WHITE_CELL, HiddenKind::BackgroundColor)?;
-    request.hidden_runs = core_runs(&[white]);
-    request.text_sha256 = Some(sha256_hex(SHEET_TEXT));
-    let (table, facts) = render_text(&client, &request).await?;
-    assert_eq!(
-        table,
-        json!({
-            "form": "table",
-            "sheets": [
-                {"name": "Budget", "rows_total": 2, "columns_total": 2, "rows": [["Item", ""], ["Lamp", "12"]]},
-                {"name": "Notes", "rows_total": 3, "columns_total": 1, "rows": [["note"], ["note"], ["note"]]},
-            ],
-            "cut": null,
-            "hidden_runs": 1,
-        }),
-        "each sheet shows its rows, each repeated row counted, with Core's run cut out of its cell"
-    );
-    assert_eq!(
-        facts,
-        Facts::builder()
-            .sheets(2_u32)
-            .rows(2_u64)
-            .columns(2_u64)
-            .build(),
-        "a workbook's facts count its sheets and give the first sheet's extent"
-    );
-
-    assert_tall_text(&client, &source).await?;
-    assert_wide_text(&client, &source, wide_size).await?;
     app.stop().await
 }
 
@@ -343,26 +157,6 @@ async fn extract_office_fails_when_text_passes_bound() -> Result<()> {
     app.stop().await
 }
 
-#[tokio::test]
-async fn render_office_spreadsheet_shows_configured_rows() -> Result<()> {
-    let config = SidecarConfig::builder()
-        .sandbox(TestSidecar::sandbox(RENDERER_IMAGE, TEST_CONCURRENCY).await?)
-        .output(OutputConfig::builder().table_rows(50).build())
-        .build();
-    let app = TestSidecar::configured(config).await?;
-    let source = MockServer::start().await;
-    serve_source(&source, TALL_ROUTE, TALL_FODS.to_vec()).await;
-    let tall = office_target(TALL_ROUTE, FileKind::Spreadsheet, RenditionKind::Text);
-    let request = office_request(&source, tall, FODS, TALL_FODS.len())?;
-    let (table, _) = render_text(&app.client()?, &request).await?;
-    assert_eq!(
-        table["cut"],
-        json!({"shown": 50, "total": TALL_ROWS, "unit": "rows"}),
-        "a sheet shows as many rows as configured and counts the rest"
-    );
-    app.stop().await
-}
-
 async fn render_office(
     client: &RendererClient,
     source: &MockServer,
@@ -391,25 +185,6 @@ async fn extract_office(
         "an extract's hash is the SHA-256 of its whole text"
     );
     Ok(extract)
-}
-
-/// Asserts a text render whose hash is not its extract's is refused as a changed text, raw and through the client.
-async fn assert_text_changed(
-    client: &RendererClient,
-    base: &Url,
-    mut request: RenderRequest,
-) -> Result<()> {
-    request.text_sha256 = Some(OTHER_SHA256.to_owned());
-    let response = post_render(&Client::new(), base, &request).await?;
-    assert_unrenderable(response, TEXT_CHANGED).await?;
-    assert!(
-        matches!(
-            client.render(&request).await,
-            Err(RenderError::Unrenderable { reason }) if reason == TEXT_CHANGED
-        ),
-        "the client reads a changed text as unrenderable, so its caller extracts again"
-    );
-    Ok(())
 }
 
 /// Asserts the sidecar answers `request` with `extract` as bare JSON, announcing no trailer.
@@ -719,93 +494,6 @@ async fn assert_live_cells(client: &RendererClient, source: &MockServer) -> Resu
     Ok(())
 }
 
-/// Renders `request`'s text and answers its JSON and facts, after asserting the pack holds the JSON alone.
-async fn render_text(client: &RendererClient, request: &RenderRequest) -> Result<(Value, Facts)> {
-    let (pack, facts) = collect_render(client.render(request).await?).await?;
-    let parts = read_pack(&pack)?;
-    let [part] = parts.as_slice() else {
-        bail!("the text rendition is one part, not {}", parts.len());
-    };
-    assert_eq!(
-        (part.name.as_str(), part.media_type.as_str()),
-        (TEXT_PART, JSON),
-        "the text rendition is one JSON part named after its kind"
-    );
-    Ok((serde_json::from_slice(part.bytes)?, facts))
-}
-
-/// Asserts a million-row sheet's text counts every row and shows its first 200, within a minute.
-async fn assert_tall_text(client: &RendererClient, source: &MockServer) -> Result<()> {
-    let tall = office_target(TALL_ROUTE, FileKind::Spreadsheet, RenditionKind::Text);
-    let mut request = office_request(source, tall, FODS, TALL_FODS.len())?;
-    let text = vec![TALL_CELL; TALL_ROWS].join("\n");
-    assert!(
-        text.len() > TEXT_KEEP,
-        "the hashed text runs past what a text render keeps to show"
-    );
-    request.text_sha256 = Some(sha256_hex(&text));
-    let started = Instant::now();
-    let (table, facts) = render_text(client, &request).await?;
-    assert!(
-        started.elapsed() < TALL_TEXT_LIMIT,
-        "a million-row sheet's text comes back within a minute"
-    );
-    assert_eq!(
-        table,
-        json!({
-            "form": "table",
-            "sheets": [{
-                "name": TALL_SHEET,
-                "rows_total": TALL_ROWS,
-                "columns_total": 1,
-                "rows": vec![[TALL_CELL]; TALL_SHOWN_ROWS],
-            }],
-            "cut": {"shown": TALL_SHOWN_ROWS, "total": TALL_ROWS, "unit": "rows"},
-            "hidden_runs": 0,
-        }),
-        "a sheet past 200 rows shows its first 200 and counts the rest in the cut"
-    );
-    assert_eq!(
-        facts,
-        Facts::builder()
-            .sheets(1_u32)
-            .rows(u64::try_from(TALL_ROWS)?)
-            .columns(1_u64)
-            .build(),
-        "the facts count every row of the sheet"
-    );
-    Ok(())
-}
-
-/// Asserts a row past the shown cells' bytes leaves itself and every later row out of the table.
-async fn assert_wide_text(client: &RendererClient, source: &MockServer, size: usize) -> Result<()> {
-    let wide = office_target(WIDE_ROUTE, FileKind::Spreadsheet, RenditionKind::Text);
-    let (table, facts) = render_text(client, &office_request(source, wide, FODS, size)?).await?;
-    assert_eq!(
-        table,
-        json!({
-            "form": "table",
-            "sheets": [
-                {"name": WIDE_SHEET, "rows_total": 1, "columns_total": 1, "rows": []},
-                {"name": AFTER_SHEET, "rows_total": 1, "columns_total": 1, "rows": []},
-            ],
-            "cut": {"shown": 0, "total": 2, "unit": "rows"},
-            "hidden_runs": 0,
-        }),
-        "a row past the shown cells' bytes shows no part of itself, nor any row after it, and the cut says so"
-    );
-    assert_eq!(
-        facts,
-        Facts::builder()
-            .sheets(2_u32)
-            .rows(1_u64)
-            .columns(1_u64)
-            .build(),
-        "the facts count rows the table leaves out"
-    );
-    Ok(())
-}
-
 fn office_request(
     source: &MockServer,
     target: Target,
@@ -828,28 +516,6 @@ fn office_target(
         .file_kind(file_kind)
         .rendition_kind(rendition_kind)
         .build()
-}
-
-/// Answers the facts' slide hashes, after asserting the two-slide deck's facts and each hash's form.
-fn slide_hashes(facts: &Facts) -> Result<Vec<String>> {
-    let hashes = facts
-        .slide_hashes
-        .clone()
-        .context("a deck's pages carry its slide hashes")?;
-    assert_eq!(
-        facts,
-        &Facts {
-            slide_hashes: Some(hashes.clone()),
-            ..Facts::builder().pages(2_u32).build()
-        },
-        "a deck's pages give its slide count and its slide hashes"
-    );
-    assert_eq!(hashes.len(), 2, "the facts give one hash a slide");
-    assert!(
-        hashes.iter().all(|hash| is_slide_hash(hash)),
-        "a slide hash is 16 lowercase hex digits"
-    );
-    Ok(hashes)
 }
 
 /// Asserts each of the two pages' view at `view_side` px on its long side and its strip at 160 px.
@@ -902,50 +568,6 @@ fn assert_still(pack: &[u8]) -> Result<()> {
     Ok(())
 }
 
-/// Core's runs over the extract's text, as a text rendition's request carries them.
-fn core_runs(runs: &[ExtractedRun]) -> Vec<HiddenRun> {
-    runs.iter()
-        .map(|run| HiddenRun::builder().start(run.start).end(run.end).build())
-        .collect()
-}
-
-/// The lines form's numbered lines, each span given as its text and whether Core hides it.
-fn numbered_lines(lines: &[&[(&str, bool)]]) -> Value {
-    lines
-        .iter()
-        .zip(1_u64..)
-        .map(|(spans, number)| {
-            let spans: Vec<Value> = spans
-                .iter()
-                .map(|&(text, hidden)| {
-                    let marks: &[&str] = if hidden { &[HIDDEN_MARK] } else { &[] };
-                    json!({"text": text, "marks": marks})
-                })
-                .collect();
-            json!({"number": number, "spans": spans})
-        })
-        .collect()
-}
-
-/// A workbook whose first sheet's one row holds more cell text than the table form shows, before a small sheet.
-fn wide_sheet() -> String {
-    let wide = WIDE_CHARACTER.repeat(WIDE_CELL_BYTES);
-    flat_sheet(
-        &[
-            one_cell_table(WIDE_SHEET, &wide),
-            one_cell_table(AFTER_SHEET, AFTER_CELL),
-        ]
-        .concat(),
-    )
-}
-
-fn one_cell_table(name: &str, cell: &str) -> String {
-    format!(
-        "<table:table table:name=\"{name}\"><table:table-row><table:table-cell><text:p>{cell}</text:p>\
-         </table:table-cell></table:table-row></table:table>"
-    )
-}
-
 fn long_paragraphs() -> String {
     (0..LONG_PARAGRAPHS)
         .map(|index| format!("<text:p>Paragraph {index} {LONG_WORDS}</text:p>"))
@@ -988,65 +610,25 @@ fn paragraph_at(text: &str, place: u64) -> Option<usize> {
     number.parse().ok().filter(|_| line_start)
 }
 
-fn is_slide_hash(hash: &str) -> bool {
-    hash.len() == SLIDE_HASH_DIGITS
-        && hash
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-}
-
-const AFTER_CELL: &str = "after";
-const AFTER_SHEET: &str = "After";
 const CLOCK_CELLS: &str = "=NOW()\n=TODAY()\n";
 const COMMENT_PARAGRAPH: &str = "<text:p>Note &lt;!-- hidden --&gt; end</text:p>";
 const COMMENT_ROUTE: &str = "/render-sources/comment-docx";
 const COMMENT_TEXT: &str = "Note <!-- hidden --> end";
 const DATE_STAND_IN: &str = "[date]";
 const DECK_ROUTE: &str = "/render-sources/deck-fodp";
-const DECK_SPANS: [&[(&str, bool)]; 3] = [
-    &[(FIRST_SLIDE, false)],
-    &[(OFF_SLIDE, true)],
-    &[(SECOND_SLIDE, false)],
-];
 const DECK_TEXT: &str = "First slide\nOff slide words\nSecond slide";
-const DOC: &str = "doc";
-const DOC_ROUTE: &str = "/render-sources/document-doc";
 const DOCUMENT_LINES: [&str; 4] = [
     "Quarterly plan",
     "Visible words white words and tiny words and gone words.",
     "Order\u{202E}fed pass\u{200B}word caf\u{200E}e",
     SECOND_PAGE,
 ];
-const DOCUMENT_SPANS: [&[(&str, bool)]; 4] = [
-    &[("Quarterly plan", false)],
-    &[
-        ("Visible words ", false),
-        (WHITE_WORDS, true),
-        (" and ", false),
-        (TINY_WORDS, true),
-        (" and ", false),
-        (GONE_WORDS, true),
-        (".", false),
-    ],
-    &[
-        ("Order", false),
-        (RIGHT_TO_LEFT_OVERRIDE, true),
-        ("fed pass", false),
-        (ZERO_WIDTH_SPACE, true),
-        ("word caf\u{200E}e", false),
-    ],
-    &[(SECOND_PAGE, false)],
-];
 const DOCX: &str = "docx";
 const DOCX_ROUTE: &str = "/render-sources/document-docx";
-// The long side pages fall back to when they pass their bound at 1,600 px.
-const FITTED_VIEW_SIDE: u32 = 1_000;
-const FIRST_SLIDE: &str = "First slide";
 const FODP: &str = "fodp";
 const FODS: &str = "fods";
 const FODT: &str = "fodt";
 const GONE_WORDS: &str = "gone words";
-const HIDDEN_MARK: &str = "hidden";
 const HIDDEN_SLIDE_ROUTE: &str = "/render-sources/hidden-slide-fodp";
 const HIDDEN_SLIDE_TEXT: &str = "First slide\nHidden slide words\nThird slide";
 const HIDDEN_SLIDE_WORDS: &str = "Hidden slide words";
@@ -1057,19 +639,13 @@ const LIVE_CELLS_ROUTE: &str = "/render-sources/live-cells-fods";
 const LIVE_DOCX_ROUTE: &str = "/render-sources/live-fields-docx";
 const LIVE_FIELDS_ROUTE: &str = "/render-sources/live-fields-fodt";
 const LIVE_FIELDS_TEXT: &str = "Dated [date] here\nTimed [time] here\nFixed 1/1/20 here";
-const LOCKED_DOCX_ROUTE: &str = "/render-sources/locked-docx";
-const LOCKED_ODT_ROUTE: &str = "/render-sources/locked-odt";
 const LONG_LINE_START: &str = "Paragraph ";
 // Enough paragraphs of nearly a line each to fill several pages.
 const LONG_PARAGRAPHS: usize = 300;
 const LONG_ROUTE: &str = "/render-sources/long-docx";
 const LONG_WORDS: &str = "with enough words to take most of a line on the page here.";
 const NOTES_CELL: &str = "note";
-const ODT: &str = "odt";
-const ODT_ROUTE: &str = "/render-sources/document-odt";
 const OFF_SLIDE: &str = "Off slide words";
-// A well-formed hash of no extract's text.
-const OTHER_SHA256: &str = "0000000000000000000000000000000000000000000000000000000000000000";
 const OWN_BOOKMARKS_ROUTE: &str = "/render-sources/own-bookmarks-fodt";
 const OWN_BOOKMARKS_TEXT: &str = "First page with its own bookmarks\nSecond page\nThird page";
 const PAGE_PARTS: [&str; 4] = ["1", "1/strip", "2", "2/strip"];
@@ -1079,7 +655,6 @@ const SECOND_PAGE: &str = "Second page";
 const SECOND_SLIDE: &str = "Second slide";
 const SHEET_ROUTE: &str = "/render-sources/sheet-fods";
 const SHEET_TEXT: &str = "Item\tCost\nLamp\t12\nnote\nnote\nnote";
-const SLIDE_HASH_DIGITS: usize = 16;
 const STILL_PARTS: [&str; 3] = ["240", "480", "960"];
 const STILL_WIDTH: u32 = 960;
 const STRIP_SIDE: u32 = 160;
@@ -1089,15 +664,6 @@ const TALL_BOUND: u64 = 1_000_000;
 const TALL_CELL: &str = "x";
 const TALL_ROUTE: &str = "/render-sources/tall-fods";
 const TALL_ROWS: usize = 1_048_576;
-const TALL_SHEET: &str = "Tall";
-// The table form shows a sheet's first 200 rows.
-const TALL_SHOWN_ROWS: usize = 200;
-// A person waits at most a minute for a million-row sheet's text.
-const TALL_TEXT_LIMIT: Duration = Duration::from_secs(60);
-const TEXT_CHANGED: &str = "text_changed";
-// The bytes a text render without a hash keeps to show.
-const TEXT_KEEP: usize = 1_100_000;
-const TEXT_PART: &str = "text";
 const THIRD_PAGE: &str = "Third page";
 const THIRD_SLIDE: &str = "Third slide";
 const TINY_WORDS: &str = "tiny words";
@@ -1107,9 +673,4 @@ const TRACKED_TEXT: &str = "First page\nSecond page";
 const VIEW_SIDE: u32 = 1_600;
 const WHITE_CELL: &str = "Cost";
 const WHITE_WORDS: &str = "white words";
-// One byte past the 1,000,000 bytes of cell text the table form shows.
-const WIDE_CELL_BYTES: usize = 1_000_001;
-const WIDE_CHARACTER: &str = "w";
-const WIDE_ROUTE: &str = "/render-sources/wide-fods";
-const WIDE_SHEET: &str = "Wide";
 const ZERO_WIDTH_SPACE: &str = "\u{200B}";

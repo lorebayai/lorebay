@@ -1,9 +1,10 @@
 use std::net::{Ipv4Addr, Ipv6Addr};
 
+use icu_properties::{CodePointSetData, props::DefaultIgnorableCodePoint};
 use lorebay_core::{VendorMark, VendorStrength, derive_vendor_mark};
 use lorebay_http::RateLimitReservation;
 use lorebay_types::{
-    LimiterKey, UnixMillisError, hidden_chars, is_unseen, is_visible, unix_millis,
+    LimiterKey, UnixMillisError, hidden_chars, is_unseen, is_visible, shown_characters, unix_millis,
 };
 use sea_orm::{DbErr, Set};
 use serde::{Deserialize, Serialize};
@@ -170,6 +171,20 @@ pub(crate) fn wire_client_id(client: &Model) -> String {
         .metadata_url
         .clone()
         .unwrap_or_else(|| encode_random_id(client.client_id))
+}
+
+// Lorebay's own CLI uses device sign-in, outside the externally registered OAuth clients.
+pub(crate) fn oauth_tool_name(name: &str) -> &str {
+    let ignorable = CodePointSetData::new::<DefaultIgnorableCodePoint>();
+    let visible = shown_characters(
+        name.chars()
+            .filter(|&character| !ignorable.contains(character)),
+    );
+    if visible.trim().to_ascii_lowercase().starts_with("lorebay") {
+        "Unverified tool"
+    } else {
+        name
+    }
 }
 
 pub(crate) fn valid_redirect_uri(value: &str) -> bool {

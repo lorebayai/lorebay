@@ -2779,7 +2779,7 @@ async fn end_memberships(
             .await?;
         if matches!(
             input.cause.as_str(),
-            "agent_removed" | "sponsor_left" | "sponsor_removed"
+            "agent_removed" | "space_archived" | "sponsor_left" | "sponsor_removed"
         ) {
             super::agent_departure_notice::remember_departures(
                 write.transaction(),

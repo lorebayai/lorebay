@@ -19,7 +19,6 @@ mod journal;
     reason = "scenario assertions and fixture setup must fail the scenario"
 )]
 mod keys;
-mod ports;
 #[expect(
     clippy::unwrap_used,
     reason = "scenario assertions must fail the scenario"

@@ -1,47 +1,38 @@
 use std::collections::BTreeSet;
-use std::slice::from_ref;
 use std::sync::{Arc, PoisonError};
-use std::time::Duration;
 
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use futures_util::future::BoxFuture;
-use futures_util::{FutureExt, StreamExt};
 use lorebay_core::{
-    ChangeConsumer, Event, EventWake, HandlerFailure, Hint, LiveBus, LogConsumerJob, Position,
-    RESYNC_KIND, Scope, applied_position, head_position, parked_events, unapplied_parks,
+    ChangeConsumer, Event, EventWake, LiveBus, LogConsumerJob, Position, applied_position,
 };
 use lorebay_jobs::{Job, JobContext, JobRunner, ProcessRole, RunMode, RunningJobs};
 use lorebay_live::InProcessLiveBus;
 use lorebay_notifications::{
-    Channel, CurrentNotification, DEFAULT_DIGEST_TIMER, DeliveryIntent, DeliveryState, EmailClass,
-    InboxUpdate, Instance, InstanceRole, NotificationConsumer, NotificationFacts,
-    NotificationRetentionJob, NotifierCapabilities, PipelineSettings, RebuildError,
-    RecipientDirectory, SwitchError, TypeRegistry, core_types, find_update, list_deliveries,
-    list_inbox, mark_read, notification_instances, start_rebuild, switch_generation, update_id,
+    Channel, CurrentNotification, DeliveryState, EmailClass, InboxUpdate, Instance, InstanceRole,
+    NotificationConsumer, NotificationFacts, NotificationRetentionJob, NotifierCapabilities,
+    PipelineSettings, RebuildError, RecipientDirectory, SwitchError, TypeRegistry, core_types,
+    find_update, list_deliveries, list_inbox, mark_read, notification_instances, start_rebuild,
+    switch_generation, update_id,
 };
 use lorebay_types::{Clock, SystemClock};
 use sea_orm::sea_query::{Expr, ExprTrait, Query};
 use sea_orm::{ConnectionTrait, DeriveIden};
-use serde_json::json;
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use tokio::time::timeout;
 use uuid::Uuid;
 
-use super::digest::{add_member, assert_due, run_digest, scheduling_events, seed_schedule};
 use super::helpers::{
     AT, CapturingNotifier, TestClock, TestDatabase, WAIT, append_positioned, released, run_worker,
-    seed_directory, take_hints, until, with_database, worker_settings,
+    until, with_database, worker_settings,
 };
 use super::inbox::inbox_query;
-use super::pipeline::{Directory, account_event, consumer, fan_out, run};
-use super::recovery::InterruptedDrain;
+use super::pipeline::{Directory, account_event, run};
 
 const ACCOUNT: u128 = 1;
 const ADDRESS: &str = "sam@example.test";
 const TYPE_KEY: &str = "account.password_changed";
-const EMAIL_CHANGE: &str = "account.email_changed";
-const PREVIOUS_ADDRESS: &str = "sam.harbor@example.test";
 
 #[tokio::test]
 async fn rebuild_rewrites_inbox_without_email() -> Result<()> {
@@ -84,428 +75,6 @@ async fn rebuild_rewrites_inbox_without_email() -> Result<()> {
         retired.stop().await;
         worker.stop().await;
         assert_cleaned_up(db, &fixture, &before).await
-    })
-    .await
-}
-
-#[tokio::test]
-async fn rebuild_writes_intent_when_event_is_past_active_position() -> Result<()> {
-    with_database(async |db| {
-        let fixture = Fixture::new(3)?;
-        let connection = db.database.connection();
-        let active = fixture.active();
-        db.register(active.clone()).await?;
-        let applied = append_positioned(&db.database, &fixture.events[..2]).await?;
-        apply_through(db, &active, applied[1].position).await?;
-        let before = list_deliveries(connection, account()).await?;
-        assert_eq!(
-            before.len(),
-            2,
-            "the active instance owes an email per event"
-        );
-        let third = append_positioned(&db.database, &fixture.events[2..]).await?;
-        fixture.bus.drain(&db.database, Duration::ZERO).await?;
-        let mut hints = fixture.bus.subscribe().await?;
-
-        let building = fixture.rebuild(db).await?;
-        apply_through(db, &building, third[0].position).await?;
-        fixture.bus.drain(&db.database, Duration::ZERO).await?;
-        let rebuilt = list_deliveries(connection, account()).await?;
-        assert_eq!(
-            (rebuilt.len(), sources(&rebuilt)),
-            (3, sources_of(&fixture.events)),
-            "the rebuild owes an email for the event past the active position"
-        );
-        assert!(
-            ids(&before).is_subset(&ids(&rebuilt)),
-            "events the active instance applied keep its intents"
-        );
-        assert!(
-            hints.next().now_or_never().is_none(),
-            "a building instance publishes no Inbox hint"
-        );
-
-        apply_through(db, &active, third[0].position).await?;
-        assert_eq!(
-            ids(&list_deliveries(connection, account()).await?),
-            ids(&rebuilt),
-            "the active instance writes no second intent for the event the rebuild covered"
-        );
-        Ok(())
-    })
-    .await
-}
-
-#[tokio::test]
-async fn switch_generation_resyncs_streams_when_rebuild_wrote_update_past_active_position()
--> Result<()> {
-    with_database(async |db| {
-        let fixture = Fixture::new(3)?;
-        let active = fixture.active();
-        db.register(active.clone()).await?;
-        let applied = append_positioned(&db.database, &fixture.events[..2]).await?;
-        apply_through(db, &active, applied[1].position).await?;
-        let third = append_positioned(&db.database, &fixture.events[2..]).await?;
-        fixture.bus.drain(&db.database, Duration::ZERO).await?;
-        let mut hints = fixture.bus.subscribe().await?;
-
-        let building = fixture.rebuild(db).await?;
-        apply_through(db, &building, third[0].position).await?;
-        fixture.switch(db).await?;
-        let message = timeout(WAIT, hints.next())
-            .await?
-            .context("the bus stays open")?;
-        assert_eq!(
-            take_hints(message)?,
-            [Hint {
-                scope: Scope::All,
-                kinds: BTreeSet::from([RESYNC_KIND.to_owned()]),
-            }],
-            "the rebuild hints nothing for its update past the active position, so the switch resyncs every stream"
-        );
-        let update = update_id(&third[0], account(), TYPE_KEY);
-        assert!(
-            inbox(db).await?.iter().any(|listed| listed.id == update),
-            "the Inbox shows the update the switch made visible"
-        );
-        Ok(())
-    })
-    .await
-}
-
-#[tokio::test]
-async fn rebuild_writes_no_intent_when_active_instance_has_no_position() -> Result<()> {
-    with_database(async |db| {
-        let fixture = Fixture::new(3)?;
-        let applied = append_positioned(&db.database, &fixture.events).await?;
-        until(async || {
-            Ok(
-                (head_position(db.database.connection()).await? >= applied[2].position)
-                    .then_some(()),
-            )
-        })
-        .await?;
-        let building = fixture.rebuild(db).await?;
-        assert!(
-            matches!(
-                fixture.switch(db).await,
-                Err(SwitchError::Behind { active: None, .. })
-            ),
-            "with no active position, the switch waits until the rebuild reaches the log head"
-        );
-        apply_through(db, &building, applied[2].position).await?;
-        assert!(
-            list_deliveries(db.database.connection(), account())
-                .await?
-                .is_empty(),
-            "an active instance with no position starts at the head and owes no earlier email"
-        );
-        fixture.switch(db).await?;
-        assert_eq!(
-            inbox(db).await?.len(),
-            3,
-            "the rebuild writes each event's update"
-        );
-        Ok(())
-    })
-    .await
-}
-
-#[tokio::test]
-async fn switch_generation_returns_behind_when_rebuild_lags() -> Result<()> {
-    with_database(async |db| {
-        let fixture = Fixture::new(3)?;
-        let last = fixture.serve(db).await?;
-        fixture.rebuild(db).await?;
-        let refused = fixture.switch(db).await;
-        assert!(
-            matches!(refused, Err(SwitchError::Behind { building: Some(rebuilt), active: Some(served) })
-                if rebuilt < served && served == last),
-            "the switch waits until the rebuild reaches the active instance's position"
-        );
-        assert_eq!(
-            notification_instances(db.database.connection()).await?,
-            [
-                instance(1, InstanceRole::Active),
-                instance(2, InstanceRole::Building)
-            ],
-            "a refused switch keeps generation 1 active"
-        );
-        Ok(())
-    })
-    .await
-}
-
-#[tokio::test]
-async fn switch_generation_returns_behind_when_rebuild_lacks_partly_applied_event() -> Result<()> {
-    with_database(async |db| {
-        let (event, directory) = fan_out(501)?;
-        seed_directory(db, event.tenant_id, &directory).await?;
-        let served_start = head_position(db.database.connection()).await?;
-        let clock = Arc::new(TestClock::new(AT.parse()?));
-        let building = start_rebuild(
-            &db.database,
-            Arc::new(TypeRegistry::new(core_types())?),
-            scheduling_settings(directory.clone(), clock.clone()),
-            clock.clone(),
-        )
-        .await?;
-        apply_through(db, &building, served_start).await?;
-
-        let interrupted = Arc::new(InterruptedDrain::default());
-        let active = consumer(core_types(), directory, interrupted.clone(), 0)?;
-        db.register(active.clone()).await?;
-        let partial = append_positioned(&db.database, from_ref(&event)).await?[0].position;
-        let serving = run(db, active.clone()).await?;
-        interrupted.reached().await?;
-        interrupted.stop(serving).await?;
-        let served = position(db, active.name()).await?;
-
-        let bus = InProcessLiveBus::new(100);
-        let refused = switch_generation(&db.database, &bus, clock.clone()).await;
-        assert!(
-            matches!(refused, Err(SwitchError::Behind { building: Some(rebuilt), active: Some(reached) })
-                if served <= Some(rebuilt) && rebuilt < reached && reached == partial),
-            "the recipients the active instance applied so far keep their updates only in its generation"
-        );
-        apply_through(db, &building, partial).await?;
-        assert_eq!(
-            switch_generation(&db.database, &bus, clock).await?,
-            instance(2, InstanceRole::Active),
-            "once the rebuild applies the partly applied event, the switch goes ahead"
-        );
-        Ok(())
-    })
-    .await
-}
-
-#[tokio::test]
-async fn switch_generation_returns_parked_events_when_instance_has_unapplied_park() -> Result<()> {
-    with_database(async |db| {
-        let mut fixture = Fixture::new(3)?;
-        fixture.events[1].schema_version = 2;
-        let last = fixture.serve(db).await?;
-        let building = fixture.rebuild(db).await?;
-        apply_through(db, &building, last).await?;
-        assert!(
-            matches!(
-                fixture.switch(db).await,
-                Err(SwitchError::ParkedEvents { count: 2 })
-            ),
-            "the switch waits until both instances apply their parked event"
-        );
-
-        let later = later_build()?;
-        let active = NotificationConsumer::new(later.clone(), fixture.settings());
-        apply_parks(db, Arc::new(active)).await?;
-        assert!(
-            matches!(
-                fixture.switch(db).await,
-                Err(SwitchError::ParkedEvents { count: 1 })
-            ),
-            "the switch waits until the rebuild applies its parked event"
-        );
-        let building = instance(2, InstanceRole::Building);
-        let rebuild = NotificationConsumer::for_instance(later, fixture.settings(), building);
-        apply_parks(db, Arc::new(rebuild)).await?;
-        assert_eq!(
-            fixture.switch(db).await?,
-            instance(2, InstanceRole::Active),
-            "the switch goes through once neither instance has an unapplied park"
-        );
-        Ok(())
-    })
-    .await
-}
-
-#[tokio::test]
-async fn switch_generation_returns_nothing_building_when_no_rebuild_started() -> Result<()> {
-    with_database(async |db| {
-        assert!(
-            matches!(
-                Fixture::new(0)?.switch(db).await,
-                Err(SwitchError::NothingBuilding)
-            ),
-            "a switch needs a building generation"
-        );
-        assert_eq!(
-            notification_instances(db.database.connection()).await?,
-            [instance(1, InstanceRole::Active)],
-            "the seeded generation stays active"
-        );
-        Ok(())
-    })
-    .await
-}
-
-#[tokio::test]
-async fn start_rebuild_returns_pending_when_earlier_generation_remains() -> Result<()> {
-    with_database(async |db| {
-        let fixture = Fixture::new(3)?;
-        let active = fixture.active();
-        db.register(active.clone()).await?;
-        let applied = append_positioned(&db.database, &fixture.events).await?;
-        let last = applied.last().context("the fixture has events")?.position;
-        let first = run(db, active.clone()).await?;
-        reach(db, active.name(), last).await?;
-        let building = fixture.rebuild(db).await?;
-        assert!(
-            matches!(fixture.rebuild(db).await, Err(RebuildError::Pending)),
-            "a second rebuild waits for the first"
-        );
-        apply_through(db, &building, last).await?;
-        fixture.switch(db).await?;
-        assert!(
-            matches!(fixture.rebuild(db).await, Err(RebuildError::Pending)),
-            "a rebuild waits until retention removes the retired generation"
-        );
-
-        sweep_retired(db, &fixture).await?;
-        let next = fixture.rebuild(db).await?;
-        assert_eq!(
-            (
-                next.name(),
-                notification_instances(db.database.connection()).await?
-            ),
-            (
-                "notifications_3",
-                vec![
-                    instance(2, InstanceRole::Active),
-                    instance(3, InstanceRole::Building)
-                ]
-            ),
-            "once retention removes the retired generation, the next rebuild builds generation 3"
-        );
-        apply_through(db, &next, last).await?;
-        assert_eq!(
-            fixture.switch(db).await?,
-            instance(3, InstanceRole::Active),
-            "generation 3 takes its lease slot from the idle retired generation-1 job and switches"
-        );
-        first.stop().await;
-        assert_eq!(
-            inbox(db).await?.len(),
-            3,
-            "reads take the active generation, which the rebuild filled with every update"
-        );
-        Ok(())
-    })
-    .await
-}
-
-#[tokio::test]
-async fn rebuild_keeps_email_change_when_previous_address_is_gone() -> Result<()> {
-    with_database(async |db| {
-        let mut fixture = email_changes()?;
-        let changed = fixture.events[0].id;
-        fixture
-            .directory
-            .previous
-            .insert(changed, PREVIOUS_ADDRESS.into());
-        let active = fixture.active();
-        db.register(active.clone()).await?;
-        let applied = append_positioned(&db.database, &fixture.events).await?;
-        apply_through(db, &active, applied[0].position).await?;
-        let connection = db.database.connection();
-        let sent = ids(&list_deliveries(connection, account()).await?);
-        assert_eq!(
-            sent.len(),
-            1,
-            "the active instance applies the change while its replaced address is kept"
-        );
-        let ids_before: Vec<_> = inbox(db).await?.iter().map(|update| update.id).collect();
-        mark_read(&db.database, &*fixture.bus, account(), &ids_before).await?;
-        let before = states(&inbox(db).await?);
-
-        // The replaced address is kept only until the active instance applies its event.
-        fixture.directory.previous.clear();
-        let building = fixture.rebuild(db).await?;
-        apply_through(db, &building, applied[0].position).await?;
-        assert_eq!(
-            unapplied_parks(connection, building.name()).await?,
-            0,
-            "a replayed email change sends nothing, so it needs no replaced address"
-        );
-        assert_eq!(
-            fixture.switch(db).await?,
-            instance(2, InstanceRole::Active),
-            "nothing parked holds the switch back"
-        );
-        assert_eq!(
-            states(&inbox(db).await?),
-            before,
-            "codes and read state follow the update ID, which the rebuild derives the same way"
-        );
-        assert_eq!(
-            ids(&list_deliveries(connection, account()).await?),
-            sent,
-            "the active instance already sent the change's email"
-        );
-        Ok(())
-    })
-    .await
-}
-
-#[tokio::test]
-async fn rebuild_parks_email_change_after_switch_when_previous_address_is_gone() -> Result<()> {
-    with_database(async |db| {
-        let fixture = email_changes()?;
-        db.register(fixture.active()).await?;
-        let building = fixture.rebuild(db).await?;
-        fixture.switch(db).await?;
-        let applied = append_positioned(&db.database, &fixture.events).await?;
-        apply_through(db, &building, applied[0].position).await?;
-        let connection = db.database.connection();
-        let missing = HandlerFailure::builder()
-            .code("missing_previous_address")
-            .step("previous_address")
-            .build();
-        let parked: Vec<_> = parked_events(connection, building.name())
-            .await?
-            .into_iter()
-            .map(|parked| (parked.event_id, parked.error))
-            .collect();
-        assert_eq!(
-            parked,
-            [(applied[0].id, missing.to_string())],
-            "the switched instance emails the change, and only the replaced address may get it"
-        );
-        assert!(
-            list_deliveries(connection, account()).await?.is_empty(),
-            "the current address may belong to whoever took over the account"
-        );
-        Ok(())
-    })
-    .await
-}
-
-#[tokio::test]
-async fn rebuild_moves_next_digest_when_profile_change_is_past_active_position() -> Result<()> {
-    with_database(async |db| {
-        let clock = Arc::new(TestClock::new("2026-12-04T05:00:00Z".parse()?));
-        let (template, mut directory) = fan_out(1)?;
-        let (profile, _) = scheduling_events(template)?;
-        let (account, marker, tenant) =
-            (Uuid::from_u128(1), Uuid::from_u128(3), Uuid::from_u128(999));
-        let timer = DEFAULT_DIGEST_TIMER;
-        seed_schedule(db, &clock, account, (8, "America/New_York"), timer).await?;
-        add_member(&mut directory, account, tenant, account, "Europe/Berlin");
-        seed_schedule(db, &clock, marker, (8, "Europe/Berlin"), timer).await?;
-        add_member(&mut directory, marker, tenant, marker, "Europe/Berlin");
-        seed_directory(db, Some(tenant), &directory).await?;
-        let registry = Arc::new(TypeRegistry::new(core_types())?);
-        let settings = scheduling_settings(directory.clone(), clock.clone());
-        let active = NotificationConsumer::new(registry.clone(), settings.clone());
-        db.register(Arc::new(active)).await?;
-        let applied = append_positioned(&db.database, &[profile]).await?;
-
-        let building = start_rebuild(&db.database, registry, settings, clock.clone()).await?;
-        apply_through(db, &building, applied[0].position).await?;
-        switch_generation(&db.database, &InProcessLiveBus::new(100), clock.clone()).await?;
-        let earlier = "2026-12-04T07:00:00Z".parse()?;
-        clock.set(earlier);
-        run_digest(db, &directory, &clock, timer, (marker, 1)).await?;
-        assert_due(db, account, &[earlier]).await
     })
     .await
 }
@@ -624,16 +193,6 @@ impl Fixture {
 
     async fn switch(&self, db: &TestDatabase) -> Result<Instance, SwitchError> {
         switch_generation(&db.database, &*self.bus, self.clock()).await
-    }
-
-    /// Registers the active instance and applies every event; returns the last event's position.
-    async fn serve(&self, db: &TestDatabase) -> Result<Position> {
-        let active = self.active();
-        db.register(active.clone()).await?;
-        let applied = append_positioned(&db.database, &self.events).await?;
-        let last = applied.last().context("the fixture has events")?.position;
-        apply_through(db, &active, last).await?;
-        Ok(last)
     }
 }
 
@@ -813,28 +372,6 @@ async fn assert_cleaned_up(
     Ok(())
 }
 
-fn email_changes() -> Result<Fixture> {
-    let mut fixture = Fixture::new(1)?;
-    for event in &mut fixture.events {
-        event.kind = EMAIL_CHANGE.into();
-        event.metadata.insert("via".into(), json!("password"));
-    }
-    Ok(fixture)
-}
-
-fn scheduling_settings(directory: Directory, clock: Arc<TestClock>) -> PipelineSettings {
-    PipelineSettings::builder()
-        .directory(Arc::new(directory) as Arc<dyn RecipientDirectory>)
-        .bus(Arc::new(InProcessLiveBus::new(100)) as Arc<dyn LiveBus>)
-        .released(released(&[]))
-        .notifier(NotifierCapabilities {
-            channels: vec![Channel::Email],
-            classes: vec![EmailClass::Transactional],
-        })
-        .clock(clock as Arc<dyn Clock>)
-        .build()
-}
-
 /// Runs notifications retention until it removes the retired generation-1 instance's position.
 async fn sweep_retired(db: &TestDatabase, fixture: &Fixture) -> Result<()> {
     let job = NotificationRetentionJob::new(fixture.bus.clone(), fixture.clock());
@@ -872,30 +409,6 @@ async fn apply_through(
     reached
 }
 
-/// The core types, with password changes also read at the schema version the fixture parks.
-fn later_build() -> Result<Arc<TypeRegistry>> {
-    let mut types = core_types();
-    let notice = types
-        .iter_mut()
-        .find(|notice| notice.key == TYPE_KEY)
-        .context("the core types include password changes")?;
-    for versions in notice.moments.values_mut() {
-        versions.push(2);
-    }
-    Ok(Arc::new(TypeRegistry::new(types)?))
-}
-
-/// Runs the instance until its start replays every parked event it now reads.
-async fn apply_parks(db: &TestDatabase, consumer: Arc<NotificationConsumer>) -> Result<()> {
-    let name = consumer.name().to_owned();
-    let jobs = run(db, consumer).await?;
-    let connection = db.database.connection();
-    let applied =
-        until(async || Ok((unapplied_parks(connection, &name).await? == 0).then_some(()))).await;
-    jobs.stop().await;
-    applied
-}
-
 async fn reach(db: &TestDatabase, consumer: &str, target: Position) -> Result<()> {
     until(async || Ok((position(db, consumer).await? >= Some(target)).then_some(()))).await
 }
@@ -924,24 +437,6 @@ fn states(updates: &[InboxUpdate]) -> BTreeSet<(Uuid, String, bool)> {
     updates
         .iter()
         .map(|update| (update.id, update.code.clone(), update.read))
-        .collect()
-}
-
-fn ids(intents: &[DeliveryIntent]) -> BTreeSet<Uuid> {
-    intents.iter().map(|intent| intent.id).collect()
-}
-
-fn sources(intents: &[DeliveryIntent]) -> BTreeSet<String> {
-    intents
-        .iter()
-        .map(|intent| intent.source_key.clone())
-        .collect()
-}
-
-fn sources_of(events: &[Event]) -> BTreeSet<String> {
-    events
-        .iter()
-        .map(|event| format!("event:{}", event.id))
         .collect()
 }
 

@@ -1431,6 +1431,7 @@ pub(crate) struct TaskResultVersionResponse {
     version: i64,
     result: TaskResultResponse,
     person: String,
+    person_id: String,
     agent_id: String,
     agent_name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1812,6 +1813,7 @@ impl TryFrom<ReviewTaskResult> for ReviewTaskResponse {
         Ok(Self::builder()
             .outcome(WriteOutcome::Done)
             .task_id(result.task_id)
+            .person_id(result.person_id)
             .key(result.key)
             .short_link(result.short_link)
             .title(result.title)
@@ -2706,6 +2708,7 @@ impl TryFrom<TaskResultVersion> for TaskResultVersionResponse {
             .version(version.version)
             .result(TaskResultResponse::try_from(version.result)?)
             .person(version.person)
+            .person_id(version.person_id)
             .agent_id(version.agent_id)
             .agent_name(version.agent_name)
             .agent_vendor(agent_vendor)
@@ -4807,6 +4810,7 @@ pub(crate) struct ReviewTaskResponse {
     outcome: WriteOutcome,
     #[schema(value_type = String)]
     task_id: Secret<String>,
+    person_id: String,
     key: String,
     #[schema(required = true)]
     short_link: Option<String>,

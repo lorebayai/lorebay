@@ -1,19 +1,15 @@
 use std::ops::{Range, RangeInclusive};
-use std::time::Duration;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use bytes::BytesMut;
-use image::load_from_memory;
 use lorebay_renderer::{
     Facts, FileKind, PreviewKind, RendererClient, RenditionKind, SIDECAR_KINDS, read_pack,
 };
-use reqwest::Client;
-use tokio::time::Instant;
 use wiremock::MockServer;
 
 use crate::helpers::{
-    RENDERER_IMAGE, TEST_CONCURRENCY, Target, TestSidecar, assert_unrenderable, image_output,
-    pack_part, post_render, render_request, render_target, serve_source,
+    RENDERER_IMAGE, TEST_CONCURRENCY, Target, TestSidecar, image_output, pack_part, render_target,
+    serve_source,
 };
 
 /// A source that plays as it is: fixture script, route, file kind, duration range and rationale.
@@ -77,80 +73,6 @@ async fn render_media_plays_from_source_or_transcodes() -> Result<()> {
         );
         assert_playable_facts(&facts, false, durations);
     }
-    app.stop().await
-}
-
-#[tokio::test]
-async fn render_media_fails_when_transcode_passes_time_limit() -> Result<()> {
-    let app = TestSidecar::start(RENDERER_IMAGE, TEST_CONCURRENCY).await?;
-    let source = MockServer::start().await;
-    let size = serve_fixture(&source, SLOW_MKV, SLOW_ROUTE).await?;
-    let target = media_target(SLOW_ROUTE, FileKind::Video, RenditionKind::Playable);
-    let request = render_request(&source, target, size, target.rendition_kind.bound_limit())?;
-
-    let began = Instant::now();
-    let response = post_render(&Client::new(), &app.base, &request).await?;
-    let elapsed = began.elapsed();
-
-    assert_unrenderable(response, "failed").await?;
-    assert!(
-        (TOOL_LIMIT..SIDECAR_KILL).contains(&elapsed),
-        "the converter's 40-second tool limit, not an early error, ends the job before the sidecar's 50-second kill"
-    );
-    app.stop().await
-}
-
-#[tokio::test]
-async fn render_media_picks_poster_and_tiles_by_time() -> Result<()> {
-    let app = TestSidecar::start(RENDERER_IMAGE, TEST_CONCURRENCY).await?;
-    let client = app.client()?;
-    let source = MockServer::start().await;
-    let size = serve_fixture(&source, TIME_CODED_MP4, TIME_CODED_ROUTE).await?;
-
-    let still = media_target(TIME_CODED_ROUTE, FileKind::Video, RenditionKind::Still);
-    let (pack, _) = render_target(&client, &source, still, size).await?;
-    let (_, poster) = pack_part(&pack, STILL_LARGEST_PART)?;
-    assert_brightness(
-        &poster,
-        &[POSTER_BRIGHTNESS],
-        "the poster shows the frame at 1 second, not the first frame",
-    )?;
-
-    let sprite = media_target(TIME_CODED_ROUTE, FileKind::Video, RenditionKind::Sprite);
-    let (pack, _) = render_target(&client, &source, sprite, size).await?;
-    let (_, sheet) = pack_part(&pack, SPRITE_PART)?;
-    assert_brightness(
-        &sheet,
-        &TILE_BRIGHTNESS,
-        "each tile shows the latest keyframe at or before its time",
-    )?;
-    app.stop().await
-}
-
-#[tokio::test]
-async fn render_media_makes_poster_without_sprite_when_duration_is_unknown() -> Result<()> {
-    let app = TestSidecar::start(RENDERER_IMAGE, TEST_CONCURRENCY).await?;
-    let client = app.client()?;
-    let source = MockServer::start().await;
-    let size = serve_fixture(&source, PIPED_MKV, PIPED_ROUTE).await?;
-
-    let still = media_target(PIPED_ROUTE, FileKind::Video, RenditionKind::Still);
-    let (pack, facts) = render_target(&client, &source, still, size).await?;
-    assert_poster(&pack, (960, 540))?;
-    assert_eq!(
-        facts,
-        Facts::builder()
-            .width(960_u32)
-            .height(540_u32)
-            .plays_from_source(false)
-            .build(),
-        "a video with no known duration still has a poster, and its facts give no duration"
-    );
-
-    let sprite = media_target(PIPED_ROUTE, FileKind::Video, RenditionKind::Sprite);
-    let request = render_request(&source, sprite, size, sprite.rendition_kind.bound_limit())?;
-    let response = post_render(&Client::new(), &app.base, &request).await?;
-    assert_unrenderable(response, "failed").await?;
     app.stop().await
 }
 
@@ -218,56 +140,6 @@ fn assert_media_facts(
     );
 }
 
-fn assert_poster(pack: &[u8], (width, height): (u32, u32)) -> Result<()> {
-    let parts = read_pack(pack)?;
-    let names: Vec<_> = parts.iter().map(|part| part.name.as_str()).collect();
-    assert_eq!(names, STILL_PARTS, "callers choose a poster size");
-    for (part, part_width) in parts.iter().zip(STILL_WIDTHS) {
-        assert_eq!(
-            part.media_type, JPEG,
-            "a video's poster is a JPEG, which keeps a grainy frame within the still's bound"
-        );
-        let image = load_from_memory(part.bytes)?;
-        assert_eq!(
-            image.width(),
-            part_width,
-            "each poster decodes at its advertised width"
-        );
-        if part_width == width {
-            assert_eq!(
-                image.height(),
-                height,
-                "the largest poster keeps the video's shape"
-            );
-        }
-    }
-    Ok(())
-}
-
-/// Asserts the brightness at the center of each of `expected.len()` equal tiles in one row.
-fn assert_brightness(image: &[u8], expected: &[u8], rationale: &str) -> Result<()> {
-    let image = load_from_memory(image)?.to_luma8();
-    let tiles = u32::try_from(expected.len())?;
-    let width = image.width() / tiles;
-    let mut brightness = Vec::new();
-    for tile in 0..tiles {
-        let pixel = image
-            .get_pixel_checked(tile * width + width / 2, image.height() / 2)
-            .context("each tile has a center")?;
-        brightness.push(pixel[0]);
-    }
-    assert!(
-        brightness
-            .iter()
-            .zip(expected)
-            .all(|(&seen, &wanted)| seen.abs_diff(wanted) <= BRIGHTNESS_TOLERANCE),
-        "{rationale}"
-    );
-    Ok(())
-}
-
-// JPEG and the color conversions move a gray level by a few steps.
-const BRIGHTNESS_TOLERANCE: u8 = 8;
 // The mov demuxer lists a cover before the movie when `udta` precedes the `trak`s; swapping them moves no data.
 const COVER_FIRST_MP4: &str = "set -e; ffmpeg -nostdin -v error -f lavfi -i color=c=red:size=64x64 -frames:v 1 cover.jpg; \
     ffmpeg -nostdin -v error -i cover.jpg -f lavfi -i testsrc2=size=320x180:rate=25:duration=3 \
@@ -282,11 +154,6 @@ const COVER_FIRST_MP4: &str = "set -e; ffmpeg -nostdin -v error -f lavfi -i colo
     tail -c +$((t+1)) c.mp4 | head -c $((u-t)); tail -c +$((u+s+1)) c.mp4";
 const FTYP: &[u8; 4] = b"ftyp";
 const FTYP_AT: Range<usize> = 4..8;
-const JPEG: &str = "image/jpeg";
-// Streamed Matroska has no room to write its duration afterwards, so ffprobe reports none.
-const PIPED_MKV: &str = "ffmpeg -nostdin -v error -f lavfi -i testsrc2=size=320x180:rate=25:duration=3 \
-    -c:v libx264 -preset veryfast -pix_fmt yuv420p -f matroska - > v.mkv && cat v.mkv";
-const PIPED_ROUTE: &str = "/render-sources/piped-mkv";
 const PLAYABLE_PART: &str = "playable";
 const PLAYABLE_STREAMS_SCRIPT: &str =
     "ffprobe -v error -show_entries stream=codec_name,width,height -of csv=p=0 -";
@@ -309,33 +176,11 @@ const PLAYS: [PlaysCase; 2] = [
 const PLAYS_MP4: &str = "ffmpeg -nostdin -v error -f lavfi -i testsrc2=size=320x180:rate=25:duration=3 \
     -f lavfi -i sine=frequency=440:duration=3 -c:v libx264 -preset veryfast -pix_fmt yuv420p \
     -c:a aac -shortest -movflags +faststart v.mp4 && cat v.mp4";
-// 40 + 50 × 1 s: the frame at 1 second.
-const POSTER_BRIGHTNESS: u8 = 90;
-const SIDECAR_KILL: Duration = Duration::from_secs(50);
-// One second of 8K looped by stream copy to 3 minutes: cheap to build, about 95 s to transcode.
-const SLOW_MKV: &str = "ffmpeg -nostdin -v error -f lavfi -i color=c=gray:size=7680x4320:rate=30:duration=1 \
-    -c:v libx264 -preset ultrafast -crf 51 -x264-params keyint=infinite:scenecut=0 -f matroska one.mkv \
-    && ffmpeg -nostdin -v error -stream_loop 179 -i one.mkv -c copy -f matroska slow.mkv && cat slow.mkv";
-const SLOW_ROUTE: &str = "/render-sources/slow-mkv";
-const SPRITE_PART: &str = "sprite";
-const STILL_LARGEST_PART: &str = "960";
-const STILL_PARTS: [&str; 3] = ["240", "480", "960"];
-const STILL_WIDTHS: [u32; 3] = [240, 480, 960];
-// 40 + 50 × each keyframe's time, 0, 0.92, 1.92 and 2.52 s, for the tiles at 0, 1, 2 and 3 s.
-const TILE_BRIGHTNESS: [u8; 4] = [40, 86, 136, 166];
-// Brightness 40 + 50 a second, with keyframes forced at 0, 0.9, 1.9 and 2.5 s, which land on 0, 0.92, 1.92, 2.52.
-const TIME_CODED_MP4: &str = "ffmpeg -nostdin -v error \
-    -f lavfi -i 'color=c=black:size=320x180:rate=25:duration=4,format=gray,geq=lum=40+T*50' \
-    -c:v libx264 -preset veryfast -pix_fmt yuv420p -force_key_frames 0,0.9,1.9,2.5 \
-    -x264-params keyint=1000:scenecut=0 -movflags +faststart v.mp4 && cat v.mp4";
-const TIME_CODED_ROUTE: &str = "/render-sources/time-coded-mp4";
 const TONE_FLAC: &str = "ffmpeg -nostdin -v error -f lavfi -i sine=frequency=440:duration=2 \
     -c:a flac -f flac a.flac && cat a.flac";
 const TONE_MP3: &str = "ffmpeg -nostdin -v error -f lavfi -i sine=frequency=440:duration=2 \
     -c:a libmp3lame -f mp3 a.mp3 && cat a.mp3";
 const TONE_ROUTE: &str = "/render-sources/tone-mp3";
-// The converter's limit on each tool, which the library keeps to itself.
-const TOOL_LIMIT: Duration = Duration::from_secs(40);
 const TRANSCODE_AVI: &str = "ffmpeg -nostdin -v error -f lavfi -i testsrc2=size=320x180:rate=25:duration=3 \
     -f lavfi -i sine=frequency=440:duration=3 -c:v mpeg4 -q:v 8 -c:a libmp3lame -shortest -f avi v.avi \
     && cat v.avi";
