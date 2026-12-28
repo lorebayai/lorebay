@@ -745,11 +745,10 @@ pub(super) async fn ended_refusal(
         return Ok(otherwise);
     }
     let key = Value::Text(format_key(KeyKind::Task, task.number));
-    let at = Value::Time {
-        at: task.ended_at.unwrap_or(task.state_changed_at).to_utc(),
-        zone: None,
-        style: TimeStyle::DateClock,
-    };
+    let at = task.ended_at.unwrap_or(task.state_changed_at).to_utc();
+    let at = state
+        .reader_time(connection, caller, at, TimeStyle::DateClock)
+        .await?;
     let reason = super::tasks::readable_state_reason((state, caller), handle, task)
         .await?
         .map(|reason| Value::Text(reason.trim_end_matches('.').to_owned()));
