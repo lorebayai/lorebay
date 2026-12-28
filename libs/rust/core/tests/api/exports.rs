@@ -1048,7 +1048,13 @@ async fn deleting_file_version_revokes_ready_export() {
         f.space().await;
         let task = f.task("Exported report").await;
         let file = uploaded_as(store, (&f.agent, SPACE), &task, "report.txt", b"Report").await;
-        let state = fresh_state(store, Gates::default());
+        let state = fresh_state(
+            store,
+            Gates {
+                personal_context_erasure: Some(f.personal_context_erasure.clone()),
+                ..Gates::default()
+            },
+        );
         let export = build_export(store, &state, &f.person, ExportScope::Space(SPACE)).await;
         delete(&state, &f.person, target(&task), &file.key)
             .await
