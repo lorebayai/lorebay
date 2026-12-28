@@ -192,7 +192,7 @@
   "notMe": {
     "notMe": "Not me",
     "takenBack": "Taken back",
-    "takenBackBy": "Taken back by {name}",
+    "takenBackBy": "Taken back by {name} (Not me)",
     "undo": "Undo",
     "said": "{name} said “{quote}”",
     "takeBackTitle": "Take back your decision?",
