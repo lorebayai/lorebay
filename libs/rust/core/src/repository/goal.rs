@@ -165,6 +165,20 @@ impl<C: ConnectionTrait> GoalRepository<'_, C> {
         query.one(self.connection).await
     }
 
+    pub async fn try_lock_by_ids(&self, ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
+        let ids = super::unique_uuids(ids);
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut query = Entity::find()
+            .filter(Column::Id.is_in(ids))
+            .order_by_asc(Column::Id);
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            query = query.lock_with_behavior(LockType::NoKeyUpdate, LockBehavior::SkipLocked);
+        }
+        query.all(self.connection).await
+    }
+
     pub async fn health_candidates(
         &self,
         now: DateTimeWithTimeZone,

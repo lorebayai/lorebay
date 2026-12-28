@@ -1875,15 +1875,12 @@ async fn lock_worker_goals(
             .chain(tasks.iter().filter_map(|t| t.goal_id))
             .collect::<Vec<_>>(),
     );
-    let repo = GoalRepository::builder().connection(tx).build();
-    let mut goals = Vec::new();
-    for id in ids {
-        let Some(goal) = repo.try_lock(id).await? else {
-            return Ok(None);
-        };
-        goals.push(goal);
-    }
-    Ok(Some(goals))
+    let goals = GoalRepository::builder()
+        .connection(tx)
+        .build()
+        .try_lock_by_ids(&ids)
+        .await?;
+    Ok((goals.len() == ids.len()).then_some(goals))
 }
 
 #[cfg(test)]
