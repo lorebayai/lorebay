@@ -589,7 +589,7 @@ async fn relayed_not_me_health(
 }
 
 async fn failure_plan(f: &Fixture, state: &LibraryState) {
-    let items = (1..=3)
+    let items = (1..=2)
         .map(|i| lorebay_core::NewPlanItem {
             title: Some(format!("Release attempt {i}")),
             brief: Some("Try the rollout".into()),
@@ -633,6 +633,11 @@ async fn fail_health_task(
         .run_write(async |w| lorebay_core::finish_task(w, &f.agent, target, input).await)
         .await
         .unwrap();
+    let task = lorebay_core::read_task(state, &f.person, SPACE, key, None)
+        .await
+        .unwrap()
+        .task;
+    assert_eq!(task.state, lorebay_core::TaskState::Failed, "{key}");
 }
 
 #[tokio::test]
@@ -647,6 +652,8 @@ async fn goal_health_counts_failed_tasks_across_revisions_and_refreshes_once() {
                     .run_write(async |w| lorebay_core::change_lapsed_claims(w, None).await)
                     .await
                     .unwrap();
+                let task = lorebay_core::read_task(&state, &f.person, SPACE, "T-3", None).await.unwrap().task;
+                assert_eq!(task.state, lorebay_core::TaskState::Failed, "{task:?}");
             } else {
                 let input = lorebay_core::SpendInput::builder()
                     .amount(Some(1.0))
@@ -769,7 +776,7 @@ async fn failure_setup(f: &Fixture) -> (LibraryState, Arc<StepClock>) {
     let (state, clock) = rules_goal(f, "2026-12-31", "daily").await;
     clock.advance(36 * 3600);
     failure_plan(f, &state).await;
-    for key in ["T-1", "T-2", "T-3"] {
+    for key in ["T-1", "T-2"] {
         let target = lorebay_core::TaskTarget {
             path_space: Some(SPACE),
             task_id: key,
@@ -778,15 +785,15 @@ async fn failure_setup(f: &Fixture) -> (LibraryState, Arc<StepClock>) {
             .run_write(async |w| lorebay_core::claim_task(w, &f.agent, target).await)
             .await
             .unwrap();
-        if key != "T-3" {
-            fail_health_task(f, &state, key, None).await;
-        }
+        fail_health_task(f, &state, key, None).await;
     }
+    super::tasks::start(&state, &f.agent, SPACE, "Final release attempt", Some("G-1")).await;
     let input = lorebay_core::NewPlanRevision {
         base: 1,
         reason: "Retry the remaining route".into(),
         items: vec![lorebay_core::NewPlanItem {
             task: Some("T-3".into()),
+            brief: Some("Try the remaining route".into()),
             serves: vec!["C-1".into()],
             ..Default::default()
         }],
