@@ -2,17 +2,11 @@
 
 import { useTranslations } from "#translator";
 import { ChevronRight, ExternalLink } from "lucide-react";
-import {
-  useId,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type MouseEventHandler,
-  type ReactNode,
-} from "react";
+import { type MouseEventHandler, type ReactNode, useId } from "react";
 import { Icon } from "../../../icon";
 import { Button } from "../../../primitives/button";
 import { Card } from "../../../primitives/card";
+import { DialogFooter } from "../../../primitives/dialog";
 import { Link } from "../../../primitives/link";
 import { Tray, TrayHeader, type TrayProps } from "../../../primitives/tray";
 import { VisuallyHidden } from "../../../primitives/visually-hidden";
@@ -47,6 +41,7 @@ function OpenLink({ link, compact }: OpenLinkProps) {
     <Button
       className={styles.open}
       size={compact ? "sm" : "md"}
+      data-dialog-submit={compact ? undefined : ""}
       render={<a href={link.href} target="_blank" rel="noopener noreferrer" />}
     >
       <span className={styles.openLabel}>
@@ -160,55 +155,14 @@ function EvidenceLine({ check, copy }: LinkEvidence) {
 function LinkCardActions({
   link,
   reportAction,
-  presentation = "auto",
-}: Pick<LinkCardProps, "link" | "reportAction" | "presentation">) {
+}: Pick<LinkCardProps, "link" | "reportAction">) {
   const t = useTranslations();
-  const actionsRef = useRef<HTMLDivElement>(null);
-  const phoneOrder = useRef(false);
-  const restoreFocus = useRef<HTMLElement | null>(null);
-  const [openFirst, setOpenFirst] = useState(false);
-
-  useLayoutEffect(() => {
-    const actions = actionsRef.current;
-    if (!actions) return;
-
-    const updateOrder = () => {
-      // Read the container query so the DOM and CSS use the same cutoff.
-      const next =
-        presentation === "auto" &&
-        getComputedStyle(actions)
-          .getPropertyValue("--link-card-open-first")
-          .trim() === "1";
-      if (next === phoneOrder.current) return;
-      phoneOrder.current = next;
-      const focused = document.activeElement;
-      restoreFocus.current =
-        focused instanceof HTMLElement && actions.contains(focused)
-          ? focused
-          : null;
-      setOpenFirst(next);
-    };
-
-    updateOrder();
-    const observer = new ResizeObserver(updateOrder);
-    observer.observe(actions);
-    return () => {
-      observer.disconnect();
-    };
-  }, [presentation]);
-
-  useLayoutEffect(() => {
-    if (restoreFocus.current && document.activeElement === document.body) {
-      restoreFocus.current.focus({ preventScroll: true });
-    }
-    restoreFocus.current = null;
-  }, [openFirst]);
 
   const report = reportAction && (
     <Button
       key="report"
       className={styles.report}
-      variant="ghost"
+      variant="secondary"
       aria-pressed={reportAction.reported}
       pendingAnnouncement={
         reportAction.reported
@@ -225,9 +179,10 @@ function LinkCardActions({
   const open = <OpenLink key="open" link={link} />;
 
   return (
-    <div className={styles.actions} ref={actionsRef}>
-      {openFirst ? [open, report] : [report, open]}
-    </div>
+    <DialogFooter className={styles.actions} data-ends-as-dialog="">
+      {report}
+      {open}
+    </DialogFooter>
   );
 }
 
@@ -341,11 +296,7 @@ export function LinkCard({
             brand: t("brand"),
           })}
         </p>
-        <LinkCardActions
-          link={link}
-          reportAction={reportAction}
-          presentation={presentation}
-        />
+        <LinkCardActions link={link} reportAction={reportAction} />
       </Card>
     </Tray>
   );

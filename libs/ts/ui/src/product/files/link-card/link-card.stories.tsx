@@ -109,7 +109,6 @@ function RecordedExamples({
           <InteractiveCard
             key={card.link.href}
             card={card}
-            presentation="inline"
             initiallyReported={index === 0 && initiallyReported}
           />
         ))}

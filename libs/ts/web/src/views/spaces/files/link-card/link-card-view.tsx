@@ -28,6 +28,7 @@ import { Button } from "@lorebay/ui/button";
 import { CapabilityLine } from "@lorebay/ui/capability-line";
 import { Card } from "@lorebay/ui/card";
 import { CopyButton } from "@lorebay/ui/copy-button";
+import { DialogFooter } from "@lorebay/ui/dialog";
 import {
   FileThumbnail,
   type FileThumbnailPreview,
@@ -71,6 +72,11 @@ import type { FileActor } from "../file-view/file-record";
 import fileStyles from "./link-card-file-context.module.css";
 import css from "./link-card-view.module.css";
 
+export interface LinkReporter {
+  id: string;
+  name: string;
+}
+
 export interface LinkCardRecord {
   id: string;
   recordHref: string;
@@ -93,7 +99,7 @@ export interface LinkCardRecord {
   check?: { title: string; href: string };
   task: { title: string; key: string; href: string };
   sampleCopy: readonly string[];
-  reporters: readonly string[];
+  reporters: readonly LinkReporter[];
   reportedOn?: string;
 }
 export interface LinkCardViewProps extends SceneNavigation {
@@ -116,7 +122,9 @@ export interface LinkCardViewProps extends SceneNavigation {
   };
   offline?: boolean;
   mayReport?: boolean;
+  namespaceId?: string;
   viewer: string;
+  viewerId?: string;
   onReport: (
     reported: boolean,
     subject: FileActionSubject,
@@ -127,19 +135,29 @@ export interface LinkCardViewProps extends SceneNavigation {
 
 export function LinkCardView(props: LinkCardViewProps) {
   const frameBase = useContext(FrameWebBase);
-  const { namespace, spaceId, navigation, record, viewer } = props;
+  const {
+    namespace,
+    namespaceId,
+    spaceId,
+    navigation,
+    record,
+    viewer,
+    viewerId,
+  } = props;
   const scope = { ...props, webBase: props.webBase ?? frameBase };
-  const reported = record.reporters.includes(viewer);
+  const orgId = namespaceId ?? navigation.namespaceId ?? namespace;
+  const personId = viewerId ?? viewer;
+  const reported = record.reporters.some(({ id }) => id === personId);
   const inheritedOperations = useContext(FileOperations);
   const operations = useFileOperations();
   const { observeReport, reportOperation } = inheritedOperations ?? operations;
   const reportKey = viewStateKey(
     "report-link",
-    namespace,
+    orgId,
     spaceId,
     record.id,
     record.version,
-    viewer,
+    personId,
   );
   const routeAdmitted =
     isReleased("space_pages", navigation.released) &&
@@ -189,7 +207,9 @@ function LinkCard({
   fileContext,
   offline,
   mayReport,
+  namespaceId,
   viewer,
+  viewerId,
   onReport,
   onNavigate: navigate,
   onRetry,
@@ -258,7 +278,9 @@ function LinkCard({
   const sampleText = record.sampleCopy.join("\n");
   const [reportStatus, setReportStatus] = useState<"reported" | "withdrew">();
   const [copyStatus, setCopyStatus] = useState(false);
-  const reported = record.reporters.includes(viewer);
+  const orgId = namespaceId ?? navigation.namespaceId ?? namespace;
+  const personId = viewerId ?? viewer;
+  const reported = record.reporters.some(({ id }) => id === personId);
   const size = phone ? "touch" : "lg";
   const actionSize = phone ? "page-action" : size;
   const pinMore = phone ? pin : undefined;
@@ -292,6 +314,7 @@ function LinkCard({
       key="open"
       size={actionSize}
       variant="primary"
+      data-dialog-submit=""
       trailingIcon={ExternalLink}
       render={<a href={href} target="_blank" rel="noopener noreferrer" />}
     >
@@ -305,13 +328,14 @@ function LinkCard({
     <Button
       key="report"
       size={actionSize}
-      variant="ghost"
+      variant="secondary"
       aria-pressed={reported}
       disabled={submission.pending}
       onClick={() => {
         submission.submit(async () => {
           const result = await onReport(!reported, {
             namespace,
+            namespaceId: orgId,
             spaceId,
             recordId: record.id,
             version: record.version,
@@ -599,16 +623,16 @@ function LinkCard({
           {record.reporters.length > 0 && (
             <div className={css.linkReports}>
               <div className={css.reportFaces}>
-                {record.reporters.map((name) => (
-                  <Face key={name} name={name} size="sm" />
+                {record.reporters.map(({ id, name }) => (
+                  <Face key={id} name={name} size="sm" />
                 ))}
               </div>
               <p>
                 {t.rich("web.files.linkCard.cantOpenNotice", {
                   reporters: () =>
                     format.list(
-                      record.reporters.map((name) => (
-                        <bdi key={name}>{name.split(" ")[0] ?? name}</bdi>
+                      record.reporters.map(({ id, name }) => (
+                        <bdi key={id}>{name.split(" ")[0] ?? name}</bdi>
                       )),
                       "and",
                     ),
@@ -627,20 +651,20 @@ function LinkCard({
                 : t("web.files.linkCard.noPreview", { brand: t("brand") })}
             </CapabilityLine>
           )}
-          {!phone && (
-            <div className={css.linkActions}>
+          {!phone && (report || open) && (
+            <DialogFooter className={css.linkActions} data-ends-as-dialog="">
               {report}
               {open}
-            </div>
+            </DialogFooter>
           )}
         </Card>
       </Tray>
-      {phone && (
+      {phone && (report || open) && (
         <div className={css.phoneDock}>
-          <div className={css.linkActions}>
-            {open}
+          <DialogFooter className={css.linkActions} data-ends-as-dialog="">
             {report}
-          </div>
+            {open}
+          </DialogFooter>
         </div>
       )}
       {showCopy && (

@@ -141,6 +141,7 @@ export interface FileViewProps extends SceneNavigation {
   showVersions?: boolean;
   canCompare?: boolean;
   viewer: string;
+  viewerId?: string;
   namespaceId?: string;
   allFilesHref?: string;
   tasksHref?: string;
@@ -177,6 +178,7 @@ export interface FileViewProps extends SceneNavigation {
 
 export type FileActionSubject = Readonly<{
   namespace: string;
+  namespaceId?: string;
   spaceId: string;
   recordId: string;
   version: number;
@@ -724,6 +726,7 @@ function FileRecordView({
   showVersions = true,
   canCompare = true,
   viewer,
+  viewerId,
   namespaceId,
   allFilesHref,
   tasksHref,
@@ -988,7 +991,9 @@ function FileRecordView({
               : [],
           }
         }
+        namespaceId={namespaceId ?? navigation.namespaceId}
         viewer={viewer}
+        viewerId={viewerId}
         phone={phone}
         offline={offline}
         mayReport={mayReportLink && !offline && !blockedReason}
