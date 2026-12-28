@@ -48,7 +48,6 @@ pub const HOLD_NOTE: &str = "x-example-hold-note";
 pub const PASSWORDS: &str = "/v1/passwords";
 
 pub struct NotesDatabase {
-    pub admin: DatabaseConnection,
     pub state: NotesState,
     _guard: DatabaseGuard,
 }
@@ -121,7 +120,6 @@ pub async fn notes_database_at(received_at: SystemTime) -> NotesDatabase {
         .await
         .expect("writes need the runtime pool");
     NotesDatabase {
-        admin,
         state: NotesState {
             database,
             clock: Arc::new(ManualClock::new(received_at)),

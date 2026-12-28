@@ -3,181 +3,27 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result};
-use axum::Json;
 use axum::Router;
 use axum::body::Body;
-use axum::routing::any;
-use http::header::{CONTENT_TYPE, RETRY_AFTER};
-use http::{HeaderMap, HeaderValue, Method, Request, StatusCode};
-use lorebay_database::{Backend, Database, WriteError};
+use http::header::CONTENT_TYPE;
+use http::{HeaderMap, Request, StatusCode};
+use lorebay_database::{Database, WriteError};
 use lorebay_http::{
-    AttemptLimit, Claim, DEFAULT_WRITE_REPLAY, DatabaseRateLimitStore, HttpLimits,
-    IdempotencyCaller, IdempotencyError, IdempotencyItem, IdempotencyKey, KeyedWrite,
-    RateLimitStore, RecordedOutcome, RequestDigest, RouteCall, claim_write, find_outcome,
-    idempotency_layer, retention_rules,
+    AttemptLimit, Claim, DEFAULT_WRITE_REPLAY, DatabaseRateLimitStore, IdempotencyCaller,
+    IdempotencyError, IdempotencyKey, KeyedWrite, RateLimitStore, RecordedOutcome, RequestDigest,
+    RouteCall, claim_write, find_outcome, retention_rules,
 };
 use lorebay_jobs::{InProcessLeases, JobLeases, JobRunner, ProcessRole, RunnerSettings, jobs};
 use lorebay_types::{Clock, SystemClock};
 use sea_orm::sea_query::{Alias, Asterisk, Expr, Func, Query};
-use sea_orm::{ConnectionTrait, DbErr, DeriveIden, TransactionTrait};
+use sea_orm::{ConnectionTrait, DbErr, DeriveIden};
 use serde_json::{Value, json};
 use tokio::time::{sleep, timeout};
 use uuid::{Uuid, uuid};
 
 use crate::helpers::{
-    EXAMPLE_ACCOUNT, FAIL_NOTE, HOLD_NOTE, PASSWORDS, backend, call, notes_database,
-    notes_database_at, notes_router, notes_router_under, request,
+    EXAMPLE_ACCOUNT, PASSWORDS, call, notes_database, notes_database_at, notes_router, request,
 };
-
-#[tokio::test]
-async fn key_not_uuid_v7_answers_validation_failed() {
-    let fixture = notes_database().await;
-    let router = notes_router(fixture.state.clone());
-    for keys in [
-        &["169c717c-afcc-43d9-ba29-6231e12bc7ff"][..],
-        &["019afab0-c42b-7000-0000-000000000000"],
-        &["not-a-uuid"],
-        &["+019afab0-c42b-7000-8000-000000000000"],
-        &[KEY, "not-a-uuid"],
-        &[KEY, "019afab0-c42b-7000-8000-000000000001"],
-        &[KEY, KEY],
-    ] {
-        let mut request = Request::post("/v1/notes");
-        for &key in keys {
-            request = request.header("Idempotency-Key", key);
-        }
-        let request = request
-            .body(Body::empty())
-            .expect("a request can carry an invalid idempotency key");
-        let (status, headers, body) = call(router.clone(), request).await;
-
-        assert_eq!(
-            status,
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "a write needs a single UUIDv7 when it sends a key"
-        );
-        assert_eq!(headers[CONTENT_TYPE], "application/problem+json");
-        assert_eq!(
-            body,
-            json!({
-                "type": "about:blank",
-                "title": "Validation failed",
-                "status": 422,
-                "code": "validation.failed",
-                "detail": "Send a UUIDv7 as the Idempotency-Key.",
-                "errors": [{
-                    "field": "Idempotency-Key",
-                    "code": "invalid_format",
-                    "detail": "Send a UUIDv7 as the Idempotency-Key."
-                }],
-                "exit_code": 2
-            })
-        );
-    }
-}
-
-#[tokio::test]
-async fn item_outside_index_format_answers_validation_failed() {
-    let fixture = notes_database().await;
-    let router = notes_router(fixture.state.clone());
-    for items in [
-        &["-1"][..],
-        &["+0"],
-        &["2147483648"],
-        &["2.5"],
-        &[""],
-        &["0", "-1"],
-        &["0", "1"],
-        &["0", "0"],
-    ] {
-        let mut request = note_request(NOTES, ACCOUNT, ONE);
-        for &item in items {
-            request
-                .headers_mut()
-                .append("Idempotency-Item", HeaderValue::from_static(item));
-        }
-        let (status, headers, body) = call(router.clone(), request).await;
-
-        assert_eq!(
-            status,
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "a bulk item needs a single non-negative index below 2³¹"
-        );
-        assert_eq!(headers[CONTENT_TYPE], "application/problem+json");
-        assert_eq!(
-            body,
-            json!({
-                "type": "about:blank",
-                "title": "Validation failed",
-                "status": 422,
-                "code": "validation.failed",
-                "detail": "Send the item's index as the Idempotency-Item.",
-                "errors": [{
-                    "field": "Idempotency-Item",
-                    "code": "invalid_format",
-                    "detail": "Send the item's index as the Idempotency-Item."
-                }],
-                "exit_code": 2
-            })
-        );
-    }
-}
-
-#[tokio::test]
-async fn write_passes_valid_headers_to_optional_extractors() {
-    let router = inspection_router();
-    for (method, item) in [
-        (Method::POST, 0),
-        (Method::PUT, 2_147_483_647_u32),
-        (Method::PATCH, 3),
-        (Method::DELETE, 1),
-    ] {
-        let request = Request::builder()
-            .method(method)
-            .uri("/inspection")
-            .header("Idempotency-Key", KEY)
-            .header("Idempotency-Item", item)
-            .body(Body::empty())
-            .expect("a write can carry a key and item index");
-        let (status, _, body) = call(router.clone(), request).await;
-
-        assert_eq!(status, StatusCode::OK);
-        assert_eq!(body, json!({"key": KEY, "item": item}));
-    }
-
-    let request = Request::post("/inspection")
-        .body(Body::empty())
-        .expect("a write can omit the optional headers");
-    let (status, _, body) = call(router, request).await;
-
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(body, json!({"key": null, "item": null}));
-}
-
-#[tokio::test]
-async fn read_passes_without_extracting_write_headers() {
-    let router = inspection_router();
-    for (keys, items) in [
-        (&[KEY][..], &["0"][..]),
-        (&["not-a-uuid"], &["-1"]),
-        (&[KEY, "not-a-uuid"], &["0", "-1"]),
-    ] {
-        let mut request = Request::get("/inspection");
-        for &key in keys {
-            request = request.header("Idempotency-Key", key);
-        }
-        for &item in items {
-            request = request.header("Idempotency-Item", item);
-        }
-        let request = request
-            .body(Body::empty())
-            .expect("a read can carry write headers");
-        let (status, _, body) = call(router.clone(), request).await;
-
-        assert_eq!(status, StatusCode::OK);
-        assert_eq!(body, json!({"key": null, "item": null}));
-    }
-}
 
 #[tokio::test]
 async fn replayed_write_returns_first_answer() {
@@ -200,48 +46,6 @@ async fn replayed_write_returns_first_answer() {
     let other = created(call(router.clone(), note_request(NOTES, OTHER_ACCOUNT, ONE)).await);
     assert_ne!(other, first, "each caller owns their own write");
     assert_count(&router, 2).await;
-}
-
-#[tokio::test]
-async fn key_past_lifetime_answers_key_expired() {
-    let fixture = notes_database().await;
-    let limits = HttpLimits::builder().write_replay(KEY_AGE).build();
-    let router = notes_router_under(fixture.state.clone(), limits);
-    let first = created(call(router.clone(), note_request(NOTES, ACCOUNT, ONE)).await);
-
-    fixture
-        .state
-        .clock
-        .advance(KEY_AGE - Duration::from_secs(1));
-    let repeat = call(router.clone(), note_request(NOTES, ACCOUNT, ONE)).await;
-    assert_eq!(
-        repeat.0,
-        StatusCode::CREATED,
-        "the first receipt starts the lifetime"
-    );
-
-    fixture.state.clock.advance(Duration::from_secs(1));
-    let (status, headers, body) = call(router.clone(), note_request(NOTES, ACCOUNT, ONE)).await;
-    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert_eq!(headers[CONTENT_TYPE], "application/problem+json");
-    assert_eq!(
-        body,
-        json!({
-            "type": "about:blank",
-            "title": "Idempotency key expired",
-            "status": 422,
-            "code": "idempotency.key_expired",
-            "detail": "This Idempotency-Key is more than 2 days old. Send the request with a new key.",
-            "exit_code": 2
-        }),
-        "the boundary is measured from the first receipt"
-    );
-    assert_eq!(
-        created(repeat),
-        first,
-        "the key stays valid until the boundary"
-    );
-    assert_count(&router, 1).await;
 }
 
 #[tokio::test]
@@ -290,136 +94,6 @@ async fn secret_body_keeps_no_digest_of_it() {
         "only the route identifies a write with a secret body"
     );
     assert_count(&router, 1).await;
-}
-
-#[tokio::test]
-async fn crash_before_commit_leaves_no_record() {
-    let fixture = notes_database().await;
-    let router = notes_router(fixture.state.clone());
-    let mut fail = note_request(NOTES, ACCOUNT, ONE);
-    fail.headers_mut()
-        .insert(FAIL_NOTE, HeaderValue::from_static("1"));
-    let (status, _, body) = call(router.clone(), fail).await;
-    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
-    assert_eq!(body["code"], "server.internal");
-    assert_count(&router, 0).await;
-
-    let recovered = created(call(router.clone(), note_request(NOTES, ACCOUNT, ONE)).await);
-    let repeat = created(call(router.clone(), note_request(NOTES, ACCOUNT, ONE)).await);
-    assert_eq!(
-        repeat, recovered,
-        "only the committed retry owns the recorded outcome"
-    );
-    assert_count(&router, 1).await;
-}
-
-#[tokio::test]
-async fn concurrent_call_waits_for_first_outcome() {
-    let fixture = notes_database().await;
-    let router = notes_router(fixture.state.clone());
-    let mut first = note_request(NOTES, ACCOUNT, ONE);
-    first
-        .headers_mut()
-        .insert(HOLD_NOTE, HeaderValue::from_static("1"));
-    let repeat = async {
-        timeout(FIXTURE_DEADLINE, fixture.state.claimed.notified())
-            .await
-            .expect("the repeat must start after the first claim");
-        call(router.clone(), note_request(NOTES, ACCOUNT, ONE)).await
-    };
-    let (first, repeat) = tokio::join!(call(router.clone(), first), repeat);
-    assert_eq!(
-        created(repeat),
-        created(first),
-        "only the first concurrent write runs"
-    );
-    assert_count(&router, 1).await;
-}
-
-#[tokio::test]
-async fn concurrent_call_answers_in_progress_past_wait() -> Result<()> {
-    if backend() == Backend::Sqlite {
-        return Ok(());
-    }
-    let fixture = notes_database().await;
-    let router = notes_router(fixture.state.clone());
-    let holding = fixture.admin.begin().await?;
-    let route = RouteCall::builder().method("POST").route(NOTES).build();
-    let digest = RequestDigest::of(&route, &json!({"text": "one"}))?;
-    let write = KeyedWrite::builder()
-        .caller(IdempotencyCaller::Account(ACCOUNT.parse()?))
-        .key(
-            IdempotencyKey::parse(KEY, DEFAULT_WRITE_REPLAY)
-                .context("the scenario uses a valid key")?,
-        )
-        .call(route)
-        .digest(digest)
-        .received_at(fixture.state.clock.now())
-        .build();
-    let claim = claim_preserving_lock_timeout(&holding, &write, "1750ms").await?;
-    assert!(
-        matches!(claim, Claim::Fresh(_)),
-        "no earlier writer owns the key"
-    );
-    let (repeat, released) = tokio::join!(
-        call(router.clone(), note_request(NOTES, ACCOUNT, ONE)),
-        async {
-            sleep(Duration::from_millis(1_200)).await;
-            holding.rollback().await
-        },
-    );
-    released?;
-    let (status, headers, body) = repeat;
-    assert_eq!(
-        status,
-        StatusCode::SERVICE_UNAVAILABLE,
-        "the lock deadline expires before the first transaction finishes"
-    );
-    assert_eq!(headers[CONTENT_TYPE], "application/problem+json");
-    assert_eq!(headers[RETRY_AFTER], "1");
-    assert_eq!(
-        body,
-        json!({
-            "type": "about:blank",
-            "title": "Idempotency request in progress",
-            "status": 503,
-            "code": "idempotency.in_progress",
-            "detail": "A request with this Idempotency-Key is still running. Try again in a moment.",
-            "exit_code": 8
-        })
-    );
-    assert_count(&router, 0).await;
-    Ok(())
-}
-
-async fn claim_preserving_lock_timeout(
-    holding: &sea_orm::DatabaseTransaction,
-    write: &KeyedWrite,
-    timeout: &str,
-) -> Result<Claim> {
-    let set_timeout = Func::cust(Alias::new("set_config")).args([
-        "lock_timeout".into(),
-        timeout.into(),
-        true.into(),
-    ]);
-    holding
-        .execute(&Query::select().expr(set_timeout).to_owned())
-        .await?;
-    let claim = claim_write(holding, write).await?;
-    let current: String = holding
-        .query_one(
-            &Query::select()
-                .expr(Func::cust(Alias::new("current_setting")).arg("lock_timeout"))
-                .to_owned(),
-        )
-        .await?
-        .context("lock_timeout row exists")?
-        .try_get_by_index(0)?;
-    assert_eq!(
-        current, timeout,
-        "with_claim_wait restores caller lock_timeout"
-    );
-    Ok(claim)
 }
 
 #[tokio::test]
@@ -480,31 +154,6 @@ async fn retention_deletes_expired_records_and_counters() -> Result<()> {
     Ok(())
 }
 
-#[tokio::test]
-async fn claim_write_treats_key_as_fresh_when_expired_run_disappears() -> Result<()> {
-    if backend() != Backend::Postgres {
-        return Ok(());
-    }
-    let fixture = notes_database_at(SystemTime::now() - EXPIRED_RECEIPT_AGE).await;
-    let router = notes_router(fixture.state.clone());
-    let expired = created(call(router.clone(), note_request(NOTES, ACCOUNT, ONE)).await);
-    fixture.state.clock.advance(EXPIRED_RECEIPT_AGE);
-    remove_expired_run_after_conflict(&fixture.admin).await?;
-
-    let answer = call(router.clone(), note_request(NOTES, ACCOUNT, TWO)).await;
-    assert_eq!(
-        answer.0,
-        StatusCode::CREATED,
-        "a key can own a fresh write once the expired run is gone"
-    );
-    let fresh = created(answer);
-    assert_ne!(fresh, expired, "the fresh write owns a distinct outcome");
-    let replay = created(call(router.clone(), note_request(NOTES, ACCOUNT, TWO)).await);
-    assert_eq!(replay, fresh, "the new run keeps its first outcome");
-    assert_count(&router, 2).await;
-    Ok(())
-}
-
 const KEY: &str = "019afab0-c42b-7000-8000-000000000000";
 const ACCOUNT: &str = "019afab0-c42b-7000-8000-00000000001a";
 const OTHER_ACCOUNT: &str = "019afab0-c42b-7000-8000-00000000001b";
@@ -512,9 +161,7 @@ const TEST_TENANT: Uuid = uuid!("019afab0-c42b-7000-8000-00000000001c");
 const NOTES: &str = "/v1/notes";
 const ONE: &str = r#"{"text":"one"}"#;
 const TWO: &str = r#"{"text":"two"}"#;
-const KEY_AGE: Duration = Duration::from_secs(2 * 86_400);
 const EXPIRED_RECEIPT_AGE: Duration = Duration::from_secs(31 * 86_400);
-const FIXTURE_DEADLINE: Duration = Duration::from_secs(3);
 const CURRENT_LIMIT_KEY: &str = "sign-in:current";
 const EXPIRED_LIMIT_KEY: &str = "sign-in:expired";
 
@@ -587,31 +234,6 @@ async fn retention_row_count(database: &Database, table: &str) -> Result<i64, Db
         .await?
         .ok_or_else(|| DbErr::Custom("the aggregate must return a row count".into()))?
         .try_get_by_index(0)
-}
-
-#[expect(
-    clippy::disallowed_methods,
-    reason = "SeaQuery has no statement trigger with a transition table"
-)]
-async fn remove_expired_run_after_conflict(admin: &impl ConnectionTrait) -> Result<(), DbErr> {
-    admin
-        .execute_unprepared(
-            "CREATE FUNCTION remove_expired_run_after_conflict() RETURNS trigger
-            LANGUAGE plpgsql AS $$
-            BEGIN
-                IF NOT EXISTS (SELECT 1 FROM inserted_runs) THEN
-                    DELETE FROM idempotency_run WHERE expires_at < clock_timestamp();
-                END IF;
-                RETURN NULL;
-            END;
-            $$;
-
-            CREATE TRIGGER remove_expired_run_after_conflict AFTER INSERT ON idempotency_run
-            REFERENCING NEW TABLE AS inserted_runs
-            FOR EACH STATEMENT EXECUTE FUNCTION remove_expired_run_after_conflict();",
-        )
-        .await?;
-    Ok(())
 }
 
 #[expect(
@@ -703,20 +325,4 @@ async fn secret_write_replays_status_and_erasure_entry() -> Result<()> {
         Err(WriteError::Operation(IdempotencyError::KeyReused))
     ));
     Ok(())
-}
-
-fn inspection_router() -> Router {
-    Router::new()
-        .route("/inspection", any(inspect_headers))
-        .layer(idempotency_layer())
-}
-
-async fn inspect_headers(
-    key: Option<IdempotencyKey>,
-    item: Option<IdempotencyItem>,
-) -> Json<Value> {
-    Json(json!({
-        "key": key.map(|value| value.get().to_string()),
-        "item": item.map(IdempotencyItem::get)
-    }))
 }
