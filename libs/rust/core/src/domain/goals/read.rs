@@ -353,14 +353,6 @@ pub(super) async fn render(
     let reader = (&names, caller.person_id());
     let owner = words::person(&names, row.owner_person_id)?;
     let (confirmation, mut waiting) = confirmation::view(&row, answers.get(&row.id), reader)?;
-    let open = super::requests::waiting(tx, &caller.tenant_id, &[row.id], state.read_time())
-        .await?
-        .remove(&row.id)
-        .unwrap_or_default();
-    waiting.extend(
-        open.into_iter()
-            .filter(|wait| !matches!(wait.kind.as_str(), "achievement" | "goal_proposal")),
-    );
     let proposed = proposal_view((tx, state, caller), &row, owner.clone(), &mut waiting).await?;
     let finished = words::finished(&row, &names)?;
     let title = terms.title.clone();
@@ -372,11 +364,10 @@ pub(super) async fn render(
         render_health((tx, state), &row, &terms, (pursuer.is_some(), said), &spend).await?;
     let (mut health, next_update_due) =
         super::update_reads::read_health((tx, state), &row, pursuer.as_ref(), health).await?;
-    super::requests::word_blocks(&mut health, &waiting, state.read_time());
+    super::requests::add_blocks(context, &row, (&mut waiting, &mut health)).await?;
     if let Some(proposed) = &proposed {
         health.reason = proposed.reason();
     }
-    let verifiers = verifiers((tx, state, caller), &row).await?;
     let checks = words::checks(&identities, &checks, &names, &board)?;
     let relayed = terms_relayer((tx, state, caller), &row, &terms).await?;
     let mut terms = words::terms(&terms, checks, &names)?;
@@ -402,7 +393,7 @@ pub(super) async fn render(
         released: pursuit
             .as_ref()
             .and_then(|latest| latest.released(&row, &state.settings().catalogs)),
-        verifiers,
+        verifiers: verifiers(context, &row).await?,
         next_update_due,
         waiting,
         proposed,
@@ -774,13 +765,8 @@ pub(in crate::domain) async fn summaries_with_updates(
     let checks = GoalTermCheckRepository::builder().connection(tx).build();
     let checks = checks.for_versions(&pairs).await?;
     let (names, answers) = named_answers(tx, &caller.tenant_id, (&rows, &terms, &checks)).await?;
-    let mut waits = super::requests::waiting(
-        tx,
-        &caller.tenant_id,
-        &rows.iter().map(|row| row.id).collect::<Vec<_>>(),
-        state.read_time(),
-    )
-    .await?;
+    let mut waits =
+        super::requests::waiting(tx, &caller.tenant_id, &rows, state.read_time()).await?;
     let passed = passed_counts(tx, &pairs).await?;
     let slugs = space_slugs(tx, &rows).await?;
     let mut pursuers = current_pursuers((tx, state), caller, &rows).await?;
@@ -813,19 +799,15 @@ pub(in crate::domain) async fn summaries_with_updates(
                 state: enum_value(&row.state)?,
                 kind: enum_value(&row.kind)?,
                 owner: words::person(&names, row.owner_person_id)?,
-                health: {
-                    let mut health = summary_health(
+                health: super::requests::word_blocks(
+                    summary_health(
                         updates,
                         (&row, terms, pursuer.as_ref()),
                         (instead, &spend.figures, state.read_time()),
-                    )?;
-                    super::requests::word_blocks(
-                        &mut health,
-                        &waits.remove(&row.id).unwrap_or_default(),
-                        state.read_time(),
-                    );
-                    health
-                },
+                    )?,
+                    &waits.remove(&row.id).unwrap_or_default(),
+                    state.read_time(),
+                ),
                 checks_passed: summary_checks_passed(&row, &passed, &checks),
                 spend,
                 pursuer,

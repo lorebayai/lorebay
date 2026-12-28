@@ -11,7 +11,7 @@ use sea_orm::sea_query::{
 };
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
-    QueryFilter, QueryOrder, QuerySelect, QueryTrait, RelationTrait, Set, UpdateMany,
+    QueryFilter, QueryOrder, QuerySelect, QueryTrait, Set, UpdateMany,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -223,6 +223,22 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         query
             .filter(status.eq("pending"))
             .all(self.connection)
+            .await
+    }
+
+    pub async fn answered_block_for(
+        &self,
+        goal: Uuid,
+        person: Uuid,
+    ) -> Result<Option<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::GoalId.eq(goal))
+            .filter(Column::Kind.eq("blocked_goal"))
+            .filter(Column::WaitsOn.eq(person).or(Column::DecidedBy.eq(person)))
+            .order_by_desc(Expr::col(Column::Status).eq("pending"))
+            .order_by_desc(Column::CreatedAt)
+            .order_by_desc(Column::Id)
+            .one(self.connection)
             .await
     }
 

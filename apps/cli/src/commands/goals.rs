@@ -36,23 +36,8 @@ pub(super) async fn run(
     matches: &ArgMatches,
 ) -> Result<Outcome> {
     match command {
-        GoalCommand::Block { target, on, needs } => {
-            let (space, goal) = goal_named(store, &target).await?;
-            block_action((&space, &goal), "block", json!({"on":on,"needs":needs})).await
-        }
-        GoalCommand::Answer {
-            target,
-            request,
-            answer,
-            quote,
-        } => {
-            let (space, goal) = goal_named(store, &target).await?;
-            block_action(
-                (&space, &goal),
-                "answer",
-                json!({"request":request,"answer":answer,"quote":quote}),
-            )
-            .await
+        command @ (GoalCommand::Block { .. } | GoalCommand::Answer { .. }) => {
+            block_command(command, store).await
         }
         GoalCommand::Propose(options) => {
             set_goal_input(
@@ -102,12 +87,7 @@ pub(super) async fn run(
     }
 }
 
-async fn run_existing(
-    command: GoalCommand,
-    store: &Store,
-    mode: OutputMode,
-    matches: &ArgMatches,
-) -> Result<Outcome> {
+async fn block_command(command: GoalCommand, store: &Store) -> Result<Outcome> {
     match command {
         GoalCommand::Block { target, on, needs } => {
             let (space, goal) = goal_named(store, &target).await?;
@@ -127,7 +107,20 @@ async fn run_existing(
             )
             .await
         }
-        GoalCommand::Propose(_)
+        _ => Err(usage("Choose a supported goal command.")),
+    }
+}
+
+async fn run_existing(
+    command: GoalCommand,
+    store: &Store,
+    mode: OutputMode,
+    matches: &ArgMatches,
+) -> Result<Outcome> {
+    match command {
+        GoalCommand::Block { .. }
+        | GoalCommand::Answer { .. }
+        | GoalCommand::Propose(_)
         | GoalCommand::Approve { .. }
         | GoalCommand::Decline { .. }
         | GoalCommand::Bearings(_)
@@ -1945,6 +1938,13 @@ pub(super) async fn block_action(
     let body = Http::new()?
         .authorized(&space.session, Method::POST, &path, Some(&input))
         .await?;
+    if body["outcome"] == OUTCOME_WAITING {
+        let line = body["detail"]
+            .as_str()
+            .ok_or_else(invalid_response)?
+            .to_owned();
+        return Ok(Outcome::sentence(body, line));
+    }
     let line = record_line(&body);
     Ok(goal_outcome(body, vec![line]))
 }

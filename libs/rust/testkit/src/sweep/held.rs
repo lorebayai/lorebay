@@ -178,6 +178,8 @@ async fn refused_person_writes(
                 | "DropGoal"
                 | "ConfirmGoal"
                 | "NotYetGoal"
+                | "BlockGoal"
+                | "AnswerGoal"
                 | "ReopenGoal"
         ) {
             continue;
@@ -261,6 +263,8 @@ async fn refused_mcp(
         ("confirm_goal", "ConfirmGoal"),
         ("join_goal", "JoinGoal"),
         ("not_yet_goal", "NotYetGoal"),
+        ("block_goal", "BlockGoal"),
+        ("answer_goal", "AnswerGoal"),
         ("pursue_goal", "PursueGoal"),
         ("release_goal", "ReleaseGoal"),
         ("bind_goal", "BindGoal"),

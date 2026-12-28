@@ -101,3 +101,18 @@ goal-health-ended = [qaa] { $state ->
     [proposed] Returned to proposed
    *[dropped] Dropped
 }
+
+goal-block-select-request = [qaa] Choose the request to answer: { $requests }. Give its ID or key.
+goal-block-ended = [qaa] { $goal } is { $state ->
+    [achieved] achieved
+   *[dropped] dropped
+}.
+
+goal-block-waiting = [qaa] Waiting on { $person }: '{ $needs }' · { $days } d
+
+goal-not-pursuer-only = [qaa] { $action ->
+    [blocks] { $agent } is working on { $goal }; only { $agent } blocks it.
+    [updates] { $agent } is working on { $goal }; only { $agent } posts its updates.
+    [plan] { $agent } is working on { $goal }; only { $agent } revises its plan.
+   *[rounds] { $agent } is working on { $goal }; only { $agent } records its rounds.
+}

@@ -271,15 +271,6 @@ pub(crate) enum GoalCommand {
         #[arg(long, help = QUOTE_HELP)]
         quote: Option<String>,
     },
-    /// Block a goal you pursue on a named person.
-    Block {
-        #[command(flatten)]
-        target: GoalReference,
-        #[arg(long)]
-        on: String,
-        #[arg(long)]
-        needs: String,
-    },
     /// Approve the exact version of a proposed goal.
     Approve {
         #[command(flatten)]
@@ -297,6 +288,15 @@ pub(crate) enum GoalCommand {
         target: GoalReference,
         #[arg(long)]
         goal_mode: String,
+    },
+    /// Block a goal you pursue on a named person.
+    Block {
+        #[command(flatten)]
+        target: GoalReference,
+        #[arg(long)]
+        on: String,
+        #[arg(long)]
+        needs: String,
     },
     /// Change a goal's terms and checks.
     Change(Box<GoalChange>),

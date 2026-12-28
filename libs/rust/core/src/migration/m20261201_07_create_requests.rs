@@ -8,7 +8,7 @@ use sea_orm_migration::schema::{
 use super::identifiers::*;
 use super::{composite_fk, index, length};
 
-const RELAY_OPERATIONS: [&str; 12] = [
+const RELAY_OPERATIONS: [&str; 13] = [
     "answer_request",
     "approve_request",
     "decline_request",
@@ -24,7 +24,7 @@ const RELAY_OPERATIONS: [&str; 12] = [
     "not_yet_goal",
 ];
 
-const ARRIVAL_KINDS: [&str; 21] = [
+const ARRIVAL_KINDS: [&str; 22] = [
     "handoff",
     "answer",
     "cancellation",
@@ -1084,8 +1084,10 @@ fn request_resolution_columns(table: &mut TableCreateStatement) {
                 )
                 .add(
                     Cond::all()
-                        .add(Expr::col(SpacePersonRequest::ResolutionDecision).eq("not_yet_goal"))
-                        .add(Expr::col(SpacePersonRequest::ResolutionDecision).eq("answer_goal"))
+                        .add(
+                            Expr::col(SpacePersonRequest::ResolutionDecision)
+                                .is_in(["not_yet_goal", "answer_goal"]),
+                        )
                         .add(length(SpacePersonRequest::ResolutionText).between(1, TEXT_CEILING)),
                 )
                 .add(
@@ -1286,7 +1288,22 @@ fn request_hold_foreign_keys(table: &mut TableCreateStatement) {
         ));
 }
 
+fn blocked_goal_check(table: &mut TableCreateStatement) {
+    table.check((
+        "space_person_request_blocked_goal_check",
+        Cond::any()
+            .add(Expr::col(SpacePersonRequest::Kind).ne("blocked_goal"))
+            .add(
+                Cond::all()
+                    .add(Expr::col(SpacePersonRequest::GoalId).is_not_null())
+                    .add(Expr::col(SpacePersonRequest::SpaceId).is_not_null())
+                    .add(Expr::col(SpacePersonRequest::Blocking).eq(true)),
+            ),
+    ));
+}
+
 fn request_checks(table: &mut TableCreateStatement) {
+    blocked_goal_check(table);
     table
         .check((
             "space_person_request_cause_check",
@@ -1306,17 +1323,6 @@ fn request_checks(table: &mut TableCreateStatement) {
                 "achievement",
                 "blocked_goal",
             ]),
-        ))
-        .check((
-            "space_person_request_blocked_goal_check",
-            Cond::any()
-                .add(Expr::col(SpacePersonRequest::Kind).ne("blocked_goal"))
-                .add(
-                    Cond::all()
-                        .add(Expr::col(SpacePersonRequest::GoalId).is_not_null())
-                        .add(Expr::col(SpacePersonRequest::SpaceId).is_not_null())
-                        .add(Expr::col(SpacePersonRequest::Blocking).eq(true)),
-                ),
         ))
         .check((
             "space_person_request_achievement_check",

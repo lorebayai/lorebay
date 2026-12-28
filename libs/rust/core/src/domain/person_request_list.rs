@@ -3404,6 +3404,7 @@ pub(super) fn request_wire_kind(row: &space_person_request::Model) -> &str {
 fn request_wire_verb(kind: &str) -> &'static str {
     match kind {
         "agent_join" | "approval" => "approve",
+        "blocked_goal" => "answer",
         "achievement" | "goal_proposal" => "decide",
         "question" => "answer",
         "knowledge" | "result" => "review",

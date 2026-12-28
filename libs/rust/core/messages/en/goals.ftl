@@ -129,6 +129,7 @@ goal-not-pursuer =
     .title = Not the pursuer
 goal-not-pursuer-nobody = No agent is working on { $goal }.
 goal-not-pursuer-only = { $action ->
+    [blocks] { $agent } is working on { $goal }; only { $agent } blocks it.
     [updates] { $agent } is working on { $goal }; only { $agent } posts { $goal }'s updates.
     [plan] { $agent } is working on { $goal }; only { $agent } revises its plan.
    *[rounds] { $agent } is working on { $goal }; only { $agent } records its rounds.
@@ -188,18 +189,21 @@ request-already-decided-goal = Nothing new was recorded. { $request } was alread
     [approved] approved
     [declined] declined
     [confirmed] confirmed
+    [answer_goal] answered
    *[not_yet] answered Not yet
 } by { $decider }.
 request-already-decided-goal-former = Nothing new was recorded. { $request } was already { $answer ->
     [approved] approved
     [declined] declined
     [confirmed] confirmed
+    [answer_goal] answered
    *[not_yet] answered Not yet
 } by a former member.
 request-already-decided-goal-unnamed = Nothing new was recorded. { $request } was already { $answer ->
     [approved] approved
     [declined] declined
     [confirmed] confirmed
+    [answer_goal] answered
    *[not_yet] answered Not yet
 } by a person.
 
@@ -326,3 +330,11 @@ goal-health-ended = { $state ->
     [proposed] Returned to proposed
    *[dropped] Dropped
 }
+
+goal-block-select-request = Choose the request to answer: { $requests }. Give its ID or key.
+goal-block-ended = { $goal } is { $state ->
+    [achieved] achieved
+   *[dropped] dropped
+}.
+
+goal-block-waiting = Waiting on { $person }: '{ $needs }' · { $days } d

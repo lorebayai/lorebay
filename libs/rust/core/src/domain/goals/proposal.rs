@@ -25,7 +25,7 @@ pub(super) async fn open(
     caller: &Caller,
     (goal, authorized): (&space_goal::Model, &AuthorizedSpace),
 ) -> Result<space_person_request::Model, GoalError> {
-    let mut row = super::requests::new_request(write, caller, goal, (&[], 1)).await?;
+    let mut row = confirmation::new_request(write, caller, goal, (&[], 1)).await?;
     let previous = requests(write.transaction(), &[goal.id]).await?;
     row.target_version = previous.iter().map(|r| r.target_version).max().unwrap_or(1);
     if let Some(previous) = previous.first() {

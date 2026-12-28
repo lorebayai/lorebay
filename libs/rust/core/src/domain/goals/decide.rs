@@ -7,10 +7,9 @@ use utoipa::ToSchema;
 
 use super::change::goal_key;
 use super::confirm::{
-    decided, goal_relay_error, lock_decided_goal, reject_person_quote, stale_request_error,
-    withdrawn,
+    decided, goal_relay_error, lock_decided_goal, reject_person_quote, resolve,
+    stale_request_error, withdrawn,
 };
-use super::requests::resolve;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::DeciderRefusal;

@@ -2,6 +2,7 @@ use std::collections::HashSet;
 
 mod attached_files;
 mod bearings;
+mod blocking;
 mod changes;
 mod confirming;
 mod departure;

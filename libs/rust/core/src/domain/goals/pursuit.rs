@@ -554,7 +554,7 @@ pub(super) async fn enter(
     operation: WriteOperation,
 ) -> Result<(AuthorizedSpace, space_goal::Model), GoalError> {
     if operation == WriteOperation::BlockGoal {
-        return super::requests::lock_goal_for_decision(write, caller, target, operation).await;
+        return super::confirm::lock_decided_goal(write, caller, target, operation).await;
     }
     begin_goal_operation(write, caller, target, operation).await?;
     lock_and_authorize_goal(write, caller, target, operation).await

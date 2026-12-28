@@ -1,13 +1,13 @@
 use std::mem::take;
 
 use lorebay_core::{
-    CallTarget, Caller, ConfirmGoalOutcome, DecisionInput, Goal, GoalConfirm, GoalError,
-    GoalNotYetAnswer, GoalQuery, LibraryState, NewFinding, NewPlanItem, NewPlanMilestone,
-    NewPlanRevision, NewRound, NewRoundFinding, NewRoundFound, NewRoundUsed, PursuitTarget,
-    TargetKind, Write, WriteOperation, confirm_goal, get_goal_bearings, get_goal_by_id,
-    get_goal_dead_ends, get_goal_done_condition, join_goal, list_goals, list_namespace_goals,
-    not_yet_goal, pursue_goal, read_finding, read_plan_revision, read_pursuit, read_round,
-    release_goal,
+    CallTarget, Caller, ConfirmGoalOutcome, DecisionInput, Goal, GoalAnswer, GoalBlock,
+    GoalConfirm, GoalError, GoalNotYetAnswer, GoalQuery, LibraryState, NewFinding, NewPlanItem,
+    NewPlanMilestone, NewPlanRevision, NewRound, NewRoundFinding, NewRoundFound, NewRoundUsed,
+    PursuitTarget, TargetKind, Write, WriteOperation, answer_goal, block_goal, confirm_goal,
+    get_goal_bearings, get_goal_by_id, get_goal_dead_ends, get_goal_done_condition, join_goal,
+    list_goals, list_namespace_goals, not_yet_goal, pursue_goal, read_finding, read_plan_revision,
+    read_pursuit, read_round, release_goal,
 };
 use lorebay_http::WriteResult;
 use serde::Deserialize;
@@ -684,7 +684,7 @@ pub(super) async fn block(
     caller: &Caller,
     args: &Arguments,
 ) -> Result<Value, ToolError> {
-    let input = lorebay_core::GoalBlock {
+    let input = GoalBlock {
         on: args.string("on")?,
         needs: args.string("needs")?,
     };
@@ -692,7 +692,7 @@ pub(super) async fn block(
         state,
         caller,
         (args, WriteOperation::BlockGoal),
-        async |write, target| lorebay_core::block_goal(write, caller, target, input).await,
+        async |write, target| block_goal(write, caller, target, input).await,
     )
     .await
 }
@@ -702,7 +702,7 @@ pub(super) async fn answer(
     caller: &Caller,
     args: &Arguments,
 ) -> Result<Value, ToolError> {
-    let input = lorebay_core::GoalAnswer {
+    let input = GoalAnswer {
         request: args.optional_string("request"),
         answer: args.string("answer")?,
         quote: args.optional_string("quote"),
@@ -711,7 +711,7 @@ pub(super) async fn answer(
         state,
         caller,
         (args, WriteOperation::AnswerGoal),
-        async |write, target| lorebay_core::answer_goal(write, caller, target, input).await,
+        async |write, target| answer_goal(write, caller, target, input).await,
     )
     .await
 }

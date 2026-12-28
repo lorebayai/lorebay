@@ -694,6 +694,7 @@ fn change_value(event: &Event, field: &str) -> Option<Value> {
         "kind" => json!(input.as_str().filter(|value| matches!(
             *value,
             "achievement"
+                | "blocked_goal"
                 | "approval"
                 | "proposal"
                 | "question"

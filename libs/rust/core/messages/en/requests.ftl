@@ -113,6 +113,7 @@ person-request-not-found = Request not found
 request-already-decided = Request is already decided
     .title = Already decided
 request-already-decided-at = Nothing new was recorded. { $request } was already { $decision ->
+    [answer_goal] answer
     [answer_request] answered
     [approve_request] approved
     [accept_task] accepted
@@ -140,6 +141,7 @@ request-approval-unapprovable = Nobody can approve { $request } now: this Loreba
 # What Not me calls a decision, inside another sentence.
 request-decision-noun = { $operation ->
     [accept_task] acceptance
+    [answer_goal] answer
     [answer_request] answer
     [approve_goal] approval
     [approve_request] approval
@@ -265,3 +267,5 @@ request-stale-check-has-no-pass = { $goal }'s { $check } has no pass
 core-request-already-stale-reason = Nothing was recorded. { $request } went stale: { $reason }.
 request-already-withdrawn-reason-period = Nothing was recorded. { $request } was withdrawn: { $reason }.
 work-end-task-ended = { $task } ended
+
+core-validation-failed-kind-blocked-goal = { $request } asks for an answer on a blocked goal. Use lorebay request answer.

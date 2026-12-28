@@ -1596,10 +1596,10 @@ pub enum GoalError {
     /// The person's own decision over a channel that isn't their browser; nothing was recorded.
     #[error("{}", .0.detail.english())]
     NeedsClick(Box<StepUpWait>),
-    #[error("{}", self.message().english())]
-    NotFound,
     #[error("{}", .0.english())]
     NotDecider(Message),
+    #[error("{}", self.message().english())]
+    NotFound,
     #[error("{}", .0.english())]
     NotJoined(Message),
     #[error("{}", .0.english())]
