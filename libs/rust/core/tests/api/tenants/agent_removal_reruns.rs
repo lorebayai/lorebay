@@ -25,7 +25,7 @@ async fn sponsored_removal_omits_archived_space_name_after_admin_leaves() {
 async fn assert_archived_refusal(fixture: &Fixture) -> Result<()> {
     fixture.space().await;
     let (state, owner) = (&fixture.state, &fixture.person);
-    let (mut former, _) = org_member(state, &Default::default(), owner, "admin", &[SPACE]).await;
+    let (mut former, _) = org_member(state, &Default::default(), owner, "dana", &[SPACE]).await;
     former.org_role = Some(OrgRole::Admin);
     let space = lorebay_core::read_space(state, owner, SPACE).await?;
     leave_space(
