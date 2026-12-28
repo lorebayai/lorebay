@@ -60,7 +60,7 @@ macro_rules! __identity_issuer {
                         .with_state(state.clone())
                         .merge(credential_routes(credentials.clone()));
                     let (stopped, receiver) = watch::channel(false);
-                    let task = spawn(serve(listener, router, receiver, HttpLimits::default().accept_retry));
+                    let task = spawn(serve(listener, router, receiver, HttpLimits::default().accept_retry, lorebay_http::ConnectionLimits::default()));
                     Ok((
                         Self::builder().url(url).state(state).build(),
                         IssuerGuard { stopped, task },
