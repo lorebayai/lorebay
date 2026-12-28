@@ -30,9 +30,9 @@ use lorebay_auth::{
 use lorebay_core::{
     ActorChannel, AllowAll, Allowance, CallContext, CallOperation, Caller, CallerError,
     CallerPolicy, CliSignInEndReason, LibraryState, NewKnowledgeEntry, NewSpace, PageOptions,
-    Person, PersonRequestContent, PersonRequestSource, PersonalContextAccess, Refusal, RefusalKind,
-    SpaceJoinPrompt, SpaceRole, TaskFilters, TaskGroupQuery, Tenant, TenantDetails, TenantKind,
-    TenantSlug, WriteOperation, add_space_member, create_space_as_owner, create_task,
+    Person, PersonError, PersonRequestContent, PersonRequestSource, PersonalContextAccess, Refusal,
+    RefusalKind, SpaceJoinPrompt, SpaceRole, TaskFilters, TaskGroupQuery, Tenant, TenantDetails,
+    TenantKind, TenantSlug, WriteOperation, add_space_member, create_space_as_owner, create_task,
     get_space_join_prompt, list_task_groups, person_by_id, submit_person_request, tenants_by_id,
 };
 use lorebay_database::{Backend, DEFAULT_WRITE_TIME};
@@ -3390,7 +3390,10 @@ async fn assert_invitation_existing(
     assert!(matches!(
         invite_org_person(
             auth,
-            invitation.clone(),
+            OrgPersonInvitation {
+                name: "N".repeat(101),
+                ..invitation.clone()
+            },
             || async { anyhow::bail!("duplicate must not call the provider") },
             |_| async { Ok(()) }
         )
@@ -3413,7 +3416,7 @@ async fn assert_invitation_existing(
     )
     .await?;
     let returning = OrgPersonInvitation {
-        name: "Changed".into(),
+        name: "N".repeat(101),
         ..invitation.clone()
     };
     let restored = invite_org_person(
@@ -3911,11 +3914,20 @@ async fn assert_admin_adds_independent_person(
         .caller(caller.clone())
         .build();
     harness.take_records();
+    let long = OrgPersonJoin {
+        name: "N".repeat(101),
+        ..join.clone()
+    };
+    assert!(matches!(
+        add_org_person(auth, long.clone()).await,
+        Err(AddOrgPersonError::Person(PersonError::NameTooLong(_)))
+    ));
+    assert!(harness.take_records().is_empty());
     let added = add_org_person(auth, join.clone()).await?;
     assert_ne!(added.id, caller.person_id);
     assert_single_org_add(harness, &caller);
     assert!(matches!(
-        add_org_person(auth, join.clone()).await,
+        add_org_person(auth, long).await,
         Err(AddOrgPersonError::AlreadyMember)
     ));
     let people = org_people(auth, browser, &org.tenant.slug).await?;
@@ -4032,7 +4044,7 @@ async fn assert_org_restore(
     .await?;
     harness.take_records();
     let returning = OrgPersonJoin {
-        name: "Bob Returned".into(),
+        name: "N".repeat(101),
         role: OrgRole::Admin,
         ..join.clone()
     };

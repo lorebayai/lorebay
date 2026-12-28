@@ -139,7 +139,6 @@ pub(super) async fn add_in(
     write
         .ask_caller_policy(&join.caller, WriteOperation::AddPerson)
         .await??;
-    validate_name(&join.name, write.state().settings().core.texts.name)?;
     authorize_org_admin(write.transaction(), join, Some(join.target_account_id)).await?;
     add_target(write, join).await
 }
@@ -365,6 +364,7 @@ pub(crate) async fn join_org_target(
             Some(person.username),
         )
     } else {
+        validate_name(&join.name, write.state().settings().core.texts.name)?;
         (primary_key(), details, None)
     };
     // A person coming back keeps their username; any other is new.
