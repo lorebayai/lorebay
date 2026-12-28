@@ -23,10 +23,9 @@ version takes every part; Keep my draft keeps what the person changed. A
 Contributor's editor does the same.
 
 Before the choice, the conflict says what Keep my draft does with the newer
-changes. Where both changed a part, it reads "You both changed the text. Keeping
-your draft makes the change below.", naming the parts, with the
-difference from the latest version to the draft for those parts alone. Where
-they didn't, it reads "Keeping your draft keeps Dana Brooks’s changes too."
+changes. It names any parts both writers changed, says the draft replaces
+those parts in full, and shows their difference from the version in force.
+When the parts differ, it reads "Keeping your draft keeps Dana Brooks’s changes too."
 When the server can merge the edits, the editor shows the merged draft, the
 difference from the version in force, and Undo. The writer publishes the draft
 after reviewing it.
