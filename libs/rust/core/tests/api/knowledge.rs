@@ -436,6 +436,7 @@ async fn purge_comments(
             None => break,
         };
         let request = PurgeRequest {
+            step_rows: 250,
             scope,
             from: range.from.as_deref(),
             to: range.to.as_deref(),

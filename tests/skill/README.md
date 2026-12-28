@@ -49,9 +49,9 @@ renewal. Homes and remote work survive the run; temporary projects are removed
 afterward. Before a set of real sessions, reset each harness home while keeping
 its authorization and model sign-in; after a wipe, external scripts restore it.
 
-Every expectation prints pass or fail. Sessions compare tools with the server's
-paginated catalog and record the installed skill path and SHA-256. A successful
-read or Claude Skill invocation proves loading; installation alone does not.
+Sessions check the paginated tool list and report skill path, SHA-256 and load.
+A successful read or Claude Skill invocation proves loading. Installation alone
+does not. SKIP reports a missed optional load. FAIL marks a required miss.
 Claude's init and Codex's read-only app-server inventory list tools without
 model turns; transcripts are private and sanitized. Failed automation retries
 once with fresh state and the same turns, keeping both attempts; success says

@@ -188,7 +188,7 @@ export function RuleConfirmation({
               <dd>
                 <MarkdownView
                   markdown={rule.before}
-                  variant="compact"
+                  variant="review"
                   entries={entries}
                 />
               </dd>
@@ -198,7 +198,7 @@ export function RuleConfirmation({
               <dd>
                 <MarkdownView
                   markdown={after}
-                  variant="compact"
+                  variant="review"
                   entries={entries}
                 />
               </dd>

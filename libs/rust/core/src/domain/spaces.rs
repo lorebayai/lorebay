@@ -967,7 +967,14 @@ pub(crate) async fn create_begun_space(
         NewSlug::Given(slug) => Some(slug),
         NewSlug::Pick => None,
         NewSlug::Ask => {
-            let suggestion = free_space_slug(write.transaction(), &caller.tenant_id).await?;
+            let suggestion = free_space_slug(
+                (
+                    write.transaction(),
+                    write.state().settings().core.new_name_tries,
+                ),
+                &caller.tenant_id,
+            )
+            .await?;
             return Err(SpaceInputError::SlugRequired { suggestion }.into());
         }
     };
@@ -977,7 +984,10 @@ pub(crate) async fn create_begun_space(
         id: space.id.to_string(),
     };
     let slug = claim_new_space_slug(
-        write.transaction(),
+        (
+            write.transaction(),
+            write.state().settings().core.new_name_tries,
+        ),
         &caller.tenant_id,
         &reference.id,
         slug,
@@ -1475,7 +1485,10 @@ async fn persist_space_change(
     if let Some(new_slug) = &new_slug {
         let space_id = space.id.to_string();
         rename_space_slug(
-            write.transaction(),
+            (
+                write.transaction(),
+                write.state().settings().core.new_name_tries,
+            ),
             &caller.tenant_id,
             &space_id,
             new_slug,
@@ -1727,7 +1740,12 @@ async fn insert_space(
     space_id: Uuid,
     now: i64,
 ) -> Result<space::Model, SpaceError> {
-    let link_token = reserve_link_token(write.transaction(), LinkKind::Space).await?;
+    let link_token = reserve_link_token(
+        write.transaction(),
+        LinkKind::Space,
+        write.state().settings().core.short_link_tries,
+    )
+    .await?;
     Ok(SpaceRepository::builder()
         .connection(write.transaction())
         .build()
