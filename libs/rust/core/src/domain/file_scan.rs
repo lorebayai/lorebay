@@ -12,11 +12,13 @@ use lorebay_storage::StorageError;
 use lorebay_types::{TextHiddenKind, TextHiddenRun, character_hidden_runs};
 use typed_builder::TypedBuilder;
 
+use self::line_moves::end_moved_lines;
 use super::AgentFileError;
 use crate::text_safety::find_first_secret;
 use crate::{FileSettings, messages};
 
 mod legacy_cmap;
+mod line_moves;
 
 pub(crate) const RUNS_LEN_BYTES: usize = 8;
 
@@ -194,7 +196,8 @@ pub(crate) fn scan_and_extract(file_name: &str, bytes: &[u8], files: &FileSettin
     }
     ScanOutcome {
         verdict: Verdict::Clean,
-        extracted: is_own_text(kind).then(|| ExtractedText {
+        // An SVG is text too, and only a file whose text is kept reads as scanned.
+        extracted: (is_own_text(kind) || kind == "svg").then(|| ExtractedText {
             text: text.to_owned(),
             hidden_runs: character_hidden_runs(text),
         }),
@@ -697,6 +700,7 @@ fn mark_page_gaps(
 enum PageInspection {
     Clean,
     Filtered(Vec<Operation>),
+    Relined(Vec<Operation>),
     Whole,
 }
 
@@ -705,18 +709,24 @@ fn inspect_page(document: &Document, page_id: ObjectId, text_limit: usize) -> Pa
         return PageInspection::Whole;
     };
     let unmapped = unmapped_type0_fonts(document, &fonts, text_limit);
-    if unmapped.is_empty() {
-        return PageInspection::Clean;
-    }
-    let Ok(bytes) = document.get_page_content_with_limit(page_id, text_limit) else {
-        return PageInspection::Whole;
-    };
-    let Ok(content) = Content::decode(&bytes) else {
-        return PageInspection::Whole;
+    let Some(content) = document
+        .get_page_content_with_limit(page_id, text_limit)
+        .ok()
+        .and_then(|bytes| Content::decode(&bytes).ok())
+    else {
+        return if unmapped.is_empty() {
+            PageInspection::Clean
+        } else {
+            PageInspection::Whole
+        };
     };
     let (kept, removed_any) = filter_unmapped_operations(&content.operations, &unmapped);
+    let kept_count = kept.len();
+    let lined = end_moved_lines(kept);
     if removed_any {
-        PageInspection::Filtered(kept)
+        PageInspection::Filtered(lined)
+    } else if lined.len() > kept_count {
+        PageInspection::Relined(lined)
     } else {
         PageInspection::Clean
     }
@@ -783,6 +793,11 @@ fn finish_page_gap(
     match inspection {
         PageInspection::Whole => empty_whole_page(),
         PageInspection::Clean => strip_replacement_marks(raw_text, false),
+        PageInspection::Relined(ops) => {
+            let relined = reextract_page(document, page_id, page_num, ops, text_limit)
+                .filter(|text| text.replace('\n', "") == raw_text.replace('\n', ""));
+            strip_replacement_marks(relined.unwrap_or(raw_text), false)
+        }
         PageInspection::Filtered(ops) => {
             match reextract_page(document, page_id, page_num, ops, text_limit) {
                 Some(text) => strip_replacement_marks(text, true),
@@ -1290,6 +1305,26 @@ mod tests {
                     assert!(!error.to_string().contains("secret12"));
                 }
             }
+        }
+    }
+
+    #[test]
+    fn scan_ends_a_line_where_text_moves_to_another_line() {
+        // /F2 is a Latin font and /F1 a legacy Chinese one, which has its own reader.
+        let cases = [
+            (
+                "/F2 12 Tf (First) Tj 0 -14 Td (second) Tj 2 4 Td (nd) Tj 1 0 0 1 72 600 Tm (Third) Tj",
+                "First\nsecondnd\nThird\n",
+            ),
+            (
+                "/F1 12 Tf <D6D0CEC4> Tj 0 -14 Td <D6D0CEC4> Tj",
+                "中文\n中文\n",
+            ),
+        ];
+        for (show, expected) in cases {
+            let pdf = legacy_pdf("GBK-EUC-H", &[&format!("BT {show} ET")]);
+            let scan = scan_and_extract("file.pdf", &pdf, &FileSettings::default());
+            assert_eq!(scan.extracted.unwrap().text, expected, "{show}");
         }
     }
 

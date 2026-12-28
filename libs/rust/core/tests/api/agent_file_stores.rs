@@ -604,6 +604,17 @@ async fn read_file_by_id_returns_not_found_after_name_is_reused() {
     .await;
 }
 
+#[tokio::test]
+async fn upload_of_svg_reports_it_scanned() {
+    with_local_blob_stores(async |store| {
+        store.fixture.space().await;
+        let task = store.fixture.task("Draw chart").await;
+        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg"><text>Signups</text></svg>"#;
+        upload_and_assert_scanned(store, &task, "chart.svg", svg.as_bytes(), (svg, 0, None)).await;
+    })
+    .await;
+}
+
 pub(super) async fn uploaded_as(
     store: &StoreFixture,
     target: (&Caller, &str),
