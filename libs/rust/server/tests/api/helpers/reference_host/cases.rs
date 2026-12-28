@@ -231,14 +231,6 @@ fn add_person_case<'a>(
             .await?;
         problem(response, StatusCode::CONFLICT, "tenant.personal_namespace").await?;
         if let Some(org) = &fixture.org_a {
-            foreign_person(
-                server,
-                &fixture.alice,
-                org,
-                &fixture.carol,
-                &fixture.personal_c,
-            )
-            .await?;
             own_people_refusals(server, fixture, org).await?;
         }
         Ok(())

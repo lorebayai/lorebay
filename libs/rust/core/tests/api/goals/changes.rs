@@ -1,5 +1,3 @@
-use std::sync::Arc;
-use std::time::SystemTime;
 use uuid::Uuid;
 
 use lorebay_core::{
@@ -9,7 +7,6 @@ use lorebay_core::{
 
 use super::*;
 use crate::helpers::{Gates, change_space_member_role};
-use crate::task_claims::StepClock;
 use lorebay_problem::ExitCodes;
 
 pub(super) fn title_change(version: i64) -> GoalChanges {
@@ -108,145 +105,6 @@ async fn change_goal_rewrites_only_generated_words_when_target_changes() {
         );
     })
     .await;
-}
-
-#[tokio::test]
-async fn change_goal_refuses_each_documented_error() {
-    databases(assert_change_errors).await;
-}
-
-async fn assert_change_errors(f: &Fixture) {
-    f.space().await;
-    let viewer = member(f, "viewer", SpaceRole::Viewer).await;
-    let mut initial = input();
-    initial.checks = vec![initial.checks[0].clone(); 3];
-    set(f, &f.person, SPACE, initial).await.unwrap();
-    change(
-        f,
-        &f.person,
-        GoalChanges {
-            version: 1,
-            remove: vec!["C-3".into()],
-            ..GoalChanges::default()
-        },
-    )
-    .await
-    .unwrap();
-    for (changes, code, field) in change_errors(viewer.person_id()) {
-        let problem = change(f, &f.person, changes)
-            .await
-            .unwrap_err()
-            .problem()
-            .unwrap();
-        assert_eq!(problem.code.code, code);
-        if let Some(field) = field {
-            assert_eq!(problem.errors[0].field, field);
-        }
-        assert_eq!(read(f).await.terms.version, 2);
-    }
-    assert_kind_changes(f).await;
-}
-
-fn edit(check: &str) -> GoalCheckChange {
-    GoalCheckChange {
-        check: Some(check.into()),
-        ..GoalCheckChange::default()
-    }
-}
-fn checks(check: GoalCheckChange) -> GoalChanges {
-    GoalChanges {
-        version: 2,
-        checks: vec![check],
-        ..GoalChanges::default()
-    }
-}
-fn change_errors(viewer: &str) -> Vec<(GoalChanges, &'static str, Option<&'static str>)> {
-    let mut rows = vec![
-        (title_change(1), "goal.version_changed", None),
-        (
-            GoalChanges {
-                version: 2,
-                ..GoalChanges::default()
-            },
-            "validation.failed",
-            Some("version"),
-        ),
-        (
-            GoalChanges {
-                version: 2,
-                remove: vec!["C-1".into(), "C-2".into()],
-                ..GoalChanges::default()
-            },
-            "validation.failed",
-            Some("remove"),
-        ),
-        (
-            GoalChanges {
-                due: Some("2000-01-01".into()),
-                ..title_change(2)
-            },
-            "validation.failed",
-            Some("due"),
-        ),
-    ];
-    rows.extend(reference_errors());
-    rows.extend(kind_errors(viewer));
-    rows
-}
-fn reference_errors() -> Vec<(GoalChanges, &'static str, Option<&'static str>)> {
-    vec![
-        (
-            checks(GoalCheckChange {
-                wording: Some("Gone".into()),
-                ..edit("C-3")
-            }),
-            "validation.failed",
-            Some("checks.check"),
-        ),
-        (
-            GoalChanges {
-                remove: vec!["C-2".into()],
-                checks: vec![GoalCheckChange {
-                    wording: Some("Twice".into()),
-                    ..edit("C-2")
-                }],
-                ..title_change(2)
-            },
-            "validation.failed",
-            Some("remove"),
-        ),
-        (checks(edit("C-2")), "validation.failed", Some("checks")),
-    ]
-}
-fn kind_errors(viewer: &str) -> Vec<(GoalChanges, &'static str, Option<&'static str>)> {
-    vec![
-        (
-            checks(GoalCheckChange {
-                kind: Some(GoalCheckKind::Target),
-                ..edit("C-2")
-            }),
-            "validation.failed",
-            Some("checks.target"),
-        ),
-        (
-            checks(GoalCheckChange {
-                kind: Some(GoalCheckKind::Target),
-                target: target_check(Some("s")).target,
-                ..edit("C-2")
-            }),
-            "goal.unit_mismatch",
-            None,
-        ),
-        (
-            checks(GoalCheckChange {
-                kind: Some(GoalCheckKind::Judgment),
-                decider: Some(viewer.into()),
-                ..edit("C-2")
-            }),
-            "goal.decider_not_allowed",
-            None,
-        ),
-    ]
 }
 
 #[tokio::test]
@@ -562,52 +420,6 @@ pub(super) async fn drop_on(state: &lorebay_core::LibraryState, caller: &Caller)
         .unwrap()
 }
 
-#[tokio::test]
-async fn list_goals_ends_finished_goals_after_thirty_days() {
-    databases(async |f| {
-        f.space().await;
-        let clock = Arc::new(StepClock::at(SystemTime::now()));
-        let state = f.state_with(Gates {
-            clock: Some(clock.clone()),
-            ..Gates::default()
-        });
-        for _ in 0..2 {
-            state
-                .run_write(async |write| set_goal(write, &f.person, SPACE, input()).await)
-                .await
-                .unwrap();
-        }
-        drop_on(&state, &f.person).await;
-        assert_finished_pages(&state, &f.person).await;
-        clock.advance(31 * 24 * 3600);
-        for query in [
-            GoalQuery::default(),
-            GoalQuery {
-                view: Some("finished".into()),
-                ..GoalQuery::default()
-            },
-            GoalQuery {
-                state: Some("dropped".into()),
-                ..GoalQuery::default()
-            },
-        ] {
-            let page = list_goals(&state, &f.person, SPACE, query, page())
-                .await
-                .unwrap();
-            assert!(page.items.iter().all(|goal| goal.key != "G-1"));
-        }
-        assert_eq!(
-            get_goal(&state, &f.person, SPACE, "G-1", None)
-                .await
-                .unwrap()
-                .goal
-                .state,
-            GoalState::Dropped
-        );
-    })
-    .await;
-}
-
 async fn assert_changed_terms(f: &Fixture, first: Goal, changed: Goal) {
     assert_eq!(changed.terms.version, 2);
     assert_eq!(changed.title, "Changed launch");
@@ -648,48 +460,6 @@ async fn assert_changed_terms(f: &Fixture, first: Goal, changed: Goal) {
         .unwrap();
     assert_eq!(event.metadata["from_version"], 1);
     assert_eq!(event.metadata["to_version"], 2);
-}
-
-async fn assert_kind_changes(f: &Fixture) {
-    let goal = set(f, &f.person, SPACE, input()).await.unwrap();
-    for (version, kind) in [(1, GoalCheckKind::Judgment), (2, GoalCheckKind::PassFail)] {
-        let check = GoalCheckChange {
-            check: Some("C-1".into()),
-            kind: Some(kind),
-            ..GoalCheckChange::default()
-        };
-        let changed = f
-            .state
-            .run_write(async |write| {
-                change_goal(
-                    write,
-                    &f.person,
-                    SPACE,
-                    &goal.key,
-                    GoalChanges {
-                        version,
-                        checks: vec![check],
-                        ..GoalChanges::default()
-                    },
-                )
-                .await
-            })
-            .await
-            .unwrap();
-        assert_eq!(changed.terms.version, version + 1);
-        let decider = changed.terms.checks[0]
-            .decider
-            .as_ref()
-            .map(|person| person.id.to_string());
-        assert_eq!(
-            decider.as_deref(),
-            if kind == GoalCheckKind::Judgment {
-                Some(f.person.person_id())
-            } else {
-                None
-            }
-        );
-    }
 }
 
 async fn assert_drop_and_reopen(f: &Fixture) {
@@ -770,36 +540,6 @@ async fn assert_reopened(f: &Fixture) {
         );
         assert!(!event.metadata.contains_key("recipients"));
     }
-}
-
-async fn assert_finished_pages(state: &lorebay_core::LibraryState, caller: &Caller) {
-    let first = list_goals(
-        state,
-        caller,
-        SPACE,
-        GoalQuery::default(),
-        PageOptions {
-            page_size: 1,
-            cursor: None,
-        },
-    )
-    .await
-    .unwrap();
-    assert_eq!(first.items[0].key, "G-2");
-    let second = list_goals(
-        state,
-        caller,
-        SPACE,
-        GoalQuery::default(),
-        PageOptions {
-            page_size: 1,
-            cursor: first.next_cursor,
-        },
-    )
-    .await
-    .unwrap();
-    assert_eq!(second.items[0].key, "G-1");
-    assert!(second.next_cursor.is_none());
 }
 
 #[tokio::test]

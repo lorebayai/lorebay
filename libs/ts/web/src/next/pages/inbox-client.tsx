@@ -1418,10 +1418,12 @@ export function InboxClient({
         setFailedWrites((previous) =>
           previous.filter((item) => item.accepted !== accepted),
         );
+        // A refused pick rereads too, to show the pick another tab holds.
         if (
           refreshErrorCodes.has(response.code) ||
           (intent.kind === "decision" &&
-            (intent.operation === "approve_knowledge" ||
+            (intent.operation === "answer_request" ||
+              intent.operation === "approve_knowledge" ||
               intent.operation === "decline_knowledge" ||
               intent.operation === "dismiss_knowledge"))
         )
@@ -1835,8 +1837,8 @@ export function InboxClient({
                 : { kind: "key", key: "web.catchUp.inbox.decisionRecorded" },
             refused: false,
           });
+          details?.onRecorded?.();
         } else applied = terminal;
-        details?.onRecorded?.();
       }
       void refresh(latest.current.filters);
     });

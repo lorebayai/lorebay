@@ -57,6 +57,10 @@ import {
 } from "../../../../shell/back-step";
 import { useDraftMoveHold } from "../../../../shell/hold-move";
 import {
+  useForgetKeptDraft,
+  useKeptEntries,
+} from "../../../../shell/kept-draft";
+import {
   ConfirmDialogPresence,
   fadesConfirmation,
 } from "../../../../shell/confirm-dialog-presence";
@@ -214,7 +218,7 @@ type AcceptedAction = {
   done?: (ok: boolean) => void;
 };
 
-/** Half-written words: an answer or decline reason by request, a Knowledge decline by proposal too. */
+/** Half-written words: an answer by request, a decline reason by request and proposal. */
 type Written = {
   requestId: string;
   text: string;
@@ -406,6 +410,7 @@ function InboxContent(projection: InboxViewProps) {
   const [writtenTitles, setWrittenTitles] = useState<
     Readonly<Record<string, string>>
   >({});
+  const forgetDraft = useForgetKeptDraft();
   const [sentDrafts, setSentDrafts] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
@@ -785,6 +790,7 @@ function InboxContent(projection: InboxViewProps) {
   if (foldSelection && !activeFold) setFoldSelection(undefined);
   const foldChild = current?.fold?.find(({ id }) => id === activeFold?.id);
   const paneRequest = foldChild ?? current;
+  useKeptEntries("written", written, setWritten, paneRequest?.id);
   const paneRecordId =
     recordVisible && !paneRequest?.fold
       ? (paneRequest?.id ?? activity?.id)
@@ -970,15 +976,12 @@ function InboxContent(projection: InboxViewProps) {
     const draftKey =
       action.operation === "decline_knowledge" && action.targetId
         ? viewStateKey(request.id, action.targetId)
-        : action.operation === "decline_request" ||
-            action.operation === "decline_goal"
-          ? subject.id
-          : undefined;
+        : undefined;
     const words = draftKey ? written[draftKey] : undefined;
     const reason =
       words &&
-      words.text.trim() === (details?.reasonText ?? details?.reason)?.trim() &&
-      words.selectedId === (details?.reasonChoice ?? null)
+      words.text.trim() === details?.reasonText?.trim() &&
+      words.selectedId === (details.reasonChoice ?? null)
         ? draftKey
         : undefined;
     const sent = reason
@@ -1010,10 +1013,10 @@ function InboxContent(projection: InboxViewProps) {
           action.operation === "dismiss_knowledge"
         )
           return true;
-        if (!willHold) {
+        if (!willHold) forgetDraft(request.recordId ?? request.id);
+        if (!willHold && action.operation === "answer_request") {
           dropWritten(subject.id);
-          if (action.operation === "answer_request")
-            setSentDrafts((prior) => new Set(prior).add(subject.id));
+          setSentDrafts((prior) => new Set(prior).add(subject.id));
         }
         if (
           !isCurrent(committedReady.current) ||
@@ -1656,6 +1659,9 @@ function InboxContent(projection: InboxViewProps) {
                 words={text}
                 phone={phone}
                 onDismiss={() => {
+                  // One Knowledge change's words leave the others under its request.
+                  if (!written[id]?.proposalId)
+                    forgetDraft(written[id]?.requestId ?? id);
                   dropWritten(id);
                 }}
               />

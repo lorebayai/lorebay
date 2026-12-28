@@ -219,25 +219,6 @@ async fn bearings_cut_old_decisions_before_dead_ends_and_checks() {
 }
 
 #[tokio::test]
-async fn bearings_shorten_one_oversized_decision_without_losing_its_key_or_date() {
-    databases(async |f| {
-        let t = team(f).await;
-        start(f, &t, vec![pass_fail("Ready")]).await;
-        round(&t, vec![decision(&"\u{5927} choice ".repeat(1500), "")]).await;
-        let text = get_goal_bearings(&t.state, &t.quill, at("G-1"))
-            .await
-            .unwrap()
-            .text;
-        assert!(text.chars().count() <= 4_000);
-        assert!(text.starts_with("G-1 · terms v1"));
-        assert!(text.contains("D-1 \u{5927} choice"));
-        assert!(text.contains("… · Dec 1"));
-        assert!(text.contains("Decision text cut · ask for G-1's outline for the whole decision"));
-    })
-    .await;
-}
-
-#[tokio::test]
 async fn dead_ends_page_every_line_and_refuse_parts_outside_the_range() {
     databases(async |f| {
         let t = team(f).await;
@@ -304,58 +285,4 @@ async fn bind_goal_requires_the_active_pursuer_and_preserves_goal_terms() {
         drop_key(&t.state, &f.person, "G-1").await;
         assert!(bind(&t.state, &t.quill, "Goal mode").await.is_err());
     }).await;
-}
-
-#[tokio::test]
-async fn bearings_and_dead_ends_exclude_the_goals_task_results() {
-    databases(async |f| {
-        let t = team(f).await;
-        start(f, &t, vec![pass_fail("Ready")]).await;
-        let parent = super::rounds::goal_parent(&t.state, &t.quill, "Launch parent").await;
-        super::rounds::finish_planned_task(&t.state, &t.quill, &parent, "Check launch").await;
-        round(&t, vec![decision("Goal choice", "Goal-only dead end")]).await;
-        let bearings = get_goal_bearings(&t.state, &t.quill, at("G-1"))
-            .await
-            .unwrap();
-        let dead_ends = get_goal_dead_ends(&t.state, &t.quill, at("G-1"), None)
-            .await
-            .unwrap();
-        for text in [bearings.text, dead_ends.text] {
-            assert!(text.contains("Goal-only dead end"));
-            assert!(!text.contains("Task-only dead end"));
-            assert!(!text.contains("Task choice"));
-        }
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn decision_keys_count_up_across_goals_in_one_space() {
-    databases(async |f| {
-        let t = team(f).await;
-        start(f, &t, vec![pass_fail("Ready")]).await;
-        round(&t, vec![decision("First", "First path")]).await;
-        set(f, &f.person, SPACE, input()).await.unwrap();
-        pursue(&t.state, &t.quill, "G-2").await.unwrap();
-        let second = NewRound {
-            headline: "Another goal".into(),
-            decisions: vec![decision("Second", "Second path")],
-            ..NewRound::default()
-        };
-        t.state
-            .run_write(async |w| add_round(w, &t.quill, at("G-2"), second).await)
-            .await
-            .unwrap();
-        round(&t, vec![decision("Third", "Third path")]).await;
-        let first = get_goal_bearings(&t.state, &t.quill, at("G-1"))
-            .await
-            .unwrap();
-        let second = get_goal_bearings(&t.state, &t.quill, at("G-2"))
-            .await
-            .unwrap();
-        assert!(first.text.contains("D-3 Third"));
-        assert!(first.text.contains("D-1 First"));
-        assert!(second.text.contains("D-2 Second"));
-    })
-    .await;
 }

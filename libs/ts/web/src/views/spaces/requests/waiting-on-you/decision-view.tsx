@@ -15,6 +15,7 @@ import { Textarea } from "@lorebay/ui/textarea";
 import { useContext, useId, useRef, useState, type ReactNode } from "react";
 import { isReleased } from "../../../../capabilities";
 import { FrameWebBase } from "../../../../shell/app-frame";
+import { useKeptDraft } from "../../../../shell/kept-draft";
 import {
   allowedRouteHref,
   followRouteLink,
@@ -697,7 +698,13 @@ export function DecisionActions({
   const t = useTranslations();
   const { number } = useFormats();
   const base = useContext(FrameWebBase);
-  const [writing, setWriting] = useState(initialForm ?? -1);
+  const [picked, setWriting] = useState(initialForm);
+  const keptAs = request.recordId ?? request.id;
+  const [ownReason, setOwnReason] = useKeptDraft(keptAs, "reason", emptyReason);
+  const kept = declineDraft?.value ?? ownReason;
+  // Latched, so deleting kept words leaves their form open.
+  const [reopened, setReopened] = useState(false);
+  if (!reopened && (kept.text || kept.selectedId)) setReopened(true);
   const tooSoon = usePressHold(request.id);
   const decide = (...details: Parameters<Decide>) => {
     if (!tooSoon(details[2])) send(...details);
@@ -832,6 +839,7 @@ export function DecisionActions({
     );
     return (
       <ResultVerdictActions
+        keptAs={request.recordId ?? request.id}
         editorKeys={
           editorKeys && {
             changes: editorKeys[verbs.changes],
@@ -915,6 +923,14 @@ export function DecisionActions({
   }
 
   const { yes, verb, answer, others } = decisions;
+  const held = declineDraft ?? {
+    value: ownReason,
+    onValueChange: setOwnReason,
+    focus: true,
+  };
+  // A reason kept from before a reload opens its form again, without taking focus.
+  const writing =
+    picked ?? (reopened ? others.findIndex((option) => option.form) : -1);
   const form = keepDecline
     ? others.find((option) => option.verb === "Declined")
     : others[writing];
@@ -923,7 +939,7 @@ export function DecisionActions({
       <ReasonForm
         key={editorKeys?.[form.verb] ?? form.verb}
         form={form.form}
-        draft={form.verb === "Declined" ? declineDraft : undefined}
+        draft={{ ...held, focus: held.focus && picked !== undefined }}
         readOnly={keepDecline}
         phone={phone}
         stacked={stacked}
@@ -946,8 +962,7 @@ export function DecisionActions({
           });
         }}
         cancel={() => {
-          if (form.verb === "Declined")
-            declineDraft?.onValueChange(emptyReason);
+          held.onValueChange(emptyReason);
           setWriting(-1);
           requestAnimationFrame(() =>
             buttons.current

@@ -27,6 +27,11 @@ import {
   type ReactNode,
 } from "react";
 import { useDraftMoveHold } from "../../../../shell/hold-move";
+import {
+  useForgetKeptDraft,
+  useForgetOnLeave,
+  useKeptEntries,
+} from "../../../../shell/kept-draft";
 import type { TaskFileAdding } from "./add-file";
 import type { FileRecord } from "./files-model";
 import type {
@@ -502,6 +507,7 @@ export function useTaskRequestDrafts(
       {
         title: string;
         text: string;
+        requestId: string;
         kind: "answer" | "approval";
         version?: number;
         payment?: boolean;
@@ -525,16 +531,25 @@ export function useTaskRequestDrafts(
       ),
     );
   }
-  return [drafts, setDrafts] as const;
+  const restored = useKeptEntries(
+    `task:${currentScope}`,
+    drafts,
+    setDrafts,
+    null,
+  );
+  return [drafts, setDrafts, restored] as const;
 }
 
 export function useTask(
   props: TaskPageViewProps,
   paymentCapture: DecisionCapture,
-  [requestDrafts, setRequestDrafts]: ReturnType<typeof useTaskRequestDrafts>,
+  [requestDrafts, setRequestDrafts, restoredDrafts]: ReturnType<
+    typeof useTaskRequestDrafts
+  >,
 ) {
   const t = useTranslations();
   const brand = t("brand");
+  const forgetDraft = useForgetKeptDraft();
   const {
     scene: base,
     version,
@@ -975,6 +990,7 @@ export function useTask(
         ? [{ id, ...draft }]
         : [],
   );
+  useForgetOnLeave(readOnlyRequestDrafts.map(({ id }) => id));
   function discardRequestDraft(requestId: string) {
     setRequestDrafts((current) =>
       requestId in current
@@ -1273,6 +1289,7 @@ export function useTask(
     attempted.current = resultEditorKey;
     clearVerdictError();
     const finishSuccess = () => {
+      forgetDraft(`${scene.id}:${String(version)}`);
       setAnimateVerdict(!document.activeElement?.matches(":focus-visible"));
       setMode("ask");
       openDecision(false);
@@ -1446,6 +1463,7 @@ export function useTask(
     requestOutcomeKind: requestError?.outcomeKind,
     taskConflictNotice,
     requestPending,
+    draftRestored: restoredDrafts.has(decisionAsk?.id ?? ""),
     answerDraft:
       decisionAsk?.kind === "answer"
         ? requestDrafts[decisionAsk.id]?.text
@@ -1465,6 +1483,7 @@ export function useTask(
           : {
               ...current,
               [id]: {
+                requestId: id,
                 title,
                 text,
                 kind,
@@ -1563,6 +1582,7 @@ export function useTask(
           t("web.tasks.taskPage.saveDecisionFailed", { brand }),
           () => {
             discardRequestDraft(decisionAsk.id);
+            forgetDraft(decisionAsk.id);
           },
         );
       });
@@ -1643,6 +1663,7 @@ export function useTask(
         "text" in input
           ? () => {
               discardRequestDraft(ask.id);
+              forgetDraft(ask.id);
             }
           : undefined,
       );

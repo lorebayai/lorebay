@@ -19,6 +19,7 @@ import { StateChip } from "@lorebay/ui/state-chip";
 import { isReleased } from "../../../../capabilities";
 import { FrameWebBase } from "../../../../shell/app-frame";
 import { useDraftMoveHold } from "../../../../shell/hold-move";
+import { useForgetOnLeave, useKeptDraft } from "../../../../shell/kept-draft";
 import {
   allowedRouteHref,
   followRouteLink,
@@ -75,6 +76,10 @@ import { knowledgeChangeReadKey, requestReadKey } from "../read-first-keys";
 import { useHeldRequest } from "../use-held";
 import { usePressHold } from "../use-press-hold";
 import css from "./request-detail.module.css";
+
+const noReasons: Readonly<
+  Record<string, DeclineReasons["entries"][number] & { requestId: string }>
+> = {};
 
 export function RequestDetail({
   request: latestRequest,
@@ -153,7 +158,7 @@ export function RequestDetail({
   initialDecisionForm?: number;
   initialKnowledgeDecline?: boolean;
   initialWriteAnswer?: boolean;
-  /** A half-written answer or decline reason to start the box with. */
+  /** A half-written answer to start the box with. */
   written?: string;
   onWrite?: (text: string) => void;
   /** A host that keeps decline reasons; without one the detail keeps them while it stays. */
@@ -203,18 +208,24 @@ export function RequestDetail({
   );
   if (actionOverride && declining) setDeclining("");
   // Held here because the box leaves the page while the answer is being sent.
-  const [draft, setDraft] = useState(written ?? "");
-  const [declineDraft, setDeclineDraft] = useState({
-    ...emptyReason,
-    text: written ?? "",
-  });
-  // A reason brought back with its record must not take focus from the list.
-  const [restored, setRestored] = useState(Boolean(written));
-  const [ownReasons, setOwnReasons] = useState<
-    Readonly<
-      Record<string, DeclineReasons["entries"][number] & { requestId: string }>
-    >
-  >({});
+  const keptAs = request.recordId ?? request.id;
+  const [draft, setDraft, restored] = useKeptDraft(
+    keptAs,
+    "answer",
+    written ?? "",
+  );
+  const [declineDraft, setDeclineDraft] = useKeptDraft(
+    keptAs,
+    "decline",
+    emptyReason,
+  );
+  const [ownReasons, setOwnReasons] = useKeptDraft(
+    keptAs,
+    "reasons",
+    noReasons,
+  );
+  // A withdrawn or stale request has a notice in place of an outcome.
+  useForgetOnLeave((outcome || notice) && !held ? [keptAs] : []);
   const drop = (key: string) => (c: typeof ownReasons) =>
     Object.fromEntries(Object.entries(c).filter(([k]) => k !== key));
   const reasons: DeclineReasons = declineReasons ?? {
@@ -287,13 +298,10 @@ export function RequestDetail({
     !held &&
     (writesClosed || !waiting || !isDecisionAllowed("Answered")),
   );
-  // Both decline with a written reason, which outlives the record.
-  const takesReason =
-    (request.kind === "Approval" || request.goalAction === "proposal") &&
-    !stepUp;
+  const approval = request.kind === "Approval" && !stepUp;
   const recovered = recovery && <div className={css.recovery}>{recovery}</div>;
   const keptDecline = Boolean(
-    writesClosed && takesReason && declineDraft.text && !recovery,
+    writesClosed && approval && declineDraft.text && !recovery,
   );
   const hasDraft =
     draft !== "" &&
@@ -305,7 +313,7 @@ export function RequestDetail({
     hasDraft ||
     keptAnswer ||
     reasons.entries.some((entry) => entry.value.text.trim()) ||
-    (takesReason && Boolean(declineDraft.text));
+    (approval && Boolean(declineDraft.text));
   useDraftMoveHold(keepingDraft);
   const blocked =
     waiting && !actionOverride && confirmBlocked(request, navigation, base);
@@ -436,7 +444,7 @@ export function RequestDetail({
         <div className={css.questionActions}>
           {(keptAnswer || isDecisionAllowed("Answered")) && (
             <AnswerOptions
-              key={editorKeys?.Answered ?? request.id}
+              key={`${editorKeys?.Answered ?? request.id}:${String(restored)}`}
               options={
                 request.optionOnly
                   ? [...(request.options ?? [])]
@@ -536,24 +544,17 @@ export function RequestDetail({
             request={request}
             textKey={readKey}
             phone={phone}
-            initialForm={
-              initialDecisionForm ??
-              (takesReason && declineDraft.text ? 0 : undefined)
-            }
+            initialForm={initialDecisionForm}
             decide={actionsSuspended ? () => undefined : onDecision}
             navigation={navigation}
             isDecisionAllowed={isDecisionAllowed}
             editorKeys={editorKeys}
             declineDraft={
-              takesReason
+              approval
                 ? {
                     value: declineDraft,
-                    onValueChange: (value) => {
-                      setDeclineDraft(value);
-                      if (!value.text) setRestored(false);
-                      onWrite?.(value.text);
-                    },
-                    focus: !keptDecline && !restored,
+                    onValueChange: setDeclineDraft,
+                    focus: !keptDecline,
                   }
                 : undefined
             }
@@ -568,6 +569,7 @@ export function RequestDetail({
     request.review?.kind === "knowledge" && (
       <DeclineRemaining
         key={request.id}
+        keptAs={keptAs}
         proposals={request.review.proposals}
         knowledge={canAct ? knowledgeReview : undefined}
         settled={settled}

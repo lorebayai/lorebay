@@ -10,6 +10,7 @@ WorkingDirectory=/opt/lorebay
 LoadCredential=users:@USERS@
 ExecStart=/opt/lorebay/lorebayd --config /etc/lorebay/lorebayd.json
 Environment=LOREBAY__USERS_FILE=%d/users
+LimitNOFILE=65536
 Restart=on-failure
 RestartSec=3
 UMask=0077

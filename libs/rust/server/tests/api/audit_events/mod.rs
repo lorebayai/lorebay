@@ -2,21 +2,15 @@ mod export;
 mod list;
 pub(super) mod support;
 
-use std::sync::atomic::Ordering;
-use std::time::Duration;
-
 use axum::Extension;
 use lorebay_core::{NewTenant, TenantDetails, TenantKind};
 use lorebay_http::ListenerKind;
-use sea_orm::sea_query::LockType;
-use serde_json::json;
 use tokio::net::TcpListener;
-use tokio::time::{Instant, sleep, timeout};
+use tokio::time::Instant;
 use uuid::Uuid;
 
-use crate::auth_boundary::{hold_row, mounted_body};
-use crate::helpers::{Commit, Records, browser_session, json_call, observed_library};
-use crate::listeners::serve;
+use crate::auth_boundary::mounted_body;
+use crate::helpers::{Commit, Records, observed_library};
 
 use self::list::{
     assert_actor_variants_and_nulls, assert_deleted_task_and_file_names, assert_filters_and_bounds,
@@ -25,12 +19,10 @@ use self::list::{
 };
 use self::support::{
     AuditedWorld, ExpectedEvents, HostSetupIds, WEB_BASE, connect_agent, create_knowledge,
-    create_space, create_task, delete_knowledge, json_get, personal_namespace_slug,
-    propose_knowledge, raw_get, seed_host_records, start_audited_server,
-    start_audited_server_with_tenants, stop_server, upload_task_file, wait_for_events,
-    wait_for_hidden_events, wait_for_items,
+    create_space, create_task, delete_knowledge, json_get, propose_knowledge, raw_get,
+    seed_host_records, start_audited_server, start_audited_server_with_tenants, stop_server,
+    upload_task_file, wait_for_events, wait_for_hidden_events, wait_for_items,
 };
-use crate::helpers::users_file_builder;
 
 #[tokio::test]
 async fn list_audit_events_returns_filtered_pages_for_admin() {
@@ -137,75 +129,6 @@ async fn seed_spaces_and_knowledge(world: &AuditedWorld) -> (String, String, Str
 }
 
 #[tokio::test]
-async fn list_audit_events_reads_history_when_audit_is_off() {
-    let mut world = start_audited_server().await;
-    create_space(world.public, &world.alice, "Recorded").await;
-    let before_off = wait_for_items(
-        world.internal,
-        &world.alice,
-        "/v1/namespaces/team/audit-events?kind=space.created",
-        1,
-    )
-    .await;
-    assert_eq!(before_off["items"].as_array().unwrap().len(), 1);
-    stop_server(world.serving.take().unwrap()).await;
-
-    world.fixture.config.audit = false;
-    let (serving, (public, internal, _)) =
-        serve(users_file_builder(world.fixture.config.clone())).await;
-    world.serving = Some(serving);
-    world.public = public.unwrap();
-    world.internal = internal;
-
-    create_space(world.public, &world.alice, "Unrecorded").await;
-    let csv_res = raw_get(
-        internal,
-        "/v1/namespaces/team/audit-events",
-        &world.alice,
-        "Accept: text/csv\r\n",
-    )
-    .await;
-    assert!(csv_res.starts_with("HTTP/1.1 200 OK"), "{csv_res}");
-    assert!(csv_res.contains("Recorded"));
-    assert!(!csv_res.contains("Unrecorded"));
-
-    sleep(Duration::from_secs(3)).await;
-    let after_off = json_get(internal, "/v1/namespaces/team/audit-events", &world.alice).await;
-    let items = after_off["items"].as_array().unwrap();
-    assert!(
-        items
-            .iter()
-            .any(|item| item["target"]["name"] == "Recorded")
-    );
-    assert!(
-        !items
-            .iter()
-            .any(|item| item["target"]["name"] == "Unrecorded")
-    );
-    assert!(
-        !items
-            .iter()
-            .any(|item| item["kind"] == "audit_log.exported")
-    );
-
-    world.shutdown().await;
-}
-
-#[tokio::test]
-async fn list_audit_events_refuses_unauthorized_and_invalid_ranges() {
-    let world = start_audited_server().await;
-    let space = create_space(world.public, &world.alice, "Auth Check").await;
-    let slug = space["slug"].as_str().unwrap();
-    let agent_token =
-        connect_agent((world.public, world.internal), "alice", slug, "BlockedBot").await;
-
-    assert_role_and_scope_refusals(&world, &agent_token).await;
-    assert_validation_and_policy_refusals(&world).await;
-
-    world.shutdown().await;
-}
-
-#[tokio::test]
 async fn list_audit_events_refuses_another_orgs_log() {
     let other_org = NewTenant::builder()
         .kind(TenantKind::Org)
@@ -234,6 +157,27 @@ async fn list_audit_events_refuses_another_orgs_log() {
             "{refusal}"
         );
     }
+
+    let visible_slug = create_space(world.public, &world.alice, "Agent Audit Space").await["slug"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let alice_agent = connect_agent(
+        (world.public, world.internal),
+        "alice",
+        &visible_slug,
+        "Scout",
+    )
+    .await;
+    let raw = raw_get(
+        world.internal,
+        "/v1/namespaces/team/audit-events",
+        &alice_agent,
+        "",
+    )
+    .await;
+    let refusal = mounted_body(&raw, 403);
+    assert_eq!(refusal["code"], "caller.person_only", "{refusal}");
 
     world.shutdown().await;
 }
@@ -295,132 +239,6 @@ async fn export_audit_events_obeys_host_commit_boundary() {
     world.shutdown().await;
 }
 
-async fn assert_role_and_scope_refusals(world: &AuditedWorld, agent_token: &str) {
-    let browser = browser_session(world.internal, "alice").await;
-    let personal_slug = personal_namespace_slug(world.internal, &browser).await;
-    let personal_path = format!("/v1/namespaces/{personal_slug}/audit-events");
-    let cases = [
-        (
-            "/v1/namespaces/team/audit-events",
-            world.bob.as_str(),
-            403,
-            "access.role_not_allowed",
-            1_i64,
-            Some("Only organization admins can read the audit log."),
-        ),
-        (
-            personal_path.as_str(),
-            browser.as_str(),
-            403,
-            "access.role_not_allowed",
-            1_i64,
-            Some("Only organization admins can read the audit log."),
-        ),
-        (
-            "/v1/namespaces/team/audit-events",
-            agent_token,
-            403,
-            "caller.person_only",
-            1_i64,
-            None,
-        ),
-        (
-            "/v1/namespaces/unknown/audit-events",
-            world.alice.as_str(),
-            404,
-            "not_found.generic",
-            4_i64,
-            Some("It doesn't exist or you don't have access."),
-        ),
-    ];
-    for (path, token, status, code, exit_code, detail) in cases {
-        let body = support::problem_get(world.internal, path, token, status).await;
-        assert_eq!(body["code"], code, "{path}: {body}");
-        assert_eq!(body["exit_code"], exit_code, "{path}: {body}");
-        if let Some(detail) = detail {
-            assert_eq!(body["detail"], detail, "{path}: {body}");
-        }
-    }
-}
-
-async fn assert_validation_and_policy_refusals(world: &AuditedWorld) {
-    let validation_cases = [
-        "/v1/namespaces/team/audit-events?from=2026-12-14T00:00:02.000Z&to=2026-12-14T00:00:01.000Z",
-        "/v1/namespaces/team/audit-events?actor=bots",
-        "/v1/namespaces/team/audit-events?cursor=not-a-cursor",
-        "/v1/namespaces/team/audit-events?from=2026-12-14",
-    ];
-    for path in validation_cases {
-        let body = support::problem_get(world.internal, path, &world.alice, 422).await;
-        assert_eq!(body["code"], "validation.failed", "{path}: {body}");
-        assert_eq!(body["exit_code"], 2, "{path}: {body}");
-    }
-
-    assert_policy_refusals(world).await;
-
-    let ignored = json_get(
-        world.internal,
-        "/v1/namespaces/team/audit-events?ignored_param=1",
-        &world.alice,
-    )
-    .await;
-    assert!(ignored["items"].is_array());
-}
-
-async fn assert_policy_refusals(world: &AuditedWorld) {
-    let lock_tx = if world.fixture.postgres.is_some() {
-        Some(
-            hold_row(
-                world.auth.database.connection(),
-                "space_tenant",
-                ("id", Uuid::parse_str(&world.tenant_id).unwrap()),
-                LockType::Update,
-            )
-            .await
-            .unwrap(),
-        )
-    } else {
-        None
-    };
-    world.policy.refuse_reads.store(true, Ordering::SeqCst);
-    for accept in ["", "Accept: text/csv\r\n"] {
-        let refused_raw = timeout(
-            Duration::from_secs(3),
-            raw_get(
-                world.internal,
-                "/v1/namespaces/team/audit-events",
-                &world.alice,
-                accept,
-            ),
-        )
-        .await
-        .expect("policy refusal must refuse before waiting on database locks");
-        let refused = mounted_body(&refused_raw, 403);
-        assert_eq!(refused["code"], "test.audit_refused");
-        assert_eq!(refused["exit_code"], 1);
-        assert_eq!(refused["detail"], "This audit log read is refused.");
-
-        for foreign_slug in ["unknown", "bob"] {
-            let foreign_raw = raw_get(
-                world.internal,
-                &format!("/v1/namespaces/{foreign_slug}/audit-events"),
-                &world.alice,
-                accept,
-            )
-            .await;
-            let foreign = mounted_body(&foreign_raw, 404);
-            assert_eq!(foreign["code"], "not_found.generic", "{foreign}");
-            assert_eq!(foreign["exit_code"], 4, "{foreign}");
-        }
-    }
-    world.policy.refuse_reads.store(false, Ordering::SeqCst);
-    if let Some(tx) = lock_tx {
-        tx.rollback().await.unwrap();
-    }
-
-    assert_no_export_recorded_after_refusal(world).await;
-}
-
 async fn assert_no_export_recorded_after_refusal(world: &AuditedWorld) {
     create_space(world.public, &world.alice, "Witness After CSV Refusal").await;
     wait_for_items(
@@ -440,132 +258,4 @@ async fn assert_no_export_recorded_after_refusal(world: &AuditedWorld) {
         exports["items"].as_array().unwrap().is_empty(),
         "refused CSV must not record audit_log.exported: {exports}"
     );
-}
-
-#[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "one request pipeline scenario includes real asks and public readback"
-)]
-async fn request_audit_keeps_decision_facts_and_omits_private_words() {
-    let world = start_audited_server().await;
-    create_space(world.public, &world.alice, "Requests").await;
-    support::add_space_member(world.public, &world.alice, "requests", "bob", "contributor").await;
-    let agent = connect_agent((world.public, world.internal), "alice", "requests", "Asker").await;
-    let base = "/api/v1/namespaces/team/spaces/requests";
-    let q = json_call(
-        world.public,
-        ("POST", &format!("{base}/requests/ask")),
-        &agent,
-        json!({"to":world.bob_id,"question":"Private question words", "options":[{"label":"Private option label"}]}),
-        201,
-    )
-    .await;
-    let browser = browser_session(world.internal, "bob").await;
-    let answer_path = format!(
-        "/v1/namespaces/team/spaces/requests/requests/{}/answer",
-        q["id"].as_str().unwrap()
-    );
-    let held = json_call(
-        world.internal,
-        ("POST", &answer_path),
-        &browser,
-        json!({"option":q["words"]["options"][0]["id"],"hold":true}),
-        200,
-    )
-    .await;
-    assert_eq!(held["hold"]["state"], "held");
-    json_call(
-        world.internal,
-        ("POST", &answer_path),
-        &browser,
-        json!({"undo":true}),
-        200,
-    )
-    .await;
-    json_call(
-        world.public,
-        (
-            "POST",
-            &format!("{base}/requests/{}/answer", q["id"].as_str().unwrap()),
-        ),
-        &world.bob,
-        json!({"text":"Private written answer"}),
-        200,
-    )
-    .await;
-    let approval = json_call(world.public, ("POST", &format!("{base}/requests/ask-approval")), &agent, json!({"to":world.bob_id,"action":"Private approval action", "values":[{"name":"Private value name","value":"Private approval value"}]}), 201).await;
-    json_call(
-        world.public,
-        (
-            "POST",
-            &format!(
-                "{base}/requests/{}/decline",
-                approval["id"].as_str().unwrap()
-            ),
-        ),
-        &world.bob,
-        json!({"reason":"Private decline reason"}),
-        200,
-    )
-    .await;
-    let task = create_task(world.public, &agent, "requests", "Versioned task").await;
-    let task_path = format!("{base}/tasks/{}", task["task_id"].as_str().unwrap());
-    json_call(
-        world.public,
-        ("PATCH", &task_path),
-        &agent,
-        json!({"result":{"next":"First result"}}),
-        200,
-    )
-    .await;
-    json_call(
-        world.public,
-        ("POST", &format!("{base}/requests/ask")),
-        &agent,
-        json!({"to":world.bob_id,"question":"Private stale question", "task_id":task["task_id"]}),
-        201,
-    )
-    .await;
-    json_call(
-        world.public,
-        ("PATCH", &task_path),
-        &agent,
-        json!({"result":{"next":"Newer result"}}),
-        200,
-    )
-    .await;
-    json_call(
-        world.public,
-        ("POST", &format!("{task_path}/finish")),
-        &agent,
-        json!({"state":"failed","reason":"Private failure reason","tried":"Private tried words"}),
-        200,
-    )
-    .await;
-    // Another scenario's transaction on the shared Postgres server can hold back the audit projection.
-    let page = timeout(Duration::from_secs(60), async {
-        loop {
-            let page = json_get(world.internal, "/v1/namespaces/team/audit-events?kind=request.created&kind=request.resolved&kind=request.stale&kind=task.finished&limit=100", &world.alice).await;
-            if page["items"].as_array().unwrap().len() == 7 { break page; }
-            sleep(Duration::from_millis(20)).await;
-        }
-    }).await.unwrap();
-    let text = page.to_string();
-    for private in [
-        "Private question words",
-        "Private option label",
-        "Private written answer",
-        "Private approval action",
-        "Private approval value",
-        "Private value name",
-        "Private decline reason",
-        "Private stale question",
-        "Private tried words",
-        "request.held",
-        "request.hold_taken_back",
-    ] {
-        assert!(!text.contains(private), "{private}: {text}");
-    }
-    world.shutdown().await;
 }

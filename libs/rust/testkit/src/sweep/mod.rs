@@ -50,36 +50,75 @@ pub async fn run(server: &RunningServer) -> Result<Ledger> {
     } else {
         None
     };
-    account::accounts(server, &fixture, &mut ledger).await?;
-    extra::consent(server, &fixture, &mut ledger).await?;
-    extra::hand_off(server, &fixture, &personal_a, &mut ledger).await?;
-    extra::metadata(server, &fixture.personal_a, &mut ledger).await?;
+    finish_sweep(
+        server,
+        &fixture,
+        &personal_a,
+        (org_target, None),
+        &mut ledger,
+    )
+    .await?;
+    Ok(ledger)
+}
+
+/// Runs the shared sweep using a caller-created second organization for cross-org isolation.
+pub async fn run_with_peer_org(
+    server: &RunningServer,
+    fixture: &TwoTenants,
+    org_b: &OrgHandle,
+) -> Result<Ledger> {
+    let mut ledger = Ledger::new();
+    let personal_a = provision(server, &fixture.alice, &fixture.personal_a).await?;
+    let personal_b = provision(server, &fixture.bob, &fixture.personal_b).await?;
+    foreign_calls(server, &personal_a, &personal_b, &mut ledger).await?;
+    let org_a = fixture.org_a.as_ref().context("missing org_a")?;
+    let target_a = provision(server, &fixture.alice, org_a).await?;
+    let target_b = provision(server, &fixture.carol, org_b).await?;
+    account::shared_org(server, fixture, &target_a).await?;
+    foreign_calls(server, &target_a, &target_b, &mut ledger).await?;
+    let org_target = Some((org_a.clone(), target_a));
+    finish_sweep(
+        server,
+        fixture,
+        &personal_a,
+        (org_target, Some(org_b)),
+        &mut ledger,
+    )
+    .await?;
+    Ok(ledger)
+}
+
+async fn finish_sweep(
+    server: &RunningServer,
+    fixture: &TwoTenants,
+    personal_a: &Target,
+    (org_target, peer_org): (Option<(OrgHandle, Target)>, Option<&OrgHandle>),
+    ledger: &mut Ledger,
+) -> Result<()> {
+    account::accounts(server, fixture, peer_org, ledger).await?;
+    extra::consent(server, fixture, ledger).await?;
+    extra::hand_off(server, fixture, personal_a, ledger).await?;
+    extra::metadata(server, &fixture.personal_a, ledger).await?;
     let cli = server
         .host
         .mint_token(&fixture.bob, &fixture.personal_b, AuthKind::CliDevice)
         .await?;
-    extra::previews(
-        server,
-        &personal_a,
-        [&cli, &fixture.bob.browser],
-        &mut ledger,
-    )
-    .await?;
-    host_cases(server, &fixture, &mut ledger).await?;
-    mcp::complete(server, &fixture.personal_a, &personal_a.agent, &ledger).await?;
+    extra::previews(server, personal_a, [&cli, &fixture.bob.browser], ledger).await?;
+    host_cases(server, fixture, ledger).await?;
+    mcp::complete(server, &fixture.personal_a, &personal_a.agent, ledger).await?;
     if let Some((org, target)) = &org_target {
-        same_space::run(server, &fixture, org, target, &mut ledger).await?;
-        archived::run(server, &fixture, target, &mut ledger).await?;
+        same_space::run(server, fixture, org, target, ledger).await?;
+        archived::run(server, fixture, target, ledger).await?;
         for (tenant_wide, name, agent) in [
             (false, "Space under review", "space-review-agent"),
             (true, "Tenant under review", "tenant-review-agent"),
         ] {
             let held = routes::provision_named(server, &fixture.alice, org, (name, agent)).await?;
-            held::run(server, &fixture, &held, tenant_wide, &mut ledger).await?;
+            held::run(server, fixture, &held, tenant_wide, ledger).await?;
         }
     }
-    routes::openapi_complete(server, &ledger).await?;
-    Ok(ledger)
+    routes::openapi_complete(server, ledger).await?;
+    Ok(())
 }
 
 /// Records host cases only after each driver's assertions have completed.

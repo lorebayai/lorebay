@@ -29,9 +29,6 @@ pub(super) async fn run(
 ) -> Result<Outcome> {
     match command {
         PersonCommand::Add { name, id, username } => {
-            if let Some(agent) = &store.agent {
-                return agent_shell::refuse_person_only(store, agent, "person add", None).await;
-            }
             person_add::run(store, name, id, username).await
         }
         PersonCommand::Change { person, name, role } => change(store, &person, name, role).await,

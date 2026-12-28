@@ -558,6 +558,18 @@ impl IntoResponse for AuthProblem {
     }
 }
 
+pub(crate) fn invalid_field(
+    field: impl Into<String>,
+    code: impl Into<String>,
+    detail: impl Into<Message>,
+) -> InvalidField {
+    InvalidField::builder()
+        .field(field)
+        .code(code)
+        .detail(detail)
+        .build()
+}
+
 pub(crate) fn field_problem(
     field: impl Into<String>,
     code: impl Into<String>,
@@ -841,6 +853,18 @@ pub(crate) const PERSON_SETUP_LINK_CHANGED: ErrorCode = ErrorCode {
     code: "person.setup_link_changed",
     status: 409,
     title: "Setup link changed",
+    exit_code: 1,
+};
+pub(crate) const PERSON_USERS_FILE: ErrorCode = ErrorCode {
+    code: "person.users_file",
+    status: 409,
+    title: "Users file",
+    exit_code: 1,
+};
+pub(crate) const TENANT_PERSONAL_NAMESPACE: ErrorCode = ErrorCode {
+    code: "tenant.personal_namespace",
+    status: 409,
+    title: "A person's own org",
     exit_code: 1,
 };
 pub(crate) const PERSON_USERNAME_REQUIRED: ErrorCode = ErrorCode {

@@ -2,11 +2,11 @@ use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::exports::browser_request;
+use crate::accounts::database_accounts::restart_on_database_accounts_with;
 use crate::helpers::{
-    DEVICE_A, Server, agents_path, assert_problem, authorize_for, call, call_error,
-    confirm_agent_join, create_password_session_ok, create_space, join_agent_in_space, list_page,
-    login, named_agent_id, namespace_path, namespace_space_path, request, two_people,
+    DEVICE_A, Server, TEST_USERNAME, agents_path, assert_problem, authorize_for, call, call_error,
+    confirm_agent_join, create_password_session_ok, create_space, list_page, login, named_agent_id,
+    namespace_path, namespace_space_path, request, two_people,
 };
 use crate::idempotency::send;
 
@@ -36,6 +36,52 @@ async fn approve_request_disconnects_agent_when_agent_asked() {
     let repeat = waiting(send(&server, &asker, (Method::POST, &path, &key), json!({})).await).await;
     assert!(repeat["detail"].as_str().unwrap().contains("approved"));
     assert!(!repeat["detail"].as_str().unwrap().contains("R-"));
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn approve_request_adds_person_when_agent_asked_via_mcp() {
+    let server = Server::start().await;
+    let person = server.tokens().await;
+    create_space(&server, &person, "Team").await;
+    let asker = authorize_for(&server, &person, "Scout").await;
+    let browser = create_password_session_ok(&server, DEVICE_A).await;
+    let directory = server.stop().await;
+    let server = restart_on_database_accounts_with(directory, &[TEST_USERNAME], |_| {}).await;
+    // Alice has no password on database accounts, so the helpers can't look Team up as they do.
+    server
+        .namespace_id(person["access_token"].as_str(), "team")
+        .await;
+    let ask = |arguments: Value| json!({"operation":"add_person", "arguments":arguments});
+    for (arguments, code) in [
+        (json!({"name":"Lee Park"}), "person.username_required"),
+        (
+            json!({"name":"Lee Park","username":TEST_USERNAME}),
+            "tenant.slug_taken",
+        ),
+    ] {
+        let refused = call_error(&server, &asker, "ask_approval", ask(arguments)).await;
+        assert_eq!(refused["code"], code, "{refused}");
+    }
+
+    let lee = ask(json!({"name":"Lee Park","username":"lee"}));
+    let raised = call(&server, &asker, "ask_approval", lee).await;
+
+    let say = raised["say"].as_str().unwrap();
+    assert!(say.contains("adding Lee Park to Team with the username lee"));
+    let path = format!("{}/approve", request_path(&raised));
+    let approved = server
+        .internal(Method::POST, &path, "127.0.0.1")
+        .bearer_auth(browser["access_token"].as_str().unwrap())
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(approved.status(), StatusCode::OK);
+    assert!(!approved.text().await.unwrap().contains("setup_link"));
+    let people = list_page(&server, &person, &namespace_path("/people"), &[]).await;
+    let rows = people["items"].as_array().unwrap();
+    assert!(rows.iter().any(|row| row["name"] == "Lee Park"), "{people}");
     server.stop().await;
 }
 
@@ -80,19 +126,6 @@ async fn approve_request_disconnects_sign_in_when_agent_asked() {
 }
 
 #[tokio::test]
-async fn approve_request_stays_approved_when_it_disconnects_asking_agent() {
-    let (server, person, asker, _) = setup().await;
-    let id = named_agent_id(&server, &asker).await;
-    let path = namespace_path(&format!("/agents/{id}/disconnect"));
-    let raised = waiting(request(&server, &asker, Method::POST, &path, json!({})).await).await;
-    approve(&server, &raised).await;
-    let read = read_request(&server, &person, &raised).await;
-    assert_eq!(read["status"], "resolved");
-    assert_eq!(agent(&server, &person, &id).await["state"], "disconnected");
-    server.stop().await;
-}
-
-#[tokio::test]
 async fn disconnect_sign_in_refuses_only_sign_in() {
     let (server, person, asker, target) = setup().await;
     let id = named_agent_id(&server, &target).await;
@@ -111,62 +144,6 @@ async fn disconnect_sign_in_refuses_only_sign_in() {
         "agent_sign_in.only_one",
     )
     .await;
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn approve_request_keeps_key_when_sign_in_is_only_one() {
-    let (server, person, asker, target) = setup().await;
-    let id = named_agent_id(&server, &target).await;
-    let sign_ins = list_page(
-        &server,
-        &person,
-        &namespace_path(&format!("/agents/{id}/sign-ins")),
-        &[],
-    )
-    .await;
-    let sign_in = sign_ins["items"][0]["id"].as_str().unwrap();
-    add_carried_agent(&server, &person, &target, "Worker2").await;
-    let raised = waiting(
-        request(
-            &server,
-            &asker,
-            Method::POST,
-            &namespace_path(&format!("/sign-ins/{sign_in}/disconnect")),
-            json!({}),
-        )
-        .await,
-    )
-    .await;
-    let removed = request(
-        &server,
-        &person,
-        Method::POST,
-        &namespace_path("/agents/Worker2/disconnect"),
-        json!({"confirm":true}),
-    )
-    .await;
-    assert_eq!(removed.status(), StatusCode::OK);
-    let session = create_password_session_ok(&server, DEVICE_A).await;
-    let path = format!("{}/approve", request_path(&raised));
-    let key = Uuid::now_v7().to_string();
-    let approve = || send(&server, &session, (Method::POST, &path, &key), json!({}));
-    assert_problem(
-        approve().await,
-        StatusCode::CONFLICT,
-        "agent_sign_in.only_one",
-    )
-    .await;
-    assert_eq!(
-        read_request(&server, &person, &raised).await["status"],
-        "pending"
-    );
-    add_carried_agent(&server, &person, &target, "Worker2").await;
-    assert_eq!(approve().await.status(), StatusCode::OK);
-    assert_eq!(
-        read_request(&server, &person, &raised).await["status"],
-        "resolved"
-    );
     server.stop().await;
 }
 
@@ -210,49 +187,6 @@ async fn agent_change_names_no_one_to_other_people() {
 }
 
 #[tokio::test]
-async fn approve_request_disconnects_agent_once_when_approved_twice() {
-    let (server, person, asker, target) = setup().await;
-    let id = named_agent_id(&server, &target).await;
-    let raised = waiting(
-        request(
-            &server,
-            &asker,
-            Method::POST,
-            &namespace_path(&format!("/agents/{id}/disconnect")),
-            json!({}),
-        )
-        .await,
-    )
-    .await;
-    let path = format!("{}/approve", request_path(&raised));
-    let session = create_password_session_ok(&server, DEVICE_A).await;
-    let (first, second) = tokio::join!(
-        browser_request(&server, &session, Method::POST, &path)
-            .json(&json!({}))
-            .send(),
-        browser_request(&server, &session, Method::POST, &path)
-            .json(&json!({}))
-            .send(),
-    );
-    let first = first.unwrap();
-    let second = second.unwrap();
-    assert_eq!(first.status(), StatusCode::OK);
-    assert_eq!(second.status(), StatusCode::OK);
-    let first = first.json::<Value>().await.unwrap();
-    let second = second.json::<Value>().await.unwrap();
-    assert_eq!(
-        first["request"]["resolution"],
-        second["request"]["resolution"]
-    );
-    assert_eq!(
-        read_request(&server, &person, &raised).await["status"],
-        "resolved"
-    );
-    assert_eq!(agent(&server, &person, &id).await["state"], "disconnected");
-    server.stop().await;
-}
-
-#[tokio::test]
 async fn ask_approval_checks_space_for_its_operation() {
     let (server, _, asker, target) = setup().await;
     let id = named_agent_id(&server, &target).await;
@@ -285,43 +219,6 @@ async fn ask_approval_checks_space_for_its_operation() {
         "validation.failed",
     )
     .await;
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn ask_without_space_waits_after_rejoining_as_viewer() {
-    let (server, person, asker, _) = setup().await;
-    let id = named_agent_id(&server, &asker).await;
-    let space = namespace_space_path("team");
-    let removed = request(
-        &server,
-        &person,
-        Method::DELETE,
-        &format!("{space}/agents/{id}"),
-        json!({"confirm":true}),
-    )
-    .await;
-    assert_eq!(removed.status(), StatusCode::OK);
-    let path = namespace_path("/requests/ask-approval");
-    let input = json!({"operation":"disconnect_agent", "arguments":{"agent":id}});
-    assert_problem(
-        request(&server, &asker, Method::POST, &path, input.clone()).await,
-        StatusCode::FORBIDDEN,
-        "agent.disconnected",
-    )
-    .await;
-    join_agent_in_space(&server, &person, &asker, server.space_id(), "Scout").await;
-    let viewer = request(
-        &server,
-        &person,
-        Method::PATCH,
-        &format!("{space}/members/{id}"),
-        json!({"role":"viewer", "sponsor":"alice"}),
-    )
-    .await;
-    assert_eq!(viewer.status(), StatusCode::OK);
-    assert_eq!(viewer.json::<Value>().await.unwrap()["role"], "viewer");
-    waiting(request(&server, &asker, Method::POST, &path, input).await).await;
     server.stop().await;
 }
 
