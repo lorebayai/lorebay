@@ -385,7 +385,22 @@ type ReversalEntry = {
   until: number;
   space: { id: string; slug: string } | null;
   focus?: InboxFocus;
+  acceptedAt?: number;
 };
+
+function isSupersededPick(
+  row: InboxRequest | undefined,
+  deadline: string | undefined,
+) {
+  if (!row) return false;
+  if (row.state !== "open") return true;
+  if (!row.hold) return false;
+  if (row.hold.state === "beaten" || row.hold.state === "settled") return true;
+  return (
+    row.hold.state === "taken_back" &&
+    (!deadline || Date.parse(row.hold.deadline) >= Date.parse(deadline))
+  );
+}
 
 type Accepted = {
   intent: InboxIntent;
@@ -653,7 +668,7 @@ export function InboxClient({
   const [sendingPreview, setSendingPreview] = useState(false);
   const [receipt, setReceipt] = useState<ClientReceipt>();
   const [localDecision, setLocalDecision] = useState<
-    Record<string, InboxDecisionResult>
+    Record<string, InboxDecisionResult & { deadline?: string }>
   >({});
   const [expiredReversals, setExpiredReversals] = useState<
     Readonly<Record<string, { target: NotMe; deadline: string }>>
@@ -855,26 +870,24 @@ export function InboxClient({
     if (next.size) setAgentChoices(new Map([...agentChoices, ...next]));
   }
 
-  function readAnswers(read: Parameters<typeof requestRowsOf>[0]) {
+  function readAnswers(
+    read: Parameters<typeof requestRowsOf>[0],
+    generation?: number,
+  ) {
     // The open record's own read comes after the list's and says whether Not me still holds.
     const open = selectedRef.current && itemId(selectedRef.current);
     const rows = requestRowsOf(read);
+    const rowById = new Map(rows.map((row) => [row.id, row]));
     const updates = updatesOf(read);
     setTakenBackRows((before) => {
       if (!before.size) return before;
       return open && before.has(open) ? new Set([open]) : new Set();
     });
-    const superseded = new Set(
-      rows.flatMap((row) =>
-        row.state !== "open" || (row.hold && row.hold.state !== "held")
-          ? [row.id]
-          : [],
-      ),
-    );
     setLocalDecision((before) =>
       Object.fromEntries(
         Object.entries(before).filter(
-          ([id, { held }]) => held && !superseded.has(id),
+          ([id, { held, deadline }]) =>
+            held && !isSupersededPick(rowById.get(id), deadline),
         ),
       ),
     );
@@ -887,6 +900,13 @@ export function InboxClient({
       const kept = entries.filter(([id, entry]) => {
         if (!byId.has(id)) return true;
         const shown = byId.get(id);
+        if (
+          generation !== undefined &&
+          entry.acceptedAt !== undefined &&
+          generation > entry.acceptedAt &&
+          shown?.state !== "held"
+        )
+          return false;
         if (!shown) return true;
         return (
           shown.state !== "voided" &&
@@ -948,7 +968,7 @@ export function InboxClient({
         updatesOf(result.value),
       ),
     );
-    readAnswers(result.value);
+    readAnswers(result.value, generation);
     publishWindow({ origin, data: result.value, filters: next, matches: true });
     setReadOverrides({});
     setOlder(result.value.cursor ? "idle" : "done");
@@ -1131,6 +1151,7 @@ export function InboxClient({
     void refresh(latest.current.filters);
   });
 
+  const rowById = new Map(rowRequests.map((row) => [row.id, row]));
   const expireHolds = useEffectEvent((now: number) => {
     const expired = [...heldEntries.entries()].filter(
       ([, entry]) => entry.until <= now,
@@ -1138,17 +1159,13 @@ export function InboxClient({
     const expiredNotMe = [...activeReversals.entries()].filter(
       ([, entry]) => entry.until <= now,
     );
-    const superseded = new Set(
-      rowRequests.flatMap((row) =>
-        row.state !== "open" || (row.hold && row.hold.state !== "held")
-          ? [row.id]
-          : [],
-      ),
-    );
     // The count's end records the answer, so it stands until a read says otherwise.
     const recorded = [
       ...Object.entries(localDecision).filter(
-        ([id, { held }]) => held && held.until <= now && !superseded.has(id),
+        ([id, { held, deadline }]) =>
+          held &&
+          held.until <= now &&
+          !isSupersededPick(rowById.get(id), deadline),
       ),
       ...expired,
     ].map(([id, { outcome }]) => [id, { outcome }] as const);
@@ -1305,17 +1322,10 @@ export function InboxClient({
       lapsedReversals.set(id, entry);
     else activeReversals.set(id, entry);
   }
-  const supersededRows = new Set(
-    rowRequests.flatMap((row) =>
-      row.state !== "open" || (row.hold && row.hold.state !== "held")
-        ? [row.id]
-        : [],
-    ),
-  );
   const holdDeadlines = [
     ...[...heldEntries.values()].map(({ until }) => until),
-    ...Object.entries(localDecision).flatMap(([id, { held }]) =>
-      held && !supersededRows.has(id) ? [held.until] : [],
+    ...Object.entries(localDecision).flatMap(([id, { held, deadline }]) =>
+      held && !isSupersededPick(rowById.get(id), deadline) ? [held.until] : [],
     ),
     ...[...activeReversals.values()].map(({ until }) => until),
   ];
@@ -1884,6 +1894,7 @@ export function InboxClient({
           outcome,
           held: { until: deadlineOf(hold) },
           undo: binding,
+          deadline: hold.deadline,
         };
         applied = held;
         setLocalDecision((before) => ({ ...before, [subject.id]: held }));
@@ -2003,14 +2014,26 @@ export function InboxClient({
                 until: deadlineOf(hold),
                 space,
                 focus: source,
+                acceptedAt: sequence.current,
               },
             }));
           } else {
+            const doneDeadline =
+              target.state === "held" ? target.hold.deadline : undefined;
             setReversalHolds((before) => {
-              if (!Object.hasOwn(before, row)) return before;
-              return Object.fromEntries(
-                Object.entries(before).filter(([id]) => id !== row),
+              const entries = Object.entries(before);
+              const kept = entries.filter(
+                ([id, entry]) =>
+                  id !== row &&
+                  !(
+                    doneDeadline !== undefined &&
+                    sameReversal(entry.target, target) &&
+                    entry.deadline === doneDeadline
+                  ),
               );
+              return kept.length === entries.length
+                ? before
+                : Object.fromEntries(kept);
             });
           }
           const selected = selectedRef.current;

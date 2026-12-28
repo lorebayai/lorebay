@@ -63,6 +63,7 @@ test("web/catch-up/inbox: held rows stay held across reload and selection change
     ).words.options;
   const first = await ask("Should Scout ship the release?");
   const second = await ask("Should Scout update the changelog?");
+  await ask("Should Scout tag the release?");
   const secondOpts = await optionsOf(second.key);
   await toolWrite(relay, "answer_request", {
     request_id: second.id,
@@ -97,6 +98,41 @@ test("web/catch-up/inbox: held rows stay held across reload and selection change
     await expect(resolvedRow).toContainText("Ship it");
   });
 
+  await test.step("a reloaded relay notification in All keeps Taken back and Undo, and undoing it clears the request row too", async () => {
+    await inbox.open(org.slug, "waiting");
+    const resolvedToggle = tab.getByRole("button", { name: /^Resolved/u });
+    if ((await resolvedToggle.getAttribute("aria-expanded")) !== "true")
+      await resolvedToggle.click();
+    await tab
+      .locator("[data-queue-row]")
+      .filter({ hasText: "Should Scout update the changelog?" })
+      .first()
+      .click();
+    await pane.getByRole("button", { name: "Not me", exact: true }).click();
+    await expect(
+      pane.getByRole("button", { name: "Undo", exact: true }),
+    ).toBeVisible();
+    await tab.getByRole("tab", { name: "All", exact: true }).click();
+    const noticeRow = tab
+      .locator("li")
+      .filter({ hasText: "recorded your answer" })
+      .first();
+    const requestRow = tab
+      .locator("li")
+      .filter({ hasText: "Should Scout update the changelog?" })
+      .first();
+    // Ensure a different row is selected so the notice row stays unselected.
+    await requestRow.locator("[data-all-row]").click();
+    await expect(noticeRow).toContainText("Taken back");
+    await expect(undoButton(noticeRow)).toBeVisible();
+    await undoButton(noticeRow).click();
+    await expect(undoButton(noticeRow)).toBeHidden();
+    await expect(undoButton(requestRow)).toBeHidden();
+    await expect(noticeRow).not.toContainText("Taken back");
+    await expect(requestRow).not.toContainText("Taken back");
+    await expect(requestRow).toContainText("Ship it");
+  });
+
   await test.step("a reloaded relay notification in All keeps Taken back and Undo", async () => {
     await inbox.open(org.slug, "all");
     const noticeRow = tab
@@ -120,11 +156,34 @@ test("web/catch-up/inbox: held rows stay held across reload and selection change
     await expect(undoButton(noticeRow)).toBeVisible();
     await undoButton(noticeRow).click();
     await expect(undoButton(noticeRow)).toBeHidden();
+    await expect(noticeRow).not.toContainText("Taken back");
     await expect(noticeRow).toContainText("recorded your answer");
   });
 
-  await test.step("a beaten pick does not replace the winning relay answer while offline", async () => {
+  await test.step("an earlier Undo does not disable expiry for the next pick", async () => {
     await tab.clock.install();
+    await inbox.open(org.slug, "waiting");
+    await inbox.select("Should Scout tag the release?");
+    await pane.getByRole("button", { name: /Ship it/u }).click();
+    await expect(
+      pane.getByRole("button", { name: "Undo", exact: true }),
+    ).toBeVisible();
+    await pane.getByRole("button", { name: "Undo", exact: true }).click();
+    await expect(pane.getByRole("button", { name: /Hold it/u })).toBeVisible();
+    await pane.getByRole("button", { name: /Hold it/u }).click();
+    await expect(
+      pane.getByRole("button", { name: "Undo", exact: true }),
+    ).toBeVisible();
+    await tab.context().setOffline(true);
+    await tab.clock.fastForward(15_000);
+    await expect(
+      pane.getByRole("button", { name: "Undo", exact: true }),
+    ).toBeHidden();
+    await expect(pane).toContainText("Hold it");
+    await tab.context().setOffline(false);
+  });
+
+  await test.step("a beaten pick does not replace the winning relay answer while offline", async () => {
     await inbox.open(org.slug, "waiting");
     await inbox.select("Should Scout ship the release?");
     await pane.getByRole("button", { name: /Ship it/u }).click();
