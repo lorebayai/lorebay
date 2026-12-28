@@ -1443,7 +1443,7 @@ async fn assert_taken_back_answer(fixture: &Fixture) {
         ..RequestAnswer::default()
     };
     state
-        .run_write(async |write| answer_request(write, &fixture.person, SPACE, &id, answer).await)
+        .run_write(async |write| answer_request(write, &browser, SPACE, &id, answer).await)
         .await
         .unwrap();
     let closed = read_person_request(&state, &bob, SPACE, &id).await.unwrap();
