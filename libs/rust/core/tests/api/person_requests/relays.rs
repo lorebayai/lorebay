@@ -4,13 +4,16 @@ use std::sync::Arc;
 use lorebay_core::{
     ActorChannel, Caller, DecisionTarget, Event, KnowledgeChanges, KnowledgeTarget,
     KnowledgeVersionKind, LibraryState, NotMeKnowledgeInput, NotMeRead, NotMeRequestInput,
-    PersonRequest, PersonRequestContent, PersonRequestError, PersonRequestRejection,
-    PersonRequestSource, PersonRequestStatus, PersonRequestTarget, Position, RelaySignIn,
-    RelayVendor, RequestAnswer, SpaceRole, VersionedKnowledgeTarget, add_space_member,
-    answer_request, answer_request_in_namespace, approve_person_request, delete_knowledge_entry,
-    not_me_knowledge, not_me_request, read_events, read_not_me_states, read_person_request,
-    reject_person_request, submit_person_request, submit_person_requests, withdraw_person_request,
+    PageOptions, PersonRequest, PersonRequestContent, PersonRequestError, PersonRequestFilters,
+    PersonRequestRejection, PersonRequestSource, PersonRequestStatus, PersonRequestTarget,
+    Position, RelaySignIn, RelayVendor, RequestAnswer, SpaceRole, VersionedKnowledgeTarget,
+    WaitingRequestFilters, add_space_member, answer_request, answer_request_in_namespace,
+    approve_person_request, delete_knowledge_entry, list_agent_waiting_requests,
+    list_person_requests, not_me_knowledge, not_me_request, read_events, read_not_me_states,
+    read_person_request, reject_person_request, submit_person_request, submit_person_requests,
+    withdraw_person_request,
 };
+use lorebay_http::PageSizes;
 use serde_json::json;
 use uuid::Uuid;
 
@@ -1130,12 +1133,6 @@ async fn resolved_batch_summary_marks_the_taken_back_approval_for_its_agent() {
 }
 
 async fn assert_batch_summary_take_back(fixture: &Fixture) {
-    use lorebay_core::{
-        PageOptions, PersonRequestFilters, WaitingRequestFilters, list_agent_waiting_requests,
-        list_person_requests,
-    };
-    use lorebay_http::PageSizes;
-
     let (state, relayer) = setup(fixture).await;
     let (request, proposer) = approval_batch(fixture, &state).await;
     relay_approval(&state, &relayer, &request, 0).await;
@@ -1143,31 +1140,7 @@ async fn assert_batch_summary_take_back(fixture: &Fixture) {
     edit_approved_entry(&state, &fixture.person, entry).await;
     take_back_approval(&state, &fixture.person, entry, 1).await;
 
-    let waiting = list_agent_waiting_requests(
-        &state,
-        &relayer,
-        PageOptions::new(None, None, PageSizes::default()).unwrap(),
-        WaitingRequestFilters::default(),
-    )
-    .await
-    .unwrap();
-    let waiting_batch = waiting
-        .items
-        .iter()
-        .find(|item| item.request_id == request.details.id)
-        .unwrap()
-        .request
-        .as_ref()
-        .unwrap();
-    assert!(
-        waiting_batch
-            .proposals
-            .iter()
-            .find(|item| &item.target.id == entry)
-            .unwrap()
-            .taken_back_by
-            .is_some()
-    );
+    assert_waiting_batch_take_back(&state, &relayer, &request, entry).await;
 
     let reviewer = Caller {
         channel: Some(ActorChannel::Web),
@@ -1206,6 +1179,39 @@ async fn assert_batch_summary_take_back(fixture: &Fixture) {
         .unwrap();
     assert!(direct.taken_back_by.is_none());
     assert!(batch.resolution.as_ref().unwrap().relay.is_none());
+}
+
+async fn assert_waiting_batch_take_back(
+    state: &LibraryState,
+    agent: &Caller,
+    request: &PersonRequest,
+    entry: &str,
+) {
+    let waiting = list_agent_waiting_requests(
+        state,
+        agent,
+        PageOptions::new(None, None, PageSizes::default()).unwrap(),
+        WaitingRequestFilters::default(),
+    )
+    .await
+    .unwrap();
+    let waiting_batch = waiting
+        .items
+        .iter()
+        .find(|item| item.request_id == request.details.id)
+        .unwrap()
+        .request
+        .as_ref()
+        .unwrap();
+    assert!(
+        waiting_batch
+            .proposals
+            .iter()
+            .find(|item| item.target.id == entry)
+            .unwrap()
+            .taken_back_by
+            .is_some()
+    );
 }
 
 #[tokio::test]
