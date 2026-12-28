@@ -1065,6 +1065,8 @@ export function EntryConfirmation({
   }
 
   const publishing = dialog === "publish";
+  const sendingPublish =
+    publishing && !contributor && outcome?.kind === "pending";
   const restoring = dialog === "restore";
   const target = restoring ? (version?.draft ?? draft) : draft;
   const impact = ruleImpact(
@@ -1115,7 +1117,12 @@ export function EntryConfirmation({
 
   const size = phone ? "touch" : "lg";
   const cancel = (
-    <Button variant="ghost" size={size} onClick={onClose}>
+    <Button
+      variant="ghost"
+      size={size}
+      disabled={sendingPublish}
+      onClick={onClose}
+    >
       {t("web.library.confirm.cancel")}
     </Button>
   );
@@ -1124,6 +1131,12 @@ export function EntryConfirmation({
       variant="primary"
       data-decision=""
       size={size}
+      loading={sendingPublish}
+      loadingLabel={
+        publishing && !contributor
+          ? t("web.library.confirm.publishing")
+          : undefined
+      }
       disabled={
         cannotSubmit ||
         Boolean(impact.restriction) ||
@@ -1233,7 +1246,7 @@ export function EntryConfirmation({
       title={title}
       description={description}
       action={action}
-      onClose={onClose}
+      onClose={sendingPublish ? undefined : onClose}
     >
       {details}
     </Modal>
@@ -1242,7 +1255,7 @@ export function EntryConfirmation({
       title={title}
       description={description}
       action={action}
-      onClose={onClose}
+      onClose={sendingPublish ? undefined : onClose}
     >
       {details}
     </InlineConfirmation>
@@ -1259,7 +1272,7 @@ function InlineConfirmation({
   title: string;
   description: ReactNode;
   action: ReactNode;
-  onClose: () => void;
+  onClose?: () => void;
   children: ReactNode;
 }) {
   const t = useTranslations();
@@ -1275,7 +1288,7 @@ function InlineConfirmation({
       onKeyDown={(event) => {
         if (event.key === "Escape" && !event.defaultPrevented) {
           event.stopPropagation();
-          onClose();
+          onClose?.();
         }
       }}
     >
@@ -1286,6 +1299,7 @@ function InlineConfirmation({
         <IconButton
           label={t("web.library.confirm.close")}
           icon={X}
+          disabled={!onClose}
           onClick={onClose}
         />
       </div>

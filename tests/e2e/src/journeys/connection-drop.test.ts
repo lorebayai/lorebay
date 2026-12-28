@@ -110,7 +110,27 @@ for (const [size, viewport] of Object.entries(sizes)) {
         writer.getByText("After Away.md", { exact: true }),
       ).toBeVisible();
       await expect(body).toHaveValue(written);
-      await knowledge.submit("Publish");
+      const publishRoute = writer.url();
+      const releasePublish = Promise.withResolvers<void>();
+      const holdPublish = async (route: Route) => {
+        if (route.request().method() === "POST") await releasePublish.promise;
+        await route.continue();
+      };
+      await writer.route(publishRoute, holdPublish);
+      try {
+        const publishing = await knowledge.submit("Publish");
+        await expect(
+          publishing.getByRole("button", { name: "Publishing…" }),
+        ).toBeVisible();
+        await expect(
+          publishing.getByRole("button", { name: "Cancel" }),
+        ).toBeDisabled();
+        await writer.keyboard.press("Escape");
+        await expect(publishing).toBeVisible();
+      } finally {
+        releasePublish.resolve();
+        await writer.unroute(publishRoute, holdPublish);
+      }
       // The confirmation's diff shows the text too; only the entry's own page has its menu.
       await expect(knowledge.entryMoreButton("Drop notes")).toBeVisible();
       await knowledge.expectEntryText(written);
