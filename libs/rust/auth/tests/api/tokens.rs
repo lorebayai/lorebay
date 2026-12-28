@@ -54,8 +54,8 @@ use super::helpers::{
     assert_cli_ended_http, assert_personal_access, auth_json, auth_request,
     auth_request_with_headers, before_next_hour, cli_sign_in, create_browser_session,
     decode_claims_payload, default_bases, future_org_id, load_users_into, past_org_id,
-    read_sign_in_request, register_and_authorize, resolve_agent, response_json, settings,
-    timers_with_retention, token, token_sid, until, verify_token, with_database,
+    person_id_in, read_sign_in_request, register_and_authorize, resolve_agent, response_json,
+    settings, timers_with_retention, token, token_sid, until, verify_token, with_database,
 };
 
 lorebay_testkit::identity_fixture!();

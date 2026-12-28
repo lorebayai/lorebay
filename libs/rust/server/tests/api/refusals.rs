@@ -256,7 +256,7 @@ async fn load_reports_a_wrong_number_of_three_crates_in_one_error() {
 
 fn assert_office_paces(file: &Path, database_url: &str) {
     fs::write(
-        &file,
+        file,
         json!({
             "database_url": database_url,
             "identity": {"hash_key": TEST_HASH_KEY},
