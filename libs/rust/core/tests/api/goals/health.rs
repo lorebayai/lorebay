@@ -9,7 +9,7 @@ use super::changes::title_change;
 use super::*;
 use crate::catch_up::SharedChannelResolver;
 use crate::helpers::{Gates, Pause, agent_file_store_input, next_pid, target};
-use crate::person_requests::relays::relay_state;
+use crate::person_requests::relays::{decision, relay_state};
 use crate::space_hold::hold_for_review;
 use crate::task_claims::StepClock;
 
@@ -545,7 +545,7 @@ async fn relayed_not_me_health(
     clock.advance(4 * 3600 + 1);
     tick(state).await;
     assert_rule(state, &f.person, ("G-1", "R-2 waiting"), true).await;
-    let answer = answer_health_question(
+    answer_health_question(
         state,
         relay,
         &id,
@@ -553,7 +553,7 @@ async fn relayed_not_me_health(
     )
     .await;
     assert_rule(state, &f.person, ("G-1", "R-2 waiting"), false).await;
-    let decision = answer.request.details.resolution.unwrap().decision;
+    let decision = decision(f, &id).await;
     let input = serde_json::from_value(json!({"decision":decision,"hold":true})).unwrap();
     state
         .run_write(async |w| {
