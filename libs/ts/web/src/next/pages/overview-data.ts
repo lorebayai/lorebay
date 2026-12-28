@@ -667,12 +667,18 @@ async function readSpend(ctx: OverviewContext): Promise<{
     id: format.isoDay(start),
     label: format.monthDay(start),
   }));
-  const label = (iso: string) =>
-    format.dateTime(iso, {
-      weekday: "short",
+  const lastDay = days.at(-1)?.id ?? "";
+  const dayMs = (id: string) => Date.parse(`${id}T00:00:00Z`);
+  const label = (iso: string) => {
+    const old = (dayMs(lastDay) - dayMs(format.isoDay(iso))) / 86_400_000 >= 7;
+    return format.dateTime(iso, {
+      ...(old
+        ? { month: "short" as const, day: "numeric" as const }
+        : { weekday: "short" as const }),
       hour: "numeric",
       minute: "2-digit",
     });
+  };
   const records = result.items.map((item): OverviewSpendRecord => {
     const [ref] = item.refs;
     const key = item.unit.toLowerCase();
@@ -740,7 +746,6 @@ async function readSpend(ctx: OverviewContext): Promise<{
         kind: "stopped",
         lastReported: format.monthDay(item.latest.as_of),
         age,
-        unit: item.unit,
       },
       lastReportedDayId: format.isoDay(item.latest.as_of),
     };
