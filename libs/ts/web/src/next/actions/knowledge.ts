@@ -192,7 +192,7 @@ async function runWritableAction<Schema extends z.ZodType<object>, Output>(
   input: z.input<Schema>,
   fallback: { detail: string; messageKey: WebMessageKey },
   run: (data: Omit<z.output<Schema>, "reader">) => Promise<Output>,
-): Promise<ActionResult<Output>> {
+): Promise<ActionResult<Output> & { requestKey?: string }> {
   const checked = schema.safeParse(input);
   if (!checked.success) return { ok: false, code: "rejected" };
   let localKey: WebMessageKey | undefined;
@@ -235,6 +235,7 @@ async function runWritableAction<Schema extends z.ZodType<object>, Output>(
     code: result.code,
     detail: details?.length ? details.join(" ") : result.detail,
     messageKey: details?.length ? undefined : (localKey ?? result.messageKey),
+    ...(result.requestKey !== undefined && { requestKey: result.requestKey }),
   };
 }
 

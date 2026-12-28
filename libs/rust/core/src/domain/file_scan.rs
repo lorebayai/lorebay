@@ -7,7 +7,7 @@ use lopdf::{
     Dictionary, Document, Encoding, Error, LoadOptions, Object, ObjectId, Stream, dictionary,
 };
 use lorebay_messages::{Value, message};
-use lorebay_renderer::{ExtractedRun, HiddenKind, PageText};
+use lorebay_renderer::{Extract, ExtractedRun, HiddenKind, PageText};
 use lorebay_storage::StorageError;
 use lorebay_types::{TextHiddenKind, TextHiddenRun, character_hidden_runs};
 use typed_builder::TypedBuilder;
@@ -66,6 +66,7 @@ pub enum Reason {
     Encrypted,
     NotPdf,
     NotUtf8,
+    OfficeUnreadable,
     TextLayerUnreadable,
 }
 
@@ -122,6 +123,7 @@ impl Verdict {
                     Reason::Encrypted => "encrypted",
                     Reason::NotPdf => "not_pdf",
                     Reason::NotUtf8 => "not_utf8",
+                    Reason::OfficeUnreadable => "office",
                     Reason::TextLayerUnreadable => "text_layer",
                 };
                 Some(AgentFileError::ScanUnfinished {
@@ -172,6 +174,78 @@ impl PlainTextBuffer {
 pub(crate) fn is_named_inline(file_name: &str) -> bool {
     let kind = classify_file_kind(file_name);
     kind == "pdf" || is_own_text(kind)
+}
+
+/// Validates an untrusted renderer extract, scans its text for secrets, and returns the cleaned extract.
+pub(crate) fn scan_extracted_office(extract: Extract) -> Option<ScanOutcome> {
+    if !valid_extracted_office(&extract) {
+        return None;
+    }
+    let hidden_runs = map_renderer_runs(&extract.hidden_runs);
+    let secret_start = find_first_secret(&extract.text)
+        .map(|secret| secret.range.start)
+        .or_else(|| visible_secret_offset(&extract.text, &hidden_runs));
+    if let Some(secret_start) = secret_start {
+        let place = secret_place(&extract.text, extract.places.as_deref(), secret_start);
+        return Some(ScanOutcome {
+            verdict: Verdict::Secret(place),
+            extracted: None,
+        });
+    }
+    Some(ScanOutcome {
+        verdict: Verdict::Clean,
+        extracted: Some(ExtractedText {
+            text: extract.text,
+            hidden_runs,
+        }),
+    })
+}
+
+fn valid_extracted_office(extract: &Extract) -> bool {
+    let text_len = extract.text.len();
+    let mut previous: Option<(u64, u64)> = None;
+    for run in &extract.hidden_runs {
+        let (Ok(start), Ok(end)) = (usize::try_from(run.start), usize::try_from(run.end)) else {
+            return false;
+        };
+        if start >= end
+            || end > text_len
+            || !extract.text.is_char_boundary(start)
+            || !extract.text.is_char_boundary(end)
+        {
+            return false;
+        }
+        let current = (run.start, run.end);
+        if previous.is_some_and(|prev| current < prev) {
+            return false;
+        }
+        previous = Some(current);
+    }
+    if let Some(places) = &extract.places {
+        let mut prev = 0_u64;
+        for &place in places {
+            if place < prev || place > text_len as u64 {
+                return false;
+            }
+            prev = place;
+        }
+    }
+    true
+}
+
+fn secret_place(text: &str, places: Option<&[u64]>, secret_start: usize) -> Place {
+    let page = places
+        .map(|places| places.partition_point(|&start| start <= secret_start as u64))
+        .unwrap_or(0);
+    if page > 0 {
+        return Place::Page(page);
+    }
+    let line = text[..secret_start]
+        .bytes()
+        .filter(|&byte| byte == b'\n')
+        .count()
+        + 1;
+    Place::Line(line)
 }
 
 /// Extracts and checks raw text; callers run this CPU-bound work on a blocking thread.
