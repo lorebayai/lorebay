@@ -321,6 +321,10 @@ fn account_change_problem(
             idempotency_problem(IdempotencyError::KeyExpired(kept))
         }
         AccountChangeError::KeyReused => idempotency_problem(IdempotencyError::KeyReused),
+        AccountChangeError::Limited {
+            retry_after,
+            retry_at,
+        } => AuthProblem::locked(retry_after, retry_at),
         AccountChangeError::NotFound => not_found_problem().into(),
         AccountChangeError::PasswordRule { .. }
         | AccountChangeError::PasswordUnchanged

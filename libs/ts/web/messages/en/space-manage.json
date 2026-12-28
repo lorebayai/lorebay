@@ -306,6 +306,8 @@
     "deleteNameLabel": "Space name",
     "deleteInstruction": "Type {name} exactly to confirm.",
     "deleting": "Deleting…",
+    "deleteContext": "Everyone’s Personal context here, which no export holds",
+    "deleteExports": "Exports of this space stop working, so download one first",
     "newJoinCodeTitle": "Make a new join code?",
     "newJoinCodeDescription": "Older join prompts for <bdi>{space}</bdi> will stop working.",
     "newJoinCodeConfirm": "Make a new join code",

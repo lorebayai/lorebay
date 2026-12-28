@@ -12,8 +12,11 @@ import {
 } from "../../api/files";
 import { markInboxRead } from "../../api/notifications";
 import {
+  askTaskSponsor,
   cancelTask,
   fileTask,
+  readTask,
+  sponsorQuestionTask,
   taskId,
   taskRef,
   type TaskDetail,
@@ -90,6 +93,51 @@ const cancelSchema = z.strictObject({
 });
 
 const openedSchema = z.strictObject({ namespaceId: z.uuidv7(), task: taskId });
+
+const sponsorScope = askTaskSponsor.input.pick({
+  namespace: true,
+  space: true,
+  task: true,
+});
+const sponsorSchema = askTaskSponsor.input.extend({
+  idempotencyKey: z.uuidv7(),
+});
+
+export async function readSponsorQuestionTask(
+  input: z.input<typeof sponsorScope>,
+) {
+  const parsed = sponsorScope.safeParse(input);
+  if (!parsed.success) return { ok: false as const, code: "rejected" };
+  return answerAction(
+    async () => {
+      await requireViewer(await requestAddress());
+      return sponsorQuestionTask.parse(await call(readTask, parsed.data));
+    },
+    { messageKey: "web.tasks.taskPage.sponsorQuestionUnavailable" },
+  );
+}
+
+export async function askTaskSponsorAction(
+  input: z.input<typeof sponsorSchema>,
+): Promise<ActionResult<string | null>> {
+  const checked = sponsorSchema.safeParse(input);
+  if (!checked.success) return { ok: false, code: "rejected" };
+  const { idempotencyKey, ...question } = checked.data;
+  const result = await answerAction(
+    async () => {
+      await requireViewer(await requestAddress());
+      const answer = await call(askTaskSponsor, question, { idempotencyKey });
+      return answer.waits_on?.name ?? null;
+    },
+    { messageKey: "web.tasks.taskPage.sponsorQuestionFailed" },
+    "idempotency.in_progress",
+  );
+  if (result.ok) return result;
+  return {
+    ...result,
+    detail: result.fieldErrors?.[0]?.detail ?? result.detail,
+  };
+}
 
 export async function cancelTaskAction(
   input: z.input<typeof cancelSchema>,

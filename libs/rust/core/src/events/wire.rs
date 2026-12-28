@@ -243,6 +243,11 @@ pub const FILE_LINKED: EventKind = EventKind {
     name: "file.linked",
     version: 1,
 };
+/// A committed file version’s visible text was added to search.
+pub const FILE_TEXT_ADDED: EventKind = EventKind {
+    name: "file.text_added",
+    version: 1,
+};
 /// `AddRenditions`: a rendition was recorded or gave up, with its `rendition` and `state`.
 pub const FILE_VERSION_PREVIEW_CHANGED: EventKind = EventKind {
     name: "file_version.preview_changed",
@@ -591,6 +596,7 @@ const CORE_KINDS: &[EventKind] = &[
     FILE_REMOVED,
     FILE_RESTORED,
     FILE_STORE_ENDED,
+    FILE_TEXT_ADDED,
     FILE_VERSION_PREVIEW_CHANGED,
     FILE_UPLOADED,
     FILE_VERSION_DELETED,
@@ -674,6 +680,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::ApproveRequest => "ApproveRequest",
         WriteOperation::AskApproval => "AskApproval",
         WriteOperation::AskQuestion => "AskQuestion",
+        WriteOperation::AskSponsor => "AskSponsor",
         WriteOperation::DeclineRequest => "DeclineRequest",
         WriteOperation::RecordRequestPickup => "RecordRequestPickup",
         WriteOperation::MarkRequestOpened => "MarkRequestOpened",
@@ -708,6 +715,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::AddExportContents => "AddExportContents",
         WriteOperation::AddMember => "AddMember",
         WriteOperation::AddPerson => "AddPerson",
+        WriteOperation::AddFileTexts => "AddFileTexts",
         WriteOperation::AddRenditions => "AddRenditions",
         WriteOperation::AddRequestReminders => "AddRequestReminders",
         WriteOperation::ApprovePersonRequest => "ApprovePersonRequest",
@@ -837,7 +845,9 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
 const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
     match operation {
         WriteOperation::AcceptTask => Some(TASK_ACCEPTED),
-        WriteOperation::AskQuestion | WriteOperation::AskApproval => Some(REQUEST_CREATED),
+        WriteOperation::AskQuestion | WriteOperation::AskApproval | WriteOperation::AskSponsor => {
+            Some(REQUEST_CREATED)
+        }
         WriteOperation::AnswerRequest
         | WriteOperation::ApproveRequest
         | WriteOperation::DeclineRequest => Some(REQUEST_RESOLVED),
@@ -870,6 +880,7 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::AddComment => Some(COMMENT_ADDED),
         WriteOperation::AddMember => Some(MEMBER_ADDED),
         WriteOperation::AddPerson => Some(PERSON_ADDED),
+        WriteOperation::AddFileTexts => Some(FILE_TEXT_ADDED),
         WriteOperation::AddRenditions => Some(FILE_VERSION_PREVIEW_CHANGED),
         WriteOperation::AddRequestReminders => Some(REQUEST_REMINDER_DUE),
         WriteOperation::ApprovePersonRequest => Some(REQUEST_RESOLVED),
@@ -1133,6 +1144,7 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::AddComment
         | WriteOperation::AddMember
         | WriteOperation::AddPerson
+        | WriteOperation::AddFileTexts
         | WriteOperation::AddRenditions
         | WriteOperation::AddRequestReminders
         | WriteOperation::AnswerRequest
@@ -1141,6 +1153,7 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::ApproveRequest
         | WriteOperation::AskApproval
         | WriteOperation::AskQuestion
+        | WriteOperation::AskSponsor
         | WriteOperation::BindAgentSession
         | WriteOperation::CancelTask
         | WriteOperation::ChangeAccountStop

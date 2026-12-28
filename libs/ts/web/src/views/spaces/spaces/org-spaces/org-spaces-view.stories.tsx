@@ -29,6 +29,17 @@ export const OwnerPhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
+export const ReachNote: Story = {
+  name: "A server says why a Private space shows",
+  args: { state: "owner", privateSpaceReach: "Private · Org owners see it" },
+};
+
+export const ReachNotePhone: Story = {
+  name: "A server says why a Private space shows, on a phone",
+  args: { ...ReachNote.args, phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
 export const OwnerJoin: Story = {
   name: "Join as Space owner",
   args: { state: "owner-join" },

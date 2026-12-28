@@ -15,6 +15,7 @@ use crate::{
 #[derive(OpenApi)]
 #[openapi(paths(
     crate::person_requests_actions::offer,
+    crate::person_requests_actions::ask_sponsor,
     crate::person_requests_actions::ask,
     crate::person_requests_actions::ask_approval,
     crate::person_requests_actions::ask_approval_in_namespace,

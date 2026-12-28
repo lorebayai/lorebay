@@ -160,7 +160,7 @@ interface InboxContentProps {
   unavailable?: Readonly<Record<string, Receipt | undefined>>;
   receiptTrails?: Readonly<Record<string, Receipt["trail"]>>;
   notes?: Readonly<Record<string, string | undefined>>;
-  takenBack?: string;
+  takenBack?: string | ReadonlySet<string>;
   /** Why a row's answer, its Undo or its Undo of Not me is cut off. */
   heldNotes?: Readonly<Record<string, WriteOutcome | undefined>>;
   /** Requests where a reply was lost: their written words may be recorded. */
@@ -396,6 +396,15 @@ export function quietOutcome(t: Translate, outcome: Outcome) {
       channel: outcome.channel ?? t("web.catchUp.inbox.onTheWeb"),
     })
   );
+}
+
+export function isTakenBack(
+  takenBack: InboxViewProps["takenBack"],
+  id: string,
+) {
+  return typeof takenBack === "string"
+    ? takenBack === id
+    : Boolean(takenBack?.has(id));
 }
 
 export function lowerInitial(words: string) {
