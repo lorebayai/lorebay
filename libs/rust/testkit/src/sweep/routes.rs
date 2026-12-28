@@ -800,15 +800,14 @@ pub async fn namespace_routes(
 ) -> Result<()> {
     let before = target.snapshot(server).await?;
     let discovery = discovery(server).await?;
-    let surfaces = discovery["surfaces"]
-        .as_array()
-        .map_or(&[][..], Vec::as_slice);
     let flags = SweepSurfaces {
         org_join_prompt: discovery["capabilities"]["org_join_prompt"]
             .as_bool()
             .unwrap_or(false),
         setup_links: server.host.setup_links(),
-        surfaces,
+        surfaces: discovery["surfaces"]
+            .as_array()
+            .map_or(&[][..], Vec::as_slice),
     };
     for (method, template) in NAMESPACE_ROUTES {
         let mut path = target.path(template)?;
