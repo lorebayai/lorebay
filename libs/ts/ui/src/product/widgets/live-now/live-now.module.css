@@ -55,8 +55,7 @@
 
 .compactText {
   display: grid;
-  /* A rem basis moves the age below once large text leaves no room for the update. */
-  flex: 1 1 6rem;
+  flex: 1;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-3xs);
   min-inline-size: 0;
@@ -77,6 +76,10 @@
 }
 
 .compactUpdate {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-3xs) var(--space-xs);
   font: var(--type-body-md);
   font-weight: 500;
 }
@@ -84,10 +87,6 @@
 .age {
   flex: none;
   white-space: nowrap;
-}
-
-.compact > .age {
-  margin-inline-start: auto;
 }
 
 .run {
@@ -119,10 +118,6 @@
   color: var(--color-on-surface);
   font: var(--type-body-md);
   font-weight: 500;
-}
-
-.here {
-  margin-inline-start: auto;
 }
 
 .faces {

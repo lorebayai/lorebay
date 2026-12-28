@@ -704,6 +704,7 @@ function Identity({ actor, name }: { actor?: ChapterActor; name: string }) {
 function SummaryRows({ rows }: { rows: readonly SummaryRow[] }) {
   return (
     <Rows
+      inlineMarks
       rows={rows.map(({ id, title, note, open, actor, credit, status }) => ({
         id,
         note,
@@ -1009,7 +1010,7 @@ function WaitingOnPeople({
                       })}
                 </span>
               </span>
-              <span className={css.waitingAge}>
+              <span>
                 <bdi>{age}</bdi>
               </span>
             </>

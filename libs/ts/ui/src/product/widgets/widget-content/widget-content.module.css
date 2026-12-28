@@ -63,6 +63,11 @@ button.row:focus-visible {
   min-inline-size: min(100%, 7rem);
 }
 
+.rows[data-inline-marks] .row:has(> .rowMark) > .rowWords {
+  flex: 0 1 auto;
+  min-inline-size: 0;
+}
+
 .row:has(> .rowMark > svg:only-child) > .rowWords {
   flex-basis: 0;
   min-inline-size: 0;

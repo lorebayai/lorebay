@@ -284,13 +284,19 @@ export function Rows({
   rows,
   preview,
   tiles,
+  inlineMarks,
 }: {
   rows: readonly Row[];
   preview?: boolean;
   tiles?: boolean;
+  inlineMarks?: boolean;
 }) {
   return (
-    <ul className={css.rows} data-tiles={tiles || undefined}>
+    <ul
+      className={css.rows}
+      data-tiles={tiles || undefined}
+      data-inline-marks={inlineMarks || undefined}
+    >
       {rows.map(({ id, title, note, icon, mark, open, expanded }) => {
         const contents = (
           <>

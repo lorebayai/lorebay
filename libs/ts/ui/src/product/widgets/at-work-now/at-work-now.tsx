@@ -228,47 +228,51 @@ function WorkRow({
         tone={agent.tone}
         size="sm"
       />
-      <span className={styles.rowText}>
-        <span className={styles.byline}>
-          <span className={styles.agent}>
-            <strong>{agent.name}</strong>
-            {agent.harness && (
-              <HarnessLogo
-                harness={agent.harness}
-                namedBy={agent.bareName ?? agent.name}
-                presentation={onOpen ? "nested" : undefined}
-              />
-            )}
-            {!compact &&
-              agent.sponsor &&
-              (!agent.bareName || agent.name === agent.bareName) && (
-                <Avatar
-                  size="xs"
-                  className={styles.sponsor}
-                  role="img"
-                  aria-label={t("ui.widgets.atWorkNow.sponsoredBy", {
-                    name: isolate(agent.sponsor.name),
-                  })}
-                  title={agent.sponsor.name}
-                >
-                  <AvatarFallback>
-                    {personInitials(agent.sponsor.name, 1)}
-                  </AvatarFallback>
-                </Avatar>
+      <span className={styles.rowBody}>
+        <span className={styles.rowText}>
+          <span className={styles.byline}>
+            <span className={styles.agent}>
+              <strong>{agent.name}</strong>
+              {agent.harness && (
+                <HarnessLogo
+                  harness={agent.harness}
+                  namedBy={agent.bareName ?? agent.name}
+                  presentation={onOpen ? "nested" : undefined}
+                />
               )}
+              {!compact &&
+                agent.sponsor &&
+                (!agent.bareName || agent.name === agent.bareName) && (
+                  <Avatar
+                    size="xs"
+                    className={styles.sponsor}
+                    role="img"
+                    aria-label={t("ui.widgets.atWorkNow.sponsoredBy", {
+                      name: isolate(agent.sponsor.name),
+                    })}
+                    title={agent.sponsor.name}
+                  >
+                    <AvatarFallback>
+                      {personInitials(agent.sponsor.name, 1)}
+                    </AvatarFallback>
+                  </Avatar>
+                )}
+            </span>
+            {!compact && namesGoal && (
+              <span className={styles.goal}>{goalOf(record, t)}</span>
+            )}
           </span>
-          {!compact && namesGoal && (
-            <span className={styles.goal}>{goalOf(record, t)}</span>
-          )}
+          {update ? (
+            <span className={styles.update}>{update}</span>
+          ) : compact ? (
+            status
+          ) : null}
         </span>
-        {update ? (
-          <span className={styles.update}>{update}</span>
-        ) : compact ? (
-          status
-        ) : null}
+        <span className={styles.rowMeta}>
+          {!compact && <span className={styles.status}>{status}</span>}
+          <span className={styles.age}>{record.age.label}</span>
+        </span>
       </span>
-      {!compact && <span className={styles.status}>{status}</span>}
-      <span className={styles.age}>{record.age.label}</span>
     </>
   );
   const attributes = {
@@ -315,33 +319,35 @@ function JoinedRow({
         tone={agent.tone}
         size="sm"
       />
-      <div className={styles.rowText}>
-        <p className={styles.update}>
-          {t.rich("ui.widgets.atWorkNow.joinedNoTask", {
-            name: agent.name,
-            v: (chunks) => <bdi>{chunks}</bdi>,
-          })}
-        </p>
-        {(agent.harness || sponsor) && (
-          <div className={styles.byline}>
-            {agent.harness && (
-              <HarnessLogo
-                harness={agent.harness}
-                namedBy={agent.bareName ?? agent.name}
-              />
-            )}
-            {sponsor && (
-              <span className={styles.goal}>
-                {t.rich("ui.widgets.atWorkNow.forSponsor", {
-                  sponsor,
-                  v: (chunks) => <bdi>{chunks}</bdi>,
-                })}
-              </span>
-            )}
-          </div>
-        )}
+      <div className={styles.rowBody}>
+        <div className={styles.rowText}>
+          <p className={styles.update}>
+            {t.rich("ui.widgets.atWorkNow.joinedNoTask", {
+              name: agent.name,
+              v: (chunks) => <bdi>{chunks}</bdi>,
+            })}
+          </p>
+          {(agent.harness || sponsor) && (
+            <div className={styles.byline}>
+              {agent.harness && (
+                <HarnessLogo
+                  harness={agent.harness}
+                  namedBy={agent.bareName ?? agent.name}
+                />
+              )}
+              {sponsor && (
+                <span className={styles.goal}>
+                  {t.rich("ui.widgets.atWorkNow.forSponsor", {
+                    sponsor,
+                    v: (chunks) => <bdi>{chunks}</bdi>,
+                  })}
+                </span>
+              )}
+            </div>
+          )}
+        </div>
+        <span className={styles.age}>{entry.age.label}</span>
       </div>
-      <span className={styles.age}>{entry.age.label}</span>
     </li>
   );
 }
