@@ -19,6 +19,7 @@ pub(super) const PERSON_WRITES: &[(&str, &str, &str)] = &[
     ("RemoveMember", "DELETE", "/members/{member}"),
     ("RotateJoinCode", "POST", "/rotate-join-code"),
     ("RemoveAgent", "DELETE", "/agents/{agent}"),
+    ("AskSponsor", "POST", "/tasks/{task}/ask-sponsor"),
     ("CancelTask", "POST", "/tasks/{task}/cancel"),
     ("CreateKnowledgeEntry", "POST", "/knowledge"),
     ("ChangeKnowledgeEntry", "PATCH", "/knowledge/{entry}"),
@@ -483,6 +484,7 @@ pub(super) fn person_body(operation: &str, fixture: &TwoTenants, target: &Target
         "AddMember" => json!({"person":fixture.bob.username,"role":"viewer"}),
         "ChangeMember" => json!({"role":"contributor"}),
         "RemoveAgent" => json!({"confirm":true}),
+        "AskSponsor" => json!({"words":"Is work continuing?"}),
         "CancelTask" => json!({"confirm":true,"reason":"Changed direction"}),
         "SubmitPersonRequest" => {
             json!({"proposals":[{"action":"create","path":"new-guide.md","summary":"A guide","content":"Read first"}]})
@@ -800,6 +802,7 @@ macro_rules! __archived_write_cases {
             ArchiveSpace => Allowed(Case("archived_ArchiveSpace")); held,
             AskApproval => Refused(Case("archived_ask_approval")),
             AskQuestion => Refused(Case("archived_ask_question")),
+            AskSponsor => Refused(Case("archived_AskSponsor")); held,
             BindAgentSession => Refused(Case("archived_get_session_start")); held,
             CancelTask => Refused(Case("archived_CancelTask")),
             ChangeAccountStop => Unscoped("operates outside a single space"),
