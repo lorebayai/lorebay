@@ -2851,3 +2851,34 @@ async fn reversing_goal_change_restores_budget_together() {
     assert_eq!(saved["terms"]["budget"], original);
     server.stop().await;
 }
+
+#[tokio::test]
+async fn goal_change_preview_counts_draft_checks() {
+    let (server, person, agent) = setup().await;
+    let goal: Value = request(&server, &person, Method::POST, GOALS, input())
+        .await
+        .json()
+        .await
+        .unwrap();
+    post_finding(&server, &person, "G-1", "pass", "Release verified").await;
+    let proposed = call(&server, &agent, "propose_goal_change", json!({"goal_id":goal["id"],"version":1,"rationale":"Add export check","checks":[{"wording":{"parts":[{"quoted":"Export opens"}]}}]})).await;
+    let waiting = proposed["waiting"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["kind"] == "proposal")
+        .unwrap();
+    let key = waiting["request"]["key"].as_str().unwrap();
+    let detail = list_page(
+        &server,
+        &person,
+        &format!("/v1/namespaces/team/spaces/team/requests/{key}"),
+        &[],
+    )
+    .await;
+    let preview = &detail["words"]["proposals"][0]["goal"];
+    assert_eq!(preview["terms"]["checks"].as_array().unwrap().len(), 2);
+    assert_eq!(preview["terms"]["checks"][0]["state"], "passed");
+    assert_eq!(preview["checks_passed"], "Checks 1 of 2");
+    server.stop().await;
+}

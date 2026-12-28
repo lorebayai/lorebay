@@ -1132,6 +1132,10 @@ pub(super) async fn render_draft(
     )
     .await?;
     let checks = words::checks(&draft.identities, &draft.checks, &names, &board)?;
+    goal.checks_passed = checks_passed(
+        checks.iter().filter(|check| check.state == PASSED).count(),
+        checks.len(),
+    );
     goal.title = draft.terms.title.clone();
     goal.terms = words::terms(&draft.terms, checks, &names)?;
     Ok(goal)
