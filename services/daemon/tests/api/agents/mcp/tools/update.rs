@@ -90,10 +90,6 @@ async fn call_change_task_fails_when_arguments_are_invalid() {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "one access boundary scenario before and after explicit agent admission"
-)]
 async fn call_finish_task_fails_when_task_is_outside_writable_party() {
     let first = task_key(1);
     let second = task_key(2);
