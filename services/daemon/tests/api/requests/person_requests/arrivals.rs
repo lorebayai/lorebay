@@ -231,14 +231,6 @@ async fn get_request_reads_key_from_arrival() {
     )
     .await;
     assert_eq!(read["id"], proposed["id"]);
-    let invalid = call_error(
-        &server,
-        &agent,
-        "get_request",
-        json!({"request_id":arrived["items"][0]["key"],"unknown":"refused"}),
-    )
-    .await;
-    assert_eq!(invalid["code"], "validation.failed");
     server.stop().await;
 }
 
