@@ -52,7 +52,7 @@ pub(super) fn ask_approval(texts: &TextSettings) -> (ToolName, Tool) {
                 "name":{"type":"string"}, "about":{"type":["string","null"]}, "slug":{"type":"string"}, "agent_ok":{"type":"boolean"},
                 "agent_role":{"type":"string","enum":["contributor","viewer"]}, "visibility":{"type":"string","enum":["open","private"]},
                 "joining_role":{"type":"string","enum":["admin","contributor","viewer"]}, "adders":{"type":"string","enum":["leads","contributors"]},
-                "file":{"type":"string"}, "version":{"type":"integer"}, "reason":{"type":"string"},
+                "file":{"type":"string"}, "version":{"type":"integer"}, "reason":{"type":"string", "maxLength":texts.reason},
                 "agent":{"type":"string"}, "sign_in":{"type":"string"}, "person":{"type":"string"}, "member":{"type":"string"}, "sponsor":{"type":"string"},
                 "role":{"type":"string","enum":["owner","admin","contributor","viewer"]},
                 "goals":{"type":"object","properties":{},"additionalProperties":{"type":"string"}}, "requests":{"type":"string"}
