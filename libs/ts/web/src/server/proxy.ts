@@ -489,14 +489,19 @@ export function createProxy(
           ).catch(() => true));
         if (!accepted) refusal = "ended";
       }
-      if (refusal)
-        return new NextResponse(null, {
+      if (refusal) {
+        const response = new NextResponse(null, {
           status: 401,
           headers: {
             "Cache-Control": "private, no-store",
             [actionSessionHeader]: refusal,
           },
         });
+        if (verified)
+          for (const change of changes?.cookies ?? [])
+            response.cookies.set(change);
+        return response;
+      }
     }
     for (const change of changes?.cookies ?? []) {
       if (change.maxAge === 0) request.cookies.delete(change.name);
