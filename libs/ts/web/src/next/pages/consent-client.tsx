@@ -12,8 +12,8 @@ import {
   useSignOutRedirect,
 } from "../../shell/sign-out-signal";
 
+import { consentStopState } from "../../tables/consent";
 import {
-  consentStopState,
   ConsentView,
   type ConsentPostDestination,
   type ConsentRequest,

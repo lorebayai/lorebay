@@ -48,7 +48,7 @@ export class CliCodePage {
   async expectConfirmed(): Promise<void> {
     await expect(
       this.page.getByText(
-        /^The Lorebay CLI on .+ is signed in\. You can close this\.$/,
+        /^Confirmed for the Lorebay CLI on .+\. Go back to the Lorebay CLI\. You can close this\.$/,
       ),
     ).toBeVisible();
   }

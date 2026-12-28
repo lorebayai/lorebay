@@ -10,8 +10,8 @@ import { readReleasedSurfaces } from "../../server/discovery";
 import { gate, withEndedNotice } from "../../server/gate";
 import { endSessionOnRefusal } from "../../server/session";
 import { namespaceName } from "../../shell/namespace-name";
+import { consentStopState } from "../../tables/consent";
 import {
-  consentStopState,
   ConsentView,
   type ConsentRequest,
   type ConsentTool,

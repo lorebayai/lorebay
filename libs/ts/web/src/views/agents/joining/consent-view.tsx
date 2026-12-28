@@ -953,15 +953,6 @@ function Stopped({
   );
 }
 
-export function consentStopState(
-  code?: string,
-): "used" | "archived" | "lapsed" | undefined {
-  if (code === "sign_in.already_used") return "used";
-  if (code === "space.archived") return "archived";
-  if (code === "not_found.generic" || code === "space.join_code_invalid")
-    return "lapsed";
-}
-
 export function ConsentView(props: ConsentViewProps) {
   const t = useTranslations();
   switch (props.state) {
