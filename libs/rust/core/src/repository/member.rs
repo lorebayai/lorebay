@@ -1169,7 +1169,7 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
 
     pub async fn latest_agent_spaces(
         &self,
-        (tenant, sponsor, token_space): (Uuid, Uuid, Option<Uuid>),
+        (tenant, sponsor): (Uuid, Uuid),
         agent: Uuid,
         limit: u64,
     ) -> Result<Vec<space::Model>, DbErr> {
@@ -1185,7 +1185,7 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
             .filter(Column::AgentId.eq(agent))
             .filter(Column::State.eq("active"))
             .filter(Column::SpaceId.in_subquery(spaces))
-            .filter(Column::SpaceId.in_subquery(reader_spaces_within(sponsor, token_space)))
+            .filter(Column::SpaceId.in_subquery(reader_spaces_within(sponsor, self.token_space)))
             .order_by(
                 Func::coalesce([
                     Expr::col((Entity, Column::AdmittedAt)),

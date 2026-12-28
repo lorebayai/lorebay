@@ -376,8 +376,9 @@ async fn build_rename_prompt(
 ) -> Result<String, AgentPromptError> {
     let space = MemberRepository::builder()
         .connection(tx)
+        .token_space(token_space)
         .build()
-        .latest_agent_spaces((tenant, sponsor, token_space), input.agent_id, 1)
+        .latest_agent_spaces((tenant, sponsor), input.agent_id, 1)
         .await?
         .into_iter()
         .next();
