@@ -2174,13 +2174,15 @@ pub(super) async fn not_me_space(
     caller: &crate::Caller,
     space: &str,
 ) -> Result<super::space_access::AuthorizedSpace, PersonRequestError> {
-    use super::space_access::{WRITE_ROLES, check_space_membership};
-    let space = check_space_membership(write.access(), caller, space, WRITE_ROLES, false).await?;
+    use super::space_access::{WRITE_ROLES, check_space_membership, tenant_space};
+    let (space_row, _) = tenant_space(write.transaction(), caller, space).await?;
+    let id = space_row.id.to_string();
     MemberRepository::builder()
         .connection(write.transaction())
         .build()
-        .share_space(&space.space.id.to_string())
+        .share_space(&id)
         .await?;
+    let space = check_space_membership(write.access(), caller, &id, WRITE_ROLES, false).await?;
     crate::open_space(write, space.space.id, crate::SpaceEntry::Target(space.role)).await?;
     Ok(space)
 }

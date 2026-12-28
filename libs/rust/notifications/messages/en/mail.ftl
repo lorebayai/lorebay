@@ -561,6 +561,7 @@ notifications-relayed-decision =
         [decline_goal] decline
         [confirm_goal] confirmation
         [not_yet_goal] Not yet
+        [up_to_date_knowledge] mark
        *[other] decision
     }: { $words }{ $voided ->
         [true] { " " }(taken back)
@@ -586,6 +587,7 @@ notifications-relay-entry-decision =
         [decline_goal] decline
         [confirm_goal] confirmation
         [not_yet_goal] Not yet
+        [up_to_date_knowledge] mark
        *[other] decision
     } was recorded{ $voided ->
         [true] { " " }(taken back)

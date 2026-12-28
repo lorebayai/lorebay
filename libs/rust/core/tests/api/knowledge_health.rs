@@ -833,6 +833,11 @@ async fn assert_mark_not_me_flow(
             .review_date_passed
     };
     assert_eq!(overdue().await, 0);
+    let relayed = lorebay_core::list_relayed_decisions(state, agent, SPACE, page())
+        .await
+        .unwrap();
+    assert_eq!(relayed.items.len(), 1);
+    assert_eq!(relayed.items[0].mark, selector);
     assert!(matches!(
         not_me_mark_call(state, bob, entry_id, &selector, true).await,
         Err(lorebay_core::PersonRequestError::NotFound)
@@ -847,6 +852,38 @@ async fn assert_mark_not_me_flow(
         .unwrap();
     assert!(taken_back.request.is_none());
     assert_eq!(overdue().await, 1);
+    let relayed_after = lorebay_core::list_relayed_decisions(state, agent, SPACE, page())
+        .await
+        .unwrap();
+    assert!(relayed_after.items.is_empty());
+}
+
+#[tokio::test]
+async fn archived_space_read_records_no_read_row() {
+    with_sqlite(async |fixture, _| assert_archived_space_no_read(fixture).await).await;
+    with_postgres(assert_archived_space_no_read).await;
+}
+
+async fn assert_archived_space_no_read(fixture: &Fixture) {
+    fixture.space().await;
+    let entry = seed_entry(&fixture.state, &fixture.person, "old", "Body").await;
+    let space_id = uuid::Uuid::parse_str(entry.space.as_ref().unwrap().id.as_str()).unwrap();
+    let entry_id = uuid::Uuid::parse_str(&entry.id).unwrap();
+    backdate_entry_created_at(fixture, &entry.id, 95).await;
+    lorebay_core::archive_space(&fixture.state, &fixture.person, SPACE, true)
+        .await
+        .unwrap();
+    record_knowledge_reads(&fixture.state, &fixture.person, space_id, &[entry_id]).await;
+    lorebay_core::restore_space(&fixture.state, &fixture.person, SPACE)
+        .await
+        .unwrap();
+    let report = health(
+        &fixture.state,
+        &fixture.person,
+        KnowledgeHealthFilters::new(Some("unused".to_owned()), None).unwrap(),
+    )
+    .await;
+    assert_eq!(report.counts.unused, Some(1));
 }
 
 #[tokio::test]

@@ -27,7 +27,11 @@ pub enum KnowledgeError {
     #[error("{}", self.message().english())]
     InvalidHealthFolder,
     #[error("{}", self.message().english())]
-    InvalidInput(Message),
+    InvalidInput {
+        field: &'static str,
+        code: &'static str,
+        detail: Message,
+    },
     #[error("{}", self.message().english())]
     InvalidMarkBatch { limit: u64 },
     #[error("{}", self.message().english())]
@@ -76,7 +80,7 @@ impl KnowledgeError {
             Self::InvalidHealthFolder => {
                 message!(messages, "request-invalid-query-knowledge-health-folder")
             }
-            Self::InvalidInput(msg) => msg.clone(),
+            Self::InvalidInput { detail, .. } => detail.clone(),
             Self::InvalidMarkBatch { limit } => message!(
                 messages,
                 "knowledge-invalid-mark-batch",
@@ -129,7 +133,7 @@ impl KnowledgeError {
             | Self::InvalidHealthFlag
             | Self::InvalidHealthFolder
             | Self::InvalidPageSize(_) => "request.invalid_query",
-            Self::InvalidInput(_)
+            Self::InvalidInput { .. }
             | Self::InvalidMarkBatch { .. }
             | Self::InvalidMarkVersionConflict
             | Self::InvalidReviewDate => "validation.failed",

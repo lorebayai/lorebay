@@ -216,16 +216,33 @@ pub(super) async fn person_requests(
     caller: &Caller,
     arguments: &Arguments,
 ) -> Result<Value, ToolError> {
-    page_response(
-        list_request_reads(
-            state,
-            caller,
-            &arguments.space_id()?,
-            arguments.page()?,
-            arguments.person_request_filters()?,
-        )
-        .await?,
-    )
+    let view = arguments.optional_string("view");
+    match view.as_deref() {
+        None | Some("requests") => page_response(
+            list_request_reads(
+                state,
+                caller,
+                &arguments.space_id()?,
+                arguments.page()?,
+                arguments.person_request_filters()?,
+            )
+            .await?,
+        ),
+        Some("relayed") => page_response(
+            lorebay_core::list_relayed_decisions(
+                state,
+                caller,
+                &arguments.space_id()?,
+                arguments.page()?,
+            )
+            .await?,
+        ),
+        Some(_) => Err(ToolError::validation_field(
+            "view",
+            "invalid",
+            "`view` must be `requests` or `relayed`.",
+        )),
+    }
 }
 
 pub(super) async fn person_request(

@@ -739,7 +739,7 @@ impl From<KnowledgeError> for ApiProblem {
             KnowledgeError::InvalidFilter => Self::invalid("keyword", "invalid", detail),
             KnowledgeError::InvalidHealthFlag => Self::invalid("flag", "invalid", detail),
             KnowledgeError::InvalidHealthFolder => Self::invalid("folder", "invalid", detail),
-            KnowledgeError::InvalidInput(_) => Self::invalid("quote", "invalid", detail),
+            KnowledgeError::InvalidInput { field, code, .. } => Self::invalid(field, code, detail),
             KnowledgeError::InvalidMarkBatch { .. }
             | KnowledgeError::InvalidMarkVersionConflict => {
                 Self::invalid("entries", "invalid", detail)

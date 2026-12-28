@@ -38,6 +38,17 @@ pub(super) const PERSON_WRITES: &[(&str, &str, &str)] = &[
         "POST",
         "/knowledge/{entry}/review-date",
     ),
+    ("RuleKnowledge", "POST", "/knowledge/{entry}/rule"),
+    (
+        "ApprovePersonRequest",
+        "POST",
+        "/knowledge/proposals/{proposal}/approve",
+    ),
+    (
+        "RejectPersonRequest",
+        "POST",
+        "/knowledge/proposals/{proposal}/decline",
+    ),
     ("NotMeKnowledge", "POST", "/knowledge/{entry}/not-me"),
     ("UpToDateKnowledge", "POST", "/knowledge/{entry}/up-to-date"),
     (

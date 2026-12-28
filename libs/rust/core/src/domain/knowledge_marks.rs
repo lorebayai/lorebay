@@ -3,7 +3,7 @@ use std::slice::from_ref;
 
 use chrono::{DateTime, NaiveDate, Utc};
 use lorebay_messages::{Value, message};
-use lorebay_types::Reference;
+use lorebay_types::{Reference, SortKey};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{DatabaseTransaction, IntoActiveModel, Set};
 use serde::Serialize;
@@ -15,14 +15,15 @@ use super::agent_names::agent_names;
 use super::id::primary_key;
 use super::key::{ItemRef, KeyKind, format_key};
 use super::knowledge::{
-    SpaceWriteLock, knowledge_mark_write_space, knowledge_write_entry, latest, named_entries_bulk,
-    named_entry, readable_entries,
+    SpaceWriteLock, display_name_or_derived, knowledge_mark_write_space, knowledge_write_entry,
+    latest, named_entries_bulk, named_entry, readable_entries,
 };
 use super::knowledge_flags::{KnowledgeFlagCode, review_passed};
 use super::knowledge_link_index::RefMatch;
 use super::knowledge_provenance::{
     KnowledgeMarkRelayAgent, KnowledgeMarkSummary, ProvenanceSource, VersionParty, version_parties,
 };
+use super::pagination::{Page, PageOptions, cursor_binding, decode_keyset, encode_keyset};
 use super::people::people_names;
 use super::person_request_list::own_party_approval_mark;
 use super::request_decide::live_database_now;
@@ -30,7 +31,7 @@ use super::request_not_me::{
     DecisionTarget, NotMe, NotMeRead, not_me_mark_entry, read_not_me_states,
 };
 use super::request_relays::{RelayAct, RelayContext, RelayTarget, relay_gate, relay_words};
-use super::space_access::{SpaceAccessError, SpaceRole, WRITE_ROLES, check_space};
+use super::space_access::{READ_ROLES, SpaceAccessError, SpaceRole, WRITE_ROLES, check_space};
 use super::stored::{require_stored_id, stored_id, stored_time, wire_time};
 use super::{
     KnowledgeEntry, KnowledgeError, KnowledgeInputError, KnowledgeTarget, PersonRequestError,
@@ -619,20 +620,23 @@ async fn validate_mark_relay(
     }
     let Some(first) = readable.first() else {
         if !caller.is_agent() && quote.is_some() {
-            return Err(KnowledgeError::InvalidInput(message!(
-                messages,
-                "core-validation-failed-quote-agent-only"
-            )));
+            return Err(KnowledgeError::InvalidInput {
+                field: "quote",
+                code: "invalid",
+                detail: message!(messages, "core-validation-failed-quote-agent-only"),
+            });
         }
         return Ok(None);
     };
     let target = RelayTarget::Mark(first);
+    let quote_missing = quote.as_deref().is_none_or(|raw| raw.trim().is_empty());
     let sign_in = relay_gate(write, caller, target, (quote.is_some(), RelayAct::UpToDate))
         .await
-        .map_err(map_relay_error)?;
+        .map_err(|error| map_relay_error(error, "invalid"))?;
+    let quote_code = if quote_missing { "required" } else { "invalid" };
     relay_words(write, caller, target, (sign_in, quote, RelayAct::UpToDate))
         .await
-        .map_err(map_relay_error)
+        .map_err(|error| map_relay_error(error, quote_code))
 }
 
 async fn mark_actor_names(
@@ -651,7 +655,7 @@ async fn mark_actor_names(
     Ok((person_name, agent_name))
 }
 
-fn map_relay_error(error: PersonRequestError) -> KnowledgeError {
+fn map_relay_error(error: PersonRequestError, fallback_code: &'static str) -> KnowledgeError {
     match error {
         PersonRequestError::Access(error) => KnowledgeError::Access(error),
         PersonRequestError::Caller(error) => KnowledgeError::Caller(error),
@@ -659,12 +663,22 @@ fn map_relay_error(error: PersonRequestError) -> KnowledgeError {
         PersonRequestError::Knowledge(error) => error,
         PersonRequestError::NotFound => KnowledgeError::NotFound,
         PersonRequestError::RelayNotAllowed(message) => KnowledgeError::RelayNotAllowed(message),
-        PersonRequestError::Problem(problem) => {
-            KnowledgeError::InvalidInput(problem.detail.clone())
-        }
-        PersonRequestError::Validation { detail, .. } => KnowledgeError::InvalidInput(detail),
-        error @ PersonRequestError::TooManyCharacters { .. } => {
-            KnowledgeError::InvalidInput(error.message())
+        PersonRequestError::Problem(problem) => KnowledgeError::InvalidInput {
+            field: "quote",
+            code: fallback_code,
+            detail: problem.detail.clone(),
+        },
+        PersonRequestError::Validation { field, detail } => KnowledgeError::InvalidInput {
+            field,
+            code: fallback_code,
+            detail,
+        },
+        error @ PersonRequestError::TooManyCharacters { field, .. } => {
+            KnowledgeError::InvalidInput {
+                field,
+                code: "invalid",
+                detail: error.message(),
+            }
         }
         other => KnowledgeError::Internal(anyhow::anyhow!(other)),
     }
@@ -996,13 +1010,13 @@ async fn record_relayed_marks(
                     RelayTarget::Mark(&item.entry),
                     (None, item.mark.id, RelayAct::UpToDate, None, None),
                 )
-                .map_err(map_relay_error)?,
+                .map_err(|error| map_relay_error(error, "invalid"))?,
         );
     }
     relay_ctx
         .record_many(write, relay_models)
         .await
-        .map_err(map_relay_error)
+        .map_err(|error| map_relay_error(error, "invalid"))
 }
 
 fn record_mark_metadata(
@@ -1269,7 +1283,7 @@ async fn load_replay_data(
         (&repo, tx, state.settings(), caller),
         (tenant_id, space_id),
         &readable,
-        &entry_ids,
+        (&entry_ids, &rows),
     )
     .await?;
     let entries_by_id = readable.into_iter().map(|row| (row.id, row)).collect();
@@ -1325,7 +1339,7 @@ async fn load_current_versions_and_summaries(
     ),
     (tenant_id, space_id): (Uuid, Uuid),
     readable: &[entry::Model],
-    entry_ids: &[Uuid],
+    (entry_ids, rows): (&[Uuid], &[outcome::Model]),
 ) -> Result<
     (
         HashMap<(Uuid, i64), version::Model>,
@@ -1365,7 +1379,7 @@ async fn load_current_versions_and_summaries(
             tx,
             (tenant_id, caller, settings),
             readable,
-            &marks_by_entry,
+            (&marks_by_entry, rows),
             &mut summaries,
         )
         .await?;
@@ -1611,18 +1625,18 @@ async fn attach_replay_mark_not_me(
     tx: &DatabaseTransaction,
     (tenant_id, caller, settings): (Uuid, &Caller, &LibrarySettings),
     readable: &[entry::Model],
-    marks_by_entry: &HashMap<Uuid, Vec<&mark::Model>>,
+    (marks_by_entry, rows): (&HashMap<Uuid, Vec<&mark::Model>>, &[outcome::Model]),
     summaries: &mut HashMap<(Uuid, i64), KnowledgeMarkSummary>,
 ) -> anyhow::Result<()> {
     let (Some(person_id), Some(agent_id)) = (stored_id(&caller.person_id), caller.agent_id())
     else {
         return Ok(());
     };
-    let mark_ids: Vec<Uuid> = marks_by_entry
-        .values()
-        .flatten()
-        .map(|row| row.id)
+    let outcome_marks: HashMap<Uuid, Uuid> = rows
+        .iter()
+        .filter_map(|row| Some((row.entry_id?, row.mark_id?)))
         .collect();
+    let mark_ids: Vec<Uuid> = outcome_marks.values().copied().collect();
     let relays = load_mark_relay_map(tx, tenant_id, &mark_ids).await?;
     for entry in readable {
         let Some(version) = entry.latest_version else {
@@ -1631,14 +1645,17 @@ async fn attach_replay_mark_not_me(
         let Some(summary) = summaries.get_mut(&(entry.id, version)) else {
             continue;
         };
-        let Some(latest) = marks_by_entry.get(&entry.id).and_then(|rows| {
+        let Some(&outcome_mark_id) = outcome_marks.get(&entry.id) else {
+            continue;
+        };
+        let latest_id = marks_by_entry.get(&entry.id).and_then(|rows| {
             rows.iter()
                 .filter(|item| item.version == version)
                 .max_by_key(|item| (item.created_at, item.id))
-        }) else {
-            continue;
-        };
-        if let Some(relay) = relays.get(&latest.id)
+                .map(|item| item.id)
+        });
+        if latest_id == Some(outcome_mark_id)
+            && let Some(relay) = relays.get(&outcome_mark_id)
             && relay.person_id == person_id
             && relay.agent_id == agent_id
             && relay.voided_at.is_none()
@@ -1647,6 +1664,172 @@ async fn attach_replay_mark_not_me(
         }
     }
     Ok(())
+}
+
+/// Entry metadata returned alongside a standing relayed Knowledge mark decision.
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct RelayedDecisionEntry {
+    pub id: String,
+    pub key: String,
+    pub path: String,
+    pub name: String,
+}
+
+/// One standing relayed Knowledge mark decision visible to the recording person's own agent.
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct RelayedDecisionItem {
+    pub operation: String,
+    pub mark: String,
+    pub entry: RelayedDecisionEntry,
+    pub version: i64,
+    pub at: i64,
+    pub relayed_by: KnowledgeMarkRelayAgent,
+}
+
+/// Lists standing relayed Knowledge mark decisions recorded for `caller`'s person in `space`.
+pub async fn list_relayed_decisions(
+    state: &LibraryState,
+    caller: &Caller,
+    space: &str,
+    options: PageOptions,
+) -> Result<Page<RelayedDecisionItem>, KnowledgeError> {
+    state
+        .run_read(
+            caller,
+            "list_requests",
+            CallTarget::Space(space),
+            async |handle| {
+                let space_access =
+                    check_space(OperationAccess::Read(handle), caller, space, READ_ROLES).await?;
+                let (tenant_id, space_id) = (space_access.space.tenant_id, space_access.space.id);
+                let person_id = require_stored_id(&caller.person_id)?;
+                let binding = cursor_binding("relayed_decisions", 1, caller);
+                let after = match decode_keyset(
+                    &binding,
+                    options.cursor.as_deref(),
+                    KnowledgeError::InvalidCursor,
+                )? {
+                    Some(pos) => match pos.sort_key {
+                        SortKey::Text(key) => Some(key),
+                        _ => return Err(KnowledgeError::InvalidCursor),
+                    },
+                    None => None,
+                };
+                let rows = load_relayed_decision_rows(
+                    (state, caller),
+                    handle.transaction(),
+                    (tenant_id, space_id, person_id),
+                )
+                .await?;
+                let filtered: Vec<_> = rows
+                    .into_iter()
+                    .filter(|(key, _, _)| after.as_deref().is_none_or(|cur| key.as_str() > cur))
+                    .collect();
+                let limit = usize::try_from(options.page_size).unwrap_or(usize::MAX);
+                let has_more = filtered.len() > limit;
+                let page_rows: Vec<_> = filtered.into_iter().take(limit).collect();
+                let next_cursor = has_more
+                    .then(|| {
+                        page_rows.last().map(|(key, id, _)| {
+                            encode_keyset(&binding, SortKey::Text(key.clone()), *id)
+                        })
+                    })
+                    .flatten();
+                Ok(Page {
+                    items: page_rows.into_iter().map(|(_, _, item)| item).collect(),
+                    next_cursor,
+                })
+            },
+        )
+        .await
+}
+
+async fn load_relayed_decision_rows(
+    (state, caller): (&LibraryState, &Caller),
+    tx: &DatabaseTransaction,
+    (tenant_id, space_id, person_id): (Uuid, Uuid, Uuid),
+) -> Result<Vec<(String, Uuid, RelayedDecisionItem)>, KnowledgeError> {
+    let relays = RequestRelayRepository::builder()
+        .connection(tx)
+        .build()
+        .standing_marks_for_person((tenant_id, space_id, person_id))
+        .await?;
+    if relays.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mark_ids: Vec<Uuid> = relays.iter().map(|row| row.id).collect();
+    let marks: HashMap<Uuid, mark::Model> = KnowledgeMarkRepository::builder()
+        .connection(tx)
+        .build()
+        .by_ids(tenant_id, &mark_ids)
+        .await?
+        .into_iter()
+        .map(|row| (row.id, row))
+        .collect();
+    let entry_ids: Vec<Uuid> = marks
+        .values()
+        .map(|row| row.knowledge_id)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let entries: HashMap<Uuid, entry::Model> =
+        load_readable_space_entries((state, caller), tx, (tenant_id, space_id), &entry_ids)
+            .await?
+            .into_iter()
+            .filter(|row| row.deleted_at.is_none())
+            .map(|row| (row.id, row))
+            .collect();
+    let agents = agent_names(tx, &[space_id]).await?;
+    Ok(relays
+        .into_iter()
+        .filter_map(|relay| build_relayed_item(relay, &marks, &entries, &agents))
+        .collect())
+}
+
+fn build_relayed_item(
+    relay: relay::Model,
+    marks: &HashMap<Uuid, mark::Model>,
+    entries: &HashMap<Uuid, entry::Model>,
+    agents: &HashMap<Uuid, String>,
+) -> Option<(String, Uuid, RelayedDecisionItem)> {
+    let mark = marks.get(&relay.id)?;
+    let entry = entries.get(&mark.knowledge_id)?;
+    let key = format!(
+        "{:020}:{:032x}",
+        i64::MAX - relay.created_at.timestamp_micros(),
+        u128::MAX - relay.id.as_u128(),
+    );
+    let name = agents.get(&relay.agent_id).cloned().unwrap_or_default();
+    Some((
+        key,
+        relay.id,
+        RelayedDecisionItem::builder()
+            .operation("up_to_date_knowledge")
+            .mark(relay.id.to_string())
+            .entry(
+                RelayedDecisionEntry::builder()
+                    .id(entry.id.to_string())
+                    .key(format_key(KeyKind::Knowledge, entry.number))
+                    .path(entry.path.clone())
+                    .name(display_name_or_derived(
+                        &entry.path,
+                        entry.display_name.as_deref(),
+                        entry.derived_display_name.as_deref(),
+                    ))
+                    .build(),
+            )
+            .version(mark.version)
+            .at(wire_time(relay.created_at))
+            .relayed_by(
+                KnowledgeMarkRelayAgent::builder()
+                    .id(relay.agent_id.to_string())
+                    .name(name)
+                    .build(),
+            )
+            .build(),
+    ))
 }
 
 pub(super) fn entry_mark_parties_map(

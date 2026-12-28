@@ -719,17 +719,23 @@ pub(crate) async fn read<S: WebApiState>(
         query,
         ReadMode {
             language,
-            record_read: true,
+            recording: ReadRecording::Record,
         },
     )
     .await
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ReadRecording {
+    Record,
+    Skip,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct ReadMode {
     language: RequestLanguage,
-    record_read: bool,
+    recording: ReadRecording,
 }
 
 async fn read_entry_with_mode<S: WebApiState>(
@@ -741,7 +747,7 @@ async fn read_entry_with_mode<S: WebApiState>(
 ) -> Result<(HeaderMap, Json<KnowledgeEntryResponse>), ApiProblem> {
     let ReadMode {
         language,
-        record_read,
+        recording,
     } = mode;
     let target = path.target()?;
     let mut entry = match query.r {
@@ -750,7 +756,7 @@ async fn read_entry_with_mode<S: WebApiState>(
         }
         None => read_knowledge_entry(state.library(), &caller, &path.space, target).await?,
     };
-    if record_read
+    if recording == ReadRecording::Record
         && matches!(
             entry.state,
             KnowledgeEntryState::InForce | KnowledgeEntryState::ChangeWaiting
@@ -1470,7 +1476,11 @@ async fn dispatch_entry<S: WebApiState>(
     };
     let mode = ReadMode {
         language,
-        record_read: method == Method::GET,
+        recording: if method == Method::GET {
+            ReadRecording::Record
+        } else {
+            ReadRecording::Skip
+        },
     };
     execute_operation(state, caller, (path, action), (prepared, key), mode).await
 }
@@ -1496,7 +1506,7 @@ async fn execute_up_to_date<S: WebApiState>(
     };
     let mode = ReadMode {
         language,
-        record_read: false,
+        recording: ReadRecording::Skip,
     };
     execute_operation(
         state,

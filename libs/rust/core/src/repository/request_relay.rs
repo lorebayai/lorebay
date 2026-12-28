@@ -112,6 +112,23 @@ impl<C: ConnectionTrait> RequestRelayRepository<'_, C> {
         Ok(rows)
     }
 
+    /// Lists standing relayed Knowledge mark decisions recorded for `person` in `space`.
+    pub async fn standing_marks_for_person(
+        &self,
+        (tenant, space, person): (Uuid, Uuid, Uuid),
+    ) -> Result<Vec<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::SpaceId.eq(space))
+            .filter(Column::PersonId.eq(person))
+            .filter(Column::Operation.eq("up_to_date_knowledge"))
+            .filter(Column::VoidedAt.is_null())
+            .order_by_desc(Column::CreatedAt)
+            .order_by_desc(Column::Id)
+            .all(self.connection)
+            .await
+    }
+
     pub async fn voided_for_requests(
         &self,
         tenant: Uuid,

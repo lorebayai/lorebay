@@ -170,6 +170,8 @@ async fn relay_events(
     Ok(out)
 }
 
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 struct RelayErasedTargets<'a> {
     requests: &'a [request::Model],
     proposals: &'a [proposal::Model],
@@ -207,13 +209,13 @@ async fn relay_targets(
         load_goals(tx, tenant, &goal_ids).await?,
     )
     .await?;
-    let erased_targets = RelayErasedTargets {
-        requests: &requests,
-        proposals: &proposals,
-        entries: &entries,
-        task_ids: &task_ids,
-        goal_ids: &goal_ids,
-    };
+    let erased_targets = RelayErasedTargets::builder()
+        .requests(requests.as_slice())
+        .proposals(proposals.as_slice())
+        .entries(entries.as_slice())
+        .task_ids(task_ids.as_slice())
+        .goal_ids(goal_ids.as_slice())
+        .build();
     let erased = relay_erased_ids(tx, (caller, policy), erased_targets).await?;
     let namespace = namespace_slugs_in(tx, &[tenant])
         .await?
