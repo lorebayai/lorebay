@@ -464,7 +464,7 @@ async fn assert_removal_notices(fixture: &Fixture) -> anyhow::Result<()> {
             .all(|event| event.actor.as_ref().unwrap().person_id.to_string() == remover.person_id)
     );
     assert_removed_request_reason(fixture, &batch[0].person_request.details.id, &key).await?;
-    assert_removal_arrival(fixture, &batch[0].person_request.details.id, &key, false).await?;
+    assert_removal_arrival(fixture, &batch[0].person_request.details.id, &key, true).await?;
     assert_sponsor_removal_arrival(fixture, &task).await?;
     Ok(())
 }
@@ -473,7 +473,7 @@ async fn assert_removal_arrival(
     fixture: &Fixture,
     request_id: &str,
     entry_key: &str,
-    has_pending_sibling: bool,
+    multi_proposal: bool,
 ) -> anyhow::Result<()> {
     let items = list_arrivals(&fixture.state, &fixture.agent, None)
         .await?
@@ -487,7 +487,7 @@ async fn assert_removal_arrival(
     assert!(words.contains("removed"), "{words}");
     assert_eq!(
         words.starts_with("Proposal for entry "),
-        has_pending_sibling,
+        multi_proposal,
         "{words}"
     );
     Ok(())
@@ -529,14 +529,43 @@ async fn assert_sponsor_removal_arrival(
         true,
     )
     .await?;
-    let still_open = read_person_request(
-        &fixture.state,
-        &fixture.person,
-        SPACE,
-        &batch[0].person_request.details.id,
-    )
-    .await?;
-    assert_eq!(still_open.details.status, PersonRequestStatus::Pending);
+    assert_both_stale_arrivals(fixture, &batch[0].person_request.details.id, &first.key).await
+}
+
+async fn assert_both_stale_arrivals(
+    fixture: &Fixture,
+    request_id: &str,
+    keep_key: &str,
+) -> anyhow::Result<()> {
+    let removal =
+        VersionedKnowledgeTarget::new(KnowledgeTarget::from_reference(keep_key.to_owned())?, 1)?;
+    fixture
+        .state
+        .run_write(async |write| {
+            delete_knowledge_entry(write, &fixture.person, SPACE, removal).await
+        })
+        .await?;
+    let items = list_arrivals(&fixture.state, &fixture.agent, None)
+        .await?
+        .items;
+    let arrivals: Vec<_> = items
+        .iter()
+        .filter(|item| item.kind == "answer" && item.request_id.as_deref() == Some(request_id))
+        .collect();
+    assert_eq!(arrivals.len(), 2);
+    for arrival in arrivals {
+        assert!(
+            arrival
+                .words
+                .as_deref()
+                .unwrap_or_default()
+                .starts_with("Proposal for entry "),
+            "{:?}",
+            arrival.words
+        );
+    }
+    let closed = read_person_request(&fixture.state, &fixture.person, SPACE, request_id).await?;
+    assert_eq!(closed.details.status, PersonRequestStatus::Stale);
     Ok(())
 }
 

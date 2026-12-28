@@ -643,7 +643,8 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
                 .add(
                     Condition::all()
                         .add(Expr::expr(status.clone()).eq("pending"))
-                        .add(self.waiting(effective_waits_on(self.now, &picks))),
+                        .add(self.waiting(effective_waits_on(self.now, &picks)))
+                        .add(self.has_current_knowledge_child(&picks)),
                 )
                 .add(
                     Condition::all()

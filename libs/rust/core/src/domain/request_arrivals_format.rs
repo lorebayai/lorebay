@@ -955,10 +955,7 @@ fn stale_knowledge_words(
         || item.knowledge_id.to_string(),
         |key| format!("{key} ({})", item.knowledge_id),
     );
-    let has_pending_sibling = list
-        .iter()
-        .any(|proposal| proposal.id != item.id && proposal.status == "pending");
-    if has_pending_sibling {
+    if list.len() > 1 {
         return Some(format!(
             "Proposal for entry {entry_ref} in {label} ({}) ended by {decider} at {time}: the entry was removed",
             request.id
@@ -1350,7 +1347,8 @@ mod tests {
         let pursuits = HashMap::from([(pursuit.id, pursuit)]);
         let goals = HashMap::from([(goal.id, goal)]);
         let (names, tasks, plans, flips, requests) = Default::default();
-        let (assignments, proposals, duplicates, relays, verdicts) = Default::default();
+        let (assignments, proposals, stale_entries, duplicates, relays, verdicts) =
+            Default::default();
         let (headlines, agents, plan_agents) = Default::default();
         let lookups = ArrivalLookups {
             settings: &settings,
@@ -1364,6 +1362,7 @@ mod tests {
             requests: &requests,
             assignments: &assignments,
             proposals: &proposals,
+            stale_entries: &stale_entries,
             duplicates: &duplicates,
             relays: &relays,
             verdicts: &verdicts,
