@@ -209,7 +209,7 @@ type AcceptedAction = {
   row: string;
   /** The decline reason this send carries. */
   reason?: string;
-  run: () => void | Promise<void | boolean>;
+  run: (() => void | Promise<void>) | (() => Promise<boolean>);
   done?: (ok: boolean) => void;
 };
 
@@ -976,7 +976,7 @@ function InboxContent(projection: InboxViewProps) {
     const reason =
       words &&
       words.text.trim() === details?.reasonText?.trim() &&
-      words.selectedId === (details?.reasonChoice ?? null)
+      words.selectedId === (details.reasonChoice ?? null)
         ? draftKey
         : undefined;
     const sent = reason
