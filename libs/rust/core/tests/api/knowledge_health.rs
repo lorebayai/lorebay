@@ -471,3 +471,22 @@ async fn assert_partly_done_replay(
     ));
     assert_eq!(changed_count(fixture).await, Some(1));
 }
+
+#[tokio::test]
+async fn knowledge_health_refuses_member_agent() {
+    with_postgres(assert_member_agent_refused).await;
+    with_sqlite(async |fixture, _| assert_member_agent_refused(fixture).await).await;
+}
+
+async fn assert_member_agent_refused(fixture: &Fixture) {
+    fixture.space().await;
+    let refused = read_knowledge_health(
+        &fixture.state,
+        &fixture.agent,
+        SPACE,
+        KnowledgeHealthFilters::default(),
+        page(),
+    )
+    .await;
+    assert!(matches!(refused, Err(KnowledgeError::Caller(_))));
+}

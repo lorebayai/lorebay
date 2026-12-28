@@ -1,3 +1,5 @@
+use super::helpers::{Gates, RefuseRead};
+use lorebay_core::read_space;
 use lorebay_core::{
     ActorChannel, AgentIdentity, Caller, KnowledgeTarget, NewKnowledgeEntry, NewSpace,
     PersonRequestContent, PersonRequestRejection, PersonRequestSource, RemovalConfirmation,
@@ -8,6 +10,7 @@ use lorebay_core::{
 };
 use sea_orm::ConnectionTrait;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
+use std::sync::Arc;
 use uuid::Uuid;
 
 use super::helpers::{
@@ -391,4 +394,39 @@ async fn stored_names(fixture: &Fixture, kind: &str) -> Vec<String> {
     rows.iter()
         .map(|row| row.try_get("", "name").unwrap())
         .collect()
+}
+
+#[tokio::test]
+async fn search_records_omits_a_task_denied_by_host_policy() {
+    both(async |fixture| {
+        fixture.space().await;
+        let space = read_space(&fixture.state, &fixture.person, SPACE)
+            .await
+            .unwrap();
+        fixture.task("Refunds").await;
+        let query = SearchQuery::builder().q("refunds").build();
+        let visible = search_records(&fixture.state, &fixture.person, &query)
+            .await
+            .unwrap();
+        assert!(visible.groups.iter().any(|group| !group.items.is_empty()));
+        let state = fixture.state_with(Gates {
+            caller_policy: Some(Arc::new(RefuseRead {
+                operation: "get_task",
+                space_id: Some(space.id),
+            })),
+            ..Gates::default()
+        });
+
+        let denied = search_records(&state, &fixture.person, &query)
+            .await
+            .unwrap();
+
+        assert!(
+            denied
+                .groups
+                .iter()
+                .all(|group| group.items.is_empty() && !group.more)
+        );
+    })
+    .await;
 }

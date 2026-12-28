@@ -1,3 +1,5 @@
+use crate::helpers::target;
+use lorebay_core::{NewCheckpoint, add_checkpoint};
 use std::sync::Arc;
 
 use lorebay_core::{
@@ -510,6 +512,37 @@ async fn spend_bounds_give_the_prompt_only_to_the_sponsor() {
                 assert_eq!(spend.figures[0].by.name, "sam's Quill");
             }
         }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn checkpoint_spend_updates_goal_total_before_task_finishes() {
+    databases(async |f| {
+        let state = setup(f, 400.0).await;
+        let task = start(&state, &f.agent, SPACE, "Draft launch", Some("G-1")).await;
+        let checkpoint = NewCheckpoint {
+            headline: "Draft ready".to_owned().try_into().unwrap(),
+            body: None,
+            steps: None,
+            result: None,
+            spend: Some(report(12.0, "usd")),
+        };
+
+        state
+            .run_write(async |w| add_checkpoint(w, &f.agent, target(&task), checkpoint).await)
+            .await
+            .unwrap();
+
+        assert_eq!(
+            read(&state, &f.person, "G-1")
+                .await
+                .spend
+                .total
+                .unwrap()
+                .amount,
+            12.0
+        );
     })
     .await;
 }

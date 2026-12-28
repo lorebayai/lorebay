@@ -1,3 +1,7 @@
+use lorebay_core::{
+    AgentMembershipEffect, AgentSpace, CallOperation, preview_sponsored_agent_departure,
+    resolve_agent_space,
+};
 use std::slice::from_ref;
 
 use anyhow::{Context, Result};
@@ -777,4 +781,108 @@ async fn removed_agent_join_requests_refuse_access() {
             .unwrap();
     })
     .await;
+}
+
+#[tokio::test]
+async fn removing_pending_return_keeps_renamed_space_unnamed() {
+    super::with_postgres(async |fixture| assert_removed_return(fixture).await.unwrap()).await;
+    super::with_sqlite(async |fixture, _| assert_removed_return(fixture).await.unwrap()).await;
+}
+
+async fn assert_removed_return(fixture: &Fixture) -> Result<()> {
+    fixture.space().await;
+    let (state, owner, agent) = (&fixture.state, &fixture.person, &fixture.agent);
+    let space = read_space(state, owner, SPACE).await?;
+    let space = rename_after_removing_agent(fixture, &space.id, "Renamed team").await?;
+    let transaction = fixture.database.begin().await?;
+    let code = agent_join_code(&transaction, &agent.tenant_id, &space.id).await?;
+    transaction.commit().await?;
+    let returning = return_with_code(fixture, &space.id, &code).await?;
+    assert_eq!(returning.state, "pending");
+
+    remove_agent(state, owner, &space.id, agent.agent()?, true).await?;
+    let notice = lorebay_core::read_departure_notice(state, agent)
+        .await?
+        .context("expected a departure notice")?;
+    assert_eq!(notice.code, "agent.disconnected");
+    assert!(!notice.sentence.contains(&space.name));
+    Ok(())
+}
+
+#[tokio::test]
+async fn pending_return_omits_renamed_space_for_agent() {
+    super::with_postgres(async |fixture| assert_pending_return(fixture).await.unwrap()).await;
+    super::with_sqlite(async |fixture, _| assert_pending_return(fixture).await.unwrap()).await;
+}
+
+async fn assert_pending_return(fixture: &Fixture) -> Result<()> {
+    let (space, other) = removed_agent_with_other_space(fixture).await?;
+    let (state, agent) = (&fixture.state, &fixture.agent);
+    let transaction = fixture.database.begin().await?;
+    let code = agent_join_code(&transaction, &agent.tenant_id, &space.id).await?;
+    transaction.commit().await?;
+
+    let returning = return_with_code(fixture, &space.id, &code).await?;
+    assert_eq!(returning.state, "pending");
+    let AgentSpace::Ambiguous(choices) =
+        resolve_agent_space(state, agent, CallOperation::Read("list_tasks"), None).await?
+    else {
+        anyhow::bail!("expected a space choice");
+    };
+    let [unnamed, active] = choices.as_slice() else {
+        anyhow::bail!("expected two space choices");
+    };
+    assert_eq!(unnamed.id, space.id);
+    assert!(unnamed.waiting && unnamed.name.is_empty());
+    assert_eq!((&active.id, &active.name), (&other.id, &other.name));
+    Ok(())
+}
+
+async fn removed_agent_with_other_space(
+    fixture: &Fixture,
+) -> Result<(lorebay_core::Space, lorebay_core::Space)> {
+    fixture.space().await;
+    let (state, owner, agent) = (&fixture.state, &fixture.person, &fixture.agent);
+    let other = create_space_as_owner(state, owner, NewSpace::new("Other".into(), None)?).await?;
+    fixture.join_agent(agent, &other.id).await;
+    let space = read_space(state, owner, SPACE).await?;
+    let renamed = rename_after_removing_agent(fixture, &space.id, "Renamed after removal").await?;
+    Ok((renamed, other))
+}
+
+async fn rename_after_removing_agent(
+    fixture: &Fixture,
+    space: &str,
+    name: &str,
+) -> Result<lorebay_core::Space> {
+    let (state, owner, agent) = (&fixture.state, &fixture.person, &fixture.agent);
+    remove_agent(state, owner, space, agent.agent()?, true).await?;
+    let changes = SpaceChanges::new(Some(name.into()), None, None, None, None)?;
+    Ok(state
+        .run_write(async |write| change_space(write, owner, space, changes).await)
+        .await?)
+}
+
+#[tokio::test]
+async fn preview_sponsored_agent_departure_finds_sponsors_work() {
+    super::with_postgres(assert_sponsored_preview).await;
+    super::with_sqlite(async |fixture, _| assert_sponsored_preview(fixture).await).await;
+}
+
+async fn assert_sponsored_preview(fixture: &Fixture) {
+    fixture.space().await;
+    fixture.task("Working for the sponsor").await;
+    let tx = fixture.database.begin().await.unwrap();
+
+    let preview = preview_sponsored_agent_departure(
+        &tx,
+        &fixture.person.tenant_id,
+        fixture.person.person_id(),
+        (None, AgentMembershipEffect::Remove),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(preview.working_tasks, 1);
+    tx.rollback().await.unwrap();
 }

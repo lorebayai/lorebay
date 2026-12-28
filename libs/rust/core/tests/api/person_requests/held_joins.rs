@@ -1,5 +1,7 @@
+use crate::space_hold::hold_for_review;
 use anyhow::Context as _;
 use futures_util::future::BoxFuture;
+use lorebay_core::SpaceHoldScope;
 use lorebay_core::{
     ActorChannel, AgentAdmission, AgentAdmissionInput, AgentIdentity, AllowAll, Allowance,
     ApproveRequestOutcome, AskHostRequest, CallContext, CallTarget, Caller, CallerPolicy, Event,
@@ -1111,5 +1113,103 @@ async fn org_join_approver_leaves(fixture: &Fixture) -> anyhow::Result<()> {
     assert!(refused.message().english().contains("withdrawn"));
     let (request, _) = read_person_request_by_id(&state, &fixture.person, &request).await?;
     assert_eq!(request.details.status, PersonRequestStatus::Withdrawn);
+    Ok(())
+}
+
+#[tokio::test]
+async fn attached_join_hold_hides_decisions_and_refuses_writes() {
+    with_postgres(async |f| assert_held_attachment(f).await.unwrap()).await;
+    with_sqlite(async |f, _| assert_held_attachment(f).await.unwrap()).await;
+}
+
+async fn assert_held_attachment(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let rig = bob_holds(fixture).await?;
+    let state = &rig.state;
+    let owner = &fixture.person;
+    let first =
+        create_space_as_owner(state, owner, NewSpace::new("First join".into(), None)?).await?;
+    let attached =
+        create_space_as_owner(state, owner, NewSpace::new("Attached join".into(), None)?).await?;
+    let (agent, id) = join_echo(fixture, &rig, &first.id).await?;
+    fixture.join_agent(&agent, SPACE).await;
+    *rig.policy.hold.lock().unwrap() = Some(HeldJoin {
+        kind: KIND_NAME.into(),
+        code: HOST_CODE,
+        line: message!(messages, "test-held-join"),
+        request: Some(Uuid::parse_str(&id)?),
+    });
+    let (_, pending) =
+        join_held_agent(state, owner, &attached.id, (agent.agent()?, "Echo", false)).await?;
+    assert_eq!(pending.request.as_deref(), Some(id.as_str()));
+    let (before, space) = read_person_request_by_id(state, &rig.host, &id).await?;
+    assert!(space.is_none());
+    assert!(!before.details.decisions.is_empty());
+
+    let scope = SpaceHoldScope::Space(Uuid::parse_str(&attached.id)?);
+    hold_for_review(state, &owner.tenant_id, scope).await?;
+
+    assert_held_attachment_hidden(state, &rig.host, &id).await?;
+    assert_held_withdrawal_hidden(state, &agent, &id).await
+}
+
+#[tokio::test]
+async fn withdraw_host_request_leaves_core_approval_pending() {
+    with_postgres(async |f| assert_core_withdrawal_refusal(f).await.unwrap()).await;
+    with_sqlite(async |f, _| assert_core_withdrawal_refusal(f).await.unwrap()).await;
+}
+
+async fn assert_core_withdrawal_refusal(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let rig = bob_holds(fixture).await?;
+    member(fixture, "bob", SpaceRole::Contributor).await?;
+    let core = ask_core_approval(&rig, fixture).await?;
+
+    let wrong = server_withdraws(&rig.state, &fixture.person.tenant_id, core, DROPPED).await;
+
+    assert_eq!(wrong.unwrap_err().code(), "validation.failed");
+    assert_eq!(
+        request_status(&rig, &rig.host, &core.to_string()).await?,
+        PersonRequestStatus::Pending
+    );
+    Ok(())
+}
+
+async fn assert_held_attachment_hidden(
+    state: &LibraryState,
+    host: &Caller,
+    id: &str,
+) -> anyhow::Result<()> {
+    let held = read_person_request_by_id(state, host, id).await?.0;
+    assert!(held.details.decisions.is_empty());
+    assert!(held.details.held_space_detail.is_none());
+    let refused = state
+        .run_retrying_write(async |w| {
+            approve_request_in_namespace(w, host, id, RequestApproval::default()).await
+        })
+        .await;
+    assert!(matches!(
+        refused,
+        Err(PersonRequestError::Access(
+            lorebay_core::SpaceAccessError::NotFound
+        ))
+    ));
+    Ok(())
+}
+
+async fn assert_held_withdrawal_hidden(
+    state: &LibraryState,
+    agent: &Caller,
+    id: &str,
+) -> anyhow::Result<()> {
+    let withdrawal = state
+        .run_retrying_write(async |w| {
+            withdraw_person_request(w, agent, PersonRequestTarget::Id(id), None).await
+        })
+        .await;
+    assert!(
+        matches!(withdrawal, Err(PersonRequestError::NotFound)),
+        "{withdrawal:?}"
+    );
     Ok(())
 }

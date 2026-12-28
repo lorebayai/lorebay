@@ -1,3 +1,5 @@
+use super::declined_duplicates::RefuseReadTarget;
+use lorebay_core::TaskOutcomeKind;
 use std::sync::Arc;
 
 use lorebay_core::{
@@ -197,7 +199,7 @@ async fn returned_on_goal(fixture: &Fixture) -> String {
     id
 }
 
-async fn failed_unfiled(fixture: &Fixture) {
+async fn failed_unfiled(fixture: &Fixture) -> String {
     let task = fixture.task("Verify the release manifest").await;
     let failure = TaskFailureInput::builder()
         .reason(TaskReason::try_from("Missing installer checksum".to_owned()).unwrap())
@@ -210,6 +212,7 @@ async fn failed_unfiled(fixture: &Fixture) {
         .run_write(async |write| finish_task(write, &fixture.agent, target(&task), input).await)
         .await
         .unwrap();
+    task.task_id.expose().clone()
 }
 
 #[tokio::test]
@@ -430,4 +433,85 @@ async fn finish(fixture: &Fixture, agent: &Caller, task: &str, reviewer: Option<
         .run_write(async |write| finish_task(write, agent, target, ending).await)
         .await
         .unwrap();
+}
+
+#[tokio::test]
+async fn list_latest_results_hides_a_file_denied_by_host_policy() {
+    databases(async |fixture| {
+        fixture.space().await;
+        let task = fixture.task("Report").await;
+        let file = register(&fixture.state, &fixture.streams, &fixture.agent, &task).await;
+        finish_registration(fixture, &task, file.clone()).await;
+        finish(fixture, &fixture.agent, task.task_id.expose(), None).await;
+        let state = fixture.state_with(Gates {
+            caller_policy: Some(Arc::new(RefuseReadTarget {
+                operation: "get_file",
+                target: file.file_id,
+                agent_only: false,
+            })),
+            ..Gates::default()
+        });
+
+        let filtered =
+            list_latest_results(&state, &fixture.person, named(Some(SPACE), None), page())
+                .await
+                .unwrap();
+
+        assert_eq!(filtered.items[0].task.title, "Report");
+        assert!(filtered.items[0].files.is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn list_latest_results_refuses_member_agent() {
+    databases(async |fixture| {
+        fixture.space().await;
+        let result = list_latest_results(
+            &fixture.state,
+            &fixture.agent,
+            named(Some(SPACE), None),
+            page(),
+        )
+        .await;
+        assert_eq!(result.unwrap_err().code(), "caller.person_only");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn done_lately_refuses_member_agent() {
+    databases(async |fixture| {
+        fixture.space().await;
+        let result = read_done_lately(
+            &fixture.state,
+            &fixture.agent,
+            named(Some(SPACE), None),
+            MINE,
+        )
+        .await;
+        assert_eq!(result.unwrap_err().code(), "caller.person_only");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn list_task_outcomes_includes_visible_failure() {
+    databases(async |fixture| {
+        fixture.space().await;
+        let failed = failed_unfiled(fixture).await;
+        let outcomes = list_task_outcomes(
+            &fixture.state,
+            &fixture.person,
+            named(Some(SPACE), None),
+            page(),
+        )
+        .await
+        .unwrap();
+
+        assert!(outcomes.page.items.iter().any(|outcome| {
+            outcome.task_id == failed && outcome.kind == TaskOutcomeKind::Failed
+        }));
+    })
+    .await;
 }

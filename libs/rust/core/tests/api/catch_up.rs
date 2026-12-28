@@ -3293,3 +3293,29 @@ async fn index_goal_record(f: &Fixture, record_id: Uuid) {
         .await
         .unwrap();
 }
+
+#[tokio::test]
+async fn resolve_viewer_scopes_omits_task_denied_by_host_policy() {
+    let scenario = async |fixture: &Fixture| {
+        fixture.space().await;
+        let visible = fixture.task("Visible").await;
+        let hidden = fixture.task("Hidden").await;
+        let visible = visible.task_id.expose();
+        let hidden = hidden.task_id.expose();
+        let denied = deny_task_view(fixture, hidden);
+        let ids = format!("{visible},{hidden}");
+
+        let items =
+            resolve_viewer_scopes_in_namespace(&denied, &fixture.person, "team", SPACE, Some(&ids))
+                .await
+                .unwrap()
+                .unwrap();
+
+        assert_eq!(
+            items.into_iter().map(|(id, _)| id).collect::<Vec<_>>(),
+            [visible.clone()]
+        );
+    };
+    with_postgres(scenario).await;
+    with_sqlite(async |fixture, _| scenario(fixture).await).await;
+}

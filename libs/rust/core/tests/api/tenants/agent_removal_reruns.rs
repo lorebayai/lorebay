@@ -1,3 +1,6 @@
+use crate::helpers::{Gates, RefuseRead};
+use lorebay_core::{readable_agent_departure, remove_agent};
+use std::sync::Arc;
 use std::time::SystemTime;
 
 use anyhow::{Context, Result};
@@ -132,4 +135,40 @@ async fn renamed_space_after_admin_left(fixture: &Fixture) -> Result<(Caller, Sp
         .run_write(async |write| change_space(write, owner, &space.id, changes).await)
         .await?;
     Ok((former, renamed))
+}
+
+#[tokio::test]
+async fn agent_departure_hides_denied_work_key_but_counts_its_task() {
+    with_postgres(assert_denied_departure_work).await;
+    with_sqlite(async |fixture, _| assert_denied_departure_work(fixture).await).await;
+}
+
+async fn assert_denied_departure_work(fixture: &Fixture) {
+    fixture.space().await;
+    let task = fixture.task("Working for the sponsor").await;
+    let owner = &fixture.person;
+    let preview = remove_agent(
+        &fixture.state,
+        owner,
+        SPACE,
+        fixture.agent.agent().unwrap(),
+        false,
+    )
+    .await
+    .unwrap();
+    assert_eq!(preview.effects.canceled_task_keys[0].key, task.key);
+    let denied = fixture.state_with(Gates {
+        caller_policy: Some(Arc::new(RefuseRead {
+            operation: "get_task",
+            space_id: None,
+        })),
+        ..Gates::default()
+    });
+
+    let visible = readable_agent_departure(&denied, owner, preview.effects)
+        .await
+        .unwrap();
+
+    assert_eq!(visible.working_tasks, 1);
+    assert!(visible.canceled_task_keys.is_empty());
 }

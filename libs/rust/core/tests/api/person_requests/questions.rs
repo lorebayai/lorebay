@@ -1,4 +1,7 @@
+use super::super::helpers::new_task;
 use anyhow::Context;
+use lorebay_core::{IdenticalQuestionAsk, identical_questions_in};
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration as StdDuration;
 
@@ -1962,4 +1965,43 @@ async fn departure_withdraws_finished(fixture: &Fixture) -> anyhow::Result<()> {
     .await?;
     assert_eq!(read.details.status, PersonRequestStatus::Withdrawn);
     Ok(())
+}
+
+#[tokio::test]
+async fn identical_questions_matches_second_pending_question_to_its_recipient() {
+    with_postgres(assert_identical_pending_questions).await;
+    with_sqlite(async |fixture, _| assert_identical_pending_questions(fixture).await).await;
+}
+
+async fn assert_identical_pending_questions(fixture: &Fixture) {
+    fixture.space().await;
+    let task = new_task(&fixture.state, &fixture.agent, "Choose route").await;
+    let ask = async || {
+        let input = serde_json::from_value(json!({
+            "to": fixture.person.person_id, "task_id": task.task_id,
+            "question": "Pick a route", "options": [{"label": "East"}, {"label": "West"}]
+        }))
+        .unwrap();
+        let asked = fixture
+            .state
+            .run_write(async |w| ask_question(w, &fixture.agent, SPACE, input).await)
+            .await
+            .unwrap();
+        Uuid::parse_str(&asked.request.details.id).unwrap()
+    };
+    let (first, second) = (ask().await, ask().await);
+    let tenant_id = Uuid::parse_str(&fixture.person.tenant_id).unwrap();
+    let person_id = Uuid::parse_str(fixture.person.person_id()).unwrap();
+    let asks = [IdenticalQuestionAsk {
+        request_id: second,
+        person_id,
+        tenant_id,
+        earlier: vec![first],
+    }];
+
+    let matched = identical_questions_in(&fixture.database, &asks)
+        .await
+        .unwrap();
+
+    assert_eq!(matched, HashSet::from([(second, person_id)]));
 }

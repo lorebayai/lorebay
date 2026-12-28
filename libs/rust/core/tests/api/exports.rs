@@ -1,3 +1,4 @@
+use super::helpers::RefuseRead;
 use std::future::Future;
 use std::io::{Cursor, Read};
 use std::iter::repeat_with;
@@ -828,6 +829,25 @@ async fn wait_until_erased(store: &StoreFixture, chain: &ScopeChain) {
             store.streams.keys.for_read(chain).await,
             Err(StorageError::ScopeErased(_))
         )
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn savable_exports_leaves_out_export_when_host_refuses_its_download() {
+    with_local_blob_stores(async |store| {
+        store.fixture.space().await;
+        let state = fresh_state(store, Gates::default());
+        let person = &store.fixture.person;
+        let export = build_export(store, &state, person, ExportScope::Space(SPACE)).await;
+        let refusing = RefuseRead {
+            operation: "get_export_content",
+            space_id: None,
+        };
+        let tx = store.fixture.database.begin().await.unwrap();
+        let asked = (&refusing as &dyn CallerPolicy, &Catalogs::new(&[]));
+        let found = savable_exports_in(&tx, asked, person, &[export.id]).await;
+        assert!(found.unwrap().is_empty());
     })
     .await;
 }
