@@ -366,14 +366,34 @@ async fn get_request_reads_approved_archive_after_restore() {
     assert!(!result.to_string().contains("Restored plans"));
     assert!(result.get("space_context").is_none() && result.get("session_start").is_none());
 
-    let id = asked["id"].as_str().unwrap();
-    let short_link = asked["short_link"].as_str().unwrap();
+    assert_archive_receipt_links(&server, &agent, &asked).await;
+
+    join_agent_in_space(&server, &owner, &agent, server.space_id(), "Arrival agent").await;
+    let read = call(
+        &server,
+        &agent,
+        "get_request",
+        json!({"request_id":asked["id"], "session_id":"readmitted"}),
+    )
+    .await;
+    assert_eq!(read["space"]["slug"], "restored-plans");
+    assert_eq!(read["target"]["title"], "Restored plans");
+    let delivered = read["space_context"]["space_id"]
+        .as_str()
+        .or_else(|| read["session_start"]["space_id"].as_str());
+    assert_eq!(delivered, Some(server.space_id()));
+    server.stop().await;
+}
+
+async fn assert_archive_receipt_links(server: &Server, agent: &Value, request: &Value) {
+    let id = request["id"].as_str().unwrap();
+    let short_link = request["short_link"].as_str().unwrap();
     let (web, _) = short_link.split_once("/r/").unwrap();
     let address = format!("{web}/team?request={id}");
     for (kind, link) in [("short", short_link), ("namespace", address.as_str())] {
         let reply = invoke(
-            &server,
-            &agent,
+            server,
+            agent,
             "get_link",
             json!({"link":link}),
             NEWEST_VERSION,
@@ -385,21 +405,6 @@ async fn get_request_reads_approved_archive_after_restore() {
         assert_eq!(opened["address"], address);
         assert!(opened["space"].is_null());
     }
-    join_agent_in_space(&server, &owner, &agent, server.space_id(), "Arrival agent").await;
-    let read = call(
-        &server,
-        &agent,
-        "get_request",
-        json!({"request_id":id, "session_id":"readmitted"}),
-    )
-    .await;
-    assert_eq!(read["space"]["slug"], "restored-plans");
-    assert_eq!(read["target"]["title"], "Restored plans");
-    let delivered = read["space_context"]["space_id"]
-        .as_str()
-        .or_else(|| read["session_start"]["space_id"].as_str());
-    assert_eq!(delivered, Some(server.space_id()));
-    server.stop().await;
 }
 
 #[tokio::test]
