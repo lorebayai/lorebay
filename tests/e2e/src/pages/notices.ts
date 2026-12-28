@@ -1,17 +1,19 @@
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 
-/** Expects the link notice a signed-in person gets at an address whose page this server's web doesn't show. */
-export async function expectLinkNotice(page: Page): Promise<void> {
+/** The link notice a signed-in person gets at an address whose page this server's web doesn't show. */
+export function linkNotice(page: Page): Locator {
   // A title that is the sentence stands alone, and the breadcrumb repeats it; else a line says it.
-  await expect(
-    page
-      .getByRole("heading", {
-        level: 1,
-        name: "This page isn’t on the web yet",
-        exact: true,
-      })
-      .or(page.getByText(/^This (?:page )?isn’t on the web yet\.$/u)),
-  ).toBeVisible();
+  return page
+    .getByRole("heading", {
+      level: 1,
+      name: "This page isn’t on the web yet",
+      exact: true,
+    })
+    .or(page.getByText(/^This (?:page )?isn’t on the web yet\.$/u));
+}
+
+export async function expectLinkNotice(page: Page): Promise<void> {
+  await expect(linkNotice(page)).toBeVisible();
 }
 
 /** Expects the generic page, which never says whether an address exists or the reader can't open it. */

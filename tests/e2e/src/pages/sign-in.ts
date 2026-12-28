@@ -1,6 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 
 import { at, isSignInFor } from "../address";
+import { Shell } from "./shell";
 
 /** The shared sign-in page, which takes a password and an email or, on some servers, a username. */
 export class SignInPage {
@@ -33,7 +34,7 @@ export class SignInPage {
     this.submittedIdentifier = login.includes("@") ? "email" : "username";
   }
 
-  /** Signs in, confirming a suggested username if asked, and waits until the page leaves sign-in. */
+  /** Signs in, confirming a suggested username if asked, and waits for the signed-in page. */
   async signIn(login: string, password: string): Promise<void> {
     await this.open();
     await this.submit(login, password);
@@ -46,6 +47,8 @@ export class SignInPage {
         (url) => !url.pathname.endsWith("/sign-in/username"),
       );
     }
+    // The address leaves sign-in before the new document loads, which would abort a `goto`.
+    await new Shell(this.page, this.web).expectLoaded();
   }
 
   async expectWrongCredentials(): Promise<void> {
