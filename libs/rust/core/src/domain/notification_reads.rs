@@ -117,6 +117,7 @@ pub enum NotificationReadDecision {
 pub enum ProposalFacts {
     Approved { path: String },
     Declined { why: String },
+    TakenBack,
 }
 
 /// One candidate notification to recheck against current Core records.
@@ -1226,6 +1227,7 @@ fn proposal_source(row: &event::Model) -> Option<ProposalSource> {
     let record = row.refs.get("record").and_then(|v| json_uuid(v, "id"))?;
     match row.kind.as_str() {
         "knowledge.approved" => Some(ProposalSource::Approved {
+            tenant: row.tenant_id?,
             request: json_uuid(&row.metadata, "request")?,
             entry: record,
             decision: json_uuid(&row.metadata, "decision")?,

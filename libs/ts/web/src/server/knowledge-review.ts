@@ -270,6 +270,7 @@ function approvalRelay(
   if (resolution?.decision !== "approve_knowledge" || !resolution.relay)
     return undefined;
   const target = resolution.not_me;
+  const marked = proposals.find(({ id }) => id === resolution.bound.proposal);
   const matching = proposals.filter(
     (proposal) =>
       proposal.status === "approved" &&
@@ -280,8 +281,11 @@ function approvalRelay(
     channel: channelWords(t, resolution),
     sponsor: resolution.relay.sponsor.name,
     quote: resolution.relay.quote,
-    changeId: matching.length === 1 ? matching[0]?.id : undefined,
-    takenBackBy: target?.state === "voided" ? target.voided_by.name : undefined,
+    changeId:
+      marked?.id ?? (matching.length === 1 ? matching[0]?.id : undefined),
+    takenBackBy:
+      marked?.taken_back_by ??
+      (target?.state === "voided" ? target.voided_by.name : undefined),
     notMe:
       target?.state === "available" &&
       target.operation === "not_me_knowledge" &&
@@ -794,6 +798,7 @@ export async function readKnowledgeReviewData({
       const summary = item.new_summary ?? undefined;
       return {
         id: item.id,
+        takenBackBy: item.taken_back_by,
         title: newName,
         entryId: item.target.id || item.target.key || item.target.path,
         kind,

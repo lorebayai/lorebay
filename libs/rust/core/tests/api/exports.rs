@@ -10,15 +10,17 @@ use chrono::{DateTime, TimeDelta, Utc};
 use futures_util::future::BoxFuture;
 use http::{Extensions, HeaderMap};
 use lorebay_core::{
-    AllowAll, Caller, CallerPolicy, CallerResolver, CreatedTask, DeclineReason, Export,
-    ExportError, ExportRead, ExportScope, ExportState, FreshAsk, KnowledgeProposal,
-    KnowledgeTarget, KnowledgeWriteOutcome, LibraryState, LinkAddress, NewAgentFileLink,
-    NewKnowledgeEntry, OrgRole, PersonRequest, PersonRequestContent, PersonRequestRejection,
-    PersonRequestSource, TaskEnding, TaskFinishInput, TaskResultDraft, TaskResultInput,
-    VerifiedAgentOutcome, VerifiedItemInput, VersionedKnowledgeTarget, approve_person_request,
-    create_export_in, create_knowledge_entry, delete_knowledge_entry, export_location_owners,
-    export_purge_functions, finish_task, get_export, link_agent_file, read_export_content,
-    reject_person_request, savable_exports_in, submit_person_requests,
+    AcceptTaskInput, AllowAll, AskQuestion, AskQuestionOption, Caller, CallerPolicy,
+    CallerResolver, CreatedTask, DeclineReason, Export, ExportError, ExportRead, ExportScope,
+    ExportState, FreshAsk, KnowledgeProposal, KnowledgeTarget, KnowledgeWriteOutcome, LibraryState,
+    LinkAddress, NewAgentFileLink, NewKnowledgeEntry, OrgRole, PersonRequest, PersonRequestContent,
+    PersonRequestRejection, PersonRequestSource, RequestAnswer, RequestRead, RequestWords,
+    TaskEnding, TaskFinishInput, TaskResultDraft, TaskResultInput, VerifiedAgentOutcome,
+    VerifiedItemInput, VersionedKnowledgeTarget, accept_task, answer_request,
+    approve_person_request, ask_question, create_export_in, create_knowledge_entry,
+    delete_knowledge_entry, export_location_owners, export_purge_functions, finish_task,
+    get_export, link_agent_file, read_export_content, read_task, reject_person_request,
+    savable_exports_in, submit_person_requests,
 };
 use lorebay_http::{
     DEFAULT_WRITE_REPLAY, IdempotencyCaller, IdempotencyKey, KeyedWrite, RequestDigest, RouteCall,
@@ -70,6 +72,113 @@ impl CallerResolver for FreshResolver {
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async { Ok(()) })
     }
+}
+
+#[tokio::test]
+async fn space_export_names_who_asked_and_answered_a_question() {
+    with_local_blob_stores(async |store| {
+        store.fixture.space().await;
+        let state = fresh_state(store, Gates::default());
+        let owner = browser(&store.fixture.person);
+        let question = AskQuestion::builder()
+            .to(owner.person_id.clone())
+            .question("Which route should we take?")
+            .options(
+                vec!["East", "West"]
+                    .into_iter()
+                    .map(|label| AskQuestionOption::builder().label(label).build())
+                    .collect::<Vec<_>>(),
+            )
+            .build();
+        let asked = state
+            .run_write(async |write| {
+                ask_question(write, &store.fixture.agent, SPACE, question).await
+            })
+            .await
+            .unwrap()
+            .request
+            .details;
+        let Some(RequestWords::Question(words)) = &asked.words else {
+            panic!("expected question options");
+        };
+        let answer = RequestAnswer::builder()
+            .option(Some(words.options[1].id.clone()))
+            .build();
+        let decided = state
+            .run_write(async |write| answer_request(write, &owner, SPACE, &asked.id, answer).await)
+            .await
+            .unwrap();
+        let resolution = decided.request.details.resolution.unwrap();
+        let markdown =
+            export_request_markdown(store, &state, &owner, ExportScope::Space(SPACE), &asked.id)
+                .await;
+        assert!(markdown.contains("Requested by research at "));
+        assert!(markdown.contains("Options:\n\n- East\n- West\n"));
+        assert!(markdown.contains("Answer: West\n"));
+        assert!(markdown.contains(&format!(
+            "Decided by alice at {}.",
+            resolution.resolved_at.0.fixed_offset()
+        )));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn space_export_names_the_verdict_on_a_review_request() {
+    with_local_blob_stores(async |store| {
+        store.fixture.space().await;
+        let state = fresh_state(store, Gates::default());
+        let owner = browser(&store.fixture.person);
+        let created =
+            super::finish_and_ask_review_on_delivered(&state, &store.fixture, &owner.person_id)
+                .await;
+        let task = read_task(&state, &owner, SPACE, &created.key, None)
+            .await
+            .unwrap()
+            .task;
+        let Some(RequestRead::Full(review)) = task.review_request else {
+            panic!("expected a review request");
+        };
+        state
+            .run_write(async |write| {
+                accept_task(
+                    write,
+                    &owner,
+                    super::space_target(&task.key),
+                    AcceptTaskInput::builder().version(1).build(),
+                )
+                .await
+            })
+            .await
+            .unwrap();
+
+        let markdown =
+            export_request_markdown(store, &state, &owner, ExportScope::Space(SPACE), &review.id)
+                .await;
+        assert!(markdown.contains(&format!("Reviews: {}, result version 1\n", task.key)));
+        assert!(markdown.contains("Decision: Accepted\n"));
+    })
+    .await;
+}
+
+pub(super) async fn export_request_markdown(
+    store: &StoreFixture,
+    state: &LibraryState,
+    owner: &Caller,
+    scope: ExportScope<'_>,
+    id: &str,
+) -> String {
+    let export = build_export(store, state, owner, scope).await;
+    let content = read_export_content(state, &store.streams, owner, &export.id.to_string(), None)
+        .await
+        .unwrap();
+    let mut zip = ZipArchive::new(Cursor::new(bytes(content).await)).unwrap();
+    let mut markdown = String::new();
+    zip.by_name(&format!("requests/{id}.md"))
+        .unwrap()
+        .read_to_string(&mut markdown)
+        .unwrap();
+    markdown
 }
 
 #[tokio::test]
@@ -233,6 +342,9 @@ fn assert_knowledge_decisions(
         .unwrap()
         .read_to_string(&mut markdown)
         .unwrap();
+    assert!(markdown.contains("# Knowledge proposals\n"));
+    assert!(markdown.contains("Requested by research at "));
+    assert!(markdown.contains("Rationale: Improve the guide\n"));
     let duplicate = format!("Duplicate of Release: {note}");
     for (proposal, (code, outcome, reason)) in proposals.into_iter().zip([
         ("decline_knowledge", "Declined", Some(duplicate.as_str())),
@@ -249,11 +361,13 @@ fn assert_knowledge_decisions(
         assert_eq!(decision["entry_key"], key);
         assert_eq!(decision["decided_by"], owner);
         assert!(DateTime::parse_from_rfc3339(decision["decided_at"].as_str().unwrap()).is_ok());
-        let line = markdown
+        let heading = format!("## {key} ");
+        let section = markdown.split_once(&heading).unwrap().1;
+        let line = section
             .lines()
-            .find(|line| line.starts_with(&format!("- {key}: {outcome}")))
+            .find(|line| line.starts_with("Decision:"))
             .unwrap();
-        assert!(line.contains(owner));
+        assert!(line.starts_with(&format!("Decision: {outcome} by alice at ")));
         if let Some(reason) = reason {
             assert!(line.contains(reason));
         }
