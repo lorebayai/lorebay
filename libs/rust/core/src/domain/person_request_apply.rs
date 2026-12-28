@@ -20,8 +20,8 @@ use crate::events::{
 use crate::messages;
 use crate::operation::object_refs;
 use crate::repository::{
-    KnowledgeProposalRepository, KnowledgeRepository, PersonRequestRepository, PinLockRepository,
-    RequestHoldRepository, TaskRepository,
+    KnowledgeProposalRepository, KnowledgeRepository, KnowledgeVersionRepository,
+    PersonRequestRepository, PinLockRepository, RequestHoldRepository, TaskRepository,
 };
 use crate::{ActorChannel, CallTarget, Caller, CallerError, TextSanitizer, Write, WriteOperation};
 
@@ -134,6 +134,7 @@ pub async fn approve_person_request_with_edit(
         )
         .await??;
     validate_proposal_hash(&hash)?;
+    let edit_submitted = edit.is_some();
     let edit_has_content = edit.as_ref().is_some_and(ApprovalEdit::has_content);
     let (
         LockedProposalChild {
@@ -143,29 +144,37 @@ pub async fn approve_person_request_with_edit(
             ..
         },
         relay,
-    ) = decision_person_request(
+        needs_click,
+    ) = Box::pin(decision_person_request(
         write,
         caller,
         space,
         proposal_id,
-        DecisionArgs::new(
-            WriteOperation::ApprovePersonRequest,
-            None,
+        DecisionArgs {
+            operation: WriteOperation::ApprovePersonRequest,
+            duplicate_of: None,
             quote,
             edit_has_content,
-        ),
-    )
+            allow_needs_click: edit_submitted,
+        },
+    ))
     .await?;
     let (cleaned_edit, edit_removed) = clean_approval_edit(edit, &parent, &model)?;
-    let outcome = apply_bound_proposal(
+    let outcome = Box::pin(apply_bound_proposal(
         write,
         caller,
-        (&parent, model),
+        (&parent, model, needs_click),
         entry,
         (&hash, cleaned_edit.as_ref(), edit_removed.clone()),
-    )
+    ))
     .await?;
-    finish_approval_outcome(write, caller, (parent, relay), (outcome, edit_removed)).await
+    Box::pin(finish_approval_outcome(
+        write,
+        caller,
+        (parent, relay),
+        (outcome, edit_removed),
+    ))
+    .await
 }
 
 async fn finish_approval_outcome(
@@ -185,22 +194,22 @@ async fn finish_approval_outcome(
             return Ok(ApprovePersonRequestOutcome::Waiting(*wait));
         }
     };
-    let (decision, mut removed_words, applied) = persist_approval(
+    let (decision, mut removed_words, applied) = Box::pin(persist_approval(
         write,
         caller,
         (&parent, model),
         (&entry, before_rule),
         (relay.as_ref(), spent_step_up),
-    )
+    ))
     .await?;
     removed_words.extend(edit_removed);
-    let request = finish_decision(
+    let request = Box::pin(finish_decision(
         write,
         caller,
         parent,
         (WriteOperation::ApprovePersonRequest, decision, None),
         relay.is_some(),
-    )
+    ))
     .await?;
     Ok(ApprovePersonRequestOutcome::Done {
         request: Box::new(request),
@@ -232,22 +241,7 @@ struct DecisionArgs<'a> {
     duplicate_of: Option<&'a super::KnowledgeTarget>,
     quote: Option<String>,
     edit_has_content: bool,
-}
-
-impl<'a> DecisionArgs<'a> {
-    const fn new(
-        operation: WriteOperation,
-        duplicate_of: Option<&'a super::KnowledgeTarget>,
-        quote: Option<String>,
-        edit_has_content: bool,
-    ) -> Self {
-        Self {
-            operation,
-            duplicate_of,
-            quote,
-            edit_has_content,
-        }
-    }
+    allow_needs_click: bool,
 }
 
 fn record_approval(
@@ -313,20 +307,21 @@ pub async fn reject_person_request(
     write
         .begin_operation(caller, operation, CallTarget::Space(space))
         .await??;
-    let (locked, relay) = decision_person_request(
+    let (locked, relay, _) = Box::pin(decision_person_request(
         write,
         caller,
         space,
         proposal_id,
-        DecisionArgs::new(
+        DecisionArgs {
             operation,
-            rejection.duplicate_of.as_ref(),
-            rejection.quote.take(),
-            false,
-        ),
-    )
+            duplicate_of: rejection.duplicate_of.as_ref(),
+            quote: rejection.quote.take(),
+            edit_has_content: false,
+            allow_needs_click: false,
+        },
+    ))
     .await?;
-    persist_rejection(write, caller, locked, (rejection, relay)).await
+    Box::pin(persist_rejection(write, caller, locked, (rejection, relay))).await
 }
 
 async fn persist_rejection(
@@ -456,13 +451,13 @@ async fn finish_decision(
         .space_id
         .ok_or_else(|| anyhow::anyhow!("Proposal request has no space"))?;
     let resolved = close_if_decided(write.transaction(), parent.clone(), decision).await?;
-    let result = person_request_result(
+    let result = Box::pin(person_request_result(
         &caller.tenant_id,
         Some(caller),
         (write.handle(), write.state()),
         Some(&parent_space_id.to_string()),
         ItemRef::Id(&parent.id.to_string()),
-    )
+    ))
     .await?;
     let mut decided = BTreeMap::from([("decision".into(), json!(decision))]);
     if let Some(decline) = &decline {
@@ -556,6 +551,7 @@ async fn decision_person_request(
     (
         LockedProposalChild,
         Option<super::request_relays::RelayContext>,
+        Option<StepUpWait>,
     ),
     PersonRequestError,
 > {
@@ -564,6 +560,7 @@ async fn decision_person_request(
         duplicate_of,
         quote,
         edit_has_content,
+        allow_needs_click,
     } = args;
     let space = check_space_membership(write.access(), caller, space, READ_ROLES, false).await?;
     let observed = KnowledgeProposalRepository::builder()
@@ -595,18 +592,27 @@ async fn decision_person_request(
     {
         return Err(refuse_rule_relay(write, caller, &space, &locked, quote.is_some()).await);
     }
-    let relay =
-        authorize_decision_relay(write, caller, (&space, &locked), (operation, quote)).await?;
-    Ok((locked, relay))
+    let (relay, needs_click) = authorize_decision_relay(
+        write,
+        caller,
+        (&space, &locked),
+        (operation, quote, allow_needs_click),
+    )
+    .await?;
+    Ok((locked, relay, needs_click))
 }
 
 async fn authorize_decision_relay(
     write: &Write<'_>,
     caller: &Caller,
     (space, locked): (&AuthorizedSpace, &LockedProposalChild),
-    (operation, quote): (WriteOperation, Option<String>),
-) -> Result<Option<RelayContext>, PersonRequestError> {
-    let relay = decision_relay(write, caller, locked, operation, quote).await?;
+    (operation, quote, allow_needs_click): (WriteOperation, Option<String>, bool),
+) -> Result<(Option<RelayContext>, Option<StepUpWait>), PersonRequestError> {
+    let (relay, needs_click) = match decision_relay(write, caller, locked, operation, quote).await {
+        Ok(relay) => (relay, None),
+        Err(PersonRequestError::NeedsClick(wait)) if allow_needs_click => (None, Some(*wait)),
+        Err(error) => return Err(error),
+    };
     let decider_role = if relay.is_some() {
         crate::read_role(
             write.transaction(),
@@ -637,7 +643,7 @@ async fn authorize_decision_relay(
             return Err(PersonRequestError::ProposalStale);
         }
     }
-    Ok(relay)
+    Ok((relay, needs_click))
 }
 
 async fn refuse_rule_relay(
@@ -1390,14 +1396,13 @@ pub(super) async fn waiting_person_name(
         .ok_or_else(|| anyhow::anyhow!("Waiting person name is missing").into())
 }
 
-async fn apply_bound_proposal(
-    write: &mut Write<'_>,
+async fn prepare_bound_target(
+    write: &Write<'_>,
     caller: &Caller,
-    (parent, stored): (&person_request::Model, proposal::Model),
-    entry: entry::Model,
-    (hash, edit, edit_removed): (&str, Option<&KnowledgeChanges>, Vec<String>),
-) -> Result<BoundProposalApply, PersonRequestError> {
-    if stored.action != "create" && !entry_matches_base(&entry, &stored) {
+    (parent, stored, entry): (&person_request::Model, &proposal::Model, &entry::Model),
+    (hash, edit): (&str, Option<&KnowledgeChanges>),
+) -> Result<(proposal::Model, bool, String), PersonRequestError> {
+    if stored.action != "create" && !entry_matches_base(entry, stored) {
         return Err(PersonRequestError::Outdated {
             written_for: stored.base_version,
         });
@@ -1405,22 +1410,52 @@ async fn apply_bound_proposal(
     let base = if stored.action == "create" {
         None
     } else {
-        Some(latest(write.transaction(), &entry).await?)
+        // Match proposal reads by hashing the last content version at or before the base.
+        Some(
+            KnowledgeVersionRepository::builder()
+                .connection(write.transaction())
+                .build()
+                .last_content(&entry.id.to_string())
+                .await?,
+        )
     };
     let base_row = match_proposal_hash(
         write,
         caller,
-        (parent, &stored, &entry),
+        (parent, stored, entry),
         base.as_ref(),
         (hash, edit.is_some()),
     )
     .await?;
-    let target = match edit {
+    let mut target = match edit {
         Some(changes) => held_edit::lay_over(base_row, changes),
         None => base_row,
     };
-    let changed = !held_edit::effective_fields_equal(&target, &stored, base.as_ref());
-    let target_hash = proposal_hash(&target, &entry, base.as_ref())?;
+    let changed = !held_edit::effective_fields_equal(&target, stored, base.as_ref());
+    target.edited = changed;
+    let target_hash = proposal_hash(&target, entry, base.as_ref())?;
+    Ok((target, changed, target_hash))
+}
+
+async fn apply_bound_proposal(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    (parent, stored, needs_click): (&person_request::Model, proposal::Model, Option<StepUpWait>),
+    entry: entry::Model,
+    (hash, edit, edit_removed): (&str, Option<&KnowledgeChanges>, Vec<String>),
+) -> Result<BoundProposalApply, PersonRequestError> {
+    let (target, changed, target_hash) =
+        prepare_bound_target(write, caller, (parent, &stored, &entry), (hash, edit)).await?;
+    if let Some(click_wait) = needs_click {
+        let wait = hold_after_click(
+            write,
+            caller,
+            (&stored, &target, &entry),
+            (click_wait, changed, edit_removed),
+        )
+        .await?;
+        return Ok(BoundProposalApply::Waiting(Box::new(wait)));
+    }
     let mut spent_step_up = false;
     if is_rule_change(&entry, &stored) {
         if let Some(wait) = wait_for_rule_step_up(
@@ -1438,16 +1473,37 @@ async fn apply_bound_proposal(
     let (target, entry) = if changed {
         commit_edited_target(write, caller, (&stored, target), entry).await?
     } else {
-        (target, entry)
+        (stored, entry)
     };
-    let (entry, before_rule) =
-        apply_target_and_effects(write, caller, (parent, &target), entry).await?;
+    let (entry, before_rule) = Box::pin(apply_target_and_effects(
+        write,
+        caller,
+        (parent, &target),
+        entry,
+    ))
+    .await?;
     Ok(BoundProposalApply::Applied {
         proposal: Box::new(target),
         entry: Box::new(entry),
         spent_step_up,
         before_rule,
     })
+}
+
+async fn hold_after_click(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    (stored, target, entry): (&proposal::Model, &proposal::Model, &entry::Model),
+    (mut wait, changed, edit_removed): (StepUpWait, bool, Vec<String>),
+) -> Result<StepUpWait, PersonRequestError> {
+    if !is_rule_change(entry, stored) || wait.destination.is_none() {
+        return Err(PersonRequestError::NeedsClick(Box::new(wait)));
+    }
+    hold_or_clear_edit(write, caller, (stored, target, entry), changed).await?;
+    wait.proposal_id = Some(stored.id.to_string());
+    wait.removed = edit_removed;
+    write.finish_without_record();
+    Ok(wait)
 }
 
 async fn apply_target_and_effects(
@@ -1543,16 +1599,13 @@ async fn match_proposal_hash(
 async fn check_edit_limits(
     tx: &DatabaseTransaction,
     target: &proposal::Model,
-    stored: &proposal::Model,
     entry: &entry::Model,
 ) -> Result<(), PersonRequestError> {
     if target.action == "change" {
         check_proposal_rules_limit(tx, entry, target.new_rule, target.new_content.as_deref())
             .await?;
     }
-    if let Some(next_path) = target.new_path.as_deref()
-        && (target.action == "create" || target.new_path != stored.new_path)
-    {
+    if let Some(next_path) = target.new_path.as_deref() {
         ensure_path_available(
             tx,
             &target.space_id.to_string(),
@@ -1575,7 +1628,7 @@ async fn hold_or_clear_edit(
         .connection(write.transaction())
         .build();
     if changed {
-        check_edit_limits(write.transaction(), target, stored, entry).await?;
+        check_edit_limits(write.transaction(), target, entry).await?;
         let mut model = stored.clone().into_active_model();
         model.held_edit = Set(Some(held_edit::encode(target)?));
         model.held_edit_by = Set(Some(caller_id));
@@ -1595,7 +1648,7 @@ async fn save_edited_target(
     (stored, mut target): (&proposal::Model, proposal::Model),
     entry: &entry::Model,
 ) -> Result<proposal::Model, PersonRequestError> {
-    check_edit_limits(write.transaction(), &target, stored, entry).await?;
+    check_edit_limits(write.transaction(), &target, entry).await?;
     KnowledgeProposalRevisionRepository::builder()
         .connection(write.transaction())
         .build()
@@ -1883,12 +1936,18 @@ pub async fn dismiss_person_request(
         .begin_operation(caller, operation, CallTarget::Space(space))
         .await??;
     caller.person()?;
-    let (locked, _) = decision_person_request(
+    let (locked, _, _) = decision_person_request(
         write,
         caller,
         space,
         proposal_id,
-        DecisionArgs::new(operation, None, None, false),
+        DecisionArgs {
+            operation,
+            duplicate_of: None,
+            quote: None,
+            edit_has_content: false,
+            allow_needs_click: false,
+        },
     )
     .await?;
     if locked.parent.reverses_decision.is_none() {
@@ -2054,11 +2113,11 @@ async fn editor_person(
 pub async fn read_applied_knowledge_version(
     state: &crate::LibraryState,
     caller: &Caller,
-    proposal_id: Uuid,
-    version_id: Uuid,
+    (proposal_id, version_id, editor_id): (Uuid, Uuid, Option<Uuid>),
 ) -> Result<Option<AppliedKnowledgeVersion>, PersonRequestError> {
     state
         .run_server_read(async |handle| {
+            super::space_access::check_active_person(handle, caller).await?;
             let tx = handle.transaction();
             let Some(proposal) = KnowledgeProposalRepository::builder()
                 .connection(tx)
@@ -2069,6 +2128,12 @@ pub async fn read_applied_knowledge_version(
             else {
                 return Ok(None);
             };
+            let role = crate::read_role(tx, caller.person_id(), &proposal.space_id.to_string())
+                .await?
+                .ok_or(SpaceAccessError::PermissionRequired)?;
+            if !READ_ROLES.contains(&role) {
+                return Err(SpaceAccessError::PermissionRequired.into());
+            }
             let Some(version) = version::Entity::find_by_id(version_id)
                 .one(tx)
                 .await?
@@ -2076,10 +2141,8 @@ pub async fn read_applied_knowledge_version(
             else {
                 return Ok(None);
             };
-            let edited_by = if proposal.edited
-                && let Some(decider_id) = proposal.decided_by
-            {
-                let id_str = decider_id.to_string();
+            let edited_by = if let Some(editor_id) = editor_id {
+                let id_str = editor_id.to_string();
                 let names = people_names(tx, &caller.tenant_id, slice::from_ref(&id_str)).await?;
                 Some(PersonRequestPerson {
                     name: names.get(&id_str).cloned().unwrap_or_default(),
@@ -2093,7 +2156,7 @@ pub async fn read_applied_knowledge_version(
                 entry_id: version.knowledge_id.to_string(),
                 version_id: version.id.to_string(),
                 version: version.version,
-                edited: proposal.edited,
+                edited: editor_id.is_some(),
                 edited_by,
             }))
         })

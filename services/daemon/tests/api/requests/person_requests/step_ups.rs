@@ -1308,3 +1308,214 @@ async fn approve_knowledge_refuses_first_edit_when_second_decider_replaces_it() 
     assert!(err["proposal"]["difference"].is_array());
     team.server.stop().await;
 }
+
+#[tokio::test]
+async fn approve_knowledge_refuses_old_rule_step_up_after_same_text_rebase() {
+    let team = RuleTeam::start(RuleMode::StepUp).await;
+    tasks::space_member(&team.server, &team.sam, Method::PATCH, "admin").await;
+    let req = propose_rule_via_mcp(&team, "Rebase rule").await;
+    let req_id = req["id"].as_str().unwrap();
+    let prop_id = req["proposals"][0]["id"].as_str().unwrap();
+    let proposed_hash = req["proposals"][0]["hash"].as_str().unwrap();
+    let entry_key = req["target"]["key"].as_str().unwrap();
+    let sam_web = create_password_session_ok(&team.server, DEVICE_A).await;
+
+    let wait_resp = web_post_with(
+        &team.server,
+        &sam_web,
+        &approve_path(prop_id),
+        ("127.0.0.1", None, Some("step-up")),
+        json!({"hash": proposed_hash, "edit": {"content": "Published body"}}),
+    )
+    .await;
+    assert_eq!(wait_resp.status(), StatusCode::ACCEPTED);
+    let sam_view = read(&team.server, &team.sam, req_id).await;
+    create_step_up_ok(&team.server, &sam_web, &sam_view, 0).await;
+
+    let bob_tokens = login(&team.server, "bob").await;
+    change_entry(
+        &team.server,
+        &bob_tokens,
+        entry_key,
+        json!({"content": "Published body"}),
+    )
+    .await;
+
+    assert_problem(
+        web_approve(&team.server, &sam_web, &sam_view, 0, None).await,
+        StatusCode::CONFLICT,
+        "knowledge.proposal_changed",
+    )
+    .await;
+    let current = entry(&team.server, &team.sam, entry_key).await;
+    assert_eq!(current["version"], 2);
+    assert_eq!(current["rule"], false);
+    team.server.stop().await;
+}
+
+async fn not_me_reopen(server: &Server, person: &Value, req_id: &str) -> Value {
+    let decided = read(server, person, req_id).await;
+    let path = format!("{}/not-me", by_key(req_id));
+    let response = request(
+        server,
+        person,
+        Method::POST,
+        &path,
+        json!({"decision": decided["resolution"]["not_me"]["decision"]}),
+    )
+    .await;
+    body(response, StatusCode::OK).await
+}
+
+async fn not_me_entry_reopen(server: &Server, person: &Value, req: &Value) -> Value {
+    let req_id = req["id"].as_str().unwrap();
+    let entry_key = req["target"]["key"].as_str().unwrap();
+    let response = request(
+        server,
+        person,
+        Method::POST,
+        &format!("{}/{entry_key}/not-me", knowledge_path()),
+        json!({"version": 2, "confirm": true}),
+    )
+    .await;
+    body(response, StatusCode::OK).await;
+    read(server, person, req_id).await
+}
+
+#[tokio::test]
+async fn approve_knowledge_keeps_rule_edit_across_taken_back_handoff() {
+    let team = RuleTeam::start(RuleMode::StepUp).await;
+    let req = propose_rule_via_mcp(&team, "Reopened rule").await;
+    let req_id = req["id"].as_str().unwrap();
+    let prop_id = req["proposals"][0]["id"].as_str().unwrap();
+    let hash = req["proposals"][0]["hash"].as_str().unwrap();
+    let decline_args = json!({"proposal_id": prop_id, "hash": hash, "quote": "Hold off"});
+    call(&team.server, &team.juno, "decline_knowledge", decline_args).await;
+    let reopened = not_me_reopen(&team.server, &team.sam, req_id).await;
+    let reopened_hash = reopened["proposals"][0]["hash"].as_str().unwrap();
+
+    let resp = request(
+        &team.server,
+        &team.sam,
+        Method::POST,
+        &approve_path(prop_id),
+        json!({"hash": reopened_hash, "edit": {"content": "Kept after not me"}}),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::ACCEPTED);
+    let waiting: Value = resp.json().await.unwrap();
+    assert_eq!(waiting["outcome"], "waiting");
+    assert_eq!(waiting["proposal_id"], prop_id);
+    let after = read(&team.server, &team.sam, req_id).await;
+    assert_eq!(after["proposals"][0]["edited"], true);
+    assert_eq!(after["proposals"][0]["new_content"], "Kept after not me");
+    assert_plain_handoff_refuses_edit(&team).await;
+    team.server.stop().await;
+}
+
+async fn propose_plain_change(team: &RuleTeam, title: &str, content: &str) -> Value {
+    let entry = seed(&team.server, &team.sam, title).await;
+    let task = tasks::create(&team.server, &team.harbor, "team", title).await;
+    call(
+        &team.server,
+        &team.harbor,
+        "propose_knowledge",
+        json!({
+            "task_id": task["task_id"],
+            "action": "change",
+            "target_entry_id": entry["id"],
+            "version": 1,
+            "content": content,
+            "rationale": "Update note"
+        }),
+    )
+    .await
+}
+
+async fn assert_plain_handoff_refuses_edit(team: &RuleTeam) {
+    // A non-Rule proposal cannot hold a draft across the browser handoff, so refuse visibly.
+    let plain = propose_plain_change(team, "Plain note", "Agent note").await;
+    let plain_id = plain["id"].as_str().unwrap();
+    let plain_prop = plain["proposals"][0]["id"].as_str().unwrap();
+    let plain_hash = plain["proposals"][0]["hash"].as_str().unwrap();
+    call(
+        &team.server,
+        &team.juno,
+        "decline_knowledge",
+        json!({"proposal_id": plain_prop, "hash": plain_hash, "quote": "No"}),
+    )
+    .await;
+    let plain_reopened = not_me_reopen(&team.server, &team.sam, plain_id).await;
+    assert_problem(
+        request(
+            &team.server,
+            &team.sam,
+            Method::POST,
+            &approve_path(plain_prop),
+            json!({
+                "hash": plain_reopened["proposals"][0]["hash"],
+                "edit": {"content": "Must not be dropped"}
+            }),
+        )
+        .await,
+        StatusCode::FORBIDDEN,
+        "caller.browser_only",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn approve_knowledge_replay_keeps_original_unedited_applied_version() {
+    let team = RuleTeam::start(RuleMode::StepUp).await;
+    tasks::space_member(&team.server, &team.sam, Method::PATCH, "admin").await;
+    let req = propose_plain_change(&team, "Replay note", "Agent proposal").await;
+    let prop_id = req["proposals"][0]["id"].as_str().unwrap();
+    let hash = req["proposals"][0]["hash"].as_str().unwrap();
+    let key = Uuid::now_v7().to_string();
+    let payload = json!({"hash": hash, "quote": "Approve this"});
+
+    let first = web_post_with(
+        &team.server,
+        &team.juno,
+        &approve_path(prop_id),
+        ("127.0.0.1", Some(&key), None),
+        payload.clone(),
+    )
+    .await;
+    let first = body(first, StatusCode::OK).await;
+    assert_eq!(first["applied"]["version"], 2);
+    assert_eq!(first["applied"]["edited"], false);
+    assert!(first["applied"]["edited_by"].is_null());
+
+    let reopened = not_me_entry_reopen(&team.server, &team.sam, &req).await;
+    let bob_web = create_password_session_for(&team.server, "bob", DEVICE_A).await;
+    let later = web_post_with(
+        &team.server,
+        &bob_web,
+        &approve_path(prop_id),
+        ("127.0.0.1", None, Some("step-up")),
+        json!({
+            "hash": reopened["proposals"][0]["hash"],
+            "edit": {"content": "Bob later edit"}
+        }),
+    )
+    .await;
+    let later = body(later, StatusCode::OK).await;
+    assert_eq!(later["applied"]["version"], 4);
+    assert_eq!(later["applied"]["edited"], true);
+    assert_eq!(later["applied"]["edited_by"]["name"], "bob");
+
+    let replayed = web_post_with(
+        &team.server,
+        &team.juno,
+        &approve_path(prop_id),
+        ("127.0.0.1", Some(&key), None),
+        payload,
+    )
+    .await;
+    let replayed = body(replayed, StatusCode::OK).await;
+    assert_eq!(replayed["applied"]["version"], 2);
+    assert_eq!(replayed["applied"]["edited"], false);
+    assert!(replayed["applied"]["edited_by"].is_null());
+    team.server.stop().await;
+}

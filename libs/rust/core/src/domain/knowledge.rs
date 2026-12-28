@@ -206,7 +206,7 @@ pub async fn change_knowledge_entry(
         return Err(KnowledgeInputError::NotAccepted("rule").into());
     }
     if role == SpaceRole::Contributor {
-        return submit_in_space(
+        return Box::pin(submit_in_space(
             write,
             caller,
             WriteOperation::ChangeKnowledgeEntry,
@@ -216,7 +216,7 @@ pub async fn change_knowledge_entry(
                 changes,
                 rationale: None,
             },
-        )
+        ))
         .await
         .map(|submitted| KnowledgeWriteOutcome::Proposed(Box::new(submitted)));
     }

@@ -572,11 +572,17 @@ pub(super) async fn submit_in_space(
     space: &str,
     content: PersonRequestContent,
 ) -> Result<SubmittedPersonRequest, KnowledgeError> {
-    submit_batches(write, caller, operation, (space, None), vec![content])
-        .await
-        .map_err(knowledge_error)?
-        .pop()
-        .ok_or_else(|| anyhow::anyhow!("Submitted proposal missing").into())
+    Box::pin(submit_batches(
+        write,
+        caller,
+        operation,
+        (space, None),
+        vec![content],
+    ))
+    .await
+    .map_err(knowledge_error)?
+    .pop()
+    .ok_or_else(|| anyhow::anyhow!("Submitted proposal missing").into())
 }
 
 async fn submit_batches(
@@ -1087,11 +1093,17 @@ async fn project_request_result_mode(
         HeldEdits::Hidden => RequestProjectionMode::Full,
         HeldEdits::Shown => RequestProjectionMode::FullWithHeldEdits,
     };
-    let details = project_requests_at((handle, state), tenant, caller, from_ref(row), (mode, now))
-        .await?
-        .pop()
-        .map(Box::new)
-        .ok_or(PersonRequestError::NotFound)?;
+    let details = Box::pin(project_requests_at(
+        (handle, state),
+        tenant,
+        caller,
+        from_ref(row),
+        (mode, now),
+    ))
+    .await?
+    .pop()
+    .map(Box::new)
+    .ok_or(PersonRequestError::NotFound)?;
     let task = if let Some(task) = row.from_task_id {
         TaskRepository::builder()
             .connection(handle.transaction())

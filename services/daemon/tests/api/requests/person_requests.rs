@@ -649,7 +649,10 @@ async fn read_person_request_rebases_disjoint_entry_changes() {
             "knowledge.proposal_changed",
         )
         .await;
-        assert_eq!(problem["proposal"], rebased["proposals"][0]);
+        assert!(problem["proposal"]["difference"].is_array());
+        let mut returned = problem["proposal"].clone();
+        returned.as_object_mut().unwrap().remove("difference");
+        assert_eq!(returned, rebased["proposals"][0]);
         assert_eq!(read(&server, &owner, &request_key(1)).await, rebased);
     }
     body(
@@ -784,7 +787,13 @@ async fn approve_person_request_creates_entry_that_agents_can_read() {
         entry(&server, &agent, &knowledge_key(1)).await["content"],
         "Content"
     );
-    assert_eq!(read(&server, &bob, &request_key(1)).await, approved);
+    assert_eq!(approved["applied"]["entry_id"], guide["id"]);
+    assert_eq!(approved["applied"]["version"], guide["version"]);
+    assert_eq!(approved["applied"]["edited"], false);
+    assert!(approved["applied"]["edited_by"].is_null());
+    let mut read_back = approved.clone();
+    read_back.as_object_mut().unwrap().remove("applied");
+    assert_eq!(read(&server, &bob, &request_key(1)).await, read_back);
 }
 
 #[tokio::test]

@@ -1690,16 +1690,23 @@ pub(crate) async fn approve<S: WebApiState>(
         .map(|edit| ApprovalEdit::new(edit.path, edit.name.into(), edit.summary, edit.content))
         .transpose()?;
     let input = (request.hash, request.quote, edit);
+    let has_edit = input.2.is_some();
     let proposal_uuid = Uuid::parse_str(&path.proposal).map_err(|_| ApiProblem::not_found())?;
     let written = write_once_or_release(state.library(), call, async |write| {
         let outcome =
             approve_person_request_with_edit(write, &caller, &space, &path.proposal, input)
                 .await
-                .map_err(ProposalApproveExit::from)?;
+                .map_err(|error| match error {
+                    // An edit that can't ride the handoff must fail visibly instead of returning 202.
+                    PersonRequestError::NeedsClick(wait) if has_edit => {
+                        ProposalApproveExit::Problem(PersonRequestError::NeedsClick(wait).into())
+                    }
+                    other => ProposalApproveExit::from(other),
+                })?;
         Ok(approve_once_outcome(proposal_uuid, outcome))
     })
     .await;
-    finish_approve(&state, &caller, &path.proposal, written).await
+    Box::pin(finish_approve(&state, &caller, &path.proposal, written)).await
 }
 
 fn approve_once_outcome(
@@ -1713,11 +1720,18 @@ fn approve_once_outcome(
             applied,
         } => {
             let mut result_ids = vec![proposal_uuid];
-            if let Some(version_id) = applied
-                .as_ref()
-                .and_then(|v| Uuid::parse_str(&v.version_id).ok())
+            if let Some(applied) = applied.as_ref()
+                && let Ok(version_id) = Uuid::parse_str(&applied.version_id)
             {
                 result_ids.push(version_id);
+                if applied.edited
+                    && let Some(editor_id) = applied
+                        .edited_by
+                        .as_ref()
+                        .and_then(|person| Uuid::parse_str(&person.id).ok())
+                {
+                    result_ids.push(editor_id);
+                }
             }
             OnceOutcome::Record(
                 ApproveResult::Done(
@@ -1802,7 +1816,7 @@ async fn finish_approve<S: WebApiState>(
         Err(ProposalApproveExit::NeedsClick(wait)) => {
             return Ok((
                 StatusCode::ACCEPTED,
-                Json(WaitingApprovalResponse::from(wait)),
+                Json(WaitingApprovalResponse::from(*wait)),
             )
                 .into_response());
         }
@@ -1820,21 +1834,7 @@ async fn finish_approve<S: WebApiState>(
             )
                 .into_response());
         }
-        Ok(Written::Repeated(outcome)) => {
-            let written = repeated_write(state.library(), caller, &outcome).await?;
-            let applied = if outcome.result_ids.len() >= 2 {
-                lorebay_core::read_applied_knowledge_version(
-                    state.library(),
-                    caller,
-                    outcome.result_ids[0],
-                    outcome.result_ids[1],
-                )
-                .await?
-            } else {
-                None
-            };
-            DeclinedRequestResponse::from_approval(settings, written, applied)?
-        }
+        Ok(Written::Repeated(outcome)) => finish_repeated_approve(state, caller, &outcome).await?,
         Err(ProposalApproveExit::RuleRelay {
             request_id,
             tool_name,
@@ -1858,6 +1858,29 @@ async fn finish_approve<S: WebApiState>(
     Ok((StatusCode::OK, Json(response)).into_response())
 }
 
+async fn finish_repeated_approve<S: WebApiState>(
+    state: &S,
+    caller: &lorebay_core::Caller,
+    outcome: &RecordedOutcome,
+) -> Result<DeclinedRequestResponse, ApiProblem> {
+    let written = repeated_write(state.library(), caller, outcome).await?;
+    let applied = if outcome.result_ids.len() >= 2 {
+        lorebay_core::read_applied_knowledge_version(
+            state.library(),
+            caller,
+            (
+                outcome.result_ids[0],
+                outcome.result_ids[1],
+                outcome.result_ids.get(2).copied(),
+            ),
+        )
+        .await?
+    } else {
+        None
+    };
+    DeclinedRequestResponse::from_approval(state.library().settings(), written, applied)
+}
+
 /// What a repeated decision answers with: the request as it is now.
 async fn repeated_write(
     state: &LibraryState,
@@ -1874,11 +1897,11 @@ async fn repeated_write(
 
 pub(crate) enum ApproveExit {
     Problem(ApiProblem),
-    Waiting(StepUpWait),
+    Waiting(Box<StepUpWait>),
 }
 
 enum ProposalApproveExit {
-    NeedsClick(StepUpWait),
+    NeedsClick(Box<StepUpWait>),
     Problem(ApiProblem),
     RuleRelay {
         request_id: Uuid,
@@ -2020,7 +2043,13 @@ pub(crate) async fn decline<S: WebApiState>(
         ))
     })
     .await;
-    finish_approve(&state, &caller, &path.proposal, done_write(written)).await
+    Box::pin(finish_approve(
+        &state,
+        &caller,
+        &path.proposal,
+        done_write(written),
+    ))
+    .await
 }
 
 #[utoipa::path(
@@ -2098,7 +2127,13 @@ pub(crate) async fn dismiss<S: WebApiState>(
         ))
     })
     .await;
-    finish_approve(&state, &caller, &path.proposal, done_write(written)).await
+    Box::pin(finish_approve(
+        &state,
+        &caller,
+        &path.proposal,
+        done_write(written),
+    ))
+    .await
 }
 
 #[utoipa::path(

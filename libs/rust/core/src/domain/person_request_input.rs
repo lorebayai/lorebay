@@ -295,7 +295,7 @@ pub enum PersonRequestError {
     NameTaken,
     /// The person's own approval over a channel that isn't their browser; nothing was recorded.
     #[error("{}", self.message().english())]
-    NeedsClick(StepUpWait),
+    NeedsClick(Box<StepUpWait>),
     /// No page of this server could approve what was asked, so nothing was asked.
     #[error("{}", self.message().english())]
     NoApprovalPage(Message),

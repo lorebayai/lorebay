@@ -996,7 +996,7 @@ async fn assert_edited_approval(fixture: &Fixture) -> anyhow::Result<()> {
         })
         .await?;
     let ApprovePersonRequestOutcome::Done { applied, .. } = outcome else {
-        panic!("expected Done");
+        return Err(anyhow::anyhow!("expected Done"));
     };
     let applied = applied.unwrap();
     assert!(applied.edited);

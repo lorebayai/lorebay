@@ -433,9 +433,9 @@ pub struct RequestAssignment {
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum ProposalEditState {
+    Edited,
     #[default]
     Unchanged,
-    Edited,
 }
 
 impl ProposalEditState {
@@ -506,7 +506,7 @@ pub struct KnowledgeProposal {
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub approval_mark: Option<String>,
-    #[builder(default)]
+    #[builder(default = ProposalEditState::Unchanged)]
     #[serde(skip_serializing_if = "ProposalEditState::is_unchanged")]
     pub edited: ProposalEditState,
     pub reject_reason: Option<String>,
@@ -861,7 +861,7 @@ pub(super) async fn project_requests_at(
         mode,
     };
     let projection = data.into_projection();
-    project_parents((handle, state), reader, &projection, rows).await
+    Box::pin(project_parents((handle, state), reader, &projection, rows)).await
 }
 
 struct ProjectionData<'a> {
