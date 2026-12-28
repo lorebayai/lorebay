@@ -3,6 +3,10 @@ name: lorebay
 services:
   lorebayd:
     image: ghcr.io/lorebayai/lorebayd:0.1.4
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
     restart: unless-stopped
     environment:
       LOREBAY__IDENTITY__HASH_KEY: ${HASH_KEY:?Set HASH_KEY}
