@@ -14,6 +14,7 @@ use super::{
 use crate::messages;
 
 const ENTRY_KEY: &str = "entry_key";
+pub(crate) const KNOWLEDGE_APPROVED: &str = "knowledge.approved";
 const KNOWLEDGE_DECLINED: &str = "knowledge.declined";
 const KNOWLEDGE_OUT_OF_DATE: &str = "knowledge.out_of_date";
 /// The proposal's request, used for Inbox record references.
@@ -32,7 +33,7 @@ pub(crate) fn readable_fields(
     names: &BTreeMap<Uuid, MessageValue>,
 ) -> Fields {
     let notices = [
-        "knowledge.approved",
+        KNOWLEDGE_APPROVED,
         KNOWLEDGE_DECLINED,
         KNOWLEDGE_OUT_OF_DATE,
         KNOWLEDGE_PROPOSAL_ENDED.name,
@@ -72,7 +73,7 @@ enum Whose {
 
 pub(super) fn types() -> [NotificationType; 4] {
     [
-        notice("knowledge.approved", Outcome::Approved),
+        notice(KNOWLEDGE_APPROVED, Outcome::Approved),
         notice(KNOWLEDGE_DECLINED, Outcome::Declined),
         notice(KNOWLEDGE_OUT_OF_DATE, Outcome::OutOfDate),
         notice(KNOWLEDGE_PROPOSAL_ENDED.name, Outcome::EntryRemoved),

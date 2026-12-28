@@ -2096,6 +2096,19 @@ export function InboxClient({
       .filter(({ id, read }) => !(readOverrides[id] ?? read))
       .map(({ id }) => id),
   );
+  const resolvedIds = new Set(
+    allRows.flatMap((item) =>
+      "row" in item && item.row.state === "resolved" ? [item.row.id] : [],
+    ),
+  );
+  // A resolved request's row already says who approved what, so it stands for its approval update.
+  const approvals = new Map(
+    updateRows.flatMap((update) =>
+      update.request_id && resolvedIds.has(update.request_id)
+        ? [[update.request_id, update]]
+        : [],
+    ),
+  );
   const takenBackSet = new Set<string>();
   function applyHold(
     act: ReturnType<typeof requestRowActivity>,
@@ -2155,7 +2168,7 @@ export function InboxClient({
     const canReverse = isFocused
       ? focusedRequest.canDecide
       : hold?.state === "held";
-    return applyHold(
+    const activity = applyHold(
       requestRowActivity(
         actual,
         viewRow(row),
@@ -2168,10 +2181,16 @@ export function InboxClient({
       hold,
       canReverse,
     );
+    const update = approvals.get(row.id);
+    if (!update) return activity;
+    if (!(readOverrides[update.id] ?? update.read)) unread.add(activity.id);
+    return { ...activity, updateId: update.id };
   }
-  const updates = allRows.map((item) =>
-    "update" in item ? showUpdate(item.update) : showRequest(item.row),
-  );
+  const updates = allRows.flatMap((item) => {
+    if ("row" in item) return [showRequest(item.row)];
+    const request = item.update.request_id;
+    return request && approvals.has(request) ? [] : [showUpdate(item.update)];
+  });
   const newWorkRows = newWork.map((update) => ({
     ...showUpdate(update),
     href:
