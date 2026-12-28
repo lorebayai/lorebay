@@ -39,10 +39,12 @@ impl AfterOutput {
     pub async fn run(self) -> Result<()> {
         match self {
             Self::EndSignIns(ending) => ending.run().await,
-            Self::RememberProposal(delivery) => delivery
-                .session
-                .remember_proposal(delivery.request, delivery.proposal)
-                .await,
+            Self::RememberProposal(delivery) => {
+                delivery
+                    .session
+                    .remember_proposal(delivery.request, delivery.proposal)
+                    .await
+            }
         }
     }
 }
