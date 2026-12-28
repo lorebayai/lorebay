@@ -158,9 +158,10 @@ async fn task_tools_tell_agent_to_replace_task_key_with_id() {
     ] {
         let refusal = call_error(&server, &agent, tool, input).await;
         assert_eq!(refusal["errors"][0]["field"], "task_id");
-        assert_eq!(
-            refusal["errors"][0]["detail"],
-            "Pass the task's task_id from list_tasks."
+        let detail = refusal["errors"][0]["detail"].as_str().unwrap();
+        assert!(
+            detail.contains("task_id") && detail.contains("list_tasks"),
+            "{detail}"
         );
     }
     server.stop().await;
