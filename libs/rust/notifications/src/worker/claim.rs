@@ -206,7 +206,8 @@ pub(super) async fn claim(
         .write(async |tx| {
             let rows = DeliveryRows::new(tx);
             let expired = if expire {
-                rows.expire_due(now.fixed_offset(), EXPIRE_LIMIT).await?
+                rows.expire_due(now.fixed_offset(), emails.emails_batch)
+                    .await?
             } else {
                 0
             };
@@ -273,7 +274,6 @@ fn row_scopes(row: &Model) -> RowScopes {
 
 // Above any attempt's reads and its outcome's write, so a claim never ends while its send can finish.
 const CLAIM_MARGIN: Duration = Duration::from_secs(110);
-const EXPIRE_LIMIT: u64 = 100;
 
 /// Capped before the jitter, so waits at the cap still vary, and after it, so none passes the cap.
 fn backoff(attempts: i32, emails: &EmailSettings) -> Duration {

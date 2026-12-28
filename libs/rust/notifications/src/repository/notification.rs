@@ -1,6 +1,5 @@
 use std::collections::BTreeSet;
 
-use lorebay_core::{BATCH_SIZE, FAN_OUT_PART};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::extension::{postgres::PgExpr, sqlite::SqliteExpr};
 use sea_orm::sea_query::{Condition, Expr, ExprTrait, Func, JoinType, OnConflict, Query};
@@ -267,9 +266,10 @@ impl<'a, C: ConnectionTrait> NotificationRows<'a, C> {
         &self,
         event_ids: &[Uuid],
         after: Option<Uuid>,
+        fan_out: usize,
     ) -> Result<Vec<Uuid>, DbErr> {
         let mut accounts = BTreeSet::new();
-        for ids in event_ids.chunks(BATCH_SIZE as usize) {
+        for ids in event_ids.chunks(QUERY_PART) {
             let mut query = Entity::find()
                 .select_only()
                 .column(Column::AccountId)
@@ -277,13 +277,13 @@ impl<'a, C: ConnectionTrait> NotificationRows<'a, C> {
                 .filter(Column::Generation.in_subquery(active_generation()))
                 .filter(Column::EventId.is_in(ids.iter().copied()))
                 .order_by_asc(Column::AccountId)
-                .limit(FAN_OUT_PART as u64);
+                .limit(fan_out as u64);
             if let Some(after) = after {
                 query = query.filter(Column::AccountId.gt(after));
             }
             for account in query.into_tuple::<Uuid>().all(self.connection).await? {
                 accounts.insert(account);
-                if accounts.len() > FAN_OUT_PART {
+                if accounts.len() > fan_out {
                     accounts.pop_last();
                 }
             }
@@ -295,6 +295,7 @@ impl<'a, C: ConnectionTrait> NotificationRows<'a, C> {
         &self,
         (tenant, record, comment): (Uuid, Uuid, Uuid),
         after: Option<Uuid>,
+        fan_out: usize,
     ) -> Result<Vec<Uuid>, DbErr> {
         let fields = Expr::col(Column::Fields);
         let comment_id = if self.connection.get_database_backend() == DbBackend::Postgres {
@@ -312,7 +313,7 @@ impl<'a, C: ConnectionTrait> NotificationRows<'a, C> {
             .filter(Column::TypeKey.eq(COMMENT_MENTIONED))
             .filter(comment_id.eq(comment.to_string()))
             .order_by_asc(Column::AccountId)
-            .limit(FAN_OUT_PART as u64);
+            .limit(fan_out as u64);
         if let Some(after) = after {
             query = query.filter(Column::AccountId.gt(after));
         }
@@ -417,3 +418,6 @@ fn after_position((at, id): (DateTimeWithTimeZone, Uuid), newest_first: bool) ->
         .add(past_at)
         .add(Condition::all().add(Column::OccurredAt.eq(at)).add(past_id))
 }
+
+// Bounds query bind parameters independently of the event read batch.
+const QUERY_PART: usize = 100;

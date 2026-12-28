@@ -35,7 +35,8 @@ use crate::{
     OperationHandle, TargetKind, decode_task_id, encode_task_id,
 };
 
-pub(super) const BATCH: u64 = 128;
+// Bounds query bind parameters and exclusion predicates independently of feed batch size.
+pub(super) const QUERY_PART: u64 = 128;
 use card::Column as D;
 use change::Column as C;
 
@@ -489,7 +490,13 @@ async fn rank_space(
     let mut total = 0;
     let mut after = None;
     loop {
-        let part = seek_cards(cards.clone(), after, access.tx).await?;
+        let part = seek_cards(
+            cards.clone(),
+            after,
+            access.tx,
+            access.state.settings().core.feed_batch,
+        )
+        .await?;
         let ids = part.iter().map(|(id, _)| *id).collect::<Vec<_>>();
         let ranked = rank_cards(access, space, &ids, filters).await?;
         total += ranked.len();
@@ -502,7 +509,7 @@ async fn rank_space(
                 best.pop();
             }
         }
-        if part.len() < BATCH as usize {
+        if part.len() < access.state.settings().core.feed_batch as usize {
             break;
         }
         // Seek starts at the newest card because hidden changes can sit above the cursor boundary.
@@ -560,6 +567,7 @@ async fn seek_cards(
     mut cards: Select<card::Entity>,
     after: Option<(Uuid, DateTimeWithTimeZone)>,
     tx: &DatabaseTransaction,
+    limit: u64,
 ) -> Result<Vec<(Uuid, DateTimeWithTimeZone)>, DbErr> {
     if let Some((id, at)) = after {
         cards = cards.filter(
@@ -572,7 +580,7 @@ async fn seek_cards(
         .columns([D::Id, D::LastAt])
         .order_by_desc(D::LastAt)
         .order_by_desc(D::Id)
-        .limit(BATCH)
+        .limit(limit)
         .into_tuple()
         .all(tx)
         .await
@@ -615,7 +623,7 @@ async fn rank_cards(
     let mut newest = HashMap::new();
     let mut after = None;
     loop {
-        let mut batch = query.clone().limit(BATCH);
+        let mut batch = query.clone().limit(access.state.settings().core.feed_batch);
         if let Some(after) = after {
             let key = key.clone().into_iter().chain([task_key(), goal_key()]);
             batch = batch.filter(Expr::tuple(key).gt(Expr::tuple(after)));
@@ -627,7 +635,10 @@ async fn rank_cards(
             let latest = newest.entry(row.resolved_id).or_insert(at);
             *latest = max(at, *latest);
         }
-        let Some(last) = part.last().filter(|_| part.len() == BATCH as usize) else {
+        let Some(last) = part
+            .last()
+            .filter(|_| part.len() == access.state.settings().core.feed_batch as usize)
+        else {
             break;
         };
         after = Some([
@@ -936,7 +947,7 @@ pub(super) async fn first_permitted_change(
             excluded = excluded.add(refused.excluded());
         }
         // A long card can contain more refused targets than fit in one query.
-        if excluded.len() >= BATCH as usize {
+        if excluded.len() >= QUERY_PART as usize {
             let key = Expr::tuple([col(C::EventTime), col(C::ChangeId)]);
             let bound = Expr::tuple([Expr::val(row.event_time), Expr::val(row.change_id)]);
             after = Cond::all().add(if ascending {
@@ -1149,7 +1160,7 @@ pub(super) async fn allow_targets(
 ) -> anyhow::Result<HashSet<RecordRead>> {
     let targets = targets.into_iter().collect::<Vec<_>>();
     let mut allowed = HashSet::new();
-    for batch in targets.chunks(BATCH as usize) {
+    for batch in targets.chunks(QUERY_PART as usize) {
         let keys = batch
             .iter()
             .map(|target| match target {
