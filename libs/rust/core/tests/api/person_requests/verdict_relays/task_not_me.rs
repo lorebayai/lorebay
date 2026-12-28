@@ -28,12 +28,14 @@ async fn preview(state: &LibraryState, caller: &Caller, task: &str, decision: &s
     let error = take_back(state, caller, task, decision, None)
         .await
         .unwrap_err();
-    let offered = match error {
-        PersonRequestError::ConfirmRequired { preview, .. } => Ok(preview),
-        other => Err(other),
-    }
-    .expect("take-back returns a confirmation preview");
-    offered.iter().map(Message::english).collect()
+    assert!(
+        matches!(error, PersonRequestError::ConfirmRequired { .. }),
+        "expected take-back preview, got {error:?}"
+    );
+    let PersonRequestError::ConfirmRequired { preview, .. } = error else {
+        return Vec::new();
+    };
+    preview.iter().map(Message::english).collect()
 }
 
 pub(super) async fn void_task_verdict(
