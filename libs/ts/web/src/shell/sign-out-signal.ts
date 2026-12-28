@@ -18,7 +18,10 @@ import {
   sessionAddress,
 } from "../live/page-reads";
 import { readerChangedHeader } from "../live/session-headers";
-import { sessionRevisionStorage } from "../live/session-revision";
+import {
+  sessionRevision,
+  sessionRevisionStorage,
+} from "../live/session-revision";
 import { routePath } from "../routes";
 import { navigationTarget } from "../routes/web-address";
 import { isUnansweredStatus } from "./action-result";
@@ -113,6 +116,7 @@ export function useSessionWatch({
   const replaceEvent = useEffectEvent(onReplace);
   const stoppedEvent = useEffectEvent(stopped);
   const sessionCheckMs = useWebSettings().live.sessionCheckMs;
+  const observedRevision = useRef<string | undefined | null>(null);
   const retryRef = useRef<() => void>(() => {});
   const retry = useCallback(() => {
     retryRef.current();
@@ -120,6 +124,8 @@ export function useSessionWatch({
 
   useEffect(() => {
     if (!enabled) return;
+    if (observedRevision.current === null)
+      observedRevision.current = sessionRevision();
     let timer: ReturnType<typeof setTimeout> | undefined;
     let active: AbortController | undefined;
     let delay = firstRetryMs();
@@ -129,23 +135,25 @@ export function useSessionWatch({
 
     function cancel() {
       clearTimeout(timer);
-      timer = undefined;
       active?.abort();
       active = undefined;
     }
 
     function schedule(wait: number) {
-      if (isStopped() || timer !== undefined || active !== undefined) return;
-      timer = setTimeout(() => {
-        timer = undefined;
-        void probe(shouldRetry);
-      }, wait);
+      clearTimeout(timer);
+      timer = setTimeout(() => void probe(shouldRetry), wait);
     }
 
     async function probe(fromRetry: boolean) {
-      if (isStopped() || active !== undefined) return;
-      clearTimeout(timer);
-      timer = undefined;
+      if (isStopped()) return;
+      const revision = sessionRevision();
+      if (revision !== observedRevision.current) {
+        observedRevision.current = revision;
+        cancel();
+        replaceEvent();
+      }
+      schedule(sessionCheckMs);
+      if (active !== undefined) return;
       const controller = new AbortController();
       active = controller;
       const answered = await lookEvent(controller.signal, fromRetry);
@@ -153,10 +161,9 @@ export function useSessionWatch({
       if (controller.signal.aborted || isStopped()) return;
       if (answered) {
         delay = firstRetryMs();
-        schedule(sessionCheckMs);
-      } else {
+      } else if (shouldRetry) {
         delay = nextRetryMs(delay);
-        schedule(shouldRetry ? delay : sessionCheckMs);
+        schedule(delay);
       }
     }
 
@@ -169,10 +176,7 @@ export function useSessionWatch({
       if (document.visibilityState === "visible") handleLook();
     };
     const handleReplacement = (event: StorageEvent) => {
-      if (event.key !== sessionRevisionStorage || isStopped()) return;
-      replaceEvent();
-      cancel();
-      handleLook();
+      if (event.key === sessionRevisionStorage) handleLook();
     };
     const handlePageHide = (event: PageTransitionEvent) => {
       cancel();
@@ -184,8 +188,7 @@ export function useSessionWatch({
       handleLook();
     };
 
-    if (checkOnMount && !shouldRetry) void probe(false);
-    else schedule(shouldRetry ? delay : sessionCheckMs);
+    schedule(shouldRetry ? delay : checkOnMount ? 0 : sessionCheckMs);
     window.addEventListener("focus", handleLook);
     window.addEventListener("storage", handleReplacement);
     if (watchPopstate) window.addEventListener("popstate", handleLook);
