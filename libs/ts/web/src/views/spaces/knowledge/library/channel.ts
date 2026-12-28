@@ -33,10 +33,15 @@ function textValue(values: Record<string, unknown>, key: string) {
   return trimmed || undefined;
 }
 
+// Matches Core's `tool_base_name`, so the web and the server name the same actors.
+function toolBaseName(vendor: string) {
+  const base = /^(.*) \([^()]*\)$/.exec(vendor)?.[1]?.trimEnd();
+  return base && !(base.startsWith("(") && base.endsWith(")")) ? base : vendor;
+}
+
 // An agent named after its tool is named once; tools add a bracketed part to their names.
 function relayer(agent: string, vendor: string) {
-  const toolBase = vendor.replace(/ \([^()]*\)$/, "");
-  return agent === vendor || agent === toolBase
+  return agent === vendor || agent === toolBaseName(vendor)
     ? isolate(agent)
     : `${isolate(agent)} (${isolate(vendor)})`;
 }

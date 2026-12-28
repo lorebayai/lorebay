@@ -247,6 +247,10 @@ export function MarkdownTable({
   renderCell?: (text: string, column: number, row?: number) => ReactNode;
 }) {
   const t = useTranslations();
+  // A stacked cell's label drops a heading's link, and a column no row reaches gets no label.
+  const repeated =
+    rows.some(({ cells }) => cells.length >= columns.length) &&
+    !columns.some((column) => /\]\(|https?:\/\//i.test(column));
   return (
     <div
       className={styles.tableScroll}
@@ -258,7 +262,7 @@ export function MarkdownTable({
             : "columns"
           : undefined
       }
-      data-header={keepHeader || rows.length === 0 ? "kept" : undefined}
+      data-header={keepHeader || !repeated ? "kept" : undefined}
       tabIndex={review ? undefined : 0}
       role={review ? undefined : "region"}
       aria-label={

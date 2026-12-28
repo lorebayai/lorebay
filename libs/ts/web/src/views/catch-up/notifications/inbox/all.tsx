@@ -381,8 +381,8 @@ export function ActivityRow({
       ) : (
         item.title && item.text && `${item.title} · `
       )}
-      {taskRequest || verdict ? (
-        <DotValues values={subline} leads />
+      {held || taskRequest || verdict ? (
+        <DotValues values={context} leads />
       ) : (
         <>
           {taskActivity || <Sentence item={item} />}
