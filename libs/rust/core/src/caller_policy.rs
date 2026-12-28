@@ -77,7 +77,7 @@ pub trait CallerPolicy: Send + Sync {
     }
 
     /// Whether this removal, leaving included, needs a fresh sign-in; default none.
-    /// Asked on the removal's transaction after `allow_person_removal` and before the sign-in check;
+    /// Asked on the removal's transaction after its write allowance and before the sign-in check;
     /// rows the server locks before the sign-in may be locked here. Writes nothing and makes no outside call.
     fn removal_needs_fresh_sign_in<'a>(
         &'a self,
