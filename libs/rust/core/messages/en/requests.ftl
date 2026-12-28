@@ -172,6 +172,8 @@ request-preview-changed = What taking back the { $noun } does changed; read the 
 request-change-label-finds = Who can find it
 request-change-label-joins = Who can join
 request-change-open-to-organization = Anyone in the organization can find this space and join it. Those who join get the { $role } role.
+request-change-open-space-role = Anyone in the organization can find this space and join it. Those who join get the role the space gives when they join, now { $role }.
+request-change-space-prompt = Change { $space }
 request-change-private = Only its members and anyone with reach into every space can find this space.
 
 request-archive-prompt = Archive this space

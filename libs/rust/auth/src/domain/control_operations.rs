@@ -223,24 +223,28 @@ impl ControlOperation for AgentOperation {
     fn reading<'a>(
         &'a self,
         write: &'a Write<'_>,
-        approver: &'a Caller,
+        viewer: &'a Caller,
         request: &'a ControlRequest,
     ) -> BoxFuture<'a, Result<Option<ChangeReading>, PersonRequestError>> {
         async move {
-            let target = self.target(write.transaction(), Some(approver), request);
+            let target = self.target(write.transaction(), Some(viewer), request);
             let Some(entry) = target.await? else {
                 return Ok(None);
             };
             let action = format!("Disconnect {}", entry.title);
-            let line = ApprovalValue::builder()
-                .name("Target")
-                .value(entry.title)
-                .build();
-            Ok(Some(
-                ChangeReading::builder()
-                    .action(action)
-                    .lines(vec![line])
+            let mut lines = vec![
+                ApprovalValue::builder()
+                    .name("Target")
+                    .value(entry.title)
                     .build(),
+            ];
+            if matches!(self.kind, ControlKind::Agent) {
+                let departure = self.departure(write, viewer, stored(request)?.id).await?;
+                let effects = agent_departure_approval_values(write, viewer, &departure).await;
+                lines.extend(effects.map_err(membership_error)?);
+            }
+            Ok(Some(
+                ChangeReading::builder().action(action).lines(lines).build(),
             ))
         }
         .boxed()

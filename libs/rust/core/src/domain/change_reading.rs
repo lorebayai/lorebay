@@ -55,7 +55,14 @@ pub(super) async fn read_change(
     let Some(approver) = approver(&write, reader, row).await? else {
         return Ok(None);
     };
-    if let Some(reading) = control.reading(&write, &approver, &request).await? {
+    // Work in many spaces is named to a person as their memberships stand at this read.
+    let spaceless = row.space_id.is_none();
+    let viewer = if spaceless && !reader.is_agent() {
+        reader
+    } else {
+        &approver
+    };
+    if let Some(reading) = control.reading(&write, viewer, &request).await? {
         words.action = reading.action;
         for line in reading.lines {
             match words
@@ -67,12 +74,21 @@ pub(super) async fn read_change(
                 None => words.values.push(line),
             }
         }
+        // An agent's inactive membership refuses its work reads, so it gets the counts alone.
+        if spaceless && reader.is_agent() {
+            drop_work_lines(&mut words.values);
+        }
         // Names read now never passed the cleaning the ask's words did.
         let mut removed = TextSanitizer::new();
         let (action, values) = (&mut words.action, &mut words.values);
         clean_control_words(&mut removed, action, values, "the approval");
     }
     Ok(None)
+}
+
+/// Drops the lines of a change with no space that name work, and with it spaces.
+pub(super) fn drop_work_lines(values: &mut Vec<ApprovalValue>) {
+    values.retain(|value| matches!(value.name.as_str(), "Effects" | "Target"));
 }
 
 /// Why the request of a change that need not, or can not, be made closes.

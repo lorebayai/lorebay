@@ -17,7 +17,7 @@ use super::agent_names::{
     agent_names_by_space, agent_names_for_reader, qualified_agent_name, qualifies_for_caller,
 };
 use super::agent_waiting_list::audience_refusal;
-use super::change_reading::read_change;
+use super::change_reading::{drop_work_lines, read_change};
 use super::control_members::{LeaveProjectionData, load_leave_projection, pending_leave_words};
 use super::decision_channel::DecisionChannel;
 use super::goals::AchievementValues;
@@ -2361,9 +2361,9 @@ impl RequestProjection<'_> {
         if let Some(at) = values.iter().position(|value| value.name == "Change") {
             words.action = values.remove(at).value;
         }
-        // Effect lines name spaces as the approver reads them, which an asking agent may not.
-        if row.space_id.is_none() && self.mode.reader(self.caller).is_some_and(Caller::is_agent) {
-            values.retain(|value| matches!(value.name.as_str(), "Effects" | "Target"));
+        // Stored work lines name what the approver could read at the ask; the reading names it anew.
+        if row.space_id.is_none() {
+            drop_work_lines(&mut values);
         }
         words.values.append(&mut values);
         Ok(())

@@ -4,6 +4,8 @@ work-end-space-archived = [qaa] { $space } was archived
 work-end-target-gone = [qaa] The member is no longer in this space.
 work-end-agent-gone = [qaa] The agent no longer exists.
 work-end-person-left = [qaa] No change was made. { $name } has left the organization.
+request-change-open-space-role = [qaa] Anyone in the organization can find this space and join it. Those who join get the role the space gives when they join, now { $role }.
+request-change-space-prompt = [qaa] Change { $space }
 work-end-no-change = [qaa] No change was made. { $why }
 work-end-control-target-gone = [qaa] The target no longer exists.
 

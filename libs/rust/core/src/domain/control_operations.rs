@@ -126,12 +126,13 @@ pub trait ControlOperation: Send + Sync {
         ready(Ok(())).boxed()
     }
 
-    /// What approving would do now, as `approver` would make it; none keeps the words stored at the
-    /// ask. Asked only of a change `check` finds ready, and takes no locks.
+    /// What approving would do now; none keeps the words stored at the ask. `viewer` is who would
+    /// approve, or the person reading a change with no space. Asked only of a change `check` finds
+    /// ready, and takes no locks.
     fn reading<'a>(
         &'a self,
         _write: &'a Write<'_>,
-        _approver: &'a Caller,
+        _viewer: &'a Caller,
         _row: &'a ControlRequest,
     ) -> BoxFuture<'a, Result<Option<ChangeReading>, PersonRequestError>> {
         ready(Ok(None)).boxed()
@@ -313,7 +314,7 @@ fn resolve_space_change(ask: ResolveAsk<'_>) -> Result<ResolvedAsk, PersonReques
         .refuse_in_namespace(ask.tenant_kind)
         .map_err(SpaceError::from)?;
     Ok(ResolvedAsk::builder()
-        .prompt(format!("Change {}", ask.space_name))
+        .prompt(change_space_prompt(ask.space_name))
         .values(space_preview(&arguments))
         .subject(changes.limit_subject().map(OwnSubject::Fixed))
         .arguments(serde_json::to_value(arguments).map_err(anyhow::Error::from)?)
@@ -733,7 +734,7 @@ async fn settings_reading(
     lines.extend(reach_line(&held, &asked, &space)?);
     Ok(Some(
         ChangeReading::builder()
-            .action(format!("Change {}", space.name))
+            .action(change_space_prompt(&space.name))
             .lines(lines)
             .build(),
     ))
@@ -784,17 +785,24 @@ fn reach_line(
         |visibility| visibility == SpaceVisibility::Open,
     );
     if open {
-        let role = match asked.joining_role {
-            Some(role) => role,
+        let words = |role: SpaceRole| MessageValue::Text(role.label().into());
+        let line = match asked.joining_role {
+            Some(role) => message!(
+                messages,
+                "request-change-open-to-organization",
+                role = words(role)
+            ),
+            // A role the change doesn't set can change before the approval, so none is promised.
             None => {
-                SpaceRole::try_from(space.joining_role.as_str()).map_err(anyhow::Error::from)?
+                let held = SpaceRole::try_from(space.joining_role.as_str())
+                    .map_err(anyhow::Error::from)?;
+                message!(
+                    messages,
+                    "request-change-open-space-role",
+                    role = words(held)
+                )
             }
         };
-        let line = message!(
-            messages,
-            "request-change-open-to-organization",
-            role = MessageValue::Text(role.label().into())
-        );
         let name = message!(messages, "request-change-label-joins").english();
         return Ok(Some(reach_value(name, line.english())));
     }
@@ -802,6 +810,11 @@ fn reach_line(
         let name = message!(messages, "request-change-label-finds").english();
         reach_value(name, message!(messages, "request-change-private").english())
     }))
+}
+
+fn change_space_prompt(space: &str) -> String {
+    let space = MessageValue::Text(space.to_owned());
+    message!(messages, "request-change-space-prompt", space = space).english()
 }
 
 fn reach_value(name: String, line: String) -> ApprovalValue {

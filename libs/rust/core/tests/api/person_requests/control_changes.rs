@@ -715,6 +715,31 @@ async fn shows_settings(fixture: &Fixture) -> anyhow::Result<()> {
 }
 
 #[tokio::test]
+async fn read_request_promises_no_joining_role_when_change_sets_none() {
+    with_postgres(async |fixture| promises_no_role(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| promises_no_role(fixture).await.unwrap()).await;
+}
+
+async fn promises_no_role(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let private = (Some(SpaceVisibility::Private), None, None);
+    let changes = SpaceChanges::with_access(None, None, None, (None, None), private)?;
+    let person = browser(&fixture.person);
+    fixture
+        .state
+        .run_write(async |w| change_space(w, &person, SPACE, changes).await)
+        .await?;
+    let id = ask_change(fixture, &fixture.agent, json!({"visibility": "open"})).await?;
+    let words = serde_json::to_value(request(fixture, &id).await?.details.words)?;
+    let line = words["values"][1]["value"].as_str().unwrap_or_default();
+    assert!(
+        line.ends_with("the role the space gives when they join, now Contributor."),
+        "{line}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn read_request_shows_every_asked_setting_when_it_already_holds() {
     with_postgres(async |fixture| shows_every_setting(fixture).await.unwrap()).await;
     with_sqlite(async |fixture, _| shows_every_setting(fixture).await.unwrap()).await;
