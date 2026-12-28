@@ -284,7 +284,7 @@ async fn search_files_refuses_caller_from_another_organization() {
         let refused = search_space_files(&state, &outsider, &space.id, page(), FileSearchQuery {
             q: "launch".to_owned(), sort: FileSearchSort::Best, filters: SpaceFileFilters::default(),
         }).await.unwrap_err();
-        assert!(matches!(refused, lorebay_core::FileSearchError::File(error) if error.code() == "not_found.generic"));
+        assert!(matches!(refused, lorebay_core::FileSearchError::File(error) if error.code() == "space.not_found"));
     }).await;
 }
 
