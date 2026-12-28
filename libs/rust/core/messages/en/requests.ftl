@@ -218,7 +218,7 @@ request-take-back-leaves = Leaves { $task }'s v{ $version } { $verdict ->
     [accepted] accepted
     [changes_requested] returned
    *[declined] declined
-} by { $who }
+} by { $who } (review revision { $revision })
 request-take-back-removed = { $name } was removed since; takes back v{ $version }'s approval and changes nothing else
 request-take-back-removes = Removes { $name } and reopens { $asker }'s change
 request-take-back-reopens = Reopens { $request } waiting on { $person }
@@ -284,3 +284,7 @@ request-stale-check-has-no-pass = { $goal }'s { $check } has no pass
 core-request-already-stale-reason = Nothing was recorded. { $request } went stale: { $reason }.
 request-already-withdrawn-reason-period = Nothing was recorded. { $request } was withdrawn: { $reason }.
 work-end-task-ended = { $task } ended
+
+task-take-back-leaves-returned = Takes { $task } out of Returned
+request-take-back-withdraws-result = Withdraws { $request }, since nobody waits for it
+task-take-back-use-request = Use not_me_request to take back a verdict that resolved a Result request.

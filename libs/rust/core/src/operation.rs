@@ -44,6 +44,7 @@ use crate::domain::stored::{require_stored_id, stored_id};
 use crate::domain::validate_agent_session_key;
 use crate::domain::{
     ArchiveRule, NewArrival, archive_rule, arrival_active_model, live_archived_space,
+    reads_archive_target,
 };
 use crate::entity::{agent_arrival, space_task};
 use crate::rate_limit::{AGENT_WRITE_PREFIX, counts_toward_agent_write_limit};
@@ -1404,10 +1405,20 @@ impl LibraryState {
                     new_agent: false,
                     host_kind: None,
                 };
-                self.allow_call(handle.transaction(), &call)
-                    .await?
-                    .map_err(ReadFailure::Caller)?;
-                read(handle, prepared).await.map_err(ReadFailure::Operation)
+                let archive_read = operation == CallOperation::Read("get_request")
+                    && caller.is_agent()
+                    && reads_archive_target(handle, caller, target).await?;
+                let allowed = if archive_read {
+                    self.allow_caller_policy(handle.transaction(), &call)
+                        .await?
+                } else {
+                    self.allow_call(handle.transaction(), &call).await?
+                };
+                allowed.map_err(ReadFailure::Caller)?;
+                read(handle, prepared)
+                    .await
+                    .map(|value| (value, archive_read))
+                    .map_err(ReadFailure::Operation)
             })
             .await;
         if self.departures == Departures::Deliver
@@ -1415,7 +1426,7 @@ impl LibraryState {
             && !no_space_exempt(operation)
             && matches!(
                 &result,
-                Ok(_)
+                Ok((_, false))
                     | Err(ReadFailure::Operation(_))
                     | Err(ReadFailure::Caller(CallerError::AgentNoSpace(_)))
             )
@@ -1424,7 +1435,7 @@ impl LibraryState {
             return Err(notice.into_refusal().into());
         }
         match result {
-            Ok(value) => Ok(value),
+            Ok((value, _)) => Ok(value),
             Err(ReadFailure::Operation(error)) => Err(error),
             Err(ReadFailure::Caller(error)) => Err(error.into()),
             Err(ReadFailure::Internal(error)) => Err(error.into()),
@@ -1807,6 +1818,10 @@ pub(crate) fn route_arrival(task: Option<&space_task::Model>, item: &NewArrival)
             .zip(task.holding_session_key.clone())
     {
         return ArrivalRoute::Session(sign_in, session);
+    }
+    // A take-back concerns the delivered result, even when the next attempt is unheld.
+    if item.kind == "not_me" && item.request_id.is_none() {
+        return ArrivalRoute::Agent;
     }
     if task.holder.is_none() && matches!(task.state.as_str(), "planned" | "working" | "waiting") {
         return ArrivalRoute::Task;
@@ -3644,6 +3659,7 @@ pub enum WriteOperation {
     MovePin,
     NotMeKnowledge,
     NotMeRequest,
+    NotMeTask,
     NotYetGoal,
     OkAgent,
     PassPersonRequest,
