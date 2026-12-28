@@ -1665,7 +1665,11 @@ impl RequestProjection<'_> {
                         &task.link_token,
                     ),
                     title: task.title.clone(),
-                    version: Some(row.target_version),
+                    version: Some(if row.kind == "result" && row.status == "stale" {
+                        row.target_version.max(task.result_version)
+                    } else {
+                        row.target_version
+                    }),
                     path: String::new(),
                 })
         } else {

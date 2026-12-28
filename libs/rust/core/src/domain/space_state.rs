@@ -453,6 +453,7 @@ pub(crate) const fn archive_rule(operation: WriteOperation) -> ArchiveRule {
         | DismissKnowledge
         | NotMeKnowledge
         | NotMeRequest
+        | NotMeTask
         | RemoveAgent
         | RemoveMember
         | ReturnTask
@@ -635,6 +636,7 @@ pub(crate) const fn hold_rule(operation: WriteOperation) -> HoldRule {
         | DismissKnowledge
         | NotMeKnowledge
         | NotMeRequest
+        | NotMeTask
         | RemoveAgent
         | RemovePin
         | ChangeSpaceLayout

@@ -3549,6 +3549,7 @@ pub enum WriteOperation {
     MovePin,
     NotMeKnowledge,
     NotMeRequest,
+    NotMeTask,
     NotYetGoal,
     OkAgent,
     PassPersonRequest,

@@ -518,6 +518,34 @@ pub(super) fn queue_taken_back(
     write.queue_arrival(row.tenant_id, item);
 }
 
+pub(super) fn queue_verdict_taken_back(
+    write: &mut Write<'_>,
+    task: &space_task::Model,
+    (decision, actor, version): (Uuid, Uuid, i64),
+    at: DateTimeWithTimeZone,
+) {
+    let Some(agent_id) = task.agent_id else {
+        return;
+    };
+    write.queue_arrival(
+        task.tenant_id,
+        NewArrival {
+            space_id: Some(task.space_id),
+            agent_id: Some(agent_id),
+            person_id: None,
+            kind: "not_me",
+            request_id: None,
+            task_id: Some(task.id),
+            source_id: Some(decision),
+            actor_person_id: Some(actor),
+            not_yet_reason: None,
+            captured_target: None,
+            version: Some(version),
+            created_at: at,
+        },
+    );
+}
+
 /// Lists arrivals strictly after `seen` (or the session's stored watermark) without advancing the watermark past returned items.
 pub async fn list_arrivals(
     state: &LibraryState,
@@ -1852,6 +1880,7 @@ fn row_reaches_caller(
     }
     match row.kind.as_str() {
         "handoff" => handoff_reaches_caller(lookups, row),
+        "not_me" if row.request_id.is_none() => task_reaches_agent(lookups, row),
         "answer" | "not_me" | "withdrawal" => answer_reaches_caller(lookups, row),
         "cancellation" | "acceptance" => task_reaches_agent(lookups, row),
         "plan_result" => reads_task(lookups, row.task_id),

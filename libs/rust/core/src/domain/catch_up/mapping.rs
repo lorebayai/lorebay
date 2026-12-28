@@ -70,6 +70,7 @@ const IGNORED: &[&str] = &[
     "request.stale",
     "request.withdrawn",
     "request.decision_voided",
+    "task.verdict_voided",
     "space.archived",
     "space.changed",
     "space.created",

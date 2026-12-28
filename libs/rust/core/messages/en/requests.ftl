@@ -264,3 +264,7 @@ request-stale-check-has-no-pass = { $goal }'s { $check } has no pass
 core-request-already-stale-reason = Nothing was recorded. { $request } went stale: { $reason }.
 request-already-withdrawn-reason-period = Nothing was recorded. { $request } was withdrawn: { $reason }.
 work-end-task-ended = { $task } ended
+
+task-take-back-leaves-returned = Takes { $task } out of Returned
+request-take-back-withdraws-result = Withdraws { $request }, since nobody waits for it
+task-take-back-use-request = Use not_me_request to take back a verdict that resolved a Result request.
