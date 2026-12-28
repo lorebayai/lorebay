@@ -62,8 +62,9 @@ async function replaceSignIn(
   });
   await draftTab.evaluate((words) => {
     const report = (
-      window as Window & { reportDraftRestored: () => Promise<void> }
+      window as Window & { reportDraftRestored?: () => Promise<void> }
     ).reportDraftRestored;
+    if (!report) throw new Error("The draft observer is unavailable.");
     new MutationObserver(() => {
       if (
         [...document.querySelectorAll("textarea")].some(
