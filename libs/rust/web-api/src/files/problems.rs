@@ -61,8 +61,11 @@ fn file_problem(error: AgentFileError) -> ApiProblem {
         AgentFileError::InvalidPageSize(error) => {
             return lorebay_http::invalid_limit(error.largest).into();
         }
-        AgentFileError::InvalidFilter(field) => {
+        AgentFileError::InvalidFilter(field) | AgentFileError::InvalidVersion(field) => {
             return ApiProblem::invalid(field, "invalid", error.message());
+        }
+        AgentFileError::NotTaskFile => {
+            return ApiProblem::invalid("file", "invalid", error.message());
         }
         AgentFileError::FileTooLarge { .. }
         | AgentFileError::NotCheckFile

@@ -33,19 +33,15 @@ import { MovedAddress } from "./moved-address";
 import { SpaceMoved } from "./space-moved";
 import { SpacePanel } from "./space-panel";
 import { SpaceArchiveBannerClient } from "./space-archive-banner-client";
-import css from "./space.module.css";
 
 async function archiveCredit(record: Awaited<ReturnType<typeof readSpace>>) {
   const readAt = new Date();
-  const [namespace, locale, timeZone, released] = await Promise.all([
-    pageNamespace(),
+  const [locale, timeZone, released] = await Promise.all([
     getLocale(),
     readFrameTimeZone(),
     readReleasedSurfaces(),
   ]);
   return {
-    namespace: namespace.id,
-    space: record.id,
     by: record.archived_by ?? undefined,
     date: record.archived_at
       ? formats(locale, timeZone).date(record.archived_at, readAt)
@@ -154,13 +150,13 @@ async function SpaceLayout({
           {read?.frameSpace && (
             <DrawnSpace namespace={read.tenant.id} space={read.frameSpace} />
           )}
-          {read?.archive && (
-            <div className={css.banner}>
-              <SpaceArchiveBannerClient
-                key={`${read.archive.space}/${read.archive.dateTime ?? ""}`}
-                {...read.archive}
-              />
-            </div>
+          {read?.frameSpace && (
+            <SpaceArchiveBannerClient
+              key={read.frameSpace.id}
+              namespace={read.tenant.id}
+              space={read.frameSpace.id}
+              archive={read.archive}
+            />
           )}
           <SpacePanel panel={panel}>{children}</SpacePanel>
         </>

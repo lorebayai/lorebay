@@ -4,6 +4,12 @@
 }
 .link {
   container: file-link / inline-size;
+  border-radius: 0;
+  padding: 0;
+  background: transparent;
+}
+.link > :first-child {
+  padding-inline: 0;
 }
 .panelMeta {
   margin: 0;
@@ -66,9 +72,9 @@
 .linkReports {
   display: grid;
   gap: var(--space-2xs);
-  padding: var(--space-xs);
-  border-radius: var(--radius-md);
-  background: var(--color-surface-sunken);
+  margin-block-start: var(--space-xs);
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+  padding: var(--space-xs) 0 0;
   font: var(--type-body-sm);
 }
 .linkReports p {
@@ -84,9 +90,25 @@
 }
 .linkActions {
   display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
+  flex-direction: row;
+  flex-wrap: nowrap;
+  align-items: stretch;
   gap: var(--space-xs);
+}
+.linkActions > :is(button, a) {
+  flex: 1 1 0;
+  min-inline-size: 0;
+  --button-label-wrap: anywhere;
+}
+@container file-link (width < 30rem) {
+  .linkActions:not([data-measuring]) {
+    flex-direction: column;
+  }
+  .linkActions > :is(button, a) {
+    flex: none;
+    inline-size: 100%;
+    min-block-size: var(--space-target-touch);
+  }
 }
 @container file-link (width < 16rem) {
   .linkSource > span {
@@ -97,14 +119,16 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
-.root[data-phone] .link {
-  max-inline-size: 380px;
-}
 .root[data-phone] .linkCopy {
   min-block-size: var(--space-target-touch);
 }
-.root[data-phone] .linkActions {
+.root[data-phone] .linkActions:not([data-measuring]) {
   flex-direction: column;
+}
+.root[data-phone] .linkActions > :is(button, a) {
+  flex: none;
+  inline-size: 100%;
+  min-block-size: var(--space-target-touch);
 }
 .toolbar,
 .toolbarActions,

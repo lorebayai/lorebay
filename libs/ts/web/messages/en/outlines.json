@@ -36,6 +36,7 @@
     "statusCanceled": "Canceled",
     "statusPlanned": "Planned",
     "statusWorking": "Working",
+    "statusQuiet": "Quiet",
     "version": "Version {version}",
     "versionDraft": "Version {version} · Draft",
     "revision": "{id} · Revision {revision}",

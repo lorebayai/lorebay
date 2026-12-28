@@ -503,12 +503,14 @@ export const SpaceArchivedPhone: Story = {
 export const LongNames: Story = {
   name: "One space with 20 long names",
   render: () => <SpaceDataStory people="long-names" panel />,
+  tags: ["rtl"],
 };
 
 export const LongNamesPhone: Story = {
   name: "One space with 20 long names on a phone",
   render: () => <SpaceDataStory people="long-names" panel phone />,
   globals: { viewport: { value: "phone", isRotated: false } },
+  tags: ["rtl"],
 };
 
 export const SameName: Story = {

@@ -102,7 +102,7 @@ function moreHref(
     namespace: namespace.slug,
     space: space.slug,
   });
-  return route === "tasks" && href
+  return (route === "tasks" || route === "knowledge") && href
     ? `${href}?${new URLSearchParams({ q }).toString()}`
     : href;
 }

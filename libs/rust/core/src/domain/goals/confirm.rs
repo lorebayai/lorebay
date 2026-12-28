@@ -1311,6 +1311,7 @@ pub(super) fn goal_relay_error(error: PersonRequestError) -> GoalError {
         PersonRequestError::Caller(error) => GoalError::Caller(error),
         PersonRequestError::Database(error) => GoalError::Database(error),
         PersonRequestError::NotFound => GoalError::NotFound,
+        PersonRequestError::NeedsClick(wait) => GoalError::NeedsClick(wait),
         PersonRequestError::RelayNotAllowed(detail) => GoalError::RelayNotAllowed(detail),
         PersonRequestError::Validation { field, detail } => GoalError::Validation {
             field: field.to_owned(),

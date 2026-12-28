@@ -498,6 +498,13 @@ fn agent_file_version() -> TableCreateStatement {
         .to_owned();
     version_keys(&mut table);
     store_columns(&mut table);
+    table
+        .col(big_integer_null(Version::RestoredFrom))
+        .col(uuid_null(Version::RestoredAgentId))
+        .check((
+            "space_agent_file_version_restore_check",
+            restored_version_check(),
+        ));
     version_checks(&mut table);
     table
 }
@@ -644,6 +651,32 @@ fn version_completed_check() -> SimpleExpr {
         .and(Expr::col(Version::RefusedAt).is_null().or(completed.not()))
 }
 
+fn restored_version_check() -> Condition {
+    use Version::*;
+    Condition::any()
+        .add(
+            Condition::all()
+                .add(Expr::col(RestoredFrom).is_null())
+                .add(Expr::col(RestoredAgentId).is_null()),
+        )
+        .add(
+            Condition::all()
+                .add(Expr::col(RestoredFrom).is_not_null())
+                .add(Expr::col(RestoredFrom).gte(1))
+                .add(Expr::col(AgentId).is_null())
+                .add(
+                    Condition::any()
+                        .add(Expr::col(VersionNumber).is_null())
+                        .add(
+                            Condition::all()
+                                .add(Expr::col(RestoredFrom).lt(Expr::col(VersionNumber)))
+                                .add(Expr::col(State).is_not_null())
+                                .add(Expr::col(State).eq("final")),
+                        ),
+                ),
+        )
+}
+
 fn erased_version_check() -> Condition {
     use Version::*;
     let required = [
@@ -674,6 +707,8 @@ fn erased_version_check() -> Condition {
         EndCode,
         EndValues,
         AttachCall,
+        RestoredFrom,
+        RestoredAgentId,
     ];
     let live = required.iter().fold(
         Condition::all()
@@ -685,7 +720,14 @@ fn erased_version_check() -> Condition {
             .add(version_author_check()),
         |condition, column| condition.add(Expr::col(*column).is_not_null()),
     );
-    let erased = required.iter().chain(&optional).fold(
+    Condition::any()
+        .add(live)
+        .add(erased_version_row(&required, &optional).add(deleted_version_check()))
+}
+
+fn erased_version_row(required: &[Version], optional: &[Version]) -> Condition {
+    use Version::*;
+    required.iter().chain(optional).fold(
         Condition::all()
             .add(Expr::col(ErasedAt).is_not_null())
             .add(Expr::col(VersionNumber).is_not_null())
@@ -696,10 +738,7 @@ fn erased_version_check() -> Condition {
                 "file_gone.removed",
             ])),
         |condition, column| condition.add(Expr::col(*column).is_null()),
-    );
-    Condition::any()
-        .add(live)
-        .add(erased.add(deleted_version_check()))
+    )
 }
 
 fn version_author_check() -> Expr {

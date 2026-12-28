@@ -890,8 +890,8 @@ async fn load_draft_deliverables<C: ConnectionTrait>(
         .build()
         .completed_for_tasks(space_id, draft_ids.keys().copied().collect())
         .await?;
-    let people = file_person_names(connection, tenant_id, &files, []).await?;
     let versions = FileVisibility::load(connection, &files).await?;
+    let people = file_person_names(connection, tenant_id, &files, versions.rows()).await?;
     let turned_down = TurnedDown::load(connection, &files).await?;
     let owned_agents;
     let agents = if files

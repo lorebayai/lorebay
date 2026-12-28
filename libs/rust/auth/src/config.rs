@@ -58,6 +58,10 @@ pub struct Config {
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub struct Settings {
+    pub accounts_batch: u64,
+    pub device_code_tries: usize,
+    pub key_rotation_tries: u32,
+
     pub account_changes: Duration,
     pub sign_in_clean_up: Duration,
     /// From `sign_in`: `SignInConfig::check` sets these sixteen, to `clock`, over the defaults.
@@ -109,6 +113,10 @@ pub struct Settings {
 #[derive(Clone, Debug, Default, TypedBuilder)]
 #[builder(field_defaults(default = Default::default(), setter(into)))]
 pub struct CapacityConfig {
+    pub accounts_batch: Option<i64>,
+    pub device_code_tries: Option<i64>,
+    pub key_rotation_tries: Option<i64>,
+
     pub account_changes: Option<DurationText>,
     pub sign_in_clean_up: Option<DurationText>,
     /// The leading bits of an IPv6 address that count as one client, 48 to 64; 64 by default.
@@ -154,6 +162,12 @@ pub struct ClaimsConfig {
     /// Whether the issuer documents `auth_time` as the sign-in time for string methods.
     #[builder(default = false)]
     pub fresh_auth_time: bool,
+    /// Operator attestation for round trips that can reuse an open session, with the same freshness checks.
+    #[builder(default = false)]
+    pub fresh_provider_round_trip: bool,
+    /// Uses a qualifying timed method as the sole freshness proof when binding a challenge.
+    #[builder(default = false)]
+    pub fresh_without_auth_time: bool,
     /// The path to the person's name: a claim, then members of object claims.
     #[builder(default = vec!["name".to_owned()])]
     pub name: Vec<String>,
@@ -221,6 +235,10 @@ impl Config {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            accounts_batch: 100,
+            device_code_tries: 5,
+            key_rotation_tries: 5,
+
             browser_idle: Duration::from_secs(400 * 86_400),
             cli_idle: Duration::from_secs(90 * 86_400),
             access_token_lifetime: Duration::from_secs(900),
@@ -281,6 +299,7 @@ impl CapacityConfig {
         );
         settings.account_changes_at_once = at_once.value;
         self.check_paces(group, settings);
+        self.check_batches(group, settings);
     }
 }
 
@@ -310,6 +329,11 @@ impl ClaimsConfig {
     }
 
     fn validate_fresh_methods(&self) -> Result<(), &'static str> {
+        if self.fresh_without_auth_time && (self.fresh_methods.is_empty() || self.fresh_auth_time) {
+            return Err(
+                "listed methods and no fresh_auth_time when fresh_without_auth_time is enabled",
+            );
+        }
         if self.fresh_auth_time && self.fresh_methods.is_empty() {
             return Err("listed methods when fresh_auth_time is enabled");
         }
@@ -398,5 +422,29 @@ impl CapacityConfig {
                 Duration::from_secs(10)..=Duration::from_secs(3600),
             ),
         ]);
+    }
+}
+
+impl CapacityConfig {
+    fn check_batches(&self, group: &mut Group<'_>, settings: &mut Settings) {
+        let mut advanced = group.group("advanced");
+        advanced.group("batches").counts([(
+            "accounts",
+            self.accounts_batch,
+            &mut settings.accounts_batch,
+            1..=1000,
+        )]);
+        advanced.group("tries").counts([(
+            "key_rotation",
+            self.key_rotation_tries,
+            &mut settings.key_rotation_tries,
+            1..=20,
+        )]);
+        advanced.group("tries").counts([(
+            "device_code",
+            self.device_code_tries,
+            &mut settings.device_code_tries,
+            2..=20,
+        )]);
     }
 }

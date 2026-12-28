@@ -9,7 +9,7 @@ use lorebay_core::{
 };
 
 use super::uploaded;
-use crate::helpers::{SPACE, target, with_blob_stores};
+use crate::helpers::{SPACE, delete, target, with_blob_stores};
 
 #[tokio::test]
 async fn deleted_latest_version_reads_current() {
@@ -212,7 +212,7 @@ async fn upload_after_latest_deletion_supersedes_kept_version() {
         let task = f.task("Continue recovered draft").await;
         let first = uploaded(store, &task, b"First").await;
         uploaded(store, &task, b"Second").await;
-        crate::helpers::delete(&f.state, &f.person, target(&task), &first.key)
+        delete(&f.state, &f.person, target(&task), &first.key)
             .await
             .unwrap();
         uploaded(store, &task, b"Third").await;

@@ -419,6 +419,7 @@ pub(crate) const fn archive_rule(operation: WriteOperation) -> ArchiveRule {
         | ClaimTask
         | CompleteAgentFile
         | RemoveFile
+        | RestoreFile
         | CreateKnowledgeEntry
         | CreateSpace
         | CreateTask
@@ -596,6 +597,7 @@ pub(crate) const fn hold_rule(operation: WriteOperation) -> HoldRule {
         | ClaimTask
         | CompleteAgentFile
         | RemoveFile
+        | RestoreFile
         | CreateKnowledgeEntry
         | CreateSpace
         | CreateTask

@@ -8,6 +8,7 @@ use lorebay_http::{BodyWhole, RouteLimits, apply_limits, idempotency_layer};
 use crate::WebApiState;
 use crate::goals::findings_route;
 
+pub(crate) use compare::__path_compare;
 pub(crate) use content::__path_content;
 pub(crate) use latest::__path_latest;
 pub(crate) use link::{__path_link, LinkRecordResponse};
@@ -17,6 +18,8 @@ pub(crate) use upload::__path_upload;
 
 pub(crate) use records::{__path_list, __path_read, __path_storage, SpaceFileResponse};
 pub(crate) use remove::__path_remove;
+pub(crate) use restore::__path_restore;
+mod compare;
 pub(crate) mod content;
 pub(crate) mod delete;
 pub(crate) mod headers;
@@ -25,6 +28,7 @@ mod link;
 mod problems;
 mod records;
 mod remove;
+mod restore;
 mod slots;
 pub(crate) mod start;
 mod upload;
@@ -76,10 +80,15 @@ pub fn routes<S: WebApiState>(state: &S) -> Router<S> {
         Router::new().route(remove::REMOVE_FILE_ROUTE, delete(remove::remove::<S>)),
         RouteLimits::builder().build(),
     );
+    let restore = apply_limits(
+        Router::new().route(restore::RESTORE_ROUTE, post(restore::restore::<S>)),
+        RouteLimits::builder().build(),
+    );
     start
         .merge(upload)
         .merge(changes)
         .merge(remove)
+        .merge(restore)
         .layer(idempotency_layer())
         .merge(findings_route(files.inline_upload))
         .merge(download_routes())
@@ -93,6 +102,10 @@ fn download_routes<S: WebApiState>() -> Router<S> {
             .route(
                 "/namespaces/{namespace}/spaces/{space}/files/{file}/content",
                 get(content::content::<S>),
+            )
+            .route(
+                "/namespaces/{namespace}/spaces/{space}/files/{file}/compare",
+                get(compare::compare::<S>),
             )
             .route(
                 "/namespaces/{namespace}/spaces/{space}/files",

@@ -27,8 +27,7 @@ use super::outage::Outage;
 use super::page_text;
 use super::plain_text;
 use super::renditions::{
-    Failing, MAX_JOB_ATTEMPTS, RecordError, RenditionStream, fail_job, hand_back, record_rendition,
-    reserve_rendition,
+    Failing, RecordError, RenditionStream, fail_job, hand_back, record_rendition, reserve_rendition,
 };
 use super::rich;
 use crate::entity::{render_job, space_agent_file_version as version};
@@ -557,7 +556,9 @@ async fn claim(
     let jobs = RenderJobRepository::builder().connection(tx).build();
     let claimed = match jobs.claim(pairs, skipped, now.fixed_offset()).await? {
         None => None,
-        Some(job) if job.attempts >= MAX_JOB_ATTEMPTS => Some(Claimed::Exhausted(job)),
+        Some(job) if job.attempts >= write.state().settings().core.preview_tries => {
+            Some(Claimed::Exhausted(job))
+        }
         Some(job) => {
             let id = Uuid::now_v7();
             let location = Location::new(

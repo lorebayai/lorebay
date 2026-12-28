@@ -149,7 +149,9 @@ async fn purge_next_content(
                 .await
                 .map_err(anyhow::Error::from)?)
         };
-        if let Some(last_key) = remove_next_batch(resume(space), PURGE_STEPS, remove).await? {
+        if let Some(last_key) =
+            remove_next_batch(resume(space), PURGE_STEPS, request.row_ceiling(), remove).await?
+        {
             return Ok(PurgeStep {
                 done: false,
                 last_key: Some(format!("{space}:{last_key}")),
@@ -159,7 +161,13 @@ async fn purge_next_content(
     // A host approval request names no space, so it outlives the spaces.
     let id = request.scope.id;
     let remove = |step, limit| remove_unspaced_request_batch(tx, id, step, limit);
-    let last_key = remove_next_batch(resume(id), UNSPACED_REQUEST_STEPS, remove).await?;
+    let last_key = remove_next_batch(
+        resume(id),
+        UNSPACED_REQUEST_STEPS,
+        request.row_ceiling(),
+        remove,
+    )
+    .await?;
     Ok(PurgeStep {
         done: last_key.is_none(),
         last_key: last_key.map(|last_key| format!("{id}:{last_key}")),

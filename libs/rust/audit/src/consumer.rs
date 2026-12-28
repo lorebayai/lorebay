@@ -9,9 +9,9 @@ use anyhow::{Context, Result};
 use chrono::{DateTime, TimeDelta, Utc};
 use futures_util::future::BoxFuture;
 use lorebay_core::{
-    APPLY_FAILED, ActorChannel, ActorKind, Applied, BATCH_SIZE, ChangeConsumer, Event,
-    HandlerFailure, HandlerVersion, Hint, LiveBus, LogHandler, MOMENT_HOLD, OWNER_AUTHORIZED,
-    RESYNC_KIND, RecordRef, Scope, Start, hold_moment_facts,
+    APPLY_FAILED, ActorChannel, ActorKind, Applied, ChangeConsumer, Event, HandlerFailure,
+    HandlerVersion, Hint, LiveBus, LogHandler, MOMENT_HOLD, OWNER_AUTHORIZED, RESYNC_KIND,
+    RecordRef, Scope, Start, hold_moment_facts,
 };
 use lorebay_database::{Database, WriteError};
 use lorebay_jobs::LeaseKey;
@@ -398,7 +398,7 @@ async fn entry_tenants(
     events: &[Event],
 ) -> Result<BTreeSet<Uuid>, DbErr> {
     let mut tenants = BTreeSet::new();
-    for batch in events.chunks(BATCH_SIZE as usize) {
+    for batch in events.chunks(QUERY_PART) {
         let ids: BTreeSet<_> = batch.iter().map(|event| event.id).collect();
         tenants.extend(
             Entity::find()
@@ -497,3 +497,6 @@ fn unrecorded_version_deletion(event: &Event) -> bool {
     event.kind == VERSION_DELETED
         && event.metadata.get(OWNER_AUTHORIZED) != Some(&Value::Bool(true))
 }
+
+// Bounds query bind parameters independently of the event read batch.
+const QUERY_PART: usize = 100;

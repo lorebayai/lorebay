@@ -31,6 +31,12 @@ pub(super) async fn run(
     mode: OutputMode,
 ) -> Result<Outcome> {
     match command {
+        AgentFileCommand::Compare {
+            space,
+            file,
+            from,
+            to,
+        } => compare(store, (space.as_deref(), &file), (from, to)).await,
         AgentFileCommand::Delete {
             space,
             file,
@@ -38,14 +44,11 @@ pub(super) async fn run(
             reason,
             yes,
         } => {
-            let (space, file, linked) = locate(store, space.as_deref(), &file).await?;
-            records::merge_version(linked, Some(version))?;
             delete(
-                &space,
-                &file,
+                store,
+                (space.as_deref(), &file),
                 (version, reason),
                 (mode, yes),
-                store.agent.is_some(),
             )
             .await
         }
@@ -70,12 +73,161 @@ pub(super) async fn run(
             }
             remove(&space, store, &file, (yes, mode)).await
         }
+        AgentFileCommand::Restore {
+            space,
+            file,
+            version,
+        } => {
+            let (space, file, link_version) = locate(store, space.as_deref(), &file).await?;
+            records::merge_version(link_version, Some(version))?;
+            restore(&space, store, &file, version).await
+        }
         AgentFileCommand::Show { space, file } => {
             let (space, file, version) = locate(store, space.as_deref(), &file).await?;
             read(&space, &file, version).await
         }
         AgentFileCommand::Storage { space } => storage(store, space.as_deref()).await,
     }
+}
+
+async fn compare(
+    store: &Store,
+    (space, file): (Option<&str>, &str),
+    (from, to): (i64, i64),
+) -> Result<Outcome> {
+    let (space, file, _) = locate(store, space, file).await?;
+    if let Credential::Agent(agent) = &space.session.sign_in.credential {
+        return agent_shell::refuse_person_only(store, agent, "file compare", None).await;
+    }
+    let path = space.path(&[FILES, &file, "compare"])?;
+    let body = Http::new()?
+        .authorized(
+            &space.session,
+            Method::GET,
+            &format!("{path}?from={from}&to={to}"),
+            None,
+        )
+        .await?;
+    let mut fields = vec![
+        Field::SingleLine("File", display_field(&body, "name")),
+        Field::SingleLine("From", comparison_side(&body["from"])),
+        Field::SingleLine("To", comparison_side(&body["to"])),
+    ];
+    if let Some(difference) = body["difference"].as_str() {
+        fields.push(Field::Multiline("Difference", difference.to_owned()));
+    }
+    if let Some(line) = comparison_unavailable(&body) {
+        fields.push(Field::SingleLine("Comparison", line));
+    }
+    Ok(Outcome::new(body, Fields::builder().values(fields).build()))
+}
+
+fn comparison_side(side: &Value) -> String {
+    if let Some(tombstone) = side["tombstone"].as_str() {
+        return tombstone.to_owned();
+    }
+    let author = &side["author"]["name"];
+    let mut line = format!("v{} · {}", side["number"], display_value(author));
+    if let Some(restored) = side["restored_from"].as_str() {
+        line.push_str(&format!(" · {restored}"));
+    }
+    if let Some(count) = side["hidden_runs"].as_u64().filter(|count| *count > 0) {
+        line.push_str(&format!(" · {count} hidden text runs"));
+    }
+    line
+}
+
+fn comparison_unavailable(body: &Value) -> Option<String> {
+    let line = match body["unavailable"].as_str()? {
+        "too_large" => format!(
+            "A version exceeds the comparison limit of {} bytes.",
+            display_field(body, "largest"),
+        ),
+        "not_text" => "This file has no text comparison.".to_owned(),
+        _ => return None,
+    };
+    let from = body["from"]["download"].as_str()?;
+    let to = body["to"]["download"].as_str()?;
+    Some(format!("{line} Downloads · {from} · {to}"))
+}
+
+async fn restore(space: &Space, store: &Store, file: &str, version: i64) -> Result<Outcome> {
+    let http = Http::new()?;
+    let write = WriteKey::begin_with_target(store, &space.session.sign_in).await?;
+    let result = async {
+        let path = if matches!(&space.session.sign_in.credential, Credential::Agent(_)) {
+            space.path(&[FILES, file, "restore"])?
+        } else {
+            restore_target(&http, space, store, &write, (file, version))
+                .await?
+                .path
+                .ok_or_else(invalid_response)?
+        };
+        let body = http
+            .authorized_write(
+                &space.session,
+                (Method::POST, &path),
+                &json!({"version": version}),
+                &write,
+            )
+            .await?;
+        let fields = vec![
+            Field::SingleLine("Version", format!("v{}", display_field(&body, "version"))),
+            Field::SingleLine("Restored", display_field(&body, "restored_from")),
+        ];
+        Ok(Outcome::new(body, Fields::builder().values(fields).build()))
+    }
+    .await;
+    write
+        .finish(store, result.as_ref().err().map_or(0, Failure::exit_code))
+        .await?;
+    result
+}
+
+async fn restore_target(
+    http: &Http,
+    space: &Space,
+    store: &Store,
+    write: &WriteKey,
+    (file, version): (&str, i64),
+) -> Result<WriteTarget> {
+    if let Some(target) = write.target(store).await? {
+        return Ok(target);
+    }
+    let ns = space
+        .session
+        .sign_in
+        .namespace_id()
+        .ok_or_else(invalid_response)?;
+    let lookup = space.path(&[FILES, file])?;
+    let latest = http
+        .authorized(&space.session, Method::GET, &lookup, None)
+        .await?;
+    let current = if latest["tombstone"].is_string() {
+        http.authorized(
+            &space.session,
+            Method::GET,
+            &format!("{lookup}?v={version}"),
+            None,
+        )
+        .await?
+    } else {
+        latest
+    };
+    if let Some(tombstone) = current["tombstone"].as_str() {
+        return Err(Failure::server(json!({
+            "code": "file.version_deleted", "status": 409, "exit_code": 1, "detail": tombstone,
+            "tombstone_code": current["tombstone_code"], "tombstone_values": current["tombstone_values"],
+        })));
+    }
+    let space_id = required_text(&current["space"], "id")?;
+    let id = required_text(&current, "id")?;
+    let path = format!("/v1/namespaces/{ns}/spaces/{space_id}/files/{id}/restore");
+    let target = WriteTarget::builder()
+        .id(Uuid::parse_str(id).map_err(|_| invalid_response())?)
+        .path(Some(path))
+        .build();
+    write.bind_target(store, target).await
 }
 
 async fn remove(
@@ -615,6 +767,14 @@ fn file_output(body: Value) -> Outcome {
         values.push(Field::SingleLine("Scan", "Not scanned for secrets".into()));
     }
     push_file_versions(&body, &mut values);
+    if let Some(line) = body["restored_from"].as_str() {
+        values.push(Field::SingleLine("Restored", line.to_owned()));
+    }
+    push_file_text(&body, &mut values);
+    Outcome::new(body, Fields::builder().values(values).build())
+}
+
+fn push_file_text(body: &Value, values: &mut Vec<Field>) {
     if let Some(count) = body["hidden_runs"].as_u64().filter(|count| *count > 0) {
         values.push(Field::SingleLine(
             "Hidden text",
@@ -624,8 +784,7 @@ fn file_output(body: Value) -> Outcome {
     if let Some(cut) = body["text_cut"].as_str() {
         values.push(Field::SingleLine("Text preview", cut.to_owned()));
     }
-    values.push(Field::Multiline("Text", display_field(&body, "text")));
-    Outcome::new(body, Fields::builder().values(values).build())
+    values.push(Field::Multiline("Text", display_field(body, "text")));
 }
 
 fn insert_short_link(body: &Value, values: &mut Vec<Field>) {
@@ -648,7 +807,10 @@ fn push_file_versions(body: &Value, values: &mut Vec<Field>) {
                 } else {
                     ""
                 };
-                format!("v{} · {status}{scan}", version["number"])
+                let restored = version["restored_from"]
+                    .as_str()
+                    .map_or_else(String::new, |line| format!(" · {line}"));
+                format!("v{} · {status}{scan}{restored}", version["number"])
             })
             .collect::<Vec<_>>()
             .join("\n");
@@ -859,15 +1021,16 @@ fn invalid_download() -> Failure {
 }
 
 async fn delete(
-    space: &Space,
-    file: &str,
+    store: &Store,
+    (space, file): (Option<&str>, &str),
     (version, reason): (i64, String),
     (mode, yes): (OutputMode, bool),
-    agent: bool,
 ) -> Result<Outcome> {
-    let path = space.path(&[FILES, file, "versions", &version.to_string()])?;
+    let (space, file, linked) = locate(store, space, file).await?;
+    records::merge_version(linked, Some(version))?;
+    let path = space.path(&[FILES, &file, "versions", &version.to_string()])?;
     let http = Http::new()?;
-    if agent {
+    if store.agent.is_some() {
         let body = http
             .authorized(
                 &space.session,

@@ -56,16 +56,16 @@
   "changeKinds": {
     "goalUpdates": "goal updates",
     "results": "results",
-    "answers": "answers",
+    "answers": "requests",
     "knowledgeChanges": "Knowledge changes",
-    "peopleAndLiveViews": "people and live views"
+    "peopleAndLiveViews": "member and work changes"
   },
   "changeCounts": {
     "goalUpdates": "{count, plural, one {# goal update} other {# goal updates}}",
     "results": "{count, plural, one {# result} other {# results}}",
-    "answers": "{count, plural, one {# answer} other {# answers}}",
+    "answers": "{count, plural, one {# request} other {# requests}}",
     "knowledgeChanges": "{count, plural, one {# Knowledge change} other {# Knowledge changes}}",
-    "peopleAndLiveViews": "{count, plural, one {# person or live view} other {# people and live views}}"
+    "peopleAndLiveViews": "{count, plural, one {# member and work change} other {# member and work changes}}"
   },
   "sinceYouLooked": {
     "newCount": "{count, plural, one {# new} other {# new}}",

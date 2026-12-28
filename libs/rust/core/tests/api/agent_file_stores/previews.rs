@@ -337,6 +337,47 @@ async fn dispatch_retries_a_lapsed_attempt_and_fails_the_third() {
 }
 
 #[tokio::test]
+async fn dispatch_records_attempts_up_to_configured_preview_tries() {
+    with_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        fixture.space().await;
+        let mut core = lorebay_core::Settings::default();
+        core.preview_tries = 10;
+        let state = fixture.state_on(
+            &fixture.database,
+            Gates {
+                previews: true,
+                core: Some(core),
+                ..Gates::default()
+            },
+        );
+        let task = new_task(&state, &fixture.agent, "Configured preview tries").await;
+        let fourth = uploaded_named(store, &task, "fourth.csv", b"ok").await;
+        make_render_jobs(store, &fourth).await;
+        lapse_text_claim(fixture, &fourth, 3).await;
+        let runner = dispatch(store, &state).await;
+        wait_for_changes(fixture, 1).await;
+        runner.stop().await;
+        assert_eq!(
+            text_rendition(&preview(&state, fixture, &fourth).await).state,
+            "ready"
+        );
+
+        let tenth = uploaded_named(store, &task, "tenth.csv", b"ok").await;
+        make_render_jobs(store, &tenth).await;
+        lapse_text_claim(fixture, &tenth, 9).await;
+        let runner = dispatch(store, &state).await;
+        wait_for_changes(fixture, 2).await;
+        runner.stop().await;
+        assert_eq!(
+            text_rendition(&preview(&state, fixture, &tenth).await).state,
+            "ready"
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn backfill_goes_on_after_a_restart() {
     with_blob_stores(async |store| {
         let fixture = &store.fixture;
