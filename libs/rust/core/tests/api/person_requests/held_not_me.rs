@@ -620,7 +620,14 @@ async fn pickup_after_not_me(fixture: &Fixture) {
     not_me(state, web, id, input).await.unwrap();
     let receipts = read(state, web, id).await["receipts"].clone();
     assert_eq!(receipts["picked_up_at"], Value::Null);
-    relay_answer(state, &relayed.agent, id).await;
+    let input = RequestAnswer {
+        text: Some("East".into()),
+        ..RequestAnswer::default()
+    };
+    state
+        .run_write(async |write| answer_request(write, web, SPACE, id, input).await)
+        .await
+        .unwrap();
     let answered = read(state, web, id).await;
     assert_eq!(answered["receipts"]["picked_up_at"], Value::Null);
     assert!(pick_up().await.is_some());
@@ -997,14 +1004,13 @@ async fn told_when_voided(fixture: &Fixture) {
     hold(&relayed).await;
     questions::backdate(fixture, id).await.unwrap();
     settle(fixture, state, 1).await;
+    let key = answered["key"].as_str().unwrap();
+    let actor = answered["resolution"]["by"]["name"].as_str().unwrap();
     let told = taken_back(fixture, state, None).await;
-    let words = format!(
-        "{}'s answer was taken back by {} (Not me).",
-        answered["key"].as_str().unwrap(),
-        answered["resolution"]["by"]["name"].as_str().unwrap()
-    );
+    let prefix = format!("{key}'s answer was taken back by {actor} (Not me) · open in Lorebay: ");
     assert_eq!(told.len(), 1, "{told:?}");
-    assert_eq!(told[0].1, words);
+    assert!(told[0].1.starts_with(&prefix), "{told:?}");
+    assert!(told[0].1.ends_with(&format!("/requests/{key}")), "{told:?}");
     let seen = Some(told[0].0.as_str());
     assert_eq!(taken_back(fixture, state, seen).await, []);
 }

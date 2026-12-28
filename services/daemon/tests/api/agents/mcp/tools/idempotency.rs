@@ -135,7 +135,7 @@ async fn write_tools_answer_first_outcome_when_call_is_resent() {
     )
     .await;
     let requests = requests["items"].as_array().unwrap();
-    assert_eq!(requests.len(), 3);
+    assert_eq!(requests.len(), 4);
     assert_eq!(
         requests
             .iter()
@@ -176,8 +176,14 @@ async fn assert_relay_replays(server: &Server, person: &Value, agent: &Value) {
         "decision":declined["resolution"]["not_me"]["decision"], "quote":"That was not my decision."
     })).await;
     assert_eq!(reopened["state"], "open");
+    let fresh = person_requests::submit(
+        server,
+        person,
+        person_requests::creation("Relay replay approved"),
+    )
+    .await;
     let approved = resend(server, agent, "approve_knowledge", json!({"space_id":server.space_id(),
-        "proposal_id":reopened["proposals"][0]["id"], "hash":reopened["proposals"][0]["hash"], "quote":"Approve this change."})).await;
+        "proposal_id":fresh["proposals"][0]["id"], "hash":fresh["proposals"][0]["hash"], "quote":"Approve this change."})).await;
     assert_eq!(approved["state"], "resolved");
     let taken_back = resend(server, agent, "not_me_knowledge", json!({"space_id":server.space_id(),
         "entry_id":approved["target"]["id"], "version":1, "confirm":true, "quote":"That was not my approval."})).await;
@@ -393,7 +399,7 @@ async fn resend(server: &Server, agent: &Value, tool: &str, mut arguments: Value
             "[secret removed by Lorebay]"
         );
     }
-    strip_notices(&mut first, &["was_outdated", "say", "address"]);
+    strip_notices(&mut first, &["was_outdated", "say", "address", "arrived"]);
     let repeated = call(server, agent, tool, arguments).await;
     assert!(repeated.get("removed").is_none());
     assert!(repeated.get("say").is_none());
