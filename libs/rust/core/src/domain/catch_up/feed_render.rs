@@ -1636,7 +1636,9 @@ impl Records {
         decision
             .and_then(|id| self.relays_by_decision.get(&id))
             .filter(|relay| {
-                relay.tenant_id == request.tenant_id && relay.request_id == Some(request.id)
+                (request.kind == "knowledge" || relay.voided_by.is_some())
+                    && relay.tenant_id == request.tenant_id
+                    && relay.request_id == Some(request.id)
             })
             .map_or_else(
                 || decision_outcome(request),
@@ -1645,7 +1647,7 @@ impl Records {
     }
 }
 
-/// A decision its request no longer carries was taken back.
+/// Decision IDs whose stored relay can carry a take-back.
 fn voided_decisions(
     requests: &HashMap<Uuid, request::Model>,
     rows: &[&change::Model],
@@ -1653,11 +1655,11 @@ fn voided_decisions(
     rows.iter()
         .filter_map(|row| {
             let request = requests.get(&row.record_id)?;
-            stored_decision(row).filter(|id| {
+            stored_decision(row).filter(|_| {
                 matches!(
                     request.kind.as_str(),
                     "achievement" | "goal_proposal" | "approval" | "question" | "result"
-                ) && request.decision_id != Some(*id)
+                )
             })
         })
         .collect()
