@@ -110,15 +110,7 @@ for (const [size, viewport] of Object.entries(sizes)) {
         writer.getByText("After Away.md", { exact: true }),
       ).toBeVisible();
       await expect(body).toHaveValue(written);
-      const publishRoute = writer.url();
-      const releasePublish = Promise.withResolvers<undefined>();
-      const holdPublish = async (route: Route) => {
-        if (route.request().method() === "POST") await releasePublish.promise;
-        await route.continue();
-      };
-      await writer.route(publishRoute, holdPublish);
-      try {
-        const publishing = await knowledge.submit("Publish");
+      await knowledge.withHeldPublish("Drop notes", async (publishing) => {
         await expect(
           publishing.getByRole("button", { name: "Publishing…" }),
         ).toBeVisible();
@@ -127,13 +119,8 @@ for (const [size, viewport] of Object.entries(sizes)) {
         ).toBeDisabled();
         await writer.keyboard.press("Escape");
         await expect(publishing).toBeVisible();
-        releasePublish.resolve(undefined);
-        await expect(knowledge.entryMoreButton("Drop notes")).toBeVisible();
-        await knowledge.expectEntryText(written);
-      } finally {
-        releasePublish.resolve(undefined);
-        await writer.unrouteAll({ behavior: "wait" });
-      }
+      });
+      await knowledge.expectEntryText(written);
 
       // The server restarts behind a proxy, which answers 530 for it meanwhile.
       await context.route("**/*", answerForServer);

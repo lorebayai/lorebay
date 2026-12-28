@@ -802,6 +802,10 @@ export function EntryEditorActions({
 export type EntryConfirmationProps = SceneNavigation & {
   presence?: ConfirmationPresence;
   dialog: EntryDialog;
+  publish?: {
+    outcome: GoalDecisionResult;
+    submit: (run: () => Promise<GoalDecisionResult>) => void;
+  };
   waitingChanges?: number;
   spaceName: string;
   creating?: boolean;
@@ -840,6 +844,7 @@ export type EntryConfirmationProps = SceneNavigation & {
 export function EntryConfirmation({
   presence,
   dialog,
+  publish,
   waitingChanges = 0,
   spaceName,
   creating = false,
@@ -878,17 +883,20 @@ export function EntryConfirmation({
   const formId = useId();
   const collisionId = useId();
   const [renaming, setPath] = useState<{ key: string; path: string }>();
-  const [sendingPublish, setSendingPublish] = useState(false);
   const path = renaming?.key === key ? renaming.path : "";
   const publishing = dialog === "publish";
-  const publishesDirectly = publishing && !contributor;
+  const publishesDirectly = publishing && (!contributor || Boolean(publish));
+  const currentSubmission = publishesDirectly && publish ? publish : submission;
+  const { outcome, submit } = currentSubmission;
+  const sendingPublish = publishesDirectly && outcome?.kind === "pending";
   const erasing =
     dialog === "erase" ||
     dialog === "erase-version" ||
     dialog === "erase-proposal";
   const versionAction = dialog === "erase-version" || dialog === "restore";
   const allowed =
-    (dialog === "discard" ||
+    (sendingPublish ||
+      dialog === "discard" ||
       navigation.permissions?.has("write_content") === true) &&
     (!erasing || canErase === true) &&
     (!versionAction || version?.kind !== "erased") &&
@@ -896,8 +904,7 @@ export function EntryConfirmation({
   const cannotSubmit =
     !allowed ||
     disabled ||
-    sendingPublish ||
-    submission.pending ||
+    (outcome !== undefined && outcome.kind !== "refused") ||
     presence?.open === false;
   if (!allowed || !recordId || !knowledgeAddress({ ...scope, webBase }))
     return null;
@@ -915,8 +922,7 @@ export function EntryConfirmation({
       });
       return;
     }
-    submission.submit(async () => {
-      if (publishesDirectly) setSendingPublish(true);
+    submit(async () => {
       try {
         return (
           (await onConfirm(nextPath, {
@@ -939,12 +945,9 @@ export function EntryConfirmation({
               message: refusalText(t, answer) ?? answer.message,
             }
           : answer;
-      } finally {
-        if (publishesDirectly) setSendingPublish(false);
       }
     });
   }
-  const outcome = submission.outcome;
   const close = (open: boolean) => {
     if (!open) onClose();
   };

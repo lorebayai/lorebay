@@ -1,0 +1,58 @@
+import { expect, test } from "../fixtures";
+import {
+  createEntry,
+  needsWithRefusals,
+  personAt,
+  signInNeeds,
+  spaceWith,
+} from "../flows";
+import { KnowledgePage } from "../pages/knowledge";
+
+test("core/spaces/knowledge: Keep the publish confirmation through resize and navigation", async ({
+  target,
+  discovery,
+  page,
+  signIn,
+}) => {
+  const org = await target.makeOrg(1);
+  if (
+    !(await needsWithRefusals(
+      { discovery, page, org },
+      ...signInNeeds,
+      "surface.web_api",
+    )) ||
+    !test.needs("surface.space_pages")
+  )
+    return;
+  const person = personAt(org, 0);
+  const session = await signIn(org, person);
+  const space = await spaceWith(session, `Launch notes ${person.username}`);
+  await createEntry(session, space, "handoff", "Handoff", "Who takes over.");
+  const writer = session.page;
+  const knowledge = new KnowledgePage(writer, org.web ?? discovery.bases.web);
+  await writer.setViewportSize({ width: 390, height: 844 });
+  await knowledge.openLanding(org.slug, space.slug);
+  const written = "Review the checklist before the launch.";
+  await knowledge.startEntry("Launch checklist", written);
+
+  await knowledge.withHeldPublish("Launch checklist", async (confirmation) => {
+    await expect(
+      confirmation.getByRole("button", { name: "Publishing…" }),
+    ).toBeVisible();
+    await writer.setViewportSize({ width: 844, height: 390 });
+    const inline = writer.getByRole("region", { name: "Publish this change?" });
+    await expect(
+      inline.getByRole("button", { name: "Publishing…" }),
+    ).toBeVisible();
+    await expect(inline.getByRole("button", { name: "Cancel" })).toBeDisabled();
+
+    await writer.goBack();
+    await expect(inline).toBeVisible();
+    await writer
+      .getByRole("link", { name: /^Handoff\b/u })
+      .first()
+      .click();
+    await expect(inline).toBeVisible();
+  });
+  await knowledge.expectEntryText(written);
+});
