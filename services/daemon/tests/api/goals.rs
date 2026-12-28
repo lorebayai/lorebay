@@ -2325,8 +2325,10 @@ async fn seed_due_update(server: &Server, goal: &str) {
     };
     let db = server.open_database().await;
     let now = chrono::Utc::now();
+    let started = (now - chrono::Duration::days(8)).fixed_offset();
     let update = Query::update()
         .table(Alias::new("space_goal_period"))
+        .value(Alias::new("starts_at"), started)
         .value(
             Alias::new("due_at"),
             (now - chrono::Duration::days(1)).fixed_offset(),
@@ -2340,6 +2342,7 @@ async fn seed_due_update(server: &Server, goal: &str) {
     db.execute(&update).await.unwrap();
     let schedule = Query::update()
         .table(Alias::new("space_goal"))
+        .value(Alias::new("active_since"), started)
         .value(
             Alias::new("health_due_at"),
             Option::<chrono::DateTime<chrono::FixedOffset>>::None,
