@@ -19,7 +19,7 @@
     "addedPrefix": "added:",
     "removedPrefix": "removed:",
     "codeBlock": "Code block",
-    "tableSource": "Table source",
+    "markdownSource": "Markdown source",
     "unchangedLinesShown": "{count, plural, one {{formatted} unchanged line shown} other {{formatted} unchanged lines shown}}",
     "unchangedLines": "{count, plural, one {{formatted} unchanged line} other {{formatted} unchanged lines}}",
     "beforeAndAfter": "Before and after",

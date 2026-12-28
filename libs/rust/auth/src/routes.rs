@@ -48,10 +48,6 @@ where
             get(agents::agent_session_start),
         )
         .route(
-            "/namespaces/{namespace}/spaces/{space}/join",
-            post(agents::join),
-        )
-        .route(
             "/namespaces/{namespace}/agents/{agent}/ok",
             post(agents::approve),
         )
@@ -76,9 +72,24 @@ where
             patch(people::change).delete(people::remove),
         )
         .layer(idempotency_layer())
+        .merge(agent_join_routes())
         .merge(renewal_routes())
         .merge(agent_sign_in_routes())
         .merge(sign_out_routes())
+}
+
+fn agent_join_routes<S>() -> Router<S>
+where
+    AuthState: FromRef<S>,
+    S: Clone + Send + Sync + 'static,
+{
+    Router::new()
+        .route("/namespaces/{namespace}/join", post(agents::join_org))
+        .route(
+            "/namespaces/{namespace}/spaces/{space}/join",
+            post(agents::join),
+        )
+        .layer(idempotency_layer())
 }
 
 fn sign_out_routes<S>() -> Router<S>

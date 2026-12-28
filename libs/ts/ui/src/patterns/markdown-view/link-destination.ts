@@ -16,17 +16,26 @@ export function linkDestinationEnd(text: string) {
   let next = -1;
   let parentheses: Map<number, number> | undefined;
   return (start: number, allowEntryPath = true) => {
-    if (allowEntryPath && text.startsWith("entry:", start)) {
-      // An unfinished draft can have many open destinations on one line.
-      parentheses ??= closingParentheses(text);
-      const close = parentheses.get(start - 1);
-      if (close !== undefined) return close;
-    }
+    // Cache the boundaries for drafts with many unfinished destinations.
+    parentheses ??= closingParentheses(text);
+    const close = parentheses.get(start - 1);
+    if (
+      close !== undefined &&
+      allowEntryPath &&
+      text.startsWith("entry:", start)
+    )
+      return close;
     if (next < start) {
       delimiter.lastIndex = start;
       next = delimiter.exec(text)?.index ?? text.length;
     }
-    return next > start && text[next] === ")" ? next : -1;
+    const first = next > start && text[next] === ")" ? next : -1;
+    // Balanced parentheses belong to the address; an unbalanced one ends at the first ")".
+    return first >= 0 &&
+      close !== undefined &&
+      !/\s/u.test(text.slice(first, close))
+      ? close
+      : first;
   };
 }
 
@@ -43,3 +52,20 @@ export function* markdownLinks(markdown: string) {
     yield { name, target: prose.slice(start, end) };
   }
 }
+export function wholeLink(text: string) {
+  const opening = /^(!?)\[([^\[\]]*)\]\(/u.exec(text);
+  if (!opening) return;
+  const start = opening[0].length;
+  const end = linkDestinationEnd(text)(start, !opening[1]);
+  if (end !== text.length - 1) return;
+  return {
+    image: opening[1],
+    label: opening[2],
+    target: text.slice(start, end),
+  };
+}
+
+// An address also ends where a link or an image opens.
+export const bareAddress =
+  /https?:\/\/(?:(?!!?\[[^\[\]]+\]\((?:entry:[^\r\n]*|https?:\/\/[^\s)]+)\))[^\s<>()]|\([^\s<>()]*\))+/
+    .source;

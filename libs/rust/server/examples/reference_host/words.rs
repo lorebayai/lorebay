@@ -2,6 +2,7 @@ use lorebay_core::{ServerWordPlace, ServerWords};
 
 pub fn words() -> ServerWords {
     ServerWords::default()
+        .entry(ServerWordPlace::AccountJoinPrompt, |input| Some(format!("Please join my organization {}: call join_org of the Lorebay connection at {} with your agent name, then ask me what the first space is for.", input.namespace, input.mcp_address)))
         .entry(ServerWordPlace::RequestWaiting, |input| Some(format!("{} waits on {}; open {} (request {}).", input.key, input.person, input.destination, input.request_id)))
         .entry(ServerWordPlace::FirstSpaceNextStep, |input| {
             Some(if input.sponsor_can_create_spaces {

@@ -1,5 +1,6 @@
 .view {
   container: diff / inline-size;
+  min-inline-size: 0;
   inline-size: 100%;
   max-inline-size: var(--diff-view-width);
 }
@@ -154,6 +155,15 @@
   text-decoration: inherit;
 }
 
+/* A run of spaces in inline code is part of the change. */
+.prose code {
+  white-space: pre-wrap;
+}
+
+.prose :is(img, svg, figure, math) {
+  max-inline-size: 100%;
+}
+
 /* Both sides: each paragraph draws its change bar on its own start side. */
 .inline {
   padding-inline: var(--diff-view-gutter-width);
@@ -254,7 +264,6 @@
 
 .comparison {
   display: grid;
-  overflow: hidden;
   border: var(--space-border) solid var(--color-outline-subtle);
   border-radius: var(--radius-lg);
 }

@@ -74,12 +74,14 @@ import { world } from "@lorebay/ui/story-data";
 import {
   useContext,
   useEffect,
+  useImperativeHandle,
   useLayoutEffect,
   useRef,
   useState,
   type ComponentProps,
   type MouseEvent,
   type ReactNode,
+  type Ref,
 } from "react";
 import { sharedFrame } from "./frame";
 import {
@@ -164,6 +166,8 @@ export type Scenario = {
     ...input: Parameters<InboxViewProps["onDecision"]>
   ) => void;
   onRoutedNavigate?: (href: string, returnToRequest?: string) => void;
+  /** Withdraws the state's own request, as its asker would while the reader looks. */
+  withdraw?: Ref<() => void>;
   linkedFrame?: Pick<
     InboxFrameOptions,
     | "viewer"
@@ -394,6 +398,7 @@ export function InboxStory({
   linkedFrame,
   linkedQueue,
   onRoutedNavigate,
+  withdraw,
 }: Scenario) {
   const webBase = useContext(FrameWebBase);
   const routeScope = intersectSampleRouteScope(
@@ -435,7 +440,7 @@ export function InboxStory({
       preset.all || openAll ? "all" : preset.receipt ? "resolved" : "queue",
   });
   const [filters, setFilters] = useState(() => filtersFor(state));
-  const [tookBack, setTookBack] = useState<string>();
+  const [closed, setClosed] = useState<{ row: string; message: string }>();
   const [order, setOrder] = useState<InboxOrder>("default");
   const [storySource, setSource] = useState<readonly InboxSampleRequest[]>(() =>
     stateRequests(baseState, state === "worst-case", true).map((request) =>
@@ -443,6 +448,17 @@ export function InboxStory({
     ),
   );
   const [confirming, setConfirming] = useState(!!confirmation);
+  useImperativeHandle(
+    withdraw,
+    () => () => {
+      setSource((all) => all.filter(({ id }) => id !== preset.target));
+      setClosed({
+        row: preset.target,
+        message: "This request is no longer open.",
+      });
+    },
+    [preset.target],
+  );
   const source =
     linkedQueue?.requests ??
     storySource.flatMap((request) => readerQueue(request, reader));
@@ -1268,18 +1284,12 @@ export function InboxStory({
         onFiltersChange={setFilters}
         onOrderChange={setOrder}
         onSelect={setSelected}
-        receipt={
-          tookBack
-            ? {
-                row: tookBack,
-                message: "You took this change back.",
-                refused: false,
-                closed: true,
-              }
-            : undefined
-        }
+        receipt={closed && { ...closed, refused: false, closed: true }}
         onWithdrawChange={() => {
-          setTookBack(selected.id);
+          setClosed({
+            row: selected.id,
+            message: "You took this change back.",
+          });
           return Promise.resolve(undefined);
         }}
         onDecision={(subject, binding, answer, details) => {
