@@ -58,6 +58,13 @@ jobs:
       - name: Build Reference Host
         if: steps.cargo-cache.outputs.cache-hit != 'true'
         run: cargo build --locked --package lorebay-server --example reference_host
+      # The integration batch's `--no-run` skips task dependencies, so the daemon binary needs its own build.
+      - name: Build Daemon Binary
+        if: steps.cargo-cache.outputs.cache-hit != 'true'
+        run: cargo build --locked --package lorebay-daemon
+      - name: Check Converted Crates
+        if: steps.cargo-cache.outputs.cache-hit != 'true'
+        run: bash ci/check-untranslated.sh
       - name: Build Renderer Sidecar
         if: steps.cargo-cache.outputs.cache-hit != 'true'
         run: cargo build --locked --package lorebay-renderer --features sidecar --bin lorebay-renderer
