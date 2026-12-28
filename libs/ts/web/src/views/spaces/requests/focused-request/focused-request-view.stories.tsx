@@ -10,6 +10,7 @@ import {
   focusedQuill,
   focusedRecoverySample,
   focusedRelayedReceipt,
+  focusedResearchSpace,
   focusedResolvedOutcome,
   focusedResolvedReceipt,
   focusedScout,
@@ -572,14 +573,18 @@ export const KnowledgeReopened: Story = {
   name: "Standalone request page · Knowledge change reopened",
   args: {
     ...ApprovalPage.args,
+    actor: focusedQuill.actor,
+    provenance: focusedQuill.provenance,
+    space: focusedResearchSpace,
+    back: {
+      href: focusedResearchSpace.href,
+      label: `Back to ${focusedResearchSpace.label}`,
+    },
     request: {
-      ...knowledgeChange,
+      ...focusedKnowledgeBatch,
       question:
         reviewRequests.oneChange.review.proposals[0]?.title ??
-        knowledgeChange.question,
-      target: undefined,
-      approval: undefined,
-      meanwhile: undefined,
+        focusedKnowledgeBatch.question,
       review: {
         kind: "knowledge",
         proposals: reviewRequests.oneChange.review.proposals.map(
