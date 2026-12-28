@@ -138,7 +138,7 @@ pub struct PassingRequestsPreview {
     pub count: u64,
 }
 
-/// The person receiving open requests in a removal preview.
+/// A named recipient of work or Space ownership in a preview.
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct PreviewPerson {
