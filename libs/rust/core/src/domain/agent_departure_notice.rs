@@ -87,15 +87,7 @@ pub async fn read_departure_notice_in(
     if memberships.iter().any(|row| row.state == "active") {
         return Ok(None);
     }
-    let space = if memberships.iter().any(|member| {
-        member.space_id == row.space_id
-            && member.updated_at == row.occurred_at
-            && removed_during_return(member)
-    }) {
-        UNNAMED_SPACE
-    } else {
-        &row.space_name
-    };
+    let space = departed_space_name(&row, &memberships);
     let departed = match row.cause.as_str() {
         "sponsor_left" => Some("left"),
         "sponsor_removed" => Some("was removed from"),
@@ -122,6 +114,22 @@ pub async fn read_departure_notice_in(
         sentence: way_back.unwrap_or_else(|| departure_sentence(&row, space)),
         space_id: row.space_id.to_string(),
     }))
+}
+
+fn departed_space_name<'a>(
+    row: &'a agent_departure_notice::Model,
+    memberships: &[member::Model],
+) -> &'a str {
+    let removed_returning = memberships.iter().any(|member| {
+        member.space_id == row.space_id
+            && member.updated_at == row.occurred_at
+            && removed_during_return(member)
+    });
+    if removed_returning {
+        UNNAMED_SPACE
+    } else {
+        &row.space_name
+    }
 }
 
 /// What a departed sponsor's agent is told once the sponsor needs no one's help to be there.

@@ -788,8 +788,7 @@ pub(super) async fn project_requests_at(
     let (names, former) = names_and_former(handle.transaction(), tenant, &people).await?;
     let ((spaces, private), roles, tasks, attached) =
         projection_context(handle, caller, rows, mode).await?;
-    let goals = request_goals(handle, rows).await?;
-    let goal_pursuits = request_goal_pursuits(handle, rows, &relays).await?;
+    let (goals, goal_pursuits) = goals_and_pursuits(handle, rows, &relays).await?;
     let ctx = (tenant, caller, reader);
     let extras = load_request_extras((handle, state), ctx, (rows, &relays), (mode, now)).await?;
     let projection = RequestProjection {
@@ -2818,6 +2817,21 @@ async fn request_tasks(
         return Err(PersonRequestError::NotFound);
     }
     Ok(tasks)
+}
+
+type GoalsAndPursuits = (
+    HashMap<Uuid, space_goal::Model>,
+    HashMap<Uuid, Vec<space_goal_pursuit::Model>>,
+);
+
+async fn goals_and_pursuits(
+    handle: OperationHandle<'_>,
+    rows: &[space_person_request::Model],
+    relays: &HashMap<Uuid, relay::Model>,
+) -> Result<GoalsAndPursuits, PersonRequestError> {
+    let goals = request_goals(handle, rows).await?;
+    let pursuits = request_goal_pursuits(handle, rows, relays).await?;
+    Ok((goals, pursuits))
 }
 
 async fn request_goals(
