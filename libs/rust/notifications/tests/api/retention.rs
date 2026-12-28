@@ -88,6 +88,8 @@ async fn retention_removes_aged_update_and_ended_code_hold() -> Result<()> {
         let created = hints_for(&mut stream, "inbox", 2).await;
         jobs.stop().await;
         assert_eq!(created?, BTreeSet::from([early_account, recent_account]));
+        // A sweep can stop before the batch that starts a hold; a second one always starts it.
+        sweep(db, bus.clone(), now).await?;
         sweep(db, bus.clone(), now).await?;
         assert_eq!(reserved_codes(db, early_account).await?, 1);
 

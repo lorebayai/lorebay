@@ -17,7 +17,7 @@ use lorebay_notifications::{
 use uuid::Uuid;
 
 use super::{add_member, run_digest};
-use crate::delivery::{TEST_ADDRESS, delivery_when, queue_mail};
+use crate::delivery::{TEST_ADDRESS, delivery_when, queue_mail, queue_through};
 use crate::helpers::{
     CapturingNotifier, InboxHarness, TestClock, TestDatabase, named, run_worker, seed_directory,
     until, with_database, worker_settings,
@@ -214,7 +214,7 @@ fn addition_by(
     Ok(event)
 }
 
-/// Queues the events' mail, then composes and settles the organization's daily digest.
+/// Fills the inbox from the events, then composes and settles the organization's daily digest.
 async fn send_digest(
     db: &TestDatabase,
     directory: Directory,
@@ -225,7 +225,10 @@ async fn send_digest(
     let clock = Arc::new(TestClock::new(at + TimeDelta::minutes(40)));
     seed_directory(db, None, &directory).await?;
     seed_daily_digest(db, &TestClock::new(at)).await?;
-    queue_mail(db, core_types(), &directory, &clock, events).await?;
+    // An email sent at once would keep its update out of the digest, so none is queued.
+    let bus = Arc::new(InProcessLiveBus::new(100));
+    let inbox = consumer(core_types(), directory.clone(), bus, 0)?;
+    queue_through(db, &inbox, events).await?;
     clock.set(FIRST.parse()?);
     run_digest(db, &directory, &clock, DEFAULT_DIGEST_TIMER, (ACCOUNT, 1)).await?;
     let notifier = Arc::new(CapturingNotifier::default());

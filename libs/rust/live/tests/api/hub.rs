@@ -17,7 +17,6 @@ use lorebay_live::{
 };
 use sea_orm::DatabaseTransaction;
 use tokio::sync::{broadcast, mpsc, oneshot};
-use tokio::task::yield_now;
 use tokio::time::{advance, sleep, timeout};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
@@ -386,13 +385,9 @@ async fn stream_suppresses_presence_when_disabled() -> Result<()> {
     let mut scopes = view_scopes(tenant, view, Uuid::now_v7());
     scopes.presence = StreamPresence::Withheld;
     let mut page = hub.open(scopes, Arc::new(AllowAll), expiry());
-    for _ in 0..10 {
-        yield_now().await;
-    }
-    assert!(
-        heard.next().now_or_never().is_none(),
-        "withheld streams announce no presence"
-    );
+    // The paused clock moves only when every task is idle, so a late announcement still arrives.
+    let announced = timeout(Duration::from_millis(100), heard.next()).await;
+    assert!(announced.is_err(), "withheld streams announce no presence");
     bus.send(LiveMessage::Presence(Presence {
         stream_id: Uuid::now_v7(),
         live_view: view,
