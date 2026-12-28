@@ -36,31 +36,48 @@ struct Passwordless {
 }
 
 impl Passwordless {
-    async fn issue(&self, now: u64, amr: Value, auth_time: u64) -> Result<Secret<String>> {
-        self.issuer
-            .issue(
-                &self.key,
-                &json!({
-                    "iss": self.issuer.url,
-                    "aud": "identity-conformance",
-                    "sub": self.subject,
-                    "sid": Uuid::now_v7().to_string(),
-                    "iat": now,
-                    "exp": now + 3600,
-                    "amr": amr,
-                    "auth_time": auth_time,
-                    "email": "carol@example.com",
-                    "email_verified": true,
-                    "preferred_username": "carol",
-                    "name": "Carol",
-                }),
-            )
-            .await
+    async fn issue(&self, now: u64, amr: Value, auth_time: Option<u64>) -> Result<Secret<String>> {
+        let mut claims = json!({
+            "iss": self.issuer.url,
+            "aud": "identity-conformance",
+            "sub": self.subject,
+            "sid": Uuid::now_v7().to_string(),
+            "iat": now,
+            "exp": now + 3600,
+            "amr": amr,
+            "email": "carol@example.com",
+            "email_verified": true,
+            "preferred_username": "carol",
+            "name": "Carol",
+        });
+        if let Some(auth_time) = auth_time {
+            claims["auth_time"] = json!(auth_time);
+        }
+        self.issuer.issue(&self.key, &claims).await
     }
+}
+
+fn string_claims() -> ClaimsConfig {
+    ClaimsConfig::builder()
+        .fresh_methods(vec!["social".to_owned()])
+        .fresh_auth_time(true)
+        .build()
+}
+
+fn waived_claims() -> ClaimsConfig {
+    ClaimsConfig::builder()
+        .fresh_methods(vec!["social".to_owned()])
+        .fresh_without_auth_time(true)
+        .build()
+}
+
+fn timed_amr(at: u64) -> Value {
+    json!([{"method": "social", "timestamp": at}])
 }
 
 async fn start_hosted(
     db: &TestDatabase,
+    claims: ClaimsConfig,
 ) -> Result<(
     AuthHarness,
     FakeIssuer,
@@ -78,10 +95,6 @@ async fn start_hosted(
     Arc::get_mut(&mut harness.parts)
         .context("harness parts already shared")?
         .insert(methods);
-    let claims = ClaimsConfig::builder()
-        .fresh_methods(vec!["social".to_owned()])
-        .fresh_auth_time(true)
-        .build();
     harness
         .configure(
             Config::builder()
@@ -123,8 +136,9 @@ async fn create_passwordless_identity(store: &FakeHostedStore) -> Result<String>
     Ok(subject)
 }
 
-async fn passwordless(db: &TestDatabase) -> Result<Passwordless> {
-    let (harness, issuer, guard, key, store) = start_hosted(db).await?;
+async fn passwordless(db: &TestDatabase, claims: ClaimsConfig) -> Result<Passwordless> {
+    let string_methods = claims.fresh_auth_time;
+    let (harness, issuer, guard, key, store) = start_hosted(db, claims).await?;
     let subject = create_passwordless_identity(&store).await?;
     let signed_in_at = harness.clock.now().duration_since(UNIX_EPOCH)?.as_secs();
     harness
@@ -144,8 +158,13 @@ async fn passwordless(db: &TestDatabase) -> Result<Passwordless> {
         body: Value::Null,
         signed_in_at,
     };
+    let amr = if string_methods {
+        json!(["social"])
+    } else {
+        timed_amr(signed_in_at)
+    };
     let bearer = setup
-        .issue(signed_in_at, json!(["social"]), signed_in_at)
+        .issue(signed_in_at, amr, string_methods.then_some(signed_in_at))
         .await?;
     register_browser(&setup.harness.state, bearer.expose()).await?;
     let body = rule_step_up_body(&setup.auth, bearer.expose(), "carol").await?;
@@ -174,7 +193,12 @@ async fn step_up(
     response_json(response, status).await
 }
 
-async fn sign_in_again(setup: &Passwordless, refusal: &Value) -> Result<Secret<String>> {
+async fn sign_in_again(
+    setup: &Passwordless,
+    refusal: &Value,
+    amr: Value,
+    auth_time: Option<u64>,
+) -> Result<Secret<String>> {
     let challenge = refusal["challenge"]
         .as_str()
         .context("the refusal should carry a challenge")?;
@@ -183,7 +207,7 @@ async fn sign_in_again(setup: &Passwordless, refusal: &Value) -> Result<Secret<S
         .harness
         .clock
         .set(UNIX_EPOCH + Duration::from_secs(later));
-    let bearer = setup.issue(later, json!(["social"]), later).await?;
+    let bearer = setup.issue(later, amr, auth_time).await?;
     auth_json(
         &setup.auth,
         (Method::POST, "/me/sessions"),
@@ -198,12 +222,18 @@ async fn sign_in_again(setup: &Passwordless, refusal: &Value) -> Result<Secret<S
 #[tokio::test]
 async fn create_step_up_takes_new_sign_in_when_account_has_no_password() -> Result<()> {
     with_database(async |db| {
-        let setup = passwordless(db).await?;
+        let setup = passwordless(db, string_claims()).await?;
         let key = Uuid::now_v7();
         let refusal = step_up(&setup, &setup.bearer, key, StatusCode::FORBIDDEN).await?;
         assert_eq!(refusal["code"], "session.fresh_sign_in_required");
 
-        let bearer = sign_in_again(&setup, &refusal).await?;
+        let bearer = sign_in_again(
+            &setup,
+            &refusal,
+            json!(["social"]),
+            Some(setup.signed_in_at + 2),
+        )
+        .await?;
 
         step_up(&setup, &bearer, key, StatusCode::CREATED).await?;
         setup.guard.finish().await
@@ -214,14 +244,71 @@ async fn create_step_up_takes_new_sign_in_when_account_has_no_password() -> Resu
 #[tokio::test]
 async fn create_step_up_asks_for_another_sign_in_when_key_is_new() -> Result<()> {
     with_database(async |db| {
-        let setup = passwordless(db).await?;
+        let setup = passwordless(db, string_claims()).await?;
         let key = Uuid::now_v7();
         let refusal = step_up(&setup, &setup.bearer, key, StatusCode::FORBIDDEN).await?;
-        let bearer = sign_in_again(&setup, &refusal).await?;
+        let bearer = sign_in_again(
+            &setup,
+            &refusal,
+            json!(["social"]),
+            Some(setup.signed_in_at + 2),
+        )
+        .await?;
         step_up(&setup, &bearer, key, StatusCode::CREATED).await?;
 
         let again = step_up(&setup, &bearer, Uuid::now_v7(), StatusCode::FORBIDDEN).await?;
 
+        assert_eq!(again["code"], "session.fresh_sign_in_required");
+        setup.guard.finish().await
+    })
+    .await
+}
+
+#[tokio::test]
+async fn create_step_up_takes_timed_sign_in_without_auth_time_when_issuer_waives_it() -> Result<()>
+{
+    with_database(async |db| {
+        let setup = passwordless(db, waived_claims()).await?;
+        let key = Uuid::now_v7();
+        let refusal = step_up(&setup, &setup.bearer, key, StatusCode::FORBIDDEN).await?;
+
+        let bearer =
+            sign_in_again(&setup, &refusal, timed_amr(setup.signed_in_at + 2), None).await?;
+
+        step_up(&setup, &bearer, key, StatusCode::CREATED).await?;
+        setup.guard.finish().await
+    })
+    .await
+}
+
+#[tokio::test]
+async fn create_step_up_asks_again_when_sign_in_predates_refusal_and_auth_time_is_waived()
+-> Result<()> {
+    with_database(async |db| {
+        let setup = passwordless(db, waived_claims()).await?;
+        let key = Uuid::now_v7();
+        let refusal = step_up(&setup, &setup.bearer, key, StatusCode::FORBIDDEN).await?;
+
+        let bearer = sign_in_again(&setup, &refusal, timed_amr(setup.signed_in_at), None).await?;
+
+        let again = step_up(&setup, &bearer, key, StatusCode::FORBIDDEN).await?;
+        assert_eq!(again["code"], "session.fresh_sign_in_required");
+        setup.guard.finish().await
+    })
+    .await
+}
+
+#[tokio::test]
+async fn create_step_up_asks_again_when_token_has_no_auth_time() -> Result<()> {
+    with_database(async |db| {
+        let setup = passwordless(db, string_claims()).await?;
+        let key = Uuid::now_v7();
+        let refusal = step_up(&setup, &setup.bearer, key, StatusCode::FORBIDDEN).await?;
+
+        let bearer =
+            sign_in_again(&setup, &refusal, timed_amr(setup.signed_in_at + 2), None).await?;
+
+        let again = step_up(&setup, &bearer, key, StatusCode::FORBIDDEN).await?;
         assert_eq!(again["code"], "session.fresh_sign_in_required");
         setup.guard.finish().await
     })
