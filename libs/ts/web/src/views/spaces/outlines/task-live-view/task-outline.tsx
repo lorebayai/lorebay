@@ -265,7 +265,7 @@ export function TaskOutline({
           title: isolateText(child.title),
         })}
         title={child.title}
-        context={[child.actor, childStatusLabel(t, child.status)]
+        context={[child.actor, childStatusLabel(t, child)]
           .filter(Boolean)
           .join(" · ")}
       >

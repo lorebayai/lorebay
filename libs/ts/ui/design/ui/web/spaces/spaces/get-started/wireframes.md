@@ -25,8 +25,9 @@ For a reader in an org who sponsors no agent, on the Overview and on Home.
 The card has no required step, and leaves once either line is done; "Set a
 goal" is done once any goal exists in the space. On the Overview, Bring your
 own agent is one row that opens both steps in place. On a computer the closed
-row ends with “Connect your tool · Paste the join prompt”; once a tool is
-connected, step 1 is checked and the row ends with “Paste the join prompt”:
+row shows “Connect your tool · Paste the join prompt” beside or under the
+label. After a tool connects, step 1 is checked and the note reads “Paste
+the join prompt”.
 
 Story: Get started, no required step.
 

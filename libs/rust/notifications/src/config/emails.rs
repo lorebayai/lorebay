@@ -86,10 +86,14 @@ pub struct UpdateCodesConfig {
     pub crowding: Option<i64>,
 }
 
-/// The pace keys in the server capacity tables.
+/// The notification keys in the server capacity tables.
 #[derive(Clone, Debug, Default, TypedBuilder)]
 #[builder(field_defaults(default = Default::default(), setter(into)))]
 pub struct CapacityConfig {
+    pub emails_batch: Option<i64>,
+    pub fan_out: Option<i64>,
+    pub inbox_scan: Option<i64>,
+
     pub email_claim: Option<DurationText>,
     pub digest_plan: Option<DurationText>,
     pub relay_copy: Option<DurationText>,
@@ -99,6 +103,13 @@ pub struct CapacityConfig {
 #[derive(Clone, Copy, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct EmailSettings {
+    #[builder(default = 100)]
+    pub emails_batch: u64,
+    #[builder(default = 500)]
+    pub fan_out: usize,
+    #[builder(default = 100)]
+    pub inbox_scan: u64,
+
     #[builder(default = Duration::from_secs(1))]
     pub email_claim: Duration,
     #[builder(default = Duration::from_secs(60))]
@@ -314,8 +325,9 @@ impl UpdateCodesConfig {
 }
 
 impl CapacityConfig {
-    /// Checks the pace keys in the server capacity tables.
+    /// Checks the notification keys in the server capacity tables.
     pub fn check_paces(&self, group: &mut Group<'_>, settings: &mut EmailSettings) {
+        self.check_batches(group, settings);
         group.group("advanced").group("paces").durations([
             (
                 "email_claim",
@@ -357,3 +369,29 @@ const QUOTE_TEXT_RANGE: RangeInclusive<usize> = 200..=2_000;
 const QUOTE_LINE_RANGE: RangeInclusive<usize> = 20..=200;
 const CODE_TRIES_RANGE: RangeInclusive<u8> = 2..=50;
 const CODE_CROWDING_RANGE: RangeInclusive<i64> = 16..=65_536;
+
+impl CapacityConfig {
+    fn check_batches(&self, group: &mut Group<'_>, settings: &mut EmailSettings) {
+        let mut advanced = group.group("advanced");
+        advanced.group("batches").counts([
+            (
+                "emails",
+                self.emails_batch,
+                &mut settings.emails_batch,
+                1..=1000,
+            ),
+            (
+                "inbox_scan",
+                self.inbox_scan,
+                &mut settings.inbox_scan,
+                10..=1000,
+            ),
+        ]);
+        advanced.group("batches").counts([(
+            "fan_out",
+            self.fan_out,
+            &mut settings.fan_out,
+            10..=1000,
+        )]);
+    }
+}

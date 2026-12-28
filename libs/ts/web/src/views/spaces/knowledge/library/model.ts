@@ -4,7 +4,7 @@ import {
 } from "../../../../shell/route-navigation";
 import type { CoverHue } from "@lorebay/ui/cover";
 import type { ProvenanceActor, ProvenanceFact } from "@lorebay/ui/byline";
-import { foldLetters, formats } from "@lorebay/ui/format";
+import { formats } from "@lorebay/ui/format";
 import type { Translate } from "@lorebay/ui/messages";
 import type { MarkdownEntryLink } from "@lorebay/ui/markdown-view";
 import { elapsedDays } from "../../goals/goal-page/goal-model";
@@ -64,6 +64,8 @@ export interface Location {
   entryId?: string;
   trail?: readonly string[];
   order?: KnowledgeOrder;
+  /** The entry's own address, when the loaded tree doesn't give it. */
+  entryHref?: string;
 }
 
 export function listedEntries(folder: Folder, canSeeProposed: boolean) {
@@ -354,68 +356,6 @@ export function mostRead(
       (a, b) => b.count - a.count || compareNames(a.entry, b.entry, compare),
     )
     .slice(0, 5);
-}
-
-function matchingSnippet(text: string, term: string) {
-  const folded = foldLetters(text);
-  const start = folded.indexOf(term);
-  if (start < 0) return undefined;
-  let rawStart = 0;
-  let seen = 0;
-  for (const ch of text) {
-    if (seen >= start) break;
-    seen += foldLetters(ch).length;
-    rawStart += ch.length;
-  }
-  const left = Math.max(0, rawStart - 45);
-  const right = Math.min(text.length, rawStart + Math.max(100, term.length));
-  return `${left ? "…" : ""}${text.slice(left, right).trim()}${right < text.length ? "…" : ""}`;
-}
-
-const isolate = (value: string) => `\u2068${value}\u2069`;
-
-export function searchKnowledge(
-  folder: Folder,
-  levels: readonly Folder[],
-  query: string,
-  canSeeProposed: boolean,
-  compare: (first: string, second: string) => number,
-) {
-  if (!query.trim()) return [];
-  const term = foldLetters(query).trim();
-  if (!term) return [];
-  const path = levels.slice(1).map(({ name }) => name);
-  function search(
-    at: Folder,
-    names: readonly string[],
-  ): { entry: Entry; place: string; snippet: string; rank: number }[] {
-    const placeRaw = names.join(" › ");
-    const place = names.map(isolate).join(" › ");
-    const own = listedEntries(at, canSeeProposed).flatMap((entry) => {
-      if (entry.canonicalPath && folder !== at) return [];
-      const pathMatch = foldLetters(
-        `${placeRaw} ${entry.name} ${entry.slug ?? entry.id}`,
-      ).includes(term);
-      const summary = matchingSnippet(entry.summary, term);
-      const body = matchingSnippet(entry.body, term);
-      if (!pathMatch && !summary && !body) return [];
-      return [
-        {
-          entry,
-          place,
-          snippet: pathMatch ? entry.summary : (summary ?? body ?? ""),
-          rank: pathMatch || summary ? 2 : 1,
-        },
-      ];
-    });
-    return [
-      ...own,
-      ...at.folders.flatMap((child) => search(child, [...names, child.name])),
-    ];
-  }
-  return search(folder, path).sort(
-    (a, b) => b.rank - a.rank || compareNames(a.entry, b.entry, compare),
-  );
 }
 
 export function displayDate(locale: string, date: string) {

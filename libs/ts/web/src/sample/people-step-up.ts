@@ -571,7 +571,10 @@ export const stepUpRecords = {
               before: null,
               placement: rule.placement,
               similar: rule.similar ? [...rule.similar] : undefined,
-              effects: [...rule.effects, "Rules limit 72% → 74%."],
+              effects: [
+                "Every agent reads this at session start.",
+                "Rules limit 72% → 74%.",
+              ],
               previousBody: rule.before,
               change: {
                 hash: ruleBinding.hash,
@@ -593,7 +596,10 @@ export const stepUpRecords = {
       },
       placement: rule.placement,
       similar: rule.similar,
-      effects: [...rule.effects, "Rules limit 72% → 74%."],
+      effects: [
+        "Every agent reads this at session start.",
+        "Rules limit 72% → 74%.",
+      ],
       declineTitle: "Decline the Crew plan Rule?",
     },
   },

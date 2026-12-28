@@ -274,6 +274,7 @@ export function RuleStepUpView({
                 <KnowledgeProposal
                   proposal={change.proposal}
                   entries={model.knowledgeEntries}
+                  spaceName={model.target.space}
                   phone={phone}
                   headingLevel={single ? 2 : 3}
                   canDecline={change.canDecline && !change.isReversal}
