@@ -1490,10 +1490,7 @@ fn build_change(
             files: Vec::new(),
         })
     };
-    let difference = proposal_difference(child, entry, (versions, limits));
-    let text_changed = difference
-        .last()
-        .is_some_and(|line| line.contains("[-") || line.contains("{+"));
+    let (difference, text_changed) = proposal_difference(child, entry, (versions, limits));
     KnowledgeProposalChange {
         hash,
         entry: entry_after,

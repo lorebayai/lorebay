@@ -39,12 +39,12 @@ pub(super) fn proposal_difference(
     child: &proposal::Model,
     entry: &entry::Model,
     (versions, limits): (&[version::Model], SpaceLimits),
-) -> Vec<String> {
+) -> (Vec<String>, bool) {
     let (mut rows, body_diff) = build_difference(child, entry, versions);
     if let Some((old, new, rule_change)) = body_diff {
         rows.push(diff_body(old, new, rule_change, limits));
     }
-    rows
+    (rows, body_diff.is_some())
 }
 
 /// Nothing for a new entry, which has nothing in force.

@@ -758,6 +758,33 @@ async fn assert_refuses_erased_tenant(fixture: &Fixture) {
     assert_eq!(error.code(), "not_found.generic");
 }
 
+#[tokio::test]
+async fn summary_with_diff_marks_keeps_its_review_row() {
+    with_sqlite(async |fixture, _| {
+        fixture.space().await;
+        let changes = summary_only("Use {+x+} syntax").unwrap();
+        propose_change(fixture, ("Guide", None), changes)
+            .await
+            .unwrap();
+        let page = list_knowledge_proposals(
+            &fixture.state,
+            &fixture.person,
+            SPACE,
+            PageOptions::new(None, None, PageSizes::default()).unwrap(),
+            KnowledgeProposalFilters::default(),
+        )
+        .await
+        .unwrap();
+        let review = serde_json::to_value(&page.page.items[0].proposals[0]).unwrap();
+        assert_eq!(review["change"]["text_changed"], false);
+        assert_eq!(
+            review["change"]["difference"],
+            serde_json::json!([r"Summary: Use \{+x+\} syntax"])
+        );
+    })
+    .await;
+}
+
 #[expect(
     clippy::disallowed_methods,
     reason = "SeaQuery cannot toggle SQLite PRAGMA or drop a named Postgres CHECK constraint"
