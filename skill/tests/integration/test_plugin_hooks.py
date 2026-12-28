@@ -777,6 +777,10 @@ class PluginHooksIntegrationTest(unittest.TestCase):
             _copy_plugin(root)
             skill = root / "skill/skills/lorebay/SKILL.md"
             skill.write_text(skill.read_text() + "\nIndependent plugin change.\n")
+            cargo = root / "Cargo.toml"
+            release = tomllib.loads(cargo.read_text())["workspace"]["package"]["version"]
+            bumped = f"{int(release.split('.')[0]) + 1}.0.0"
+            cargo.write_text(cargo.read_text().replace(f'version = "{release}"', f'version = "{bumped}"', 1))
             script = root / ".moon/check-skill-plugin.sh"
             manifest = root / "skill/.claude-plugin/plugin.json"
             original = manifest.read_bytes()
