@@ -1276,9 +1276,19 @@ export const EndedWithoutResultPhone: Story = {
 export const NoReviewer: Story = {
   name: "Done · no reviewer eligible",
   args: { state: "no-reviewer" },
+  async play({ canvasElement }) {
+    const view = within(canvasElement);
+    await expect(
+      view.getByText("No one else can review here yet"),
+    ).toBeVisible();
+    await expect(
+      view.getByRole("button", { name: "Looks good" }),
+    ).toBeVisible();
+  },
 };
 
 export const NoReviewerPhone: Story = {
+  ...NoReviewer,
   name: "Done · no reviewer eligible on a phone",
   args: { state: "no-reviewer", phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
@@ -3132,17 +3142,9 @@ export const ReviewAsViewerPhone: Story = {
 };
 
 export const PanelNoReviewer: Story = {
-  name: "Side panel · no reviewer yet",
+  ...NoReviewer,
+  name: "Side panel · no reviewer eligible",
   args: { state: "served-panel-no-reviewer" },
-  async play({ canvasElement }) {
-    const view = within(canvasElement);
-    await expect(
-      await view.findByRole("region", { name: "No reviewer yet" }),
-    ).toBeVisible();
-    await expect(
-      view.getByText(/No reviewer has been requested yet/u),
-    ).toBeVisible();
-  },
 };
 
 export const NothingTested: Story = {
