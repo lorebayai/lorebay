@@ -168,13 +168,17 @@ export function useForgetKeptDraft() {
 /** A closed request's words stay on screen until the reader leaves it. */
 export function useForgetOnLeave(closed: readonly string[]) {
   const forget = useForgetKeptDraft();
-  const ids = closed.join("\n");
+  const latest = useRef(closed);
   useEffect(() => {
-    if (!ids) return;
-    return () => {
-      ids.split("\n").forEach(forget);
-    };
-  }, [ids, forget]);
+    latest.current = closed;
+  });
+  // Only unmounting is leaving: the list also changes while its words are still on screen.
+  useEffect(
+    () => () => {
+      latest.current.forEach(forget);
+    },
+    [forget],
+  );
 }
 
 /**
