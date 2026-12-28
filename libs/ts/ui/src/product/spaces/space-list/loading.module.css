@@ -74,9 +74,7 @@
   inline-size: min(100%, 10rem);
 }
 .role {
-  flex: none;
-  inline-size: 5rem;
-  margin-inline-end: 6rem;
+  inline-size: min(100%, 5rem);
 }
 .facts {
   min-block-size: 1lh;

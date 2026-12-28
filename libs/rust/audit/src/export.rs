@@ -9,6 +9,7 @@ use bytes::Bytes;
 use chrono::{DateTime, Utc};
 use futures_util::stream::unfold;
 use lorebay_auth::{AuthProblem, AuthState, VerifiedCaller};
+use lorebay_config::Group;
 use lorebay_core::{
     Actor, ActorChannel, ActorKind, AuditContext, Caller, Event, EventError, FactName, Refs,
     SpaceAccessError, active_member_space_subquery, check_audit_export_write, check_audit_read,
@@ -36,6 +37,27 @@ pub const AUDIT_LOG_EXPORTED_KIND: &str = "audit_log.exported";
 /// Schema version for `audit_log.exported`.
 pub const AUDIT_LOG_EXPORTED_VERSION: i16 = 1;
 
+/// Rows per audit export read, from the server capacity tables.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct AuditExportBatch(pub u64);
+
+impl AuditExportBatch {
+    /// Checks `audit_export` through the `capacity.advanced.batches` group.
+    pub fn check(written: Option<i64>, group: &mut Group<'_>) -> Self {
+        Self(
+            group
+                .count("audit_export", written, Self::default().0, 10..=1_000)
+                .value,
+        )
+    }
+}
+
+impl Default for AuditExportBatch {
+    fn default() -> Self {
+        Self(100)
+    }
+}
+
 /// Event kinds owned by `lorebay-audit` for consumers that name the kinds they record.
 pub fn event_kinds() -> BTreeMap<String, Vec<i16>> {
     BTreeMap::from([(
@@ -57,6 +79,7 @@ pub(crate) async fn csv_export_response(
     caller: &VerifiedCaller,
     namespace: &str,
     filter: CsvFilter,
+    batch: AuditExportBatch,
 ) -> Result<Response, AuthProblem> {
     let (refreshed, exported_at, pinned_person) =
         record_export_event(auth, caller, namespace, filter.person.as_deref()).await?;
@@ -90,7 +113,7 @@ pub(crate) async fn csv_export_response(
         refreshed,
         namespace.to_owned(),
         filter,
-        (to, hidden, pinned_person),
+        (to, hidden, pinned_person, batch),
     ))
 }
 
@@ -158,9 +181,15 @@ fn build_csv_response(
     caller: Caller,
     namespace: String,
     filter: CsvFilter,
-    (to, hidden, pinned_person): (AuditUpperBound, HiddenAuditCounts, Option<Option<Uuid>>),
+    (to, hidden, pinned_person, batch): (
+        AuditUpperBound,
+        HiddenAuditCounts,
+        Option<Option<Uuid>>,
+        AuditExportBatch,
+    ),
 ) -> Response {
     let state = CsvStreamState {
+        batch,
         auth,
         caller,
         namespace,
@@ -205,7 +234,6 @@ const HIDDEN_EVENTS_HEADER: HeaderName = HeaderName::from_static("lorebay-hidden
 const HIDDEN_PRIVATE_SPACES_HEADER: HeaderName =
     HeaderName::from_static("lorebay-hidden-private-spaces");
 
-const CSV_BATCH_SIZE: u64 = 100;
 const CSV_HEADER: &str = "event_id,occurred_at,kind,actor_kind,actor_person_id,actor_person_name,actor_person_former,actor_agent_id,actor_agent_name,actor_token_id,actor_token_name,target_kind,target_id,target_key,target_name,target_former,target_short_link,space_id,space_slug,space_name\r\n";
 
 #[derive(Debug, Error)]
@@ -219,6 +247,7 @@ enum ExportError {
 }
 
 struct CsvStreamState {
+    batch: AuditExportBatch,
     auth: AuthState,
     caller: Caller,
     namespace: String,
@@ -313,7 +342,7 @@ async fn read_csv_batch(
             &state.filter,
             state.to,
             &visible,
-            (state.cursor.clone(), CSV_BATCH_SIZE),
+            (state.cursor.clone(), state.batch.0),
         );
         let page = list_audit_entries(&tx, &query).await?;
         let items = hydrate_audit_items(&tx, &context, &page.items).await?;

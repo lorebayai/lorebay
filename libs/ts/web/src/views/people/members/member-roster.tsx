@@ -121,16 +121,17 @@ export function MemberRoster({
                   </span>
                 )}
               </span>
-              <span className={styles.roleMark}>
-                {member.removed_at
-                  ? t("web.people.memberRoster.formerMember")
-                  : peopleText(t, roleLabel(roles, memberRole(member, roles)))}
-              </span>
-              {!phone && (
-                <span className={styles.rowFigure}>
-                  <AgentTiles member={member} />
+              <span className={styles.rowMeta}>
+                <span className={styles.roleMark}>
+                  {member.removed_at
+                    ? t("web.people.memberRoster.formerMember")
+                    : peopleText(
+                        t,
+                        roleLabel(roles, memberRole(member, roles)),
+                      )}
                 </span>
-              )}
+                {!phone && <AgentTiles member={member} />}
+              </span>
               {href && (
                 <Icon icon={ChevronRight} className={styles.rowChevron} />
               )}

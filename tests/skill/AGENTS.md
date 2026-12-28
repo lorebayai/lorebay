@@ -6,7 +6,7 @@ Follow these playbook fragments:
 ## Skill suite conventions
 
 A skill acceptance scenario verifies the shipped skill's practices through
-real Claude Code and Codex sessions. The Python suite lives in
+real Claude Code, Codex and Antigravity sessions. The Python suite lives in
 `tests/skill/`; its [README](README.md) describes the
 configuration, evidence and person's verdict.
 
@@ -16,7 +16,8 @@ configuration, evidence and person's verdict.
 - One command, `moon run tests/skill:skill -- CONFIG.json`, must run the
   configured scenarios against a running origin. The external configuration
   must select people, authority and three homes: Claude Code and Codex for
-  one person, and Codex for another. It must contain no credential values.
+  one person, and Codex for another, plus an optional Antigravity home for the
+  owner. It must contain no credential values.
   People must use persistent CLI homes; script agents must use external
   commands that own their authorizations. Passwords must not enter the
   suite's environment. Runtime artifacts must stay outside the checkout.
@@ -30,8 +31,12 @@ configuration, evidence and person's verdict.
 - Each role's turns must continue one non-interactive harness session.
   Each session must keep a redacted transcript and record the installed
   `SKILL.md` path, checksum and evidence of loading; installation alone must
-  not count as loading. A read-only check must compare the harness's Lorebay
-  tool names with the running server's paginated tool list.
+  not count as loading. Reachable work sessions require loading by default
+  (Scenarios 01–24). Only Scenarios 25–27 set `"require_skill_load": false`,
+  while still recording and reporting `loaded` per session. Sessions started
+  unreachable and command-only sessions remain exempt. A read-only check must
+  compare the harness's Lorebay tool names with the running server's paginated
+  tool list.
 - Checkers must read state through the compiled CLI, or the Web API only
   where the CLI exposes nothing, and print pass or fail per expectation.
   Transcript questions must cover behavior state alone cannot establish.

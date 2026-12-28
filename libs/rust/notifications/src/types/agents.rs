@@ -516,7 +516,19 @@ impl TypeHandler for SpaceDecision {
     fn fields(&self, event: &Event) -> Option<Fields> {
         let mut fields = BTreeMap::from([
             (AGENT_ID.into(), json!(moments::agent(event)?)),
-            (SPACE_ID.into(), json!(event.refs.space_id?)),
+            (
+                if event.refs.space_id.is_none() && *self == Self::Declined {
+                    TENANT_ID
+                } else {
+                    SPACE_ID
+                }
+                .into(),
+                json!(event.refs.space_id.or_else(|| {
+                    (*self == Self::Declined)
+                        .then_some(event.tenant_id)
+                        .flatten()
+                })?),
+            ),
             (ACTOR_PERSON_ID.into(), json!(moments::actor_person(event))),
         ]);
         if *self == Self::Declined
@@ -544,8 +556,25 @@ impl TypeHandler for SpaceDecision {
     fn render(&self, fields: &Fields, context: &RenderContext) -> Option<RenderedText> {
         let your_agent = message!(messages, "notifications-your-agent");
         let agent = named(fields, context, AGENT_ID, your_agent)?;
-        let space = context.space_name(Some(fields.uuid(SPACE_ID)?));
-        let link = context.space_page(fields.uuid(SPACE_ID)?, "", open_label(space.clone()));
+        let (space, link) = if let Some(tenant) = fields
+            .0
+            .get(TENANT_ID)
+            .and_then(Value::as_str)
+            .and_then(|id| id.parse().ok())
+        {
+            let name = namespace_name(context, Some(tenant));
+            let link = agent_link(
+                context,
+                tenant,
+                Some(fields.uuid(AGENT_ID)?),
+                open_label(name.clone()),
+            );
+            (name, link)
+        } else {
+            let name = context.space_name(Some(fields.uuid(SPACE_ID)?));
+            let link = context.space_page(fields.uuid(SPACE_ID)?, "", open_label(name.clone()));
+            (name, link)
+        };
         let actor = context.name_or(
             fields.optional_uuid(ACTOR_PERSON_ID)?,
             message!(messages, "notifications-someone-first"),

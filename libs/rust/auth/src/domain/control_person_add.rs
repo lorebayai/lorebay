@@ -6,8 +6,8 @@ use futures_util::future::BoxFuture;
 use lorebay_core::{
     ApprovalValue, CallTarget, Caller, ControlOperation, ControlRequest, LibraryState, OrgRole,
     OwnSubject, PersonAddOffer, PersonAddVia, PersonRequestEntry, PersonRequestError, ResolveAsk,
-    ResolvedAsk, Tenant, TenantKind, TenantSlug, TextSanitizer, Verdict, Write, WriteOperation,
-    WriteSubject, lock_tenant_for_person_change, person_by_id, resolve_tenant,
+    ResolvedAsk, Settings, Tenant, TenantKind, TenantSlug, TextSanitizer, Verdict, Write,
+    WriteOperation, WriteSubject, lock_tenant_for_person_change, person_by_id, resolve_tenant,
 };
 use lorebay_http::validation_failed;
 use lorebay_types::{Clock, Parts};
@@ -39,6 +39,10 @@ pub fn add_person_control_operation(parts: &Parts) -> anyhow::Result<Arc<dyn Con
             .context("missing AccountStore")?,
         clock: parts.get::<Arc<dyn Clock>>().context("missing Clock")?,
         people_source: parts.get::<PeopleSource>().unwrap_or_default(),
+        new_name_tries: parts
+            .get::<Settings>()
+            .context("missing Core Settings")?
+            .new_name_tries,
     }))
 }
 
@@ -46,6 +50,7 @@ struct AddPersonOperation {
     account_store: Arc<dyn AccountStore>,
     clock: Arc<dyn Clock>,
     people_source: PeopleSource,
+    new_name_tries: u64,
 }
 
 #[derive(Deserialize)]
@@ -197,9 +202,14 @@ impl AddPersonOperation {
         let org = read_org(tx, &ask.approver.tenant_id).await?;
         self.check_server(&org.name).map_err(add_error)?;
         let asked = (name.as_str(), id.as_deref(), username.as_ref());
-        let found = resolve_target(tx, require_stored_id(&org.id)?, &org, asked)
-            .await
-            .map_err(add_error)?;
+        let found = resolve_target(
+            (tx, self.new_name_tries),
+            require_stored_id(&org.id)?,
+            &org,
+            asked,
+        )
+        .await
+        .map_err(add_error)?;
         Ok(resolved_ask(name, found, removed)?)
     }
 
@@ -216,7 +226,7 @@ impl AddPersonOperation {
         let made = state
             .run_server_read(async |handle| {
                 let found = resolve_by_username(
-                    handle.transaction(),
+                    (handle.transaction(), self.new_name_tries),
                     row.tenant_id,
                     &username,
                     name.as_str(),
@@ -258,7 +268,7 @@ impl AddPersonOperation {
         }
         let username = stored_username(username)?;
         let org_id = require_stored_id(&org.id)?;
-        match resolve_by_username(tx, org_id, &username, name).await {
+        match resolve_by_username((tx, self.new_name_tries), org_id, &username, name).await {
             Ok(ResolvedTarget::UnfinishedUsername { account_id, .. }) => {
                 Ok(Verdict::Ready(Some(add_offer(account_id))))
             }

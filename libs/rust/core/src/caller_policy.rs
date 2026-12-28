@@ -279,6 +279,7 @@ impl Entitlements for AllowAll {
             | WriteOperation::DeleteExpiredHandOffs
             | WriteOperation::DisconnectAgent
             | WriteOperation::DisconnectSignIn
+            | WriteOperation::JoinOrg
             | WriteOperation::JoinSpace
             | WriteOperation::JoinSpaceAsOwner
             | WriteOperation::LeaveSpace
@@ -340,6 +341,7 @@ impl Entitlements for AllowAll {
             | WriteOperation::SetGoal
             | WriteOperation::MovePin
             | WriteOperation::RemoveFile
+            | WriteOperation::RestoreFile
             | WriteOperation::RemovePin
             | WriteOperation::ChangeSpaceLayout
             | WriteOperation::ChangeSpaceTemplate

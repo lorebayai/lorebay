@@ -236,8 +236,10 @@ async fn create_org_rolls_back_first_space_and_host_rows_when_host_write_fails()
                 .await?
                 .is_empty()
         );
+        let slug = "new-org".to_owned().try_into()?;
+        let batch = auth.library.settings().core.new_name_tries;
         assert!(
-            tenant_slug_availability(&read, &"new-org".to_owned().try_into()?, TenantKind::Org)
+            tenant_slug_availability(&read, &slug, TenantKind::Org, batch)
                 .await?
                 .available
         );
