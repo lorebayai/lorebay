@@ -17,6 +17,7 @@ use super::knowledge::{
     named_entries_bulk, named_entry, readable_entries,
 };
 use super::knowledge_flags::{KnowledgeFlagCode, review_passed};
+use super::knowledge_link_index::RefMatch;
 use super::knowledge_provenance::{
     KnowledgeMarkSummary, ProvenanceSource, VersionParty, version_parties,
 };
@@ -105,46 +106,49 @@ pub(super) fn can_mark_entry(
     }
 }
 
+/// Indexes marks once per entry so callers avoid scanning the full slice repeatedly.
+pub(super) fn group_marks_by_entry(marks: &[mark::Model]) -> HashMap<Uuid, Vec<&mark::Model>> {
+    let mut grouped: HashMap<Uuid, Vec<&mark::Model>> = HashMap::new();
+    for item in marks {
+        grouped.entry(item.knowledge_id).or_default().push(item);
+    }
+    grouped
+}
+
 /// Returns the overdue review date for `entry` at `version`, if the flag is currently raised.
 pub(super) fn overdue_review_date(
     row: &entry::Model,
     version: &version::Model,
-    marks: &[mark::Model],
+    marks: &[&mark::Model],
     today_utc: NaiveDate,
 ) -> Option<NaiveDate> {
     let date = row.review_date?;
     let date_version = row.review_date_version?;
     let date_id = row.review_date_id?;
     let changed_day = (version.version > date_version).then(|| version.created_at.date_naive());
-    let marked_on_or_after = marks.iter().any(|item| {
-        item.knowledge_id == row.id
-            && item.review_date_id == Some(date_id)
-            && item.created_at.date_naive() >= date
-    });
+    let marked_on_or_after = marks
+        .iter()
+        .any(|item| item.review_date_id == Some(date_id) && item.created_at.date_naive() >= date);
     review_passed(date, today_utc, changed_day, marked_on_or_after).then_some(date)
 }
 
-/// Returns whether `marks` holds a second-party mark on `(knowledge_id, version)`.
-pub(super) fn has_second_party_mark(
-    marks: &[mark::Model],
-    knowledge_id: Uuid,
-    version: i64,
-) -> bool {
+/// Returns whether `marks` for an entry holds a second-party mark on `version`.
+pub(super) fn has_second_party_mark(marks: &[&mark::Model], version: i64) -> bool {
     marks
         .iter()
-        .any(|item| item.knowledge_id == knowledge_id && item.version == version && !item.own_party)
+        .any(|item| item.version == version && !item.own_party)
 }
 
-/// Builds the latest `marked_up_to_date` summary for one version from loaded mark rows.
+/// Builds the latest `marked_up_to_date` summary for one version from that entry's marks.
 pub(super) fn latest_mark_summary(
-    marks: &[mark::Model],
+    marks: &[&mark::Model],
     people: &HashMap<String, String>,
     party: &VersionParty,
-    (knowledge_id, version): (Uuid, i64),
+    version: i64,
 ) -> Option<KnowledgeMarkSummary> {
     let latest = marks
         .iter()
-        .filter(|item| item.knowledge_id == knowledge_id && item.version == version)
+        .filter(|item| item.version == version)
         .max_by_key(|item| (item.created_at, item.id))?;
     let by_id = latest.marked_by.to_string();
     let by_name = people.get(&by_id)?.clone();
@@ -197,6 +201,8 @@ pub async fn resolve_mark_target_ids(
         .await
 }
 
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 struct TargetLookupMaps {
     by_id: HashMap<Uuid, entry::Model>,
     by_number: HashMap<i64, entry::Model>,
@@ -211,20 +217,42 @@ pub(super) async fn bulk_resolve_targets(
     targets: &[KnowledgeTarget],
     live_only: bool,
 ) -> Result<Vec<Option<Uuid>>, KnowledgeError> {
+    Ok(bulk_resolve_targets_match(
+        (state, caller),
+        tx,
+        (tenant_id, space_id),
+        targets,
+        live_only,
+    )
+    .await?
+    .into_iter()
+    .map(|result| match result {
+        RefMatch::Found(id) => Some(id),
+        RefMatch::Missing | RefMatch::Unavailable => None,
+    })
+    .collect())
+}
+
+pub(super) async fn bulk_resolve_targets_match(
+    (state, caller): (&LibraryState, &Caller),
+    tx: &DatabaseTransaction,
+    (tenant_id, space_id): (Uuid, Uuid),
+    targets: &[KnowledgeTarget],
+    live_only: bool,
+) -> Result<Vec<RefMatch>, KnowledgeError> {
     let maps = load_target_maps(tx, (tenant_id, space_id), targets).await?;
     let mut unique: HashMap<Uuid, entry::Model> = HashMap::new();
-    let mut chosen: Vec<Option<Uuid>> = Vec::with_capacity(targets.len());
+    let mut chosen: Vec<Option<(Uuid, bool)>> = Vec::with_capacity(targets.len());
     for target in targets {
-        let row = pick_target_row(&maps, target);
-        let eligible_id = row
-            .filter(|entry| {
-                entry.latest_version.is_some() && (!live_only || entry.deleted_at.is_none())
-            })
-            .map(|entry| {
-                unique.entry(entry.id).or_insert_with(|| entry.clone());
-                entry.id
-            });
-        chosen.push(eligible_id);
+        let Some(row) = pick_target_row(&maps, target) else {
+            chosen.push(None);
+            continue;
+        };
+        let eligible = row.latest_version.is_some() && (!live_only || row.deleted_at.is_none());
+        if eligible {
+            unique.entry(row.id).or_insert_with(|| row.clone());
+        }
+        chosen.push(Some((row.id, eligible)));
     }
     let candidates: Vec<entry::Model> = unique.into_values().collect();
     let readable: HashSet<Uuid> = if candidates.is_empty() {
@@ -238,7 +266,11 @@ pub(super) async fn bulk_resolve_targets(
     };
     Ok(chosen
         .into_iter()
-        .map(|id| id.filter(|uuid| readable.contains(uuid)))
+        .map(|slot| match slot {
+            None => RefMatch::Missing,
+            Some((id, true)) if readable.contains(&id) => RefMatch::Found(id),
+            Some(_) => RefMatch::Unavailable,
+        })
         .collect())
 }
 
@@ -282,12 +314,12 @@ async fn load_target_maps(
         .await?
         .into_iter()
         .collect();
-    Ok(TargetLookupMaps {
-        by_id,
-        by_number,
-        by_path,
-        left_by_path,
-    })
+    Ok(TargetLookupMaps::builder()
+        .by_id(by_id)
+        .by_number(by_number)
+        .by_path(by_path)
+        .left_by_path(left_by_path)
+        .build())
 }
 
 fn collect_target_keys(targets: &[KnowledgeTarget]) -> (Vec<Uuid>, Vec<i64>, BTreeSet<String>) {
@@ -706,11 +738,16 @@ fn plan_cleared_flags(
     (party, own_party): (&VersionParty, bool),
     now: DateTime<Utc>,
 ) -> (bool, bool, Vec<KnowledgeFlagCode>) {
+    let entry_marks: Vec<&mark::Model> = state
+        .marks
+        .iter()
+        .filter(|item| item.knowledge_id == entry.id)
+        .collect();
     let cleared_review_date =
-        overdue_review_date(entry, version, &state.marks, now.date_naive()).is_some();
+        overdue_review_date(entry, version, &entry_marks, now.date_naive()).is_some();
     let current_version = entry.latest_version.unwrap_or(0);
-    let cleared_changed = !own_party
-        && !(party.second_party || has_second_party_mark(&state.marks, entry.id, current_version));
+    let cleared_changed =
+        !own_party && !(party.second_party || has_second_party_mark(&entry_marks, current_version));
     let mut cleared = Vec::new();
     if cleared_review_date {
         cleared.push(KnowledgeFlagCode::ReviewDatePassed);
@@ -817,7 +854,7 @@ fn outcome_models(
                 position: i32::try_from(item.index).unwrap_or(i32::MAX),
                 entry_id: item.entry_id,
                 mark_id: None,
-                refusal_code: Some(item.error.code().to_owned()),
+                refusal_code: Some(public_refusal_code(&item.error).to_owned()),
                 created_at,
             }
             .into_active_model(),
@@ -848,12 +885,8 @@ async fn build_batch_result(
     let (pairs, meta): (Vec<_>, Vec<_>) = planned
         .into_iter()
         .map(|item| {
-            let summary = latest_mark_summary(
-                from_ref(&item.mark),
-                &people,
-                &item.party,
-                (item.entry.id, item.version.version),
-            );
+            let summary =
+                latest_mark_summary(&[&item.mark], &people, &item.party, item.version.version);
             ((item.entry, item.version), (item.cleared, summary))
         })
         .unzip();
@@ -870,7 +903,7 @@ async fn build_batch_result(
         .map(|item| KnowledgeMarkRefused {
             index: item.index,
             entry_id: item.entry_id.map(|id| id.to_string()),
-            code: item.error.code().to_owned(),
+            code: public_refusal_code(&item.error).to_owned(),
             message: item.error.message().english(),
         })
         .collect();
@@ -1040,10 +1073,11 @@ async fn load_current_versions_and_summaries(
         .collect();
     let parties = version_parties(tx, &sources).await?;
     let all_marks = repo.for_entries(tenant_id, entry_ids).await?;
+    let marks_by_entry = group_marks_by_entry(&all_marks);
     let summaries = load_mark_summaries(
         tx,
         tenant_id,
-        &all_marks,
+        &marks_by_entry,
         &entry_mark_parties_map(readable, &parties),
     )
     .await?;
@@ -1118,6 +1152,13 @@ fn cleared_flags(mark: &mark::Model) -> Vec<KnowledgeFlagCode> {
     cleared
 }
 
+fn public_refusal_code(error: &KnowledgeError) -> &'static str {
+    match error {
+        KnowledgeError::NotFound => "not_found.generic",
+        _ => error.code(),
+    }
+}
+
 fn missing_refusal(index: usize) -> KnowledgeMarkRefused {
     KnowledgeMarkRefused {
         index,
@@ -1133,12 +1174,14 @@ fn replay_refusal(
     code: &str,
     readable: &HashMap<Uuid, entry::Model>,
 ) -> KnowledgeMarkRefused {
-    let visible = raw_entry_id.and_then(|id| readable.get(&id));
+    let Some(visible) = raw_entry_id.and_then(|id| readable.get(&id)) else {
+        return missing_refusal(index);
+    };
     if code == "knowledge.version_changed" {
-        return match visible.and_then(|entry| entry.latest_version) {
+        return match visible.latest_version {
             Some(current_version) => KnowledgeMarkRefused {
                 index,
-                entry_id: raw_entry_id.map(|id| id.to_string()),
+                entry_id: Some(visible.id.to_string()),
                 code: code.to_owned(),
                 message: KnowledgeError::VersionChanged { current_version }
                     .message()
@@ -1147,13 +1190,16 @@ fn replay_refusal(
             None => missing_refusal(index),
         };
     }
+    if matches!(code, "knowledge.not_found" | "not_found.generic") {
+        return missing_refusal(index);
+    }
     let message = match code {
         "access.role_not_allowed" => KnowledgeError::OwnVersionMark.message().english(),
         _ => KnowledgeError::NotFound.message().english(),
     };
     KnowledgeMarkRefused {
         index,
-        entry_id: visible.map(|entry| entry.id.to_string()),
+        entry_id: Some(visible.id.to_string()),
         code: code.to_owned(),
         message,
     }
@@ -1162,19 +1208,24 @@ fn replay_refusal(
 pub(super) async fn load_mark_summaries(
     tx: &DatabaseTransaction,
     tenant_id: Uuid,
-    marks: &[mark::Model],
+    marks_by_entry: &HashMap<Uuid, Vec<&mark::Model>>,
     parties: &HashMap<(Uuid, i64), VersionParty>,
 ) -> anyhow::Result<HashMap<(Uuid, i64), KnowledgeMarkSummary>> {
-    if marks.is_empty() {
+    if marks_by_entry.is_empty() {
         return Ok(HashMap::new());
     }
-    let people_ids: BTreeSet<String> = marks.iter().map(|row| row.marked_by.to_string()).collect();
+    let people_ids: BTreeSet<String> = marks_by_entry
+        .values()
+        .flatten()
+        .map(|row| row.marked_by.to_string())
+        .collect();
     let ids: Vec<String> = people_ids.into_iter().collect();
     let people = people_names(tx, &tenant_id.to_string(), &ids).await?;
     let mut out = HashMap::new();
     for pair in parties.keys().copied() {
         if let Some(party) = parties.get(&pair)
-            && let Some(summary) = latest_mark_summary(marks, &people, party, pair)
+            && let Some(entry_marks) = marks_by_entry.get(&pair.0)
+            && let Some(summary) = latest_mark_summary(entry_marks, &people, party, pair.1)
         {
             out.insert(pair, summary);
         }

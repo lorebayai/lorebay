@@ -14,7 +14,9 @@ use super::key::{KeyKind, format_key};
 use super::knowledge_flags::{FlagInputs, KnowledgeFlag, derive_entry_flags};
 use super::knowledge_input::{derive_knowledge_display_name, stored_derived_display_name};
 use super::knowledge_links::{LinkContext, count_entry_broken_links, read_entry_backlinks};
-use super::knowledge_marks::{can_mark_entry, load_mark_summaries, overdue_review_date};
+use super::knowledge_marks::{
+    can_mark_entry, group_marks_by_entry, load_mark_summaries, overdue_review_date,
+};
 use super::knowledge_provenance::{
     ProvenanceSource, read_audience, read_provenance, version_parties,
 };
@@ -311,7 +313,14 @@ pub async fn read_knowledge_entry_by_id(
     caller: &Caller,
     entry_id: &str,
 ) -> Result<KnowledgeEntry, KnowledgeError> {
-    read_by_id_mode(state, caller, entry_id, true).await
+    read_by_id_mode(state, caller, entry_id, EntryReadMode::Enriched).await
+}
+
+#[derive(Clone, Copy)]
+enum EntryReadMode {
+    Enriched,
+    Plain,
+    PlainWithReviewDate,
 }
 
 /// Reads an entry by its ID without person-only health enrichment, matching write responses on replay.
@@ -320,14 +329,23 @@ pub async fn read_knowledge_entry_plain_by_id(
     caller: &Caller,
     entry_id: &str,
 ) -> Result<KnowledgeEntry, KnowledgeError> {
-    read_by_id_mode(state, caller, entry_id, false).await
+    read_by_id_mode(state, caller, entry_id, EntryReadMode::Plain).await
+}
+
+/// Reads an entry by its ID with its current stored review date for review-date write replay.
+pub async fn read_knowledge_entry_review_date_by_id(
+    state: &LibraryState,
+    caller: &Caller,
+    entry_id: &str,
+) -> Result<KnowledgeEntry, KnowledgeError> {
+    read_by_id_mode(state, caller, entry_id, EntryReadMode::PlainWithReviewDate).await
 }
 
 async fn read_by_id_mode(
     state: &LibraryState,
     caller: &Caller,
     entry_id: &str,
-    enrich: bool,
+    mode: EntryReadMode,
 ) -> Result<KnowledgeEntry, KnowledgeError> {
     state
         .run_read(
@@ -349,7 +367,7 @@ async fn read_by_id_mode(
                     path: None,
                     key: Some(entry_id.to_owned()),
                 };
-                entry_in_space_mode((state, caller), handle, &space.to_string(), &target, enrich)
+                entry_in_space_mode((state, caller), handle, &space.to_string(), &target, mode)
                     .await
                     .map_err(unknown_entry)
             },
@@ -610,78 +628,26 @@ pub(super) async fn named_entries_bulk(
         .build()
         .open_entry_counts(space_id, None, now)
         .await?;
-    let removal_versions = load_removal_versions(tx, &items).await?;
-    let (sources, slots) = collect_bulk_sources(&items, &removal_versions);
+    let sources: Vec<ProvenanceSource> = items
+        .iter()
+        .map(|(_, version)| ProvenanceSource::from(version))
+        .collect();
     let provenances =
         read_provenance((state, handle), caller, (space_id, audience), &sources).await?;
     items
         .into_iter()
-        .zip(slots)
-        .map(|((entry, version), (own_idx, rem_idx))| {
-            let provenance = provenances.get(own_idx).cloned();
-            let removal_prov = rem_idx.and_then(|i| provenances.get(i));
+        .enumerate()
+        .map(|(index, (entry, version))| {
+            let provenance = provenances.get(index).cloned();
             assemble_named_entry(
                 state,
                 &space,
                 &open_counts,
                 (entry, version),
-                (provenance, removal_prov),
+                (provenance.clone(), provenance.as_ref()),
             )
         })
         .collect()
-}
-
-async fn load_removal_versions(
-    tx: &DatabaseTransaction,
-    items: &[(entry::Model, version::Model)],
-) -> Result<HashMap<(Uuid, i64), version::Model>, KnowledgeError> {
-    let pairs: Vec<(Uuid, i64)> = items
-        .iter()
-        .filter(|(entry, version)| {
-            entry.deleted_at.is_some() && entry.latest_version != Some(version.version)
-        })
-        .filter_map(|(entry, _)| Some((entry.id, entry.latest_version?)))
-        .collect();
-    if pairs.is_empty() {
-        return Ok(HashMap::new());
-    }
-    let tenant_id = items[0].0.tenant_id;
-    let rows = KnowledgeVersionRepository::builder()
-        .connection(tx)
-        .build()
-        .by_exact_pairs(tenant_id, &pairs)
-        .await?;
-    Ok(rows
-        .into_iter()
-        .map(|row| ((row.knowledge_id, row.version), row))
-        .collect())
-}
-
-fn collect_bulk_sources(
-    items: &[(entry::Model, version::Model)],
-    removals: &HashMap<(Uuid, i64), version::Model>,
-) -> (Vec<ProvenanceSource>, Vec<(usize, Option<usize>)>) {
-    let mut sources = Vec::with_capacity(items.len());
-    let mut slots = Vec::with_capacity(items.len());
-    for (entry, version) in items {
-        let own_idx = sources.len();
-        sources.push(ProvenanceSource::from(version));
-        let rem_idx = if entry.deleted_at.is_some() && entry.latest_version != Some(version.version)
-        {
-            entry
-                .latest_version
-                .and_then(|ver| removals.get(&(entry.id, ver)))
-                .map(|rem| {
-                    let idx = sources.len();
-                    sources.push(ProvenanceSource::from(rem));
-                    idx
-                })
-        } else {
-            None
-        };
-        slots.push((own_idx, rem_idx));
-    }
-    (sources, slots)
 }
 
 fn assemble_named_entry(
@@ -1464,7 +1430,14 @@ async fn entry_in_space(
     space: &str,
     target: &KnowledgeTarget,
 ) -> Result<KnowledgeEntry, KnowledgeError> {
-    entry_in_space_mode((state, caller), handle, space, target, true).await
+    entry_in_space_mode(
+        (state, caller),
+        handle,
+        space,
+        target,
+        EntryReadMode::Enriched,
+    )
+    .await
 }
 
 async fn entry_in_space_mode(
@@ -1472,7 +1445,7 @@ async fn entry_in_space_mode(
     handle: OperationHandle<'_>,
     space: &str,
     target: &KnowledgeTarget,
-    enrich: bool,
+    mode: EntryReadMode,
 ) -> Result<KnowledgeEntry, KnowledgeError> {
     let access = OperationAccess::Read(handle);
     let space = check_space(access, caller, space, READ_ROLES).await?;
@@ -1502,14 +1475,20 @@ async fn entry_in_space_mode(
     let entry_snapshot = entry.clone();
     let version_snapshot = version.clone();
     let mut named = named_entry((state, caller), handle, entry, version).await?;
-    if enrich && is_live {
-        enrich_live_entry(
-            (state, caller),
-            (handle, role),
-            (&entry_snapshot, &version_snapshot),
-            &mut named,
-        )
-        .await?;
+    match mode {
+        EntryReadMode::Enriched if is_live => {
+            enrich_live_entry(
+                (state, caller),
+                (handle, role),
+                (&entry_snapshot, &version_snapshot),
+                &mut named,
+            )
+            .await?;
+        }
+        EntryReadMode::PlainWithReviewDate if is_live => {
+            named.review_date = entry_snapshot.review_date.map(|date| date.to_string());
+        }
+        EntryReadMode::Enriched | EntryReadMode::Plain | EntryReadMode::PlainWithReviewDate => {}
     }
     Ok(with_moved_notice(named, target))
 }
@@ -1569,7 +1548,9 @@ async fn enrich_live_entry(
         .unwrap_or_default();
     let pair = (entry.id, version.version);
     let parties = HashMap::from([(pair, party.clone())]);
-    let summaries = load_mark_summaries(tx, entry.tenant_id, &marks, &parties).await?;
+    let marks_by_entry = group_marks_by_entry(&marks);
+    let entry_marks = marks_by_entry.get(&entry.id).map_or(&[][..], Vec::as_slice);
+    let summaries = load_mark_summaries(tx, entry.tenant_id, &marks_by_entry, &parties).await?;
     if let Some(provenance) = named.provenance.as_mut() {
         provenance.marked_up_to_date = summaries.get(&pair).cloned();
     }
@@ -1592,7 +1573,7 @@ async fn enrich_live_entry(
         named.linked_from =
             Some(read_entry_backlinks((state, tx, caller), &context, entry.id).await?);
         let broken_links = count_entry_broken_links((state, tx, caller), &context, body).await?;
-        let review_date_passed = overdue_review_date(entry, version, &marks, now.date_naive());
+        let review_date_passed = overdue_review_date(entry, version, entry_marks, now.date_naive());
         named.flags = Some(derive_entry_flags(FlagInputs {
             open_proposals,
             broken_links,

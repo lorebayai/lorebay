@@ -283,6 +283,7 @@ fn knowledge_checks_and_keys(table: &mut TableCreateStatement) {
                 .add(
                     Cond::all()
                         .add(Expr::col(SpaceKnowledge::ReviewDate).is_not_null())
+                        .add(Expr::col(SpaceKnowledge::ReviewDateVersion).is_not_null())
                         .add(Expr::col(SpaceKnowledge::ReviewDateVersion).gte(1))
                         .add(Expr::col(SpaceKnowledge::ReviewDateId).is_not_null()),
                 ),

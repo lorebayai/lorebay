@@ -1178,6 +1178,10 @@ impl EntryOperation {
 }
 
 impl EntryAction {
+    const fn is_read(self) -> bool {
+        matches!(self, Self::Read | Self::History)
+    }
+
     fn resolve(operation: EntryOperation, method: &Method) -> Option<Self> {
         let verb = if *method == Method::HEAD {
             Method::GET
@@ -1579,7 +1583,7 @@ async fn resolve_live_operation<S: WebApiState>(
         .await
         {
             Ok(Some(id)) => {
-                if keyed {
+                if keyed || !action.is_read() {
                     path.entry = id.to_string();
                 }
                 return Ok(Ok((path.clone(), EntryOperation::Entry)));
@@ -1604,7 +1608,7 @@ async fn resolve_live_operation<S: WebApiState>(
         )
         .await?
     {
-        path.entry = if keyed {
+        path.entry = if keyed || !action.is_read() {
             id.to_string()
         } else {
             prefix.clone()

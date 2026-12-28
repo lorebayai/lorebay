@@ -6,7 +6,7 @@ use lorebay_core::{
     KnowledgeHealth, KnowledgeHealthFilters, KnowledgeMarkBatchResult, KnowledgeMarkOutcome,
     KnowledgeMarkTarget, KnowledgeTarget, KnowledgeWriteOutcome, LibraryState, NewKnowledgeEntry,
     SpaceRole, VersionedKnowledgeTarget, change_knowledge_entry, create_knowledge_entry,
-    delete_knowledge_entry, mark_knowledge_up_to_date, read_knowledge_entry,
+    delete_knowledge_entry, mark_knowledge_up_to_date, move_knowledge_entry, read_knowledge_entry,
     read_knowledge_entry_by_id, read_knowledge_health, read_knowledge_mark_run,
     set_knowledge_review_date,
 };
@@ -455,6 +455,7 @@ async fn assert_partly_done_replay(
     );
     assert_eq!(batch.refused.len(), 1);
     assert_eq!(batch.refused[0].index, 0);
+    assert_eq!(batch.refused[0].code, "not_found.generic");
     // Edit to v2, then replay: must show current v2 and never leak v1.
     edit_entry(&fixture.state, &fixture.person, entry, "Updated").await;
     let replay = read_knowledge_mark_run(&fixture.state, bob, SPACE, batch.run_id)
@@ -463,13 +464,120 @@ async fn assert_partly_done_replay(
     assert_eq!(replay.outcome, KnowledgeMarkOutcome::PartlyDone);
     assert_eq!(replay.entries[0].entry.version, Some(2));
     assert_eq!(replay.entries[0].cleared, batch.entries[0].cleared);
-    assert_eq!(replay.refused[0].code, batch.refused[0].code);
+    assert_eq!(replay.refused[0].code, "not_found.generic");
+    assert_eq!(replay.refused[0].entry_id, None);
     // Replaying through another person or wrong space must fail as not found.
     assert!(matches!(
         read_knowledge_mark_run(&fixture.state, &fixture.person, SPACE, batch.run_id).await,
         Err(KnowledgeError::NotFound)
     ));
     assert_eq!(changed_count(fixture).await, Some(1));
+}
+
+#[tokio::test]
+async fn broken_link_dedupes_mixed_case_non_key_segments() {
+    with_sqlite(async |fixture, _| assert_broken_case_dedupe(fixture).await).await;
+    with_postgres(assert_broken_case_dedupe).await;
+}
+
+async fn assert_broken_case_dedupe(fixture: &Fixture) {
+    fixture.space().await;
+    let source = seed_entry(
+        &fixture.state,
+        &fixture.person,
+        "notes",
+        "See [one](entry:guides/Release-1) and [two](entry:guides/release-1).",
+    )
+    .await;
+    let report = health(
+        &fixture.state,
+        &fixture.person,
+        KnowledgeHealthFilters::default(),
+    )
+    .await;
+    let item = report
+        .page
+        .items
+        .iter()
+        .find(|item| item.id == source.id)
+        .unwrap();
+    assert_eq!(item.flags[0].flag, KnowledgeFlagCode::BrokenLink);
+    assert_eq!(item.flags[0].count, Some(1));
+}
+
+#[tokio::test]
+async fn broken_link_stops_at_unavailable_historical_match() {
+    with_sqlite(async |fixture, _| assert_unavailable_history_stops(fixture).await).await;
+    with_postgres(assert_unavailable_history_stops).await;
+}
+
+async fn assert_unavailable_history_stops(fixture: &Fixture) {
+    fixture.space().await;
+    let removed = seed_entry(&fixture.state, &fixture.person, "Guide?r=1", "Old").await;
+    let move_target = VersionedKnowledgeTarget::new(
+        KnowledgeTarget::new(None, Some(removed.id.clone())).unwrap(),
+        removed.version.unwrap(),
+    )
+    .unwrap();
+    let moved = match fixture
+        .state
+        .run_write(async |write| {
+            move_knowledge_entry(
+                write,
+                &fixture.person,
+                SPACE,
+                move_target,
+                "OldGuide".to_owned(),
+            )
+            .await
+        })
+        .await
+        .unwrap()
+    {
+        KnowledgeWriteOutcome::Direct(written) => written,
+        KnowledgeWriteOutcome::Proposed(_) => panic!("expected direct move"),
+    };
+    let delete_target = VersionedKnowledgeTarget::new(
+        KnowledgeTarget::new(None, Some(moved.id.clone())).unwrap(),
+        moved.version.unwrap(),
+    )
+    .unwrap();
+    fixture
+        .state
+        .run_write(async |write| {
+            delete_knowledge_entry(write, &fixture.person, SPACE, delete_target).await
+        })
+        .await
+        .unwrap();
+    let _fallback = seed_entry(&fixture.state, &fixture.person, "Guide", "Fallback").await;
+    let source = seed_entry(
+        &fixture.state,
+        &fixture.person,
+        "Index",
+        "See [old](entry:Guide?r=1).",
+    )
+    .await;
+    let report = health(
+        &fixture.state,
+        &fixture.person,
+        KnowledgeHealthFilters::default(),
+    )
+    .await;
+    let item = report
+        .page
+        .items
+        .iter()
+        .find(|item| item.id == source.id)
+        .unwrap();
+    assert_eq!(item.flags[0].flag, KnowledgeFlagCode::BrokenLink);
+    assert_eq!(item.flags[0].count, Some(1));
+    let read = read_knowledge_entry_by_id(&fixture.state, &fixture.person, &source.id)
+        .await
+        .unwrap();
+    assert!(has_flag(
+        read.flags.as_deref().unwrap(),
+        KnowledgeFlagCode::BrokenLink
+    ));
 }
 
 #[tokio::test]

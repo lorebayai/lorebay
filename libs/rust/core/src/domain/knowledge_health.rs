@@ -14,8 +14,8 @@ use super::knowledge_flags::{FlagInputs, KnowledgeFlag, KnowledgeFlagCode, deriv
 use super::knowledge_input::{derive_knowledge_display_name, validate_knowledge_path};
 use super::knowledge_links::{EntryLinkStats, LinkContext, analyze_space_links};
 use super::knowledge_marks::{
-    can_mark_entry, entry_mark_parties_map, has_second_party_mark, load_mark_summaries,
-    overdue_review_date,
+    can_mark_entry, entry_mark_parties_map, group_marks_by_entry, has_second_party_mark,
+    load_mark_summaries, overdue_review_date,
 };
 use super::knowledge_proposals::{KnowledgeProposalWaits, build_waits};
 use super::knowledge_provenance::{
@@ -166,7 +166,7 @@ struct ComputedHealth {
 struct AssemblyData<'a> {
     versions: HashMap<(Uuid, i64), &'a version::Model>,
     parties: &'a [VersionParty],
-    marks: &'a [mark::Model],
+    marks: &'a HashMap<Uuid, Vec<&'a mark::Model>>,
     summaries: HashMap<(Uuid, i64), KnowledgeMarkSummary>,
     person_id: Option<Uuid>,
     today_utc: NaiveDate,
@@ -305,10 +305,11 @@ async fn compute_health(
         .build()
         .for_entries(tenant_id, &entry_ids)
         .await?;
+    let marks_by_entry = group_marks_by_entry(&marks);
     let summaries = load_mark_summaries(
         tx,
         tenant_id,
-        &marks,
+        &marks_by_entry,
         &entry_mark_parties_map(entries, &parties),
     )
     .await?;
@@ -320,7 +321,7 @@ async fn compute_health(
     let data = AssemblyData {
         versions,
         parties: &parties,
-        marks: &marks,
+        marks: &marks_by_entry,
         summaries,
         person_id: Uuid::parse_str(&caller.person_id).ok(),
         today_utc: now.date_naive(),
@@ -422,9 +423,10 @@ fn entry_flags_for(
     data: &AssemblyData<'_>,
 ) -> Vec<KnowledgeFlag> {
     let stats = data.link_stats.get(&row.id);
-    let review_date_passed = overdue_review_date(row, version, data.marks, data.today_utc);
+    let entry_marks = data.marks.get(&row.id).map_or(&[][..], Vec::as_slice);
+    let review_date_passed = overdue_review_date(row, version, entry_marks, data.today_utc);
     let second_party_reviewed =
-        party.second_party || has_second_party_mark(data.marks, row.id, version.version);
+        party.second_party || has_second_party_mark(entry_marks, version.version);
     derive_flags(
         FlagInputs {
             open_proposals: data.proposal_counts.get(&row.id).copied().unwrap_or(0),

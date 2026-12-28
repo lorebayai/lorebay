@@ -5,7 +5,7 @@ use lorebay_core::{
     CallTarget, KnowledgeEntry, KnowledgeError, KnowledgeFlagCode, KnowledgeInputError,
     KnowledgeMarkBatchResult, KnowledgeMarkCleared, KnowledgeMarkOutcome, KnowledgeMarkRefused,
     KnowledgeMarkTarget, KnowledgeTarget, WriteCall, WriteOperation, Written, authorize_repeat,
-    mark_knowledge_up_to_date, read_knowledge_entry_plain_by_id, read_knowledge_mark_run,
+    mark_knowledge_up_to_date, read_knowledge_entry_review_date_by_id, read_knowledge_mark_run,
     read_space, resolve_knowledge_target_id, resolve_mark_target_ids, set_knowledge_review_date,
     write_once,
 };
@@ -185,13 +185,21 @@ pub(crate) async fn review_date<S: WebApiState>(
         return Err(KnowledgeError::InvalidReviewDate.into());
     };
     let parsed_date = parse_review_date(on.as_deref())?;
-    let space = if key.is_some() {
-        read_space(state.library(), &caller, &path.space).await?.id
-    } else {
-        path.space.clone()
+    let space = read_space(state.library(), &caller, &path.space).await?.id;
+    let original_target = path.target()?;
+    let resolved_entry = resolve_knowledge_target_id(
+        state.library(),
+        &caller,
+        &space,
+        WriteOperation::ReviewDateKnowledge,
+        &original_target,
+    )
+    .await?;
+    let write_target = match resolved_entry {
+        Some(entry_id) => KnowledgeTarget::from_reference(entry_id.to_string())?,
+        None => original_target,
     };
-    let target = path.target()?;
-    let ids = review_date_key_ids(&state, &caller, key.is_some(), &space, &target).await?;
+    let ids = review_date_key_ids(key.is_some(), &space, resolved_entry)?;
     let keyed = keyed_write(
         &caller,
         key,
@@ -209,7 +217,8 @@ pub(crate) async fn review_date<S: WebApiState>(
         target: CallTarget::Space(&space),
     };
     let written = write_once(state.library(), call, async |write| {
-        let entry = set_knowledge_review_date(write, &caller, &space, target, parsed_date).await?;
+        let entry =
+            set_knowledge_review_date(write, &caller, &space, write_target, parsed_date).await?;
         let entry_id = Uuid::parse_str(&entry.id).map_err(anyhow::Error::from)?;
         let outcome = RecordedOutcome::builder()
             .status(200_u16)
@@ -221,7 +230,7 @@ pub(crate) async fn review_date<S: WebApiState>(
     let entry = match written {
         Written::First(entry) => entry,
         Written::Repeated(outcome) => {
-            replay_review_date(&state, &caller, &space, outcome.result_ids[0], on.clone()).await?
+            replay_review_date(&state, &caller, &space, outcome.result_ids[0]).await?
         }
     };
     Ok(Json(ReviewDateResponse {
@@ -231,26 +240,16 @@ pub(crate) async fn review_date<S: WebApiState>(
     }))
 }
 
-async fn review_date_key_ids<S: WebApiState>(
-    state: &S,
-    caller: &lorebay_core::Caller,
+fn review_date_key_ids(
     keyed: bool,
     space: &str,
-    target: &KnowledgeTarget,
+    entry_id: Option<Uuid>,
 ) -> Result<Vec<Uuid>, ApiProblem> {
     if !keyed {
         return Ok(Vec::new());
     }
     let mut bound = vec![Uuid::parse_str(space).map_err(anyhow::Error::from)?];
-    if let Some(entry_id) = resolve_knowledge_target_id(
-        state.library(),
-        caller,
-        space,
-        WriteOperation::ReviewDateKnowledge,
-        target,
-    )
-    .await?
-    {
+    if let Some(entry_id) = entry_id {
         bound.push(entry_id);
     }
     Ok(bound)
@@ -261,7 +260,6 @@ async fn replay_review_date<S: WebApiState>(
     caller: &lorebay_core::Caller,
     space: &str,
     entry_id: Uuid,
-    on: Option<String>,
 ) -> Result<KnowledgeEntry, ApiProblem> {
     authorize_repeat(
         state.library(),
@@ -270,10 +268,10 @@ async fn replay_review_date<S: WebApiState>(
         CallTarget::Space(space),
     )
     .await?;
-    let mut entry =
-        read_knowledge_entry_plain_by_id(state.library(), caller, &entry_id.to_string()).await?;
-    entry.review_date = on;
-    Ok(entry)
+    Ok(
+        read_knowledge_entry_review_date_by_id(state.library(), caller, &entry_id.to_string())
+            .await?,
+    )
 }
 
 #[utoipa::path(
