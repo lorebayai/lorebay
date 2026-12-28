@@ -16,12 +16,6 @@ runs:
       with:
         moon-version: 2.6.5
     # Plugin downloads from ghcr.io occasionally reset on first use.
-    - name: Download Moon Toolchain Plugins
+    - name: Download Moon Plugins
       shell: bash
-      run: |
-        for attempt in 1 2 3; do
-          moon toolchain download && exit 0
-          status=$?
-          [ "$attempt" -eq 3 ] && exit "$status"
-          sleep 2
-        done
+      run: bash ci/download-moon-plugins.sh
