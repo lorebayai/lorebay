@@ -42,7 +42,10 @@ import {
   type RefObject,
 } from "react";
 import { useTranslations } from "#translator";
-import { ChangeToDecide } from "../../knowledge/review/change-to-decide";
+import {
+  actInText,
+  ChangeToDecide,
+} from "../../knowledge/review/change-to-decide";
 import { OwnAgentApprovalView } from "../own-agent-approval/own-agent-approval-view";
 import { ChangeActions, KnowledgeReview } from "./knowledge-review";
 import { emptyReason } from "./decision-reason";
@@ -687,6 +690,7 @@ export function RequestDetail({
               <RemovedKnowledgeEvidence
                 request={request}
                 navigation={navigation}
+                spaceName={space?.label}
                 showHeading
               />
             )}
@@ -695,6 +699,7 @@ export function RequestDetail({
         <SelectedReview
           request={request}
           navigation={navigation}
+          spaceName={space?.label}
           phone={phone}
           knowledge={waiting && !actionOverride ? knowledgeReview : undefined}
           knowledgeSuspended={actionsSuspended}
@@ -706,6 +711,7 @@ export function RequestDetail({
         <RemovedKnowledgeEvidence
           request={request}
           navigation={navigation}
+          spaceName={space?.label}
           why={why}
           showHeading={!request.target.objectKey}
         />
@@ -870,11 +876,13 @@ export function RequestDetail({
 function RemovedKnowledgeEvidence({
   request,
   navigation,
+  spaceName,
   why,
   showHeading = false,
 }: {
   request: Request;
   navigation: RouteNavigation;
+  spaceName?: string;
   why?: ReactNode;
   showHeading?: boolean;
 }) {
@@ -905,6 +913,9 @@ function RemovedKnowledgeEvidence({
         return (
           <ChangeToDecide
             key={item.id}
+            kindLine={
+              spaceName ? actInText(t, "removal", spaceName) : undefined
+            }
             sheet={{
               heading: heading || undefined,
               why: index === removed.length - 1 ? why : undefined,

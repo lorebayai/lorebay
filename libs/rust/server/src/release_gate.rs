@@ -127,7 +127,10 @@ async fn check_returned_failed(
     if request
         .extensions()
         .get::<MatchedPath>()
-        .is_some_and(|path| path.as_str().ends_with("/figures/returned-failed"))
+        .is_some_and(|path| {
+            let path = path.as_str();
+            path.ends_with("/figures/returned-failed") || path.ends_with("/tasks/outcomes")
+        })
     {
         return check(
             State((state, RETURNED_FAILED_SURFACE, Some(WEB_API_SURFACE))),

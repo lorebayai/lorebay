@@ -59,6 +59,7 @@ import {
   folderPathLabel,
 } from "../../knowledge/library/model";
 import {
+  actInText,
   actText,
   ChangeToDecide,
   topLevelText,
@@ -68,6 +69,7 @@ import {
 } from "../../knowledge/review/change-to-decide";
 import { TakeBack } from "../../knowledge/review/review-change-actions";
 import { redoLine } from "../../knowledge/review/review-model";
+import { ActionRow } from "./action-row";
 import { declineKnowledge, emptyReason, ReasonForm } from "./decision-reason";
 
 import { keepTogether } from "../../space-words";
@@ -78,7 +80,6 @@ import {
 } from "./marked-difference";
 import { proposalReadKey } from "../read-first-keys";
 import { usePressHold } from "../use-press-hold";
-import decisionCss from "./decision-view.module.css";
 import css from "./review-evidence.module.css";
 
 type ReviewNavigation = { navigation: RouteNavigation; spaceId: string };
@@ -784,14 +785,22 @@ function proposalFacts(
     around,
     sheet,
     topLevel,
-  }: { around?: { named?: boolean }; sheet: boolean; topLevel: string },
+    newRuleShown,
+  }: {
+    around?: { named?: boolean };
+    sheet: boolean;
+    topLevel: string;
+    newRuleShown?: boolean;
+  },
 ): ChangeFacts {
   const facts: ChangeFacts = {
     effects,
     removes: !entry,
     rule:
       entry?.rule && !before?.rule
-        ? "becomes"
+        ? newRuleShown
+          ? undefined
+          : "becomes"
         : before?.rule && !entry?.rule
           ? "stops"
           : around && rule_change && (!sheet || entry?.rule)
@@ -829,6 +838,7 @@ function proposalFacts(
 export function KnowledgeProposal({
   proposal,
   entries,
+  spaceName,
   phone,
   approve,
   decidable,
@@ -842,6 +852,8 @@ export function KnowledgeProposal({
   headingLevel = 3,
   ...context
 }: ReviewNavigation & {
+  /** Resolved space name shown in the sheet band's opening line. */
+  spaceName?: string;
   /** Set where the page already gives the space and the asker: its why, and whether it names this proposal. */
   around?: { why?: string; named?: boolean };
   /** Draws the evidence on a decision's own sheet, around what that page adds. */
@@ -917,7 +929,6 @@ export function KnowledgeProposal({
   const sub = around?.named ? headingLevel : headingLevel === 2 ? 3 : 4;
   const Sub = headingTags[sub];
   const section = { heading: sub === 4 ? "h4" : "h3" } as const;
-  const actionSize = phone ? "touch" : "sm";
   const tooLarge = Array.isArray(change.difference)
     ? undefined
     : change.difference.too_large;
@@ -976,11 +987,19 @@ export function KnowledgeProposal({
       />
     </span>
   );
+  const isNewRule = !before && Boolean(entry?.rule);
+  const kindLine =
+    sheet && spaceName
+      ? actInText(t, act, spaceName, { newRule: isNewRule })
+      : undefined;
   const facts = proposalFacts(proposal, {
     around,
     sheet: Boolean(sheet),
     topLevel: topLevelText(t),
+    newRuleShown: Boolean(kindLine && isNewRule),
   });
+  const isRule = Boolean(proposal.rule_change || entry?.rule);
+  const soleDecidable = !decidable || decidable === proposal.id;
   const revisedAt = proposal.revised_at;
   const revisedLabel =
     revisedAt &&
@@ -990,16 +1009,13 @@ export function KnowledgeProposal({
   const evidence = (
     <div className={sheet ? css.sheetBody : css.body}>
       <ChangeToDecide
-        sheet={
-          sheet && {
-            ...sheet,
-            heading: !around?.named && (
-              <Title className={css.title} dir="auto">
-                {proposal.title} {state}
-              </Title>
-            ),
-          }
+        kindLine={kindLine}
+        ruleText={isRule}
+        sheet={sheet}
+        attachments={
+          <Attached {...context} rows={serverRows} files={entry?.files ?? []} />
         }
+        end={<TextEnd textKey={readKey} />}
         context={
           !around ? (
             <>
@@ -1125,7 +1141,6 @@ export function KnowledgeProposal({
           </>
         }
       >
-        <Attached {...context} rows={serverRows} files={entry?.files ?? []} />
         {tooLarge && <LargeText which="difference" {...tooLarge} />}
         {showsNewText &&
           entry &&
@@ -1167,7 +1182,6 @@ export function KnowledgeProposal({
             headingLevel={sub === 2 ? 1 : sub === 3 ? 2 : 3}
           />
         )}
-        <TextEnd textKey={readKey} />
       </ChangeToDecide>
       {declining && declines ? (
         <div inert={suspended}>
@@ -1214,15 +1228,12 @@ export function KnowledgeProposal({
         />
       ) : (
         (approve || declines || takeBack) && (
-          <div
-            className={decisionCss.actions}
-            data-stacked={phone || undefined}
-            data-sticky={around && around.named !== false ? true : undefined}
-          >
+          <ActionRow sticky={Boolean(around && around.named !== false)}>
             {approve && (
               <ReadFirstButton
                 textKey={readKey}
-                size={actionSize}
+                variant={soleDecidable ? "primary" : "secondary"}
+                data-dialog-submit=""
                 onClick={(event) => {
                   if (!isTextRead(readKey) || tooSoon(event.detail > 0)) return;
                   approve();
@@ -1235,7 +1246,7 @@ export function KnowledgeProposal({
             {takeBack && (
               <TakeBack
                 phone={phone}
-                size={actionSize}
+                size={phone ? "touch" : "md"}
                 disabled={suspended}
                 onTakeBack={takeBack}
               />
@@ -1243,7 +1254,7 @@ export function KnowledgeProposal({
             {declines && (
               <Button
                 ref={declineButton}
-                size={actionSize}
+                variant="secondary"
                 disabled={suspended}
                 onClick={(event) => {
                   if (proposer.kind !== "lorebay") setDeclining(true);
@@ -1257,12 +1268,12 @@ export function KnowledgeProposal({
                     })}
               </Button>
             )}
-          </div>
+          </ActionRow>
         )
       )}
     </div>
   );
-  if (around?.named || sheet)
+  if (around?.named)
     return (
       <div ref={root} className={css.proposal}>
         {evidence}
@@ -1703,6 +1714,7 @@ export function SelectedReview({
   request,
   navigation,
   phone,
+  spaceName,
   knowledge,
   knowledgeSuspended,
   declineDrafts,
@@ -1712,6 +1724,8 @@ export function SelectedReview({
   request: Request;
   navigation: RouteNavigation;
   phone: boolean;
+  /** Resolved space name shown in the sheet band's opening line. */
+  spaceName?: string;
   knowledge?: KnowledgeReviewActions;
   knowledgeSuspended?: boolean;
   declineDrafts?: KnowledgeDeclineDrafts;
@@ -1758,18 +1772,17 @@ export function SelectedReview({
         )
         .map(({ id }) => id)
         .join();
+      const single = review.proposals.length === 1;
       const proposals = review.proposals.map((proposal) => (
         <KnowledgeProposal
           key={`${proposal.id}:${proposal.change.hash}`}
           {...context}
+          spaceName={spaceName}
           phone={phone}
           proposal={proposal}
           entries={review.entries ?? request.knowledgeEntries}
-          around={
-            headShown
-              ? { why: request.why, named: review.proposals.length === 1 }
-              : undefined
-          }
+          around={headShown ? { why: request.why, named: single } : undefined}
+          sheet={sheet ? (single ? { why: sheet.why } : {}) : undefined}
           approve={knowledge?.approve(proposal.id)}
           decidable={decidable}
           decline={knowledge?.decline(proposal.id)}
@@ -1780,8 +1793,8 @@ export function SelectedReview({
       ));
       return (
         <>
-          {sheet?.why}
           {proposals}
+          {!single && sheet?.why}
         </>
       );
     }

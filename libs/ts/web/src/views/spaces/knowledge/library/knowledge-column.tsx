@@ -17,7 +17,7 @@ import {
 } from "./model";
 import styles from "./knowledge-view.module.css";
 
-interface ColumnOptions {
+export interface ColumnOptions {
   canReview: boolean;
   canSeeProposed: boolean;
   activity: boolean;

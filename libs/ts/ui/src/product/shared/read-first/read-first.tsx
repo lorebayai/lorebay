@@ -17,8 +17,9 @@ const SCROLL_STEP_RATIO = 0.7;
 const MIN_SCROLL_STEP_PX = 48;
 const VISIBLE_OPACITY_FLOOR = 0.99;
 const RAPID_SCROLL_WINDOW_MS = 500;
+// FullScreenView keeps a closed dialog wrapper around the visible inline view.
 const HIDDEN_SELECTOR =
-  "[inert], [hidden], [aria-hidden='true'], [data-starting-style], [data-ending-style], [data-closed]";
+  "[inert], [hidden], [aria-hidden='true'], :is([data-starting-style], [data-ending-style], [data-closed]):not([data-inline-view])";
 
 export const ReadFirstPressDelay = createContext(DEFAULT_PRESS_DELAY_MS);
 
@@ -112,7 +113,11 @@ function visibilityState(el: HTMLElement): "visible" | "clipped" | "hidden" {
       Number(style.opacity) < VISIBLE_OPACITY_FLOOR
     )
       hidden = true;
-    if (node !== el && style.overflowY !== "visible") {
+    if (
+      node !== el &&
+      style.display !== "contents" &&
+      style.overflowY !== "visible"
+    ) {
       const box = node.getBoundingClientRect();
       if (rect.bottom <= box.top + 1 || rect.top >= box.bottom - 1)
         clipped = true;
