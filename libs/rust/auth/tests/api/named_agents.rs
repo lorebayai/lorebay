@@ -95,6 +95,27 @@ async fn first_join_requires_name_and_reuses_identity_across_case() -> Result<()
 }
 
 #[tokio::test]
+async fn first_join_refuses_name_that_looks_like_org_person() -> Result<()> {
+    with_database(async |db| {
+        let (_, auth, _) = agent_org(db, &["alice", "eve"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let prompt = team_prompt(&auth, &alice).await?;
+        let tool = connection(&auth, token(&alice)?, "Workbench").await?;
+        let refused = join(
+            &auth,
+            token(&tool)?,
+            (&prompt.space.id, &prompt.join_code),
+            "\u{0415} v e",
+            StatusCode::UNPROCESSABLE_ENTITY,
+        )
+        .await?;
+        assert_eq!(refused["code"], "validation.failed");
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
 async fn second_sign_in_requires_sponsor_consent_for_existing_identity() -> Result<()> {
     with_database(async |db| {
         let (_, auth, _) = agent_org(db, &["alice", "bob"]).await?;

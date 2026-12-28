@@ -9,6 +9,7 @@ use lorebay_types::is_id_shaped;
 use sea_orm::{ConnectionTrait, DbErr};
 use unicode_general_category::{GeneralCategory, get_general_category};
 use unicode_normalization::UnicodeNormalization;
+use unicode_security::{MixedScript, skeleton};
 use uuid::Uuid;
 
 use super::authorization::validate_agent_name;
@@ -30,12 +31,13 @@ pub(crate) async fn check_new_agent_name<C: ConnectionTrait>(
     if key.is_empty() {
         return Ok(None);
     }
-    let reserved = reserved_keys(connection, tenant).await?;
-    if !reserved.contains(&key) {
-        return Ok(None);
+    let people = person_name_keys(connection, tenant).await?;
+    if !is_reserved(&key, &people) {
+        return Ok(looks_like_person(&key, &people)
+            .then(|| message!(messages, "auth-validation-failed-agent-name-confusable")));
     }
     let taken = sponsor_name_keys(connection, tenant, sponsor).await?;
-    Ok(Some(match free_tool_name(vendor_name, &reserved, &taken) {
+    Ok(Some(match free_tool_name(vendor_name, &people, &taken) {
         Some(tool) => message!(
             messages,
             "auth-validation-failed-agent-name-reserved-tool",
@@ -52,12 +54,12 @@ pub(crate) async fn choose_default_agent_name<C: ConnectionTrait>(
     (tenant, vendor_name, fallback): (Uuid, &str, &str),
     other_vendor_keys: &HashSet<String>,
 ) -> Result<Result<String, Vec<String>>, DbErr> {
-    let reserved = reserved_keys(connection, tenant).await?;
+    let people = person_name_keys(connection, tenant).await?;
     let mut seen = HashSet::new();
     let mut collided = Vec::new();
     for candidate in [vendor_name.trim(), fallback.trim()] {
         let key = candidate.to_lowercase();
-        if !seen.insert(key.clone()) || !usable_default_name(candidate, &reserved) {
+        if !seen.insert(key.clone()) || !usable_default_name(candidate, &people) {
             continue;
         }
         if other_vendor_keys.contains(&key) {
@@ -69,7 +71,7 @@ pub(crate) async fn choose_default_agent_name<C: ConnectionTrait>(
     Ok(Err(collided))
 }
 
-async fn reserved_keys<C: ConnectionTrait>(
+async fn person_name_keys<C: ConnectionTrait>(
     connection: &C,
     tenant: Uuid,
 ) -> Result<HashSet<String>, DbErr> {
@@ -77,7 +79,6 @@ async fn reserved_keys<C: ConnectionTrait>(
         .await?
         .into_iter()
         .flat_map(|(name, username)| [compare_key(&name), compare_key(&username)])
-        .chain([PRODUCT_KEY.to_owned()])
         .filter(|key| !key.is_empty())
         .collect())
 }
@@ -97,11 +98,27 @@ async fn sponsor_name_keys<C: ConnectionTrait>(
         .collect())
 }
 
-fn usable_default_name(name: &str, reserved: &HashSet<String>) -> bool {
+fn usable_default_name(name: &str, people: &HashSet<String>) -> bool {
+    let key = compare_key(name);
     validate_agent_name(name).is_ok()
         && refused_name_text(name).is_none()
         && !name.contains('"')
-        && !reserved.contains(&compare_key(name))
+        && !is_reserved(&key, people)
+        && !looks_like_person(&key, people)
+}
+
+fn is_reserved(key: &str, people: &HashSet<String>) -> bool {
+    key == PRODUCT_KEY || people.contains(key)
+}
+
+fn looks_like_person(key: &str, people: &HashSet<String>) -> bool {
+    if key.is_single_script() {
+        return false;
+    }
+    let candidate: Vec<_> = skeleton(key).collect();
+    people
+        .iter()
+        .any(|person| skeleton(person).eq(candidate.iter().copied()))
 }
 
 /// Why nobody's agent can take `name`, decided without reading anyone's name.
@@ -170,10 +187,10 @@ fn is_word_part(character: char) -> bool {
 // The tool's own name, if the sponsor's new agent can take it. A number is never added to it.
 fn free_tool_name<'a>(
     vendor_name: &'a str,
-    reserved: &HashSet<String>,
+    people: &HashSet<String>,
     taken: &HashSet<String>,
 ) -> Option<&'a str> {
     let tool = vendor_name.trim();
-    let free = usable_default_name(tool, reserved) && !taken.contains(&tool.to_lowercase());
+    let free = usable_default_name(tool, people) && !taken.contains(&tool.to_lowercase());
     free.then_some(tool)
 }

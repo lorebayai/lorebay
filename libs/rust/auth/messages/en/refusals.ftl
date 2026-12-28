@@ -39,6 +39,7 @@ auth-validation-failed-agent-filter-q-nul = Search text must not contain NUL byt
 auth-validation-failed-agent-filter-sort = Send `attention` or `name`.
 auth-validation-failed-agent-filter-status = Choose a valid status.
 auth-validation-failed-agent-filter-vendor = Choose a valid vendor.
+auth-validation-failed-agent-name-confusable = Choose a different agent name because this one looks like a person's name in this organization.
 auth-validation-failed-agent-name-hidden = An agent's name can't hold hidden characters or line breaks. Send it again without them.
 auth-validation-failed-agent-name-id-shape = An agent's name can't look like an ID. Choose another name.
 auth-validation-failed-agent-name-reserved = An agent can't be named Lorebay or after a person. Choose a name that says what this agent is for.
