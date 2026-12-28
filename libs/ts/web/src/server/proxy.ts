@@ -422,9 +422,11 @@ export function createProxy(
     const namespace = namespaceCandidate(path, query, pages);
     const documentPath = path.replace(/\/$/, "");
     const matchedRoute = matchRoute(documentPath, pages);
-    const completeNamespace =
-      takesNamespaceQuery(matchedRoute, pages) &&
-      (namespace === null || namespaceId.safeParse(namespace).success);
+    const completeNamespace = takesNamespaceQuery(matchedRoute, pages)
+      ? namespace === null || namespaceId.safeParse(namespace).success
+      : matchedRoute !== null &&
+        pages[matchedRoute.id]?.frame === "shell" &&
+        namespaceId.safeParse(matchedRoute.params.namespace).success;
     const search = query.toString();
     // A reverse proxy can strip the public base before forwarding the page.
     const addressPrefix = completeNamespace ? configuredPrefix : prefix;
