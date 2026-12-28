@@ -1340,7 +1340,7 @@ fn goal_change_answer_words(
     }
     let who = person_name(lookups.names, request.decided_by.or(row.actor_person_id));
     let channel = channel_words(request, lookups);
-    let at = decided_clock(request.decided_at, row.created_at);
+    let at = arrival_time(request.decided_at.unwrap_or(row.created_at), lookups);
     if request.resolution_decision.as_deref() == Some("approve_goal") {
         let key = goal
             .map(|g| format_key(KeyKind::Goal, g.number))
