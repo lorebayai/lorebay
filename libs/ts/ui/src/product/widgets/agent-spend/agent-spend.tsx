@@ -138,6 +138,8 @@ const wholeMoney = (format: Formats, amount: number) =>
   format.money(amount, { maximumFractionDigits: 0 });
 const unitKey = (unit?: string) => (unit ? unit.toLowerCase() : "usd");
 const agentKey = (record: AgentSpendRecord) => record.agentId ?? record.id;
+const roundAmount = (value: number) =>
+  Math.round(value * 1_000_000) / 1_000_000 || 0;
 const recordTimestamp = (record: AgentSpendRecord) =>
   record.asOf ? Date.parse(record.asOf) : Number.NaN;
 const recordToday = (record: AgentSpendRecord) =>
@@ -454,9 +456,8 @@ export function spendHistory(
   format: Formats,
   stoppedAgentIds?: ReadonlySet<string>,
 ) {
-  const todayTotal = records.reduce(
-    (sum, record) => sum + recordToday(record),
-    0,
+  const todayTotal = roundAmount(
+    records.reduce((sum, record) => sum + recordToday(record), 0),
   );
   const intervals = records.flatMap(
     ({ id: recordId, unit, agent, knownIntervals }) =>
@@ -506,9 +507,11 @@ export function spendHistory(
       unallocated,
       value: today
         ? todayTotal
-        : records.reduce(
-            (sum, { dailyAmounts }) => sum + (dailyAmounts?.[id] ?? 0),
-            0,
+        : roundAmount(
+            records.reduce(
+              (sum, { dailyAmounts }) => sum + (dailyAmounts?.[id] ?? 0),
+              0,
+            ),
           ),
       incomplete:
         today ||
@@ -542,7 +545,8 @@ function groupByUnit(records: readonly AgentSpendRecord[]) {
     { key: string; unit?: string; today: number; records: AgentSpendRecord[] }
   >();
   for (const record of records) {
-    if (record.report.kind === "subscription") continue;
+    if (record.report.kind !== "reported" && record.report.kind !== "stopped")
+      continue;
     const key = unitKey(record.unit);
     const group = groups.get(key) ?? {
       key,
@@ -550,7 +554,7 @@ function groupByUnit(records: readonly AgentSpendRecord[]) {
       today: 0,
       records: [],
     };
-    group.today += recordToday(record);
+    group.today = roundAmount(group.today + recordToday(record));
     group.records.push(record);
     groups.set(key, group);
   }
@@ -615,7 +619,9 @@ export function AgentSpend({
   );
   const usageIncludedIds = new Set(
     visibleRecords
-      .filter(({ report }) => report.kind === "subscription")
+      .filter(
+        ({ report }) => report.kind !== "reported" && report.kind !== "stopped",
+      )
       .map(agentKey),
   );
   const { headline, others } = groupByUnit(visibleRecords);
@@ -790,7 +796,7 @@ export function AgentSpend({
       size={size}
       state={frameState}
       menu={
-        compact
+        compact || !rows.length || (state && state.kind !== "ready")
           ? menu
           : {
               ...menu,

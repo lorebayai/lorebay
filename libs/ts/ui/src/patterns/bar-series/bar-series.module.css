@@ -79,7 +79,7 @@
   z-index: 2;
   inset-block-end: calc(
     max(var(--bar-value-lift, var(--bar-height)), var(--space-3xs)) +
-      var(--space-2xs)
+      var(--bar-value-offset, 0px) + var(--space-2xs)
   );
   inset-inline-start: 50%;
   inline-size: max-content;

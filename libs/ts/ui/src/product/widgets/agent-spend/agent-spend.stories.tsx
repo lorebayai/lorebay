@@ -136,40 +136,39 @@ export const MenuDisabled: Story = {
   args: { size: "S", menu: { disabled: true } },
 };
 
+const overviewOnly = {
+  showLastReported: true,
+  seeAll: undefined,
+  onHowToStop: undefined,
+  onHowToStopAgent: undefined,
+};
+
 export const TwoUnitsSmall: Story = {
-  args: { size: "S", records: storyAgentSpendTwoUnits, showLastReported: true },
+  args: { size: "S", records: storyAgentSpendTwoUnits, ...overviewOnly },
 };
 export const TwoUnitsMedium: Story = {
-  args: { size: "M", records: storyAgentSpendTwoUnits, showLastReported: true },
+  args: { size: "M", records: storyAgentSpendTwoUnits, ...overviewOnly },
 };
 export const TwoUnitsPhone: Story = {
   args: {
     size: "phone",
     records: storyAgentSpendTwoUnits,
-    showLastReported: true,
+    ...overviewOnly,
   },
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
 export const NoDollarsSmall: Story = {
-  args: {
-    size: "S",
-    records: storyAgentSpendNoDollars,
-    showLastReported: true,
-  },
+  args: { size: "S", records: storyAgentSpendNoDollars, ...overviewOnly },
 };
 export const NoDollarsMedium: Story = {
-  args: {
-    size: "M",
-    records: storyAgentSpendNoDollars,
-    showLastReported: true,
-  },
+  args: { size: "M", records: storyAgentSpendNoDollars, ...overviewOnly },
 };
 export const NoDollarsPhone: Story = {
   args: {
     size: "phone",
     records: storyAgentSpendNoDollars,
-    showLastReported: true,
+    ...overviewOnly,
   },
   globals: { viewport: { value: "phone", isRotated: false } },
 };
@@ -178,7 +177,7 @@ export const CorrectionBelowZero: Story = {
   args: {
     size: "M",
     records: storyAgentSpendCorrection,
-    showLastReported: true,
+    ...overviewOnly,
   },
 };
 
@@ -186,6 +185,6 @@ export const StoppedTwoUnits: Story = {
   args: {
     size: "M",
     records: storyAgentSpendStoppedTwoUnits,
-    showLastReported: true,
+    ...overviewOnly,
   },
 };

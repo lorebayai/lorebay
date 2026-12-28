@@ -156,32 +156,68 @@ function fixedLayout(
     root.querySelectorAll<HTMLElement>(`.${String(styles.column)}`),
   );
   const bounds = columns.map((column) => column.getBoundingClientRect());
+  const plotHeight =
+    root.querySelector<HTMLElement>(`.${String(styles.columns)}`)
+      ?.clientHeight ?? 0;
   root.style.setProperty("--bar-plot-width", `${String(axis.clientWidth)}px`);
   let labelRoom = 0;
-  columns.forEach((column, index) => {
-    const label = column.querySelector<HTMLElement>(`.${String(styles.value)}`);
+  const placed: { left: number; right: number; bottom: number; top: number }[] =
+    [];
+  for (let index = columns.length - 1; index >= 0; index -= 1) {
+    const label = columns[index]?.querySelector<HTMLElement>(
+      `.${String(styles.value)}`,
+    );
     const boundsAtIndex = bounds[index];
-    if (!label || !boundsAtIndex) return;
-    labelRoom = Math.max(labelRoom, label.offsetHeight + 4);
+    if (!label || !boundsAtIndex) continue;
+    const height = label.offsetHeight;
+    labelRoom = Math.max(labelRoom, height + 4);
     const over = label.offsetWidth > boundsAtIndex.width;
     label.toggleAttribute("data-start", over && index === 0);
     label.toggleAttribute("data-end", over && index > 0 && index === last);
-    if (!over) {
-      label.style.removeProperty("--bar-value-lift");
-      return;
-    }
     const { left, right } = label.getBoundingClientRect();
-    // Keep a value wider than its slot clear of the bars it straddles.
-    const lift = Math.max(
-      ...columns.map((neighbor, neighborIndex) => {
-        const box = bounds[neighborIndex];
-        return box && box.right > left && box.left < right
-          ? Number.parseFloat(neighbor.style.getPropertyValue("--bar-height"))
-          : 0;
-      }),
-    );
-    label.style.setProperty("--bar-value-lift", `${String(lift)}%`);
-  });
+    let lift = 0;
+    if (over) {
+      // Keep a value wider than its slot clear of the bars it straddles.
+      lift = Math.max(
+        ...columns.map((neighbor, neighborIndex) => {
+          const box = bounds[neighborIndex];
+          return box && box.right > left && box.left < right
+            ? Number.parseFloat(neighbor.style.getPropertyValue("--bar-height"))
+            : 0;
+        }),
+      );
+      label.style.setProperty("--bar-value-lift", `${String(lift)}%`);
+    } else {
+      label.style.removeProperty("--bar-value-lift");
+    }
+    const base = (lift / 100) * plotHeight;
+    let extra = 0;
+    const hits = () =>
+      placed.find(
+        (p) =>
+          left < p.right + 4 &&
+          right + 4 > p.left &&
+          base + extra < p.top + 2 &&
+          base + extra + height + 2 > p.bottom,
+      );
+    let collision = hits();
+    while (collision) {
+      extra = collision.top + 4 - base;
+      collision = hits();
+    }
+    if (extra > 0) {
+      label.style.setProperty("--bar-value-offset", `${String(extra)}px`);
+    } else {
+      label.style.removeProperty("--bar-value-offset");
+    }
+    placed.push({
+      left,
+      right,
+      bottom: base + extra,
+      top: base + extra + height,
+    });
+    labelRoom = Math.max(labelRoom, base + extra + height + 4);
+  }
   root.style.setProperty("--bar-label-room", `${String(labelRoom)}px`);
 }
 
