@@ -9,6 +9,15 @@ core-feed-removed = [qaa] Removed
 core-feed-goal-achieved = [qaa] Achieved
 core-feed-goal-dropped = [qaa] Dropped
 core-feed-goal-reopened = [qaa] Reopened
+core-feed-goal-terms-changed = [qaa] Changed terms to v{ $version }
+core-feed-decision-voided = [qaa] Took back { $noun } on { $title } (Not me)
+core-feed-decision-voided-plain = [qaa] Took back { $noun } (Not me)
+core-feed-decision-voided-removed = [qaa] Took back a decision on a removed request
+core-feed-goal-declined-reason = [qaa] Declined { $title } · { $reason }
+core-feed-goal-declined = [qaa] Declined { $title }
+core-feed-goal-declined-plain = [qaa] Declined a request
+core-feed-request-answered = [qaa] { $verb } { $title }
+core-feed-request-answered-plain = [qaa] { $verb } a request
 core-feed-goal-started = [qaa] Started working on { $goal }
 core-feed-goal-ended = [qaa] Stopped working on { $goal }
 core-feed-goal-health = [qaa]
@@ -88,6 +97,7 @@ goal-update-done = [qaa] { $agent } reports done · { $passed } of { $total } ch
 
 goal-health-ended = [qaa] { $state ->
     [achieved] Achieved
+    [declined] Declined
     [proposed] Returned to proposed
    *[dropped] Dropped
 }
