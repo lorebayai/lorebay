@@ -439,6 +439,9 @@ pub struct RequestAssignment {
     reason = "each flag is an independent field of the answer"
 )]
 pub struct KnowledgeProposal {
+    #[builder(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub taken_back_by: Option<String>,
     pub id: String,
     pub action: PersonRequestAction,
     pub status: PersonRequestStatus,
@@ -1041,12 +1044,11 @@ async fn projection_relays(
         .connection(handle.transaction())
         .build();
     let mut history = repository.by_ids(&relay_ids).await?;
-    if mode == RequestProjectionMode::Full {
-        let requests: Vec<_> = rows
-            .iter()
-            .filter(|row| row.kind != "knowledge")
-            .map(|row| row.id)
-            .collect();
+    if matches!(
+        mode,
+        RequestProjectionMode::Full | RequestProjectionMode::Inbox
+    ) {
+        let requests: Vec<_> = rows.iter().map(|row| row.id).collect();
         history.extend(repository.voided_for_requests(&requests).await?);
     }
     let relays: HashMap<_, _> = history.into_iter().map(|relay| (relay.id, relay)).collect();
@@ -2261,6 +2263,24 @@ impl RequestProjection<'_> {
         Ok(result)
     }
 
+    fn proposal_taken_back_by(&self, child: &proposal::Model) -> Option<String> {
+        if child.status != "pending" {
+            return None;
+        }
+        let relay = self
+            .relays
+            .values()
+            .filter(|relay| {
+                relay.operation == "approve_knowledge"
+                    && relay.proposal_id == Some(child.id)
+                    && relay.request_id == Some(child.request_id)
+                    && relay.tenant_id == child.tenant_id
+                    && relay.voided_at.is_some()
+            })
+            .max_by_key(|relay| (relay.voided_at, relay.id))?;
+        person_name(self.names, relay.voided_by?).ok()
+    }
+
     fn child_record(
         &self,
         child: &proposal::Model,
@@ -2275,6 +2295,7 @@ impl RequestProjection<'_> {
         let decided_by = person(child.decided_by)?;
         let approval_mark = proposal_approval_mark(child, decided_by.as_deref(), reverses);
         Ok(KnowledgeProposal {
+            taken_back_by: self.proposal_taken_back_by(child),
             id: child.id.to_string(),
             action: proposal_action(&child.action)?,
             status: PersonRequestStatus::try_from(child.status.as_str())?,

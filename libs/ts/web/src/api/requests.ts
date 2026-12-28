@@ -552,6 +552,7 @@ const requestStepUp = z.object({
 });
 
 const requestKnowledgeProposal = z.object({
+  taken_back_by: z.string().optional(),
   id: z.string(),
   action: z.enum(["create", "change", "delete"]),
   status: z.enum([

@@ -761,6 +761,61 @@ async fn assert_feed_approval_actor(fixture: &Fixture) {
 }
 
 #[tokio::test]
+async fn taken_back_approval_marks_reopened_proposal_and_approval_notice() {
+    with_sqlite(async |fixture, _| assert_taken_back_approval_notice(fixture).await).await;
+    with_postgres(assert_taken_back_approval_notice).await;
+}
+
+async fn assert_taken_back_approval_notice(fixture: &Fixture) {
+    use lorebay_core::{
+        NotificationObjectKind, NotificationReadCandidate, NotificationReadDecision, ProposalFacts,
+        read_notifications_in,
+    };
+    let (state, agent) = setup(fixture).await;
+    let pending = super::submit(&state, &fixture.person, "Review checklist")
+        .await
+        .unwrap()
+        .person_request;
+    relay_approval(&state, &agent, &pending, 0).await;
+    let entry = &pending.details.proposals[0].target.id;
+    let taken_back = take_back_approval(&state, &fixture.person, entry, 1).await;
+    let proposal = &taken_back.request.details.proposals[0];
+    assert_eq!(proposal.status, PersonRequestStatus::Pending);
+    assert!(proposal.taken_back_by.is_some());
+    let approved = |event: &Event| {
+        event.kind == "knowledge.approved" && event.metadata["request"] == pending.details.id
+    };
+    let events = wait_for_events(&fixture.database, 1, approved)
+        .await
+        .unwrap();
+    let event = events.iter().find(|event| approved(event)).unwrap();
+    let candidates = [NotificationReadCandidate::builder()
+        .id(event.id)
+        .agent_id(None)
+        .event_id(Some(event.id))
+        .kind(NotificationObjectKind::Notice)
+        .refs(vec![("knowledge".into(), entry.parse::<Uuid>().unwrap())])
+        .space_id(event.refs.space_id)
+        .type_key(event.kind.clone())
+        .build()];
+    let decisions = read_notifications_in(
+        &fixture.database,
+        event.tenant_id,
+        Some(fixture.person.person_id().parse::<Uuid>().unwrap()),
+        &candidates,
+    )
+    .await
+    .unwrap();
+    assert!(matches!(
+        decisions.get(&event.id),
+        Some(NotificationReadDecision::Ready {
+            proposal: Some(ProposalFacts::TakenBack),
+            ..
+        })
+    ));
+}
+
+#[tokio::test]
 async fn relayed_approval_records_moment_and_not_me_records_taken_back() {
     with_sqlite(async |fixture, _| approval_events(fixture).await).await;
     with_postgres(approval_events).await;

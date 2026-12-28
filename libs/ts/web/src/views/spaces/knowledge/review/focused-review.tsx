@@ -1224,25 +1224,43 @@ export function FocusedReview({
         </div>
       );
     }
-    return viewer &&
+    const actionsForChange =
+      viewer &&
       !decisions[change.id] &&
       !change.stale &&
       !change.withdrawn &&
       !readOnlyDecline ? (
-      viewerFoot
+        viewerFoot
+      ) : (
+        <ReviewChangeActions
+          change={change}
+          textKey={textKey}
+          onShowRest={
+            commentsOpen
+              ? () => {
+                  showRestFromComments(change.id);
+                }
+              : undefined
+          }
+          {...actions}
+        />
+      );
+    return change.takenBackBy && !decisions[change.id] ? (
+      <div className={css.outcomes}>
+        <ProvenanceLine
+          segments={[
+            {
+              kind: "text",
+              text: t("web.requests.notMe.takenBackBy", {
+                name: isolate(change.takenBackBy),
+              }),
+            },
+          ]}
+        />
+        {actionsForChange}
+      </div>
     ) : (
-      <ReviewChangeActions
-        change={change}
-        textKey={textKey}
-        onShowRest={
-          commentsOpen
-            ? () => {
-                showRestFromComments(change.id);
-              }
-            : undefined
-        }
-        {...actions}
-      />
+      actionsForChange
     );
   }
 

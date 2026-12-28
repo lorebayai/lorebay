@@ -235,6 +235,7 @@ notifications-result-declined = { $form ->
     }
 
 # Knowledge notices, to a proposal's proposer.
+notifications-change-taken-back = Approval of { $title } taken back by { $actor } (Not me) · { $space }
 notifications-proposal-erased = A notice about a proposed change was erased · { $space }
 notifications-change-approved = { $actor } approved your change to { $title } · { $space }
 notifications-change-approved-agent = { $actor } approved { $agent }'s change to { $title } · { $space }

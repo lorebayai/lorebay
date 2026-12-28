@@ -368,6 +368,8 @@ pub(crate) struct RequestHandOffResponse {
     reason = "each flag is an independent field of the answer"
 )]
 pub(crate) struct KnowledgeProposalResponse {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    taken_back_by: Option<String>,
     id: String,
     action: ApiPersonRequestAction,
     status: ApiPersonRequestStatus,
@@ -901,6 +903,7 @@ impl TryFrom<KnowledgeProposal> for KnowledgeProposalResponse {
             decided_by_former: proposal.decided_by_former,
             decided_at: optional_time(proposal.decided_at)?,
             approval_mark: proposal.approval_mark,
+            taken_back_by: proposal.taken_back_by,
             reject_reason: proposal.reject_reason,
             decline_reason: proposal.decline_reason,
             decline_duplicate_of: proposal.decline_duplicate_of,

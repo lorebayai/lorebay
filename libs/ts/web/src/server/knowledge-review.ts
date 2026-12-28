@@ -770,6 +770,7 @@ export async function readKnowledgeReviewData({
       const summary = item.new_summary ?? undefined;
       return {
         id: item.id,
+        takenBackBy: item.taken_back_by,
         title: newName,
         entryId: item.target.id || item.target.key || item.target.path,
         kind,

@@ -117,6 +117,7 @@ pub enum NotificationReadDecision {
 pub enum ProposalFacts {
     Approved { path: String },
     Declined { why: String },
+    TakenBack,
 }
 
 /// One candidate notification to recheck against current Core records.
