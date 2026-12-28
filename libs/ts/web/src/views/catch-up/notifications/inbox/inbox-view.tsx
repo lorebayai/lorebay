@@ -100,7 +100,12 @@ import css from "./inbox-view.module.css";
 
 export type { InboxViewProps } from "./inbox-model";
 
-export function inboxEmptyTitle(t: Translate, name?: string) {
+export function inboxEmptyTitle(t: Translate, name?: string, waitsOn?: string) {
+  if (waitsOn !== undefined)
+    return t.rich("web.catchUp.inbox.waitingOnName", {
+      name: waitsOn,
+      v: (chunks) => <bdi>{chunks}</bdi>,
+    });
   return name === undefined
     ? t("web.catchUp.inbox.nothingWaitingWithoutNamespace")
     : t.rich("web.catchUp.inbox.nothingWaiting", {
@@ -549,7 +554,11 @@ function InboxContent(projection: InboxViewProps) {
       type: "org",
       logo: projection.frame.namespace.logo,
     });
-  const emptyTitle = inboxEmptyTitle(t, orgActor?.name);
+  const emptyTitle = inboxEmptyTitle(
+    t,
+    orgActor?.name,
+    projection.joinWaitsOn?.name,
+  );
   const view: InboxViewProps = {
     ...projection,
     ...facts,

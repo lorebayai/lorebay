@@ -970,7 +970,8 @@ pub(super) async fn refuse_membership(
             .map(|person| person.name)
             .unwrap_or_default();
             let space = departure_space_name(transaction, member).await?;
-            removed_member_error(member, agent, space, sponsor)
+            let names = (agent, space, sponsor);
+            removed_member_error(transaction, caller, member, names).await
         }
         "declined" => SpaceAccessError::AgentDeclined {
             agent,

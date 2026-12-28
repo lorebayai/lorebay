@@ -178,7 +178,7 @@ export function RequestDetail({
   afterActions?: ReactNode;
   recovery?: ReactNode;
   details?: ReactNode;
-  readOnlyHint?: string;
+  readOnlyHint?: ReactNode;
 }) {
   const t = useTranslations();
   const { request, revised } = useHeldRequest(latestRequest);

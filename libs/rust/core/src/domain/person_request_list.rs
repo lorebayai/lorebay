@@ -41,7 +41,9 @@ use super::request_not_me::{
 };
 use super::request_reads::conceals_request_details;
 use super::short_links::{LinkKind, request_short_link, short_link};
-use super::space_access::{READ_ROLES, SpaceRole, check_space, readable_space_roles};
+use super::space_access::{
+    READ_ROLES, SpaceAccessError, SpaceRole, check_space, readable_space_roles,
+};
 use super::space_hold::EffectivePick;
 use super::space_state::HeldRequest;
 use super::spaces::SpaceIdentity;
@@ -54,7 +56,6 @@ use super::{
     Page, PageOptions, PersonRequestAction, PersonRequestError, PersonRequestFilters,
     PersonRequestStatus, TaskKeyword, agent_only,
 };
-use crate::StoredReason;
 use crate::domain::stored::{require_stored_id, stored_id, valid_wire_time, wire_time};
 use crate::entity::{
     space_agent_approval, space_goal, space_goal_pursuit, space_knowledge as entry,
@@ -67,15 +68,16 @@ use crate::operation::OperationAccess;
 use crate::repository::pending_attachments;
 use crate::repository::{
     AgentApprovalRepository, GoalPursuitRepository, GoalRepository, KnowledgeProposalRepository,
-    KnowledgeRepository, KnowledgeVersionRepository, OpenProposalMeta, PersonRequestAfter,
-    PersonRequestListRequest, PersonRequestRepository, RequestAssignmentRepository,
-    RequestHoldRepository, RequestRelayRepository, SpaceRepository, TaskRepository,
-    TaskResultRepository, TaskVerdictRepository, WaitingRequestRepository,
+    KnowledgeRepository, KnowledgeVersionRepository, MemberRepository, OpenProposalMeta,
+    PersonRequestAfter, PersonRequestListRequest, PersonRequestRepository,
+    RequestAssignmentRepository, RequestHoldRepository, RequestRelayRepository, SpaceRepository,
+    TaskRepository, TaskResultRepository, TaskVerdictRepository, WaitingRequestRepository,
 };
 use crate::{
     ActorChannel, AgentVendorMark, CallTarget, Caller, GoalTextPart, HostTarget, LibrarySettings,
     LibraryState, OperationHandle, RequestAudience, SpaceLimits, VendorStrength,
 };
+use crate::{StoredReason, read_role};
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
 #[serde(untagged)]
@@ -857,8 +859,7 @@ pub(super) async fn project_requests_at(
     let (names, former) = names_and_former(handle.transaction(), tenant, &people).await?;
     let ((spaces, private), roles, tasks, attached) =
         projection_context(handle, caller, rows, mode).await?;
-    let goals = request_goals(handle, rows).await?;
-    let goal_pursuits = request_goal_pursuits(handle, rows, &relays).await?;
+    let (goals, goal_pursuits) = goals_and_pursuits(handle, rows, &relays).await?;
     let ctx = (tenant, caller, reader);
     let extras = load_request_extras((handle, state), ctx, (rows, &relays), (mode, now)).await?;
     let data = ProjectionData {
@@ -961,6 +962,7 @@ impl<'a> ProjectionData<'a> {
             caller: self.caller,
             mode: self.mode,
             leave_projection: &self.extras.4,
+            viewer_joins: &self.extras.5,
         }
     }
 }
@@ -1119,6 +1121,7 @@ type RequestExtras = (
     HashMap<Uuid, AgentVendorMark>,
     HashMap<(Uuid, Uuid), i64>,
     LeaveProjectionData,
+    HashSet<Uuid>,
 );
 
 async fn load_request_extras(
@@ -1133,13 +1136,65 @@ async fn load_request_extras(
     let vendor_marks = asker_vendor_marks(handle, state, tenant, rows, now).await?;
     let leave_projection =
         load_leave_projection(handle.transaction(), tenant, reader, rows).await?;
+    let viewer_joins = viewer_sponsored_joins(handle.transaction(), tenant, rows).await?;
     Ok((
         agents,
         bare_agents,
         vendor_marks,
         agent_counts,
         leave_projection,
+        viewer_joins,
     ))
+}
+
+async fn viewer_sponsored_joins(
+    transaction: &DatabaseTransaction,
+    tenant: &str,
+    rows: &[space_person_request::Model],
+) -> Result<HashSet<Uuid>, PersonRequestError> {
+    let joins: Vec<_> = rows
+        .iter()
+        .filter(|row| row.kind == "agent_join" && row.status == "pending")
+        .filter_map(|row| Some((row.id, (row.space_id?, row.requested_by))))
+        .collect();
+    let spaces: BTreeSet<_> = joins.iter().map(|(_, (space, _))| *space).collect();
+    let sponsors: BTreeSet<_> = joins.iter().map(|(_, (_, sponsor))| *sponsor).collect();
+    let viewers: HashSet<_> = MemberRepository::builder()
+        .connection(transaction)
+        .build()
+        .people_in_spaces(
+            require_stored_id(tenant)?,
+            &spaces.into_iter().collect::<Vec<_>>(),
+            &sponsors.into_iter().collect::<Vec<_>>(),
+        )
+        .await?
+        .into_iter()
+        .filter(|member| member.state == "active" && member.role == SpaceRole::Viewer.as_str())
+        .map(|member| (member.space_id, member.account_id))
+        .collect();
+    Ok(joins
+        .into_iter()
+        .filter_map(|(id, held)| viewers.contains(&held).then_some(id))
+        .collect())
+}
+
+/// A Viewer's agent only reads, whatever role its join request carries.
+pub(super) async fn sponsor_only_views(
+    transaction: &DatabaseTransaction,
+    row: &space_person_request::Model,
+) -> Result<bool, SpaceAccessError> {
+    let Some(space) = row.space_id else {
+        return Ok(false);
+    };
+    let sponsor = row.requested_by.to_string();
+    let role = read_role(transaction, &sponsor, &space.to_string()).await?;
+    Ok(role == Some(SpaceRole::Viewer))
+}
+
+pub(super) fn show_viewer_role(values: &mut [ApprovalValue]) {
+    for value in values.iter_mut().filter(|value| value.name == "Role") {
+        value.value = SpaceRole::Viewer.label().into();
+    }
 }
 
 fn extend_projection_people(
@@ -1409,6 +1464,7 @@ struct RequestProjection<'a> {
     caller: Option<&'a Caller>,
     mode: RequestProjectionMode<'a>,
     leave_projection: &'a LeaveProjectionData,
+    viewer_joins: &'a HashSet<Uuid>,
 }
 
 impl RequestProjection<'_> {
@@ -2729,6 +2785,10 @@ impl RequestProjection<'_> {
                 value: format_vendor_mark(mark),
             });
         }
+        values.extend(approval_values(row.values.as_ref()).map_err(anyhow::Error::from)?);
+        if self.viewer_joins.contains(&row.id) {
+            show_viewer_role(&mut values);
+        }
         Ok(RequestWords::Approval(ApprovalWords {
             action: join_approval_action(&self.join_asker(row, &agent_name)?, space_name),
             values,
@@ -3089,6 +3149,21 @@ async fn request_tasks(
         return Err(PersonRequestError::NotFound);
     }
     Ok(tasks)
+}
+
+type GoalsAndPursuits = (
+    HashMap<Uuid, space_goal::Model>,
+    HashMap<Uuid, Vec<space_goal_pursuit::Model>>,
+);
+
+async fn goals_and_pursuits(
+    handle: OperationHandle<'_>,
+    rows: &[space_person_request::Model],
+    relays: &HashMap<Uuid, relay::Model>,
+) -> Result<GoalsAndPursuits, PersonRequestError> {
+    let goals = request_goals(handle, rows).await?;
+    let pursuits = request_goal_pursuits(handle, rows, relays).await?;
+    Ok((goals, pursuits))
 }
 
 async fn request_goals(
