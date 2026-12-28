@@ -1,10 +1,10 @@
 use axum::routing::get;
 use axum::{Json, Router, extract::State};
 use lorebay_core::{
-    AgentFileError, AgentSpendItem, DoneLately, DoneLatelyGoals, NamedSpace,
-    RETURNED_FAILED_SURFACE, ReturnedFailed, ReturnedFailedCounts, SpaceIdentity, TaskOutcome,
-    TaskOutcomeKind, TaskOutcomes, list_task_outcomes, read_agent_spend, read_done_lately,
-    read_returned_failed,
+    AgentFileError, AgentOutcomeCounts, AgentSpendItem, DoneLately, DoneLatelyGoals, NamedSpace,
+    OwnReturnedFailed, RETURNED_FAILED_SURFACE, ReturnedFailed, ReturnedFailedCounts,
+    SpaceIdentity, TaskOutcome, TaskOutcomeKind, TaskOutcomes, list_task_outcomes,
+    read_agent_spend, read_done_lately, read_own_returned_failed, read_returned_failed,
 };
 use lorebay_http::{ApiTime, PageQuery, feature_unsupported};
 use lorebay_messages::{Value, message};
@@ -328,13 +328,54 @@ pub(crate) struct SpaceFigureQuery {
     goals: Option<String>,
 }
 
+#[derive(Clone, Debug, Deserialize, IntoParams, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[into_params(parameter_in = Query)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ReturnedFigureQuery {
+    /// A space's slug or ID, for the space's goals. Omit both `space` and `space_id` for your own agents.
+    space: Option<String>,
+    /// The space's ID. With `space`, both must identify the same space.
+    space_id: Option<String>,
+    // `PageQuery` reads these two; naming them lets every other parameter be refused.
+    #[param(ignore)]
+    #[serde(rename = "limit")]
+    _limit: Option<String>,
+    #[param(ignore)]
+    #[serde(rename = "cursor")]
+    _cursor: Option<String>,
+    #[param(ignore)]
+    agent: Option<String>,
+    #[param(ignore)]
+    agents: Option<String>,
+    #[param(ignore)]
+    goal: Option<String>,
+    #[param(ignore)]
+    check: Option<String>,
+    #[param(ignore)]
+    goals: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum ReturnedSubject {
+    Reader {
+        id: String,
+    },
+    Space {
+        id: String,
+        slug: String,
+        name: String,
+    },
+}
+
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct ReturnedResponse {
     figure: &'static str,
     /// Changes when the visible counts or their calendar periods change.
     version: String,
-    subject: FigureSubject,
+    subject: ReturnedSubject,
     #[schema(required = true)]
     agent: Option<()>,
     window: FigureWindow,
@@ -347,7 +388,7 @@ pub(crate) struct ReturnedResponse {
 #[builder(field_defaults(setter(into)))]
 struct ReturnedItem {
     refs: Vec<FigureRef>,
-    points: [ReturnedPoint; 2],
+    points: Vec<ReturnedPoint>,
     reasons: Vec<ReturnedReason>,
     lines: Vec<String>,
 }
@@ -360,6 +401,8 @@ struct ReturnedPoint {
     results_returned: u64,
     results_declined: u64,
     tasks_failed: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tasks_canceled: Option<u64>,
     incomplete: bool,
     reasons: Vec<ReturnedReason>,
 }
@@ -377,7 +420,7 @@ struct ReturnedReason {
     operation_id = "get_returned_failed_figure",
     params(
         ("namespace" = String, Path, description = "The namespace's slug or ID"),
-        SpaceFigureQuery,
+        ReturnedFigureQuery,
         PageQuery,
     ),
     responses(
@@ -397,7 +440,7 @@ pub(crate) async fn read_returned<S: WebApiState>(
     State(state): State<S>,
     NamespaceCaller(caller): NamespaceCaller,
     page: PageQuery,
-    ApiQuery(query): ApiQuery<SpaceFigureQuery>,
+    ApiQuery(query): ApiQuery<ReturnedFigureQuery>,
 ) -> Result<Json<ReturnedResponse>, ApiProblem> {
     let library = state.library();
     if !library
@@ -407,7 +450,31 @@ pub(crate) async fn read_returned<S: WebApiState>(
     {
         return Err(feature_unsupported(RETURNED_FAILED_SURFACE.0).into());
     }
-    let named = space_figure(&query, RETURNED_FAILED, RETURNED_FAILED_SURFACE.0)?;
+    if query.space.is_none() && query.space_id.is_none() {
+        if has_returned_filter(&query) {
+            return Err(feature_unsupported(RETURNED_FAILED_SURFACE.0).into());
+        }
+        let zone = state
+            .caller_time_zone(caller.person_id())
+            .await
+            .map_err(|error| ApiProblem::internal(error.as_ref()))?;
+        let figure =
+            read_own_returned_failed(library, &caller, (zone.as_deref(), page_options(&page)))
+                .await?;
+        return Ok(Json(own_returned_failed(&caller.tenant_id, figure)?));
+    }
+    let space_query = SpaceFigureQuery {
+        space: query.space,
+        space_id: query.space_id,
+        _limit: query._limit,
+        _cursor: query._cursor,
+        agent: query.agent,
+        agents: query.agents,
+        goal: query.goal,
+        check: query.check,
+        goals: query.goals,
+    };
+    let named = space_figure(&space_query, RETURNED_FAILED, RETURNED_FAILED_SURFACE.0)?;
     let zone = state
         .caller_time_zone(caller.person_id())
         .await
@@ -421,6 +488,14 @@ pub(crate) async fn read_returned<S: WebApiState>(
     .await
     .map_err(figure_space_error)?;
     Ok(Json(returned_failed(figure)?))
+}
+
+fn has_returned_filter(query: &ReturnedFigureQuery) -> bool {
+    query.agent.is_some()
+        || query.agents.is_some()
+        || query.goal.is_some()
+        || query.goals.is_some()
+        || query.check.is_some()
 }
 
 fn space_figure<'a>(
@@ -558,7 +633,7 @@ fn returned_failed(figure: ReturnedFailed) -> Result<ReturnedResponse, ApiProble
             ReturnedItem {
                 refs,
                 reasons: reasons(&current),
-                points: [
+                points: vec![
                     point(previous_at, previous, false),
                     point(current_at, current, true),
                 ],
@@ -569,7 +644,11 @@ fn returned_failed(figure: ReturnedFailed) -> Result<ReturnedResponse, ApiProble
     Ok(ReturnedResponse {
         figure: RETURNED_FAILED,
         version: figure.version,
-        subject: subject(figure.space),
+        subject: ReturnedSubject::Space {
+            id: figure.space.id,
+            slug: figure.space.slug,
+            name: figure.space.name,
+        },
         agent: None,
         window: FigureWindow {
             start: previous_at,
@@ -582,6 +661,83 @@ fn returned_failed(figure: ReturnedFailed) -> Result<ReturnedResponse, ApiProble
     })
 }
 
+fn own_returned_failed(
+    tenant_id: &str,
+    figure: OwnReturnedFailed,
+) -> Result<ReturnedResponse, ApiProblem> {
+    let [previous_at, current_at] = figure.starts.map(api_time);
+    let (previous_at, current_at) = (previous_at?, current_at?);
+    let items = figure
+        .page
+        .items
+        .into_iter()
+        .map(|series| {
+            let mut points = Vec::with_capacity(if series.previous.is_some() { 2 } else { 1 });
+            let previous_line = match &series.previous {
+                Some(previous) => format!("previous 30 days: {}", agent_outcome_words(previous)),
+                None => "no previous 30 days".to_owned(),
+            };
+            let line = format!(
+                "{} · {previous_line} · current 30 days: {}",
+                series.name,
+                agent_outcome_words(&series.current),
+            );
+            if let Some(previous) = series.previous {
+                points.push(agent_point(previous_at, previous, false));
+            }
+            points.push(agent_point(current_at, series.current, true));
+            ReturnedItem {
+                refs: vec![FigureRef {
+                    id: series.agent.to_string(),
+                    name: series.name,
+                }],
+                points,
+                reasons: Vec::new(),
+                lines: vec![line],
+            }
+        })
+        .collect();
+    Ok(ReturnedResponse {
+        figure: RETURNED_FAILED,
+        version: figure.version,
+        subject: ReturnedSubject::Reader {
+            id: tenant_id.to_owned(),
+        },
+        agent: None,
+        window: FigureWindow {
+            start: previous_at,
+            end: api_time(figure.end)?,
+            unit: "day",
+            time_zone: figure.time_zone,
+        },
+        items,
+        next_cursor: figure.page.next_cursor,
+    })
+}
+
+fn agent_point(start: ApiTime, counts: AgentOutcomeCounts, incomplete: bool) -> ReturnedPoint {
+    ReturnedPoint {
+        start,
+        checks_failed: 0,
+        results_returned: counts.results_returned,
+        results_declined: counts.results_declined,
+        tasks_failed: counts.tasks_failed,
+        tasks_canceled: Some(counts.tasks_canceled),
+        incomplete,
+        reasons: Vec::new(),
+    }
+}
+
+fn agent_outcome_words(counts: &AgentOutcomeCounts) -> String {
+    format!(
+        "{} results returned, {} results declined, {} tasks failed, {} tasks canceled",
+        counts.results_returned,
+        counts.results_declined,
+        counts.tasks_failed,
+        counts.tasks_canceled,
+    )
+}
+
 fn point(start: ApiTime, counts: ReturnedFailedCounts, incomplete: bool) -> ReturnedPoint {
     ReturnedPoint {
         start,
@@ -589,6 +745,7 @@ fn point(start: ApiTime, counts: ReturnedFailedCounts, incomplete: bool) -> Retu
         results_returned: counts.results_returned,
         results_declined: counts.results_declined,
         tasks_failed: counts.tasks_failed,
+        tasks_canceled: None,
         incomplete,
         reasons: reasons(&counts),
     }

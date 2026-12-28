@@ -48,3 +48,34 @@ export const worstGoalOutcomes: Readonly<Record<string, Outcome>> = {
     reasons: ["Wrong currency"],
   },
 };
+
+type AgentCounts = Partial<
+  Record<
+    "resultsReturned" | "resultsDeclined" | "tasksFailed" | "tasksCanceled",
+    number
+  >
+>;
+export type AgentOutcome = {
+  id: string;
+  current: AgentCounts;
+  previous?: AgentCounts;
+};
+
+export const agentOutcomes: readonly AgentOutcome[] = [
+  { id: "juno", current: {} },
+  {
+    id: "pixel",
+    current: { resultsReturned: 2, resultsDeclined: 1, tasksFailed: 1 },
+    previous: { resultsReturned: 1 },
+  },
+  {
+    id: "quill",
+    current: { resultsReturned: 2, tasksCanceled: 1 },
+    previous: { resultsReturned: 3, tasksFailed: 1 },
+  },
+];
+
+export const emptyAgentOutcomes: readonly AgentOutcome[] = [
+  { id: "juno", current: {} },
+  { id: "pixel", current: {}, previous: {} },
+];
