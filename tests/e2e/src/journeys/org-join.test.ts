@@ -118,6 +118,7 @@ async function checkOfflineAndConnectOffer(page: Page) {
 }
 
 async function copyAccountJoinPrompt(page: Page) {
+  await page.context().grantPermissions(["clipboard-write"]);
   const prompt = page.getByLabel("Prompt", { exact: true });
   await expect(prompt).toContainText("join_org");
   await expect(prompt).not.toContainText("code ");
@@ -134,6 +135,6 @@ async function copyAccountJoinPrompt(page: Page) {
 async function expectJoinedAgent(page: Page) {
   await expect(page.getByText("Harbor", { exact: true }).first()).toBeVisible();
   await expect(
-    page.getByText("No space yet", { exact: true }).first(),
+    page.getByText("Idle · no space yet", { exact: true }).first(),
   ).toBeVisible();
 }
