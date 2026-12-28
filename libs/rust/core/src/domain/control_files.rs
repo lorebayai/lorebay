@@ -1,5 +1,5 @@
 use futures_util::{FutureExt, future::BoxFuture};
-use lorebay_messages::{Value as MessageValue, message};
+use lorebay_messages::{Locale, TimeStyle, Value as MessageValue, message};
 use sea_orm::DatabaseTransaction;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -67,7 +67,11 @@ impl ControlOperation for DeleteFile {
                 .ok_or(PersonRequestError::NotFound)?;
             let row = deletion_version(write.transaction(), &file, arguments.version).await?;
             let preview = deletion_preview(write, &row).await?;
-            let values = deletion_approval_values(&arguments, preview);
+            let values = deletion_approval_values(
+                &arguments,
+                file.file_name.as_deref().ok_or(AgentFileError::NotFound)?,
+                preview,
+            );
             Ok(ResolvedAsk::builder()
                 .arguments(json!(arguments))
                 .prompt(
@@ -207,40 +211,49 @@ fn deletion_references(items: &[Value], fields: &[&str]) -> String {
 
 fn deletion_approval_values(
     arguments: &Arguments,
+    file_name: &str,
     preview: FileVersionDeletePreview,
 ) -> Vec<ApprovalValue> {
     vec![
-        ("Version", json!(preview.number)),
-        ("Size", json!(preview.size)),
-        ("Created", json!(preview.created_at)),
+        ("File", file_name.to_owned()),
+        ("Version", preview.number.to_string()),
+        (
+            "Size",
+            MessageValue::Size(preview.size.unsigned_abs())
+                .render(&Locale::ENGLISH)
+                .unwrap_or_default(),
+        ),
+        (
+            "Created",
+            MessageValue::Time {
+                at: preview.created_at.0,
+                zone: None,
+                style: TimeStyle::DateClock,
+            }
+            .render(&Locale::ENGLISH)
+            .unwrap_or_default(),
+        ),
         (
             "Checks",
-            json!(deletion_references(&preview.checks, &["goal", "check"])),
+            deletion_references(&preview.checks, &["goal", "check"]),
         ),
         (
             "Results",
-            json!(deletion_references(&preview.results, &["task", "version"])),
+            deletion_references(&preview.results, &["task", "version"]),
         ),
-        (
-            "Pins",
-            json!(deletion_references(&preview.pins, &["place"])),
-        ),
-        ("Reason", json!(arguments.reason)),
+        ("Pins", deletion_references(&preview.pins, &["place"])),
+        ("Reason", arguments.reason.clone()),
         (
             "Warning",
-            json!(
-                AgentFileError::DeleteConfirm(Box::new(preview))
-                    .message()
-                    .english()
-            ),
+            AgentFileError::DeleteConfirm(Box::new(preview))
+                .message()
+                .english(),
         ),
     ]
     .into_iter()
     .map(|(name, value)| ApprovalValue {
         name: name.into(),
-        value: value
-            .as_str()
-            .map_or_else(|| value.to_string(), str::to_owned),
+        value,
     })
     .collect()
 }

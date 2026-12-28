@@ -199,6 +199,30 @@ async fn delete_file_version_refusals() {
 }
 
 #[tokio::test]
+async fn deletion_approval_names_file_and_formats_values() {
+    let (server, owner, agent) = setup().await;
+    let task = create(&server, &agent, SPACE, "Reviewed deletion").await;
+    let file = store(&server, &agent, &task, "Report").await;
+    let asked = delete(&server, &agent, &file, 1, json!({"reason":"Outdated"})).await;
+    assert_eq!(asked.status(), StatusCode::ACCEPTED);
+    let asked = asked.json::<Value>().await.unwrap();
+    let approval = list_page(&server, &owner, &approval_request_path(&asked), &[]).await;
+    let values = approval["words"]["values"].as_array().unwrap();
+    for (name, expected) in [("File", "report.txt"), ("Size", "6 bytes")] {
+        let value = values.iter().find(|value| value["name"] == name);
+        assert!(value.is_some(), "Missing {name}: {approval}");
+        let value = value.unwrap();
+        assert_eq!(value["value"], expected);
+    }
+    let created = values
+        .iter()
+        .find(|value| value["name"] == "Created")
+        .unwrap();
+    assert!(created["value"].as_str().unwrap().ends_with("UTC"));
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn agent_delete_file_raises_approval() {
     let (server, owner, agent) = setup().await;
     let task = create(&server, &agent, SPACE, "Reviewed deletion").await;
