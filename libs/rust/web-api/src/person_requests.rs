@@ -394,6 +394,8 @@ pub(crate) struct RequestHandOffResponse {
     reason = "each flag is an independent field of the answer"
 )]
 pub(crate) struct KnowledgeProposalResponse {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    taken_back_by: Option<String>,
     id: String,
     action: ApiPersonRequestAction,
     status: ApiPersonRequestStatus,
@@ -471,6 +473,8 @@ pub(crate) struct AgentJoinResponse {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct PersonRequestListItemResponse {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    taken_back_decisions: Vec<lorebay_core::TakenBackRequestDecision>,
     cause: Option<String>,
     reason: Option<String>,
     #[schema(required = true)]
@@ -931,6 +935,7 @@ impl TryFrom<KnowledgeProposal> for KnowledgeProposalResponse {
             decided_by_former: proposal.decided_by_former,
             decided_at: optional_time(proposal.decided_at)?,
             approval_mark: proposal.approval_mark,
+            taken_back_by: proposal.taken_back_by,
             edited: proposal.edited,
             reject_reason: proposal.reject_reason,
             decline_reason: proposal.decline_reason,
@@ -1051,6 +1056,7 @@ impl TryFrom<PersonRequestListItem> for PersonRequestListItemResponse {
     type Error = ApiProblem;
     fn try_from(item: PersonRequestListItem) -> Result<Self, Self::Error> {
         Ok(Self {
+            taken_back_decisions: item.taken_back_decisions,
             cause: item.cause,
             reason: item.reason,
             reason_code: item.reason_code,

@@ -541,11 +541,7 @@ export function projectCompletedReview(
               ),
             })
           : t("web.tasks.taskReview.finishedOn", { date: on }),
-        noReviewerReason:
-          reviewReason ??
-          t("web.tasks.taskReview.noReviewerReason", {
-            space: task.space.name,
-          }),
+        noReviewerReason: task.review_reason,
       },
     };
   }

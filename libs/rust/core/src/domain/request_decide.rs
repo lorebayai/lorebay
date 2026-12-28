@@ -22,6 +22,7 @@ use super::decision_channel::DecisionChannel;
 use super::key::{ItemRef, KeyKind, format_key};
 use super::people::people_names;
 use super::person_request_apply::StepUpWait;
+use super::person_request_list::knowledge_decision_outcome;
 use super::person_request_withdraw::PersonRequestTarget;
 use super::person_request_withdraw::apply_withdrawal;
 use super::person_requests::{
@@ -50,7 +51,9 @@ use super::{
 };
 use crate::StoredReason;
 use crate::TextSettings;
-use crate::entity::{agent_org_join, space_person_request, space_request_hold, space_task};
+use crate::entity::{
+    agent_org_join, space_person_request, space_request_hold, space_request_relay, space_task,
+};
 use crate::events::{
     MEMBER_CHANGED, REQUEST_ASKER, REQUEST_ASKER_AGENT, REQUEST_STALE, REQUEST_WAITS_ON_AFTER,
     REQUEST_WITHDRAWN,
@@ -2502,6 +2505,36 @@ pub(super) fn decision_outcome(row: &space_person_request::Model) -> String {
         Some("decline_request") if row.kind == "question" => "Dismissed".into(),
         _ => "Declined".into(),
     })
+}
+
+/// Words a relayed decision from its relay, which outlives the request's own outcome.
+pub(super) fn relay_outcome(
+    request: &space_person_request::Model,
+    relay: &space_request_relay::Model,
+) -> String {
+    match relay.operation.as_str() {
+        "accept_task" => "Accepted".into(),
+        "answer_request" if relay.mapped_option_id.is_none() && request.kind == "question" => {
+            message!(
+                messages,
+                "request-relayed-answer-quote",
+                quote = Value::Text(relay.quote.clone())
+            )
+            .english()
+        }
+        "answer_request" => relay
+            .mapped_option_id
+            .and_then(|id| option_label(request, &id.to_string()))
+            .unwrap_or_else(|| "Answered".into()),
+        "approve_knowledge" => knowledge_decision_outcome("approved", None).1,
+        "approve_request" | "approve_goal" => "Approved".into(),
+        "confirm_goal" => "Confirmed".into(),
+        "decline_knowledge" => knowledge_decision_outcome("rejected", None).1,
+        "not_yet_goal" => "Not yet".into(),
+        "return_task" => "Returned".into(),
+        "decline_request" if request.kind == "question" => "Dismissed".into(),
+        _ => "Declined".into(),
+    }
 }
 
 pub(super) fn option_label(row: &space_person_request::Model, option: &str) -> Option<String> {

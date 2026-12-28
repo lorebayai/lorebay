@@ -40,7 +40,7 @@
     "chooseSpace": "Choose a space. Personal context always belongs to you.",
     "personalContextUnavailable": "Personal context is unavailable."
   },
-  "status": "{status, select, needsRedoing {Needs redoing} withdrawn {Withdrawn} declined {Declined} editedAndApproved {Edited and approved} approved {Approved} viewed {Viewed} other {Not viewed}}",
+  "status": "{status, select, needsRedoing {Needs redoing} withdrawn {Withdrawn} declined {Declined} editedAndApproved {Edited and approved} approved {Approved} takenBack {Taken back} viewed {Viewed} other {Not viewed}}",
   "redoLine": "{mine, select, person {Needs redoing. The entry changed after you wrote this.{mayTakeBack, select, yes { Take it back and edit the entry again.} other {}}} agent {Needs redoing. The entry changed after this was written. Ask {agent} to redo it{declinable, select, yes {, or decline it} other {}}.} other {Needs redoing. The entry changed after this was written{declinable, select, yes {, so it can’t be approved} other {}}.}}",
   "reviewActions": {
     "takeBack": "Take back",
