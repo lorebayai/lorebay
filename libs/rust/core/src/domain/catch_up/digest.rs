@@ -1,5 +1,5 @@
 use std::cmp::{Reverse, max};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 use std::slice::from_ref;
 
@@ -88,10 +88,25 @@ pub async fn read_goal_changes_in(
     };
     let filters = FeedFilters::default();
     let spaces = access.spaces(&filters, OPERATION, None).await?;
-    let mut result = Vec::new();
+    let mut by_space = Vec::new();
+    // Request visibility depends on each space's request policy, as in the Feed.
     for space in spaces {
-        let changes = changes(&access, &space, &window).await?;
-        let rows = goal_rows(&access, &changes, (limit, window.end)).await?;
+        let rows = change_counts(&access, &space, &window).await?;
+        by_space.push((space, rows));
+    }
+    let rows = by_space.iter().flat_map(|(_, rows)| rows);
+    let allowed = allowed_records(&access, rows.clone().map(|row| &row.record)).await?;
+    let goal_ids = rows.filter_map(|row| row.goal_id).collect::<BTreeSet<_>>();
+    let allowed_goals = allow_targets(&access, goal_ids.into_iter().map(RecordRead::Goal)).await?;
+    let changes = by_space
+        .iter()
+        .map(|(space, rows)| (space.identity.id, changes(rows, &allowed, &allowed_goals)))
+        .collect::<HashMap<_, _>>();
+    let mut goals = goal_rows(&access, &changes, (limit, window.end)).await?;
+    let mut result = Vec::new();
+    for (space, _) in by_space {
+        let changes = &changes[&space.identity.id];
+        let rows = goals.remove(&space.identity.id).unwrap_or_default();
         let more = changes.goals.len().saturating_sub(rows.len());
         if !rows.is_empty() || changes.done > 0 || changes.failed > 0 {
             result.push(GoalDigestSpace {
@@ -132,7 +147,11 @@ async fn require_fresh(
         .one(tx)
         .await?;
     let fan_out = if let Some(id) = saved.and_then(|p| p.fan_out_event_id) {
-        in_window.filter(E::Id.eq(id)).into_tuple::<Uuid>().one(tx).await?
+        in_window
+            .filter(E::Id.eq(id))
+            .into_tuple::<Uuid>()
+            .one(tx)
+            .await?
     } else {
         None
     };
@@ -170,21 +189,13 @@ struct Changes {
     failed: i64,
 }
 
-async fn changes(
-    access: &FeedAccess<'_>,
-    space: &FeedSpace,
-    window: &Range<DateTime<Utc>>,
-) -> anyhow::Result<Changes> {
-    let rows = change_counts(access, space, window).await?;
-    let allowed = allowed_records(access, rows.iter().map(|row| &row.record)).await?;
-    let goals = allow_targets(
-        access,
-        rows.iter()
-            .filter_map(|row| row.goal_id.map(RecordRead::Goal)),
-    )
-    .await?;
+fn changes(
+    rows: &[ChangeCount],
+    allowed: &HashSet<RecordRead>,
+    goals: &HashSet<RecordRead>,
+) -> Changes {
     let mut changes = Changes::default();
-    for row in rows.iter().filter(|row| row.record.readable(&allowed)) {
+    for row in rows.iter().filter(|row| row.record.readable(allowed)) {
         if let Some(goal) = row.goal_id {
             if goals.contains(&RecordRead::Goal(goal)) {
                 let counts = changes.goals.entry(goal).or_default();
@@ -198,7 +209,7 @@ async fn changes(
             }
         }
     }
-    Ok(changes)
+    changes
 }
 
 impl Counts {
@@ -222,9 +233,6 @@ async fn change_counts(
     window: &Range<DateTime<Utc>>,
 ) -> anyhow::Result<Vec<ChangeCount>> {
     use indexed_change::Column as C;
-    let start = space
-        .joined_at
-        .map_or(window.start, |at| max(window.start, at.to_utc()));
     let query = readable_changes(
         access.tenant,
         None,
@@ -232,7 +240,7 @@ async fn change_counts(
         from_ref(space),
     )
     .filter(C::SpaceId.eq(space.identity.id))
-    .filter(C::EventTime.gte(start.fixed_offset()))
+    .filter(C::EventTime.gte(window.start.fixed_offset()))
     .filter(C::EventTime.lt(window.end.fixed_offset()))
     .select_only()
     .columns([C::GoalId, C::Kind, C::Subkind, C::RecordKind, C::RecordId])
@@ -257,19 +265,33 @@ async fn change_counts(
 
 async fn goal_rows(
     access: &FeedAccess<'_>,
-    changes: &Changes,
+    changes: &HashMap<Uuid, Changes>,
     (limit, end): (usize, DateTime<Utc>),
-) -> anyhow::Result<Vec<GoalDigestRow>> {
+) -> anyhow::Result<HashMap<Uuid, Vec<GoalDigestRow>>> {
+    let ids = changes
+        .values()
+        .flat_map(|changes| changes.goals.keys().copied())
+        .collect::<Vec<_>>();
     let mut goals = space_goal::Entity::find()
         .filter(space_goal::Column::TenantId.eq(access.tenant))
-        .filter(space_goal::Column::Id.is_in(changes.goals.keys().copied()))
+        .filter(space_goal::Column::Id.is_in(ids))
         .all(access.tx)
         .await?;
     goals.sort_by_key(|goal| {
-        let counts = &changes.goals[&goal.id];
-        (Reverse(counts.total), Reverse(counts.newest), goal.number)
+        let counts = &changes[&goal.space_id].goals[&goal.id];
+        (
+            goal.space_id,
+            Reverse(counts.total),
+            Reverse(counts.newest),
+            goal.number,
+        )
     });
-    goals.truncate(limit);
+    let mut per_space = HashMap::<Uuid, usize>::new();
+    goals.retain(|goal| {
+        let count = per_space.entry(goal.space_id).or_default();
+        *count += 1;
+        *count <= limit
+    });
     let ids = goals.iter().map(|goal| goal.id).collect::<Vec<_>>();
     let mut updates = latest_updates(access, &goals, &ids, end).await?;
     let totals = GoalSpendReportRepository::builder()
@@ -277,30 +299,29 @@ async fn goal_rows(
         .build()
         .totals(access.tenant, &ids)
         .await?;
-    Ok(goals
-        .into_iter()
-        .map(|goal| {
-            let counts = &changes.goals[&goal.id];
-            GoalDigestRow {
-                key: format_key(KeyKind::Goal, goal.number),
-                title: goal.title,
-                health: if goal.state == PROPOSED {
-                    Some(PROPOSED.into())
-                } else {
-                    goal.health
-                },
-                update: updates.remove(&goal.id),
-                results: counts.results,
-                answers: counts.answers,
-                knowledge: counts.knowledge,
-                spend: totals
-                    .iter()
-                    .filter(|(id, _, _)| *id == goal.id)
-                    .map(|(_, unit, amount)| (unit.clone(), *amount))
-                    .collect(),
-            }
-        })
-        .collect())
+    let mut rows = HashMap::<Uuid, Vec<GoalDigestRow>>::new();
+    for goal in goals {
+        let counts = &changes[&goal.space_id].goals[&goal.id];
+        rows.entry(goal.space_id).or_default().push(GoalDigestRow {
+            key: format_key(KeyKind::Goal, goal.number),
+            title: goal.title,
+            health: if goal.state == PROPOSED {
+                Some(PROPOSED.into())
+            } else {
+                goal.health
+            },
+            update: updates.remove(&goal.id),
+            results: counts.results,
+            answers: counts.answers,
+            knowledge: counts.knowledge,
+            spend: totals
+                .iter()
+                .filter(|(id, _, _)| *id == goal.id)
+                .map(|(_, unit, amount)| (unit.clone(), *amount))
+                .collect(),
+        });
+    }
+    Ok(rows)
 }
 
 async fn latest_updates(
@@ -314,7 +335,12 @@ async fn latest_updates(
         .build()
         .latest_before(ids, end)
         .await?;
-    let spaces = goals.iter().map(|goal| goal.space_id).collect::<Vec<_>>();
+    let spaces = goals
+        .iter()
+        .map(|goal| goal.space_id)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>();
     let authors = agent_names_for(
         access.tx,
         &access.caller.tenant_id,
