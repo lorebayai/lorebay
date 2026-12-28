@@ -511,6 +511,48 @@ export const HiddenInEmphasis: Story = {
   },
 };
 
+export const AdjacentHiddenEmphasis: Story = {
+  ...reviewBody(
+    reviewTextExamples.instruction,
+    `${reviewTextExamples.instruction} ${reviewTextExamples.hiddenInBoldPairs}`,
+  ),
+  play: async ({ canvasElement }) => {
+    await expect(canvasElement.querySelector("ins")).toHaveTextContent(
+      "**_[U+2800]_****_[U+2800]_**",
+    );
+  },
+};
+
+export const UppercaseAddressChange: Story = {
+  ...reviewBody(
+    reviewTextExamples.uppercaseBefore,
+    reviewTextExamples.uppercaseAfter,
+  ),
+  play: async ({ canvasElement }) => {
+    await expect(canvasElement.querySelector("del bdi")?.textContent).toBe(
+      "HTTPS://example.org/א/ב",
+    );
+    await expect(canvasElement.querySelector("ins bdi")?.textContent).toBe(
+      "HTTPS://example.org/א/ג",
+    );
+  },
+};
+
+export const SourceQuotedPath: Story = {
+  ...reviewBody(
+    reviewTextExamples.quotedPathBefore,
+    reviewTextExamples.quotedPathAfter,
+  ),
+  play: async ({ canvasElement }) => {
+    await expect(canvasElement.querySelector("del bdi")?.textContent).toBe(
+      "entry:Help[U+0020]'26/א[U+0020](b[U+0020](c))/ב",
+    );
+    await expect(canvasElement.querySelector("ins bdi")?.textContent).toBe(
+      "entry:Help[U+0020]'26/א[U+0020](b[U+0020](c))/ג",
+    );
+  },
+};
+
 export const SourceTable: Story = {
   ...reviewBody("", reviewTextExamples.sourceTable),
   play: async ({ canvasElement }) => {

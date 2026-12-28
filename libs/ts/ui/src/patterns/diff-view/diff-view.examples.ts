@@ -121,6 +121,13 @@ export const reviewTextExamples = {
   joined: "👩\u200D💻 می\u200Cشود 30\u00A0€",
   joiner: "pay\u200Cpal",
   hiddenInBold: "**\u00AD**",
+  // Two blank fillers, which the server keeps, each in bold italics.
+  hiddenInBoldPairs: "**_\u2800_****_\u2800_**",
+  uppercaseBefore: "Check HTTPS://example.org/א/ב today.",
+  uppercaseAfter: "Check HTTPS://example.org/א/ג today.",
+  // An apostrophe and nested parentheses, both legal in an entry path.
+  quotedPathBefore: "<!-- rates -->\n[Guide](entry:Help '26/א (b (c))/ב)",
+  quotedPathAfter: "<!-- rates -->\n[Guide](entry:Help '26/א (b (c))/ג)",
   // Right-to-left cells, a spaced entry path, an uppercase scheme and a literal code.
   sourceTable:
     "| אבג | דהו |\n|---|---|\n| [Guide](entry:Help א/ב) | HTTPS://example.org/[U+200E] \\| |",

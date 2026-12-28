@@ -54,6 +54,19 @@ export const HiddenInEmphasis: Story = {
   },
 };
 
+export const UppercaseAddressInTable: Story = {
+  args: {
+    variant: "review",
+    markdown:
+      "| Page | Flags |\n|---|---|\n| HTTPS://example.org/א/[U+200E] | a \\| b |",
+  },
+  play: async ({ canvasElement }) => {
+    await expect(
+      canvasElement.querySelector('td bdi[dir="ltr"]')?.textContent,
+    ).toBe("HTTPS://example.org/א/\\[U+200E");
+  },
+};
+
 export const CompactPreview = {
   args: { variant: "compact" },
 } satisfies Story;
