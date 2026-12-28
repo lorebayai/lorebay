@@ -64,7 +64,7 @@ pub use rounds::{add_round, read_round};
 pub(super) use spend::{AMOUNT_PRECISION, SPEND_REPORT_COVERAGE};
 pub use spend::{RecordedSpendReport, SpendInput, add_spend_report, read_spend_report};
 pub(in crate::domain) use spend::{SpendSource, record_task_spend};
-pub(super) use spend_words::amount as spend_amount;
+pub use spend_words::amount as spend_amount;
 pub use verifying::join_goal;
 pub(super) use words::{
     goal_achieved_reason, goal_dropped_reason, goal_returned_reason, plan_dropped_reason,

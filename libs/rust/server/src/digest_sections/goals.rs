@@ -1,5 +1,6 @@
 use lorebay_core::{
     ACTIVITY_SURFACE, GoalDigestRow, GoalDigestSpace, read_goal_changes_in, space_address,
+    spend_amount,
 };
 use lorebay_messages::{Message, TimeStyle, Value, message};
 use lorebay_notifications::DigestSpace;
@@ -189,11 +190,7 @@ fn update_line(goal: &GoalDigestRow, ask: &DigestAsk, limit: usize) -> Message {
 fn reported_amount(amount: f64, unit: &str) -> String {
     let amount = format!("{amount:.2}");
     let amount = amount.trim_end_matches('0').trim_end_matches('.');
-    if unit.eq_ignore_ascii_case("usd") {
-        format!("${amount}")
-    } else {
-        format!("{amount} {unit}")
-    }
+    spend_amount(amount, unit)
 }
 
 fn activity_counts(goal: &GoalDigestRow, recent: bool) -> Vec<Value> {
