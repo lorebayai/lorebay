@@ -37,8 +37,6 @@ Follow these playbook fragments:
   on it, take `main`'s. After a merge,
   `.github/workflows/stamp-skill-plugin.yml` runs
   `bash .moon/check-skill-plugin.sh --stamp` on `main` and pushes the result.
-  A release tag goes on the stamp commit or later; the release gate runs
-  `--check-version`.
 - Every skill sits under `skills/`: `agy` names one by its path from there, so
   a skill outside it gets `..` in its command.
 - Plugin files stay out of `skills/lorebay/`.
