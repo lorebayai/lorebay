@@ -2640,6 +2640,9 @@ fn hand_off_outcome(
         let mut result_ids = vec![sign_in_id, require_stored_id(&agent.id)?];
         if let Some(admission) = answer.admission.as_ref() {
             result_ids.push(require_stored_id(&admission.space_id)?);
+        } else if answer.join.is_some() {
+            // Distinguish org-join outcomes (which have no space admission) from sign-in links.
+            result_ids.push(Uuid::nil());
         }
         (201, result_ids)
     };
@@ -2729,70 +2732,46 @@ async fn replay_hand_off(
         write.finish_without_record();
         return Ok((sign_in_id, JoinAttempt::Answer(Box::new(canceled_join()))));
     }
-    if let [sign_in_id, agent_id] = recorded.result_ids.as_slice() {
-        let attempt =
-            replay_space_less_hand_off(write, person, fresh_role, (*sign_in_id, *agent_id)).await?;
-        return Ok((*sign_in_id, attempt));
-    }
-    let [sign_in_id, agent_id, space_id] = recorded.result_ids.as_slice() else {
-        return Err(NamedAgentError::NotFound.into());
+    let (sign_in_id, agent_id, target) = match recorded.result_ids.as_slice() {
+        [sign_in_id, agent_id] => (*sign_in_id, *agent_id, ReplayHandOffTarget::SignInLink),
+        [sign_in_id, agent_id, space_id] if space_id.is_nil() => {
+            (*sign_in_id, *agent_id, ReplayHandOffTarget::OrgJoin)
+        }
+        [sign_in_id, agent_id, space_id] => (
+            *sign_in_id,
+            *agent_id,
+            ReplayHandOffTarget::SpaceJoin(*space_id),
+        ),
+        _ => return Err(NamedAgentError::NotFound.into()),
     };
-    let attempt = replay_hand_off_connect(
+    let attempt = replay_approved_hand_off(
         write,
         settings,
         person,
         fresh_role,
-        (*sign_in_id, *agent_id, *space_id),
+        (sign_in_id, agent_id, target),
     )
     .await?;
-    Ok((*sign_in_id, attempt))
+    Ok((sign_in_id, attempt))
 }
 
 fn canceled_join() -> NamedJoin {
     NamedJoin::builder().outcome("canceled").build()
 }
 
-async fn replay_space_less_hand_off(
-    write: &mut Write<'_>,
-    person: &PersonCaller,
-    fresh_role: Option<lorebay_core::OrgRole>,
-    (sign_in_id, agent_id): (Uuid, Uuid),
-) -> Result<JoinAttempt, HandOffDecisionError> {
-    let tenant = require_stored_id(&person.tenant_id).map_err(NamedAgentError::from)?;
-    let named = AgentRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .by_ids(tenant, &[agent_id])
-        .await?
-        .into_iter()
-        .next()
-        .ok_or(NamedAgentError::NotFound)?;
-    let library_caller =
-        VerifiedCaller::Agent(hand_off_agent_caller(person, sign_in_id, fresh_role))
-            .library_caller();
-    let new_agent =
-        agent_counts_as_new(write.transaction(), &person.tenant_id, Some(&named)).await?;
-    let allowance = write
-        .begin_agent_sign_in_link_repeat(&library_caller, new_agent)
-        .await
-        .map_err(NamedAgentError::from)?;
-    write.finish_without_record();
-    if let Allowance::Refused(refusal) = allowance {
-        return Ok(JoinAttempt::Refused(refusal));
-    }
-    let join = NamedJoin::builder()
-        .outcome("done")
-        .agent(Some(identity(&named)))
-        .build();
-    Ok(JoinAttempt::Answer(Box::new(join)))
+#[derive(Clone, Copy)]
+enum ReplayHandOffTarget {
+    OrgJoin,
+    SignInLink,
+    SpaceJoin(Uuid),
 }
 
-async fn replay_hand_off_connect(
+async fn replay_approved_hand_off(
     write: &mut Write<'_>,
     settings: &LibrarySettings,
     person: &PersonCaller,
     fresh_role: Option<lorebay_core::OrgRole>,
-    (sign_in_id, agent_id, space_id): (Uuid, Uuid, Uuid),
+    (sign_in_id, agent_id, target): (Uuid, Uuid, ReplayHandOffTarget),
 ) -> Result<JoinAttempt, HandOffDecisionError> {
     let tenant = require_stored_id(&person.tenant_id).map_err(NamedAgentError::from)?;
     let named = AgentRepository::builder()
@@ -2803,33 +2782,68 @@ async fn replay_hand_off_connect(
         .into_iter()
         .next()
         .ok_or(NamedAgentError::NotFound)?;
-    let library_caller =
-        VerifiedCaller::Agent(hand_off_agent_caller(person, sign_in_id, fresh_role))
-            .library_caller();
-    let new_agent =
-        agent_counts_as_new(write.transaction(), &person.tenant_id, Some(&named)).await?;
-    let allowance = write
-        .begin_agent_join_repeat(
-            &library_caller,
-            &space_id.to_string(),
-            &named.name,
-            new_agent,
-        )
-        .await
-        .map_err(NamedAgentError::from)?;
+    let allowance =
+        replay_hand_off_allowance(write, person, fresh_role, (sign_in_id, &named, target)).await?;
     write.finish_without_record();
     if let Allowance::Refused(refusal) = allowance {
         return Ok(JoinAttempt::Refused(refusal));
     }
-    let join = read_admitted_join(
-        write.transaction(),
-        settings,
-        &person.tenant_id,
-        &named,
-        space_id,
-    )
-    .await?;
+    let join = match target {
+        ReplayHandOffTarget::SignInLink => NamedJoin::builder()
+            .outcome("done")
+            .agent(Some(identity(&named)))
+            .build(),
+        ReplayHandOffTarget::OrgJoin => {
+            read_org_join(write.transaction(), settings, &person.tenant_id, &named).await?
+        }
+        ReplayHandOffTarget::SpaceJoin(space_id) => {
+            read_admitted_join(
+                write.transaction(),
+                settings,
+                &person.tenant_id,
+                &named,
+                space_id,
+            )
+            .await?
+        }
+    };
     Ok(JoinAttempt::Answer(Box::new(join)))
+}
+
+async fn replay_hand_off_allowance(
+    write: &mut Write<'_>,
+    person: &PersonCaller,
+    fresh_role: Option<lorebay_core::OrgRole>,
+    (sign_in_id, named, target): (Uuid, &agent::Model, ReplayHandOffTarget),
+) -> Result<Allowance, HandOffDecisionError> {
+    let library_caller =
+        VerifiedCaller::Agent(hand_off_agent_caller(person, sign_in_id, fresh_role))
+            .library_caller();
+    let new_agent =
+        agent_counts_as_new(write.transaction(), &person.tenant_id, Some(named)).await?;
+    match target {
+        ReplayHandOffTarget::SignInLink => {
+            write
+                .begin_agent_sign_in_link_repeat(&library_caller, new_agent)
+                .await
+        }
+        ReplayHandOffTarget::OrgJoin => {
+            write
+                .begin_org_join_repeat(&library_caller, new_agent)
+                .await
+        }
+        ReplayHandOffTarget::SpaceJoin(space_id) => {
+            write
+                .begin_agent_join_repeat(
+                    &library_caller,
+                    &space_id.to_string(),
+                    &named.name,
+                    new_agent,
+                )
+                .await
+        }
+    }
+    .map_err(|error| NamedAgentError::from(error).into())
 }
 
 pub(crate) async fn carried_agents(
@@ -3464,6 +3478,19 @@ async fn admitted_join(
         .build())
 }
 
+async fn read_org_join(
+    transaction: &DatabaseTransaction,
+    settings: &LibrarySettings,
+    tenant_id: &str,
+    named: &agent::Model,
+) -> Result<NamedJoin, NamedAgentError> {
+    let admission =
+        lorebay_core::read_org_admission(transaction, settings, tenant_id, &identity(named))
+            .await?
+            .ok_or(NamedAgentError::NotFound)?;
+    Ok(org_join_answer(named, admission))
+}
+
 async fn replay_admission(
     transaction: &DatabaseTransaction,
     settings: &LibrarySettings,
@@ -3489,15 +3516,7 @@ async fn replay_admission(
     let join = if let Some(space) = space {
         read_admitted_join(transaction, settings, &caller.tenant_id, named, space).await?
     } else {
-        let admission = lorebay_core::read_org_admission(
-            transaction,
-            settings,
-            &caller.tenant_id,
-            &identity(named),
-        )
-        .await?
-        .ok_or(NamedAgentError::NotFound)?;
-        org_join_answer(named, admission)
+        read_org_join(transaction, settings, &caller.tenant_id, named).await?
     };
     Ok(JoinAttempt::Answer(Box::new(join)))
 }

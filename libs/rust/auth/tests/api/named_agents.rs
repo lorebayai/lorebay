@@ -9743,6 +9743,70 @@ async fn org_join_second_agent_needs_consent_and_admits_without_space() -> Resul
 }
 
 #[tokio::test]
+async fn org_join_second_agent_hand_off_replay_keeps_pending_admission() -> Result<()> {
+    with_database(async |db| {
+        let (harness, mut auth, _) = agent_org(db, &["alice", "bob"]).await?;
+        let browser = create_browser_session(&auth, "alice").await?;
+        let bob = create_browser_session(&auth, "bob").await?;
+        let host = verified(&auth, token(&bob)?).await?.library_caller();
+        let bearer = token(&browser)?;
+        let tool = connection(&auth, bearer, "Workbench").await?;
+        let caller = agent_caller(&auth, token(&tool)?).await?;
+        let first_org = lorebay_auth::JoinOrgInput::builder()
+            .name(Some("Harbor".into()))
+            .build();
+        lorebay_auth::join_org(&auth, &caller, first_org, None).await?;
+        auth.library =
+            join_hold_state(&harness, &host.person_id, None, "Waiting for verification.")?;
+        let input = lorebay_auth::JoinOrgInput::builder()
+            .name(Some("Lark".into()))
+            .new_agent(true)
+            .build();
+        let waiting = lorebay_auth::join_org(&auth, &caller, input, None).await?;
+        let (_, req, _) = read_hand_off(&auth, bearer, &serde_json::to_value(&waiting)?).await?;
+        let key = Uuid::now_v7().to_string();
+        let body = json!({"request": req, "decision": "connect", "name": "Lark", "posts": false});
+        let first = confirm_org_hand_off(&auth, bearer, &key, body.clone()).await?;
+        assert_eq!(first["join"]["outcome"], "waiting");
+        assert_eq!(first["join"]["join"], "pending");
+        let request_id = first["join"]["request_id"]
+            .as_str()
+            .context("request_id")?
+            .to_owned();
+        let replay = confirm_org_hand_off(&auth, bearer, &key, body.clone()).await?;
+        assert_eq!(replay["join"], first["join"]);
+        auth.library
+            .run_write(async |w| {
+                approve_request_in_namespace(w, &host, &request_id, RequestApproval::default())
+                    .await
+            })
+            .await?;
+        let settled = confirm_org_hand_off(&auth, bearer, &key, body).await?;
+        assert_eq!(settled["join"]["outcome"], "done");
+        assert_eq!(settled["join"]["join"], "joined");
+        assert!(settled["join"].get("request_id").is_none());
+        Ok(())
+    })
+    .await
+}
+
+async fn confirm_org_hand_off(
+    auth: &AuthState,
+    bearer: &str,
+    key: &str,
+    body: Value,
+) -> Result<Value> {
+    post_keyed_json(
+        auth,
+        "/namespaces/org-a/sign-ins",
+        body,
+        (bearer, key),
+        StatusCode::CREATED,
+    )
+    .await
+}
+
+#[tokio::test]
 async fn expired_hand_offs_are_removed() -> Result<()> {
     with_database(async |db| {
         let (harness, auth, _) = agent_org(db, &["alice"]).await?;
