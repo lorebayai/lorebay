@@ -294,6 +294,8 @@ export interface AppFrameProps {
     spaces: readonly { id: string; pinned: boolean }[],
   ) => void;
   onNavigate: (href: string) => void;
+  /** The page is a Host's, whose own links move without asking the frame. */
+  hostPage?: boolean;
   onSignOut: () => void;
   accountLinks?: {
     personal: Partial<FramePersonalLinks>;
@@ -457,6 +459,22 @@ function isPlainClick(event: MouseEvent) {
   );
 }
 
+/** The link a plain click follows to another page of this origin. */
+function clickedPageLink(event: MouseEvent) {
+  if (!isPlainClick(event) || !(event.target instanceof Element)) return;
+  const link = event.target.closest<HTMLAnchorElement>(
+    "a[href]:not([target]):not([download])",
+  );
+  const href = link?.getAttribute("href")?.trim();
+  if (!link || !href || href.startsWith("#")) return;
+  if (
+    link.origin !== link.ownerDocument.location.origin ||
+    (link.protocol !== "https:" && link.protocol !== "http:")
+  )
+    return;
+  return { link, href };
+}
+
 function emptySubscription() {
   return () => {};
 }
@@ -529,6 +547,7 @@ export function AppFrame({
   onLeaveSpace,
   onSpaceOrderChange,
   onNavigate,
+  hostPage,
   onSignOut,
   settingsNavigation,
   accountLinks,
@@ -1502,16 +1521,19 @@ export function AppFrame({
   }, []);
 
   function followShellLink(event: MouseEvent<HTMLDivElement>) {
-    if (!isPlainClick(event) || !(event.target instanceof Element)) return;
-    const link = event.target.closest<HTMLAnchorElement>(
-      "a[href]:not([target]):not([download])",
-    );
-    const href = link?.getAttribute("href")?.trim();
-    if (!link || !href || href.startsWith("#")) return;
-    if (!settingsNavigation && link.closest("main")) return;
+    const clicked = clickedPageLink(event);
+    if (!clicked || (!settingsNavigation && clicked.link.closest("main")))
+      return;
+    event.preventDefault();
+    onNavigate(clicked.href);
+  }
+
+  // Taken before the link moves: a move that names no namespace loads the whole app again.
+  function followHostLink(event: MouseEvent<HTMLDivElement>) {
+    const href = hostPage ? clickedPageLink(event)?.link.href : undefined;
     if (
-      link.origin !== link.ownerDocument.location.origin ||
-      (link.protocol !== "https:" && link.protocol !== "http:")
+      !href ||
+      namespacedHref(webBase, href, namespace.slug, pageRoutes) === href
     )
       return;
     event.preventDefault();
@@ -1523,6 +1545,7 @@ export function AppFrame({
       ref={frameRoot}
       className={taskRecordReader ? css.taskReader : undefined}
       onClick={followShellLink}
+      onClickCapture={followHostLink}
     >
       <AppShell
         className={[css.appShell, taskRecordReader && css.taskShell]

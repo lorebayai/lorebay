@@ -1007,6 +1007,26 @@ impl FileVisibility {
             .build()
             .latest_for_files(files)
             .await?;
+        Self::with_versions(tx, files, versions).await
+    }
+
+    pub(super) async fn load_for_search(
+        tx: &impl ConnectionTrait,
+        files: &[space_agent_file::Model],
+    ) -> Result<Self, DbErr> {
+        let versions = AgentFileVersionRepository::builder()
+            .connection(tx)
+            .build()
+            .latest_without_renditions(files)
+            .await?;
+        Self::with_versions(tx, files, versions).await
+    }
+
+    async fn with_versions(
+        tx: &impl ConnectionTrait,
+        files: &[space_agent_file::Model],
+        versions: HashMap<Uuid, space_agent_file_version::Model>,
+    ) -> Result<Self, DbErr> {
         let scopes = files
             .iter()
             .flat_map(|file| file_scopes(file.tenant_id, file))

@@ -193,7 +193,11 @@ export type AuthAnswer =
 /** A recovery's answer, which alone may end on the new password page. */
 export type RecoveryAnswer =
   | AuthAnswer
-  | { kind: "email_confirmed"; changes?: CookieChanges }
+  | {
+      kind: "email_confirmed";
+      otherAddressPending?: boolean;
+      changes?: CookieChanges;
+    }
   | { kind: "password_saved"; changes?: CookieChanges };
 
 /** The account's second step, its remaining backup codes and unmet namespace rules. */
@@ -279,6 +283,12 @@ export interface WebAuth {
    * - A refusal sentence never names a button and never says the address is confirmed.
    * - Every refusal other than `sign_up.password_unsaved` says why and what the person can do.
    * - `code`, `email`, `name` and `password` stay out of logs and errors, and the code and address out of access logs on `/auth/confirm` and `/sign-in`.
+   *
+   * For a hosted email change's `confirm_link`:
+   * - It answers `email_confirmed`, with `otherAddressPending` while the other address's link is still to be opened.
+   * - It signs nobody in, and neither writes nor clears the browser's session cookies.
+   * - An expired or used link answers `sign_in.failed`.
+   * - Once a confirmation may have been applied, it never throws.
    */
   recover(form: RecoveryForm): Promise<RecoveryAnswer>;
   /** Gives the reference a confirmed recovery link left in this session, or null without one. */

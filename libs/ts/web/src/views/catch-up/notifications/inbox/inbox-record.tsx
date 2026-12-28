@@ -30,6 +30,7 @@ import { ActivityDetail } from "./all";
 import { isOpenRequest, type Activity } from "./activity";
 import { FailedWrites } from "./failed-writes";
 import {
+  isTakenBack,
   requestWords,
   taskVerdict,
   verbLabel,
@@ -57,7 +58,7 @@ export function receiptOf(
   const { receipt, minutes, id } = item;
   if (!receipt || view.heldPicks[id]) return undefined;
   const when = view.readTime(minutes).label;
-  if (view.takenBack === id)
+  if (isTakenBack(view.takenBack, id))
     return {
       words: t("web.catchUp.inbox.takenBack"),
       when,
