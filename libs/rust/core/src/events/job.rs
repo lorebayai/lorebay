@@ -27,8 +27,8 @@ use super::log::{MAX_EVENT_SCOPES, events_by_id};
 use super::parked::{ParkedPass, Parking, park, process_parked, record_parking};
 use super::positions::{Progress, Taken, advance, holds_position, publish_position, take};
 use super::{
-    APPLY_FAILED, Applied, BATCH_SIZE, ChangeConsumer, Event, EventError, EventWake,
-    HandlerFailure, LogHandler, UNSUPPORTED_VERSION, event_scopes, head_position, read_events,
+    APPLY_FAILED, Applied, ChangeConsumer, Event, EventError, EventWake, HandlerFailure,
+    LogHandler, UNSUPPORTED_VERSION, event_scopes, head_position, read_events,
 };
 
 /// Takes a log consumer under its lease, recovers publication and parked events, then advances the log.
@@ -148,7 +148,7 @@ fn delay_after(timed_out: &AtomicBool, poll: Duration) -> Duration {
 }
 
 pub(super) struct ConsumerRun<'a> {
-    settings: crate::Settings,
+    pub(super) settings: crate::Settings,
     pub context: &'a JobContext,
     pub handler: &'a dyn LogHandler,
     clock: &'a dyn Clock,
@@ -240,7 +240,11 @@ impl ConsumerRun<'_> {
             while after < taken.applied.position && !self.context.is_stopping() {
                 let mut page = self
                     .context
-                    .step(read_events(database.connection(), after, BATCH_SIZE))
+                    .step(read_events(
+                        database.connection(),
+                        after,
+                        self.settings.events_batch,
+                    ))
                     .await?;
                 page.retain(|event| event.position <= taken.applied.position);
                 after = page
@@ -352,7 +356,7 @@ impl ConsumerRun<'_> {
         let limit = if taken.applied.fan_out.is_some() {
             1
         } else {
-            BATCH_SIZE
+            self.settings.events_batch
         };
         let events = self
             .context

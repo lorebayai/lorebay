@@ -2349,7 +2349,6 @@ async fn purge_file_scope(
     let function = lorebay_core::file_purge_functions(
         entitlements.clone(),
         store.fixture.state.events().clone(),
-        &lorebay_core::Settings::default(),
     )
     .into_iter()
     .find(|function| function.scope_kind() == scope.kind && function.cause() == cause)
@@ -2361,6 +2360,7 @@ async fn purge_file_scope(
             .purge(
                 &tx,
                 &PurgeRequest {
+                    step_rows: 250,
                     scope,
                     from: cursor.as_deref(),
                     to: None,

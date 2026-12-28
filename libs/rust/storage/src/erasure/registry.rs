@@ -24,6 +24,8 @@ pub struct KeyRange {
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct PurgeRequest<'a> {
+    /// From `capacity.advanced.batches.purge_step`.
+    pub step_rows: u64,
     pub scope: &'a Scope,
     pub from: Option<&'a str>,
     pub to: Option<&'a str>,
@@ -32,6 +34,13 @@ pub struct PurgeRequest<'a> {
     /// This function's own entry in `erasure_entries.parts`, if present.
     #[builder(default = None)]
     pub part: Option<&'a Value>,
+}
+
+impl PurgeRequest<'_> {
+    /// Row ceiling for space purges, bounded by the purge transaction contract.
+    pub fn row_ceiling(&self) -> u64 {
+        self.step_rows.saturating_mul(4).min(1_000)
+    }
 }
 
 /// A step that isn't done returns a `last_key` past `from`; otherwise the row waits for the next round.
