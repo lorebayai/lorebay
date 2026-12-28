@@ -755,10 +755,7 @@ async fn owner_terms_edit_makes_changes_stale() {
             .run_write(async |w| withdraw_person_request(w, &f.agent, target, None).await)
             .await
             .unwrap_err();
-        assert_eq!(
-            refused.problem().unwrap().code.code,
-            "request.already_stale"
-        );
+        assert_eq!(refused.code(), "request.already_stale");
         let arrivals = deliver_ordinary_arrivals(&f.state, &f.agent).await.unwrap();
         assert!(arrivals.items.iter().any(|a| {
             a.words
