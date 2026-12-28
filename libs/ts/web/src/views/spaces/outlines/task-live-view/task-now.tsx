@@ -125,6 +125,9 @@ export function TaskNow({
   );
   const anchor = chapter.records[0];
   const stopped = isStopped(scene) || scene.status === "Quiet";
+  const canSuggest =
+    scene.canSuggest &&
+    (scene.status === "Working" || scene.status === "Quiet");
   return (
     <NowChapterCard
       title={chapter.title}
@@ -214,7 +217,7 @@ export function TaskNow({
           <p>{scene.verdictReason}</p>
         </div>
       )}
-      {suggest && scene.status === "Working" && scene.canSuggest && anchor && (
+      {suggest && canSuggest && anchor && (
         <Button
           className={css.suggest}
           variant="ghost"
