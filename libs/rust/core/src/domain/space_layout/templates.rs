@@ -1,7 +1,9 @@
 use lorebay_types::{Released, Surface};
 
 use super::LayoutWidget;
-use crate::{FEED_SURFACE, FIGURES_SURFACE, HomeFilters, RETURNED_FAILED_SURFACE};
+use crate::{
+    FEED_SURFACE, FIGURES_SURFACE, HomeFilters, RETURNED_FAILED_SURFACE, SEEN_STATE_SURFACE,
+};
 
 const FILES_PAGE_SURFACE: Surface = Surface("files_page");
 
@@ -83,7 +85,34 @@ fn operations_widgets(released: &Released) -> Vec<(&'static str, &'static str)> 
             out.push(("latest_results", "s"));
         } else if feed && !feed_used {
             out.push(("feed", "s"));
+        } else {
+            out.push(("deadlines", "s"));
         }
+    }
+    out
+}
+
+fn goal_push_widgets(released: &Released) -> Vec<(&'static str, &'static str)> {
+    let figures = released.contains(FIGURES_SURFACE);
+    let feed = released.contains(FEED_SURFACE);
+    let seen = released.contains(SEEN_STATE_SURFACE);
+    let files = released.contains(FILES_PAGE_SURFACE);
+    let mut out = vec![("goals", "l")];
+    if seen {
+        out.extend([("waiting_on_people", "m"), ("since_you_looked", "s")]);
+    } else {
+        out.push(("waiting_on_people", "l"));
+    }
+    out.push(("deadlines", "m"));
+    out.push(if figures {
+        ("agent_spend", "s")
+    } else if feed {
+        ("feed", "s")
+    } else {
+        ("at_work_now", "s")
+    });
+    if files {
+        out.push(("latest_results", "l"));
     }
     out
 }
@@ -91,20 +120,10 @@ fn operations_widgets(released: &Released) -> Vec<(&'static str, &'static str)> 
 /// A template's widgets in order for the released surfaces, without instance IDs; `None` for an unknown code.
 pub(super) fn widgets(code: &str, released: &Released) -> Option<Vec<LayoutWidget>> {
     let (_, widgets) = TEMPLATES.iter().find(|(key, _)| *key == code)?;
-    let pairs: Vec<(&str, &str)> = if code == "operations" {
-        operations_widgets(released)
-    } else {
-        let figures = released.contains(FIGURES_SURFACE);
-        let feed = released.contains(FEED_SURFACE);
-        widgets
-            .iter()
-            .filter_map(|&(kind, size)| {
-                if code == "goal_push" && kind == "agent_spend" && !figures {
-                    return feed.then_some(("feed", size));
-                }
-                Some((kind, size))
-            })
-            .collect()
+    let pairs: Vec<(&str, &str)> = match code {
+        "operations" => operations_widgets(released),
+        "goal_push" => goal_push_widgets(released),
+        _ => widgets.to_vec(),
     };
     Some(
         pairs

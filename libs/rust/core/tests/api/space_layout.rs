@@ -196,7 +196,8 @@ async fn change_space_template_goal_push_substitutes_feed_without_figures() {
         let layout = pick_template(&with_feed, &alice, "goal_push", 0).await;
         let no_feed = pick_template(&fixture.state, &alice, "goal_push", 1).await;
 
-        assert_eq!(drawn(&layout)[4], ("feed", "s"));
+        assert_eq!(drawn(&layout)[3], ("feed", "s"));
+        assert_eq!(drawn(&no_feed)[3], ("at_work_now", "s"));
         assert!(!drawn(&no_feed).iter().any(|(k, _)| *k == "feed"));
         assert!(!drawn(&no_feed).iter().any(|(k, _)| *k == "agent_spend"));
     })
@@ -229,7 +230,12 @@ async fn change_space_template_operations_keeps_rows_full_across_gates() {
         assert_eq!(drawn(&with_feed)[2], ("feed", "s"));
         assert_eq!(
             drawn(&resized),
-            [("at_work_now", "l"), ("goals", "l"), ("agent_spend", "m")]
+            [
+                ("at_work_now", "l"),
+                ("goals", "l"),
+                ("agent_spend", "m"),
+                ("deadlines", "s"),
+            ]
         );
         assert_eq!(
             drawn(&no_figures),
@@ -258,7 +264,12 @@ async fn restore_space_layout_matches_operations_template_for_released_gates() {
 
         assert_eq!(
             drawn(&restored),
-            [("at_work_now", "l"), ("goals", "l"), ("agent_spend", "m")]
+            [
+                ("at_work_now", "l"),
+                ("goals", "l"),
+                ("agent_spend", "m"),
+                ("deadlines", "s"),
+            ]
         );
         assert_eq!(restored.revision, 2);
     })
