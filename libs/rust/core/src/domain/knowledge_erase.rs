@@ -6,7 +6,8 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::knowledge::{
-    BatchTasks, SpaceWriteLock, lock_knowledge_space, lock_swept_entry, resolved_display_name,
+    BatchTasks, SpaceWriteLock, lock_knowledge_space, lock_swept_entry, readable_entry,
+    resolved_display_name,
 };
 use super::knowledge_erasure::KnowledgeErasure;
 use super::knowledge_rebase::{ProposalEnd, stale_open_proposals};
@@ -17,6 +18,7 @@ use crate::entity::{
 };
 use crate::messages;
 use crate::operation::object_refs;
+use crate::repository::KnowledgeRepository;
 use crate::{
     CallTarget, Caller, KnowledgeError, KnowledgeTarget, StoredReason, Write, WriteOperation,
 };
@@ -84,8 +86,7 @@ pub async fn erase_knowledge(
     let (space, id, role) =
         lock_knowledge_space(write, caller, space, SpaceWriteLock::SharePins).await?;
     require_erase_owner(&space, role)?;
-    let entry =
-        lock_swept_entry(write.transaction(), &id, &input.target, BatchTasks::Erase).await?;
+    let entry = lock_erase_entry(write, caller, &id, &input.target).await?;
     crate::open_space(write, space.id, crate::SpaceEntry::Target(role)).await?;
     confirm_erase(write.transaction(), &entry, &input).await?;
     write
@@ -100,8 +101,7 @@ pub(super) async fn erase_knowledge_locked(
     space: &str,
     input: EraseKnowledgeInput,
 ) -> Result<(), KnowledgeError> {
-    let entry =
-        lock_swept_entry(write.transaction(), space, &input.target, BatchTasks::Erase).await?;
+    let entry = lock_erase_entry(write, caller, space, &input.target).await?;
     confirm_erase(write.transaction(), &entry, &input).await?;
     erase_entry(write, caller, entry).await?;
     Ok(())
@@ -168,6 +168,25 @@ pub(super) async fn erase_preview(
             .count(tx)
             .await?,
     })
+}
+
+async fn lock_erase_entry(
+    write: &Write<'_>,
+    caller: &Caller,
+    space: &str,
+    target: &KnowledgeTarget,
+) -> Result<entry::Model, KnowledgeError> {
+    if target.path.is_none() {
+        return lock_swept_entry(write.transaction(), space, target, BatchTasks::Erase).await;
+    }
+    let repository = KnowledgeRepository::builder()
+        .connection(write.transaction())
+        .build();
+    let entry = readable_entry(&repository, &caller.tenant_id, space, target, caller)
+        .await?
+        .ok_or(KnowledgeError::NotFound)?;
+    let target = KnowledgeTarget::from_reference(entry.id.to_string())?;
+    lock_swept_entry(write.transaction(), space, &target, BatchTasks::Erase).await
 }
 
 async fn confirm_erase(

@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::helpers::{
-    by_key, create, knowledge_path, mark, read, seed, setup, without_health_fields,
+    by_key, change, create, knowledge_path, mark, read, seed, setup, without_health_fields,
 };
 use crate::helpers::{
     Server, assert_problem, authorize_for, call, create_space, list_page, login, namespace_path,
@@ -199,6 +199,38 @@ async fn erase_knowledge_replays_by_id_key_and_path_without_erasing_replacement(
         )
         .await;
     }
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn erase_knowledge_follows_old_path_and_replays_without_erasing_replacement() {
+    let (server, owner) = setup().await;
+    let old = by_key("old-note");
+    seed(&server, &owner, "old-note").await;
+    let moved = change(&server, &owner, &old, json!({"path":"new-note"})).await;
+    let path = format!("{old}/history");
+    let preview = assert_problem(
+        request(&server, &owner, Method::DELETE, &path, json!({})).await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    assert!(preview["preview"].to_string().contains("Versions: 2"));
+    assert_eq!(read(&server, &owner, &old).await["id"], moved["id"]);
+    let key = Uuid::now_v7().to_string();
+    let body = confirmed(moved["name"].as_str().unwrap());
+    let erased = send(&server, &owner, (Method::DELETE, &path, &key), body.clone()).await;
+    assert_eq!(
+        erased.status(),
+        StatusCode::OK,
+        "{}",
+        erased.text().await.unwrap()
+    );
+    assert_missing(&server, &owner, &by_key(moved["key"].as_str().unwrap())).await;
+    let replacement = seed(&server, &owner, "old-note").await;
+    let replay = send(&server, &owner, (Method::DELETE, &path, &key), body).await;
+    assert_eq!(replay.status(), StatusCode::OK);
+    assert_eq!(read(&server, &owner, &old).await["id"], replacement["id"]);
     server.stop().await;
 }
 
