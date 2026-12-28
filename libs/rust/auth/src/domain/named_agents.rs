@@ -15,7 +15,7 @@ use lorebay_core::{
     agent_rename_space, and_list, create_space_for_agent_in, deliver_join_session,
     host_reason_values, is_admitted_agent, namespace_name, own_space_named,
     read_departure_notice_in, read_space, rename_agent_memberships, reserve_link_token,
-    space_address, space_for_join, valid_link_token,
+    space_address, space_for_join, tool_base_name, valid_link_token,
 };
 use lorebay_http::{
     Claim, FreshRun, IdempotencyCaller, IdempotencyError, IdempotencyKey, KeyedWrite,
@@ -41,7 +41,7 @@ use super::account_deletion::refuse_deleted_account;
 use super::agent_ending::{AgentEnding, agent_disconnected_sentence, person_name};
 use super::agent_names::{check_new_agent_name, choose_default_agent_name, refused_name_text};
 use super::agent_session_start::discover_agent_caller;
-use super::agents::{holds_current_refresh, is_unattended_run, is_waiting_run, tool_base_name};
+use super::agents::{holds_current_refresh, is_unattended_run, is_waiting_run};
 use super::authorization::{AuthorizationDecision, validate_agent_name};
 use super::caller::VerifiedCaller;
 use super::personal_context::is_personal_tool;
