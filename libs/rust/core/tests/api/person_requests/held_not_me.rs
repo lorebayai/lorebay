@@ -201,7 +201,9 @@ async fn assert_expired_answer_in_feed(fixture: &Fixture, relayed: &Relayed, rea
             .flat_map(|card| flat_lines(&card.lines))
             .any(|line| {
                 line.kind == "answer"
-                    && line.text.contains("Relayed words “Go East.” · taken back by")
+                    && line
+                        .text
+                        .contains("Relayed words “Go East.” · taken back by")
             })
     );
 }
