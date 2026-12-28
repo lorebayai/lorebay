@@ -60,7 +60,7 @@ export function useRestoreSpace(namespace: string) {
         // A replay can return a newer archive of the same space.
         if (result.value.state === "archived") settle();
         refresh();
-        return;
+        return result.value.state === "archived" ? undefined : result.value;
       }
       const unanswered =
         result.code === "unavailable" ||

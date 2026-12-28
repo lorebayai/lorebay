@@ -20,6 +20,8 @@ core-access-role-not-allowed-own-proposal = You proposed this, so an owner or ad
 core-access-role-not-allowed-own-proposal-agent = Your agent proposed this, so an owner or admin approves it
 core-caller-browser-only-request-click = Only a click in your browser approves { $request }: { $link }.
 core-caller-browser-only-request-click-refused = Only a click in your browser approves { $request }: { $link }. Nothing was approved.
+request-taken-back-click = { $person } took this answer back. Only { $person } can decide it now, in the browser at { $link }. Give { $person } the link; a yes in chat doesn't count.
+request-taken-back-click-no-page = { $person } took this answer back. Only { $person } can decide it now, in the browser. A yes in chat doesn't count.
 core-server-feature-unsupported-approval-page = Nothing was asked. A person approves only on the web, and this Lorebay server shows no page for it. Don't do it on a yes in chat. Tell { $person } that whoever runs this server has to turn on its web pages first.
 core-server-feature-unsupported-rule-step-up = Rule changes can't be approved here yet. You can still decline this one.
 core-offer-question = Will you take { $task }?
@@ -173,6 +175,8 @@ request-change-open-to-organization = Anyone in the organization can find this s
 request-change-private = Only its members and anyone with reach into every space can find this space.
 
 request-archive-prompt = Archive this space
+request-archive-label-effect = What happens
+request-archive-effect = Archiving makes this space read-only and removes it from the space switcher. An Owner can restore it. Restoring keeps canceled tasks canceled, withdrawn requests withdrawn, and agents disconnected.
 request-archive-label-agents = Agents to disconnect
 request-archive-label-tasks = Tasks to cancel
 request-archive-label-planned = Planned tasks to return

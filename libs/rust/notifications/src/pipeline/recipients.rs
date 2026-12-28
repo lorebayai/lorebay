@@ -4,7 +4,7 @@ use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use jiff::tz::TimeZone;
 use lorebay_auth::EMAIL_HAD_PREVIOUS_ADDRESS;
-use lorebay_core::{ActorKind, Event, FAN_OUT_PART, HandlerFailure};
+use lorebay_core::{ActorKind, Event, HandlerFailure};
 use lorebay_database::Database;
 use serde_json::Value;
 use uuid::Uuid;
@@ -41,7 +41,13 @@ pub(super) async fn prepare(
     let accounts_by_tenant = tenant_accounts(directory, &updates, events).await?;
     let profiles = profile_accounts(events, &accounts_by_tenant);
     let mut lookups = RecipientLookups::new(database, profiles.values().copied()).await?;
-    let mut by_event = prepare_updates(updates, registry, &mut lookups, &accounts_by_tenant)?;
+    let mut by_event = prepare_updates(
+        updates,
+        registry,
+        &mut lookups,
+        &accounts_by_tenant,
+        settings.emails.fan_out,
+    )?;
 
     let deleting = read_deleting(database, directory, lookups.accounts).await?;
     apply_namespaces(directory, &lookups.personal, &mut by_event, &deleting).await?;
@@ -78,10 +84,11 @@ fn prepare_updates(
     registry: &TypeRegistry,
     lookups: &mut RecipientLookups,
     accounts: &HashMap<Uuid, HashMap<Uuid, Uuid>>,
+    fan_out: usize,
 ) -> Result<HashMap<Uuid, PreparedUpdate>> {
     let mut by_event = HashMap::new();
     // Core reads continuations and parked replays on their own, with a fresh allowance.
-    let mut budget = FAN_OUT_PART;
+    let mut budget = fan_out;
     for (event, mut update) in updates {
         let recipients = event_recipients(event, registry, &update, accounts)?;
         // Core only stops the write on Part, which needs an advancing recipient cursor.

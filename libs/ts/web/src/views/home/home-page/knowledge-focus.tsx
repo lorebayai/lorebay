@@ -80,7 +80,6 @@ export function KnowledgeFocus({
       context={context}
       phone={phone}
       focusOnOpen
-      arrangeConfirmation
       ruleSnapshot={ruleSnapshot}
       onBack={onClose}
       onEntry={onEntry}

@@ -25,7 +25,7 @@ use super::control_operations::{
 use super::key::{KeyKind, format_key};
 use super::person_request_input::PersonRequestError;
 use super::person_request_list::{ApprovalWords, LeaveHandoffs};
-use super::request_ask::{ApprovalValue, invalid};
+use super::request_ask::{ApprovalValue, clean_control_words, invalid};
 use super::request_routing::lock_control_caller;
 use super::space_access::{
     AuthorizedSpace, READ_ROLES, SpaceAccessError, SpaceRole, WRITE_ROLES, check_space_membership,
@@ -190,9 +190,12 @@ pub(super) fn pending_leave_words(
     let Some(person) = data.people.get(&person_id) else {
         return Ok(None);
     };
-    let values = render_leave_values((space_id, space_name, person), &stored, data)?;
+    let mut values = render_leave_values((space_id, space_name, person), &stored, data)?;
+    let mut action = leave_prompt(space_name);
+    let mut sanitizer = TextSanitizer::new();
+    clean_control_words(&mut sanitizer, &mut action, &mut values, "the approval");
     Ok(Some(ApprovalWords {
-        action: leave_prompt(space_name),
+        action,
         values,
         meanwhile: row.meanwhile.clone(),
         leave_handoffs: leave_handoffs(row),
@@ -353,7 +356,15 @@ async fn approve_leave(
         }
         _ => None,
     };
-    let approved_values = leave_approval_values(&account, preview, named_requests.as_ref());
+    let mut approved_values = leave_approval_values(&account, preview, named_requests.as_ref());
+    let mut prompt = leave_prompt(&space_name);
+    let mut sanitizer = TextSanitizer::new();
+    clean_control_words(
+        &mut sanitizer,
+        &mut prompt,
+        &mut approved_values,
+        "the approval",
+    );
     let stored_row = PersonRequestRepository::builder()
         .connection(write.transaction())
         .build()
@@ -361,7 +372,7 @@ async fn approve_leave(
         .await?
         .ok_or(PersonRequestError::NotFound)?;
     let mut active = stored_row.into_active_model();
-    active.prompt = Set(Some(leave_prompt(&space_name)));
+    active.prompt = Set(Some(prompt));
     active.values = Set(Some(
         serde_json::to_value(approved_values).map_err(anyhow::Error::from)?,
     ));

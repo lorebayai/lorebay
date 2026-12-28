@@ -23,7 +23,7 @@ use crate::domain::session::{
 use crate::domain::stored::stored_time;
 use crate::domain::write::{PreparedWrite, finish_write};
 use crate::entity::{account, session};
-use crate::fresh_sign_in::{FreshProof, bind_challenge};
+use crate::fresh_sign_in::{AuthTimeProof, FreshProof, bind_challenge};
 use crate::inbound::{
     AccountEvent, AccountEventKind, AccountInbound, InboundError, OutsideAccount,
     append_account_event,
@@ -169,7 +169,7 @@ struct HostedSignIn<'a> {
     method: String,
     signed_in_at: DateTimeWithTimeZone,
     qualifying: Option<(String, DateTime<Utc>)>,
-    auth_time: Option<i64>,
+    auth_time: AuthTimeProof,
     fresh_challenge: Option<Secret<&'a str>>,
     recovery: Option<RecoveryProof>,
     languages: SignInLanguages,

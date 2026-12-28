@@ -10,6 +10,7 @@ pub(crate) async fn suggest_username(
     transaction: &DatabaseTransaction,
     username: Option<&str>,
     name: Option<&str>,
+    batch: u64,
 ) -> Result<TenantSlug, TenantError> {
     let base = [username, name]
         .into_iter()
@@ -26,7 +27,8 @@ pub(crate) async fn suggest_username(
             TenantSlug::try_from(format!("{stem}-2"))?
         }
     };
-    let availability = tenant_slug_availability(transaction, &slug, TenantKind::Personal).await?;
+    let availability =
+        tenant_slug_availability(transaction, &slug, TenantKind::Personal, batch).await?;
     if availability.available {
         return Ok(slug);
     }

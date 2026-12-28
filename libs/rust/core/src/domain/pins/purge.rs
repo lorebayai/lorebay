@@ -30,11 +30,10 @@ pub fn pin_purge_functions() -> Vec<Arc<dyn PurgeFunction>> {
         .collect()
 }
 
-const STEP_ROWS: usize = 250;
-
 pub(in crate::domain) async fn purge_file_version_pins(
     tx: &DatabaseTransaction,
     id: Uuid,
+    step_rows: u64,
 ) -> Result<bool, StorageError> {
     let Some(version) = AgentFileVersionRepository::builder()
         .connection(tx)
@@ -65,11 +64,11 @@ pub(in crate::domain) async fn purge_file_version_pins(
     }
     let pins = PinRepository(tx);
     let ids = pins
-        .ids_at_version(space, version.id, STEP_ROWS as u64 + 1)
+        .ids_at_version(space, version.id, step_rows + 1)
         .await
         .map_err(anyhow::Error::from)?;
     let processed = pins
-        .purge_matching(space, &ids[..ids.len().min(STEP_ROWS)])
+        .purge_matching(space, &ids[..ids.len().min(step_rows as usize)])
         .await
         .map_err(anyhow::Error::from)?;
     Ok(processed == ids.len())
@@ -143,11 +142,11 @@ impl PurgeFunction for PinPurge {
                     tx,
                     request.scope,
                     (request.from, request.to),
-                    STEP_ROWS as u64 + 1,
+                    request.step_rows + 1,
                 )
                 .await?;
             let count = rows.len();
-            rows.truncate(STEP_ROWS);
+            rows.truncate(request.step_rows as usize);
             let processed = if matches!(self.table, Table::Pins)
                 && !matches!(self.kind, ScopeKind::Tenant | ScopeKind::Space)
             {
