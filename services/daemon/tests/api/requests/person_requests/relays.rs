@@ -193,7 +193,7 @@ async fn answer_request_records_sams_answer_when_juno_relays_his_words() {
     assert_eq!(
         item["words"],
         format!(
-            "{} answered by alice in chat, relayed by Juno (Claude) at {clock}: 'Coast'",
+            "{} answered by alice in chat, relayed by Juno (Claude) at {clock} UTC: 'Coast'",
             question["key"].as_str().unwrap()
         )
     );

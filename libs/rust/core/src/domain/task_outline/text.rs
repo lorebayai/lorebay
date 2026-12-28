@@ -196,13 +196,18 @@ async fn serve_outline_text(
     read: &OutlineRead<'_>,
     query: &TextQuery,
 ) -> Result<TaskOutlineText, TaskError> {
+    let zone = read
+        .state
+        .reader_zone(read.handle.transaction(), read.caller)
+        .await?;
+    let zone_name = zone.iana_name().unwrap_or("UTC");
     let (rebuilt, rev) = match query.revision.as_deref() {
         Some(token) => {
-            let changes = open_and_read_changes(read, token).await?;
+            let changes = open_and_read_changes(read, token, zone_name).await?;
             let r = changes.revision.clone();
             (Some(changes), r)
         }
-        None => (None, issue_revision(read).await?),
+        None => (None, issue_revision(read, zone_name).await?),
     };
     let mut loaded = load_outline(read).await?;
     let mut task_state = loaded.header.summary.state;
@@ -222,6 +227,7 @@ async fn serve_outline_text(
     let agents = AgentForms {
         names: &loaded.agent_names,
         viewer: viewer_id.as_deref(),
+        zone: &zone,
     };
     let task_line = format_task_line(&loaded.header.summary, task_state, agents);
     let task_id = encode_task_id(read.task.random_id);
@@ -264,7 +270,7 @@ fn build_started_text(
         .chapters
         .iter()
         .all(|ch| ch.heading.state == TaskOutlineChapterState::Closed)
-        .then(|| format_end_line(&loaded.header.summary, read.task))
+        .then(|| format_end_line(&loaded.header.summary, read.task, agents))
         .flatten();
     let rendered = render_chapters(read, query, loaded, agents);
     let mut chapters: Vec<TaskOutlineTextChapter> = rendered
