@@ -7,8 +7,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
+use axum::body::{Body, to_bytes};
 use axum::extract::FromRequestParts;
-use axum::http::{Extensions, Method, Request, StatusCode};
+use axum::http::{Extensions, Method, Request, StatusCode, header};
 use axum::response::Response;
 use chrono::{TimeDelta, Utc};
 use futures_util::future::BoxFuture;
@@ -28,34 +29,36 @@ use lorebay_core::{
     WriteScope, WriteSubject, add_space_member, create_space_as_owner, get_goal, person_by_id,
     read_space, resolve_tenant, set_goal, tenants_by_id,
 };
-use lorebay_http::{ListenerKind, TargetNamespace};
+use lorebay_http::{ClientIp, ListenerKind, TargetNamespace};
 use lorebay_messages::Message;
 use lorebay_storage::{
     DeletionLate, ErasureCause, Location, ObjectKind, PurgeClass, Root, Scope, ScopeKind,
     covering_tombstones, reapply_journal,
 };
-use lorebay_types::{Parts, sha256_hex};
+use lorebay_types::{Clock, Parts, sha256_hex};
 use sea_orm::sea_query::{Alias, Cond, Expr, ExprTrait, LockType, Query};
 use sea_orm::{
     ConnectionTrait, DatabaseConnection, DatabaseExecutor, DatabaseTransaction, TransactionTrait,
 };
 use serde_json::{Value, json};
+use std::net::SocketAddr;
 use tokio::spawn;
+use tower::ServiceExt;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::helpers::{
     AuthHarness, OAUTH_REDIRECT, PKCE_VERIFIER, TestDatabase, agent_sign_in, approved_device_code,
-    assert_agent_ended, assert_cli_ended, assert_cli_ended_http, assert_commits, auth_request,
-    auth_request_with_headers, cli_sign_in, count_where, create_browser_session,
-    create_password_account, default_bases, delete_account_record, delete_tenant_record,
-    future_org_id, hold_row, join_agent_setup, password_sign_in, past_org_id, person_id_in,
-    probe_nowait, register_and_authorize, remove_person_record, resolve_agent, response_json,
-    token, token_sid, until, verify_token, wait_for_database_lock_waiters, wait_for_events,
-    with_database, with_database_fixture,
+    assert_agent_ended, assert_cli_ended, assert_cli_ended_http, assert_commits, auth_json,
+    auth_request, auth_request_with_headers, auth_router, cli_sign_in, count_where,
+    create_browser_session, create_password_account, default_bases, delete_account_record,
+    delete_tenant_record, future_org_id, hold_row, join_agent_setup, password_sign_in, past_org_id,
+    person_id_in, probe_nowait, register_and_authorize, remove_person_record, resolve_agent,
+    response_json, token, token_sid, until, verify_token, wait_for_database_lock_waiters,
+    wait_for_events, with_database, with_database_fixture,
 };
 use super::org_people::make_org;
-use super::tokens::refresh_oauth_response;
+use super::tokens::{refresh_oauth_response, run_cleanup};
 
 lorebay_testkit::identity_fixture!();
 
@@ -2576,6 +2579,224 @@ async fn delete_account_route_takes_a_fresh_sign_in_and_starts_once() -> Result<
         let replay = delete_account_with_key(&state, fresh_tok, &key).await?;
         let replay_body = response_json(replay, StatusCode::UNAUTHORIZED).await?;
         assert_eq!(replay_body["code"], "caller.account_deleted");
+        Ok(())
+    })
+    .await
+}
+
+async fn cli_deletion_harness(
+    db: &TestDatabase,
+    step_up: bool,
+) -> Result<(AuthHarness, AuthState)> {
+    let h = database_account_harness(db, None).await?;
+    create_password_account(h.store.as_ref(), "alice", "test-password").await?;
+    let org = make_org(&h, "alice", "org-a").await?;
+    h.state.org_tenant.set(org.tenant.id)?;
+    let state = if step_up {
+        h.with_step_up(&h.state)?
+    } else {
+        h.state.clone()
+    };
+    Ok((h, state))
+}
+
+async fn empty_delete_account(state: &AuthState, bearer: &str) -> Result<Response> {
+    let request = Request::builder()
+        .method(Method::DELETE)
+        .uri("/me/account")
+        .extension(ListenerKind::Public)
+        .extension(SocketAddr::from(([127, 0, 0, 1], 12345)))
+        .extension(ClientIp([127, 0, 0, 1].into()))
+        .header(header::AUTHORIZATION, format!("Bearer {bearer}"))
+        .body(Body::empty())?;
+    Ok(auth_router(state).oneshot(request).await?)
+}
+
+async fn fresh_alice_session(state: &AuthState, key: &str) -> Result<String> {
+    let sess = create_browser_session(state, "alice").await?;
+    let stale = delete_account_with_key(state, token(&sess)?, key).await?;
+    let stale_body = response_json(stale, StatusCode::FORBIDDEN).await?;
+    let challenge = stale_body["challenge"]
+        .as_str()
+        .context("fresh challenge")?;
+    let fresh = auth_request_with_headers(
+        state,
+        (Method::POST, "/me/sessions"),
+        json!({
+            "method": "password",
+            "login": "alice",
+            "password": "test-password",
+            "fresh_challenge": challenge,
+        }),
+        None,
+        &[(
+            "Lorebay-Device",
+            "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE",
+        )],
+    )
+    .await?;
+    let fresh_body = response_json(fresh, StatusCode::CREATED).await?;
+    Ok(fresh_body["access_token"]
+        .as_str()
+        .context("fresh token")?
+        .to_owned())
+}
+
+#[tokio::test]
+async fn cli_delete_account_hands_off_a_step_up_link() -> Result<()> {
+    with_database(async |db| {
+        let (_, state) = cli_deletion_harness(db, true).await?;
+        let cli = cli_sign_in(&state, "alice").await?;
+        let browser = create_browser_session(&state, "alice").await?;
+        let response = empty_delete_account(&state, token(&cli)?).await?;
+        assert_eq!(response.status(), StatusCode::ACCEPTED);
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+        let bytes = to_bytes(response.into_body(), 64 * 1024).await?;
+        let body: Value = serde_json::from_slice(&bytes)?;
+        assert_eq!(body["outcome"], "waiting");
+        let link = body["short_link"].as_str().context("short_link")?;
+        let prefix = format!("{}/u/", state.library.settings().web_base);
+        let tok = link.strip_prefix(&prefix).context("step-up link prefix")?;
+        let read = auth_json(
+            &state,
+            (Method::GET, &format!("/namespaces/org-a/links/{tok}")),
+            Value::Null,
+            Some(token(&cli)?),
+            StatusCode::OK,
+        )
+        .await?;
+        assert_eq!(read["kind"], "step_up_hand_off");
+        let preview = auth_json(
+            &state,
+            (Method::DELETE, "/me/account"),
+            json!({}),
+            Some(token(&browser)?),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        )
+        .await?;
+        assert!(preview["preview"].is_array());
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn cli_delete_account_refused_where_step_up_page_is_not_served() -> Result<()> {
+    with_database(async |db| {
+        let (h, state) = cli_deletion_harness(db, false).await?;
+        let cli = cli_sign_in(&state, "alice").await?;
+        let cli_tok = token(&cli)?;
+        let problem = auth_json(
+            &state,
+            (Method::DELETE, "/me/account"),
+            json!({}),
+            Some(cli_tok),
+            StatusCode::NOT_IMPLEMENTED,
+        )
+        .await?;
+        assert_eq!(problem["code"], "server.feature_unsupported");
+        assert_eq!(
+            problem["detail"],
+            "This Lorebay server doesn't serve the step-up page that deleting an account takes."
+        );
+        h.clock
+            .set(h.clock.now() + state.settings.step + Duration::from_secs(1));
+        assert_eq!(run_cleanup(&state).await?.hand_offs, 0);
+        auth_json(
+            &state,
+            (Method::GET, "/me/profile"),
+            Value::Null,
+            Some(cli_tok),
+            StatusCode::OK,
+        )
+        .await?;
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn agent_delete_account_refused_person_only() -> Result<()> {
+    with_database(async |db| {
+        let (h, state) = cli_deletion_harness(db, true).await?;
+        let browser = create_browser_session(&state, "alice").await?;
+        let browser_tok = token(&browser)?;
+        let (_, agent_toks) = agent_sign_in(&state, browser_tok, "Worker").await?;
+        let problem = auth_json(
+            &state,
+            (Method::DELETE, "/me/account"),
+            json!({}),
+            Some(token(&agent_toks)?),
+            StatusCode::FORBIDDEN,
+        )
+        .await?;
+        assert_eq!(problem["code"], "caller.person_only");
+        h.clock
+            .set(h.clock.now() + state.settings.step + Duration::from_secs(1));
+        assert_eq!(run_cleanup(&state).await?.hand_offs, 0);
+        let preview = auth_json(
+            &state,
+            (Method::DELETE, "/me/account"),
+            json!({}),
+            Some(browser_tok),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        )
+        .await?;
+        assert!(preview["preview"].is_array());
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn confirmed_deletion_refuses_the_cli_link_read() -> Result<()> {
+    with_database(async |db| {
+        let (h, state) = cli_deletion_harness(db, true).await?;
+        create_password_account(h.store.as_ref(), "bob", "test-password").await?;
+        let cli = cli_sign_in(&state, "alice").await?;
+        let cli_tok = token(&cli)?;
+        let handed = auth_json(
+            &state,
+            (Method::DELETE, "/me/account"),
+            json!({}),
+            Some(cli_tok),
+            StatusCode::ACCEPTED,
+        )
+        .await?;
+        let link_tok = handed["short_link"]
+            .as_str()
+            .and_then(|s| s.rsplit('/').next())
+            .context("link_tok")?;
+        let key = Uuid::now_v7().to_string();
+        let fresh_tok = fresh_alice_session(&state, &key).await?;
+        let started = delete_account_with_key(&state, &fresh_tok, &key).await?;
+        assert_eq!(
+            response_json(started, StatusCode::OK).await?["outcome"],
+            "done"
+        );
+        let denied = auth_json(
+            &state,
+            (Method::GET, &format!("/namespaces/org-a/links/{link_tok}")),
+            Value::Null,
+            Some(cli_tok),
+            StatusCode::UNAUTHORIZED,
+        )
+        .await?;
+        assert_eq!(denied["code"], "caller.account_deleted");
+        assert_eq!(denied["detail"], "This account was deleted.");
+        let bob = create_browser_session(&state, "bob").await?;
+        let bob_personal = h.personal_tenant("bob").await?;
+        auth_json(
+            &state,
+            (
+                Method::GET,
+                &format!("/namespaces/{}/links/{link_tok}", bob_personal.slug),
+            ),
+            Value::Null,
+            Some(token(&bob)?),
+            StatusCode::NOT_FOUND,
+        )
+        .await?;
         Ok(())
     })
     .await

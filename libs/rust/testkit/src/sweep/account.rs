@@ -71,6 +71,7 @@ pub async fn accounts(
     cli_step_boundaries(server, &fixture.alice.browser, &alice_cli, ledger).await?;
     server_account_boundary(server, ledger, &advertised, &carol_cli, &fixture.alice).await?;
     notification_settings(server, fixture, &alice_cli, ledger).await?;
+    account_delete_boundary(server, &fixture.bob.browser, &bob_cli, ledger).await?;
     cli_sessions(server, fixture, alice_cli, bob_cli, ledger).await
 }
 
@@ -749,19 +750,22 @@ async fn identities(
         "expected Idempotency-Key error, got {body}"
     );
     record(ledger, "PATCH", "/v1/me/password");
-    account_delete_boundary(server, &fixture.bob.browser, ledger).await?;
     Ok(())
 }
 
 async fn account_delete_boundary(
     server: &RunningServer,
     browser: &TokenHandle,
+    cli: &TokenHandle,
     ledger: &mut Ledger,
 ) -> Result<()> {
     let advertised = discovery(server).await?;
-    let released = advertised["surfaces"]
-        .as_array()
-        .is_some_and(|surfaces| surfaces.contains(&json!("account_deletion")));
+    let has = |surface: &str| {
+        advertised["surfaces"]
+            .as_array()
+            .is_some_and(|surfaces| surfaces.contains(&json!(surface)))
+    };
+    let released = has("account_deletion");
     let response = server
         .request(Method::DELETE, "/v1/me/account", Some(browser))
         .json(&json!({}))
@@ -786,6 +790,50 @@ async fn account_delete_boundary(
         )
         .await?;
     }
+    account_delete_cli_boundary(server, cli, has("web_api") && released).await?;
     record(ledger, "DELETE", "/v1/me/account");
+    Ok(())
+}
+
+async fn account_delete_cli_boundary(
+    server: &RunningServer,
+    cli: &TokenHandle,
+    released: bool,
+) -> Result<()> {
+    let response = server
+        .client
+        .delete(format!("{}/v1/me/account", server.public_api))
+        .header("Lorebay-Client-Address", "127.0.0.1")
+        .bearer_auth(&cli.bearer)
+        .send()
+        .await?;
+    if !released {
+        problem(
+            response,
+            StatusCode::NOT_IMPLEMENTED,
+            "server.feature_unsupported",
+        )
+        .await?;
+        return Ok(());
+    }
+    if response.status() == StatusCode::ACCEPTED {
+        let body: Value = response.json().await?;
+        ensure!(
+            body["outcome"] == "waiting" && body["short_link"].is_string(),
+            "expected waiting step-up hand-off, got {body}"
+        );
+        return Ok(());
+    }
+    let body = problem(
+        response,
+        StatusCode::NOT_IMPLEMENTED,
+        "server.feature_unsupported",
+    )
+    .await?;
+    ensure!(
+        body["detail"]
+            == "This Lorebay server doesn't serve the step-up page that deleting an account takes.",
+        "unexpected 501 detail for CLI delete: {body}"
+    );
     Ok(())
 }
