@@ -1,6 +1,6 @@
 use crate::domain::stored::stored_time;
 use sea_orm::prelude::DateTimeWithTimeZone;
-use sea_orm::sea_query::{Condition, Expr, ExprTrait, LockType};
+use sea_orm::sea_query::{Expr, ExprTrait, LockType};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, QueryFilter,
     QueryOrder, QuerySelect,
@@ -42,23 +42,21 @@ impl<C: ConnectionTrait> PersonalTokenRepository<'_, C> {
     }
 
     pub async fn owned(&self, owner: (Uuid, Uuid), target: &str) -> Result<Option<Model>, DbErr> {
-        let query = Entity::find()
-            .filter(Column::AccountId.eq(owner.0))
-            .filter(Column::TenantId.eq(owner.1));
-        let query = match super::super::domain::stored::stored_id(target) {
-            Some(id) => query.filter(
-                Condition::any()
-                    .add(Column::Id.eq(id))
-                    .add(Column::Name.eq(target)),
-            ),
-            None => query.filter(Column::Name.eq(target)),
-        };
-        let query = if self.connection.get_database_backend() == DbBackend::Postgres {
-            query.lock(LockType::NoKeyUpdate)
-        } else {
-            query
-        };
-        query.one(self.connection).await
+        if let Some(id) = super::super::domain::stored::stored_id(target) {
+            let query = Entity::find()
+                .filter(Column::AccountId.eq(owner.0))
+                .filter(Column::TenantId.eq(owner.1))
+                .filter(Column::Id.eq(id));
+            let query = if self.connection.get_database_backend() == DbBackend::Postgres {
+                query.lock(LockType::NoKeyUpdate)
+            } else {
+                query
+            };
+            if let Some(row) = query.one(self.connection).await? {
+                return Ok(Some(row));
+            }
+        }
+        self.by_name(owner, target).await
     }
 
     pub async fn insert(&self, model: ActiveModel) -> Result<Model, DbErr> {
