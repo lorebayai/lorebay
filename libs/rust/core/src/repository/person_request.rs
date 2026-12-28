@@ -6,8 +6,8 @@ use lorebay_database::cursor_timestamp;
 use lorebay_types::{KeysetPosition, SortKey};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{
-    Alias, Asterisk, CaseStatement, Expr, ExprTrait, Func, IntoColumnRef, IntoIden, LockBehavior,
-    LockType, Order, Query, SelectStatement, SimpleExpr, WindowStatement,
+    Alias, Asterisk, CaseStatement, Expr, ExprTrait, Func, IntoColumnRef, LockBehavior, LockType,
+    Order, Query, SelectStatement, SimpleExpr, WindowStatement,
 };
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
@@ -241,8 +241,6 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         samples: i64,
     ) -> Result<BTreeMap<Uuid, f64>, DbErr> {
         let wait = Alias::new("wait");
-        let rank = Alias::new("rank");
-        let count = Alias::new("count");
         let mut waits =
             resolved_wait_query(self.connection.get_database_backend(), since, wait.clone());
         waits
@@ -251,34 +249,7 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             .and_where(Column::SpaceId.is_in(spaces.iter().copied()))
             .and_where(Column::Kind.eq("question"))
             .and_where(Column::HostKind.is_null());
-        let ranked = Query::select()
-            .columns([wait.clone().into_iden(), Column::SpaceId.into_iden()])
-            .expr_window_as(
-                Func::cust(Alias::new("row_number")),
-                WindowStatement::partition_by(Column::SpaceId)
-                    .order_by(wait.clone(), Order::Asc)
-                    .take(),
-                rank.clone(),
-            )
-            .expr_window_as(
-                Expr::col(Asterisk).count(),
-                WindowStatement::partition_by(Column::SpaceId),
-                count.clone(),
-            )
-            .from_subquery(waits, Alias::new("waits"))
-            .to_owned();
-        let query = Query::select()
-            .column(Column::SpaceId)
-            .expr(Expr::col(wait).avg())
-            .from_subquery(ranked, Alias::new("ranked"))
-            .and_where(Expr::col(count.clone()).gte(samples))
-            .and_where(
-                Expr::col(rank.clone())
-                    .eq(Expr::col(count.clone()).add(1).div(2))
-                    .or(Expr::col(rank).eq(Expr::col(count).add(2).div(2))),
-            )
-            .group_by_col(Column::SpaceId)
-            .to_owned();
+        let query = median_wait(waits, samples, Some(Column::SpaceId));
         self.connection
             .query_all(&query)
             .await?
@@ -1204,45 +1175,55 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         min_samples: i64,
     ) -> Result<Option<f64>, DbErr> {
         let wait = Alias::new("wait");
-        let rank = Alias::new("rank");
-        let count = Alias::new("count");
         let waits = resolved_waits(
             self.connection.get_database_backend(),
             row,
             since,
             wait.clone(),
         );
-        let ranked = Query::select()
-            .column(wait.clone())
-            .expr_window_as(
-                Func::cust(Alias::new("row_number")),
-                WindowStatement::new()
-                    .order_by(wait.clone(), Order::Asc)
-                    .take(),
-                rank.clone(),
-            )
-            .expr_window_as(
-                Expr::col(Asterisk).count(),
-                WindowStatement::default(),
-                count.clone(),
-            )
-            .from_subquery(waits, Alias::new("waits"))
-            .to_owned();
-        let query = Query::select()
-            .expr_as(Expr::col(wait).avg(), Alias::new("median"))
-            .from_subquery(ranked, Alias::new("ranked"))
-            .and_where(Expr::col(count.clone()).gte(min_samples))
-            .and_where(
-                Expr::col(rank.clone())
-                    .eq(Expr::col(count.clone()).add(1).div(2))
-                    .or(Expr::col(rank).eq(Expr::col(count).add(2).div(2))),
-            )
-            .to_owned();
+        let query = median_wait(waits, min_samples, None);
         let Some(found) = self.connection.query_one(&query).await? else {
             return Ok(None);
         };
         found.try_get_by_index(0)
     }
+}
+
+fn median_wait(
+    waits: SelectStatement,
+    min_samples: i64,
+    partition: Option<Column>,
+) -> SelectStatement {
+    let wait = Alias::new("wait");
+    let rank = Alias::new("rank");
+    let count = Alias::new("count");
+    let mut window = partition.map_or_else(WindowStatement::default, WindowStatement::partition_by);
+    let count_window = window.clone();
+    let mut ranked = Query::select();
+    ranked
+        .column(wait.clone())
+        .expr_window_as(
+            Func::cust(Alias::new("row_number")),
+            window.order_by(wait.clone(), Order::Asc).take(),
+            rank.clone(),
+        )
+        .expr_window_as(Expr::col(Asterisk).count(), count_window, count.clone())
+        .from_subquery(waits, Alias::new("waits"));
+    let mut query = Query::select();
+    if let Some(column) = partition {
+        ranked.column(column);
+        query.column(column).group_by_col(column);
+    }
+    query
+        .expr_as(Expr::col(wait).avg(), Alias::new("median"))
+        .from_subquery(ranked, Alias::new("ranked"))
+        .and_where(Expr::col(count.clone()).gte(min_samples))
+        .and_where(
+            Expr::col(rank.clone())
+                .eq(Expr::col(count.clone()).add(1).div(2))
+                .or(Expr::col(rank).eq(Expr::col(count).add(2).div(2))),
+        )
+        .to_owned()
 }
 
 fn taken_offer_candidates((tenant, space, reader): (Uuid, Uuid, Uuid)) -> sea_orm::Select<Entity> {

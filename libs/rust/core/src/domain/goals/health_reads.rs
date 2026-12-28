@@ -167,9 +167,12 @@ fn ready_at(
     goal: &space_goal::Model,
     now: DateTime<Utc>,
 ) -> bool {
-    periods
+    let periods: Vec<_> = periods
         .iter()
-        .filter(|p| p.goal_id == goal.id && p.starts_at >= goal.active_since)
-        .min_by_key(|p| p.number)
+        .filter(|p| p.goal_id == goal.id)
+        .cloned()
+        .collect();
+    super::periods::active_periods(&periods, goal.active_since.to_utc())
+        .first()
         .is_some_and(|p| p.due_at <= now)
 }
