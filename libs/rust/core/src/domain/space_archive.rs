@@ -240,7 +240,8 @@ impl ControlOperation for ArchiveControl {
         row: &'a ControlRequest,
     ) -> BoxFuture<'a, Result<Option<ChangeReading>, PersonRequestError>> {
         async move {
-            let lines = archive_lines(write, row_space(row)?, approver.tenant_kind).await?;
+            let (space, kind) = (row_space(row)?, approver.tenant_kind);
+            let lines = archive_lines(write, space, kind, Some(row.id)).await?;
             let action = message!(messages, "request-archive-prompt").english();
             Ok(Some(
                 ChangeReading::builder().action(action).lines(lines).build(),
@@ -293,7 +294,7 @@ async fn resolve_archive(
 ) -> Result<ResolvedAsk, PersonRequestError> {
     let space = ask.space()?;
     let NoArguments {} = parse(ask.arguments)?;
-    let lines = archive_lines(write, space, ask.tenant_kind).await?;
+    let lines = archive_lines(write, space, ask.tenant_kind, None).await?;
     // Named by its target alone, so no stored or shown wording goes stale when the space is renamed.
     let prompt = message!(messages, "request-archive-prompt");
     Ok(ResolvedAsk::builder()
@@ -310,16 +311,19 @@ async fn archive_lines(
     write: &Write<'_>,
     space: Uuid,
     tenant_kind: TenantKind,
+    approval: Option<Uuid>,
 ) -> Result<Vec<ReadingLine>, PersonRequestError> {
-    let preview = SpaceDeparture::read(
+    let mut departure = SpaceDeparture::read(
         write.transaction(),
         space,
         write.state().settings().core.texts.reason,
     )
     .await
-    .map_err(anyhow::Error::from)?
-    .preview(write, space)
-    .await?;
+    .map_err(anyhow::Error::from)?;
+    if let Some(approval) = approval {
+        departure.leave_out(approval);
+    }
+    let preview = departure.preview(write, space).await?;
     let mut lines = [
         (
             message!(messages, "request-archive-label-agents"),

@@ -306,10 +306,12 @@ async fn approver(
 }
 
 fn changed(detail: Message, preview: impl IntoIterator<Item = String>) -> PersonRequestError {
-    PersonRequestError::LeavePreviewChanged {
-        detail,
-        preview: preview.into_iter().map(Message::verbatim).collect(),
-    }
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "The lines repeat the card's own words, which it shows as they are"
+    )]
+    let preview = preview.into_iter().map(Message::verbatim).collect();
+    PersonRequestError::LeavePreviewChanged { detail, preview }
 }
 
 // A digest keeps the mark short, however long a title or a list of keys is.

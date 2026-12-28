@@ -394,7 +394,7 @@ async fn preview_change(
                 write,
                 tenant,
                 &person_id,
-                (space_id, AgentMembershipEffect::Keep),
+                (space_id, AgentMembershipEffect::Keep, None),
                 now,
             )
             .await

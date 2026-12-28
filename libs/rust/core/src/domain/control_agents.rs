@@ -244,7 +244,7 @@ impl ControlOperation for RemoveAgent {
             )
             .await
             .map_err(agent_error)?;
-            let lines = agent_departure_reading(write, approver, &departure)
+            let lines = agent_departure_reading(write, approver, &departure, Some(row.id))
                 .await
                 .map_err(agent_error)?;
             Ok(Some(

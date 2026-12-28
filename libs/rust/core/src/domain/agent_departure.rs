@@ -243,17 +243,20 @@ pub async fn agent_departure_approval_values(
     approver: &Caller,
     input: &AgentDepartureInput,
 ) -> Result<Vec<crate::ApprovalValue>, AgentMembershipError> {
-    let lines = agent_departure_reading(write, approver, input).await?;
+    let lines = agent_departure_reading(write, approver, input, None).await?;
     Ok(lines.into_iter().map(|line| line.value).collect())
 }
 
 /// `agent_departure_approval_values`, with what approving each line agrees to.
+/// `approval` is the request being read, which its own lines leave out.
 pub async fn agent_departure_reading(
     write: &Write<'_>,
     approver: &Caller,
     input: &AgentDepartureInput,
+    approval: Option<Uuid>,
 ) -> Result<Vec<crate::ReadingLine>, AgentMembershipError> {
-    let effects = preview_agent_departure(write.transaction(), &approver.tenant_id, input).await?;
+    let tenant = &approver.tenant_id;
+    let effects = preview_departure(write.transaction(), tenant, input, approval).await?;
     let effects =
         readable_agent_departure_in(write.state(), write.transaction(), approver, effects).await?;
     let mut lines = vec![effects_line(&effects)];
@@ -439,15 +442,24 @@ pub async fn preview_agent_departure(
     tenant: &str,
     input: &AgentDepartureInput,
 ) -> Result<AgentDeparture, AgentMembershipError> {
-    let mut departure = departure_rows(transaction, tenant, input, usize::MAX)
-        .await?
-        .effective_counts(transaction)
-        .await?;
+    preview_departure(transaction, tenant, input, None).await
+}
+
+pub(super) async fn preview_departure(
+    transaction: &DatabaseTransaction,
+    tenant: &str,
+    input: &AgentDepartureInput,
+    approval: Option<Uuid>,
+) -> Result<AgentDeparture, AgentMembershipError> {
+    let mut rows = departure_rows(transaction, tenant, input, usize::MAX).await?;
+    rows.requests.retain(|row| Some(row.id) != approval);
+    let mut departure = rows.effective_counts(transaction).await?;
     if disconnects(input) {
         let asker = OutsideAsker::Agent(require_stored_id(&input.agent_id)?);
         let now = super::request_decide::live_database_now(transaction).await?;
         let outside = pending_outside_requests(transaction, tenant, asker, now).await?;
-        departure.requests += outside.len() as u64;
+        let others = outside.iter().filter(|row| Some(row.id) != approval);
+        departure.requests += others.count() as u64;
     }
     Ok(departure)
 }
@@ -1576,6 +1588,11 @@ impl SpaceDeparture {
             },
             holds,
         })
+    }
+
+    /// An approval read before it archives is answered by the click, not withdrawn by it.
+    pub fn leave_out(&mut self, approval: Uuid) {
+        self.rows.requests.retain(|row| row.id != approval);
     }
 
     pub async fn lock(
@@ -3081,7 +3098,7 @@ pub(crate) async fn preview_sponsored_agent_departures(
     write: &Write<'_>,
     tenant: &str,
     person: &str,
-    (space, membership): (Uuid, AgentMembershipEffect),
+    (space, membership, approval): (Uuid, AgentMembershipEffect, Option<Uuid>),
     now: DateTime<Utc>,
 ) -> Result<(Vec<crate::AgentRemovalPreview>, BTreeSet<Uuid>), AgentMembershipError> {
     let transaction = write.transaction();
@@ -3094,7 +3111,7 @@ pub(crate) async fn preview_sponsored_agent_departures(
         // An agent waiting to join isn't made a Viewer, and its join request stays open.
         members.retain(|row| row.state == "active");
     }
-    let rows = departure_rows_for(
+    let mut rows = departure_rows_for(
         transaction,
         tenant,
         &agents,
@@ -3102,6 +3119,7 @@ pub(crate) async fn preview_sponsored_agent_departures(
         write.state().settings().core.texts.reason,
     )
     .await?;
+    rows.requests.retain(|row| Some(row.id) != approval);
     let withdrawn = super::request_decide::effectively_pending_ids(
         write.state(),
         transaction,

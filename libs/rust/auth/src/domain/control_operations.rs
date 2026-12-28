@@ -235,7 +235,8 @@ impl ControlOperation for AgentOperation {
             let mut lines = vec![ReadingLine::stated("Target", entry.title)];
             if matches!(self.kind, ControlKind::Agent) {
                 let departure = self.departure(write, viewer, stored(request)?.id).await?;
-                let effects = agent_departure_reading(write, viewer, &departure).await;
+                let approval = Some(request.id);
+                let effects = agent_departure_reading(write, viewer, &departure, approval).await;
                 lines.extend(effects.map_err(membership_error)?);
             }
             Ok(Some(

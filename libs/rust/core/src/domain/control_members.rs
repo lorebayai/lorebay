@@ -11,7 +11,8 @@ use serde_json::Value;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::agent_departure::{lock_sponsor_work, preview_sponsored_agent_departures};
+use super::agent_departure::preview_departure;
+use super::agent_departure::{agent_work_reason, lock_sponsor_work};
 use super::agent_names::{
     agent_name, agent_names_by_space, agent_names_for_reader, qualified_agent_name,
     stored_agent_names,
@@ -31,7 +32,7 @@ use super::space_access::{
     AuthorizedSpace, READ_ROLES, SpaceAccessError, SpaceRole, WRITE_ROLES, check_space_membership,
 };
 use super::space_state::space_hold_at;
-use super::stored::{require_stored_id, stored_time};
+use super::stored::require_stored_id;
 use crate::entity::{member, space_goal, space_person, space_person_request};
 use crate::messages;
 use crate::repository::{
@@ -39,13 +40,13 @@ use crate::repository::{
     PersonalContextRepository,
 };
 use crate::{
-    AgentMemberTarget, AgentMembershipEffect, AgentRemovalPreview, CallTarget, Caller,
-    LeaveRecipients, MemberRemovalPreview, OperationAccess, OperationHandle, RemovalConfirmation,
-    ResolvedRecipients, SpaceMemberError, TextSanitizer, Write, WriteOperation,
-    active_sponsor_role, add_member, apply_leave_member, change_agent_role, change_member_role,
-    check_adder, check_agent_role_cap, eligible_addition, find_agent_member, keep_an_owner,
-    leave_preview, lock_and_validate_leave, may_change_role, removal_preview, remove_member,
-    resolve_leave_recipients,
+    AgentDepartureInput, AgentMemberTarget, AgentMembershipEffect, AgentRemovalPreview, CallTarget,
+    Caller, LeaveRecipients, MemberRemovalPreview, OperationAccess, OperationHandle,
+    RemovalConfirmation, ResolvedRecipients, SpaceMemberError, TextSanitizer, Write,
+    WriteOperation, active_sponsor_role, add_member, apply_leave_member, change_agent_role,
+    change_member_role, check_adder, check_agent_role_cap, eligible_addition, find_agent_member,
+    keep_an_owner, leave_preview, lock_and_validate_leave, may_change_role, removal_preview,
+    remove_member, resolve_leave_recipients,
 };
 
 /// A person's own departure from a space, asked for by their agent.
@@ -769,7 +770,8 @@ impl ControlOperation for MemberChange {
             let arguments = serde_json::to_value(&stored).map_err(anyhow::Error::from)?;
             self.target_rights(write, ask.approver, Some(&space), &arguments)
                 .await?;
-            let (prompt, lines) = self.words(write, &ask, (&person, &stored)).await?;
+            let asked = (&person, &stored, None);
+            let (prompt, lines) = self.words(write, &ask, asked).await?;
             let values = lines.into_iter().map(|line| line.value).collect::<Vec<_>>();
             let adds = matches!(self, Self::Add);
             // Adding someone already in the space asks the limits nothing, as the own call doesn't.
@@ -922,17 +924,17 @@ impl ControlOperation for MemberChange {
 }
 
 impl MemberChange {
-    /// The change as its Approval words it now.
+    /// The change as its Approval words it now; `approval` is that request once it exists.
     async fn words(
         self,
         write: &Write<'_>,
         ask: &ResolveAsk<'_>,
-        (person, stored): (&space_person::Model, &StoredMember),
+        (person, stored, approval): (&space_person::Model, &StoredMember, Option<Uuid>),
     ) -> Result<(String, Vec<ReadingLine>), PersonRequestError> {
         match self {
             Self::Add => Ok(addition_words(ask, person, stored.role()?)),
-            Self::Change => role_change_words(write, ask, (person, stored)).await,
-            Self::Remove => removal_words(write, ask, person).await,
+            Self::Change => role_change_words(write, ask, (person, stored, approval)).await,
+            Self::Remove => removal_words(write, ask, (person, approval)).await,
         }
     }
 
@@ -965,7 +967,8 @@ async fn member_reading(
         .approver(approver)
         .arguments(serde_json::Map::new())
         .build();
-    let (action, lines) = change.words(write, &ask, (&person, &stored)).await?;
+    let asked = (&person, &stored, Some(row.id));
+    let (action, lines) = change.words(write, &ask, asked).await?;
     Ok(Some(
         ChangeReading::builder().action(action).lines(lines).build(),
     ))
@@ -1165,7 +1168,7 @@ fn addition_words(
 async fn role_change_words(
     write: &Write<'_>,
     ask: &ResolveAsk<'_>,
-    (person, stored): (&space_person::Model, &StoredMember),
+    (person, stored, approval): (&space_person::Model, &StoredMember, Option<Uuid>),
 ) -> Result<(String, Vec<ReadingLine>), PersonRequestError> {
     let role = stored.role()?;
     let transaction = write.transaction();
@@ -1177,13 +1180,13 @@ async fn role_change_words(
                 .ok_or(SpaceMemberError::NotFound)?;
             let sponsor_role = active_sponsor_role(transaction, ask.space()?, person.id).await?;
             check_agent_role_cap(role, sponsor_role)?;
+            let agent_name = member.agent_name.as_deref().unwrap_or_default();
             let effects = if role == SpaceRole::Viewer && member.own_role != role.as_str() {
-                lowered_agent_lines(write, ask, (person.id, agent)).await?
+                vec![lowered_agent_line(write, ask, (agent, agent_name, approval)).await?]
             } else {
                 Vec::new()
             };
-            let agent = member.agent_name.as_deref().unwrap_or_default();
-            let name = qualified_agent_name(agent, Some(&person.name));
+            let name = qualified_agent_name(agent_name, Some(&person.name));
             let label = ReadingLine::stated("Agent", name.clone());
             (name, label, member.own_role, effects)
         }
@@ -1195,7 +1198,7 @@ async fn role_change_words(
             let lowers = role == SpaceRole::Viewer && member.own_role != role.as_str();
             let effects = if lowers {
                 let names = (person.name.clone(), ask.space_name.to_owned());
-                let membership = (AgentMembershipEffect::Keep, None);
+                let membership = (AgentMembershipEffect::Keep, None, approval);
                 let preview =
                     removal_preview(write, ask.approver, &member, names, membership).await?;
                 effect_lines(preview, "")
@@ -1214,24 +1217,35 @@ async fn role_change_words(
     Ok((prompt, lines))
 }
 
-/// What making an agent a Viewer takes from it in the space.
-async fn lowered_agent_lines(
+/// What making an agent a Viewer takes from it in the space, counted as `change_agent_role` ends it.
+async fn lowered_agent_line(
     write: &Write<'_>,
     ask: &ResolveAsk<'_>,
-    (person, agent): (Uuid, Uuid),
-) -> Result<Vec<ReadingLine>, PersonRequestError> {
-    let now = stored_time(write.now_millis()?)?.to_utc();
+    (agent, name, approval): (Uuid, &str, Option<Uuid>),
+) -> Result<ReadingLine, PersonRequestError> {
+    let limit = write.state().settings().core.texts.reason;
+    let input = AgentDepartureInput::builder()
+        .agent_id(agent.to_string())
+        .space_id(Some(ask.space()?.to_string()))
+        .cause("agent_role_changed")
+        .reason(agent_work_reason(name, Some(ask.space_name), limit))
+        .actor_id(Some(ask.approver.person_id.clone()))
+        .now(write.now_millis()?)
+        .membership(AgentMembershipEffect::Keep)
+        .build();
     let tenant = &ask.approver.tenant_id;
-    let kept = (ask.space()?, AgentMembershipEffect::Keep);
-    let (agents, _) =
-        preview_sponsored_agent_departures(write, tenant, &person.to_string(), kept, now)
-            .await
-            .map_err(anyhow::Error::from)?;
-    let agent = agent.to_string();
-    let lowered = agents
-        .into_iter()
-        .filter(|preview| preview.agent_id == agent);
-    Ok(lowered.map(|preview| agent_line(preview, "")).collect())
+    let effects = preview_departure(write.transaction(), tenant, &input, approval)
+        .await
+        .map_err(anyhow::Error::from)?;
+    let preview = AgentRemovalPreview {
+        agent_id: input.agent_id,
+        agent_name: name.to_owned(),
+        goals_released: effects.released_goals,
+        tasks_canceled: effects.working_tasks,
+        planned_tasks_returned: effects.planned_assignments,
+        requests_withdrawn: effects.requests,
+    };
+    Ok(agent_line(preview, ""))
 }
 
 /// Removing yourself is leaving, which a hold refuses though it lets a removal through.
@@ -1247,7 +1261,7 @@ async fn refuse_leaving_held(write: &Write<'_>, space: Uuid) -> Result<(), Perso
 async fn removal_words(
     write: &Write<'_>,
     ask: &ResolveAsk<'_>,
-    person: &space_person::Model,
+    (person, approval): (&space_person::Model, Option<Uuid>),
 ) -> Result<(String, Vec<ReadingLine>), PersonRequestError> {
     let transaction = write.transaction();
     let tenant = &ask.approver.tenant_id;
@@ -1259,7 +1273,7 @@ async fn removal_words(
         .then(|| require_stored_id(&ask.approver.person_id))
         .transpose()?;
     let names = (person.name.clone(), ask.space_name.to_owned());
-    let membership = (AgentMembershipEffect::Remove, lead);
+    let membership = (AgentMembershipEffect::Remove, lead, approval);
     let preview = removal_preview(write, ask.approver, &member, names, membership).await?;
     let lines = departure_reading(person, preview);
     let prompt = MemberChange::Remove.title((&person.name, ask.space_name), None);
@@ -1585,7 +1599,7 @@ fn effect_lines(preview: MemberRemovalPreview, agent_verb: &str) -> Vec<ReadingL
         let to = goal.recipient;
         let line = format!("{} passes to {} (@{}).", goal.title, to.name, to.username);
         // Who takes the Goal is agreed to; its title may be edited meanwhile.
-        let takes = [(format!("{} (@{})", to.name, to.username), 1)];
+        let takes = [(format!("{} {} (@{})", to.id, to.name, to.username), 1)];
         ReadingLine::counted(format!("Goal {}", goal.key), line, takes)
     });
     let agents = preview
@@ -1595,7 +1609,10 @@ fn effect_lines(preview: MemberRemovalPreview, agent_verb: &str) -> Vec<ReadingL
     let requests = preview.requests.into_iter().map(|group| {
         let to = group.recipient;
         let line = format!("{} pass to {} (@{}).", group.count, to.name, to.username);
-        let passing = [(format!("{} (@{})", to.name, to.username), group.count)];
+        let passing = [(
+            format!("{} {} (@{})", to.id, to.name, to.username),
+            group.count,
+        )];
         ReadingLine::counted("Open requests", line, passing)
     });
     goals.chain(agents).chain(requests).collect()
@@ -1615,7 +1632,8 @@ fn agent_line(agent: AgentRemovalPreview, verb: &str) -> ReadingLine {
         ("tasks", agent.tasks_canceled),
         ("planned", agent.planned_tasks_returned),
         ("requests", agent.requests_withdrawn),
-    ];
+    ]
+    .map(|(what, count)| (format!("{} {what}", agent.agent_id), count));
     let name = format!("Agent {}{verb}", agent.agent_name);
     ReadingLine::counted(name, effects, counts)
 }
