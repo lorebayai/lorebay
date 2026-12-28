@@ -241,9 +241,15 @@ if "app-server" in sys.argv:
                 print(json.dumps({{"method": "turn/completed", "params": completed}}), flush=True)
     raise SystemExit(0)
 if "--input-format" in sys.argv:
+    inventory_checks = 0
     for line in sys.stdin:
         req = json.loads(line)
         servers = [{{"name": "lorebay-acme", "status": "connected", "tools": [{{"name": "start_task"}}]}}]
+        if "--pending-unrelated" in sys.argv and req["request"]["subtype"] == "mcp_status":
+            servers.append({{"name": "unrelated", "status": "pending"}})
+            if inventory_checks == 0:
+                servers[0]["status"] = "pending"
+            inventory_checks += 1
         print(json.dumps({{"type": "control_response", "response": {{"subtype": "success",
             "request_id": req["request_id"], "response": {{"mcpServers": servers}}}}}}), flush=True)
     raise SystemExit(0)
@@ -393,6 +399,18 @@ def _run_seeded_attempt(scenario, directory, ev, home, data_dir, mcp_url, cli_fn
 
 
 class SkillHarnessIntegrationTest(unittest.TestCase):
+    def test_claude_inventory_waits_only_for_lorebay_servers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with _deployment(root, "claude", flags=["--pending-unrelated"]) as (config, _callers):
+                session = Harness(config["homes"]["claude"], root, 3, lambda text: text)
+                clock = types.SimpleNamespace(now=0)
+                clock.monotonic = lambda: clock.now
+                clock.sleep = lambda _: setattr(clock, "now", clock.now + 1)
+                with mock.patch("harness.time", clock):
+                    session.inventory()
+                self.assertEqual(session.tools, {"start_task"})
+
     def test_codex_app_session_cleans_up_child_and_lock_on_enter_failure(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

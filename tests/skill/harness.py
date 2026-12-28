@@ -207,10 +207,10 @@ class Harness:
                 app.request("initialize", {})
                 deadline = time.monotonic() + self.timeout
                 while time.monotonic() < deadline:
-                    servers = app.request("mcp_status", {})["mcpServers"]
+                    servers = [row for row in app.request("mcp_status", {})["mcpServers"]
+                               if row["name"].startswith("lorebay-")]
                     if not any(row["status"] == "pending" for row in servers):
-                        self.tools = {tool["name"] for row in servers if row["name"].startswith("lorebay-")
-                                      for tool in row.get("tools", [])}
+                        self.tools = {tool["name"] for row in servers for tool in row.get("tools", [])}
                         break
                     time.sleep(0.1)
         else:
