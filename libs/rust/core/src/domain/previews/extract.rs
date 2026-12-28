@@ -26,7 +26,7 @@ use super::super::time::now_millis;
 use super::dispatch::{AttemptFailure, until};
 use super::kinds::{PreviewFileKind, extension, file_kind, renderer_kind, rendition_name};
 use super::outage::Outage;
-use super::renditions::{MAX_JOB_ATTEMPTS, hand_back, is_current};
+use super::renditions::{hand_back, is_current};
 use super::rich::refusal;
 use crate::entity::{render_job, space_agent_file_version as version};
 use crate::repository::{AgentFileRepository, AgentFileVersionRepository, RenderJobRepository};
@@ -566,7 +566,7 @@ async fn release_or_finish_extract(
                 return Ok(false);
             }
             let now = database_now(tx).await?;
-            let finish_store = row.attempts >= MAX_JOB_ATTEMPTS;
+            let finish_store = row.attempts >= state.settings().core.preview_tries;
             if !finish_store {
                 if space_unreached {
                     let until = (now + state.settings().core.paces.extract_retry).fixed_offset();
@@ -602,7 +602,7 @@ async fn delete_extract_job(
                 ExtractFence::Attempt(attempt) => is_current(&row, attempt),
                 ExtractFence::Lapsed => {
                     row.state == super::RenditionState::Pending.as_str()
-                        && row.attempts >= MAX_JOB_ATTEMPTS
+                        && row.attempts >= state.settings().core.preview_tries
                         && row.claimed_until.is_some_and(|until| until < now)
                 }
             };

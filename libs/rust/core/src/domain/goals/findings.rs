@@ -1587,7 +1587,7 @@ async fn complete_goal_file_body(
         Ok(wording) => wording,
         Err(refusal) if goal_refusal_code(&refusal).is_some() => {
             if let Some(fence) = fence
-                && !check_extract_fence(write.transaction(), version.id, fence).await?
+                && !check_extract_fence(write, version.id, fence).await?
             {
                 return Err(AgentFileError::StoreEnded.into());
             }

@@ -44,7 +44,7 @@ use super::key::{ItemRef, KeyKind, format_key};
 use super::people::people_names;
 use super::pins::purge_file_version_pins;
 use super::previews::queue_rendition_bytes;
-use super::previews::{MAX_JOB_ATTEMPTS, pending_job, rendition_name};
+use super::previews::{pending_job, rendition_name};
 use super::request_decide::database_now;
 use super::space_access::{
     AuthorizedSpace, READ_ROLES, SpaceAccessError, SpaceRole, WRITE_ROLES, check_space,
@@ -73,9 +73,8 @@ use crate::repository::{
 use crate::{
     ActorChannel, AgentFileCompleted, AgentFileError, CallTarget, Caller, CallerError,
     Entitlements, EventLog, FileStreams, FileVersionState, LibraryState, NewAgentFile,
-    OperationHandle, PART_MIN_SIZE, PersonSignInLookup, STALE_PLAN_RERUNS, Settings, StorageOrigin,
-    TargetKind, TaskTarget, TenantError, UPLOADS_SURFACE, Write, WriteOperation,
-    lock_tenant_for_write, messages,
+    OperationHandle, PART_MIN_SIZE, PersonSignInLookup, StorageOrigin, TargetKind, TaskTarget,
+    TenantError, UPLOADS_SURFACE, Write, WriteOperation, lock_tenant_for_write, messages,
 };
 
 // Until publication, version erasure relies on the prepared text's bytes row.
@@ -778,10 +777,12 @@ async fn run_fenced_person_write(
     target: CallTarget<'_>,
     step: &FencedPersonStep<'_>,
 ) -> Result<FencedPersonOutcome, AgentFileError> {
+    let reruns = state.settings().core.write_tries;
     crate::retry_stale_plan(
+        reruns,
         || async {
             let mut current = caller.clone();
-            for attempt in 0..=STALE_PLAN_RERUNS {
+            for attempt in 0..=reruns {
                 let outcome = state
                     .run_write(async |write| {
                         let live = match begin_fenced_person_settlement(
@@ -799,7 +800,7 @@ async fn run_fenced_person_write(
                     .await;
                 match outcome {
                     Ok(completed) => return Ok(completed),
-                    Err(FencedStep::RefreshCaller(refreshed)) if attempt < STALE_PLAN_RERUNS => {
+                    Err(FencedStep::RefreshCaller(refreshed)) if attempt < reruns => {
                         current = refreshed;
                     }
                     Err(FencedStep::RefreshCaller(_)) => {
@@ -1301,10 +1302,11 @@ fn same_authority(left: &Caller, right: &Caller) -> bool {
 }
 
 pub(in crate::domain) async fn check_extract_fence(
-    tx: &DatabaseTransaction,
+    write: &Write<'_>,
     version_id: Uuid,
     fence: ExtractFence,
 ) -> Result<bool, AgentFileError> {
+    let tx = write.transaction();
     let jobs = RenderJobRepository::builder().connection(tx).build();
     let Some(job) = jobs
         .for_version(version_id)
@@ -1324,7 +1326,7 @@ pub(in crate::domain) async fn check_extract_fence(
         }
         ExtractFence::Lapsed => {
             locked.state == "pending"
-                && locked.attempts >= MAX_JOB_ATTEMPTS
+                && locked.attempts >= write.state().settings().core.preview_tries
                 && locked.claimed_until.is_some_and(|until| until < now)
         }
     })
@@ -1340,7 +1342,7 @@ async fn publish_prepared_file(
     let location = version_location(stored_key(&row)?)?.ok_or(AgentFileError::NotFound)?;
     lock_scope_for_publish(write.transaction(), &scope_chain(&row)?).await?;
     if let Some(fence) = fence
-        && !check_extract_fence(write.transaction(), row.id, fence).await?
+        && !check_extract_fence(write, row.id, fence).await?
     {
         return Err(AgentFileError::StoreEnded);
     }
@@ -1526,12 +1528,7 @@ pub fn file_location_owners() -> Vec<Arc<dyn LocationOwner>> {
 pub fn file_purge_functions(
     entitlements: Arc<dyn Entitlements>,
     events: EventLog,
-    settings: &Settings,
 ) -> Vec<Arc<dyn PurgeFunction>> {
-    let step_rows = u64::from(settings.file_purge_step_rows.get());
-    let deliverable_step_rows = u64::from(settings.purge_batch_rows.get())
-        .saturating_sub(step_rows)
-        .max(1);
     let mut functions: Vec<Arc<dyn PurgeFunction>> = [
         ScopeKind::Tenant,
         ScopeKind::Space,
@@ -1553,8 +1550,6 @@ pub fn file_purge_functions(
             Arc::new(FilePurge {
                 kind,
                 cause,
-                step_rows,
-                deliverable_step_rows,
                 entitlements: entitlements.clone(),
                 events: events.clone(),
             }) as Arc<dyn PurgeFunction>
@@ -1985,8 +1980,6 @@ struct FileLocations;
 struct FilePurge {
     kind: ScopeKind,
     cause: ErasureCause,
-    step_rows: u64,
-    deliverable_step_rows: u64,
     entitlements: Arc<dyn Entitlements>,
     events: EventLog,
 }
@@ -2095,19 +2088,15 @@ impl PurgeFunction for FilePurge {
         request: &'a PurgeRequest<'a>,
     ) -> BoxFuture<'a, Result<PurgeStep, StorageError>> {
         async move {
-            let mut keys = ranged_file_keys(
-                tx,
-                request.scope,
-                request.from,
-                request.to,
-                self.step_rows + 1,
-            )
-            .await?;
-            let more = keys.len() as u64 > self.step_rows;
-            keys.truncate(self.step_rows as usize);
+            let step_rows = request.step_rows.min(request.row_ceiling() * 3 / 4);
+            let mut keys =
+                ranged_file_keys(tx, request.scope, request.from, request.to, step_rows + 1)
+                    .await?;
+            let more = keys.len() as u64 > step_rows;
+            keys.truncate(step_rows as usize);
             let rule = FilePurgeRule {
                 cause: self.cause,
-                deliverable_step_rows: self.deliverable_step_rows,
+                deliverable_step_rows: request.row_ceiling() - step_rows,
             };
             let origins = purge_origins(tx, request.scope, self.cause, &keys).await?;
             let versions = keys
@@ -2117,7 +2106,7 @@ impl PurgeFunction for FilePurge {
             if versions > 0
                 && request.scope.kind == ScopeKind::Version
                 && self.cause != ErasureCause::Removal
-                && !purge_file_version_pins(tx, request.scope.id).await?
+                && !purge_file_version_pins(tx, request.scope.id, request.step_rows).await?
             {
                 return Ok(PurgeStep {
                     done: false,
@@ -3455,7 +3444,7 @@ async fn end_scan_refusal_body(
         return Ok((row, false));
     }
     if let Some(fence) = fence
-        && !check_extract_fence(write.transaction(), row.id, fence).await?
+        && !check_extract_fence(write, row.id, fence).await?
     {
         write.finish_without_record();
         return Ok((row, false));
@@ -4328,7 +4317,7 @@ pub(in crate::domain) async fn publish_goal_file(
     let location = version_location(stored_key(&row)?)?.ok_or(AgentFileError::NotFound)?;
     lock_scope_for_publish(write.transaction(), &scope_chain(&row)?).await?;
     if let Some(fence) = fence
-        && !check_extract_fence(write.transaction(), row.id, fence).await?
+        && !check_extract_fence(write, row.id, fence).await?
     {
         return Err(AgentFileError::StoreEnded);
     }

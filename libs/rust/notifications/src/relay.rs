@@ -60,7 +60,7 @@ impl RelayCopyJob {
         let mut after = None;
         while !context.is_stopping() {
             let page = context
-                .step(rows.unassigned_partitions(after, PAGE))
+                .step(rows.unassigned_partitions(after, self.emails.emails_batch))
                 .await?;
             let Some(&last) = page.last() else { break };
             after = Some(last);
@@ -148,8 +148,6 @@ impl Job for RelayCopyJob {
         }))
     }
 }
-
-const PAGE: u64 = 100;
 
 async fn schedule_partition(
     tx: &DatabaseTransaction,

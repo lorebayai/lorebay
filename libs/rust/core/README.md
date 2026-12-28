@@ -36,11 +36,11 @@ operation, erases the tenant's root scope key and re-erases deleted tenants unti
 slugs use the shared reserved list. A namespace keeps the slugs it has had, up to
 `spaces.advanced.old_names_kept` old ones, and each resolves to it; only
 `release_tenant_slug` frees one while the namespace lasts. Hosts pass the actual
-`TenantKind` to `change_tenant` and `tenant_slug_availability`. Names take
-<= 100 chars. Core's `migrations()` returns its create migrations. Hosts get
-`OssMigrator` from `lorebay-server` and register their migrator with
-`HostMigrations::of::<M>()` on `ServerBuilder::migrations`, or call
-`lorebay_database::migrate` with both. Runner owns locking, commit, rollback.
+`TenantKind` to `change_tenant` and `tenant_slug_availability`; also pass
+`settings.new_name_tries` to the latter. Names take <= 100 chars. Hosts get
+Core migrations via `migrations()` and `OssMigrator` from `lorebay-server`.
+Register theirs with `HostMigrations::of::<M>()` on `ServerBuilder::migrations`,
+or `lorebay_database::migrate` with both. Runner owns locking, commit, rollback.
 
 A person's `JoinSpace` preflight and write ask `CallerPolicy` with the requested target before resolving the space.
 Direct agent `CreateSpace` asks `CallerPolicy` as the sponsor and `Entitlements::allow` with the acting agent.
@@ -55,11 +55,11 @@ Call `count_private_spaces` on that transaction. It counts archived Private spac
 `run_write` forwards records. Handed writes call `finish_write` with records
 and reservation (empty/`None` if unchanged); uncommitted ones release on drop.
 `record_deletion_purge_functions(entitlements)` replays file/task quota/bytes.
-Uploads scan UTF-8, PDF and Office (`office` offered): ~200 MB JSON parsing,
-~100 MB text on a blocking thread per `capacity.previews_at_once` (~800 MB at
-4, ~12.8 GB at 64). Seal text/runs under version scope and purge both.
-`read_agent_file` gives stripped text (`files.advanced.scanned_text` max) or
-metadata. Compare up to `files.advanced.largest_comparison` per version.
+Uploads scan UTF-8, PDF and Office (`office` offered) on a blocking thread:
+~200 MB JSON parsing, ~100 MB text per `capacity.previews_at_once` (~800 MB at
+4, ~12.8 GB at 64). Seal text/runs under version scope; purge on delete/erase.
+`read_agent_file`: visible text (`files.advanced.scanned_text` max) or metadata.
+People compare stored text: `files.advanced.largest_comparison` max per version.
 
 Removal keeps historical names; rejoining resets `created_at` and clears `left`.
 Active usernames are unique per tenant. Rejoining with the same ID and name

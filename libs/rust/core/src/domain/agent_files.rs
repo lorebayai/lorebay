@@ -783,13 +783,14 @@ pub(super) async fn insert_registration(
             error: AgentFileTextError::Empty,
         });
     }
+    let tries = write.state().settings().core.short_link_tries;
     let transaction = write.transaction();
     let mut sanitizer = TextSanitizer::new();
     let name = clean_file_name(input.file_name, &mut sanitizer)?;
     let file = if agent.is_some() {
-        open_store_admission(transaction, &task, name).await?
+        open_store_admission((transaction, tries), &task, name).await?
     } else {
-        open_person_store(transaction, &task, name).await?
+        open_person_store((transaction, tries), &task, name).await?
     };
     let key = format_key(KeyKind::File, file.number);
     let summary = input
@@ -856,7 +857,7 @@ async fn registration_task(
 }
 
 async fn open_person_store(
-    transaction: &DatabaseTransaction,
+    (transaction, tries): (&DatabaseTransaction, usize),
     task: &task::Model,
     requested: String,
 ) -> Result<agent_file::Model, AgentFileError> {
@@ -868,7 +869,7 @@ async fn open_person_store(
         .into_iter()
         .collect::<HashSet<_>>();
     let name = available_file_name(&names, requested)?;
-    create_file_parent(transaction, task, name).await
+    create_file_parent((transaction, tries), task, name).await
 }
 
 fn available_file_name(names: &HashSet<String>, name: String) -> Result<String, AgentFileError> {
@@ -913,7 +914,7 @@ fn available_file_name(names: &HashSet<String>, name: String) -> Result<String, 
 }
 
 async fn open_store_admission(
-    transaction: &DatabaseTransaction,
+    (transaction, tries): (&DatabaseTransaction, usize),
     task: &task::Model,
     name: String,
 ) -> Result<agent_file::Model, AgentFileError> {
@@ -923,15 +924,15 @@ async fn open_store_admission(
     if let Some(file) = files.by_task_and_name(task.id, &name, true).await? {
         return Ok(file);
     }
-    create_file_parent(transaction, task, name).await
+    create_file_parent((transaction, tries), task, name).await
 }
 
 async fn create_file_parent(
-    transaction: &DatabaseTransaction,
+    (transaction, tries): (&DatabaseTransaction, usize),
     task: &task::Model,
     name: String,
 ) -> Result<agent_file::Model, AgentFileError> {
-    let link_token = reserve_link_token(transaction, LinkKind::File).await?;
+    let link_token = reserve_link_token(transaction, LinkKind::File, tries).await?;
     let number = SpaceRepository::builder()
         .connection(transaction)
         .build()
@@ -1080,8 +1081,9 @@ pub(in crate::domain) async fn insert_goal_file_registration(
     caller: &Caller,
     registration: GoalFileRegistration,
 ) -> Result<(agent_file::Model, version::Model), AgentFileError> {
+    let tries = write.state().settings().core.short_link_tries;
     let transaction = write.transaction();
-    let link_token = reserve_link_token(transaction, LinkKind::File).await?;
+    let link_token = reserve_link_token(transaction, LinkKind::File, tries).await?;
     let number = SpaceRepository::builder()
         .connection(transaction)
         .build()

@@ -564,6 +564,7 @@ pub struct Gates {
     pub task_timers: Option<lorebay_core::TaskSettings>,
     pub report_wait: Option<Duration>,
     pub paces: Option<lorebay_core::Paces>,
+    pub core: Option<lorebay_core::Settings>,
     pub texts: Option<lorebay_core::TextSettings>,
     pub request_reminder: Option<Duration>,
     pub changes_kept: Option<Duration>,
@@ -1535,7 +1536,6 @@ fn test_erasure_registry() -> ErasureRegistry {
             lorebay_core::file_purge_functions(
                 Arc::new(AllowAll),
                 lorebay_core::EventLog::new(vec![], lorebay_core::EventWake::default()),
-                &lorebay_core::Settings::default(),
             ),
             record_deletion_purge_functions(Arc::new(AllowAll)),
             lorebay_core::space_rows_purge_functions(),
@@ -1554,19 +1554,21 @@ pub fn state(database: DatabaseConnection, mut gates: Gates) -> LibraryState {
 
 fn test_settings(gates: &mut Gates) -> LibrarySettings {
     let request_kinds = take(&mut gates.request_kinds);
-    let mut core = lorebay_core::Settings::default();
-    core.tasks = gates.task_timers.take().unwrap_or_default();
-    core.texts = gates.texts.take().unwrap_or_default();
-    core.paces = gates.paces.take().unwrap_or_default();
+    let mut core = gates.core.take().unwrap_or_default();
+    if let Some(tasks) = gates.task_timers.take() {
+        core.tasks = tasks;
+    }
+    if let Some(texts) = gates.texts.take() {
+        core.texts = texts;
+    }
+    core.paces = gates.paces.take().unwrap_or(core.paces);
     if let Some(reminder) = gates.request_reminder.take() {
         core.requests.remind_after = reminder;
     }
     if let Some(kept) = gates.changes_kept.take() {
         core.changes_kept = kept;
     }
-    if let Some(report_wait) = gates.report_wait.take() {
-        core.report_wait = report_wait;
-    }
+    core.report_wait = gates.report_wait.take().unwrap_or(core.report_wait);
     let mut surfaces = HashSet::from([
         lorebay_core::SHORT_LINKS_SURFACE,
         lorebay_core::COMMENTS_SURFACE,

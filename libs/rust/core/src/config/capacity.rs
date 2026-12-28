@@ -10,6 +10,15 @@ use crate::Settings;
 #[derive(Clone, Debug, Default, TypedBuilder)]
 #[builder(field_defaults(default = Default::default(), setter(into)))]
 pub struct CapacityConfig {
+    pub lapse_batch: Option<i64>,
+    pub export_batch: Option<i64>,
+    pub events_batch: Option<i64>,
+    pub feed_batch: Option<i64>,
+    pub preview_tries: Option<i64>,
+    pub write_tries: Option<i64>,
+    pub new_name_tries: Option<i64>,
+    pub short_link_tries: Option<i64>,
+
     pub event_tries: Option<i64>,
     pub task_times: Option<DurationText>,
     pub request_reminders: Option<DurationText>,
@@ -104,7 +113,8 @@ impl CapacityConfig {
             NonZeroUsize::new(previews.value).unwrap_or(settings.previews_at_once);
         settings.exports_at_once =
             NonZeroUsize::new(exports.value).unwrap_or(settings.exports_at_once);
-        self.check_paces(&mut advanced, settings)
+        self.check_batches(group, settings);
+        self.check_paces(&mut group.group("advanced"), settings)
     }
 }
 
@@ -230,5 +240,56 @@ impl CapacityConfig {
             1..=6,
         )]);
         poll
+    }
+}
+
+impl CapacityConfig {
+    fn check_batches(&self, group: &mut Group<'_>, settings: &mut Settings) {
+        let mut advanced = group.group("advanced");
+        advanced.group("batches").counts([
+            (
+                "lapse",
+                self.lapse_batch,
+                &mut settings.lapse_batch,
+                1..=500,
+            ),
+            (
+                "export",
+                self.export_batch,
+                &mut settings.export_batch,
+                1..=1000,
+            ),
+            (
+                "events",
+                self.events_batch,
+                &mut settings.events_batch,
+                1..=1000,
+            ),
+            ("feed", self.feed_batch, &mut settings.feed_batch, 25..=1000),
+        ]);
+        advanced.group("tries").counts([(
+            "preview",
+            self.preview_tries,
+            &mut settings.preview_tries,
+            1..=10,
+        )]);
+        advanced.group("tries").counts([(
+            "write",
+            self.write_tries,
+            &mut settings.write_tries,
+            1..=10,
+        )]);
+        advanced.group("tries").counts([(
+            "new_name",
+            self.new_name_tries,
+            &mut settings.new_name_tries,
+            4..=100,
+        )]);
+        advanced.group("tries").counts([(
+            "short_link",
+            self.short_link_tries,
+            &mut settings.short_link_tries,
+            2..=20,
+        )]);
     }
 }

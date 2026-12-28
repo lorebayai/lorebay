@@ -12,7 +12,6 @@ pub(crate) use purge::queue_rendition_bytes;
 pub use purge::{render_job_location_owners, render_job_purge_functions};
 pub use read::*;
 pub use render_source::{read_render_source, read_store_render_source};
-pub(in crate::domain) use renditions::MAX_JOB_ATTEMPTS;
 pub use versions::*;
 
 mod backfill;

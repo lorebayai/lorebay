@@ -34,7 +34,6 @@ use uuid::Uuid;
 
 use crate::AGENT_WRITE_WINDOW;
 use crate::FactName;
-use crate::STALE_PLAN_RERUNS;
 use crate::TenantSlug;
 use crate::caller_policy::{space_of_target, target_space_row, visible_target_space};
 use crate::domain::agent_departure_notice::read_departure_notice;
@@ -1152,7 +1151,7 @@ impl LibraryState {
         &self,
         write: impl AsyncFnOnce(&mut Write<'_>) -> Result<T, E> + Clone,
     ) -> Result<T, E> {
-        for _ in 0..STALE_PLAN_RERUNS {
+        for _ in 0..self.settings().core.write_tries {
             let attempt = write.clone();
             let mut stale = false;
             let result = self

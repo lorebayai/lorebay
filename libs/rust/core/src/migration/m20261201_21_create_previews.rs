@@ -195,7 +195,7 @@ fn attempt_constraints(table: &mut TableCreateStatement) {
     table
         .check((
             "render_job_attempts_check",
-            Expr::col(Attempts).between(0, 3),
+            Expr::col(Attempts).between(0, 10),
         ))
         .check((
             "render_job_attempt_id_location_check",
