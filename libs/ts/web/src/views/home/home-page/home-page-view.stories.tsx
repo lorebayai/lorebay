@@ -9,6 +9,7 @@ import { sampleNavigation, sharedFrame } from "../../../sample/frame";
 import { contributors, sampleHomeData } from "../../../sample/home";
 import { requiredFixture } from "../../../sample/required-fixture";
 import { refuseClipboard } from "../../../sample/story-clipboard";
+import { readToEnd } from "../../../sample/story-read-first";
 import { SpaceOverviewStory } from "../../../sample/space-overview-story";
 import {
   SpaceStorySession,
@@ -476,16 +477,13 @@ function isolateHomeReview() {
 
 async function selectDeclineReason(
   body: HTMLElement,
-  reason: "Not needed" | "Wrong approach" | "Duplicate of T-n",
+  reason: "Not needed" | "Duplicate of T-n",
   userClick: (element: Element) => Promise<void>,
 ) {
   const page = within(body);
   const review = within(
     await page.findByRole("dialog", { name: "Review result" }),
   );
-  await expect(
-    await review.findByRole("button", { name: "Accept version 2" }),
-  ).toBeVisible();
   await userClick(review.getByRole("button", { name: "Decline…" }));
   await userClick(await review.findByRole("combobox", { name: "Reason" }));
   await userClick(await page.findByRole("option", { name: reason }));
@@ -512,28 +510,26 @@ async function expectHomeReviewReceipt(
   });
 }
 
-function declineCrewReview(
-  reason: "Not needed" | "Wrong approach",
-): NonNullable<Story["play"]> {
-  return async ({ canvasElement, userEvent }) => {
+export const ResultReviewDeclinedNotNeeded: Story = {
+  ...story("request-review"),
+  name: "Decline the Crew result as not needed",
+  beforeEach: isolateHomeReview,
+  async play({ canvasElement, userEvent }) {
     const body = canvasElement.ownerDocument.body;
-    const review = await selectDeclineReason(body, reason, userEvent.click);
+    const review = await selectDeclineReason(
+      body,
+      "Not needed",
+      userEvent.click,
+    );
     await userEvent.click(
       review.getByRole("button", { name: "Decline result" }),
     );
     await expectHomeReviewReceipt(
       body,
       "declined",
-      `Declined Crew FAQ and emails · version 2 · ${reason}`,
+      "Declined Crew FAQ and emails · version 2 · Not needed",
     );
-  };
-}
-
-export const ResultReviewDeclinedNotNeeded: Story = {
-  ...story("request-review"),
-  name: "Decline the Crew result as not needed",
-  beforeEach: isolateHomeReview,
-  play: declineCrewReview("Not needed"),
+  },
 };
 
 export const ResultReviewDeclinedDuplicate: Story = {
@@ -602,9 +598,14 @@ export const ResultReviewAccepted: Story = {
     const review = within(
       await page.findByRole("dialog", { name: "Review result" }),
     );
-    await userEvent.click(
-      await review.findByRole("button", { name: "Accept version 2" }),
+    const decision = within(
+      await review.findByRole("region", { name: "Waiting on you" }),
     );
+    const accept = await waitFor(async () => {
+      await readToEnd(decision);
+      return decision.getByRole("button", { name: "Accept version 2" });
+    });
+    await userEvent.click(accept);
     await expectHomeReviewReceipt(
       body,
       "accepted",
