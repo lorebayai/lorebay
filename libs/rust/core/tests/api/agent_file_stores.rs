@@ -271,6 +271,45 @@ async fn search_files_omits_deleted_version_before_purge() {
 }
 
 #[tokio::test]
+async fn search_files_purge_removes_indexed_text() {
+    with_local_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        fixture.space().await;
+        let task = fixture.task("Archive release notes").await;
+        let file = uploaded_named(store, &task, "notes.txt", b"Launch draft").await;
+        indexed_search_state(store, 1).await;
+        let scope = version_scope(&file);
+        // A tombstone hides a result before purge, so search cannot verify physical removal.
+        let indexed = Query::select()
+            .column(Alias::new("version_id"))
+            .from(Alias::new("space_file_text"))
+            .and_where(Expr::col(Alias::new("version_id")).eq(scope.id))
+            .to_owned();
+        assert!(
+            fixture
+                .database
+                .query_one(&indexed)
+                .await
+                .unwrap()
+                .is_some()
+        );
+        erase_scope(store, scope).await;
+        let entitlements = Arc::new(StoresRecorded::default());
+        purge_file_scope(store, &entitlements, &scope, ErasureCause::Deletion).await;
+        assert!(version_was_scrubbed(store, scope.id).await);
+        assert!(
+            fixture
+                .database
+                .query_one(&indexed)
+                .await
+                .unwrap()
+                .is_none()
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn search_files_refuses_caller_from_another_organization() {
     with_local_blob_stores(async |store| {
         let fixture = &store.fixture;
