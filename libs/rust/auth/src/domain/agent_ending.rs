@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use chrono::{DateTime, FixedOffset};
+use chrono::{DateTime, FixedOffset, Utc};
 use jiff::tz::TimeZone;
 use lorebay_core::{ActorChannel, TenantError, namespace_name, person_by_id, tenants_by_id};
 use lorebay_messages::{Locale, TimeStyle, Value, agent_time};
@@ -113,8 +113,7 @@ pub(super) async fn sign_in_ended_sentence(
                 .ended_at
                 .ok_or_else(|| DbErr::Type("Missing stored agent sign-in end time".into()))?;
             let actor = person_name(transaction, &tenant, sign_in.end_actor_id, "Lorebay").await?;
-            let zone = sponsor_zone(transaction, sign_in.sponsor_person_id).await?;
-            let time = agent_time(at.to_utc(), &zone, TimeStyle::Offset);
+            let time = sponsor_time(transaction, sign_in.sponsor_person_id, at).await?;
             if reason == Some("agent_disconnected")
                 && let Some(link) = AgentSignInAgentRepository::builder()
                     .connection(transaction)
@@ -173,23 +172,26 @@ pub(super) async fn agent_disconnected_sentence(
     )
     .await?;
     let namespace = namespace_words(transaction, &tenant).await?;
-    let zone = sponsor_zone(transaction, agent.sponsor_person_id).await?;
-    let time = agent_time(at.to_utc(), &zone, TimeStyle::Offset);
+    let time = sponsor_time(transaction, agent.sponsor_person_id, at).await?;
     Ok(format!(
         "{actor} disconnected {} from {namespace} at {time}. To come back, {sponsor} pastes a join prompt into this chat.",
         agent.name
     ))
 }
 
-async fn sponsor_zone(tx: &DatabaseTransaction, person: Uuid) -> Result<TimeZone, DbErr> {
+async fn sponsor_time(
+    tx: &DatabaseTransaction,
+    person: Uuid,
+    at: DateTime<FixedOffset>,
+) -> Result<String, DbErr> {
     let zone = AccountRepository::builder()
         .connection(tx)
         .build()
         .person_time_zone(&person.to_string())
-        .await?;
-    Ok(zone
+        .await?
         .and_then(|name| TimeZone::get(&name).ok())
-        .unwrap_or(TimeZone::UTC))
+        .unwrap_or(TimeZone::UTC);
+    Ok(agent_time(at.with_timezone(&Utc), &zone, TimeStyle::Offset))
 }
 
 async fn namespace_words(

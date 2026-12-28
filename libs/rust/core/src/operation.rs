@@ -799,10 +799,8 @@ impl LibraryState {
     ) -> InterfaceResult<TimeZone> {
         let tenant = require_stored_id(&caller.tenant_id)?;
         let person = require_stored_id(caller.person_id())?;
-        let zone = self.person_time_zone(tx, tenant, person).await?;
-        Ok(zone
-            .and_then(|name| TimeZone::get(&name).ok())
-            .unwrap_or(TimeZone::UTC))
+        let name = self.person_time_zone(tx, tenant, person).await?;
+        Ok(TimeZone::get(name.as_deref().unwrap_or("UTC")).unwrap_or(TimeZone::UTC))
     }
 
     pub(crate) async fn reader_time(

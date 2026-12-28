@@ -1,6 +1,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::mem::take;
 
+use jiff::tz::TimeZone;
 use lorebay_messages::message;
 use serde::Serialize;
 use typed_builder::TypedBuilder;
@@ -93,7 +94,8 @@ pub async fn read_task_outline_text(
                     chapter: None,
                     task: &task,
                 };
-                serve_outline_text(&full_read, &query).await
+                let zone = state.reader_zone(handle.transaction(), caller).await?;
+                serve_outline_text(&full_read, &query, &zone).await
             },
         )
         .await
@@ -195,11 +197,8 @@ async fn load_outline(read: &OutlineRead<'_>) -> Result<LoadedOutline, TaskError
 async fn serve_outline_text(
     read: &OutlineRead<'_>,
     query: &TextQuery,
+    zone: &TimeZone,
 ) -> Result<TaskOutlineText, TaskError> {
-    let zone = read
-        .state
-        .reader_zone(read.handle.transaction(), read.caller)
-        .await?;
     let zone_name = zone.iana_name().unwrap_or("UTC");
     let (rebuilt, rev) = match query.revision.as_deref() {
         Some(token) => {
@@ -219,15 +218,11 @@ async fn serve_outline_text(
     {
         return Err(invalid("chapter"));
     }
-    let viewer_id = read
-        .caller
-        .is_agent()
-        .then(|| read.caller.agent_id().map(|id| id.to_string()))
-        .flatten();
+    let viewer_id = read.caller.agent_id().map(|id| id.to_string());
     let agents = AgentForms {
         names: &loaded.agent_names,
         viewer: viewer_id.as_deref(),
-        zone: &zone,
+        zone,
     };
     let task_line = format_task_line(&loaded.header.summary, task_state, agents);
     let task_id = encode_task_id(read.task.random_id);
