@@ -52,6 +52,7 @@ use super::helpers::{
     org_member, target, uid, wait_for_events, with_postgres, with_sqlite,
 };
 use super::isolation::other_tenant;
+use super::person_requests::{approve, submit_change};
 
 const GROUPED_WITHIN: Duration = Duration::from_secs(30 * 60);
 
@@ -2795,6 +2796,52 @@ async fn read_feed_json(state: &LibraryState, caller: &Caller) -> String {
 async fn agent_reads_removed_knowledge_title_unless_shared_channel() {
     with_postgres(check_removed_knowledge_title).await;
     with_sqlite(async |fixture, _| check_removed_knowledge_title(fixture).await).await;
+}
+
+#[tokio::test]
+async fn list_feed_names_approved_change_by_folder_and_entry() {
+    with_postgres(check_approved_change_line).await;
+    with_sqlite(async |fixture, _| check_approved_change_line(fixture).await).await;
+}
+
+async fn check_approved_change_line(fixture: &Fixture) {
+    fixture.space().await;
+    approve_date_change(fixture).await;
+    index_feed(fixture, 2, |record| record.kind == "knowledge").await;
+    index_feed(fixture, 3, |record| record.kind == "request").await;
+
+    for kinds in [vec![], vec!["knowledge".to_owned()]] {
+        let filters = FeedFilters {
+            kinds: kinds.into_iter().collect(),
+            ..FeedFilters::default()
+        };
+        let cards = read_feed(fixture, &fixture.state, filters).await.items;
+        let lines = cards.iter().flat_map(|card| flat_lines(&card.lines));
+        let texts: Vec<_> = lines.map(|line| line.text.as_str()).collect();
+        assert!(
+            texts.contains(&"Approved a change to Launch › Date"),
+            "{texts:?}"
+        );
+    }
+}
+
+async fn approve_date_change(fixture: &Fixture) {
+    let entry = NewKnowledgeEntry::new("launch/date".into(), None, "When".into(), "June 3".into());
+    fixture
+        .state
+        .run_write(async |write| {
+            create_knowledge_entry(write, &fixture.person, SPACE, entry.unwrap()).await
+        })
+        .await
+        .unwrap();
+    let submitted = submit_change(&fixture.state, &fixture.person)
+        .await
+        .unwrap();
+    let proposal = &submitted.person_request.details.proposals[0];
+    let hash = proposal.hash.clone();
+    approve(&fixture.state, &fixture.person, &proposal.id, hash)
+        .await
+        .unwrap();
 }
 
 async fn check_removed_knowledge_title(fixture: &Fixture) {

@@ -108,7 +108,7 @@ async fn submit(
         .await
 }
 
-async fn approve(
+pub(super) async fn approve(
     state: &LibraryState,
     caller: &Caller,
     proposal_id: &str,
@@ -142,6 +142,14 @@ async fn prepare_change(
     state
         .run_write(async |write| create_knowledge_entry(write, caller, SPACE, input).await)
         .await?;
+    let submitted = submit_change(state, caller).await?;
+    Ok(submitted.proposal_ids[0].clone())
+}
+
+pub(super) async fn submit_change(
+    state: &LibraryState,
+    caller: &Caller,
+) -> Result<SubmittedPersonRequest, PersonRequestError> {
     let content = PersonRequestContent::Change {
         target: VersionedKnowledgeTarget::new(target()?, 1)?,
         changes: KnowledgeChanges::new(
@@ -153,12 +161,11 @@ async fn prepare_change(
         )?,
         rationale: caller.is_agent().then(|| "Improve the guide".to_owned()),
     };
-    let submitted = state
+    state
         .run_write(async |write| {
             submit_person_request(write, caller, PersonRequestSource::Space(SPACE), content).await
         })
-        .await?;
-    Ok(submitted.proposal_ids[0].clone())
+        .await
 }
 
 async fn change(state: &LibraryState, caller: &Caller) -> Result<KnowledgeEntry, KnowledgeError> {

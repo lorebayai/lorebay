@@ -21,6 +21,7 @@ use crate::domain::goals::{
 };
 use crate::domain::key::{KeyKind, format_key};
 use crate::domain::knowledge::{readable_entries, resolved_display_name};
+use crate::domain::knowledge_input::derive_knowledge_display_name;
 use crate::domain::live_database_now;
 use crate::domain::notification_reads::format_month_day;
 use crate::domain::person_request_input::DeclineReason;
@@ -1365,7 +1366,7 @@ impl Records {
                 knowledge_rule_sentence(self.reader_kind, &row.values, &title)
             }
             "knowledge_approved" => {
-                knowledge_approved_sentence(self.reader_kind, &row.values, &title)
+                knowledge_approved_sentence(self.reader_kind, &row.values, &entry_place(entry))
             }
             _ => title,
         })
@@ -2023,19 +2024,27 @@ fn knowledge_rule_sentence(reader: ReaderKind, values: &Value, title: &str) -> S
     format!("Changed rule {title}")
 }
 
+// An entry's own name says little without its folders.
+fn entry_place(entry: &knowledge::Model) -> String {
+    let folders = entry.path.rsplit('/').skip(1);
+    let mut names: Vec<_> = folders.map(derive_knowledge_display_name).collect();
+    names.reverse();
+    names.push(resolved_display_name(entry));
+    names.join(" › ")
+}
+
 fn knowledge_approved_sentence(reader: ReaderKind, values: &Value, title: &str) -> String {
-    if reader == ReaderKind::Person {
-        return format!("Approved {title}");
-    }
+    let agent = reader != ReaderKind::Person;
     match values.get("action").and_then(Value::as_str) {
-        Some("create") => format!("Approved new {title}"),
-        Some("change") => match rule_flags(values) {
-            (Some(false), Some(true)) => format!("Approved a change to {title}, now a rule"),
-            (Some(true), Some(false)) => {
-                format!("Approved a change to {title}, no longer a rule")
-            }
-            _ => format!("Approved a change to {title}"),
-        },
+        Some("create") if agent => format!("Approved new {title}"),
+        Some("change") => {
+            let rule = match rule_flags(values) {
+                (Some(false), Some(true)) if agent => ", now a rule",
+                (Some(true), Some(false)) if agent => ", no longer a rule",
+                _ => "",
+            };
+            format!("Approved a change to {title}{rule}")
+        }
         _ => format!("Approved {title}"),
     }
 }
@@ -2085,7 +2094,7 @@ fn render_card(
     if pairs.is_empty() {
         return None;
     }
-    let lines = fold_approvals(pairs, records.reader_kind);
+    let lines = fold_approvals(pairs);
     let mut lines = fold(records, lines);
     lines.sort_by_key(|line| line.kind != "goal_update");
     if records.latest_goal_cards.get(&card.anchor_id) == Some(&card.id)
@@ -2118,7 +2127,7 @@ fn render_card(
     })
 }
 
-fn fold_approvals(pairs: Vec<(&change::Model, FeedLine)>, reader: ReaderKind) -> Vec<FeedLine> {
+fn fold_approvals(pairs: Vec<(&change::Model, FeedLine)>) -> Vec<FeedLine> {
     let answer_decisions = pairs
         .iter()
         .filter(|(row, line)| line.kind == "answer" && row.subkind == "answer")
@@ -2132,9 +2141,7 @@ fn fold_approvals(pairs: Vec<(&change::Model, FeedLine)>, reader: ReaderKind) ->
             && answer_decisions.contains(&decision)
         {
             if let Some(&idx) = by_decision.get(&decision) {
-                if reader != ReaderKind::Person {
-                    lines[idx].text.clone_from(&line.text);
-                }
+                lines[idx].text.clone_from(&line.text);
                 merge_into(&mut lines[idx], line);
                 continue;
             }
@@ -2145,9 +2152,7 @@ fn fold_approvals(pairs: Vec<(&change::Model, FeedLine)>, reader: ReaderKind) ->
         {
             if let Some(&idx) = by_decision.get(&decision) {
                 let mut merged = line;
-                if reader != ReaderKind::Person {
-                    merged.text.clone_from(&lines[idx].text);
-                }
+                merged.text.clone_from(&lines[idx].text);
                 merge_into(&mut merged, lines[idx].clone());
                 lines[idx] = merged;
                 continue;
@@ -2450,11 +2455,6 @@ mod rule_tests {
                 ReaderKind::SharedAgent,
                 serde_json::json!({"action": "change"}),
                 "Approved a change to Guide",
-            ),
-            (
-                ReaderKind::Person,
-                serde_json::json!({"action": "change"}),
-                "Approved Guide",
             ),
         ];
         for (reader, values, expected) in cases {
