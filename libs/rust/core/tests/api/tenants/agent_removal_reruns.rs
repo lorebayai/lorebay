@@ -51,7 +51,7 @@ async fn assert_archived_refusal(fixture: &Fixture) -> Result<()> {
         );
         assert_eq!(
             refusal.to_string(),
-            format!("{name} is archived. You can't do that here.")
+            format!("{name} is archived. Ask an Owner to restore it in the space's Settings.")
         );
     }
     Ok(())

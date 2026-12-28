@@ -38,8 +38,18 @@ pub(super) async fn ask(
         .as_deref()
         .map_or(CallTarget::None, CallTarget::Space);
     let call = arguments.write_call(caller, operation, target);
+    let space_settings_only = matches!(&input, Ask::Control(control) if control.is_person_only());
     let written = write_once(state, call, async |write| {
-        let asked = input.send(write, caller, space_id.as_deref()).await?;
+        let asked = input
+            .send(write, caller, space_id.as_deref())
+            .await
+            .map_err(|error| {
+                if space_settings_only {
+                    ToolError::space_settings_refusal(error)
+                } else {
+                    error.into()
+                }
+            })?;
         let id = record_id(&asked.request.details.id)?;
         Ok::<_, ToolError>((asked, recorded(id)))
     })

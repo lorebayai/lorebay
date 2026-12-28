@@ -159,6 +159,14 @@ impl ToolError {
         Self::from_space_access(error)
     }
 
+    pub fn space_settings_refusal(error: PersonRequestError) -> Self {
+        let mut error = Self::from(error);
+        if error.code.as_ref() == "caller.person_only" {
+            error.detail = "Only a space Owner can make this change. Ask an Owner to open the space's Settings in Lorebay.".into();
+        }
+        error
+    }
+
     pub fn validation_fields(errors: Vec<InvalidField>) -> Self {
         let problem = validation_failed(errors);
         Self {

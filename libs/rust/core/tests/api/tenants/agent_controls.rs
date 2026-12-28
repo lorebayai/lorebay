@@ -1916,7 +1916,7 @@ async fn archived_agent_targets(fixture: &Fixture) -> Result<()> {
     assert_eq!(archived.code(), "space.archived");
     assert_eq!(
         archived.to_string(),
-        "The space is archived. You can't do that here."
+        "The space is archived. Ask an Owner to restore it in the space's Settings."
     );
     check_hidden_knowledge_target(state, &agent, &hidden).await?;
     rm_person(state, &sponsor.tenant_id, sponsor.person_id()).await?;
