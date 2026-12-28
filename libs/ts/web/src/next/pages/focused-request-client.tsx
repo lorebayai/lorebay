@@ -408,16 +408,16 @@ export function FocusedRequestClient({
           return;
         }
         setFailedWrite(undefined);
-        if (intent.kind === "decline_knowledge" && intent.text?.trim())
-          setRefusedDecline({ requestId: sentId, words: intent.text });
         setErrorCode(result.code);
         setError({
           messageKey: result.messageKey,
           detail: result.detail,
           fallback: "decision",
         });
+        // A refused pick rereads too, to show the pick another tab holds.
         if (
           refreshErrorCodes.has(result.code) ||
+          intent.kind === "option" ||
           intent.kind === "approve_knowledge" ||
           intent.kind === "decline_knowledge"
         ) {
