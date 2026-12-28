@@ -269,12 +269,9 @@ pub async fn ask_question(
     space: &str,
     input: AskQuestion,
 ) -> Result<AskedRequest, PersonRequestError> {
+    let operation = WriteOperation::AskQuestion;
     write
-        .begin_operation(
-            caller,
-            WriteOperation::AskQuestion,
-            CallTarget::Space(space),
-        )
+        .begin_operation(caller, operation, CallTarget::Space(space))
         .await??;
     let (row, task) = opening(
         write,
@@ -284,14 +281,7 @@ pub async fn ask_question(
         "question",
     )
     .await?;
-    write_question(
-        write,
-        caller,
-        (row, task),
-        input,
-        WriteOperation::AskQuestion,
-    )
-    .await
+    write_question(write, caller, (row, task), input, operation).await
 }
 
 /// Opens a non-blocking question for the current sponsor of a quiet task.
@@ -341,20 +331,6 @@ pub async fn ask_task_sponsor(
     let input = AskQuestion::builder().question(words).build();
     let row = opening_row(write, caller, space_id, ("question", Some(&task)), to).await?;
     write_question(write, caller, (row, Some(task)), input, operation).await
-}
-
-async fn write_question(
-    write: &mut Write<'_>,
-    caller: &Caller,
-    (mut row, task): (space_person_request::Model, Option<space_task::Model>),
-    input: AskQuestion,
-    operation: WriteOperation,
-) -> Result<AskedRequest, PersonRequestError> {
-    let cleaner = prepare_question(&mut row, input, &write.state().settings().core.texts)?;
-    row.blocking &= task
-        .as_ref()
-        .is_some_and(|task| is_task_holding_caller(caller, task));
-    persist_ask(write, caller, row, operation, cleaner).await
 }
 
 /// Offers a task to another active contributor or above, putting down the caller's claim first.
@@ -413,7 +389,7 @@ pub async fn offer_task(
         offered_at.to_utc(),
     )?;
     let ask = offer_question(&task_key, recipient, note);
-    prepare_question_with(&mut row, ask, &mut cleaner, "note", &limits)?;
+    prepare_question_with(&mut row, ask, &mut cleaner, ("question", "note"), &limits)?;
     row.take_option_id = first_option_id(&row);
     persist_ask(write, caller, row, WriteOperation::AskQuestion, cleaner).await
 }
@@ -1818,13 +1794,33 @@ fn check_why_line(why: Option<&str>, field: &'static str) -> Result<(), PersonRe
     Ok(())
 }
 
+async fn write_question(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    (mut row, task): (space_person_request::Model, Option<space_task::Model>),
+    input: AskQuestion,
+    operation: WriteOperation,
+) -> Result<AskedRequest, PersonRequestError> {
+    let field = if operation == WriteOperation::AskSponsor {
+        "words"
+    } else {
+        "question"
+    };
+    let cleaner = prepare_question(&mut row, input, field, &write.state().settings().core.texts)?;
+    row.blocking &= task
+        .as_ref()
+        .is_some_and(|task| is_task_holding_caller(caller, task));
+    persist_ask(write, caller, row, operation, cleaner).await
+}
+
 fn prepare_question(
     row: &mut space_person_request::Model,
     input: AskQuestion,
+    question_field: &'static str,
     limits: &TextSettings,
 ) -> Result<TextSanitizer, PersonRequestError> {
     let mut cleaner = TextSanitizer::new();
-    prepare_question_with(row, input, &mut cleaner, "why", limits)?;
+    prepare_question_with(row, input, &mut cleaner, (question_field, "why"), limits)?;
     Ok(cleaner)
 }
 
@@ -1832,7 +1828,7 @@ fn prepare_question_with(
     row: &mut space_person_request::Model,
     mut input: AskQuestion,
     cleaner: &mut TextSanitizer,
-    why_field: &'static str,
+    (question_field, why_field): (&'static str, &'static str),
     limits: &TextSettings,
 ) -> Result<(), PersonRequestError> {
     if input.wait && row.from_task_id.is_none() {
@@ -1850,7 +1846,7 @@ fn prepare_question_with(
         cleaner,
         &mut input.question,
         &location,
-        "question",
+        question_field,
         limits.note,
     )?;
     if why_field != "note" {
@@ -1960,6 +1956,7 @@ fn prepare_host_words(
                 task_id: None,
                 wait: false,
             },
+            "question",
             limits,
         ),
         HostRequestWords::Approval {

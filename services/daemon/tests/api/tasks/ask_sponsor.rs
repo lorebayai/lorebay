@@ -1,8 +1,8 @@
 use chrono::{TimeDelta, Utc};
 use lorebay_core::decode_task_id;
 use reqwest::{Method, Response, StatusCode};
-use sea_orm::ConnectionTrait;
-use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
+use sea_orm::sea_query::{Expr, ExprTrait, Query};
+use sea_orm::{ConnectionTrait, DeriveIden};
 use serde_json::{Value, json};
 
 use super::helpers::{SPACE, append, create, setup, space_member, tasks_path};
@@ -10,19 +10,27 @@ use crate::helpers::{Server, assert_problem, list_page, login, namespace_space_p
 
 const WORDS: &str = "Could you check whether the draft is still running?";
 
+#[derive(DeriveIden)]
+enum SpaceTask {
+    LastHolderWriteAt,
+    Quiet,
+    RandomId,
+    Table,
+}
+
 async fn mark_quiet(server: &Server, task: &Value) {
     let id = decode_task_id(task["task_id"].as_str().unwrap()).unwrap();
     let database = server.open_database().await;
     let updated = database
         .execute(
             &Query::update()
-                .table(Alias::new("space_task"))
-                .value(Alias::new("quiet"), true)
+                .table(SpaceTask::Table)
+                .value(SpaceTask::Quiet, true)
                 .value(
-                    Alias::new("last_holder_write_at"),
+                    SpaceTask::LastHolderWriteAt,
                     (Utc::now() - TimeDelta::hours(5)).fixed_offset(),
                 )
-                .and_where(Expr::col(Alias::new("random_id")).eq(id))
+                .and_where(Expr::col(SpaceTask::RandomId).eq(id))
                 .to_owned(),
         )
         .await

@@ -87,7 +87,8 @@ struct QuestionBody {
     wait: Option<bool>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 pub(crate) struct AskSponsorBody {
     words: String,
@@ -213,6 +214,8 @@ pub(crate) async fn offer<S: WebApiState>(
         (status = 403, description = "caller.person_only; access.role_not_allowed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 409, description = "task.state_invalid; space.held; space.archived", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json")
     ))]
@@ -813,24 +816,6 @@ async fn approve_outcome(
     }
 }
 
-async fn decline_outcome(
-    write: &mut Write<'_>,
-    caller: &Caller,
-    target: PersonRequestTarget<'_>,
-    input: RequestDecline,
-) -> Result<DecidedRequest, ApproveExit> {
-    match target {
-        PersonRequestTarget::Space { space, request } => {
-            decline_request(write, caller, space, request, input).await
-        }
-        PersonRequestTarget::Id(request) => {
-            decline_request_in_namespace(write, caller, request, input).await
-        }
-    }
-    .map_err(ApiProblem::from)
-    .map_err(ApproveExit::Problem)
-}
-
 /// An agent's call of a person's own route asks for that change in place of making it.
 pub async fn ask_for_change(
     library: &lorebay_core::LibraryState,
@@ -852,6 +837,24 @@ pub async fn ask_for_change(
     )
     .await
     .map_err(ApiProblem::into_response_inner)
+}
+
+async fn decline_outcome(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    target: PersonRequestTarget<'_>,
+    input: RequestDecline,
+) -> Result<DecidedRequest, ApproveExit> {
+    match target {
+        PersonRequestTarget::Space { space, request } => {
+            decline_request(write, caller, space, request, input).await
+        }
+        PersonRequestTarget::Id(request) => {
+            decline_request_in_namespace(write, caller, request, input).await
+        }
+    }
+    .map_err(ApiProblem::from)
+    .map_err(ApproveExit::Problem)
 }
 
 /// An ask's sentence and the request's web address.
