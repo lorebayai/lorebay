@@ -28,6 +28,7 @@ export async function readKnowledgeBatch(
     }[];
   },
   viewerPersonId?: string,
+  options?: { includeHeldEdits?: boolean },
 ): Promise<DecisionReview | undefined> {
   const scope = { namespace, space: space.id };
   const offers = (operation: string, proposal: string) =>
@@ -40,6 +41,7 @@ export async function readKnowledgeBatch(
     call(listKnowledgeProposals, {
       ...scope,
       batch: request.id,
+      ...(options?.includeHeldEdits ? { include_held_edits: true } : {}),
       limit: 100,
       cursor,
     }),

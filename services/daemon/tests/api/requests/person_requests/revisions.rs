@@ -658,7 +658,10 @@ async fn refuse_other_decisions(server: &Server, person: &Value, third: &Value) 
             "knowledge.proposal_changed",
         )
         .await;
-        assert_eq!(problem["proposal"], third["proposals"][0]);
+        assert!(problem["proposal"]["difference"].is_array());
+        let mut returned = problem["proposal"].clone();
+        returned.as_object_mut().unwrap().remove("difference");
+        assert_eq!(returned, third["proposals"][0]);
     }
     assert_eq!(read(server, person, &request_key(1)).await, *third);
     assert_eq!(
