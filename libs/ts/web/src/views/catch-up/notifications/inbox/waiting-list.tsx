@@ -256,8 +256,8 @@ export function WaitingList({
                               knowledgeDecisions
                                 ? outcome.message
                                 : snapshot.words,
-                              ...(knowledgeDecisions?.map(
-                                ({ words }) => words,
+                              ...(knowledgeDecisions?.flatMap(
+                                ({ words, actor }) => [words, actor],
                               ) ?? []),
                               !knowledgeDecisions &&
                                 (item.receipt?.channelCode === "web"

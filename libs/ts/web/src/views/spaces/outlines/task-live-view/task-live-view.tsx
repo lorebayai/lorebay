@@ -525,7 +525,7 @@ function CatchUp({
             </>
           )}
         </div>
-        {current && <p>{current.title}</p>}
+        {current && <p dir="auto">{current.title}</p>}
       </div>
       {showingHeld && <div ref={heldBody}>{heldChapter.body}</div>}
     </>

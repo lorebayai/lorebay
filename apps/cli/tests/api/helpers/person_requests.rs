@@ -559,7 +559,20 @@ pub async fn assert_current_request_approval(server: &Server, space: &str, perso
     let key = request_key(1);
     let proposal = request_proposal_id(server, space, &key).await;
     let entry_key = knowledge_key(1);
-    person_request_json(server, &["revise", &key, "--space", space]).await;
+    person_request_json(
+        server,
+        &[
+            "revise",
+            &key,
+            "--space",
+            space,
+            "--content",
+            person_request["proposals"][0]["new_content"]
+                .as_str()
+                .unwrap(),
+        ],
+    )
+    .await;
     let approved = server
         .run(&[
             "knowledge",

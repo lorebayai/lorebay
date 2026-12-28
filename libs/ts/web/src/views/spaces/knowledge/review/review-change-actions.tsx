@@ -3,6 +3,7 @@
 import { useTranslations } from "#translator";
 import { ActorMark } from "@lorebay/ui/actor-mark";
 import { Button } from "@lorebay/ui/button";
+import { isTextRead, ReadFirstButton } from "@lorebay/ui/read-first";
 import { CapabilityLine } from "@lorebay/ui/capability-line";
 import { ConfirmDialog } from "@lorebay/ui/confirm-dialog";
 import { OutcomeLine, type WriteOutcome } from "@lorebay/ui/outcome-line";
@@ -133,6 +134,8 @@ export function ReviewChangeActions({
   editOnApprove = true,
   approveAll,
   onTakeBack,
+  textKey,
+  onShowRest,
 }: {
   change: ReviewChange;
   decisions: Decisions;
@@ -161,6 +164,8 @@ export function ReviewChangeActions({
   onMarkViewed: (id: string) => void;
   editOnApprove?: boolean;
   approveAll: boolean;
+  textKey?: string;
+  onShowRest?: () => void;
   /** Takes back a change the reader wrote, before anyone decides it. */
   onTakeBack?: (changeId: string) => Promise<GoalDecisionResult>;
 }) {
@@ -342,12 +347,14 @@ export function ReviewChangeActions({
     <div className={css.actions}>
       {!(ownParty && mine) && change.unapprovable && <UnapprovableRule />}
       {!ownParty && !change.unapprovable && !change.noApproveDecision && (
-        <Button
+        <ReadFirstButton
+          textKey={textKey}
+          onShowRest={onShowRest}
           size={actionSize}
           variant={single || phone ? "primary" : "secondary"}
           disabled={mustView}
           onClick={(event) => {
-            if (tooSoon(event.detail > 0)) return;
+            if (!isTextRead(textKey) || tooSoon(event.detail > 0)) return;
             if (rule) onConfirm(change);
             else onDecision(change, { kind: "approved" });
           }}
@@ -355,7 +362,7 @@ export function ReviewChangeActions({
           {rule
             ? t("web.knowledge.reviewActions.continueToApproval")
             : t("web.knowledge.reviewActions.approve")}
-        </Button>
+        </ReadFirstButton>
       )}
       {canEdit && (
         <Button

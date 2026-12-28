@@ -30,7 +30,7 @@ use crate::events::{REQUEST_ASKER, REQUEST_RESOLVED};
 use crate::repository::{GoalRepository, PersonRepository, TaskRepository};
 use crate::{
     Actor, Allowance, CallContext, CallOperation, CallTarget, Caller, CallerPolicy, HostTarget,
-    InboxSpace, Refs, TargetKind, namespace_slugs_in,
+    InboxSpace, LibrarySettings, Refs, TargetKind, namespace_slugs_in,
 };
 
 /// Current authorized facts for a decision notification. Absent candidates are denied.
@@ -55,9 +55,15 @@ pub struct DecisionNotificationRead {
     pub option_label: Option<String>,
     #[builder(default = false)]
     pub voided: bool,
+    #[builder(default = None)]
+    pub asker_id: Option<Uuid>,
+    #[builder(default = false)]
+    pub can_not_me: bool,
 }
 
+mod copy;
 mod relay;
+pub use copy::relay_copy_say;
 
 const READ_BATCH: usize = 500;
 
@@ -85,7 +91,7 @@ pub async fn read_decisions_in(
     tx: &DatabaseTransaction,
     caller: &Caller,
     policy: &dyn CallerPolicy,
-    web_base: &Url,
+    (web_base, settings): (&Url, &LibrarySettings),
     event_ids: &[Uuid],
 ) -> Result<HashMap<Uuid, DecisionNotificationRead>> {
     caller.person()?;
@@ -95,7 +101,7 @@ pub async fn read_decisions_in(
     if ids.is_empty() || !live_reader(tx, caller, tenant_id).await? {
         return Ok(HashMap::new());
     }
-    let mut relayed = relay::read_relays(tx, caller, policy, web_base, &ids).await?;
+    let mut relayed = relay::read_relays(tx, caller, policy, (web_base, settings), &ids).await?;
     let candidates = load_events(tx, (tenant_id, person_id), &ids).await?;
     if candidates.is_empty() {
         return Ok(relayed);
@@ -475,6 +481,8 @@ fn build_reads(
                 event_id,
                 DecisionNotificationRead {
                     names,
+                    asker_id: None,
+                    can_not_me: false,
                     agent_id: None,
                     vendor_name: None,
                     option_label: None,

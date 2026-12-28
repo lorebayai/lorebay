@@ -14,11 +14,13 @@ import {
   PopoverTrigger,
 } from "@lorebay/ui/popover";
 import { Textarea } from "@lorebay/ui/textarea";
+import { UnsentWords } from "@lorebay/ui/unsent-words";
 import { Check, ChevronRight, FileText, X } from "lucide-react";
 import {
   Fragment,
   useContext,
   useEffect,
+  useId,
   useRef,
   useState,
   type ReactNode,
@@ -71,12 +73,20 @@ type CheckSubmissionOutcome = {
 function CheckThis({ item, view }: { item: Tested; view: TaskView }) {
   const t = useTranslations();
   const scope = useContext(TaskNavigation);
+  const blocked = !view.canCheck;
+  const blockedId = useId();
   const usableLink = isUsableLink(item.evidence, scope)
     ? item.evidence
     : undefined;
-  const [words, setWords] = useState("");
-  const [open, setOpen] = useState(view.initialCheck === item.id);
-  const [outcome, setOutcome] = useState<"passed" | "failed">();
+  const draftKey = `${String(view.version)}:${item.id}`;
+  const saved = view.checkDrafts[draftKey];
+  const words = saved?.words ?? "";
+  const [open, setOpen] = useState(
+    view.initialCheck === item.id || Boolean(words.trim()),
+  );
+  const [outcome, setOutcome] = useState<"passed" | "failed" | undefined>(
+    saved?.outcome,
+  );
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<{ message: string; latest?: boolean }>();
   const pendingRef = useRef(false);
@@ -102,7 +112,7 @@ function CheckThis({ item, view }: { item: Tested; view: TaskView }) {
     setError(undefined);
     if (outcome) {
       setOutcome(undefined);
-      setWords("");
+      view.discardCheckDraft(draftKey);
       const choice = outcome === "failed" ? fail : pass;
       requestAnimationFrame(() =>
         choice.current?.focus({ preventScroll: true }),
@@ -120,11 +130,12 @@ function CheckThis({ item, view }: { item: Tested; view: TaskView }) {
     submission: string,
     source: HTMLElement | null,
   ) {
-    if (pendingRef.current) return;
+    if (pendingRef.current || blocked) return;
     pendingRef.current = true;
     setPending(true);
     setError(undefined);
     const row = source?.closest("li");
+    const submittedWords = words;
     try {
       const answer = (await (view.record(
         item.id,
@@ -138,9 +149,12 @@ function CheckThis({ item, view }: { item: Tested; view: TaskView }) {
         });
         return;
       }
-      setWords("");
       setOutcome(undefined);
       setOpen(false);
+      view.discardCheckDraft(draftKey, {
+        outcome: result,
+        words: submittedWords,
+      });
       requestAnimationFrame(() =>
         row?.querySelector<HTMLButtonElement>("button")?.focus({
           preventScroll: true,
@@ -153,7 +167,7 @@ function CheckThis({ item, view }: { item: Tested; view: TaskView }) {
   }
 
   if (!open)
-    return (
+    return blocked ? null : (
       <Button
         ref={trigger}
         size={view.buttonSize}
@@ -171,7 +185,9 @@ function CheckThis({ item, view }: { item: Tested; view: TaskView }) {
     );
 
   const trimmed = words.trim();
+  if (blocked && !trimmed) return null;
   const canSubmit =
+    !blocked &&
     Boolean(outcome) &&
     (Boolean(trimmed) ||
       (outcome === "failed" && Boolean(usableLink)) ||
@@ -182,7 +198,7 @@ function CheckThis({ item, view }: { item: Tested; view: TaskView }) {
       className={css.form}
       onSubmit={(event) => {
         event.preventDefault();
-        if (!outcome || !canSubmit) return;
+        if (blocked || !outcome || !canSubmit) return;
         const payload =
           trimmed || (outcome === "failed" && usableLink ? usableLink : "");
         void save(outcome, payload, event.currentTarget);
@@ -231,19 +247,25 @@ function CheckThis({ item, view }: { item: Tested; view: TaskView }) {
               placeholder={t("web.tasks.taskReview.whatYouSawPlaceholder")}
               rows={2}
               required={!usableLink}
-              readOnly={pending}
+              readOnly={pending || blocked}
               value={words}
               onChange={(event) => {
-                setWords(event.target.value);
+                view.setCheckDraft(item, outcome, event.target.value);
               }}
             />
           </label>
+          {blocked && (
+            <p id={blockedId} className={css.outcomeMeta} role="status">
+              {t("web.tasks.taskReview.readOnly")}
+            </p>
+          )}
           <div className={css.pair} data-phone={view.phone || undefined}>
             <Button
               type="submit"
               size={view.buttonSize}
               loading={pending}
               disabled={!canSubmit}
+              aria-describedby={blocked ? blockedId : undefined}
             >
               {t(
                 outcome === "failed"
@@ -277,7 +299,10 @@ function CheckThis({ item, view }: { item: Tested; view: TaskView }) {
               loading={pending}
               onClick={(event) => {
                 if (usableLink) void save("passed", "", event.currentTarget);
-                else setOutcome("passed");
+                else {
+                  setOutcome("passed");
+                  view.setCheckDraft(item, "passed", words);
+                }
               }}
             >
               {t("web.tasks.taskReview.passAction")}
@@ -290,6 +315,7 @@ function CheckThis({ item, view }: { item: Tested; view: TaskView }) {
               disabled={pending}
               onClick={() => {
                 setOutcome("failed");
+                view.setCheckDraft(item, "failed", words);
               }}
             >
               {t("web.tasks.taskReview.failAction")}
@@ -574,7 +600,7 @@ function Evidence({
         </ul>
       )}
       <WhenAppeared view={view} id={item.id} />
-      {view.canCheck && latest && (
+      {latest && (
         <CheckThis
           key={`${view.taskId}:${String(view.version)}:${item.id}`}
           item={item}
@@ -582,6 +608,51 @@ function Evidence({
         />
       )}
     </>
+  );
+}
+
+export function CheckDraftList({
+  drafts,
+  phone,
+  onDismiss,
+}: {
+  drafts: readonly {
+    key: string;
+    itemId: string;
+    itemTitle: string;
+    words: string;
+  }[];
+  phone: boolean;
+  onDismiss: (key: string) => void;
+}) {
+  const t = useTranslations();
+  return drafts.map(({ key, itemId, itemTitle, words }) => (
+    <div key={key} data-check-draft="">
+      <p className={css.outcomeMeta} role="status">
+        {t("web.tasks.taskReview.readOnly")}
+      </p>
+      <UnsentWords
+        title={`${itemId} · ${itemTitle}`}
+        words={words}
+        phone={phone}
+        onDismiss={() => {
+          onDismiss(key);
+        }}
+      />
+    </div>
+  ));
+}
+
+export function ReadOnlyCheckDrafts({ view }: { view: TaskView }) {
+  if (view.reviewOpen || !view.readOnlyCheckDrafts.length) return null;
+  return (
+    <CheckDraftList
+      drafts={view.readOnlyCheckDrafts}
+      phone={view.phone}
+      onDismiss={(key) => {
+        view.discardCheckDraft(key);
+      }}
+    />
   );
 }
 

@@ -399,7 +399,9 @@ fn request_relation_batch(id: Uuid, step: usize, limit: u64) -> DeleteStatement 
     match step {
         0 => delete_batch(
             step_up::Entity,
-            step_up::Column::RequestId.in_subquery(request_ids(id)),
+            Condition::any()
+                .add(step_up::Column::RequestId.in_subquery(request_ids(id)))
+                .add(step_up::Column::GoalId.in_subquery(goal_ids(id))),
             limit,
         ),
         1 => delete_batch(

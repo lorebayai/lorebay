@@ -461,11 +461,18 @@ pub(super) async fn decline(
     })
     .await?;
     let result = settle_proposal_written(state, caller, written).await?;
+    let say = lorebay_core::relay_copy_say(
+        state,
+        caller,
+        WriteOperation::RejectPersonRequest,
+        &proposal,
+    )
+    .await?;
     let mut body = value(WriteResult::done(result.request))?;
     if !result.removed.is_empty() {
         body["removed"] = json!(result.removed);
     }
-    request_result(body, None)
+    request_result(with_say(body, say.as_deref()), None)
 }
 
 async fn settle_proposal_written(
@@ -518,7 +525,7 @@ pub(super) async fn not_me(
         Ok::<_, ToolError>((result, recorded(id)))
     })
     .await?;
-    decided(state, caller, written).await
+    decided(state, caller, WriteOperation::NotMeRequest, written).await
 }
 
 /// Records the person's decision on a Question or Approval through their agent.
@@ -544,7 +551,7 @@ pub(super) async fn decide_request(
         Ok::<_, ToolError>((result, recorded(id)))
     })
     .await?;
-    decided(state, caller, written).await
+    decided(state, caller, operation, written).await
 }
 
 async fn relay_decision(
@@ -580,6 +587,7 @@ async fn relay_decision(
 async fn decided(
     state: &LibraryState,
     caller: &Caller,
+    operation: WriteOperation,
     written: Written<DecidedRequest>,
 ) -> Result<CallToolResult, ToolError> {
     let result = match written {
@@ -593,11 +601,13 @@ async fn decided(
             }
         }
     };
+    let say =
+        lorebay_core::relay_copy_say(state, caller, operation, &result.request.details.id).await?;
     let mut body = value(WriteResult::done(result.request))?;
     if !result.removed.is_empty() {
         body["removed"] = json!(result.removed);
     }
-    request_result(body, None)
+    request_result(with_say(body, say.as_deref()), None)
 }
 
 enum ApproveExit {
@@ -692,11 +702,18 @@ pub(super) async fn approve(
         Err(ApproveExit::Tool(error)) => return Err(error),
     };
     let result = settle_proposal_written(state, caller, written).await?;
+    let say = lorebay_core::relay_copy_say(
+        state,
+        caller,
+        WriteOperation::ApprovePersonRequest,
+        &proposal,
+    )
+    .await?;
     let mut body = value(WriteResult::done(result.request))?;
     if !result.removed.is_empty() {
         body["removed"] = json!(result.removed);
     }
-    request_result(body, None)
+    request_result(with_say(body, say.as_deref()), None)
 }
 
 pub(super) async fn take_back(

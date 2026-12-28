@@ -6,16 +6,9 @@ use thiserror::Error;
 use super::key::{ItemRef, KeyKind, is_key_shaped};
 use crate::messages;
 
-pub const PROPOSAL_RATIONALE_MAX_CHARACTERS: usize = 200;
-
 pub const KNOWLEDGE_NAME_MAX_CHARACTERS: usize = 200;
 pub const KNOWLEDGE_SUMMARY_MAX_CHARACTERS: usize = 120;
 pub const KNOWLEDGE_CONTENT_MAX_CHARACTERS: usize = 50_000;
-/// Maximum JSON string payload for content, path and summary, excluding their enclosing object.
-pub const KNOWLEDGE_FIELDS_MAX_JSON_BYTES: usize = KNOWLEDGE_CONTENT_MAX_CHARACTERS * 12
-    + (2 * KNOWLEDGE_NAME_MAX_CHARACTERS + KNOWLEDGE_SUMMARY_MAX_CHARACTERS) * 12
-    + 6;
-
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum KnowledgeInputError {
@@ -286,7 +279,6 @@ pub(crate) fn validate_rationale(value: &str) -> Result<String, KnowledgeInputEr
     if value.contains(['\r', '\n']) {
         return Err(KnowledgeInputError::MultipleLines("rationale"));
     }
-    validate_characters("rationale", value, PROPOSAL_RATIONALE_MAX_CHARACTERS)?;
     Ok(value.to_owned())
 }
 

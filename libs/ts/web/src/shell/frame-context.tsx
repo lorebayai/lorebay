@@ -15,6 +15,7 @@ export const FrameContext = createContext<
       scope: "person" | "namespace" | undefined;
       lastSpace?: { id: string; section?: SpaceSection };
       leave?: () => () => void;
+      leaveSession?: () => () => void;
     }
   | undefined
 >(undefined);
@@ -25,4 +26,10 @@ const noop = () => {};
 export function useFrameLeave(): () => () => void {
   const leave = useContext(FrameContext)?.leave;
   return useCallback(() => leave?.() ?? noop, [leave]);
+}
+
+/** Holds the frame's sign-out reload while this page deletes the account; call the returned function if the change fails or is refused. Outside a frame it does nothing. */
+export function useFrameSessionLeave(): () => () => void {
+  const leaveSession = useContext(FrameContext)?.leaveSession;
+  return useCallback(() => leaveSession?.() ?? noop, [leaveSession]);
 }

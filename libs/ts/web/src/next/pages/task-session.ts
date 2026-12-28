@@ -41,6 +41,7 @@ import {
   fileTaskAction,
 } from "../actions/task";
 import type { InitialHold } from "./task-projection";
+import { answerResult, useHeldNotes } from "./request-held";
 import { networkResult } from "./network-result";
 
 /** The task whose record the browser reads and changes. */
@@ -739,12 +740,8 @@ export function useTaskCancel(
     undefined,
   );
   const pending = useRef(false);
-  // An answer needs the dialog, even after the reader may no longer cancel.
-  const held = open && (answer !== undefined || readOnly);
-  if (open && !allowed && !held) setOpen(false);
-
   async function onCancel(typed: string) {
-    if (readOnly || pending.current) return;
+    if (!allowed || readOnly || pending.current) return;
     pending.current = true;
     setAnswer({ pending: true });
     const reason = oneLine(typed);
@@ -794,7 +791,6 @@ export function useTaskCancel(
 
   return {
     open,
-    held,
     pending: answer?.pending ?? false,
     error: answer?.error,
     refused: answer?.refused,
@@ -948,6 +944,9 @@ export function useTaskDecision(
   onDone: () => void,
   timeZone = "UTC",
   reader?: string,
+  /** Changes with each read the server answers. */
+  read?: unknown,
+  pendingIds: readonly string[] = [],
 ) {
   const t = useTranslations();
   const locale = useLocale();
@@ -960,6 +959,26 @@ export function useTaskDecision(
   );
   const pending = useRef(false);
   const undoneKeys = useRef(new Set<string>());
+  const heldNotes = useHeldNotes();
+  const [seen, setSeen] = useState(read);
+  if (read !== undefined && read !== seen) {
+    setSeen(read);
+    const held = new Set(initialHolds.map(({ answer }) => answer.id));
+    // An Undo that only lost its reply shows here as no hold.
+    const undone = Object.entries(heldNotes.notes).flatMap(([id, note]) =>
+      note === "late" && !held.has(id) ? [id] : [],
+    );
+    if (undone.length)
+      setEntries((current) =>
+        Object.fromEntries(
+          Object.entries(current).filter(([id]) => !undone.includes(id)),
+        ),
+      );
+    heldNotes.read(
+      (id) => held.has(id),
+      (id) => pendingIds.includes(id) && !held.has(id),
+    );
+  }
 
   const refreshAtDeadline = useEffectEvent(() => {
     onDone();
@@ -1100,16 +1119,23 @@ export function useTaskDecision(
       return { ok: false, error: requestUnavailable };
     }
     try {
-      const result = await networkResult(() =>
+      const idempotencyKey = newIdempotencyKey();
+      const { result, lost } = await answerResult(() =>
         answerTaskRequestAction({
           namespace: source.namespace,
           space: source.space,
           request: ask.id,
           version,
           ...(optionId !== undefined ? { option: optionId } : { text: words }),
-          idempotencyKey: newIdempotencyKey(),
+          idempotencyKey,
         }),
       );
+      if (lost) {
+        heldNotes.note(ask.id, "unknown");
+        onDone();
+        // The card's note says it, in place of a refusal.
+        return { ok: false, code: "unavailable", error: "" };
+      }
       if (!result.ok) {
         if (result.code !== "unavailable") onDone();
         return {
@@ -1206,16 +1232,18 @@ export function useTaskDecision(
       return { ok: false, error: requestUnavailable };
     pending.current = true;
     try {
-      const result = await networkResult(() =>
+      const idempotencyKey = newIdempotencyKey();
+      const result = await heldNotes.undo(ask.id, record.due ?? 0, () =>
         answerTaskRequestAction({
           namespace: source.namespace,
           space: source.space,
           request: ask.id,
           version,
           undo: true,
-          idempotencyKey: newIdempotencyKey(),
+          idempotencyKey,
         }),
       );
+      if (!result) return { ok: false, code: "unavailable", error: "" };
       if (!result.ok) {
         if (result.code !== "unavailable") onDone();
         return {
@@ -1345,6 +1373,8 @@ export function useTaskDecision(
 
   return {
     answerRecord,
+    answerNote: heldNotes.outcome(activeRequestId),
+    lostReplies: heldNotes.lost,
     onAnswer: (ask: Ask, input: TaskAnswer, channel: string) =>
       answer(ask, input, channel),
     onUndoAnswer: (ask: Ask, record: AnswerRecord) => undo(ask, record),

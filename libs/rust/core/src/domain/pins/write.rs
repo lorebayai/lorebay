@@ -12,7 +12,9 @@ use super::{Pin, PinCallIds, PinError, PinTargetKind};
 use crate::domain::space_access::AuthorizedSpace;
 use crate::entity::space_pin;
 use crate::operation::{object_ref, object_refs};
-use crate::repository::{MemberRepository, PinLockRepository, PinRepository, TaskRepository};
+use crate::repository::{
+    GoalRepository, MemberRepository, PinLockRepository, PinRepository, TaskRepository,
+};
 use crate::{
     CallTarget, Caller, SpaceAccessError, SpaceEntry, Write, WriteOperation, lock_tenant_for_write,
     open_space,
@@ -61,7 +63,7 @@ pub async fn add_pin(
     if repeated {
         write.finish_without_record();
     } else {
-        record(write, caller, operation, &row);
+        record(write, caller, operation, (&row, target.outer_kind));
     }
     Ok(pin)
 }
@@ -111,7 +113,8 @@ pub async fn move_pin(
 ) -> Result<Pin, PinError> {
     let operation = WriteOperation::MovePin;
     let open = open_for_write(write, caller, space, operation).await?;
-    let row = current_pin(resolver(write, caller, space, &open), reference, expected).await?;
+    let (row, outer_kind) =
+        current_pin(resolver(write, caller, space, &open), reference, expected).await?;
     let tx = write.transaction();
     let visible = visible_pins(tx, write.state(), caller, (space, open.space.id)).await?;
     let (count, old, destination) = pin_places(tx, visible, row.id, Some(place)).await?;
@@ -132,7 +135,7 @@ pub async fn move_pin(
         .await?
         .ok_or(PinError::NotFound)?;
     let pin = render_pin(tx, write.state().settings(), caller, place, updated).await?;
-    record(write, caller, operation, &row);
+    record(write, caller, operation, (&row, outer_kind));
     Ok(pin)
 }
 
@@ -146,11 +149,12 @@ pub async fn remove_pin(
 ) -> Result<(), PinError> {
     let operation = WriteOperation::RemovePin;
     let open = open_for_write(write, caller, space, operation).await?;
-    let row = current_pin(resolver(write, caller, space, &open), reference, expected).await?;
+    let (row, outer_kind) =
+        current_pin(resolver(write, caller, space, &open), reference, expected).await?;
     PinRepository(write.transaction())
         .delete_and_compact(&row)
         .await?;
-    record(write, caller, operation, &row);
+    record(write, caller, operation, (&row, outer_kind));
     Ok(())
 }
 
@@ -213,7 +217,7 @@ async fn current_pin(
     resolver: Resolver<'_>,
     reference: &str,
     expected: Option<PinCallIds>,
-) -> Result<space_pin::Model, PinError> {
+) -> Result<(space_pin::Model, Option<&'static str>), PinError> {
     let target = resolver.record(reference).await?;
     check_expected(resolver.space, &target, expected)?;
     let tx = resolver.handle.transaction();
@@ -222,21 +226,34 @@ async fn current_pin(
         .await?
     {
         resolver.require_pinned_version(&row).await?;
-        return Ok(row);
+        return Ok((row, target.outer_kind));
     }
     let mut name = target.name;
     if matches!(target.kind, PinTargetKind::File | PinTargetKind::LiveView) {
-        let task = TaskRepository::builder()
-            .connection(tx)
-            .build()
-            .by_id(&target.outer.to_string())
-            .await?
-            .ok_or(PinError::NotFound)?;
-        let key = format_key(KeyKind::Task, task.number);
-        name = if target.kind == PinTargetKind::LiveView {
-            key
-        } else {
-            format!("{key}/{name}")
+        name = match target.outer_kind {
+            Some("goal") => GoalRepository::builder()
+                .connection(tx)
+                .build()
+                .by_id(&target.outer.to_string())
+                .await?
+                .map_or_else(
+                    || name.clone(),
+                    |goal| format!("{}/{name}", format_key(KeyKind::Goal, goal.number)),
+                ),
+            _ => {
+                let task = TaskRepository::builder()
+                    .connection(tx)
+                    .build()
+                    .by_id(&target.outer.to_string())
+                    .await?
+                    .ok_or(PinError::NotFound)?;
+                let key = format_key(KeyKind::Task, task.number);
+                if target.kind == PinTargetKind::LiveView {
+                    key
+                } else {
+                    format!("{key}/{name}")
+                }
+            }
         };
     }
     Err(PinError::NotPinned {
@@ -249,7 +266,7 @@ fn record(
     write: &mut Write<'_>,
     caller: &Caller,
     operation: WriteOperation,
-    row: &space_pin::Model,
+    (row, outer_kind): (&space_pin::Model, Option<&'static str>),
 ) {
     let kind = match row.target_kind.as_str() {
         "entry" => "knowledge",
@@ -259,7 +276,7 @@ fn record(
     };
     let mut refs = object_refs(kind, row.target_id, Some(row.space_id));
     if kind == "file" {
-        refs.outermost = Some(object_ref("task", row.outer_id));
+        refs.outermost = outer_kind.map(|outer| object_ref(outer, row.outer_id));
     }
     write.record(operation, &caller.tenant_id, vec![refs]);
 }

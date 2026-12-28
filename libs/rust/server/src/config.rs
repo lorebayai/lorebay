@@ -74,6 +74,7 @@ pub struct ServerConfig {
     pub sign_in: lorebay_auth::SignInConfig,
     pub bot_check: lorebay_auth::BotCheckConfig,
     pub core: lorebay_core::Config,
+    pub texts: lorebay_core::TextsConfig,
     /// How much the server takes on at once, and how long it gives each thing.
     pub capacity: Capacity,
     pub http: lorebay_http::Config,
@@ -299,6 +300,7 @@ impl ServerConfig {
         http: &HttpSettings,
     ) -> (lorebay_core::Settings, Checked<Duration>) {
         let mut core = self.core.check(&mut group.group("core"));
+        core.texts = self.texts.check(&mut group.group("texts"));
         core.tasks = self.tasks.check(&mut group.group("tasks"));
         core.requests = self.requests.check(&mut group.group("requests"));
         core.write_time = write_time;
@@ -602,4 +604,33 @@ fn release_overrides<'de, D: Deserializer<'de>>(
             .map(|(name, on)| (name, on.0))
             .collect()
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn text_defaults_match_explicit_configuration() {
+        let empty: ServerConfig =
+            serde_json::from_value(serde_json::json!({"database_url":"sqlite://lorebay.db?mode=rwc", "identity":{"hash_key":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}})).unwrap();
+        let explicit: ServerConfig = serde_json::from_value(serde_json::json!({
+            "database_url":"sqlite://lorebay.db?mode=rwc",
+            "identity":{"hash_key":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"},
+            "texts":{"title":200,"note":20000,"advanced":{"reason":2000,"brief":4000,"passage":300,"unit":32}}
+        })).unwrap();
+        let mut checks = Checks::new(Vec::new());
+        let catalogs = catalogs(None);
+        let a = empty.check_parts(&mut checks.root(), &catalogs).core.texts;
+        let b = explicit
+            .check_parts(&mut checks.root(), &catalogs)
+            .core
+            .texts;
+        checks.finish().unwrap();
+        assert_eq!(format!("{a:?}"), format!("{b:?}"));
+        assert_eq!(
+            format!("{a:?}"),
+            format!("{:?}", lorebay_core::TextSettings::default())
+        );
+    }
 }

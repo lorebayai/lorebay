@@ -802,6 +802,7 @@ export function EntryEditorActions({
 export type EntryConfirmationProps = SceneNavigation & {
   presence?: ConfirmationPresence;
   dialog: EntryDialog;
+  waitingChanges?: number;
   spaceName: string;
   creating?: boolean;
   entryLinks?: Readonly<Record<string, MarkdownEntryLink>>;
@@ -839,6 +840,7 @@ export type EntryConfirmationProps = SceneNavigation & {
 export function EntryConfirmation({
   presence,
   dialog,
+  waitingChanges = 0,
   spaceName,
   creating = false,
   entryLinks,
@@ -1008,7 +1010,9 @@ export function EntryConfirmation({
         }
         description={
           removing
-            ? t("web.library.confirm.removeDescription")
+            ? t("web.library.confirm.removeDescription", {
+                count: waitingChanges,
+              })
             : t("web.library.confirm.discardDescription")
         }
         confirmLabel={

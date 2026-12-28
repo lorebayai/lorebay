@@ -28,7 +28,7 @@ uses `identity.sign_up`. `change_allowlist_in` stores keyed address hashes.
 | `create_setup_link` / `setup_link_address` | Give/renew org links, with codes only on creation, and build their URLs. |
 | `create_setup_link_in_transaction` / `accept_setup_link_in_transaction` | Run one Core entry on the Host's bounded transaction. Each use calls the Host's `SetupLinkUsedCallback`. |
 | `give_setup_link` | Gives a link inside a request kind's people-changing effect, committing with its decision. |
-| `read_setup_link_in` / `read_setup_link_by_confirm_code_in` | Read in that transaction. A link may add its person to spaces; `accepted_spaces_in` lists those joined. `normalized_address` and `keyed_hash` share the server's address keys. |
+| `read_setup_link_in` / `read_setup_link_by_confirm_code_in` | Read in that transaction. `end_setup_links_in` ends unused address-bound links. A link may add its person to spaces; `accepted_spaces_in` lists those joined. `normalized_address` and `keyed_hash` share the server's address keys. |
 | `create_org` / `create_org_in_write` | Own the org/admin/optional-space write; the latter takes a Host's `Write`. Both retain required `NewOrg.channel` on creation events. Commit joint rows through `finish_write`, or roll back on error. |
 | `add_org_person` | Adds/restores as admin. |
 | `invite_org_person` | Checks admin/policy under lock; adds existing accounts in all modes and provisions new ones without setup links (`closed` refuses). Provider calls run outside transactions. |

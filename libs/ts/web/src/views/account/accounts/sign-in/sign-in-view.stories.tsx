@@ -233,6 +233,7 @@ function SignInMethodsStory({
   | "ended"
   | "entry"
   | "refusal"
+  | "newAccountNotice"
 > & {
   recovery?: boolean;
 }) {
@@ -268,6 +269,9 @@ export const ForExport: Story = {
       providers={[accountProviders.google]}
       methods={passwordOnly}
       forExport="again"
+      newAccountNotice={
+        <SlotPlaceholder name="newAccountNotice" layout="block" />
+      }
     />
   ),
 };
@@ -284,6 +288,9 @@ export const FreshAction: Story = {
       providers={[accountProviders.google]}
       methods={passwordOnly}
       fresh
+      newAccountNotice={
+        <SlotPlaceholder name="newAccountNotice" layout="block" />
+      }
       entry={{
         returnTo: routePath("namespace", { namespace: world.org.slug }),
       }}

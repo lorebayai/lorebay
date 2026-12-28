@@ -160,7 +160,7 @@ pub enum SpaceInputError {
         /// A free slug the person can give.
         suggestion: String,
     },
-    TooManyChars(&'static str, usize),
+    TooManyChars(&'static str, crate::OverLimit),
 }
 
 impl SpaceInputError {
@@ -232,10 +232,11 @@ impl SpaceInputError {
             Self::SlugRequired { .. } => {
                 message!(messages, "core-validation-failed-space-slug-required")
             }
-            Self::TooManyChars(_, max) => message!(
+            Self::TooManyChars(_, length) => message!(
                 messages,
                 "core-validation-failed-too-many-chars",
-                max = count(*max)
+                max = count(length.limit),
+                actual = count(length.actual)
             ),
         }
     }
@@ -1881,7 +1882,13 @@ fn validate_chars(
 ) -> Result<(), SpaceInputError> {
     validate_required(field, value)?;
     if value.chars().count() > max_chars {
-        return Err(SpaceInputError::TooManyChars(field, max_chars));
+        return Err(SpaceInputError::TooManyChars(
+            field,
+            crate::OverLimit {
+                actual: value.chars().count(),
+                limit: max_chars,
+            },
+        ));
     }
     Ok(())
 }
@@ -2128,11 +2135,11 @@ fn repeat_roles(
         MarkUnusedAgentSignIn, MovePin, NotMeKnowledge, NotMeRequest, OkAgent, PassPersonRequest,
         ProposePersonalContext, PursueGoal, RecordRequestPickup, RecordSpaceContextDelivery,
         RecordStepUpOpener, RefuseAgentFile, RegisterAgentFile, RejectPersonRequest, ReleaseGoal,
-        RemoveAgent, RemoveComment, RemoveMember, RemovePerson, RemovePin, RestoreHomeLayout,
-        RestoreSpace, RestoreSpaceLayout, ReturnTask, ReviewDateKnowledge, ReviewTask,
-        RevisePersonRequest, RevokeExports, RollBackKnowledgeEntry, RotateJoinCode, RuleKnowledge,
-        SetGoal, SetPersonalContext, StartTask, SubmitPersonRequest, UpToDateKnowledge, VerifyTask,
-        WithdrawPersonRequest, WithdrawRequest,
+        RemoveAgent, RemoveComment, RemoveFile, RemoveMember, RemovePerson, RemovePin,
+        RestoreHomeLayout, RestoreSpace, RestoreSpaceLayout, ReturnTask, ReviewDateKnowledge,
+        ReviewTask, RevisePersonRequest, RevokeExports, RollBackKnowledgeEntry, RotateJoinCode,
+        RuleKnowledge, SetGoal, SetPersonalContext, StartTask, SubmitPersonRequest,
+        UpToDateKnowledge, VerifyTask, WithdrawPersonRequest, WithdrawRequest,
     };
     match operation {
         WriteOperation::ChangeGoal
@@ -2183,6 +2190,7 @@ fn repeat_roles(
         | OkAgent
         | RollBackKnowledgeEntry
         | RuleKnowledge
+        | RemoveFile
         | UpToDateKnowledge => {
             caller.person()?;
             Ok(RepeatAccess::Roles(WRITE_ROLES))
