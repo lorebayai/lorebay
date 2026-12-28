@@ -766,6 +766,22 @@ pub(super) async fn persist_batches(
         .filter(|batch| batch.opened)
         .map(|batch| batch.parent.clone().into_active_model())
         .collect();
+    PersonRequestRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .insert_many(parents)
+        .await?;
+    persist_proposal_rows(write, batches).await?;
+    if let Some(tenant_id) = tenant_id {
+        write.queue_arrivals(tenant_id, arrivals);
+    }
+    Ok(())
+}
+
+async fn persist_proposal_rows(
+    write: &Write<'_>,
+    batches: &[PreparedBatch],
+) -> Result<(), PersonRequestError> {
     let replaced_ids: BTreeSet<_> = batches
         .iter()
         .flat_map(|batch| &batch.replaced)
@@ -784,11 +800,6 @@ pub(super) async fn persist_batches(
     let proposals_repo = KnowledgeProposalRepository::builder()
         .connection(write.transaction())
         .build();
-    PersonRequestRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .insert_many(parents)
-        .await?;
     if !proposals.is_empty() {
         proposals_repo.insert_many(proposals).await?;
     }
@@ -799,9 +810,6 @@ pub(super) async fn persist_batches(
         proposals_repo
             .update(replaced.clone().into_active_model().reset_all())
             .await?;
-    }
-    if let Some(tenant_id) = tenant_id {
-        write.queue_arrivals(tenant_id, arrivals);
     }
     Ok(())
 }
@@ -969,32 +977,13 @@ async fn prepare_batch(
     contents: Vec<PersonRequestContent>,
     entries: &[entry::Model],
 ) -> Result<PreparedBatch, PersonRequestError> {
-    let parent_space_id = parent
-        .space_id
-        .ok_or_else(|| anyhow::anyhow!("Proposal parent request has no space"))?;
-    let opened = parent.number == Some(0);
-    // The existing counter allocator reserves each parent number before its child identities.
-    if opened {
-        parent.number = Some(
-            SpaceRepository::builder()
-                .connection(write.transaction())
-                .build()
-                .take_number(
-                    &parent_space_id.to_string(),
-                    space::Column::NextPersonRequestNumber,
-                )
-                .await?,
-        );
-    }
+    let (opened, number) = reserve_parent_number(write, &mut parent).await?;
     let mut models = Vec::new();
     let mut replaced = Vec::new();
     let mut revisions = Vec::new();
     let mut existing = load_own_pending_proposals(write, caller, &parent, opened).await?;
     let core = &write.state().settings().core;
     let mut sanitizer = TextSanitizer::new();
-    let number = parent
-        .number
-        .ok_or_else(|| anyhow::anyhow!("Proposal parent request has no number"))?;
     let location = format!("{}'s proposal", format_key(KeyKind::Request, number));
     let contents = contents
         .into_iter()
@@ -1033,6 +1022,33 @@ async fn prepare_batch(
         opened,
         rule_change,
     })
+}
+
+async fn reserve_parent_number(
+    write: &Write<'_>,
+    parent: &mut person_request::Model,
+) -> Result<(bool, i64), PersonRequestError> {
+    let parent_space_id = parent
+        .space_id
+        .ok_or_else(|| anyhow::anyhow!("Proposal parent request has no space"))?;
+    let opened = parent.number == Some(0);
+    // The existing counter allocator reserves each parent number before its child identities.
+    if opened {
+        parent.number = Some(
+            SpaceRepository::builder()
+                .connection(write.transaction())
+                .build()
+                .take_number(
+                    &parent_space_id.to_string(),
+                    space::Column::NextPersonRequestNumber,
+                )
+                .await?,
+        );
+    }
+    let number = parent
+        .number
+        .ok_or_else(|| anyhow::anyhow!("Proposal parent request has no number"))?;
+    Ok((opened, number))
 }
 
 async fn load_own_pending_proposals(

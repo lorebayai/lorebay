@@ -462,13 +462,16 @@ async fn assert_removal_notices(fixture: &Fixture) -> anyhow::Result<()> {
             .iter()
             .all(|event| event.actor.as_ref().unwrap().person_id.to_string() == remover.person_id)
     );
-    let stale = read_person_request(
-        &fixture.state,
-        owner,
-        SPACE,
-        &batch[0].person_request.details.id,
-    )
-    .await?;
+    assert_removed_request_reason(fixture, &batch[0].person_request.details.id, &key).await?;
+    Ok(())
+}
+
+async fn assert_removed_request_reason(
+    fixture: &Fixture,
+    request_id: &str,
+    entry_key: &str,
+) -> anyhow::Result<()> {
+    let stale = read_person_request(&fixture.state, &fixture.person, SPACE, request_id).await?;
     assert_eq!(stale.details.status, PersonRequestStatus::Stale);
     assert_eq!(
         stale.details.reason_code.as_deref(),
@@ -476,7 +479,7 @@ async fn assert_removal_notices(fixture: &Fixture) -> anyhow::Result<()> {
     );
     assert_eq!(
         stale.details.reason.as_deref(),
-        Some(format!("{key} was removed").as_str())
+        Some(format!("{entry_key} was removed").as_str())
     );
     Ok(())
 }
@@ -984,94 +987,93 @@ async fn assert_redone_replaces_outdated(fixture: &Fixture) -> anyhow::Result<()
     fixture.space().await;
     let entry = create_entry(&fixture.state, &fixture.person, "Guide", "Original", "Body").await?;
     let task = fixture.task("Update guide").await;
-    let first = fixture
+    let first = submit_task_summary(fixture, &task, (&entry.key, 1), "Agent first").await?;
+    let request_id = first.person_request.details.id;
+    let first_proposal_id = first.proposal_ids[0].clone();
+    edit_entry_summary(fixture, &entry.key, 1, "Person edit").await?;
+    assert!(!has_change_waiting(fixture, &entry.key).await?);
+
+    let second = submit_task_summary(fixture, &task, (&entry.key, 2), "Agent redo").await?;
+    assert_eq!(second.person_request.details.id, request_id);
+    assert_eq!(second.proposal_ids, [first_proposal_id]);
+    let proposals = &second.person_request.details.proposals;
+    assert_eq!(proposals.len(), 1);
+    assert_eq!(proposals[0].revision, 2);
+    assert_eq!(proposals[0].new_summary.as_deref(), Some("Agent redo"));
+    assert_eq!(proposals[0].outdated, Some(false));
+    assert!(has_change_waiting(fixture, &entry.key).await?);
+    Ok(())
+}
+
+async fn submit_task_summary(
+    fixture: &Fixture,
+    task: &CreatedTask,
+    (key, version): (&str, i64),
+    summary: &str,
+) -> anyhow::Result<SubmittedPersonRequest> {
+    let mut submitted = fixture
         .state
         .run_write(async |write| {
             submit_person_requests(
                 write,
                 &fixture.agent,
-                PersonRequestSource::Task(target(&task)),
-                vec![summary_change(&entry.key, "Agent first")?],
-            )
-            .await
-        })
-        .await?;
-    let request_id = first[0].person_request.details.id.clone();
-    let first_proposal_id = first[0].proposal_ids[0].clone();
-    let edit_changes = KnowledgeChanges::new(
-        None,
-        DisplayNameChange::Keep,
-        Some("Person edit".into()),
-        None,
-        None,
-    )?;
-    let edit_target =
-        VersionedKnowledgeTarget::new(KnowledgeTarget::from_reference(entry.key.clone())?, 1)?;
-    fixture
-        .state
-        .run_write(async |write| {
-            change_knowledge_entry(write, &fixture.person, SPACE, edit_target, edit_changes).await
-        })
-        .await?;
-    let dead_entry = read_knowledge_entry(
-        &fixture.state,
-        &fixture.person,
-        SPACE,
-        KnowledgeTarget::from_reference(entry.key.clone())?,
-    )
-    .await?;
-    assert!(
-        dead_entry
-            .flags
-            .unwrap_or_default()
-            .iter()
-            .all(|flag| flag.flag != KnowledgeFlagCode::ChangeWaiting)
-    );
-    let second = fixture
-        .state
-        .run_write(async |write| {
-            submit_person_requests(
-                write,
-                &fixture.agent,
-                PersonRequestSource::Task(target(&task)),
+                PersonRequestSource::Task(target(task)),
                 vec![PersonRequestContent::Change {
                     target: VersionedKnowledgeTarget::new(
-                        KnowledgeTarget::from_reference(entry.key.clone())?,
-                        2,
+                        KnowledgeTarget::from_reference(key.to_owned())?,
+                        version,
                     )?,
                     changes: KnowledgeChanges::new(
                         None,
                         DisplayNameChange::Keep,
-                        Some("Agent redo".into()),
+                        Some(summary.into()),
                         None,
                         None,
                     )?,
-                    rationale: Some("Redone after edit".into()),
+                    rationale: Some(summary.into()),
                 }],
             )
             .await
         })
         .await?;
-    assert_eq!(second[0].person_request.details.id, request_id);
-    assert_eq!(second[0].proposal_ids, [first_proposal_id]);
-    let proposals = &second[0].person_request.details.proposals;
-    assert_eq!(proposals.len(), 1);
-    assert_eq!(proposals[0].revision, 2);
-    assert_eq!(proposals[0].new_summary.as_deref(), Some("Agent redo"));
-    assert_eq!(proposals[0].outdated, Some(false));
-    let live_entry = read_knowledge_entry(
+    Ok(submitted.remove(0))
+}
+
+async fn edit_entry_summary(
+    fixture: &Fixture,
+    key: &str,
+    version: i64,
+    summary: &str,
+) -> anyhow::Result<()> {
+    let changes = KnowledgeChanges::new(
+        None,
+        DisplayNameChange::Keep,
+        Some(summary.into()),
+        None,
+        None,
+    )?;
+    let edit_target =
+        VersionedKnowledgeTarget::new(KnowledgeTarget::from_reference(key.to_owned())?, version)?;
+    fixture
+        .state
+        .run_write(async |write| {
+            change_knowledge_entry(write, &fixture.person, SPACE, edit_target, changes).await
+        })
+        .await?;
+    Ok(())
+}
+
+async fn has_change_waiting(fixture: &Fixture, key: &str) -> anyhow::Result<bool> {
+    let entry = read_knowledge_entry(
         &fixture.state,
         &fixture.person,
         SPACE,
-        KnowledgeTarget::from_reference(entry.key.clone())?,
+        KnowledgeTarget::from_reference(key.to_owned())?,
     )
     .await?;
-    assert!(
-        live_entry
-            .flags
-            .unwrap_or_default()
-            .iter()
-            .any(|flag| flag.flag == KnowledgeFlagCode::ChangeWaiting)
-    );
-    Ok(())
+    Ok(entry
+        .flags
+        .unwrap_or_default()
+        .iter()
+        .any(|flag| flag.flag == KnowledgeFlagCode::ChangeWaiting))
 }

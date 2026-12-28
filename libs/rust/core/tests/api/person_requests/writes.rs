@@ -447,16 +447,7 @@ async fn proposed_identity(fixture: &Fixture) -> anyhow::Result<()> {
     assert_eq!(entry.version, Some(1));
     let lookup = KnowledgeTarget::new(None, Some(entry.id.clone()))?;
     assert_proposed_visibility(fixture, &lookup).await?;
-    let taken = fixture
-        .state
-        .run_write(async |write| {
-            create_knowledge_entry(write, &fixture.person, SPACE, new_entry("GUIDE")?).await
-        })
-        .await;
-    let taken = taken.unwrap_err();
-    assert_eq!(taken.code(), "knowledge.name_taken");
-    let request_key = parent.person_request.details.key.as_deref().unwrap();
-    assert!(taken.to_string().contains(request_key), "{taken}");
+    assert_name_taken_by_proposal(fixture, parent).await?;
     fixture
         .state
         .run_write(async |write| {
@@ -487,6 +478,23 @@ async fn proposed_identity(fixture: &Fixture) -> anyhow::Result<()> {
     assert_declined_identity(fixture, &parent.person_request.details.id, entry, lookup).await?;
     retained_entry_paths(fixture, &replacement.entry).await?;
     resolve_batch_and_check_isolation(fixture, parent).await
+}
+
+async fn assert_name_taken_by_proposal(
+    fixture: &Fixture,
+    parent: &SubmittedPersonRequest,
+) -> anyhow::Result<()> {
+    let taken = fixture
+        .state
+        .run_write(async |write| {
+            create_knowledge_entry(write, &fixture.person, SPACE, new_entry("GUIDE")?).await
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(taken.code(), "knowledge.name_taken");
+    let request_key = parent.person_request.details.key.as_deref().unwrap();
+    assert!(taken.to_string().contains(request_key), "{taken}");
+    Ok(())
 }
 
 async fn assert_declined_identity(
