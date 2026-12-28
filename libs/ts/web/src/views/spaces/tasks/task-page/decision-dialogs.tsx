@@ -479,7 +479,7 @@ export function AskSponsorDialog({
                 : undefined
             }
           />
-          {unavailable && !outcome && (
+          {unavailable && (
             <OutcomeLine
               outcome={{
                 kind: "refused",

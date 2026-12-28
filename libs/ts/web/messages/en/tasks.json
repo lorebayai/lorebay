@@ -369,7 +369,7 @@
     "questionDetails": "Question details",
     "questionSentTo": "Question sent to ⁨{sponsor}⁩",
     "quietPrompt": "Continue {task} or end it with a reason: {link}",
-    "sponsorQuestionFailed": "Couldn’t send the question. Try again.",
+    "sponsorQuestionFailed": "Couldn’t send the question.",
     "sponsorQuestionCheck": "Check again",
     "sponsorQuestionPending": "This question is still sending.",
     "sponsorQuestionUnavailable": "You can no longer send this question from here.",
