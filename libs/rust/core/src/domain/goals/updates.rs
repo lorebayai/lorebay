@@ -1,7 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::mem::take;
+use std::slice::from_ref;
 
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use lorebay_messages::message;
 use sea_orm::{IntoActiveModel, Set};
 use serde_json::json;
@@ -51,7 +52,9 @@ pub async fn add_goal_update(
     let results = resolve_results(write, &row, &input).await?;
     let now = health::now(write)?;
     let counts = counts(write, &row).await?;
-    while periods::advance(write, &row, now).await? {}
+    while periods::advance(write, &row, now).await? {
+        capture_elapsed_period(write, &row, now).await?;
+    }
     let all = GoalPeriodRepository::builder()
         .connection(write.transaction())
         .build()
@@ -93,6 +96,24 @@ pub async fn add_goal_update(
     )?;
     save_answer(write, caller, (&updated, update), (&input, &answer)).await?;
     Ok(answer)
+}
+
+async fn capture_elapsed_period(
+    write: &Write<'_>,
+    row: &space_goal::Model,
+    now: DateTime<Utc>,
+) -> Result<(), GoalError> {
+    let latest = latest_row(write, row.id).await?;
+    let loaded = health::load_facts(write, from_ref(row)).await?;
+    let derived = loaded.derive(
+        row,
+        latest.as_ref(),
+        (now, write.task_settings().stalled_after),
+    )?;
+    let mut snapshot = row.clone();
+    snapshot.health = derived.health();
+    snapshot.health_rules = derived.rules_json();
+    super::update_reads::capture(write, &snapshot, now).await
 }
 
 /// Replays the original answer after checking current access to the goal.
