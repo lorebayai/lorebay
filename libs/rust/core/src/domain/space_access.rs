@@ -9,7 +9,8 @@ use thiserror::Error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::agent_space_access::join_withdrawn_error;
+use super::agent_departure_notice::{departure_space_name, removed_member_error};
+use super::agent_space_access::{join_refusal_space_name, join_withdrawn_error};
 use super::person_request_withdraw::JOIN_WITHDRAWN_CAUSE;
 use super::space_state::{SpaceEntry, open_space};
 use super::stored::{require_stored_id, stored_id};
@@ -90,6 +91,12 @@ pub enum SpaceAccessError {
 }
 
 impl SpaceAccessError {
+    pub(crate) fn unnamed_archive() -> Self {
+        Self::Archived {
+            space: String::new(),
+        }
+    }
+
     pub const fn code(&self) -> &'static str {
         match self {
             Self::AgentDeclined { .. } | Self::AgentJoinWithdrawn { .. } => "agent.declined",
@@ -127,18 +134,25 @@ impl SpaceAccessError {
                 messages,
                 "agent-declined",
                 agent = text(agent),
-                space = text(space)
+                space = refusal_space(space)
             ),
             Self::AgentJoinWithdrawn {
                 agent,
                 space,
                 reason,
-            } => agent_join_withdrawn_words(text(agent), text(space), reason.as_ref()),
+            } => agent_join_withdrawn_words(text(agent), refusal_space(space), reason.as_ref()),
             Self::AgentDisconnected {
                 agent,
                 space,
                 removed_by,
-            } => agent_disconnected_words(text(agent), text(space), removed_by.as_ref().map(text)),
+            } => agent_disconnected_words(
+                text(agent),
+                refusal_space(space),
+                removed_by.as_ref().map(text),
+            ),
+            Self::Archived { space } if space.is_empty() => {
+                message!(messages, "space-archived-unnamed")
+            }
             Self::Archived { space } => message!(messages, "space-archived", space = text(space)),
             Self::Caller(error) => error.message(),
             Self::Database(_) | Self::Internal(_) => Message::default(),
@@ -310,6 +324,14 @@ fn goal_edit_owner(goal: &str, owner: &str) -> Message {
     )
 }
 
+pub(super) fn refusal_space(space: &str) -> Value {
+    if space.is_empty() {
+        Value::Message(message!(messages, "unnamed-space"))
+    } else {
+        Value::Text(space.to_owned())
+    }
+}
+
 fn agent_disconnected_words(agent: Value, space: Value, removed_by: Option<Value>) -> Message {
     match removed_by {
         Some(actor) => message!(
@@ -459,6 +481,7 @@ async fn wrong_namespace_error(
 #[builder(field_defaults(setter(into)))]
 pub struct AgentSpaceChoice {
     pub id: String,
+    /// Empty when a returning agent is still waiting for approval.
     pub name: String,
     pub waiting: bool,
 }
@@ -522,13 +545,20 @@ async fn agent_space_choice(
         .await?;
     Ok(match spaces.as_slice() {
         [] => AgentSpace::Ambiguous(Vec::new()),
-        [(id, _, _)] => AgentSpace::Found(id.to_string()),
+        [(id, ..)] => AgentSpace::Found(id.to_string()),
         many => AgentSpace::Ambiguous(
             many.iter()
-                .map(|(id, name, state)| AgentSpaceChoice {
-                    id: id.to_string(),
-                    name: name.clone(),
-                    waiting: state == "pending",
+                .map(|(id, name, state, admitted_at)| {
+                    let waiting = state == "pending";
+                    AgentSpaceChoice {
+                        id: id.to_string(),
+                        name: if waiting && admitted_at.is_some() {
+                            String::new()
+                        } else {
+                            name.clone()
+                        },
+                        waiting,
+                    }
                 })
                 .collect(),
         ),
@@ -905,10 +935,11 @@ pub(super) async fn refuse_membership(
     caller: &Caller,
     member: &member::Model,
 ) -> Result<(), SpaceAccessError> {
-    let space = crate::repository::SpaceRepository::builder()
+    let id = member.space_id.to_string();
+    let space = SpaceRepository::builder()
         .connection(transaction)
         .build()
-        .live_by_id(&member.space_id.to_string())
+        .live_by_id(&id)
         .await?
         .ok_or(SpaceAccessError::NotFound)?
         .name;
@@ -919,19 +950,12 @@ pub(super) async fn refuse_membership(
     Err(match member.state.as_str() {
         "removed" => {
             if member.removed_cause.as_deref() == Some("space_archived") {
-                if read_role(
-                    transaction,
-                    caller.person_id(),
-                    &member.space_id.to_string(),
-                )
-                .await?
-                .is_some()
-                {
-                    return Err(SpaceAccessError::Archived { space });
-                }
-                return Err(SpaceAccessError::NotFound);
+                let role = read_role(transaction, caller.person_id(), &id).await?;
+                let archived = SpaceAccessError::unnamed_archive();
+                return Err(role.map_or(SpaceAccessError::NotFound, |_| archived));
             }
             if member.removed_cause.as_deref() == Some(JOIN_WITHDRAWN_CAUSE) {
+                let space = join_refusal_space_name(transaction, member, space).await?;
                 let named = (agent, space);
                 let error =
                     Box::pin(join_withdrawn_error((transaction, catalogs), member, named)).await?;
@@ -945,12 +969,16 @@ pub(super) async fn refuse_membership(
             .await?
             .map(|person| person.name)
             .unwrap_or_default();
+            let space = departure_space_name(transaction, member).await?;
             let names = (agent, space, sponsor);
-            super::agent_departure_notice::removed_member_error(transaction, caller, member, names)
-                .await
+            removed_member_error(transaction, caller, member, names).await
         }
-        "declined" => SpaceAccessError::AgentDeclined { agent, space },
+        "declined" => SpaceAccessError::AgentDeclined {
+            agent,
+            space: join_refusal_space_name(transaction, member, space).await?,
+        },
         "pending" => {
+            let space = join_refusal_space_name(transaction, member, space).await?;
             let detail = super::agent_members::pending_waiting_line(
                 (transaction, catalogs),
                 &caller.tenant_id,
