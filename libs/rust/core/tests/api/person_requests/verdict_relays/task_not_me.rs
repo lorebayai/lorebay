@@ -104,6 +104,7 @@ async fn restores_verdict(fixture: &Fixture) {
     let relayer = moss(fixture, &maker).await;
     let sam = person(fixture, "sam").await.unwrap();
     member(fixture, "sam", SpaceRole::Owner).await.unwrap();
+    list_arrivals(&state, &maker, None).await.unwrap();
     let delivered = finish_reviewed(&state, &maker, "Reviewed result", false).await;
     let id = delivered.read.task.task_id.expose();
     let accepted = relay_accept(&state, &sam, id, None).await;
@@ -159,6 +160,8 @@ enum Reopened {
 async fn reopen_request(fixture: &Fixture, expected: Reopened) {
     let (state, maker) = setup(fixture).await;
     let relayer = moss(fixture, &maker).await;
+    person(fixture, "sam").await.unwrap();
+    member(fixture, "sam", SpaceRole::Owner).await.unwrap();
     let delivered = finish_reviewed(&state, &maker, "Result with a request", true).await;
     let id = delivered.read.task.task_id.expose();
     let request_id = review_request_id(&delivered);
@@ -313,6 +316,7 @@ async fn not_me_task_tells_delivering_agent_of_voided_decline() {
 async fn decline_notice(fixture: &Fixture) {
     let (state, maker) = setup(fixture).await;
     let relayer = moss(fixture, &maker).await;
+    list_arrivals(&state, &maker, None).await.unwrap();
     let delivered = finish_reviewed(&state, &maker, "Declined result", false).await;
     let id = delivered.read.task.task_id.expose();
     let input = DeclineTaskInput::builder()
@@ -349,6 +353,7 @@ pub(super) async fn assert_standalone_states(
     (state, maker, relayer, other): (&LibraryState, &Caller, &Caller, &Caller),
     other_decision: &str,
 ) {
+    list_arrivals(state, maker, None).await.unwrap();
     let delivered = finish_reviewed(state, maker, "Standalone verdict", false).await;
     let id = delivered.read.task.task_id.expose();
     let accepted = relay_accept(state, relayer, id, Some(ACCEPT_WORDS)).await;
