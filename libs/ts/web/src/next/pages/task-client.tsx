@@ -803,6 +803,7 @@ export function TaskClient({
         />
       )}
       <TaskPageView
+        resultParts={shownResult ?? undefined}
         {...scene}
         {...projected}
         adding={adding}

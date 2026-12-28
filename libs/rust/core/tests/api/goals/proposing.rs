@@ -1,16 +1,18 @@
 use lorebay_core::{
-    ActorChannel, Caller, CheckpointHeadline, CreatedTask, Goal, GoalApproval, GoalChanges,
-    GoalDecline, GoalDrop, GoalError, GoalGateChanges, GoalState, LibraryState, NewCheckpoint,
-    NewGoalGate, OfferTask, ProposedGoal, TaskChanges, TaskFlagKind, TaskGoalChange, TaskState,
-    add_checkpoint, approve_goal, change_goal, change_goal_gates, change_task, claim_task,
-    decline_goal, deliver_ordinary_arrivals, drop_goal, get_goal, offer_task, propose_goal,
-    pursue_goal, read_person_request, read_task, reopen_goal,
+    ActorChannel, Caller, CheckpointHeadline, CreatedTask, GOAL_HEALTH_CHANGED, Goal, GoalApproval,
+    GoalChanges, GoalDecline, GoalDrop, GoalError, GoalGateChanges, GoalHealthValue, GoalState,
+    LibraryState, NewCheckpoint, NewGoalGate, NewGoalUpdate, OfferTask, Position, ProposedGoal,
+    TaskChanges, TaskFlagKind, TaskGoalChange, TaskState, add_checkpoint, add_goal_update,
+    approve_goal, change_goal, change_goal_gates, change_task, claim_task, decline_goal,
+    deliver_ordinary_arrivals, drop_goal, get_goal, offer_task, propose_goal, pursue_goal,
+    read_events, read_person_request, read_task, reopen_goal,
 };
 use serde_json::json;
 
+use super::health::tick;
 use super::pursuit::{at, disconnect};
 use super::{databases, member};
-use crate::helpers::{SPACE, target, title};
+use crate::helpers::{SPACE, browser, target, title};
 
 fn input() -> ProposedGoal {
     serde_json::from_value(json!({"title":"Launch plan","outcome":{"parts":[{"quoted":"Ship the release"},{"inferred":" for the team"}]},"checks":[{"wording":{"parts":[{"inferred":"The release is usable"}]}}],"due":"2099-12-31"})).unwrap()
@@ -642,4 +644,210 @@ async fn owner_version(state: &LibraryState, owner: &Caller, goal: &str, action:
         })
         .await
         .unwrap()
+}
+
+#[tokio::test]
+async fn approved_proposal_opens_period_from_active_since_after_refusal_and_decline() {
+    databases(async |f| {
+        let r = super::confirming::relay_setup(
+            f,
+            vec![super::findings::pass_fail("The release is usable")],
+            (false, false),
+        )
+        .await;
+        let goal = propose(&r.state, &r.quill).await;
+        assert!(
+            approve(&r.state, &r.quill, &goal, Some("Approved"), 1)
+                .await
+                .is_err()
+        );
+        let decline = GoalDecline {
+            from_step_up_page: false,
+            request: None,
+            version: 1,
+            reason: "Not now".into(),
+            quote: Some("Not now".into()),
+        };
+        r.state
+            .run_write(async |w| decline_goal(w, &r.juno, at(&goal.key), decline).await)
+            .await
+            .unwrap();
+        let key = &goal.proposed.as_ref().unwrap().request.key;
+        super::confirming::confirm_not_me(&r, key, relayed_decision(&r, key).await).await;
+        r.clock.advance(2 * 24 * 3600);
+        let sam_web = browser(&r.sam);
+        let active = approve(&r.state, &sam_web, &goal, None, 2).await.unwrap();
+        r.state
+            .run_write(async |w| pursue_goal(w, &r.quill, at(&goal.key)).await)
+            .await
+            .unwrap();
+        let read = get_goal(&r.state, &r.sam, SPACE, &goal.key, None)
+            .await
+            .unwrap()
+            .goal;
+        assert_eq!(
+            read.next_update_due.unwrap().wire_value(),
+            "2026-12-10T23:59:59.999Z"
+        );
+        assert_eq!(active.state, GoalState::Active);
+        assert_eq!(post_on_track_update(&r.state, &r.quill, &goal.key).await, 1);
+    })
+    .await;
+}
+
+async fn post_on_track_update(state: &LibraryState, caller: &Caller, key: &str) -> i64 {
+    state
+        .run_write(async |w| {
+            add_goal_update(
+                w,
+                caller,
+                at(key),
+                NewGoalUpdate {
+                    headline: Some("Progress update".into()),
+                    health: Some(GoalHealthValue::OnTrack),
+                    ..NewGoalUpdate::default()
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap()
+        .period
+}
+
+#[tokio::test]
+async fn approval_not_me_from_unhealthy_goal_emits_no_recovery_or_dropped_history() {
+    databases(async |f| {
+        let r = super::confirming::relay_setup(
+            f,
+            vec![super::findings::pass_fail("The release is usable")],
+            (false, false),
+        )
+        .await;
+        for fail_check in [false, true] {
+            assert_not_me_no_dropped_history(&r, fail_check).await;
+        }
+        let events = read_events(&f.database, Position::START, 1_000)
+            .await
+            .unwrap();
+        let to_null_events: Vec<_> = events
+            .iter()
+            .filter(|e| {
+                e.kind == GOAL_HEALTH_CHANGED.name && e.metadata.get("to") == Some(&json!(null))
+            })
+            .collect();
+        assert_eq!(to_null_events.len(), 2);
+        assert!(
+            to_null_events
+                .iter()
+                .all(|e| !e.metadata.contains_key("recipients"))
+        );
+    })
+    .await;
+}
+
+async fn assert_not_me_no_dropped_history(r: &super::confirming::RelayTeam, fail_check: bool) {
+    let goal = propose(&r.state, &r.quill).await;
+    approve(&r.state, &r.juno, &goal, Some("Approved"), 1)
+        .await
+        .unwrap();
+    if fail_check {
+        r.state
+            .run_write(async |w| pursue_goal(w, &r.quill, at(&goal.key)).await)
+            .await
+            .unwrap();
+        r.state
+            .run_write(async |w| {
+                lorebay_core::add_finding(w, &r.sam, at(&goal.key), "C-1", super::findings::fail())
+                    .await
+            })
+            .await
+            .unwrap();
+    } else {
+        r.clock.advance(24 * 3600 + 1);
+        tick(&r.state).await;
+    }
+    let key = &goal.proposed.as_ref().unwrap().request.key;
+    super::confirming::confirm_not_me(r, key, relayed_decision(r, key).await).await;
+    let read = get_goal(&r.state, &r.sam, SPACE, &goal.key, None)
+        .await
+        .unwrap()
+        .goal;
+    assert_eq!(read.state, GoalState::Proposed);
+    assert!(read.finished.is_none());
+    assert!(read.next_update_due.is_none());
+    let decline = GoalDecline {
+        from_step_up_page: false,
+        request: None,
+        version: 2,
+        reason: "Later".into(),
+        quote: None,
+    };
+    let sam_web = browser(&r.sam);
+    r.state
+        .run_write(async |w| decline_goal(w, &sam_web, at(&goal.key), decline).await)
+        .await
+        .unwrap();
+    r.clock.advance(10 * 24 * 3600);
+    tick(&r.state).await;
+    let after = get_goal(&r.state, &r.sam, SPACE, &goal.key, None)
+        .await
+        .unwrap()
+        .goal;
+    assert!(!after.health.history.is_empty());
+    assert!(
+        after
+            .health
+            .history
+            .iter()
+            .all(|h| h.reason == "Returned to proposed"),
+        "{:?}",
+        after.health.history
+    );
+}
+
+#[tokio::test]
+async fn reapproval_after_not_me_opens_next_period_without_corrupting_prior_period() {
+    databases(async |f| {
+        let r = super::confirming::relay_setup(
+            f,
+            vec![super::findings::pass_fail("The release is usable")],
+            (false, false),
+        )
+        .await;
+        let goal = propose(&r.state, &r.quill).await;
+        approve(&r.state, &r.juno, &goal, Some("Approved"), 1)
+            .await
+            .unwrap();
+        let key = &goal.proposed.as_ref().unwrap().request.key;
+        super::confirming::confirm_not_me(&r, key, relayed_decision(&r, key).await).await;
+        let sam_web = browser(&r.sam);
+        approve(&r.state, &sam_web, &goal, None, 2).await.unwrap();
+        r.state
+            .run_write(async |w| pursue_goal(w, &r.quill, at(&goal.key)).await)
+            .await
+            .unwrap();
+        r.state
+            .run_write(async |w| {
+                lorebay_core::add_finding(w, &r.sam, at(&goal.key), "C-1", super::findings::fail())
+                    .await
+            })
+            .await
+            .unwrap();
+        r.clock.advance(10 * 24 * 3600);
+        tick(&r.state).await;
+        assert_eq!(post_on_track_update(&r.state, &r.quill, &goal.key).await, 3);
+        let read = get_goal(&r.state, &r.sam, SPACE, &goal.key, None)
+            .await
+            .unwrap()
+            .goal;
+        assert_eq!(read.health.history.len(), 2);
+        assert_eq!(read.health.history[0].health, None);
+        assert_eq!(read.health.history[0].reason, "Returned to proposed");
+        assert_eq!(
+            read.health.history[1].health,
+            Some(GoalHealthValue::OffTrack)
+        );
+    })
+    .await;
 }

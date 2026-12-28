@@ -364,3 +364,12 @@ pub(crate) use goal_term_check::GoalTermCheckRepository;
 
 mod goal_verifier;
 pub(crate) use goal_verifier::GoalVerifierRepository;
+
+mod goal_period;
+pub(crate) use goal_period::GoalPeriodRepository;
+
+mod goal_update;
+pub(crate) use goal_update::GoalUpdateRepository;
+
+mod goal_update_result;
+pub(crate) use goal_update_result::GoalUpdateResultRepository;

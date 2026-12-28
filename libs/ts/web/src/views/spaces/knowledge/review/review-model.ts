@@ -68,6 +68,11 @@ export interface ReviewChange {
   /** Populated when an individual change inside an active batch was withdrawn. */
   withdrawn?: ProposalWithdrawal;
   revision?: string;
+  /** The approval hash, which covers the entry's text where the change leaves it alone. */
+  hash?: string;
+  /** The entry as it stood when `hash` was taken. */
+  base?: { name: string; body: string; summary: string };
+  revisedAt?: string;
   stepUp?: { href?: string };
   /** This server offers no way to approve the change. */
   unapprovable?: boolean;

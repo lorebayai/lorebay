@@ -95,6 +95,10 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
         "POST",
         "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/spend-reports",
     ),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/updates",
+    ),
     ("POST", "/v1/namespaces/{namespace}/spaces/{space}/goals"),
     ("GET", "/v1/namespaces/{namespace}/spaces/{space}/goals"),
     (
@@ -983,6 +987,8 @@ fn namespace_payload(
         request.json(&finding_body())
     } else if template.ends_with("/plan/revisions") {
         request.json(&plan_body())
+    } else if template.ends_with("/updates") {
+        request.json(&update_body())
     } else if template.ends_with("/spend-reports") {
         request.json(&spend_body())
     } else if template.ends_with("/rounds") {
@@ -1366,6 +1372,10 @@ async fn provision_goal(server: &RunningServer, owner: &TokenHandle, base: &str)
             .await?,
     )
     .await
+}
+
+pub(super) fn update_body() -> Value {
+    json!({"headline":"Release ready","health":"on_track"})
 }
 
 pub(super) fn proposal_body() -> Value {

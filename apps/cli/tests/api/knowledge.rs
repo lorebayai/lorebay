@@ -526,6 +526,11 @@ async fn assert_viewer_blocked_and_approve(
         )
         .await;
     assert_knowledge_error(&blocked, "json", "access.role_not_allowed");
+    assert_success(
+        &server
+            .run(&["request", "show", request_key, "--space", space])
+            .await,
+    );
     let approve = server
         .run(&["request", "approve", request_key, "--space", space])
         .await;

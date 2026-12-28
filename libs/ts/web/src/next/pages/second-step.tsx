@@ -71,6 +71,11 @@ const Page = withAuthPageRetry(async function SecondStepPage() {
   const methodUrl = new URL(entryAddress("second_step", next));
   if (method === "authenticator") methodUrl.searchParams.set("view", "backup");
   const { userId } = access.viewer;
+  const back = releasedEntryAddress(
+    "sign_in",
+    await readReleasedSurfaces(),
+    next,
+  );
   return (
     <SignedOutLanguage show>
       <SecondStepClient
@@ -82,11 +87,7 @@ const Page = withAuthPageRetry(async function SecondStepPage() {
         action={secondStepAction.bind(null, userId, next)}
         method={method}
         methodHref={methodUrl.href}
-        backHref={releasedEntryAddress(
-          "sign_in",
-          await readReleasedSurfaces(),
-          next,
-        )}
+        backHref={back && `${back}${back.includes("?") ? "&" : "?"}fresh=1`}
         nextHref={onward.href}
         codeRules={host.secondStepCodeRules?.(await getLocale())}
       />

@@ -12,6 +12,7 @@ import {
   useSignOutRedirect,
 } from "../../shell/sign-out-signal";
 
+import { consentStopState } from "../../tables/consent";
 import {
   ConsentView,
   type ConsentPostDestination,
@@ -136,6 +137,8 @@ export function ConsentClient({
     review: reviewing,
   };
   let body;
+  const stopped =
+    result?.ok === false ? consentStopState(result.code, true) : undefined;
   if (outcome?.kind === "connected" || outcome?.kind === "canceled")
     body = (
       <>
@@ -149,8 +152,7 @@ export function ConsentClient({
         />
       </>
     );
-  else if (result?.ok === false && result.code === "not_found.generic")
-    body = <ConsentView state="lapsed" />;
+  else if (stopped) body = <ConsentView state={stopped} />;
   else if (
     result?.ok === false &&
     result.code === "sign_in.wrong_account" &&

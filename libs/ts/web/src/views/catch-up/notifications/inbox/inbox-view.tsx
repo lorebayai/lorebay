@@ -209,7 +209,8 @@ type AcceptedAction = {
   row: string;
   /** The decline reason this send carries. */
   reason?: string;
-  run: () => void | Promise<void>;
+  run: (() => void | Promise<void>) | (() => Promise<boolean>);
+  done?: (ok: boolean) => void;
 };
 
 /** Half-written words: an answer by request, a decline reason by request and proposal. */
@@ -577,8 +578,9 @@ function InboxContent(projection: InboxViewProps) {
   const flush = useCallback(function flushAccepted() {
     for (const action of accepted.current.splice(0)) {
       async function run() {
+        let ok = false;
         try {
-          await action.run();
+          ok = (await action.run()) !== false;
         } catch {
           if (active.current)
             setErrors((previous) => ({
@@ -587,6 +589,7 @@ function InboxContent(projection: InboxViewProps) {
             }));
         } finally {
           pending.current.delete(action.key);
+          action.done?.(ok);
           if (active.current)
             setBusy(
               (previous) =>
@@ -624,7 +627,7 @@ function InboxContent(projection: InboxViewProps) {
   }
 
   function accept(action: AcceptedAction) {
-    if (pending.current.has(action.key)) return;
+    if (pending.current.has(action.key)) return false;
     pending.current.add(action.key);
     accepted.current.push(action);
     setBusy(
@@ -633,6 +636,7 @@ function InboxContent(projection: InboxViewProps) {
     );
     dropError(action.row);
     queueMicrotask(flush);
+    return true;
   }
 
   const requests = view.requests;
@@ -956,17 +960,25 @@ function InboxContent(projection: InboxViewProps) {
     details?: DecisionDetails,
     willHold = Boolean(details?.pickedOptionId),
   ) {
-    if (view.canDecide && !view.canDecide(request)) return;
-    if (view.unavailable?.[request.id] || (view.offline && !willHold)) return;
+    if (view.canDecide && !view.canDecide(request))
+      return Promise.resolve(false);
+    if (view.unavailable?.[request.id] || (view.offline && !willHold))
+      return Promise.resolve(false);
     const subject = requestSubject(namespaceId, request, binding);
     const key = requestKey(request);
     const action = { ...binding };
     const send = view.onDecision;
-    const reason =
+    const draftKey =
       action.operation === "decline_knowledge" && action.targetId
         ? viewStateKey(request.id, action.targetId)
         : undefined;
-    const words = reason ? written[reason] : undefined;
+    const words = draftKey ? written[draftKey] : undefined;
+    const reason =
+      words &&
+      words.text.trim() === details?.reasonText?.trim() &&
+      words.selectedId === (details.reasonChoice ?? null)
+        ? draftKey
+        : undefined;
     const sent = reason
       ? {
           ...details,
@@ -981,18 +993,21 @@ function InboxContent(projection: InboxViewProps) {
           },
         }
       : details;
-    if (reason)
-      setWritten((prior) => {
-        const entry = prior[reason];
-        return entry ? { ...prior, [reason]: { ...entry, sent: true } } : prior;
-      });
-    accept({
+    const { promise, resolve } = Promise.withResolvers<boolean>();
+    const queued = accept({
       key: `decision:${subject.id}`,
       row: subject.id,
       reason,
+      done: resolve,
       run: async () => {
         const result = await send(subject, action, answer, sent);
-        if (!active.current || !result) return;
+        if (!active.current || !result) return false;
+        if (
+          action.operation === "approve_knowledge" ||
+          action.operation === "decline_knowledge" ||
+          action.operation === "dismiss_knowledge"
+        )
+          return true;
         if (!willHold && action.operation === "answer_request") {
           dropWritten(subject.id);
           setSentDrafts((prior) => new Set(prior).add(subject.id));
@@ -1019,8 +1034,16 @@ function InboxContent(projection: InboxViewProps) {
               ),
           );
         }
+        return true;
       },
     });
+    if (!queued) resolve(false);
+    else if (reason)
+      setWritten((prior) => {
+        const entry = prior[reason];
+        return entry ? { ...prior, [reason]: { ...entry, sent: true } } : prior;
+      });
+    return promise;
   }
 
   function undo(request: Request) {
