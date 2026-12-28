@@ -138,7 +138,7 @@
   "history": {
     "removed": "Removed",
     "rowRemovedBy": "Removed by {person}",
-    "restoredBy": "Restored by {person} from v{from}",
+    "restoredBy": "Restored by {person} from v{from}{written, select, for { · Written by {writer} for {forWhom}} self { · Written by {writer}} other {}}",
     "voidedBy": "v{from} taken back by {person} (Not me){written, select, for { · Written by {writer} for {forWhom}} self { · Written by {writer}} other {}}",
     "erasedBy": "Erased by {person}",
     "written": "Written",

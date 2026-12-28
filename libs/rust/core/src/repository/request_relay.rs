@@ -93,11 +93,16 @@ impl<C: ConnectionTrait> RequestRelayRepository<'_, C> {
         Ok(rows)
     }
 
-    pub async fn voided_for_requests(&self, requests: &[Uuid]) -> Result<Vec<Model>, DbErr> {
+    pub async fn voided_for_requests(
+        &self,
+        tenant: Uuid,
+        requests: &[Uuid],
+    ) -> Result<Vec<Model>, DbErr> {
         let mut rows = Vec::new();
         for chunk in requests.chunks(super::RESULT_BATCH) {
             rows.extend(
                 Entity::find()
+                    .filter(Column::TenantId.eq(tenant))
                     .filter(Column::RequestId.is_in(chunk.iter().copied()))
                     .filter(Column::VoidedAt.is_not_null())
                     .all(self.connection)

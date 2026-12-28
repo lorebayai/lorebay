@@ -406,7 +406,9 @@ async function approvedKnowledgeText(
       entry: target.entry.id,
       r: target.version,
     });
-    if (entry.version === target.version) return entry.content ?? undefined;
+    if (entry.version === target.version) {
+      return { summary: entry.summary, content: entry.content };
+    }
   } catch (error) {
     if (!(
       error instanceof WebApiError &&

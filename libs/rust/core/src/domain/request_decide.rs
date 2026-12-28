@@ -2491,6 +2491,14 @@ pub(super) fn relay_outcome(
 ) -> String {
     match relay.operation.as_str() {
         "accept_task" => "Accepted".into(),
+        "answer_request" if relay.mapped_option_id.is_none() && request.kind == "question" => {
+            message!(
+                messages,
+                "request-relayed-answer-quote",
+                quote = Value::Text(relay.quote.clone())
+            )
+            .english()
+        }
         "answer_request" => relay
             .mapped_option_id
             .and_then(|id| option_label(request, &id.to_string()))

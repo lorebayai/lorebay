@@ -1,6 +1,7 @@
 import { host } from "@host";
 import type { DecisionReview } from "../../api/decision-review";
 import { listKnowledgeProposals, readKnowledge } from "../../api/knowledge";
+import { inboxKnowledgeProposals } from "../../api/requests";
 import { routePath } from "../../routes";
 import { call, WebApiError } from "../../server/caller";
 import { collectPages, readKnowledgeTree } from "../../server/knowledge";
@@ -22,6 +23,7 @@ export async function readKnowledgeBatch(
   space: SpaceStanding & { id: string },
   request: {
     id: string;
+    proposals?: readonly unknown[];
     decisions: readonly {
       operation: string;
       bound?: Record<string, unknown>;
@@ -46,6 +48,10 @@ export async function readKnowledgeBatch(
   );
   const group = groups.find((item) => item.request?.id === request.id);
   if (!group || !group.proposals.length) return;
+  const requestProposals = inboxKnowledgeProposals.safeParse(request.proposals);
+  const takenBack = new Map(
+    requestProposals.data?.map(({ id, taken_back_by }) => [id, taken_back_by]),
+  );
   const proposals = await Promise.all(
     group.proposals.map(async (proposal) => {
       const difference = proposal.change.difference;
@@ -86,6 +92,7 @@ export async function readKnowledgeBatch(
         offers("dismiss_knowledge", proposal.id);
       return {
         ...proposal,
+        takenBackBy: takenBack.get(proposal.id),
         ...(mine ? { mine } : {}),
         ...ownChangeRights(space, {
           mine,

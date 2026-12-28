@@ -214,7 +214,11 @@ async fn relay_targets(
         .await?
         .remove(&tenant)
         .unwrap_or_default();
-    let people_ids: Vec<_> = requests.iter().map(|row| row.requested_by).collect();
+    let people_ids: Vec<_> = requests
+        .iter()
+        .map(|row| row.requested_by)
+        .chain(rows.iter().filter_map(|row| row.voided_by))
+        .collect();
     let erased_people = erased_people_ids(tx, &people_ids).await?;
     let people = load_people(tx, tenant, &people_ids, &erased_people).await?;
     Ok(RelayTargets {
@@ -302,6 +306,9 @@ fn relay_read(
         option_label: request
             .and_then(|request| option_label(request, &row.mapped_option_id?.to_string())),
         voided: row.voided_at.is_some() || not_me.is_some_and(|state| state.state == "voided"),
+        voided_by: row
+            .voided_by
+            .and_then(|id| targets.names.people.get(&id).cloned()),
     }
 }
 

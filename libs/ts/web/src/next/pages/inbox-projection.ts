@@ -53,6 +53,21 @@ import type {
 } from "./inbox-data";
 
 const minute = 60_000;
+
+export function projectTakenBackDecisions(
+  t: Translate,
+  decisions: InboxRequest["taken_back_decisions"],
+) {
+  return decisions?.map(({ id, outcome, voided_by }) => ({
+    id,
+    words: t("web.requestProjection.notice.earlierDecision", {
+      outcome: `\u2068${outcome}\u2069`,
+      takenBack: t("web.requests.notMe.takenBackBy", {
+        name: `\u2068${voided_by.name}\u2069`,
+      }),
+    }),
+  }));
+}
 const verbs = {
   answer_request: "Answered",
   approve_request: "Approved",
@@ -421,6 +436,7 @@ export function requestView(
     targetRequestId: row.key ?? undefined,
     blocking: row.blocking,
     taskFinished: row.task?.state === "done" || undefined,
+    takenBackDecisions: projectTakenBackDecisions(t, row.taken_back_decisions),
     meanwhile: words.meanwhile,
     options: "options" in words ? words.options : undefined,
     optionOnly:

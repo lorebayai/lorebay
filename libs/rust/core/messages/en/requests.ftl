@@ -266,3 +266,5 @@ request-already-withdrawn-reason-period = Nothing was recorded. { $request } was
 work-end-task-ended = { $task } ended
 
 request-feed-taken-back = { $answer } · taken back by { $name } (Not me)
+request-feed-taken-back-unnamed = { $answer } · taken back (Not me)
+request-relayed-answer-quote = Relayed words “{ $quote }”

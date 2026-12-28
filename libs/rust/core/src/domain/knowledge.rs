@@ -1759,7 +1759,7 @@ pub(super) async fn readable_entries(
     policy_readable_entries(state, tx, caller, entries).await
 }
 
-async fn policy_readable_entries(
+pub(super) async fn policy_readable_entries(
     state: &LibraryState,
     tx: &DatabaseTransaction,
     caller: Option<&Caller>,

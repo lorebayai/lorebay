@@ -1037,8 +1037,9 @@ async fn projection_relays(
         .filter(|row| row.decided_channel.as_deref() == Some("relay"))
         .filter_map(|row| row.decision_id)
         .chain(holds.iter().filter_map(|hold| {
-            hold.decision_id
-                .filter(|_| hold.beaten_channel.as_deref() == Some("relay"))
+            hold.decision_id.filter(|_| {
+                hold.kind == "not_me" || hold.beaten_channel.as_deref() == Some("relay")
+            })
         }))
         .collect();
     let repository = RequestRelayRepository::builder()
@@ -1050,7 +1051,8 @@ async fn projection_relays(
         RequestProjectionMode::Full | RequestProjectionMode::Inbox
     ) {
         let requests: Vec<_> = rows.iter().map(|row| row.id).collect();
-        history.extend(repository.voided_for_requests(&requests).await?);
+        let tenant = stored_id(tenant).ok_or(PersonRequestError::NotFound)?;
+        history.extend(repository.voided_for_requests(tenant, &requests).await?);
     }
     let relays: HashMap<_, _> = history.into_iter().map(|relay| (relay.id, relay)).collect();
     let not_me = if let Some(reader) = caller.filter(|caller| !caller.is_agent()) {
@@ -1078,7 +1080,7 @@ async fn projection_relays(
     Ok((relays, not_me))
 }
 
-async fn project_picks(
+pub(super) async fn project_picks(
     tx: &DatabaseTransaction,
     ids: &[Uuid],
     now: DateTime<Utc>,
@@ -1099,6 +1101,16 @@ async fn project_picks(
         .map(|pick| (pick.hold.id, pick.effective))
         .collect();
     Ok((holds, picks))
+}
+
+pub(super) fn expired_voids<'a>(
+    holds: &'a [space_request_hold::Model],
+    picks: &'a HashMap<Uuid, EffectivePick>,
+) -> impl Iterator<Item = (Uuid, Uuid)> + 'a {
+    holds.iter().filter_map(|hold| {
+        (hold.kind == "not_me" && picks.get(&hold.id)?.expired_at().is_some())
+            .then_some((hold.decision_id?, hold.holder_person_id))
+    })
 }
 
 async fn asker_vendor_marks(
@@ -1357,19 +1369,12 @@ impl RequestProjection<'_> {
                 if relay.request_id != Some(row.id) || relay.tenant_id != row.tenant_id {
                     return None;
                 }
-                let by = self.marked_person(relay.voided_by?).ok()?;
+                let by = self.marked_person(self.relay_voider(relay)?).ok()?;
                 Some((
                     relay.created_at,
                     TakenBackRequestDecision {
                         id: relay.id,
-                        outcome: if relay.operation == "answer_request"
-                            && relay.mapped_option_id.is_none()
-                            && row.details.is_none()
-                        {
-                            relay.quote.clone()
-                        } else {
-                            relay_outcome(row, relay)
-                        },
+                        outcome: relay_outcome(row, relay),
                         voided_by: by,
                     },
                 ))
@@ -1380,6 +1385,13 @@ impl RequestProjection<'_> {
             .into_iter()
             .map(|(_, decision)| decision)
             .collect()
+    }
+
+    fn relay_voider(&self, relay: &relay::Model) -> Option<Uuid> {
+        relay.voided_by.or_else(|| {
+            expired_voids(self.holds, self.picks)
+                .find_map(|(decision, by)| (decision == relay.id).then_some(by))
+        })
     }
 
     fn marked_person(&self, id: Uuid) -> Result<PersonRequestPerson, PersonRequestError> {
@@ -1800,7 +1812,7 @@ impl RequestProjection<'_> {
                         || (decision_outcome(row), web && own_words(row).is_none()),
                         |(_, outcome, bare)| (outcome, bare),
                     );
-                    (outcome, bare, false, None)
+                    self.knowledge_resolution_words(row, (outcome, bare))
                 }
             };
         let channel = row
@@ -1832,6 +1844,35 @@ impl RequestProjection<'_> {
             relay: resolution_relay,
             not_me: self.resolution_not_me(row),
         }))
+    }
+
+    fn knowledge_resolution_words(
+        &self,
+        row: &space_person_request::Model,
+        (outcome, bare): (String, bool),
+    ) -> (String, bool, bool, Option<String>) {
+        let by = row
+            .decision_id
+            .and_then(|id| self.relays.get(&id))
+            .filter(|relay| relay.operation == "approve_knowledge")
+            .and_then(|relay| self.relay_voider(relay));
+        let Some(by) = by else {
+            return (outcome, bare, false, None);
+        };
+        let outcome = match person_name(self.names, by) {
+            Ok(name) => message!(
+                messages,
+                "request-feed-taken-back",
+                answer = MessageValue::Text(outcome),
+                name = MessageValue::Text(name)
+            ),
+            Err(_) => message!(
+                messages,
+                "request-feed-taken-back-unnamed",
+                answer = MessageValue::Text(outcome)
+            ),
+        };
+        (outcome.english(), false, true, None)
     }
 
     fn resolution_not_me(&self, row: &space_person_request::Model) -> Option<super::NotMe> {
@@ -1879,7 +1920,15 @@ impl RequestProjection<'_> {
     }
 
     fn resolution_bound(&self, row: &space_person_request::Model) -> DecisionBound {
-        if row.kind == "agent_join" {
+        if let Some(proposal) = row
+            .decision_id
+            .and_then(|id| self.relays.get(&id))
+            .and_then(|relay| relay.proposal_id)
+        {
+            DecisionBound::ProposalId {
+                proposal: proposal.to_string(),
+            }
+        } else if row.kind == "agent_join" {
             agent_bound(row)
         } else if row.kind == "goal_proposal" {
             goal_version_bound(row)
@@ -2272,9 +2321,6 @@ impl RequestProjection<'_> {
     }
 
     fn proposal_taken_back_by(&self, child: &proposal::Model) -> Option<String> {
-        if child.status != "pending" {
-            return None;
-        }
         let relay = self
             .relays
             .values()
@@ -2283,6 +2329,7 @@ impl RequestProjection<'_> {
                     && relay.proposal_id == Some(child.id)
                     && relay.request_id == Some(child.request_id)
                     && relay.tenant_id == child.tenant_id
+                    && (child.status == "pending" || child.decision_id == Some(relay.id))
                     && relay.voided_at.is_some()
             })
             .max_by_key(|relay| (relay.voided_at, relay.id))?;
@@ -3056,7 +3103,7 @@ pub(super) async fn effective_requests(
     computed_requests(tx, rows, &holds, &picks).await
 }
 
-async fn computed_requests(
+pub(super) async fn computed_requests(
     tx: &DatabaseTransaction,
     rows: &[space_person_request::Model],
     holds: &[space_request_hold::Model],

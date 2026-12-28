@@ -514,6 +514,7 @@ fn decision_notification(read: DecisionNotificationRead) -> CurrentNotification 
         vendor_name: read.vendor_name,
         option_label: read.option_label,
         voided: read.voided,
+        voided_by: read.voided_by,
         decider_id: read.decider_id,
         decision: read.decision,
         request_kind: read.request_kind,

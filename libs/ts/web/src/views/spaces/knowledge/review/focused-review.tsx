@@ -1246,7 +1246,9 @@ export function FocusedReview({
 
   function changeFoot(change: Change) {
     const foot = changeActions(change);
-    return change.takenBackBy && !decisions[change.id] ? (
+    const shownInRelay =
+      relay && proposal.approvalRelay?.changeId === change.id;
+    return change.takenBackBy && !shownInRelay && !decisions[change.id] ? (
       <div className={css.outcomes}>
         <ProvenanceLine
           segments={[

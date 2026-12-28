@@ -744,9 +744,10 @@ export function ActivityDetail({
               {!phone && open}
             </div>
           )}
-      {item.approvedText && (
+      {item.approvedText?.summary && <p>{item.approvedText.summary}</p>}
+      {item.approvedText?.content && (
         <MarkdownView
-          markdown={item.approvedText}
+          markdown={item.approvedText.content}
           headingLevel={3}
           variant="review"
         />

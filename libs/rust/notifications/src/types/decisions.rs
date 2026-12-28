@@ -174,14 +174,34 @@ fn recorded_headline(
         ("decline_request", "question") => "dismiss_question",
         (operation, _) => operation,
     };
-    Some(message!(
+    let by = approval_voider(decision);
+    let headline = message!(
         messages,
         "notifications-relayed-decision",
         agent = agent,
         operation = MessageValue::Text(operation.into()),
         words = recorded_words(decision, limit),
-        voided = MessageValue::Text(decision.voided.to_string())
-    ))
+        voided = MessageValue::Text((decision.voided && by.is_none()).to_string())
+    );
+    Some(named_take_back(headline, by))
+}
+
+pub(crate) fn approval_voider(decision: &DecisionFacts) -> Option<&str> {
+    (decision.voided && decision.decision.as_deref() == Some("approve_knowledge"))
+        .then_some(decision.voided_by.as_deref())
+        .flatten()
+}
+
+pub(crate) fn named_take_back(text: Message, by: Option<&str>) -> Message {
+    match by {
+        Some(name) => message!(
+            messages,
+            "notifications-named-take-back",
+            text = MessageValue::Message(text),
+            name = MessageValue::Text(name.to_owned())
+        ),
+        None => text,
+    }
 }
 
 fn recorded_words(decision: &DecisionFacts, limit: usize) -> MessageValue {
