@@ -293,9 +293,7 @@ export function useSignOutRedirect(
         setRestoring(true);
       });
     },
-    onReplace: () => {
-      hold(true);
-    },
+    onReplace: () => hold(true),
     onLook: async (signal) => {
       if (reader === undefined) return true;
       const { isCurrent, held: wasHeld } = checkpoint();

@@ -584,9 +584,7 @@ export default function FrameRoute({
         setRestoring(true);
       });
     },
-    onReplace: () => {
-      hold(true);
-    },
+    onReplace: () => hold(true),
     onLook: async (signal, fromRetry) => {
       const change = noteChange();
       const answer = await askServer(sessionAddress(base, reader), signal);
