@@ -675,6 +675,7 @@ function AgentRecordCards({
                       <span className={styles.signInTag}>
                         <InfoTip
                           label={t("web.agents.myAgents.unverified")}
+                          hideLabel={Boolean(tool.reportedName)}
                           triggerLabel={t(
                             "web.agents.myAgents.aboutUnverifiedFor",
                             { name: `\u2068${tool.name}\u2069` },

@@ -92,7 +92,10 @@ function party(name: string) {
   };
 }
 
-function consentRequest(record: SignInRequest): ConsentRequest | undefined {
+function consentRequest(
+  record: SignInRequest,
+  t: Translate,
+): ConsentRequest | undefined {
   const { person, sign_in: signIn, agent, name } = record;
   switch (record.kind) {
     case "first_sign_in":
@@ -103,7 +106,8 @@ function consentRequest(record: SignInRequest): ConsentRequest | undefined {
             kind: "add-tool",
             person: person.name,
             agent: { ...party(agent.name), harness: agent.vendor?.name },
-            connectedTool: signIn?.name,
+            connectedTool: signIn && oauthToolLabel(signIn, t),
+            connectedToolReportedName: signIn?.reported_name,
           }
         : undefined;
     case "second_agent":
@@ -171,7 +175,7 @@ async function consentPageContent({ token }: { token?: string }) {
   }
 
   const t = await getTranslations();
-  const prompt = consentRequest(record);
+  const prompt = consentRequest(record, t);
   const allowed = record.tenant
     ? [{ ...record.tenant, read_only: record.read_only }]
     : (record.namespaces ?? []);

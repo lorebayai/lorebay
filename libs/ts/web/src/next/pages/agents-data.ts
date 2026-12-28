@@ -1,4 +1,5 @@
 import type { Formats } from "@lorebay/ui/format";
+import { resolveHarness } from "@lorebay/ui/harness-logo";
 import type { Translate } from "@lorebay/ui/messages";
 import type { FilterField, FilterSelections } from "@lorebay/ui/filter-bar";
 import { z } from "zod";
@@ -184,12 +185,11 @@ function sentenceAge(
   return t("web.agents.myAgents.ageAgo", { age: age.label });
 }
 
-function harnessFor(item: ListedAgent): string {
-  const tool = item.sign_ins[0]?.tool;
-  if (tool?.reported_name) return "";
-  const software = tool?.software_id?.trim();
-  if (software) return software;
-  return item.vendor.code?.trim() || item.vendor.name;
+export function harnessFor(item: ListedAgent): string {
+  const signIn = item.sign_ins[0];
+  return signIn
+    ? harnessForSignIn(signIn)
+    : item.vendor.code?.trim() || item.vendor.name;
 }
 
 function statusDisplay(
@@ -1120,18 +1120,10 @@ function pluginToolForSignIn(signIn: AgentSignIn): PluginTool {
   return base === "codex" ? "codex" : "claude-code";
 }
 
-function harnessForSignIn(
-  signIn: AgentSignIn,
-  fallback: string | undefined,
-): string {
-  if (signIn.tool.reported_name) return "";
-  return (
-    signIn.tool.software_id?.trim() ||
-    signIn.vendor.code?.trim() ||
-    signIn.vendor.name.trim() ||
-    fallback ||
-    ""
-  );
+function harnessForSignIn({ tool, vendor }: AgentSignIn): string {
+  if (tool.reported_name) return "";
+  const software = resolveHarness(tool.software_id ?? undefined);
+  return software.mark ? software.name : vendor.code?.trim() || tool.name;
 }
 
 /** Builds a base `AgentViewRecord` and sponsor flag from a `GET /v1/namespaces/{ns}/agents/{agent}` payload. */
@@ -1225,7 +1217,7 @@ export function agentDetail(
       id: signIn.id,
       name: oauthToolLabel(signIn.tool, t),
       reportedName: signIn.tool.reported_name,
-      harness: harnessForSignIn(signIn, identity.harness),
+      harness: harnessForSignIn(signIn),
       summary: used,
       detail: posts,
       personalContext: signIn.receives_personal_context,
@@ -1233,8 +1225,7 @@ export function agentDetail(
       pluginTool: signIn.plugin_request
         ? pluginToolForSignIn(signIn)
         : undefined,
-      unverified:
-        !signIn.tool.reported_name && signIn.vendor.strength !== "verified",
+      unverified: signIn.vendor.strength !== "verified",
       strength: signIn.vendor.strength,
       ...(sharedWith.length > 0
         ? {

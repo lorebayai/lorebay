@@ -85,6 +85,7 @@ export type ConsentRequest =
       person: string;
       agent: ConsentAgent;
       connectedTool?: string;
+      connectedToolReportedName?: string;
       asked?: string;
     }
   | {
@@ -492,6 +493,7 @@ function NamespaceReview({
 
 function Permissions({
   tool,
+  connectedToolReportedName,
   org: { name: org, address },
   person,
   readOnly,
@@ -501,6 +503,7 @@ function Permissions({
   children,
 }: {
   tool: ConsentTool;
+  connectedToolReportedName?: string;
   org: ConsentOrg;
   person?: string;
   readOnly?: boolean;
@@ -655,6 +658,18 @@ function Permissions({
                     [
                       reportedToolNameLabel(t),
                       <bdi key="reported-name">{tool.reportedName}</bdi>,
+                    ],
+                  ] as const)
+                : []),
+              ...(connectedToolReportedName
+                ? ([
+                    [
+                      t(
+                        "web.accountAccess.consent.prompt.connectedToolReportedName",
+                      ),
+                      <bdi key="connected-tool-name">
+                        {connectedToolReportedName}
+                      </bdi>,
                     ],
                   ] as const)
                 : []),
@@ -859,6 +874,11 @@ function Prompt({
       {org && (
         <Permissions
           tool={tool}
+          connectedToolReportedName={
+            request.kind === "add-tool"
+              ? request.connectedToolReportedName
+              : undefined
+          }
           org={org}
           person={connect ? undefined : request.person}
           readOnly={readOnly}

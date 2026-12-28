@@ -463,7 +463,7 @@ export const getSignInRequest = {
     posts: z.boolean(),
     posts_set_by: z.enum(["tool", "person"]).nullish(),
     data_terms: z.string().nullish(),
-    sign_in: named.optional(),
+    sign_in: named.extend({ reported_name: z.string().optional() }).optional(),
     agent: named.extend({ vendor: vendor.optional() }).optional(),
     name: z.string().optional(),
   }),

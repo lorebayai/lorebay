@@ -3,5 +3,5 @@ export {
   harnessNamedBy,
   type HarnessLogoProps,
   type HarnessProvenance,
-  resolveHarness,
 } from "./harness-logo";
+export { resolveHarness } from "./resolve-harness";
