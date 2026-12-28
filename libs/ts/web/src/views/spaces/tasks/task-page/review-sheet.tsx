@@ -611,10 +611,10 @@ function ResultSummary({
   const t = useTranslations();
   const format = useFormats();
   const folded = [
-    [t("web.requestReview.evidence.deliverables"), parts.deliverables.length],
-    [t("web.requestReview.evidence.decisions"), parts.decisions.length],
+    [t("web.tasks.taskPage.sectionDeliverables"), parts.deliverables.length],
+    [t("web.tasks.taskPage.sectionDecisions"), parts.decisions.length],
     [
-      t("web.requestReview.evidence.reviewerNotes"),
+      t("web.tasks.taskPage.reviewerNotesLabel"),
       parts.open.filter(({ passage }) => !passage).length,
     ],
   ] as const;
