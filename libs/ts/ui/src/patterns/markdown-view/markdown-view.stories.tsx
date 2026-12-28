@@ -54,6 +54,7 @@ export const LinkAgainstAddress: Story = {
       "https://docs.example/start [Guide](https://help.example/pay)",
       "HTTPS://docs.example/start",
       "https://docs.example/search?q=items[0]()",
+      "https://docs.example/search?q=items[0](x)",
     ].join("\n\n"),
   },
   play: async ({ canvasElement }) => {
@@ -66,6 +67,7 @@ export const LinkAgainstAddress: Story = {
       both,
       ["https://docs.example/start"],
       ["https://docs.example/search?q=items[0]()"],
+      ["https://docs.example/search?q=items[0](x)"],
     ]);
   },
 };

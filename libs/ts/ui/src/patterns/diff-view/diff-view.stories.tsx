@@ -594,6 +594,18 @@ export const RightToLeftSource: Story = {
   },
 };
 
+export const TableCodeSpacing: Story = {
+  ...reviewBody(
+    "| Command | Flag |\n|---|---|\n| `A B` | x |",
+    "| Command | Flag |\n|---|---|\n| `A  B` | y |",
+  ),
+  play: async ({ canvasElement }) => {
+    const width = (selector: string) =>
+      canvasElement.querySelector(selector)?.getBoundingClientRect().width ?? 0;
+    await expect(width("ins code")).toBeGreaterThan(width("del code"));
+  },
+};
+
 export const WideTable: Story = {
   ...reviewBody(wideTable.before, wideTable.after),
   play: async ({ canvas, canvasElement }) => {
