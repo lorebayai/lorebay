@@ -76,7 +76,11 @@ export function LiveRequest({
     close: () => void;
   };
 }) {
-  const view = useTask({ ...unused, ...props }, useDecisionCapture(), drafts);
+  const view = useTask(
+    { ...unused, ...props, keepClosedDrafts: true },
+    useDecisionCapture(),
+    drafts,
+  );
   const t = useTranslations();
   const receipt = decisionReceipt(view);
   const draftFor = (id?: string, hide = false) => {

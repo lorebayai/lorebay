@@ -1880,5 +1880,5 @@ async fn task_show_results_keeps_relayed_verdict_words_bare_for_cli_reader() {
         verdict["relay"]["agent"]["name"],
         format!("{sponsor}'s Harbor")
     );
-    assert_eq!(verdict["channel"], "relayed by Harbor (Harbor)");
+    assert_eq!(verdict["channel"], "relayed by Harbor");
 }

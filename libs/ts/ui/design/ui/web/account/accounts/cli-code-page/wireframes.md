@@ -27,8 +27,9 @@ signs no CLI in.
 
 Where Sam may act in several namespaces, the page asks which one the CLI
 sign-in works in, his own org or another he's in, before
-Confirm, and binds the sign-in to the one he picks. The same rows work
-without script.
+Confirm, and binds the sign-in to the one he picks. Where `lorebay login`
+named one of Sam's namespaces, its row is already selected. The same rows
+work without script.
 
 ```text
 ┌ lorebay.example.com/sign-in/code?code=4KQ-7XM ───────────────────┐

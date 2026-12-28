@@ -34,6 +34,7 @@ type Request = {
   email?: string;
   expires: string;
   step?: CliStep;
+  initialNamespace?: string;
   namespaces: readonly CliNamespace[];
   action: (
     previous: CliCodeResult | null,
@@ -76,6 +77,7 @@ function CliDecision({
   device,
   email,
   expires,
+  initialNamespace,
   namespaces,
   step,
   action,
@@ -90,7 +92,9 @@ function CliDecision({
   const [namespace, setNamespace] = useState(
     () =>
       namespaces.find(({ id }) => id === result?.draft?.namespace)?.id ??
-      (namespaces.length === 1 ? (namespaces[0]?.id ?? "") : ""),
+      (namespaces.length === 1
+        ? (namespaces[0]?.id ?? "")
+        : (initialNamespace ?? "")),
   );
   const native = !hydrated && namespaces.length > 1;
   const onConfirm = () => {};

@@ -17,6 +17,7 @@ const CHECKS_TOTAL: &str = "checks_total";
 const CLAIMANT_AGENT_ID: &str = "claimant_agent_id";
 const CLAIMANT_COUNT: &str = "claimant_count";
 const CLAIMED_COUNT: &str = "claimed_count";
+const FAILED_CHECKS: &str = "failed_checks";
 const FROM: &str = "from";
 const GOAL_ID: &str = "goal_id";
 const GOAL_KEY: &str = "goal_key";
@@ -91,6 +92,9 @@ impl TypeHandler for GoalNotice {
                 ]);
                 if let Some(to) = health_value(event, TO).filter(|to| Health::parse(to).is_some()) {
                     fields.insert(TO.into(), json!(to));
+                    if let Some(failed) = event.metadata.get(FAILED_CHECKS) {
+                        fields.insert(FAILED_CHECKS.into(), failed.clone());
+                    }
                 } else {
                     let from = health_value(event, FROM)?;
                     Health::parse(from)?;
@@ -148,13 +152,24 @@ fn render_changed(fields: &Fields, context: &RenderContext) -> Option<RenderedTe
     let goal = goal_label(key, context.name_value(Some(goal_id)));
     let words = if let Some(to) = fields.text(TO) {
         let health = Health::parse(to)?.label();
-        message!(
-            messages,
-            "notifications-goal-health-changed",
-            goal = goal,
-            health = health,
-            space = space,
-        )
+        if let Some(checks) = failed_checks(fields) {
+            message!(
+                messages,
+                "notifications-goal-health-failed",
+                goal = goal,
+                health = health,
+                checks = checks,
+                space = space,
+            )
+        } else {
+            message!(
+                messages,
+                "notifications-goal-health-changed",
+                goal = goal,
+                health = health,
+                space = space,
+            )
+        }
     } else {
         let health = Health::parse(fields.text(FROM)?)?.label();
         message!(
@@ -173,6 +188,17 @@ fn render_changed(fields: &Fields, context: &RenderContext) -> Option<RenderedTe
     );
     let action = Action::open_in_lorebay(key_value, link);
     Some(RenderedText::sentence(words, Some(action)))
+}
+
+fn failed_checks(fields: &Fields) -> Option<MessageValue> {
+    let keys: Vec<&str> = fields
+        .0
+        .get(FAILED_CHECKS)?
+        .as_array()?
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    (!keys.is_empty()).then(|| MessageValue::Text(keys.join(", ")))
 }
 
 fn render_ready(fields: &Fields, context: &RenderContext) -> Option<RenderedText> {

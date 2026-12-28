@@ -53,9 +53,8 @@ Repository orientation:
 
 - The release PR sets the workspace version, README and skill tags, every
   version-bound deployment reference; it merges last.
-- Before tagging a release, wait for the plugin stamp workflow to finish on
-  `main`; the tag goes on its stamp commit or later, and the release gate
-  checks the plugin version with `--check-version`.
+- Nothing updates `skill/.claude-plugin/plugin.json` automatically; the release
+  gate checks its `version` line with `--check-version`.
 - A maintainer runs `moon run services/daemon:deny apps/cli:deny` on
   `main`'s head, checks that Nightly passed on that commit, then tags and
   pushes `v<version>`. The workflow checks dependencies, smokes both images,

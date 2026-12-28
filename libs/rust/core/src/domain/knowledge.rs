@@ -208,7 +208,7 @@ pub async fn change_knowledge_entry(
         return Err(KnowledgeInputError::NotAccepted("rule").into());
     }
     if role == SpaceRole::Contributor {
-        return submit_in_space(
+        return Box::pin(submit_in_space(
             write,
             caller,
             WriteOperation::ChangeKnowledgeEntry,
@@ -218,7 +218,7 @@ pub async fn change_knowledge_entry(
                 changes,
                 rationale: None,
             },
-        )
+        ))
         .await
         .map(|submitted| KnowledgeWriteOutcome::Proposed(Box::new(submitted)));
     }
@@ -890,11 +890,45 @@ pub(super) async fn ensure_path_available(
         .into_iter()
         .find(|holder| Some(holder.id.to_string().as_str()) != own_id)
     {
+        if (holder.latest_version.is_none() || holder.deleted_at.is_some())
+            && let Some((request_key, request_id)) =
+                waiting_create_request(transaction, holder.id).await?
+        {
+            return Err(KnowledgeError::NameTakenByProposal {
+                request_key,
+                request_id,
+            });
+        }
         return Err(KnowledgeError::NameTaken {
             deleted: holder.deleted_at.is_some(),
         });
     }
     Ok(())
+}
+
+async fn waiting_create_request(
+    transaction: &DatabaseTransaction,
+    entry_id: Uuid,
+) -> Result<Option<(String, String)>, KnowledgeError> {
+    let Some(parent_id) = KnowledgeProposalRepository::builder()
+        .connection(transaction)
+        .build()
+        .pending_create_parent_id_for_entry(entry_id)
+        .await?
+    else {
+        return Ok(None);
+    };
+    let parent = PersonRequestRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_ids(&[parent_id])
+        .await?
+        .into_iter()
+        .next();
+    Ok(parent.and_then(|row| {
+        let key = format_key(KeyKind::Request, row.number?);
+        Some((key, row.id.to_string()))
+    }))
 }
 
 pub(super) async fn insert_entry(

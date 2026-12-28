@@ -736,9 +736,14 @@ async fn person_request_approve_makes_agent_person_request_readable_as_knowledge
     assert!(
         approved["decided_at"].as_str().unwrap() >= person_request["created_at"].as_str().unwrap()
     );
+    assert_eq!(approved["applied"]["version"], 1);
+    assert_eq!(approved["applied"]["edited"], false);
+    assert!(approved["applied"]["edited_by"].is_null());
+    let mut read_back = approved.clone();
+    read_back.as_object_mut().unwrap().remove("applied");
     assert_eq!(
         show_person_request(&server, &space, &request_key(1)).await,
-        approved
+        read_back
     );
     assert_approved_entry_readback(&server, &space, &agent, &person_request, &approved).await;
 }
@@ -2549,6 +2554,35 @@ async fn run_rationale_step(
     assert_eq!(submission["proposals"][0]["rationale"], rationale);
     assert_eq!(submission["proposals"][0]["requester_agent_name"], "Harbor");
     submission
+}
+
+#[tokio::test]
+async fn request_show_names_the_agent_that_revised() {
+    let (server, space, _, env) = setup_rationale_agent("revised-by").await;
+    let [create, ..] = rationale_commands(&space, "K-1", "a.md", Some("Why"));
+    assert_success(&run_shell(&server, &env, &create).await);
+    let proposal = request_proposal_id(&server, &space, "R-1").await;
+    let revise = [
+        "request",
+        "revise",
+        "R-1",
+        "--proposal-id",
+        &proposal,
+        "--space",
+        &space,
+        "--content",
+        "C2",
+        "--json",
+    ];
+    assert_success(&run_shell(&server, &env, &revise).await);
+
+    let shown = server
+        .run(&["request", "show", "R-1", "--space", &space])
+        .await;
+
+    assert_success(&shown);
+    let text = String::from_utf8_lossy(&shown.stdout);
+    assert!(text.contains("\nRevised by: Harbor\n"), "{text}");
 }
 
 #[tokio::test]

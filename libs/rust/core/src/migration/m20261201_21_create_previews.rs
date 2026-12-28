@@ -13,8 +13,11 @@ pub(crate) struct Migration;
 
 #[derive(DeriveIden)]
 enum RenderJob {
+    AgentSessionKey,
+    AgentSignInId,
     AttemptId,
     Attempts,
+    Channel,
     ClaimedUntil,
     CreatedAt,
     Facts,
@@ -25,6 +28,7 @@ enum RenderJob {
     Id,
     Location,
     Parts,
+    PersonSignInId,
     Reason,
     RecordId,
     RecordedAt,
@@ -97,6 +101,10 @@ fn render_job() -> TableCreateStatement {
         .col(text_null(Location))
         .col(text_null(GrantHash))
         .col(timestamp_with_time_zone_null(ClaimedUntil))
+        .col(uuid_null(AgentSignInId))
+        .col(uuid_null(PersonSignInId))
+        .col(text_null(AgentSessionKey))
+        .col(text_null(Channel))
         .col(big_integer_null(RenditionSize))
         .col(integer_null(Parts))
         .col(json_binary_null(Facts))
@@ -230,7 +238,47 @@ fn attempt_constraints(table: &mut TableCreateStatement) {
             "render_job_rendition_size_check",
             Expr::col(RenditionSize).gte(0),
         ))
-        .check(("render_job_parts_check", Expr::col(Parts).gte(0)));
+        .check(("render_job_parts_check", Expr::col(Parts).gte(0)))
+        .check((
+            "render_job_agent_session_key_check",
+            Expr::col(AgentSessionKey)
+                .is_null()
+                .or(length(AgentSessionKey).lte(256)),
+        ))
+        .check(extract_caller_constraint());
+}
+
+fn extract_caller_constraint() -> (&'static str, Cond) {
+    use RenderJob::*;
+    let none = Cond::all()
+        .add(Expr::col(RenditionKind).ne("extract"))
+        .add(Expr::col(AgentSignInId).is_null())
+        .add(Expr::col(PersonSignInId).is_null())
+        .add(Expr::col(AgentSessionKey).is_null())
+        .add(Expr::col(Channel).is_null());
+    let agent = Cond::all()
+        .add(Expr::col(RenditionKind).eq("extract"))
+        .add(Expr::col(AgentSignInId).is_not_null())
+        .add(Expr::col(PersonSignInId).is_null())
+        .add(
+            Expr::col(Channel)
+                .is_null()
+                .or(Expr::col(Channel).is_in(["web_api", "mcp"])),
+        );
+    let person = Cond::all()
+        .add(Expr::col(RenditionKind).eq("extract"))
+        .add(Expr::col(PersonSignInId).is_not_null())
+        .add(Expr::col(AgentSignInId).is_null())
+        .add(Expr::col(AgentSessionKey).is_null())
+        .add(
+            Expr::col(Channel)
+                .is_null()
+                .or(Expr::col(Channel).is_in(["web", "cli"])),
+        );
+    (
+        "render_job_extract_caller_check",
+        Cond::any().add(none).add(agent).add(person),
+    )
 }
 
 const RENDITION_KINDS: &[&str] = &[
@@ -242,6 +290,7 @@ const RENDITION_KINDS: &[&str] = &[
     "scriptless",
     "sprite",
     "playable",
+    "extract",
 ];
 
 const FILE_KINDS: &[&str] = &[

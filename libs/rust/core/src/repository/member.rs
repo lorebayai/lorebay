@@ -165,6 +165,26 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
             .await
     }
 
+    pub async fn person_roles_in_spaces(
+        &self,
+        person: Uuid,
+        spaces: &[Uuid],
+    ) -> Result<Vec<(Uuid, String)>, DbErr> {
+        if spaces.is_empty() {
+            return Ok(Vec::new());
+        }
+        Entity::find()
+            .select_only()
+            .columns([Column::SpaceId, Column::Role])
+            .filter(Column::AccountId.eq(person))
+            .filter(Column::SpaceId.is_in(spaces.iter().copied()))
+            .filter(Column::AgentId.is_null())
+            .filter(Column::State.eq("active"))
+            .into_tuple()
+            .all(self.connection)
+            .await
+    }
+
     pub async fn list_grouped_people(
         &self,
         roster: GroupedRosterQuery<'_>,
@@ -281,7 +301,9 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
             .filter(Column::AgentId.is_not_null())
             .filter(Column::State.is_in(["active", "pending"]));
         if return_needs_ok {
-            update = update.col_expr(Column::OwnRole, Expr::col(Column::Role));
+            update = update
+                .col_expr(Column::OwnRole, Expr::col(Column::Role))
+                .col_expr(Column::RemovedActorAt, Expr::value(stored_time(now)?));
         }
         update.exec(self.connection).await?;
         Ok(())

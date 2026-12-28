@@ -1,4 +1,4 @@
-import { agentName } from "../../agent-name";
+import { agentName, feedAgentName } from "../../agent-name";
 import type { AtWorkNowRecord } from "@lorebay/ui/at-work-now";
 import type { LatestResult } from "@lorebay/ui/latest-results";
 import type { Translate } from "@lorebay/ui/messages";
@@ -171,16 +171,17 @@ async function readWaiting(context: OverviewContext) {
       timeZone,
     );
     // A row names its target beside these words, so they must not repeat it.
-    const question =
-      view.question && view.question !== view.target.title
-        ? view.question
-        : kindLabel(t, view.kind);
+    const repeatedTarget =
+      Boolean(view.target.title) &&
+      (!view.question || view.question === view.target.title);
+    const question = repeatedTarget ? kindLabel(t, view.kind) : view.question;
     const target = { ...view.target, href: requestPage(row, context) };
     return {
       request: { ...view, question, target },
       waitsOnId: row.waits_on?.id,
       // The server lists a decision here only for a reader who may take it.
       canDecide: row.decisions.length > 0,
+      targetInRow: row.kind === "proposal" && repeatedTarget,
       href: page(context, "request", { key: row.key ?? row.id }),
       // A deadline that has passed is no longer coming.
       due:
@@ -411,8 +412,9 @@ async function readActivity(context: OverviewContext) {
                 kind: "agent" as const,
                 agent: {
                   ...spaceActor(name),
-                  name: agentName(
+                  name: feedAgentName(
                     context.t,
+                    line?.kind ?? "",
                     name,
                     actor.sponsor && {
                       id: actor.sponsor.id,

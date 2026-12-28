@@ -774,7 +774,7 @@ fn assert_knowledge_states(
     .unwrap();
     let (entry_id, version) = match targets[0] {
         DecisionTarget::Knowledge { entry_id, version } => Some((entry_id, version)),
-        DecisionTarget::Request { .. } => None,
+        DecisionTarget::Request { .. } | DecisionTarget::Task { .. } => None,
     }
     .unwrap();
     assert_eq!(state.operation, "not_me_knowledge");
@@ -840,6 +840,45 @@ async fn reversing_approval(
 async fn not_me_knowledge_removes_relayed_restore_of_deleted_entry() {
     with_sqlite(async |fixture, _| take_back_restored_entry(fixture).await).await;
     with_postgres(take_back_restored_entry).await;
+}
+
+#[tokio::test]
+async fn reopened_create_returns_proposal_conflict_instead_of_deleted_error() {
+    with_sqlite(async |fixture, _| assert_reopened_create_conflict(fixture).await).await;
+    with_postgres(assert_reopened_create_conflict).await;
+}
+
+async fn assert_reopened_create_conflict(fixture: &Fixture) {
+    let (state, agent) = setup(fixture).await;
+    let pending = super::submit(&state, &fixture.person, "Reopened guide")
+        .await
+        .unwrap()
+        .person_request;
+    let approved = relay_approval(&state, &agent, &pending, 0).await;
+    let entry_id = &approved.details.proposals[0].target.id;
+    let taken_back = take_back_approval(&state, &fixture.person, entry_id, 1).await;
+    assert_eq!(taken_back.entry.kind, Some(KnowledgeVersionKind::Deletion));
+    let conflict = state
+        .run_write(async |write| {
+            lorebay_core::create_knowledge_entry(
+                write,
+                &fixture.person,
+                SPACE,
+                super::writes::new_entry("Reopened guide").unwrap(),
+            )
+            .await
+        })
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(
+            &conflict,
+            lorebay_core::KnowledgeError::NameTakenByProposal { request_key, request_id }
+                if Some(request_key.as_str()) == pending.details.key.as_deref()
+                    && request_id == &pending.details.id
+        ),
+        "{conflict:?}"
+    );
 }
 
 async fn relayed_restore(fixture: &Fixture, state: &LibraryState, agent: &Caller) -> PersonRequest {
@@ -1042,6 +1081,43 @@ async fn latest_relay_taken_back(fixture: &Fixture) {
     let (bot_state, bot) = relay_state_with(fixture, Gates::default(), true);
     let err = not_me_latest(&bot_state, &bot, id).await.unwrap_err();
     assert_eq!(err.code(), "request.relay_not_allowed");
+}
+
+#[tokio::test]
+async fn not_me_reaches_relayer_when_task_is_unheld() {
+    with_sqlite(async |f, _| {
+        let (state, juno) = setup(f).await;
+        let task = f.task("Open task").await;
+        let input = lorebay_core::AskQuestion::builder()
+            .to(f.person.person_id.clone())
+            .question("Which way?".to_owned())
+            .task_id(Some(task.task_id.clone()))
+            .build();
+        let asked = state
+            .run_write(async |w| lorebay_core::ask_question(w, &f.agent, SPACE, input).await)
+            .await
+            .unwrap();
+        let id = asked.request.details.id;
+        lorebay_core::list_arrivals(&state, &juno, None)
+            .await
+            .unwrap();
+        let answer = RequestAnswer {
+            text: Some("East".into()),
+            quote: Some("Go East.".into()),
+            ..RequestAnswer::default()
+        };
+        state
+            .run_write(async |w| answer_request(w, &juno, SPACE, &id, answer).await)
+            .await
+            .unwrap();
+        not_me_latest(&state, &f.person, &id).await.unwrap();
+        let items = lorebay_core::list_arrivals(&state, &juno, None)
+            .await
+            .unwrap()
+            .items;
+        assert!(items.iter().any(|item| item.kind == "not_me"), "{items:?}");
+    })
+    .await;
 }
 
 #[tokio::test]

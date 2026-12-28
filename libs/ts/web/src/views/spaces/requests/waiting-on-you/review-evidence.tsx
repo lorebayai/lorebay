@@ -920,7 +920,7 @@ export function KnowledgeProposal({
   /** Set where the page already gives the space and the asker: its why, and whether it names this proposal. */
   around?: { why?: string; named?: boolean };
   /** Draws the evidence on a decision's own sheet, around what that page adds. */
-  sheet?: { why?: ReactNode; details?: ReactNode };
+  sheet?: { why?: ReactNode; details?: ReactNode; notice?: ReactNode };
   headingLevel?: EvidenceHeadingLevel;
   proposal: Proposal;
   entries?: Readonly<Record<string, MarkdownEntryLink>>;
@@ -1122,18 +1122,25 @@ export function KnowledgeProposal({
           )
         }
         notices={
-          line ? (
-            <Notice tone={outdated ? "warning" : "info"}>{line}</Notice>
-          ) : (
-            proposal.out_of_date &&
-            proposal.written_for !== null && (
-              <Notice tone="warning">
-                {t("web.requestReview.evidence.writtenForOutOfDate", {
-                  version: proposal.written_for,
-                })}
-              </Notice>
-            )
-          )
+          sheet?.notice ||
+          line ||
+          (proposal.out_of_date && proposal.written_for !== null) ? (
+            <>
+              {sheet?.notice && <Notice tone="info">{sheet.notice}</Notice>}
+              {line ? (
+                <Notice tone={outdated ? "warning" : "info"}>{line}</Notice>
+              ) : (
+                proposal.out_of_date &&
+                proposal.written_for !== null && (
+                  <Notice tone="warning">
+                    {t("web.requestReview.evidence.writtenForOutOfDate", {
+                      version: proposal.written_for,
+                    })}
+                  </Notice>
+                )
+              )}
+            </>
+          ) : undefined
         }
         summary={before ? undefined : entry?.summary}
         why={
@@ -1536,6 +1543,10 @@ function TermDifference({
   );
 }
 
+function figure(format: Formats, value: number) {
+  return format.number(value, { maximumSignificantDigits: 15 });
+}
+
 function budgetAmount(
   locale: string,
   format: Formats,
@@ -1654,6 +1665,25 @@ export function GoalProposal({
                       <span>
                         <TermWords value={check.wording} />
                       </span>
+                      {check.target && (
+                        <p className={css.muted}>
+                          {t("web.requestReview.evidence.goal.target", {
+                            name: `\u2068${check.target.name}\u2069`,
+                            direction: check.target.direction,
+                            target: figure(format, check.target.target),
+                            baseline: figure(format, check.target.baseline),
+                            unit: `\u2068${check.target.unit}\u2069`,
+                          })}
+                        </p>
+                      )}
+                      {check.decider && (
+                        <p className={css.muted}>
+                          {check.decider.in_place?.words ??
+                            t("web.requestReview.evidence.goal.decides", {
+                              name: `\u2068${check.decider.name}\u2069`,
+                            })}
+                        </p>
+                      )}
                       <p className={css.muted}>
                         {check.evidence_needed?.parts.length
                           ? t.rich("web.requestReview.evidence.goal.evidence", {

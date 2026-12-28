@@ -121,7 +121,7 @@ pub enum TaskError {
     InvalidPageSize(#[from] PageSizeError),
     /// The person's own verdict over a channel that isn't their browser; nothing was recorded.
     #[error("{}", self.message().english())]
-    NeedsClick(StepUpWait),
+    NeedsClick(Box<StepUpWait>),
     #[error(transparent)]
     NoChanges(#[from] TaskChangeError),
     NotAbandoned(Message),
@@ -2851,7 +2851,7 @@ async fn populate_full_task_review(
     };
     if task.state == TaskState::Done {
         populate_done_task_review(
-            ((state, caller), task_id),
+            (state, caller),
             handle,
             task,
             (&result_row, open_result, space_name, names),
@@ -2866,7 +2866,7 @@ async fn populate_full_task_review(
 }
 
 async fn populate_done_task_review(
-    ((state, caller), task_id): ((&LibraryState, &Caller), Uuid),
+    (state, caller): (&LibraryState, &Caller),
     handle: OperationHandle<'_>,
     task: &mut Task,
     (result_row, open_result, space_name, names): (
@@ -2885,9 +2885,9 @@ async fn populate_done_task_review(
         TaskResultRepository::builder()
             .connection(handle.transaction())
             .build()
-            .last_accepted_versions(&[task_id])
+            .last_accepted_versions(&[result_row.task_id])
             .await?
-            .remove(&task_id)
+            .remove(&result_row.task_id)
     } else {
         None
     };
@@ -2895,6 +2895,7 @@ async fn populate_done_task_review(
         (state, Some(caller)),
         (handle.transaction(), &caller.tenant_id),
         VerdictResultMeta {
+            task_id: result_row.task_id,
             version: result_row.version,
             agent_id: result_row.agent_id,
             task_key: task.key.clone(),
@@ -2925,8 +2926,8 @@ async fn populate_done_task_review(
         },
         names,
         true,
-    )?;
-    Ok(())
+    )
+    .map_err(Into::into)
 }
 
 async fn populate_returned_task_reason(

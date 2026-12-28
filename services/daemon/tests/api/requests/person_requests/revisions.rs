@@ -56,10 +56,6 @@ async fn revise_request_keeps_key_and_allows_only_the_proposing_agent() {
             "Hidden text removed from R-1's proposal: 2 zero-width characters."
         ]))
     );
-    assert_eq!(
-        third["proposals"][0]["rationale"],
-        first["proposals"][0]["rationale"]
-    );
     assert_eq!(third["key"], first["key"]);
     assert_eq!(third["proposals"][0]["target"]["title"], "Revised guide");
     assert_eq!(third["proposals"][0]["new_name"], Value::Null);
@@ -333,11 +329,14 @@ async fn assert_marked_proposal_action(
     let proposed = submit(server, person, input).await;
     let path = format!("{}/{}", knowledge_path(), knowledge_key(1));
     let marked = mark(server, person, &path, true).await;
-    let before = entry(server, person, &knowledge_key(1)).await;
     let proposal_id = proposed["proposals"][0]["id"].as_str().unwrap();
     let request_key = proposed["key"].as_str().unwrap();
     let approve_path = format!("{}/proposals/{proposal_id}/approve", knowledge_path());
     if action == "delete" {
+        assert_eq!(
+            entry(server, person, &knowledge_key(1)).await["flags"][0]["count"],
+            1
+        );
         assert_approve_conflict(
             server,
             person,
@@ -347,6 +346,7 @@ async fn assert_marked_proposal_action(
         .await;
         revise(server, person, request_key, json!({})).await;
     }
+    let before = entry(server, person, &knowledge_key(1)).await;
     let updated_hash = assert_marked_proposal_read(server, person, request_key).await;
     let stale =
         assert_approve_conflict(server, person, &approve_path, "knowledge.proposal_changed").await;
@@ -573,7 +573,7 @@ async fn assert_delete_proposal_hash_and_refresh(
     assert_eq!(
         refreshed["proposals"][0]["hash"],
         lorebay_types::sha256_hex(
-            r#"{"action":"delete","base_version":2,"name":"Available","path":"Available","rule":false}"#
+            r#"{"action":"delete","base_version":2,"name":"Available","path":"Available","revision":2,"rule":false}"#
         )
     );
     approve_revision(server, person, person_request, 2).await;
@@ -658,7 +658,10 @@ async fn refuse_other_decisions(server: &Server, person: &Value, third: &Value) 
             "knowledge.proposal_changed",
         )
         .await;
-        assert_eq!(problem["proposal"], third["proposals"][0]);
+        assert!(problem["proposal"]["difference"].is_array());
+        let mut returned = problem["proposal"].clone();
+        returned.as_object_mut().unwrap().remove("difference");
+        assert_eq!(returned, third["proposals"][0]);
     }
     assert_eq!(read(server, person, &request_key(1)).await, *third);
     assert_eq!(

@@ -311,9 +311,17 @@ impl McpServer {
             .extensions
             .get::<Parts>()
             .and_then(|parts| parts.extensions.get::<TaskPluginOfferHint>());
+        let settings_operation = request
+            .arguments
+            .as_ref()
+            .filter(|_| request.name == "ask_approval")
+            .and_then(|args| args.get("operation"))
+            .and_then(Value::as_str)
+            .map(str::to_owned);
         match self.run(tool, caller, request, (target, offer_hint)).await {
             Ok(result) => Ok(result),
             Err(error) => {
+                let error = error.with_space_settings_guidance(settings_operation.as_deref());
                 let timed_out = error.is_timeout();
                 if timed_out
                     && let Some(timeout) = context
@@ -651,7 +659,7 @@ impl McpServer {
         if origin == ToolOrigin::Core
             && !matches!(
                 request.name.as_ref(),
-                "get_link" | "list_arrivals" | "withdraw_request"
+                "get_link" | "get_request" | "list_arrivals" | "withdraw_request"
             )
             && let Some(ref notice) = notice
         {
@@ -705,7 +713,7 @@ impl McpServer {
                     &self.state,
                     (&self.streams, offer_hint),
                     caller,
-                    *name,
+                    (*name, target),
                     arguments,
                 )
                 .await

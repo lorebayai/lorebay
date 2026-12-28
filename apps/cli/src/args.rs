@@ -490,7 +490,10 @@ pub(crate) struct GoalCheck {
     pub note: Option<String>,
     #[arg(long, help = "File to attach as evidence; from a person only")]
     pub file: Option<PathBuf>,
-    #[arg(long, help = "Wording version of the check you read")]
+    #[arg(
+        long,
+        help = "Wording version that goal show prints for the check; a person must give it"
+    )]
     pub wording_version: Option<i64>,
 }
 
@@ -1326,6 +1329,12 @@ pub(crate) enum PersonRequestCommand {
         proposal_id: String,
         #[command(flatten)]
         changes: KnowledgeChanges,
+        #[arg(
+            long,
+            value_name = "TEXT",
+            help = "One-line reason for the revised proposal (agents only; a new value without one drops the earlier reason)"
+        )]
+        rationale: Option<String>,
     },
     /// List one page of a proposal's revisions, newest first, each in full.
     Revisions {
@@ -2070,7 +2079,7 @@ pub(crate) struct Cli {
     #[arg(
         long,
         global = true,
-        help = "Slug or ID of the saved sign-in to use once"
+        help = "Slug or ID of the saved sign-in to use once, or of the org to preselect on login"
     )]
     pub namespace: Option<String>,
     #[command(subcommand)]

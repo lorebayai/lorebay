@@ -755,7 +755,7 @@ async fn record_relay_opener<S: WebApiState>(
     let error = match error {
         GoalWriteExit::Goal(error) => error,
         GoalWriteExit::Transport(error) => return error,
-        GoalWriteExit::Waiting(wait) => return GoalError::NeedsClick(wait).into(),
+        GoalWriteExit::Waiting(wait) => return GoalError::NeedsClick(Box::new(wait)).into(),
     };
     if let GoalError::StepUpRelay {
         request_id,
@@ -908,7 +908,7 @@ enum GoalWriteExit {
 impl From<GoalError> for GoalWriteExit {
     fn from(error: GoalError) -> Self {
         match error {
-            GoalError::NeedsClick(wait) => Self::Waiting(wait),
+            GoalError::NeedsClick(wait) => Self::Waiting(*wait),
             other => Self::Goal(other),
         }
     }
