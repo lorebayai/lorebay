@@ -59,7 +59,7 @@ export function DeclineRemaining({
     }
   }
 
-  if (proposals.length < 2 || (!choices.length && !chosen.length)) return null;
+  if (proposals.length < 2 || (!choices.length && !sending)) return null;
   const title = t("web.requests.knowledgeReview.declineRemaining", {
     count: chosen.length,
   });
