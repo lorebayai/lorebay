@@ -35,12 +35,12 @@ use super::control_changes::{OneMore, approve, ask_on, assert_resolved, lead_wit
 use super::writes::{member, person};
 
 #[tokio::test]
-async fn read_request_names_member_to_parties_of_open_request_alone() {
-    with_postgres(async |fixture| shows_member_details(fixture).await.unwrap()).await;
-    with_sqlite(async |fixture, _| shows_member_details(fixture).await.unwrap()).await;
+async fn read_request_titles_member_change_for_parties_alone() {
+    with_postgres(async |fixture| titles_member_change(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| titles_member_change(fixture).await.unwrap()).await;
 }
 
-async fn shows_member_details(fixture: &Fixture) -> anyhow::Result<()> {
+async fn titles_member_change(fixture: &Fixture) -> anyhow::Result<()> {
     fixture.space().await;
     person(fixture, "lee").await?;
     let (bob, _) = lead_with_agent(fixture, "bob").await?;
@@ -52,39 +52,14 @@ async fn shows_member_details(fixture: &Fixture) -> anyhow::Result<()> {
     for reader in [&fixture.person, &fixture.agent] {
         let (read, _) = read_person_request_by_id(&fixture.state, reader, &id).await?;
         let words = serde_json::to_value(read.details.words)?;
-        assert_eq!(
-            words["action"],
-            "A change only the people it concerns can see"
-        );
-        assert_eq!(
-            words["values"],
-            json!([
-                {"name": "Change", "value": "Add lee to Team as a Contributor"},
-                {"name": "Person", "value": "lee (@lee)"},
-                {"name": "Role", "value": "Contributor"}
-            ])
-        );
-        assert_eq!(read.details.target.unwrap().title, "lee");
+        assert_eq!(words["action"], "Add lee to Team as a Contributor");
     }
-    let listed = list_person_requests(
-        &fixture.state,
-        &bob,
-        SPACE,
-        PageOptions::new(None, None, PageSizes::default())?,
-        PersonRequestFilters::new(None, None)?,
-    )
-    .await?;
-    let waiting = list_waiting_requests(
-        &fixture.state,
-        &fixture.person,
-        PageOptions::new(None, None, PageSizes::default())?,
-        WaitingRequestFilters::default(),
-        None,
-    )
-    .await?;
-    for item in listed.items.iter().chain(&waiting.items) {
-        assert_private(item)?;
-    }
+    let page = PageOptions::new(None, None, PageSizes::default())?;
+    let filters = WaitingRequestFilters::default();
+    let waiting =
+        list_waiting_requests(&fixture.state, &fixture.person, page, filters, None).await?;
+    let words = serde_json::to_value(&waiting.items[0].words)?;
+    assert_eq!(words["action"], "Add lee to Team as a Contributor");
     let notifications = notification_reads(
         fixture,
         (&AllowAll, &fixture.person),

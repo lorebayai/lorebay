@@ -195,6 +195,7 @@ pub(super) fn pending_leave_words(
         values,
         meanwhile: row.meanwhile.clone(),
         leave_handoffs: leave_handoffs(row),
+        server_worded: true,
     }))
 }
 

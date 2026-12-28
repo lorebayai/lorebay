@@ -200,6 +200,10 @@ pub struct ApprovalWords {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub leave_handoffs: Option<LeaveHandoffs>,
+    /// The server worded `action` and `values` for a change it makes itself, not the asker.
+    #[builder(default = false)]
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub server_worded: bool,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -854,8 +858,10 @@ async fn project_parents(
         .map(|row| {
             let mut read = row.clone();
             let as_reader = projection.mode.reader(projection.caller);
-            withhold_change_words(&mut read, as_reader.is_some_and(|r| is_party(r, row)));
+            let party = as_reader.is_some_and(|r| is_party(r, row));
+            withhold_change_words(&mut read, party);
             let mut item = projection.parent(&read)?;
+            projection.word_change(&mut item, row, party)?;
             let title = projection.source_task_title(row, &readable);
             if let (Some(task), Some(target)) = (&item.task, &mut item.target)
                 && target.kind == "task"
@@ -2300,6 +2306,35 @@ impl RequestProjection<'_> {
         decisions
     }
 
+    /// Names a pending change in full to its parties; everyone else keeps the general words.
+    fn word_change(
+        &self,
+        item: &mut PersonRequestListItem,
+        row: &space_person_request::Model,
+        party: bool,
+    ) -> Result<(), PersonRequestError> {
+        if row.operation.is_none() {
+            return Ok(());
+        }
+        let Some(RequestWords::Approval(words)) = &mut item.words else {
+            return Ok(());
+        };
+        words.server_worded = true;
+        let readable = row.space_id.is_none_or(|id| self.can_read_space(id));
+        let Some(details) = &row.details else {
+            return Ok(());
+        };
+        if !party || !readable || row.status != "pending" {
+            return Ok(());
+        }
+        let mut values = approval_values(Some(details)).map_err(anyhow::Error::from)?;
+        if let Some(at) = values.iter().position(|value| value.name == "Change") {
+            words.action = values.remove(at).value;
+        }
+        words.values.append(&mut values);
+        Ok(())
+    }
+
     fn request_words(
         &self,
         row: &space_person_request::Model,
@@ -2393,6 +2428,7 @@ impl RequestProjection<'_> {
             values,
             meanwhile: None,
             leave_handoffs: None,
+            server_worded: false,
         }))
     }
 
@@ -2914,6 +2950,7 @@ fn request_words(
             values: approval_values(row.values.as_ref()).map_err(anyhow::Error::from)?,
             meanwhile: row.meanwhile.clone(),
             leave_handoffs: super::control_members::leave_handoffs(row),
+            server_worded: false,
         }),
         "result" => RequestWords::Result(ResultWords {
             version: row.target_version,

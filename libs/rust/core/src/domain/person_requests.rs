@@ -19,7 +19,7 @@ use super::knowledge_input::stored_derived_display_name;
 use super::person_request_events::request_event_metadata;
 use super::person_request_input::{PersonRequestStatus, clean_rationale};
 use super::person_request_list::{
-    PersonRequestListItem, RequestProjectionMode, RequestWords, approval_values, project_requests,
+    PersonRequestListItem, RequestProjectionMode, RequestWords, project_requests,
     project_requests_at,
 };
 use super::request_decide::{HoldAction, host_target, settle_held_voids};
@@ -400,7 +400,7 @@ async fn add_approval_details(
         {
             details.already_holds = Some(words);
         }
-        add_control_details((handle.transaction(), state), caller, &row, request).await?;
+        add_control_target((handle.transaction(), state), caller, &row, request).await?;
         return Ok(());
     }
     let kinds = &state.settings().request_kinds;
@@ -421,22 +421,15 @@ async fn add_approval_details(
 }
 
 /// Call only for the asking agent's initial answer or a party's open-request read.
-pub(super) async fn add_control_details(
+pub(super) async fn add_control_target(
     (transaction, state): (&DatabaseTransaction, &LibraryState),
     caller: &Caller,
     row: &person_request::Model,
     request: &mut PersonRequest,
 ) -> Result<(), PersonRequestError> {
-    let Some(values) = row.details.as_ref() else {
-        return Ok(());
-    };
-    let Some(RequestWords::Approval(words)) = request.details.words.as_mut() else {
-        return Ok(());
-    };
-    words
-        .values
-        .extend(approval_values(Some(values)).map_err(anyhow::Error::from)?);
-    if let Some(control) = control_operations::of(state.settings(), row)? {
+    if row.details.is_some()
+        && let Some(control) = control_operations::of(state.settings(), row)?
+    {
         request.details.target = control
             .target(transaction, Some(caller), &ControlRequest::from(row))
             .await?;
