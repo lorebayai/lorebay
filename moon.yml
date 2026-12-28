@@ -187,6 +187,7 @@ tasks:
     inputs:
       - "@group(entities)"
       - "libs/rust/server/entity-tables.txt"
+      - "libs/rust/server/src/entity/**/*"
     options:
       cache: false
       runInCI: false
