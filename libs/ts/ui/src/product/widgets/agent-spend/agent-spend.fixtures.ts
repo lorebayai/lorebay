@@ -1,6 +1,7 @@
 import {
   amounts,
   days,
+  multiUnitExamples,
   quill,
   quillInterval,
   reports,
@@ -122,3 +123,146 @@ export const storyAgentSpendPartialInterval =
   }));
 
 export const storyAgentSpendWorstCase = worstSpendSamples;
+
+const scoutRecord = records.find(({ id }) => id === "scout");
+const quillRecord = records.find(({ id }) => id === "quill");
+const tideRecord = records.find(({ id }) => id === "tide");
+
+export const storyAgentSpendTwoUnits: AgentSpendRecord[] = [
+  ...records,
+  ...(scoutRecord && "reportAgeMinutes" in scoutRecord
+    ? [
+        {
+          ...scoutRecord,
+          id: multiUnitExamples.scoutEur.id,
+          agentId: "scout",
+          unit: multiUnitExamples.scoutEur.unit,
+          asOf: multiUnitExamples.scoutEur.asOf,
+          report: {
+            kind: "reported" as const,
+            amountPeriod: "cumulative" as const,
+            amount: multiUnitExamples.scoutEur.amount,
+            unit: multiUnitExamples.scoutEur.unit,
+            age: multiUnitExamples.scoutEur.age,
+            basis: "mixed" as const,
+            goal: world.goals[0]?.name,
+          },
+          todayAmount: multiUnitExamples.scoutEur.todayAmount,
+          dailyAmounts: amounts(multiUnitExamples.scoutEurDaily),
+        },
+      ]
+    : []),
+  ...(quillRecord
+    ? [
+        {
+          id: multiUnitExamples.quillQuietEur.id,
+          agentId: "quill",
+          unit: multiUnitExamples.quillQuietEur.unit,
+          asOf: multiUnitExamples.quillQuietEur.asOf,
+          spaceId: quillRecord.spaceId,
+          agent: quillRecord.agent,
+          agentHref: quillRecord.agentHref,
+          report: {
+            kind: "stopped" as const,
+            lastReported: multiUnitExamples.quillQuietEur.lastReported,
+            age: multiUnitExamples.quillQuietEur.age,
+          },
+          lastReportedDayId: multiUnitExamples.quillQuietEur.lastReportedDayId,
+          dailyAmounts: amounts(multiUnitExamples.quillQuietEurDaily),
+        },
+      ]
+    : []),
+];
+
+export const storyAgentSpendNoDollars: AgentSpendRecord[] = [
+  ...(scoutRecord && "reportAgeMinutes" in scoutRecord
+    ? [
+        {
+          ...scoutRecord,
+          id: multiUnitExamples.noDollarsEur.id,
+          agentId: "scout",
+          unit: multiUnitExamples.noDollarsEur.unit,
+          asOf: multiUnitExamples.noDollarsEur.asOf,
+          report: {
+            kind: "reported" as const,
+            amountPeriod: "cumulative" as const,
+            amount: multiUnitExamples.noDollarsEur.amount,
+            unit: multiUnitExamples.noDollarsEur.unit,
+            age: multiUnitExamples.noDollarsEur.age,
+            basis: "subscription_share" as const,
+            goal: world.goals[0]?.name,
+          },
+          todayAmount: multiUnitExamples.noDollarsEur.todayAmount,
+          dailyAmounts: amounts(multiUnitExamples.noDollarsEurDaily),
+          knownIntervals: [multiUnitExamples.noDollarsEur.interval],
+        },
+      ]
+    : []),
+  ...(quillRecord && "reportAgeMinutes" in quillRecord
+    ? [
+        {
+          ...quillRecord,
+          id: multiUnitExamples.noDollarsCredits.id,
+          agentId: "quill",
+          unit: multiUnitExamples.noDollarsCredits.unit,
+          asOf: multiUnitExamples.noDollarsCredits.asOf,
+          report: {
+            kind: "reported" as const,
+            amountPeriod: "cumulative" as const,
+            amount: multiUnitExamples.noDollarsCredits.amount,
+            unit: multiUnitExamples.noDollarsCredits.unit,
+            age: multiUnitExamples.noDollarsCredits.age,
+            basis: "estimated" as const,
+          },
+          todayAmount: multiUnitExamples.noDollarsCredits.todayAmount,
+          dailyAmounts: amounts(multiUnitExamples.noDollarsCreditsDaily),
+        },
+      ]
+    : []),
+];
+
+export const storyAgentSpendCorrection: AgentSpendRecord[] = records.map(
+  (record): AgentSpendRecord =>
+    record.id === "scout" && "reportAgeMinutes" in record
+      ? {
+          ...record,
+          dailyAmounts: amounts(multiUnitExamples.correctionDaily),
+        }
+      : record,
+);
+
+export const storyAgentSpendOlderInterval: AgentSpendRecord[] = records.map(
+  (record): AgentSpendRecord =>
+    record.id === "quill" && "reportAgeMinutes" in record
+      ? {
+          ...record,
+          report: {
+            ...record.report,
+            amount: multiUnitExamples.olderInterval.amount,
+            amountPeriod: "cumulative",
+          },
+          todayAmount: 0,
+          dailyAmounts: undefined,
+          knownIntervals: [multiUnitExamples.olderInterval],
+        }
+      : record,
+);
+
+export const storyAgentSpendStoppedTwoUnits: AgentSpendRecord[] = tideRecord
+  ? multiUnitExamples.stoppedTwoUnits.map((entry) => ({
+      id: entry.id,
+      agentId: "tide",
+      unit: entry.unit,
+      asOf: entry.asOf,
+      spaceId: tideRecord.spaceId,
+      agent: tideRecord.agent,
+      agentHref: tideRecord.agentHref,
+      report: {
+        kind: "stopped" as const,
+        lastReported: entry.lastReported,
+        age: entry.age,
+      },
+      lastReportedDayId: entry.lastReportedDayId,
+      dailyAmounts: amounts(entry.daily),
+    }))
+  : [];
