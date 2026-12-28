@@ -9,6 +9,7 @@ tasks:
       - "/.claude-plugin/**/*"
       - "/.agents/**/*"
       - "/.moon/check-skill-plugin.sh"
+      - "/ci/stamp-skill-plugin.sh"
     options:
       runFromWorkspaceRoot: true
   plugin:

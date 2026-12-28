@@ -138,9 +138,11 @@ export function previewLibrary(
         nextEntries.push(entry);
         continue;
       }
+      // Approval carries the entry as its hash took it, which the library may have left.
+      const base = matching.find(({ change }) => change.base)?.change.base;
       let updated = matching.reduce(
         (current, item) => applyApproved(current, item, loadedBodies),
-        entry,
+        { ...entry, ...base },
       );
       let movePath: string[] | undefined;
       for (const { change } of matching) {

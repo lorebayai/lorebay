@@ -8,6 +8,11 @@ import { getAppearance } from "../api/accounts";
 import { getNamespace, listNamespaces } from "../api/namespaces";
 import { isReleased, releasedSurfaces, signUpOffered } from "../capabilities";
 import { checkHost, type Bases, type Host, type HostContext } from "../host";
+import {
+  actionSessionHeader,
+  pageDraftHeader,
+  pageReaderHeader,
+} from "../live/session-headers";
 import { createPageRoutes, matchRoute, isRouteId, routePath } from "../routes";
 import { namespaceCandidate, takesNamespaceQuery } from "../routes/namespace";
 import { samePath, withPageQuery } from "../routes/web-address";
@@ -284,7 +289,13 @@ async function preflightPage(
     requested,
     inbox,
     completeNamespace,
-  }: { requested: string | null; inbox: boolean; completeNamespace: boolean },
+    forAnyone,
+  }: {
+    requested: string | null;
+    inbox: boolean;
+    completeNamespace: boolean;
+    forAnyone: boolean;
+  },
   token: string,
   discover: () => ReturnType<typeof readProxyDiscovery>,
 ): Promise<PagePreflight | undefined> {
@@ -344,10 +355,14 @@ async function preflightPage(
     };
   } catch (error) {
     if (!(error instanceof WebApiError)) throw error;
-    const refusal = sessionRefusalAddress(bases, error, address);
-    if (refusal) return { kind: "redirect", address: refusal };
-    if (error.kind === "problem" && error.status === 401)
-      return { kind: "redirect", address: signInAddress(bases, address) };
+    const refusal =
+      sessionRefusalAddress(bases, error, address) ??
+      (error.kind === "problem" && error.status === 401
+        ? signInAddress(bases, address)
+        : undefined);
+    // A page for everyone shows a refused reader as signed out, which its own gate does.
+    if (refusal)
+      return forAnyone ? undefined : { kind: "redirect", address: refusal };
     if (isInboxScopeDenial(error)) return { kind: "scope-denied" };
     if (
       completeNamespace ||
@@ -493,6 +508,44 @@ export function createProxy(
     const nonce = isDocument ? randomBytes(16).toString("base64") : undefined;
     const { session, verified, changes, ended, accountDeleted } =
       await refreshChanges(host, request);
+    const pageReader = request.headers.get(pageReaderHeader);
+    if (request.headers.has("next-action") && pageReader !== null) {
+      let refusal: "changed" | "ended" | undefined;
+      if (verified && verified.userId !== pageReader) refusal = "changed";
+      else if (
+        request.headers.has(pageDraftHeader) &&
+        session !== "unreachable"
+      ) {
+        // The action handles an unavailable account store; only a definite refusal ends the page.
+        const accepted =
+          verified &&
+          (await acceptsSignIn(() =>
+            readProxyWithSession(
+              listNamespaces,
+              { limit: 1 },
+              {
+                headers: request.headers,
+                device: request.cookies.get(deviceCookie)?.value,
+              },
+              verified.accessToken,
+            ),
+          ).catch(() => true));
+        if (!accepted) refusal = "ended";
+      }
+      if (refusal) {
+        const response = new NextResponse(null, {
+          status: 401,
+          headers: {
+            "Cache-Control": "private, no-store",
+            [actionSessionHeader]: refusal,
+          },
+        });
+        if (verified)
+          for (const change of changes?.cookies ?? [])
+            response.cookies.set(change);
+        return response;
+      }
+    }
     for (const change of changes?.cookies ?? []) {
       if (change.maxAge === 0) request.cookies.delete(change.name);
       else request.cookies.set(change.name, change.value);
@@ -525,7 +578,14 @@ export function createProxy(
               host,
               request,
               address,
-              { requested: namespace, inbox, completeNamespace },
+              {
+                requested: namespace,
+                inbox,
+                completeNamespace,
+                forAnyone:
+                  matchedRoute !== null &&
+                  pages[matchedRoute.id]?.audience === "any",
+              },
               verified.accessToken,
               discover,
             )

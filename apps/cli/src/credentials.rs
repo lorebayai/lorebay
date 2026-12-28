@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::env;
 use std::fs::{self, DirBuilder, File, OpenOptions, Permissions, TryLockError};
 use std::io::{self, Write};
@@ -5,7 +6,7 @@ use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use lorebay_types::Secret;
+use lorebay_types::{Secret, sha256_hex};
 use serde::{Deserialize, Serialize};
 use tempfile::NamedTempFile;
 use tokio::time::{Instant, sleep};
@@ -42,6 +43,34 @@ pub(crate) struct SavedState {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[builder(default = Vec::new())]
     pub spaces: Vec<CachedSpace>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[builder(default = BTreeMap::new())]
+    pub reviewed_proposals: BTreeMap<Uuid, ReviewedProposal>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct ReviewedProposal {
+    pub id: Uuid,
+    pub revision: i64,
+    pub hash: String,
+}
+
+impl ReviewedProposal {
+    pub fn fingerprint(&self, request: Uuid) -> String {
+        sha256_hex(&format!(
+            "{request}:{}:{}:{}",
+            self.id, self.revision, self.hash
+        ))
+    }
+
+    pub fn mark(&self, request: Uuid) -> String {
+        const APPROVAL_MARK_HEX_DIGITS: usize = 24;
+        self.fingerprint(request)
+            .chars()
+            .take(APPROVAL_MARK_HEX_DIGITS)
+            .collect()
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, TypedBuilder)]
@@ -119,6 +148,23 @@ pub(crate) struct Store {
 pub(crate) struct Session {
     pub store: Store,
     pub sign_in: SignIn,
+}
+
+impl Session {
+    pub async fn remember_proposal(&self, request: Uuid, proposal: ReviewedProposal) -> Result<()> {
+        let _lock = self.store.lock().await?;
+        self.store
+            .with_state(self.sign_in.id, StateAccess::Update, |state| {
+                let Some(state) = state else {
+                    return Ok((false, ()));
+                };
+                let changed = state.reviewed_proposals.get(&request) != Some(&proposal);
+                if changed {
+                    state.reviewed_proposals.insert(request, proposal);
+                }
+                Ok((changed, ()))
+            })
+    }
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, TypedBuilder)]

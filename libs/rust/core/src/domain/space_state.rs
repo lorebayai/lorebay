@@ -385,6 +385,7 @@ pub(crate) const fn archive_rule(operation: WriteOperation) -> ArchiveRule {
         | NotYetGoal
         | AddFinding
         | AddRound
+        | AddGoalUpdate
         | AddSpendReport
         | RevisePlan
         | JoinGoal
@@ -573,6 +574,7 @@ pub(crate) const fn hold_rule(operation: WriteOperation) -> HoldRule {
         | NotYetGoal
         | AddFinding
         | AddRound
+        | AddGoalUpdate
         | AddSpendReport
         | RevisePlan
         | JoinGoal

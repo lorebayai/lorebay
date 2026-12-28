@@ -331,6 +331,7 @@ impl Entitlements for AllowAll {
             | WriteOperation::NotYetGoal
             | WriteOperation::AddFinding
             | WriteOperation::AddRound
+            | WriteOperation::AddGoalUpdate
             | WriteOperation::AddSpendReport
             | WriteOperation::RevisePlan
             | WriteOperation::JoinGoal

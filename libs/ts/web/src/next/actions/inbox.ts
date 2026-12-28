@@ -143,6 +143,7 @@ const intentSchema = z.discriminatedUnion("kind", [
     bound: z.record(z.string(), z.unknown()),
     fields,
     undo: z.boolean().optional(),
+    deadline: z.string().min(1).optional(),
   }),
   z.strictObject({
     kind: z.literal("mark"),
@@ -644,7 +645,8 @@ async function prepareDecision(
     undo &&
     (operation !== "answer_request" ||
       row.hold?.kind !== "pick" ||
-      row.hold.state !== "held")
+      row.hold.state !== "held" ||
+      (intent.deadline !== undefined && row.hold.deadline !== intent.deadline))
   )
     changed();
 

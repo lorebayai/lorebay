@@ -123,7 +123,7 @@ fn finish(mode: OutputMode, result: Result<u8>) -> ExitCode {
     match result {
         Ok(code) => ExitCode::from(code),
         Err(error) => {
-            output::failure(mode, &error);
+            let _ = output::failure(mode, &error);
             ExitCode::from(error.exit_code())
         }
     }

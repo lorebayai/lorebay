@@ -248,6 +248,7 @@ macro_rules! isolation_sweep {
             NotYetGoal => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/not-yet"),
             AddFinding => $crate::IsolationWriteDriver::Tool("add_finding"),
             AddRound => $crate::IsolationWriteDriver::Tool("add_round"),
+            AddGoalUpdate => $crate::IsolationWriteDriver::Tool("add_goal_update"),
             AddSpendReport => $crate::IsolationWriteDriver::Tool("add_spend_report"),
             RevisePlan => $crate::IsolationWriteDriver::Tool("revise_plan"),
             JoinGoal => $crate::IsolationWriteDriver::Tool("join_goal"),

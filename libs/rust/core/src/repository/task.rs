@@ -538,6 +538,14 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
         Ok(rows)
     }
 
+    pub async fn ended_since(&self, goal: Uuid, since: DateTimeWithTimeZone) -> Result<u64, DbErr> {
+        Entity::find()
+            .filter(Column::GoalId.eq(goal))
+            .filter(Column::EndedAt.gt(since))
+            .count(self.connection)
+            .await
+    }
+
     pub async fn goal_work_counts(&self, goal_id: Uuid) -> Result<Vec<(String, i64)>, DbErr> {
         self.query()
             .filter(Column::GoalId.eq(goal_id))

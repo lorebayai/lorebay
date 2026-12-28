@@ -54,6 +54,15 @@ impl<C: ConnectionTrait> GoalFindingRepository<'_, C> {
             .await
     }
 
+    pub async fn count_since(&self, goal: Uuid, since: DateTimeWithTimeZone) -> Result<u64, DbErr> {
+        use sea_orm::PaginatorTrait;
+        Entity::find()
+            .filter(Column::GoalId.eq(goal))
+            .filter(Column::CreatedAt.gt(since))
+            .count(self.connection)
+            .await
+    }
+
     pub async fn insert_many(&self, rows: Vec<ActiveModel>) -> Result<(), DbErr> {
         super::insert_batched::<Entity, _>(self.connection, rows).await
     }

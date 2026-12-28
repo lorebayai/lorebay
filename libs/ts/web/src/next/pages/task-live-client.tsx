@@ -21,6 +21,7 @@ import {
 import type { Outline } from "../../live/live-outline";
 import { routePath } from "../../routes";
 import type { RecordPinState } from "../../server/record-pin-read";
+import { useDraftMoveHold } from "../../shell/hold-move";
 import { refreshPage, useAppNavigate } from "../../shell/navigation";
 import { useWebSettings } from "../../shell/web-settings";
 import {
@@ -33,6 +34,7 @@ import {
   type TaskLiveViewProps,
 } from "../../views/spaces/outlines/task-live-view/task-live-view";
 import { taskQuestionBinding } from "../../views/spaces/outlines/task-live-view/model";
+import { useTaskRequestDrafts } from "../../views/spaces/tasks/task-page/use-task";
 import { saveLiveViewChoiceAction } from "../actions/view-choice";
 import { CurrentLiveView } from "../layouts/current-namespace";
 import { spaceFileHref } from "./files-data";
@@ -123,6 +125,14 @@ export function TaskLiveClient({
   clock: pageClock,
 }: TaskLiveClientProps) {
   const t = useTranslations();
+  const requestDrafts = useTaskRequestDrafts(
+    scene.spaceId,
+    detail.task_id,
+    Boolean(space.closed),
+  );
+  useDraftMoveHold(
+    Object.values(requestDrafts[0]).some(({ text }) => Boolean(text.trim())),
+  );
   const router = useRouter();
   const navigate = useAppNavigate();
   const context = useContext(CurrentLiveView);
@@ -526,6 +536,7 @@ export function TaskLiveClient({
     request && (
       <LiveRequest
         key={request.id}
+        drafts={requestDrafts}
         variant={variant}
         requestHref={links.request(request.key ?? "")}
         closed={

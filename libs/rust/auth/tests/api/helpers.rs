@@ -47,7 +47,7 @@ use lorebay_core::{
 use lorebay_core::{SpaceMember, SpaceMemberError, SpaceRole};
 use lorebay_database::{Backend, Database, DatabaseOptions, HostMigrations, begin_read, migrate};
 use lorebay_http::{
-    ClientIp, DEFAULT_WRITE_REPLAY, DatabaseRateLimitStore, IdempotencyKey, ListenerKind,
+    ApiTime, ClientIp, DEFAULT_WRITE_REPLAY, DatabaseRateLimitStore, IdempotencyKey, ListenerKind,
     MemoryRateLimitStore, ProblemSettings, RateLimitStore, apply_problems,
 };
 use lorebay_jobs::{
@@ -186,6 +186,8 @@ pub(super) struct RecordingAccountStore {
     email_changes: Arc<Mutex<Vec<RecordedEmailChange>>>,
     #[builder(default = Arc::default())]
     email_change_hold: Arc<Mutex<CallHold>>,
+    #[builder(default = Arc::default())]
+    email_change_limit: Arc<Mutex<Option<(Duration, ApiTime)>>>,
     #[builder(default = Arc::default())]
     email_change_mode: Arc<Mutex<Option<FlowMode>>>,
     #[builder(default = Arc::default())]
@@ -445,6 +447,13 @@ impl RecordingAccountStore {
         hold_next(&self.password_change_hold)
     }
 
+    pub fn limit_email_changes(&self, retry_after: Duration, retry_at: ApiTime) {
+        *self
+            .email_change_limit
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some((retry_after, retry_at));
+    }
+
     /// Holds the next password check after it has answered.
     pub fn hold_next_password_check(&self) -> (oneshot::Receiver<()>, oneshot::Sender<()>) {
         hold_next(&self.password_check_hold)
@@ -521,8 +530,18 @@ impl AccountStore for RecordingAccountStore {
                 reason,
             });
         let hold = take_hold(&self.email_change_hold);
+        let limit = *self
+            .email_change_limit
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         Box::pin(async move {
             wait_for_resume(hold).await;
+            if let Some((retry_after, retry_at)) = limit {
+                return Err(AccountChangeError::Limited {
+                    retry_after,
+                    retry_at,
+                });
+            }
             self.inner
                 .change_email(credential, account_id, email, session_id, key, reason)
                 .await

@@ -323,6 +323,7 @@ variants["delivered-verdict"] = scenes.delivered;
 variants["accepted-actions"] = baseVariants["accepted-others"];
 variants["returned-actions"] = baseVariants["returned-other"];
 variants["review-sheet"] = scenes.review;
+variants["review-sheet-failed"] = scenes.review;
 
 const quietOther: Scene = {
   ...baseVariants["working-quiet"],
@@ -1203,6 +1204,7 @@ function baseTaskSample(
                 "stale",
                 "may-not-accept",
                 "review-sheet",
+                "review-sheet-failed",
               ].includes(state)
             ? "accepted"
             : undefined,
