@@ -44,11 +44,11 @@ use uuid::Uuid;
 use super::helpers::{
     AuthHarness, OAUTH_REDIRECT, TestDatabase, agent_sign_in, aligned_now,
     assert_agent_ended_detail, auth_json, auth_request, auth_request_with_headers,
-    change_space_member_role, cli_sign_in, create_browser_session, join_agent_setup, messages,
-    past_org_id, register_and_authorize, register_and_authorize_with, resolve_agent, response_json,
-    token, token_sid, until, wait_for_events, with_database,
+    authorize_registered_client, change_space_member_role, cli_sign_in, create_browser_session,
+    join_agent_setup, messages, past_org_id, register_and_authorize, register_and_authorize_with,
+    resolve_agent, response_json, token, token_sid, until, wait_for_events, with_database,
 };
-use super::tokens::{exchange_code_response, run_cleanup, token_caller};
+use super::tokens::{exchange_code_response, register_named_client, run_cleanup, token_caller};
 
 #[tokio::test]
 async fn first_join_requires_name_and_reuses_identity_across_case() -> Result<()> {
@@ -126,6 +126,51 @@ async fn second_sign_in_requires_sponsor_consent_for_existing_identity() -> Resu
         let browser = create_browser_session(&auth, "alice").await?;
         confirm(&auth, token(&browser)?, &pending, "connect").await?;
         assert_eq!(start(&auth, bearer, "").await?["agent"]["id"], alpha);
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn second_sign_in_consent_reports_both_supplied_tool_names() -> Result<()> {
+    with_database(async |db| {
+        let (_, auth, _) = agent_org(db, &["alice"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let browser = create_browser_session(&auth, "alice").await?;
+        let bearer = token(&browser)?;
+        let prompt = team_prompt(&auth, &alice).await?;
+        let earlier = "Lorebay Studio (editing)";
+        let incoming = "Lorebay Studio (reviewing)";
+        let mut sign_ins = Vec::new();
+        for name in [earlier, incoming] {
+            let client = register_named_client(&auth, name).await?;
+            let code = authorize_registered_client(
+                &auth,
+                bearer,
+                &client,
+                &json!("Unverified tool"),
+                OAUTH_REDIRECT,
+            )
+            .await?;
+            sign_ins.push(
+                response_json(
+                    exchange_code_response(&auth, &client, &code).await?,
+                    StatusCode::OK,
+                )
+                .await?,
+            );
+        }
+        let [first, second] = sign_ins.as_slice() else {
+            anyhow::bail!("expected two sign-ins");
+        };
+        join_agent_id(&auth, &prompt, first, "Alpha").await?;
+        let target = (prompt.space.id.as_str(), prompt.join_code.as_str());
+        let pending = join(&auth, token(second)?, target, "Alpha", StatusCode::ACCEPTED).await?;
+        let (_, _, details) = read_hand_off(&auth, bearer, &pending).await?;
+        for (field, name) in [("sign_in", earlier), ("tool", incoming)] {
+            assert_eq!(details[field]["name"], "Unverified tool");
+            assert_eq!(details[field]["reported_name"], name);
+        }
         Ok(())
     })
     .await

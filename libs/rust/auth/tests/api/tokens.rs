@@ -254,6 +254,7 @@ async fn consent_labels_external_tools_using_the_lorebay_name_as_unverified() ->
         let browser = create_browser_session(&auth, "alice").await?;
         for (name, expected) in [
             ("  lOrE\u{200d}bAy Workspace  ", "Unverified tool"),
+            ("Lo\u{17b4}reba\u{17b5}y Studio", "Unverified tool"),
             ("Claude Code (lorebay-acme)", "Claude Code (lorebay-acme)"),
         ] {
             let client = register_named_client(&auth, name).await?;
@@ -2702,7 +2703,7 @@ async fn finish_limit_harness(
     Ok((harness, auth, org_b, browser))
 }
 
-async fn register_named_client(auth: &AuthState, name: &str) -> Result<String> {
+pub(super) async fn register_named_client(auth: &AuthState, name: &str) -> Result<String> {
     let reg = response_json(
         auth_request(
             auth,

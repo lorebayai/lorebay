@@ -176,7 +176,7 @@ pub(crate) fn wire_client_id(client: &Model) -> String {
 pub(crate) fn oauth_tool_name(name: &str) -> &str {
     let visible = shown_characters(
         name.chars()
-            .filter(|ch| !matches!(ch, '\u{200c}' | '\u{200d}')),
+            .filter(|ch| !matches!(ch, '\u{17b4}' | '\u{17b5}' | '\u{200c}' | '\u{200d}')),
     );
     if visible.trim().to_ascii_lowercase().starts_with("lorebay") {
         "Unverified tool"

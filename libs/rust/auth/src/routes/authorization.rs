@@ -397,7 +397,7 @@ struct SignInRequestResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     agent: Option<AgentResponse>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    sign_in: Option<PersonResponse>,
+    sign_in: Option<ExistingToolResponse>,
     #[serde(skip_serializing_if = "Option::is_none")]
     name: Option<String>,
     tool: ToolResponse,
@@ -464,6 +464,16 @@ impl From<VendorMark> for VendorResponse {
 struct PersonResponse {
     id: String,
     name: String,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema)]
+struct ExistingToolResponse {
+    id: String,
+    name: String,
+    /// The supplied name when the display name is replaced.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    reported_name: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -664,7 +674,7 @@ async fn hand_off_existing_tool(
     (tenant_id, connection): (Uuid, Uuid),
     row: &hand_off::Model,
     named: &agent::Model,
-) -> Result<Option<PersonResponse>, AuthProblem> {
+) -> Result<Option<ExistingToolResponse>, AuthProblem> {
     if row.decision != "second_sign_in" {
         return Ok(None);
     }
@@ -696,9 +706,13 @@ async fn hand_off_existing_tool(
             !is_unattended_run(sign_in) && sign_in.ended_at.is_none_or(|at| wire_time(at) >= cutoff)
         })
         .max_by_key(|sign_in| (sign_in.ended_at.is_none(), sign_in.created_at, sign_in.id))
-        .map(|sign_in| PersonResponse {
-            id: sign_in.id.to_string(),
-            name: oauth_tool_name(&sign_in.tool_name).to_owned(),
+        .map(|sign_in| {
+            let name = oauth_tool_name(&sign_in.tool_name).to_owned();
+            ExistingToolResponse {
+                id: sign_in.id.to_string(),
+                reported_name: (name != sign_in.tool_name).then_some(sign_in.tool_name),
+                name,
+            }
         }))
 }
 
@@ -737,7 +751,7 @@ fn hand_off_details(
     (sign_in, client): (agent_sign_in::Model, Option<oauth_client::Model>),
     (tenant, person): (NamespaceIdentity, lorebay_core::Person),
     agent: AgentResponse,
-    existing_tool: Option<PersonResponse>,
+    existing_tool: Option<ExistingToolResponse>,
 ) -> SignInRequestResponse {
     let name = oauth_tool_name(&sign_in.tool_name).to_owned();
     SignInRequestResponse {
