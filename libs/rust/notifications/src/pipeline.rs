@@ -52,6 +52,7 @@ const NOTIFICATIONS_HANDLER_CHANGES: &[&str] = &[
     "erasure-tombstones-and-purges",
     "export-ready-email",
     "goal-health-and-org-departure-updates",
+    "goal-ready-to-confirm-updates",
     "knowledge-proposal-ended-on-removal",
     "knowledge-review-wait-and-redo",
     "named-agents-apart-from-tool-connections",
