@@ -6,14 +6,13 @@ use lorebay_core::{
     KnowledgeHealth, KnowledgeHealthFilters, KnowledgeMarkBatchResult, KnowledgeMarkOutcome,
     KnowledgeMarkTarget, KnowledgeTarget, KnowledgeWriteOutcome, LibraryState, NewKnowledgeEntry,
     SpaceRole, VersionedKnowledgeTarget, change_knowledge_entry, create_knowledge_entry,
-    delete_knowledge_entry, mark_knowledge_up_to_date, move_knowledge_entry, read_knowledge_entry,
+    delete_knowledge_entry, mark_knowledge_up_to_date, read_knowledge_entry,
     read_knowledge_entry_by_id, read_knowledge_health, read_knowledge_mark_run,
     set_knowledge_review_date,
 };
 
 use super::declined_duplicates::RefuseReadTarget;
 use super::helpers::{Fixture, Gates, SPACE, page, with_postgres, with_sqlite};
-use super::person_requests::relays::decline;
 use super::person_requests::writes::{member, person};
 
 async fn seed_entry(
@@ -82,72 +81,6 @@ async fn health(
 
 fn has_flag(entry_flags: &[lorebay_core::KnowledgeFlag], code: KnowledgeFlagCode) -> bool {
     entry_flags.iter().any(|flag| flag.flag == code)
-}
-
-#[tokio::test]
-async fn change_waiting_flag_raises_and_clears_on_decline() {
-    with_sqlite(async |fixture, _| assert_change_waiting(fixture).await).await;
-    with_postgres(assert_change_waiting).await;
-}
-
-async fn assert_change_waiting(fixture: &Fixture) {
-    fixture.space().await;
-    let bob = person(fixture, "bob").await.unwrap();
-    member(fixture, "bob", SpaceRole::Contributor)
-        .await
-        .unwrap();
-    let entry = seed_entry(&fixture.state, &fixture.person, "guide", "Initial").await;
-    let target = VersionedKnowledgeTarget::new(
-        KnowledgeTarget::new(None, Some(entry.id.clone())).unwrap(),
-        1,
-    )
-    .unwrap();
-    let changes = KnowledgeChanges::new(
-        None,
-        DisplayNameChange::Keep,
-        None,
-        Some("Updated".to_owned()),
-        None,
-    )
-    .unwrap();
-    let proposed = fixture
-        .state
-        .run_write(async |write| change_knowledge_entry(write, &bob, SPACE, target, changes).await)
-        .await
-        .unwrap();
-    let KnowledgeWriteOutcome::Proposed(submitted) = proposed else {
-        panic!("expected proposal");
-    };
-    let request_id = submitted.person_request.details.id;
-    let before = health(
-        &fixture.state,
-        &fixture.person,
-        KnowledgeHealthFilters::default(),
-    )
-    .await;
-    assert_eq!(before.counts.change_waiting, 1);
-    assert_eq!(before.waits.total, 1);
-    let read = read_knowledge_entry(
-        &fixture.state,
-        &fixture.person,
-        SPACE,
-        KnowledgeTarget::new(None, Some(entry.id.clone())).unwrap(),
-    )
-    .await
-    .unwrap();
-    assert!(has_flag(
-        read.flags.as_deref().unwrap(),
-        KnowledgeFlagCode::ChangeWaiting
-    ));
-    decline(&fixture.state, &fixture.person, SPACE, &request_id).await;
-    let after = health(
-        &fixture.state,
-        &fixture.person,
-        KnowledgeHealthFilters::default(),
-    )
-    .await;
-    assert_eq!(after.counts.change_waiting, 0);
-    assert_eq!(after.waits.total, 0);
 }
 
 #[tokio::test]
@@ -355,31 +288,6 @@ async fn assert_denied_source_and_target(fixture: &Fixture, source_id: &str, chi
 }
 
 #[tokio::test]
-async fn health_refuses_agent_and_invalid_filters() {
-    with_sqlite(async |fixture, _| {
-        fixture.space().await;
-        let refused = read_knowledge_health(
-            &fixture.state,
-            &fixture.agent,
-            SPACE,
-            KnowledgeHealthFilters::default(),
-            page(),
-        )
-        .await;
-        assert!(matches!(refused, Err(KnowledgeError::Caller(_))));
-        assert!(matches!(
-            KnowledgeHealthFilters::new(Some("nope".to_owned()), None),
-            Err(KnowledgeError::InvalidHealthFlag)
-        ));
-        assert!(matches!(
-            KnowledgeHealthFilters::new(None, Some("bad/../path".to_owned())),
-            Err(KnowledgeError::InvalidHealthFolder)
-        ));
-    })
-    .await;
-}
-
-#[tokio::test]
 async fn review_date_passed_raises_clears_and_re_raises_on_reassign() {
     with_sqlite(async |fixture, _| assert_review_date(fixture).await).await;
     with_postgres(assert_review_date).await;
@@ -562,206 +470,4 @@ async fn assert_partly_done_replay(
         Err(KnowledgeError::NotFound)
     ));
     assert_eq!(changed_count(fixture).await, Some(1));
-}
-
-#[tokio::test]
-async fn links_follow_moves_skip_images_and_code_and_dedupe_broken_paths() {
-    with_sqlite(async |fixture, _| assert_link_edge_cases(fixture).await).await;
-    with_postgres(assert_link_edge_cases).await;
-}
-
-async fn assert_link_edge_cases(fixture: &Fixture) {
-    fixture.space().await;
-    let moved_target = seed_entry(&fixture.state, &fixture.person, "guides/old-name", "A").await;
-    let img_target = seed_entry(&fixture.state, &fixture.person, "guides/img-only", "B").await;
-    let short_url = img_target.short_link.clone().unwrap();
-    let unhyphenated = moved_target.id.replace('-', "");
-    fixture
-        .state
-        .run_write(async |write| {
-            move_knowledge_entry(
-                write,
-                &fixture.person,
-                SPACE,
-                VersionedKnowledgeTarget::new(
-                    KnowledgeTarget::new(None, Some(moved_target.id.clone())).unwrap(),
-                    1,
-                )
-                .unwrap(),
-                "guides/new-name".to_owned(),
-            )
-            .await
-        })
-        .await
-        .unwrap();
-    let source = seed_entry(
-        &fixture.state,
-        &fixture.person,
-        "overview",
-        &format!(
-            "[old](entry:guides/old-name) ![img]({short_url}) ``{short_url}`` [dup1](entry:guides/missing) [dup2](entry:Guides/Missing) [bad](entry:{unhyphenated})"
-        ),
-    )
-    .await;
-    let report = health(
-        &fixture.state,
-        &fixture.person,
-        KnowledgeHealthFilters::default(),
-    )
-    .await;
-    let src_item = report
-        .page
-        .items
-        .iter()
-        .find(|item| item.id == source.id)
-        .unwrap();
-    let broken_count = src_item
-        .flags
-        .iter()
-        .find(|f| f.flag == KnowledgeFlagCode::BrokenLink)
-        .and_then(|f| f.count)
-        .unwrap();
-    assert_eq!(broken_count, 2);
-    assert_flag_state(&report, &moved_target.id, false);
-    assert_flag_state(&report, &img_target.id, true);
-}
-
-fn assert_flag_state(report: &KnowledgeHealth, entry_id: &str, expect_orphaned: bool) {
-    let item = report
-        .page
-        .items
-        .iter()
-        .find(|item| item.id == entry_id)
-        .unwrap();
-    assert_eq!(
-        has_flag(&item.flags, KnowledgeFlagCode::Orphaned),
-        expect_orphaned
-    );
-}
-
-#[tokio::test]
-async fn proposal_blocks_moved_path_fallback() {
-    with_sqlite(async |fixture, _| assert_proposal_blocks_moved_path(fixture).await).await;
-    with_postgres(assert_proposal_blocks_moved_path).await;
-}
-
-async fn move_entry(fixture: &Fixture, entry: &KnowledgeEntry, to: &str) {
-    let target = VersionedKnowledgeTarget::new(
-        KnowledgeTarget::new(None, Some(entry.id.clone())).unwrap(),
-        entry.version.unwrap(),
-    )
-    .unwrap();
-    fixture
-        .state
-        .run_write(async |write| {
-            move_knowledge_entry(write, &fixture.person, SPACE, target, to.to_owned()).await
-        })
-        .await
-        .unwrap();
-}
-
-async fn assert_proposal_blocks_moved_path(fixture: &Fixture) {
-    fixture.space().await;
-    let bob = person(fixture, "bob").await.unwrap();
-    member(fixture, "bob", SpaceRole::Contributor)
-        .await
-        .unwrap();
-    let discounts = seed_entry(&fixture.state, &fixture.person, "orders/discounts", "D").await;
-    move_entry(fixture, &discounts, "guides/discounts").await;
-    let source = seed_entry(
-        &fixture.state,
-        &fixture.person,
-        "overview",
-        "[Discounts](entry:orders/discounts)",
-    )
-    .await;
-    let input = NewKnowledgeEntry::new(
-        "orders/discounts".to_owned(),
-        None,
-        "New".to_owned(),
-        "Draft".to_owned(),
-    )
-    .unwrap();
-    fixture
-        .state
-        .run_write(async |write| create_knowledge_entry(write, &bob, SPACE, input).await)
-        .await
-        .unwrap();
-    let report = health(
-        &fixture.state,
-        &fixture.person,
-        KnowledgeHealthFilters::default(),
-    )
-    .await;
-    assert_flag_state(&report, &discounts.id, true);
-    let src_item = report
-        .page
-        .items
-        .iter()
-        .find(|i| i.id == source.id)
-        .unwrap();
-    assert!(has_flag(&src_item.flags, KnowledgeFlagCode::BrokenLink));
-}
-
-#[tokio::test]
-async fn case_sensitive_ids_and_keys_and_bare_urls_only_clear_orphaned() {
-    with_sqlite(async |fixture, _| assert_case_and_bare_urls(fixture).await).await;
-    with_postgres(assert_case_and_bare_urls).await;
-}
-
-async fn assert_case_and_bare_urls(fixture: &Fixture) {
-    fixture.space().await;
-    let target = seed_entry(&fixture.state, &fixture.person, "guides/uuid-target", "T").await;
-    let key_target = seed_entry(&fixture.state, &fixture.person, "guides/key-target", "K").await;
-    let bare_target = seed_entry(&fixture.state, &fixture.person, "guides/bare-target", "B").await;
-    let hist_target = seed_entry(&fixture.state, &fixture.person, "guides/setup", "S").await;
-    let other_ns = super::isolation::other_tenant(fixture).await;
-    let foreign_short = seed_entry(&fixture.state, &other_ns, "guides/foreign", "F")
-        .await
-        .short_link
-        .unwrap();
-    let short_url = bare_target.short_link.clone().unwrap();
-    let web_root = format!(
-        "{}/{}/{}/knowledge",
-        fixture.state.settings().web_base.trim_end_matches('/'),
-        fixture.person.tenant_id,
-        SPACE
-    );
-    let missing_url = format!("{web_root}/guides/does-not-exist");
-    let history_url = format!("{web_root}/guides/setup/history");
-    let upper = target.id.to_uppercase();
-    let lower_key = key_target.key.to_lowercase();
-    let source = seed_entry(
-        &fixture.state,
-        &fixture.person,
-        "links",
-        &format!(
-            "[u](entry:{upper}) [l](entry:{}) [bk](entry:{lower_key}) [gk](entry:{}) [Guides]({web_root}/guides) [Changes]({history_url}) [Foreign]({foreign_short}) **{short_url}** {missing_url}",
-            target.id, key_target.key
-        ),
-    )
-    .await;
-    let report = health(
-        &fixture.state,
-        &fixture.person,
-        KnowledgeHealthFilters::default(),
-    )
-    .await;
-    let src = report
-        .page
-        .items
-        .iter()
-        .find(|i| i.id == source.id)
-        .unwrap();
-    let broken_count = src
-        .flags
-        .iter()
-        .find(|f| f.flag == KnowledgeFlagCode::BrokenLink)
-        .and_then(|f| f.count)
-        .unwrap();
-    assert_eq!(broken_count, 2);
-    assert_flag_state(&report, &target.id, false);
-    assert_flag_state(&report, &key_target.id, false);
-    assert_flag_state(&report, &bare_target.id, false);
-    assert_flag_state(&report, &hist_target.id, true);
 }

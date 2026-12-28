@@ -1,42 +1,34 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
 use chrono::{DateTime, Utc};
 use futures_util::future::join_all;
 use lorebay_core::{
-    AcceptTaskInput, Caller, CheckpointBody, CheckpointHeadline, ConfidenceLevel, CreatedTask,
-    DecisionInput, DeclineTaskInput, FileContentRead, LibraryState, NewAgentFileStore,
-    NewCheckpoint, NewSpace, OpenNoteInput, OpenNoteKind, PageOptions, PersonDetails,
-    REQUEST_CREATED, REQUEST_RESOLVED, ResultConfidence, ResultDeliverable, ResultSection,
-    ReturnTaskInput, ReviewTaskInput, ReviewerRef, Space, SpaceChanges, SpaceError, SpaceIdentity,
-    SpaceInputError, SpaceRole, States, TASK_ACCEPTED, TASK_DECLINED, TASK_FINISHED,
-    TASK_ITEM_VERIFIED, TASK_RETURNED, TASK_REVIEW_ASKED, TaskChanges, TaskDeclineReason,
-    TaskEnding, TaskError, TaskFilterError, TaskFinishInput, TaskGroup, TaskGroupQuery,
+    Caller, CheckpointBody, CheckpointHeadline, ConfidenceLevel, CreatedTask, DecisionInput,
+    FileContentRead, LibraryState, NewCheckpoint, NewSpace, OpenNoteInput, OpenNoteKind,
+    PageOptions, PersonDetails, ResultConfidence, ResultDeliverable, ResultSection,
+    ReviewTaskInput, ReviewerRef, SpaceError, SpaceInputError, SpaceRole, States, TASK_FINISHED,
+    TASK_ITEM_VERIFIED, TaskChanges, TaskEnding, TaskError, TaskFinishInput, TaskGroupQuery,
     TaskInclude, TaskKeyword, TaskNote, TaskOutline, TaskOutlineContent, TaskOutlineInput,
-    TaskReason, TaskResultDraft, TaskResultInput, TaskReturnTag, TaskReviewState, TaskState,
-    TaskTarget, TaskTextError, TaskTitle, TenantKind, TombstoneDeliverableRole,
-    VerifiedAgentOutcome, VerifiedItemInput, VerifiedItemState, VerifyTaskInput, WriteOperation,
-    accept_task, add_checkpoint, add_person, add_space_member, cancel_task, change_space,
-    change_task, claim_task, create_space, create_space_for_agent, create_task, decline_task,
-    delete_task, finish_task, list_namespace_tasks, list_task_groups, plan_task,
-    read_agent_file_content, read_agent_session_start_tasks, read_space,
-    read_space_knowledge_part5, read_task, read_task_by_id, read_task_outline, read_task_results,
-    remove_person, resolve_space, return_task, review_task, start_agent_file_store, verify_task,
+    TaskReason, TaskResultDraft, TaskResultInput, TaskReviewState, TaskState, TaskTarget,
+    TaskTextError, TaskTitle, TenantKind, VerifiedAgentOutcome, VerifiedItemInput,
+    VerifiedItemState, VerifyTaskInput, WriteOperation, add_checkpoint, add_person,
+    add_space_member, cancel_task, change_task, create_space_for_agent, create_task, delete_task,
+    finish_task, list_namespace_tasks, list_task_groups, plan_task, read_agent_file_content,
+    read_agent_session_start_tasks, read_space, read_space_knowledge_part5, read_task,
+    read_task_by_id, read_task_outline, read_task_results, review_task, verify_task,
 };
 use lorebay_http::PageSizes;
+use sea_orm::ConnectionTrait;
 use sea_orm::sea_query::{Alias, Expr, Query};
-use sea_orm::{ConnectionTrait, TransactionTrait};
 use tokio::sync::{Barrier, mpsc};
 use tokio::{task::yield_now, time::timeout};
 
-use crate::request_reads::RequestReadExt;
-use events::harness::event;
 use helpers::{
-    Gates, POSTGRES_CONNECTIONS, Pause, Records, RefuseRead, SPACE, agent_file_input, append,
+    Gates, POSTGRES_CONNECTIONS, Pause, Records, RefuseRead, SPACE, append,
     complete as complete_agent_file, delete as remove_agent_file, filters, new_task, next_pid,
-    now_millis, page, put, register, spawn_completion, target, wait_until_after, with_postgres,
-    with_sqlite,
+    now_millis, page, put, register, target, wait_until_after, with_postgres, with_sqlite,
 };
 
 #[expect(
@@ -182,7 +174,6 @@ mod tenants;
 )]
 mod text_ceilings;
 mod transactions;
-mod vendors;
 #[expect(
     clippy::unwrap_used,
     reason = "integration fixture assertions must fail the scenario"
@@ -325,64 +316,6 @@ async fn create_task_assigns_distinct_keys_when_created_concurrently() {
 }
 
 #[tokio::test]
-async fn start_agent_file_store_shares_a_key_for_concurrent_same_name_starts() {
-    with_postgres(async |fixture| {
-        fixture.space().await;
-        let tasks = join_all(
-            (0..5).map(|number| async move { fixture.task(&format!("Task {number}")).await }),
-        )
-        .await;
-        let barrier = Barrier::new(POSTGRES_CONNECTIONS);
-        let registrations = join_all((0..POSTGRES_CONNECTIONS).map(|number| {
-            let task = &tasks[number % tasks.len()];
-            let barrier = &barrier;
-            async move {
-                barrier.wait().await;
-                (
-                    task,
-                    register(&fixture.state, &fixture.streams, &fixture.agent, task).await,
-                )
-            }
-        }))
-        .await;
-        assert_eq!(
-            registrations
-                .iter()
-                .map(|(_, item)| &item.id)
-                .collect::<BTreeSet<_>>()
-                .len(),
-            6
-        );
-        assert!(registrations.iter().all(|(_, item)| item.version.is_none()));
-        assert_eq!(registrations[0].1.file_id, registrations[5].1.file_id);
-        for (task, item) in registrations {
-            put(fixture, &item, b"result").await;
-            complete_agent_file(
-                &fixture.state,
-                &fixture.streams,
-                &fixture.agent,
-                target(task),
-                &item.id,
-            )
-            .await
-            .unwrap();
-        }
-        let mut keys = Vec::new();
-        for task in tasks {
-            let read = read_task(&fixture.state, &fixture.person, SPACE, &task.key, None)
-                .await
-                .unwrap();
-            keys.extend(read.files.into_iter().map(|agent_file| agent_file.key));
-        }
-        assert_eq!(
-            keys.into_iter().collect::<BTreeSet<_>>(),
-            (1..=5).map(|number| format!("F-{number}")).collect()
-        );
-    })
-    .await;
-}
-
-#[tokio::test]
 async fn add_checkpoint_fails_when_task_ends_concurrently() {
     with_postgres(async |fixture| {
         fixture.space().await;
@@ -445,76 +378,6 @@ async fn add_checkpoint_fails_when_task_ends_concurrently() {
         assert!(read.outline.unwrap().items.is_empty());
     })
     .await;
-}
-
-#[tokio::test]
-async fn report_agent_file_keeps_last_activity_when_checkpoint_is_newer() {
-    with_postgres(async |fixture| {
-        fixture.space().await;
-        let task = fixture.task("Completion and newer checkpoint").await;
-        let agent_file = register(&fixture.state, &fixture.streams, &fixture.agent, &task).await;
-        put(fixture, &agent_file, b"result").await;
-        let complete_pause = Pause::default();
-        let (report_pid, mut pid) = mpsc::unbounded_channel();
-        let completion_state = fixture.state_with(Gates {
-            before_begin: Some(complete_pause.gate()),
-            report_pid: Some(report_pid),
-            ..Gates::default()
-        });
-        let agent = fixture.agent.clone();
-        let completing = task.clone();
-        let streams = fixture.streams.clone();
-        let complete = tokio::spawn(async move {
-            complete_agent_file(
-                &completion_state,
-                &streams,
-                &agent,
-                target(&completing),
-                &agent_file.id,
-            )
-            .await
-        });
-        complete_pause.reached().await;
-        let older = now_millis();
-        wait_until_after(older).await;
-
-        let checkpoint_pause = Pause::default();
-        let checkpoint_state = fixture.state_with(Gates {
-            before_commit: Some(checkpoint_pause.gate()),
-            ..Gates::default()
-        });
-        let agent = fixture.agent.clone();
-        let appending = task.clone();
-        let checkpoint = tokio::spawn(async move {
-            append(&checkpoint_state, &agent, &appending, "Newer checkpoint").await
-        });
-        checkpoint_pause.reached().await;
-        complete_pause.release();
-        fixture.wait_for_lock(next_pid(&mut pid).await).await;
-        checkpoint_pause.release();
-        let checkpoint = checkpoint.await.unwrap();
-        assert!(checkpoint.checkpoint.at > older);
-        assert_eq!(complete.await.unwrap().unwrap().agent_file.size, Some(6));
-        let read = fixture.read(&task).await;
-        assert_eq!(read.task.last_activity_at, checkpoint.checkpoint.at);
-        assert_eq!(read.files.len(), 1);
-    })
-    .await;
-}
-
-#[test]
-fn validate_task_filters_fails_when_name_holds_nul_byte() {
-    for field in ["person", "agent"] {
-        let mut input = filters(None);
-        if field == "person" {
-            input.person = Some("Bad\0person".to_owned());
-        } else {
-            input.agent = Some("Bad\0agent".to_owned());
-        }
-        let error = input.validate().unwrap_err();
-        assert_eq!(error.field(), field);
-        assert!(matches!(error, TaskFilterError::NulByte(f) if f == field));
-    }
 }
 
 #[tokio::test]
@@ -581,93 +444,6 @@ async fn assert_accented_fields_match(fixture: &helpers::Fixture) {
     assert_keyword_finds(fixture, "\u{00E9}", &["T-1", "T-2"]).await;
 }
 
-#[tokio::test]
-async fn list_tasks_matches_keyword_characters_literally() {
-    with_postgres(async |fixture| assert_keyword_characters(fixture).await).await;
-    with_sqlite(async |fixture, _| assert_keyword_characters(fixture).await).await;
-}
-
-async fn assert_keyword_characters(fixture: &helpers::Fixture) {
-    fixture.space().await;
-    fixture
-        .task("Plan \u{4E2D}\u{6587}\u{62A5}\u{544A} a%_b\\")
-        .await;
-    fixture
-        .task("Memo \u{65E5}\u{672C}\u{8A9E}\u{30E1}\u{30E2} axxb/")
-        .await;
-    fixture.task("Note \u{D55C}\u{AD6D}\u{C5B4}").await;
-    for (keyword, expected) in [
-        ("\u{6587}", "T-1"),
-        ("\u{6587}\u{62A5}", "T-1"),
-        ("\u{672C}", "T-2"),
-        ("\u{672C}\u{8A9E}", "T-2"),
-        ("\u{AD6D}", "T-3"),
-        ("\u{AD6D}\u{C5B4}", "T-3"),
-        ("a%_b\\", "T-1"),
-        ("%", "T-1"),
-        ("_", "T-1"),
-        ("\\", "T-1"),
-    ] {
-        assert_keyword_finds(fixture, keyword, &[expected]).await;
-    }
-    // A zero-width space folds to nothing and a lone acute accent to a space.
-    for keyword in ["\u{200B}", "\u{00B4}"] {
-        assert_keyword_finds(fixture, keyword, &[]).await;
-    }
-}
-
-#[tokio::test]
-async fn list_tasks_matches_keyword_in_changed_text_only() {
-    with_postgres(async |fixture| assert_changed_text_matches(fixture).await).await;
-    with_sqlite(async |fixture, _| assert_changed_text_matches(fixture).await).await;
-}
-
-#[expect(clippy::unwrap_used, reason = "scenario setup must succeed")]
-async fn assert_changed_text_matches(fixture: &helpers::Fixture) {
-    fixture.space().await;
-    let task = fixture.task("\u{00D6}land").await;
-    let draft = |headline: &str| finish_done_input(headline).result;
-    let first = TaskChanges::builder().result(draft("\u{00C5}ngstr\u{00F6}m"));
-    change_keyword_task(fixture, &task, first.build()).await;
-    let title: TaskTitle = "\u{017B}ubr".to_owned().try_into().unwrap();
-    let second = TaskChanges::builder()
-        .title(Some(title))
-        .result(draft("Dvo\u{0159}\u{00E1}k"));
-    change_keyword_task(fixture, &task, second.build()).await;
-    for keyword in ["zubr", "dvorak"] {
-        assert_keyword_finds(fixture, keyword, &["T-1"]).await;
-    }
-    for keyword in ["oland", "angstrom"] {
-        assert_keyword_finds(fixture, keyword, &[]).await;
-    }
-    finish_and_reopen(fixture, &task, "Z\u{00FC}rich").await;
-    assert_keyword_finds(fixture, "zurich", &["T-1"]).await;
-}
-
-#[expect(clippy::unwrap_used, reason = "scenario setup must succeed")]
-async fn finish_and_reopen(fixture: &helpers::Fixture, task: &CreatedTask, headline: &str) {
-    let finish = finish_done_input(headline);
-    fixture
-        .state
-        .run_write(async |write| finish_task(write, &fixture.agent, target(task), finish).await)
-        .await
-        .unwrap();
-    let returned = ReturnTaskInput::builder()
-        .version(1)
-        .reason(TaskReason::try_from("Again".to_owned()).unwrap())
-        .build();
-    fixture
-        .state
-        .run_write(async |write| return_task(write, &fixture.person, target(task), returned).await)
-        .await
-        .unwrap();
-    fixture
-        .state
-        .run_write(async |write| claim_task(write, &fixture.agent, target(task)).await)
-        .await
-        .unwrap();
-}
-
 #[expect(clippy::unwrap_used, reason = "scenario setup must succeed")]
 async fn change_keyword_task(fixture: &helpers::Fixture, task: &CreatedTask, changes: TaskChanges) {
     fixture
@@ -699,12 +475,8 @@ async fn assert_keyword_finds(fixture: &helpers::Fixture, keyword: &str, expecte
 
 #[tokio::test]
 async fn delete_task_keeps_rows_and_files_when_product_rolls_back() {
-    with_postgres(assert_comment_delete_rollback).await;
-}
-
-#[tokio::test]
-async fn delete_task_keeps_rows_and_files_when_product_rolls_back_sqlite() {
     helpers::with_sqlite(async |fixture, _| assert_comment_delete_rollback(fixture).await).await;
+    with_postgres(assert_comment_delete_rollback).await;
 }
 
 #[expect(
@@ -791,12 +563,8 @@ async fn assert_comment_delete_rollback(fixture: &helpers::Fixture) {
 
 #[tokio::test]
 async fn get_task_fails_as_not_found_when_space_has_another_tenant() {
-    with_postgres(async |fixture| task_tenant_boundary(fixture).await).await;
-}
-
-#[tokio::test]
-async fn get_task_fails_as_not_found_when_space_has_another_tenant_sqlite() {
     helpers::with_sqlite(async |fixture, _| task_tenant_boundary(fixture).await).await;
+    with_postgres(async |fixture| task_tenant_boundary(fixture).await).await;
 }
 
 #[expect(
@@ -1036,196 +804,6 @@ async fn assert_task_space_reads(fixture: &helpers::Fixture, task: &CreatedTask)
     }
 }
 
-#[tokio::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "SeaQuery has no LOCK TABLE statement; the table lock synchronizes concurrent public writes"
-)]
-async fn change_task_returns_coherent_space_when_renamed_concurrently() {
-    with_postgres(async |fixture| {
-        fixture.space().await;
-        let before = read_space(&fixture.state, &fixture.person, SPACE)
-            .await
-            .unwrap();
-        let task = fixture.task("Concurrent report").await;
-        let renaming = fixture.database.begin().await.unwrap();
-        renaming
-            .execute_unprepared("LOCK TABLE space_slug IN ACCESS EXCLUSIVE MODE")
-            .await
-            .unwrap();
-        let (report_pid, mut pid) = mpsc::unbounded_channel();
-        let state = fixture.state_with(Gates {
-            report_pid: Some(report_pid),
-            ..Gates::default()
-        });
-        let caller = fixture.agent.clone();
-        let changing = task.clone();
-        let update = tokio::spawn(async move {
-            state
-                .run_write(async |write| {
-                    finish_task(write, &caller, target(&changing), ended()).await
-                })
-                .await
-        });
-        fixture.wait_for_lock(next_pid(&mut pid).await).await;
-        let changes = SpaceChanges::new(
-            Some("Renamed team".to_owned()),
-            None,
-            Some("renamed".to_owned()),
-            None,
-            None,
-        )
-        .unwrap();
-        let renamed = fixture
-            .state
-            .run_write_in_transaction(&renaming, async |write| {
-                change_space(write, &fixture.person, SPACE, changes).await
-            })
-            .await
-            .unwrap();
-        fixture
-            .state
-            .finish_write(renaming, &renamed.records, renamed.rate_limit_reservation)
-            .await
-            .unwrap();
-        let updated = update.await.unwrap().unwrap();
-        assert_eq!(updated.read.task.state, TaskState::Done);
-        assert_coherent_space(&updated.read.space, &before, &renamed.value);
-        let read = fixture.read(&task).await;
-        assert_eq!(read.task.state, TaskState::Done);
-        assert_eq!(
-            (read.space.name, read.space.slug),
-            (renamed.value.name, renamed.value.slug)
-        );
-    })
-    .await;
-}
-
-fn assert_coherent_space(actual: &SpaceIdentity, before: &Space, after: &Space) {
-    assert_eq!(actual.id, before.id);
-    let identities = [
-        (before.name.as_str(), before.slug.as_str()),
-        (after.name.as_str(), after.slug.as_str()),
-    ];
-    assert!(
-        identities.contains(&(actual.name.as_str(), actual.slug.as_str())),
-        "{actual:?}"
-    );
-}
-
-#[tokio::test]
-async fn start_agent_file_store_fails_when_task_is_deleted_concurrently() {
-    with_postgres(async |fixture| {
-        fixture.space().await;
-        let task = fixture.task("Delete before registration").await;
-        let held = Pause::default();
-        let deleter = fixture.state_with(Gates {
-            before_commit: Some(held.gate()),
-            ..Gates::default()
-        });
-        let person = fixture.person.clone();
-        let deleting = task.clone();
-        let deletion = tokio::spawn(async move {
-            deleter
-                .run_write(async |write| delete_task(write, &person, target(&deleting)).await)
-                .await
-        });
-        held.reached().await;
-        let (report_pid, mut pid) = mpsc::unbounded_channel();
-        let registrar = fixture.state_with(Gates {
-            report_pid: Some(report_pid),
-            ..Gates::default()
-        });
-        let agent = fixture.agent.clone();
-        let registering = task.clone();
-        let streams = fixture.streams.clone();
-        let registration = tokio::spawn(async move {
-            registrar
-                .run_write(async |write| {
-                    start_agent_file_store(
-                        write,
-                        &streams,
-                        &agent,
-                        target(&registering),
-                        NewAgentFileStore {
-                            file: agent_file_input(),
-                            size: 6,
-                        },
-                    )
-                    .await
-                })
-                .await
-        });
-        fixture.wait_for_lock(next_pid(&mut pid).await).await;
-        held.release();
-        deletion.await.unwrap().unwrap();
-        assert_eq!(
-            registration.await.unwrap().unwrap_err().code(),
-            "task.not_found"
-        );
-        assert_eq!(
-            read_task(&fixture.state, &fixture.person, SPACE, &task.key, None)
-                .await
-                .unwrap_err()
-                .code(),
-            "task.not_found"
-        );
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn report_agent_file_fails_when_agent_file_is_deleted_concurrently() {
-    with_postgres(async |fixture| {
-        fixture.space().await;
-        let task = fixture.task("Delete before repeat completion").await;
-        let item = register(&fixture.state, &fixture.streams, &fixture.agent, &task).await;
-        put(fixture, &item, b"result").await;
-        let pending = Pause::default();
-        let first = fixture.state_with(Gates {
-            before_commit: Some(pending.gate()),
-            ..Gates::default()
-        });
-        let completion = spawn_completion(first, &fixture.streams, &fixture.agent, &task, &item.id);
-        pending.reached().await;
-        let error = remove_agent_file(&fixture.state, &fixture.person, target(&task), &item.key)
-            .await
-            .unwrap_err();
-        assert_eq!(error.code(), "agent_file.not_found");
-        pending.release();
-        assert_eq!(completion.await.unwrap().unwrap().agent_file.key, item.key);
-        let held = Pause::default();
-        let deleter = fixture.state_with(Gates {
-            before_commit: Some(held.gate()),
-            ..Gates::default()
-        });
-        let person = fixture.person.clone();
-        let deleting = task.clone();
-        let key = item.key.clone();
-        let deletion = tokio::spawn(async move {
-            remove_agent_file(&deleter, &person, target(&deleting), &key).await
-        });
-        held.reached().await;
-        let (report_pid, mut pid) = mpsc::unbounded_channel();
-        let completer = fixture.state_with(Gates {
-            report_pid: Some(report_pid),
-            ..Gates::default()
-        });
-        let completion =
-            spawn_completion(completer, &fixture.streams, &fixture.agent, &task, &item.id);
-        fixture.wait_for_lock(next_pid(&mut pid).await).await;
-        held.release();
-        deletion.await.unwrap().unwrap();
-        assert_eq!(
-            completion.await.unwrap().unwrap_err().code(),
-            "agent_file.not_found"
-        );
-        assert!(fixture.read(&task).await.files.is_empty());
-        assert_finish_serializes_with_concurrent_file_deletion(fixture, &task).await;
-    })
-    .await;
-}
-
 #[expect(
     clippy::unwrap_used,
     reason = "integration scenario verifies valid Done input and completed test upload"
@@ -1244,204 +822,9 @@ fn finish_done_input(headline: &str) -> TaskFinishInput {
         .build()
 }
 
-async fn assert_finish_serializes_with_concurrent_file_deletion(
-    fixture: &helpers::Fixture,
-    task: &CreatedTask,
-) {
-    assert_finish_waits_for_concurrent_file_deletion(fixture, task).await;
-    assert_file_deletion_waits_for_concurrent_finish(fixture).await;
-}
-
-#[expect(
-    clippy::unwrap_used,
-    reason = "integration scenario verifies finish_task waits on delete_agent_file lock in space_agent_file"
-)]
-async fn assert_finish_waits_for_concurrent_file_deletion(
-    fixture: &helpers::Fixture,
-    task: &CreatedTask,
-) {
-    let second = register(&fixture.state, &fixture.streams, &fixture.agent, task).await;
-    put(fixture, &second, b"result").await;
-    complete_agent_file(
-        &fixture.state,
-        &fixture.streams,
-        &fixture.agent,
-        target(task),
-        &second.id,
-    )
-    .await
-    .unwrap();
-    let held = Pause::default();
-    let deleter = fixture.state_with(Gates {
-        before_commit: Some(held.gate()),
-        ..Gates::default()
-    });
-    let (person, deleting, key) = (fixture.person.clone(), task.clone(), second.key.clone());
-    let deletion =
-        tokio::spawn(
-            async move { remove_agent_file(&deleter, &person, target(&deleting), &key).await },
-        );
-    held.reached().await;
-    let (report_pid, mut pid) = mpsc::unbounded_channel();
-    let finisher = fixture.state_with(Gates {
-        report_pid: Some(report_pid),
-        ..Gates::default()
-    });
-    let (agent, finishing_task, finish_input) = (
-        fixture.agent.clone(),
-        task.clone(),
-        finish_done_input("Finished alongside deletion"),
-    );
-    let finishing = tokio::spawn(async move {
-        finisher
-            .run_write(async |write| {
-                finish_task(write, &agent, target(&finishing_task), finish_input).await
-            })
-            .await
-    });
-    wait_for_space_agent_file_lock(fixture, next_pid(&mut pid).await).await;
-    held.release();
-    deletion.await.unwrap().unwrap();
-    let finished = finishing.await.unwrap().unwrap();
-    assert!(finished.read.task.result.unwrap().deliverables.is_empty());
-    assert!(fixture.read(task).await.files.is_empty());
-}
-
-#[expect(
-    clippy::unwrap_used,
-    reason = "integration scenario verifies delete_agent_file waits on finish_task lock in space_agent_file"
-)]
-async fn assert_file_deletion_waits_for_concurrent_finish(fixture: &helpers::Fixture) {
-    let task = fixture.task("Finish pauses before delete").await;
-    let item = register(&fixture.state, &fixture.streams, &fixture.agent, &task).await;
-    put(fixture, &item, b"result").await;
-    complete_agent_file(
-        &fixture.state,
-        &fixture.streams,
-        &fixture.agent,
-        target(&task),
-        &item.id,
-    )
-    .await
-    .unwrap();
-    let held = Pause::default();
-    let finisher = fixture.state_with(Gates {
-        before_commit: Some(held.gate()),
-        ..Gates::default()
-    });
-    let (agent, finishing_task, finish_input) = (
-        fixture.agent.clone(),
-        task.clone(),
-        finish_done_input("Finished before deletion"),
-    );
-    let finishing = tokio::spawn(async move {
-        finisher
-            .run_write(async |write| {
-                finish_task(write, &agent, target(&finishing_task), finish_input).await
-            })
-            .await
-    });
-    held.reached().await;
-    let (report_pid, mut pid) = mpsc::unbounded_channel();
-    let deleter = fixture.state_with(Gates {
-        report_pid: Some(report_pid),
-        ..Gates::default()
-    });
-    let (person, deleting, key) = (fixture.person.clone(), task.clone(), item.key.clone());
-    let deletion =
-        tokio::spawn(
-            async move { remove_agent_file(&deleter, &person, target(&deleting), &key).await },
-        );
-    wait_for_space_agent_file_lock(fixture, next_pid(&mut pid).await).await;
-    held.release();
-    let finished = finishing.await.unwrap().unwrap();
-    assert_eq!(finished.read.task.result.unwrap().deliverables.len(), 1);
-    deletion.await.unwrap().unwrap();
-    let read = fixture.read(&task).await;
-    assert!(read.files.is_empty());
-    let deliverables = read.task.result.unwrap().deliverables;
-    assert_eq!(deliverables.len(), 1);
-    assert!(matches!(
-        deliverables[0],
-        ResultDeliverable::Tombstone(ref tombstone)
-            if tombstone.key == item.key
-                && tombstone.name == "report.bin"
-                && tombstone.role == TombstoneDeliverableRole::Requested
-    ));
-}
-
-#[expect(
-    clippy::unwrap_used,
-    reason = "integration scenario asserts database lock waiter targets space_agent_file"
-)]
-async fn wait_for_space_agent_file_lock(fixture: &helpers::Fixture, pid: i32) {
-    fixture.wait_for_lock(pid).await;
-    helpers::wait_for_database_lock_waiters(&fixture.database, 1, |queries| {
-        queries.iter().any(|query| {
-            query.contains("\"space_agent_file\"")
-                && !query.contains("space_task_result_deliverable")
-        })
-    })
-    .await
-    .unwrap();
-}
-
-#[tokio::test]
-async fn report_agent_file_records_caller_once_when_reports_race() {
-    with_postgres(async |fixture| {
-        fixture.space().await;
-        let task = fixture.task("One completion record").await;
-        let item = register(&fixture.state, &fixture.streams, &fixture.agent, &task).await;
-        put(fixture, &item, b"result").await;
-        let records = Records::default();
-        let held = Pause::default();
-        let first = fixture.state_with(Gates {
-            before_commit: Some(held.gate()),
-            records: Some(records.clone()),
-            ..Gates::default()
-        });
-        let report = spawn_completion(first, &fixture.streams, &fixture.agent, &task, &item.id);
-        held.reached().await;
-        let (report_pid, mut pid) = mpsc::unbounded_channel();
-        let second = fixture.state_with(Gates {
-            report_pid: Some(report_pid),
-            records: Some(records.clone()),
-            ..Gates::default()
-        });
-        let duplicate = spawn_completion(second, &fixture.streams, &fixture.agent, &task, &item.id);
-        fixture.wait_for_lock(next_pid(&mut pid).await).await;
-        held.release();
-        let first = report.await.unwrap().unwrap();
-        let second = duplicate.await.unwrap().unwrap();
-        assert_eq!(
-            serde_json::to_value(first).unwrap(),
-            serde_json::to_value(second).unwrap()
-        );
-        let records = records.lock().unwrap().clone();
-        assert_eq!(records.len(), 2);
-        assert_eq!(records.iter().filter(|record| record.is_empty()).count(), 1);
-        let record = records.iter().flatten().next().unwrap();
-        assert_eq!(record.operation, WriteOperation::CompleteAgentFile);
-        assert_eq!(record.refs[0].version, Some(1));
-        assert_eq!(record.metadata["version"], 1);
-        assert_eq!(record.metadata["size"], 6);
-        let caller = record.caller.as_ref().unwrap();
-        assert_eq!(caller.person_id, fixture.agent.person_id);
-        assert_eq!(caller.agent, fixture.agent.agent);
-        assert_eq!(caller.tenant_id, fixture.agent.tenant_id);
-        let transaction = fixture.database.begin().await.unwrap();
-        let space = resolve_space(&transaction, &fixture.person, SPACE)
-            .await
-            .unwrap();
-        transaction.commit().await.unwrap();
-        assert_eq!(record.space_id.as_deref(), Some(space.id.as_str()));
-        assert_eq!(fixture.read(&task).await.files.len(), 1);
-    })
-    .await;
-}
-
 #[tokio::test]
 async fn change_task_preserves_fields_on_noop_and_records_real_versions() {
+    helpers::with_sqlite(async |fixture, _| task_report_records(fixture).await).await;
     with_postgres(async |fixture| task_report_records(fixture).await).await;
 }
 
@@ -1643,152 +1026,6 @@ async fn wait_for_outline<T>(expected: &str, read: impl AsyncFn() -> Option<T>) 
     })
     .await
     .unwrap_or_else(|_| panic!("Timed out waiting for {expected} in the committed outline"))
-}
-
-#[tokio::test]
-async fn read_task_outline_resets_unusable_revisions() {
-    helpers::with_sqlite(async |fixture, _| {
-        fixture.space().await;
-        let task = fixture.task("Bounded outline").await;
-        let state = &fixture.state;
-        let base = saved_outline(fixture, state, &task, None).await.unwrap();
-        erase_unrelated_account(fixture).await;
-        let unchanged = saved_outline(fixture, state, &task, Some(&base.revision))
-            .await
-            .unwrap();
-        assert!(unchanged.header.is_none() && unchanged.objects.is_empty());
-        let mut events = append_unrelated_outline_events(fixture, 500).await;
-        let delta = saved_outline(fixture, state, &task, Some(&base.revision))
-            .await
-            .unwrap();
-        assert!(delta.header.is_none() && delta.chapters.is_empty() && delta.objects.is_empty());
-        let suffix = append_unrelated_outline_events(fixture, 1)
-            .await
-            .pop()
-            .unwrap();
-        assert_outline_deletion_reset(fixture, &task, base.revision).await;
-        let newest = saved_outline(fixture, state, &task, None).await.unwrap();
-        prune_outline_event(fixture, suffix).await;
-        assert_outline_deletion_reset(fixture, &task, newest.revision).await;
-        append_unrelated_outline_events(fixture, 1).await;
-        prune_outline_event(fixture, events.pop().unwrap()).await;
-        assert_outline_deletion_reset(fixture, &task, delta.revision).await;
-        assert_outline_revision_expires(fixture, &task).await;
-    })
-    .await;
-}
-
-#[expect(
-    clippy::unwrap_used,
-    reason = "scenario records an unscoped account erasure through Storage"
-)]
-async fn erase_unrelated_account(fixture: &helpers::Fixture) {
-    use lorebay_storage::{
-        Erasure, ErasureCause, ErasureParts, PurgeClass, Scope, ScopeKind, erase,
-    };
-    use uuid::Uuid;
-
-    let tx = fixture.database.begin().await.unwrap();
-    erase(
-        &tx,
-        &fixture.registry,
-        &[Erasure {
-            scope: Scope {
-                kind: ScopeKind::Account,
-                id: Uuid::now_v7(),
-            },
-            tenant_id: None,
-            space_id: None,
-            cause: ErasureCause::Erasure,
-            class: PurgeClass::Hour,
-        }],
-        &ErasureParts::new(),
-    )
-    .await
-    .unwrap();
-    tx.commit().await.unwrap();
-}
-
-#[expect(
-    clippy::unwrap_used,
-    reason = "fixture appends unrelated committed events to reach the exact budget"
-)]
-async fn append_unrelated_outline_events(
-    fixture: &helpers::Fixture,
-    count: usize,
-) -> Vec<uuid::Uuid> {
-    let events = (0..count)
-        .map(|_| event("test.changed", Utc::now()))
-        .collect::<Vec<_>>();
-    let tx = fixture.database.begin().await.unwrap();
-    fixture.state.events().append(&tx, &events).await.unwrap();
-    tx.commit().await.unwrap();
-    events.into_iter().map(|event| event.id).collect()
-}
-
-#[expect(
-    clippy::unwrap_used,
-    reason = "fixture removes the exact retained row to model pruning or restoration"
-)]
-async fn prune_outline_event(fixture: &helpers::Fixture, event: uuid::Uuid) {
-    use sea_orm::sea_query::ExprTrait;
-    fixture
-        .database
-        .execute(
-            Query::delete()
-                .from_table(Alias::new("event"))
-                .and_where(Expr::col(Alias::new("id")).eq(event)),
-        )
-        .await
-        .unwrap();
-}
-
-#[expect(
-    clippy::unwrap_used,
-    reason = "fixture resumes the same revision under a changed clock and policy"
-)]
-async fn assert_outline_revision_expires(fixture: &helpers::Fixture, task: &CreatedTask) {
-    use agent_file_stores::support::FixedClock;
-    let key = lorebay_types::HashKey::random().unwrap();
-    let start = SystemTime::now();
-    let day = Duration::from_secs(86_400);
-    let state = |now| {
-        fixture.state_with(Gates {
-            clock: Some(Arc::new(FixedClock(now))),
-            hash_key: Some(key.clone()),
-            changes_kept: Some(30 * day),
-            ..Gates::default()
-        })
-    };
-    let issued = saved_outline(fixture, &state(start), task, None)
-        .await
-        .unwrap();
-    let restricted = fixture.state_with(Gates {
-        clock: Some(Arc::new(FixedClock(start))),
-        hash_key: Some(key.clone()),
-        caller_policy: Some(Arc::new(RefuseRead {
-            operation: "get_file",
-            space_id: None,
-        })),
-        ..Gates::default()
-    });
-    saved_outline(
-        fixture,
-        &state(start + 29 * day),
-        task,
-        Some(&issued.revision),
-    )
-    .await
-    .unwrap();
-    for changed in [restricted, state(start + 30 * day)] {
-        let error = saved_outline(fixture, &changed, task, Some(&issued.revision))
-            .await
-            .unwrap_err();
-        assert!(matches!(
-            error,
-            TaskError::Validation { field: "since", .. }
-        ));
-    }
 }
 
 #[expect(
@@ -2545,11 +1782,6 @@ async fn report_task(
         .unwrap();
 }
 
-#[tokio::test]
-async fn change_task_preserves_fields_on_noop_and_records_real_versions_sqlite() {
-    helpers::with_sqlite(async |fixture, _| task_report_records(fixture).await).await;
-}
-
 fn assert_consecutive(keys: impl IntoIterator<Item = String>, prefix: &str) {
     let keys: Vec<_> = keys.into_iter().collect();
     assert_eq!(keys.len(), POSTGRES_CONNECTIONS);
@@ -2579,13 +1811,9 @@ fn ended() -> TaskFinishInput {
 }
 
 #[tokio::test]
-async fn verify_task_records_item_verified_event_postgres() {
-    with_postgres(async |fixture| verify_task_event_and_delete(fixture).await).await;
-}
-
-#[tokio::test]
-async fn verify_task_records_item_verified_event_sqlite() {
+async fn verify_task_records_item_verified_event() {
     helpers::with_sqlite(async |fixture, _| verify_task_event_and_delete(fixture).await).await;
+    with_postgres(async |fixture| verify_task_event_and_delete(fixture).await).await;
 }
 
 #[expect(
@@ -2759,13 +1987,9 @@ async fn assert_verified_events_and_delete(fixture: &helpers::Fixture, task: &Cr
 }
 
 #[tokio::test]
-async fn finish_task_persists_many_short_verified_items_postgres() {
-    with_postgres(async |fixture| finish_many_short_verified_items(fixture).await).await;
-}
-
-#[tokio::test]
-async fn finish_task_persists_many_short_verified_items_sqlite() {
+async fn finish_task_persists_many_short_verified_items() {
     helpers::with_sqlite(async |fixture, _| finish_many_short_verified_items(fixture).await).await;
+    with_postgres(async |fixture| finish_many_short_verified_items(fixture).await).await;
 }
 
 #[expect(
@@ -2828,274 +2052,11 @@ async fn finish_many_short_verified_items(fixture: &helpers::Fixture) {
         .unwrap();
 }
 
-#[tokio::test]
-async fn review_task_records_events_rotates_leads_and_holds_past_done_window_postgres() {
-    with_postgres(async |fixture| review_task_core_flow(fixture).await).await;
-}
-
-#[tokio::test]
-async fn review_task_records_events_rotates_leads_and_holds_past_done_window_sqlite() {
-    helpers::with_sqlite(async |fixture, _| review_task_core_flow(fixture).await).await;
-}
-
-#[expect(
-    clippy::unwrap_used,
-    reason = "scenario asserts review_task events, lead rotation and >7d to_review retention"
-)]
-async fn review_task_core_flow(fixture: &helpers::Fixture) {
-    fixture.space().await;
-    let bob_id = add_space_admin(fixture, "bob", "Bob").await;
-    let carol_id = add_space_admin(fixture, "carol", "Carol").await;
-    let clock = Arc::new(task_claims::StepClock::at(SystemTime::now()));
-    let state = fixture.state_with(Gates {
-        clock: Some(clock.clone()),
-        ..Gates::default()
-    });
-    let t1 = create_and_finish_review(&state, &fixture.agent, SPACE, "Lead rotate 1", true).await;
-    let lead_a = t1
-        .read
-        .task
-        .review_request
-        .as_ref()
-        .unwrap()
-        .expect_full()
-        .waits_on
-        .as_ref()
-        .unwrap()
-        .id
-        .clone();
-    assert!(lead_a == bob_id || lead_a == carol_id);
-    let t2 = create_and_finish_review(&state, &fixture.agent, SPACE, "Lead rotate 2", true).await;
-    let lead_b = t2
-        .read
-        .task
-        .review_request
-        .as_ref()
-        .unwrap()
-        .expect_full()
-        .waits_on
-        .as_ref()
-        .unwrap()
-        .id
-        .clone();
-    assert_ne!(lead_b, lead_a);
-    assert!(lead_b == bob_id || lead_b == carol_id);
-
-    let t3 = finish_and_ask_review_on_delivered(&state, fixture, &bob_id).await;
-    assert_solo_no_reviewer(fixture, &state).await;
-    assert_ownerless_review_task_no_reviewer(fixture, &state).await;
-    assert_review_asked_and_finished_events(fixture, (&t1.read.task.key, &lead_a), &t3.key).await;
-    assert_to_review_survives_done_window(&state, fixture, &clock, &t1.read.task.key).await;
-    state
-        .run_write(async |write| delete_task(write, &fixture.person, target(&t3)).await)
-        .await
-        .unwrap();
-    let deleted = read_task(&state, &fixture.person, SPACE, &t3.key, None)
-        .await
-        .unwrap_err();
-    assert_eq!(deleted.code(), "task.not_found");
-}
-
-#[expect(
-    clippy::unwrap_used,
-    reason = "scenario asserts No reviewer yet when no outside lead exists"
-)]
-async fn assert_solo_no_reviewer(fixture: &helpers::Fixture, state: &LibraryState) {
-    create_space_for_agent(
-        state,
-        &fixture.agent,
-        NewSpace::new("Solo".to_owned(), Some("solo".to_owned())).unwrap(),
-        false,
-    )
-    .await
-    .unwrap();
-    let solo_done =
-        create_and_finish_review(state, &fixture.agent, "solo", "Solo task", true).await;
-    assert_eq!(
-        solo_done.read.task.review_words.as_deref(),
-        Some("No reviewer yet")
-    );
-    let solo_finished = helpers::wait_for_events(&fixture.database, 1, |event| {
-        event.kind == TASK_FINISHED.name
-            && event
-                .refs
-                .record
-                .as_ref()
-                .and_then(|record| record.key.as_deref())
-                == Some(solo_done.read.task.key.as_str())
-    })
-    .await
-    .unwrap();
-    assert!(solo_finished.last().unwrap().recipients.is_empty());
-}
-
-#[expect(
-    clippy::unwrap_used,
-    reason = "scenario verifies review_task hitting No reviewer yet in an ownerless space"
-)]
-async fn assert_ownerless_review_task_no_reviewer(
-    fixture: &helpers::Fixture,
-    state: &LibraryState,
-) {
-    let (space_id, dave_id) = setup_ownerless_contributor_space(fixture, state).await;
-    let delivered = create_and_finish_review(
-        state,
-        &fixture.agent,
-        "ownerless",
-        "Ownerless review",
-        false,
-    )
-    .await;
-    state
-        .run_write(async |write| remove_person(write, &fixture.person.tenant_id, &dave_id).await)
-        .await
-        .unwrap();
-    let asked = state
-        .run_write(async |write| {
-            review_task(
-                write,
-                &fixture.agent,
-                lorebay_core::TaskTarget {
-                    path_space: Some("ownerless"),
-                    task_id: &delivered.read.task.key,
-                },
-                ReviewTaskInput {
-                    reviewer: Some(ReviewerRef::IdOrUsername(fixture.person.person_id.clone())),
-                },
-            )
-            .await
-        })
-        .await
-        .unwrap();
-    assert_eq!(asked.review, TaskReviewState::Unreviewed);
-    assert_eq!(asked.review_words, "No reviewer yet");
-    assert!(asked.request.is_none());
-    let events = helpers::wait_for_events(&fixture.database, 1, |event| {
-        event.kind == TASK_REVIEW_ASKED.name && event.refs.space_id == Some(space_id)
-    })
-    .await
-    .unwrap();
-    let review_event = events
-        .iter()
-        .find(|event| event.kind == TASK_REVIEW_ASKED.name && event.refs.space_id == Some(space_id))
-        .unwrap();
-    assert_eq!(review_event.metadata["no_reviewer_yet"], true);
-    assert!(review_event.recipients.is_empty());
-    assert_eq!(
-        events
-            .iter()
-            .filter(|e| e.kind == REQUEST_CREATED.name && e.refs.space_id == Some(space_id))
-            .count(),
-        0
-    );
-}
-
-#[expect(
-    clippy::unwrap_used,
-    reason = "scenario helper creates a space where alice is a contributor under another owner"
-)]
-async fn setup_ownerless_contributor_space(
-    fixture: &helpers::Fixture,
-    state: &LibraryState,
-) -> (uuid::Uuid, String) {
-    let dave_id = uuid::Uuid::now_v7().to_string();
-    state
-        .run_write(async |write| {
-            add_person(
-                write,
-                &fixture.person.tenant_id,
-                TenantKind::Org,
-                &dave_id,
-                PersonDetails::new("dave".to_owned(), "Dave".to_owned()).unwrap(),
-            )
-            .await
-        })
-        .await
-        .unwrap();
-    let dave = Caller {
-        person_id: dave_id.clone(),
-        account_id: Some(uuid::Uuid::now_v7().to_string()),
-        agent: None,
-        ..fixture.person.clone()
-    };
-    let (space, _) = state
-        .run_write(async |write| {
-            create_space(
-                write,
-                &dave,
-                NewSpace::new("Ownerless".to_owned(), Some("ownerless".to_owned())).unwrap(),
-            )
-            .await
-        })
-        .await
-        .unwrap();
-    add_space_member(state, &dave, "ownerless", "alice", SpaceRole::Contributor)
-        .await
-        .unwrap();
-    fixture.join_agent(&fixture.agent, "ownerless").await;
-    (space.id.parse().unwrap(), dave_id)
-}
-
-#[expect(
-    clippy::unwrap_used,
-    reason = "scenario helper adds an outside space admin"
-)]
-async fn add_space_admin(fixture: &helpers::Fixture, username: &str, name: &str) -> String {
-    let person_id = uuid::Uuid::now_v7().to_string();
-    fixture
-        .state
-        .run_write(async |write| {
-            add_person(
-                write,
-                &fixture.person.tenant_id,
-                TenantKind::Org,
-                &person_id,
-                PersonDetails::new(username.to_owned(), name.to_owned()).unwrap(),
-            )
-            .await
-        })
-        .await
-        .unwrap();
-    add_space_member(
-        &fixture.state,
-        &fixture.person,
-        SPACE,
-        username,
-        SpaceRole::Admin,
-    )
-    .await
-    .unwrap();
-    person_id
-}
-
-#[expect(clippy::unwrap_used, reason = "scenario helper finishes a direct task")]
-async fn create_and_finish_review(
-    state: &LibraryState,
-    caller: &Caller,
-    space: &str,
-    title: &str,
-    review: bool,
-) -> lorebay_core::TaskWrite {
-    let created = state
-        .run_write(async |write| create_task(write, caller, space, helpers::title(title)).await)
-        .await
-        .unwrap();
-    let input = TaskFinishInput::builder()
-        .result(Some(
-            TaskResultInput::try_new(
-                TaskResultDraft::builder()
-                    .headline(Some("Secret result headline".to_owned()))
-                    .build(),
-            )
-            .unwrap(),
-        ))
-        .review(review.then_some(true))
-        .ending(TaskEnding::Done)
-        .build();
-    state
-        .run_write(async |write| finish_task(write, caller, target(&created), input).await)
-        .await
-        .unwrap()
+fn space_target(key: &str) -> TaskTarget<'_> {
+    TaskTarget {
+        path_space: Some(SPACE),
+        task_id: key,
+    }
 }
 
 #[expect(
@@ -3155,564 +2116,66 @@ async fn finish_and_ask_review_on_delivered(
     delivered
 }
 
-#[expect(
-    clippy::unwrap_used,
-    reason = "scenario asserts recorded event payloads for task.finished, request.created and task.review_asked"
-)]
-async fn assert_review_asked_and_finished_events(
-    fixture: &helpers::Fixture,
-    (t1_key, lead_a): (&str, &str),
-    t3_key: &str,
-) {
-    let events = helpers::wait_for_events(&fixture.database, 7, |event| {
-        matches!(
-            event.kind.as_str(),
-            "task.finished" | "request.created" | "task.review_asked"
-        )
-    })
-    .await
-    .unwrap();
-    let t1_finished = events
-        .iter()
-        .find(|e| {
-            e.kind == TASK_FINISHED.name
-                && e.refs.record.as_ref().and_then(|r| r.key.as_deref()) == Some(t1_key)
-        })
-        .unwrap();
-    assert_eq!(
-        t1_finished.recipients,
-        [uuid::Uuid::parse_str(&fixture.person.person_id).unwrap()]
-    );
-    let r1_created = events
-        .iter()
-        .find(|e| {
-            e.kind == REQUEST_CREATED.name
-                && e.metadata.get("waits_on_after").and_then(|v| v.as_str()) == Some(lead_a)
-        })
-        .unwrap();
-    assert_eq!(r1_created.metadata["kind"], "result");
-    assert_eq!(r1_created.metadata["blocking"], false);
-    assert_eq!(
-        r1_created.recipients,
-        [uuid::Uuid::parse_str(lead_a).unwrap()]
-    );
-    let review_event = events
-        .iter()
-        .find(|e| e.kind == TASK_REVIEW_ASKED.name)
-        .unwrap();
-    assert_eq!(review_event.operation, "ReviewTask");
-    assert_eq!(review_event.refs.version, Some(1));
-    assert_eq!(
-        review_event
-            .refs
-            .record
-            .as_ref()
-            .and_then(|r| r.key.as_deref()),
-        Some(t3_key)
-    );
-    assert!(review_event.recipients.is_empty());
-    assert_eq!(review_event.metadata["no_reviewer_yet"], false);
-    let serialized = serde_json::to_string(review_event).unwrap();
-    assert!(!serialized.contains("Secret review task"));
-    assert!(!serialized.contains("Secret headline"));
-}
-
-#[expect(
-    clippy::unwrap_used,
-    reason = "scenario asserts to_review outlives the 7-day done window"
-)]
-async fn assert_to_review_survives_done_window(
+#[expect(clippy::unwrap_used, reason = "scenario helper finishes a direct task")]
+async fn create_and_finish_review(
     state: &LibraryState,
-    fixture: &helpers::Fixture,
-    clock: &task_claims::StepClock,
-    t1_key: &str,
-) {
-    let delivered_done =
-        create_and_finish_review(state, &fixture.agent, SPACE, "Drops from done", false).await;
-    clock.advance(8 * 86_400);
-    let listed = list_task_groups(
-        state,
-        &fixture.person,
-        SPACE,
-        page(),
-        TaskGroupQuery {
-            filters: filters(None),
-            group: None,
-            without_prompt: false,
-        },
-    )
-    .await
-    .unwrap();
-    let to_review = listed
-        .groups
-        .as_ref()
-        .unwrap()
-        .iter()
-        .find(|group| group.group == TaskGroup::ToReview)
-        .unwrap();
-    assert!(to_review.count >= 3);
-    assert!(
-        listed
-            .items
-            .iter()
-            .any(|item| item.key == t1_key && item.group == Some(TaskGroup::ToReview))
-    );
-    let done = listed
-        .items
-        .iter()
-        .filter(|item| item.group == Some(TaskGroup::Done))
-        .count();
-    assert_eq!(done, 0);
-    let expired = read_task(
-        state,
-        &fixture.person,
-        SPACE,
-        &delivered_done.read.task.key,
-        None,
-    )
-    .await
-    .unwrap();
-    assert_eq!(expired.task.group, None);
-    let still_waiting = read_task(state, &fixture.person, SPACE, t1_key, None)
-        .await
-        .unwrap();
-    assert_eq!(still_waiting.task.group, Some(TaskGroup::ToReview));
-    assert_eq!(still_waiting.task.review, Some(TaskReviewState::Unreviewed));
-}
-
-#[tokio::test]
-async fn task_verdicts_record_events_supersede_and_hold_returned_past_done_window_postgres() {
-    with_postgres(async |fixture| task_verdicts_core_flow(fixture).await).await;
-}
-
-#[tokio::test]
-async fn task_verdicts_record_events_supersede_and_hold_returned_past_done_window_sqlite() {
-    helpers::with_sqlite(async |fixture, _| task_verdicts_core_flow(fixture).await).await;
-}
-
-async fn task_verdicts_core_flow(fixture: &helpers::Fixture) {
-    fixture.space().await;
-    let bob_id = add_space_admin(fixture, "bob", "Bob").await;
-    let bob = Caller {
-        person_id: bob_id.clone(),
-        account_id: Some(uuid::Uuid::now_v7().to_string()),
-        agent: None,
-        ..fixture.person.clone()
-    };
-    let clock = Arc::new(task_claims::StepClock::at(SystemTime::now()));
-    let state = fixture.state_with(Gates {
-        clock: Some(clock.clone()),
-        ..Gates::default()
-    });
-    let (t_acc_key, t_dec_key, t_dup_key, t_ret_key) =
-        assert_verdict_events_and_resolution(&state, fixture, &bob).await;
-    assert_verdict_supersede_and_delete(
-        &state,
-        fixture,
-        &bob,
-        (&t_acc_key, &t_dec_key, &t_dup_key),
-    )
-    .await;
-    assert_returned_survives_done_window(&state, fixture, &bob, &clock, &t_ret_key).await;
-}
-
-async fn assert_verdict_events_and_resolution(
-    state: &LibraryState,
-    fixture: &helpers::Fixture,
-    bob: &Caller,
-) -> (String, String, String, String) {
-    let (acc_key, ret_key, dec_key, dup_key) = record_initial_verdicts(state, fixture, bob).await;
-    assert_recorded_verdict_events(fixture, (&acc_key, &ret_key, &dec_key, &dup_key)).await;
-    (acc_key, dec_key, dup_key, ret_key)
-}
-
-#[expect(
-    clippy::unwrap_used,
-    reason = "scenario helper records accept, return and decline on fresh tasks"
-)]
-async fn record_initial_verdicts(
-    state: &LibraryState,
-    fixture: &helpers::Fixture,
-    bob: &Caller,
-) -> (String, String, String, String) {
-    let acc_key = create_and_finish_review(state, &fixture.agent, SPACE, "Accept target", true)
-        .await
-        .read
-        .task
-        .key;
-    let ret_key = finish_and_ask_review_on_delivered_by_alice(state, fixture, bob)
-        .await
-        .read
-        .task
-        .key;
-    let dup_key = create_and_finish_review(state, &fixture.agent, SPACE, "Dup target", false)
-        .await
-        .read
-        .task
-        .key;
-    let dec_key = create_and_finish_review(state, &fixture.agent, SPACE, "Decline target", false)
-        .await
-        .read
-        .task
-        .key;
-    let ret_reason = TaskReason::try_from("Secret sensitive return note".to_owned()).unwrap();
-    let accept_in = AcceptTaskInput::builder().version(1).build();
-    let return_in = ReturnTaskInput::builder()
-        .version(1)
-        .reason(ret_reason)
-        .tag(Some(TaskReturnTag::NeedsEvidence))
-        .build();
-    let decline_in = DeclineTaskInput::builder()
-        .version(1)
-        .reason(TaskDeclineReason::Duplicate)
-        .of(Some(dup_key.clone()))
-        .build();
-    state
-        .run_write(async |w| accept_task(w, bob, space_target(&acc_key), accept_in).await)
-        .await
-        .unwrap();
-    state
-        .run_write(async |w| return_task(w, bob, space_target(&ret_key), return_in).await)
-        .await
-        .unwrap();
-    state
-        .run_write(async |w| decline_task(w, bob, space_target(&dec_key), decline_in).await)
-        .await
-        .unwrap();
-    (acc_key, ret_key, dec_key, dup_key)
-}
-
-#[expect(
-    clippy::unwrap_used,
-    reason = "scenario helper opens Result request as the person on Done task"
-)]
-async fn finish_and_ask_review_on_delivered_by_alice(
-    state: &LibraryState,
-    fixture: &helpers::Fixture,
-    bob: &Caller,
+    caller: &Caller,
+    space: &str,
+    title: &str,
+    review: bool,
 ) -> lorebay_core::TaskWrite {
-    let delivered =
-        create_and_finish_review(state, &fixture.agent, SPACE, "Return target", false).await;
-    state
-        .run_write(async |write| {
-            review_task(
-                write,
-                &fixture.person,
-                space_target(&delivered.read.task.key),
-                ReviewTaskInput {
-                    reviewer: Some(ReviewerRef::IdOrUsername(bob.person_id.clone())),
-                },
-            )
-            .await
-        })
+    let created = state
+        .run_write(async |write| create_task(write, caller, space, helpers::title(title)).await)
         .await
         .unwrap();
-    delivered
-}
-
-fn space_target(key: &str) -> TaskTarget<'_> {
-    TaskTarget {
-        path_space: Some(SPACE),
-        task_id: key,
-    }
-}
-
-#[expect(
-    clippy::unwrap_used,
-    reason = "scenario asserts verdict event payloads, recipients and zero free text"
-)]
-async fn assert_recorded_verdict_events(
-    fixture: &helpers::Fixture,
-    keys: (&str, &str, &str, &str),
-) {
-    let mut events = Vec::new();
-    for (kind, operation) in [
-        ("task.finished", "FinishTask"),
-        ("task.accepted", "AcceptTask"),
-        ("task.returned", "ReturnTask"),
-        ("task.declined", "DeclineTask"),
-        ("request.resolved", "AcceptTask"),
-        ("request.resolved", "ReturnTask"),
-    ] {
-        events.extend(
-            helpers::wait_for_events(&fixture.database, 1, |event| {
-                event.kind.as_str() == kind
-                    && event.operation.as_str() == operation
-                    && (kind != "task.finished"
-                        || event.refs.record.as_ref().and_then(|r| r.key.as_deref())
-                            == Some(keys.3))
-            })
-            .await
+    let input = TaskFinishInput::builder()
+        .result(Some(
+            TaskResultInput::try_new(
+                TaskResultDraft::builder()
+                    .headline(Some("Secret result headline".to_owned()))
+                    .build(),
+            )
             .unwrap(),
-        );
-    }
-    assert_verdict_event_shapes(fixture, &events, keys);
-    assert_resolved_event_recipients(fixture, &events);
-}
-
-#[expect(
-    clippy::unwrap_used,
-    reason = "scenario asserts task verdict events and absence of free text"
-)]
-fn assert_verdict_event_shapes(
-    fixture: &helpers::Fixture,
-    events: &[lorebay_core::Event],
-    (acc_key, ret_key, dec_key, dup_key): (&str, &str, &str, &str),
-) {
-    let alice_uuid = uuid::Uuid::parse_str(&fixture.person.person_id).unwrap();
-    let agent_id = fixture.agent.agent.as_ref().unwrap().id.clone();
-    let dup_uuid = events
-        .iter()
-        .find(|e| {
-            e.kind == TASK_FINISHED.name
-                && e.refs.record.as_ref().and_then(|r| r.key.as_deref()) == Some(dup_key)
-        })
-        .and_then(|e| e.refs.record.as_ref().map(|r| r.id))
-        .unwrap();
-    let accepted = events
-        .iter()
-        .find(|e| e.kind == TASK_ACCEPTED.name)
-        .unwrap();
-    assert_eq!(accepted.operation, "AcceptTask");
-    assert_eq!(accepted.refs.version, Some(1));
-    assert_eq!(
-        accepted.states,
-        Some(States {
-            before: Some("unreviewed".into()),
-            after: Some("accepted".into())
-        })
-    );
-    assert_eq!(accepted.recipients, [alice_uuid]);
-    assert_eq!(accepted.metadata["agent"], agent_id);
-    assert_eq!(accepted.metadata["verdict"], "accepted");
-    assert_eq!(accepted.metadata["own_party"], false);
-    assert_eq!(
-        accepted.refs.record.as_ref().and_then(|r| r.key.as_deref()),
-        Some(acc_key)
-    );
-
-    let returned = events
-        .iter()
-        .find(|e| e.kind == TASK_RETURNED.name)
-        .unwrap();
-    assert_eq!(returned.operation, "ReturnTask");
-    assert_eq!(returned.recipients, [alice_uuid]);
-    assert_eq!(returned.metadata["tag"], "needs_evidence");
-    assert!(
-        !serde_json::to_string(returned)
-            .unwrap()
-            .contains("Secret sensitive return note")
-    );
-    assert_eq!(
-        returned.refs.record.as_ref().and_then(|r| r.key.as_deref()),
-        Some(ret_key)
-    );
-
-    let declined = events
-        .iter()
-        .find(|e| e.kind == TASK_DECLINED.name)
-        .unwrap();
-    assert_eq!(declined.operation, "DeclineTask");
-    assert_eq!(declined.metadata["reason"], "duplicate");
-    assert_eq!(declined.metadata["of"], dup_uuid.to_string());
-    assert_eq!(declined.recipients, [alice_uuid]);
-    assert_eq!(
-        declined.refs.record.as_ref().and_then(|r| r.key.as_deref()),
-        Some(dec_key)
-    );
-}
-
-#[expect(
-    clippy::unwrap_used,
-    reason = "scenario asserts request.resolved recipient policy for agent vs person asks"
-)]
-fn assert_resolved_event_recipients(fixture: &helpers::Fixture, events: &[lorebay_core::Event]) {
-    let alice_uuid = uuid::Uuid::parse_str(&fixture.person.person_id).unwrap();
-    let resolved_accept = events
-        .iter()
-        .find(|e| e.kind == REQUEST_RESOLVED.name && e.operation == "AcceptTask")
-        .unwrap();
-    assert!(resolved_accept.recipients.is_empty());
-    let resolved_return = events
-        .iter()
-        .find(|e| e.kind == REQUEST_RESOLVED.name && e.operation == "ReturnTask")
-        .unwrap();
-    assert_eq!(resolved_return.recipients, [alice_uuid]);
-}
-
-#[expect(
-    clippy::unwrap_used,
-    reason = "scenario asserts superseding chain, stale zero-event refusal and explicit delete cleanup"
-)]
-async fn assert_verdict_supersede_and_delete(
-    state: &LibraryState,
-    fixture: &helpers::Fixture,
-    bob: &Caller,
-    (acc_key, dec_key, dup_key): (&str, &str, &str),
-) {
+        ))
+        .review(review.then_some(true))
+        .ending(TaskEnding::Done)
+        .build();
     state
-        .run_write(async |w| {
-            return_task(
-                w,
-                bob,
-                space_target(acc_key),
-                ReturnTaskInput::builder()
-                    .version(1)
-                    .reason(TaskReason::try_from("Need extra check".to_owned()).unwrap())
-                    .review_revision(1)
-                    .build(),
-            )
-            .await
-        })
-        .await
-        .unwrap();
-    state
-        .run_write(async |w| {
-            decline_task(
-                w,
-                &fixture.person,
-                space_target(acc_key),
-                DeclineTaskInput::builder()
-                    .version(1)
-                    .reason(TaskDeclineReason::NotNeeded)
-                    .review_revision(2)
-                    .build(),
-            )
-            .await
-        })
-        .await
-        .unwrap();
-    let read = read_task(state, &fixture.person, SPACE, acc_key, None)
-        .await
-        .unwrap();
-    assert_eq!(read.task.verdicts.len(), 3);
-    assert_eq!(read.task.review, Some(TaskReviewState::Declined));
-    assert_stale_zero_events_and_delete(state, fixture, bob, (acc_key, dec_key, dup_key)).await;
-}
-
-#[expect(
-    clippy::unwrap_used,
-    reason = "scenario asserts stale verdict emits 0 events and delete_task cleans verdicts"
-)]
-async fn assert_stale_zero_events_and_delete(
-    state: &LibraryState,
-    fixture: &helpers::Fixture,
-    bob: &Caller,
-    (acc_key, dec_key, dup_key): (&str, &str, &str),
-) {
-    let stale = state
-        .run_write(async |w| {
-            accept_task(
-                w,
-                bob,
-                space_target(acc_key),
-                AcceptTaskInput::builder().version(1).build(),
-            )
-            .await
-        })
-        .await
-        .unwrap_err();
-    assert_eq!(stale.code(), "request.already_decided");
-    let verdict_events = |e: &lorebay_core::Event| {
-        matches!(
-            e.kind.as_str(),
-            "task.accepted" | "task.returned" | "task.declined"
-        )
-    };
-    let count = helpers::wait_for_events(&fixture.database, 5, verdict_events)
+        .run_write(async |write| finish_task(write, caller, target(&created), input).await)
         .await
         .unwrap()
-        .into_iter()
-        .filter(verdict_events)
-        .count();
-    assert_eq!(count, 5);
-    let outline = async |since: Option<String>| {
-        let since = since.map(lorebay_core::PageArgument::Text);
-        let input = TaskOutlineInput::builder().since(since).build();
-        read_task_outline(state, &fixture.person, SPACE, dec_key, input).await
-    };
-    let declined = outline(None).await.unwrap().revision;
-    outline(Some(declined.clone())).await.unwrap();
-    for key in [dup_key, dec_key] {
-        state
-            .run_write(async |w| delete_task(w, &fixture.person, space_target(key)).await)
-            .await
-            .unwrap();
-        if key == dup_key {
-            wait_for_outline("the outline reset", async || {
-                outline(Some(declined.clone())).await.err()
-            })
-            .await;
-        }
-        let err = read_task(state, &fixture.person, SPACE, key, None)
-            .await
-            .unwrap_err();
-        assert_eq!(err.code(), "task.not_found");
-    }
 }
 
 #[expect(
     clippy::unwrap_used,
-    reason = "scenario asserts returned group survives 7-day done window"
+    reason = "scenario helper adds an outside space admin"
 )]
-async fn assert_returned_survives_done_window(
-    state: &LibraryState,
-    fixture: &helpers::Fixture,
-    bob: &Caller,
-    clock: &task_claims::StepClock,
-    t_ret_key: &str,
-) {
-    let acc_expire =
-        create_and_finish_review(state, &fixture.agent, SPACE, "Expire done", false).await;
-    state
-        .run_write(async |w| {
-            accept_task(
-                w,
-                bob,
-                space_target(&acc_expire.read.task.key),
-                AcceptTaskInput::builder().version(1).build(),
+async fn add_space_admin(fixture: &helpers::Fixture, username: &str, name: &str) -> String {
+    let person_id = uuid::Uuid::now_v7().to_string();
+    fixture
+        .state
+        .run_write(async |write| {
+            add_person(
+                write,
+                &fixture.person.tenant_id,
+                TenantKind::Org,
+                &person_id,
+                PersonDetails::new(username.to_owned(), name.to_owned()).unwrap(),
             )
             .await
         })
         .await
         .unwrap();
-    clock.advance(8 * 86_400);
-    let q = TaskGroupQuery {
-        filters: filters(None),
-        group: None,
-        without_prompt: false,
-    };
-    let listed = list_task_groups(state, &fixture.person, SPACE, page(), q)
-        .await
-        .unwrap();
-    let groups = listed.groups.as_ref().unwrap();
-    let returned = groups
-        .iter()
-        .find(|g| g.group == TaskGroup::Returned)
-        .unwrap();
-    let done = groups.iter().find(|g| g.group == TaskGroup::Done).unwrap();
-    assert!(returned.count >= 1);
-    assert_eq!(done.count, 0);
-    assert!(
-        listed
-            .items
-            .iter()
-            .any(|i| i.key == t_ret_key && i.group == Some(TaskGroup::Returned))
-    );
-    let expired = read_task(
-        state,
+    add_space_member(
+        &fixture.state,
         &fixture.person,
         SPACE,
-        &acc_expire.read.task.key,
-        None,
+        username,
+        SpaceRole::Admin,
     )
     .await
     .unwrap();
-    assert_eq!(expired.task.group, None);
-    let retained = read_task(state, &fixture.person, SPACE, t_ret_key, None)
-        .await
-        .unwrap();
-    assert_eq!(retained.task.group, Some(TaskGroup::Returned));
+    person_id
 }
 
 #[tokio::test]

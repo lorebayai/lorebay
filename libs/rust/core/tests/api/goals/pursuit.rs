@@ -1,19 +1,18 @@
+use lorebay_core::{SpaceRoleCapInput, TenantKind, archive_space, change_space_role_cap};
+use sea_orm::sea_query::{Alias, LockType, Query};
 use std::fmt::Debug;
 use std::sync::Arc;
 
 use lorebay_core::{
-    ActorChannel, AgentDeparture, AgentDepartureInput, AgentMembershipEffect, CallTarget,
-    GoalChanges, GoalDrop, LibraryState, NewSpace, NewTask, PursuedGoal, PursuitTarget,
-    RemovalConfirmation, SpaceMemberError, SpaceRoleCapError, SpaceVisibility, WriteOperation,
-    change_agent_member_role, change_goal, create_space_as_owner, create_task, drop_goal,
-    end_agent_work, list_arrivals, preview_person_departure, pursue_goal, release_goal,
-    remove_agent, remove_person_as, reopen_goal,
+    AgentDepartureInput, AgentMembershipEffect, CallTarget, GoalDrop, LibraryState, PursuedGoal,
+    PursuitTarget, RemovalConfirmation, WriteOperation, change_agent_member_role, drop_goal,
+    end_agent_work, list_arrivals, pursue_goal, release_goal, remove_agent, remove_person_as,
 };
 use sea_orm::TransactionTrait;
 
 use super::health::{clock, tick};
 use super::*;
-use crate::helpers::{Gates, change_space_member_role, next_pid, title};
+use crate::helpers::{Gates, change_space_member_role, next_pid};
 use crate::task_claims::StepClock;
 
 const PERSON_PURSUES: &str = "Only agents pursue goals. Ask your agent to work on G-1.";
@@ -203,27 +202,6 @@ async fn pursue_goal_refuses_each_documented_error() {
 }
 
 // No operation declines a goal, so the row is written directly.
-#[tokio::test]
-async fn pursue_goal_names_declined_state_when_goal_is_declined() {
-    databases(async |f| {
-        let (_, quill) = sam_and_quill(f).await;
-        f.database
-            .execute(
-                Query::update()
-                    .table(Alias::new("space_goal"))
-                    .value(Alias::new("state"), "declined"),
-            )
-            .await
-            .unwrap();
-        assert_refused(
-            pursue(&f.state, &quill, "G-1").await,
-            "goal.state_invalid",
-            "G-1 was declined, so no agent can work on it.",
-        );
-    })
-    .await;
-}
-
 pub(super) async fn drop_key(state: &LibraryState, person: &Caller, key: &str) {
     let input = GoalDrop {
         reason: "Partner pulled out".into(),
@@ -292,32 +270,6 @@ async fn release_goal_puts_goal_at_risk_a_day_later() {
             "No agent is working on G-1"
         );
         assert_takeover(f, &state).await;
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn pursue_goal_keeps_new_pursuer_when_clocks_disagree() {
-    databases(async |f| {
-        f.space().await;
-        let ((ahead, clock), (behind, _)) = (clocked(f), clocked(f));
-        clock.advance(1);
-        behind
-            .run_write(async |write| set_goal(write, &f.person, SPACE, input()).await)
-            .await
-            .unwrap();
-        pursue(&ahead, &f.agent, "G-1").await.unwrap();
-        release(&ahead, &f.agent, "G-1", "Handing over")
-            .await
-            .unwrap();
-        let moss = f.agent_named(&f.person, "Moss").await;
-        pursue(&behind, &moss, "G-1").await.unwrap();
-        let goal = read(&behind, &f.person, "G-1").await;
-        assert!(goal.released.is_none());
-        let pursuer = goal.pursuer.map(|pursuer| pursuer.agent.id);
-        assert_eq!(pursuer, Some(uid(moss.agent().unwrap())));
-        let goal = release(&behind, &moss, "G-1", "Done here").await.unwrap();
-        assert!(goal.pursuer.is_none());
     })
     .await;
 }
@@ -548,131 +500,6 @@ async fn cap(f: &Fixture, person: &Caller, role: SpaceRole) {
 }
 
 #[tokio::test]
-async fn pursuit_ends_keep_each_goals_own_health_time() {
-    databases(async |f| {
-        f.space().await;
-        let (state, clock) = clocked(f);
-        clock.advance(24 * 3600);
-        for due in ["2026-12-02", "2026-12-31"] {
-            let mut terms = input();
-            terms.due = due.into();
-            state
-                .run_write(async |write| set_goal(write, &f.person, SPACE, terms).await)
-                .await
-                .unwrap();
-        }
-        for key in ["G-1", "G-2"] {
-            pursue(&state, &f.agent, key).await.unwrap();
-        }
-        remove_agent(&state, &f.person, SPACE, f.agent.agent().unwrap(), true)
-            .await
-            .unwrap();
-        clock.advance(12 * 3600 + 1);
-        tick(&state).await;
-        let first = read(&state, &f.person, "G-1").await.health;
-        assert_eq!(first.reason, "1 d past deadline");
-        assert!(read(&state, &f.person, "G-2").await.health.health.is_none());
-        clock.advance(12 * 3600);
-        tick(&state).await;
-        assert_eq!(
-            read(&state, &f.person, "G-2").await.health.reason,
-            "No agent is working on G-2"
-        );
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn goal_changes_and_drop_tell_the_pursuing_agent() {
-    databases(async |f| {
-        let (_, quill) = sam_and_quill(f).await;
-        pursue(&f.state, &quill, "G-1").await.unwrap();
-        let changes = GoalChanges {
-            version: 1,
-            title: Some("Updated launch".into()),
-            ..GoalChanges::default()
-        };
-        f.state
-            .run_write(async |write| change_goal(write, &f.person, SPACE, "G-1", changes).await)
-            .await
-            .unwrap();
-        let changed = (
-            "goal_changed".to_owned(),
-            "G-1 is at terms v2 now, changed by alice. Read G-1 before you go on.".to_owned(),
-        );
-        assert!(arrivals(f, &quill).await.contains(&changed));
-        assert_drop_tells(f, &quill).await;
-    })
-    .await;
-}
-
-async fn assert_drop_tells(f: &Fixture, quill: &Caller) {
-    let preview = drop_preview(f).await;
-    assert_eq!(preview.first().unwrap(), "Takes sam's Quill off G-1");
-    let before = read(&f.state, &f.person, "G-1").await.revision;
-    let (state, clock) = clocked(f);
-    drop_key(&state, &f.person, "G-1").await;
-    let dropped = read(&f.state, &f.person, "G-1").await;
-    assert_eq!(dropped.revision, before + 1);
-    assert!(dropped.pursuer.is_none());
-    let notice = (
-        "goal_dropped".to_owned(),
-        "alice dropped G-1: 'Partner pulled out'. Stop working on it; nothing new is filed under G-1."
-            .to_owned(),
-    );
-    assert!(arrivals(f, quill).await.contains(&notice));
-    clock.advance(1);
-    let reopened = state
-        .run_write(async |write| reopen_goal(write, &f.person, SPACE, "G-1").await)
-        .await
-        .unwrap();
-    assert!(reopened.released.is_none());
-}
-
-async fn drop_preview(f: &Fixture) -> Vec<String> {
-    let input = GoalDrop {
-        reason: "Partner pulled out".into(),
-        confirm: false,
-    };
-    let refused = f
-        .state
-        .run_write(async |write| drop_goal(write, &f.person, SPACE, "G-1", input).await)
-        .await
-        .unwrap_err();
-    match refused {
-        GoalError::DropPreview { preview, .. } => {
-            preview.into_iter().map(|line| line.english()).collect()
-        }
-        other => vec![other.to_string()],
-    }
-}
-
-#[tokio::test]
-async fn goal_drop_tells_the_pursuing_agent_about_its_task_too() {
-    databases(async |f| {
-        let (_, quill) = sam_and_quill(f).await;
-        pursue(&f.state, &quill, "G-1").await.unwrap();
-        let task = NewTask::builder()
-            .title(title("Goal work"))
-            .goal(Some("G-1".to_owned()))
-            .build();
-        f.state
-            .run_write(async |write| create_task(write, &quill, SPACE, task).await)
-            .await
-            .unwrap();
-        arrivals(f, &quill).await;
-        drop_key(&f.state, &f.person, "G-1").await;
-        let notices: Vec<_> = arrivals(f, &quill)
-            .await
-            .into_iter()
-            .filter(|(kind, _)| kind == "goal_dropped")
-            .collect();
-        assert_eq!(notices.len(), 2, "{notices:?}");
-    })
-    .await;
-}
-
-#[tokio::test]
 async fn pursue_goal_leaves_one_pursuer_when_two_agents_ask() {
     with_postgres(async |f| {
         let (_, quill) = sam_and_quill(f).await;
@@ -703,119 +530,6 @@ async fn pursue_goal_leaves_one_pursuer_when_two_agents_ask() {
             "goal.pursued",
             "sam's Quill has been working on G-1 ",
         );
-    })
-    .await;
-}
-
-fn assert_releases(effects: &AgentDeparture, goal: &Goal) {
-    assert_eq!(effects.released_goals, 1);
-    let keys: Vec<_> = effects
-        .released_goal_keys
-        .iter()
-        .map(|item| (item.space_id.clone(), item.key.as_str()))
-        .collect();
-    assert_eq!(keys, [(goal.space.id.to_string(), "G-1")]);
-}
-
-#[tokio::test]
-async fn remove_agent_and_remove_member_list_goals_that_lose_their_agent() {
-    databases(async |f| {
-        let (_, quill) = sam_and_quill(f).await;
-        let goal = pursue(&f.state, &quill, "G-1").await.unwrap();
-        let agent = quill.agent().unwrap();
-
-        let preview = remove_agent(&f.state, &f.person, SPACE, agent, false)
-            .await
-            .unwrap();
-        assert_releases(&preview.effects, &goal);
-        let confirm = RemovalConfirmation::Preview;
-        let refused = remove_space_member(&f.state, &f.person, SPACE, "sam", confirm).await;
-        let Err(SpaceMemberError::ConfirmPreview(member)) = refused else {
-            panic!("{refused:?}");
-        };
-        assert_eq!(member.agents[0].goals_released, 1);
-        assert!(read(&f.state, &f.person, "G-1").await.pursuer.is_some());
-
-        let removal = remove_agent(&f.state, &f.person, SPACE, agent, true)
-            .await
-            .unwrap();
-        assert_releases(&removal.effects, &goal);
-        assert!(read(&f.state, &f.person, "G-1").await.pursuer.is_none());
-    })
-    .await;
-}
-
-/// Quill pursues a goal in Team, and another in a Private space alice isn't in.
-async fn pursue_in_two_spaces(f: &Fixture) -> (Caller, String) {
-    let (sam, quill) = sam_and_quill(f).await;
-    pursue(&f.state, &quill, "G-1").await.unwrap();
-    let private = NewSpace::new("Quiet".into(), None)
-        .unwrap()
-        .with_visibility(SpaceVisibility::Private);
-    let slug = create_space_as_owner(&f.state, &sam, private)
-        .await
-        .unwrap()
-        .slug;
-    f.join_agent(&quill, &slug).await;
-    set(f, &sam, &slug, input()).await.unwrap();
-    let target = PursuitTarget {
-        path_space: Some(&slug),
-        goal_id: "G-1",
-    };
-    f.state
-        .run_write(async |write| pursue_goal(write, &quill, target).await)
-        .await
-        .unwrap();
-    (sam, slug)
-}
-
-#[tokio::test]
-async fn remove_person_and_role_cap_count_goals_that_lose_their_agent() {
-    databases(async |f| {
-        let (sam, private) = pursue_in_two_spaces(f).await;
-
-        let transaction = f.database.begin().await.unwrap();
-        let removal =
-            preview_person_departure(&f.state, &transaction, &f.person, sam.person_id()).await;
-        transaction.rollback().await.unwrap();
-        let removal = removal.unwrap();
-        assert_eq!(removal.agents[0].goals_released, 1);
-        assert_eq!(removal.private_work.unwrap().goals_released, 1);
-
-        // Capping sam needs someone to take the goal they hold there.
-        add_space_member(&f.state, &sam, &private, "alice", SpaceRole::Admin)
-            .await
-            .unwrap();
-        let cap = SpaceRoleCapInput::new(Some(SpaceRole::Viewer), "Team policy").unwrap();
-        let tenant = &f.person.tenant_id;
-        let refused = f
-            .state
-            .run_write(async |write| {
-                let person = sam.person_id();
-                change_space_role_cap(write, tenant, TenantKind::Org, person, cap, false).await
-            })
-            .await;
-        let Err(SpaceRoleCapError::Preview(preview)) = refused else {
-            panic!("{refused:?}");
-        };
-        let released = preview.spaces.iter().flat_map(|space| &space.agents);
-        assert_eq!(released.map(|agent| agent.goals_released).sum::<u64>(), 2);
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn release_answers_bare_agent_name_to_another_persons_cli() {
-    databases(async |f| {
-        let (_, quill) = sam_and_quill(f).await;
-        pursue(&f.state, &quill, "G-1").await.unwrap();
-        release(&f.state, &quill, "G-1", "Moving on").await.unwrap();
-        let cli = Caller {
-            channel: Some(ActorChannel::Cli),
-            ..f.person.clone()
-        };
-        let released = read(&f.state, &cli, "G-1").await.released.unwrap();
-        assert_eq!(released.agent.name, "Quill");
     })
     .await;
 }

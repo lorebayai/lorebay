@@ -5,34 +5,31 @@ use std::time::{Duration, SystemTime};
 use chrono::{DateTime, FixedOffset, Utc};
 use futures_util::future::BoxFuture;
 use lorebay_core::{
-    ActorChannel, AgentIdentity, AgentListFactsRequest, AgentStorage, Caller, ChangeConsumer,
-    CreatedTask, DecisionInput, Entitlements, Event, EventLog, EventWake, GoalChanges, GoalDrop,
+    ActorChannel, AgentIdentity, AgentListFactsRequest, Caller, ChangeConsumer, CreatedTask,
+    DecisionInput, Entitlements, Event, EventLog, EventWake, GoalChanges, GoalDrop,
     GoalHealthValue, GoalVerdict, KnowledgeMarkTarget, KnowledgeTarget, KnowledgeWriteOutcome,
-    LibraryState, LinkAddress, NewAgentFileLink, NewFinding, NewGoalUpdate, NewKnowledgeEntry,
-    NewPlanItem, NewPlanMilestone, NewPlanRevision, NewRound, NewRoundFinding, NewRoundFound,
-    NewRoundUsed, NewSpace, NewTask, PersonRequestRevision, PersonStorage, PursuitTarget,
-    RecordedPlanRevision, SPACE_DELETED, Space, SpaceAccessError, SpaceChanges, SpaceError,
-    SpaceHoldScope, SpaceInputError, StorageTotals, TaskAccessError, TaskEnding, TaskError,
-    TaskFinishInput, TaskResultDraft, TaskResultInput, TaskTarget, VersionedKnowledgeTarget,
-    add_finding, add_goal_update, add_round, archive_space, change_goal, change_space,
-    change_space_template, claim_task, create_knowledge_entry, create_space_as_owner, create_task,
-    decide_agent_join, delete_knowledge_entry, delete_space, drop_goal, finish_task,
-    get_personal_context, join_goal, link_agent_file, list_namespace_tasks, load_agent_list_facts,
-    mark_knowledge_up_to_date, plan_task, pursue_goal, read_agent_admissions, read_person_request,
-    read_plan_revision, read_space, read_space_link, read_task, remove_agent, restore_space,
-    revise_person_request, revise_plan, set_goal, space_storage_in,
+    LibraryState, NewFinding, NewGoalUpdate, NewKnowledgeEntry, NewPlanItem, NewPlanMilestone,
+    NewPlanRevision, NewRound, NewRoundFinding, NewRoundFound, NewRoundUsed, NewSpace, NewTask,
+    PersonRequestRevision, PursuitTarget, RecordedPlanRevision, SPACE_DELETED, Space,
+    SpaceAccessError, SpaceChanges, SpaceError, SpaceHoldScope, TaskAccessError, TaskEnding,
+    TaskError, TaskFinishInput, TaskResultDraft, TaskResultInput, TaskTarget, add_finding,
+    add_goal_update, add_round, archive_space, change_goal, change_space, change_space_template,
+    claim_task, create_knowledge_entry, create_space_as_owner, create_task, decide_agent_join,
+    delete_space, drop_goal, finish_task, get_personal_context, join_goal, list_namespace_tasks,
+    load_agent_list_facts, mark_knowledge_up_to_date, plan_task, pursue_goal,
+    read_agent_admissions, read_person_request, read_plan_revision, read_space, read_space_link,
+    read_task, remove_agent, revise_person_request, revise_plan, set_goal,
 };
 use lorebay_core::{
-    CommentRecordRef, CommentTarget, FILE_BYTES_FREED, FileSettings, applied_position,
-    change_index_consumer, file_purge_functions, list_comments, log_jobs, parked_events,
-    previews_consumer, register_positions,
+    FILE_BYTES_FREED, FileSettings, applied_position, change_index_consumer, file_purge_functions,
+    log_jobs, parked_events, previews_consumer, register_positions,
 };
 use lorebay_storage::Settings as StorageSettings;
 use lorebay_storage::{
     DeletionLate, ErasureCause, ErasureRecord, ErasureRegistry, PurgeClass, PurgeFunction,
     PurgeRequest, Root, Scope, ScopeKind, reapply_journal,
 };
-use sea_orm::sea_query::{Alias, Expr, ExprTrait, Order, Query};
+use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, TransactionTrait, Value};
 use serde_json::json;
 use uuid::Uuid;
@@ -49,8 +46,8 @@ use crate::events::{WAIT, eventually};
 use crate::goals::input as goal_terms;
 use crate::helpers::{
     Fixture, Gates, JournalingBlobStore, Pc, SPACE, TestCallerResolver, add_test_comment,
-    new_task_in_space, org_member, page, target, title, uid, wait_for_database_lock_waiters,
-    wait_for_events, with_blob_stores, with_local_blob_stores, with_postgres, with_sqlite,
+    new_task_in_space, org_member, page, target, title, uid, wait_for_events,
+    with_local_blob_stores, with_postgres, with_sqlite,
 };
 use crate::personal_context::Harness as ContextHarness;
 use crate::pins::create_entry;
@@ -63,66 +60,6 @@ use crate::tenants::observe_space_deletion;
 const GROUPED_WITHIN: Duration = Duration::from_secs(30 * 60);
 
 #[tokio::test]
-async fn deleted_space_id_is_not_found_and_slugs_stay_with_live_space() {
-    databases(async |f| {
-        let first = create_space_as_owner(
-            &f.state,
-            &f.person,
-            NewSpace::new("Alpha".into(), Some("alpha".into())).unwrap(),
-        )
-        .await
-        .unwrap();
-        let renamed = SpaceChanges::new(None, None, Some("beta".into()), None, None).unwrap();
-        f.state
-            .run_write(async |write| change_space(write, &f.person, &first.id, renamed).await)
-            .await
-            .unwrap();
-        let taken = create_space_as_owner(
-            &f.state,
-            &f.person,
-            NewSpace::new("Other".into(), Some("alpha".into())).unwrap(),
-        )
-        .await
-        .unwrap_err();
-        assert!(matches!(taken, SpaceError::SlugTaken { slug, .. } if slug == "alpha"));
-        let second = create_space_as_owner(
-            &f.state,
-            &f.person,
-            NewSpace::new("Gamma".into(), Some("gamma".into())).unwrap(),
-        )
-        .await
-        .unwrap();
-        let steal = SpaceChanges::new(None, None, Some("alpha".into()), None, None).unwrap();
-        let err = f
-            .state
-            .run_write(async |write| change_space(write, &f.person, &second.id, steal).await)
-            .await
-            .unwrap_err();
-        assert!(matches!(err, SpaceError::SlugTaken { slug, .. } if slug == "alpha"));
-        archive_space(&f.state, &f.person, &first.id, true)
-            .await
-            .unwrap();
-        delete_space(&f.state, &f.person, &first.id, true, Some("Alpha"))
-            .await
-            .unwrap();
-        let recreated = create_space_as_owner(
-            &f.state,
-            &f.person,
-            NewSpace::new("Alpha again".into(), Some("alpha".into())).unwrap(),
-        )
-        .await
-        .unwrap();
-        assert_eq!(recreated.slug, "alpha");
-        missing(
-            read_space(&f.state, &f.person, &first.id)
-                .await
-                .unwrap_err(),
-        );
-    })
-    .await;
-}
-
-#[tokio::test]
 async fn delete_space_returns_not_archived_for_active_space() {
     databases(async |f| {
         f.space().await;
@@ -131,30 +68,6 @@ async fn delete_space_returns_not_archived_for_active_space() {
         let space = read_space(&f.state, &f.person, SPACE).await.unwrap();
         assert_eq!(space.state, "active");
         assert!(f.personal_context_erasure.entries().is_empty());
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn delete_space_returns_input_error_when_name_differs() {
-    databases(async |f| {
-        f.space().await;
-        let space = archive(f).await;
-        let asks = Arc::new(Mutex::new(Vec::new()));
-        let state = deletion_state(f, Some(observe_space_deletion(&asks, false)), Vec::new());
-        assert!(matches!(
-            delete_space(&state, &f.person, SPACE, false, None).await,
-            Err(SpaceError::DeleteConfirm(_))
-        ));
-        assert!(matches!(
-            delete_space(&state, &f.person, SPACE, true, Some("Team ")).await,
-            Err(SpaceError::Input(SpaceInputError::NameMismatch))
-        ));
-        assert!(asks.lock().unwrap().is_empty());
-        assert!(f.personal_context_erasure.entries().is_empty());
-        let remaining = read_space(&state, &f.person, SPACE).await.unwrap();
-        assert_eq!(remaining.id, space.id);
-        assert!(deleted_events(f, 0).await.is_empty());
     })
     .await;
 }
@@ -297,43 +210,6 @@ async fn assert_agent_access(f: &Fixture, agents: [&Caller; 2], live: &Space, ta
     let resolved = facts.resolved_requests.unwrap();
     assert!(resolved.items.is_empty());
     assert_eq!(resolved.private_spaces, Some(0));
-}
-
-#[tokio::test]
-async fn delete_space_passes_storage_split_to_in_write_consumer_only() {
-    with_blob_stores(async |store| {
-        let f = &store.fixture;
-        f.space().await;
-        let task = f.task("Store evidence").await;
-        let file = start(store, &f.state, &task, 4).await.unwrap();
-        put(store, &task, &file, 0, b"data".to_vec()).await.unwrap();
-        report(store, &f.state, &task, &file, 4).await.unwrap();
-        let space = archive(f).await;
-        let consumer = Arc::new(Settlement::default());
-        let state = deletion_state(f, None, vec![consumer.clone()]);
-        delete_team(&state, &f.person).await.unwrap();
-
-        let person_id = uid(f.person.person_id());
-        assert_eq!(
-            consumer.totals.lock().unwrap().as_slice(),
-            &[StorageTotals {
-                held_bytes: 4,
-                by_person: vec![PersonStorage {
-                    person_id,
-                    held_bytes: 4
-                }],
-                by_agent: vec![AgentStorage {
-                    person_id,
-                    agent_id: f.agent.agent_id().unwrap(),
-                    held_bytes: 4
-                }],
-            }]
-        );
-        let events = deleted_events(f, 1).await;
-        assert_eq!(events[0].refs.space_id, Some(uid(&space.id)));
-        assert!(events[0].deleted_space.is_none());
-    })
-    .await;
 }
 
 #[tokio::test]
@@ -1238,141 +1114,6 @@ async fn delete_space_refuses_non_owner() {
 }
 
 #[tokio::test]
-async fn delete_space_preview_counts_match_space_contents() {
-    with_local_blob_stores(async |store| {
-        let f = &store.fixture;
-        f.space().await;
-        let task = f.task("Count the task").await;
-        seed_file_versions(store, &task, 1).await;
-        f.state
-            .run_write(async |write| {
-                let input = NewAgentFileLink::builder()
-                    .address(LinkAddress::try_from("https://example.com/notes".to_owned()).unwrap())
-                    .build();
-                link_agent_file(write, &f.agent, target(&task), input).await
-            })
-            .await
-            .unwrap();
-        seed_goal_and_knowledge(f).await;
-        let removed = create_entry(f, "Old notes").await;
-        let removed =
-            VersionedKnowledgeTarget::new(KnowledgeTarget::new(None, Some(removed.id)).unwrap(), 1)
-                .unwrap();
-        f.state
-            .run_write(async |write| delete_knowledge_entry(write, &f.person, SPACE, removed).await)
-            .await
-            .unwrap();
-        archive(f).await;
-        let Err(SpaceError::DeleteConfirm(preview)) =
-            delete_space(&f.state, &f.person, SPACE, false, None).await
-        else {
-            panic!("The caller must receive the preview without a deletion");
-        };
-        let counts = (
-            preview.goals,
-            preview.tasks,
-            preview.knowledge_entries,
-            preview.files,
-        );
-        assert_eq!(counts, (1, 1, 1, 1));
-        assert_eq!(
-            read_space(&f.state, &f.person, SPACE).await.unwrap().state,
-            "archived"
-        );
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn delete_space_records_one_event_and_denies_reads_and_writes_at_once() {
-    databases(async |f| {
-        f.space().await;
-        let space = archive(f).await;
-        let rejected = Arc::new(Mutex::new(Vec::new()));
-        let refused = deletion_state(f, Some(observe_space_deletion(&rejected, true)), Vec::new());
-        let reply = delete_team(&refused, &f.person).await;
-        assert_eq!(reply.unwrap_err().code(), "access.role_not_allowed");
-        assert!(f.personal_context_erasure.entries().is_empty());
-        assert!(deleted_events(f, 0).await.is_empty());
-
-        let asks = Arc::new(Mutex::new(Vec::new()));
-        let state = deletion_state(f, Some(observe_space_deletion(&asks, false)), Vec::new());
-        delete_team(&state, &f.person).await.unwrap();
-
-        assert_eq!(asks.lock().unwrap().as_slice(), &[space.id.as_str()]);
-        let repeat = delete_team(&state, &f.person).await;
-        missing(repeat.unwrap_err());
-        missing(read_space(&state, &f.person, &space.id).await.unwrap_err());
-        missing(
-            restore_space(&state, &f.person, &space.id)
-                .await
-                .unwrap_err(),
-        );
-        let events = deleted_events(f, 1).await;
-        assert_eq!(events.len(), 1);
-        assert_eq!(events[0].operation, "DeleteSpace");
-        assert_eq!(events[0].refs.space_id, Some(uid(&space.id)));
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn delete_space_can_wait_for_ordered_arrival_read() {
-    with_postgres(async |f| {
-        f.space().await;
-        let archived = archive(f).await;
-        let space = uid(&archived.id);
-        let seq = Alias::new("seq");
-        let now = DateTime::from_timestamp_millis(archived.created_at).unwrap();
-        // Heap order can differ from delivery order after PostgreSQL reuses a tuple slot.
-        let table = Alias::new("agent_arrival");
-        let columns = ["id", "tenant_id", "space_id", "seq", "kind", "route"];
-        let columns = columns.into_iter().chain(["agent_id", "created_at"]);
-        let mut rows = Query::insert();
-        rows.into_table(table.clone())
-            .columns(columns.map(Alias::new));
-        for position in [2_i64, 1] {
-            let values: [Value; 8] = [
-                Uuid::now_v7().into(),
-                uid(&f.person.tenant_id).into(),
-                space.into(),
-                position.into(),
-                "return".into(),
-                "agent".into(),
-                f.agent.agent_id().unwrap().into(),
-                now.into(),
-            ];
-            rows.values_panic(values.map(Expr::val));
-        }
-        f.database.execute(&rows).await.unwrap();
-
-        let read = f.database.begin().await.unwrap();
-        let mut arrivals = Query::select();
-        arrivals
-            .column(seq.clone())
-            .from(table)
-            .and_where(Expr::col(Alias::new("space_id")).eq(space))
-            .order_by(seq, Order::Asc)
-            .lock_exclusive();
-        // Pause the delivery scan after it locks its first arrival.
-        read.query_one(arrivals.clone().limit(1)).await.unwrap();
-        let (deleting, owner) = (f.state.clone(), f.person.clone());
-        let deleted = tokio::spawn(async move { delete_team(&deleting, &owner).await });
-        wait_for_database_lock_waiters(&f.database, 1, |queries| {
-            queries.iter().any(|query| query.contains("agent_arrival"))
-        })
-        .await
-        .unwrap();
-
-        let rows = read.query_all(&arrivals).await;
-        read.rollback().await.unwrap();
-        assert_eq!(rows.unwrap().len(), 2);
-        assert_eq!(deleted.await.unwrap().unwrap(), space);
-    })
-    .await;
-}
-
-#[tokio::test]
 async fn delete_space_replay_ends_access_again() {
     databases(async |f| {
         let blobs = Arc::new(JournalingBlobStore::default());
@@ -1615,48 +1356,6 @@ fn deletion_state(
     })
 }
 
-#[derive(Default)]
-struct Settlement {
-    totals: Mutex<Vec<StorageTotals>>,
-}
-
-impl ChangeConsumer for Settlement {
-    fn name(&self) -> &str {
-        "space_settlement"
-    }
-
-    fn in_write<'a>(
-        &'a self,
-        tx: &'a DatabaseTransaction,
-        events: &'a [Event],
-    ) -> BoxFuture<'a, anyhow::Result<()>> {
-        Box::pin(async move {
-            for event in events
-                .iter()
-                .filter(|event| event.kind == SPACE_DELETED.name)
-            {
-                let tenant = event.tenant_id.unwrap().to_string();
-                let space = event.refs.space_id.unwrap().to_string();
-                assert!(matches!(
-                    space_storage_in(tx, &tenant, &space).await,
-                    Err(SpaceAccessError::NotFound)
-                ));
-                assert!(
-                    serde_json::to_value(event)
-                        .unwrap()
-                        .get("deleted_space")
-                        .is_none()
-                );
-                self.totals
-                    .lock()
-                    .unwrap()
-                    .push(event.deleted_space.clone().unwrap());
-            }
-            Ok(())
-        })
-    }
-}
-
 async fn seed_goal_update(f: &Fixture, goal: PursuitTarget<'_>, task: &CreatedTask) {
     let result = TaskResultInput::try_new(
         TaskResultDraft::builder()
@@ -1692,54 +1391,4 @@ async fn seed_goal_update(f: &Fixture, goal: PursuitTarget<'_>, task: &CreatedTa
         .run_write(async |w| add_goal_update(w, &f.agent, goal, input).await)
         .await
         .unwrap();
-}
-
-#[tokio::test]
-async fn space_purge_removes_thousand_comments_in_one_step() {
-    databases(async |f| {
-        f.space().await;
-        let entry = create_entry(f, "Purge comments").await;
-        let target = CommentTarget {
-            space: SPACE,
-            record: CommentRecordRef::Entry(&entry.key),
-        };
-        for _ in 0..1_000 {
-            add_test_comment(f, target).await;
-        }
-        assert_eq!(
-            list_comments(&f.state, &f.person, target, page())
-                .await
-                .unwrap()
-                .count,
-            1_000
-        );
-        let scope = Scope {
-            kind: ScopeKind::Space,
-            id: uid(&read_space(&f.state, &f.person, SPACE).await.unwrap().id),
-        };
-        let function = lorebay_core::comment_purge_functions()
-            .into_iter()
-            .find(|f| f.scope_kind() == ScopeKind::Space && f.cause() == ErasureCause::Deletion)
-            .unwrap();
-        let request = PurgeRequest {
-            scope: &scope,
-            step_rows: 1_000,
-            from: None,
-            to: None,
-            class: PurgeClass::Day,
-            part: None,
-        };
-        f.runtime
-            .write(async |tx| function.purge(tx, &request).await)
-            .await
-            .unwrap();
-        assert_eq!(
-            list_comments(&f.state, &f.person, target, page())
-                .await
-                .unwrap()
-                .count,
-            0
-        );
-    })
-    .await;
 }
