@@ -387,6 +387,9 @@ pub async fn read_item_link(
             let entry = read_knowledge_entry_by_id(state, reader, id)
                 .await
                 .map_err(|error| link_read_error(error.code(), error.into()))?;
+            if reader.is_agent() && entry.removed.is_some() {
+                return Err(LinkReadError::NotFound);
+            }
             let kept = version.is_none_or(|requested| knowledge_version_kept(&entry, requested));
             let space = read_item_space(state, reader, space_id).await?;
             let link = short_link(settings, LinkKind::Knowledge, token);
@@ -1013,6 +1016,9 @@ async fn read_knowledge_or_miss(
     (token, version): (&str, Option<i64>),
 ) -> Result<ReadOutcome, LinkReadError> {
     let entry = match read_knowledge_entry_by_id(state, reader, id).await {
+        Ok(entry) if reader.is_agent() && entry.removed.is_some() => {
+            return Ok(ReadOutcome::NotFound);
+        }
         Ok(entry) => entry,
         Err(KnowledgeError::NotFound) | Err(KnowledgeError::Access(SpaceAccessError::NotFound)) => {
             return Ok(ReadOutcome::NotMember(space_id.to_owned()));

@@ -301,7 +301,9 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
             .filter(Column::AgentId.is_not_null())
             .filter(Column::State.is_in(["active", "pending"]));
         if return_needs_ok {
-            update = update.col_expr(Column::OwnRole, Expr::col(Column::Role));
+            update = update
+                .col_expr(Column::OwnRole, Expr::col(Column::Role))
+                .col_expr(Column::RemovedActorAt, Expr::value(stored_time(now)?));
         }
         update.exec(self.connection).await?;
         Ok(())

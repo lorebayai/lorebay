@@ -56,7 +56,12 @@ import { type DeadlineRecord } from "@lorebay/ui/deadlines";
 import { useMedia } from "@lorebay/ui/goal-live-road";
 import { Notice } from "@lorebay/ui/notice";
 import { type StateChipTone } from "@lorebay/ui/state-chip";
-import { agent, person, world } from "@lorebay/ui/story-data";
+import {
+  agent,
+  person,
+  storyAgentSpendInput,
+  world,
+} from "@lorebay/ui/story-data";
 import { Tile } from "@lorebay/ui/tile";
 
 import type { PageWidget } from "@lorebay/ui/widget-grid";
@@ -1234,12 +1239,6 @@ function OverviewStory({
   const deadlines = worldSpace
     ? overviewDeadlines(localGoals, spaceId)
     : crewDeadlines;
-  const spend = worldSpace
-    ? localGoals.reduce((total, goal) => total + (goal.spend ?? 0), 0)
-    : 235;
-  const budget = worldSpace
-    ? localGoals.reduce((total, goal) => total + (goal.budget ?? 0), 0)
-    : 350;
   const bodyData: Record<WidgetKey, OverviewBody> = {
     goals: {
       type: "goals",
@@ -1452,11 +1451,20 @@ function OverviewStory({
     },
     spend: {
       type: "spend",
-      space: title,
-      amount: fresh || !budget ? undefined : spend,
-      max: budget,
-      usedLabel: `$${String(spend)}`,
-      capLabel: `$${String(budget)}`,
+      data: {
+        days: storyAgentSpendInput.days,
+        records: fresh
+          ? []
+          : storyAgentSpendInput.records.filter(
+              (record) => record.spaceId === spaceId,
+            ),
+        seeAll: {
+          href: routePath("goals", {
+            namespace: world.org.slug,
+            space: spaceContext?.slug ?? spaceId,
+          }),
+        },
+      },
     },
   };
   const recordWidgets = Object.fromEntries(

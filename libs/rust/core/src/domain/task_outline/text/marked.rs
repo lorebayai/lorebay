@@ -1,7 +1,6 @@
 use std::mem::replace;
 
-/// Outline text as one reader sees it, counted and cut the same for every reader: each of the
-/// reader's own marks counts as its longer wording and is never split.
+/// Outline text as one reader sees it. Personal marks count as their longer form so they cannot move cuts.
 #[derive(Clone, Default)]
 pub(super) struct Marked {
     pieces: Vec<Piece>,

@@ -273,6 +273,7 @@ export type DecisionReview =
         complete: boolean;
         previousBody?: string;
         decidedBy?: string;
+        takenBackBy?: string;
         rejectReason?: string;
       })[];
       entries?: Readonly<

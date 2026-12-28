@@ -241,36 +241,39 @@ async fn assert_hold_refusal(response: Response) -> Result<()> {
     Ok(())
 }
 
+const HELD_TOOLS: &[(&str, &str)] = &[
+    ("join_space", "JoinSpace"),
+    ("change_task", "ChangeTask"),
+    ("add_finding", "AddFinding"),
+    ("add_round", "AddRound"),
+    ("add_spend_report", "AddSpendReport"),
+    ("add_goal_update", "AddGoalUpdate"),
+    ("revise_plan", "RevisePlan"),
+    ("approve_goal", "ApproveGoal"),
+    ("decline_goal", "DeclineGoal"),
+    ("propose_goal", "ProposeGoal"),
+    ("confirm_goal", "ConfirmGoal"),
+    ("join_goal", "JoinGoal"),
+    ("not_yet_goal", "NotYetGoal"),
+    ("pursue_goal", "PursueGoal"),
+    ("release_goal", "ReleaseGoal"),
+    ("bind_goal", "BindGoal"),
+    ("decline_knowledge", "RejectPersonRequest"),
+    ("not_me_request", "NotMeRequest"),
+    ("not_me_task", "NotMeTask"),
+    ("answer_request", "AnswerRequest"),
+    ("decline_request", "DeclineRequest"),
+    ("not_me_knowledge", "NotMeKnowledge"),
+    ("set_personal_context", "SetPersonalContext"),
+];
+
 async fn refused_mcp(
     server: &RunningServer,
     target: &Target,
     (joiner, own): (&crate::TokenHandle, &Value),
     ledger: &mut Ledger,
 ) -> Result<()> {
-    for (name, operation) in [
-        ("join_space", "JoinSpace"),
-        ("change_task", "ChangeTask"),
-        ("add_finding", "AddFinding"),
-        ("add_round", "AddRound"),
-        ("add_spend_report", "AddSpendReport"),
-        ("add_goal_update", "AddGoalUpdate"),
-        ("revise_plan", "RevisePlan"),
-        ("approve_goal", "ApproveGoal"),
-        ("decline_goal", "DeclineGoal"),
-        ("propose_goal", "ProposeGoal"),
-        ("confirm_goal", "ConfirmGoal"),
-        ("join_goal", "JoinGoal"),
-        ("not_yet_goal", "NotYetGoal"),
-        ("pursue_goal", "PursueGoal"),
-        ("release_goal", "ReleaseGoal"),
-        ("bind_goal", "BindGoal"),
-        ("decline_knowledge", "RejectPersonRequest"),
-        ("not_me_request", "NotMeRequest"),
-        ("answer_request", "AnswerRequest"),
-        ("decline_request", "DeclineRequest"),
-        ("not_me_knowledge", "NotMeKnowledge"),
-        ("set_personal_context", "SetPersonalContext"),
-    ] {
+    for &(name, operation) in HELD_TOOLS {
         let (token, args) = if name == "join_space" {
             (
                 joiner,

@@ -248,13 +248,21 @@
   border-block-start: var(--space-border) solid var(--color-outline-subtle);
 }
 
+/* Each stacked cell names its column, so the header is left to screen readers. */
+.tableScroll[data-review]:where(:not([data-header])) thead {
+  position: absolute;
+  clip-path: inset(50%);
+}
+
 .cellLabel {
   font-weight: 600;
 }
 
 @container (width > 480px) {
   .tableScroll[data-review="columns"] :is(table, thead, tbody, tr, th, td) {
+    position: revert;
     display: revert;
+    clip-path: revert;
   }
 
   .tableScroll[data-review="columns"] .cellLabel {

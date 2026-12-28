@@ -43,6 +43,7 @@
   margin: 0;
   font: var(--type-body-md);
   overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 
 .preview {

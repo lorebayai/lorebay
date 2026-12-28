@@ -82,3 +82,16 @@ Storybook: Delete your account · Held back by the server's rule.
 
 Phone stories: Delete your account on a phone · Delete your account sign-in on
 a phone · Held back by the server's rule on a phone.
+
+## Delete your account from the CLI
+
+The standalone step-up page uses the focused page frame outside the app shell.
+It shows the same counted losses, organization effects, server lines, Export my
+spaces link and typed confirmation as Delete your account. The confirmation
+requires a fresh sign-in and returns to this page before deletion finishes at
+Account deleted. A server refusal is shown in its own words, with no confirm
+action. Unknown, lapsed and other-account links show the generic not-found page.
+
+States: Preview · Typed mismatch · Held back by the server's rule · Fresh
+sign-in interrupted. Each state has a computer and phone story, in light and
+dark. On a phone the focused page fills the screen.

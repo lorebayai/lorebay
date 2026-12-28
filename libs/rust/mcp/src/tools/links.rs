@@ -424,7 +424,11 @@ async fn read_knowledge_target(
     path: &str,
 ) -> Result<KnowledgeEntry, KnowledgeError> {
     let target = KnowledgeTarget::from_reference(path.to_owned())?;
-    read_knowledge_entry(state, caller, space, target).await
+    let entry = read_knowledge_entry(state, caller, space, target).await?;
+    if caller.is_agent() && entry.removed.is_some() {
+        return Err(KnowledgeError::NotFound);
+    }
+    Ok(entry)
 }
 
 fn goal_err(error: GoalError) -> ToolError {

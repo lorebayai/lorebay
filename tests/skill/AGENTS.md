@@ -27,7 +27,11 @@ configuration, evidence and person's verdict.
   sign-in ends; after a server wipe, restore it through the external scripts.
 - The suite must never sign in to a model or read a credential file. People
   must sign in the homes to their models and authorize their agents before
-  a run. Starting state and checks must reuse the callers in `clients.py`.
+  a run. Before creating a space, check selected homes for the installed skill,
+  Lorebay tools, a tool-free model reply and connected agents needing no OK;
+  also check CLI people and script agents. The read-only `--preflight` runs
+  these checks alone. Starting state and checks must reuse the callers in
+  `clients.py`.
 - Each role's turns must continue one non-interactive harness session.
   Each session must keep a redacted transcript and record the installed
   `SKILL.md` path, checksum and evidence of loading; installation alone must
@@ -41,17 +45,22 @@ configuration, evidence and person's verdict.
   where the CLI exposes nothing, and print pass or fail per expectation.
   Transcript questions must cover behavior state alone cannot establish.
 - A failed scenario must rerun once with fresh state and the same turns.
-  Both attempts must remain as evidence. Success on the second attempt must
+  Both attempts must remain as evidence. Archive each attempt's space after
+  reading its checks, including failures and errors. Model sign-out or a usage
+  limit stops the run without retrying. Success on the second attempt must
   say "pass on rerun", never plain "pass". An interruption must stop the run.
 - A scenario that has run its step disconnecting a harness agent must not
   rerun: that attempt stands, and the agent must be authorized again first. Such
   scenarios must run after every other selected scenario.
 - A scenario passes only when all automated checks pass and the person
   confirms every question. Pending human answers must never count as a pass.
-- Run the suite at milestone acceptance, before each release and before a
-  pull request changing `skill/skills/lorebay/SKILL.md` lands. The suite task
-  must set `runInCI: false`; its syntax and scenario `check` task must run in
-  CI.
+- Run the whole suite at milestone acceptance and before each release. Before a
+  pull request changing `skill/skills/lorebay/SKILL.md` lands, run once the
+  scenarios that exercise its changed lines; a later push that leaves `SKILL.md`
+  unchanged keeps that result. A pull request's run is decided by its automated
+  checks; its person questions wait for the next milestone or release run. The
+  suite task must set `runInCI: false`; its syntax and scenario `check` task
+  must run in CI.
 - Newcomer installation using only `skill/README.md` must stay by hand,
   outside this suite.
 - Switching organizations in Codex must stay by hand, in one interactive chat,

@@ -1130,7 +1130,7 @@ async fn terms_relayer(
     let Some(relay) = crate::repository::RequestRelayRepository::builder()
         .connection(tx)
         .build()
-        .by_ids(&[id])
+        .by_ids(goal.tenant_id, &[id])
         .await?
         .into_iter()
         .next()

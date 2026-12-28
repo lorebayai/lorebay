@@ -7,9 +7,9 @@ use lorebay_core::{
     control_wait, decline_request_in_namespace, list_knowledge, list_request_reads, offer_task,
     present_person_request, question_words, read_knowledge_entry, read_knowledge_entry_by_id,
     read_person_request_after_withdrawal, read_person_request_by_id,
-    read_person_request_by_proposal_id, read_task_by_id, resent_approval_words,
-    revise_person_request_by_id, rule_words, submit_person_request_with_space,
-    withdraw_person_request,
+    read_person_request_by_proposal_id, read_person_request_in_namespace_with_space,
+    read_task_by_id, resent_approval_words, revise_person_request_by_id, rule_words,
+    submit_person_request_with_space, withdraw_person_request,
 };
 use lorebay_http::{WriteOutcome, WriteResult};
 use lorebay_messages::Message;
@@ -18,6 +18,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use super::{Arguments, ToolError, ToolName, page_response, target, value};
+use crate::catalog::OwnedCallTarget;
 use crate::idempotency::{Written, first_id, record_id, recorded, write_once};
 
 pub(super) async fn ask(
@@ -241,9 +242,15 @@ pub(super) async fn person_request(
     state: &LibraryState,
     caller: &Caller,
     arguments: &Arguments,
+    delivery_target: &mut Option<OwnedCallTarget>,
 ) -> Result<CallToolResult, ToolError> {
+    let request_ref = arguments.string("request_id")?;
     let (request, space) =
-        read_person_request_by_id(state, caller, &arguments.string("request_id")?).await?;
+        read_person_request_in_namespace_with_space(state, caller, &request_ref, true).await?;
+    *delivery_target = Some(OwnedCallTarget::Object(
+        TargetKind::Request,
+        request.details.id.clone(),
+    ));
     let mut request = match lorebay_core::present_person_request(state, caller, request).await? {
         lorebay_core::RequestRead::Full(request) => request,
         waiting => return Ok(CallToolResult::structured(value(waiting)?)),
@@ -294,6 +301,7 @@ pub(super) async fn revise(
             PersonRequestRevision {
                 proposal_id: proposal_id.clone(),
                 changes,
+                rationale: arguments.optional_string("rationale"),
             },
         )
         .await?;
@@ -306,21 +314,20 @@ pub(super) async fn revise(
             let say = rule_words(state.settings(), &request.person_request);
             request_result(with_say(value(request)?, say), Some(space))
         }
-        // No earlier revision is kept, so a repeat can't say whether the request was outdated.
+        // The write's record holds no outdated mark, so a repeat can't say whether the request was outdated.
         Written::Repeated(outcome) => {
             let id = first_id(&outcome)?;
             let (request, space) =
                 read_person_request_by_proposal_id(state, caller, &id.to_string()).await?;
-            let request = present_person_request(state, caller, request).await?;
-            let RequestRead::Full(request) = request else {
-                let mut body = value(request)?;
-                body["proposal_id"] = json!(id.to_string());
-                return Ok(CallToolResult::structured(body));
+            let (mut request, space) = match present_person_request(state, caller, request).await? {
+                RequestRead::Full(request) => (
+                    with_say(value(&request)?, rule_words(state.settings(), &request)),
+                    Some(space),
+                ),
+                notice => (value(notice)?, None),
             };
-            let say = rule_words(state.settings(), &request);
-            let mut request = value(request)?;
             request["proposal_id"] = json!(id.to_string());
-            request_result(with_say(request, say), Some(space))
+            request_result(request, space)
         }
     }
 }

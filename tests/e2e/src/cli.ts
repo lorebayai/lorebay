@@ -222,13 +222,24 @@ export function cliFor(setup: CliSetup): Cli {
         }, 30_000);
         void closed.then((code) => {
           clearTimeout(deadline);
-          if (!done) {
-            fail(
-              new Error(
-                `CLI exited ${String(code)} before opening a URL: ${stderr || stdout}`,
-              ),
-            );
-          }
+          if (done) return;
+          // A command can finish before the marker's next interval read.
+          return readFile(marker, "utf8")
+            .catch(() => undefined)
+            .then((captured) => {
+              if (done) return;
+              if (captured?.trim()) {
+                done = true;
+                clearInterval(timer);
+                resolve(captured.trim());
+              } else {
+                fail(
+                  new Error(
+                    `CLI exited ${String(code)} before opening a URL: ${stderr || stdout}`,
+                  ),
+                );
+              }
+            });
         }, fail);
       });
       return {

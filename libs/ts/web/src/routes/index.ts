@@ -215,7 +215,7 @@ const sharedRoutes = {
   step_up_link: {
     path: "/u/[token]",
     surface: "step_up",
-    built: false,
+    built: true,
     audience: "any",
     frame: "standalone",
     hints: [],

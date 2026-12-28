@@ -216,7 +216,7 @@ test("web/account/accounts: End the replaced session at a second step and keep i
   ).not.toBe(oldCookie.value);
 
   await page.context().addCookies([oldCookie]);
-  await page.goto(`${web}/sign-in`);
+  await page.goto(`${web}/sign-in?fresh=1`);
   await page
     .getByLabel("Email", { exact: true })
     .fill("second-step@example.com");

@@ -593,6 +593,11 @@ pub(crate) struct GoalSet {
 
 #[derive(Clone, Debug, Subcommand)]
 pub(crate) enum Command {
+    /// Delete your account through a fresh sign-in in the browser.
+    Account {
+        #[command(subcommand)]
+        command: AccountCommand,
+    },
     /// Manage your agents.
     Agent {
         #[command(subcommand)]
@@ -1324,6 +1329,12 @@ pub(crate) enum PersonRequestCommand {
         proposal_id: String,
         #[command(flatten)]
         changes: KnowledgeChanges,
+        #[arg(
+            long,
+            value_name = "TEXT",
+            help = "One-line reason for the revised proposal (agents only; a new value without one drops the earlier reason)"
+        )]
+        rationale: Option<String>,
     },
     /// List one page of a proposal's revisions, newest first, each in full.
     Revisions {
@@ -1701,6 +1712,12 @@ pub(crate) enum PersonCommand {
         #[arg(long, help = "Remove without asking")]
         yes: bool,
     },
+}
+
+#[derive(Clone, Debug, Subcommand)]
+pub(crate) enum AccountCommand {
+    /// Open the account deletion page in your browser.
+    Delete,
 }
 
 #[derive(Clone, Debug, Subcommand)]

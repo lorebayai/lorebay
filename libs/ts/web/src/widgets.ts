@@ -84,6 +84,7 @@ export const overviewSourceNames = [
   "feed",
   "pins",
   "returned",
+  "spend",
 ] as const;
 
 /** A read that fills Overview widgets; each is made at most once per page. */
@@ -134,6 +135,12 @@ export const overviewWidgets: Readonly<
     parentSurface: "figures",
     sources: ["returned"],
     sizes: everySize,
+  },
+  agent_spend: {
+    view: "spend",
+    surface: "figures",
+    sources: ["spend"],
+    sizes: ["s", "m"],
   },
   since_you_looked: {
     view: "changes",
