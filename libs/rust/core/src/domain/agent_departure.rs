@@ -103,6 +103,17 @@ impl AgentDeparture {
         .into()
     }
 
+    pub(crate) fn org_removal_metadata(&self) -> BTreeMap<String, Value> {
+        let mut metadata = self.removal_metadata();
+        if !self.removal_task_keys.is_empty() {
+            metadata.insert(
+                "canceled_task_spaces".into(),
+                serde_json::json!(self.removal_task_keys),
+            );
+        }
+        metadata
+    }
+
     fn counted(mut self) -> Self {
         self.removal_task_keys.sort();
         self.canceled_task_keys.sort();
@@ -932,6 +943,7 @@ async fn end_sponsored(
     let Some(agent) = rows.members.iter().find_map(|row| row.agent_id) else {
         return Ok(rows.counts());
     };
+    let actor = write.caller().map(|caller| caller.person_id.as_str());
     let input = AgentDepartureInput {
         agent_id: agent.to_string(),
         space_id: scope.0.map(|id| id.to_string()),
@@ -940,11 +952,11 @@ async fn end_sponsored(
             write.transaction(),
             tenant,
             person,
-            (scope.0, cause),
+            (actor, scope.0, cause),
             write.state().settings().core.texts.reason,
         )
         .await?,
-        actor_id: write.caller().map(|caller| caller.person_id.clone()),
+        actor_id: actor.map(ToOwned::to_owned),
         now: super::time::now_millis()?,
         membership: scope.1,
     };
@@ -1134,32 +1146,121 @@ async fn locked_sponsored_rows(
     Ok(rows)
 }
 
+fn member_departure_reason(
+    (name, place, actor): (&str, &str, Option<&str>),
+    left: bool,
+    limit: usize,
+) -> StoredReason {
+    if left {
+        let rule = " left ";
+        let rest = limit.saturating_sub(rule.len());
+        let place = bounded_reason_name(place, rest / 2);
+        let name = bounded_reason_name(name, rest.saturating_sub(place.chars().count()));
+        return StoredReason::coded(
+            "work_end.member_left",
+            message!(
+                messages,
+                "work-end-member-left",
+                name = MessageValue::Text(name),
+                place = MessageValue::Text(place)
+            ),
+        );
+    }
+    let Some(actor) = actor else {
+        let rule = " was removed from ";
+        let rest = limit.saturating_sub(rule.len());
+        let place = bounded_reason_name(place, rest / 2);
+        let name = bounded_reason_name(name, rest.saturating_sub(place.chars().count()));
+        return StoredReason::coded(
+            "work_end.member_removed",
+            message!(
+                messages,
+                "work-end-member-removed",
+                name = MessageValue::Text(name),
+                place = MessageValue::Text(place)
+            ),
+        );
+    };
+    let rule = " was removed from  by ";
+    let rest = limit.saturating_sub(rule.len());
+    let share = rest / 3;
+    let place = bounded_reason_name(place, share);
+    let actor = bounded_reason_name(actor, share);
+    let used = place.chars().count() + actor.chars().count();
+    let name = bounded_reason_name(name, rest.saturating_sub(used));
+    StoredReason::coded(
+        "work_end.member_removed_by",
+        message!(
+            messages,
+            "work-end-member-removed-by",
+            name = MessageValue::Text(name),
+            place = MessageValue::Text(place),
+            actor = MessageValue::Text(actor)
+        ),
+    )
+}
+
+async fn departure_place(
+    transaction: &DatabaseTransaction,
+    tenant: &str,
+    space: Option<Uuid>,
+) -> Result<String, AgentMembershipError> {
+    if space.is_some() {
+        return SpaceRepository::builder()
+            .connection(transaction)
+            .build()
+            .in_tenant(tenant)
+            .await?
+            .into_iter()
+            .find(|row| Some(row.id) == space)
+            .map(|row| row.name)
+            .ok_or(AgentMembershipError::NotFound);
+    }
+    let found = crate::tenants_by_id(transaction, &[tenant.to_owned()])
+        .await
+        .map_err(anyhow::Error::from)?
+        .remove(tenant)
+        .ok_or(AgentMembershipError::NotFound)?;
+    Ok(found.name)
+}
+
 async fn sponsored_work_reason(
     transaction: &DatabaseTransaction,
     tenant: &str,
     person: &str,
-    (space, cause): (Option<Uuid>, &str),
+    (actor, space, cause): (Option<&str>, Option<Uuid>, &str),
     limit: usize,
 ) -> Result<StoredReason, AgentMembershipError> {
-    if cause != "sponsor_role_changed" {
+    let known = matches!(
+        cause,
+        "sponsor_role_changed"
+            | "sponsor_left"
+            | "sponsor_removed"
+            | "person_left"
+            | "person_removed"
+    );
+    if !known {
         return Ok(agent_work_reason("Lorebay", None, limit));
     }
-    let subject = PersonRepository::builder()
-        .connection(transaction)
-        .build()
+    let people = PersonRepository::builder().connection(transaction).build();
+    let subject = people
         .by_id(tenant, person)
         .await?
         .ok_or(AgentMembershipError::NotFound)?;
-    let name = SpaceRepository::builder()
-        .connection(transaction)
-        .build()
-        .in_tenant(tenant)
-        .await?
-        .into_iter()
-        .find(|row| Some(row.id) == space)
-        .ok_or(AgentMembershipError::NotFound)?
-        .name;
-    Ok(agent_work_reason(&subject.name, Some(&name), limit))
+    let place = departure_place(transaction, tenant, space).await?;
+    if cause == "sponsor_role_changed" {
+        return Ok(agent_work_reason(&subject.name, Some(&place), limit));
+    }
+    let left = matches!(cause, "sponsor_left" | "person_left");
+    let actor = match actor.filter(|_| !left) {
+        Some(id) => people.by_id(tenant, id).await?.map(|row| row.name),
+        None => None,
+    };
+    Ok(member_departure_reason(
+        (&subject.name, &place, actor.as_deref()),
+        left,
+        limit,
+    ))
 }
 
 /// Reads complete scoped effects in an existing transaction without changing work.

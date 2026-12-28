@@ -469,6 +469,10 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
     ),
     (
         "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/not-me",
+    ),
+    (
+        "POST",
         "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/cancel",
     ),
     (

@@ -147,3 +147,22 @@ async fn assert_readback(server: &Server, person: &Value, updated: &Value) {
         expected
     );
 }
+
+#[tokio::test]
+async fn task_tools_tell_agent_to_replace_task_key_with_id() {
+    let (server, _, agent) = tasks::setup().await;
+    for (tool, input) in [
+        ("get_task", json!({"task_id":"T-1"})),
+        ("finish_task", json!({"task_id":"T-1", "state":"done"})),
+        ("accept_task", json!({"task_id":"T-1", "version":1})),
+    ] {
+        let refusal = call_error(&server, &agent, tool, input).await;
+        assert_eq!(refusal["errors"][0]["field"], "task_id");
+        let detail = refusal["errors"][0]["detail"].as_str().unwrap();
+        assert!(
+            detail.contains("task_id") && detail.contains("list_tasks"),
+            "{detail}"
+        );
+    }
+    server.stop().await;
+}

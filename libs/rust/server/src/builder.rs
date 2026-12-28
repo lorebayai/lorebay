@@ -1375,10 +1375,16 @@ fn decision_pages(serves_pages: bool, released: &Released) -> DecisionPages {
         .build()
 }
 
-/// Names the Server admins, who add a departed person back.
+/// Names who adds a departed person back: the Server admins, or the org's where none is listed.
 fn default_server_words(config: &ServerConfig) -> ServerWords {
+    if config.server_admins.is_empty() {
+        return ServerWords::default().entry(ServerWordPlace::DepartedSponsorBringBack, |input| {
+            let (org, person) = (&input.tenant, &input.sponsor);
+            Some(format!("an admin of {org} can add {person} back."))
+        });
+    }
     // Only a users file's admins are named; elsewhere Core's words say "a Server admin".
-    if config.users_file.is_none() || config.server_admins.is_empty() {
+    if config.users_file.is_none() {
         return ServerWords::default();
     }
     let names: Vec<_> = config
