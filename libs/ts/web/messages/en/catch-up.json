@@ -262,6 +262,7 @@
     "kindReview": "Review",
     "kindGoalDecision": "Goal decision",
     "focusUnavailable": "This record is unavailable.",
+    "requestClosed": "This request is no longer open.",
     "writeUnavailable": "{brand} couldn’t get the result of this change.",
     "saveFailed": "{brand} couldn’t save this change.",
     "yourDecision": "Your decision",
