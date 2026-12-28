@@ -29,6 +29,27 @@ pub(super) fn due_date(date: Date, cadence: &str, due_day: i32) -> anyhow::Resul
     })
 }
 
+pub(super) fn next_due_at(
+    last: &space_goal_period::Model,
+    cadence: &str,
+    owner_zone: TimeZone,
+) -> Result<DateTime<chrono::FixedOffset>, GoalError> {
+    let date = Timestamp::from_millisecond(last.due_at.timestamp_millis())
+        .map_err(anyhow::Error::from)?
+        .to_zoned_datetime(TimeZone::get(&last.zone).map_err(anyhow::Error::from)?)
+        .date();
+    let due = due_date(date, cadence, last.due_day)?;
+    let at = due
+        .to_zoned_datetime(owner_zone)
+        .and_then(|d| d.end_of_day())
+        .map_err(anyhow::Error::from)?;
+    Ok(
+        DateTime::from_timestamp_millis(at.timestamp().as_millisecond())
+            .ok_or_else(|| anyhow::anyhow!("Goal due time outside stored range"))?
+            .fixed_offset(),
+    )
+}
+
 pub(super) async fn owner_zone(
     write: &Write<'_>,
     row: &space_goal::Model,

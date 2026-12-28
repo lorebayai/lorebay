@@ -1,5 +1,5 @@
-use chrono::{DateTime, FixedOffset, Utc};
-use jiff::{Timestamp, tz::TimeZone};
+use chrono::{DateTime, FixedOffset};
+use jiff::tz::TimeZone;
 use typed_builder::TypedBuilder;
 
 use super::{GoalError, periods};
@@ -79,22 +79,15 @@ fn next_period(
     terms: &space_goal_terms::Model,
     owner_zone: &str,
 ) -> Result<space_goal_period::Model, GoalError> {
-    let date = Timestamp::from_millisecond(last.due_at.timestamp_millis())
-        .map_err(anyhow::Error::from)?
-        .to_zoned_datetime(TimeZone::get(&last.zone).map_err(anyhow::Error::from)?)
-        .date();
-    let due = periods::due_date(date, &terms.cadence, last.due_day)?;
-    let at = due
-        .to_zoned_datetime(TimeZone::get(owner_zone).map_err(anyhow::Error::from)?)
-        .and_then(|d| d.end_of_day())
-        .map_err(anyhow::Error::from)?;
     let mut next = last.clone();
     next.id = uuid::Uuid::nil();
     next.number += 1;
     next.starts_at = last.due_at + chrono::Duration::milliseconds(1);
-    next.due_at = DateTime::<Utc>::from_timestamp_millis(at.timestamp().as_millisecond())
-        .ok_or_else(|| anyhow::anyhow!("Goal chapter due time outside stored range"))?
-        .fixed_offset();
+    next.due_at = periods::next_due_at(
+        last,
+        &terms.cadence,
+        TimeZone::get(owner_zone).map_err(anyhow::Error::from)?,
+    )?;
     next.zone = owner_zone.into();
     next.outcome = None;
     next.ended_at = None;

@@ -127,12 +127,6 @@ impl UpdateReads {
             return Ok(None);
         };
         let terms = self.terms.get(&row.id).ok_or(GoalError::NotFound)?;
-        let zone = TimeZone::get(&last.zone).map_err(anyhow::Error::from)?;
-        let date = Timestamp::from_millisecond(last.due_at.timestamp_millis())
-            .map_err(anyhow::Error::from)?
-            .to_zoned_datetime(zone.clone())
-            .date();
-        let due = periods::due_date(date, &terms.cadence, last.due_day)?;
         let next_zone = self
             .zones
             .get(&row.owner_person_id)
@@ -140,14 +134,7 @@ impl UpdateReads {
             .transpose()
             .map_err(anyhow::Error::from)?
             .unwrap_or(TimeZone::UTC);
-        let at = due
-            .to_zoned_datetime(next_zone)
-            .and_then(|d| d.end_of_day())
-            .map_err(anyhow::Error::from)?;
-        Ok(
-            DateTime::from_timestamp_millis(at.timestamp().as_millisecond())
-                .map(|at| at.fixed_offset()),
-        )
+        Ok(Some(periods::next_due_at(last, &terms.cadence, next_zone)?))
     }
 
     pub(super) fn health(
