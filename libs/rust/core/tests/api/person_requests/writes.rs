@@ -1535,17 +1535,25 @@ async fn preview_owners(fixture: &Fixture) -> anyhow::Result<()> {
     state
         .run_write(async |write| remove_person(write, &bob.tenant_id, &bob.person_id).await)
         .await?;
+    assert_departure_roles(
+        fixture,
+        &[
+            (carol.person_id(), &open.id, SpaceRole::Owner),
+            (carol.person_id(), &closed.id, SpaceRole::Owner),
+            (dave.person_id(), &open.id, SpaceRole::Admin),
+            (viewer_id, &private.id, SpaceRole::Owner),
+        ],
+    )
+    .await
+}
+
+async fn assert_departure_roles(
+    fixture: &Fixture,
+    expected: &[(&str, &str, SpaceRole)],
+) -> anyhow::Result<()> {
     let tx = fixture.database.begin().await?;
-    for (person, space, role) in [
-        (&carol, &open, SpaceRole::Owner),
-        (&carol, &closed, SpaceRole::Owner),
-        (&dave, &open, SpaceRole::Admin),
-        (viewer, &private, SpaceRole::Owner),
-    ] {
-        assert_eq!(
-            read_role(&tx, &person.person_id, &space.id).await?,
-            Some(role)
-        );
+    for &(person, space, role) in expected {
+        assert_eq!(read_role(&tx, person, space).await?, Some(role));
     }
     tx.commit().await?;
     Ok(())
