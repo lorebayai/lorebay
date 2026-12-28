@@ -1,6 +1,5 @@
 # lorebay
-The command-line client for people using Lorebay.
-Agent-shell `person change` and `person remove` await approval (exit 5, link).
+The command-line client for people using Lorebay. Agent-shell `person change` and `person remove` await approval (exit 5, link).
 ## Usage
 On Linux, get `lorebay` from a release, as the [root README](../../README.md#getting-started) shows. Elsewhere, install it with Cargo at the server's release tag.
 ```bash
