@@ -55,7 +55,7 @@ pub(super) async fn request(
 pub(super) async fn knowledge(
     store: &Store,
     (supplied, entry): (Option<String>, String),
-    version: i64,
+    (version, mark): (Option<i64>, Option<String>),
     (yes, mode): (bool, OutputMode),
 ) -> Result<Outcome> {
     if let Some(agent) = &store.agent {
@@ -67,17 +67,49 @@ pub(super) async fn knowledge(
     if let Some(bound) = WriteKey::saved_target(&session.store, &session.sign_in).await? {
         return deliver(&session, bound).await;
     }
-    let choice = named_approval(space, &entry, version).await?;
+    let choice = named_knowledge(space, &entry, (version, mark)).await?;
     agreed(&session, choice, (yes, mode)).await
 }
 
-async fn named_approval(space: Space, entry: &str, version: i64) -> Result<Choice> {
+async fn named_knowledge(
+    space: Space,
+    entry: &str,
+    (version, mark): (Option<i64>, Option<String>),
+) -> Result<Choice> {
     let path = space.knowledge_path(entry, None)?;
     let current = Http::new()?
         .authorized(&space.session, Method::GET, &path, None)
         .await?;
     let key = required_text(&current, "key")?;
-    approval(space, &current, (&current["id"], key), version)
+    match (version, mark) {
+        (Some(version), None) => approval(space, &current, (&current["id"], key), version),
+        (None, Some(mark)) => knowledge_mark(space, &current, (&current["id"], key), mark),
+        _ => Err(invalid_response()),
+    }
+}
+
+fn knowledge_mark(
+    space: Space,
+    current: &Value,
+    (id, key): (&Value, &str),
+    mark: String,
+) -> Result<Choice> {
+    let id = id
+        .as_str()
+        .and_then(|id| Uuid::parse_str(id).ok())
+        .ok_or_else(invalid_response)?;
+    let path = by_id(space, current)?.knowledge_path(&id.to_string(), Some(NOT_ME))?;
+    let target = WriteTarget::builder()
+        .id(id)
+        .mark(Some(mark))
+        .path(Some(path))
+        .label(Some(key.to_owned()))
+        .build();
+    Ok(Choice::builder()
+        .target(target)
+        .named(format!("the mark on {key}"))
+        .confirmation(Confirmation::Preview)
+        .build())
 }
 
 /// The decision the request's read offers, or the one `--decision` names.
@@ -217,8 +249,8 @@ async fn agreed(
             answered => return Ok(receipt(answered?, &target)),
         };
         confirm_list(preview.clone(), (mode, yes), "", ("Take back", &named))?;
-        // A Knowledge approval is confirmed without its preview.
-        if target.version.is_none() {
+        // A Knowledge approval or mark is confirmed without its preview.
+        if target.version.is_none() && target.mark.is_none() {
             target.preview = Some(serde_json::from_value(preview).map_err(|_| invalid_response())?);
         }
     }
@@ -232,12 +264,13 @@ async fn send(
     confirmed: bool,
 ) -> Result<Value> {
     let path = target.path.as_deref().ok_or_else(invalid_response)?;
-    let input = match (target.version, &target.preview) {
-        (Some(version), _) => json!({"version": version, "confirm": confirmed}),
-        (None, Some(preview)) => {
+    let input = match (target.version, &target.mark, &target.preview) {
+        (Some(version), _, _) => json!({"version": version, "confirm": confirmed}),
+        (None, Some(mark), _) => json!({"mark": mark, "confirm": confirmed}),
+        (None, None, Some(preview)) => {
             json!({"decision": target.id, "confirm": true, "preview": preview})
         }
-        (None, None) => json!({"decision": target.id}),
+        (None, None, None) => json!({"decision": target.id}),
     };
     let http = Http::new()?;
     match write {
@@ -259,6 +292,7 @@ async fn deliver(session: &Session, target: WriteTarget) -> Result<Outcome> {
     if bound.id != target.id
         || bound.path != target.path
         || bound.version != target.version
+        || bound.mark != target.mark
         || bound.preview != target.preview
     {
         return Err(bound_elsewhere());
@@ -289,6 +323,8 @@ fn receipt(body: Value, target: &WriteTarget) -> Outcome {
             lines.extend(standing(request));
         }
         lines
+    } else if target.mark.is_some() {
+        vec![format!("The mark on {label} was taken back.")]
     } else {
         let mut lines = vec![format!("{label} was taken back.")];
         lines.extend(standing(&body));

@@ -21,6 +21,7 @@ pub const DECISIONS_ANSWERED_TYPE_KEY: &str = "decisions.answered";
 const REQUEST_ID: &str = "not_me_request_id";
 const DECISION_ID: &str = "not_me_decision_id";
 const ENTRY_ID: &str = "not_me_entry_id";
+const MARK_ID: &str = "not_me_mark_id";
 const VERSION: &str = "not_me_version";
 
 pub(super) fn types() -> [NotificationType; 2] {
@@ -42,6 +43,9 @@ pub(super) fn types() -> [NotificationType; 2] {
 }
 
 pub(crate) fn decision_target(fields: &Fields) -> Option<DecisionTarget> {
+    if let Some(mark_id) = fields.uuid(MARK_ID) {
+        return Some(DecisionTarget::KnowledgeMark { mark_id });
+    }
     if let Some(entry_id) = fields.uuid(ENTRY_ID) {
         return Some(DecisionTarget::Knowledge {
             entry_id,
@@ -67,6 +71,7 @@ impl TypeHandler for Recorded {
                     | "task.returned"
                     | "knowledge.approved"
                     | "knowledge.declined"
+                    | "knowledge.marked_up_to_date"
             )
         {
             return None;
@@ -94,6 +99,9 @@ impl TypeHandler for Recorded {
         if event.kind == "knowledge.approved" {
             fields.insert(ENTRY_ID.into(), json!(record.id));
             fields.insert(VERSION.into(), json!(event.refs.version?));
+        } else if event.kind == "knowledge.marked_up_to_date" {
+            fields.insert(ENTRY_ID.into(), json!(record.id));
+            fields.insert(MARK_ID.into(), event.metadata.get("decision")?.clone());
         } else {
             let request = if event.kind == "request.resolved" {
                 Some(json!(record.id))

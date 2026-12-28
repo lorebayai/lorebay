@@ -1232,6 +1232,7 @@ async fn seed_goal_and_knowledge(f: &Fixture) {
                         KnowledgeTarget::new(None, Some(written.entry.id)).unwrap(),
                         1,
                     )],
+                    None,
                 )
                 .await
             })

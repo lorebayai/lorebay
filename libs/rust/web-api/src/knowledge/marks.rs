@@ -64,6 +64,9 @@ pub(crate) struct UpToDateRequest {
     #[serde(default)]
     #[builder(default = Vec::new())]
     entries: Vec<UpToDateExtraEntry>,
+    #[serde(default)]
+    #[builder(default = None)]
+    quote: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, ToSchema)]
@@ -289,7 +292,7 @@ async fn replay_review_date<S: WebApiState>(
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; session.ended; cli_sign_in.ended; agent_sign_in.ended", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 403, description = "caller.person_only; access.role_not_allowed; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "access.role_not_allowed; request.relay_not_allowed; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 409, description = "knowledge.version_changed; space.archived; space.held", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
@@ -314,6 +317,10 @@ pub(crate) async fn up_to_date<S: WebApiState>(
     }
     let (ids, digest_items) =
         mark_key_binding(&space, &raw_refs, &resolved_ids, &items, key.is_some())?;
+    let digest = BoundMarkBatch {
+        quote: body.quote.as_deref(),
+        items: digest_items,
+    };
     let keyed = keyed_write(
         &caller,
         key,
@@ -322,8 +329,9 @@ pub(crate) async fn up_to_date<S: WebApiState>(
             "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/up-to-date",
             ids,
         ),
-        Some(&digest_items),
+        Some(&digest),
     )?;
+    let quote = body.quote;
     let call = WriteCall {
         caller: &caller,
         keyed: keyed.as_ref(),
@@ -331,7 +339,7 @@ pub(crate) async fn up_to_date<S: WebApiState>(
         target: CallTarget::Space(&space),
     };
     let written = write_once(state.library(), call, async |write| {
-        let result = mark_knowledge_up_to_date(write, &caller, &space, items).await?;
+        let result = mark_knowledge_up_to_date(write, &caller, &space, items, quote).await?;
         let outcome = RecordedOutcome::builder()
             .status(200_u16)
             .result_ids(vec![result.run_id])
@@ -356,6 +364,12 @@ pub(crate) async fn up_to_date<S: WebApiState>(
         caller.tenant_id.clone(),
         result,
     )?))
+}
+
+#[derive(Serialize)]
+struct BoundMarkBatch<'a> {
+    quote: Option<&'a str>,
+    items: Vec<BoundMarkItem>,
 }
 
 #[derive(Serialize)]

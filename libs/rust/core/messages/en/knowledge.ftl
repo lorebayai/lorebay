@@ -52,6 +52,14 @@ knowledge-invalid-mark-batch = Send between 1 and { $limit } entries to mark up 
 knowledge-invalid-mark-version-conflict = Each entry in one request may only carry one version.
 knowledge-invalid-review-date = Provide a calendar date as YYYY-MM-DD, or null to clear it.
 knowledge-mark-up-to-date-not-allowed = You need write access to mark Knowledge entries up to date.
+knowledge-mark-self-relay = { $name } isn't marked up to date yet. { $agent } wrote its version in force, so { $person } marks it up to date themselves or through another of their agents.
+knowledge-take-back-mark = Takes the mark off { $name }.
+knowledge-take-back-mark-raises-review-date = Raises Review date passed again.
+knowledge-take-back-mark-raises-changed = Raises Changed since marked up to date again.
+knowledge-take-back-mark-raises-change-waiting = Raises Change waiting again.
+knowledge-take-back-mark-raises-broken-link = Raises Broken link again.
+knowledge-take-back-mark-raises-orphaned = Raises Orphaned again.
+knowledge-take-back-mark-raises-unused = Raises Unused again.
 
 core-access-role-not-allowed-personal-context-viewer = Viewer in { $space } · set by { $space }. You can only read Personal context.
 core-not-found-generic-personal-context-proposal = This private proposal doesn't exist or you don't have access.

@@ -345,6 +345,10 @@ fn not_me_command(
             "lorebay knowledge not-me {} --version {version} --space {address}",
             not_me.entry.as_ref()?.key
         ),
+        DecisionTarget::KnowledgeMark { mark_id } => format!(
+            "lorebay knowledge not-me {} --mark {mark_id} --space {address}",
+            not_me.entry.as_ref()?.key
+        ),
         DecisionTarget::Request { decision_id, .. } => format!(
             "lorebay request not-me {} --decision {decision_id} --space {address}",
             not_me.request.as_ref()?.key

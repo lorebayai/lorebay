@@ -1,9 +1,11 @@
+use sea_orm::sea_query::{Expr, ExprTrait, Query};
 use sea_orm::{ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QueryOrder};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use crate::entity::space_knowledge_mark as mark;
 use crate::entity::space_knowledge_mark_outcome as outcome;
+use crate::entity::space_request_relay as relay;
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -27,12 +29,22 @@ impl<C: ConnectionTrait> KnowledgeMarkRepository<'_, C> {
         tenant_id: Uuid,
         entry_ids: &[Uuid],
     ) -> Result<Vec<mark::Model>, DbErr> {
+        let voided = Query::select()
+            .expr(Expr::val(1))
+            .from(relay::Entity)
+            .and_where(
+                Expr::col((relay::Entity, relay::Column::Id))
+                    .equals((mark::Entity, mark::Column::Id)),
+            )
+            .and_where(Expr::col((relay::Entity, relay::Column::VoidedAt)).is_not_null())
+            .to_owned();
         let mut rows = Vec::new();
         for chunk in super::unique_uuids(entry_ids).chunks(super::RESULT_BATCH) {
             rows.extend(
                 mark::Entity::find()
                     .filter(mark::Column::TenantId.eq(tenant_id))
                     .filter(mark::Column::KnowledgeId.is_in(chunk.iter().copied()))
+                    .filter(Expr::exists(voided.clone()).not())
                     .order_by_asc(mark::Column::CreatedAt)
                     .order_by_asc(mark::Column::Id)
                     .all(self.connection)

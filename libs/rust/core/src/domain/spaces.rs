@@ -2215,11 +2215,11 @@ fn repeat_roles(
         | OkAgent
         | RollBackKnowledgeEntry
         | RuleKnowledge
-        | RemoveFile
-        | UpToDateKnowledge => {
+        | RemoveFile => {
             caller.person()?;
             Ok(RepeatAccess::Roles(WRITE_ROLES))
         }
+        UpToDateKnowledge => Ok(RepeatAccess::Roles(WRITE_ROLES)),
         CompleteAgentFile | RegisterAgentFile if !caller.is_agent() => {
             Ok(RepeatAccess::Roles(WRITE_ROLES))
         }

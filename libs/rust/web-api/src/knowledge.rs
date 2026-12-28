@@ -6,16 +6,17 @@ use axum::routing::{any, get};
 use axum::{Json, Router};
 use lorebay_core::{
     CallOperation, Caller, CallerError, KnowledgeChanges, KnowledgeEntry, KnowledgeEntryState,
-    KnowledgeEntryWrite, KnowledgeError, KnowledgeFilters, KnowledgeListItem, KnowledgeMarkSummary,
-    KnowledgeProposalVendor, KnowledgeProvenance, KnowledgePutBack, KnowledgePutBackChange,
-    KnowledgeRemoval, KnowledgeTarget, KnowledgeVersion, KnowledgeVersionKind,
-    KnowledgeWriteOutcome, KnowledgeWriter, KnowledgeWriterAgent, LibraryState, NewKnowledgeEntry,
-    PersonRequestPerson, SubmittedPersonRequest, VersionedKnowledgeTarget, change_knowledge_entry,
-    create_knowledge_entry, delete_knowledge_entry, entry_comment_address, list_knowledge,
-    list_knowledge_versions, move_knowledge_entry, read_knowledge_entry,
-    read_knowledge_entry_plain_by_id, read_knowledge_version, read_space,
-    read_submitted_person_requests, record_knowledge_reads, resolve_knowledge_target_id,
-    resolve_readable_knowledge_target_id, roll_back_knowledge_entry, search_knowledge,
+    KnowledgeEntryWrite, KnowledgeError, KnowledgeFilters, KnowledgeListItem,
+    KnowledgeMarkRelayAgent, KnowledgeMarkSummary, KnowledgeProposalVendor, KnowledgeProvenance,
+    KnowledgePutBack, KnowledgePutBackChange, KnowledgeRemoval, KnowledgeTarget, KnowledgeVersion,
+    KnowledgeVersionKind, KnowledgeWriteOutcome, KnowledgeWriter, KnowledgeWriterAgent,
+    LibraryState, NewKnowledgeEntry, PersonRequestPerson, SubmittedPersonRequest,
+    VersionedKnowledgeTarget, change_knowledge_entry, create_knowledge_entry,
+    delete_knowledge_entry, entry_comment_address, list_knowledge, list_knowledge_versions,
+    move_knowledge_entry, read_knowledge_entry, read_knowledge_entry_plain_by_id,
+    read_knowledge_version, read_space, read_submitted_person_requests, record_knowledge_reads,
+    resolve_knowledge_target_id, resolve_readable_knowledge_target_id, roll_back_knowledge_entry,
+    search_knowledge,
 };
 use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, write_once};
 use lorebay_core::{Page as CorePage, PageOptions};
@@ -165,6 +166,12 @@ pub(crate) struct KnowledgeMarkSummaryResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     own_party_mark: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    relayed_by: Option<KnowledgeMarkRelayAgent>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    not_me: Option<lorebay_core::NotMe>,
 }
 
 impl TryFrom<KnowledgeMarkSummary> for KnowledgeMarkSummaryResponse {
@@ -175,6 +182,8 @@ impl TryFrom<KnowledgeMarkSummary> for KnowledgeMarkSummaryResponse {
             by: summary.by,
             at: api_time(summary.at)?,
             own_party_mark: summary.own_party_mark,
+            relayed_by: summary.relayed_by,
+            not_me: summary.not_me,
         })
     }
 }
@@ -691,6 +700,10 @@ pub(crate) async fn create<S: WebApiState>(
         (status = 503, description = "server.timeout", body = ProblemDocument, content_type = "application/problem+json",
             headers(("Retry-After" = u64, description = "Seconds before retrying"))),
     )
+)]
+#[expect(
+    dead_code,
+    reason = "utoipa path declaration for the dynamic entry dispatcher"
 )]
 pub(crate) async fn read<S: WebApiState>(
     State(state): State<S>,

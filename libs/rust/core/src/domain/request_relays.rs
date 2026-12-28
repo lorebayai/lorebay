@@ -51,6 +51,7 @@ pub(super) enum RelayAct {
     NotYetGoal,
     ReturnTask,
     TakeBack,
+    UpToDate,
 }
 
 impl RelayAct {
@@ -71,6 +72,7 @@ impl RelayAct {
             }
             Self::ReturnTask => "returns it",
             Self::TakeBack => "takes it back",
+            Self::UpToDate => "marks it up to date",
         }
     }
     fn verb(self, target: RelayTarget<'_>) -> &'static str {
@@ -90,6 +92,7 @@ impl RelayAct {
             }
             Self::ReturnTask => "returned",
             Self::TakeBack => "taken back",
+            Self::UpToDate => "marked up to date",
         }
     }
     fn operation(self) -> Option<&'static str> {
@@ -106,6 +109,7 @@ impl RelayAct {
             Self::DeclineTask => Some("decline_task"),
             Self::NotYetGoal => Some("not_yet_goal"),
             Self::ReturnTask => Some("return_task"),
+            Self::UpToDate => Some("up_to_date_knowledge"),
             Self::Decide | Self::TakeBack => None,
         }
     }
@@ -119,6 +123,7 @@ pub(super) enum RelayTarget<'a> {
         goal: &'a space_goal::Model,
         request: Option<&'a space_person_request::Model>,
     },
+    Mark(&'a space_knowledge::Model),
     Request(&'a space_person_request::Model),
     Result {
         task: &'a space_task::Model,
@@ -132,6 +137,7 @@ impl<'a> RelayTarget<'a> {
         match self {
             Self::Entry(_, entry) => Ok(entry.space_id),
             Self::Goal { goal, .. } => Ok(goal.space_id),
+            Self::Mark(entry) => Ok(entry.space_id),
             Self::Request(row) => row.space_id.ok_or(PersonRequestError::NotFound),
             Self::Result { task, .. } => Ok(task.space_id),
         }
@@ -141,6 +147,7 @@ impl<'a> RelayTarget<'a> {
         match self {
             Self::Entry(parent, _) | Self::Request(parent) => parent.tenant_id,
             Self::Goal { goal, .. } => goal.tenant_id,
+            Self::Mark(entry) => entry.tenant_id,
             Self::Result { task, .. } => task.tenant_id,
         }
     }
@@ -149,22 +156,28 @@ impl<'a> RelayTarget<'a> {
         match self {
             Self::Entry(parent, _) | Self::Request(parent) => Some(parent),
             Self::Goal { request, .. } | Self::Result { request, .. } => request,
+            Self::Mark(_) => None,
         }
     }
 
     fn quote_location(self) -> Result<String, PersonRequestError> {
-        let key = match self {
-            Self::Goal { goal, .. } => format_key(KeyKind::Goal, goal.number),
-            Self::Result { task, .. } => format_key(KeyKind::Task, task.number),
-            Self::Entry(parent, _) | Self::Request(parent) => format_key(
-                KeyKind::Request,
-                parent
-                    .number
-                    .ok_or_else(|| anyhow::anyhow!("Missing request number"))?,
-            ),
-        };
+        let key = target_key(self)?;
         Ok(format!("{key}'s relay quote"))
     }
+}
+
+fn target_key(target: RelayTarget<'_>) -> Result<String, PersonRequestError> {
+    Ok(match target {
+        RelayTarget::Goal { goal, .. } => format_key(KeyKind::Goal, goal.number),
+        RelayTarget::Mark(entry) => format_key(KeyKind::Knowledge, entry.number),
+        RelayTarget::Result { task, .. } => format_key(KeyKind::Task, task.number),
+        RelayTarget::Entry(parent, _) | RelayTarget::Request(parent) => format_key(
+            KeyKind::Request,
+            parent
+                .number
+                .ok_or_else(|| anyhow::anyhow!("Missing request number"))?,
+        ),
+    })
 }
 
 pub(super) struct RelayContext {
@@ -365,6 +378,7 @@ async fn refusal_words_at(
             let goal_key = format_key(KeyKind::Goal, goal.number);
             format!("{goal_key} isn't {verb} yet.")
         }
+        RelayTarget::Mark(entry) => format!("{} isn't {verb} yet.", entry.path),
         RelayTarget::Request(row) => {
             let subject = request_subject(tx, caller, row).await?;
             format!("{}'s {subject} isn't {verb} yet{key}.", names.asker)
@@ -396,6 +410,7 @@ async fn refusal_destination(
         return approval_page((tx, state), &caller.tenant_id, row).await;
     }
     let page = match target {
+        RelayTarget::Mark(_) => return Ok(None),
         RelayTarget::Goal {
             goal,
             request: None,
@@ -445,7 +460,7 @@ async fn relay_names(
 ) -> Result<RelayNames, PersonRequestError> {
     let parent_asker = match target {
         RelayTarget::Entry(parent, _) | RelayTarget::Request(parent) => Some(parent),
-        RelayTarget::Goal { .. } | RelayTarget::Result { .. } => None,
+        RelayTarget::Goal { .. } | RelayTarget::Mark(_) | RelayTarget::Result { .. } => None,
     };
     let mut person_ids = vec![caller.person_id().to_owned()];
     if let Some(parent) = parent_asker {

@@ -41,6 +41,7 @@ use crate::{LibrarySettings, RelaySignIn, WriteOperation};
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum DecisionTarget {
     Knowledge { entry_id: Uuid, version: i64 },
+    KnowledgeMark { mark_id: Uuid },
     Request { request_id: Uuid, decision_id: Uuid },
 }
 
@@ -65,6 +66,8 @@ pub struct NotMe {
     pub entry: Option<Box<NotMeEntry>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub version: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mark: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub voided_by: Option<PersonRequestPerson>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -219,6 +222,7 @@ struct NotMeReadContext {
     entries: HashMap<Uuid, entry::Model>,
     versions: HashSet<(Uuid, i64)>,
     knowledge_relays: HashMap<(Uuid, i64), relay::Model>,
+    mark_relays: HashMap<Uuid, (relay::Model, Uuid)>,
     requests: HashMap<Uuid, request::Model>,
     relays: HashMap<(Uuid, Uuid), relay::Model>,
     decisions: HashSet<(Uuid, Uuid)>,
@@ -259,6 +263,34 @@ async fn not_me_read_context(
     };
     let pairs = request_pairs(targets);
     let knowledge_pairs = knowledge_pairs(targets);
+    let mark_ids: Vec<Uuid> = targets
+        .iter()
+        .filter_map(|target| match target {
+            DecisionTarget::KnowledgeMark { mark_id } => Some(*mark_id),
+            _ => None,
+        })
+        .collect();
+    let mark_rows = crate::repository::KnowledgeMarkRepository::builder()
+        .connection(c)
+        .build()
+        .by_ids(tenant, &mark_ids)
+        .await?;
+    let mark_relay_rows: HashMap<Uuid, relay::Model> = RequestRelayRepository::builder()
+        .connection(c)
+        .build()
+        .by_ids(&mark_ids)
+        .await?
+        .into_iter()
+        .filter(|row| row.tenant_id == tenant && row.operation == "up_to_date_knowledge")
+        .map(|row| (row.id, row))
+        .collect();
+    let mark_relays: HashMap<Uuid, (relay::Model, Uuid)> = mark_rows
+        .into_iter()
+        .filter_map(|mark| {
+            let relay = mark_relay_rows.get(&mark.id)?.clone();
+            Some((mark.id, (relay, mark.knowledge_id)))
+        })
+        .collect();
     let knowledge_relays = RequestRelayRepository::builder()
         .connection(c)
         .build()
@@ -284,6 +316,7 @@ async fn not_me_read_context(
         .iter()
         .map(|(id, _)| *id)
         .chain(relays.values().filter_map(|row| row.knowledge_id))
+        .chain(mark_relays.values().map(|(_, entry_id)| *entry_id))
         .collect::<HashSet<_>>()
         .into_iter()
         .collect();
@@ -303,6 +336,7 @@ async fn not_me_read_context(
         entries,
         versions,
         knowledge_relays,
+        mark_relays,
         reader,
         requests,
         relays,
@@ -435,6 +469,22 @@ impl NotMeReadContext {
                 };
                 (relay, request)
             }
+            DecisionTarget::KnowledgeMark { mark_id } => {
+                let Some((relay, entry_id)) = self.mark_relays.get(&mark_id) else {
+                    return Ok(NotMeRead::NotFound);
+                };
+                let Some(entry) = self.entries.get(entry_id) else {
+                    return Ok(NotMeRead::NotFound);
+                };
+                if relay.person_id != self.reader.id {
+                    return Ok(NotMeRead::Hidden);
+                }
+                return Ok(NotMeRead::State(not_me_mark_state(
+                    relay,
+                    entry,
+                    (&self.reader, settings),
+                )));
+            }
             DecisionTarget::Knowledge { entry_id, version } => {
                 if !self.entries.contains_key(&entry_id)
                     || !self.versions.contains(&(entry_id, version))
@@ -516,6 +566,7 @@ fn not_me_state(
         mode: None,
         entry: None,
         version: None,
+        mark: None,
         voided_by: relay.voided_by.map(|id| PersonRequestPerson {
             id: id.to_string(),
             name: reader.name.clone(),
@@ -540,6 +591,34 @@ fn not_me_state(
         state.mode = Some(not_me_mode(request, &relay.operation).into());
     }
     Ok(state)
+}
+
+fn not_me_mark_state(
+    relay: &relay::Model,
+    entry: &entry::Model,
+    (reader, settings): (&space_person::Model, &LibrarySettings),
+) -> NotMe {
+    NotMe {
+        state: if relay.voided_at.is_some() {
+            "voided"
+        } else {
+            "available"
+        }
+        .into(),
+        operation: "not_me_knowledge".into(),
+        request: None,
+        decision: None,
+        mode: None,
+        entry: Some(Box::new(not_me_entry(entry, settings))),
+        version: None,
+        mark: Some(relay.id.to_string()),
+        voided_by: relay.voided_by.map(|id| PersonRequestPerson {
+            id: id.to_string(),
+            name: reader.name.clone(),
+            former: false,
+        }),
+        hold: None,
+    }
 }
 
 fn not_me_entry(entry: &entry::Model, settings: &LibrarySettings) -> NotMeEntry {
@@ -1830,7 +1909,7 @@ fn request_pairs(targets: &[DecisionTarget]) -> Vec<(Uuid, Uuid)> {
                 request_id,
                 decision_id,
             } => Some((request_id, decision_id)),
-            DecisionTarget::Knowledge { .. } => None,
+            DecisionTarget::Knowledge { .. } | DecisionTarget::KnowledgeMark { .. } => None,
         })
         .collect::<HashSet<_>>()
         .into_iter()
@@ -1842,7 +1921,7 @@ fn knowledge_pairs(targets: &[DecisionTarget]) -> Vec<(Uuid, i64)> {
         .iter()
         .filter_map(|target| match target {
             DecisionTarget::Knowledge { entry_id, version } => Some((*entry_id, *version)),
-            DecisionTarget::Request { .. } => None,
+            DecisionTarget::Request { .. } | DecisionTarget::KnowledgeMark { .. } => None,
         })
         .collect::<HashSet<_>>()
         .into_iter()

@@ -1768,6 +1768,7 @@ fn recorded_for_moment(kind: EventKind, event: &mut Event) -> Result<()> {
             | TASK_RETURNED
             | KNOWLEDGE_APPROVED
             | KNOWLEDGE_DECLINED
+            | KNOWLEDGE_MARKED_UP_TO_DATE
     ) && let Some(person) = event.metadata.get("recorded_for").and_then(Value::as_str)
     {
         let person = Uuid::parse_str(person)?;

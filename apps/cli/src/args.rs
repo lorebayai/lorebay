@@ -953,7 +953,18 @@ pub(crate) enum KnowledgeCommand {
         #[arg(long, help = "New entry path")]
         to: String,
     },
-    /// Take back an approval an agent recorded in your name.
+    /// Show Knowledge health counts, waits, and flagged entries ranked by agent reads.
+    Health {
+        #[arg(long, help = "Space to inspect")]
+        space: Option<String>,
+        #[arg(long, help = "Filter flagged entries by flag code")]
+        flag: Option<String>,
+        #[arg(long, help = "Filter flagged entries to a folder path")]
+        folder: Option<String>,
+        #[command(flatten)]
+        page: Page,
+    },
+    /// Take back an approval or mark an agent recorded in your name.
     NotMe {
         #[arg(long, help = "Space containing the entry")]
         space: Option<String>,
@@ -962,11 +973,55 @@ pub(crate) enum KnowledgeCommand {
         #[arg(
             long,
             allow_negative_numbers = true,
+            conflicts_with = "mark",
+            required_unless_present = "mark",
             help = "Version the approval wrote"
         )]
-        version: i64,
+        version: Option<i64>,
+        #[arg(
+            long,
+            conflicts_with = "version",
+            required_unless_present = "version",
+            help = "Opaque mark selector from the relayed mark"
+        )]
+        mark: Option<String>,
         #[arg(long, help = "Take back without a prompt")]
         yes: bool,
+    },
+    /// Set or clear an entry's time-sensitive review date.
+    ReviewDate {
+        #[arg(long, help = "Space containing the entry")]
+        space: Option<String>,
+        #[arg(help = "Entry path, key, ID, text reference, address or short link")]
+        entry: String,
+        #[arg(
+            long,
+            conflicts_with = "clear",
+            required_unless_present = "clear",
+            help = "Calendar date as YYYY-MM-DD"
+        )]
+        on: Option<String>,
+        #[arg(
+            long,
+            conflicts_with = "on",
+            required_unless_present = "on",
+            help = "Clear the review date"
+        )]
+        clear: bool,
+    },
+    /// Mark an entry up to date without changing its content.
+    UpToDate {
+        #[arg(long, help = "Space containing the entry")]
+        space: Option<String>,
+        #[arg(help = "Entry path, key, ID, text reference, address or short link")]
+        entry: String,
+        #[arg(long, help = "Version to mark; defaults to the current version")]
+        version: Option<i64>,
+        #[arg(
+            long,
+            help = "Your person's exact words when relaying through an agent"
+        )]
+        quote: Option<String>,
     },
     /// List open Knowledge proposals with full review details.
     Proposals(ProposalListOptions),

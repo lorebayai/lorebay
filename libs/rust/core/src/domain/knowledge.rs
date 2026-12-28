@@ -1354,6 +1354,51 @@ pub(super) async fn knowledge_write_space_with_lock<T>(
     Ok((id, role, target))
 }
 
+/// Like `knowledge_write_space_with_lock`, but also permits an agent and resolves its sponsor's real role under lock.
+pub(super) async fn knowledge_mark_write_space<T>(
+    write: &Write<'_>,
+    caller: &Caller,
+    space: &str,
+    read: impl AsyncFnOnce(&DatabaseTransaction, &str, SpaceRole) -> Result<T, KnowledgeError>,
+) -> Result<(String, SpaceRole, T), KnowledgeError> {
+    write.check_tenant(&caller.tenant_id)?;
+    let transaction = write.transaction();
+    TenantRepository::builder()
+        .connection(transaction)
+        .build()
+        .lock_for_person_change(&caller.tenant_id)
+        .await?
+        .ok_or(super::TenantError::NotFound)
+        .map_err(SpaceAccessError::from)?;
+    super::tenants::refuse_erased_tenant(transaction, &caller.tenant_id)
+        .await
+        .map_err(SpaceAccessError::from)?;
+    let (space, _) = super::space_access::tenant_space(transaction, caller, space).await?;
+    let id = space.id.to_string();
+    let members = MemberRepository::builder().connection(transaction).build();
+    members.share_space(&id).await?;
+    let access_role = super::space_access::role_in_space(write.handle(), caller, &id)
+        .await?
+        .ok_or(SpaceAccessError::NotFound)?;
+    if access_role == SpaceRole::Viewer {
+        return Err(SpaceAccessError::PermissionRequired.into());
+    }
+    // Agent access caps at Contributor; read the sponsor's actual role for own-party mark checks.
+    let role = if caller.is_agent() {
+        crate::read_role(transaction, caller.person_id(), &id)
+            .await?
+            .ok_or(SpaceAccessError::PermissionRequired)?
+    } else {
+        access_role
+    };
+    if role == SpaceRole::Viewer {
+        return Err(SpaceAccessError::PermissionRequired.into());
+    }
+    let target = read(transaction, &id, role).await?;
+    crate::open_space(write, space.id, crate::SpaceEntry::Target(access_role)).await?;
+    Ok((id, role, target))
+}
+
 /// Locks an entry whose open and held-declined batches this write may settle: the latter's tasks
 /// first, when asked, then this entry and theirs in ascending order.
 pub(super) async fn lock_swept_entry(
@@ -1558,7 +1603,15 @@ async fn enrich_live_entry(
     let parties = HashMap::from([(pair, party.clone())]);
     let marks_by_entry = group_marks_by_entry(&marks);
     let entry_marks = marks_by_entry.get(&entry.id).map_or(&[][..], Vec::as_slice);
-    let summaries = load_mark_summaries(tx, entry.tenant_id, &marks_by_entry, &parties).await?;
+    let summaries = load_mark_summaries(
+        tx,
+        (entry.tenant_id, entry.space_id),
+        caller,
+        state.settings(),
+        &marks_by_entry,
+        &parties,
+    )
+    .await?;
     if let Some(provenance) = named.provenance.as_mut() {
         provenance.marked_up_to_date = summaries.get(&pair).cloned();
     }

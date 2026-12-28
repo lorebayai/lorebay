@@ -324,7 +324,9 @@ async fn compute_health(
     let marks_by_entry = group_marks_by_entry(&marks);
     let summaries = load_mark_summaries(
         tx,
-        tenant_id,
+        (tenant_id, space_id),
+        caller,
+        state.settings(),
         &marks_by_entry,
         &entry_mark_parties_map(entries, &parties),
     )

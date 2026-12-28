@@ -340,7 +340,7 @@ async fn mark_entry(
         .collect();
     fixture
         .state
-        .run_write(async |write| mark_knowledge_up_to_date(write, caller, SPACE, items).await)
+        .run_write(async |write| mark_knowledge_up_to_date(write, caller, SPACE, items, None).await)
         .await
 }
 
@@ -730,6 +730,172 @@ async fn assert_agent_reads_ranking(fixture: &Fixture) {
         .await
         .unwrap();
     assert!(agent_read.agent_reads.is_none());
+}
+
+#[tokio::test]
+async fn relayed_mark_clears_flags_and_not_me_restores_them() {
+    with_sqlite(async |fixture, _| assert_relayed_mark_and_not_me(fixture).await).await;
+    with_postgres(assert_relayed_mark_and_not_me).await;
+}
+
+async fn assert_relayed_mark_and_not_me(fixture: &Fixture) {
+    fixture.space().await;
+    let (state, agent) = super::person_requests::relays::relay_state(fixture, Gates::default());
+    let bob = person(fixture, "bob").await.unwrap();
+    member(fixture, "bob", SpaceRole::Contributor)
+        .await
+        .unwrap();
+    let entry = seed_entry(&state, &fixture.person, "shipping", "Rules").await;
+    let yesterday = (Utc::now() - Duration::days(1)).date_naive();
+    state
+        .run_write(async |write| {
+            set_knowledge_review_date(
+                write,
+                &fixture.person,
+                SPACE,
+                KnowledgeTarget::new(None, Some(entry.id.clone())).unwrap(),
+                Some(yesterday),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let items = vec![KnowledgeMarkTarget::new(
+        KnowledgeTarget::new(None, Some(entry.id.clone())).unwrap(),
+        1,
+    )];
+    let marked = state
+        .run_write(async |write| {
+            mark_knowledge_up_to_date(
+                write,
+                &agent,
+                SPACE,
+                items,
+                Some("Please mark shipping up to date.".to_owned()),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        marked.entries[0].cleared,
+        vec![KnowledgeFlagCode::ReviewDatePassed]
+    );
+    assert!(
+        marked.entries[0]
+            .entry
+            .provenance
+            .as_ref()
+            .and_then(|p| p.marked_up_to_date.as_ref())
+            .and_then(|m| m.relayed_by.as_ref())
+            .is_some()
+    );
+    let read_person = read_knowledge_entry_by_id(&state, &fixture.person, &entry.id)
+        .await
+        .unwrap();
+    let mark_selector = read_person
+        .provenance
+        .as_ref()
+        .and_then(|p| p.marked_up_to_date.as_ref())
+        .and_then(|m| m.not_me.as_ref())
+        .and_then(|n| n.mark.clone())
+        .unwrap();
+    let read_agent = read_knowledge_entry_by_id(&state, &agent, &entry.id)
+        .await
+        .unwrap();
+    assert!(
+        read_agent
+            .provenance
+            .as_ref()
+            .and_then(|p| p.marked_up_to_date.as_ref())
+            .and_then(|m| m.not_me.as_ref())
+            .is_none()
+    );
+    assert_eq!(
+        health(&state, &fixture.person, KnowledgeHealthFilters::default())
+            .await
+            .counts
+            .review_date_passed,
+        0
+    );
+    let other_not_me = state
+        .run_write(async |write| {
+            lorebay_core::not_me_knowledge(
+                write,
+                &bob,
+                SPACE,
+                KnowledgeTarget::new(None, Some(entry.id.clone())).unwrap(),
+                lorebay_core::NotMeKnowledgeInput {
+                    version: None,
+                    mark: Some(mark_selector.clone()),
+                    confirm: true,
+                    quote: None,
+                    preview: None,
+                },
+            )
+            .await
+        })
+        .await;
+    assert!(matches!(
+        other_not_me,
+        Err(lorebay_core::PersonRequestError::NotFound)
+    ));
+    let preview = state
+        .run_write(async |write| {
+            lorebay_core::not_me_knowledge(
+                write,
+                &fixture.person,
+                SPACE,
+                KnowledgeTarget::new(None, Some(entry.id.clone())).unwrap(),
+                lorebay_core::NotMeKnowledgeInput {
+                    version: None,
+                    mark: Some(mark_selector.clone()),
+                    confirm: false,
+                    quote: None,
+                    preview: None,
+                },
+            )
+            .await
+        })
+        .await;
+    assert!(matches!(
+        preview,
+        Err(lorebay_core::PersonRequestError::ConfirmRequired { .. })
+    ));
+    assert_eq!(
+        health(&state, &fixture.person, KnowledgeHealthFilters::default())
+            .await
+            .counts
+            .review_date_passed,
+        0
+    );
+    let taken_back = state
+        .run_write(async |write| {
+            lorebay_core::not_me_knowledge(
+                write,
+                &fixture.person,
+                SPACE,
+                KnowledgeTarget::new(None, Some(entry.id.clone())).unwrap(),
+                lorebay_core::NotMeKnowledgeInput {
+                    version: None,
+                    mark: Some(mark_selector),
+                    confirm: true,
+                    quote: None,
+                    preview: None,
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    assert!(taken_back.request.is_none());
+    assert_eq!(
+        health(&state, &fixture.person, KnowledgeHealthFilters::default())
+            .await
+            .counts
+            .review_date_passed,
+        1
+    );
 }
 
 #[tokio::test]

@@ -10,7 +10,10 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::key::{ItemRef, KeyKind, format_key};
-use super::knowledge::{named_entry, restore_version};
+use super::knowledge::{named_entry, readable_entries, restore_version};
+use super::knowledge_flags::KnowledgeFlagCode;
+use super::knowledge_marks::{group_marks_by_entry, has_second_party_mark, overdue_review_date};
+use super::knowledge_provenance::{ProvenanceSource, version_parties};
 use super::knowledge_rebase::{
     EntrySnapshot, rebase_open_proposals, rebased, stale_open_proposals,
 };
@@ -33,16 +36,16 @@ use super::{
     PersonRequestError, SpaceAccessError, SpaceRole,
 };
 use crate::entity::{
-    space, space_knowledge as entry, space_knowledge_proposal as proposal,
-    space_knowledge_version as version, space_person_request as request,
-    space_request_relay as relay,
+    space, space_knowledge as entry, space_knowledge_mark as mark,
+    space_knowledge_proposal as proposal, space_knowledge_version as version,
+    space_person_request as request, space_request_relay as relay,
 };
 use crate::events::{KNOWLEDGE_TAKEN_BACK, REQUEST_CREATED};
 use crate::messages;
 use crate::operation::object_refs;
 use crate::repository::{
-    KnowledgeProposalRepository, KnowledgeRepository, KnowledgeVersionRepository, PersonRepository,
-    RequestRelayRepository, SpaceRepository,
+    KnowledgeMarkRepository, KnowledgeProposalRepository, KnowledgeRepository,
+    KnowledgeVersionRepository, PersonRepository, RequestRelayRepository, SpaceRepository,
 };
 use crate::{CallTarget, Caller, LibraryState, OperationAccess, Write, WriteOperation};
 
@@ -50,7 +53,12 @@ use crate::{CallTarget, Caller, LibraryState, OperationAccess, Write, WriteOpera
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 pub struct NotMeKnowledgeInput {
-    pub version: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[builder(default = None)]
+    pub version: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[builder(default = None)]
+    pub mark: Option<String>,
     #[serde(default)]
     #[builder(default = false)]
     pub confirm: bool,
@@ -66,7 +74,8 @@ pub struct NotMeKnowledgeInput {
 #[builder(field_defaults(setter(into)))]
 pub struct KnowledgeTakenBack {
     pub entry: KnowledgeEntry,
-    pub request: PersonRequest,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub request: Option<PersonRequest>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub removed: Vec<String>,
 }
@@ -113,13 +122,27 @@ pub async fn not_me_knowledge(
             CallTarget::Space(space),
         )
         .await??;
-    if input.version < 1 {
+    let (version, mark) = match (input.version, input.mark.clone()) {
+        (Some(version), None) => (Some(version), None),
+        (None, Some(mark)) => (None, Some(mark)),
+        _ => {
+            return Err(invalid(
+                "version",
+                message!(messages, "core-validation-failed-knowledge-target"),
+            ));
+        }
+    };
+    if let Some(mark_id) = mark {
+        return take_back_mark(write, caller, space, &target, (&mark_id, input)).await;
+    }
+    let version = version.ok_or(PersonRequestError::NotFound)?;
+    if version < 1 {
         return Err(invalid(
             "version",
             message!(messages, "core-validation-failed-positive-version"),
         ));
     }
-    let context = take_back_context(write, caller, space, &target, input.version).await?;
+    let context = take_back_context(write, caller, space, &target, version).await?;
     let sign_in = relay_gate(
         write,
         caller,
@@ -148,11 +171,32 @@ pub async fn not_me_knowledge(
     apply_take_back(write, caller, context, removed).await
 }
 
+/// Reads a taken-back approval (with `request_id`) or taken-back mark (with `is_mark = true`).
 pub async fn read_knowledge_taken_back(
     state: &LibraryState,
     caller: &Caller,
     entry_id: &str,
-    request_id: &str,
+    target_id: &str,
+) -> Result<KnowledgeTakenBack, PersonRequestError> {
+    read_knowledge_taken_back_kind(state, caller, entry_id, target_id, false).await
+}
+
+/// Reads a taken-back relayed mark after verifying current entry readability.
+pub async fn read_knowledge_mark_taken_back(
+    state: &LibraryState,
+    caller: &Caller,
+    entry_id: &str,
+    mark_id: &str,
+) -> Result<KnowledgeTakenBack, PersonRequestError> {
+    read_knowledge_taken_back_kind(state, caller, entry_id, mark_id, true).await
+}
+
+async fn read_knowledge_taken_back_kind(
+    state: &LibraryState,
+    caller: &Caller,
+    entry_id: &str,
+    target_id: &str,
+    is_mark: bool,
 ) -> Result<KnowledgeTakenBack, PersonRequestError> {
     state
         .run_read(
@@ -174,22 +218,34 @@ pub async fn read_knowledge_taken_back(
                     READ_ROLES,
                 )
                 .await?;
-                let entry = repository
+                let raw_entry = repository
                     .by_ids(&[require_stored_id(entry_id)?])
                     .await?
                     .into_iter()
                     .find(|row| row.latest_version.is_some())
                     .ok_or(PersonRequestError::NotFound)?;
+                let entry =
+                    readable_entries(state, handle.transaction(), Some(caller), vec![raw_entry])
+                        .await?
+                        .into_iter()
+                        .next()
+                        .ok_or(PersonRequestError::NotFound)?;
                 let version = super::knowledge::latest(handle.transaction(), &entry).await?;
                 let entry = named_entry((state, caller), handle, entry, version).await?;
-                let request = person_request_result(
-                    &caller.tenant_id,
-                    Some(caller),
-                    (handle, state),
-                    Some(&space.to_string()),
-                    ItemRef::Id(request_id),
-                )
-                .await?;
+                let request = if is_mark {
+                    None
+                } else {
+                    Some(
+                        person_request_result(
+                            &caller.tenant_id,
+                            Some(caller),
+                            (handle, state),
+                            Some(&space.to_string()),
+                            ItemRef::Id(target_id),
+                        )
+                        .await?,
+                    )
+                };
                 Ok(KnowledgeTakenBack {
                     entry,
                     request,
@@ -198,6 +254,265 @@ pub async fn read_knowledge_taken_back(
             },
         )
         .await
+}
+
+async fn take_back_mark(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    space: &str,
+    target: &KnowledgeTarget,
+    (raw_mark, input): (&str, NotMeKnowledgeInput),
+) -> Result<KnowledgeTakenBack, PersonRequestError> {
+    let space_auth = not_me_space(write, caller, space).await?;
+    let tenant_id = space_auth.space.tenant_id;
+    let space_id = space_auth.space.id;
+    let mark_id = Uuid::parse_str(raw_mark).map_err(|_| PersonRequestError::NotFound)?;
+    let person_id = require_stored_id(caller.person_id())?;
+    let entries = KnowledgeRepository::builder()
+        .connection(write.transaction())
+        .build();
+    let raw_entry = entries
+        .target(&space_id.to_string(), target, false)
+        .await?
+        .ok_or(PersonRequestError::NotFound)?;
+    let entry_row = readable_entries(
+        write.state(),
+        write.transaction(),
+        Some(caller),
+        vec![raw_entry],
+    )
+    .await?
+    .into_iter()
+    .next()
+    .ok_or(PersonRequestError::NotFound)?;
+    let (mark_row, relay_row) = load_mark_for_take_back(
+        write,
+        (tenant_id, space_id, person_id),
+        (&entry_row, mark_id),
+    )
+    .await?;
+    let sign_in = relay_gate(
+        write,
+        caller,
+        RelayTarget::Mark(&entry_row),
+        (input.quote.is_some(), RelayAct::TakeBack),
+    )
+    .await?;
+    let preview = mark_take_back_preview(write, space_auth.role, &entry_row, &mark_row).await?;
+    let noun = decision_noun("knowledge", Some("up_to_date_knowledge"));
+    if !input.confirm {
+        return Err(PersonRequestError::ConfirmRequired { noun, preview });
+    }
+    if let Some(sent) = input.preview.as_deref()
+        && !preview_matches(write.handle().catalogs().offered(), &preview, sent)
+    {
+        return Err(PersonRequestError::PreviewChanged { noun, preview });
+    }
+    let words = relay_words(
+        write,
+        caller,
+        RelayTarget::Mark(&entry_row),
+        (sign_in, input.quote, RelayAct::TakeBack),
+    )
+    .await?;
+    let removed = words.map_or_else(Vec::new, |words| words.removed);
+    apply_mark_take_back(write, caller, (&entry_row, &mark_row, relay_row), removed).await
+}
+
+async fn load_mark_for_take_back(
+    write: &Write<'_>,
+    (tenant_id, space_id, person_id): (Uuid, Uuid, Uuid),
+    (entry_row, mark_id): (&entry::Model, Uuid),
+) -> Result<(mark::Model, relay::Model), PersonRequestError> {
+    let mark_row = KnowledgeMarkRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .by_ids(tenant_id, &[mark_id])
+        .await?
+        .into_iter()
+        .find(|row| row.space_id == space_id && row.knowledge_id == entry_row.id)
+        .ok_or(PersonRequestError::NotFound)?;
+    let relay_row = RequestRelayRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .by_ids(&[mark_id])
+        .await?
+        .into_iter()
+        .next();
+    let relay_row = match relay_row {
+        Some(relay)
+            if relay.operation == "up_to_date_knowledge"
+                && relay.person_id == person_id
+                && relay.voided_at.is_none() =>
+        {
+            relay
+        }
+        None if mark_row.marked_by == person_id => {
+            let noun = Value::Message(decision_noun("knowledge", Some("up_to_date_knowledge")));
+            return Err(invalid(
+                "mark",
+                message!(messages, "core-validation-failed-own-decision", noun = noun),
+            ));
+        }
+        _ => return Err(PersonRequestError::NotFound),
+    };
+    Ok((mark_row, relay_row))
+}
+
+async fn mark_take_back_preview(
+    write: &Write<'_>,
+    role: SpaceRole,
+    entry_row: &entry::Model,
+    mark_row: &mark::Model,
+) -> Result<Vec<Message>, PersonRequestError> {
+    let name = entry_row.display_name.as_deref().unwrap_or(&entry_row.path);
+    let mut lines = vec![message!(
+        messages,
+        "knowledge-take-back-mark",
+        name = Value::Text(name.to_owned())
+    )];
+    let raised = flags_raised_without_mark(write.transaction(), entry_row, mark_row, role).await?;
+    for flag in raised {
+        let line = match flag {
+            KnowledgeFlagCode::ReviewDatePassed => {
+                message!(messages, "knowledge-take-back-mark-raises-review-date")
+            }
+            KnowledgeFlagCode::ChangedSinceMarkedUpToDate => {
+                message!(messages, "knowledge-take-back-mark-raises-changed")
+            }
+            KnowledgeFlagCode::ChangeWaiting => {
+                message!(messages, "knowledge-take-back-mark-raises-change-waiting")
+            }
+            KnowledgeFlagCode::BrokenLink => {
+                message!(messages, "knowledge-take-back-mark-raises-broken-link")
+            }
+            KnowledgeFlagCode::Orphaned => {
+                message!(messages, "knowledge-take-back-mark-raises-orphaned")
+            }
+            KnowledgeFlagCode::Unused => {
+                message!(messages, "knowledge-take-back-mark-raises-unused")
+            }
+        };
+        lines.push(line);
+    }
+    Ok(lines)
+}
+
+async fn flags_raised_without_mark(
+    tx: &sea_orm::DatabaseTransaction,
+    entry_row: &entry::Model,
+    mark_row: &mark::Model,
+    role: SpaceRole,
+) -> Result<Vec<KnowledgeFlagCode>, PersonRequestError> {
+    let Some(latest_ver) = entry_row.latest_version else {
+        return Ok(Vec::new());
+    };
+    let version_row = KnowledgeVersionRepository::builder()
+        .connection(tx)
+        .build()
+        .find_by_number(&entry_row.id.to_string(), latest_ver)
+        .await?;
+    let Some(version_row) = version_row else {
+        return Ok(Vec::new());
+    };
+    let all_marks = KnowledgeMarkRepository::builder()
+        .connection(tx)
+        .build()
+        .for_entries(entry_row.tenant_id, &[entry_row.id])
+        .await?;
+    let without: Vec<mark::Model> = all_marks
+        .iter()
+        .filter(|item| item.id != mark_row.id)
+        .cloned()
+        .collect();
+    let grouped_with = group_marks_by_entry(&all_marks);
+    let grouped_without = group_marks_by_entry(&without);
+    let with_marks = grouped_with
+        .get(&entry_row.id)
+        .map_or(&[][..], Vec::as_slice);
+    let without_marks = grouped_without
+        .get(&entry_row.id)
+        .map_or(&[][..], Vec::as_slice);
+    let today = super::request_decide::live_database_now(tx)
+        .await?
+        .date_naive();
+    let party = version_parties(tx, &[ProvenanceSource::from(&version_row)])
+        .await?
+        .into_iter()
+        .next()
+        .unwrap_or_default();
+    let mut raised = Vec::new();
+    let review_before = overdue_review_date(entry_row, &version_row, with_marks, today).is_some();
+    let review_after = overdue_review_date(entry_row, &version_row, without_marks, today).is_some();
+    if !review_before && review_after && KnowledgeFlagCode::ReviewDatePassed.visible_to(role) {
+        raised.push(KnowledgeFlagCode::ReviewDatePassed);
+    }
+    let changed_before = party.second_party || has_second_party_mark(with_marks, latest_ver);
+    let changed_after = party.second_party || has_second_party_mark(without_marks, latest_ver);
+    if changed_before
+        && !changed_after
+        && KnowledgeFlagCode::ChangedSinceMarkedUpToDate.visible_to(role)
+    {
+        raised.push(KnowledgeFlagCode::ChangedSinceMarkedUpToDate);
+    }
+    Ok(raised)
+}
+
+async fn apply_mark_take_back(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    (entry_row, mark_row, _peeked): (&entry::Model, &mark::Model, relay::Model),
+    removed: Vec<String>,
+) -> Result<KnowledgeTakenBack, PersonRequestError> {
+    KnowledgeRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .lock_space_ids(
+            entry_row.tenant_id,
+            entry_row.space_id,
+            &std::collections::BTreeSet::from([entry_row.id]),
+        )
+        .await?;
+    let relays = RequestRelayRepository::builder()
+        .connection(write.transaction())
+        .build();
+    let locked_relay = relays
+        .locked_by_id(mark_row.id)
+        .await?
+        .ok_or(PersonRequestError::NotFound)?;
+    if locked_relay.voided_at.is_some() {
+        return Err(PersonRequestError::NotFound);
+    }
+    let actor = require_stored_id(caller.person_id())?;
+    let now = write.now_millis()?;
+    relays.void(locked_relay.clone(), actor, now).await?;
+    let mut knowledge_ref = object_refs("knowledge", entry_row.id, Some(entry_row.space_id));
+    knowledge_ref.version = Some(mark_row.version);
+    let metadata = BTreeMap::from([
+        ("decision".into(), json!(mark_row.id.to_string())),
+        ("mark_id".into(), json!(mark_row.id.to_string())),
+        ("version".into(), json!(mark_row.version)),
+        ("taken_back_by".into(), json!(actor.to_string())),
+    ]);
+    write.record_kind_metadata(
+        WriteOperation::NotMeKnowledge,
+        KNOWLEDGE_TAKEN_BACK,
+        &caller.tenant_id,
+        (vec![knowledge_ref], metadata),
+    );
+    let version = super::knowledge::latest(write.transaction(), entry_row).await?;
+    let entry = named_entry(
+        (write.state(), caller),
+        write.handle(),
+        entry_row.clone(),
+        version,
+    )
+    .await?;
+    Ok(KnowledgeTakenBack {
+        entry,
+        request: None,
+        removed,
+    })
 }
 
 async fn take_back_context(
@@ -464,7 +779,7 @@ async fn apply_take_back(
     .await?;
     Ok(KnowledgeTakenBack {
         entry,
-        request,
+        request: Some(request),
         removed,
     })
 }
