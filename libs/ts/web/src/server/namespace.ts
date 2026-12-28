@@ -47,8 +47,8 @@ export interface PageNamespace {
 }
 
 /** Reads the viewer's full namespace list once for this request. */
-export const readNamespaces = cache(() =>
-  collectNamespaces((input) => call(listNamespaces, input)),
+export const readNamespaces = cache((token?: string) =>
+  collectNamespaces((input) => call(listNamespaces, input, { token })),
 );
 
 export async function collectNamespaces(
@@ -145,6 +145,39 @@ function defaultNamespaceSlug(
       ? orgs[0]
       : namespaces.find(({ kind }) => kind === "personal");
   return (current ?? fallback)?.slug ?? null;
+}
+
+/** Completes a shell address before a sign-in action sends it to the router. */
+export async function completeShellAddress(
+  target: URL,
+  token?: string,
+): Promise<URL> {
+  const { bases } = host;
+  const pages = readPageRoutes();
+  const path = relativeWebPath(bases.web, target.pathname);
+  if (
+    target.searchParams.has("namespace") ||
+    !takesNamespaceQuery(matchRoute(path, pages), pages)
+  )
+    return target;
+
+  try {
+    const [namespaces, cookieStore] = await Promise.all([
+      readNamespaces(token),
+      cookies(),
+    ]);
+    const currentId = cookieStore.get(tenantCookie)?.value;
+    const move =
+      currentId &&
+      (await lostAddress(namespaces, currentId, bases, namespaceSurfaces));
+    if (move)
+      return new URL(withPageQuery(bases.web, move, target.searchParams));
+    const slug = defaultNamespaceSlug(namespaces, currentId);
+    if (slug) target.searchParams.set("namespace", slug);
+  } catch (error) {
+    if (!(error instanceof WebApiError)) throw error;
+  }
+  return target;
 }
 
 export async function resolveNamespace(
@@ -295,19 +328,6 @@ export const readNamespaceResolution = cache(async () => {
       surfaces: namespaceSurfaces,
     },
   );
-  // The address must name the namespace, or a later read of it could draw another tab's.
-  if (candidate === null && result.kind === "current") {
-    const { pathname, search } = new URL(address, host.bases.web);
-    const path = relativeWebPath(host.bases.web, pathname);
-    const pages = readPageRoutes();
-    if (takesNamespaceQuery(matchRoute(path, pages), pages)) {
-      const completed = webAddress(host.bases, path);
-      // Kept whole: the redirect drops some names that the address doesn't already hold.
-      completed.search = search;
-      completed.searchParams.set("namespace", result.namespace.slug);
-      return { kind: "move" as const, address: completed.href };
-    }
-  }
   // An open tab keeps its old address for now: redirected, it would drop what is typed in it.
   if (
     result.kind === "move" &&

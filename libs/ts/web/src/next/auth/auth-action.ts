@@ -26,6 +26,7 @@ import {
 import { gate, withEndedNotice } from "../../server/gate";
 import { forgetRecovery } from "../../server/held-recovery";
 import { languageCookie } from "../../server/locale";
+import { completeShellAddress } from "../../server/namespace";
 import { safeNext } from "../../server/safe-next";
 import {
   cookieChange,
@@ -159,8 +160,12 @@ export function localAuthDestination(
   );
 }
 
-export function redirectAfterAuth(value: unknown): never {
-  redirect(afterAuthAddress(returnAddress(value)).href, RedirectType.replace);
+export async function redirectAfterAuth(value: unknown): Promise<never> {
+  // Next keeps the action's original address when it streams a redirected page.
+  const target = await completeShellAddress(
+    afterAuthAddress(returnAddress(value)),
+  );
+  redirect(target.href, RedirectType.replace);
 }
 
 /** The username page, which goes on to `next` once the username is confirmed. */
@@ -206,13 +211,12 @@ export async function signedInAddress(
   const cleanedNext = `${target.pathname}${target.search}${target.hash}`;
   try {
     const profile = await call(getProfile, {}, { token: session.accessToken });
-    if (profile.username_confirmed) return afterAuthAddress(target);
+    if (!profile.username_confirmed) return usernameAddress(cleanedNext);
   } catch (error) {
     // An unreadable profile must not stop a sign-in.
-    if (error instanceof WebApiError) return afterAuthAddress(target);
-    throw error;
+    if (!(error instanceof WebApiError)) throw error;
   }
-  return usernameAddress(cleanedNext);
+  return completeShellAddress(afterAuthAddress(target), session.accessToken);
 }
 
 export function signInAddress(next?: string): URL {

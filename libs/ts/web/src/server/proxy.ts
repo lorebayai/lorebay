@@ -8,8 +8,8 @@ import { getNamespace, listNamespaces } from "../api/namespaces";
 import { isReleased, releasedSurfaces, signUpOffered } from "../capabilities";
 import { checkHost, type Bases, type Host, type HostContext } from "../host";
 import { createPageRoutes, matchRoute, isRouteId, routePath } from "../routes";
-import { namespaceCandidate } from "../routes/namespace";
-import { samePath } from "../routes/web-address";
+import { namespaceCandidate, takesNamespaceQuery } from "../routes/namespace";
+import { samePath, withPageQuery } from "../routes/web-address";
 import {
   accountDocumentHeaders,
   accountDocumentRoute,
@@ -271,23 +271,28 @@ function fetchesAccountPage(headers: Headers): boolean {
   );
 }
 
-type InboxPreflight =
+type PagePreflight =
   { kind: InboxDocumentRestriction } | { kind: "redirect"; address: URL };
 
-async function preflightInbox(
+async function preflightPage(
   host: Host,
   request: NextRequest,
   address: string,
-  requested: string | null,
+  {
+    requested,
+    inbox,
+    completeNamespace,
+  }: { requested: string | null; inbox: boolean; completeNamespace: boolean },
   token: string,
   discover: () => ReturnType<typeof readProxyDiscovery>,
-): Promise<InboxPreflight | undefined> {
+): Promise<PagePreflight | undefined> {
   const { bases } = host;
   let context: HostContext;
   try {
-    const discovery = await discover();
-    const surfaces = releasedSurfaces(discovery);
-    if (!isReleased("inbox", surfaces)) return;
+    const discovery = inbox ? await discover() : undefined;
+    const surfaces = discovery && releasedSurfaces(discovery);
+    if (!completeNamespace && (!surfaces || !isReleased("inbox", surfaces)))
+      return;
     const proxy = {
       headers: request.headers,
       device: request.cookies.get(deviceCookie)?.value,
@@ -306,9 +311,23 @@ async function preflightInbox(
           ),
         read: (namespace) =>
           readProxyWithSession(getNamespace, { namespace }, proxy, token),
-        surfaces: () => Promise.resolve(surfaces),
+        surfaces: async () => surfaces ?? releasedSurfaces(await discover()),
       },
     );
+    // A redirect from a shared layout can survive Next's query-only navigation.
+    if (completeNamespace && result.kind !== "unknown") {
+      const target = new URL(address, bases.web);
+      if (result.kind === "move")
+        return {
+          kind: "redirect",
+          address: new URL(
+            withPageQuery(bases.web, result.address, target.searchParams),
+          ),
+        };
+      target.searchParams.set("namespace", result.namespace.slug);
+      return { kind: "redirect", address: target };
+    }
+    if (!discovery || !surfaces || !isReleased("inbox", surfaces)) return;
     if (result.kind === "unknown" && result.coreDenied)
       return { kind: "scope-denied" };
     if (result.kind !== "current") return;
@@ -321,6 +340,7 @@ async function preflightInbox(
     };
   } catch (error) {
     if (!(error instanceof WebApiError)) throw error;
+    if (!inbox) return;
     const refusal = sessionRefusalAddress(bases, error, address);
     if (refusal) return { kind: "redirect", address: refusal };
     if (error.kind === "problem" && error.status === 401)
@@ -396,10 +416,9 @@ export function createProxy(
     const address = `${prefix}${path}${search ? `?${search}` : ""}`;
 
     const documentPath = path.replace(/\/$/, "");
-    const mountedRoute =
-      prefix === configuredPrefix
-        ? matchRoute(documentPath, pages)?.id
-        : undefined;
+    const mounted =
+      prefix === configuredPrefix ? matchRoute(documentPath, pages) : null;
+    const mountedRoute = mounted?.id;
     // Set before any API read and over a caller's own value, so pages and reads agree.
     const offered = offeredLocales(host.locales, getConfig().localeFixture);
     const langHint =
@@ -478,20 +497,21 @@ export function createProxy(
         );
       }
     }
+    const inbox = mountedRoute === "inbox";
+    const completeNamespace =
+      namespace === null && takesNamespaceQuery(mounted, pages);
     const preflight =
-      (request.method === "GET" || request.method === "HEAD") &&
-      !request.headers.has("next-action") &&
-      mountedRoute === "inbox"
+      isPageRequest && (inbox || completeNamespace)
         ? verified
-          ? await preflightInbox(
+          ? await preflightPage(
               host,
               request,
               address,
-              namespace,
+              { requested: namespace, inbox, completeNamespace },
               verified.accessToken,
               discover,
             )
-          : verified === null
+          : inbox && verified === null
             ? {
                 kind: "redirect" as const,
                 address: accountDeleted
@@ -501,7 +521,7 @@ export function createProxy(
                       address,
                     ),
               }
-            : session === "unreachable"
+            : inbox && session === "unreachable"
               ? { kind: "unavailable" as const }
               : undefined
         : undefined;

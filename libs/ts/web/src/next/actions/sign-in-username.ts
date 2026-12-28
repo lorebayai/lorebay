@@ -81,5 +81,5 @@ export async function acceptUsernameAction(
       if (!(error instanceof WebApiError)) throw error;
     }
   }
-  redirectAfterAuth(next);
+  return redirectAfterAuth(next);
 }
