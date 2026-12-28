@@ -110,7 +110,34 @@ function operationsWidgets(released: ReadonlySet<string>): SpaceLayoutWidget[] {
     out.push(item("agent_spend", "m"));
     if (files) out.push(item("latest_results", "s"));
     else if (feed && !feedUsed) out.push(item("feed", "s"));
+    else out.push(item("deadlines", "s"));
   }
+  return out;
+}
+
+function goalPushWidgets(released: ReadonlySet<string>): SpaceLayoutWidget[] {
+  const figures = released.has("figures");
+  const feed = released.has("feed");
+  const seen = released.has("seen_state");
+  const files = released.has("files_page");
+  const item = (kind: string, size: SpaceLayoutWidget["size"]) => ({
+    instance_id: null,
+    kind,
+    size,
+  });
+  const out = [item("goals", "l")];
+  if (seen)
+    out.push(item("waiting_on_people", "m"), item("since_you_looked", "s"));
+  else out.push(item("waiting_on_people", "l"));
+  out.push(
+    item("deadlines", "m"),
+    figures
+      ? item("agent_spend", "s")
+      : feed
+        ? item("feed", "s")
+        : item("at_work_now", "s"),
+  );
+  if (files) out.push(item("latest_results", "l"));
   return out;
 }
 
@@ -120,15 +147,8 @@ function templateWidgets(
   released: ReadonlySet<string>,
 ): SpaceLayoutWidget[] {
   if (code === "operations") return operationsWidgets(released);
-  const figures = released.has("figures");
-  const feed = released.has("feed");
-  return widgets.flatMap((widget) =>
-    code === "goal_push" && widget.kind === "agent_spend" && !figures
-      ? feed
-        ? [{ ...widget, kind: "feed" }]
-        : []
-      : [widget],
-  );
+  if (code === "goal_push") return goalPushWidgets(released);
+  return widgets;
 }
 
 function template(
