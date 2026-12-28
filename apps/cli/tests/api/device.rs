@@ -297,6 +297,8 @@ const HELP_COMMANDS: &[&[&str]] = &[
     &["--help"],
     &["feed", "--help"],
     &["feed", "list", "--help"],
+    &["account", "--help"],
+    &["account", "delete", "--help"],
     &["audit", "--help"],
     &["audit", "list", "--help"],
     &["agent", "--help"],

@@ -590,6 +590,11 @@ pub(crate) struct GoalSet {
 
 #[derive(Clone, Debug, Subcommand)]
 pub(crate) enum Command {
+    /// Delete your account through a fresh sign-in in the browser.
+    Account {
+        #[command(subcommand)]
+        command: AccountCommand,
+    },
     /// Manage your agents.
     Agent {
         #[command(subcommand)]
@@ -1698,6 +1703,12 @@ pub(crate) enum PersonCommand {
         #[arg(long, help = "Remove without asking")]
         yes: bool,
     },
+}
+
+#[derive(Clone, Debug, Subcommand)]
+pub(crate) enum AccountCommand {
+    /// Open the account deletion page in your browser.
+    Delete,
 }
 
 #[derive(Clone, Debug, Subcommand)]
