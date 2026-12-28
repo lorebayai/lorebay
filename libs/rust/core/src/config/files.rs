@@ -223,6 +223,10 @@ impl FilesConfig {
                 LINK_PEOPLE_RANGE,
             )
             .value;
+        self.check_scanned_pdf(advanced, files);
+    }
+
+    fn check_scanned_pdf(&self, advanced: &mut Group<'_>, files: &mut FileSettings) {
         let mut pdf = advanced.group("scanned_pdf");
         let size = pdf.size(
             "size",
