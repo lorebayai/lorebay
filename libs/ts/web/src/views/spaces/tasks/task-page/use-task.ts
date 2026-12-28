@@ -220,7 +220,6 @@ export interface TaskPageViewProps extends SceneNavigation {
     headline?: string | null;
     deliverables: readonly unknown[];
     decisions: readonly unknown[];
-    open: readonly { passage?: unknown }[];
   };
   liveResult?: LiveTaskResultBinding;
   duplicateTaskKeys?: ReadonlySet<string>;

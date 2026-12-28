@@ -605,18 +605,17 @@ function reviewStale(t: Translate, view: TaskView): ReviewStale | undefined {
 
 function ResultSummary({
   parts,
+  notes,
 }: {
   parts: NonNullable<TaskView["resultParts"]>;
+  notes: number;
 }) {
   const t = useTranslations();
   const format = useFormats();
   const folded = [
     [t("web.tasks.taskPage.sectionDeliverables"), parts.deliverables.length],
     [t("web.tasks.taskPage.sectionDecisions"), parts.decisions.length],
-    [
-      t("web.tasks.taskPage.reviewerNotesLabel"),
-      parts.open.filter(({ passage }) => !passage).length,
-    ],
+    [t("web.tasks.taskPage.reviewerNotesLabel"), notes],
   ] as const;
   const names = folded
     .filter(([, count]) => count > 0)
@@ -743,7 +742,15 @@ export function ReviewSheet({ view }: { view: TaskView }) {
         Boolean(unreadPart) || view.compareOpen || view.version !== version
       }
       onShowRest={revealUnread}
-      summary={view.phone && parts && <ResultSummary parts={parts} />}
+      summary={
+        view.phone &&
+        parts && (
+          <ResultSummary
+            parts={parts}
+            notes={view.details?.notes.length ?? 0}
+          />
+        )
+      }
       checks={checks}
       checksOpen={view.phone && view.tested.length > 0}
       checkDrafts={boundDrafts}
