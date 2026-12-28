@@ -130,6 +130,12 @@ export const multiUnitExamples = {
     age: "1 h",
   },
   correctionDaily: [...scout.slice(0, 10), -12.5, 18, 15],
+  olderInterval: {
+    id: "quill-oct-31-nov-10",
+    amount: 24,
+    from: { dayId: "2026-10-31", label: "Oct 31, 4:00 PM" },
+    to: { dayId: "2026-11-10", label: "Nov 10, 9:00 AM" },
+  },
   stoppedTwoUnits: [
     {
       id: "tide:usd",

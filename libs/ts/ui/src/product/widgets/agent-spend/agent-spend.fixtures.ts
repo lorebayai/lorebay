@@ -231,6 +231,23 @@ export const storyAgentSpendCorrection: AgentSpendRecord[] = records.map(
       : record,
 );
 
+export const storyAgentSpendOlderInterval: AgentSpendRecord[] = records.map(
+  (record): AgentSpendRecord =>
+    record.id === "quill" && "reportAgeMinutes" in record
+      ? {
+          ...record,
+          report: {
+            ...record.report,
+            amount: multiUnitExamples.olderInterval.amount,
+            amountPeriod: "cumulative",
+          },
+          todayAmount: 0,
+          dailyAmounts: undefined,
+          knownIntervals: [multiUnitExamples.olderInterval],
+        }
+      : record,
+);
+
 export const storyAgentSpendStoppedTwoUnits: AgentSpendRecord[] = tideRecord
   ? multiUnitExamples.stoppedTwoUnits.map((entry) => ({
       id: entry.id,

@@ -8,6 +8,7 @@ import {
   storyAgentSpendKnownIntervalOnly,
   storyAgentSpendKnownIntervals,
   storyAgentSpendNoDollars,
+  storyAgentSpendOlderInterval,
   storyAgentSpendPartialInterval,
   storyAgentSpendStoppedTwoUnits,
   storyAgentSpendTwoUnits,
@@ -185,6 +186,14 @@ export const StoppedTwoUnits: Story = {
   args: {
     size: "M",
     records: storyAgentSpendStoppedTwoUnits,
+    ...overviewOnly,
+  },
+};
+
+export const OlderInterval: Story = {
+  args: {
+    size: "M",
+    records: storyAgentSpendOlderInterval,
     ...overviewOnly,
   },
 };
