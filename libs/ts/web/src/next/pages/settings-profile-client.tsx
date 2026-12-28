@@ -636,15 +636,14 @@ export function SettingsProfileClient({
               email: value,
               made: Date.now(),
             };
-            if (saveResume(entry)) {
-              window.location.assign(
-                freshSignInUrl(webBaseRef.current, {
-                  resumeKey: idempotencyKey,
-                  purpose: "change-email",
-                }),
-              );
-              return;
-            }
+            const saved = saveResume(entry);
+            window.location.assign(
+              freshSignInUrl(webBaseRef.current, {
+                resumeKey: saved ? idempotencyKey : undefined,
+                purpose: "change-email",
+              }),
+            );
+            return;
           }
           if (result.code === "unavailable") {
             pendingRetry.current = { signature, key: idempotencyKey };
