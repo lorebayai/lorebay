@@ -64,14 +64,13 @@ async fn restore_file_refuses_contributor() {
         file["id"].as_str().unwrap()
     );
     assert_problem(
-        request(
-            &server,
-            &contributor,
-            Method::POST,
-            &path,
-            json!({"version":1}),
-        )
-        .await,
+        server
+            .internal(Method::POST, &path, "127.0.0.1")
+            .bearer_auth(contributor["access_token"].as_str().unwrap())
+            .json(&json!({"version":1}))
+            .send()
+            .await
+            .unwrap(),
         StatusCode::FORBIDDEN,
         "access.role_not_allowed",
     )

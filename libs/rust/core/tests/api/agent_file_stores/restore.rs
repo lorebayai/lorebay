@@ -43,7 +43,7 @@ async fn restore_keeps_copy_after_source_erasure() {
             id: first.id.parse().unwrap(),
         };
         erase_scope(store, source).await;
-        let latest = download(store, &first, Some(3)).await.unwrap();
+        let latest = download(store, &first, None).await.unwrap();
         assert_eq!(restored.agent_file.version, Some(3));
         assert_eq!(bytes(latest).await, b"First draft\n");
     })

@@ -158,7 +158,7 @@ pub async fn restore_file(
             return Err(AgentFileError::StoreEnded);
         }
     }
-    let (parent, row) = publish_restore(tx, parent, row, &prepared.source).await?;
+    let (parent, row) = publish_restore(tx, parent, row, &prepared).await?;
     let size = source_size(&row)?;
     write
         .settle_store(row.id, Some(size), StorageOrigin::Inline)
@@ -382,10 +382,6 @@ async fn reserve_restore(
         summary: Set(source.summary.clone()),
         scanned: Set(Some(false)),
         storage_key: Set(Some(prepared.locations[0].as_str().to_owned())),
-        text_storage_key: Set(prepared
-            .locations
-            .get(1)
-            .map(|location| location.as_str().to_owned())),
         declared_size: Set(source.size),
         received: Set(Some(0)),
         created_at: Set(Some(now)),
@@ -529,8 +525,9 @@ async fn publish_restore(
     tx: &DatabaseTransaction,
     parent: file::Model,
     row: version::Model,
-    source: &version::Model,
+    prepared: &PreparedFileRestore,
 ) -> Result<(file::Model, version::Model), AgentFileError> {
+    let source = &prepared.source;
     let number = next_file_version(&parent)?;
     let mut row = row.into_active_model();
     row.version_number = Set(Some(number));
@@ -541,6 +538,10 @@ async fn publish_restore(
     row.content_hash = Set(source.content_hash.clone());
     row.scanned = Set(source.scanned);
     row.text = Set(source.text.clone());
+    row.text_storage_key = Set(prepared
+        .locations
+        .get(1)
+        .map(|location| location.as_str().to_owned()));
     row.text_size = Set(source.text_size);
     row.text_lines = Set(source.text_lines);
     row.hidden_runs = Set(source.hidden_runs);
