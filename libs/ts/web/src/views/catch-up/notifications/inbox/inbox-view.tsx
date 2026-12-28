@@ -214,7 +214,7 @@ type AcceptedAction = {
   done?: (ok: boolean) => void;
 };
 
-/** Half-written words: an answer by request, a decline reason by request and proposal. */
+/** Half-written words: an answer or decline reason by request, a Knowledge decline by proposal too. */
 type Written = {
   requestId: string;
   text: string;
@@ -970,12 +970,15 @@ function InboxContent(projection: InboxViewProps) {
     const draftKey =
       action.operation === "decline_knowledge" && action.targetId
         ? viewStateKey(request.id, action.targetId)
-        : undefined;
+        : action.operation === "decline_request" ||
+            action.operation === "decline_goal"
+          ? subject.id
+          : undefined;
     const words = draftKey ? written[draftKey] : undefined;
     const reason =
       words &&
-      words.text.trim() === details?.reasonText?.trim() &&
-      words.selectedId === (details.reasonChoice ?? null)
+      words.text.trim() === (details?.reasonText ?? details?.reason)?.trim() &&
+      words.selectedId === (details?.reasonChoice ?? null)
         ? draftKey
         : undefined;
     const sent = reason
@@ -1007,9 +1010,10 @@ function InboxContent(projection: InboxViewProps) {
           action.operation === "dismiss_knowledge"
         )
           return true;
-        if (!willHold && action.operation === "answer_request") {
+        if (!willHold) {
           dropWritten(subject.id);
-          setSentDrafts((prior) => new Set(prior).add(subject.id));
+          if (action.operation === "answer_request")
+            setSentDrafts((prior) => new Set(prior).add(subject.id));
         }
         if (
           !isCurrent(committedReady.current) ||

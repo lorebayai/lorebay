@@ -153,7 +153,7 @@ export function RequestDetail({
   initialDecisionForm?: number;
   initialKnowledgeDecline?: boolean;
   initialWriteAnswer?: boolean;
-  /** A half-written answer to start the box with. */
+  /** A half-written answer or decline reason to start the box with. */
   written?: string;
   onWrite?: (text: string) => void;
   /** A host that keeps decline reasons; without one the detail keeps them while it stays. */
@@ -204,7 +204,12 @@ export function RequestDetail({
   if (actionOverride && declining) setDeclining("");
   // Held here because the box leaves the page while the answer is being sent.
   const [draft, setDraft] = useState(written ?? "");
-  const [declineDraft, setDeclineDraft] = useState(emptyReason);
+  const [declineDraft, setDeclineDraft] = useState({
+    ...emptyReason,
+    text: written ?? "",
+  });
+  // A reason brought back with its record must not take focus from the list.
+  const [restored, setRestored] = useState(Boolean(written));
   const [ownReasons, setOwnReasons] = useState<
     Readonly<
       Record<string, DeclineReasons["entries"][number] & { requestId: string }>
@@ -282,10 +287,13 @@ export function RequestDetail({
     !held &&
     (writesClosed || !waiting || !isDecisionAllowed("Answered")),
   );
-  const approval = request.kind === "Approval" && !stepUp;
+  // Both decline with a written reason, which outlives the record.
+  const takesReason =
+    (request.kind === "Approval" || request.goalAction === "proposal") &&
+    !stepUp;
   const recovered = recovery && <div className={css.recovery}>{recovery}</div>;
   const keptDecline = Boolean(
-    writesClosed && approval && declineDraft.text && !recovery,
+    writesClosed && takesReason && declineDraft.text && !recovery,
   );
   const hasDraft =
     draft !== "" &&
@@ -297,7 +305,7 @@ export function RequestDetail({
     hasDraft ||
     keptAnswer ||
     reasons.entries.some((entry) => entry.value.text.trim()) ||
-    (approval && Boolean(declineDraft.text));
+    (takesReason && Boolean(declineDraft.text));
   useDraftMoveHold(keepingDraft);
   const blocked =
     waiting && !actionOverride && confirmBlocked(request, navigation, base);
@@ -528,17 +536,24 @@ export function RequestDetail({
             request={request}
             textKey={readKey}
             phone={phone}
-            initialForm={initialDecisionForm}
+            initialForm={
+              initialDecisionForm ??
+              (takesReason && declineDraft.text ? 0 : undefined)
+            }
             decide={actionsSuspended ? () => undefined : onDecision}
             navigation={navigation}
             isDecisionAllowed={isDecisionAllowed}
             editorKeys={editorKeys}
             declineDraft={
-              approval
+              takesReason
                 ? {
                     value: declineDraft,
-                    onValueChange: setDeclineDraft,
-                    focus: !keptDecline,
+                    onValueChange: (value) => {
+                      setDeclineDraft(value);
+                      if (!value.text) setRestored(false);
+                      onWrite?.(value.text);
+                    },
+                    focus: !keptDecline && !restored,
                   }
                 : undefined
             }

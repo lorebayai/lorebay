@@ -1835,8 +1835,8 @@ export function InboxClient({
                 : { kind: "key", key: "web.catchUp.inbox.decisionRecorded" },
             refused: false,
           });
-          details?.onRecorded?.();
         } else applied = terminal;
+        details?.onRecorded?.();
       }
       void refresh(latest.current.filters);
     });
