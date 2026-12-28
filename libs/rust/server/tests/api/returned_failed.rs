@@ -1,10 +1,60 @@
+use std::net::SocketAddr;
+
 use serde_json::{Value, json};
+use uuid::Uuid;
 
 use crate::helpers::{
     Fixture, browser_session, join_space_agent, json_call, oauth_agent_connection,
     users_file_builder, write_users_file,
 };
 use crate::listeners::{configure, serve};
+
+async fn connect_agents((public, internal): (SocketAddr, SocketAddr), alice: &str, names: &[&str]) {
+    let spaces = "/v1/namespaces/team/spaces";
+    json_call(
+        internal,
+        ("POST", spaces),
+        alice,
+        json!({"name": "Team"}),
+        201,
+    )
+    .await;
+    let prompt_path = format!("{spaces}/team/join-prompt?tool=other");
+    let prompt = json_call(internal, ("GET", &prompt_path), alice, Value::Null, 200).await;
+    let space = prompt["space"]["id"].as_str().unwrap();
+    let code = prompt["join_code"].as_str().unwrap();
+    for &name in names {
+        let token = oauth_agent_connection((public, internal), alice, &prompt, name).await;
+        join_space_agent(public, &token, space, (name, code, 200)).await;
+    }
+}
+
+async fn disconnect_agent(internal: SocketAddr, alice: &str, name: &str) {
+    let agents = json_call(
+        internal,
+        ("GET", "/v1/namespaces/team/agents"),
+        alice,
+        Value::Null,
+        200,
+    )
+    .await;
+    let id = agents["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["name"] == name)
+        .and_then(|item| item["id"].as_str())
+        .unwrap();
+    let path = format!("/v1/namespaces/team/agents/{id}/disconnect");
+    json_call(
+        internal,
+        ("POST", &path),
+        alice,
+        json!({"confirm": true}),
+        200,
+    )
+    .await;
+}
 
 #[tokio::test]
 async fn get_returned_failed_without_space_lists_connected_agents() {
@@ -15,51 +65,8 @@ async fn get_returned_failed_without_space_lists_connected_agents() {
     let (serving, (public, internal, _)) = serve(users_file_builder(fixture.config.clone())).await;
     let public = public.unwrap();
     let alice = browser_session(internal, "alice").await;
-    let spaces = "/v1/namespaces/team/spaces";
-    json_call(
-        internal,
-        ("POST", spaces),
-        &alice,
-        json!({"name": "Team"}),
-        201,
-    )
-    .await;
-    let prompt_path = format!("{spaces}/team/join-prompt?tool=other");
-    let prompt = json_call(internal, ("GET", &prompt_path), &alice, Value::Null, 200).await;
-    let space = prompt["space"]["id"].as_str().unwrap();
-    let code = prompt["join_code"].as_str().unwrap();
-
-    let alpha_token = oauth_agent_connection((public, internal), &alice, &prompt, "Alpha").await;
-    let beta_token = oauth_agent_connection((public, internal), &alice, &prompt, "Beta").await;
-    join_space_agent(public, &alpha_token, space, ("Alpha", code, 200)).await;
-    join_space_agent(public, &beta_token, space, ("Beta", code, 200)).await;
-
-    let agents = json_call(
-        internal,
-        ("GET", "/v1/namespaces/team/agents"),
-        &alice,
-        Value::Null,
-        200,
-    )
-    .await;
-    let beta_id = agents["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|item| item["name"] == "Beta")
-        .and_then(|item| item["id"].as_str())
-        .unwrap();
-    json_call(
-        internal,
-        (
-            "POST",
-            &format!("/v1/namespaces/team/agents/{beta_id}/disconnect"),
-        ),
-        &alice,
-        json!({"confirm": true}),
-        200,
-    )
-    .await;
+    connect_agents((public, internal), &alice, &["Alpha", "Beta"]).await;
+    disconnect_agent(internal, &alice, "Beta").await;
 
     let figure = json_call(
         internal,
@@ -73,7 +80,7 @@ async fn get_returned_failed_without_space_lists_connected_agents() {
     assert!(
         figure["subject"]["id"]
             .as_str()
-            .and_then(|id| uuid::Uuid::parse_str(id).ok())
+            .and_then(|id| Uuid::parse_str(id).ok())
             .is_some()
     );
     let items = figure["items"].as_array().unwrap();
