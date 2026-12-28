@@ -76,7 +76,7 @@ function deadLinks(
     });
 }
 
-type ConflictPart = "path" | "name" | "summary" | "rule";
+type ConflictPart = "path" | "name" | "summary" | "rule" | "folder";
 type EditablePart = "name" | "summary" | "rule" | "folder" | "body";
 
 const editableParts: readonly EditablePart[] = [
@@ -93,6 +93,7 @@ function conflictFields(t: Translate, initial: Draft, latest: EntryParts) {
       ? t("web.library.editor.kindRule")
       : t("web.library.editor.kindReference");
   const path = initial.path ?? latest.path;
+  const samePath = path.toLowerCase() === latest.path.toLowerCase();
   const rows: {
     part: ConflictPart;
     label: string;
@@ -100,7 +101,7 @@ function conflictFields(t: Translate, initial: Draft, latest: EntryParts) {
     after: string;
     ltr?: boolean;
   }[] = [
-    ...(path.toLowerCase() === latest.path.toLowerCase()
+    ...(samePath
       ? []
       : [
           {
@@ -112,6 +113,12 @@ function conflictFields(t: Translate, initial: Draft, latest: EntryParts) {
           },
         ]),
     ...[
+      {
+        part: "folder" as const,
+        label: t("web.library.editor.fieldFolder"),
+        before: initial.folder,
+        after: latest.folder,
+      },
       {
         part: "name" as const,
         label: t("web.library.editor.fieldTitle"),
@@ -130,7 +137,10 @@ function conflictFields(t: Translate, initial: Draft, latest: EntryParts) {
         before: kind(initial.rule),
         after: kind(latest.rule),
       },
-    ].filter(({ before, after }) => before !== after),
+    ].filter(
+      ({ part, before, after }) =>
+        before !== after && (samePath || part !== "folder"),
+    ),
   ];
   return rows;
 }
@@ -233,24 +243,11 @@ function ConflictSection({
             changes={[
               {
                 byline: null,
-                fields: [
-                  ...conflictFields(t, kept.base, {
-                    ...kept.draft,
-                    path: latest.path,
-                    rule: Boolean(kept.draft.rule),
-                  }).filter(
-                    ({ part }) => part !== "path" && lost.includes(part),
-                  ),
-                  ...(lost.includes("folder")
-                    ? [
-                        {
-                          label: t("web.library.editor.fieldFolder"),
-                          before: latest.folder,
-                          after: kept.draft.folder,
-                        },
-                      ]
-                    : []),
-                ],
+                fields: conflictFields(t, kept.base, {
+                  ...kept.draft,
+                  path: latest.path,
+                  rule: Boolean(kept.draft.rule),
+                }).filter(({ part }) => part !== "path" && lost.includes(part)),
                 body: lost.includes("body")
                   ? { before: latest.body, after: kept.draft.body }
                   : undefined,

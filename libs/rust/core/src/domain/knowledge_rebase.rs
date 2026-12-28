@@ -26,7 +26,7 @@ use crate::repository::{
     KnowledgeProposalRepository, KnowledgeVersionRepository, PersonRequestRepository,
     RequestHoldRepository,
 };
-use crate::{Caller, RecordRef, Refs, Write, WriteOperation};
+use crate::{Caller, RecordRef, Refs, TextSanitizer, Write, WriteOperation};
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -414,10 +414,17 @@ pub(super) async fn check_edit_version(
         Some(ref draft) => Some(draft.clone()),
         None => Some(current),
     };
-    match merged.filter(|text| text.chars().count() <= KNOWLEDGE_CONTENT_MAX_CHARACTERS) {
-        Some(merged) => Err(KnowledgeError::MergeAvailable(current_version, merged)),
-        None => Err(error),
+    let Some(merged) =
+        merged.filter(|text| text.chars().count() <= KNOWLEDGE_CONTENT_MAX_CHARACTERS)
+    else {
+        return Err(error);
+    };
+    let mut cleaned = merged.clone();
+    TextSanitizer::new().clean(&mut cleaned, &entry.path);
+    if cleaned != merged {
+        return Err(error);
     }
+    Err(KnowledgeError::MergeAvailable(current_version, merged))
 }
 
 fn merge_body_passages(

@@ -487,6 +487,7 @@ export async function moveEntryAction(input: z.input<typeof moveSchema>) {
             space,
             moved.id,
             movedVersion,
+            error,
           );
           if (conflict.kind === "removed") return conflict;
           return {

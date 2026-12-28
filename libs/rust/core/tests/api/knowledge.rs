@@ -25,6 +25,7 @@ use super::helpers::{
     Fixture, Gates, Pause, Records, SPACE, add_test_comment, assert_record_refs, next_pid, page,
     test_comment_count, wait_for_events, with_postgres, with_sqlite,
 };
+use super::person_requests::writes::{member, person};
 
 mod rules_limit;
 mod search;
@@ -629,6 +630,47 @@ async fn stale_knowledge_edit_refuses_overlap_without_writing() {
     .await;
     with_postgres(async |fixture| assert_stale_knowledge_edit(fixture, "Mine\n\nC", None).await)
         .await;
+}
+
+#[tokio::test]
+async fn stale_contributor_proposal_refuses_merge_when_text_would_be_removed() {
+    with_sqlite(async |fixture, _| assert_stale_contributor_proposal(fixture).await).await;
+    with_postgres(assert_stale_contributor_proposal).await;
+}
+
+async fn assert_stale_contributor_proposal(fixture: &Fixture) {
+    fixture.space().await;
+    let contributor = person(fixture, "editor").await.unwrap();
+    member(fixture, "editor", lorebay_core::SpaceRole::Contributor)
+        .await
+        .unwrap();
+    create(
+        &fixture.state,
+        &fixture.person,
+        "Guide",
+        "Initial",
+        "A\n\nC",
+    )
+    .await
+    .unwrap();
+    change(
+        &fixture.state,
+        &fixture.person,
+        Some("Latest\n\nC"),
+        None,
+        1,
+    )
+    .await
+    .unwrap();
+
+    let draft = "A\n\nUse `<!--` to open a comment.\n\nSave the file.";
+    let error = change(&fixture.state, &contributor, Some(draft), None, 1)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(error, KnowledgeError::VersionChanged { current_version: 2 }),
+        "Unexpected refusal: {error:?}"
+    );
 }
 
 async fn assert_stale_knowledge_edit(fixture: &Fixture, draft: &str, merged: Option<&str>) {

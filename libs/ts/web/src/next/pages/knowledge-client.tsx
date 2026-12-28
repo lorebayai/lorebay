@@ -1045,33 +1045,30 @@ function KnowledgeWorkspace({
 
   function receiveConflict(
     current: EditorSession,
-    pendingConflict: KnowledgeConflict,
+    pendingConflict: KnowledgeConflict | undefined,
     sent: Draft,
   ): EditorSession {
+    const merged = pendingConflict?.merged;
     if (
-      pendingConflict.merged === undefined ||
+      !pendingConflict ||
+      merged === undefined ||
       hasDraftChanges(current.draft, sent)
     )
       return { ...current, pendingConflict, beforeUsingLatest: undefined };
-    const { version, conflict, merged } = pendingConflict;
-    const { base, draft } = rebaseDraft(
-      current.draft,
-      current.base,
-      latestParts(conflict),
+    const { base, draft, version } = current;
+    const rebased = rebaseDraft(
+      draft,
+      base,
+      latestParts(pendingConflict.conflict),
       true,
     );
     return {
       ...current,
-      base,
-      draft: { ...draft, body: merged },
-      version,
+      base: rebased.base,
+      draft: { ...rebased.draft, body: merged },
+      version: pendingConflict.version,
       pendingConflict: undefined,
-      beforeUsingLatest: {
-        base: current.base,
-        draft: current.draft,
-        version: current.version,
-        pendingConflict,
-      },
+      beforeUsingLatest: { base, draft, version, pendingConflict },
     };
   }
 
@@ -1848,19 +1845,19 @@ function KnowledgeWorkspace({
               detail: error,
               messageKey: errorKey,
             });
+            const base = {
+              ...submitted.base,
+              path,
+              folder: submitted.draft.folder,
+              folderPath: submitted.draft.folderPath,
+            };
             setEditor((active) =>
               isSameSession(active, submitted) && active
-                ? {
-                    ...active,
-                    version,
-                    pendingConflict: conflict,
-                    base: {
-                      ...submitted.base,
-                      path,
-                      folder: submitted.draft.folder,
-                      folderPath: submitted.draft.folderPath,
-                    },
-                  }
+                ? receiveConflict(
+                    { ...active, version, base },
+                    conflict,
+                    submitted.draft,
+                  )
                 : active,
             );
             setDialog(undefined);

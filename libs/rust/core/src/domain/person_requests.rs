@@ -949,6 +949,16 @@ async fn prepare_batch(
     contents: Vec<PersonRequestContent>,
     entries: &[entry::Model],
 ) -> Result<PreparedBatch, PersonRequestError> {
+    if !caller.is_agent()
+        && let [
+            PersonRequestContent::Change {
+                target, changes, ..
+            },
+        ] = contents.as_slice()
+    {
+        let entry = target_entry(&target.target, entries)?;
+        check_edit_version(write, &entry, target.version, changes).await?;
+    }
     let parent_space_id = parent
         .space_id
         .ok_or_else(|| anyhow::anyhow!("Proposal parent request has no space"))?;
@@ -980,7 +990,14 @@ async fn prepare_batch(
     let mut rule_change = false;
     // Creates reserve their K-key and expose each reserved path to the next item.
     for content in contents {
-        let proposal = proposed_model(write, caller, &parent, content, entries).await?;
+        let proposal = proposed_model(
+            (write.transaction(), core.short_link_tries),
+            caller,
+            &parent,
+            content,
+            entries,
+        )
+        .await?;
         rule_change |= proposal.new_rule.is_some()
             || entries
                 .iter()
@@ -1207,8 +1224,7 @@ async fn lock_targets(
     Ok(entries)
 }
 
-async fn proposal_basis(
-    write: &Write<'_>,
+fn proposal_basis(
     content: &PersonRequestContent,
     entries: &[entry::Model],
 ) -> Result<(Option<i64>, Option<String>), PersonRequestError> {
@@ -1218,14 +1234,7 @@ async fn proposal_basis(
             target, rationale, ..
         }
         | PersonRequestContent::Delete { target, rationale } => {
-            let entry = target_entry(&target.target, entries)?;
-            if let PersonRequestContent::Change { changes, .. } = content
-                && write.caller().is_some_and(|caller| !caller.is_agent())
-            {
-                check_edit_version(write, &entry, target.version, changes).await?;
-            } else {
-                check_version(&entry, target.version)?;
-            }
+            check_version(&target_entry(&target.target, entries)?, target.version)?;
             (Some(target.version), rationale.clone())
         }
     };
@@ -1233,15 +1242,13 @@ async fn proposal_basis(
 }
 
 async fn proposed_model(
-    write: &Write<'_>,
+    (transaction, tries): (&DatabaseTransaction, usize),
     caller: &Caller,
     parent: &person_request::Model,
     content: PersonRequestContent,
     entries: &[entry::Model],
 ) -> Result<proposal::Model, PersonRequestError> {
-    let (version, rationale) = proposal_basis(write, &content, entries).await?;
-    let transaction = write.transaction();
-    let tries = write.state().settings().core.short_link_tries;
+    let (version, rationale) = proposal_basis(&content, entries)?;
     let (action, entry, changes) =
         proposal_content((transaction, tries), parent, content, entries).await?;
     if action == "change" {

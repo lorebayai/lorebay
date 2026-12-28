@@ -35,6 +35,8 @@ pub enum KnowledgeError {
     #[error("{}", self.message().english())]
     InvalidReviewDate,
     #[error("{}", self.message().english())]
+    MergeAvailable(i64, String),
+    #[error("{}", self.message().english())]
     NameTaken { deleted: bool },
     #[error("{}", self.message().english())]
     NotFound,
@@ -46,8 +48,6 @@ pub enum KnowledgeError {
     Unsupported,
     #[error("{}", self.message().english())]
     VersionChanged { current_version: i64 },
-    #[error("{}", self.message().english())]
-    MergeAvailable(i64, String),
 }
 
 impl KnowledgeError {
