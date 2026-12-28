@@ -1,7 +1,7 @@
 {
   "number": 18,
   "name": "Stop reminder holds uncheckpointed work once per 30 minutes and toggles per repository",
-  "harnesses": ["claude", "codex"],
+  "harnesses": ["claude", "codex", "antigravity"],
   "roles": {
     "primary": "Selected harness acting for the owner"
   },

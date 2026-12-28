@@ -48,7 +48,7 @@ use super::{
     PersonRequest, PersonRequestError, PersonRequestStatus, agent_only, lock_tenant_for_write,
 };
 use crate::StoredReason;
-use crate::entity::{space_person_request, space_request_hold, space_task};
+use crate::entity::{agent_org_join, space_person_request, space_request_hold, space_task};
 use crate::events::{
     MEMBER_CHANGED, REQUEST_ASKER, REQUEST_ASKER_AGENT, REQUEST_STALE, REQUEST_WAITS_ON_AFTER,
     REQUEST_WITHDRAWN,
@@ -2536,6 +2536,7 @@ pub(super) async fn settle_attached_joins(
         .build()
         .live_in_request(row.id)
         .await?;
+    settle_org_joins(write, (tenant, decider), row, operation, now).await?;
     if approvals.is_empty() {
         return Ok(());
     }
@@ -3306,4 +3307,55 @@ pub(super) fn host_target(
         .map(serde_json::from_value)
         .transpose()
         .map_err(anyhow::Error::from)?)
+}
+
+async fn settle_org_joins(
+    write: &mut Write<'_>,
+    (tenant, decider): (&str, Option<Uuid>),
+    request: &space_person_request::Model,
+    operation: WriteOperation,
+    now: DateTime<Utc>,
+) -> Result<(), PersonRequestError> {
+    let rows = crate::repository::AgentOrgJoinRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .pending_for_requests(&[request.id])
+        .await?;
+    let approved = operation == WriteOperation::ApproveRequest;
+    let mut changes = agent_org_join::ActiveModel {
+        state: Set(if approved { "admitted" } else { "declined" }.into()),
+        updated_at: Set(now.fixed_offset()),
+        ..Default::default()
+    };
+    if approved {
+        changes.reason_code = Set(None);
+        changes.reason_values = Set(None);
+    }
+    crate::repository::AgentOrgJoinRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .update_pending(&[request.id], changes)
+        .await?;
+    for row in rows {
+        let agent = row.agent_id;
+        if !approved {
+            let decider =
+                decider.ok_or_else(|| anyhow::anyhow!("An org join decline needs a decider"))?;
+            let recipients: Vec<_> = (request.requested_by != decider)
+                .then_some(request.requested_by)
+                .into_iter()
+                .collect();
+            write.record_metadata(
+                WriteOperation::DeclineAgent,
+                tenant,
+                vec![object_refs("agent", agent, None)],
+                BTreeMap::from([
+                    ("member_state".into(), serde_json::json!("declined")),
+                    ("server_ok".into(), serde_json::json!(true)),
+                    ("recipients".into(), serde_json::json!(recipients)),
+                ]),
+            );
+        }
+    }
+    Ok(())
 }

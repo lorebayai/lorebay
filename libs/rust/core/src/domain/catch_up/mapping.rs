@@ -17,6 +17,7 @@ use super::grouping::{Anchor, LIVE_INSTANCE};
 
 const IGNORED: &[&str] = &[
     "agent.declined",
+    "agent.joined",
     "agent.ok_given",
     "agent.renamed",
     "comment.added",
