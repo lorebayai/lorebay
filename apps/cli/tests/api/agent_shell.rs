@@ -897,6 +897,24 @@ async fn member_remove_waits_for_person_in_agent_shell() {
 }
 
 #[tokio::test]
+async fn agent_shell_person_add_raises_approval() {
+    let mut server = Server::signed_in().await;
+    let space = create(&server, "Ops").await;
+    let tokens = server.agent("Harbor").await;
+    let agent_id = find_agent_id(&server, "Harbor").await;
+    let chosen = (Some(agent_id.as_str()), Some(space.as_str()));
+    let env = agent_shell(&server, Some(&tokens), chosen, "person-add").await;
+    // Only database accounts add people, and they leave the fixture no password to sign in with.
+    server.enable_username_changes().await;
+
+    let add = ["person", "add", "Lee Park", "--username", "lee", "--json"];
+    let asked = run_shell(&server, &env, &add).await;
+
+    assert_eq!(asked.status.code(), Some(5), "{asked:?}");
+    assert_eq!(body(&asked)["outcome"], "waiting", "{asked:?}");
+}
+
+#[tokio::test]
 async fn agent_shell_takes_key_in_session_space() {
     let server = Server::signed_in().await;
     let s1 = create(&server, "First").await;

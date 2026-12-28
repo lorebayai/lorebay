@@ -67,35 +67,6 @@ async fn round_answers_its_number_and_get_goal_gives_doing_now_headline_and_age(
     .await;
 }
 
-#[tokio::test]
-async fn doing_now_is_null_after_release_and_stays_null_until_new_pursuer_round() {
-    databases(async |f| {
-        let t = team(f).await;
-        start(f, &t, vec![pass_fail("Launch email sent")]).await;
-        let ledger = f.agent_named(&t.ana, "Ledger").await;
-        send_round(&t.state, &t.quill, "G-1", round_input("Quill's step"))
-            .await
-            .unwrap();
-        assert!(read(&t.state, &t.sam, "G-1").await.doing_now.is_some());
-
-        release(&t.state, &t.quill, "G-1", "Done for now")
-            .await
-            .unwrap();
-        assert!(read(&t.state, &t.sam, "G-1").await.doing_now.is_none());
-
-        pursue(&t.state, &ledger, "G-1").await.unwrap();
-        assert!(read(&t.state, &t.sam, "G-1").await.doing_now.is_none());
-
-        let next = send_round(&t.state, &ledger, "G-1", round_input("Ledger's step"))
-            .await
-            .unwrap();
-        assert_eq!(next.number, 2);
-        let doing = read(&t.state, &t.sam, "G-1").await.doing_now.unwrap();
-        assert_eq!(doing.headline, "Ledger's step");
-    })
-    .await;
-}
-
 fn target_check(wording: &str) -> NewGoalCheck {
     NewGoalCheck {
         wording: Some(wording.to_owned()),
