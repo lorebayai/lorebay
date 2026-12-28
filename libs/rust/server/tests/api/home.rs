@@ -399,11 +399,39 @@ async fn get_figure_serves_returned_failed_and_preserves_done_lately() -> Result
     assert_eq!(returned["subject"]["id"], id);
     assert_eq!(returned["window"]["unit"], "day");
     assert_eq!(returned["items"], json!([]));
+    assert_task_outcomes(&server, &tenants.bob, org, (id, slug)).await?;
     let unsupported = "server.feature_unsupported";
     problem(unserved, StatusCode::NOT_IMPLEMENTED, unsupported).await?;
     problem(unknown, StatusCode::BAD_REQUEST, "validation.malformed").await?;
     problem(beside, StatusCode::NOT_FOUND, "not_found.generic").await?;
     server.finish().await
+}
+
+async fn assert_task_outcomes(
+    server: &RunningServer,
+    bob: &lorebay_testkit::PersonHandle,
+    org: &str,
+    (id, slug): (&str, &str),
+) -> Result<()> {
+    let base = format!("/v1/namespaces/{org}/spaces");
+    let get = async |path: String| send(server, Method::GET, &path, bob, json!({})).await;
+    let by_id = body(
+        get(format!("{base}/{id}/tasks/outcomes")).await?,
+        StatusCode::OK,
+    )
+    .await?;
+    assert_eq!(by_id["space"]["id"], id);
+    assert_eq!(by_id["items"], json!([]));
+    assert!(by_id["next_cursor"].is_null());
+    let by_slug = body(
+        get(format!("{base}/{slug}/tasks/outcomes")).await?,
+        StatusCode::OK,
+    )
+    .await?;
+    assert_eq!(by_slug["space"]["id"], id);
+    let bad = get(format!("{base}/{id}/tasks/outcomes?since=1")).await?;
+    problem(bad, StatusCode::BAD_REQUEST, "validation.malformed").await?;
+    Ok(())
 }
 
 #[tokio::test]

@@ -674,26 +674,47 @@ async fn limit_control_ask(
     Ok(())
 }
 
+pub(super) fn clean_control_words(
+    removed: &mut TextSanitizer,
+    prompt: &mut String,
+    values: &mut [ApprovalValue],
+    location: &str,
+) {
+    removed.clean(prompt, location);
+    for value in values {
+        removed.clean(&mut value.name, location);
+        removed.clean(&mut value.value, location);
+    }
+}
+
 fn prepare_control_words(
     row: &mut space_person_request::Model,
     resolved: ResolvedAsk,
 ) -> Result<TextSanitizer, PersonRequestError> {
-    row.arguments = Some(resolved.arguments);
+    let mut removed = resolved.removed;
+    let label = row.number.map_or_else(
+        || "the request".to_owned(),
+        |number| format_key(KeyKind::Request, number),
+    );
+    let location = format!("{label}'s approval");
+    let mut prompt = resolved.prompt;
     let mut values = resolved.values;
+    clean_control_words(&mut removed, &mut prompt, &mut values, &location);
+    row.arguments = Some(resolved.arguments);
     if resolved.concerns_person {
         let change = ApprovalValue {
             name: "Change".into(),
-            value: resolved.prompt,
+            value: prompt,
         };
         values.insert(0, change);
         row.details = Some(serde_json::to_value(&values).map_err(anyhow::Error::from)?);
         values.clear();
         row.prompt = Some(message!(messages, "core-request-private-change").english());
     } else {
-        row.prompt = Some(resolved.prompt);
+        row.prompt = Some(prompt);
     }
     row.values = Some(serde_json::to_value(values).map_err(anyhow::Error::from)?);
-    Ok(resolved.removed)
+    Ok(removed)
 }
 
 /// Returns the canonical Inbox destination for a namespace.

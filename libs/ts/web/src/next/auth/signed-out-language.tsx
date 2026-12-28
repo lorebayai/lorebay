@@ -7,7 +7,34 @@ import { languageOptions } from "../../language-options";
 import { configuredLocales } from "../../server/configured-locales";
 import { languageCookie } from "../../server/locale";
 import { canonicalOfferedTag } from "../../server/sign-in-languages";
+import { Messages } from "../messages";
 import { LanguageSwitch } from "./language-switch";
+
+async function selectedLanguage(offered: readonly string[]) {
+  const raw = (await cookies()).get(languageCookie)?.value;
+  return canonicalOfferedTag(raw, offered) ?? "";
+}
+
+/** Reads the offered languages and the saved choice, with an empty choice for Automatic. */
+export async function readSignedOutLanguage() {
+  const offered = configuredLocales();
+  return {
+    options: languageOptions(offered),
+    selected: await selectedLanguage(offered),
+  };
+}
+
+/** Renders the signed-out language form as an action for a page header. */
+export function SignedOutLanguagePicker({
+  options,
+  selected,
+}: Awaited<ReturnType<typeof readSignedOutLanguage>>) {
+  return (
+    <Messages areas={["web.account"]}>
+      <LanguageSwitch header options={options} selected={selected} />
+    </Messages>
+  );
+}
 
 export async function SignedOutLanguage({
   show,
@@ -31,13 +58,11 @@ export async function SignedOutLanguage({
         {children}
       </LanguageSwitch>
     );
-  const raw = (await cookies()).get(languageCookie)?.value;
-  const selected = canonicalOfferedTag(raw, offered) ?? "";
   return (
     <LanguageSwitch
       show
       options={languageOptions(offered)}
-      selected={selected}
+      selected={await selectedLanguage(offered)}
       holdsCode={holdsCode}
     >
       {children}

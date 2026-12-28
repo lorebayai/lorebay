@@ -1199,12 +1199,13 @@ here.
   an email, grid for a sheet, slide for a deck, media for an image or video,
   source mark for a link, and bundle for an archive. A draft has a dashed
   cover. A mark at the row's edge adds a fact the group does not give.
-- **Link cards.** The tray names the source and shows the full host. The
-  sheet shows the recorded title and agent, the version or dated live status,
-  access, any check copy and reports, then the external Open action. The
-  report folds in place and can be withdrawn. On a phone, Open takes the
-  full width above the report action. In the task's Links group, keep
-  the source cover, title and full host on the file row.
+- **Link cards.** A plain source line with the full host sits above one
+  sheet. The sheet shows the recorded title and agent, the version or dated
+  live status, access, any check copy, reports separated by a top divider,
+  and full-width actions with Open last on computer and first below 480px.
+  The report action is outlined, folds its notice in place and can be
+  withdrawn. In the task's Links group, keep the source cover, title and
+  full host on the file row.
 - **File previews.** Keep the file in a sunken frame below its source and
   storage details. Page through PDFs with the two-column rail above 720px of
   available width and with the pager at narrower widths. At 480px and below,
@@ -1228,6 +1229,12 @@ here.
   in full. The icon, mark and chevron sit on the name's first line. A folder
   past 60 entries ends its column with the range and compact steps of
   ListPage, and each new page starts at its first entry.
+- **Knowledge change review.** The band opens with what the change does
+  and where, then the entry name where no header already names it, the
+  text (16px for a Rule), the summary, attachments and individual effect
+  lines. In Knowledge review, pending Rule changes add "Who reads it"
+  and, when a limit is known and the reader is not a viewer, "Rules limit"
+  with a meter below the reason and before Details.
 - **Knowledge Byline.** Under the summary, give the approver's face with
   a check, name and approval date on the left. Its action gives the
   entry's provenance in a popover, or a sheet on a phone. The reads and
@@ -2456,7 +2463,6 @@ components:
   markdown-view-heading-1: {size: 1.27em}
   markdown-view-heading-2: {size: 1.07em}
   markdown-view-bullet: {size: 5px}
-  markdown-view-list-number: {width: 18px}
   markdown-view-entry-icon: {size: 13px}
   markdown-view-fade: {height: 56px}
   markdown-view-rule: {typography: "400 0.8125rem/1.125rem var(--font-instrument-sans)"}

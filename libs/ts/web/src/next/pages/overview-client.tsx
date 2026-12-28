@@ -444,7 +444,7 @@ export function OverviewClient(props: OverviewClientProps) {
         type: "returned",
         data: {
           records: returned,
-          seeAll: { href: routePath("tasks", params) },
+          seeAll: { href: `${routePath("tasks", params)}?view=outcomes` },
         },
       },
       empty: !returned.length,

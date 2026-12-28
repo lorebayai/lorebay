@@ -55,7 +55,9 @@ export function FullScreenView({
                 {closeAction && (
                   <div className={styles.close}>{closeAction}</div>
                 )}
-                <h1 className={styles.title}>{title}</h1>
+                <h1 className={styles.title} dir="auto">
+                  {title}
+                </h1>
               </header>
             )}
             <div

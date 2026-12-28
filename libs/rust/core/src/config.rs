@@ -44,6 +44,9 @@ pub struct Config {
     /// How long an export's record outlasts its file and contents index, `1s` to `3650d`; `30d` by default.
     #[builder(default = None)]
     pub export_record_kept: Option<DurationText>,
+    /// The characters of an entry's text a Knowledge search shows around a match: 40 to 1,000, 160 by default.
+    #[builder(default = None)]
+    pub knowledge_snippet_characters: Option<usize>,
     /// The sub-tasks an agent's read of a task names before it counts the rest: 1 to 100, 10 by default.
     #[builder(default = None)]
     pub subtasks_named: Option<usize>,
@@ -96,6 +99,7 @@ pub struct Settings {
     pub agent_activity_saved_every: Duration,
     pub check_findings_shown: NonZeroU32,
     pub export_record_kept: Duration,
+    pub knowledge_snippet_characters: NonZeroUsize,
     /// From `capacity`, as are `previews_at_once`, `pages` and `filter_ids`.
     pub exports_at_once: NonZeroUsize,
     pub previews_at_once: NonZeroUsize,
@@ -170,7 +174,19 @@ impl Config {
         };
         self.check_news(group, &mut settings);
         self.check_text_safety(group, &mut settings);
+        self.check_snippet(group, &mut settings);
         settings
+    }
+
+    fn check_snippet(&self, group: &mut Group<'_>, settings: &mut Settings) {
+        let value = &mut settings.knowledge_snippet_characters;
+        let checked = group.count(
+            "knowledge_snippet_characters",
+            self.knowledge_snippet_characters,
+            value.get(),
+            KNOWLEDGE_SNIPPET_CHARACTERS_RANGE,
+        );
+        *value = NonZeroUsize::new(checked.value).unwrap_or(*value);
     }
 
     fn check_text_safety(&self, group: &mut Group<'_>, settings: &mut Settings) {
@@ -285,6 +301,7 @@ impl Default for Settings {
             agent_activity_saved_every: DEFAULT_AGENT_ACTIVITY_SAVED_EVERY,
             check_findings_shown: DEFAULT_CHECK_FINDINGS_SHOWN,
             export_record_kept: DEFAULT_EXPORT_RECORD_KEPT,
+            knowledge_snippet_characters: DEFAULT_KNOWLEDGE_SNIPPET_CHARACTERS,
             exports_at_once: DEFAULT_EXPORTS_AT_ONCE,
             previews_at_once: DEFAULT_PREVIEWS_AT_ONCE,
             pages: PageSizes::default(),
@@ -325,6 +342,8 @@ const DEFAULT_EXPORT_RECORD_KEPT: Duration = Duration::from_secs(30 * 86_400);
 const DEFAULT_SUBTASKS_NAMED: NonZeroUsize = NonZeroUsize::MIN.saturating_add(9);
 const DEFAULT_PASSAGE_LINES_NAMED: NonZeroUsize = NonZeroUsize::MIN.saturating_add(9);
 const PASSAGE_LINES_NAMED_MAX: usize = 100;
+const DEFAULT_KNOWLEDGE_SNIPPET_CHARACTERS: NonZeroUsize = NonZeroUsize::MIN.saturating_add(159);
+const KNOWLEDGE_SNIPPET_CHARACTERS_RANGE: RangeInclusive<usize> = 40..=1_000;
 pub(crate) const DEFAULT_REMOVED_ITEMS_NAMED: NonZeroUsize = NonZeroUsize::MIN.saturating_add(9);
 const REMOVED_ITEMS_NAMED_MAX: usize = 100;
 pub(crate) const DEFAULT_SCAN_BYTES_PER_CHARACTER: NonZeroUsize =

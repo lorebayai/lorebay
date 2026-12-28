@@ -4,6 +4,7 @@ import { Button } from "@lorebay/ui/button";
 import { useContext, useEffect, useState } from "react";
 import { expect, fn } from "storybook/test";
 import { requiredFixture } from "../../../../sample/required-fixture";
+import { readToEnd } from "../../../../sample/story-read-first";
 import { world } from "@lorebay/ui/story-data";
 import { sampleNavigation, sharedFrame } from "../../../../sample/frame";
 import {
@@ -548,7 +549,8 @@ export const GateApprovalRecorded: Story = {
     await expect(
       canvas.getByText("Tide can send the October print order."),
     ).toBeVisible();
-    const approve = canvas.getByRole("button", {
+    await readToEnd(canvas);
+    const approve = await canvas.findByRole("button", {
       name: /Approve .*Tidewater Print/,
     });
     flushSync(() => {

@@ -748,15 +748,15 @@ pub(super) async fn insert_registration(
             error: AgentFileTextError::Empty,
         });
     }
-    let transaction = write.transaction();
     let tries = write.state().settings().core.short_link_tries;
-    let name = input.file_name.into();
+    let transaction = write.transaction();
+    let mut sanitizer = TextSanitizer::new();
+    let name = clean_file_name(input.file_name, &mut sanitizer)?;
     let file = if agent.is_some() {
         open_store_admission((transaction, tries), &task, name).await?
     } else {
         open_person_store((transaction, tries), &task, name).await?
     };
-    let mut sanitizer = TextSanitizer::new();
     let key = format_key(KeyKind::File, file.number);
     let summary = input
         .summary
@@ -1142,6 +1142,20 @@ pub(super) async fn path_file(
         .in_space(&space.space.id.to_string(), item)
         .await?
         .ok_or(AgentFileError::NotFound)
+}
+
+fn clean_file_name(
+    name: AgentFileName,
+    sanitizer: &mut TextSanitizer,
+) -> Result<String, AgentFileError> {
+    let mut name = String::from(name);
+    sanitizer.clean(&mut name, "the file's name");
+    AgentFileName::try_from(name)
+        .map(String::from)
+        .map_err(|error| AgentFileError::Text {
+            field: "name",
+            error,
+        })
 }
 
 fn clean_file_summary(

@@ -3537,6 +3537,7 @@ dependencies = [
  "bytes",
  "chrono",
  "csv-core",
+ "encoding_rs",
  "futures-util",
  "getrandom 0.4.4",
  "gif",
