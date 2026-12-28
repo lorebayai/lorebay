@@ -67,6 +67,8 @@ class _DummyHandler(BaseHTTPRequestHandler):
         state["requests"].append(self.path)
         if self.path.startswith("/.well-known/oauth-protected-resource"):
             body = json.dumps({"authorization_servers": [f"http://127.0.0.1:{self.server.server_port}/api"]}).encode()
+        elif self.path == "/v1/discovery":
+            body = json.dumps({"bases": {"mcp": f"http://127.0.0.1:{self.server.server_port}/mcp"}}).encode()
         elif "/session-start" in self.path:
             body = json.dumps({"text": "ok", "agent": {"id": "a1", "name": "Harbor"}}).encode("utf-8")
         elif self.path == "/members":
@@ -153,14 +155,25 @@ elif mode == "interrupt":
 
 def _write_fake_cli(path: Path, origin: str) -> None:
     script = f"""#!/usr/bin/env python3
-import json, sys, urllib.request
+import json, os, sys, urllib.request
 from pathlib import Path
 args, state = sys.argv[1:], Path({str(path.parent)!r})
 record = {{
     "id": "s1", "slug": "sp", "join_code": "JOIN-1", "key": "T-1", "agent_id": "ag-1", "state": "working",
     "claim": {{"lapses_at": "2026-12-22T00:00:00+00:00"}},
 }}
-if args[:2] == ["member", "list"]:
+with (state / "commands.jsonl").open("a") as log:
+    log.write(json.dumps(args) + "\\n")
+if args[:2] == ["agent", "list"]:
+    if Path(os.environ.get("LOREBAY_HOME", ""), "signed-out").exists():
+        print("Sign-in expired", file=sys.stderr)
+        raise SystemExit(1)
+    rows = (state / "agent-rows.json")
+    agents = json.loads(rows.read_text()) if rows.exists() else [
+        {{"name": name, "state": "connected", "connection": "connected"}} for name in ("A", "C", "O")]
+    for agent in agents:
+        print(json.dumps(agent))
+elif args[:2] == ["member", "list"]:
     with urllib.request.urlopen({origin!r} + "/members", timeout=3.0) as resp:
         for row in json.loads(resp.read()):
             print(json.dumps(row))
@@ -220,17 +233,28 @@ if "app-server" in sys.argv:
                 completed = {{"turn": {{"status": "completed"}}}}
                 print(json.dumps({{"method": "turn/completed", "params": completed}}), flush=True)
     raise SystemExit(0)
+if "--input-format" in sys.argv:
+    for line in sys.stdin:
+        req = json.loads(line)
+        servers = [{{"name": "lorebay-acme", "status": "connected", "tools": [{{"name": "start_task"}}]}}]
+        print(json.dumps({{"type": "control_response", "response": {{"subtype": "success",
+            "request_id": req["request_id"], "response": {{"mcpServers": servers}}}}}}), flush=True)
+    raise SystemExit(0)
 prompt = sys.stdin.read()
 with (state / "log.jsonl").open("a") as log:
     log.write(json.dumps({{"turn": prompt}}) + "\\n")
 if prompt.startswith("Call Lorebay join_space"):
     for marker in ("worked", "disconnected"):
         (state / marker).unlink(missing_ok=True)
+elif any(arg.startswith("--model-error=") for arg in sys.argv):
+    message = next(arg.split("=", 1)[1] for arg in sys.argv if arg.startswith("--model-error="))
+    print(json.dumps({{"type": "error", "message": message}}))
+    raise SystemExit(1)
 elif "--fail-turns" in sys.argv:
     raise SystemExit(1)
 elif "a task" in prompt:
     (state / "worked").touch()
-loads = "--no-skill" not in sys.argv and not prompt.startswith(("/lorebay:", "$lorebay:"))
+loads = "--no-skill" not in sys.argv and not prompt.startswith(("/lorebay:", "$lorebay:", "Reply only OK"))
 # The hook costs most of a turn's time and only admission and an outage proxy observe it.
 if "Call Lorebay join_space" in prompt or os.environ.get("HTTP_PROXY"):
     hook = session_start()
@@ -666,6 +690,7 @@ class SkillHarnessIntegrationTest(unittest.TestCase):
                         config, callers, "space-1", ["claude"], Path(tmp), lambda text: text, setup_sessions
                     )
             self.assertIn("setup-claude", setup_sessions)
+            self.assertNotIn("Do not record", setup_sessions["setup-claude"].turns[0])
 
         valid_members = [
             {

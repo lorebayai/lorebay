@@ -14,6 +14,10 @@ from pathlib import Path
 from configuration import WORKSPACE, RunInterrupted, require
 
 
+class ModelUnavailable(RuntimeError):
+    pass
+
+
 def stop(child):
     try:
         os.killpg(child.pid, signal.SIGTERM)
@@ -41,10 +45,10 @@ def scrub(value, clean):
     return clean(value) if isinstance(value, str) else value
 
 
-class _CodexAppSession:
+class _JsonSession:
     def __init__(self, command, environment, project, *, pass_fds=()):
         self.child = subprocess.Popen(
-            [*command, "app-server", "--stdio"],
+            command,
             cwd=project,
             env=environment,
             start_new_session=True,
@@ -68,14 +72,7 @@ class _CodexAppSession:
         self.incoming.put(None)
 
     def __enter__(self):
-        try:
-            self.request("initialize", {"clientInfo": {"name": "skill-acceptance", "version": "1"}})
-            self.stdin.write('{"method":"initialized"}\n')
-            self.stdin.flush()
-            return self
-        except BaseException:
-            self.__exit__(*sys.exc_info())
-            raise
+        return self
 
     def __exit__(self, *_exc):
         try:
@@ -100,17 +97,26 @@ class _CodexAppSession:
     def request(self, method, params, timeout=60):
         self._number += 1
         req_id = self._number
-        self.stdin.write(json.dumps({"id": req_id, "method": method, "params": params}) + "\n")
+        self.stdin.write(json.dumps(self._request(req_id, method, params)) + "\n")
         self.stdin.flush()
         deadline = time.monotonic() + timeout
         while True:
             line = self._next_line(deadline)
             require(line is not None, "Harness app-server ended before responding")
             message = json.loads(line)
-            if message.get("id") == req_id:
-                require("error" not in message, f"Harness app-server {method} failed")
-                return message["result"]
+            response = self._response(message, req_id)
+            if response is not None:
+                return response
             self.notifications.append(message)
+
+    def _request(self, req_id, method, params):
+        return {"id": req_id, "method": method, "params": params}
+
+    def _response(self, message, req_id):
+        if message.get("id") == req_id:
+            require("error" not in message, "Harness request failed: " + json.dumps(message.get("error")))
+            return message["result"]
+        return None
 
     def wait_notification(self, predicate, timeout=120):
         for note in self.notifications:
@@ -124,6 +130,33 @@ class _CodexAppSession:
             self.notifications.append(message)
             if predicate(message):
                 return message
+
+
+class _CodexAppSession(_JsonSession):
+    def __init__(self, command, *args, **kwargs):
+        super().__init__([*command, "app-server", "--stdio"], *args, **kwargs)
+
+    def __enter__(self):
+        try:
+            self.request("initialize", {"clientInfo": {"name": "skill-acceptance", "version": "1"}})
+            self.stdin.write('{"method":"initialized"}\n')
+            self.stdin.flush()
+            return self
+        except BaseException:
+            self.__exit__(*sys.exc_info())
+            raise
+
+
+class _ClaudeInventory(_JsonSession):
+    def _request(self, req_id, method, params):
+        return {"type": "control_request", "request_id": str(req_id), "request": {"subtype": method, **params}}
+
+    def _response(self, message, req_id):
+        response = message.get("response", {})
+        if message.get("type") == "control_response" and response.get("request_id") == str(req_id):
+            require(response["subtype"] == "success", "Harness tool discovery failed")
+            return response.get("response", {})
+        return None
 
 
 class Harness:
@@ -163,6 +196,39 @@ class Harness:
 
     def inherited_fds(self):
         return (self.lock_fd,) if self.lock_fd is not None else ()
+
+    def inventory(self):
+        if self.home["harness"] == "codex":
+            self.codex_tools()
+        elif self.home["harness"] == "claude":
+            command = [*self.home["command"], "--print", "--verbose",
+                       "--input-format", "stream-json", "--output-format", "stream-json"]
+            with _ClaudeInventory(command, self.environment(), self.project, pass_fds=self.inherited_fds()) as app:
+                app.request("initialize", {})
+                deadline = time.monotonic() + self.timeout
+                while time.monotonic() < deadline:
+                    servers = app.request("mcp_status", {})["mcpServers"]
+                    if not any(row["status"] == "pending" for row in servers):
+                        self.tools = {tool["name"] for row in servers if row["name"].startswith("lorebay-")
+                                      for tool in row.get("tools", [])}
+                        break
+        else:
+            invoked = time.time_ns()
+            with _JsonSession([*self.home["command"], "acp"], self.environment(), self.project,
+                              pass_fds=self.inherited_fds()) as app:
+                app.request("initialize", {"protocolVersion": 1, "clientCapabilities": {}})
+                app.request("session/new", {"cwd": str(self.project), "mcpServers": []}, timeout=self.timeout)
+                self._capture_antigravity_tools(invoked)
+        require(self.tools, "No Lorebay tools; reconnect this home's Lorebay connection outside the suite")
+
+    def _model_failure(self, diagnostic):
+        if re.search(r"(?i)not (?:logged|signed) in|authentication[_ ](?:failed|required|error)|sign in again|"
+                     r"(?:usage|rate)[_ -]limit|quota|out of (?:usage|credits)|hit your limit", diagnostic):
+            raise ModelUnavailable(
+                f'{self.home["harness"]} home {self.home["environment"]["HOME"]}: '
+                "model sign-in or usage unavailable; sign in or restore usage outside the suite. "
+                + self.clean(diagnostic)
+            )
 
     def _antigravity_command(self, text):
         command = list(self.home["command"]) + [
@@ -287,6 +353,11 @@ class Harness:
                     self.inspect(event, event_entry=event_entry)
                 if timed_events:
                     self._pending_antigravity_timing = self._record_stream_hook_timing(timed_events)
+            failures = [event for event in parsed_events if event.get("type") in {"error", "turn.failed"}
+                        or event.get("is_error") or event.get("error")]
+            self._model_failure(json.dumps(failures) + (stderr if child.returncode else "")
+                                + (self._antigravity_stream_error or ""))
+            require(not failures, "Harness failed: " + self.clean(json.dumps(failures)))
             require(child.returncode == 0, "Harness failed: " + self.clean(stderr))
             require(
                 not self._antigravity_stream_error,
@@ -321,6 +392,7 @@ class Harness:
                 done = app.wait_notification(
                     lambda note: note.get("method") == "turn/completed", timeout=self.timeout,
                 )["params"]["turn"]
+                self._model_failure(json.dumps(done.get("error")))
                 require(done["status"] == "completed", "Harness failed: " + self.clean(json.dumps(done.get("error"))))
             finally:
                 for note in app.notifications:
@@ -466,7 +538,7 @@ class Harness:
             self._pending_antigravity_timing = None
         return new_steps
 
-    def turn(self, text, hook_timing=False):
+    def turn(self, text, hook_timing=False, *, probe=False):
         self.turn_count += 1
         self._turn_stream_hook_prompts = {}
         self._turn_stream_hook_prompt_events = {}
@@ -482,7 +554,10 @@ class Harness:
             if app_server:
                 self._run_codex_app_turn(text)
             elif self.home["harness"] == "antigravity":
-                self._run_stream(self._antigravity_command(text), None, stdin_text=False, hook_timing=hook_timing)
+                command = self._antigravity_command(text)
+                if probe:
+                    command += ["--disable-slash-commands", "--settings", '{"permissions":{"deny":["*"]}}']
+                self._run_stream(command, None, stdin_text=False, hook_timing=hook_timing)
             else:
                 command = list(self.home["command"])
                 if self.home["harness"] == "claude":
@@ -490,6 +565,9 @@ class Harness:
                         "--print", "--verbose", "--output-format", "stream-json",
                         "--include-hook-events", "--permission-mode", "auto",
                     ]
+                    if probe:
+                        command += ["--tools", "", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
+                                    "--disable-slash-commands", "--settings", '{"disableAllHooks":true}']
                     if self.session:
                         command += ["--resume", self.session]
                 else:
@@ -503,8 +581,20 @@ class Harness:
                         "-c", 'mcp_servers.lorebay.default_tools_approval_mode="approve"',
                         "--skip-git-repo-check", "--json", "-",
                     ]
+                    if probe:
+                        command += ["-c", "mcp_servers.lorebay.enabled=false", "-c", "features.shell_tool=false",
+                                    "-c", "features.apply_patch_freeform=false", "-c", "features.multi_agent=false"]
                 self._run_stream(command, text)
+            if probe:
+                require(not any(
+                    event.get("item", {}).get("type") in {"mcp_tool_call", "command_execution"}
+                    or event.get("step_update", {}).get("step_type") == "tool"
+                    or any(block.get("type") == "tool_use" for block in event.get("message", {}).get("content", [])
+                           if isinstance(block, dict)) for event in self.events), "Model preflight used a tool")
             turn_succeeded = True
+        except Exception as error:
+            self._model_failure(str(error))
+            raise
         finally:
             if self.home["harness"] == "codex" and self.session:
                 self._collect_codex_hook_context()

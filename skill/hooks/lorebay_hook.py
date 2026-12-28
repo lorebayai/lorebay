@@ -63,7 +63,7 @@ import urllib.request
 import uuid
 
 # Keep below the hook timeout so timeouts always exit 0 and trip backoff cleanly.
-REQUEST_DEADLINE_SECONDS = 2.5
+REQUEST_DEADLINE_SECONDS = 5.0
 BACKOFF_SECONDS = 60.0
 DISCOVERY_TTL_SECONDS = 3600.0
 RENEWAL_INTERVAL_SECONDS = 300.0
@@ -542,7 +542,9 @@ def _chat_in(organizations: Organizations, found: str, address: str | None = Non
 def _other_organization_line(chat_slug: str, other_slug: str) -> str:
     return (
         f"This chat works in {chat_slug}. For {other_slug}, "
-        f"your person says 'use {other_slug} next time' and starts a new chat."
+        f"ask your person to say 'use {other_slug} next time' in this chat. "
+        "When they do, run the organization-switch command from this chat's session-start instructions and show its answer; "
+        "then have your person start a new chat."
     )
 
 

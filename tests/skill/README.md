@@ -6,10 +6,8 @@ against a deployment, check work via shared callers, and keep transcripts.
 ## Usage
 
 Use Python 3.12+, Playwright 1.56.0, the compiled CLI and installed harnesses.
-Prepare three CLI homes (owner, other, admin), two script-agent homes (owner,
-other), and three harness homes (owner's Claude Code and Codex, other's Codex),
-plus an optional owner Antigravity home (3-home configs stay valid). Authorize
-once externally; only the person signs in to a model (never pass credentials).
+Prepare the homes in the configuration below, then authorize externally; only
+the person signs in to a model. Never pass credentials.
 
 Copy `example.json` outside the checkout and replace every placeholder. Trust
 the authority in each process; never disable verification. From the repo root:
@@ -19,7 +17,7 @@ moon run tests/skill:check
 moon run tests/skill:skill -- /path/to/config.json
 ```
 
-The direct equivalent is `python3 -B tests/skill/run.py CONFIG.json`.
+`--preflight` checks homes; direct: `python3 -B tests/skill/run.py CONFIG.json`.
 Add `--start-server SERVER.json` to manage a local server. Its users file and
 data directory must match the authorized homes, `bases.web` the suite origin,
 and it must set `database_url`, `identity.hash_key`, `internal_listen_address`,
@@ -33,31 +31,33 @@ shapes reuse the shared callers. The browser/password OAuth path belongs to
 the E2E and deployment suites, rather than this runner.
 
 A run reserves every configured home with its shared lock. CLI, script-agent and
-harness processes inherit their home lock through `LOREBAY_TEST_HOME_LOCK_FD`,
-including refreshes. A busy home refuses the run, so parallel runs need
-different homes. Authorizing, resetting and interactive harness sessions use the
-same locks, which live beside the profiles, outside reset contents.
+harness processes inherit it through `LOREBAY_TEST_HOME_LOCK_FD`, including
+refreshes. A busy home refuses the run; parallel runs need different homes.
+Authorization, reset and interactive sessions use the same locks beside
+profiles, outside reset contents.
 
-Each attempt creates a fresh space and project, adds the other person and
-admin, and seeds that space in saved choices. Script agents
-join directly through `join_space`; each needed harness home joins before
-scenario sessions start. Setup verifies membership and an empty task list. Each
-role continues by explicit session ID; steps may name a `session` under a role
-and set `renewal_due` to backdate `last_renewed_at` before a turn and await
-renewal. Homes and remote work survive the run; temporary projects are removed
-afterward. Before a set of real sessions, reset each harness home while keeping
-its authorization and model sign-in; after a wipe, external scripts restore it.
+Before creating a space, preflight checks CLI sign-ins, script-agent tools and
+selected homes: matching skill, Lorebay tools read without a model turn, one
+tool-free model reply and a connected agent needing no OK. Failure exits 1 with
+each home or person, reason and fix; it signs nothing in or reads credentials.
 
-Sessions print pass or fail, compare tools with the server's paginated catalog,
-and record the installed skill path and SHA-256. Reading the exact path or a
-Claude Skill call proves loading; installation alone does not. SKIP reports a
-missed optional load; FAIL marks a required miss. Claude's init, Codex's
-read-only app-server and Antigravity's per-conversation inventories list tools
-without model turns; transcripts are private and sanitized. Failed automation
-retries once with fresh state and the same turns, keeping both attempts; success
-says `pass on rerun`. Interruption stops without retrying; timeout keeps partial
-events and retries once. Scenario 19 disconnects its agent and runs last; after
-disconnect it is never retried and needs that agent authorized again.
+Each attempt seeds saved choices in a fresh space and project with the other
+person and admin. Agents and harnesses join first; setup checks membership and
+no tasks. Roles continue by session ID: `session` names it; `renewal_due`
+backdates `last_renewed_at` and awaits renewal. After checks, all attempts
+archive their spaces, even on failure or error, ending work and open requests.
+Transcripts keep the evidence. Homes survive; projects are removed. Reset homes
+before real sessions, keeping authorization and model sign-in; restore
+authorization externally after a wipe.
+
+Sessions compare the server's paginated tools and record the skill path, SHA-256
+and loading: an exact-path read or Claude Skill call, never installation alone.
+SKIP marks optional misses; FAIL required ones. Claude's control protocol,
+Codex's app-server and Antigravity's inventories read tools without a model.
+Transcripts are private and sanitized. Failures retry once with fresh state and
+the same turns; success is `pass on rerun`. Interruption, model sign-out or
+usage limits stop; timeouts keep partial events and retry once. Scenario 19 runs
+last; after disconnect it never retries and needs reauthorization.
 Automation exits 1 on failure or 2 pending the person's verdict. Read each
 `transcript.json`, answer every `verdict.json` question with JSON `true` or
 `false`, then run:

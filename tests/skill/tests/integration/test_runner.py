@@ -1,0 +1,103 @@
+import contextlib
+import io
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+from test_harness import _deployment, _run, HomeLock, HomeInUse
+
+
+SCENARIO = {
+    "number": 1, "harnesses": ["claude"], "starting_state": [], "questions": ["Did it work?"],
+    "steps": [{"turn": "Create a task", "expect": [
+        {"label": "task exists", "query": {"cli": ["task", "list"]}, "op": "count", "value": 1},
+    ]}],
+}
+
+
+class RunnerTest(unittest.TestCase):
+    def test_attempt_archives_after_pass_failure_and_error(self):
+        for outcome in ("pass", "failure", "error"):
+            with self.subTest(outcome), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                flags = ["--fail-turns"] if outcome == "error" else []
+                scenario = json.loads(json.dumps(SCENARIO))
+                if outcome == "failure":
+                    scenario["steps"][0]["expect"][0]["value"] = 0
+                with _deployment(root, "claude", flags=flags) as (config, callers):
+                    runtime, evidence = root / "runtime", root / "evidence"
+                    runtime.mkdir()
+                    evidence.mkdir()
+                    with contextlib.redirect_stdout(io.StringIO()):
+                        result = _run.attempt(config, scenario, "claude", runtime, evidence, callers)
+                self.assertEqual(result["passed"], outcome == "pass", result)
+                commands = [json.loads(line) for line in (root / "commands.jsonl").read_text().splitlines()]
+                self.assertEqual(commands[-1][:4], ["space", "archive", "sp", "--yes"])
+                self.assertEqual(json.loads((evidence / "transcript.json").read_text())["passed"], result["passed"])
+
+    def test_model_sign_out_and_usage_limit_stop_without_retry(self):
+        for reason in ("authentication failed", "You've hit your usage limit"):
+            with self.subTest(reason), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                with _deployment(root, "claude", flags=["--model-error=" + reason]) as (config, callers):
+                    config.update(output=str(root / "output"), scenarios=[1], harnesses=["claude"])
+                    with mock.patch.object(_run, "load_scenarios", return_value=[SCENARIO]), \
+                            contextlib.redirect_stdout(io.StringIO()):
+                        with self.assertRaisesRegex(RuntimeError, "home .*model sign-in or usage"):
+                            _run.execute(config, callers)
+                turns = [json.loads(line)["turn"] for line in (root / "log.jsonl").read_text().splitlines()]
+                self.assertEqual(sum(turn.startswith("Call Lorebay join_space") for turn in turns), 1)
+                self.assertEqual(len(list((root / "output").glob("run-*/*/transcript.json"))), 1)
+
+    def test_preflight_names_failures_and_runs_no_scenario(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with _deployment(root, "claude", "codex") as (config, _callers):
+                config.update(origin=config["mcp"].split("/mcp/")[0], authority=None, cli=str(root / "cli.py"),
+                              scenarios=[1], harnesses=["claude", "codex"], output=str(root / "output"))
+                config.pop("mcp")
+                scenario = SCENARIO | {"harnesses": ["claude", "codex"]}
+                for section in ("people", "script_agents", "homes"):
+                    for name, profile in config[section].items():
+                        home = root / (section + "-" + name)
+                        home.mkdir()
+                        profile["lock"] = str(root / (section + "-" + name + ".lock"))
+                        if section != "homes":
+                            profile["home"] = str(home)
+                config["script_agents"]["owner"]["command"] = [sys.executable, "-c",
+                    'print(\'{"result":{"tools":[]}}\')']
+                Path(config["people"]["other"]["home"], "signed-out").touch()
+                skill = root / "SKILL.md"
+                skill.write_text("Old skill")
+                config["homes"]["claude"]["skill"] = str(skill)
+                config["homes"]["codex"]["command"].append("--model-error=authentication failed")
+                output = io.StringIO()
+                with mock.patch.object(_run, "load_scenarios", return_value=[scenario]), \
+                        mock.patch.object(_run, "execute", side_effect=AssertionError("Scenario must not run")), \
+                        contextlib.redirect_stdout(output):
+                    self.assertEqual(_run.run(config), 1)
+                for text in ("CLI person other", "Sign-in expired", "Script agent owner", "No Lorebay tools",
+                             "Harness claude", "Installed SKILL.md differs", "Harness codex", "model sign-in or usage"):
+                    self.assertIn(text, output.getvalue())
+                commands = [json.loads(line) for line in (root / "commands.jsonl").read_text().splitlines()]
+                self.assertFalse(any(row[:2] == ["space", "create"] for row in commands))
+                Path(config["people"]["other"]["home"], "signed-out").unlink()
+                config["homes"]["claude"]["skill"] = config["homes"]["codex"]["skill"]
+                config["homes"]["codex"]["command"].pop()
+                config["script_agents"]["owner"]["command"][-1] = (
+                    'print(\'{"result":{"tools":[{"name":"start_task"}]}}\')')
+                with mock.patch.object(_run, "load_scenarios", return_value=[scenario]):
+                    self.assertEqual(_run.run(config, preflight_only=True), 0)
+                    (root / "agent-rows.json").write_text(json.dumps([
+                        {"name": "A", "state": "connected", "connection": "waiting_for_ok"},
+                        {"name": "C", "state": "connected", "connection": "connected"},
+                    ]))
+                    with contextlib.redirect_stdout(output):
+                        self.assertEqual(_run.run(config), 1)
+                    self.assertIn("waits for OK", output.getvalue())
+                lock = config["homes"]["claude"]["lock"]
+                with HomeLock(lock), self.assertRaisesRegex(HomeInUse, "homes-claude.*close the session"):
+                    _run.run(config)

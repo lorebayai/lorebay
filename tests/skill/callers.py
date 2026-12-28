@@ -5,6 +5,7 @@ from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 
 from clients import Agent, Clients, require
+from configuration import RunInterrupted
 from leases import HomeLock
 
 
@@ -28,6 +29,16 @@ class PersistentClients(Clients):
         self.locks = locks
         super().__init__(config["origin"], self.profiles, directory, config["cli"], config["authority"],
                          mcp=config.get("mcp"))
+
+    def cli(self, *args, person=0, **options):
+        try:
+            return super().cli(*args, person=person, **options)
+        except RunInterrupted:
+            raise
+        except Exception as error:
+            profile = self.profiles[person]
+            raise RuntimeError(f'CLI person {profile["username"]} home {profile["home"]}: '
+                               + self.redact(str(error))) from None
 
     def environment(self, person=0, home=None):
         require(home is None, "A persistent CLI home cannot be overridden")

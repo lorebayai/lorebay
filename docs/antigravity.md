@@ -70,8 +70,8 @@ SSL_CERT_FILE=/path/to/bundle.pem agy
   5 minutes, without delaying a tool.
 - A stop is held when a task the session works on has no checkpoint, once per
   task every 30 minutes.
-- A hook waits for Lorebay for less than 3 seconds. After a timeout it makes no
-  call for 60 seconds, and the agent works on.
+- A hook gives Lorebay requests a 5-second budget, within its 10-second limit.
+  After a timeout it makes no call for 60 seconds, and the agent works on.
 - A `lorebay` command the agent runs in a shell outside `agy`'s sandbox acts as
   the agent, a subagent's included. There, in a new conversation with no
   `lorebay` connection, it refuses rather than running as you.
