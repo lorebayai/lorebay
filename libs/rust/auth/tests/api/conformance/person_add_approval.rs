@@ -9,7 +9,9 @@ use axum::http::{Method, Request, StatusCode};
 use axum::response::Response;
 use chrono::{DateTime, Utc};
 use futures_util::future::{BoxFuture, join};
-use lorebay_auth::{AuthState, PeopleSource, WEB_API_SURFACE, caller_resolver, delete_account};
+use lorebay_auth::{
+    AuthState, OrgTenant, PeopleSource, WEB_API_SURFACE, caller_resolver, delete_account,
+};
 use lorebay_core::{
     Caller, CallerResolver, FileStreams, LibraryState, PreviewError, Refusal, RefusalKind,
 };
@@ -28,7 +30,8 @@ use uuid::Uuid;
 
 use super::super::helpers::{
     agent_sign_in, auth_request, auth_request_with_headers, cli_sign_in, create_browser_session,
-    hold_row, response_json, token, wait_for_database_lock_waiters, with_database,
+    hold_row, pending_device_code, response_json, token, wait_for_database_lock_waiters,
+    with_database,
 };
 use super::person_add::{
     DirectAddHost, TwoOrgs, add_to_studio, create_account, listed_people, stop_account,
@@ -498,6 +501,52 @@ async fn approve_add_person_refuses_over_limit_with_no_account() -> Result<()> {
         assert_eq!(answer["code"], "host.limit", "{answer}");
         assert_still_waiting((&orgs, &state), bob.bearer()?, &id).await?;
         assert_username_free(orgs.state()).await
+    })
+    .await
+}
+
+#[tokio::test]
+async fn ask_add_person_refuses_in_personal_namespace_without_raising_request() -> Result<()> {
+    with_database(async |db| {
+        let orgs = TwoOrgs::setup(db).await?;
+        let mut state = orgs
+            .driver
+            .state_releasing(&["personal_spaces", "profile"])?;
+        let browser = create_browser_session(&state, "bob").await?;
+        let bearer = Some(token(&browser)?);
+        let (path, _) = pending_device_code(&state).await?;
+        let response = auth_request(&state, Method::GET, &path, Value::Null, bearer).await?;
+        let details = response_json(response, StatusCode::OK).await?;
+        let personal = details["namespaces"]
+            .as_array()
+            .context("namespaces")?
+            .iter()
+            .find(|row| row["slug"] == "bob")
+            .context("bob's namespace")?;
+        state.org_tenant = OrgTenant::default();
+        state
+            .org_tenant
+            .set(personal["id"].as_str().context("namespace id")?.to_owned())?;
+        let bob = Asker::setup(&state).await?;
+        let response = auth_request(
+            &state,
+            Method::POST,
+            "/namespaces/bob/people",
+            lee(),
+            Some(token(&bob.agent)?),
+        )
+        .await?;
+        let refused = response_json(response, StatusCode::CONFLICT).await?;
+        assert_eq!(refused["code"], "tenant.personal_namespace", "{refused}");
+        let response = web(
+            (&orgs, &state),
+            (Method::GET, "/namespaces/bob/requests"),
+            bob.bearer()?,
+        )
+        .await?;
+        let waiting = response_json(response, StatusCode::OK).await?;
+        assert_eq!(waiting["items"], json!([]), "{waiting}");
+        Ok(())
     })
     .await
 }
