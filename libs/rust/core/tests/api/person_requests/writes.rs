@@ -1569,9 +1569,8 @@ async fn assert_departure_owner_preview(
         preview_person_departure(&fixture.state, &tx, &fixture.person, &departing.person_id)
             .await?;
     tx.commit().await?;
-    let [named] = preview.space_owners.as_slice() else {
-        panic!("Expected one named space")
-    };
+    assert_eq!(preview.space_owners.len(), 1);
+    let named = &preview.space_owners[0];
     assert_eq!(
         (named.space_id.as_str(), named.space_name.as_str()),
         (space_id, "Launch")
