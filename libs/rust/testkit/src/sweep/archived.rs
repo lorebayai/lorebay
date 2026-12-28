@@ -198,6 +198,8 @@ pub async fn run(
     private_writes(server, target, &before, &proposal, ledger).await?;
     remove_seed_comment(server, target).await?;
     ledger.insert("case archived_RemoveComment".into());
+    erase_seed_entry(server, target).await?;
+    ledger.insert("case archived_EraseKnowledge".into());
     mark_seed_task(server, target).await?;
     ledger.insert("case archived_MarkSeen".into());
     state_change(server, target, "restore", "active").await?;
@@ -227,6 +229,28 @@ pub(super) async fn remove_seed_comment(server: &RunningServer, target: &Target)
         .json()
         .await?;
     ensure!(result["comment"]["state"] == "text_removed" && result["comment"]["body"].is_null());
+    Ok(())
+}
+
+pub(super) async fn erase_seed_entry(server: &RunningServer, target: &Target) -> Result<()> {
+    let path = target.path(&format!("{SPACE}/knowledge/{{entry}}/history"))?;
+    let response = server
+        .request(Method::DELETE, &path, Some(&target.owner.browser))
+        .json(&json!({"confirm":true,"name":target.entry["name"]}))
+        .send()
+        .await?;
+    let body: Value = response.error_for_status()?.json().await?;
+    ensure!(body["outcome"] == "done");
+    let read_path = target.path(&format!("{SPACE}/knowledge/{{entry}}"))?;
+    problem(
+        server
+            .request(Method::GET, &read_path, Some(&target.owner.browser))
+            .send()
+            .await?,
+        StatusCode::NOT_FOUND,
+        "not_found.generic",
+    )
+    .await?;
     Ok(())
 }
 
@@ -902,6 +926,7 @@ macro_rules! __archived_write_cases {
             NotMeTask => Refused(Case("archived_not_me_task")); held,
             RejectPersonRequest => Refused(Case("archived_RejectPersonRequest")); held,
             RemoveAgent => Refused(Case("archived_RemoveAgent")),
+            EraseKnowledge => Allowed(Case("archived_EraseKnowledge")); held,
             RemoveComment => Allowed(Case("archived_RemoveComment")); held,
             RemoveMember => Refused(Case("archived_RemoveMember")); held,
             RemovePerson => Unscoped("operates outside a single space"),

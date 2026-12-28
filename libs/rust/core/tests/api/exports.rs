@@ -11,14 +11,16 @@ use futures_util::future::BoxFuture;
 use http::{Extensions, HeaderMap};
 use lorebay_core::{
     AcceptTaskInput, AllowAll, AskQuestion, AskQuestionOption, Caller, CallerPolicy,
-    CallerResolver, DeclineReason, Export, ExportError, ExportRead, ExportScope, ExportState,
-    FreshAsk, KnowledgeProposal, KnowledgeTarget, KnowledgeWriteOutcome, LibraryState,
-    NewKnowledgeEntry, OrgRole, PersonRequest, PersonRequestContent, PersonRequestRejection,
-    PersonRequestSource, RequestAnswer, RequestRead, RequestWords, VersionedKnowledgeTarget,
-    accept_task, answer_request, approve_person_request, ask_question, create_export_in,
-    create_knowledge_entry, delete_knowledge_entry, export_location_owners, export_purge_functions,
-    get_export, read_export_content, read_task, reject_person_request, savable_exports_in,
-    submit_person_requests,
+    CallerResolver, CreatedTask, DeclineReason, Export, ExportError, ExportRead, ExportScope,
+    ExportState, FreshAsk, KnowledgeProposal, KnowledgeTarget, KnowledgeWriteOutcome, LibraryState,
+    LinkAddress, NewAgentFileLink, NewKnowledgeEntry, OrgRole, PersonRequest, PersonRequestContent,
+    PersonRequestRejection, PersonRequestSource, RequestAnswer, RequestRead, RequestWords,
+    TaskEnding, TaskFinishInput, TaskResultDraft, TaskResultInput, VerifiedAgentOutcome,
+    VerifiedItemInput, VersionedKnowledgeTarget, accept_task, answer_request,
+    approve_person_request, ask_question, create_export_in, create_knowledge_entry,
+    delete_knowledge_entry, export_location_owners, export_purge_functions, finish_task,
+    get_export, link_agent_file, read_export_content, read_task, reject_person_request,
+    savable_exports_in, submit_person_requests,
 };
 use lorebay_http::{
     DEFAULT_WRITE_REPLAY, IdempotencyCaller, IdempotencyKey, KeyedWrite, RequestDigest, RouteCall,
@@ -46,8 +48,8 @@ use zip::ZipArchive;
 use super::agent_file_stores::run_jobs;
 use super::agent_file_stores::support::{StoreFixture, bytes, listing};
 use super::helpers::{
-    Gates, Pause, SPACE, TIMEOUT, TestCallerResolver, browser, org_member, space_uuid, uid,
-    with_blob_stores, with_local_blob_stores,
+    Fixture, Gates, Pause, SPACE, TIMEOUT, TestCallerResolver, browser, delete, org_member,
+    space_uuid, target, uid, with_blob_stores, with_local_blob_stores,
 };
 use super::isolation::other_tenant;
 
@@ -240,6 +242,71 @@ async fn space_export_includes_knowledge_request_decisions() {
         );
     })
     .await;
+}
+
+#[tokio::test]
+async fn export_omits_address_of_deleted_untitled_link() {
+    with_local_blob_stores(async |store| {
+        store.fixture.space().await;
+        let state = fresh_state(store, Gates::default());
+        let owner = browser(&store.fixture.person);
+        let task = store.fixture.task("Cited notes").await;
+        let address = "https://example.com/private-notes";
+        finish_with_link_as_evidence(&state, &store.fixture, &task, address).await;
+
+        let export = build_export(store, &state, &owner, ExportScope::Space(SPACE)).await;
+        let content =
+            read_export_content(&state, &store.streams, &owner, &export.id.to_string(), None)
+                .await
+                .unwrap();
+        let mut zip = ZipArchive::new(Cursor::new(bytes(content).await)).unwrap();
+        let mut text = String::new();
+        for index in 0..zip.len() {
+            zip.by_index(index)
+                .unwrap()
+                .read_to_string(&mut text)
+                .unwrap();
+        }
+        assert!(text.contains("Checked the notes"));
+        assert!(!text.contains(address));
+    })
+    .await;
+}
+
+async fn finish_with_link_as_evidence(
+    state: &LibraryState,
+    fixture: &Fixture,
+    task: &CreatedTask,
+    address: &str,
+) {
+    let link = NewAgentFileLink::builder()
+        .address(LinkAddress::try_from(address.to_owned()).unwrap())
+        .build();
+    let file = state
+        .run_write(async |write| link_agent_file(write, &fixture.agent, target(task), link).await)
+        .await
+        .unwrap()
+        .file;
+    let checked = VerifiedItemInput::builder()
+        .what("Checked the notes")
+        .outcome(VerifiedAgentOutcome::Pass)
+        .evidence(Some(file.id))
+        .build();
+    let draft = TaskResultDraft::builder()
+        .headline(Some("Notes".to_owned()))
+        .verified(vec![checked])
+        .build();
+    let ending = TaskFinishInput::builder()
+        .result(Some(TaskResultInput::try_new(draft).unwrap()))
+        .ending(TaskEnding::Done)
+        .build();
+    state
+        .run_write(async |write| finish_task(write, &fixture.agent, target(task), ending).await)
+        .await
+        .unwrap();
+    delete(state, &fixture.person, target(task), &file.key)
+        .await
+        .unwrap();
 }
 
 async fn propose_knowledge_batch(state: &LibraryState, agent: &Caller) -> PersonRequest {

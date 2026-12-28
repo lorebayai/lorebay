@@ -1,5 +1,4 @@
 # lorebay
-
 The command-line client for people using Lorebay.
 ## Usage
 On Linux, get `lorebay` from a release, as the [root README](../../README.md#getting-started) shows. Elsewhere, install it with Cargo at the server's release tag.
@@ -12,6 +11,7 @@ moon run apps/cli:format apps/cli:lint apps/cli:build apps/cli:integration
 cargo run -p lorebay-cli -- login --server https://lorebay.example.com/api --no-browser
 cargo run -p lorebay-cli -- status # or: profile show --json
 cargo run -p lorebay-cli -- profile change --name 'Sam Ortiz' --time-zone America/New_York
+cargo run -p lorebay-cli -- account delete # confirm in the browser
 cargo run -p lorebay-cli -- namespace list # or: namespace join-prompt acme --tool codex --prompt-only
 cargo run -p lorebay-cli -- agent list --json
 cargo run -p lorebay-cli -- agent ok Alpha --space acme/team --no-wait # or: agent add-run Alpha

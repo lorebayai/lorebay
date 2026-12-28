@@ -158,7 +158,8 @@ const panelNoReviewerScene: Scene = {
   word: "Done",
   tone: "ok",
   why: "Finished on Nov 25",
-  noReviewerReason: "No reviewer has been requested yet for this result.",
+  role: "owner",
+  noReviewerReason: "No one else can review here yet",
 };
 
 const compareV2Scene: Scene = {
@@ -1891,7 +1892,10 @@ export function servedSample<T extends object>(
     state === "served-already-decided" ||
     state === "served-version-changed" ||
     state === "served-own-party-contributor";
-  const mayDecide = isVerdictStory || state === "served-empty-tested";
+  const mayDecide =
+    isVerdictStory ||
+    state === "served-empty-tested" ||
+    state === "served-panel-no-reviewer";
   const compareV2 = servedChoiceSnapshot("served-compare", "saved:2");
   const sceneForState = servedScenes[state];
   return {

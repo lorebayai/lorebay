@@ -12,8 +12,12 @@ pub enum KnowledgeError {
     Access(#[from] SpaceAccessError),
     #[error(transparent)]
     Caller(#[from] CallerError),
+    #[error("{}", self.message().english())]
+    ConfirmMismatch,
     #[error(transparent)]
     Database(#[from] DbErr),
+    #[error("{}", self.message().english())]
+    EraseConfirm(super::EraseKnowledgePreview),
     #[error(transparent)]
     Input(#[from] KnowledgeInputError),
     #[error(transparent)]
@@ -71,6 +75,8 @@ impl KnowledgeError {
             Self::Access(error) => error.message(),
             Self::Caller(error) => error.message(),
             Self::Database(_) | Self::Internal(_) => Message::default(),
+            Self::EraseConfirm(_) => message!(messages, "knowledge-erase-confirm"),
+            Self::ConfirmMismatch => message!(messages, "knowledge-confirm-mismatch"),
             Self::Input(error) => error.message(),
             Self::InvalidCursor => message!(messages, "request-invalid-query-invalid-cursor"),
             Self::InvalidFilter => message!(messages, "request-invalid-query-knowledge-filter"),
@@ -128,6 +134,8 @@ impl KnowledgeError {
             Self::Caller(error) => error.code(),
             Self::Database(_) | Self::Internal(_) => "server.internal",
             Self::Input(_) => "request.invalid_body",
+            Self::EraseConfirm(_) => "validation.failed",
+            Self::ConfirmMismatch => "knowledge.confirm_mismatch",
             Self::InvalidCursor
             | Self::InvalidFilter
             | Self::InvalidHealthFlag

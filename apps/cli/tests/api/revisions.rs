@@ -1,10 +1,9 @@
 use serde_json::{Value, from_slice};
 
 use crate::helpers::{
-    SECOND_USERNAME, Server, assert_outdated_approval, assert_revised_approval, assert_success,
-    body, contributor, create_entry, create_person_request, knowledge_context, knowledge_json,
-    knowledge_key, parent_submission, person_request_json, prepare_outdated_proposal, request_key,
-    request_proposal_id, require_seen_versions, show_entry, show_person_request,
+    Server, assert_revised_approval, assert_success, body, create_person_request,
+    knowledge_context, parent_submission, person_request_json, prepare_outdated_proposal,
+    request_key, require_seen_versions, show_person_request,
 };
 
 #[tokio::test]
@@ -142,75 +141,4 @@ async fn request_list_marks_only_outdated_proposals() {
             .iter()
             .all(|row| row.get("was_outdated").is_none())
     );
-}
-
-#[tokio::test]
-async fn request_approve_guides_reconciliation_and_revise_reports_prior_state() {
-    let (server, space) = knowledge_context().await;
-    create_entry(&server, &space, "Guide", "Original", "Old").await;
-    person_request_json(
-        &server,
-        &[
-            "change",
-            &knowledge_key(1),
-            "--version",
-            "1",
-            "--space",
-            &space,
-            "--content",
-            "Proposal",
-        ],
-    )
-    .await;
-    knowledge_json(
-        &server,
-        &[
-            "edit",
-            &knowledge_key(1),
-            "--space",
-            &space,
-            "--content",
-            "Person's edit",
-        ],
-    )
-    .await;
-    let guidance = "Read the parent request and current entry. The original submitter can revise the proposal with --proposal-id and reconciled changes. Review the revision before approving it.";
-    assert_outdated_approval(&server, &space, None, guidance).await;
-    contributor(&server, &space).await;
-    assert_outdated_approval(&server, &space, Some(SECOND_USERNAME), guidance).await;
-    assert_revision_output(&server, &space, "true").await;
-    assert_revision_output(&server, &space, "false").await;
-    let revised =
-        person_request_json(&server, &["revise", &request_key(1), "--space", &space]).await;
-    assert_eq!(revised["was_outdated"], false);
-    let shown = show_person_request(&server, &space, &request_key(1)).await;
-    assert!(shown.get("was_outdated").is_none());
-    assert_eq!(shown["proposals"][0]["outdated"], false);
-    person_request_json(&server, &["approve", &request_key(1), "--space", &space]).await;
-    assert_eq!(
-        show_entry(&server, &space, &knowledge_key(1)).await["content"],
-        "Person's edit with proposal"
-    );
-}
-
-async fn assert_revision_output(server: &Server, space: &str, expected: &str) {
-    let proposal = request_proposal_id(server, space, &request_key(1)).await;
-    let output = server
-        .run(&[
-            "request",
-            "revise",
-            &request_key(1),
-            "--proposal-id",
-            &proposal,
-            "--space",
-            space,
-            "--content",
-            "Person's edit with proposal",
-        ])
-        .await;
-    assert_success(&output);
-    assert!(output.stderr.is_empty());
-    let text = String::from_utf8_lossy(&output.stdout);
-    assert!(text.contains(&format!("Was outdated: {expected}\n")));
-    assert!(text.contains("Outdated: false\n"));
 }

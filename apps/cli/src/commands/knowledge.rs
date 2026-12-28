@@ -41,6 +41,12 @@ pub(super) async fn run(command: Command, store: &Store, mode: OutputMode) -> Re
                 knowledge_proposals::named(store, space.as_deref(), &proposal).await?;
             decide_proposal(&space, &id, "dismiss", json!({})).await
         }
+        Command::Erase {
+            space,
+            entry,
+            name,
+            yes,
+        } => super::knowledge_erase::erase(store, (space, entry), name, (yes, mode)).await,
         Command::Proposals(options) => knowledge_proposals::list(store, options).await,
         Command::Health { .. }
         | Command::NotMe { .. }
@@ -143,6 +149,7 @@ async fn run_entry_command(command: Command, store: &Store) -> Result<Outcome> {
         } => show(store, space.as_deref(), &entry, version).await,
         Command::Approve { .. }
         | Command::Decline { .. }
+        | Command::Erase { .. }
         | Command::Dismiss { .. }
         | Command::Health { .. }
         | Command::NotMe { .. }

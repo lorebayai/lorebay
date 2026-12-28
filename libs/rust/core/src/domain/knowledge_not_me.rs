@@ -805,7 +805,7 @@ async fn restore_in_force(
             write,
             caller,
             WriteOperation::NotMeKnowledge,
-            &entry,
+            (&entry, super::knowledge_rebase::ProposalEnd::Stale),
             Some((locked.proposal.id, locked.parent.id)),
         )
         .await?;

@@ -373,6 +373,7 @@ macro_rules! isolation_sweep {
             DeleteUnusedClients => $crate::IsolationWriteDriver::Library("lorebay-server/tests/api"),
             DisconnectAgent => $crate::IsolationWriteDriver::Library("lorebay-auth/tests/api"),
             DisconnectSignIn => $crate::IsolationWriteDriver::Library("lorebay-auth/tests/api"),
+            EraseKnowledge => $crate::IsolationWriteDriver::Http("DELETE", "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/history"),
             RemoveComment => $crate::IsolationWriteDriver::Http("DELETE", "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/comments/{comment}/text"),
             EditComment => $crate::IsolationWriteDriver::Http("PATCH", "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/comments/{comment}"),
             EndAbandonedStores => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api"),

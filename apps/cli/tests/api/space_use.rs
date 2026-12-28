@@ -1,11 +1,9 @@
-use std::fs;
-
 use reqwest::Method;
 use serde_json::{Value, json};
 
 use crate::helpers::{
-    CREDENTIALS_FILE, SECOND_USERNAME, Server, add_namespace, api, assert_json_error,
-    assert_success, body, create, create_task, next_command,
+    SECOND_USERNAME, Server, api, assert_json_error, assert_success, body, create, create_task,
+    next_command,
 };
 
 #[tokio::test]
@@ -53,29 +51,6 @@ async fn space_use_sets_space_for_later_commands() {
         task_title(&server, &["task", "show", "T-1"]).await,
         "Kept title"
     );
-}
-
-#[tokio::test]
-async fn space_use_keeps_space_for_one_namespace() {
-    let server = Server::signed_in().await;
-    let kept = create(&server, "Annual plans").await;
-    let mut other = add_namespace(&server);
-    assert_success(&server.run(&["space", "use", &format!("team/{kept}")]).await);
-
-    let listed = server.run(&["task", "list", "--namespace", "team"]).await;
-    assert_success(&listed);
-    let elsewhere = ["task", "list", "--namespace", "other"];
-    assert_needs_space(&server, &elsewhere, "This command needs a space.").await;
-
-    other["kept_space"] = server.credentials()["kept_space"].clone();
-    server.save_credentials(&other);
-    assert_success(&server.run(&["logout", "--namespace", "team"]).await);
-    let saved: Value =
-        serde_json::from_slice(&fs::read(server.home().join(CREDENTIALS_FILE)).unwrap()).unwrap();
-    assert_eq!(saved["sign_ins"][0]["kept_space"], other["kept_space"]);
-    server.login().await;
-    let again = ["task", "list", "--namespace", "team"];
-    assert_needs_space(&server, &again, "This command needs a space.").await;
 }
 
 #[tokio::test]

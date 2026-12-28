@@ -1,5 +1,7 @@
 "use client";
 
+import { erasedKnowledgeName } from "../../../../tables/request-name";
+
 import { useTranslations } from "#translator";
 import { useFormats } from "@lorebay/ui/format";
 import {
@@ -302,7 +304,9 @@ export function FocusedReview({
   const base = context.webBase ?? inheritedBase;
   const { navigation } = context;
   const comments =
-    !proposal.erasure && isReleased("comments", navigation.released)
+    !proposal.erasure &&
+    !proposal.erasedAt &&
+    isReleased("comments", navigation.released)
       ? recordComments
       : undefined;
   const back = allowedRouteHref(base, navigation, backHref, "knowledge");
@@ -1105,7 +1109,9 @@ export function FocusedReview({
       : undefined;
   const entryTitle = proposal.erasure
     ? survivingEntry?.name
-    : (reversalEntry?.name ?? proposal.title);
+    : changes.length === 0 && proposal.erasedAt
+      ? proposal.id
+      : (reversalEntry?.name ?? proposal.title);
   const requestMeta = (
     <div className={css.requestMeta}>
       {rule && (
@@ -1319,6 +1325,18 @@ export function FocusedReview({
         }
         {...actions}
       />
+    );
+  }
+
+  if (changes.length === 0 && proposal.erasedAt) {
+    return renderPane(
+      <header className={css.requestHead}>
+        {reference}
+        {byline}
+        <Heading {...headingProps}>
+          {erasedKnowledgeName(t, proposal.erasedAt)}
+        </Heading>
+      </header>,
     );
   }
 

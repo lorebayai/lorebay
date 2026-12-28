@@ -125,4 +125,15 @@ knowledge-sentences = { $first } { $rest }
 token-personal-context-not-allowed = Personal tokens can't use Personal context. Use your own CLI sign-in.
     .title = Not allowed
 
+knowledge-erase-role-required = Only an Owner of { $space } can erase Knowledge.
+knowledge-erase-confirm = Erase this entry for good? What agents already hold in their own tools can't be recalled.
+knowledge-confirm-mismatch = The name doesn't match the entry's name exactly.
+    .title = Name does not match
+knowledge-erased-reason = The Knowledge it changed was erased.
+knowledge-erase-versions = Versions: { $count }
+knowledge-erase-proposals = Proposals: { $count }
+knowledge-erase-comments = Comments and replies: { $count }
+knowledge-erase-pins = Pins: { $count }
+knowledge-erase-copies = The entry, History, search, map, Rules and outlines lose this Knowledge. What agents already hold in their own tools can't be recalled.
+
 core-feed-approval-relay = { $approval }, relayed by { $agent }

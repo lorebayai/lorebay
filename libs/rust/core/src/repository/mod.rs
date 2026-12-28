@@ -151,7 +151,7 @@ mod search_name;
 pub(crate) use search_name::{
     KnowledgeName, NameRows, SearchNames, SearchRow, SearchSpaces, current_name,
 };
-use search_name::{NameKind, SearchNameRepository};
+pub(crate) use search_name::{NameKind, SearchNameRepository};
 mod short_link;
 mod space;
 mod space_agent_delivery;

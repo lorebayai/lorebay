@@ -17,7 +17,7 @@ use crate::repository::knowledge::collated;
 use crate::search_text::stored_name;
 
 #[derive(Clone, Copy)]
-pub(super) enum NameKind {
+pub(crate) enum NameKind {
     File,
     Goal,
     Knowledge,
@@ -187,7 +187,7 @@ impl<C: ConnectionTrait> SearchNames<'_, C> {
 }
 
 /// Keeps `space_search_name` in step with the five source tables, in their writes' transactions.
-pub(super) struct SearchNameRepository<'a, C>(pub &'a C);
+pub(crate) struct SearchNameRepository<'a, C>(pub &'a C);
 
 impl NameKind {
     const fn as_str(self) -> &'static str {

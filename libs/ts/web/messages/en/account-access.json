@@ -25,6 +25,7 @@
       "signInWentTo": "Its sign-in went to <domain></domain>.",
       "signInWentToProgram": "Its sign-in went to a program on a computer.",
       "alreadyOn": "Already on {tool}",
+      "connectedToolReportedName": "Name supplied by the already connected tool",
       "alreadyHere": "Already here: {agent}",
       "asked": "Asked {when}",
       "offline": "You're offline, so nothing was sent.",

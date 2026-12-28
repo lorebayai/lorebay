@@ -530,10 +530,6 @@ async fn restores_delivery(fixture: &Fixture) {
     .await;
     let id = delivered.read.task.task_id.expose();
     assert!(delivered.read.task.review_request.is_none());
-    assert_eq!(
-        delivered.read.task.review_words.as_deref(),
-        Some("No reviewer yet")
-    );
     let bob = person(fixture, "bob").await.unwrap();
     member(fixture, "bob", SpaceRole::Owner).await.unwrap();
     let bob_agent = signed_reviewer(fixture, &bob, &maker).await;

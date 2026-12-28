@@ -1195,7 +1195,8 @@ here.
   a raised reading surface. On a phone, place the rail facts below the
   preview and keep the actions within reach in the dock.
 - **Task file list.** Use one row form in For review or Requested,
-  Supporting, and Links. Give a shared version at the heading's end. Each
+  Supporting, and Links. Give the version the For review or Requested files
+  share at that heading's end; other rows give their own. Each
   row starts with its cover: page for a document or PDF, mail layout for
   an email, grid for a sheet, slide for a deck, media for an image or video,
   source mark for a link, and bundle for an archive. A draft has a dashed

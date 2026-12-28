@@ -593,6 +593,11 @@ pub(crate) struct GoalSet {
 
 #[derive(Clone, Debug, Subcommand)]
 pub(crate) enum Command {
+    /// Delete your account through a fresh sign-in in the browser.
+    Account {
+        #[command(subcommand)]
+        command: AccountCommand,
+    },
     /// Manage your agents.
     Agent {
         #[command(subcommand)]
@@ -928,6 +933,17 @@ pub(crate) enum KnowledgeCommand {
         version: i64,
         #[command(flatten)]
         changes: KnowledgeEdits,
+    },
+    /// Erase an entry and every version for good, as the space's Owner.
+    Erase {
+        #[arg(long, help = "Space containing the entry")]
+        space: Option<String>,
+        #[arg(help = "Entry path, key, ID, text reference, address or short link")]
+        entry: String,
+        #[arg(long, help = "Entry's exact name")]
+        name: Option<String>,
+        #[arg(long, help = "Erase without prompting")]
+        yes: bool,
     },
     /// Show Knowledge health counts, waits, and flagged entries ranked by agent reads.
     Health {
@@ -1770,6 +1786,12 @@ pub(crate) enum PersonCommand {
         #[arg(long, help = "Remove without asking")]
         yes: bool,
     },
+}
+
+#[derive(Clone, Debug, Subcommand)]
+pub(crate) enum AccountCommand {
+    /// Open the account deletion page in your browser.
+    Delete,
 }
 
 #[derive(Clone, Debug, Subcommand)]

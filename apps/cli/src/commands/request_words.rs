@@ -1,5 +1,6 @@
 use std::iter::once;
 
+use chrono::{DateTime, Local};
 use serde_json::Value;
 
 use crate::output::{self, Field};
@@ -11,7 +12,13 @@ use super::{display_value, person_name};
 /// What a request asks, in its asker's words; a Knowledge request says it in its proposals.
 pub(super) fn words_fields(request: &Value) -> Vec<Field> {
     let words = &request["words"];
-    let mut fields = if words["question"].is_string() {
+    let mut fields = if let Some(erased_at) = words["erased_at"].as_str() {
+        let date = DateTime::parse_from_rfc3339(erased_at).map_or_else(
+            |_| output::safe(erased_at),
+            |at| at.with_timezone(&Local).format("%b %-d").to_string(),
+        );
+        vec![Field::SingleLine("Knowledge", format!("Erased · {date}"))]
+    } else if words["question"].is_string() {
         question_fields(words)
     } else if words["action"].is_string() {
         approval_fields(words)

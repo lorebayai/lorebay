@@ -41,6 +41,9 @@ use crate::spaces::SpacePath;
 use crate::tasks::TaskSpaceResponse;
 use crate::times::api_time;
 
+mod erase;
+use erase::EraseKnowledgeRequest;
+pub(crate) use erase::{__path_erase, erase};
 mod health;
 mod marks;
 mod not_me;
@@ -1218,6 +1221,7 @@ enum EntryOperation {
 #[derive(Clone, Copy, Debug)]
 enum EntryAction {
     Change,
+    EraseEntry,
     History,
     Move,
     NotMe,
@@ -1233,7 +1237,7 @@ impl EntryOperation {
     const fn allow(self) -> &'static str {
         match self {
             Self::Entry => "GET, HEAD, PATCH, DELETE",
-            Self::History => "GET, HEAD",
+            Self::History => "GET, HEAD, DELETE",
             Self::Move
             | Self::NotMe
             | Self::Restore
@@ -1260,6 +1264,7 @@ impl EntryAction {
             (EntryOperation::Entry, Method::PATCH) => Some(Self::Change),
             (EntryOperation::Entry, Method::DELETE) => Some(Self::Remove),
             (EntryOperation::History, Method::GET) => Some(Self::History),
+            (EntryOperation::History, Method::DELETE) => Some(Self::EraseEntry),
             (EntryOperation::Move, Method::POST) => Some(Self::Move),
             (EntryOperation::NotMe, Method::POST) => Some(Self::NotMe),
             (EntryOperation::Restore, Method::POST) => Some(Self::Restore),
@@ -1273,6 +1278,7 @@ impl EntryAction {
 
 enum PreparedInput {
     Change(ApiJson<ChangeRequest>),
+    Erase(ApiJson<EraseKnowledgeRequest>),
     HistoryOrRead {
         parts: Parts,
         read_query: Result<ApiQuery<ReadQuery>, ApiProblem>,
@@ -1281,6 +1287,10 @@ enum PreparedInput {
     NotMe(ApiJson<lorebay_core::NotMeKnowledgeInput>),
     Read(ApiQuery<ReadQuery>),
     Remove(ApiQuery<RemoveQuery>),
+    RemoveOrErase {
+        remove: Result<ApiQuery<RemoveQuery>, ApiProblem>,
+        erase: Result<ApiJson<EraseKnowledgeRequest>, ApiProblem>,
+    },
     Restore(ApiJson<RestoreRequest>),
     ReviewDate(ApiJson<marks::ReviewDateRequest>),
     Rule(ApiJson<rules::RuleRequest>),
@@ -1302,8 +1312,17 @@ fn suffix_pair(entry: &str) -> Option<(&str, EntryOperation)> {
         })
 }
 
-fn call_operation(action: EntryAction, has_version: bool) -> CallOperation {
+fn call_operation(
+    action: EntryAction,
+    has_version: bool,
+    caller: &lorebay_core::Caller,
+) -> CallOperation {
     match action {
+        EntryAction::EraseEntry => CallOperation::Write(if caller.is_agent() {
+            WriteOperation::AskApproval
+        } else {
+            WriteOperation::EraseKnowledge
+        }),
         EntryAction::Read if has_version => CallOperation::Read("get_knowledge_history"),
         EntryAction::Read => CallOperation::Read("get_knowledge"),
         EntryAction::History => CallOperation::Read("get_knowledge_history"),
@@ -1325,6 +1344,23 @@ async fn prepare_input<S: WebApiState>(
     secondary_action: Option<EntryAction>,
     request: Request,
 ) -> Result<(PreparedInput, bool), ApiProblem> {
+    if matches!(
+        (primary_action, secondary_action),
+        (Some(EntryAction::Remove), Some(EntryAction::EraseEntry))
+    ) {
+        let (mut parts, body) = request.into_parts();
+        let remove = ApiQuery::<RemoveQuery>::from_request_parts(&mut parts, state)
+            .await
+            .map_err(ApiProblem::from);
+        let erase =
+            ApiJson::<EraseKnowledgeRequest>::from_request(Request::from_parts(parts, body), state)
+                .await
+                .map_err(ApiProblem::from);
+        return match remove {
+            Err(error) if erase.is_err() => Err(error),
+            remove => Ok((PreparedInput::RemoveOrErase { remove, erase }, false)),
+        };
+    }
     if matches!(
         (primary_action, secondary_action),
         (Some(EntryAction::Read), Some(EntryAction::History))
@@ -1354,6 +1390,10 @@ async fn prepare_action_input<S: WebApiState>(
     request: Request,
 ) -> Result<(PreparedInput, bool), ApiProblem> {
     match action {
+        EntryAction::EraseEntry => Ok((
+            PreparedInput::Erase(ApiJson::from_request(request, state).await?),
+            false,
+        )),
         EntryAction::Read => {
             let (mut parts, _) = request.into_parts();
             let query = ApiQuery::<ReadQuery>::from_request_parts(&mut parts, state).await?;
@@ -1451,28 +1491,39 @@ async fn dispatch_entry<S: WebApiState>(
     }
     let (prepared, has_version) =
         prepare_input(&state, primary_action, secondary_action, request).await?;
+    let (prepared, repeat_path) =
+        erase::prepare_repeat(&state, &caller, (&entry_path, key), prepared).await?;
     // Marking several entries up to date lets a later item succeed when the first entry is missing.
-    if let (Some(EntryAction::UpToDate), Some((prefix, _))) =
-        (secondary_action, suffix_pair(&entry_path.entry))
-    {
-        return execute_up_to_date(
-            state,
-            caller,
-            (entry_path.space, prefix),
-            (prepared, key),
-            language,
+    let direct = repeat_path
+        .map(|path| (path, EntryAction::EraseEntry))
+        .or_else(|| {
+            if !matches!(secondary_action, Some(EntryAction::UpToDate)) {
+                return None;
+            }
+            suffix_pair(&entry_path.entry).map(|(prefix, _)| {
+                (
+                    EntryPath {
+                        space: entry_path.space.clone(),
+                        entry: prefix.to_owned(),
+                    },
+                    EntryAction::UpToDate,
+                )
+            })
+        });
+    let (path, action) = if let Some(direct) = direct {
+        direct
+    } else {
+        let (path, operation) = resolve_operation(
+            &state,
+            &caller,
+            (&method, has_version, key.is_some()),
+            entry_path,
         )
-        .await;
-    }
-    let (path, operation) = resolve_operation(
-        &state,
-        &caller,
-        (&method, has_version, key.is_some()),
-        entry_path,
-    )
-    .await?;
-    let Some(action) = EntryAction::resolve(operation, &method) else {
-        return Ok(method_refusal(&request_path, &method, operation.allow()));
+        .await?;
+        let Some(action) = EntryAction::resolve(operation, &method) else {
+            return Ok(method_refusal(&request_path, &method, operation.allow()));
+        };
+        (path, action)
     };
     let mode = ReadMode {
         language,
@@ -1491,31 +1542,6 @@ fn request_language(request: &Request) -> RequestLanguage {
         .get::<RequestLanguage>()
         .copied()
         .unwrap_or(RequestLanguage { asked: None })
-}
-
-async fn execute_up_to_date<S: WebApiState>(
-    state: S,
-    caller: lorebay_core::Caller,
-    (space, prefix): (String, &str),
-    (prepared, key): (PreparedInput, Option<IdempotencyKey>),
-    language: RequestLanguage,
-) -> Result<Response, ApiProblem> {
-    let path = EntryPath {
-        space,
-        entry: prefix.to_owned(),
-    };
-    let mode = ReadMode {
-        language,
-        recording: ReadRecording::Skip,
-    };
-    execute_operation(
-        state,
-        caller,
-        (path, EntryAction::UpToDate),
-        (prepared, key),
-        mode,
-    )
-    .await
 }
 
 async fn execute_operation<S: WebApiState>(
@@ -1567,7 +1593,18 @@ async fn execute_write_action<S: WebApiState>(
     (path, action): (ApiPath<EntryPath>, EntryAction),
     (prepared, key): (PreparedInput, Option<IdempotencyKey>),
 ) -> Result<Response, ApiProblem> {
+    let prepared = match prepared {
+        PreparedInput::RemoveOrErase { remove, erase } => match action {
+            EntryAction::Remove => PreparedInput::Remove(remove?),
+            EntryAction::EraseEntry => PreparedInput::Erase(erase?),
+            _ => return Err(ApiProblem::not_found()),
+        },
+        prepared => prepared,
+    };
     match (action, prepared) {
+        (EntryAction::EraseEntry, PreparedInput::Erase(body)) => {
+            erase(state_extract, caller, path, key, body).await
+        }
         (EntryAction::Change, PreparedInput::Change(body)) => {
             Ok(change(state_extract, caller, path, key, body)
                 .await?
@@ -1643,7 +1680,7 @@ async fn resolve_operation<S: WebApiState>(
         (state, caller),
         (method, has_version),
         (primary_action, secondary_action, primary_refusal.is_some()),
-        (primary.as_ref(), suffix, secondary.as_ref()),
+        (primary.as_ref(), suffix.clone(), secondary.as_ref()),
         &mut path,
     )
     .await?
@@ -1652,6 +1689,14 @@ async fn resolve_operation<S: WebApiState>(
     }
     if let Some(refusal) = primary_refusal {
         return Err(refusal.into());
+    }
+    if keyed
+        && matches!(secondary_action, Some(EntryAction::EraseEntry))
+        && let Some((prefix, operation)) = suffix
+        && secondary.is_some()
+    {
+        path.entry = prefix;
+        return Ok((path, operation));
     }
     if caller.is_agent()
         && matches!(*method, Method::GET | Method::HEAD)
@@ -1680,7 +1725,7 @@ async fn resolve_live_operation<S: WebApiState>(
             state.library(),
             caller,
             &path.space,
-            call_operation(action, has_version),
+            call_operation(action, has_version, caller),
             target,
         )
         .await
@@ -1706,12 +1751,12 @@ async fn resolve_live_operation<S: WebApiState>(
             state.library(),
             caller,
             &path.space,
-            call_operation(action, has_version),
+            call_operation(action, has_version, caller),
             target,
         )
         .await?
     {
-        path.entry = if keyed || !action.is_read() {
+        path.entry = if (keyed || !action.is_read()) && !matches!(action, EntryAction::EraseEntry) {
             id.to_string()
         } else {
             prefix.clone()
@@ -1743,7 +1788,7 @@ async fn resolve_left_operation<S: WebApiState>(
             state.library(),
             caller,
             &path.space,
-            call_operation(action, has_version),
+            call_operation(action, has_version, caller),
             target,
         )
         .await?
@@ -1759,12 +1804,16 @@ async fn resolve_left_operation<S: WebApiState>(
             state.library(),
             caller,
             &path.space,
-            call_operation(action, has_version),
+            call_operation(action, has_version, caller),
             target,
         )
         .await?
     {
-        path.entry = if is_read { prefix } else { id.to_string() };
+        path.entry = if is_read || matches!(action, EntryAction::EraseEntry) {
+            prefix
+        } else {
+            id.to_string()
+        };
         return Ok(Some((path.clone(), operation)));
     }
     Ok(None)

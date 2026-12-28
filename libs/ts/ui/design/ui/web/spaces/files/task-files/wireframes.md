@@ -35,8 +35,9 @@ A writer viewing a Planned, Working, Waiting, or Done task on its page (current 
 - **Refused:** the server's sentence stays on the row with Dismiss.
 - **Connection or retryable failure:** the row keeps Dismiss and adds Try again, resuming from the bytes already received.
 - **Completed:** shows the assigned file name until the refreshed file list includes it.
+- **Renamed:** a file saved under another name than the chosen one, as when the task already has that name, keeps its row with both names and Dismiss.
 
-Stories: Add a file · Add a file on a phone · Add a file · Empty · Add a file · Empty on a phone · Add a file · Sending · Add a file · Sending on a phone · Add a file · Secret refusal · Add a file · Secret refusal on a phone · Add a file · Connection failure · Add a file · Connection failure on a phone · Add a file · Done task · Add a file · Done task on a phone · Add a file · Working task · Add a file · Working task on a phone.
+Stories: Add a file · Add a file on a phone · Add a file · Empty · Add a file · Empty on a phone · Add a file · Sending · Add a file · Sending on a phone · Add a file · Renamed · Add a file · Renamed on a phone · Add a file · Secret refusal · Add a file · Secret refusal on a phone · Add a file · Connection failure · Add a file · Connection failure on a phone · Add a file · Done task · Add a file · Done task on a phone · Add a file · Working task · Add a file · Working task on a phone.
 
 ## A task's drafts
 

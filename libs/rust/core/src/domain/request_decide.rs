@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::slice::from_ref;
 use std::sync::Arc;
 
+use anyhow::Context as _;
 use chrono::{DateTime, Utc};
 use sea_orm::sea_query::{Alias, Expr, Func, Query};
 use sea_orm::{
@@ -708,7 +709,7 @@ async fn decided_receipt(
         decision = Value::Text(receipt_decision(row, decision).to_owned()),
         decider = decision_name(write, row.decided_by).await?,
         channel = Value::Message(channel.message()),
-        time = decided_time(row),
+        time = decided_time(write, row).await?,
         words = outcome_words(row)
     ))
 }
@@ -721,15 +722,18 @@ fn receipt_decision<'a>(row: &space_person_request::Model, decision: &'a str) ->
     }
 }
 
-fn decided_time(row: &space_person_request::Model) -> Value {
-    row.decided_at.map_or_else(
-        || Value::Text(String::new()),
-        |at| Value::Time {
-            at: at.with_timezone(&Utc),
-            zone: None,
-            style: TimeStyle::Time,
-        },
-    )
+async fn decided_time(
+    write: &Write<'_>,
+    row: &space_person_request::Model,
+) -> Result<Value, PersonRequestError> {
+    let Some(at) = row.decided_at else {
+        return Ok(Value::Text(String::new()));
+    };
+    let caller = write.caller().context("Missing request decision caller")?;
+    Ok(write
+        .state()
+        .reader_time(write.transaction(), caller, at.to_utc(), TimeStyle::Time)
+        .await?)
 }
 
 /// The decision's own words, or what a decision without any came to.
@@ -2431,7 +2435,8 @@ async fn check_state(
         let mut read = row.clone();
         withhold_change_words(&mut read, is_party(caller, row));
         if row.decided_by.is_none() {
-            let detail = server_approved_words(&read);
+            let time = decided_time(write, &read).await?;
+            let detail = server_approved_words(&read, time);
             return Err(PersonRequestError::AlreadyDecided(detail));
         }
         let decision = row.resolution_decision.as_deref().unwrap_or_default();
@@ -2443,7 +2448,7 @@ async fn check_state(
 }
 
 /// A server's approval has no person or channel to name.
-fn server_approved_words(row: &space_person_request::Model) -> Message {
+fn server_approved_words(row: &space_person_request::Model, time: Value) -> Message {
     let request = quoted_name(row).map_or_else(
         || {
             Value::Message(message!(
@@ -2458,7 +2463,7 @@ fn server_approved_words(row: &space_person_request::Model) -> Message {
         messages,
         "core-request-approved-without-decider",
         request = request,
-        time = decided_time(row),
+        time = time,
         words = outcome_words(row)
     )
 }

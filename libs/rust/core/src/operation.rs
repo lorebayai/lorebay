@@ -13,11 +13,12 @@ use chrono::{DateTime, Utc};
 use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
 use http::{Extensions, HeaderMap};
+use jiff::tz::TimeZone;
 use lorebay_http::{
     ApiTime, AttemptLimit, Decision, KeyedWrite, MemoryRateLimitStore, RateLimitReservation,
     RateLimitStore, ResponseDeadline, RouteCall, TransactionHit,
 };
-use lorebay_messages::{AccountLanguage, Catalogs, Locale};
+use lorebay_messages::{AccountLanguage, Catalogs, Locale, TimeStyle, Value};
 use lorebay_renderer::PreviewKind;
 pub use lorebay_storage::ErasureRecord;
 use lorebay_storage::ErasureRegistry;
@@ -789,6 +790,36 @@ impl LibraryState {
             .person_time_zones(tx, tenant, &[person])
             .await?
             .remove(&person))
+    }
+
+    pub(crate) async fn reader_zone(
+        &self,
+        tx: &DatabaseTransaction,
+        caller: &Caller,
+    ) -> InterfaceResult<TimeZone> {
+        let tenant = require_stored_id(&caller.tenant_id)?;
+        let person = require_stored_id(caller.person_id())?;
+        let name = self.person_time_zone(tx, tenant, person).await?;
+        Ok(TimeZone::get(name.as_deref().unwrap_or("UTC")).unwrap_or(TimeZone::UTC))
+    }
+
+    pub(crate) async fn reader_time(
+        &self,
+        tx: &DatabaseTransaction,
+        caller: &Caller,
+        at: DateTime<Utc>,
+        style: TimeStyle,
+    ) -> InterfaceResult<Value> {
+        let (zone, style) = if caller.is_agent() {
+            let style = match style {
+                TimeStyle::DateClock => TimeStyle::DateOffset,
+                _ => TimeStyle::Offset,
+            };
+            (Some(self.reader_zone(tx, caller).await?), style)
+        } else {
+            (None, style)
+        };
+        Ok(Value::Time { at, zone, style })
     }
 
     pub fn live_bus(&self) -> Option<&Arc<dyn crate::LiveBus>> {
@@ -3643,6 +3674,7 @@ pub enum WriteOperation {
     DropGoal,
     EditComment,
     EndAbandonedStores,
+    EraseKnowledge,
     FinishTask,
     HideHomeSuggestion,
     HideSetupCard,
