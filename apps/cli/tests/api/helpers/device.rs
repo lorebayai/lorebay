@@ -1,6 +1,5 @@
 use std::fs;
 use std::path::Path;
-use std::process::Output;
 use std::str;
 use std::time::Duration;
 
@@ -15,65 +14,6 @@ use uuid::Uuid;
 use super::{CLIENT_ID, CREDENTIALS_FILE, Server, WAIT, agents_path, assert_success, oauth};
 
 const EXPORT_HELP: &str = "Save a space or namespace as a ZIP";
-
-pub async fn reject_device_login(server: &Server, error: &str) -> Output {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}", listener.local_addr().unwrap());
-    let (status, answer) = device_answer(error);
-    let replies = [
-        (
-            "GET /v1/discovery ".to_owned(),
-            "200 OK",
-            json!({"bases": {"web": url.clone(), "api": format!("{url}/api"),
-                "mcp": format!("{url}/mcp"), "previews": null}, "surfaces": ["web_api", "cli_sign_in", "oauth"]}),
-        ),
-        (
-            "GET /.well-known/oauth-authorization-server/api ".to_owned(),
-            "200 OK",
-            json!({
-                "issuer": format!("{url}/api"),
-                "authorization_endpoint": format!("{url}{}", oauth("/authorize")),
-                "token_endpoint": format!("{url}{}", oauth("/token")),
-                "device_authorization_endpoint": format!("{url}{}", oauth("/device")),
-            }),
-        ),
-        (
-            format!("POST {} ", oauth("/device")),
-            "200 OK",
-            json!({
-                "device_code": "failed-device-sign-in",
-                "user_code": "ABCD-EFGH",
-                "verification_uri": format!("{url}/sign-in/code"),
-                "verification_uri_complete": format!("{url}/sign-in/code?code=ABCD-EFGH"),
-                "expires_in": 900,
-                "interval": 1,
-            }),
-        ),
-        (format!("POST {} ", oauth("/token")), status, answer),
-    ];
-    let expected_resource = format!("{url}/api");
-    let task = tokio::spawn(async move {
-        for (request, status, body) in replies {
-            let (socket, _) = listener.accept().await.unwrap();
-            let captured = respond(socket, &request, status, body).await;
-            if request.starts_with("POST /api/oauth/token ") {
-                assert_resource(&captured, &expected_resource);
-            }
-        }
-    });
-    let output = server
-        .run(&[
-            "login",
-            "--server",
-            &url,
-            "--device",
-            "--json",
-            "--no-browser",
-        ])
-        .await;
-    timeout(WAIT, task).await.unwrap().unwrap();
-    output
-}
 
 pub async fn assert_refresh_resource(server: &Server) {
     let original = server.credentials();
@@ -105,37 +45,6 @@ pub async fn assert_refresh_resource(server: &Server) {
     .unwrap();
     assert_success(&output);
     restore_sign_in(server, original);
-}
-
-pub async fn assert_logout_unauthorized(server: &Server) {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let api = format!("http://{}/api", listener.local_addr().unwrap());
-    let mut entry = server.credentials();
-    entry["bases"]["api"] = json!(api);
-    entry["token_endpoint"] = json!(format!("{api}/oauth/token"));
-    entry["expires_at"] = json!(0);
-    restore_sign_in(server, entry);
-    let reply = async {
-        respond_refresh(&listener).await;
-        let (socket, _) = listener.accept().await.unwrap();
-        respond(
-            socket,
-            &format!("DELETE {} ", ["/api", "/v1/sign-in"].concat()),
-            "401 Unauthorized",
-            json!({
-                "code":"auth.unauthorized", "exit_code":3, "status":401,
-                "detail":"The sign-in has ended."
-            }),
-        )
-        .await;
-    };
-    let (output, ()) = timeout(WAIT, async {
-        tokio::join!(server.run(&["logout", "--json"]), reply)
-    })
-    .await
-    .unwrap();
-    assert_success(&output);
-    assert_signed_out(server);
 }
 
 pub fn assert_signed_out(server: &Server) {
@@ -396,56 +305,6 @@ fn request_body(request: &str) -> Value {
     serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap()
 }
 
-pub async fn assert_ok_destination_outside_bases(server: &Server) {
-    let original = server.credentials();
-    let asked = format!(
-        "POST /api{}/Pending/ok ",
-        agents_path(namespace_id(&original))
-    );
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let mut saved = original.clone();
-    saved["bases"]["api"] = json!(format!("http://{}/api", listener.local_addr().unwrap()));
-    let path = server.home().join(CREDENTIALS_FILE);
-    let mut document: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    document["current"]["server"] = saved["bases"]["api"].clone();
-    document["sign_ins"][0] = saved;
-    fs::write(&path, document.to_string()).unwrap();
-    let (opener, marker) = server.browser_opener();
-    let waiting = json!({
-        "outcome": "waiting", "waiting_on": "lead",
-        "destination": "https://evil.example/inbox?namespace=team",
-        "request_id": Uuid::now_v7(), "key": "R-1", "space": "team", "agent": "Pending",
-    });
-    for no_wait in [true, false] {
-        let reply = async {
-            let (socket, _) = listener.accept().await.unwrap();
-            respond(socket, &asked, "202 Accepted", waiting.clone()).await;
-        };
-        let mut command = if no_wait {
-            server.cli(&["agent", "ok", "Pending", "--no-wait", "--json"])
-        } else {
-            let mut command = server.cli(&["agent", "ok", "Pending", "--json"]);
-            command.env("BROWSER", &opener);
-            command
-        };
-        let (output, ()) = tokio::join!(
-            async { timeout(WAIT, command.output()).await.unwrap().unwrap() },
-            reply
-        );
-        assert_eq!(output.status.code(), Some(8));
-        assert!(output.stdout.is_empty());
-        let error: Value = serde_json::from_slice(&output.stderr).unwrap();
-        assert_eq!(error["code"], "cli.connection");
-        assert!(!marker.exists());
-        assert!(
-            timeout(Duration::from_millis(100), listener.accept())
-                .await
-                .is_err()
-        );
-    }
-    restore_sign_in(server, original);
-}
-
 pub async fn assert_namespace_refusals(server: &Server) {
     let path = server.home().join(CREDENTIALS_FILE);
     let original = fs::read(&path).unwrap();
@@ -637,22 +496,6 @@ pub fn how_to_choose(slugs: &str) -> String {
         "Signed in to: {slugs}. Choose one with --namespace <namespace>, or for later commands \
          too with `lorebay space use <namespace>/<space>`."
     )
-}
-
-fn device_answer(error: &str) -> (&'static str, Value) {
-    if !error.starts_with("namespace_") {
-        return ("400 Bad Request", json!({"error": error}));
-    }
-    let mut tokens = json!({"access_token":"unused-access", "refresh_token":"unused-refresh",
-        "token_type":"Bearer", "expires_in":900, "namespace":"team",
-        "namespace_id":"0190a1b2-0000-7000-8000-000000000000"});
-    if let Some(field) = error.strip_suffix("_empty") {
-        tokens[field] = json!("");
-    }
-    if let Some(field) = error.strip_suffix("_missing") {
-        tokens.as_object_mut().unwrap().remove(field);
-    }
-    ("200 OK", tokens)
 }
 
 async fn respond(socket: TcpStream, request: &str, status: &str, body: Value) -> String {

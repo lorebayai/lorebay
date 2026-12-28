@@ -19,6 +19,7 @@ import { StateChip } from "@lorebay/ui/state-chip";
 import { isReleased } from "../../../../capabilities";
 import { FrameWebBase } from "../../../../shell/app-frame";
 import { useDraftMoveHold } from "../../../../shell/hold-move";
+import { useForgetOnLeave, useKeptDraft } from "../../../../shell/kept-draft";
 import {
   allowedRouteHref,
   followRouteLink,
@@ -75,6 +76,10 @@ import { knowledgeChangeReadKey, requestReadKey } from "../read-first-keys";
 import { useHeldRequest } from "../use-held";
 import { usePressHold } from "../use-press-hold";
 import css from "./request-detail.module.css";
+
+const noReasons: Readonly<
+  Record<string, DeclineReasons["entries"][number] & { requestId: string }>
+> = {};
 
 export function RequestDetail({
   request: latestRequest,
@@ -173,7 +178,7 @@ export function RequestDetail({
   afterActions?: ReactNode;
   recovery?: ReactNode;
   details?: ReactNode;
-  readOnlyHint?: string;
+  readOnlyHint?: ReactNode;
 }) {
   const t = useTranslations();
   const { request, revised } = useHeldRequest(latestRequest);
@@ -203,13 +208,24 @@ export function RequestDetail({
   );
   if (actionOverride && declining) setDeclining("");
   // Held here because the box leaves the page while the answer is being sent.
-  const [draft, setDraft] = useState(written ?? "");
-  const [declineDraft, setDeclineDraft] = useState(emptyReason);
-  const [ownReasons, setOwnReasons] = useState<
-    Readonly<
-      Record<string, DeclineReasons["entries"][number] & { requestId: string }>
-    >
-  >({});
+  const keptAs = request.recordId ?? request.id;
+  const [draft, setDraft, restored] = useKeptDraft(
+    keptAs,
+    "answer",
+    written ?? "",
+  );
+  const [declineDraft, setDeclineDraft] = useKeptDraft(
+    keptAs,
+    "decline",
+    emptyReason,
+  );
+  const [ownReasons, setOwnReasons] = useKeptDraft(
+    keptAs,
+    "reasons",
+    noReasons,
+  );
+  // A withdrawn or stale request has a notice in place of an outcome.
+  useForgetOnLeave((outcome || notice) && !held ? [keptAs] : []);
   const drop = (key: string) => (c: typeof ownReasons) =>
     Object.fromEntries(Object.entries(c).filter(([k]) => k !== key));
   const reasons: DeclineReasons = declineReasons ?? {
@@ -428,7 +444,7 @@ export function RequestDetail({
         <div className={css.questionActions}>
           {(keptAnswer || isDecisionAllowed("Answered")) && (
             <AnswerOptions
-              key={editorKeys?.Answered ?? request.id}
+              key={`${editorKeys?.Answered ?? request.id}:${String(restored)}`}
               options={
                 request.optionOnly
                   ? [...(request.options ?? [])]
@@ -553,6 +569,7 @@ export function RequestDetail({
     request.review?.kind === "knowledge" && (
       <DeclineRemaining
         key={request.id}
+        keptAs={keptAs}
         proposals={request.review.proposals}
         knowledge={canAct ? knowledgeReview : undefined}
         settled={settled}
@@ -656,7 +673,7 @@ export function RequestDetail({
         className={request.question.length > 140 ? css.longWords : css.question}
         dir="auto"
       >
-        {request.person ? (
+        {request.person || request.composed ? (
           isolateValues(request.question, "", wrapValues)
         ) : (
           <>
@@ -665,6 +682,9 @@ export function RequestDetail({
         )}
       </h2>
       {request.heldSpaceDetail && <Notice>{request.heldSpaceDetail}</Notice>}
+      {request.takenBackDecisions?.map(({ id, words }) => (
+        <Notice key={id}>{words}</Notice>
+      ))}
       {outcome?.knowledgeDecisions ? (
         <>
           {why}
@@ -683,7 +703,12 @@ export function RequestDetail({
                   !handled && difference
                     ? difference
                         .filter((line) => !markedRevision(line).marked)
-                        .map((line) => markedRevision(line).after)
+                        .map((line) => {
+                          const text = markedRevision(line).after;
+                          return text.startsWith("Summary: ")
+                            ? text.slice("Summary: ".length)
+                            : text;
+                        })
                     : [];
                 return (
                   <li key={id} dir="auto">
@@ -801,7 +826,11 @@ export function RequestDetail({
               facts={request.approval.values.map(({ name, value }, index) => ({
                 id: String(index),
                 label: name,
-                value: <span dir="auto">{isolateValues(value, "", true)}</span>,
+                value: (
+                  <span className={css.asWritten} dir="auto">
+                    {isolateValues(value, "", true)}
+                  </span>
+                ),
               }))}
             />
           )}

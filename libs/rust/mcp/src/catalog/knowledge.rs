@@ -81,7 +81,7 @@ pub(super) fn list_knowledge() -> (ToolName, Tool) {
 pub(super) fn get_knowledge() -> (ToolName, Tool) {
     tool(
         ToolName::GetKnowledge,
-        "Read the latest version of one Knowledge entry, including its content and summary. Provide entry_id, or path (with space_id when you have more than one space, active or waiting). state says change_waiting while a change waits for review. provenance says who wrote the text and for whom, and who approved it and how; put_back says who restored it or took a change back. Deleted entries are not found. A path an entry left opens the entry; moved_notice names its current path.",
+        "Read the latest version of one Knowledge entry. Provide entry_id, or path (with space_id when you have more than one space, active or waiting). state says change_waiting while a change waits for review. provenance says who wrote the text and for whom, and who approved it and how; put_back says who restored it or took a change back. Entries you can read that were removed have state removed and say who removed them and when. Their content and summary are omitted. Entries you cannot read are not found. A path an entry left opens the entry; moved_notice names its current path.",
         json!({"entry_id":entry_id(), "space_id":space_id(), "path":path()}),
         &[],
         true,
@@ -125,21 +125,22 @@ pub(super) fn list_person_requests() -> (ToolName, Tool) {
 pub(super) fn get_person_request() -> (ToolName, Tool) {
     with_request_card(tool(
         ToolName::GetPersonRequest,
-        "Read one request by request_id (Question, Approval, Knowledge proposal, or Result review), including who it asks (waits_on), status, resolution/answer, assignment history, and each proposal target, content, revision, hash, decisions and actors. For a waiting Approval, say holds the link where its person approves it.",
-        json!({"request_id":request_id()}),
+        "Read one request by ID or by a key unique across your spaces (Question, Approval, Knowledge proposal, or Result review), including who it asks (waits_on), status, resolution/answer, assignment history, and each proposal target, content, revision, hash, decisions and actors. For a waiting Approval, say holds the link where its person approves it.",
+        json!({"request_id":{"type":"string", "description":"Request ID or key from an arrival or list_requests. Use the ID when the key is ambiguous."}}),
         &["request_id"],
         true,
     ))
 }
 
-pub(super) fn revise_person_request() -> (ToolName, Tool) {
+pub(super) fn revise_person_request(texts: &TextSettings) -> (ToolName, Tool) {
     with_request_card(tool(
         ToolName::RevisePersonRequest,
-        "Revise one pending child you proposed with propose_knowledge by request_id and proposal_id. Replace any provided path, name, summary, content or rule (change proposals only); omit replacement fields to refresh a fresh proposal or a delete request. An outdated change proposal requires content after reading the version in force. A delete request takes no replacement fields. Keeps the key, raises the revision and records your agent name. Returns was_outdated for the request before this revision and outdated for the request after it. No earlier revision is kept. A stale proposal answers knowledge.proposal_stale.",
+        "Revise one pending child you proposed with propose_knowledge by request_id and proposal_id. Replace any provided path, name, summary, content or rule (change proposals only); omit replacement fields to refresh a fresh proposal or a delete request. An outdated change proposal requires content after reading the version in force. A delete request takes no replacement fields. A revision that changes a proposed value drops the earlier rationale unless you give a new one. Keeps the key, raises the revision and records your agent name. Returns was_outdated for the request before this revision and outdated for the request after it. A stale proposal answers knowledge.proposal_stale.",
         json!({"request_id":request_id(), "proposal_id": {"type":"string","format":"uuid","description":"The child proposal ID returned by propose_knowledge or get_request, whose proposal includes its current hash."}, "name":display_name(), "path":path(),
             "summary":{"type":"string", "minLength":1, "maxLength":KNOWLEDGE_SUMMARY_MAX_CHARACTERS},
             "content":{"type":"string", "minLength":1, "maxLength":KNOWLEDGE_CONTENT_MAX_CHARACTERS},
-            "rule":{"type":"boolean", "description":"Whether the entry is a Rule; accepted only when revising a change proposal."}}),
+            "rule":{"type":"boolean", "description":"Whether the entry is a Rule; accepted only when revising a change proposal."},
+            "rationale":{"type":"string","minLength":1,"maxLength":texts.title, "description":"One-line reason for the revised proposal."}}),
         &["request_id", "proposal_id"],
         false,
     ))

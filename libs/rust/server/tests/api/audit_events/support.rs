@@ -209,19 +209,6 @@ pub async fn stop_server(serving: JoinHandle<anyhow::Result<()>>) {
     let _ = serving.await;
 }
 
-pub async fn personal_namespace_slug(internal: SocketAddr, browser: &str) -> String {
-    let namespaces = json_get(internal, "/v1/namespaces", browser).await;
-    namespaces["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|ns| ns["kind"] == "personal")
-        .unwrap()["slug"]
-        .as_str()
-        .unwrap()
-        .to_owned()
-}
-
 pub async fn create_space(public: SocketAddr, token: &str, name: &str) -> Value {
     json_call(
         public,

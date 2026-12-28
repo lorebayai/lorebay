@@ -9,7 +9,9 @@ use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::agent_names::{agent_names, agent_names_for_caller, qualifies_for_caller};
+use super::agent_names::{
+    agent_names, agent_names_for_caller, qualified_agent_name, qualifies_for_caller,
+};
 use super::decision_channel::DecisionChannel;
 use super::people::people_with_former;
 use super::person_request_list::own_party_approval_mark;
@@ -86,6 +88,10 @@ pub struct KnowledgeProvenance {
     pub written_by: Option<KnowledgeWriter>,
     /// None for a version written directly or whose approval was taken back.
     pub approved_by: Option<PersonRequestPerson>,
+    /// The approver when they changed the proposal's text before approving.
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub edited_by: Option<PersonRequestPerson>,
     /// When the text's own version took force, in milliseconds since the epoch.
     pub at: i64,
     /// How the approval arrived, such as "on the web"; None when it isn't known or may not be told.
@@ -347,6 +353,7 @@ impl Lookups {
                     agent: None,
                 }),
                 approved_by: None,
+                edited_by: None,
                 at,
                 channel: None,
                 channel_code: None,
@@ -371,10 +378,15 @@ impl Lookups {
             let by_agent = applied.iter().any(|row| row.requester_agent_id.is_some());
             own_party_approval_mark(&applied_by.name, by_agent)
         });
+        let edited_by = applied
+            .iter()
+            .any(|row| row.edited)
+            .then(|| applied_by.clone());
         let (channel, decided) = self.channel(source, request).unzip();
         Ok(KnowledgeProvenance {
             written_by,
             approved_by: Some(applied_by),
+            edited_by,
             at,
             channel,
             channel_code: decided.as_ref().map(|channel| channel.code().to_owned()),
@@ -495,8 +507,12 @@ impl Lookups {
         let worded = |channel: DecisionChannel| (channel.message().english(), channel);
         if let Some(relay) = self.relay(source) {
             let agent = self.bare_agents.get(&relay.agent_id);
-            let agent = agent.map_or("an agent", String::as_str);
-            return Some(worded(DecisionChannel::relayed(relay, agent)));
+            let person = self.person(relay.person_id).ok();
+            let agent = qualified_agent_name(
+                agent.map_or("an agent", String::as_str),
+                person.as_ref().map(|person| person.name.as_str()),
+            );
+            return Some(worded(DecisionChannel::relayed(relay, &agent)));
         }
         let applied = self.applied(request.id, source);
         let stored = applied.first().and_then(|first| {
@@ -538,6 +554,7 @@ impl Lookups {
 
 fn clear_approval(provenance: &mut KnowledgeProvenance) {
     provenance.approved_by = None;
+    provenance.edited_by = None;
     provenance.channel = None;
     provenance.channel_code = None;
     provenance.channel_values.clear();

@@ -106,10 +106,17 @@ export type EntryHistoryDialog = EntryDialog | "not-me";
 const isolate = (value: string) => `\u2068${value}\u2069`;
 
 function versionWords(t: Translate, revision: EntryVersion) {
+  const { writer } = revision;
+  const writerWords = {
+    written: writer ? (writer.forWhom ? "for" : "self") : "none",
+    writer: writer ? isolate(writer.name) : "",
+    forWhom: writer?.forWhom ? isolate(writer.forWhom) : "",
+  };
   if (revision.takenBack) {
     return t("web.library.history.voidedBy", {
       person: isolate(revision.takenBack.person),
       from: revision.takenBack.version,
+      ...writerWords,
     });
   }
   switch (revision.kind) {
@@ -119,6 +126,7 @@ function versionWords(t: Translate, revision: EntryVersion) {
       return t("web.library.history.restoredBy", {
         person: isolate(revision.person),
         from: revision.from ?? "",
+        ...writerWords,
       });
     case "erased":
       return t("web.library.history.erasedBy", {
@@ -552,6 +560,7 @@ export type EntryEditorPageProps = SceneNavigation & {
   conflict?: { latest: EntryParts; who?: string; date: string };
   onResolveConflict?: (keep: boolean) => void;
   onUndoUseLatest?: () => void;
+  mergedBy?: string;
   removed?: { who?: string; date?: string };
   onKeepAsNew?: () => void;
   onUpdate: (draft: Draft) => void;
@@ -587,6 +596,7 @@ export function EntryEditorPage({
   conflict,
   onResolveConflict,
   onUndoUseLatest,
+  mergedBy,
   removed,
   onKeepAsNew,
   onUpdate,
@@ -634,6 +644,7 @@ export function EntryEditorPage({
       conflict={conflict}
       onResolveConflict={onResolveConflict}
       onUndoUseLatest={onUndoUseLatest}
+      mergedBy={mergedBy}
       removed={removed}
       onKeepAsNew={onKeepAsNew}
       today={today}

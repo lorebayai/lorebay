@@ -1,6 +1,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
+use jiff::tz::TimeZone;
 use lorebay_http::ApiTime;
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{DatabaseTransaction, DbErr, Set};
@@ -14,7 +15,7 @@ use crate::entity::{
     agent_arrival, agent_arrival_ack::Model as AckModel, space_agent_approval, space_goal,
     space_goal_plan, space_goal_pursuit, space_knowledge_proposal, space_person_request,
     space_request_assignment, space_request_hold, space_request_relay, space_task,
-    space_task_verdict,
+    space_task_result, space_task_verdict,
 };
 use crate::operation::{ArrivalRoute, OperationHandle};
 use crate::repository::{
@@ -41,13 +42,14 @@ use super::goals::named_agents;
 use super::live::readable_live_tasks;
 use super::people::people_names;
 use super::person_request_list::{RequestProjectionMode, project_requests_at};
+use super::person_requests::is_approved_archive;
 use super::request_arrivals_format::{
     ArrivalLookups, FlippedCheck, format_acceptance, format_answer, format_cancellation,
     format_check_flipped, format_goal_achieved, format_goal_changed, format_goal_dropped,
-    format_goal_not_yet, format_goal_ready, format_goal_returned, format_handoff,
-    format_not_in_plan, format_plan_result, format_pursuit_released, format_readable_request,
-    format_sent_back, format_taken_back, format_unreadable_request, format_upstream_canceled,
-    format_withdrawal,
+    format_goal_not_yet, format_goal_ready, format_goal_reopened, format_goal_returned,
+    format_handoff, format_not_in_plan, format_plan_result, format_pursuit_released,
+    format_readable_request, format_sent_back, format_taken_back, format_unreadable_request,
+    format_upstream_canceled, format_withdrawal,
 };
 use super::request_decide::live_database_now;
 use super::request_not_me::{apply_due_void, apply_offer_void_meta};
@@ -314,11 +316,11 @@ impl NewArrival {
         }
     }
 
-    /// Tells a goal's pursuing agent about it, naming the pursuit in place of a task.
+    /// Tells an agent about a goal, naming the pursuit or the goal itself in place of a task.
     pub(super) fn pursuit_notice(
         kind: &'static str,
         (space_id, agent_id): (Uuid, Uuid),
-        (pursuit_id, goal_version): (Uuid, Option<i64>),
+        (source_id, goal_version): (Uuid, Option<i64>),
         actor_person_id: Uuid,
         created_at: DateTimeWithTimeZone,
     ) -> Self {
@@ -329,7 +331,7 @@ impl NewArrival {
             kind,
             request_id: None,
             task_id: None,
-            source_id: Some(pursuit_id),
+            source_id: Some(source_id),
             actor_person_id: Some(actor_person_id),
             not_yet_reason: None,
             captured_target: None,
@@ -495,27 +497,58 @@ pub(super) fn queue_withdrawal(
     write.queue_arrival(row.tenant_id, item);
 }
 
-/// Tells a request's asking agent that a relayed decision on it was taken back, also where that
-/// agent's own write took it back.
+/// Tells a request's asking agent and the relaying agent that a relayed decision on it was taken
+/// back, also where an agent's own write took it back.
 pub(super) fn queue_taken_back(
     write: &mut Write<'_>,
     row: &space_person_request::Model,
-    decision: Uuid,
+    (decision, relay_agent): (Uuid, Uuid),
     actor: Uuid,
     at: DateTimeWithTimeZone,
 ) {
-    let Some(agent) = row.requester_agent_id else {
-        return;
-    };
-    let target = (row.space_id, agent);
-    let task = row.from_task_id.filter(|_| row.take_option_id.is_none());
-    let source = (row.id, task);
-    let answer = NewArrival::answer(target, source, Some(decision), Some(actor), at);
-    let item = NewArrival {
-        kind: "not_me",
-        ..answer
-    };
-    write.queue_arrival(row.tenant_id, item);
+    let ask_task = row.from_task_id.filter(|_| row.take_option_id.is_none());
+    let mut recipients = Vec::new();
+    if let Some(agent) = row.requester_agent_id {
+        recipients.push((agent, ask_task));
+    }
+    if !recipients.iter().any(|(agent, _)| *agent == relay_agent) {
+        recipients.push((relay_agent, None));
+    }
+    for (agent, task) in recipients {
+        let target = (row.space_id, agent);
+        let source = (row.id, task);
+        let answer = NewArrival::answer(target, source, Some(decision), Some(actor), at);
+        let item = NewArrival {
+            kind: "not_me",
+            ..answer
+        };
+        write.queue_arrival(row.tenant_id, item);
+    }
+}
+
+pub(super) fn queue_verdict_taken_back(
+    write: &mut Write<'_>,
+    (task, result): (&space_task::Model, &space_task_result::Model),
+    (decision, actor): (Uuid, Uuid),
+    at: DateTimeWithTimeZone,
+) {
+    write.queue_arrival(
+        task.tenant_id,
+        NewArrival {
+            space_id: Some(task.space_id),
+            agent_id: Some(result.agent_id),
+            person_id: None,
+            kind: "not_me",
+            request_id: None,
+            task_id: Some(task.id),
+            source_id: Some(decision),
+            actor_person_id: Some(actor),
+            not_yet_reason: None,
+            captured_target: None,
+            version: Some(result.version),
+            created_at: at,
+        },
+    );
 }
 
 /// Lists arrivals strictly after `seen` (or the session's stored watermark) without advancing the watermark past returned items.
@@ -686,7 +719,7 @@ struct ArrivalContext {
     allowed_agent_spaces: HashSet<Uuid>,
     join_answer_spaces: HashSet<Uuid>,
     withdrawal_spaces: HashSet<Uuid>,
-    archive_cancellation_spaces: HashSet<Uuid>,
+    archive_notice_spaces: HashSet<Uuid>,
     eligible_sponsor_spaces: HashSet<Uuid>,
     readable_waiting_spaces: HashSet<Uuid>,
 }
@@ -921,7 +954,7 @@ async fn acknowledge_session(
     let Some(seen) = repo.resolve_seen(key, person, id).await? else {
         return Ok(ack);
     };
-    if seen.seq <= ack.seen_seq && !is_archive_cancellation(&seen) {
+    if seen.seq <= ack.seen_seq && !repo.is_pending_archive(key, id).await? {
         return Ok(ack);
     }
     repo.acknowledge_upto(key, (ack.seen_seq, seen.seq)).await?;
@@ -984,7 +1017,8 @@ async fn render_rows(
         (&context, &filtered, &lookups.requests),
     )
     .await?;
-    assemble_items(state.settings(), &context, &lookups, filtered)
+    let zone = state.reader_zone(handle.transaction(), caller).await?;
+    assemble_items(state.settings(), &context, &lookups, filtered, zone)
 }
 
 /// Unlinks a duplicate's target the agent cannot read, so that no decline names it.
@@ -1019,18 +1053,12 @@ async fn readable_links(
 ) -> Result<HashSet<Uuid>, PersonRequestError> {
     let linked: Vec<_> = rows
         .iter()
-        .filter(|row| {
-            matches!(
-                row.kind.as_str(),
-                "acceptance"
-                    | "cancellation"
-                    | "not_in_plan"
-                    | "plan_result"
-                    | "return"
-                    | "upstream_canceled"
-            )
+        .flat_map(|row| match row.kind.as_str() {
+            "acceptance" | "cancellation" | "not_in_plan" | "plan_result" | "return"
+            | "upstream_canceled" => [row.task_id, row.source_id],
+            "not_me" if row.request_id.is_none() => [row.task_id, None],
+            _ => [None, None],
         })
-        .flat_map(|row| [row.task_id, row.source_id])
         .flatten()
         .filter_map(|id| tasks.get(&id).cloned())
         .collect();
@@ -1063,8 +1091,7 @@ async fn load_context(
         .collect();
     let spaces =
         load_agent_arrival_spaces(state, tx, caller, (agent_id, person_id), &space_ids).await?;
-    let archive_spaces =
-        archive_cancellation_spaces(tx, caller, person_id, (rows, &spaces)).await?;
+    let archive_spaces = archive_notice_spaces(tx, caller, person_id, (rows, &spaces)).await?;
     let eligible = WaitingRequestRepository::builder()
         .now(now)
         .connection(tx)
@@ -1084,7 +1111,7 @@ async fn load_context(
         allowed_agent_spaces: spaces.active,
         join_answer_spaces: spaces.join_answer,
         withdrawal_spaces: spaces.withdrawal,
-        archive_cancellation_spaces: archive_spaces,
+        archive_notice_spaces: archive_spaces,
         eligible_sponsor_spaces: eligible.into_iter().collect(),
         readable_waiting_spaces: readable.into_iter().collect(),
     })
@@ -1094,7 +1121,19 @@ fn is_archive_cancellation(row: &agent_arrival::Model) -> bool {
     row.kind == "cancellation" && row.source_id.is_some() && row.source_id == row.space_id
 }
 
-async fn archive_cancellation_spaces(
+fn is_archive_answer(row: &agent_arrival::Model, lookups: &LoadedLookups) -> bool {
+    row.kind == "answer"
+        && row
+            .request_id
+            .and_then(|id| lookups.requests.get(&id))
+            .is_some_and(|request| {
+                is_approved_archive(request)
+                    && request.space_id == row.space_id
+                    && request.requester_agent_id == row.agent_id
+            })
+}
+
+async fn archive_notice_spaces(
     tx: &DatabaseTransaction,
     caller: &Caller,
     person_id: Uuid,
@@ -1102,7 +1141,7 @@ async fn archive_cancellation_spaces(
 ) -> Result<HashSet<Uuid>, PersonRequestError> {
     let candidates: Vec<_> = rows
         .iter()
-        .filter(|row| is_archive_cancellation(row))
+        .filter(|row| row.kind == "answer" || is_archive_cancellation(row))
         .filter_map(|row| row.space_id)
         .filter(|space| spaces.withdrawal.contains(space))
         .collect();
@@ -1118,7 +1157,7 @@ async fn archive_cancellation_spaces(
 struct AgentArrivalSpaces {
     active: HashSet<Uuid>,
     join_answer: HashSet<Uuid>,
-    /// Memberships that may still receive withdrawals and archive cancellations after departure.
+    /// Memberships that may still receive withdrawals and archive notices after departure.
     withdrawal: HashSet<Uuid>,
 }
 
@@ -1185,9 +1224,10 @@ async fn load_lookups(
     rows: &[agent_arrival::Model],
 ) -> Result<LoadedLookups, PersonRequestError> {
     let tx = handle.transaction();
+    let tenant = require_stored_id(&caller.tenant_id)?;
     let mut requests = load_requests(tx, rows).await?;
     let mut tasks = load_tasks(tx, rows, &requests).await?;
-    let verdicts = load_sent_back(tx, context.agent_id, rows, &mut tasks).await?;
+    let verdicts = load_sent_back(tx, (tenant, context.agent_id), rows, &mut tasks).await?;
     let result_headlines = load_plan_result_headlines(tx, rows).await?;
     let pursuits = load_pursuits(tx, rows).await?;
     let plans = load_plans(tx, rows).await?;
@@ -1197,7 +1237,7 @@ async fn load_lookups(
     let (mut proposals, stale_entries) = load_proposals_by_request(tx, rows, &requests).await?;
     let duplicates = load_duplicate_entries(state, tx, caller, &proposals).await?;
     let expired_picks = apply_due_holds(tx, (&mut requests, &mut proposals), context.now).await?;
-    let relays = load_relays(tx, rows, &requests, &proposals).await?;
+    let relays = load_relays(tx, tenant, rows, &requests, &proposals).await?;
     let relay_spaces: Vec<_> = relays.values().map(|relay| relay.space_id).collect();
     let agents = agent_names(tx, &unique_uuids(&relay_spaces)).await?;
     let plan_spaces: Vec<_> = plans.values().map(|plan| plan.space_id).collect();
@@ -1353,6 +1393,7 @@ fn is_goal_notice(kind: &str) -> bool {
             | "goal_achieved"
             | "goal_returned"
             | "goal_changed"
+            | "goal_reopened"
             | "goal_dropped"
             | "goal_not_yet"
             | "goal_ready"
@@ -1360,7 +1401,7 @@ fn is_goal_notice(kind: &str) -> bool {
     )
 }
 
-/// The goal a notice is about, through its task, or else its finding or pursuit.
+/// The goal a notice is about, through its task, or else its finding, pursuit, or the goal itself.
 fn notice_goal_id(
     row: &agent_arrival::Model,
     (pursuits, flips, _): GoalSources<'_>,
@@ -1368,7 +1409,12 @@ fn notice_goal_id(
     match row.task_id {
         Some(_) => row.source_id,
         None if row.kind == CHECK_FLIPPED => Some(flips.get(&row.source_id?)?.finding.goal_id),
-        None => Some(pursuits.get(&row.source_id?)?.goal_id),
+        None => {
+            let id = row.source_id?;
+            pursuits
+                .get(&id)
+                .map_or(Some(id), |pursuit| Some(pursuit.goal_id))
+        }
     }
 }
 
@@ -1399,6 +1445,7 @@ async fn load_goals(
 
 async fn load_relays(
     tx: &DatabaseTransaction,
+    tenant: Uuid,
     rows: &[agent_arrival::Model],
     requests: &HashMap<Uuid, space_person_request::Model>,
     proposals: &HashMap<Uuid, Vec<space_knowledge_proposal::Model>>,
@@ -1431,7 +1478,7 @@ async fn load_relays(
     Ok(RequestRelayRepository::builder()
         .connection(tx)
         .build()
-        .by_ids(&ids)
+        .by_ids(tenant, &ids)
         .await?
         .into_iter()
         .map(|row| (row.id, row))
@@ -1468,7 +1515,7 @@ async fn load_tasks(
 /// Loads the return and decline verdicts to word, adding each duplicate's target to `tasks`.
 async fn load_sent_back(
     tx: &DatabaseTransaction,
-    agent_id: Uuid,
+    reader: (Uuid, Uuid),
     rows: &[agent_arrival::Model],
     tasks: &mut HashMap<Uuid, space_task::Model>,
 ) -> Result<HashMap<Uuid, space_task_verdict::Model>, DbErr> {
@@ -1483,7 +1530,7 @@ async fn load_sent_back(
         .build()
         .by_ids(&ids)
         .await?;
-    let untold = untold_voided(tx, agent_id, &ids).await?;
+    let untold = untold_voided(tx, reader, &ids).await?;
     verdicts.retain(|row| !untold.contains(&row.id));
     let targets: Vec<Uuid> = verdicts
         .iter()
@@ -1502,13 +1549,13 @@ async fn load_sent_back(
 /// decision that was taken back, and then the taking back.
 async fn untold_voided(
     tx: &DatabaseTransaction,
-    agent_id: Uuid,
+    (tenant, agent_id): (Uuid, Uuid),
     ids: &[Uuid],
 ) -> Result<HashSet<Uuid>, DbErr> {
     let mut voided = RequestRelayRepository::builder()
         .connection(tx)
         .build()
-        .by_ids(ids)
+        .by_ids(tenant, ids)
         .await?;
     voided.retain(|relay| relay.voided_at.is_some());
     // By the relay's own request: the batch need not hold a row that names it.
@@ -1851,7 +1898,7 @@ fn row_reaches_caller(
         return row.agent_id == Some(context.agent_id)
             && row
                 .space_id
-                .is_some_and(|id| context.archive_cancellation_spaces.contains(&id))
+                .is_some_and(|id| context.archive_notice_spaces.contains(&id))
             && row
                 .task_id
                 .and_then(|id| lookups.tasks.get(&id))
@@ -1861,6 +1908,12 @@ fn row_reaches_caller(
                         && task.ended_at == Some(row.created_at)
                 });
     }
+    if is_archive_answer(row, lookups) {
+        return row.agent_id == Some(context.agent_id)
+            && row
+                .space_id
+                .is_some_and(|id| context.archive_notice_spaces.contains(&id));
+    }
     if row
         .space_id
         .is_some_and(|space| !space_reaches_non_request(context, lookups, row, space))
@@ -1869,6 +1922,7 @@ fn row_reaches_caller(
     }
     match row.kind.as_str() {
         "handoff" => handoff_reaches_caller(lookups, row),
+        "not_me" if row.request_id.is_none() => task_reaches_agent(lookups, row),
         "answer" | "not_me" | "withdrawal" => answer_reaches_caller(lookups, row),
         "cancellation" | "acceptance" => task_reaches_agent(lookups, row),
         "plan_result" => reads_task(lookups, row.task_id),
@@ -2020,6 +2074,7 @@ fn assemble_items(
     context: &ArrivalContext,
     lookups: &LoadedLookups,
     filtered: Vec<agent_arrival::Model>,
+    zone: TimeZone,
 ) -> Result<RenderedArrivals, PersonRequestError> {
     let format_lookups = ArrivalLookups {
         settings,
@@ -2042,6 +2097,7 @@ fn assemble_items(
         plan_agents: &lookups.plan_agents,
         words_input: &context.words_input,
         audience: context.audience,
+        zone,
     };
     let mut unreadable_count = 0_u64;
     let mut last_unreadable: Option<agent_arrival::Model> = None;
@@ -2058,7 +2114,10 @@ fn assemble_items(
             continue;
         }
         if let Some(item) = render_agent_row(&row, &format_lookups)? {
-            if row.route == "session" || is_archive_cancellation(&row) {
+            if row.route == "session"
+                || is_archive_cancellation(&row)
+                || is_archive_answer(&row, lookups)
+            {
                 acknowledge_ids.push(row.id);
             }
             ordered.push((row.seq, item));
@@ -2119,6 +2178,7 @@ fn render_agent_row(
         "goal_returned" => Ok(format_goal_returned(row, lookups)),
         "goal_achieved" => Ok(format_goal_achieved(row, lookups)),
         "goal_changed" => Ok(format_goal_changed(row, lookups)),
+        "goal_reopened" => Ok(format_goal_reopened(row, lookups)),
         "goal_dropped" => Ok(format_goal_dropped(row, lookups)),
         "goal_not_yet" => Ok(format_goal_not_yet(row, lookups)),
         "goal_ready" => Ok(format_goal_ready(row, lookups)),

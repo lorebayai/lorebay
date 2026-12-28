@@ -29,6 +29,8 @@ pub struct CapacityConfig {
     pub export_retry: Option<DurationText>,
     pub preview_claim: Option<DurationText>,
     pub preview_retry: Option<DurationText>,
+    pub extract_retry: Option<DurationText>,
+    pub office_report_poll: Option<DurationText>,
     pub event_poll: Option<DurationText>,
     pub event_wake: Option<DurationText>,
     pub event_wake_window: Option<DurationText>,
@@ -63,6 +65,10 @@ pub struct Paces {
     pub preview_claim: Duration,
     #[builder(default = Duration::from_secs(1))]
     pub preview_retry: Duration,
+    #[builder(default = Duration::from_secs(30))]
+    pub extract_retry: Duration,
+    #[builder(default = Duration::from_millis(500))]
+    pub office_report_poll: Duration,
     #[builder(default = Duration::from_millis(500))]
     pub event_poll: Duration,
     #[builder(default = Duration::from_millis(100))]
@@ -166,6 +172,12 @@ impl CapacityConfig {
                 &mut settings.paces.export_retry,
                 Duration::from_secs(1)..=Duration::from_secs(3600),
             ),
+            (
+                "extract_retry",
+                self.extract_retry.as_ref(),
+                &mut settings.paces.extract_retry,
+                Duration::from_secs(1)..=Duration::from_secs(3600),
+            ),
         ]);
         self.check_event_paces(advanced, settings)
     }
@@ -188,6 +200,12 @@ impl CapacityConfig {
                 self.preview_retry.as_ref(),
                 &mut settings.paces.preview_retry,
                 Duration::from_millis(100)..=Duration::from_secs(60),
+            ),
+            (
+                "office_report_poll",
+                self.office_report_poll.as_ref(),
+                &mut settings.paces.office_report_poll,
+                Duration::from_millis(50)..=Duration::from_secs(2),
             ),
             (
                 "event_wake",

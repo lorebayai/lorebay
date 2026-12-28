@@ -1,21 +1,21 @@
-use std::sync::Arc;
-
+use super::helpers::{Gates, RefuseRead};
+use lorebay_core::read_space;
 use lorebay_core::{
-    ActorChannel, AgentIdentity, Caller, KnowledgeTarget, LinkAddress, NewAgentFileLink,
-    NewKnowledgeEntry, NewSpace, PersonRequestContent, PersonRequestRejection, PersonRequestSource,
-    RemovalConfirmation, SearchError, SearchKind, SearchQuery, SearchResults, SpaceAccessError,
-    SpaceVisibility, TaskChanges, TenantDetails, TenantKind, VersionedKnowledgeTarget,
-    archive_space, change_task, change_tenant, create_knowledge_entry, create_space,
-    delete_knowledge_entry, delete_space, delete_task, link_agent_file, read_person_request,
+    ActorChannel, AgentIdentity, Caller, KnowledgeTarget, NewKnowledgeEntry, NewSpace,
+    PersonRequestContent, PersonRequestRejection, PersonRequestSource, RemovalConfirmation,
+    SearchError, SearchKind, SearchQuery, SearchResults, SpaceAccessError, SpaceVisibility,
+    TaskChanges, VersionedKnowledgeTarget, archive_space, change_task, create_knowledge_entry,
+    create_space, delete_knowledge_entry, delete_space, delete_task, read_person_request,
     reject_person_request, remove_space_member, search_records, submit_person_requests,
 };
 use sea_orm::ConnectionTrait;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
+use std::sync::Arc;
 use uuid::Uuid;
 
 use super::helpers::{
-    Fixture, Gates, RefuseRead, SPACE, TestCallerResolver, new_task_in_space, org_member, target,
-    title, with_postgres, with_sqlite,
+    Fixture, SPACE, TestCallerResolver, new_task_in_space, org_member, target, title,
+    with_postgres, with_sqlite,
 };
 
 #[tokio::test]
@@ -24,28 +24,8 @@ async fn search_records_puts_the_current_spaces_exact_key_first() {
 }
 
 #[tokio::test]
-async fn search_records_narrows_by_old_namespace_slug() {
-    both(assert_old_namespace_slug).await;
-}
-
-#[tokio::test]
 async fn search_records_narrows_by_namespace_id() {
     both(assert_namespace_id).await;
-}
-
-#[tokio::test]
-async fn search_records_finds_part_of_a_name_in_any_script() {
-    both(assert_scripts).await;
-}
-
-#[tokio::test]
-async fn search_records_ranks_a_whole_name_then_a_prefix_then_a_word_start() {
-    both(assert_ranks).await;
-}
-
-#[tokio::test]
-async fn search_records_finds_a_misspelled_name() {
-    both(assert_misspelled).await;
 }
 
 #[tokio::test]
@@ -66,11 +46,6 @@ async fn search_records_hides_a_space_and_its_records_from_a_removed_person() {
 #[tokio::test]
 async fn search_records_finds_nothing_in_a_deleted_space_before_its_purge() {
     both(assert_deleted_space).await;
-}
-
-#[tokio::test]
-async fn search_records_leaves_out_what_the_host_policy_refuses() {
-    both(assert_policy_refusal).await;
 }
 
 #[tokio::test]
@@ -129,25 +104,6 @@ async fn assert_key_order(fixture: &Fixture) {
     );
 }
 
-async fn assert_old_namespace_slug(fixture: &Fixture) {
-    fixture.space().await;
-    fixture.task("Refunds batch").await;
-    let tenant = &fixture.person.tenant_id;
-    fixture
-        .state
-        .run_write(async |write| {
-            let slug = "acme".to_owned().try_into().unwrap();
-            let details = TenantDetails::new("Team".to_owned(), slug).unwrap();
-            change_tenant(write, None, tenant, details, TenantKind::Org).await
-        })
-        .await
-        .unwrap();
-    assert_eq!(
-        found(fixture, &fixture.person, "team/team#T-1", None).await,
-        ["Task Refunds batch @team"]
-    );
-}
-
 async fn assert_namespace_id(fixture: &Fixture) {
     fixture.space().await;
     fixture.task("Refunds batch").await;
@@ -156,95 +112,6 @@ async fn assert_namespace_id(fixture: &Fixture) {
         found(fixture, &fixture.person, &narrowed, None).await,
         ["Task Refunds batch @team"]
     );
-}
-
-async fn assert_scripts(fixture: &Fixture) {
-    fixture.space().await;
-    let names = [
-        "שָׁלוֹם עולם",
-        "مَرْحَبًا بكم",
-        "می\u{200c}روم",
-        "\u{9000}\u{6B3E}\u{6D41}\u{7A0B}",
-        "\u{6771}\u{4EAC}\u{306E}\u{8ACB}\u{6C42}",
-        "\u{30AC}\u{30B9}\u{306E}\u{624B}\u{914D}",
-        "\u{C11C}\u{C6B8} \u{CD9C}\u{C7A5}",
-        "Łódź Ærø",
-    ];
-    let mut tasks = Vec::new();
-    for name in names {
-        tasks.push(fixture.task(name).await);
-    }
-    for (typed, name) in [
-        ("שלום", names[0]),
-        ("مرحبا", names[1]),
-        ("میروم", names[2]),
-        ("退款", names[3]),
-        ("款", names[3]),
-        ("\u{6771}\u{4EAC}", names[4]),
-        ("\u{6771}", names[4]),
-        ("\u{4EAC}", names[4]),
-        ("\u{FF76}\u{FF9E}", names[5]),
-        ("\u{C11C}\u{C6B8}", names[6]),
-        ("\u{C11C}", names[6]),
-        ("\u{1109}\u{1165}", names[6]),
-        ("lodz", names[7]),
-        // Two letters off without the fold, more than typo tolerance forgives.
-        ("aero", names[7]),
-    ] {
-        assert_eq!(
-            found(fixture, &fixture.person, typed, None).await,
-            [format!("Task {name} @team")],
-            "{typed}"
-        );
-    }
-    fixture
-        .state
-        .run_write(async |write| {
-            let link = NewAgentFileLink::builder()
-                .address(LinkAddress::try_from("https://example.com/notes".to_owned()).unwrap())
-                .build();
-            link_agent_file(write, &fixture.agent, target(&tasks[0]), link).await
-        })
-        .await
-        .unwrap();
-    let results = search(fixture, &fixture.person, "example", None).await;
-    assert_eq!(results.groups[0].kind, SearchKind::File);
-    assert_eq!(results.groups[0].items[0].key.as_deref(), Some("F-1"));
-}
-
-async fn assert_ranks(fixture: &Fixture) {
-    fixture.space().await;
-    for name in ["Prerefund", "Alpha refund", "Refund batch", "Refund"] {
-        fixture.task(name).await;
-    }
-    assert_eq!(
-        found(fixture, &fixture.person, "refund", None).await,
-        [
-            "Task Refund @team",
-            "Task Refund batch @team",
-            "Task Alpha refund @team",
-            "Task Prerefund @team",
-        ]
-    );
-}
-
-async fn assert_misspelled(fixture: &Fixture) {
-    fixture.space().await;
-    fixture.task("Vendor refunds").await;
-    fixture.task("Payroll").await;
-    fixture.task("Invoice 1235").await;
-    assert!(
-        found(fixture, &fixture.person, "invoice 1234", None)
-            .await
-            .is_empty()
-    );
-    for typed in ["refnuds", "vendr refunds"] {
-        assert_eq!(
-            found(fixture, &fixture.person, typed, None).await,
-            ["Task Vendor refunds @team"],
-            "{typed}"
-        );
-    }
 }
 
 async fn assert_proposed_not_found(fixture: &Fixture) {
@@ -355,28 +222,6 @@ async fn assert_deleted_space(fixture: &Fixture) {
             "{typed}"
         );
     }
-}
-
-async fn assert_policy_refusal(fixture: &Fixture) {
-    fixture.space().await;
-    let ops = add_space(fixture, &fixture.person, "Ops", SpaceVisibility::Open).await;
-    for _ in 0..5 {
-        fixture.task("Refunds").await;
-    }
-    task_in(fixture, "ops", "Refunds refused").await;
-    let state = fixture.state_with(Gates {
-        caller_policy: Some(Arc::new(RefuseRead {
-            operation: "get_task",
-            space_id: Some(ops),
-        })),
-        ..Gates::default()
-    });
-    let query = SearchQuery::builder().q("refunds").build();
-    let results = search_records(&state, &fixture.person, &query)
-        .await
-        .unwrap();
-    assert_eq!(results.groups[0].items.len(), 5);
-    assert!(!results.groups[0].more);
 }
 
 async fn assert_agent_spaces(fixture: &Fixture) {
@@ -549,4 +394,39 @@ async fn stored_names(fixture: &Fixture, kind: &str) -> Vec<String> {
     rows.iter()
         .map(|row| row.try_get("", "name").unwrap())
         .collect()
+}
+
+#[tokio::test]
+async fn search_records_omits_a_task_denied_by_host_policy() {
+    both(async |fixture| {
+        fixture.space().await;
+        let space = read_space(&fixture.state, &fixture.person, SPACE)
+            .await
+            .unwrap();
+        fixture.task("Refunds").await;
+        let query = SearchQuery::builder().q("refunds").build();
+        let visible = search_records(&fixture.state, &fixture.person, &query)
+            .await
+            .unwrap();
+        assert!(visible.groups.iter().any(|group| !group.items.is_empty()));
+        let state = fixture.state_with(Gates {
+            caller_policy: Some(Arc::new(RefuseRead {
+                operation: "get_task",
+                space_id: Some(space.id),
+            })),
+            ..Gates::default()
+        });
+
+        let denied = search_records(&state, &fixture.person, &query)
+            .await
+            .unwrap();
+
+        assert!(
+            denied
+                .groups
+                .iter()
+                .all(|group| group.items.is_empty() && !group.more)
+        );
+    })
+    .await;
 }

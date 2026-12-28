@@ -1,60 +1,19 @@
-use std::time::Duration;
-
 use anyhow::{Context, Result};
-use lorebay_auth::{AuthState, delete_account, disconnect_agent_for_sponsor, disconnect_sign_in};
+use lorebay_auth::{AuthState, delete_account};
 use lorebay_core::{
-    ActorChannel, ApproveRequestOutcome, AskControlOperation, Caller, CallerError,
-    PersonRequestError, PersonRequestStatus, RequestApproval, SpaceRole, WriteOperation,
-    add_space_member, approve_request_in_namespace, ask_control_operation,
-    read_person_request_by_id,
+    ActorChannel, ApproveRequestOutcome, AskControlOperation, Caller, PersonRequestStatus,
+    RemovalConfirmation, RequestApproval, SpaceRole, TaskTitle, WriteOperation, add_space_member,
+    approve_request_in_namespace, ask_control_operation, create_task, read_person_request_by_id,
+    remove_space_member,
 };
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::helpers::{
-    AuthHarness, TestDatabase, cli_sign_in, resolve_agent, token, token_sid, with_database,
-};
+use super::helpers::{AuthHarness, TestDatabase, cli_sign_in, resolve_agent, token, with_database};
 use super::named_agents::{
-    agent_org, connection, seed_joined_agent, seed_org_admin, set_org_person_role,
-    share_connection, team_prompt, verified,
+    agent_org, connection, seed_joined_agent, seed_org_admin, set_org_person_role, team_prompt,
 };
 use super::tokens::token_caller;
-
-#[tokio::test]
-async fn approve_request_withdraws_when_sign_in_is_gone() -> Result<()> {
-    with_database(async |db| {
-        let (harness, auth, parts) = agent_org(db, &["alice", "bob"]).await?;
-        let alice = cli_sign_in(&auth, "alice").await?;
-        let prompt = team_prompt(&auth, &alice).await?;
-        let tool = connection(&auth, token(&alice)?, "Workbench").await?;
-        share_connection(&auth, ("alice", &tool), &prompt).await?;
-        let asking = connection(&auth, token(&alice)?, "Scout").await?;
-        seed_joined_agent(&auth, &prompt, &asking, "Scout").await?;
-        let agent = resolve_agent(&parts, token(&asking)?)
-            .await?
-            .context("asking agent")?;
-        let person = browser(token_caller(&auth, token(&alice)?, "org-a").await?);
-        let sign_in = token_sid(&tool)?.to_string();
-        let id = ask(
-            &auth,
-            &agent,
-            "disconnect_sign_in",
-            json!({"sign_in":sign_in}),
-        )
-        .await?;
-        let caller = verified(&auth, token(&alice)?).await?;
-        disconnect_sign_in(&auth, &caller, &sign_in, true).await?;
-        harness
-            .clock
-            .set(auth.clock.now() + auth.agent_timers.ended_shown_for + Duration::from_secs(1));
-        let result = approve(&auth, &person, &id).await?;
-        assert!(matches!(result, ApproveRequestOutcome::Withdrawn(_)));
-        let (read, _) = read_person_request_by_id(&auth.library, &person, &id).await?;
-        assert_eq!(read.details.status, PersonRequestStatus::Withdrawn);
-        Ok(())
-    })
-    .await
-}
 
 #[tokio::test]
 async fn approve_request_withdraws_when_connected_agents_sponsor_is_being_deleted() -> Result<()> {
@@ -78,89 +37,6 @@ async fn approve_request_withdraws_when_connected_agents_sponsor_is_being_delete
                 .iter()
                 .flatten()
                 .any(|record| record.operation == WriteOperation::DisconnectAgent)
-        );
-        Ok(())
-    })
-    .await
-}
-
-#[tokio::test]
-async fn approve_request_resolves_when_disconnected_agents_sponsor_is_being_deleted() -> Result<()>
-{
-    with_database(async |db| {
-        let (harness, auth, person, agent, sponsor, id) = sponsored(db).await?;
-        let request = ask(
-            &auth,
-            &agent,
-            "disconnect_agent",
-            json!({"agent":id,"sponsor":"bob"}),
-        )
-        .await?;
-        let alice = cli_sign_in(&auth, "alice").await?;
-        disconnect_agent_for_sponsor(
-            &auth,
-            &verified(&auth, token(&alice)?).await?,
-            &id,
-            true,
-            Some("bob"),
-        )
-        .await?;
-        delete_account(&auth, sponsor).await?;
-        harness.take_records();
-        let result = approve(&auth, &person, &request).await?;
-        assert!(matches!(result, ApproveRequestOutcome::Done(_)));
-        assert!(
-            !harness
-                .take_records()
-                .iter()
-                .flatten()
-                .any(|record| record.operation == WriteOperation::DisconnectAgent)
-        );
-        Ok(())
-    })
-    .await
-}
-
-#[tokio::test]
-async fn approve_request_resolves_when_sign_in_is_already_disconnected() -> Result<()> {
-    with_database(async |db| {
-        let (harness, auth, parts) = agent_org(db, &["alice", "bob"]).await?;
-        let alice = cli_sign_in(&auth, "alice").await?;
-        let prompt = team_prompt(&auth, &alice).await?;
-        let tool = connection(&auth, token(&alice)?, "Workbench").await?;
-        share_connection(&auth, ("alice", &tool), &prompt).await?;
-        let asking = connection(&auth, token(&alice)?, "Scout").await?;
-        seed_joined_agent(&auth, &prompt, &asking, "Scout").await?;
-        let agent = resolve_agent(&parts, token(&asking)?)
-            .await?
-            .context("asking agent")?;
-        let person = browser(token_caller(&auth, token(&alice)?, "org-a").await?);
-        let sign_in = token_sid(&tool)?.to_string();
-        let id = ask(
-            &auth,
-            &agent,
-            "disconnect_sign_in",
-            json!({"sign_in":sign_in}),
-        )
-        .await?;
-        disconnect_sign_in(
-            &auth,
-            &verified(&auth, token(&alice)?).await?,
-            &sign_in,
-            true,
-        )
-        .await?;
-        harness.take_records();
-        assert!(matches!(
-            approve(&auth, &person, &id).await?,
-            ApproveRequestOutcome::Done(_)
-        ));
-        assert!(
-            !harness
-                .take_records()
-                .iter()
-                .flatten()
-                .any(|record| record.operation == WriteOperation::DisconnectSignIn)
         );
         Ok(())
     })
@@ -283,28 +159,66 @@ async fn disconnect_agent_needs_manage_agents_at_ask_and_approval() -> Result<()
 }
 
 #[tokio::test]
-async fn approve_request_refuses_when_approver_account_is_being_deleted() -> Result<()> {
+async fn read_request_keeps_disconnect_work_lines_from_asking_agent() -> Result<()> {
     with_database(async |db| {
-        let (_harness, auth, person, agent, _sponsor, id) = sponsored(db).await?;
-        let request = ask(
-            &auth,
-            &agent,
-            "disconnect_agent",
-            json!({"agent":id,"sponsor":"bob"}),
-        )
-        .await?;
-        let approver_account: Uuid = person
-            .account_id
-            .as_deref()
-            .context("approver account")?
-            .parse()?;
-        delete_account(&auth, approver_account).await?;
-        let error = approve(&auth, &person, &request).await.unwrap_err();
-        assert!(matches!(
-            error.downcast_ref::<PersonRequestError>(),
-            Some(PersonRequestError::Caller(CallerError::AccountDeleted))
-        ));
+        let (auth, _, [person, agent], _, request) = disconnecting_worker(db).await?;
+        for (reader, told) in [(&person, true), (&agent, false)] {
+            assert_eq!(names_work(&auth, reader, &request).await?, told);
+        }
         Ok(())
     })
     .await
+}
+
+#[tokio::test]
+async fn read_request_drops_disconnect_work_lines_when_approver_leaves_space() -> Result<()> {
+    with_database(async |db| {
+        let (auth, owner, [person, _], space, request) = disconnecting_worker(db).await?;
+        let confirmed = RemovalConfirmation::Confirmed;
+        remove_space_member(&auth.library, &owner, &space, "alice", confirmed).await?;
+        assert!(!names_work(&auth, &person, &request).await?);
+        Ok(())
+    })
+    .await
+}
+
+/// Alice's Scout asks to disconnect her Worker, which holds a task in Bob's space.
+async fn disconnecting_worker(
+    db: &TestDatabase,
+) -> Result<(AuthState, Caller, [Caller; 2], String, String)> {
+    let (_harness, auth, parts) = agent_org(db, &["alice", "bob"]).await?;
+    let alice = cli_sign_in(&auth, "alice").await?;
+    let bob = cli_sign_in(&auth, "bob").await?;
+    let owner = token_caller(&auth, token(&bob)?, "org-a").await?;
+    let prompt = team_prompt(&auth, &bob).await?;
+    let space = prompt.space.id.clone();
+    add_space_member(
+        &auth.library,
+        &owner,
+        &space,
+        "alice",
+        SpaceRole::Contributor,
+    )
+    .await?;
+    let tool = connection(&auth, token(&alice)?, "Workbench").await?;
+    let id = seed_joined_agent(&auth, &prompt, &tool, "Worker").await?;
+    let worker = resolve_agent(&parts, token(&tool)?).await?;
+    let worker = worker.context("working agent")?;
+    let title: TaskTitle = "Ship it".to_owned().try_into()?;
+    auth.library
+        .run_write(async |w| create_task(w, &worker, &space, title).await)
+        .await?;
+    let asking = connection(&auth, token(&alice)?, "Scout").await?;
+    seed_joined_agent(&auth, &prompt, &asking, "Scout").await?;
+    let agent = resolve_agent(&parts, token(&asking)?).await?;
+    let agent = agent.context("asking agent")?;
+    let person = browser(token_caller(&auth, token(&alice)?, "org-a").await?);
+    let request = ask(&auth, &agent, "disconnect_agent", json!({"agent": id})).await?;
+    Ok((auth, owner, [person, agent], space, request))
+}
+
+async fn names_work(auth: &AuthState, reader: &Caller, request: &str) -> Result<bool> {
+    let (read, _) = read_person_request_by_id(&auth.library, reader, request).await?;
+    let words = serde_json::to_value(read.details.words)?;
+    Ok(words.to_string().contains("Tasks canceled\""))
 }

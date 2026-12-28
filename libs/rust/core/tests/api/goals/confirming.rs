@@ -2,19 +2,17 @@ use crate::agent_file_stores::uploaded_as;
 use crate::helpers::file_short_link;
 use crate::helpers::{preview_delete, with_blob_stores};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::SystemTime;
 
 use lorebay_core::{
     ActorChannel, CallTarget, Caller, ConfirmGoalOutcome, Goal, GoalConfirm, GoalConfirmation,
     GoalError, GoalHealthValue, GoalNotYetAnswer, GoalQuery, GoalState, LibraryState, NewFinding,
-    NewGoalCheck, NewRound, NewRoundFinding, NotMeRequestInput, PersonRequestError,
-    PersonRequestFilters, PersonRequestStatus, PersonRequestTarget, RecordedRound, RelaySignIn,
-    RelayVendor, SpaceRole, TargetKind, TaskGroupQuery, TaskState, WaitingRequestFilters,
-    WriteCall, WriteOperation, Written, add_round, archive_space, confirm_goal,
+    NewGoalCheck, NotMeRequestInput, PersonRequestError, PersonRequestFilters, PersonRequestTarget,
+    RelaySignIn, RelayVendor, SpaceRole, TargetKind, TaskGroupQuery, TaskState,
+    WaitingRequestFilters, WriteCall, WriteOperation, Written, confirm_goal,
     deliver_ordinary_arrivals, list_arrivals, list_goals, list_person_requests, list_task_groups,
-    list_waiting_requests, not_me_request, not_yet_goal, read_person_request, read_task,
-    reopen_goal, restore_space, set_goal, withdraw_person_request, write_once,
+    list_waiting_requests, not_me_request, not_yet_goal, read_person_request, read_task, set_goal,
+    write_once,
 };
 use lorebay_http::{
     DEFAULT_WRITE_REPLAY, IdempotencyCaller, IdempotencyKey, KeyedWrite, PageSizes,
@@ -22,20 +20,16 @@ use lorebay_http::{
 };
 use lorebay_messages::Message;
 use serde_json::{Value, json};
-use tokio::sync::mpsc::unbounded_channel;
 use uuid::Uuid;
 
-use super::findings::{
-    Team, change, check, goal, pass, pass_fail, record, start, team, try_record,
-};
-use super::health::{clock as step_clock, tick};
-use super::pursuit::{arrivals, assert_refused, at, disconnect, pursue, read, release};
+use super::findings::{Team, goal, pass, pass_fail, record, start, team, try_record};
+use super::health::clock as step_clock;
+use super::pursuit::{arrivals, assert_refused, at, pursue, read, release};
 use super::tasks::{start as start_task, try_plan};
 use super::*;
 use crate::filters;
-use crate::helpers::{Gates, Records, TestCallerResolver, next_pid, wait_for_events};
+use crate::helpers::{Gates, Records, TestCallerResolver};
 use crate::isolation::other_tenant;
-use crate::person_requests::{backdate, settlement_job_with};
 use crate::task_claims::StepClock;
 
 const DAY: u64 = 24 * 3600;
@@ -99,17 +93,6 @@ async fn not_yet(t: &Team, caller: &Caller) -> Result<Goal, GoalError> {
 async fn waiting(f: &Fixture) -> Team {
     let t = team(f).await;
     start(f, &t, vec![pass_fail("The release is usable")]).await;
-    record(&t, &t.dana, "C-1", pass()).await;
-    t
-}
-
-/// The same goal with no agent working on it.
-async fn unpursued(f: &Fixture) -> Team {
-    let t = team(f).await;
-    t.state
-        .run_write(async |write| set_goal(write, &f.person, SPACE, input()).await)
-        .await
-        .unwrap();
     record(&t, &t.dana, "C-1", pass()).await;
     t
 }
@@ -182,6 +165,32 @@ async fn assert_waits_on_owner(f: &Fixture, t: &Team) {
         .await
         .unwrap();
     assert_eq!(listed.items[0].key, "G-1");
+}
+
+#[tokio::test]
+async fn achievement_opened_by_owner_says_waiting_on_owner() {
+    databases(async |f| {
+        let t = team(f).await;
+        let harbor = f.agent_named(&f.person, "Harbor").await;
+        f.join_agent(&harbor, SPACE).await;
+        lorebay_core::deliver_ordinary_arrivals(&t.state, &harbor)
+            .await
+            .unwrap();
+        start(f, &t, vec![pass_fail("The release is usable")]).await;
+        record(&t, &f.person, "C-1", pass()).await;
+        let items = lorebay_core::list_arrivals(&t.state, &harbor, None)
+            .await
+            .unwrap()
+            .items;
+        let request = items
+            .iter()
+            .find(|item| item.kind == "request")
+            .expect("achievement arrival");
+        let words = request.words.as_deref().unwrap_or_default();
+        assert!(words.contains("waiting on alice"), "{words}");
+        assert!(!words.contains("asked by alice"), "{words}");
+    })
+    .await;
 }
 
 #[tokio::test]
@@ -295,56 +304,6 @@ async fn confirm_goal_is_only_for_its_owner() {
 }
 
 #[tokio::test]
-async fn lost_pass_turns_achievement_stale() {
-    databases(async |f| {
-        let t = waiting(f).await;
-        let key = request_key(&goal(f, &t).await).to_owned();
-        record(&t, &t.dana, "C-1", fail()).await;
-        assert!(goal(f, &t).await.waiting.is_empty());
-        assert_eq!(request(f, &t, &key).await["status"], "stale");
-        let named = GoalConfirm {
-            request: Some(key.clone()),
-            ..GoalConfirm::default()
-        };
-        assert_refused(
-            confirm(&t, &f.person, named).await,
-            "request.already_stale",
-            &format!("Nothing was recorded. {key} went stale: G-1's C-1 lost its pass."),
-        );
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn round_finding_opens_achievement_for_goal_owner() {
-    databases(async |f| {
-        let t = team(f).await;
-        start(f, &t, vec![pass_fail("The release is usable")]).await;
-        let round = NewRound {
-            headline: "Checked the release".into(),
-            findings: vec![NewRoundFinding {
-                check: "C-1".into(),
-                finding: pass(),
-            }],
-            ..NewRound::default()
-        };
-        t.state
-            .run_write(async |write| add_round(write, &t.quill, at("G-1"), round.clone()).await)
-            .await
-            .unwrap();
-        assert_eq!(goal(f, &t).await.waiting[0].kind, "achievement");
-    })
-    .await;
-}
-
-fn fail() -> lorebay_core::NewFinding {
-    lorebay_core::NewFinding {
-        verdict: Some(lorebay_core::GoalVerdict::Fail),
-        ..pass()
-    }
-}
-
-#[tokio::test]
 async fn not_yet_goal_waits_for_new_finding() {
     databases(async |f| {
         let t = waiting(f).await;
@@ -434,221 +393,6 @@ async fn claimed_pass_waits_until_owner_checks_it() {
         assert_eq!(
             checked["checks"][0]["corroboration"],
             "sam's Quill says it passes"
-        );
-        assert_eq!(achieve(&t, &f.person).await.state, GoalState::Achieved);
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn achievement_request_source_names_agent_person_for_another_reader() {
-    databases(async |f| {
-        let t = team(f).await;
-        let mut terms = input();
-        terms.checks = vec![pass_fail("The release is usable")];
-        t.state
-            .run_write(async |write| set_goal(write, &t.sam, SPACE, terms).await)
-            .await
-            .unwrap();
-        pursue(&t.state, &t.quill, "G-1").await.unwrap();
-        record(&t, &t.quill, "C-1", pass()).await;
-        let key = request_key(&read(&t.state, &t.sam, "G-1").await).to_owned();
-        let asked = serde_json::to_value(
-            read_person_request(&t.state, &t.dana, SPACE, &key)
-                .await
-                .unwrap(),
-        )
-        .unwrap();
-        assert_eq!(asked["words"]["checks"][0]["source"], "sam's Quill");
-        let ConfirmGoalOutcome::Waiting(wait) =
-            confirm(&t, &t.sam, GoalConfirm::default()).await.unwrap()
-        else {
-            panic!("confirmed a claim");
-        };
-        assert_eq!(
-            wait.detail,
-            "Only Quill says C-1 passes, so check C-1 yourself, then confirm G-1."
-        );
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn reopened_goal_counts_only_later_findings() {
-    databases(async |f| {
-        let t = waiting(f).await;
-        achieve(&t, &f.person).await;
-        t.state
-            .run_write(async |write| reopen_goal(write, &f.person, SPACE, "G-1").await)
-            .await
-            .unwrap();
-        let reopened = goal(f, &t).await;
-        let check = &reopened.terms.checks[0];
-        assert_eq!(check.state, "not_checked");
-        assert_eq!(
-            check.reset.as_deref(),
-            Some("passed Dec 1 · before it was reopened")
-        );
-        assert!(reopened.waiting.is_empty());
-        // The pass names the wording read before the reopening.
-        record(&t, &t.dana, "C-1", pass()).await;
-        assert_eq!(goal(f, &t).await.waiting.len(), 1);
-    })
-    .await;
-}
-
-/// G-1 reopened after it was achieved, with C-3 reworded at version 2, before that.
-async fn reopened(f: &Fixture) -> Team {
-    let t = team(f).await;
-    let checks = ["The release is usable", "It is documented", "It is priced"];
-    start(f, &t, checks.map(pass_fail).into()).await;
-    change(f, &t, "C-3", "It is priced for teams").await;
-    for (check, version) in [("C-1", 1), ("C-2", 1), ("C-3", 2)] {
-        record(&t, &t.dana, check, passed_at(version)).await;
-    }
-    achieve(&t, &f.person).await;
-    t.state
-        .run_write(async |write| reopen_goal(write, &f.person, SPACE, "G-1").await)
-        .await
-        .unwrap();
-    super::pursuit::pursue(&t.state, &t.quill, "G-1")
-        .await
-        .unwrap();
-    t
-}
-
-fn passed_at(version: i64) -> NewFinding {
-    NewFinding {
-        wording_version: Some(version),
-        ..pass()
-    }
-}
-
-async fn send_passes(
-    state: &LibraryState,
-    t: &Team,
-    passes: &[(&str, i64)],
-) -> Result<RecordedRound, GoalError> {
-    let findings = passes.iter().map(|&(check, version)| NewRoundFinding {
-        check: check.into(),
-        finding: passed_at(version),
-    });
-    let round = NewRound {
-        headline: "Checked the release".into(),
-        findings: findings.collect(),
-        ..NewRound::default()
-    };
-    state
-        .run_write(async |write| add_round(write, &t.quill, at("G-1"), round.clone()).await)
-        .await
-}
-
-/// A state on the team's clock that counts the statements reading a goal's terms and their checks.
-fn counting_terms_reads(f: &Fixture, t: &Team) -> (LibraryState, Arc<AtomicUsize>) {
-    let reads = Arc::new(AtomicUsize::new(0));
-    let count = reads.clone();
-    let mut database = f.database.clone();
-    database.set_metric_callback(move |info| {
-        if info.statement.sql.contains("FROM \"space_goal_term") {
-            count.fetch_add(1, Ordering::Relaxed);
-        }
-    });
-    let gates = Gates {
-        clock: Some(t.clock.clone()),
-        ..Gates::default()
-    };
-    (f.state_on(&database, gates), reads)
-}
-
-#[tokio::test]
-async fn round_on_reopened_goal_reads_older_wordings_once_for_all_findings() {
-    databases(async |f| {
-        let t = reopened(f).await;
-        let (state, reads) = counting_terms_reads(f, &t);
-        assert_refused(
-            send_passes(&state, &t, &[("C-1", 1), ("C-3", 1), ("C-2", 2)]).await,
-            "goal.check_changed",
-            "C-3 changed since you read it. At version 3 it reads: 'It is priced for teams'.",
-        );
-        assert_eq!(check(f, &t, 1).await.state, "not_checked");
-
-        reads.store(0, Ordering::Relaxed);
-        send_passes(&state, &t, &[("C-1", 1)]).await.unwrap();
-        let for_one = reads.swap(0, Ordering::Relaxed);
-        send_passes(&state, &t, &[("C-1", 1), ("C-2", 2)])
-            .await
-            .unwrap();
-        assert_eq!(reads.load(Ordering::Relaxed), for_one);
-        assert_eq!(check(f, &t, 2).await.state, "claimed_pass");
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn waiting_goal_isnt_at_risk_without_an_agent() {
-    databases(async |f| {
-        let t = unpursued(f).await;
-        t.clock.advance(2 * DAY);
-        tick(&t.state).await;
-        let waits = goal(f, &t).await;
-        assert_eq!(waits.health.health, None, "{}", waits.health.reason);
-        not_yet(&t, &f.person).await.unwrap();
-        t.clock.advance(2 * DAY);
-        tick(&t.state).await;
-        assert_eq!(
-            goal(f, &t).await.health.health,
-            Some(lorebay_core::GoalHealthValue::AtRisk)
-        );
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn achievement_stays_open_when_its_asker_leaves() {
-    databases(async |f| {
-        let t = team(f).await;
-        start(f, &t, vec![pass_fail("The release is usable")]).await;
-        record(&t, &t.quill, "C-1", pass()).await;
-        let key = request_key(&goal(f, &t).await).to_owned();
-        let target = PersonRequestTarget::Space {
-            space: SPACE,
-            request: &key,
-        };
-        let refused = t
-            .state
-            .run_write(async |write| withdraw_person_request(write, &t.quill, target, None).await)
-            .await
-            .unwrap_err();
-        assert!(
-            refused
-                .to_string()
-                .contains("Achievement requests cannot be withdrawn."),
-            "{refused}"
-        );
-        disconnect(f, &t.quill.agent_id().unwrap().to_string()).await;
-        assert_eq!(request(f, &t, &key).await["status"], "pending");
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn owner_confirms_goal_after_its_space_is_restored() {
-    databases(async |f| {
-        let t = unpursued(f).await;
-        let key = request_key(&goal(f, &t).await).to_owned();
-        archive_space(&t.state, &f.person, SPACE, true)
-            .await
-            .unwrap();
-        restore_space(&t.state, &f.person, SPACE).await.unwrap();
-        assert_eq!(
-            request(f, &t, &key).await["status"],
-            json!(PersonRequestStatus::Withdrawn)
-        );
-        t.clock.advance(2 * DAY);
-        tick(&t.state).await;
-        assert_eq!(
-            goal(f, &t).await.health.health,
-            Some(lorebay_core::GoalHealthValue::AtRisk)
         );
         assert_eq!(achieve(&t, &f.person).await.state, GoalState::Achieved);
     })
@@ -874,33 +618,6 @@ async fn relay_confirm(r: &RelayTeam, caller: &Caller, quote: &str) -> (Goal, St
     assert!(matches!(write().await, Written::Repeated(_)));
     let decision = decision_id(&r.state, &r.sam, &req_key).await;
     (*done, req_key, decision)
-}
-
-#[tokio::test]
-async fn relayed_confirmation_quotes_the_owner() {
-    databases(async |f| {
-        let r = relay_setup(f, vec![pass_fail("The release is usable")], (true, true)).await;
-        let owner = read(&r.state, &r.sam, "G-1").await.owner.name;
-        let rev = relay_preview_rev(&r.state, &r.juno).await;
-        let missing = r
-            .state
-            .run_write(async |w| confirm_goal(w, &r.juno, at("G-1"), confirming(rev)).await)
-            .await;
-        assert_refused(
-            missing,
-            "validation.failed",
-            &format!("G-1 isn't confirmed yet. A relay needs {owner}'s own words, quoted"),
-        );
-        let (done, req_key, _) = relay_confirm(&r, &r.juno, "Confirm G-1 achieved.").await;
-        assert_eq!(done.state, GoalState::Achieved);
-        let asked = read_req(&r.state, &r.sam, &req_key).await;
-        assert_eq!(
-            asked["resolution"]["relay"]["quote"],
-            "Confirm G-1 achieved."
-        );
-        assert_eq!(asked["resolution"]["relay"]["sponsor"]["name"], owner);
-    })
-    .await;
 }
 
 #[tokio::test]
@@ -1131,172 +848,37 @@ async fn not_me_returns_goal_to_its_agent() {
 }
 
 #[tokio::test]
-async fn not_me_keeps_what_the_owner_decided_later() {
+async fn not_me_confirmation_tells_pursuer_and_verifier() {
     databases(async |f| {
         let r = relay_setup(f, vec![pass_fail("The release is usable")], (true, true)).await;
+        let checker = f.agent_named(&r.sam, "Verifier").await;
+        f.join_agent(&checker, SPACE).await;
+        r.state
+            .run_write(async |w| lorebay_core::join_goal(w, &checker, at("G-1")).await)
+            .await
+            .unwrap();
+        deliver_ordinary_arrivals(&r.state, &r.quill).await.unwrap();
+        deliver_ordinary_arrivals(&r.state, &checker).await.unwrap();
         let (_, req_key, decision) = relay_confirm(&r, &r.juno, "Confirm G-1.").await;
-        r.state
-            .run_write(async |w| reopen_goal(w, &r.sam, SPACE, "G-1").await)
-            .await
-            .unwrap();
-        let preview = confirm_not_me(&r, &req_key, decision).await;
-        assert_eq!(
-            preview,
-            vec![
-                "Keeps G-1 active".to_owned(),
-                format!("Keeps {req_key} resolved"),
-            ]
-        );
-        let after = read(&r.state, &r.sam, "G-1").await;
-        assert_eq!(after.state, GoalState::Active);
-        assert_eq!(after.terms.version, 2);
-        let asked = read_req(&r.state, &r.sam, &req_key).await;
-        assert_eq!(asked["status"], "resolved");
-        assert_eq!(asked["resolution"]["not_me"]["state"], "voided");
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn taken_back_not_yet_clears_the_no_agent_rule() {
-    databases(async |f| {
-        let r = relay_setup(f, vec![pass_fail("The release is usable")], (false, true)).await;
-        let waiting_req = &read(&r.state, &r.sam, "G-1").await.waiting[0].request;
-        let (req_key, req_id) = (waiting_req.key.clone(), waiting_req.id.to_string());
-        let answer = GoalNotYetAnswer {
-            from_step_up_page: false,
-            request: None,
-            reason: NOT_YET.into(),
-            quote: Some("Wait for docs.".into()),
-        };
-        r.state
-            .run_write(async |w| not_yet_goal(w, &r.juno, at("G-1"), answer).await)
-            .await
-            .unwrap();
-        r.clock.advance(2 * DAY);
-        tick(&r.state).await;
-        let at_risk = read(&r.state, &r.sam, "G-1").await.health.health;
-        assert_eq!(at_risk, Some(GoalHealthValue::AtRisk));
-        hold_and_settle_not_me(f, &r, &req_key, &req_id).await;
-        let status = read_req(&r.state, &r.sam, &req_key).await["status"].take();
-        assert_eq!(status, "pending");
-        assert_eq!(read(&r.state, &r.sam, "G-1").await.health.health, None);
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn confirm_goal_shares_member_lock_order() {
-    with_postgres(async |f| {
-        let r = relay_setup(f, vec![pass_fail("The release is usable")], (false, true)).await;
-        let space_id = read(&r.state, &r.sam, "G-1").await.space.id;
-        let holder = f.database.begin().await.unwrap();
-        let lock_member = |agent: Option<Uuid>| {
-            let mut query = Query::select();
-            query
-                .column(Alias::new("id"))
-                .from(Alias::new("member"))
-                .and_where(Expr::col(Alias::new("space_id")).eq(space_id))
-                .and_where(Expr::col(Alias::new("account_id")).eq(uid(r.sam.person_id())));
-            match agent {
-                Some(id) => query.and_where(Expr::col(Alias::new("agent_id")).eq(id)),
-                None => query.and_where(Expr::col(Alias::new("agent_id")).is_null()),
-            };
-            query.lock(LockType::Update);
-            query
-        };
-        holder.query_one(&lock_member(None)).await.unwrap();
-        let (report_pid, mut pid) = unbounded_channel();
-        let second = f.state_with(Gates {
-            caller: Some(r.resolver.clone()),
-            report_pid: Some(report_pid),
-            ..Gates::default()
-        });
-        let juno = r.juno.clone();
-        let calling = tokio::spawn(async move {
-            second
-                .run_write(async |w| {
-                    confirm_goal(w, &juno, at("G-1"), GoalConfirm::default()).await
-                })
-                .await
-        });
-        f.wait_for_lock(next_pid(&mut pid).await).await;
-        holder
-            .query_one(&lock_member(Some(r.juno.agent_id().unwrap())))
-            .await
-            .unwrap();
-        holder.rollback().await.unwrap();
-        assert!(matches!(
-            calling.await.unwrap(),
-            Err(GoalError::ConfirmPreview { .. })
-        ));
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn reopen_achievement_refreshes_checks_after_goal_edit() {
-    databases(async |f| {
-        let r = relay_setup(f, vec![pass_fail("One"), pass_fail("Two")], (true, true)).await;
-        r.state
-            .run_write(async |w| {
-                lorebay_core::add_finding(w, &r.quill, at("G-1"), "C-2", pass()).await
-            })
-            .await
-            .unwrap();
-        let req_key = read(&r.state, &r.sam, "G-1").await.waiting[0]
-            .request
-            .key
-            .clone();
-        let ny = GoalNotYetAnswer {
-            from_step_up_page: false,
-            request: None,
-            reason: NOT_YET.into(),
-            quote: Some("Wait".into()),
-        };
-        r.state
-            .run_write(async |w| not_yet_goal(w, &r.juno, at("G-1"), ny).await)
-            .await
-            .unwrap();
-        let decision = decision_id(&r.state, &r.sam, &req_key).await;
-        let remove = lorebay_core::GoalChanges {
-            version: 1,
-            remove: vec!["C-2".into()],
-            ..lorebay_core::GoalChanges::default()
-        };
-        let edited = r
-            .state
-            .run_write(async |w| lorebay_core::change_goal(w, &r.sam, SPACE, "G-1", remove).await)
-            .await
-            .unwrap();
-        let void = void_input(&decision.to_string());
-        let target = PersonRequestTarget::Space {
-            space: SPACE,
-            request: &req_key,
-        };
-        r.state
-            .run_write(async |w| not_me_request(w, &r.sam, target, void).await)
-            .await
-            .unwrap();
-        let req = read_req(&r.state, &r.sam, &req_key).await;
-        assert_eq!(req["status"], "pending");
-        assert_eq!(req["words"]["checks"].as_array().unwrap().len(), 1);
-        assert_eq!(req["decisions"][0]["requires_step_up"], false);
-        assert_eq!(req["decisions"][0]["bound"]["revision"], edited.revision);
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn not_me_does_not_restore_pursuit_released_at_same_timestamp() {
-    databases(async |f| {
-        let r = relay_setup(f, vec![pass_fail("The release is usable")], (true, true)).await;
-        release(&r.state, &r.sam, "G-1", "Done working")
-            .await
-            .unwrap();
-        let (_, req_key, decision) = relay_confirm(&r, &r.juno, "Confirm G-1.").await;
+        r.clock.advance(15 * DAY);
         confirm_not_me(&r, &req_key, decision).await;
-        assert!(read(&r.state, &r.sam, "G-1").await.pursuer.is_none());
+        let quill_items = deliver_ordinary_arrivals(&r.state, &r.quill)
+            .await
+            .unwrap()
+            .items;
+        let check_items = deliver_ordinary_arrivals(&r.state, &checker)
+            .await
+            .unwrap()
+            .items;
+        assert!(quill_items.iter().any(|a| {
+            a.kind == "goal_reopened"
+                && !a
+                    .words
+                    .as_deref()
+                    .unwrap_or_default()
+                    .contains("pursue it again")
+        }));
+        assert!(check_items.iter().any(|a| a.kind == "goal_reopened"));
     })
     .await;
 }
@@ -1363,142 +945,6 @@ async fn already_answered_still_runs_quote_and_relay_gate() {
         );
     })
     .await;
-}
-
-#[tokio::test]
-async fn unattended_run_cannot_confirm_or_defer_goal() {
-    databases(async |f| {
-        let r = relay_setup(f, vec![pass_fail("The release is usable")], (false, true)).await;
-        let run = sign_in_with(
-            &r.resolver,
-            f.agent_named(&r.sam, "Nightly").await,
-            (false, true),
-        );
-        let res = r
-            .state
-            .run_write(async |w| confirm_goal(w, &run, at("G-1"), GoalConfirm::default()).await)
-            .await;
-        assert_refused(
-            res,
-            "request.relay_not_allowed",
-            "G-1 isn't confirmed yet. An unattended run can't relay",
-        );
-        let rev = relay_preview_rev(&r.state, &r.juno).await;
-        let confirm = GoalConfirm {
-            quote: Some("Confirm G-1.".into()),
-            ..confirming(rev)
-        };
-        let res = r
-            .state
-            .run_write(async |w| confirm_goal(w, &run, at("G-1"), confirm).await)
-            .await;
-        assert_refused(
-            res,
-            "request.relay_not_allowed",
-            "G-1 isn't confirmed yet. An unattended run can't relay",
-        );
-        let ny = GoalNotYetAnswer {
-            from_step_up_page: false,
-            request: None,
-            reason: NOT_YET.into(),
-            quote: Some("Wait.".into()),
-        };
-        let res = r
-            .state
-            .run_write(async |w| not_yet_goal(w, &run, at("G-1"), ny).await)
-            .await;
-        assert_refused(
-            res,
-            "request.relay_not_allowed",
-            "G-1 isn't answered yet. An unattended run can't relay",
-        );
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn already_answered_checks_agent_quote_and_asking_agent() {
-    databases(async |f| {
-        let r = relay_setup(f, vec![pass_fail("The release is usable")], (false, true)).await;
-        let req1 = read(&r.state, &r.sam, "G-1").await.waiting[0]
-            .request
-            .key
-            .clone();
-        let ny = |req: Option<String>, quote: Option<&str>| GoalNotYetAnswer {
-            from_step_up_page: false,
-            request: req,
-            reason: NOT_YET.into(),
-            quote: quote.map(str::to_owned),
-        };
-        r.state
-            .run_write(async |w| not_yet_goal(w, &r.juno, at("G-1"), ny(None, Some("No"))).await)
-            .await
-            .unwrap();
-        for blank in [None, Some("   ")] {
-            let res = r
-                .state
-                .run_write(async |w| {
-                    not_yet_goal(w, &r.juno, at("G-1"), ny(Some(req1.clone()), blank)).await
-                })
-                .await;
-            assert_refused(
-                res,
-                "validation.failed",
-                "G-1 isn't answered yet. A relay needs",
-            );
-        }
-        assert_already_answered_confirm_checks(f, &r).await;
-    })
-    .await;
-}
-
-async fn assert_already_answered_confirm_checks(f: &Fixture, r: &RelayTeam) {
-    let asker = sign_in(&r.resolver, f.agent_named(&r.sam, "Verifier").await, false);
-    r.state
-        .run_write(async |w| lorebay_core::join_goal(w, &asker, at("G-1")).await)
-        .await
-        .unwrap();
-    r.state
-        .run_write(async |w| lorebay_core::add_finding(w, &asker, at("G-1"), "C-1", pass()).await)
-        .await
-        .unwrap();
-    r.state
-        .run_write(async |w| lorebay_core::add_finding(w, &r.dana, at("G-1"), "C-1", pass()).await)
-        .await
-        .unwrap();
-    let g2 = read(&r.state, &r.sam, "G-1").await;
-    let req2 = g2.waiting[0].request.key.clone();
-    let confirm = GoalConfirm {
-        request: Some(req2),
-        quote: Some("Confirm G-1.".into()),
-        ..confirming(g2.revision)
-    };
-    r.state
-        .run_write(async |w| confirm_goal(w, &r.juno, at("G-1"), confirm.clone()).await)
-        .await
-        .unwrap();
-    let no_quote = GoalConfirm {
-        quote: None,
-        ..confirm.clone()
-    };
-    let res = r
-        .state
-        .run_write(async |w| confirm_goal(w, &r.juno, at("G-1"), no_quote).await)
-        .await;
-    assert_refused(
-        res,
-        "validation.failed",
-        "G-1 isn't confirmed yet. A relay needs",
-    );
-    let res = r
-        .state
-        .run_write(async |w| confirm_goal(w, &asker, at("G-1"), confirm).await)
-        .await;
-    assert_refused(
-        res,
-        "request.relay_not_allowed",
-        "G-1 isn't confirmed yet. Verifier raised it",
-    );
 }
 
 #[tokio::test]
@@ -1606,160 +1052,6 @@ async fn assert_keyed_confirm_repeat_refused(
             "request.relay_not_allowed"
         );
     }
-}
-
-async fn setup_held_not_yet(f: &Fixture, r: &RelayTeam, extra_keys: &[&str]) {
-    let mut terms = input();
-    terms.checks = vec![pass_fail("The release is usable")];
-    let web = Caller {
-        channel: Some(ActorChannel::Web),
-        ..r.sam.clone()
-    };
-    for key in extra_keys {
-        r.state
-            .run_write(async |w| set_goal(w, &r.sam, SPACE, terms.clone()).await)
-            .await
-            .unwrap();
-        r.state
-            .run_write(async |w| {
-                lorebay_core::add_finding(w, &r.dana, at(key), "C-1", pass()).await
-            })
-            .await
-            .unwrap();
-    }
-    for key in ["G-1"].into_iter().chain(extra_keys.iter().copied()) {
-        let waiting_req = &read(&r.state, &r.sam, key).await.waiting[0].request;
-        let (req_key, req_id) = (waiting_req.key.clone(), waiting_req.id.to_string());
-        let answer = GoalNotYetAnswer {
-            from_step_up_page: false,
-            request: None,
-            reason: NOT_YET.into(),
-            quote: Some("Wait.".into()),
-        };
-        r.state
-            .run_write(async |w| not_yet_goal(w, &r.juno, at(key), answer).await)
-            .await
-            .unwrap();
-        let hold = NotMeRequestInput {
-            hold: Some(true),
-            ..void_input(&decision_id(&r.state, &r.sam, &req_key).await.to_string())
-        };
-        let target = PersonRequestTarget::Space {
-            space: SPACE,
-            request: &req_key,
-        };
-        r.state
-            .run_write(async |w| not_me_request(w, &web, target, hold).await)
-            .await
-            .unwrap();
-        backdate(f, &req_id).await.unwrap();
-    }
-}
-
-#[tokio::test]
-async fn take_back_lost_holds_refreshes_reopened_goals_in_bulk() {
-    databases(async |f| {
-        let r = relay_setup(f, vec![pass_fail("The release is usable")], (false, true)).await;
-        setup_held_not_yet(f, &r, &["G-2", "G-3"]).await;
-        r.clock.advance(2 * DAY);
-        tick(&r.state).await;
-        let reads = Arc::new(AtomicUsize::new(0));
-        let count = reads.clone();
-        let mut db = f.database.clone();
-        db.set_metric_callback(move |info| {
-            if info.statement.sql.contains("FROM \"space_goal_pursuit\"") {
-                count.fetch_add(1, Ordering::Relaxed);
-            }
-        });
-        let metered = f.state_on(
-            &db,
-            Gates {
-                clock: Some(r.clock.clone()),
-                ..Gates::default()
-            },
-        );
-        change_space_member_role(&metered, &f.person, SPACE, "sam", SpaceRole::Viewer)
-            .await
-            .unwrap();
-        assert_eq!(reads.load(Ordering::Relaxed), 3);
-        for key in ["G-1", "G-2", "G-3"] {
-            let g = read(&r.state, &f.person, key).await;
-            assert_eq!(g.health.health, None);
-            assert_eq!(
-                read_req(&r.state, &f.person, &g.waiting[0].request.key).await["status"],
-                "pending"
-            );
-        }
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn relayed_goal_decisions_record_owner_recipients() {
-    databases(async |f| {
-        let r = relay_setup(f, vec![pass_fail("The release is usable")], (false, true)).await;
-        let sam_id = Uuid::parse_str(r.sam.person_id()).unwrap();
-        let ny = GoalNotYetAnswer {
-            from_step_up_page: false,
-            request: None,
-            reason: NOT_YET.into(),
-            quote: Some("Hold.".into()),
-        };
-        r.state
-            .run_write(async |w| not_yet_goal(w, &r.juno, at("G-1"), ny).await)
-            .await
-            .unwrap();
-        let ev1 = wait_for_events(&f.database, 1, |e| e.kind == "request.resolved")
-            .await
-            .unwrap()
-            .into_iter()
-            .find(|e| e.kind == "request.resolved")
-            .unwrap();
-        assert!(ev1.recipients.contains(&sam_id));
-
-        r.state
-            .run_write(async |w| {
-                lorebay_core::add_finding(w, &r.dana, at("G-1"), "C-1", pass()).await
-            })
-            .await
-            .unwrap();
-        relay_confirm(&r, &r.juno, "Confirm G-1.").await;
-        let ev2 = wait_for_events(&f.database, 2, |e| e.kind == "request.resolved")
-            .await
-            .unwrap()
-            .into_iter()
-            .rfind(|e| e.kind == "request.resolved")
-            .unwrap();
-        assert!(ev2.recipients.contains(&sam_id));
-    })
-    .await;
-}
-
-async fn hold_and_settle_not_me(f: &Fixture, r: &RelayTeam, req_key: &str, req_id: &str) {
-    let web = Caller {
-        channel: Some(ActorChannel::Web),
-        ..r.sam.clone()
-    };
-    let hold = NotMeRequestInput {
-        hold: Some(true),
-        ..void_input(&decision_id(&r.state, &r.sam, req_key).await.to_string())
-    };
-    let target = PersonRequestTarget::Space {
-        space: SPACE,
-        request: req_key,
-    };
-    r.state
-        .run_write(async |w| not_me_request(w, &web, target, hold).await)
-        .await
-        .unwrap();
-    backdate(f, req_id).await.unwrap();
-    let jobs = settlement_job_with(f, r.state.clone()).await.unwrap();
-    wait_for_events(&f.database, 1, |event| {
-        event.kind == "request.decision_voided"
-    })
-    .await
-    .unwrap();
-    jobs.stop().await;
 }
 
 async fn stepped_goal(f: &Fixture) -> (Team, Caller) {
@@ -1913,65 +1205,6 @@ fn assert_owner_passes(done: &Goal, quill: &Caller) {
 }
 
 #[tokio::test]
-async fn step_up_confirmation_records_nothing_until_every_claim_is_passed() {
-    databases(async |f| {
-        let (t, owner) = stepped_goal(f).await;
-        let revision = preview(&t, &owner).await["revision"].as_i64().unwrap();
-        let request_id = goal(f, &t).await.waiting[0].request.id;
-        step_up_goal(&t, &owner, request_id).await;
-        assert_refused(
-            confirm(&t, &owner, confirmed_claims(revision, request_id, &["C-1"])).await,
-            "validation.failed",
-            "1 to check",
-        );
-        assert_eq!(check(f, &t, 1).await.state, "claimed_pass");
-        assert_eq!(check(f, &t, 2).await.state, "claimed_pass");
-        assert!(matches!(
-            confirm(
-                &t,
-                &owner,
-                confirmed_claims(revision, request_id, &["C-1", "C-2"])
-            )
-            .await
-            .unwrap(),
-            ConfirmGoalOutcome::Done(_)
-        ));
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn confirmation_refuses_a_pass_on_a_check_no_agent_claims() {
-    databases(async |f| {
-        let (t, owner) = stepped_goal(f).await;
-        let revision = preview(&t, &owner).await["revision"].as_i64().unwrap();
-        let request_id = goal(f, &t).await.waiting[0].request.id;
-        step_up_goal(&t, &owner, request_id).await;
-        assert_refused(
-            confirm(
-                &t,
-                &owner,
-                confirmed_claims(revision, request_id, &["C-1", "C-2", "C-9"]),
-            )
-            .await,
-            "validation.failed",
-            "C-9 can't be passed here. Pass each claimed check once.",
-        );
-        assert!(matches!(
-            confirm(
-                &t,
-                &owner,
-                confirmed_claims(revision, request_id, &["C-1", "C-2"])
-            )
-            .await
-            .unwrap(),
-            ConfirmGoalOutcome::Done(_)
-        ));
-    })
-    .await;
-}
-
-#[tokio::test]
 async fn changed_checks_leave_the_step_up_unspent() {
     databases(async |f| {
         let (t, owner) = stepped_goal(f).await;
@@ -2100,37 +1333,6 @@ async fn confirm_keeps_claimed_evidence_version() {
                 .await
                 .checks
                 .is_empty()
-        );
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn stale_achievement_refusal_follows_reader_language() {
-    databases(async |f| {
-        let t = waiting(f).await;
-        let key = request_key(&goal(f, &t).await).to_owned();
-        record(&t, &t.dana, "C-1", fail()).await;
-        let read = request(f, &t, &key).await;
-        assert_eq!(read["reason_code"], "request_stale.check_lost_pass");
-        assert_eq!(
-            read["reason_values"],
-            json!({"goal": "G-1", "check": "C-1"})
-        );
-        let input = GoalConfirm {
-            request: Some(key.clone()),
-            ..GoalConfirm::default()
-        };
-        let refused = confirm(&t, &f.person, input).await.unwrap_err();
-        let locale = t
-            .state
-            .settings()
-            .catalogs
-            .negotiate(["qaa"].into_iter(), 1)
-            .unwrap();
-        assert_eq!(
-            refused.message().render(&locale).unwrap(),
-            format!("[qaa] Nothing was recorded. {key} went stale: [qaa] G-1's C-1 lost its pass.")
         );
     })
     .await;

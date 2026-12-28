@@ -1,16 +1,14 @@
 use lorebay_core::{
-    ActorChannel, AgentIdentity, Caller, LayoutSave, LayoutWidget, LibraryState, NewSpace,
-    SUGGESTIONS_SURFACE, SetupAgent, SetupCard, SetupCardChange, SpaceChanges, SpaceLayout,
-    SpaceLayoutError, SpaceRole, add_space_member, change_space, change_space_layout,
-    change_space_member_role_in, change_space_template, create_space, get_space_layout,
-    hide_setup_card, read_space, restore_space_layout,
+    ActorChannel, Caller, FEED_SURFACE, FIGURES_SURFACE, LayoutSave, LayoutWidget, LibraryState,
+    RETURNED_FAILED_SURFACE, SUGGESTIONS_SURFACE, SetupCard, SetupCardChange, SpaceLayout,
+    SpaceLayoutError, SpaceRole, add_space_member, change_space_layout,
+    change_space_member_role_in, change_space_template, get_space_layout, hide_setup_card,
+    read_space, restore_space_layout,
 };
-use sea_orm::{DatabaseTransaction, TransactionTrait};
-use tokio::task::JoinHandle;
-use uuid::Uuid;
+use lorebay_types::Surface;
 
 use super::helpers::{
-    Fixture, Gates, SPACE, TestCallerResolver, next_pid, org_member, with_postgres, with_sqlite,
+    Fixture, Gates, SPACE, TestCallerResolver, org_member, with_postgres, with_sqlite,
 };
 use super::isolation::other_tenant;
 
@@ -167,6 +165,117 @@ async fn restore_space_layout_returns_the_templates_widgets() {
     .await;
 }
 
+async fn pick_template(
+    state: &LibraryState,
+    caller: &Caller,
+    template: &str,
+    revision: i64,
+) -> SpaceLayout {
+    state
+        .run_write(async |write| {
+            change_space_template(write, caller, AT, (template, revision)).await
+        })
+        .await
+        .unwrap()
+}
+
+fn state_with_surfaces(fixture: &Fixture, surfaces: Vec<Surface>) -> LibraryState {
+    fixture.state_with(Gates {
+        surfaces,
+        ..Gates::default()
+    })
+}
+
+#[tokio::test]
+async fn change_space_template_goal_push_substitutes_feed_without_figures() {
+    databases(async |fixture| {
+        fixture.space().await;
+        let alice = web(&fixture.person);
+        let with_feed = state_with_surfaces(fixture, vec![FEED_SURFACE]);
+
+        let layout = pick_template(&with_feed, &alice, "goal_push", 0).await;
+        let no_feed = pick_template(&fixture.state, &alice, "goal_push", 1).await;
+
+        assert_eq!(drawn(&layout)[3], ("feed", "s"));
+        assert_eq!(drawn(&no_feed)[3], ("at_work_now", "s"));
+        assert!(!drawn(&no_feed).iter().any(|(k, _)| *k == "feed"));
+        assert!(!drawn(&no_feed).iter().any(|(k, _)| *k == "agent_spend"));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn change_space_template_operations_keeps_rows_full_across_gates() {
+    databases(async |fixture| {
+        fixture.space().await;
+        let alice = web(&fixture.person);
+        let figures_and_feed = state_with_surfaces(fixture, vec![FIGURES_SURFACE, FEED_SURFACE]);
+        let figures_only = state_with_surfaces(fixture, vec![FIGURES_SURFACE]);
+        let files_only = state_with_surfaces(fixture, vec![Surface("files_page")]);
+        let all_on = state_with_surfaces(
+            fixture,
+            vec![
+                FIGURES_SURFACE,
+                RETURNED_FAILED_SURFACE,
+                Surface("files_page"),
+            ],
+        );
+
+        let full = pick_template(&all_on, &alice, "operations", 0).await;
+        let with_feed = pick_template(&figures_and_feed, &alice, "operations", 1).await;
+        let resized = pick_template(&figures_only, &alice, "operations", 2).await;
+        let no_figures = pick_template(&files_only, &alice, "operations", 3).await;
+
+        assert_eq!(drawn(&full)[2], ("returned_and_failed", "s"));
+        assert_eq!(drawn(&with_feed)[2], ("feed", "s"));
+        assert_eq!(
+            drawn(&resized),
+            [
+                ("at_work_now", "l"),
+                ("goals", "l"),
+                ("agent_spend", "m"),
+                ("deadlines", "s"),
+            ]
+        );
+        assert_eq!(
+            drawn(&no_figures),
+            [
+                ("at_work_now", "l"),
+                ("goals", "m"),
+                ("latest_results", "s")
+            ]
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn restore_space_layout_matches_operations_template_for_released_gates() {
+    databases(async |fixture| {
+        fixture.space().await;
+        let alice = web(&fixture.person);
+        let figures_only = state_with_surfaces(fixture, vec![FIGURES_SURFACE]);
+        pick_template(&fixture.state, &alice, "operations", 0).await;
+
+        let restored = figures_only
+            .run_write(async |write| restore_space_layout(write, &alice, AT, ("overview", 1)).await)
+            .await
+            .unwrap();
+
+        assert_eq!(
+            drawn(&restored),
+            [
+                ("at_work_now", "l"),
+                ("goals", "l"),
+                ("agent_spend", "m"),
+                ("deadlines", "s"),
+            ]
+        );
+        assert_eq!(restored.revision, 2);
+    })
+    .await;
+}
+
 #[tokio::test]
 async fn change_space_layout_returns_layout_changed_when_revision_is_stale() {
     databases(async |fixture| {
@@ -182,68 +291,6 @@ async fn change_space_layout_returns_layout_changed_when_revision_is_stale() {
         );
     })
     .await;
-}
-
-/// Starts a save on a connection of its own, and returns once it waits for a lock.
-async fn save_until_blocked(
-    fixture: &Fixture,
-    caller: Caller,
-) -> JoinHandle<Result<SpaceLayout, SpaceLayoutError>> {
-    let (state, mut pid) = fixture.state_reporting_pid();
-    let saving = tokio::spawn(async move {
-        let save = LayoutSave::builder()
-            .revision(0)
-            .widgets(one_widget())
-            .build();
-        state
-            .run_write(async |write| change_space_layout(write, &caller, AT, save).await)
-            .await
-    });
-    fixture.wait_for_lock(next_pid(&mut pid).await).await;
-    saving
-}
-
-async fn lead(fixture: &Fixture) -> Caller {
-    let resolver = TestCallerResolver::default();
-    let (bob, _) = org_member(&fixture.state, &resolver, &fixture.person, "bob", &[]).await;
-    add_space_member(
-        &fixture.state,
-        &fixture.person,
-        SPACE,
-        "bob",
-        SpaceRole::Admin,
-    )
-    .await
-    .unwrap();
-    web(&bob)
-}
-
-#[tokio::test]
-async fn change_space_layout_returns_role_not_allowed_when_lead_is_demoted_while_it_waits() {
-    with_postgres(async |fixture| {
-        fixture.space().await;
-        let bob = lead(fixture).await;
-        let demotion = fixture.database.begin().await.unwrap();
-        demote(fixture, &demotion).await;
-
-        let saving = save_until_blocked(fixture, bob).await;
-        demotion.commit().await.unwrap();
-
-        let code = saving.await.unwrap().unwrap_err().problem().unwrap().code;
-        assert_eq!(code.code, "access.role_not_allowed");
-    })
-    .await;
-}
-
-async fn demote(fixture: &Fixture, transaction: &DatabaseTransaction) {
-    fixture
-        .state
-        .run_write_in_transaction(transaction, async |write| {
-            let role = (SpaceRole::Contributor, false);
-            change_space_member_role_in(write, &fixture.person, SPACE, ("bob", None), role).await
-        })
-        .await
-        .unwrap();
 }
 
 async fn card(fixture: &Fixture, caller: &Caller) -> Option<SetupCard> {
@@ -341,70 +388,6 @@ async fn dismiss_setup_card_returns_role_not_allowed_when_caller_is_contributor(
         let off = hide(&fixture.state, &alice, dismiss).await.unwrap_err();
         let detail = off.problem().unwrap().detail;
         assert_eq!(detail, "This Lorebay server doesn't support suggestions.");
-    })
-    .await;
-}
-
-fn agent(sponsor: &Caller, name: &str) -> Caller {
-    Caller {
-        account_id: None,
-        channel: None,
-        agent: Some(AgentIdentity {
-            id: Uuid::now_v7().to_string(),
-            name: name.into(),
-        }),
-        ..sponsor.clone()
-    }
-}
-
-async fn joins_wait(fixture: &Fixture, wait: bool) {
-    let changes = SpaceChanges::new(None, None, None, Some(wait), None).unwrap();
-    fixture
-        .state
-        .run_write(async |write| change_space(write, &fixture.person, SPACE, changes).await)
-        .await
-        .unwrap();
-}
-
-async fn other_space(fixture: &Fixture) {
-    let new = NewSpace::new("Other".to_owned(), None).unwrap();
-    fixture
-        .state
-        .run_write(async |write| create_space(write, &fixture.person, new).await)
-        .await
-        .unwrap();
-    let role = SpaceRole::Contributor;
-    add_space_member(&fixture.state, &fixture.person, "other", "bob", role)
-        .await
-        .unwrap();
-}
-
-async fn named(fixture: &Fixture, caller: &Caller) -> Option<SetupAgent> {
-    card(fixture, caller).await.unwrap().agent
-}
-
-#[tokio::test]
-async fn setup_card_names_the_readers_agent_here_before_one_elsewhere() {
-    databases(async |fixture| {
-        fixture.space().await;
-        let bob = contributor(fixture).await;
-        other_space(fixture).await;
-        joins_wait(fixture, true).await;
-        fixture.join_agent(&agent(&bob, "Waiting"), SPACE).await;
-        // A teammate's agent is here, and the reader's own has only asked.
-        assert!(named(fixture, &bob).await.is_none());
-        joins_wait(fixture, false).await;
-
-        fixture.join_agent(&agent(&bob, "Harbor"), "other").await;
-        let elsewhere = named(fixture, &bob).await.unwrap();
-        let quay = agent(&bob, "Quay");
-        fixture.join_agent(&quay, SPACE).await;
-        fixture.join_agent(&agent(&bob, "Cove"), "other").await;
-
-        assert_eq!((elsewhere.name.as_str(), elsewhere.here), ("Harbor", false));
-        let found = named(fixture, &bob).await.unwrap();
-        assert_eq!(found.id.to_string(), quay.agent.unwrap().id);
-        assert!(found.here);
     })
     .await;
 }

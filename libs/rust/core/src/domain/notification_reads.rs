@@ -117,6 +117,7 @@ pub enum NotificationReadDecision {
 pub enum ProposalFacts {
     Approved { path: String },
     Declined { why: String },
+    TakenBack,
 }
 
 /// One candidate notification to recheck against current Core records.
@@ -245,6 +246,7 @@ pub async fn read_authorized_inbox_record(
     match target.kind.as_str() {
         "goal" => read_inbox_goal(connection, settings, scope, target).await,
         "knowledge" => read_inbox_knowledge(connection, settings, scope, target).await,
+        "request" => read_inbox_request(connection, settings, scope, target).await,
         "task" => {
             let title = records
                 .tasks
@@ -745,6 +747,33 @@ async fn read_inbox_goal(
     }))
 }
 
+async fn read_inbox_request(
+    c: &impl ConnectionTrait,
+    settings: &crate::LibrarySettings,
+    scope: &InboxScope,
+    target: &InboxRecordRef,
+) -> Result<Option<InboxRecordFact>, DbErr> {
+    let Some(mut fact) = target.key.clone().map(key_only_fact) else {
+        return Ok(None);
+    };
+    let row: Option<(Uuid, Option<Uuid>, String)> = spr::Entity::find_by_id(target.id)
+        .select_only()
+        .columns([
+            spr::Column::TenantId,
+            spr::Column::SpaceId,
+            spr::Column::LinkToken,
+        ])
+        .into_tuple()
+        .one(c)
+        .await?;
+    if let Some((tenant_id, Some(space_id), token)) = row
+        && visible_space(scope, tenant_id, space_id).is_some()
+    {
+        fact.short_link = super::short_links::request_short_link(settings, &token);
+    }
+    Ok(Some(fact))
+}
+
 async fn read_inbox_task(
     c: &impl ConnectionTrait,
     settings: &crate::LibrarySettings,
@@ -1198,6 +1227,7 @@ fn proposal_source(row: &event::Model) -> Option<ProposalSource> {
     let record = row.refs.get("record").and_then(|v| json_uuid(v, "id"))?;
     match row.kind.as_str() {
         "knowledge.approved" => Some(ProposalSource::Approved {
+            tenant: row.tenant_id?,
             request: json_uuid(&row.metadata, "request")?,
             entry: record,
             decision: json_uuid(&row.metadata, "decision")?,

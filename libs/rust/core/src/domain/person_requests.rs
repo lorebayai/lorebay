@@ -9,17 +9,20 @@ use uuid::Uuid;
 
 use lorebay_types::Secret;
 
-use super::control_operations::{self, ControlRequest, Verdict};
+use super::change_reading::close_unneeded;
+use super::control_operations::{self, ControlRequest};
 use super::id::{encode_task_id, primary_key};
 use super::key::{ItemRef, KeyKind, format_key};
 use super::knowledge::{
     check_version, clean_changes, clean_new_entry, ensure_path_available, insert_entry,
 };
+use super::knowledge_held_edit::HeldEdits;
 use super::knowledge_input::stored_derived_display_name;
+use super::knowledge_rebase::check_edit_version;
 use super::person_request_events::request_event_metadata;
 use super::person_request_input::{PersonRequestStatus, clean_rationale};
 use super::person_request_list::{
-    PersonRequestListItem, RequestProjectionMode, RequestWords, approval_values, project_requests,
+    PersonRequestListItem, RequestProjectionMode, RequestWords, project_requests,
     project_requests_at, proposal_outdated,
 };
 use super::person_request_revisions::revision_of;
@@ -117,10 +120,20 @@ pub async fn read_person_request_in_namespace(
     caller: &Caller,
     request_ref: &str,
 ) -> Result<PersonRequest, PersonRequestError> {
+    read_person_request_in_namespace_with_space(state, caller, request_ref, false)
+        .await
+        .map(|(request, _)| request)
+}
+
+/// Reads a request and its space by ID or unique readable key. MCP request reads admit archive receipts.
+pub async fn read_person_request_in_namespace_with_space(
+    state: &LibraryState,
+    caller: &Caller,
+    request_ref: &str,
+    archive_receipts: bool,
+) -> Result<(PersonRequest, Option<SpaceIdentity>), PersonRequestError> {
     let ItemRef::Key(number) = ItemRef::parse(KeyKind::Request, request_ref) else {
-        return read_person_request_by_id(state, caller, request_ref)
-            .await
-            .map(|(request, _)| request);
+        return read_person_request_by_id_mode(state, caller, request_ref, archive_receipts).await;
     };
     let request_id = state
         .run_server_read(async |handle| {
@@ -133,7 +146,12 @@ pub async fn read_person_request_in_namespace(
             let rows = PersonRequestRepository::builder()
                 .connection(handle.transaction())
                 .build()
-                .namespace_key(&caller.tenant_id, caller.person_id(), agent, number)
+                .namespace_key(
+                    (&caller.tenant_id, caller.person_id()),
+                    agent,
+                    number,
+                    archive_receipts,
+                )
                 .await?;
             match rows.as_slice() {
                 [row] => Ok(row.id.to_string()),
@@ -142,12 +160,23 @@ pub async fn read_person_request_in_namespace(
             }
         })
         .await?;
-    read_person_request_by_id(state, caller, &request_id)
-        .await
-        .map(|(request, _)| request)
+    read_person_request_by_id_mode(state, caller, &request_id, archive_receipts).await
 }
 
 pub async fn read_person_request(
+    state: &LibraryState,
+    caller: &Caller,
+    space: &str,
+    key: &str,
+) -> Result<PersonRequest, PersonRequestError> {
+    let request = read_in_space(state, caller, space, key).await?;
+    if close_unneeded(state, caller, &request).await? {
+        return read_in_space(state, caller, space, key).await;
+    }
+    Ok(request)
+}
+
+async fn read_in_space(
     state: &LibraryState,
     caller: &Caller,
     space: &str,
@@ -161,7 +190,8 @@ pub async fn read_person_request(
             async |handle| {
                 let item = ItemRef::parse(KeyKind::Request, key);
                 let (mut request, _) =
-                    request_in_space((handle, state), caller, space, item).await?;
+                    request_in_space_mode((handle, state), caller, space, item, HeldEdits::Shown)
+                        .await?;
                 add_kind_details((handle, state), caller, &mut request).await?;
                 Ok(request)
             },
@@ -175,14 +205,41 @@ pub async fn read_person_request_by_id(
     caller: &Caller,
     request_id: &str,
 ) -> Result<(PersonRequest, Option<SpaceIdentity>), PersonRequestError> {
+    read_person_request_by_id_mode(state, caller, request_id, false).await
+}
+
+async fn read_person_request_by_id_mode(
+    state: &LibraryState,
+    caller: &Caller,
+    request_id: &str,
+    archive_receipt: bool,
+) -> Result<(PersonRequest, Option<SpaceIdentity>), PersonRequestError> {
+    let read = read_by_id(state, caller, request_id, archive_receipt).await?;
+    if close_unneeded(state, caller, &read.0).await? {
+        return read_by_id(state, caller, request_id, archive_receipt).await;
+    }
+    Ok(read)
+}
+
+async fn read_by_id(
+    state: &LibraryState,
+    caller: &Caller,
+    request_id: &str,
+    archive_receipt: bool,
+) -> Result<(PersonRequest, Option<SpaceIdentity>), PersonRequestError> {
     state
         .run_read(
             caller,
             "get_request",
             CallTarget::Object(TargetKind::Request, request_id),
             async |handle| {
-                let (mut request, space) =
-                    read_request_in_tenant((handle, state), caller, request_id).await?;
+                let (mut request, space) = read_request_in_tenant_mode(
+                    (handle, state),
+                    caller,
+                    request_id,
+                    (HeldEdits::Shown, archive_receipt),
+                )
+                .await?;
                 add_kind_details((handle, state), caller, &mut request).await?;
                 Ok((request, space))
             },
@@ -395,15 +452,8 @@ async fn add_approval_details(
     if !is_party(caller, &row) {
         return Ok(());
     }
-    if let Some(control) = control_operations::of(state.settings(), &row)? {
-        if decider
-            && let Verdict::AlreadyHolds(words) = control
-                .check(handle.transaction(), &ControlRequest::from(&row))
-                .await?
-        {
-            details.already_holds = Some(words);
-        }
-        add_control_details((handle.transaction(), state), caller, &row, request).await?;
+    if row.operation.is_some() {
+        add_control_target((handle.transaction(), state), caller, &row, request).await?;
         return Ok(());
     }
     let kinds = &state.settings().request_kinds;
@@ -424,22 +474,15 @@ async fn add_approval_details(
 }
 
 /// Call only for the asking agent's initial answer or a party's open-request read.
-pub(super) async fn add_control_details(
+pub(super) async fn add_control_target(
     (transaction, state): (&DatabaseTransaction, &LibraryState),
     caller: &Caller,
     row: &person_request::Model,
     request: &mut PersonRequest,
 ) -> Result<(), PersonRequestError> {
-    let Some(values) = row.details.as_ref() else {
-        return Ok(());
-    };
-    let Some(RequestWords::Approval(words)) = request.details.words.as_mut() else {
-        return Ok(());
-    };
-    words
-        .values
-        .extend(approval_values(Some(values)).map_err(anyhow::Error::from)?);
-    if let Some(control) = control_operations::of(state.settings(), row)? {
+    if row.details.is_some()
+        && let Some(control) = control_operations::of(state.settings(), row)?
+    {
         request.details.target = control
             .target(transaction, Some(caller), &ControlRequest::from(row))
             .await?;
@@ -479,10 +522,73 @@ pub(super) fn is_asking_agent(caller: &Caller, row: &person_request::Model) -> b
         .is_some_and(|agent| row.requester_agent_id == Some(agent))
 }
 
+pub(super) fn is_approved_archive(row: &person_request::Model) -> bool {
+    row.operation.as_deref() == Some("archive_space")
+        && row.resolution_decision.as_deref() == Some("approve_request")
+}
+
+pub(super) async fn reads_archive_approval(
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    row: &person_request::Model,
+) -> Result<bool, PersonRequestError> {
+    let Some(space) = row.space_id.filter(|_| {
+        is_approved_archive(row)
+            && is_asking_agent(caller, row)
+            && stored_id(caller.person_id()) == Some(row.requested_by)
+    }) else {
+        return Ok(false);
+    };
+    let tenant = require_stored_id(&caller.tenant_id)?;
+    Ok(
+        crate::read_roles_in_spaces(handle.transaction(), tenant, row.requested_by, &[space])
+            .await?
+            .contains_key(&space),
+    )
+}
+
+pub(crate) async fn reads_archive_target(
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    target: CallTarget<'_>,
+) -> anyhow::Result<bool> {
+    let CallTarget::Object(TargetKind::Request, id) = target else {
+        return Ok(false);
+    };
+    let row = PersonRequestRepository::builder()
+        .connection(handle.transaction())
+        .build()
+        .read_in_tenant(&caller.tenant_id, id)
+        .await?;
+    match row {
+        Some(row) => Ok(reads_archive_approval(handle, caller, &row).await?),
+        None => Ok(false),
+    }
+}
+
 pub(super) async fn read_request_in_tenant(
     (handle, state): (OperationHandle<'_>, &LibraryState),
     caller: &Caller,
     request_id: &str,
+) -> Result<(PersonRequest, Option<SpaceIdentity>), PersonRequestError> {
+    read_request_in_tenant_with_held_edits((handle, state), caller, request_id, HeldEdits::Hidden)
+        .await
+}
+
+pub(super) async fn read_request_in_tenant_with_held_edits(
+    (handle, state): (OperationHandle<'_>, &LibraryState),
+    caller: &Caller,
+    request_id: &str,
+    held_edits: HeldEdits,
+) -> Result<(PersonRequest, Option<SpaceIdentity>), PersonRequestError> {
+    read_request_in_tenant_mode((handle, state), caller, request_id, (held_edits, false)).await
+}
+
+async fn read_request_in_tenant_mode(
+    (handle, state): (OperationHandle<'_>, &LibraryState),
+    caller: &Caller,
+    request_id: &str,
+    (held_edits, archive_receipt): (HeldEdits, bool),
 ) -> Result<(PersonRequest, Option<SpaceIdentity>), PersonRequestError> {
     handle
         .check_live_tenant(&caller.tenant_id)
@@ -494,12 +600,14 @@ pub(super) async fn read_request_in_tenant(
         .read_in_tenant(&caller.tenant_id, request_id)
         .await?
         .ok_or(PersonRequestError::NotFound)?;
-    if let Some(space) = row.space_id {
-        return request_in_space(
+    let receipt = archive_receipt && reads_archive_approval(handle, caller, &row).await?;
+    if let Some(space) = row.space_id.filter(|_| !receipt) {
+        return request_in_space_mode(
             (handle, state),
             caller,
             &space.to_string(),
             ItemRef::Id(request_id),
+            held_edits,
         )
         .await
         .map(|(request, space)| (request, Some(space)));
@@ -510,15 +618,20 @@ pub(super) async fn read_request_in_tenant(
     if caller.is_agent() && !is_asking_agent(caller, &row) {
         return Err(PersonRequestError::NotFound);
     }
-    let request = person_request_result(
+    let now = super::live_database_now(handle.transaction()).await?;
+    let mut request = project_request_result_mode(
         &caller.tenant_id,
         Some(caller),
         (handle, state),
-        None,
-        ItemRef::Id(request_id),
+        &row,
+        (now, held_edits),
     )
     .await?;
-    Ok((request, None))
+    let space = request.details.space.clone();
+    if receipt && space.is_none() {
+        request.details.short_link = None;
+    }
+    Ok((request, space))
 }
 
 /// Said of a request with a waiting Rule change, which this server offers no way to approve.
@@ -557,11 +670,17 @@ pub(super) async fn submit_in_space(
     space: &str,
     content: PersonRequestContent,
 ) -> Result<SubmittedPersonRequest, KnowledgeError> {
-    submit_batches(write, caller, operation, (space, None), vec![content])
-        .await
-        .map_err(knowledge_error)?
-        .pop()
-        .ok_or_else(|| anyhow::anyhow!("Submitted proposal missing").into())
+    Box::pin(submit_batches(
+        write,
+        caller,
+        operation,
+        (space, None),
+        vec![content],
+    ))
+    .await
+    .map_err(knowledge_error)?
+    .pop()
+    .ok_or_else(|| anyhow::anyhow!("Submitted proposal missing").into())
 }
 
 async fn submit_batches(
@@ -733,9 +852,20 @@ async fn prepare_batches(
     let parents = submission_parents(write, caller, space, task_id, contents.len()).await?;
     let mut contents = contents.into_iter();
     let mut batches = Vec::new();
+    let is_agent = caller.is_agent();
     for parent in parents {
-        let count = if caller.is_agent() { contents.len() } else { 1 };
-        let batch = contents.by_ref().take(count).collect();
+        let count = if is_agent { contents.len() } else { 1 };
+        let batch: Vec<_> = contents.by_ref().take(count).collect();
+        if !is_agent
+            && let [
+                PersonRequestContent::Change {
+                    target, changes, ..
+                },
+            ] = batch.as_slice()
+        {
+            let entry = target_entry(&target.target, &entries)?;
+            check_edit_version(write, &entry, target.version, changes).await?;
+        }
         batches.push(prepare_batch(write, caller, parent, batch, &entries).await?);
     }
     Ok(batches)
@@ -1116,6 +1246,8 @@ fn replace_outdated(
     old.revised_by = Some(fresh.requested_by);
     old.reviser_agent_id = fresh.requester_agent_id;
     old.revised_at = Some(fresh.created_at);
+    old.held_edit = None;
+    old.held_edit_by = None;
     Ok((old, revision))
 }
 
@@ -1125,6 +1257,23 @@ pub(super) async fn person_request_result(
     (handle, state): (OperationHandle<'_>, &LibraryState),
     space: Option<&str>,
     item: ItemRef<'_>,
+) -> Result<PersonRequest, PersonRequestError> {
+    person_request_result_mode(
+        tenant,
+        caller,
+        (handle, state),
+        (space, item),
+        HeldEdits::Hidden,
+    )
+    .await
+}
+
+pub(super) async fn person_request_result_mode(
+    tenant: &str,
+    caller: Option<&Caller>,
+    (handle, state): (OperationHandle<'_>, &LibraryState),
+    (space, item): (Option<&str>, ItemRef<'_>),
+    held_edits: HeldEdits,
 ) -> Result<PersonRequest, PersonRequestError> {
     let repository = PersonRequestRepository::builder()
         .connection(handle.transaction())
@@ -1138,7 +1287,7 @@ pub(super) async fn person_request_result(
     }
     .ok_or(PersonRequestError::NotFound)?;
     let now = super::live_database_now(handle.transaction()).await?;
-    project_request_result(tenant, caller, (handle, state), &row, now).await
+    project_request_result_mode(tenant, caller, (handle, state), &row, (now, held_edits)).await
 }
 
 pub(super) async fn project_request_result(
@@ -1148,13 +1297,34 @@ pub(super) async fn project_request_result(
     row: &person_request::Model,
     now: DateTime<Utc>,
 ) -> Result<PersonRequest, PersonRequestError> {
-    let details = project_requests_at(
+    project_request_result_mode(
+        tenant,
+        caller,
+        (handle, state),
+        row,
+        (now, HeldEdits::Hidden),
+    )
+    .await
+}
+
+async fn project_request_result_mode(
+    tenant: &str,
+    caller: Option<&Caller>,
+    (handle, state): (OperationHandle<'_>, &LibraryState),
+    row: &person_request::Model,
+    (now, held_edits): (DateTime<Utc>, HeldEdits),
+) -> Result<PersonRequest, PersonRequestError> {
+    let mode = match held_edits {
+        HeldEdits::Hidden => RequestProjectionMode::Full,
+        HeldEdits::Shown => RequestProjectionMode::FullWithHeldEdits,
+    };
+    let details = Box::pin(project_requests_at(
         (handle, state),
         tenant,
         caller,
         from_ref(row),
-        (RequestProjectionMode::Full, now),
-    )
+        (mode, now),
+    ))
     .await?
     .pop()
     .map(Box::new)
@@ -1403,6 +1573,9 @@ async fn proposed_model(
         decided_device: None,
         decided_tool: None,
         decided_at: None,
+        edited: false,
+        held_edit: None,
+        held_edit_by: None,
         reject_reason: None,
         decline_reason: None,
         decline_duplicate_of: None,
@@ -1444,6 +1617,16 @@ pub(in crate::domain) async fn request_in_space(
     space: &str,
     item: ItemRef<'_>,
 ) -> Result<(PersonRequest, SpaceIdentity), PersonRequestError> {
+    request_in_space_mode((handle, state), caller, space, item, HeldEdits::Hidden).await
+}
+
+async fn request_in_space_mode(
+    (handle, state): (OperationHandle<'_>, &LibraryState),
+    caller: &Caller,
+    space: &str,
+    item: ItemRef<'_>,
+    held_edits: HeldEdits,
+) -> Result<(PersonRequest, SpaceIdentity), PersonRequestError> {
     let (observed, _) = tenant_space(handle.transaction(), caller, space).await?;
     let row = PersonRequestRepository::builder()
         .connection(handle.transaction())
@@ -1462,12 +1645,12 @@ pub(in crate::domain) async fn request_in_space(
             .any(|approval| approval.person_id.to_string() == caller.person_id());
     if assigned {
         super::space_access::check_active_person(handle, caller).await?;
-        let request = person_request_result(
+        let request = person_request_result_mode(
             &caller.tenant_id,
             Some(caller),
             (handle, state),
-            Some(&observed.id.to_string()),
-            item,
+            (Some(&observed.id.to_string()), item),
+            held_edits,
         )
         .await?;
         let space = request
@@ -1479,12 +1662,12 @@ pub(in crate::domain) async fn request_in_space(
     }
     let access = OperationAccess::Read(handle);
     let space = check_space(access, caller, space, READ_ROLES).await?;
-    let request = person_request_result(
+    let request = person_request_result_mode(
         &caller.tenant_id,
         Some(caller),
         (handle, state),
-        Some(&space.space.id.to_string()),
-        item,
+        (Some(&space.space.id.to_string()), item),
+        held_edits,
     )
     .await?;
     Ok((request, space.identity(handle).await?))

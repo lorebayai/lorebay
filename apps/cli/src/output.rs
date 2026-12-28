@@ -260,7 +260,7 @@ pub(crate) fn success(mode: OutputMode, outcome: Outcome) -> Result<u8> {
         writeln!(stdout, "{}", outcome.human.human())?;
         return Ok(0);
     }
-    if let Some(code) = write_receipt(&mut stdout, mode, &outcome.body)? {
+    if let Some(code) = write_receipt(&mut stdout, mode, &outcome)? {
         if matches!(mode, OutputMode::Human) {
             write_delivery_text(&mut stdout, &outcome)?;
         }
@@ -487,14 +487,26 @@ fn is_terminal_control(c: char) -> bool {
         || matches!(c, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{206f}')
 }
 
-fn write_receipt(stdout: &mut impl Write, mode: OutputMode, body: &Value) -> Result<Option<u8>> {
+fn write_receipt(
+    stdout: &mut impl Write,
+    mode: OutputMode,
+    outcome: &Outcome,
+) -> Result<Option<u8>> {
+    let body = &outcome.body;
     let (code, receipt) = match body.get(OUTCOME).and_then(Value::as_str) {
         Some(OUTCOME_WAITING) => (WAITING_EXIT, waiting_receipt(body)),
         Some(OUTCOME_PARTLY_DONE) => (PARTLY_DONE_EXIT, partly_done_receipt(body)),
         _ => return Ok(None),
     };
     match mode {
-        OutputMode::Human => writeln!(stdout, "{receipt}")?,
+        OutputMode::Human => {
+            let receipt = if receipt.is_empty() {
+                outcome.human.human()
+            } else {
+                receipt
+            };
+            writeln!(stdout, "{receipt}")?;
+        }
         OutputMode::Json => writeln!(stdout, "{body}")?,
     }
     Ok(Some(code))

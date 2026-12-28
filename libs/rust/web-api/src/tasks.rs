@@ -1,4 +1,7 @@
-use lorebay_core::RequestRead;
+use lorebay_core::{
+    NotMe, NotMeTaskInput, NotMeTaskOutcome, RequestRead, not_me_task as core_not_me_task,
+    read_task_take_back,
+};
 use std::fmt::{self, Formatter};
 
 use axum::body::Bytes;
@@ -680,6 +683,8 @@ pub(crate) struct TaskVerdictResponse {
     relay: Option<RequestRelay>,
     #[schema(required = true)]
     voided_by: Option<TaskVerdictPersonResponse>,
+    #[schema(required = true)]
+    not_me: Option<NotMe>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -700,6 +705,44 @@ pub(crate) struct VerdictTaskResponse {
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     say: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct TaskTakenBackResponse {
+    outcome: WriteOutcome,
+    #[schema(value_type = String)]
+    task_id: Secret<String>,
+    key: String,
+    #[schema(required = true)]
+    short_link: Option<String>,
+    title: String,
+    decision: String,
+    version: i64,
+    review: ApiTaskReviewState,
+    review_words: String,
+    review_revision: i64,
+    verdicts: Vec<TaskVerdictResponse>,
+}
+
+impl TryFrom<NotMeTaskOutcome> for TaskTakenBackResponse {
+    type Error = ApiProblem;
+
+    fn try_from(outcome: NotMeTaskOutcome) -> Result<Self, Self::Error> {
+        Ok(Self::builder()
+            .outcome(WriteOutcome::Done)
+            .task_id(outcome.task_id)
+            .key(outcome.key)
+            .short_link(outcome.short_link)
+            .title(outcome.title)
+            .decision(outcome.decision)
+            .version(outcome.version)
+            .review(outcome.review)
+            .review_words(outcome.review_words)
+            .review_revision(outcome.review_revision)
+            .verdicts(api_items(outcome.verdicts)?)
+            .build())
+    }
 }
 
 #[derive(Clone, Copy, Debug, Serialize, ToSchema)]
@@ -1388,6 +1431,7 @@ pub(crate) struct TaskResultVersionResponse {
     version: i64,
     result: TaskResultResponse,
     person: String,
+    person_id: String,
     agent_id: String,
     agent_name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1532,6 +1576,7 @@ impl TryFrom<TaskVerdict> for TaskVerdictResponse {
             .decline_of(verdict.decline_of.map(Into::into))
             .relay(verdict.relay)
             .voided_by(verdict.voided_by.map(Into::into))
+            .not_me(verdict.not_me)
             .build())
     }
 }
@@ -1768,6 +1813,7 @@ impl TryFrom<ReviewTaskResult> for ReviewTaskResponse {
         Ok(Self::builder()
             .outcome(WriteOutcome::Done)
             .task_id(result.task_id)
+            .person_id(result.person_id)
             .key(result.key)
             .short_link(result.short_link)
             .title(result.title)
@@ -2657,6 +2703,7 @@ impl TryFrom<TaskResultVersion> for TaskResultVersionResponse {
             .version(version.version)
             .result(TaskResultResponse::try_from(version.result)?)
             .person(version.person)
+            .person_id(version.person_id)
             .agent_id(version.agent_id)
             .agent_name(version.agent_name)
             .agent_vendor(agent_vendor)
@@ -3809,6 +3856,10 @@ pub(crate) fn routes<S: WebApiState>() -> Router<S> {
             post(return_task::<S>),
         )
         .route(
+            "/namespaces/{namespace}/spaces/{space}/tasks/{task}/not-me",
+            post(not_me_task::<S>),
+        )
+        .route(
             "/namespaces/{namespace}/spaces/{space}/tasks/{task}/decline",
             post(decline::<S>),
         )
@@ -3852,7 +3903,7 @@ enum VerdictExit {
 impl From<TaskError> for VerdictExit {
     fn from(error: TaskError) -> Self {
         match error {
-            TaskError::NeedsClick(wait) => Self::Waiting(wait),
+            TaskError::NeedsClick(wait) => Self::Waiting(*wait),
             other => Self::Problem(other.into()),
         }
     }
@@ -3930,6 +3981,75 @@ async fn run_task_verdict<S: WebApiState, R: Serialize>(
     let mut response = VerdictTaskResponse::try_from(outcome)?;
     response.say = say;
     Ok(Json(response).into_response())
+}
+
+const NOT_ME_TASK_PATH: &str = "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/not-me";
+
+#[utoipa::path(
+    post, path = "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/not-me", operation_id = "not_me_task",
+    params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("space" = String, Path), ("task" = String, Path)),
+    request_body = NotMeTaskInput,
+    responses(
+        (status = 200, body = TaskTakenBackResponse),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; session.ended; cli_sign_in.ended; agent_sign_in.ended", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "access.role_not_allowed; request.relay_not_allowed; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "request.preview_changed; space.archived; space.held", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 429, description = "agent.too_many_writes", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json")
+    )
+)]
+pub(crate) async fn not_me_task<S: WebApiState>(
+    State(state): State<S>,
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiPath(path): ApiPath<TaskPath>,
+    key: Option<IdempotencyKey>,
+    ApiJson(input): ApiJson<NotMeTaskInput>,
+) -> Result<Json<TaskTakenBackResponse>, ApiProblem> {
+    let (space, task_id, ids) = resolve_task_write(&state, &caller, &path, key)
+        .await
+        .map_err(ApiProblem::hide_not_found)?;
+    let keyed = keyed_write(&caller, key, ("POST", NOT_ME_TASK_PATH, ids), Some(&input))?;
+    let call = WriteCall {
+        caller: &caller,
+        keyed: keyed.as_ref(),
+        operation: WriteOperation::NotMeTask,
+        target: CallTarget::Object(TargetKind::Task, &task_id),
+    };
+    let target = TaskTarget {
+        path_space: Some(&space),
+        task_id: &task_id,
+    };
+    let outcome = match write_once(state.library(), call, async |write| {
+        let outcome = core_not_me_task(write, &caller, target, input).await?;
+        let decision = Uuid::parse_str(&outcome.decision).map_err(anyhow::Error::from)?;
+        let recorded = RecordedOutcome {
+            status: 200,
+            result_ids: vec![decision],
+            erasure_entry_id: None,
+        };
+        Ok::<_, ApiProblem>((outcome, recorded))
+    })
+    .await?
+    {
+        Written::First(outcome) => outcome,
+        Written::Repeated(recorded) => {
+            let decision = recorded
+                .result_ids
+                .first()
+                .copied()
+                .ok_or_else(|| anyhow::anyhow!("Missing recorded verdict identity"))?;
+            read_task_take_back(state.library(), &caller, &task_id, decision).await?
+        }
+    };
+    Ok(Json(outcome.try_into()?))
 }
 
 #[utoipa::path(
@@ -4685,6 +4805,7 @@ pub(crate) struct ReviewTaskResponse {
     outcome: WriteOutcome,
     #[schema(value_type = String)]
     task_id: Secret<String>,
+    person_id: String,
     key: String,
     #[schema(required = true)]
     short_link: Option<String>,

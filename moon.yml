@@ -11,7 +11,8 @@ fileGroups:
     - "ci/generate-entities.sh"
     - "libs/rust/server/scripts/entity-generation.sh"
     - "libs/rust/*/src/migration/**/*"
-    - "libs/rust/server/src/**/*"
+    - "libs/rust/server/src/bin/prepare-entity-database.rs"
+    - "libs/rust/server/src/migrations.rs"
     - "libs/rust/database/src/**/*"
     - "**/Cargo.toml"
     - "Cargo.lock"
@@ -186,6 +187,7 @@ tasks:
     inputs:
       - "@group(entities)"
       - "libs/rust/server/entity-tables.txt"
+      - "libs/rust/server/src/entity/**/*"
     options:
       cache: false
       runInCI: false

@@ -234,6 +234,16 @@ pub(crate) const PREVIEWS_NOT_READY: ErrorCode = ErrorCode {
 pub(crate) struct ApiProblem(ProblemResponse, bool, Option<String>);
 
 impl ApiProblem {
+    pub(crate) fn hide_not_found(self) -> Self {
+        let Self(response, stale_plan, departure) = self;
+        let problem = response.into_problem();
+        if problem.code.status == 404 {
+            Self::not_found()
+        } else {
+            Self(problem.into(), stale_plan, departure)
+        }
+    }
+
     pub(crate) fn is_stale_plan(&self) -> bool {
         self.1
     }
@@ -749,6 +759,18 @@ impl From<KnowledgeError> for ApiProblem {
                 Self::new(lorebay_http::SERVER_FEATURE_UNSUPPORTED, detail)
             }
             KnowledgeError::VersionChanged { .. } => Self::new(KNOWLEDGE_VERSION_CHANGED, detail),
+            KnowledgeError::MergeAvailable(current_version, merged) => Problem::builder()
+                .code(KNOWLEDGE_VERSION_CHANGED)
+                .detail(detail)
+                .members(
+                    ProblemMembers::try_from(Map::from_iter([
+                        ("merged".into(), json!(merged)),
+                        ("current_version".into(), json!(current_version)),
+                    ]))
+                    .unwrap_or_default(),
+                )
+                .build()
+                .into(),
             error => Self::internal(&error),
         }
     }

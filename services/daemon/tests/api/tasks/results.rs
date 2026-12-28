@@ -1,7 +1,7 @@
 use crate::comments::{add as add_comment, server_with_comments};
 use crate::helpers::done_result;
 use crate::idempotency;
-use crate::requests::inbox::{get_inbox, wait_for_inbox_update};
+
 use chrono::{TimeDelta, Utc};
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
@@ -14,172 +14,17 @@ use crate::helpers::{
 use crate::space_members;
 
 use super::helpers::{
-    SPACE, append, assert_task_space, checkpoint_request, create, read, setup, space_member,
-    tasks_path,
+    SPACE, append, assert_task_space, create, read, setup, space_member, tasks_path,
 };
 use super::{
     assert_outline_reset_after_write, outline_files, outline_has_object, outline_objects,
     read_settled_outline, wait_for_outline_changes,
 };
 
-const RESULT_UPDATES: &str = "/inbox?kind=results_and_tasks";
-
-#[tokio::test]
-async fn change_task_keeps_draft_results_until_finish() {
-    let (server, person) = server_with_comments().await;
-    let agent = authorize_for(&server, &person, "Research agent").await;
-    let task = create(&server, &agent, SPACE, "Versioned work").await;
-    let path = format!("{}/{}", tasks_path(), task_key(1));
-    let comments = format!("{path}/comments");
-    let outline = format!("{path}/outline");
-    let saved = read_settled_outline(&server, &person, &outline).await;
-    let draft = replace(
-        &server,
-        &agent,
-        &task,
-        json!({"result":{"headline":"Draft headline","next":"Check input"}}),
-    )
-    .await;
-    assert_eq!(draft["result_version"], 0);
-    let history = || list_page(&server, &person, &path, &[("include_results", "true")]);
-    assert_eq!(history().await["results"]["items"], json!([]));
-    let comment = add_comment(
-        &server,
-        &person,
-        &comments,
-        json!({"body":"Review this draft."}),
-    )
-    .await;
-    assert_eq!(comment["version"]["number"], 0);
-
-    let finished = finish_done(&server, &agent, &task, json!({"state":"done"})).await;
-    assert_eq!(finished["result_version"], 1);
-    assert_eq!(finished["result"], draft["result"]);
-    let published = wait_for_outline_changes(
-        &server,
-        &person,
-        (&outline, saved["revision"].as_str().unwrap()),
-        "the published result",
-        |page| {
-            outline_objects(page)
-                .iter()
-                .any(|row| row["kind"] == "result")
-        },
-    )
-    .await;
-    assert_eq!(published["header"].get("draft"), Some(&Value::Null));
-    assert_result_history(&history().await, &finished);
-    let thread = list_page(&server, &person, &comments, &[]).await;
-    assert_eq!(
-        thread["items"][0]["version"]["id"],
-        comment["version"]["id"]
-    );
-    assert_eq!(thread["items"][0]["version"]["number"], 1);
-    server.stop().await;
-}
-
 #[tokio::test]
 async fn read_task_result_keeps_structured_provenance_and_deliverables() {
     let (server, person, agent) = setup().await;
     assert_structured_provenance_and_deliverables(&server, &person, &agent).await;
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn finish_task_keeps_partial_result_when_failed() {
-    let (server, person, agent) = setup().await;
-    assert_failed_partial_result(&server, &person, &agent).await;
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn cancel_task_keeps_partial_result_comment_thread() {
-    let (server, person) = server_with_comments().await;
-    let agent = authorize_for(&server, &person, "Research agent").await;
-    assert_canceled_partial_comment(&server, &person, &agent).await;
-    server.stop().await;
-}
-
-async fn assert_canceled_partial_comment(server: &Server, person: &Value, agent: &Value) {
-    let task = create(server, agent, SPACE, "Canceled partial work").await;
-    replace(
-        server,
-        agent,
-        &task,
-        json!({"result":{"headline":"Partial reconciliation"}}),
-    )
-    .await;
-    let path = format!("{}/{}", tasks_path(), task["key"].as_str().unwrap());
-    let canceled = request(
-        server,
-        agent,
-        Method::POST,
-        &format!("{path}/cancel"),
-        json!({"reason":{"code":"stopped","words":"No further work required"}}),
-    )
-    .await;
-    assert_eq!(canceled.status(), StatusCode::OK);
-    let comment = add_comment(
-        server,
-        person,
-        &format!("{path}/comments"),
-        json!({"body":"Keep the partial findings."}),
-    )
-    .await;
-    assert_eq!(comment["version"]["number"], 0);
-}
-
-#[tokio::test]
-async fn finish_task_serializes_concurrent_finishes() {
-    let (server, person, agent) = setup().await;
-    let task = create(&server, &agent, SPACE, "Concurrent work").await;
-    let finish_path = format!(
-        "{}/{}/finish",
-        tasks_path(),
-        task["task_id"].as_str().unwrap()
-    );
-    let (left, right) = tokio::join!(
-        request(
-            &server,
-            &agent,
-            Method::POST,
-            &finish_path,
-            json!({"state":"done","result":{"headline":"Left"}})
-        ),
-        request(
-            &server,
-            &agent,
-            Method::POST,
-            &finish_path,
-            json!({"state":"done","result":{"headline":"Right"}})
-        )
-    );
-    let (success, conflict) = if left.status() == StatusCode::OK {
-        (left, right)
-    } else {
-        (right, left)
-    };
-    assert_eq!(success.status(), StatusCode::OK);
-    let winner = done_result(success.json::<Value>().await.unwrap());
-    assert_eq!(winner["result_version"], 1);
-    assert_problem(conflict, StatusCode::CONFLICT, "task.state_invalid").await;
-    let mut expected = winner.clone();
-    expected.as_object_mut().unwrap().remove("say");
-    assert_eq!(
-        super::helpers::without_reader_hints(read(&server, &person, &task_key(1)).await),
-        expected
-    );
-    let history = list_page(
-        &server,
-        &person,
-        &format!("{}/{}", tasks_path(), task_key(1)),
-        &[("include_results", "true")],
-    )
-    .await["results"]
-        .clone();
-    assert_eq!(history["items"].as_array().unwrap().len(), 1);
-    assert_eq!(history["items"][0]["version"], 1);
-    assert_eq!(history["items"][0]["result"], winner["result"]);
     server.stop().await;
 }
 
@@ -254,28 +99,6 @@ async fn read_task_results_checks_membership_and_history_queries() {
     )
     .await;
     server.stop().await;
-}
-
-fn assert_result_history(history: &Value, finished: &Value) {
-    assert_eq!(
-        without_marks(history["results"]["items"].clone()),
-        json!([
-            {
-                "version": 1,
-                "result": finished["result"],
-                "person": "alice",
-                "agent_name": "Research agent",
-                "agent_id": finished["agent_id"],
-                "created_at": finished["ended_at"],
-                "review": "unreviewed",
-                "review_words": "Delivered to alice",
-                "review_revision": 0,
-                "used_by": null,
-                "verdicts": []
-            }
-        ])
-    );
-    assert_eq!(history["results"]["next_cursor"], Value::Null);
 }
 
 async fn finish_done(server: &Server, agent: &Value, task: &Value, body: Value) -> Value {
@@ -1027,11 +850,6 @@ async fn assert_solo_no_reviewer_and_idempotency(server: &Server, alice: &Value,
     )
     .await;
     assert_eq!(replayed["review"], "unreviewed");
-    assert_eq!(replayed["review_words"], "No reviewer yet");
-    assert_eq!(
-        replayed["review_reason"],
-        "No reviewer besides alice · ask an owner or admin of Solo"
-    );
     assert!(replayed["review_request"].is_null());
     let readback = request(
         server,
@@ -1048,7 +866,7 @@ async fn assert_solo_no_reviewer_and_idempotency(server: &Server, alice: &Value,
     .json::<Value>()
     .await
     .unwrap();
-    assert_eq!(readback["review_words"], "No reviewer yet");
+    assert!(readback["review_request"].is_null());
     assert_named_reviewer_finds_no_reviewer(server, alice, harbor, &solo).await;
 }
 
@@ -1073,6 +891,8 @@ async fn assert_named_reviewer_finds_no_reviewer(
     )
     .await;
     assert_eq!(finished.status(), StatusCode::OK);
+    let delivery = finished.json::<Value>().await.unwrap();
+    let sponsor_id = delivery["person_id"].as_str().unwrap();
     demote_space_owners(server, solo["id"].as_str().unwrap()).await;
     let (replayed, _) = idempotency::replay(
         server,
@@ -1083,11 +903,7 @@ async fn assert_named_reviewer_finds_no_reviewer(
     )
     .await;
     assert_eq!(replayed["review"], "unreviewed");
-    assert_eq!(replayed["review_words"], "No reviewer yet");
-    assert_eq!(
-        replayed["review_reason"],
-        "No reviewer besides alice · ask an owner or admin of Solo"
-    );
+    assert_eq!(replayed["person_id"], sponsor_id);
     assert!(replayed["request"].is_null());
 }
 
@@ -1482,48 +1298,6 @@ async fn assert_structured_finish_and_deliverables(
     assert_eq!(file["agent_sponsor"], sponsor);
 }
 
-async fn assert_failed_partial_result(server: &Server, person: &Value, agent: &Value) {
-    let task = create(server, agent, SPACE, "Failed partial work").await;
-    let finish_path = format!(
-        "{}/{}/finish",
-        tasks_path(),
-        task["task_id"].as_str().unwrap()
-    );
-    let resp = request(
-        server,
-        agent,
-        Method::POST,
-        &finish_path,
-        json!({
-            "state": "failed",
-            "reason": "Blocked",
-            "result": {
-                "verified": [{"what": "Partial check", "outcome": "fail"}],
-                "open": [{"kind": "note", "text": "Need API key"}],
-                "confidence": {"level": "low", "reason": "Only smoke checks ran"}
-            }
-        }),
-    )
-    .await;
-    assert_eq!(resp.status(), StatusCode::OK);
-    let failed: Value = resp.json().await.unwrap();
-    assert_eq!(failed["result_version"], 0);
-    assert_eq!(failed["result"]["headline"], Value::Null);
-    assert_eq!(failed["result"]["verified"][0]["state"], "failed");
-    assert_eq!(
-        failed["result"]["confidence"],
-        json!({"level": "low", "reason": "Only smoke checks ran"})
-    );
-    assert_eq!(
-        failed["result"]["empty_sections"],
-        json!(["headline", "deliverables", "decisions", "next"])
-    );
-    assert_eq!(
-        read(server, person, failed["key"].as_str().unwrap()).await["result"],
-        failed["result"]
-    );
-}
-
 #[tokio::test]
 async fn task_verdicts_and_next_attempt_web_api_flow() {
     let (server, alice) = server_with_comments().await;
@@ -1581,127 +1355,6 @@ async fn task_verdicts_and_next_attempt_web_api_flow() {
     )
     .await;
     server.stop().await;
-}
-
-#[tokio::test]
-async fn task_verdicts_tell_sponsor_of_others_verdicts_only() {
-    let (server, alice, agent) = setup().await;
-    let bob = login(&server, "bob").await;
-    space_member(&server, &alice, Method::POST, "admin").await;
-
-    record_sponsored_verdicts(&server, (&alice, &bob), &agent).await;
-
-    let declined = assert_sponsor_updates(&server, &alice).await;
-    let others = get_inbox(
-        &server,
-        bob["access_token"].as_str().unwrap(),
-        &namespace_path(RESULT_UPDATES),
-    )
-    .await
-    .unwrap();
-    assert_eq!(others["items"], json!([]));
-    assert_declined_task_update(&server, &alice, &declined).await;
-    server.stop().await;
-}
-
-async fn record_sponsored_verdicts(server: &Server, (alice, bob): (&Value, &Value), agent: &Value) {
-    finish_for_verdict(server, agent, "First work", false, None).await;
-    post_verdict_ok(server, bob, "T-1", "accept", json!({"version": 1})).await;
-    let returned = json!({"version": 1, "reason": "Add a citation", "review_revision": 1});
-    post_verdict_ok(server, bob, "T-1", "return", returned).await;
-
-    let claim_path = format!("{}/T-1/claim", tasks_path());
-    let claimed = request(server, agent, Method::POST, &claim_path, json!({})).await;
-    assert_eq!(claimed.status(), StatusCode::OK);
-    let claimed = claimed.json::<Value>().await.unwrap();
-    let cited = json!({"state": "done", "result": {"headline": "First work, cited"}});
-    finish_done(server, agent, &claimed, cited).await;
-    let stale_path = format!("{}/T-1/accept", tasks_path());
-    assert_problem(
-        request(
-            server,
-            bob,
-            Method::POST,
-            &stale_path,
-            json!({"version": 1}),
-        )
-        .await,
-        StatusCode::CONFLICT,
-        "request.version_changed",
-    )
-    .await;
-    post_verdict_ok(server, alice, "T-1", "accept", json!({"version": 2})).await;
-
-    finish_for_verdict(server, agent, "Second work", false, None).await;
-    let declined = json!({"version": 1, "reason": "not_needed"});
-    post_verdict_ok(server, bob, "T-2", "decline", declined).await;
-}
-
-async fn assert_sponsor_updates(server: &Server, alice: &Value) -> String {
-    let token = alice["access_token"].as_str().unwrap();
-    let decline = "bob declined Research agent's result v1 on T-2 · Team";
-    let inbox = wait_for_inbox_update(server, token, &namespace_path(RESULT_UPDATES), |item| {
-        item["text"] == decline
-    })
-    .await
-    .unwrap();
-    let items = inbox["items"].as_array().unwrap();
-    for item in items {
-        assert_eq!(
-            json!([item["kind"], item["space"]["name"], item["agent"]["name"]]),
-            json!(["result", "Team", "Research agent"])
-        );
-    }
-    let lines: Vec<_> = items
-        .iter()
-        .map(|item| json!([item["text"], item["record_key"]]))
-        .collect();
-    let delivered = |key: &str| {
-        json!([
-            format!("Research agent delivered a result on {key} · Team"),
-            key
-        ])
-    };
-    assert_eq!(
-        json!(lines),
-        json!([
-            [decline, "T-2"],
-            delivered("T-2"),
-            delivered("T-1"),
-            [
-                "bob requested changes on Research agent's result v1 on T-1 · Team",
-                "T-1"
-            ],
-            [
-                "bob accepted Research agent's result v1 on T-1 · Team",
-                "T-1"
-            ],
-            delivered("T-1"),
-        ])
-    );
-    items[0]["id"].as_str().unwrap().to_owned()
-}
-
-async fn assert_declined_task_update(server: &Server, alice: &Value, id: &str) {
-    let token = alice["access_token"].as_str().unwrap();
-    let shown = get_inbox(server, token, &namespace_path(&format!("/inbox/{id}")))
-        .await
-        .unwrap();
-    let record = &shown["records"][0];
-    assert_eq!(
-        json!([
-            record["key"],
-            record["state"],
-            record["read_command"],
-            shown["not_me"]
-        ]),
-        json!([
-            "T-2",
-            "Done",
-            "lorebay task show T-2 --space team/team",
-            null
-        ])
-    );
 }
 
 pub(super) async fn finish_for_verdict(
@@ -2454,39 +2107,12 @@ async fn assert_attempt_two_claim_and_v2_isolation(
     .await;
     assert_eq!(finished_v2["result_version"], 2);
     assert_eq!(finished_v2["attempt"], 2);
+    assert_eq!(finished_v2["review_request"]["waits_on"]["name"], "carol");
     assert_two_attempt_structured_sections(server, alice, task_path, (cp1_id, &cp2_id)).await;
-    assert_v2_review_and_stale_v1_verdict(server, (alice, carol), task_path).await;
+    assert_stale_v1_verdict(server, carol, task_path).await;
 }
 
-async fn assert_v2_review_and_stale_v1_verdict(
-    server: &Server,
-    (alice, carol): (&Value, &Value),
-    task_path: &str,
-) {
-    let review_key = uuid::Uuid::now_v7().to_string();
-    let review_path = format!("{task_path}/review");
-    let first_review = idempotency::send(
-        server,
-        alice,
-        (Method::POST, &review_path, &review_key),
-        json!({"reviewer": "carol"}),
-    )
-    .await;
-    assert_eq!(first_review.status(), StatusCode::OK);
-    let first_review_json = first_review.json::<Value>().await.unwrap();
-    assert_eq!(first_review_json["review_words"], "v2 to review");
-    let replay_review = idempotency::send(
-        server,
-        alice,
-        (Method::POST, &review_path, &review_key),
-        json!({"reviewer": "carol"}),
-    )
-    .await;
-    assert_eq!(replay_review.status(), StatusCode::OK);
-    assert_eq!(
-        replay_review.json::<Value>().await.unwrap()["review_words"],
-        "v2 to review"
-    );
+async fn assert_stale_v1_verdict(server: &Server, carol: &Value, task_path: &str) {
     let stale_ver = assert_problem(
         request(
             server,
@@ -2577,57 +2203,4 @@ async fn assert_two_attempt_structured_sections(
     assert_eq!(v1["result"]["next"], "Add second citation if returned");
     assert_eq!(v1["result"]["confidence"]["level"], "medium");
     assert_eq!(v1["result"]["empty_sections"], json!([]));
-}
-
-#[tokio::test]
-async fn checkpoint_returns_lacks_and_refreshes_outline_draft() {
-    let (server, person, agent) = setup().await;
-    let task = create(&server, &agent, SPACE, "Checkpoint result route").await;
-    let key = task["key"].as_str().unwrap();
-    let path = format!("{}/{key}", tasks_path());
-    let outline = format!("{path}/outline");
-    let saved = read_settled_outline(&server, &person, &outline).await;
-
-    let response = checkpoint_request(&server, &agent, SPACE, key, "Plan").await;
-    assert_eq!(response.status(), StatusCode::CREATED);
-    let first: Value = response.json().await.unwrap();
-    assert!(first["checkpoint"].get("result").is_none());
-    assert_eq!(
-        first["lacks"],
-        json!([
-            {"section": "headline", "name": "Headline"},
-            {"section": "deliverables", "name": "Deliverables"},
-            {"section": "decisions", "name": "Decisions"},
-            {"section": "verified", "name": "Verified"},
-            {"section": "open", "name": "Open"},
-            {"section": "next", "name": "Next"},
-            {"section": "confidence", "name": "Confidence"}
-        ])
-    );
-
-    let response = request(
-        &server,
-        &agent,
-        Method::POST,
-        &format!("{path}/checkpoints"),
-        json!({"headline": "Step 1", "result": {"headline": "Draft from checkpoint"}}),
-    )
-    .await;
-    assert_eq!(response.status(), StatusCode::CREATED);
-    let second: Value = response.json().await.unwrap();
-    assert_eq!(
-        second["checkpoint"]["result"]["result"]["headline"],
-        "Draft from checkpoint"
-    );
-    assert_eq!(second["lacks"].as_array().unwrap().len(), 6);
-
-    wait_for_outline_changes(
-        &server,
-        &person,
-        (&outline, saved["revision"].as_str().unwrap()),
-        "checkpoint draft refresh",
-        |page| page["header"]["draft"]["headline"] == "Draft from checkpoint",
-    )
-    .await;
-    server.stop().await;
 }

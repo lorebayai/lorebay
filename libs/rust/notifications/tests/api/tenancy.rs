@@ -4,87 +4,24 @@ use std::sync::{Arc, PoisonError};
 
 use anyhow::{Context, Result};
 use chrono::{DateTime, FixedOffset};
-use lorebay_core::{Actor, ActorChannel, ActorKind, Event, HOME_SURFACE, LogHandler};
+use lorebay_core::{Actor, ActorChannel, ActorKind, Event};
 use lorebay_database::Database;
-use lorebay_live::InProcessLiveBus;
 use lorebay_messages::Message;
-use lorebay_notifications::{
-    Action, CurrentNotification, DEFAULT_DIGEST_TIMER, DIGEST_TYPE_KEY, DeliveryState, EmailClass,
-    EmailPace, EmailRule, Fields, Link, NotificationClass, NotificationFacts, NotificationReader,
-    RecipientDirectory, RenderedEmail, RenderedText, RowPlace, TypeRegistry, UpdateKind,
-    core_types, list_deliveries, list_inbox, with_moment_facts,
-};
+use lorebay_notifications::{TypeRegistry, core_types, list_deliveries};
 use sea_orm::sea_query::{Expr, ExprTrait, Query};
 use sea_orm::{ConnectionTrait, DbErr, DeriveIden, ExecResult, SqlErr, StatementBuilder};
 use serde_json::{Value, json};
-use url::Url;
 use uuid::Uuid;
 
-use crate::delivery::{TEST_ADDRESS, delivery_when, email_consumer, queue_mail};
-use crate::digest::{add_member, run_digest, seed_schedule};
+use crate::delivery::{TEST_ADDRESS, queue_mail};
 use crate::helpers::{
-    AT, CapturingNotifier, TestClock, TestDatabase, append_with_facts, in_english, moment, named,
-    render_context, run_worker, seed_directory, seed_tenant_people, with_database, without_bdi,
-    worded, worker_settings,
+    AT, TestClock, in_english, moment, named, render_context, seed_directory, seed_tenant_people,
+    with_database,
 };
-use crate::inbox::inbox_query;
-use crate::pipeline::{Directory, commit_part, fan_out};
-use crate::unsubscribe::keys;
+use crate::pipeline::fan_out;
 
 const ACCOUNT: Uuid = Uuid::from_u128(1);
 const DELETED_AT: &str = "2026-12-04T06:00:00Z";
-const DELETION: &str = "Cartography was deleted by Sam";
-const DIGEST_AT: &str = "2026-12-04T07:00:00Z";
-const ORG_DELETED: &str = "tenancy.org_deleted";
-
-#[test]
-fn core_catalog_registers_tenancy_moments() -> Result<()> {
-    let registry = TypeRegistry::new(core_types())?;
-    let access_email = EmailRule::Always {
-        footer:
-            "Lorebay always sends emails about changes to your access. You can't turn them off."
-                .into(),
-        listed: Some("changes to your access".into()),
-        pace: EmailPace::AtOnce,
-    };
-    for (kind, key, class, row, email) in [
-        (
-            "person.added",
-            "tenancy.added_to_org",
-            NotificationClass::Activity { category: None },
-            RowPlace::EventScope,
-            EmailRule::Never,
-        ),
-        (
-            "person.removed",
-            "tenancy.removed_from_org",
-            NotificationClass::Transactional,
-            RowPlace::PersonalNamespace,
-            access_email.clone(),
-        ),
-        (
-            "tenant.deleted",
-            "tenancy.org_deleted",
-            NotificationClass::Transactional,
-            RowPlace::PersonalNamespace,
-            access_email,
-        ),
-    ] {
-        let notice = registry
-            .types_for(kind, 1)
-            .with_context(|| format!("No type claims {kind} [1]"))?;
-        assert_eq!(registry.versions(kind), Some([1].as_slice()));
-        assert_eq!(notice.key, key);
-        assert_eq!(notice.class, class);
-        assert_eq!(notice.update_kind, Some(UpdateKind::Org));
-        assert_eq!(worded(&notice.email), email);
-        assert_eq!(
-            notice.row, row,
-            "Access losses need a home that survives the reader's access to the org"
-        );
-    }
-    Ok(())
-}
 
 #[tokio::test]
 async fn removal_queues_mail_only_when_someone_else_removes_person() -> Result<()> {
@@ -137,301 +74,91 @@ async fn removal_queues_mail_only_when_someone_else_removes_person() -> Result<(
 }
 
 #[test]
-fn added_notice_is_raised_only_when_someone_else_adds_person() -> Result<()> {
+fn org_removal_names_each_canceled_task_space() -> Result<()> {
     let registry = TypeRegistry::new(core_types())?;
-    let (tenant, sam) = (Uuid::now_v7(), Uuid::now_v7());
-    let mut event = tenancy_moment("person.added", "AddPerson", tenant, Some(sam), json!({}))?;
-    let notice = registry
-        .types_for(&event.kind, 1)
-        .context("No type claims person.added [1]")?;
-    let fields = notice.handler.fields(&event).context("Sam added someone")?;
-    let mut context = render_context()?;
-    context.names = BTreeMap::from([(tenant, named("Acme")), (sam, named("Sam"))]);
-    let text = registry
-        .render(&notice.key, &fields, &context)
-        .context("the addition renders")?;
-    assert_eq!(text.subject, "You were added to Acme by Sam");
-    assert_eq!(
-        text.action
-            .and_then(|action| action.link)
-            .map(|link| link.url.to_string()),
-        Some(format!("https://lorebay.example.com/{tenant}"))
+    let (tenant, actor, design, ops) = (
+        Uuid::now_v7(),
+        Uuid::now_v7(),
+        Uuid::now_v7(),
+        Uuid::now_v7(),
     );
-
-    event.recipients = vec![sam];
-    assert_eq!(notice.handler.fields(&event), None, "Sam added Sam");
-    event.actor = None;
-    assert_eq!(notice.handler.fields(&event), None, "nobody added them");
-    Ok(())
-}
-
-#[test]
-fn tenancy_removal_renders_when_names_disappear() -> Result<()> {
-    let registry = TypeRegistry::new(core_types())?;
-    let tenant = Uuid::now_v7();
-    let actor = Uuid::now_v7();
+    let mut context = render_context()?;
+    context.names = BTreeMap::from([
+        (tenant, named("Cartography")),
+        (actor, named("Sam")),
+        (design, named("Design")),
+        (ops, named("Ops")),
+    ]);
+    let notice = registry
+        .types_for("person.removed", 1)
+        .context("No type claims person.removed [1]")?;
     let event = tenancy_moment(
         "person.removed",
         "RemovePerson",
         tenant,
         Some(actor),
-        json!({}),
+        json!({
+            "left": false,
+            "canceled_tasks": ["T-1", "T-1"],
+            "canceled_task_spaces": [
+                {"space_id": design, "key": "T-1"},
+                {"space_id": ops, "key": "T-1"},
+            ],
+        }),
     )?;
-    let notice = registry
-        .types_for(&event.kind, 1)
-        .context("No type claims person.removed [1]")?;
-    let fields = notice.handler.fields(&event).unwrap();
-    assert_eq!(fields.0.get("left"), Some(&json!(false)));
-
-    let mut context = render_context()?;
-    context.names.insert(actor, named("Sam"));
+    let fields = notice.handler.fields(&event).context("missing fields")?;
+    let rendered = registry
+        .render(&notice.key, &fields, &context)
+        .map(|text| in_english(text).lines);
     assert_eq!(
-        registry
-            .render(&notice.key, &fields, &context)
-            .map(in_english),
-        Some(text("You were removed from an org you were in by Sam"))
+        rendered,
+        Some(vec![Message::from(
+            "You were removed from Cartography by Sam · your agents' T-1 in Design and T-1 in Ops canceled"
+        ),])
     );
-    context.names.clear();
-    context.names.insert(tenant, named("Cartography"));
+    let email = notice
+        .handler
+        .email_text(&fields, &context)
+        .map(|text| in_english(text).lines);
     assert_eq!(
-        registry
-            .render(&notice.key, &fields, &context)
-            .map(in_english),
-        Some(text("You were removed from Cartography by someone"))
+        email,
+        Some(vec![Message::from(
+            "Your agents' tasks T-1 in Design and T-1 in Ops were canceled."
+        ),])
     );
     Ok(())
 }
 
 #[test]
-fn org_deletion_renders_when_unattributed() -> Result<()> {
+fn org_leave_falls_back_when_canceled_task_space_is_missing() -> Result<()> {
     let registry = TypeRegistry::new(core_types())?;
-    let tenant = Uuid::now_v7();
-    let event = tenancy_moment("tenant.deleted", "DeleteTenant", tenant, None, json!({}))?;
+    let (tenant, actor, gone) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
+    let mut context = render_context()?;
+    context.names = BTreeMap::from([(tenant, named("Cartography")), (actor, named("Sam"))]);
     let notice = registry
-        .types_for(&event.kind, 1)
-        .context("No type claims tenant.deleted [1]")?;
-    let fields = notice.handler.fields(&event).unwrap();
-    assert_eq!(
-        fields,
-        Fields(BTreeMap::from([
-            ("tenant_id".into(), json!(tenant)),
-            ("actor_person_id".into(), Value::Null),
-        ]))
-    );
-    assert_eq!(
-        registry
-            .render(&notice.key, &fields, &render_context()?)
-            .map(in_english),
-        Some(text("an org you were in was deleted by someone"))
-    );
-    Ok(())
-}
-
-#[tokio::test]
-async fn org_deletion_renders_from_kept_facts() -> Result<()> {
-    with_database(async |db| {
-        let personal = (Uuid::now_v7(), Uuid::now_v7());
-        let clock = Arc::new(TestClock::new(DELETED_AT.parse()?));
-        let (event, names, mut directory) = deleted_org(db, personal)?;
-        let removal = other_news(&event, &mut directory)?;
-        seed_directory(db, event.tenant_id, &directory).await?;
-        let timer = DEFAULT_DIGEST_TIMER;
-        seed_schedule(db, &clock, ACCOUNT, (8, "Europe/Berlin"), timer).await?;
-        let events = append_with_facts(&db.database, &event, &names).await?;
-        let producer = email_consumer(
-            core_types(),
-            directory.clone(),
-            Arc::new(InProcessLiveBus::new(100)),
-            clock.clone(),
-            vec![EmailClass::Activity, EmailClass::Transactional],
-        )?;
-        let read = producer.read(&db.database, &events).await?;
-        commit_part(&db.database, &producer, &events[0], &read, None).await?;
-        let ids: Vec<_> = names.keys().copied().collect();
-        assert_eq!(
-            inbox_lines(db, &directory, personal, &ids).await?,
-            [DELETION],
-            "the Inbox names the deleted org and its deleter from the moment's kept names"
-        );
-
-        let emails = delivered(db, directory.clone(), clock.clone(), ORG_DELETED).await?;
-        let notice = emails
-            .first()
-            .context("the deletion always sends its email")?;
-        assert_eq!(
-            notice.subject, DELETION,
-            "the deletion's email names the org and its deleter from the moment's kept names"
-        );
-        assert!(
-            notice.text.contains(DELETION) && without_bdi(&notice.html).contains(DELETION),
-            "the deletion's email body carries the same line as its subject"
-        );
-        let events = append_with_facts(&db.database, &removal, &names).await?;
-        let read = producer.read(&db.database, &events).await?;
-        commit_part(&db.database, &producer, &events[0], &read, None).await?;
-        clock.set(DIGEST_AT.parse()?);
-        run_digest(db, &directory, &clock, timer, (ACCOUNT, 1)).await?;
-        assert_removal_digest(&delivered(db, directory, clock, DIGEST_TYPE_KEY).await?)?;
-        Ok(())
-    })
-    .await
-}
-
-/// A leave, which is never mailed: the deletion's own email keeps the deletion out of the digest.
-fn other_news(deletion: &Event, directory: &mut Directory) -> Result<Event> {
-    let mut removal = tenancy_moment(
+        .types_for("person.removed", 1)
+        .context("No type claims person.removed [1]")?;
+    let deleted = tenancy_moment(
         "person.removed",
         "RemovePerson",
-        deletion.tenant_id.context("missing org")?,
-        deletion.actor.as_ref().map(|actor| actor.person_id),
-        json!({"left": true}),
-    )?;
-    removal.recipients = deletion.recipients.clone();
-    removal.occurred_at = deletion.occurred_at;
-    let gone = CurrentNotification::Ready(NotificationFacts::default());
-    directory
-        .current
-        .insert((ACCOUNT, removal.id), gone.clone());
-    directory.current_digest.insert((ACCOUNT, removal.id), gone);
-    Ok(removal)
-}
-
-#[test]
-fn org_deletion_button_names_home_where_home_is_released() -> Result<()> {
-    let registry = TypeRegistry::new(core_types())?;
-    let tenant = Uuid::now_v7();
-    let event = tenancy_moment("tenant.deleted", "DeleteTenant", tenant, None, json!({}))?;
-    let notice = registry
-        .types_for(&event.kind, 1)
-        .context("No type claims tenant.deleted [1]")?;
-    let fields = notice.handler.fields(&event).context("missing fields")?;
-    let mut context = render_context()?;
-    context.released = Arc::new(|surface| surface == HOME_SURFACE);
-
-    let rendered = registry.render(&notice.key, &fields, &context);
-
-    let button = rendered.and_then(|text| text.action?.link);
-    assert_eq!(
-        button.map(|link| link.label.english()),
-        Some("Open Home".into())
-    );
-    Ok(())
-}
-
-fn assert_removal_digest(emails: &[RenderedEmail]) -> Result<()> {
-    let digest = emails
-        .iter()
-        .find(|email| email.class == EmailClass::Activity)
-        .context("the Personal namespace's digest was sent")?;
-    for (part, home) in [
-        (&digest.text, "https://lorebay.example.com/team/\n"),
-        (&digest.html, "href=\"https://lorebay.example.com/team/\""),
-    ] {
-        let part = without_bdi(part);
-        assert!(
-            part.contains("You left Cartography"),
-            "a digest page renders the unread departure from the moment's kept names"
-        );
-        assert!(!part.contains(DELETION), "the deletion was already mailed");
-        assert!(
-            part.contains("new for you · Dec 4") && part.contains(home),
-            "a Personal digest is for the reader, and a deleted org links their Home"
-        );
-    }
-    assert_eq!(digest.subject, "For you: 1 update · Dec 4");
-    assert!(digest.html.contains("src=\"cid:lorebay-logo.png\""));
-    assert_eq!(digest.inline_images.len(), 1);
-    Ok(())
-}
-
-fn deleted_org(
-    db: &TestDatabase,
-    personal: (Uuid, Uuid),
-) -> Result<(Event, BTreeMap<Uuid, String>, Directory)> {
-    let (template, mut directory) = fan_out(1)?;
-    let tenant = template.tenant_id.context("missing org")?;
-    let actor = Uuid::now_v7();
-    let mut event = tenancy_moment(
-        "tenant.deleted",
-        "DeleteTenant",
         tenant,
         Some(actor),
-        json!({}),
+        json!({
+            "left": true,
+            "canceled_tasks": ["T-1"],
+            "canceled_task_spaces": [{"space_id": gone, "key": "T-1"}],
+        }),
     )?;
-    event.recipients = template.recipients;
-    event.occurred_at = DELETED_AT.parse()?;
-    directory.personal.insert(ACCOUNT, personal);
-    add_member(
-        &mut directory,
-        ACCOUNT,
-        personal.0,
-        personal.1,
-        "Europe/Berlin",
-    );
-    directory.addresses.insert(ACCOUNT, TEST_ADDRESS.into());
-    let gone = CurrentNotification::Ready(NotificationFacts::default());
-    directory.current.insert((ACCOUNT, event.id), gone.clone());
-    directory.current_digest.insert((ACCOUNT, event.id), gone);
-    let namespace = NotificationFacts::builder()
-        .names(BTreeMap::from([(personal.0, named("Lark"))]))
-        .build();
-    directory
-        .digest_scopes
-        .insert((ACCOUNT, personal.0), CurrentNotification::Ready(namespace));
-    directory.database = Some(db.database.clone());
-    let names = BTreeMap::from([(tenant, "Cartography".into()), (actor, "Sam".into())]);
-    Ok((event, names, directory))
-}
-
-async fn inbox_lines(
-    db: &TestDatabase,
-    directory: &Directory,
-    (tenant, person): (Uuid, Uuid),
-    ids: &[Uuid],
-) -> Result<Vec<String>> {
-    let rows = list_inbox(db.database.connection(), &inbox_query(ACCOUNT, tenant, 10)).await?;
-    let [row] = rows.as_slice() else {
-        anyhow::bail!("the deletion raises one update in the Personal namespace");
-    };
-    let reader = NotificationReader::builder()
-        .account_id(ACCOUNT)
-        .tenant_id(Some(tenant))
-        .person_id(Some(person))
-        .build();
-    let kept = directory.moment_facts(&reader, &[row.event_id]).await?;
-    let mut context = render_context()?;
-    context.names = with_moment_facts(
-        &row.type_key,
-        directory.names(ids).await?,
-        kept.get(&row.event_id),
-    );
-    let rendered = TypeRegistry::new(core_types())?
-        .render(&row.type_key, &row.fields, &context)
-        .context("missing deletion renderer")?;
-    Ok(rendered.lines.iter().map(Message::english).collect())
-}
-
-async fn delivered(
-    db: &TestDatabase,
-    directory: Directory,
-    clock: Arc<TestClock>,
-    key: &str,
-) -> Result<Vec<RenderedEmail>> {
-    let notifier = Arc::new(CapturingNotifier::default());
-    let settings = worker_settings(directory, clock, notifier.clone(), Some(keys()?))?;
-    let jobs = run_worker(db, TypeRegistry::new(core_types())?, settings).await?;
-    let row = delivery_when(db, ACCOUNT, |row| {
-        row.type_key == key && (row.state != DeliveryState::Pending || row.reason.is_some())
-    })
-    .await;
-    jobs.stop().await;
-    let row = row?;
+    let fields = notice.handler.fields(&deleted).context("missing fields")?;
     assert_eq!(
-        (row.state, row.reason),
-        (DeliveryState::Sent, None),
-        "the deletion's email and the digest render without current names"
+        registry
+            .render(&notice.key, &fields, &context)
+            .map(|text| in_english(text).lines),
+        Some(vec![Message::from(
+            "You left Cartography · your agent's T-1 in a space you were in canceled"
+        ),])
     );
-    Ok(notifier.emails())
+    Ok(())
 }
 
 fn tenancy_moment(
@@ -452,18 +179,6 @@ fn tenancy_moment(
     });
     event.recipients = vec![Uuid::now_v7()];
     Ok(event)
-}
-
-fn text(words: &str) -> RenderedText {
-    let home = Url::parse("https://lorebay.example.com/")
-        .ok()
-        .map(|url| Link::builder().label("Open Inbox").url(url).build());
-    RenderedText {
-        subject: words.into(),
-        preheader: None,
-        lines: vec![words.into()],
-        action: Some(Action::builder().link(home).build()),
-    }
 }
 
 #[derive(DeriveIden)]

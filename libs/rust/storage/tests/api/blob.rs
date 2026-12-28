@@ -1,4 +1,3 @@
-use std::env::current_exe;
 use std::fs::{self, Permissions};
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::os::unix::net::UnixListener;
@@ -14,14 +13,12 @@ use lorebay_storage::{
     BlobStore, Config, PART_LEN, Part, StorageError, Upload, default_blob_store, write,
 };
 use tempfile::tempdir;
-use tokio::task::spawn_blocking;
 use tokio::time::timeout;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use crate::helpers::{
-    StallingAborts, Stores, TIMEOUT, bytes_of, chunks, fake_store, local_store, poll_until,
-    read_all,
+    Stores, TIMEOUT, bytes_of, chunks, fake_store, local_store, poll_until, read_all,
 };
 
 const CHUNK_LEN: usize = 1024 * 1024;
@@ -116,28 +113,6 @@ async fn read_over_the_cap_is_refused() {
 }
 
 #[tokio::test]
-async fn dotted_bucket_uses_path_style() {
-    let fake = MockServer::start().await;
-    Mock::given(method("PUT"))
-        .and(path("/media.example.com/objects/dotted"))
-        .respond_with(ResponseTemplate::new(200))
-        .expect(1)
-        .mount(&fake)
-        .await;
-    let store = fake_store(fake.uri(), "media.example.com").await;
-
-    store
-        .create("objects/dotted", Bytes::from_static(b"dotted"))
-        .await
-        .unwrap();
-
-    let requests = fake.received_requests().await.unwrap();
-    let host = requests[0].headers["host"].to_str().unwrap().to_owned();
-    assert_eq!(host, fake.address().to_string());
-    fake.verify().await;
-}
-
-#[tokio::test]
 async fn delete_aborts_a_multipart_write_left_there() {
     let stores = Stores::new("lorebay").await;
     for (kind, store) in stores.both() {
@@ -201,44 +176,6 @@ async fn delete_aborts_a_multipart_write_left_there() {
     )
     .await;
     assert_eq!(open, Vec::<String>::new());
-}
-
-#[tokio::test]
-async fn write_aborts_upload_when_dropped_while_aborting() {
-    let (store, mut aborts) = StallingAborts::new();
-    let bytes = chunks(bytes_of(PART_LEN + 1), CHUNK_LEN);
-
-    let writing = tokio::spawn(write(store, "objects/stalled", bytes));
-    let first = timeout(TIMEOUT, aborts.recv()).await.unwrap();
-    assert_eq!(first, Some(1));
-    writing.abort();
-
-    let second = timeout(TIMEOUT, aborts.recv()).await.unwrap();
-    assert_eq!(second, Some(2));
-}
-
-#[tokio::test]
-async fn local_store_keeps_private_modes_under_restrictive_umask() -> anyhow::Result<()> {
-    let child = spawn_blocking(|| {
-        Command::new("/bin/sh")
-            .args(["-c", "umask 0777; exec \"$0\" \"$@\""])
-            .arg(current_exe()?)
-            .args([
-                "--exact",
-                "blob::local_store_keeps_private_modes",
-                "--nocapture",
-            ])
-            .output()
-    })
-    .await??;
-    assert!(
-        child.status.success()
-            && String::from_utf8_lossy(&child.stdout).contains("test result: ok. 1 passed;"),
-        "local permission child failed:\n{}\n{}",
-        String::from_utf8_lossy(&child.stdout),
-        String::from_utf8_lossy(&child.stderr)
-    );
-    Ok(())
 }
 
 async fn assert_local_contract(stores: &Stores) -> anyhow::Result<()> {

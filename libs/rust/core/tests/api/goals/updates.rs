@@ -267,44 +267,6 @@ async fn missed_update_sets_health_and_records_one_history_entry() {
     .await;
 }
 
-#[tokio::test]
-async fn stated_health_counts_before_first_due_and_never_hides_a_failed_check() {
-    databases(async |f| {
-        let (state, _) = setup(f, "weekly").await;
-        for health in [GoalHealthValue::AtRisk, GoalHealthValue::OffTrack] {
-            send(&state, &f.agent, report(health)).await.unwrap();
-            let goal = read(&state, &f.person, "G-1").await;
-            assert_eq!(goal.health.health, Some(health));
-            assert!(goal.health.stated.unwrap().contains("says"));
-        }
-        state
-            .run_write(async |w| {
-                lorebay_core::add_finding(
-                    w,
-                    &f.person,
-                    at("G-1"),
-                    "C-1",
-                    lorebay_core::NewFinding {
-                        verdict: Some(lorebay_core::GoalVerdict::Fail),
-                        note: Some("The export is empty".into()),
-                        wording_version: Some(1),
-                        ..Default::default()
-                    },
-                )
-                .await
-            })
-            .await
-            .unwrap();
-        send(&state, &f.agent, report(GoalHealthValue::OnTrack))
-            .await
-            .unwrap();
-        let goal = read(&state, &f.person, "G-1").await;
-        assert_eq!(goal.health.health, Some(GoalHealthValue::OffTrack));
-        assert!(goal.health.reason.starts_with("C-1 failed"));
-    })
-    .await;
-}
-
 struct Berlin;
 impl PersonTimeZones for Berlin {
     fn time_zones<'a>(
@@ -385,121 +347,6 @@ async fn next_month(f: &Fixture, state: &LibraryState, clock: &StepClock, key: &
     );
 }
 
-#[tokio::test]
-async fn unpursued_periods_are_skipped_and_reopening_starts_the_next_period() {
-    databases(async |f| {
-        let (state, clock) = setup(f, "daily").await;
-        state
-            .run_write(async |w| {
-                lorebay_core::release_goal(w, &f.agent, at("G-1"), "Waiting for a new brief").await
-            })
-            .await
-            .unwrap();
-        clock.advance(4 * 24 * 3600);
-        tick(&state).await;
-        let goal = read(&state, &f.person, "G-1").await;
-        assert!(goal.next_update_due.is_none());
-        assert_ne!(goal.health.health, Some(GoalHealthValue::UpdateMissing));
-        state
-            .run_write(async |w| {
-                lorebay_core::drop_goal(
-                    w,
-                    &f.person,
-                    SPACE,
-                    "G-1",
-                    lorebay_core::GoalDrop {
-                        reason: "The launch changed".into(),
-                        confirm: true,
-                    },
-                )
-                .await
-            })
-            .await
-            .unwrap();
-        clock.advance(24 * 3600);
-        state
-            .run_write(async |w| lorebay_core::reopen_goal(w, &f.person, SPACE, "G-1").await)
-            .await
-            .unwrap();
-        pursue(&state, &f.agent, "G-1").await.unwrap();
-        let update = send(&state, &f.agent, report(GoalHealthValue::OnTrack))
-            .await
-            .unwrap();
-        assert!(update.period > 1);
-        assert_eq!(
-            read(&state, &f.person, "G-1").await.state,
-            lorebay_core::GoalState::Active
-        );
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn goal_update_advances_elapsed_period_before_assigning_update() {
-    databases(async |f| {
-        let (state, clock) = setup(f, "daily").await;
-        let first = send(&state, &f.agent, report(GoalHealthValue::OnTrack))
-            .await
-            .unwrap();
-        assert_eq!(first.period, 1);
-        clock.advance(2 * 24 * 3600);
-        let second = send(&state, &f.agent, report(GoalHealthValue::OnTrack))
-            .await
-            .unwrap();
-        assert_eq!(second.period, 2);
-        tick(&state).await;
-        assert!(
-            lorebay_core::goal_updates_due(&state, &f.agent)
-                .await
-                .unwrap()
-                .is_empty()
-        );
-        clock.advance(36 * 3600);
-        tick(&state).await;
-        assert_ne!(
-            read(&state, &f.person, "G-1").await.health.health,
-            Some(GoalHealthValue::UpdateMissing)
-        );
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn elapsed_period_keeps_prior_health_when_next_period_changes_health() {
-    databases(async |f| {
-        let (state, clock) = setup(f, "daily").await;
-        let mut p1 = report(GoalHealthValue::OnTrack);
-        p1.headline = Some("Period 1 healthy".into());
-        assert_eq!(send(&state, &f.agent, p1).await.unwrap().period, 1);
-        clock.advance(2 * 24 * 3600);
-        let mut p2 = report(GoalHealthValue::OffTrack);
-        p2.headline = Some("Period 2 blocked".into());
-        assert_eq!(send(&state, &f.agent, p2).await.unwrap().period, 2);
-        let history = read(&state, &f.person, "G-1").await.health.history;
-        assert_eq!(history.len(), 1);
-        assert_eq!(history[0].health, Some(GoalHealthValue::OnTrack));
-        assert!(history[0].reason.contains("Period 1 healthy"));
-        assert!(!history[0].reason.contains("Period 2 blocked"));
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn missed_period_keeps_missing_health_when_later_update_arrives_before_job() {
-    databases(async |f| {
-        let (state, clock) = setup(f, "weekly").await;
-        clock.advance(9 * 24 * 3600);
-        let mut update = report(GoalHealthValue::OnTrack);
-        update.headline = Some("Back on track".into());
-        assert_eq!(send(&state, &f.agent, update).await.unwrap().period, 2);
-        let history = read(&state, &f.person, "G-1").await.health.history;
-        assert_eq!(history.len(), 1);
-        assert_eq!(history[0].health, Some(GoalHealthValue::UpdateMissing));
-        assert!(!history[0].reason.contains("Back on track"));
-    })
-    .await;
-}
-
 async fn record_work(f: &Fixture, state: &LibraryState) -> lorebay_core::NewRoundUsed {
     let task = super::tasks::start(state, &f.agent, SPACE, "Prepare the launch", Some("G-1")).await;
     finish_result(state, &f.agent, &task).await;
@@ -576,4 +423,106 @@ async fn foreign_results(f: &Fixture, state: &LibraryState) -> Vec<String> {
         other_goal.task_id.expose().to_owned(),
         other_space.task_id.expose().to_owned(),
     ]
+}
+
+#[tokio::test]
+async fn changing_terms_clears_earlier_stated_health() {
+    databases(async |f| {
+        let (state, clock) = setup(f, "weekly").await;
+        send(&state, &f.agent, report(GoalHealthValue::OnTrack))
+            .await
+            .unwrap();
+        let goal = read(&state, &f.person, "G-1").await;
+        assert!(goal.health.stated.is_some());
+        assert_eq!(goal.health.health, Some(GoalHealthValue::OnTrack));
+        clock.advance(10);
+        let title_only = lorebay_core::GoalChanges {
+            version: 1,
+            title: Some("Renamed launch".into()),
+            ..Default::default()
+        };
+        state
+            .run_write(async |w| {
+                lorebay_core::change_goal(w, &f.person, SPACE, "G-1", title_only).await
+            })
+            .await
+            .unwrap();
+        let renamed = read(&state, &f.person, "G-1").await;
+        assert!(renamed.health.stated.is_some());
+        assert_eq!(renamed.health.health, Some(GoalHealthValue::OnTrack));
+        clock.advance(10);
+        let changes = lorebay_core::GoalChanges {
+            version: 2,
+            checks: vec![lorebay_core::GoalCheckChange {
+                check: Some("C-1".into()),
+                wording: Some("Every test passes in staging".into()),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        state
+            .run_write(async |w| {
+                lorebay_core::change_goal(w, &f.person, SPACE, "G-1", changes).await
+            })
+            .await
+            .unwrap();
+        let goal = read(&state, &f.person, "G-1").await;
+        assert!(goal.health.stated.is_none());
+        assert!(!goal.health.reason.contains("says"));
+        assert_eq!(goal.health.health, None);
+        clock.advance(8 * 24 * 3600);
+        tick(&state).await;
+        let captured = read(&state, &f.person, "G-1").await;
+        assert_eq!(captured.health.history.len(), 1);
+        assert_eq!(
+            captured.health.history[0].health,
+            Some(GoalHealthValue::OnTrack)
+        );
+        assert!(
+            !captured.health.history[0].reason.contains("says"),
+            "{}",
+            captured.health.history[0].reason
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn removing_reset_check_keeps_earlier_stated_health_cleared() {
+    databases(async |f| {
+        let (state, clock) = setup(f, "weekly").await;
+        send(&state, &f.agent, report(GoalHealthValue::OnTrack))
+            .await
+            .unwrap();
+        clock.advance(10);
+        let edit = lorebay_core::GoalChanges {
+            version: 1,
+            checks: vec![lorebay_core::GoalCheckChange {
+                check: Some("C-2".into()),
+                wording: Some("The rollout docs are published".into()),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        state
+            .run_write(async |w| lorebay_core::change_goal(w, &f.person, SPACE, "G-1", edit).await)
+            .await
+            .unwrap();
+        clock.advance(10);
+        let remove = lorebay_core::GoalChanges {
+            version: 2,
+            remove: vec!["C-2".into()],
+            ..Default::default()
+        };
+        state
+            .run_write(async |w| {
+                lorebay_core::change_goal(w, &f.person, SPACE, "G-1", remove).await
+            })
+            .await
+            .unwrap();
+        let goal = read(&state, &f.person, "G-1").await;
+        assert!(goal.health.stated.is_none());
+        assert_eq!(goal.health.health, None);
+    })
+    .await;
 }

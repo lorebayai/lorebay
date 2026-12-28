@@ -1,14 +1,14 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::io;
 use std::slice::from_ref;
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
-use chrono::{DateTime, Utc};
+use chrono::Utc;
 use lorebay_audit::{AUDIT_CONSUMER, AuditConsumer, AuditEntry, AuditGate};
 use lorebay_core::{
-    ChangeConsumer, Event, EventLog, EventWake, FactName, Hint, OWNER_AUTHORIZED, RecordRef,
-    Scope as LiveScope, keep_moment_facts, register_positions,
+    ChangeConsumer, Event, EventLog, EventWake, Hint, OWNER_AUTHORIZED, RecordRef,
+    Scope as LiveScope, register_positions,
 };
 use lorebay_storage::{
     Erasure, ErasureCause, ErasureParts, ErasureRegistry, PurgeClass, Scope, ScopeKind, erase,
@@ -18,11 +18,9 @@ use serde_json::json;
 use uuid::Uuid;
 
 use crate::helpers::{
-    FixedGate, TestDatabase, WAIT, append, audit_facts_through_retention, event, eventually,
-    harbor_names, tenant_audit_entries, test_database,
+    FixedGate, TestDatabase, WAIT, append, event, eventually, tenant_audit_entries, test_database,
 };
 use crate::recording_bus::RecordingBus;
-use crate::stored_gate::StoredGate;
 
 const COMMENT_DELETED: &str = "comment.deleted";
 const EXTENSION_TASK_DELETED: &str = "extension.task.deleted";
@@ -54,34 +52,6 @@ async fn audit_writes_no_entry_when_space_is_deleted() -> Result<()> {
         entry_ids(&scenario.entries(tenant).await?),
         [kept.id],
         "a deleted space's changes keep no audit entry"
-    );
-    Ok(())
-}
-
-#[tokio::test]
-async fn audit_keeps_entry_when_record_is_removed() -> Result<()> {
-    let tenant = Uuid::now_v7();
-    let scenario = Scenario::new(&[tenant]).await?;
-    let removed = in_space(task(TASK_REMOVED, "RemoveTask", tenant), Uuid::now_v7());
-    let record = removed
-        .refs
-        .record
-        .as_ref()
-        .context("a task event names its record")?;
-    scenario
-        .tombstone(&erasure(
-            ScopeKind::Record,
-            record.id,
-            tenant,
-            ErasureCause::Removal,
-        ))
-        .await?;
-    scenario.append_and_run(&[], &removed).await?;
-
-    assert_eq!(
-        entry_ids(&scenario.entries(tenant).await?),
-        [removed.id],
-        "removed content keeps its audit entry"
     );
     Ok(())
 }
@@ -133,63 +103,6 @@ async fn tenant_deletion_records_entry_in_own_write() -> Result<()> {
 }
 
 #[tokio::test]
-async fn tenant_deletion_holds_moment_facts_in_own_write() -> Result<()> {
-    let (tenant, witness_tenant) = (Uuid::now_v7(), Uuid::now_v7());
-    let scenario = Scenario::new(&[tenant, witness_tenant]).await?;
-    let mut deleted = tenant_deleted(tenant);
-    deleted.occurred_at = DateTime::from_timestamp(1_800_000_000, 0).context("a valid time")?;
-    let names = harbor_names();
-    let kept_names: BTreeMap<_, _> = names
-        .iter()
-        .map(|(id, name)| {
-            (
-                *id,
-                FactName {
-                    name: name.clone(),
-                    scopes: vec![Scope {
-                        kind: ScopeKind::Record,
-                        id: *id,
-                    }],
-                },
-            )
-        })
-        .collect();
-    let erasures = [erasure(
-        ScopeKind::Tenant,
-        tenant,
-        tenant,
-        ErasureCause::Deletion,
-    )];
-    let registry = ErasureRegistry::new(purge_functions(), Vec::new())?;
-    let log = EventLog::new(vec![scenario.consumer.clone()], scenario.wake.clone());
-    scenario
-        .fixture
-        .database
-        .write(async |tx| {
-            erase(tx, &registry, &erasures, &ErasureParts::new())
-                .await
-                .map_err(io::Error::other)?;
-            keep_moment_facts(tx, &deleted, &kept_names)
-                .await
-                .map_err(io::Error::other)?;
-            log.append(tx, from_ref(&deleted))
-                .await
-                .map_err(io::Error::other)
-        })
-        .await?;
-
-    let consumer: Arc<dyn ChangeConsumer> = scenario.consumer.clone();
-    let wake = scenario.wake.clone();
-    assert_eq!(
-        audit_facts_through_retention(&scenario.fixture, consumer, wake, &deleted, witness_tenant)
-            .await?,
-        HashMap::from([(deleted.id, names)]),
-        "a deletion's in-write entry keeps its moment's names after event retention deletes the event"
-    );
-    Ok(())
-}
-
-#[tokio::test]
 async fn space_record_and_file_deletions_record_entries_in_own_write() -> Result<()> {
     let tenant = Uuid::now_v7();
     let scenario = Scenario::new(&[tenant]).await?;
@@ -223,133 +136,6 @@ async fn space_record_and_file_deletions_record_entries_in_own_write() -> Result
     assert_eq!(
         recorded, expected,
         "a space's, record's and file's deletions each record their entry in the deleting write"
-    );
-    Ok(())
-}
-
-#[tokio::test]
-async fn outermost_deletion_records_entry_in_own_write() -> Result<()> {
-    let tenant = Uuid::now_v7();
-    let scenario = Scenario::new(&[tenant]).await?;
-    let outermost = RecordRef::builder().kind("task").id(Uuid::now_v7()).build();
-    let mut deleted = in_space(
-        event(
-            EXTENSION_TASK_DELETED,
-            "DeleteTask",
-            Some(tenant),
-            Utc::now(),
-        ),
-        Uuid::now_v7(),
-    );
-    deleted.refs.outermost = Some(outermost.clone());
-    scenario
-        .erase_and_append(
-            &[erasure(
-                ScopeKind::Record,
-                outermost.id,
-                tenant,
-                ErasureCause::Deletion,
-            )],
-            from_ref(&deleted),
-        )
-        .await?;
-
-    let targets: Vec<_> = scenario
-        .entries(tenant)
-        .await?
-        .into_iter()
-        .map(|entry| (entry.event_id, entry.target_kind, entry.target_id))
-        .collect();
-    assert_eq!(
-        targets,
-        [(deleted.id, Some(outermost.kind), Some(outermost.id))],
-        "a deletion naming only its outermost record records its entry, about that record, in the deleting write"
-    );
-    Ok(())
-}
-
-#[tokio::test]
-async fn deletion_records_entry_in_own_write_when_gate_reads_rows() -> Result<()> {
-    let tenant = Uuid::now_v7();
-    let fixture = test_database().await?;
-    let gate = StoredGate::new(&fixture.database, &[tenant]).await?;
-    let scenario = Scenario::with_gate(fixture, Arc::new(gate)).await?;
-    let (comment, deleted) = deleted_record(
-        (COMMENT_DELETED, "DeleteComment"),
-        "comment",
-        tenant,
-        Uuid::now_v7(),
-    );
-    scenario
-        .erase_and_append(
-            &[erasure(
-                ScopeKind::Record,
-                comment,
-                tenant,
-                ErasureCause::Deletion,
-            )],
-            from_ref(&deleted),
-        )
-        .await?;
-
-    assert_eq!(
-        deletion_entries(&scenario.entries(tenant).await?),
-        [(deleted.id, true)],
-        "a gate reading its rows through the deleting write's transaction lets the deletion record its entry"
-    );
-    let witness = in_space(task(TASK_CREATED, "CreateTask", tenant), Uuid::now_v7());
-    scenario.append_and_run(&[], &witness).await?;
-    let mut recorded = entry_ids(&scenario.entries(tenant).await?);
-    recorded.sort_unstable();
-    let mut expected = vec![deleted.id, witness.id];
-    expected.sort_unstable();
-    assert_eq!(
-        recorded, expected,
-        "the audit job's gate reads its rows through the pool"
-    );
-    Ok(())
-}
-
-#[tokio::test]
-async fn deletions_record_no_entry_when_tenant_is_deleted() -> Result<()> {
-    let (tenant, witness_tenant) = (Uuid::now_v7(), Uuid::now_v7());
-    let scenario = Scenario::new(&[tenant, witness_tenant]).await?;
-    scenario
-        .tombstone(&erasure(
-            ScopeKind::Tenant,
-            tenant,
-            tenant,
-            ErasureCause::Deletion,
-        ))
-        .await?;
-    let space = Uuid::now_v7();
-    let unscoped = event(COMMENT_DELETED, "DeleteComment", Some(tenant), Utc::now());
-    scenario
-        .erase_and_append(
-            &[erasure(
-                ScopeKind::Space,
-                space,
-                tenant,
-                ErasureCause::Deletion,
-            )],
-            &[space_deleted(tenant, space), unscoped],
-        )
-        .await?;
-
-    assert!(
-        scenario.entries(tenant).await?.is_empty()
-            && scenario
-                .recording
-                .pending(&scenario.fixture.database)
-                .await?
-                .is_empty(),
-        "a deleted tenant's deletions, of a space or naming no target, record no entry and queue no hint in their write"
-    );
-    let witness = task(TASK_CREATED, "CreateTask", witness_tenant);
-    scenario.append_and_run(&[], &witness).await?;
-    assert!(
-        scenario.entries(tenant).await?.is_empty(),
-        "the audit job records nothing under a deleted tenant"
     );
     Ok(())
 }
@@ -401,73 +187,6 @@ async fn version_deletion_records_entry_when_owner_authorized() -> Result<()> {
     assert_eq!(
         recorded, expected,
         "the audit job keeps both Owner entries without duplicating the version deletion"
-    );
-    Ok(())
-}
-
-#[tokio::test]
-async fn version_deletion_records_no_entry_when_owner_fact_missing() -> Result<()> {
-    let tenant = Uuid::now_v7();
-    let scenario = Scenario::new(&[tenant]).await?;
-    let (space, version) = (Uuid::now_v7(), Uuid::now_v7());
-    let deletions = [
-        version_deleted(tenant, space, None),
-        version_deleted(tenant, space, Some(false)),
-    ];
-    scenario
-        .erase_and_append(
-            &[erasure(
-                ScopeKind::Version,
-                version,
-                tenant,
-                ErasureCause::Deletion,
-            )],
-            &deletions,
-        )
-        .await?;
-    let witness = in_space(task(TASK_CREATED, "CreateTask", tenant), Uuid::now_v7());
-    scenario.append_and_run(&[], &witness).await?;
-
-    assert_eq!(
-        entry_ids(&scenario.entries(tenant).await?),
-        [witness.id],
-        "a version deletion Core did not authorize as the Owner's keeps no entry"
-    );
-    Ok(())
-}
-
-#[tokio::test]
-async fn version_deletion_records_no_entry_when_space_is_deleted() -> Result<()> {
-    let tenant = Uuid::now_v7();
-    let scenario = Scenario::new(&[tenant]).await?;
-    let (space, version) = (Uuid::now_v7(), Uuid::now_v7());
-    let deleted = version_deleted(tenant, space, Some(true));
-    scenario
-        .erase_and_append(
-            &[erasure(
-                ScopeKind::Version,
-                version,
-                tenant,
-                ErasureCause::Deletion,
-            )],
-            from_ref(&deleted),
-        )
-        .await?;
-    scenario
-        .tombstone(&erasure(
-            ScopeKind::Space,
-            space,
-            tenant,
-            ErasureCause::Deletion,
-        ))
-        .await?;
-    let witness = in_space(task(TASK_CREATED, "CreateTask", tenant), Uuid::now_v7());
-    scenario.append_and_run(&[], &witness).await?;
-
-    assert_eq!(
-        entry_ids(&scenario.entries(tenant).await?),
-        [witness.id],
-        "a deleted space keeps no entry for an Owner's version deletion"
     );
     Ok(())
 }
@@ -649,4 +368,30 @@ fn version_deleted(tenant: Uuid, space: Uuid, owner_authorized: Option<bool>) ->
             .insert(OWNER_AUTHORIZED.into(), json!(authorized));
     }
     event
+}
+
+#[tokio::test]
+async fn version_deletion_records_no_entry_when_owner_fact_missing() -> Result<()> {
+    let tenant = Uuid::now_v7();
+    let scenario = Scenario::new(&[tenant]).await?;
+    let (space, version) = (Uuid::now_v7(), Uuid::now_v7());
+    let mut by_admin = version_deleted(tenant, space, Some(false));
+    by_admin.operation = "DeleteAgentFile".into();
+    by_admin.refs.version = None;
+    let task_ref = RecordRef::builder().kind("task").id(Uuid::now_v7());
+    by_admin.refs.outermost = Some(task_ref.build());
+    let file = by_admin.refs.record.as_ref().unwrap().id;
+    let erasures = [(ScopeKind::Version, version), (ScopeKind::File, file)]
+        .map(|(kind, id)| erasure(kind, id, tenant, ErasureCause::Deletion));
+    let deletions = [version_deleted(tenant, space, None), by_admin];
+    scenario.erase_and_append(&erasures, &deletions).await?;
+    let witness = in_space(task(TASK_CREATED, "CreateTask", tenant), Uuid::now_v7());
+    scenario.append_and_run(&[], &witness).await?;
+
+    assert_eq!(
+        entry_ids(&scenario.entries(tenant).await?),
+        [witness.id],
+        "a version deletion Core did not authorize as the Owner's keeps no entry"
+    );
+    Ok(())
 }

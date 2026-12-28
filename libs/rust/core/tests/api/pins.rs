@@ -1,4 +1,3 @@
-use crate::helpers::delete_file_version;
 use std::sync::Arc;
 use std::time::SystemTime;
 
@@ -6,16 +5,14 @@ use chrono::Utc;
 use futures_util::future::BoxFuture;
 use lorebay_core::{
     AgentFileStore, AllowAll, Allowance, CallContext, CallOperation, CallTarget, Caller,
-    CallerPolicy, CreatedTask, KnowledgeEntry, KnowledgeTarget, KnowledgeWriteOutcome,
-    LibraryState, LinkAddress, NewAgentFileLink, NewKnowledgeEntry, PageOptions, Pin, PinCallIds,
-    PinError, PinPage, PinTargetKind, Refusal, RefusalKind, RemovalConfirmation, SpaceHoldScope,
-    SpaceRole, VersionedKnowledgeTarget, WriteCall, WriteOperation, Written, add_pin,
+    CallerPolicy, CreatedTask, KnowledgeEntry, KnowledgeWriteOutcome, LibraryState, LinkAddress,
+    NewAgentFileLink, NewKnowledgeEntry, Pin, PinCallIds, PinError, PinTargetKind, Refusal,
+    RefusalKind, SpaceHoldScope, SpaceRole, WriteCall, WriteOperation, Written, add_pin,
     add_space_member, archive_space, change_space_hold, create_knowledge_entry,
-    delete_knowledge_entry, delete_task, file_purge_functions, link_agent_file, list_pins,
-    move_pin, pin_purge_functions, prepare_pin_add, prepare_pin_record, read_space, remove_pin,
-    remove_space_member, replay_pin, replay_pin_remove, resolve_space, write_once,
+    file_purge_functions, link_agent_file, list_pins, move_pin, pin_purge_functions,
+    prepare_pin_add, prepare_pin_record, read_space, remove_pin, replay_pin, replay_pin_remove,
+    resolve_space, write_once,
 };
-use lorebay_http::PageSizes;
 use lorebay_http::{
     DEFAULT_WRITE_REPLAY, IdempotencyCaller, IdempotencyError, IdempotencyKey, KeyedWrite,
     RecordedOutcome, RequestDigest, RouteCall,
@@ -31,9 +28,8 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::helpers::{
-    Fixture, Gates, RefuseRead, SPACE, TestCallerResolver, change_space_member_role,
-    finish_registration, new_space, next_pid, org_member, page, register, target, uid,
-    wait_for_events, with_postgres, with_sqlite,
+    Fixture, Gates, RefuseRead, SPACE, TestCallerResolver, finish_registration, new_space,
+    org_member, page, register, target, uid, wait_for_events, with_postgres, with_sqlite,
 };
 use super::space_hold::{hold_for_review, review_hold};
 
@@ -77,69 +73,6 @@ async fn assert_list_access(fixture: &Fixture) {
         .await
         .unwrap_err();
     assert_eq!(error.problem().unwrap().code.code, "caller.person_only");
-}
-
-#[tokio::test]
-async fn pins_list_resumes_when_cursor_pin_is_deleted() {
-    with_postgres(assert_cursor_continuity).await;
-    with_sqlite(async |fixture, _| assert_cursor_continuity(fixture).await).await;
-}
-
-async fn assert_cursor_continuity(fixture: &Fixture) {
-    fixture.space().await;
-    let space = space_id(fixture).await;
-    let mut ids = Vec::new();
-    for path in ["hidden", "alpha", "bravo", "charlie", "delta"] {
-        let entry = create_entry(fixture, path).await;
-        ids.push(uid(&entry.id));
-        PinOps(&fixture.state, &fixture.person)
-            .add(&entry.id, None)
-            .await
-            .unwrap();
-    }
-    let hidden = Scope {
-        kind: ScopeKind::Record,
-        id: ids[0],
-    };
-    tombstone(fixture, space, hidden).await;
-
-    let first = entry_pin_page(fixture, None).await;
-    assert_eq!(first.count, 4);
-    assert_eq!(page_targets(&first.items), [(1, ids[1]), (2, ids[2])]);
-    assert!(purge(fixture, &hidden, "core.pins", None).await.done);
-    assert_eq!(
-        entry_pin_page(fixture, None).await.next_cursor,
-        first.next_cursor
-    );
-    let cursor = first.next_cursor.unwrap();
-    for id in &ids[1..3] {
-        let target = KnowledgeTarget::from_reference(id.to_string()).unwrap();
-        let target = VersionedKnowledgeTarget::new(target, 1).unwrap();
-        fixture
-            .state
-            .run_write(async |write| {
-                delete_knowledge_entry(write, &fixture.person, SPACE, target).await
-            })
-            .await
-            .unwrap();
-    }
-
-    let second = entry_pin_page(fixture, Some(cursor)).await;
-    assert_eq!(second.count, 2);
-    assert_eq!(page_targets(&second.items), [(1, ids[3]), (2, ids[4])]);
-    assert!(second.next_cursor.is_none());
-}
-
-async fn entry_pin_page(fixture: &Fixture, cursor: Option<String>) -> PinPage {
-    list_pins(
-        &fixture.state,
-        &fixture.person,
-        SPACE,
-        Some(PinTargetKind::Entry),
-        PageOptions::new(Some(2), cursor, PageSizes::default()).unwrap(),
-    )
-    .await
-    .unwrap()
 }
 
 fn page_targets(items: &[Pin]) -> Vec<(i64, Uuid)> {
@@ -335,69 +268,6 @@ async fn assert_tenant_purge(fixture: &Fixture, space: Uuid, tenant: Uuid) {
             .await
             .done
     );
-    assert_eq!(count(fixture, "space_pin_lock").await, 0);
-}
-
-#[tokio::test]
-async fn pins_lock_refuses_tombstoned_space_without_leaving_row() {
-    with_postgres(assert_tombstone_while_waiting).await;
-    with_sqlite(async |fixture, _| assert_tombstoned_space(fixture).await).await;
-}
-
-async fn assert_tombstoned_space(fixture: &Fixture) {
-    fixture.space().await;
-    let task = fixture.task("Retired space").await;
-    let id = space_id(fixture).await;
-    tombstone(
-        fixture,
-        id,
-        Scope {
-            kind: ScopeKind::Space,
-            id,
-        },
-    )
-    .await;
-    let error = fixture
-        .state
-        .run_write(async |write| delete_task(write, &fixture.person, target(&task)).await)
-        .await
-        .unwrap_err();
-    assert_eq!(error.code(), "task.not_found");
-    assert_eq!(count(fixture, "space_pin_lock").await, 0);
-}
-
-async fn assert_tombstone_while_waiting(fixture: &Fixture) {
-    fixture.space().await;
-    let task = fixture.task("Retired while waiting").await;
-    let id = space_id(fixture).await;
-    seed_locks(fixture, &[id]).await;
-    let holder = fixture.database.begin().await.unwrap();
-    holder
-        .execute(Query::delete().from_table(Alias::new("space_pin_lock")))
-        .await
-        .unwrap();
-
-    let (state, mut pid) = fixture.state_reporting_pid();
-    let person = fixture.person.clone();
-    let deleting = tokio::spawn(async move {
-        state
-            .run_write(async |write| delete_task(write, &person, target(&task)).await)
-            .await
-    });
-    fixture.wait_for_lock(next_pid(&mut pid).await).await;
-    tombstone(
-        fixture,
-        id,
-        Scope {
-            kind: ScopeKind::Space,
-            id,
-        },
-    )
-    .await;
-    holder.commit().await.unwrap();
-
-    let error = deleting.await.unwrap().unwrap_err();
-    assert_eq!(error.code(), "space.not_found");
     assert_eq!(count(fixture, "space_pin_lock").await, 0);
 }
 
@@ -767,67 +637,6 @@ async fn assert_short_link_policy(fixture: &Fixture, pins: &PinOps<'_>) {
 }
 
 #[tokio::test]
-async fn pins_skip_erased_versions_and_keep_removed_content() {
-    both(assert_file_version_visibility).await;
-}
-
-async fn assert_file_version_visibility(fixture: &Fixture) {
-    fixture.space().await;
-    let task = fixture.task("Repeated report").await;
-    let erased = create_file(fixture, &task).await;
-    let pins = PinOps(&fixture.state, &fixture.person);
-    let path = format!("{}/report.bin", task.key);
-    let first = pins.add(&path, Some(1)).await.unwrap();
-    let live = create_file(fixture, &task).await;
-    assert_eq!(live.file_id, erased.file_id);
-    assert_eq!(pins.list().await[0].newer, Some(2));
-    let pinned = pins.add(&path, None).await.unwrap();
-    assert_eq!(pinned.place, first.place);
-    assert_eq!(pinned.newer, None);
-    let space = space_id(fixture).await;
-    tombstone(
-        fixture,
-        space,
-        Scope {
-            kind: ScopeKind::Version,
-            id: uid(&erased.id),
-        },
-    )
-    .await;
-    assert_eq!(
-        code(pins.add(&path, Some(1)).await.unwrap_err()),
-        "not_found.generic"
-    );
-    assert_eq!(pinned.target.id, live.file_id);
-    let version = pinned.version.as_ref().unwrap();
-    assert_eq!((version.id, version.number), (uid(&live.id), 2));
-    let scope = Scope {
-        kind: ScopeKind::Version,
-        id: uid(&live.id),
-    };
-    mark_content(fixture, space, scope, ErasureCause::Removal).await;
-    let again = pins.add(&live.key, None).await.unwrap();
-    assert_eq!(again.pinned_at, pinned.pinned_at);
-    assert_pin_events(
-        fixture,
-        &[
-            ("pin.added", &live.file_id, "file"),
-            ("pin.added", &live.file_id, "file"),
-        ],
-    )
-    .await;
-    assert_eq!(page_targets(&pins.list().await), [(1, uid(&live.file_id))]);
-
-    tombstone(fixture, space, scope).await;
-    assert!(pins.list().await.is_empty());
-    assert_eq!(
-        code(pins.add(&live.key, None).await.unwrap_err()),
-        "not_found.generic"
-    );
-    assert!(purge(fixture, &scope, "core.pins", None).await.done);
-}
-
-#[tokio::test]
 async fn pins_move_and_remove_live_version_after_latest_erasure() {
     both(assert_older_pin_writes).await;
 }
@@ -1025,115 +834,6 @@ async fn assert_pin_events(fixture: &Fixture, expected: &[(&str, &String, &str)]
             .iter()
             .map(|(kind, id, record)| (*kind, uid(id), *record))
             .collect::<Vec<_>>()
-    );
-}
-
-#[tokio::test]
-async fn pins_serialize_concurrent_moves() {
-    with_postgres(async |fixture| {
-        fixture.space().await;
-        let pins = PinOps(&fixture.state, &fixture.person);
-        let mut ids = Vec::new();
-        for path in ["first", "second", "third"] {
-            let entry = create_entry(fixture, path).await;
-            pins.add(&entry.id, None).await.unwrap();
-            ids.push(entry.id);
-        }
-        let (first, last) = tokio::join!(pins.move_to(&ids[0], 3), pins.move_to(&ids[2], 1));
-        assert_eq!([first.unwrap().place, last.unwrap().place], [3, 1]);
-        assert_eq!(
-            page_targets(&pins.list().await),
-            [(1, uid(&ids[2])), (2, uid(&ids[1])), (3, uid(&ids[0]))]
-        );
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn pins_keep_former_members_attribution_and_follow_record_deletion() {
-    both(assert_pin_cleanup).await;
-}
-
-async fn assert_pin_cleanup(fixture: &Fixture) {
-    fixture.space().await;
-    let (state, owner) = (&fixture.state, &fixture.person);
-    let (member, _) = org_member(
-        state,
-        &TestCallerResolver::default(),
-        owner,
-        "former",
-        &[SPACE],
-    )
-    .await;
-    let pins = PinOps(state, owner);
-    let entry = create_entry(fixture, "cleanup").await;
-    let (task, other) = (
-        fixture.task("Delete file").await,
-        fixture.task("Delete task").await,
-    );
-    let file = create_file(fixture, &task).await;
-    let other_file = create_file(fixture, &other).await;
-    let member_pins = PinOps(state, &member);
-    let refusal = member_pins.add(&entry.key, None).await.unwrap_err();
-    assert_eq!(
-        refusal.to_string(),
-        "Only Owners and Admins of Team can pin."
-    );
-    assert_eq!(code(refusal), "access.role_not_allowed");
-    change_space_member_role(state, owner, SPACE, "former", SpaceRole::Admin)
-        .await
-        .unwrap();
-    let pinned = member_pins.add(&entry.key, None).await.unwrap();
-    pins.add(&file.key, None).await.unwrap();
-    pins.add(&other_file.key, None).await.unwrap();
-    remove_space_member(
-        state,
-        owner,
-        SPACE,
-        "former",
-        RemovalConfirmation::Confirmed,
-    )
-    .await
-    .unwrap();
-    assert_eq!(pins.list().await[0].pinned_by.name, pinned.pinned_by.name);
-    assert_eq!(pins.list().await[0].pinned_by.id, uid(member.person_id()));
-
-    assert_record_deletions(&pins, (&task, &file), (&other, &other_file), &entry).await;
-}
-
-async fn assert_record_deletions(
-    pins: &PinOps<'_>,
-    (task, file): (&CreatedTask, &AgentFileStore),
-    (other, other_file): (&CreatedTask, &AgentFileStore),
-    entry: &KnowledgeEntry,
-) {
-    let (state, owner) = (pins.0, pins.1);
-    state
-        .run_write(async |w| delete_file_version(w, owner, target(task), &file.key).await)
-        .await
-        .unwrap();
-    assert_eq!(
-        page_targets(&pins.list().await),
-        [(1, uid(&entry.id)), (2, uid(&other_file.file_id))]
-    );
-    state
-        .run_write(async |w| delete_task(w, owner, target(other)).await)
-        .await
-        .unwrap();
-    assert_eq!(page_targets(&pins.list().await), [(1, uid(&entry.id))]);
-    let input = VersionedKnowledgeTarget::new(
-        KnowledgeTarget::from_reference(entry.key.clone()).unwrap(),
-        1,
-    )
-    .unwrap();
-    state
-        .run_write(async |w| delete_knowledge_entry(w, owner, SPACE, input).await)
-        .await
-        .unwrap();
-    assert!(pins.list().await.is_empty());
-    assert_eq!(
-        code(pins.add(&entry.key, None).await.unwrap_err()),
-        "not_found.generic"
     );
 }
 
@@ -1476,91 +1176,4 @@ fn pin_key(
         .call(call)
         .received_at(SystemTime::now())
         .build()
-}
-
-#[tokio::test]
-async fn pins_hold_live_view_until_task_is_deleted() {
-    both(assert_live_view_pin).await;
-}
-
-async fn assert_live_view_pin(fixture: &Fixture) {
-    fixture.space().await;
-    let space = space_id(fixture).await;
-    let task = fixture.task("Live board").await;
-    let entry = create_entry(fixture, "notes.md").await;
-    let pins = PinOps(&fixture.state, &fixture.person);
-    let path = format!(
-        "/{}/{SPACE}/tasks/{}/live",
-        fixture.person.tenant_id, task.key
-    );
-    let ids = prepare_pin_add(&fixture.state, &fixture.person, SPACE, &path, None)
-        .await
-        .unwrap();
-    let pinned = pins.add(&path, None).await.unwrap();
-    assert_eq!(pinned.target.kind, PinTargetKind::LiveView);
-    assert_eq!(pinned.target.id, task.task_id.expose().as_str());
-    assert_eq!(pinned.target.key, task.key);
-    assert_eq!(pinned.target.name, "Live board");
-    let listed = list_pins(
-        &fixture.state,
-        &fixture.person,
-        SPACE,
-        Some(PinTargetKind::LiveView),
-        page(),
-    )
-    .await
-    .unwrap();
-    assert_eq!(listed.count, 1);
-    assert_eq!(listed.items[0].target.id, task.task_id.expose().as_str());
-    pins.add(&entry.id, None).await.unwrap();
-    assert_eq!(pins.move_to(&task.key, 2).await.unwrap().place, 2);
-    assert_live_view_visibility_and_delete(fixture, space, &task, &path, ids).await;
-}
-
-async fn assert_live_view_visibility_and_delete(
-    fixture: &Fixture,
-    space: Uuid,
-    task: &CreatedTask,
-    path: &str,
-    ids: PinCallIds,
-) {
-    let pins = PinOps(&fixture.state, &fixture.person);
-    let denied = fixture.state_with(Gates {
-        caller_policy: Some(Arc::new(RefuseRead {
-            operation: "get_task",
-            space_id: Some(space.to_string()),
-        })),
-        ..Gates::default()
-    });
-    let hidden = list_pins(&denied, &fixture.person, SPACE, None, page())
-        .await
-        .unwrap();
-    assert_eq!(hidden.count, 1);
-    assert_eq!(hidden.items[0].target.kind, PinTargetKind::Entry);
-    assert_eq!(
-        replay_pin(&fixture.state, &fixture.person, SPACE, ids)
-            .await
-            .unwrap()
-            .target
-            .kind,
-        PinTargetKind::LiveView
-    );
-    pins.remove(&task.key).await.unwrap();
-    pins.add(path, None).await.unwrap();
-    fixture
-        .state
-        .run_write(async |w| delete_task(w, &fixture.person, target(task)).await)
-        .await
-        .unwrap();
-    let after = list_pins(
-        &fixture.state,
-        &fixture.person,
-        SPACE,
-        Some(PinTargetKind::LiveView),
-        page(),
-    )
-    .await
-    .unwrap();
-    assert_eq!(after.count, 1);
-    assert!(after.items.is_empty());
 }

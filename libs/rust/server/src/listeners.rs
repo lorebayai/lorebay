@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use axum::Router;
-use lorebay_http::serve;
+use lorebay_http::{ConnectionLimits, HttpSettings, serve};
 use lorebay_jobs::ProcessRole;
 use tokio::net::TcpListener;
 use tokio::sync::watch;
@@ -104,17 +104,38 @@ impl ServerListeners {
         self,
         routers: Routers,
         stopped: watch::Receiver<bool>,
-        accept_retry: Duration,
+        http: HttpSettings,
     ) -> Result<()> {
+        let limits = ConnectionLimits::builder()
+            .total(http.connections_at_once)
+            .health_only(http.connections_at_once / HEALTH_CONNECTION_SHARE)
+            .head_timeout(http.limits.body_time)
+            .health_head_timeout(http.readiness_timeout)
+            .build();
+        let render = ConnectionLimits {
+            health_only: 0,
+            ..limits
+        };
         tokio::try_join!(
-            serve_optional(self.public, routers.public, stopped.clone(), accept_retry),
+            serve_optional(
+                self.public,
+                routers.public,
+                stopped.clone(),
+                (http.limits.accept_retry, limits)
+            ),
             serve(
                 self.internal,
                 routers.internal,
                 stopped.clone(),
-                accept_retry
+                http.limits.accept_retry,
+                limits
             ),
-            serve_optional(self.render, routers.render, stopped, accept_retry),
+            serve_optional(
+                self.render,
+                routers.render,
+                stopped,
+                (http.limits.accept_retry, render)
+            ),
         )?;
         Ok(())
     }
@@ -137,6 +158,8 @@ impl BoundAddresses {
     }
 }
 
+const HEALTH_CONNECTION_SHARE: usize = 16;
+
 async fn bind(address: SocketAddr, key: &str) -> Result<TcpListener> {
     TcpListener::bind(address)
         .await
@@ -147,10 +170,10 @@ async fn serve_optional(
     listener: Option<TcpListener>,
     router: Router,
     stopped: watch::Receiver<bool>,
-    accept_retry: Duration,
+    (accept_retry, limits): (Duration, ConnectionLimits),
 ) -> Result<()> {
     if let Some(listener) = listener {
-        serve(listener, router, stopped, accept_retry).await?;
+        serve(listener, router, stopped, accept_retry, limits).await?;
     }
     Ok(())
 }

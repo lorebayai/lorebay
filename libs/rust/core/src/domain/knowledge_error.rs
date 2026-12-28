@@ -35,6 +35,8 @@ pub enum KnowledgeError {
     #[error("{}", self.message().english())]
     InvalidReviewDate,
     #[error("{}", self.message().english())]
+    MergeAvailable(i64, String),
+    #[error("{}", self.message().english())]
     NameTaken { deleted: bool },
     #[error("{}", self.message().english())]
     NameTakenByProposal {
@@ -100,11 +102,13 @@ impl KnowledgeError {
             Self::Unsupported => {
                 message!(messages, "core-server-feature-unsupported-knowledge-search")
             }
-            Self::VersionChanged { current_version } => message!(
-                messages,
-                "knowledge-version-changed",
-                current_version = Value::Count(*current_version),
-            ),
+            Self::VersionChanged { current_version } | Self::MergeAvailable(current_version, _) => {
+                message!(
+                    messages,
+                    "knowledge-version-changed",
+                    current_version = Value::Count(*current_version),
+                )
+            }
         }
     }
 
@@ -127,7 +131,7 @@ impl KnowledgeError {
             Self::OwnVersionMark => "access.role_not_allowed",
             Self::RulesLimitReached { .. } => "knowledge.rules_limit_reached",
             Self::Unsupported => "server.feature_unsupported",
-            Self::VersionChanged { .. } => "knowledge.version_changed",
+            Self::VersionChanged { .. } | Self::MergeAvailable(..) => "knowledge.version_changed",
         }
     }
 }

@@ -1766,6 +1766,14 @@ function KnowledgeRecordStory({
         fresh: replay.source.facts?.fresh,
         flag: replay.source.facts?.flag,
       }),
+      ...(replay?.takenBack && {
+        putBack: {
+          change: "taken_back" as const,
+          version: replay.takenBack.version,
+          name: replay.takenBack.person,
+          date: today,
+        },
+      }),
       removed:
         kind === "removed"
           ? { name: actionActor, date: today }

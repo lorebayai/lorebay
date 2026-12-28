@@ -3,10 +3,15 @@ import { useState } from "react";
 import { fn } from "storybook/test";
 import { world } from "../../story-data/world";
 import {
+  storyAgentSpendCorrection,
   storyAgentSpendInput,
   storyAgentSpendKnownIntervalOnly,
   storyAgentSpendKnownIntervals,
+  storyAgentSpendNoDollars,
+  storyAgentSpendOlderInterval,
   storyAgentSpendPartialInterval,
+  storyAgentSpendStoppedTwoUnits,
+  storyAgentSpendTwoUnits,
   storyAgentSpendWorstCase,
 } from "./agent-spend.fixtures";
 import styles from "./agent-spend.module.css";
@@ -130,4 +135,65 @@ export const ScopedKnownIntervals: Story = {
 
 export const MenuDisabled: Story = {
   args: { size: "S", menu: { disabled: true } },
+};
+
+const overviewOnly = {
+  showLastReported: true,
+  seeAll: undefined,
+  onHowToStop: undefined,
+  onHowToStopAgent: undefined,
+};
+
+export const TwoUnitsSmall: Story = {
+  args: { size: "S", records: storyAgentSpendTwoUnits, ...overviewOnly },
+};
+export const TwoUnitsMedium: Story = {
+  args: { size: "M", records: storyAgentSpendTwoUnits, ...overviewOnly },
+};
+export const TwoUnitsPhone: Story = {
+  args: {
+    size: "phone",
+    records: storyAgentSpendTwoUnits,
+    ...overviewOnly,
+  },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const NoDollarsSmall: Story = {
+  args: { size: "S", records: storyAgentSpendNoDollars, ...overviewOnly },
+};
+export const NoDollarsMedium: Story = {
+  args: { size: "M", records: storyAgentSpendNoDollars, ...overviewOnly },
+};
+export const NoDollarsPhone: Story = {
+  args: {
+    size: "phone",
+    records: storyAgentSpendNoDollars,
+    ...overviewOnly,
+  },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const CorrectionBelowZero: Story = {
+  args: {
+    size: "M",
+    records: storyAgentSpendCorrection,
+    ...overviewOnly,
+  },
+};
+
+export const StoppedTwoUnits: Story = {
+  args: {
+    size: "M",
+    records: storyAgentSpendStoppedTwoUnits,
+    ...overviewOnly,
+  },
+};
+
+export const OlderInterval: Story = {
+  args: {
+    size: "M",
+    records: storyAgentSpendOlderInterval,
+    ...overviewOnly,
+  },
 };

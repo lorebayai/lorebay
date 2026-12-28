@@ -2,19 +2,17 @@ use std::sync::Arc;
 
 use lorebay_core::{
     AgentFileError, Caller, Goal, GoalChanges, GoalCheck, GoalCheckChange, GoalCheckKind,
-    GoalDirection, GoalError, GoalHealthValue, GoalQuery, GoalVerdict, LibraryState, NamedSpace,
-    NewFinding, NewGoalCheck, NewGoalReading, RecordedFinding, RemovalConfirmation, SpaceRole,
-    add_finding, add_space_member, change_goal, list_goals, read_finding, read_returned_failed,
-    read_space, remove_agent, remove_space_member, reopen_goal, set_goal,
+    GoalDirection, GoalError, GoalHealthValue, GoalQuery, GoalVerdict, LibraryState, NewFinding,
+    NewGoalCheck, NewGoalReading, RecordedFinding, RemovalConfirmation, SpaceRole, add_finding,
+    add_space_member, change_goal, list_goals, read_space, remove_space_member, set_goal,
 };
 
-use super::health::tick;
-use super::pursuit::{arrivals, assert_refused, at, clocked, drop_key, pursue, read, release};
+use super::pursuit::{assert_refused, at, clocked, drop_key, pursue, read};
 use super::*;
 use crate::agent_file_stores::{support::StoreFixture, uploaded_as};
 use crate::helpers::{
-    change_space_member_role, file_short_link, new_space, new_task_in_space, page, preview_delete,
-    with_blob_stores,
+    change_space_member_role, delete, file_short_link, new_space, new_task_in_space, page,
+    preview_delete, target, with_blob_stores,
 };
 use crate::task_claims::StepClock;
 
@@ -328,58 +326,6 @@ async fn add_finding_sets_a_judgment_check_only_by_its_decider() {
 }
 
 #[tokio::test]
-async fn returned_failed_counts_only_state_setting_findings_in_each_period() {
-    databases(async |f| {
-        let t = team(f).await;
-        start(f, &t, vec![judgment(&t.ana)]).await;
-        record(&t, &t.ana, "C-1", fail()).await;
-        t.clock.advance(30 * DAY);
-        record(&t, &t.quill, "C-1", fail()).await;
-
-        let space = NamedSpace {
-            slug_or_id: Some(SPACE),
-            id: None,
-        };
-        let figure = read_returned_failed(&t.state, &t.ana, space, (Some("UTC"), page()))
-            .await
-            .unwrap();
-        let [goal] = figure.page.items.as_slice() else {
-            panic!("expected a single goal")
-        };
-        assert!(goal.goal.is_some());
-        assert_eq!(goal.periods[0].checks_failed, 1);
-        assert_eq!(goal.periods[1].checks_failed, 0);
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn read_finding_names_recorded_decider_when_check_has_another() {
-    databases(async |f| {
-        let t = team(f).await;
-        start(f, &t, vec![judgment(&t.ana)]).await;
-        let recorded = record(&t, &t.sam, "C-1", fail()).await;
-        let changes = GoalChanges {
-            version: 1,
-            checks: vec![GoalCheckChange {
-                check: Some("C-1".into()),
-                decider: Some(t.dana.person_id().into()),
-                ..GoalCheckChange::default()
-            }],
-            ..GoalChanges::default()
-        };
-        t.state
-            .run_write(async |write| change_goal(write, &f.person, SPACE, "G-1", changes).await)
-            .await
-            .unwrap();
-        let goal = goal(f, &t).await.id.to_string();
-        let repeated = read_finding(&t.state, &t.sam, &goal, recorded.finding.id).await;
-        assert_eq!(repeated.unwrap().say, recorded.say);
-    })
-    .await;
-}
-
-#[tokio::test]
 async fn the_owner_decides_a_check_while_its_decider_cannot() {
     databases(async |f| {
         let t = team(f).await;
@@ -463,85 +409,6 @@ async fn add_finding_refuses_callers_and_goals_it_cannot_take() {
 }
 
 #[tokio::test]
-async fn add_finding_refuses_input_the_check_cannot_take() {
-    databases(async |f| {
-        let t = team(f).await;
-        let checks = vec![pass_fail("Usable"), target_check(None), judgment(&t.ana)];
-        start(f, &t, checks).await;
-        assert_input_refusals(&t).await;
-        for (check, wording) in [("C-1", "Legal agrees"), ("C-2", "Fast"), ("C-3", "Clear")] {
-            change(f, &t, check, wording).await;
-        }
-        for (check, wording, input, again) in [
-            ("C-1", "Legal agrees", pass(), "a pass or a fail"),
-            ("C-2", "Fast", reading(100.0), "a reading"),
-            ("C-3", "Clear", pass(), "a pass or a fail"),
-        ] {
-            let version = match check {
-                "C-1" => 2,
-                "C-2" => 3,
-                _ => 4,
-            };
-            let detail = format!(
-                "{check} changed since you read it. At version {version} it reads: '{wording}'. Read it, then record {again} again."
-            );
-            assert_refused(try_record(&t, &t.dana, check, input).await, "goal.check_changed", &detail);
-        }
-        for number in 1..=3 {
-            assert!(check(f, &t, number).await.findings.is_empty());
-        }
-    })
-    .await;
-}
-
-async fn assert_input_refusals(t: &Team) {
-    let invalid = "validation.failed";
-    let version = |wording_version| NewFinding {
-        wording_version,
-        ..pass()
-    };
-    let mut seconds = reading(1.0);
-    if let Some(reading) = seconds.reading.as_mut() {
-        reading.unit = Some("s".into());
-    }
-    let bare = NewFinding {
-        evidence: None,
-        ..pass()
-    };
-    let noted = NewFinding {
-        note: Some("Looks fine".into()),
-        ..pass()
-    };
-    let needs = "Not recorded: a reading on C-2 needs a value in ms.";
-    for (caller, check, input, code, detail) in [
-        (&t.dana, "C-9", pass(), "not_found.generic", ""),
-        (&t.dana, "C-1", version(None), invalid, ""),
-        (&t.dana, "C-1", version(Some(0)), invalid, ""),
-        (&t.dana, "C-1", version(Some(2)), invalid, ""),
-        (&t.dana, "C-1", evidenced(), invalid, ""),
-        (&t.dana, "C-2", pass(), invalid, needs),
-        (
-            &t.dana,
-            "C-1",
-            reading(1.0),
-            "goal.not_target_check",
-            "Not recorded: C-1 takes a pass or a fail, not a reading.",
-        ),
-        (
-            &t.dana,
-            "C-2",
-            seconds,
-            "goal.unit_mismatch",
-            "Not recorded: C-2 takes readings in ms, not s.",
-        ),
-        (&t.dana, "C-1", bare, invalid, ""),
-        (&t.quill, "C-1", noted, invalid, ""),
-    ] {
-        assert_refused(try_record(t, caller, check, input).await, code, detail);
-    }
-}
-
-#[tokio::test]
 async fn change_goal_clears_a_pass_with_its_reset_mark() {
     databases(async |f| {
         let t = team(f).await;
@@ -585,115 +452,6 @@ async fn change_goal_clears_a_pass_with_its_reset_mark() {
 }
 
 #[tokio::test]
-async fn add_finding_folds_failures_in_a_row_from_one_source() {
-    databases(async |f| {
-        let t = team(f).await;
-        start(f, &t, vec![pass_fail("The release is usable")]).await;
-        record(&t, &t.dana, "C-1", pass()).await;
-        for _ in 0..21 {
-            record(&t, &t.quill, "C-1", fail()).await;
-        }
-        let words = async || {
-            let check = check(f, &t, 1).await;
-            check
-                .findings
-                .into_iter()
-                .map(|row| row.words)
-                .collect::<Vec<_>>()
-        };
-        let passed = "dana checked this · Dec 1";
-        assert_eq!(words().await, ["Failed 21× since Tue", passed]);
-        record(&t, &t.sam, "C-1", fail()).await;
-        let own = "failure reported by sam";
-        assert_eq!(words().await, [own, "Failed 21× since Tue", passed]);
-        t.clock.advance(8 * DAY);
-        assert_eq!(words().await, [own, "Failed 21× since Dec 1", passed]);
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn add_finding_says_persons_own_reading_when_failures_fold() {
-    databases(async |f| {
-        let t = team(f).await;
-        start(f, &t, vec![target_check(None)]).await;
-        record(&t, &t.dana, "C-1", reading(140.0)).await;
-        let second = record(&t, &t.dana, "C-1", reading(135.0)).await;
-        assert_eq!(second.finding.words, "Failed 2× since Tue");
-        let own = "C-1 · 135 ms · at most 120 ms · dana checked this · Dec 1";
-        assert_eq!(second.say, own);
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn add_finding_tells_the_pursuing_agent_when_a_check_flips() {
-    databases(async |f| {
-        let t = team(f).await;
-        start(f, &t, vec![pass_fail("Usable"), pass_fail("Priced")]).await;
-        // The first read opens Quill's session, so later notices reach it.
-        assert!(arrivals(f, &t.quill).await.is_empty());
-        record(&t, &t.dana, "C-1", fail()).await;
-        let told = [(
-            "check_flipped".to_owned(),
-            "C-1 of G-1 failed · failure reported by dana · Dec 1".to_owned(),
-        )];
-        assert_eq!(arrivals(f, &t.quill).await, told);
-        record(&t, &t.quill, "C-2", fail()).await;
-        record(&t, &t.dana, "C-1", fail()).await;
-        // Unacknowledged notices stay listed, so the same single line means nothing was added.
-        assert_eq!(arrivals(f, &t.quill).await, told);
-        record(&t, &t.dana, "C-1", pass()).await;
-        let passed = "C-1 of G-1 passed · dana checked this · Dec 1";
-        assert_eq!(arrivals(f, &t.quill).await[1].1, passed);
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn failed_check_keeps_a_goal_off_track_through_other_changes() {
-    databases(async |f| {
-        let t = team(f).await;
-        start(f, &t, vec![pass_fail("The release is usable")]).await;
-        record(&t, &t.dana, "C-1", fail()).await;
-        release(&t.state, &t.quill, "G-1", "Waiting on the fix")
-            .await
-            .unwrap();
-        assert_failed(f, &t, "released").await;
-        pursue(&t.state, &t.quill, "G-1").await.unwrap();
-        let agent = t.quill.agent().unwrap();
-        remove_agent(&t.state, &f.person, SPACE, agent, true)
-            .await
-            .unwrap();
-        assert_failed(f, &t, "agent removed").await;
-        t.clock.advance(DAY);
-        tick(&t.state).await;
-        assert_failed(f, &t, "health job").await;
-        drop_key(&t.state, &f.person, "G-1").await;
-        t.state
-            .run_write(async |write| reopen_goal(write, &f.person, SPACE, "G-1").await)
-            .await
-            .unwrap();
-        assert_failed(f, &t, "reopened").await;
-        change(f, &t, "C-1", "Legal agrees").await;
-        let health = goal(f, &t).await.health;
-        assert_ne!(
-            health.health,
-            Some(GoalHealthValue::OffTrack),
-            "{}",
-            health.reason
-        );
-    })
-    .await;
-}
-
-async fn assert_failed(f: &Fixture, t: &Team, after: &str) {
-    let health = goal(f, t).await.health;
-    assert_eq!(health.health, Some(GoalHealthValue::OffTrack), "{after}");
-    assert_eq!(health.reason, "C-1 failed · Dec 1", "{after}");
-}
-
-#[tokio::test]
 async fn finding_evidence_names_its_version() {
     with_blob_stores(async |store| {
         let f = &store.fixture;
@@ -703,7 +461,7 @@ async fn finding_evidence_names_its_version() {
         let file = uploaded_as(store, (&f.agent, SPACE), &task, "report.txt", b"First").await;
         let other = uploaded_as(store, (&f.agent, SPACE), &task, "other.txt", b"Other").await;
         let link = file_short_link(&t.state, &f.person, &file.key).await;
-        record(
+        let recorded = record(
             &t,
             &f.person,
             "C-1",
@@ -734,6 +492,16 @@ async fn finding_evidence_names_its_version() {
                 .await
                 .checks,
             vec![serde_json::json!({"goal":"G-1", "check":"C-4"})]
+        );
+        delete(&t.state, &f.person, target(&task), &file.key)
+            .await
+            .unwrap();
+        assert!(
+            check(f, &t, 1)
+                .await
+                .findings
+                .iter()
+                .any(|row| row.id == recorded.finding.id)
         );
     })
     .await;

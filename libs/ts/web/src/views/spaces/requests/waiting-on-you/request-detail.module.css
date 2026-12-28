@@ -82,6 +82,10 @@
   margin: 0;
 }
 
+.asWritten {
+  white-space: pre-wrap;
+}
+
 .activityTitle:focus,
 .question:focus,
 .longWords:focus {
@@ -104,10 +108,15 @@
   overflow-wrap: anywhere;
 }
 
-.knowledgeDecisions li {
+.knowledgeDecisions > li {
   display: grid;
   gap: var(--space-2xs);
   min-inline-size: 0;
+}
+
+/* The decision row keeps the list's edge; prose diffs inside it start at their own. */
+.knowledgeDecisions > li [data-prose] {
+  text-align: start;
 }
 
 .answerTrail {

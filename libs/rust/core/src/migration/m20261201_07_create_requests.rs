@@ -23,7 +23,7 @@ const RELAY_OPERATIONS: [&str; 12] = [
     "not_yet_goal",
 ];
 
-const ARRIVAL_KINDS: [&str; 20] = [
+const ARRIVAL_KINDS: [&str; 21] = [
     "handoff",
     "answer",
     "cancellation",
@@ -33,6 +33,7 @@ const ARRIVAL_KINDS: [&str; 20] = [
     "decline",
     "goal_returned",
     "goal_changed",
+    "goal_reopened",
     "goal_dropped",
     "goal_achieved",
     "goal_not_yet",
@@ -72,17 +73,7 @@ impl MigrationTrait for Migration {
         manager.create_table(agent_approval()).await?;
         manager.create_table(assignment()).await?;
         manager.create_table(rotation()).await?;
-        manager.create_table(knowledge_version()).await?;
-        manager
-            .create_index(index(
-                "space_knowledge_version_tenant_id_path_key_idx",
-                SpaceKnowledgeVersion::Table,
-                [
-                    SpaceKnowledgeVersion::TenantId,
-                    SpaceKnowledgeVersion::PathKey,
-                ],
-            ))
-            .await?;
+        create_knowledge_versions(manager).await?;
         manager.create_table(arrival_counter()).await?;
         manager.create_table(arrival()).await?;
         manager.create_table(arrival_ack()).await?;
@@ -459,6 +450,9 @@ fn knowledge_proposal() -> TableCreateStatement {
         .col(timestamp_with_time_zone_null(
             SpaceKnowledgeProposal::DecidedAt,
         ))
+        .col(boolean(SpaceKnowledgeProposal::Edited).default(false))
+        .col(json_binary_null(SpaceKnowledgeProposal::HeldEdit))
+        .col(uuid_null(SpaceKnowledgeProposal::HeldEditBy))
         .col(text_null(SpaceKnowledgeProposal::DeclineReason))
         .col(uuid_null(SpaceKnowledgeProposal::DeclineDuplicateOf))
         .col(text_null(SpaceKnowledgeProposal::RejectReason))
@@ -479,13 +473,40 @@ fn knowledge_proposal_checks(table: &mut TableCreateStatement) {
             .col(SpaceKnowledgeProposal::TenantId)
             .col(SpaceKnowledgeProposal::Id),
     );
-    table.check((
-        "space_knowledge_proposal_new_display_name_check",
-        Expr::col(SpaceKnowledgeProposal::NewDisplayName)
-            .is_null()
-            .or(length(SpaceKnowledgeProposal::NewDisplayName).between(1, INDEXED_LINE_CEILING)),
-    ));
+    knowledge_proposal_text_checks(table);
     table
+        .check(Expr::col(SpaceKnowledgeProposal::Action).is_in(["create", "change", "delete"]))
+        .check((
+            "space_knowledge_proposal_status_check",
+            Expr::col(SpaceKnowledgeProposal::Status).is_in([
+                "pending",
+                "approved",
+                "dismissed",
+                "rejected",
+                "withdrawn",
+                "stale",
+            ]),
+        ))
+        .check(knowledge_proposal_action())
+        .check(Expr::col(SpaceKnowledgeProposal::Revision).gte(1))
+        .check((
+            "space_knowledge_proposal_state_check",
+            knowledge_proposal_state(),
+        ));
+    knowledge_proposal_held_edit_checks(table);
+}
+
+fn knowledge_proposal_text_checks(table: &mut TableCreateStatement) {
+    table
+        .check(
+            (
+                "space_knowledge_proposal_new_display_name_check",
+                Expr::col(SpaceKnowledgeProposal::NewDisplayName)
+                    .is_null()
+                    .or(length(SpaceKnowledgeProposal::NewDisplayName)
+                        .between(1, INDEXED_LINE_CEILING)),
+            ),
+        )
         .check((
             "space_knowledge_proposal_new_path_check",
             Expr::col(SpaceKnowledgeProposal::NewPath)
@@ -510,24 +531,22 @@ fn knowledge_proposal_checks(table: &mut TableCreateStatement) {
                 .is_null()
                 .or(length(SpaceKnowledgeProposal::BaseDisplayName)
                     .between(1, INDEXED_LINE_CEILING)),
-        ))
-        .check(Expr::col(SpaceKnowledgeProposal::Action).is_in(["create", "change", "delete"]))
+        ));
+}
+
+fn knowledge_proposal_held_edit_checks(table: &mut TableCreateStatement) {
+    table
         .check((
-            "space_knowledge_proposal_status_check",
-            Expr::col(SpaceKnowledgeProposal::Status).is_in([
-                "pending",
-                "approved",
-                "dismissed",
-                "rejected",
-                "withdrawn",
-                "stale",
-            ]),
+            "space_knowledge_proposal_held_edit_pair_check",
+            Expr::col(SpaceKnowledgeProposal::HeldEdit)
+                .is_null()
+                .eq(Expr::col(SpaceKnowledgeProposal::HeldEditBy).is_null()),
         ))
-        .check(knowledge_proposal_action())
-        .check(Expr::col(SpaceKnowledgeProposal::Revision).gte(1))
         .check((
-            "space_knowledge_proposal_state_check",
-            knowledge_proposal_state(),
+            "space_knowledge_proposal_held_edit_pending_check",
+            Expr::col(SpaceKnowledgeProposal::HeldEditBy)
+                .is_null()
+                .or(Expr::col(SpaceKnowledgeProposal::Status).eq("pending")),
         ));
 }
 
@@ -604,6 +623,16 @@ fn knowledge_proposal_person_foreign_keys(table: &mut TableCreateStatement) {
             (
                 SpaceKnowledgeProposal::TenantId,
                 SpaceKnowledgeProposal::DecidedBy,
+            ),
+            SpacePerson::Table,
+            (SpacePerson::TenantId, SpacePerson::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_knowledge_proposal_tenant_id_held_edit_by_fkey",
+            SpaceKnowledgeProposal::Table,
+            (
+                SpaceKnowledgeProposal::TenantId,
+                SpaceKnowledgeProposal::HeldEditBy,
             ),
             SpacePerson::Table,
             (SpacePerson::TenantId, SpacePerson::Id),
@@ -1399,7 +1428,22 @@ async fn request_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
         manager.create_index(definition).await?;
     }
     goal_request_indexes(manager).await?;
+    held_edit_indexes(manager).await?;
     arrival_indexes(manager).await
+}
+
+async fn held_edit_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    manager
+        .create_index(index(
+            "space_knowledge_proposal_tenant_id_held_edit_by_idx",
+            SpaceKnowledgeProposal::Table,
+            [
+                SpaceKnowledgeProposal::TenantId,
+                SpaceKnowledgeProposal::HeldEditBy,
+                SpaceKnowledgeProposal::SpaceId,
+            ],
+        ))
+        .await
 }
 
 async fn goal_request_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
@@ -1900,6 +1944,7 @@ fn request_relay_foreign_keys(table: &mut TableCreateStatement) {
 }
 
 async fn create_request_relay(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    use SpaceRequestRelay as Relay;
     manager.create_table(request_relay()).await?;
     manager
         .create_index(index(
@@ -1908,7 +1953,39 @@ async fn create_request_relay(manager: &SchemaManager<'_>) -> Result<(), DbErr> 
             [SpaceRequestRelay::RequestId],
         ))
         .await?;
-    Ok(())
+    manager
+        .create_index(index(
+            "space_request_relay_tenant_request_void_idx",
+            Relay::Table,
+            [Relay::TenantId, Relay::RequestId, Relay::VoidedAt],
+        ))
+        .await
+}
+
+async fn create_knowledge_versions(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    use SpaceKnowledgeVersion as V;
+    manager.create_table(knowledge_version()).await?;
+    manager
+        .create_index(index(
+            "space_knowledge_version_tenant_id_path_key_idx",
+            V::Table,
+            [V::TenantId, V::PathKey],
+        ))
+        .await?;
+    manager
+        .create_index(index(
+            "space_knowledge_version_tenant_entry_time_idx",
+            V::Table,
+            [V::TenantId, V::KnowledgeId, V::CreatedAt, V::Version],
+        ))
+        .await?;
+    manager
+        .create_index(index(
+            "space_knowledge_version_tenant_entry_version_idx",
+            V::Table,
+            [V::TenantId, V::KnowledgeId, V::Version],
+        ))
+        .await
 }
 
 fn request_relay_checks(table: &mut TableCreateStatement) {

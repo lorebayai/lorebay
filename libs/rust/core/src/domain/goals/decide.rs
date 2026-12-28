@@ -48,7 +48,7 @@ pub struct GoalApproval {
     pub quote: Option<String>,
 }
 
-/// The exact proposal version the owner declines, and why.
+/// The exact proposal version the owner declines; a blank `reason` records none.
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct GoalDecline {
@@ -57,6 +57,7 @@ pub struct GoalDecline {
     pub from_step_up_page: bool,
     pub request: Option<String>,
     pub version: i64,
+    #[serde(default)]
     pub reason: String,
     pub quote: Option<String>,
 }
@@ -78,15 +79,17 @@ pub async fn decline_goal(
     target: PursuitTarget<'_>,
     input: GoalDecline,
 ) -> Result<GoalWrite, GoalError> {
-    let mut reason = input.reason;
+    let mut reason = Some(input.reason);
     let reason_limit = write.state().settings().core.texts.reason;
-    super::input::clean(&mut reason, "reason", reason_limit)?;
-    validate_one_line(&reason, reason_limit).map_err(|_| {
-        super::input::invalid(
-            "reason",
-            lorebay_messages::message!(messages, "core-validation-failed-goal-reason-line"),
-        )
-    })?;
+    super::input::optional(&mut reason, "reason", reason_limit, None)?;
+    if let Some(reason) = &reason {
+        validate_one_line(reason, reason_limit).map_err(|_| {
+            super::input::invalid(
+                "reason",
+                lorebay_messages::message!(messages, "core-validation-failed-goal-reason-line"),
+            )
+        })?;
+    }
     let approval = GoalApproval {
         from_step_up_page: input.from_step_up_page,
         request: input.request,
@@ -105,7 +108,7 @@ pub async fn decline_goal(
 #[derive(Clone, Debug)]
 enum GoalDecision {
     Approve,
-    Decline(String),
+    Decline(Option<String>),
 }
 
 impl GoalDecision {
@@ -142,7 +145,7 @@ impl GoalDecision {
     fn text(&self) -> Option<&str> {
         match self {
             Self::Approve => None,
-            Self::Decline(reason) => Some(reason),
+            Self::Decline(reason) => reason.as_deref(),
         }
     }
     fn resolution(self) -> (&'static str, Option<String>, RelayAct) {
@@ -152,7 +155,7 @@ impl GoalDecision {
             name,
             match self {
                 Self::Approve => None,
-                Self::Decline(reason) => Some(reason),
+                Self::Decline(reason) => reason,
             },
             act,
         )
@@ -406,7 +409,7 @@ async fn record_terms(
         let relay = crate::repository::RequestRelayRepository::builder()
             .connection(write.transaction())
             .build()
-            .by_ids(&request.decision_id.into_iter().collect::<Vec<_>>())
+            .by_ids(request.tenant_id, request.decision_id.as_slice())
             .await?;
         if relay.first().is_some_and(|relay| relay.via_chat) {
             "chat"

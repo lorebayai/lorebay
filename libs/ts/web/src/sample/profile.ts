@@ -131,3 +131,9 @@ export function deletionSample(
     ],
   };
 }
+
+export const deletionStepUpSample = {
+  mismatch: `Type ${profileAccount.email || profileAccount.username} to delete your account.`,
+  refusal:
+    "Your account comes from this server's users file, so it can't be deleted here.",
+};

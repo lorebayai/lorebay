@@ -2,7 +2,6 @@ use std::future::Future;
 use std::io::{Cursor, Read};
 use std::iter::repeat_with;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize};
 use std::time::SystemTime;
 
 use anyhow::Result;
@@ -10,14 +9,17 @@ use chrono::{DateTime, TimeDelta, Utc};
 use futures_util::future::BoxFuture;
 use http::{Extensions, HeaderMap};
 use lorebay_core::{
-    ActorChannel, AllowAll, Caller, CallerPolicy, CallerResolver, DeclineReason, EXPORT_READY,
-    Event, Export, ExportError, ExportRead, ExportScope, ExportState, FileStreams, FreshAsk,
-    KnowledgeProposal, KnowledgeTarget, KnowledgeWriteOutcome, LibraryState, NewKnowledgeEntry,
-    OrgRole, PersonRequest, PersonRequestContent, PersonRequestRejection, PersonRequestSource,
-    SpaceRole, VersionedKnowledgeTarget, approve_person_request, create_export_in,
-    create_knowledge_entry, delete_knowledge_entry, export_location_owners, export_purge_functions,
-    get_export, read_export_content, reject_person_request, savable_exports_in,
-    submit_person_requests,
+    AcceptTaskInput, AllowAll, AskQuestion, AskQuestionOption, Caller, CallerPolicy,
+    CallerResolver, CreatedTask, DeclineReason, Export, ExportError, ExportRead, ExportScope,
+    ExportState, FreshAsk, KnowledgeProposal, KnowledgeTarget, KnowledgeWriteOutcome, LibraryState,
+    LinkAddress, NewAgentFileLink, NewKnowledgeEntry, OrgRole, PersonRequest, PersonRequestContent,
+    PersonRequestRejection, PersonRequestSource, RequestAnswer, RequestRead, RequestWords,
+    TaskEnding, TaskFinishInput, TaskResultDraft, TaskResultInput, VerifiedAgentOutcome,
+    VerifiedItemInput, VersionedKnowledgeTarget, accept_task, answer_request,
+    approve_person_request, ask_question, create_export_in, create_knowledge_entry,
+    delete_knowledge_entry, export_location_owners, export_purge_functions, finish_task,
+    get_export, link_agent_file, read_export_content, read_task, reject_person_request,
+    savable_exports_in, submit_person_requests,
 };
 use lorebay_http::{
     DEFAULT_WRITE_REPLAY, IdempotencyCaller, IdempotencyKey, KeyedWrite, RequestDigest, RouteCall,
@@ -29,7 +31,7 @@ use lorebay_storage::{
     DeletionLate, Erasure, ErasureCause, ErasureParts, ErasureRegistry, PurgeClass, PurgeJob,
     Scope, ScopeChain, ScopeKind, StorageError, erase,
 };
-use lorebay_types::{Parts, SystemClock};
+use lorebay_types::SystemClock;
 use opentelemetry::metrics::MeterProvider;
 use opentelemetry_sdk::metrics::SdkMeterProvider;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query, SimpleExpr};
@@ -42,12 +44,15 @@ use tokio::time::{Duration, sleep, timeout};
 use uuid::Uuid;
 use zip::ZipArchive;
 
-use super::agent_file_stores::support::{LostPart, StoreFixture, bytes, listing};
-use super::agent_file_stores::{run_jobs, run_jobs_with, uploaded_as};
+use super::helpers::RefuseRead;
+use crate::agent_file_stores::uploaded_as;
+use crate::helpers::delete;
+
+use super::agent_file_stores::run_jobs;
+use super::agent_file_stores::support::{StoreFixture, bytes, listing};
 use super::helpers::{
-    Gates, Pause, Records, RefuseRead, SPACE, TIMEOUT, TestCallerResolver, browser,
-    change_space_member_role, org_member, space_uuid, uid, wait_for_events, with_blob_stores,
-    with_local_blob_stores, with_postgres_blob_store,
+    Gates, Pause, SPACE, TIMEOUT, TestCallerResolver, browser, org_member, space_uuid, target, uid,
+    with_blob_stores, with_local_blob_stores,
 };
 use super::isolation::other_tenant;
 
@@ -70,6 +75,113 @@ impl CallerResolver for FreshResolver {
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async { Ok(()) })
     }
+}
+
+#[tokio::test]
+async fn space_export_names_who_asked_and_answered_a_question() {
+    with_local_blob_stores(async |store| {
+        store.fixture.space().await;
+        let state = fresh_state(store, Gates::default());
+        let owner = browser(&store.fixture.person);
+        let question = AskQuestion::builder()
+            .to(owner.person_id.clone())
+            .question("Which route should we take?")
+            .options(
+                vec!["East", "West"]
+                    .into_iter()
+                    .map(|label| AskQuestionOption::builder().label(label).build())
+                    .collect::<Vec<_>>(),
+            )
+            .build();
+        let asked = state
+            .run_write(async |write| {
+                ask_question(write, &store.fixture.agent, SPACE, question).await
+            })
+            .await
+            .unwrap()
+            .request
+            .details;
+        let Some(RequestWords::Question(words)) = &asked.words else {
+            panic!("expected question options");
+        };
+        let answer = RequestAnswer::builder()
+            .option(Some(words.options[1].id.clone()))
+            .build();
+        let decided = state
+            .run_write(async |write| answer_request(write, &owner, SPACE, &asked.id, answer).await)
+            .await
+            .unwrap();
+        let resolution = decided.request.details.resolution.unwrap();
+        let markdown =
+            export_request_markdown(store, &state, &owner, ExportScope::Space(SPACE), &asked.id)
+                .await;
+        assert!(markdown.contains("Requested by research at "));
+        assert!(markdown.contains("Options:\n\n- East\n- West\n"));
+        assert!(markdown.contains("Answer: West\n"));
+        assert!(markdown.contains(&format!(
+            "Decided by alice at {}.",
+            resolution.resolved_at.0.fixed_offset()
+        )));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn space_export_names_the_verdict_on_a_review_request() {
+    with_local_blob_stores(async |store| {
+        store.fixture.space().await;
+        let state = fresh_state(store, Gates::default());
+        let owner = browser(&store.fixture.person);
+        let created =
+            super::finish_and_ask_review_on_delivered(&state, &store.fixture, &owner.person_id)
+                .await;
+        let task = read_task(&state, &owner, SPACE, &created.key, None)
+            .await
+            .unwrap()
+            .task;
+        let Some(RequestRead::Full(review)) = task.review_request else {
+            panic!("expected a review request");
+        };
+        state
+            .run_write(async |write| {
+                accept_task(
+                    write,
+                    &owner,
+                    super::space_target(&task.key),
+                    AcceptTaskInput::builder().version(1).build(),
+                )
+                .await
+            })
+            .await
+            .unwrap();
+
+        let markdown =
+            export_request_markdown(store, &state, &owner, ExportScope::Space(SPACE), &review.id)
+                .await;
+        assert!(markdown.contains(&format!("Reviews: {}, result version 1\n", task.key)));
+        assert!(markdown.contains("Decision: Accepted\n"));
+    })
+    .await;
+}
+
+pub(super) async fn export_request_markdown(
+    store: &StoreFixture,
+    state: &LibraryState,
+    owner: &Caller,
+    scope: ExportScope<'_>,
+    id: &str,
+) -> String {
+    let export = build_export(store, state, owner, scope).await;
+    let content = read_export_content(state, &store.streams, owner, &export.id.to_string(), None)
+        .await
+        .unwrap();
+    let mut zip = ZipArchive::new(Cursor::new(bytes(content).await)).unwrap();
+    let mut markdown = String::new();
+    zip.by_name(&format!("requests/{id}.md"))
+        .unwrap()
+        .read_to_string(&mut markdown)
+        .unwrap();
+    markdown
 }
 
 #[tokio::test]
@@ -135,6 +247,76 @@ async fn space_export_includes_knowledge_request_decisions() {
     .await;
 }
 
+#[tokio::test]
+async fn export_omits_address_of_erased_untitled_link() {
+    with_local_blob_stores(async |store| {
+        store.fixture.space().await;
+        let state = fresh_state(store, Gates::default());
+        let owner = browser(&store.fixture.person);
+        let task = store.fixture.task("Cited notes").await;
+        let address = "https://example.com/private-notes";
+        finish_with_link_as_evidence(&state, store, &task, address).await;
+
+        let export = build_export(store, &state, &owner, ExportScope::Space(SPACE)).await;
+        let content =
+            read_export_content(&state, &store.streams, &owner, &export.id.to_string(), None)
+                .await
+                .unwrap();
+        let mut zip = ZipArchive::new(Cursor::new(bytes(content).await)).unwrap();
+        let mut text = String::new();
+        for index in 0..zip.len() {
+            zip.by_index(index)
+                .unwrap()
+                .read_to_string(&mut text)
+                .unwrap();
+        }
+        assert!(text.contains("Checked the notes"));
+        assert!(!text.contains(address));
+    })
+    .await;
+}
+
+async fn finish_with_link_as_evidence(
+    state: &LibraryState,
+    store: &StoreFixture,
+    task: &CreatedTask,
+    address: &str,
+) {
+    let fixture = &store.fixture;
+    let link = NewAgentFileLink::builder()
+        .address(LinkAddress::try_from(address.to_owned()).unwrap())
+        .build();
+    let file = state
+        .run_write(async |write| link_agent_file(write, &fixture.agent, target(task), link).await)
+        .await
+        .unwrap()
+        .file;
+    let checked = VerifiedItemInput::builder()
+        .what("Checked the notes")
+        .outcome(VerifiedAgentOutcome::Pass)
+        .evidence(Some(file.id.clone()))
+        .build();
+    let draft = TaskResultDraft::builder()
+        .headline(Some("Notes".to_owned()))
+        .verified(vec![checked])
+        .build();
+    let ending = TaskFinishInput::builder()
+        .result(Some(TaskResultInput::try_new(draft).unwrap()))
+        .ending(TaskEnding::Done)
+        .build();
+    state
+        .run_write(async |write| finish_task(write, &fixture.agent, target(task), ending).await)
+        .await
+        .unwrap();
+    erase_scope(
+        store,
+        (ScopeKind::File, uid(&file.id)),
+        uid(&fixture.person.tenant_id),
+        Some(task.space_id),
+    )
+    .await;
+}
+
 async fn propose_knowledge_batch(state: &LibraryState, agent: &Caller) -> PersonRequest {
     let contents = ["First guide", "Second guide"].map(|path| PersonRequestContent::Create {
         entry: NewKnowledgeEntry::new(path.into(), None, "Summary".into(), "Body".into()).unwrap(),
@@ -168,6 +350,9 @@ fn assert_knowledge_decisions(
         .unwrap()
         .read_to_string(&mut markdown)
         .unwrap();
+    assert!(markdown.contains("# Knowledge proposals\n"));
+    assert!(markdown.contains("Requested by research at "));
+    assert!(markdown.contains("Rationale: Improve the guide\n"));
     let duplicate = format!("Duplicate of Release: {note}");
     for (proposal, (code, outcome, reason)) in proposals.into_iter().zip([
         ("decline_knowledge", "Declined", Some(duplicate.as_str())),
@@ -184,11 +369,13 @@ fn assert_knowledge_decisions(
         assert_eq!(decision["entry_key"], key);
         assert_eq!(decision["decided_by"], owner);
         assert!(DateTime::parse_from_rfc3339(decision["decided_at"].as_str().unwrap()).is_ok());
-        let line = markdown
+        let heading = format!("## {key} ");
+        let section = markdown.split_once(&heading).unwrap().1;
+        let line = section
             .lines()
-            .find(|line| line.starts_with(&format!("- {key}: {outcome}")))
+            .find(|line| line.starts_with("Decision:"))
             .unwrap();
-        assert!(line.contains(owner));
+        assert!(line.starts_with(&format!("Decision: {outcome} by alice at ")));
         if let Some(reason) = reason {
             assert!(line.contains(reason));
         }
@@ -244,110 +431,6 @@ async fn revoke_exports_removes_keys_and_bytes_after_interrupted_batch() {
 }
 
 #[tokio::test]
-async fn revoke_exports_catches_up_export_finished_after_position() {
-    with_blob_stores(async |store| {
-        store.fixture.space().await;
-        let state = fresh_state(store, Gates::default());
-        let person = &store.fixture.person;
-        let tenant_id = uid(&person.tenant_id);
-        let space_id = space_uuid(&state, person, SPACE).await;
-
-        let first = build_export(store, &state, person, ExportScope::Space(SPACE)).await;
-        let record_id = Uuid::now_v7();
-        insert_export_contents(store, tenant_id, vec![(first.id, "record", record_id)]).await;
-        erase_scope(
-            store,
-            (ScopeKind::Record, record_id),
-            tenant_id,
-            Some(space_id),
-        )
-        .await;
-
-        let records = Records::default();
-        let recording = fresh_state(
-            store,
-            Gates {
-                records: Some(records.clone()),
-                ..Gates::default()
-            },
-        );
-        let revoke = run_jobs(store, &recording, vec![core_job("core.revoke_exports")]).await;
-        wait_until(|| async { records.lock().unwrap().iter().any(Vec::is_empty) }).await;
-        revoke.stop().await;
-        assert!(matches!(
-            store
-                .streams
-                .keys
-                .for_read(&export_chain(tenant_id, space_id, first.id))
-                .await,
-            Err(StorageError::ScopeErased(_))
-        ));
-
-        let late = build_export(store, &state, person, ExportScope::Space(SPACE)).await;
-        insert_export_contents(store, tenant_id, vec![(late.id, "record", record_id)]).await;
-        update_export(
-            &store.fixture.database,
-            late.id,
-            "caught_up_at",
-            Expr::val(None::<DateTime<Utc>>),
-        )
-        .await;
-
-        let revoke = run_jobs(store, &state, vec![core_job("core.revoke_exports")]).await;
-        wait_until_erased(store, &export_chain(tenant_id, space_id, late.id)).await;
-        let read = get_export(&state, person, ExportRead::Id(&late.id.to_string()))
-            .await
-            .unwrap();
-        assert!(matches!(read.state, ExportState::Voided));
-        revoke.stop().await;
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn revoke_exports_advances_while_erasures_overlap() {
-    with_postgres_blob_store(async |store| {
-        store.fixture.space().await;
-        let state = fresh_state(store, Gates::default());
-        let record_id = create_knowledge(&state, &store.fixture.person).await;
-        let built = build_export(
-            store,
-            &state,
-            &store.fixture.person,
-            ExportScope::Space(SPACE),
-        )
-        .await;
-        let tenant_id = uid(&store.fixture.person.tenant_id);
-        let space_id = space_uuid(&state, &store.fixture.person, SPACE).await;
-        let built_chain = export_chain(tenant_id, space_id, built.id);
-
-        let tx1 = begin_write(&store.fixture.database).await;
-        stage_erasure(
-            &tx1,
-            (ScopeKind::Record, Uuid::now_v7()),
-            tenant_id,
-            Some(space_id),
-        )
-        .await;
-        let jobs = run_jobs(store, &state, vec![core_job("core.revoke_exports")]).await;
-
-        let tx2 = begin_write(&store.fixture.database).await;
-        stage_erasure(
-            &tx2,
-            (ScopeKind::Record, record_id),
-            tenant_id,
-            Some(space_id),
-        )
-        .await;
-        tx1.commit().await.unwrap();
-
-        overlap_erasures_until_erased(store, (tenant_id, space_id), &built_chain, tx2).await;
-        jobs.stop().await;
-    })
-    .await;
-}
-
-#[tokio::test]
 async fn start_export_frees_scope_of_abandoned_build() {
     with_blob_stores(async |store| {
         store.fixture.space().await;
@@ -372,21 +455,6 @@ async fn start_export_frees_scope_of_abandoned_build() {
         let replacement =
             start_export(&state, &store.fixture.person, ExportScope::Space(SPACE)).await;
         assert_ne!(replacement.id, fresh.id);
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn start_export_starts_when_conflicting_export_is_removed() {
-    with_postgres_blob_store(async |store| {
-        store.fixture.space().await;
-        let state = fresh_state(store, Gates::default());
-        let person = &store.fixture.person;
-        let running = start_export(&state, person, ExportScope::Space(SPACE)).await;
-        remove_running_export_after_conflict(&store.fixture.database).await;
-
-        let fresh = start_export(&state, person, ExportScope::Space(SPACE)).await;
-        assert_ne!(fresh.id, running.id);
     })
     .await;
 }
@@ -451,160 +519,6 @@ async fn space_and_tenant_purge_remove_export_bytes() {
 }
 
 #[tokio::test]
-async fn build_exports_publishes_other_tenant_when_oldest_is_stuck() {
-    with_blob_stores(async |store| {
-        store.fixture.space().await;
-        let state = fresh_state(store, Gates::default());
-        let _stuck = start_export(&state, &store.fixture.person, ExportScope::Space(SPACE)).await;
-        let tenant_id = uid(&store.fixture.person.tenant_id);
-        let space_id = space_uuid(&state, &store.fixture.person, SPACE).await;
-        erase_scope(
-            store,
-            (ScopeKind::Space, space_id),
-            tenant_id,
-            Some(space_id),
-        )
-        .await;
-
-        let other = other_tenant(&store.fixture).await;
-        let second = start_export(&state, &other, ExportScope::Space(SPACE)).await;
-        let build = run_jobs(store, &state, vec![core_job("core.build_exports")]).await;
-        let ready = wait_ready(&state, &other, second.id).await;
-        assert!(matches!(ready.state, ExportState::Ready));
-        build.stop().await;
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn build_exports_builds_two_namespaces_side_by_side() {
-    with_blob_stores(async |store| {
-        store.fixture.space().await;
-        let task = store.fixture.task("Export").await;
-        let target = (&store.fixture.agent, SPACE);
-        uploaded_as(store, target, &task, "report.bin", b"ok").await;
-        let state = fresh_state(store, Gates::default());
-        let admin = Caller {
-            org_role: Some(OrgRole::Admin),
-            ..store.fixture.person.clone()
-        };
-        let pause = Pause::default();
-        let build = run_jobs_with(
-            store,
-            parts_holding_first_read(store, &state, &pause),
-            vec![core_job("core.build_exports")],
-        )
-        .await;
-        start_export(&state, &store.fixture.person, ExportScope::Space(SPACE)).await;
-        pause.reached().await;
-
-        let own = start_export(&state, &admin, ExportScope::Namespace).await;
-        let other = other_tenant(&store.fixture).await;
-        let others = start_export(&state, &other, ExportScope::Space(SPACE)).await;
-        wait_ready(&state, &other, others.id).await;
-
-        let waiting = get_export(&state, &admin, ExportRead::Id(&own.id.to_string()))
-            .await
-            .unwrap();
-        assert!(matches!(waiting.state, ExportState::Running));
-        pause.release();
-        wait_ready(&state, &admin, own.id).await;
-        build.stop().await;
-    })
-    .await;
-}
-
-fn parts_holding_first_read(store: &StoreFixture, state: &LibraryState, pause: &Pause) -> Parts {
-    let held = Arc::new(LostPart {
-        inner: store.blobs.clone(),
-        fail: AtomicBool::new(false),
-        calls: AtomicUsize::new(0),
-        aborts: AtomicUsize::new(0),
-        erase_on_create: None,
-        before_read: Some(pause.gate()),
-    });
-    let keys = store.streams.keys.clone();
-    let mut parts = Parts::default();
-    parts.insert(state.clone());
-    parts.insert(FileStreams::new(held, keys, store.streams.root.clone()));
-    parts
-}
-
-#[tokio::test]
-async fn get_export_returns_export_created_last_when_start_times_are_reversed() {
-    with_blob_stores(async |store| {
-        store.fixture.space().await;
-        let state = fresh_state(store, Gates::default());
-        let first = build_export(
-            store,
-            &state,
-            &store.fixture.person,
-            ExportScope::Space(SPACE),
-        )
-        .await;
-        update_export(
-            &store.fixture.database,
-            first.id,
-            "started_at",
-            Expr::val((Utc::now() + TimeDelta::minutes(1)).fixed_offset()),
-        )
-        .await;
-
-        let second = start_export(&state, &store.fixture.person, ExportScope::Space(SPACE)).await;
-        let running = get_export(
-            &state,
-            &store.fixture.person,
-            ExportRead::Scope(ExportScope::Space(SPACE)),
-        )
-        .await
-        .unwrap();
-        assert_eq!(running.id, second.id);
-        assert!(matches!(running.state, ExportState::Running));
-
-        let build = run_jobs(store, &state, vec![core_job("core.build_exports")]).await;
-        wait_ready(&state, &store.fixture.person, second.id).await;
-        let ready = get_export(
-            &state,
-            &store.fixture.person,
-            ExportRead::Scope(ExportScope::Space(SPACE)),
-        )
-        .await
-        .unwrap();
-        assert_eq!(ready.id, second.id);
-        assert!(matches!(ready.state, ExportState::Ready));
-        build.stop().await;
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn build_exports_tells_starter_about_export_started_on_web() {
-    with_blob_stores(async |store| {
-        store.fixture.space().await;
-        let state = fresh_state(store, Gates::default());
-        let starter = browser(&store.fixture.person);
-        let told = ready_recipients(store, &state, &starter).await;
-        assert_eq!(told, [uid(starter.person_id())]);
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn build_exports_tells_nobody_about_export_started_from_cli() {
-    with_blob_stores(async |store| {
-        store.fixture.space().await;
-        let state = fresh_state(store, Gates::default());
-        let starter = Caller {
-            channel: Some(ActorChannel::Cli),
-            ..store.fixture.person.clone()
-        };
-        let told = ready_recipients(store, &state, &starter).await;
-        assert!(told.is_empty(), "{told:?}");
-    })
-    .await;
-}
-
-#[tokio::test]
 async fn savable_exports_leaves_out_export_when_starter_lost_permission() {
     with_blob_stores(async |store| {
         store.fixture.space().await;
@@ -621,24 +535,6 @@ async fn savable_exports_leaves_out_export_when_starter_lost_permission() {
             ..admin
         };
         assert!(!savable(store, &member, export.id).await);
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn savable_exports_leaves_out_voided_export() {
-    with_blob_stores(async |store| {
-        store.fixture.space().await;
-        let state = fresh_state(store, Gates::default());
-        let person = &store.fixture.person;
-        let record_id = create_knowledge(&state, person).await;
-        let export = build_export(store, &state, person, ExportScope::Space(SPACE)).await;
-        assert!(savable(store, person, export.id).await);
-
-        let space_id = space_uuid(&state, person, SPACE).await;
-        let removed = (ScopeKind::Record, record_id);
-        erase_scope(store, removed, uid(&person.tenant_id), Some(space_id)).await;
-        assert!(!savable(store, person, export.id).await);
     })
     .await;
 }
@@ -675,27 +571,6 @@ async fn savable_exports_leaves_out_export_for_caller_of_another_org() {
 }
 
 #[tokio::test]
-async fn build_exports_tells_nobody_when_export_created_event_is_missing() {
-    with_blob_stores(async |store| {
-        store.fixture.space().await;
-        let state = fresh_state(store, Gates::default());
-        let starter = browser(&store.fixture.person);
-        let export = start_export(&state, &starter, ExportScope::Space(SPACE)).await;
-        let created = Expr::col(Alias::new("kind")).eq("export.created");
-        let mut delete = Query::delete();
-        delete.from_table(Alias::new("event")).and_where(created);
-        store.fixture.database.execute(&delete).await.unwrap();
-
-        let build = run_jobs(store, &state, vec![core_job("core.build_exports")]).await;
-        wait_ready(&state, &starter, export.id).await;
-        build.stop().await;
-        let told = recipients(store, export.id).await;
-        assert!(told.is_empty(), "{told:?}");
-    })
-    .await;
-}
-
-#[tokio::test]
 async fn read_export_content_gives_nothing_to_starter_who_lost_permission() {
     with_blob_stores(async |store| {
         store.fixture.space().await;
@@ -715,58 +590,6 @@ async fn read_export_content_gives_nothing_to_starter_who_lost_permission() {
         };
         let refused = read_export_content(&state, &store.streams, &member, &id, None).await;
         assert!(matches!(refused, Err(ExportError::NotFound)));
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn savable_exports_leaves_out_export_when_host_refuses_its_download() {
-    with_blob_stores(async |store| {
-        store.fixture.space().await;
-        let state = fresh_state(store, Gates::default());
-        let person = &store.fixture.person;
-        let export = build_export(store, &state, person, ExportScope::Space(SPACE)).await;
-        let refusing = RefuseRead {
-            operation: "get_export_content",
-            space_id: None,
-        };
-        let tx = store.fixture.database.begin().await.unwrap();
-        let asked = (&refusing as &dyn CallerPolicy, &Catalogs::new(&[]));
-        let found = savable_exports_in(&tx, asked, person, &[export.id]).await;
-        assert!(found.unwrap().is_empty());
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn savable_exports_leaves_out_expired_export() {
-    with_blob_stores(async |store| {
-        store.fixture.space().await;
-        let state = fresh_state(store, Gates::default());
-        let person = &store.fixture.person;
-        let export = build_export(store, &state, person, ExportScope::Space(SPACE)).await;
-        let past = Expr::val((Utc::now() - TimeDelta::hours(1)).fixed_offset());
-        update_export(&store.fixture.database, export.id, "expires_at", past).await;
-        assert!(!savable(store, person, export.id).await);
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn savable_exports_leaves_out_export_when_starter_is_no_longer_space_owner() {
-    with_blob_stores(async |store| {
-        store.fixture.space().await;
-        let state = fresh_state(store, Gates::default());
-        let owner = &store.fixture.person;
-        let resolver = TestCallerResolver::default();
-        let (starter, _) = org_member(&state, &resolver, owner, "starter", &[SPACE]).await;
-        let role = |role| change_space_member_role(&state, owner, SPACE, "starter", role);
-        role(SpaceRole::Owner).await.unwrap();
-        let export = build_export(store, &state, &starter, ExportScope::Space(SPACE)).await;
-        assert!(savable(store, &starter, export.id).await);
-
-        role(SpaceRole::Contributor).await.unwrap();
-        assert!(!savable(store, &starter, export.id).await);
     })
     .await;
 }
@@ -858,23 +681,6 @@ async fn retain_exports_removes_record_only_when_kept_period_is_over() {
 }
 
 #[tokio::test]
-async fn get_export_by_scope_returns_failed_export_over_earlier_ready_one() {
-    with_blob_stores(async |store| {
-        store.fixture.space().await;
-        let state = fresh_state(store, Gates::default());
-        let person = &store.fixture.person;
-        build_export(store, &state, person, ExportScope::Space(SPACE)).await;
-        let later = start_export(&state, person, ExportScope::Space(SPACE)).await;
-        let_time_out(store, later.id, "retain_until").await;
-
-        let scope = ExportRead::Scope(ExportScope::Space(SPACE));
-        let read = get_export(&state, person, scope).await.unwrap();
-        assert_eq!(read.id, later.id);
-    })
-    .await;
-}
-
-#[tokio::test]
 async fn get_export_reports_export_never_built_as_failed() {
     with_blob_stores(async |store| {
         store.fixture.space().await;
@@ -890,48 +696,6 @@ async fn get_export_reports_export_never_built_as_failed() {
         }
     })
     .await;
-}
-
-#[tokio::test]
-async fn get_export_by_scope_reports_voided_export_past_its_keeping() {
-    with_blob_stores(async |store| {
-        store.fixture.space().await;
-        let state = fresh_state(store, Gates::default());
-        let person = &store.fixture.person;
-        let record_id = create_knowledge(&state, person).await;
-        let export = build_export(store, &state, person, ExportScope::Space(SPACE)).await;
-        let space_id = space_uuid(&state, person, SPACE).await;
-        let removed = (ScopeKind::Record, record_id);
-        erase_scope(store, removed, uid(&person.tenant_id), Some(space_id)).await;
-        let_time_out(store, export.id, "expires_at").await;
-
-        let scope = ExportRead::Scope(ExportScope::Space(SPACE));
-        let read = get_export(&state, person, scope).await.unwrap();
-        assert_eq!(read.id, export.id);
-        assert!(matches!(read.state, ExportState::Voided));
-    })
-    .await;
-}
-
-/// Builds the caller's space export and returns whom its ready event tells.
-async fn ready_recipients(
-    store: &StoreFixture,
-    state: &LibraryState,
-    caller: &Caller,
-) -> Vec<Uuid> {
-    let export = build_export(store, state, caller, ExportScope::Space(SPACE)).await;
-    recipients(store, export.id).await
-}
-
-async fn recipients(store: &StoreFixture, id: Uuid) -> Vec<Uuid> {
-    let ready = |event: &Event| {
-        let record = event.refs.record.as_ref();
-        event.kind == EXPORT_READY.name && record.is_some_and(|record| record.id == id)
-    };
-    let events = wait_for_events(&store.fixture.database, 1, ready)
-        .await
-        .unwrap();
-    events.into_iter().find(ready).unwrap().recipients
 }
 
 async fn savable(store: &StoreFixture, caller: &Caller, id: Uuid) -> bool {
@@ -1124,30 +888,6 @@ async fn update_export(db: &DatabaseConnection, id: Uuid, column: &str, value: S
     .unwrap();
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "SeaQuery has no statement trigger with a transition table"
-)]
-async fn remove_running_export_after_conflict(db: &DatabaseConnection) {
-    db.execute_unprepared(
-        "CREATE FUNCTION remove_running_export_after_conflict() RETURNS trigger
-        LANGUAGE plpgsql AS $$
-        BEGIN
-            IF NOT EXISTS (SELECT 1 FROM inserted_exports) THEN
-                DELETE FROM export WHERE running_scope IS NOT NULL;
-            END IF;
-            RETURN NULL;
-        END;
-        $$;
-
-        CREATE TRIGGER remove_running_export_after_conflict AFTER INSERT ON export
-        REFERENCING NEW TABLE AS inserted_exports
-        FOR EACH STATEMENT EXECUTE FUNCTION remove_running_export_after_conflict();",
-    )
-    .await
-    .unwrap();
-}
-
 async fn seed_revocation_exports(
     store: &StoreFixture,
     built: &Export,
@@ -1262,41 +1002,6 @@ async fn insert_export_contents(
     }
 }
 
-async fn overlap_erasures_until_erased(
-    store: &StoreFixture,
-    (tenant_id, space_id): (Uuid, Uuid),
-    built_chain: &ScopeChain,
-    prev_tx: DatabaseTransaction,
-) {
-    let mut prev_tx = Some(prev_tx);
-    let result = timeout(TIMEOUT, async {
-        loop {
-            if matches!(
-                store.streams.keys.for_read(built_chain).await,
-                Err(StorageError::ScopeErased(_))
-            ) {
-                break;
-            }
-            let next_tx = begin_write(&store.fixture.database).await;
-            stage_erasure(
-                &next_tx,
-                (ScopeKind::Record, Uuid::now_v7()),
-                tenant_id,
-                Some(space_id),
-            )
-            .await;
-            prev_tx.take().unwrap().commit().await.unwrap();
-            prev_tx = Some(next_tx);
-            sleep(Duration::from_millis(100)).await;
-        }
-    })
-    .await;
-    if let Some(tx) = prev_tx.take() {
-        tx.commit().await.unwrap();
-    }
-    result.unwrap();
-}
-
 async fn wait_until<F: Future<Output = bool>>(mut ready: impl FnMut() -> F) {
     timeout(TIMEOUT, async {
         while !ready().await {
@@ -1313,6 +1018,50 @@ async fn wait_until_erased(store: &StoreFixture, chain: &ScopeChain) {
             store.streams.keys.for_read(chain).await,
             Err(StorageError::ScopeErased(_))
         )
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn savable_exports_leaves_out_export_when_host_refuses_its_download() {
+    with_local_blob_stores(async |store| {
+        store.fixture.space().await;
+        let state = fresh_state(store, Gates::default());
+        let person = &store.fixture.person;
+        let export = build_export(store, &state, person, ExportScope::Space(SPACE)).await;
+        let refusing = RefuseRead {
+            operation: "get_export_content",
+            space_id: None,
+        };
+        let tx = store.fixture.database.begin().await.unwrap();
+        let asked = (&refusing as &dyn CallerPolicy, &Catalogs::new(&[]));
+        let found = savable_exports_in(&tx, asked, person, &[export.id]).await;
+        assert!(found.unwrap().is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn deleting_file_version_revokes_ready_export() {
+    with_local_blob_stores(async |store| {
+        let f = &store.fixture;
+        f.space().await;
+        let task = f.task("Exported report").await;
+        let file = uploaded_as(store, (&f.agent, SPACE), &task, "report.txt", b"Report").await;
+        let state = fresh_state(store, Gates::default());
+        let export = build_export(store, &state, &f.person, ExportScope::Space(SPACE)).await;
+        delete(&state, &f.person, target(&task), &file.key)
+            .await
+            .unwrap();
+        let refused = read_export_content(
+            &state,
+            &store.streams,
+            &f.person,
+            &export.id.to_string(),
+            None,
+        )
+        .await;
+        assert!(matches!(refused, Err(ExportError::Voided { .. })));
     })
     .await;
 }

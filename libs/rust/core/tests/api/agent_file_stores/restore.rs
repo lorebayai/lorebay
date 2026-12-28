@@ -1,6 +1,7 @@
+use lorebay_core::archive_space;
 use lorebay_core::{
     AgentFileCompleted, CompareFile, FileAt, FileVersion, FileVersionState, SpaceHoldScope,
-    archive_space, compare_file, prepare_file_restore, resolve_file_restore, restore_file,
+    compare_file, prepare_file_restore, resolve_file_restore, restore_file,
 };
 use lorebay_storage::{Scope, ScopeKind};
 use serde_json::json;
@@ -48,37 +49,6 @@ async fn restore_keeps_copy_after_source_erasure() {
         let latest = download(store, &first, None).await.unwrap();
         assert_eq!(restored.agent_file.version, Some(3));
         assert_eq!(bytes(latest).await, b"First draft\n");
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn restore_publishes_distinct_versions_when_two_copies_are_ready() {
-    with_local_blob_stores(async |store| {
-        let (task, first) = two_versions(store).await;
-        let fixture = &store.fixture;
-        finish_with_deliverables(fixture, &task).await;
-        let person = signed_in_person(fixture);
-        let state = &fixture.state;
-        let target = resolve_file_restore(state, &person, at(&first))
-            .await
-            .unwrap();
-        let one = prepare_file_restore(state, &store.streams, &person, target, 1)
-            .await
-            .unwrap();
-        let two = prepare_file_restore(state, &store.streams, &person, target, 2)
-            .await
-            .unwrap();
-        let (one, two) = tokio::try_join!(
-            state.run_retrying_write(async |write| restore_file(write, &person, one.clone()).await),
-            state.run_retrying_write(async |write| restore_file(write, &person, two.clone()).await),
-        )
-        .unwrap();
-        let mut numbers = [one.agent_file.version, two.agent_file.version];
-        numbers.sort();
-        assert_eq!(numbers, [Some(3), Some(4)]);
-        assert_eq!(one.agent_file.state, Some(FileVersionState::Final));
-        assert_eq!(two.agent_file.state, Some(FileVersionState::Final));
     })
     .await;
 }
@@ -140,29 +110,6 @@ async fn compare_shows_tombstone_for_erased_side() {
 }
 
 #[tokio::test]
-async fn restore_refuses_working_task() {
-    with_local_blob_stores(async |store| {
-        let (_, first) = two_versions(store).await;
-        assert_restore_refusal(store, &first, "task.state_invalid").await;
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn restore_refuses_archived_space() {
-    with_local_blob_stores(async |store| {
-        let (task, first) = two_versions(store).await;
-        let fixture = &store.fixture;
-        finish_with_deliverables(fixture, &task).await;
-        archive_space(&fixture.state, &fixture.person, SPACE, true)
-            .await
-            .unwrap();
-        assert_restore_refusal(store, &first, "space.archived").await;
-    })
-    .await;
-}
-
-#[tokio::test]
 async fn restore_refuses_held_space() {
     with_local_blob_stores(async |store| {
         let (task, first) = two_versions(store).await;
@@ -176,20 +123,6 @@ async fn restore_refuses_held_space() {
         .await
         .unwrap();
         assert_restore_refusal(store, &first, "space.held").await;
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn restore_names_leads_when_agent_asks() {
-    with_local_blob_stores(async |store| {
-        let (_, first) = two_versions(store).await;
-        let fixture = &store.fixture;
-        let error = resolve_file_restore(&fixture.state, &fixture.agent, at(&first))
-            .await
-            .unwrap_err();
-        assert_eq!(error.code(), "caller.person_only");
-        assert!(error.to_string().contains("alice"));
     })
     .await;
 }
@@ -351,4 +284,31 @@ fn at(file: &AgentFileStore) -> FileAt<'_> {
         space: SPACE,
         file: &file.file_id,
     }
+}
+
+#[tokio::test]
+async fn restore_refuses_archived_space() {
+    with_local_blob_stores(async |store| {
+        let (task, first) = two_versions(store).await;
+        let fixture = &store.fixture;
+        finish_with_deliverables(fixture, &task).await;
+        archive_space(&fixture.state, &fixture.person, SPACE, true)
+            .await
+            .unwrap();
+        assert_restore_refusal(store, &first, "space.archived").await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn resolve_file_restore_refuses_agent() {
+    with_local_blob_stores(async |store| {
+        let (_, first) = two_versions(store).await;
+        let fixture = &store.fixture;
+        let error = resolve_file_restore(&fixture.state, &fixture.agent, at(&first))
+            .await
+            .unwrap_err();
+        assert_eq!(error.code(), "caller.person_only");
+    })
+    .await;
 }

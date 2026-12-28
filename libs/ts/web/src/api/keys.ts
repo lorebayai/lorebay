@@ -30,7 +30,7 @@ export const getLink = {
     v: z.union([z.number().int().positive(), fileVersionSelector]).optional(),
     r: z.number().int().positive().optional(),
     compare: z.string().optional(),
-    expect: z.enum(["r", "g", "t", "k", "f", "s", "c"]).optional(),
+    expect: z.enum(["r", "g", "t", "k", "f", "s", "c", "u"]).optional(),
     offer_join: z.boolean().optional(),
   }),
   answer: z.discriminatedUnion("kind", [

@@ -1,7 +1,9 @@
 "use client";
 
-import { useFormats } from "../../../format";
+import { useFormats, type Formats } from "../../../format";
 import { useTranslations } from "#translator";
+import type { MouseEvent } from "react";
+import type { NumberFormatOptions } from "use-intl/core";
 import type { Translate } from "../../../../messages";
 import {
   mergeProps,
@@ -41,22 +43,45 @@ export type SpendReport =
       amount: number;
       /** A total through the report time, including earlier days. */
       amountPeriod?: "cumulative";
+      /** Unit label; omitted or USD means US dollars. */
+      unit?: string;
       age: string;
-      basis?: "metered" | "estimated";
+      basis?: "metered" | "estimated" | "subscription_share" | "mixed";
+      /** Name of the goal behind the latest report, not necessarily the whole total. */
+      goal?: string;
     }
   | { kind: "subscription" }
-  | { kind: "stopped"; lastReported: string; age: string };
+  | { kind: "stopped"; lastReported: string; age: string; unit?: string };
 
 export type SpendFigureProps = Omit<PartProps<"div">, "children"> & {
   agent: SpendFigureAgent;
   report: SpendReport;
   variant?: "row" | "stat";
-  /** Daily USD amounts, oldest first, with the current day last. */
+  /** Daily amounts in the report's unit, oldest first, with the current day last. */
   days?: readonly BarSeriesPoint[];
   showInfo?: boolean;
+  /** Show "Last reported {date}" instead of "Reports stopped {age} ago" on rows. */
+  showLastReported?: boolean;
   agentHref?: string;
+  onAgentClick?: (event: MouseEvent<HTMLAnchorElement>) => void;
   onHowToStop?: () => void;
 };
+
+export function formatSpendAmount(
+  t: Translate,
+  format: Formats,
+  amount: number,
+  unit?: string,
+  options?: NumberFormatOptions,
+) {
+  if (!unit || unit.toLowerCase() === "usd") {
+    return format.money(amount, options);
+  }
+  return t("ui.agentWidgets.spendFigure.unitAmount", {
+    amount: format.number(amount, { maximumFractionDigits: 6, ...options }),
+    unit: `\u2068${unit}\u2069`,
+  });
+}
 
 import { cumulativeSpendLabel } from "./cumulative-label";
 
@@ -70,10 +95,16 @@ function reportingExplanation(
   const tool = vendor || harness;
   const agent = `\u2068${name}\u2069`;
   if (report.kind === "stopped") {
-    return t("ui.agentWidgets.spendFigure.lastReportedOn", {
-      agent,
-      date: report.lastReported,
-    });
+    return report.unit
+      ? t("ui.agentWidgets.spendFigure.lastReportedUnitOn", {
+          agent,
+          unit: `\u2068${report.unit}\u2069`,
+          date: report.lastReported,
+        })
+      : t("ui.agentWidgets.spendFigure.lastReportedOn", {
+          agent,
+          date: report.lastReported,
+        });
   }
   if (report.kind === "subscription") {
     return t("ui.agentWidgets.spendFigure.noDailySpend", {
@@ -89,6 +120,17 @@ function reportingExplanation(
         ? `\u2068${tool}\u2069`
         : t("ui.agentWidgets.spendFigure.itsTool"),
     });
+  }
+  if (report.basis === "subscription_share") {
+    return t("ui.agentWidgets.spendFigure.usageShare", {
+      agent,
+      tool: tool
+        ? `\u2068${tool}\u2069`
+        : t("ui.agentWidgets.spendFigure.itsTool"),
+    });
+  }
+  if (report.basis === "mixed") {
+    return t("ui.agentWidgets.spendFigure.mixed", { agent });
   }
   return t("ui.agentWidgets.spendFigure.metered", {
     agent,
@@ -154,6 +196,14 @@ function SpendInfo({
         <PopoverDescription>
           {reportingExplanation(t, agent, report)}
         </PopoverDescription>
+        {report.kind === "reported" && report.goal && (
+          <p>
+            {t.rich("ui.agentWidgets.spendFigure.latestGoal", {
+              goal: report.goal,
+              v: (chunks) => <bdi>{chunks}</bdi>,
+            })}
+          </p>
+        )}
         <p>{t("ui.agentWidgets.spendFigure.eachAgentsOwnToolEnforces")}</p>
         {onHowToStop && (
           <PopoverClose className={styles.action} onClick={onHowToStop}>
@@ -168,23 +218,40 @@ function SpendInfo({
 function ReportsStopped({
   name,
   age,
+  lastReported,
+  unit,
   href,
+  onAgentClick,
 }: {
   name: string;
   age: string;
+  lastReported?: string;
+  unit?: string;
   href?: string;
+  onAgentClick?: (event: MouseEvent<HTMLAnchorElement>) => void;
 }) {
   const t = useTranslations();
   return (
     <p className={styles.stopped}>
       <span className={styles.stoppedAge}>
         <Icon className={styles.clock} icon={Clock} />
-        <span>{t("ui.agentWidgets.spendFigure.stopped", { age })}</span>
+        <span>
+          {lastReported
+            ? unit
+              ? t("ui.agentWidgets.spendFigure.lastReportedUnit", {
+                  date: lastReported,
+                  unit: `\u2068${unit}\u2069`,
+                })
+              : t("ui.agentWidgets.spendFigure.lastReported", {
+                  date: lastReported,
+                })
+            : t("ui.agentWidgets.spendFigure.stopped", { age })}
+        </span>
       </span>
       {href && (
         <>
           <span aria-hidden="true">·</span>
-          <Link href={href} className={styles.openAgent}>
+          <Link href={href} className={styles.openAgent} onClick={onAgentClick}>
             <AgentActionLabel intent="open" name={name} />
           </Link>
         </>
@@ -199,7 +266,9 @@ export function SpendFigure({
   variant = "row",
   days,
   showInfo = true,
+  showLastReported = false,
   agentHref,
+  onAgentClick,
   onHowToStop,
   className,
   render,
@@ -210,7 +279,10 @@ export function SpendFigure({
   const { name, vendor, harness, letter, tone, provenance } = agent;
   const harnessName = harness ?? vendor;
   const stat = variant === "stat";
-  const amount = report.kind === "reported" ? format.money(report.amount) : "";
+  const unit = report.kind === "reported" ? report.unit : undefined;
+  const formatAmount = (value: number) =>
+    formatSpendAmount(t, format, value, unit);
+  const amount = report.kind === "reported" ? formatAmount(report.amount) : "";
   const cumulative =
     report.kind === "reported" && report.amountPeriod === "cumulative";
   const bars =
@@ -220,6 +292,7 @@ export function SpendFigure({
           name: `\u2068${name}\u2069`,
           count: days.length,
         })}
+        unit={formatAmount}
         points={days.map((point, index) =>
           index === days.length - 1
             ? { ...point, incomplete: point.incomplete ?? true }
@@ -229,6 +302,16 @@ export function SpendFigure({
         size={stat ? "widget" : "word"}
       />
     ) : null;
+  const mark = (
+    <AgentMark
+      className={styles.mark}
+      name={name}
+      letter={letter}
+      tone={tone}
+      muted={report.kind === "stopped"}
+      nested={Boolean(agentHref)}
+    />
+  );
   const info = showInfo && (
     <SpendInfo agent={agent} report={report} onHowToStop={onHowToStop} />
   );
@@ -297,13 +380,17 @@ export function SpendFigure({
           <div className={styles.rowContent}>
             <div className={styles.identity}>
               <div className={styles.byline}>
-                <AgentMark
-                  className={styles.mark}
-                  name={name}
-                  letter={letter}
-                  tone={tone}
-                  muted={report.kind === "stopped"}
-                />
+                {agentHref ? (
+                  <Link
+                    href={agentHref}
+                    className={styles.agentLink}
+                    onClick={onAgentClick}
+                  >
+                    {mark}
+                  </Link>
+                ) : (
+                  mark
+                )}
                 {(harnessName !== undefined || provenance !== undefined) && (
                   <HarnessLogo
                     harness={harnessName}
@@ -314,7 +401,16 @@ export function SpendFigure({
                 )}
               </div>
               {report.kind === "stopped" && (
-                <ReportsStopped name={name} age={report.age} href={agentHref} />
+                <ReportsStopped
+                  name={name}
+                  age={report.age}
+                  lastReported={
+                    showLastReported ? report.lastReported : undefined
+                  }
+                  unit={report.unit}
+                  href={agentHref}
+                  onAgentClick={onAgentClick}
+                />
               )}
             </div>
             {(bars || report.kind !== "stopped" || info) && (

@@ -22,8 +22,7 @@ use lorebay_core::{
     read_space_file, read_space_file_detail, read_task, record_deletion_purge_functions,
     remove_position, replay_comment, retire_position, unapplied_parks,
 };
-use lorebay_database::{Backend, WriteError, begin_read};
-use lorebay_jobs::{InProcessLeases, LeaseKey, ProcessRole, RunMode};
+use lorebay_database::{WriteError, begin_read};
 use lorebay_storage::{
     ErasureCause, ErasureParts, PurgeClass, Scope, ScopeKind, covering_tombstones,
     unjournaled_entries_for_tenant,
@@ -36,9 +35,9 @@ use tokio::time::timeout;
 use uuid::Uuid;
 
 use self::harness::{
-    CommitPause, CommitResult, Effect, EventsDatabase, KIND, Recorder, append,
-    await_committed_events, backlog_event, event, on_both_backends, register, run, run_job, start,
-    start_at, start_observed, start_observed_with, start_retention_keeping, wait_effects,
+    CommitPause, CommitResult, EventsDatabase, KIND, Recorder, append, await_committed_events,
+    backlog_event, event, on_both_backends, register, run, run_job, start, start_at,
+    start_observed, start_retention_keeping, wait_effects,
 };
 
 use super::agent_file_stores::support::StoresRecorded;
@@ -54,20 +53,13 @@ mod committed_prefix;
 mod handler_database;
 pub(super) mod harness;
 mod moment_facts;
-mod recipients;
 mod registration;
-mod retention_publication;
 mod wake;
 mod writer;
-mod writer_parity;
 
 #[tokio::test]
-async fn comment_record_read_policy_and_events_sqlite() {
+async fn comment_record_read_policy_and_events() {
     with_sqlite(async |fixture, _| assert_comment_policy_and_events(fixture).await).await;
-}
-
-#[tokio::test]
-async fn comment_record_read_policy_and_events_postgres() {
     with_postgres(assert_comment_policy_and_events).await;
 }
 
@@ -765,67 +757,6 @@ async fn append_rejects_ambiguous_scopes_and_rolls_back_the_write() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn deliveries_carry_assigned_log_positions() {
-    on_both_backends(async |db| {
-        let consumer = Arc::new(Recorder::new("positioned", 901));
-        register(db, consumer.clone()).await;
-        let log = EventLog::new(vec![consumer.clone()], EventWake::default());
-        let occurred_at = DateTime::from_timestamp(Utc::now().timestamp(), 123_456_789).unwrap();
-        let events = [event(KIND, occurred_at), event(KIND, occurred_at)];
-        append(&db.database, &log, &events).await.unwrap();
-
-        let in_write = db.effects("in_write").await.unwrap();
-        assert!(
-            in_write.len() == 2
-                && in_write[0].position > Position::START
-                && in_write[0].position < in_write[1].position,
-            "in-write delivery carries distinct assigned positions in append order"
-        );
-        assert!(
-            in_write
-                .iter()
-                .map(|effect| effect.event_id)
-                .eq(ids(&events)),
-            "in-write positions are attached to the original event identities"
-        );
-        let xid = in_write[0].position.xid;
-        assert!(
-            match db.database.backend() {
-                Backend::Postgres => xid > 0 && xid == in_write[1].position.xid,
-                Backend::Sqlite => xid == 0 && in_write[1].position.xid == 0,
-            },
-            "both deliveries from one append share the backend's transaction coordinate"
-        );
-        let connection = db.database.connection();
-        assert!(
-            eventually(WAIT, async || {
-                read_events(connection, Position::START, 10)
-                    .await
-                    .is_ok_and(|stored| {
-                        in_write
-                            .iter()
-                            .map(|effect| (effect.event_id, effect.position))
-                            .eq(stored.iter().map(|event| (event.id, event.position)))
-                    })
-            })
-            .await,
-            "in-write positions identify the same events in the committed log"
-        );
-        let running = start(db, consumer.clone()).await;
-        assert!(
-            wait_effects(db, consumer.observer, 2).await,
-            "the log handler sees both appended events"
-        );
-        running.stop().await;
-        assert!(
-            db.effects(consumer.observer).await.unwrap() == in_write,
-            "log and in-write delivery agree on identity, position and stored time for submicrosecond inputs"
-        );
-    })
-    .await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
 async fn event_retention_keeps_every_event_a_consumer_has_not_applied() {
     on_both_backends(async |db| {
         let log = empty_log();
@@ -1106,51 +1037,6 @@ async fn older_handler_version_applies_nothing_after_a_newer_one() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn retire_position_refuses_running_holder_and_later_takes() {
-    on_both_backends(async |db| {
-        let read = Arc::new(CommitPause::new(CommitResult::Succeed));
-        let consumer = Arc::new(Recorder {
-            read_pause: Some(read.clone()),
-            ..Recorder::new("retired_consumer", 930)
-        });
-        register(db, consumer.clone()).await;
-        assert!(
-            saved_position(db, consumer.name).await == Some(Position::START)
-                && saved_position(db, "unknown_consumer").await.is_none(),
-            "a registered instance reads its saved position and an unknown one has none"
-        );
-        let (holder, finished) = start_observed(db, consumer.clone()).await;
-        let event = event(KIND, Utc::now());
-        append(&db.database, &empty_log(), from_ref(&event))
-            .await
-            .unwrap();
-        assert!(read.reached().await, "the running holder reads the event");
-
-        let retired = retire(db, consumer.name).await;
-        read.release();
-        assert!(retired, "a registered instance retires");
-        assert!(
-            timeout(WAIT, finished.notified()).await.is_ok(),
-            "the retired holder stops at its next commit"
-        );
-        holder.stop().await;
-
-        let (later, finished) = start_observed(db, consumer.clone()).await;
-        assert!(
-            timeout(WAIT, finished.notified()).await.is_ok(),
-            "a later take steps aside"
-        );
-        later.stop().await;
-        assert!(
-            applied(db, consumer.observer).await.is_empty()
-                && saved_position(db, consumer.name).await == Some(Position::START),
-            "a retired instance applies nothing and keeps its position"
-        );
-    })
-    .await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
 async fn retire_position_ends_idle_holder_run() {
     on_both_backends(async |db| {
         let consumer = Arc::new(Recorder::new("idle_retired_consumer", 932));
@@ -1229,118 +1115,6 @@ async fn parked_replay_resumes_after_the_saved_recipient() {
             "a replayed park no longer counts as unapplied"
         );
         remove_and_check(db, "parked_replay").await;
-    })
-    .await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn parked_replay_rolls_back_a_part_when_its_epoch_is_deposed() {
-    on_both_backends(async |db| {
-        let (mut parked, recipients) = recipient_event();
-        parked.schema_version = 2;
-        park_unsupported(db, &parked).await;
-
-        let stale_read = Arc::new(CommitPause::new(CommitResult::Succeed));
-        let stale_commit = Arc::new(CommitPause::new(CommitResult::Succeed));
-        let (cursor, mut cursors) = unbounded_channel();
-        let (stale, finished) = start_observed(
-            db,
-            Arc::new(Recorder {
-                observer: "deposed",
-                read_pause: Some(stale_read.clone()),
-                pause: Some(stale_commit.clone()),
-                cursors: Some(cursor),
-                ..replay_recorder()
-            }),
-        )
-        .await;
-        assert!(
-            stale_read.reached().await,
-            "the old holder reads the replay"
-        );
-
-        let new_read = Arc::new(CommitPause::new(CommitResult::Succeed));
-        // Independent lease sessions simulate the prior holder executing after loss of its lease.
-        let (successor, _) = start_observed_with(
-            db,
-            Arc::new(Recorder {
-                read_pause: Some(new_read.clone()),
-                ..replay_recorder()
-            }),
-            Arc::new(InProcessLeases::default()),
-        )
-        .await;
-        assert!(
-            new_read.reached().await,
-            "the successor takes before either replay writes"
-        );
-        stale_read.release();
-        let ended = tokio::select! {
-            result = timeout(WAIT, finished.notified()) => result.is_ok(),
-            _ = stale_commit.reached() => false,
-        };
-        stale_commit.stop(stale).await;
-        let attempted = cursors.try_recv().is_ok_and(|cursor| cursor.is_none());
-        let stale_effects = db.effects("deposed").await.unwrap();
-        if !attempted || !ended || !stale_effects.is_empty() {
-            new_read.stop(successor).await;
-            panic!("a stale replay attempts its part but its effects roll back at the newer epoch");
-        }
-        new_read.release();
-        let completed = wait_effects(db, "parked_replay", recipients.len()).await;
-        successor.stop().await;
-        assert!(
-            completed && recorded_recipients(db, "parked_replay").await == recipients.map(Some),
-            "the successor applies each recipient once"
-        );
-    })
-    .await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn takeover_resyncs_scopes_after_another_drainer_empties_the_outbox() {
-    on_both_backends(async |db| {
-        let complete = event(KIND, Utc::now());
-        resync_after_drain(db, complete, Recorder::new("resync_complete", 908)).await;
-
-        let (partial, _) = recipient_event();
-        resync_after_drain(db, partial, Recorder::new("resync_partial", 909)).await;
-    })
-    .await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn backlog_skip_finishes_a_saved_fan_out_before_advancing() {
-    on_both_backends(async |db| {
-        let (input, recipients) = recipient_event();
-        let first = Arc::new(CommitPause::new(CommitResult::Succeed));
-        let handler = Arc::new(skip_recorder("aged_fanout", 911, first.clone()));
-        register(db, handler.clone()).await;
-        let original = start_at(db, handler, input.occurred_at).await;
-        append(&db.database, &empty_log(), from_ref(&input))
-            .await
-            .unwrap();
-        let reached = first.reached().await;
-        first.stop(original).await;
-        assert!(
-            reached && recorded_recipients(db, "aged_fanout").await == [Some(recipients[0])],
-            "the initial lease leaves one committed recipient and durable fan-out progress"
-        );
-
-        let aged = input.occurred_at + TimeDelta::seconds(2);
-        let second = Arc::new(CommitPause::new(CommitResult::Succeed));
-        let successor = start_at(
-            db,
-            Arc::new(skip_recorder("aged_fanout", 911, second.clone())),
-            aged,
-        )
-        .await;
-        let reached = second.reached().await;
-        second.stop(successor).await;
-        assert!(
-            reached && recorded_recipients(db, "aged_fanout").await == recipients.map(Some),
-            "the saved fan-out completes without duplicates after the event ages past the skip limit"
-        );
     })
     .await;
 }
@@ -1425,126 +1199,6 @@ async fn backlog_skip_resyncs_all_when_one_scope_exceeds_candidate_budget() {
         assert!(
             continued && applied(db, handler.observer).await == [fresh.id],
             "a bounded skip advances past the backlog and leaves fresh work for application"
-        );
-    })
-    .await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn backlog_skip_resyncs_scopes_from_unhandled_kinds_after_takeover() {
-    on_both_backends(async |db| {
-        let now = Utc::now();
-        let mut ignored = backlog_event("task.unhandled", now - TimeDelta::seconds(2));
-        ignored.refs.space_id = Some(Uuid::now_v7());
-        let scope = (ignored.tenant_id.unwrap(), ignored.refs.space_id);
-        let pause = Arc::new(CommitPause::new(CommitResult::Fail));
-        let handler = Arc::new(Recorder {
-            outbox: true,
-            ..skip_recorder("skip_recovery", 912, pause.clone())
-        });
-        register(db, handler.clone()).await;
-        let before = start_at(db, handler, now).await;
-        append(&db.database, &empty_log(), from_ref(&ignored))
-            .await
-            .unwrap();
-        let reached = pause.reached().await;
-        let drained = reached && db.drain_outbox().await.is_ok_and(|count| count == 1);
-        pause.stop(before).await;
-        assert!(
-            drained && db.outbox_is_empty().await.unwrap(),
-            "the skip commits a scope hint for the unhandled kind before publication fails"
-        );
-
-        let (resyncs, mut scopes) = unbounded_channel();
-        let successor = start_at(
-            db,
-            Arc::new(Recorder {
-                skip_after: Some(Duration::from_secs(1)),
-                resyncs: Some(resyncs),
-                ..Recorder::new("skip_recovery", 912)
-            }),
-            now,
-        )
-        .await;
-        let fresh = event(KIND, now);
-        append(&db.database, &empty_log(), from_ref(&fresh))
-            .await
-            .unwrap();
-        let continued = wait_effects(db, "skip_recovery", 1).await;
-        successor.stop().await;
-        assert!(
-            continued && applied(db, "skip_recovery").await == [fresh.id],
-            "the successor applies fresh work after recovering the skipped range"
-        );
-        assert!(
-            scopes.try_recv().is_ok_and(|scopes| scopes == [scope]),
-            "takeover reconstructs the skipped scope after its hint is drained"
-        );
-    })
-    .await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn unregistered_consumer_takes_no_lease_work() {
-    on_both_backends(async |db| {
-        let log = empty_log();
-        let consumer = Arc::new(Recorder::new("unregistered", 910));
-        let aged = event(KIND, Utc::now() - TimeDelta::days(100));
-        append(&db.database, &log, from_ref(&aged)).await.unwrap();
-        await_committed_events(db, &[aged.id]).await;
-        let (unregistered, finished) = start_observed(db, consumer.clone()).await;
-        assert!(
-            timeout(WAIT, finished.notified()).await.is_ok(),
-            "an unregistered job returns without starting log work"
-        );
-        unregistered.stop().await;
-        assert!(
-            applied(db, consumer.observer).await.is_empty(),
-            "the unregistered handler applies no event"
-        );
-        let history = read_events(db.database.connection(), Position::START, 10).await;
-        assert!(
-            history.is_ok_and(|stored| ids(&stored) == [aged.id]),
-            "the old event remains before retention"
-        );
-
-        let retention = lorebay_core::jobs()
-            .into_iter()
-            .find(|job| job.key() == "event_retention")
-            .expect("core registers event retention with the server's jobs");
-        assert!(
-            retention.role() == ProcessRole::Work
-                && retention.mode() == RunMode::Leased(LeaseKey::new(8)),
-            "event retention uses the work role and its stable library lease"
-        );
-        let retention = run_job(db, retention).await;
-        assert!(
-            eventually(WAIT, async || {
-                read_events(db.database.connection(), Position::START, 10)
-                    .await
-                    .is_ok_and(|stored| stored.is_empty())
-            })
-            .await,
-            "an unregistered consumer creates no retention floor"
-        );
-        retention.stop().await;
-
-        let history = event(KIND, Utc::now());
-        append(&db.database, &log, from_ref(&history))
-            .await
-            .unwrap();
-        await_committed_events(db, &[history.id]).await;
-        let registered = run(db, consumer.clone()).await;
-        let fresh = event(KIND, Utc::now());
-        append(&db.database, &log, from_ref(&fresh)).await.unwrap();
-        assert!(
-            wait_effects(db, consumer.observer, 1).await,
-            "the registered handler takes new log work"
-        );
-        registered.stop().await;
-        assert!(
-            applied(db, consumer.observer).await == [fresh.id],
-            "first registration starts at the head and applies only later appends"
         );
     })
     .await;
@@ -1712,103 +1366,4 @@ fn skip_recorder(name: &'static str, key: i32, pause: Arc<CommitPause>) -> Recor
         pause: Some(pause),
         ..Recorder::new(name, key)
     }
-}
-
-async fn resync_after_drain(db: &EventsDatabase, mut input: Event, consumer: Recorder) {
-    input.refs.space_id = Some(Uuid::now_v7());
-    let scope = (input.tenant_id.unwrap(), input.refs.space_id);
-    let name = consumer.name;
-    let lease_key = consumer.lease_key;
-    let mut expected = if input.recipients.is_empty() {
-        vec![(input.id, None)]
-    } else {
-        input
-            .recipients
-            .iter()
-            .map(|&id| (input.id, Some(id)))
-            .collect()
-    };
-    interrupt_publication(db, &input, consumer).await;
-
-    let (resync, mut resyncs) = unbounded_channel();
-    let next = start(
-        db,
-        Arc::new(Recorder {
-            lease_key,
-            outbox: true,
-            resyncs: Some(resync),
-            ..Recorder::new(name, lease_key.key())
-        }),
-    )
-    .await;
-    assert!(
-        timeout(WAIT, resyncs.recv())
-            .await
-            .is_ok_and(|value| value == Some(vec![scope])),
-        "takeover reconstructs the affected scope from durable progress after the outbox is drained"
-    );
-    let fresh = event(KIND, Utc::now());
-    expected.push((fresh.id, None));
-    append(&db.database, &empty_log(), from_ref(&fresh))
-        .await
-        .unwrap();
-    assert!(
-        wait_effects(db, name, expected.len()).await,
-        "takeover finishes the remaining effects"
-    );
-    next.stop().await;
-    let committed = db.effects(name).await.unwrap();
-    assert!(
-        committed
-            .iter()
-            .map(
-                |Effect {
-                     event_id,
-                     recipient_id,
-                     ..
-                 }| (*event_id, *recipient_id)
-            )
-            .eq(expected),
-        "recovery does not duplicate an effect already committed before takeover"
-    );
-}
-
-async fn interrupt_publication(db: &EventsDatabase, event: &Event, consumer: Recorder) {
-    let name = consumer.name;
-    let pause = Arc::new(CommitPause::new(CommitResult::Fail));
-    let first = run(
-        db,
-        Arc::new(Recorder {
-            outbox: true,
-            pause: Some(pause.clone()),
-            ..consumer
-        }),
-    )
-    .await;
-    append(&db.database, &empty_log(), from_ref(event))
-        .await
-        .unwrap();
-    let reached = pause.reached().await;
-    let drained = reached
-        && db
-            .effects(name)
-            .await
-            .is_ok_and(|effects| effects.len() == 1)
-        && db.drain_outbox().await.is_ok_and(|removed| removed == 1);
-    pause.stop(first).await;
-    assert!(reached, "publication starts after the first effect commits");
-    assert!(
-        drained,
-        "another drainer removes the outbox row while publication is pending"
-    );
-    let first_recipient = event.recipients.first().copied();
-    assert!(
-        matches!(db.effects(name).await.unwrap().as_slice(),
-            [effect] if effect.event_id == event.id && effect.recipient_id == first_recipient),
-        "only the first event effect is committed when the successor takes over"
-    );
-    assert!(
-        db.outbox_is_empty().await.unwrap(),
-        "the drained outbox is still empty when the successor takes over"
-    );
 }

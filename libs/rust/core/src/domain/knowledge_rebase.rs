@@ -9,6 +9,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::key::{KeyKind, format_key};
+use super::knowledge::{check_version, readable_entries};
 use super::knowledge_input::KNOWLEDGE_CONTENT_MAX_CHARACTERS;
 use super::person_request_apply::{keep_channel, told};
 use super::person_request_events::request_event_metadata;
@@ -16,7 +17,7 @@ use super::request_decide::{HoldAction, settle_held_voids};
 use super::stored::{stored_id, stored_time};
 use super::stored_reason::StoredReason;
 use super::time::now_millis;
-use super::{KnowledgeError, PersonRequestError};
+use super::{DisplayNameChange, KnowledgeChanges, KnowledgeError, PersonRequestError};
 use crate::entity::{
     space_knowledge as entry, space_knowledge_proposal as proposal, space_person_request as request,
 };
@@ -29,7 +30,7 @@ use crate::repository::{
     KnowledgeProposalRepository, KnowledgeVersionRepository, PersonRequestRepository,
     RequestHoldRepository,
 };
-use crate::{Caller, RecordRef, Refs, Write, WriteOperation};
+use crate::{Caller, RecordRef, Refs, TextSanitizer, Write, WriteOperation};
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -96,7 +97,7 @@ pub(super) async fn rebase_open_proposals(
     }
     let before = before.clone();
     // Merging long texts takes CPU for longer than an async worker may be held.
-    let (fitting, lost) =
+    let (fitting, stale_holds, lost) =
         spawn_blocking(move || rebase_all(pending, (&before, &after), merge_words))
             .await
             .map_err(anyhow::Error::from)?;
@@ -106,28 +107,35 @@ pub(super) async fn rebase_open_proposals(
             .update(proposal.into_active_model().reset_all())
             .await?;
     }
+    repository.clear_held_edits_for_ids(&stale_holds).await?;
     record_out_of_date(write, caller, operation, entry, &lost).await
 }
 
-/// The proposals the change still lets fit, merged onto it, and those it stops fitting.
+/// The proposals the change still lets fit, merged onto it, those needing held-edit clearing,
+/// and those it newly stops fitting.
 fn rebase_all(
     pending: Vec<proposal::Model>,
     (before, after): (&EntrySnapshot, &EntrySnapshot),
     merge_words: usize,
-) -> (Vec<proposal::Model>, Vec<LostProposal>) {
+) -> (Vec<proposal::Model>, Vec<Uuid>, Vec<LostProposal>) {
     let mut fitting = Vec::new();
+    let mut stale_holds = Vec::new();
     let mut lost = Vec::new();
     for proposal in pending {
         // Only the write that stops a proposal fitting tells its writer.
         let stops_fitting =
             written_against(&proposal, before) && !written_against(&proposal, after);
+        let id = proposal.id;
         let newly_lost = stops_fitting.then(|| LostProposal::from(&proposal));
         match rebased(proposal, (before, after), merge_words) {
             Some(proposal) => fitting.push(proposal),
-            None => lost.extend(newly_lost),
+            None => {
+                stale_holds.push(id);
+                lost.extend(newly_lost);
+            }
         }
     }
-    (fitting, lost)
+    (fitting, stale_holds, lost)
 }
 
 struct LostProposal {
@@ -431,6 +439,65 @@ async fn settle_stale_parent(
     Ok(())
 }
 
+pub(super) async fn check_edit_version(
+    write: &Write<'_>,
+    entry: &entry::Model,
+    version: i64,
+    changes: &KnowledgeChanges,
+) -> Result<(), KnowledgeError> {
+    let (error, current_version) = match check_version(entry, version) {
+        Err(error @ KnowledgeError::VersionChanged { current_version }) => (error, current_version),
+        result => return result,
+    };
+    let Some(caller) = write.caller() else {
+        return Err(error);
+    };
+    let tx = write.transaction();
+    if entry.deleted_at.is_some()
+        || readable_entries(write.state(), tx, Some(caller), vec![entry.clone()])
+            .await?
+            .is_empty()
+    {
+        return Err(error);
+    }
+    let repo = KnowledgeVersionRepository::builder().connection(tx).build();
+    let id = entry.id.to_string();
+    let Some(base) = repo.find_by_number(&id, version).await? else {
+        return Err(error);
+    };
+    let current = repo.by_number(&id, current_version).await?;
+    if (changes.path.is_some() && base.path != current.path)
+        || (changes.display_name != DisplayNameChange::Keep
+            && base.display_name != current.display_name)
+        || (changes.summary.is_some() && base.summary != current.summary)
+        || (changes.rule.is_some() && base.rule != current.rule)
+    {
+        return Err(error);
+    }
+    let (Some(base), Some(current)) = (base.content, current.content) else {
+        return Err(error);
+    };
+    let merge_words = write.state().settings().core.spaces.merge_words;
+    let merged = match changes.content {
+        Some(ref draft) if base != current => {
+            merge_body_passages(&base, &current, draft, merge_words)
+        }
+        Some(ref draft) => Some(draft.clone()),
+        None => Some(current),
+    };
+    let Some(merged) =
+        merged.filter(|text| text.chars().count() <= KNOWLEDGE_CONTENT_MAX_CHARACTERS)
+    else {
+        return Err(error);
+    };
+    let mut cleaned = merged.clone();
+    TextSanitizer::new().clean(&mut cleaned, &entry.path);
+    if cleaned != merged {
+        return Err(error);
+    }
+    Err(KnowledgeError::MergeAvailable(current_version, merged))
+}
+
 fn merge_body_passages(
     base: &str,
     current: &str,
@@ -595,6 +662,8 @@ pub(super) fn rebased(
     proposal.base_version = after.version;
     proposal.base_path = Some(after.path.clone());
     proposal.base_display_name = after.display_name.clone();
+    proposal.held_edit = None;
+    proposal.held_edit_by = None;
     Some(proposal)
 }
 

@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use lorebay_core::AgentFileError;
-use lorebay_http::payload_too_large;
+use lorebay_http::{IDEMPOTENCY_IN_PROGRESS, IdempotencyError, payload_too_large};
 use lorebay_messages::{Message, Value, message};
 use lorebay_problem::{ErrorCode, PreviewItem, Problem, ProblemMembers};
 use lorebay_storage::StorageError;
@@ -93,6 +93,14 @@ fn file_problem(error: AgentFileError) -> ApiProblem {
             return payload_too_large(*limit as usize).into();
         }
         AgentFileError::NotFound | AgentFileError::NotUploaded => return ApiProblem::not_found(),
+        AgentFileError::InProgress => {
+            return Problem::builder()
+                .code(IDEMPOTENCY_IN_PROGRESS)
+                .detail(IdempotencyError::InProgress.message())
+                .retry_after(Some(Duration::from_secs(1)))
+                .build()
+                .into();
+        }
         _ => return ApiProblem::internal(&error),
     };
     ApiProblem::new(

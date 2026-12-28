@@ -11,6 +11,7 @@ import {
   refusalText,
   type ActionResult,
 } from "../../shell/action-result";
+import { oauthToolLabel } from "../../shell/oauth-tool-words";
 import {
   DisconnectBlocked,
   type DisconnectSelection,
@@ -518,7 +519,7 @@ export function useAgentDisconnect({
     }) => {
       if (busy.current) return;
       busy.current = true;
-      const toolName = target.signIn.tool.name;
+      const toolName = oauthToolLabel(target.signIn.tool, t);
       const previewFailed = t(
         "web.agentPages.disconnect.previewDisconnectFailed",
         {

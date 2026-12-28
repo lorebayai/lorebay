@@ -326,10 +326,12 @@ A call that gets no answer, a server error (`server.internal` or
 `server.timeout`) or an unauthorized answer (`401`) counts as the server being
 unreachable; a refusal with any other code does not.
 
-Give each write a new `idempotency_key`. When a write gets no answer or a
-server error, repeat it once with the same key and arguments before you count
-the server as unreachable. On `idempotency.in_progress`, wait a moment and
-send the same call again. Never use a key for another write.
+Give each write a new `idempotency_key`. When a read or a write gets no answer
+or a server error, repeat it once, a write with the same key and arguments,
+before you count the server as unreachable. On `server.timeout`, wait the
+`Retry-After` time, or one second if you see none, before you repeat the call.
+On `idempotency.in_progress`, wait a moment and send the same call again.
+Never use a key for another write.
 
 ## When pursuing a goal
 
@@ -454,6 +456,8 @@ follow practice 13.
   `change_task`. `done` means you report the work done, not that it is accepted.
   For work for a goal or for someone other than your person, name a reviewer
   outside your party, or ask for review without naming one.
+  A result after a return automatically goes to the person who requested changes
+  if they can still review. Otherwise it follows the usual review routing.
   To ask for review, pass `review` or `reviewer` on `finish_task`, or call
   `review_task` after ending `done` (leaving `reviewer` out rotates among
   outside space leads); only the task's agent or sponsor may ask,
