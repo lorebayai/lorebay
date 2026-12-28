@@ -198,8 +198,18 @@
   color: var(--color-on-surface);
 }
 
-.actions[data-change] {
+.changeActions {
   margin-block-start: var(--space-sm);
+}
+
+.changePanel.changePanel {
+  max-inline-size: none;
+  padding-inline: 0;
+}
+
+/* Struck and underlined text says which side is which without a key. */
+.changePanel header:has(> [data-variant="legend"]) {
+  display: none;
 }
 
 .editor[data-size="compact"] {
@@ -319,10 +329,6 @@
   font: var(--type-body-sm);
 }
 
-:global([data-request-phone-pane]) .actions[data-change] {
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
-}
-
 :global([data-request-phone-pane]) .editor {
   inline-size: 100%;
 }
@@ -365,6 +371,7 @@
   )
   > * {
   inline-size: 100%;
+  min-block-size: var(--space-2xl);
 }
 
 @container decision-row (width < 30rem) {
@@ -374,6 +381,7 @@
 
   .fill:not([data-compact], [data-measuring]) > * {
     inline-size: 100%;
+    min-block-size: var(--space-2xl);
   }
 }
 

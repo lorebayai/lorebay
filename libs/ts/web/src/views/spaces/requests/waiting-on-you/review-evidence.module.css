@@ -91,6 +91,11 @@
   overflow: clip;
 }
 
+.proposal > .panel:has(.sheetBody) {
+  margin-inline: calc(-1 * var(--sheet-pad, var(--space-2xs)));
+  padding-inline: var(--sheet-pad, var(--space-2xs));
+}
+
 /* A box (not a shadow) hides text in the pane's padding so hit tests see it. */
 .proposal [data-sticky] {
   position: sticky;
@@ -127,8 +132,22 @@
   scroll-margin-block-end: var(--held-actions, 5rem);
 }
 
-.proposal:has([data-sticky][data-stacked]) {
+.proposal:has([data-sticky] [data-stacked]),
+.proposal:has(
+  [data-sticky]
+    [data-ends-as-dialog]
+    > :is(button, a)
+    ~ :is(button, a)
+    ~ :is(button, a)
+) {
   --held-actions: 9rem;
+}
+
+@container review (width < 30rem) {
+  .proposal:has([data-sticky])
+    :is(a, button, summary, [tabindex]):not([data-sticky] *) {
+    --held-actions: 9rem;
+  }
 }
 
 .body {
