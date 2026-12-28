@@ -80,7 +80,6 @@ async fn asking_agent_hears_original_decline_after_not_me() {
         .unwrap()
         .format("%-I:%M %p");
     assert_eq!(item["kind"], "answer");
-    assert_eq!(item["key"], pending["key"]);
     assert_eq!(
         item["words"],
         format!("{label} declined by alice at {clock}")

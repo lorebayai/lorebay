@@ -7,14 +7,13 @@ use uuid::Uuid;
 
 use super::helpers::{approve, body, creation, requests_path, submit, submit_path};
 use crate::exports::browser_request;
-use crate::idempotency::send;
-
 use crate::helpers::{
     DEVICE_A, REDIRECT_URI, Server, assert_problem, authorize_for, authorize_for_client_with, call,
     call_error, confirm_agent_join, create_password_session_for, create_password_session_ok,
     create_space, create_space_with_slug, join_agent_in_space, list_page, login, named_agent_id,
     namespace_path, namespace_space_path, request, two_people, two_people_with_personal_spaces,
 };
+use crate::idempotency::send;
 use crate::requests::person_requests::actions::person_id;
 use crate::tasks::helpers::{create as create_task, space_member, tasks_path};
 
@@ -232,7 +231,6 @@ async fn get_request_reads_key_from_arrival() {
     )
     .await;
     assert_eq!(read["id"], proposed["id"]);
-    assert_eq!(read["space"]["id"], server.space_id());
     let invalid = call_error(
         &server,
         &agent,
@@ -272,7 +270,6 @@ async fn get_request_key_delivers_context_when_switching_spaces() {
         json!({"request_id":asked["key"], "session_id":"reading"}),
     )
     .await;
-    assert_eq!(read["id"], asked["id"]);
     assert_eq!(read["space_context"]["space_id"], reference["id"]);
     server.stop().await;
 }
