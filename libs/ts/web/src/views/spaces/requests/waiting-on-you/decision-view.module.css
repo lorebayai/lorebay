@@ -1,5 +1,4 @@
 .controls,
-.actions,
 .requestMeta,
 .reference,
 .outcome,
@@ -178,11 +177,6 @@
   min-block-size: 48px;
 }
 
-:global([data-request-phone-pane]) .actions {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-}
-
 .changeHead {
   display: flex;
   flex-wrap: wrap;
@@ -199,8 +193,18 @@
   color: var(--color-on-surface);
 }
 
-.actions[data-change] {
+.changeActions {
   margin-block-start: var(--space-sm);
+}
+
+.changePanel.changePanel {
+  max-inline-size: none;
+  padding-inline: 0;
+}
+
+/* Struck and underlined text says which side is which without a key. */
+.changePanel header:has(> [data-variant="legend"]) {
+  display: none;
 }
 
 .editor[data-size="compact"] {
@@ -320,18 +324,8 @@
   font: var(--type-body-sm);
 }
 
-:global([data-request-phone-pane]) .actions[data-change] {
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
-}
-
 :global([data-request-phone-pane]) .editor {
   inline-size: 100%;
-}
-
-.actions[data-stacked] {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  align-items: stretch;
 }
 
 .actionRegion {
@@ -378,6 +372,21 @@
   }
 }
 
+@media (width < 640px), (pointer: coarse) {
+  .fill:not([data-compact], [data-measuring]):has(
+      > :is(button, a) ~ :is(button, a) ~ :is(button, a)
+    )
+    > * {
+    min-block-size: var(--space-2xl);
+  }
+
+  @container decision-row (width < 30rem) {
+    .fill:not([data-compact], [data-measuring]) > * {
+      min-block-size: var(--space-2xl);
+    }
+  }
+}
+
 .fill[data-compact]:not([data-measuring]) {
   flex-wrap: wrap;
 }
@@ -395,7 +404,6 @@
   text-align: center;
 }
 
-.actions[data-sticky],
 .row[data-sticky] {
   position: sticky;
   z-index: 1;
