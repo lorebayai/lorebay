@@ -749,7 +749,10 @@ export function ReviewSheet({ view }: { view: TaskView }) {
       ? undefined
       : reviewStale(t, view);
   const boundDrafts =
-    !checks || view.version !== view.latestVersion || Boolean(stale)
+    !checks ||
+    view.version !== view.latestVersion ||
+    Boolean(stale) ||
+    acceptedHere
       ? Object.entries(view.checkDrafts).flatMap(([key, entry]) =>
           entry.version === version && entry.words.trim()
             ? [{ key, ...entry }]
