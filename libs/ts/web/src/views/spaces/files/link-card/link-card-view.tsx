@@ -2,6 +2,7 @@
 
 import { useTranslations } from "#translator";
 import { useFormats } from "@lorebay/ui/format";
+import { personLabel } from "@lorebay/ui/person-label";
 import { isReleased } from "../../../../capabilities";
 import { FrameWebBase } from "../../../../shell/app-frame";
 import { AddressStateView } from "../../../../shell/not-found/address-state-view";
@@ -89,6 +90,7 @@ export interface LinkCardRecord {
   kind: string;
   author: FileActor;
   sponsor: string;
+  sponsorFormer?: boolean;
   date: string;
   summary: string;
   live?: boolean;
@@ -488,7 +490,10 @@ function LinkCard({
                   <Face name={record.sponsor} size="sm" />
                   <span>
                     {t.rich("web.files.linkCard.forSponsorOnDate", {
-                      sponsor: record.sponsor,
+                      sponsor: personLabel(t, {
+                        name: record.sponsor,
+                        former: record.sponsorFormer,
+                      }),
                       date: keepTogether(record.date),
                       v: (chunks) => <bdi>{chunks}</bdi>,
                     })}

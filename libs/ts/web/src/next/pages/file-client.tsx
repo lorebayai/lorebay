@@ -68,7 +68,10 @@ const refusedAction = (t: Translate): FileActionResult => ({
 });
 
 function fileActor(t: Translate, file: SpaceFileSummary, reader: string) {
-  if (file.added_by) return { ...spaceActor(file.added_by.name), agent: false };
+  if (file.added_by) {
+    const { name, former } = file.added_by;
+    return { ...spaceActor(name), former, agent: false };
+  }
   const name = file.agent_name ?? "";
   return {
     ...spaceActor(name),
@@ -154,7 +157,7 @@ function versionCopy(
     size: formats(locale).size(version.size),
     author:
       author.kind === "person"
-        ? { ...spaceActor(author.name), agent: false }
+        ? { ...spaceActor(author.name), former: author.former, agent: false }
         : {
             ...spaceActor(author.name),
             name: agentName(t, author.name, author.for, reader),
@@ -408,7 +411,7 @@ function FileDetailView({
   const selected = file.versions.find(({ number }) => number === file.version);
   const sponsor =
     selected && "author" in selected && selected.author.kind === "agent"
-      ? selected.author.for.name
+      ? selected.author.for
       : undefined;
 
   const record: FileViewRecord = {
@@ -433,7 +436,8 @@ function FileDetailView({
             key: file.task.key,
             title: file.task.title,
             href: taskHref,
-            sponsor,
+            sponsor: sponsor?.name,
+            sponsorFormer: sponsor?.former,
           }
         : undefined,
     description: file.summary,
@@ -505,8 +509,12 @@ function FileDetailView({
         host: URL.parse(file.link.address)?.host ?? "",
         source: file.link.source ?? "",
         kind: file.link.source_kind ?? "",
-        author: actor,
+        // The card's "for" line names the sponsor, so only it carries the mark.
+        author: file.link.recorded_for_former
+          ? { ...actor, name: file.agent_name ?? "" }
+          : actor,
         sponsor: file.link.recorded_for_name,
+        sponsorFormer: file.link.recorded_for_former,
         date: created,
         summary: file.summary ?? "",
         live: file.link.version === "live",

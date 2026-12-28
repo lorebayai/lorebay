@@ -73,7 +73,7 @@ fn render(
     open: &OpenRecord,
     row: Model,
     thread: Option<i64>,
-    people: &HashMap<Uuid, CommentMention>,
+    people: &HashMap<Uuid, (CommentMention, bool)>,
 ) -> Result<Comment, CommentError> {
     let state = match (present_visible(open, &row), row.state.as_str()) {
         (true, "live") => CommentState::Live,
@@ -81,9 +81,8 @@ fn render(
         _ => CommentState::Deleted,
     };
     let live = state == CommentState::Live;
-    let name = people
+    let (author, former) = people
         .get(&row.author_id)
-        .map(|person| person.name.clone())
         .ok_or_else(|| anyhow::anyhow!("Missing comment author"))?;
     Ok(Comment {
         id: row.id,
@@ -97,7 +96,8 @@ fn render(
         },
         author: PersonRef {
             id: row.author_id,
-            name,
+            name: author.name.clone(),
+            former: *former,
         },
         state,
         body: if live { row.body } else { None },
@@ -105,7 +105,7 @@ fn render(
             decode_mentions(row.mentions.as_ref())?
                 .into_iter()
                 .filter_map(|id| people.get(&id))
-                .cloned()
+                .map(|(person, _)| person.clone())
                 .collect()
         } else {
             Vec::new()
@@ -120,7 +120,8 @@ fn render(
                 // A restored backup may predate the remover's membership in the tenant.
                 name: people
                     .get(&id)
-                    .map_or_else(|| "an Owner".to_owned(), |person| person.name.clone()),
+                    .map_or_else(|| "an Owner".to_owned(), |(person, _)| person.name.clone()),
+                former: people.get(&id).is_some_and(|(_, former)| *former),
             }),
         removed_at: row
             .removed_at
@@ -211,7 +212,7 @@ async fn comment_people(
     caller: &Caller,
     open: &OpenRecord,
     rows: &[Model],
-) -> Result<HashMap<Uuid, CommentMention>, CommentError> {
+) -> Result<HashMap<Uuid, (CommentMention, bool)>, CommentError> {
     let mut ids = Vec::new();
     for row in rows {
         ids.push(row.author_id.to_string());
@@ -234,14 +235,12 @@ async fn comment_people(
         .await?
         .into_iter()
         .map(|person| {
-            (
-                person.id,
-                CommentMention {
-                    id: person.id,
-                    username: person.username,
-                    name: person.name,
-                },
-            )
+            let mention = CommentMention {
+                id: person.id,
+                username: person.username,
+                name: person.name,
+            };
+            (person.id, (mention, person.removed_at.is_some()))
         })
         .collect())
 }
