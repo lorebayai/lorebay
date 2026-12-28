@@ -2,6 +2,8 @@ import { useTranslations } from "#translator";
 import { Banner } from "@lorebay/ui/banner";
 import { Button } from "@lorebay/ui/button";
 import { EmptyState } from "@lorebay/ui/empty-state";
+import { FocusedPage, FocusedPageLead } from "@lorebay/ui/focused-page";
+import { Logo } from "@lorebay/ui/logo";
 import { Notice } from "@lorebay/ui/notice";
 import type { ReactNode } from "react";
 import { OfflineRetry, OfflineWords } from "./offline-retry";
@@ -113,22 +115,27 @@ export function SignOutFailedNotice({
 
 export function SignedOutDraft({ href }: { href: string }) {
   const t = useTranslations();
+  const title = t("web.shell.stateView.draftSignedOut");
   return (
-    <main>
-      <PageListState
-        title={t("web.shell.stateView.draftSignedOut")}
-        line={t("web.shell.stateView.draftHeld")}
-        actionContent={
-          <Button
-            variant="primary"
-            size="lg"
-            render={<a href={href} target="_blank" rel="noopener" />}
-          >
-            {t("web.shell.stateView.draftSignIn")}
-          </Button>
-        }
-      />
-    </main>
+    <FocusedPage
+      fullScreen
+      brand={<Logo />}
+      title={<h1>{title}</h1>}
+      status={title}
+      description={
+        <FocusedPageLead>{t("web.shell.stateView.draftHeld")}</FocusedPageLead>
+      }
+      actionLayout="stack"
+      primaryAction={
+        <Button
+          variant="primary"
+          size="lg"
+          render={<a href={href} target="_blank" rel="noopener" />}
+        >
+          {t("web.shell.stateView.draftSignIn")}
+        </Button>
+      }
+    />
   );
 }
 

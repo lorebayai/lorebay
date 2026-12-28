@@ -16,7 +16,7 @@ import { loginOf, type Org, type Person } from "../target";
 
 async function beginDraft(page: Page, web: string, org: Org, session: Session) {
   const name = "Refund Policy";
-  const space = await spaceWith(session, "Drafts");
+  const space = await spaceWith(session, `Drafts ${personAt(org, 0).username}`);
   await createEntry(
     session,
     space,
