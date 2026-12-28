@@ -70,7 +70,7 @@ server-digest-goals-other-counts = { $answers ->
     [one] 1 Knowledge change
    *[other] { $knowledge } Knowledge changes
     }.
-server-digest-goals-spend = Reported spend is { $amount } { $unit }.
+server-digest-goals-spend = Reported spend is { $amount }.
 server-digest-goals-health = { $health ->
     [on_track] On track
     [at_risk] At risk

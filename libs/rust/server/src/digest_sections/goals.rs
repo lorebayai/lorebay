@@ -130,8 +130,7 @@ impl ServerDigestSections {
             lines.push(message!(
                 messages,
                 "server-digest-goals-spend",
-                amount = Value::Text(amount.to_string()),
-                unit = Value::Text(unit.clone())
+                amount = Value::Text(reported_amount(*amount, unit))
             ));
         }
         lines
@@ -189,5 +188,15 @@ fn update_line(goal: &GoalDigestRow, ask: &DigestAsk, limit: usize) -> Message {
             "server-digest-goals-no-update",
             results = Value::Count(goal.results)
         ),
+    }
+}
+
+fn reported_amount(amount: f64, unit: &str) -> String {
+    let amount = format!("{amount:.2}");
+    let amount = amount.trim_end_matches('0').trim_end_matches('.');
+    if unit.eq_ignore_ascii_case("usd") {
+        format!("${amount}")
+    } else {
+        format!("{amount} {unit}")
     }
 }
