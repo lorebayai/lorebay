@@ -2241,8 +2241,7 @@ pub(crate) async fn hand_off_refusal(
         return Ok(None);
     };
     let linked = super::access::linked_person(&tx, row.account_id, &tenant_id.to_string())
-        .await
-        .map_err(anyhow::Error::from)?
+        .await?
         .is_some();
     tx.commit().await?;
     Ok(linked.then_some(HandOffRefusal::AlreadyUsed))
