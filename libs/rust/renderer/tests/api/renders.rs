@@ -135,10 +135,12 @@ async fn render_pdf_pages_give_each_page_text() -> Result<()> {
     assert_eq!(pages[2].text.trim(), "가각간");
     assert!(!pages[2].unread);
     assert!(pages[3].unread, "{:?}", pages[3]);
+    assert!(!pages[3].visibility_verified);
     assert!(pages[3].text.contains("Page four"), "{:?}", pages[3]);
     assert!(pages[3].hidden_runs.is_empty(), "{:?}", pages[3]);
     assert_eq!(pages[4].text.trim(), "Clean page");
     assert!(!pages[4].unread);
+    assert!(pages[4].visibility_verified, "{:?}", pages[4]);
     app.stop().await
 }
 

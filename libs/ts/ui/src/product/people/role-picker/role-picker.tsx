@@ -462,6 +462,8 @@ export type RoleImpactDialogProps = Pick<
 > & {
   person: RolePickerPerson;
   impact: RoleChangeImpact;
+  /** Replaces the Now row's line that the person keeps reading. */
+  nowContent?: ReactNode;
   /** Replaces the plain text in the Passes row with structured effects. */
   passesContent?: ReactNode;
   currentLabel: string;
@@ -472,6 +474,7 @@ export type RoleImpactDialogProps = Pick<
 export function RoleImpactDialog({
   person,
   impact,
+  nowContent,
   passesContent,
   currentLabel,
   option,
@@ -492,7 +495,7 @@ export function RoleImpactDialog({
         <dl className={styles.impactDetails}>
           <div>
             <dt>{t("ui.people.rolePicker.now")}</dt>
-            <dd>{labels.now}</dd>
+            <dd className={styles.passes}>{nowContent ?? labels.now}</dd>
           </div>
           <div>
             <dt>{t("ui.people.rolePicker.stops")}</dt>

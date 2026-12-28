@@ -35,6 +35,7 @@ import { routePath } from "../../routes";
 import type { FrameData } from "../../server/frame";
 import {
   connectionMissingKey,
+  noAnswerKey,
   newIdempotencyKey,
   refusalText,
   signInUnreachableKey,
@@ -151,7 +152,8 @@ function showText(t: Translate, text: ClientText): string {
   if (text.kind === "unavailable") {
     const known =
       text.messageKey === signInUnreachableKey ||
-      text.messageKey === connectionMissingKey;
+      text.messageKey === connectionMissingKey ||
+      text.messageKey === noAnswerKey;
     return (
       (known && refusalText(t, text)) ||
       t("web.catchUp.inbox.writeUnavailable", { brand: t("brand") })

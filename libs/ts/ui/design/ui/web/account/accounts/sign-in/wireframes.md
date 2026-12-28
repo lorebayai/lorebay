@@ -18,12 +18,20 @@ email alone. A browser whose sign-in ended opens here with “This browser's
 sign-in ended. Sign in again.” and keeps the destination. A refusal empties
 the password and keeps the rest.
 
-A sign-in asked for again before an export is titled Sign in again to export,
-and a signed-out export download Sign in to download this export. Any other
-sign-in asked for again is titled Sign in again to do this., and after an
-ended sign-in the heading is Sign in to Lorebay. A sign-in asked for again
-offers only signing in: no Sign up line and no `‹newAccountNotice›`. After
-signing in for a download, the standalone page at `/sign-in/download` stops loading, shows Your
+A sign-in asked for again names the step that asked: Sign in again to export,
+to delete your account, to change your email, to change your password, to
+change two-step sign-in, to create a token, to delete the organization, to
+leave the organization or to invite people. For any other step it is titled
+Sign in again to do this. It offers only signing in: no Sign up line and no
+`‹newAccountNotice›`. Under the button, Go back returns to the page the
+person came from, or to code entry from a CLI code, and does nothing else; a sign-in asked for by a download
+address has no page to go back to and shows no Go back. Signing in again goes
+straight to the step, and the username page waits for the next ordinary
+sign-in.
+
+A signed-out export download is titled Sign in to download this export, and
+after an ended sign-in the heading is Sign in to Lorebay. After signing in for
+a download, the standalone page at `/sign-in/download` stops loading, shows Your
 download has started, starts the file download, and offers Go to Lorebay and
 Download again.
 
@@ -42,6 +50,8 @@ Stories in Storybook
 - Sign in again to do this on a phone
 - Sign in again to export
 - Sign in again to export on a phone
+- Sign in again to delete your account
+- Sign in again to delete your account on a phone
 - Sign in to download an export
 - Sign in to download an export on a phone
 - Export download started

@@ -31,14 +31,14 @@ fn takes_typos(word: &str) -> bool {
 }
 
 /// Typed words to compare with names, reusing its buffers from one name to the next.
-pub(super) struct Typed<'a> {
+pub(in crate::domain) struct Typed<'a> {
     words: Vec<(&'a str, Vec<char>)>,
     text: Vec<char>,
     rows: [Vec<usize>; 3],
 }
 
 impl<'a> Typed<'a> {
-    pub(super) fn new(words: &'a [impl AsRef<str>]) -> Self {
+    pub(in crate::domain) fn new(words: &'a [impl AsRef<str>]) -> Self {
         Self {
             words: words
                 .iter()
@@ -50,7 +50,7 @@ impl<'a> Typed<'a> {
     }
 
     /// How many mistakes `name` needs to hold every word, or `None` when a word isn't in it.
-    pub(super) fn mistakes(&mut self, name: &str) -> Option<usize> {
+    pub(in crate::domain) fn mistakes(&mut self, name: &str) -> Option<usize> {
         let Self { words, text, rows } = self;
         text.clear();
         text.extend(name.chars());

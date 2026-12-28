@@ -11,10 +11,11 @@ use uuid::Uuid;
 use super::read::doing_now_age;
 use super::words::api_time;
 use super::words::enum_value;
+use super::words::person;
 use super::{GoalError, GoalHealth, GoalHealthPeriod, GoalUpdate, NewRoundUsed, health, periods};
 use crate::domain::comments::PersonRef;
 use crate::domain::notification_reads::format_month_day;
-use crate::domain::people_names;
+use crate::domain::people::people_with_former;
 use crate::entity::{space_goal, space_goal_period, space_goal_terms, space_goal_update};
 use crate::messages;
 use crate::repository::{
@@ -544,7 +545,7 @@ async fn update_author(
         Some(caller),
     )
     .await?;
-    let people = people_names(
+    let people = people_with_former(
         tx,
         &caller.tenant_id,
         &[update.sponsor_person_id.to_string()],
@@ -554,14 +555,7 @@ async fn update_author(
         .get(&update.agent_id)
         .cloned()
         .ok_or_else(|| anyhow::anyhow!("Missing goal update author"))?;
-    let sponsor = PersonRef {
-        id: update.sponsor_person_id,
-        name: people
-            .get(&update.sponsor_person_id.to_string())
-            .cloned()
-            .ok_or_else(|| anyhow::anyhow!("Missing goal update sponsor"))?,
-    };
-    Ok((agent, sponsor))
+    Ok((agent, person(&people, update.sponsor_person_id)?))
 }
 
 async fn snapshot_statement(

@@ -11,9 +11,9 @@ use lorebay_live::InProcessLiveBus;
 use lorebay_messages::{Message, Value as MessageValue};
 use lorebay_notifications::{
     Action, CurrentNotification, DecisionFacts, DeliveryState, EmailClass, EmailPace, EmailRule,
-    Fields, InboxQuery, InboxUpdate, NotificationClass, NotificationConsumer, NotificationFacts,
-    NotificationReader, RecipientDirectory, RenderContext, RenderedText, RowPlace, TypeRegistry,
-    UpdateKind, core_types, list_deliveries, list_inbox, with_moment_facts,
+    Fields, GoalNoticeFacts, InboxQuery, InboxUpdate, NotificationClass, NotificationConsumer,
+    NotificationFacts, NotificationReader, RecipientDirectory, RenderContext, RenderedText,
+    RowPlace, TypeRegistry, UpdateKind, core_types, list_deliveries, list_inbox, with_moment_facts,
 };
 use serde_json::{Value, json};
 use url::Url;
@@ -1213,6 +1213,10 @@ fn types_render_nothing_when_required_field_is_unreadable() -> Result<()> {
     let registry = TypeRegistry::new(core_types())?;
     let mut context = context(&directory_names())?;
     context.request = Some(Box::new(request_facts()?));
+    context.goal = Some(Box::new(GoalNoticeFacts {
+        title: "Launch plan".into(),
+        short_link: None,
+    }));
     context.decision = Some(Box::new(
         DecisionFacts::builder()
             .agent_id(Some(HARBOR))
@@ -1262,75 +1266,89 @@ fn types_render_nothing_when_required_field_is_unreadable() -> Result<()> {
     Ok(())
 }
 
+const UNREADABLE_REQUIRED_CASES: &[(&str, &[&str], &[&str])] = &[
+    ("spaces.added", &["space_id"], &[]),
+    ("spaces.archived", &["space_id"], &[]),
+    ("spaces.removed", &["space_id"], &[]),
+    ("goals.changed", &["space_id", "goal_id"], &["goal_key"]),
+    (
+        "goals.ready_to_confirm",
+        &["space_id"],
+        &[
+            "goal_key",
+            "checks_total",
+            "claimed_count",
+            "claimant_count",
+        ],
+    ),
+    (
+        "tasks.finished",
+        &["space_id", "agent_id"],
+        &["task_key", "state"],
+    ),
+    ("tasks.canceled", &["space_id", "agent_id"], &["task_key"]),
+    ("tasks.taken_over", &["space_id", "agent_id"], &["task_key"]),
+    (
+        "knowledge.out_of_date",
+        &["space_id", "title_id"],
+        &["entry_key"],
+    ),
+    (
+        "agents.new_sign_in",
+        &["agent_id", "tenant_id", "sign_in_id"],
+        &[],
+    ),
+    (
+        "agents.sign_in_unused",
+        &["sign_in_id", "tenant_id"],
+        &["disconnects_at"],
+    ),
+    (
+        "agents.sign_in_cut_off",
+        &["sign_in_id", "tenant_id"],
+        &["at"],
+    ),
+    ("agents.disconnected", &["agent_id"], &[]),
+    ("agents.declined", &["agent_id", "tenant_id"], &[]),
+    ("agents.removed_from_space", &["agent_id", "space_id"], &[]),
+    ("agents.ok_given", &["agent_id", "space_id"], &[]),
+    ("tokens.stopped", &["token_id", "tenant_id"], &[]),
+    (
+        "requests.waiting",
+        &["request_id", "tenant_id"],
+        &["kind", "trigger"],
+    ),
+    (
+        "requests.reminder",
+        &["request_id", "tenant_id"],
+        &["kind", "at"],
+    ),
+    ("requests.answered", &["request_id", "tenant_id"], &["kind"]),
+    (
+        "decisions.recorded",
+        &["tenant_id", "space_id", "agent_id"],
+        &[],
+    ),
+    (
+        "decisions.answered",
+        &["tenant_id", "space_id", "agent_id"],
+        &[],
+    ),
+];
+
 fn unreadable_required_cases() -> &'static [(
     &'static str,
     &'static [&'static str],
     &'static [&'static str],
 )] {
-    &[
-        ("spaces.added", &["space_id"], &[]),
-        ("spaces.archived", &["space_id"], &[]),
-        ("spaces.removed", &["space_id"], &[]),
-        ("goals.changed", &["space_id", "goal_id"], &["goal_key"]),
-        (
-            "tasks.finished",
-            &["space_id", "agent_id"],
-            &["task_key", "state"],
-        ),
-        ("tasks.canceled", &["space_id", "agent_id"], &["task_key"]),
-        ("tasks.taken_over", &["space_id", "agent_id"], &["task_key"]),
-        (
-            "knowledge.out_of_date",
-            &["space_id", "title_id"],
-            &["entry_key"],
-        ),
-        (
-            "agents.new_sign_in",
-            &["agent_id", "tenant_id", "sign_in_id"],
-            &[],
-        ),
-        (
-            "agents.sign_in_unused",
-            &["sign_in_id", "tenant_id"],
-            &["disconnects_at"],
-        ),
-        (
-            "agents.sign_in_cut_off",
-            &["sign_in_id", "tenant_id"],
-            &["at"],
-        ),
-        ("agents.disconnected", &["agent_id"], &[]),
-        ("agents.declined", &["agent_id", "tenant_id"], &[]),
-        ("agents.removed_from_space", &["agent_id", "space_id"], &[]),
-        ("agents.ok_given", &["agent_id", "space_id"], &[]),
-        ("tokens.stopped", &["token_id", "tenant_id"], &[]),
-        (
-            "requests.waiting",
-            &["request_id", "tenant_id"],
-            &["kind", "trigger"],
-        ),
-        (
-            "requests.reminder",
-            &["request_id", "tenant_id"],
-            &["kind", "at"],
-        ),
-        ("requests.answered", &["request_id", "tenant_id"], &["kind"]),
-        (
-            "decisions.recorded",
-            &["tenant_id", "space_id", "agent_id"],
-            &[],
-        ),
-        (
-            "decisions.answered",
-            &["tenant_id", "space_id", "agent_id"],
-            &[],
-        ),
-    ]
+    UNREADABLE_REQUIRED_CASES
 }
 
 fn assert_malformed_optionals_render_nothing(registry: &TypeRegistry, context: &mut RenderContext) {
     for (key, field, reason) in [
         ("spaces.added", "actor_person_id", None),
+        ("goals.ready_to_confirm", "claimant_agent_id", None),
+        ("goals.ready_to_confirm", "second_claimant_agent_id", None),
         ("tasks.canceled", "actor_person_id", None),
         ("agents.disconnected", "actor_person_id", None),
         ("agents.disconnected", "space_id", Some("space_archived")),
@@ -1383,6 +1401,17 @@ fn assert_missing_facts_render_nothing(registry: &TypeRegistry, context: &mut Re
             "{key} renders nothing without the facts read at send"
         );
     }
+    context.goal = None;
+    assert!(
+        registry
+            .render(
+                "goals.ready_to_confirm",
+                &Fields(valid_fields("goals.ready_to_confirm")),
+                context,
+            )
+            .is_none(),
+        "goals.ready_to_confirm renders nothing without current goal facts"
+    );
     context.decision = None;
     assert!(
         registry
@@ -1416,61 +1445,57 @@ fn request_event(kind: &str) -> Result<Event> {
 }
 
 fn valid_fields(key: &str) -> BTreeMap<String, Value> {
-    let ids = |names: &[&str]| -> BTreeMap<String, Value> {
-        names
-            .iter()
-            .map(|name| ((*name).into(), json!(Uuid::from_u128(7))))
-            .collect()
-    };
-    let mut fields = match key {
-        "spaces.added" | "spaces.archived" | "spaces.removed" => ids(&["space_id"]),
-        "goals.changed" => ids(&["space_id", "goal_id"]),
-        "decisions.recorded" | "decisions.answered" => ids(&["space_id", "tenant_id", "agent_id"]),
-        "tasks.finished" | "tasks.canceled" | "tasks.taken_over" => ids(&["space_id", "agent_id"]),
-        "knowledge.out_of_date" => ids(&["space_id", "title_id"]),
-        "agents.new_sign_in" => ids(&["agent_id", "tenant_id", "sign_in_id"]),
-        "agents.sign_in_unused" | "agents.sign_in_cut_off" => ids(&["sign_in_id", "tenant_id"]),
-        "agents.disconnected" => ids(&["agent_id"]),
-        "agents.declined" => ids(&["agent_id", "tenant_id"]),
-        "agents.removed_from_space" | "agents.ok_given" => ids(&["agent_id", "space_id"]),
-        "requests.waiting" | "requests.reminder" | "requests.answered" => {
-            ids(&["request_id", "tenant_id"])
-        }
-        _ => ids(&["token_id", "tenant_id"]),
-    };
-    for (name, value) in [
-        ("goal_key", json!("G-1")),
-        ("to", json!("off_track")),
-        ("task_key", json!("T-38")),
-        ("state", json!("failed")),
-        ("entry_key", json!("launch-notes")),
-        ("at", json!(AT)),
-        ("disconnects_at", json!(AT)),
-        ("agents", json!([])),
-        ("verified", json!(true)),
-        ("kind", json!("question")),
-        ("trigger", json!("created")),
-    ] {
-        if matches!(
-            (key, name),
-            ("goals.changed", "goal_key" | "to")
-                | (
-                    "tasks.finished" | "tasks.canceled" | "tasks.taken_over",
-                    "task_key"
-                )
-                | ("tasks.finished", "state")
-                | ("knowledge.out_of_date", "entry_key")
-                | ("agents.new_sign_in", "at" | "verified")
-                | ("agents.sign_in_unused", "disconnects_at" | "agents")
-                | ("agents.sign_in_cut_off", "at" | "agents")
-                | ("requests.waiting", "kind" | "trigger")
-                | ("requests.reminder", "kind" | "at")
-                | ("requests.answered", "kind")
-        ) {
-            fields.insert(name.into(), value);
-        }
+    let mut fields: BTreeMap<String, Value> = valid_field_ids(key)
+        .iter()
+        .map(|name| ((*name).into(), json!(Uuid::from_u128(7))))
+        .collect();
+    for (name, value) in valid_field_values(key) {
+        fields.insert(name.into(), value);
     }
     fields
+}
+
+fn valid_field_ids(key: &str) -> &'static [&'static str] {
+    match key {
+        "spaces.added" | "spaces.archived" | "spaces.removed" | "goals.ready_to_confirm" => {
+            &["space_id"]
+        }
+        "goals.changed" => &["space_id", "goal_id"],
+        "decisions.recorded" | "decisions.answered" => &["space_id", "tenant_id", "agent_id"],
+        "tasks.finished" | "tasks.canceled" | "tasks.taken_over" => &["space_id", "agent_id"],
+        "knowledge.out_of_date" => &["space_id", "title_id"],
+        "agents.new_sign_in" => &["agent_id", "tenant_id", "sign_in_id"],
+        "agents.sign_in_unused" | "agents.sign_in_cut_off" => &["sign_in_id", "tenant_id"],
+        "agents.disconnected" => &["agent_id"],
+        "agents.declined" => &["agent_id", "tenant_id"],
+        "agents.removed_from_space" | "agents.ok_given" => &["agent_id", "space_id"],
+        "requests.waiting" | "requests.reminder" | "requests.answered" => {
+            &["request_id", "tenant_id"]
+        }
+        _ => &["token_id", "tenant_id"],
+    }
+}
+
+fn valid_field_values(key: &str) -> Vec<(&'static str, Value)> {
+    match key {
+        "goals.changed" => vec![("goal_key", json!("G-1")), ("to", json!("off_track"))],
+        "goals.ready_to_confirm" => vec![
+            ("goal_key", json!("G-1")),
+            ("checks_total", json!(1)),
+            ("claimed_count", json!(0)),
+            ("claimant_count", json!(0)),
+        ],
+        "tasks.finished" => vec![("task_key", json!("T-38")), ("state", json!("failed"))],
+        "tasks.canceled" | "tasks.taken_over" => vec![("task_key", json!("T-38"))],
+        "knowledge.out_of_date" => vec![("entry_key", json!("launch-notes"))],
+        "agents.new_sign_in" => vec![("at", json!(AT)), ("verified", json!(true))],
+        "agents.sign_in_unused" => vec![("disconnects_at", json!(AT)), ("agents", json!([]))],
+        "agents.sign_in_cut_off" => vec![("at", json!(AT)), ("agents", json!([]))],
+        "requests.waiting" => vec![("kind", json!("question")), ("trigger", json!("created"))],
+        "requests.reminder" => vec![("kind", json!("question")), ("at", json!(AT))],
+        "requests.answered" => vec![("kind", json!("question"))],
+        _ => Vec::new(),
+    }
 }
 
 #[test]
@@ -1586,7 +1611,7 @@ fn always_at_once(footer: &str, listed: Option<&str>) -> EmailRule {
     }
 }
 
-fn activity_catalog() -> [CatalogRow; 15] {
+fn activity_catalog() -> [CatalogRow; 16] {
     let activity = NotificationClass::Activity { category: None };
     [
         ("member.added", "spaces.added", UpdateKind::Space),
@@ -1597,6 +1622,11 @@ fn activity_catalog() -> [CatalogRow; 15] {
             UpdateKind::Space,
         ),
         ("goal.health_changed", "goals.changed", UpdateKind::Goal),
+        (
+            "goal.ready_to_confirm",
+            "goals.ready_to_confirm",
+            UpdateKind::Goal,
+        ),
         ("task.finished", "tasks.finished", UpdateKind::Task),
         ("task.canceled", "tasks.canceled", UpdateKind::Task),
         ("task.claimed", "tasks.taken_over", UpdateKind::Task),
@@ -2050,6 +2080,10 @@ fn goals_changed_renders_health_words_and_goal_link() -> Result<()> {
     names.insert(goal, named("Launch plan"));
     let mut ctx = context(&names)?;
     ctx.space_paths.insert(SPACE, "acme/annual-plans".into());
+    ctx.goal = Some(Box::new(GoalNoticeFacts {
+        title: "Launch plan".into(),
+        short_link: Some("https://lorebay.example.com/g/3vb8yt6c".into()),
+    }));
 
     let mut at_risk = moment(
         "goal.health_changed",
@@ -2086,6 +2120,94 @@ fn goals_changed_renders_health_words_and_goal_link() -> Result<()> {
         link(&text).as_deref(),
         Some("https://lorebay.example.com/team/acme/annual-plans/goals/G-1")
     );
+    Ok(())
+}
+
+fn render_ready_notice(
+    registry: &TypeRegistry,
+    ctx: &RenderContext,
+    goal: Uuid,
+    meta: Value,
+) -> Result<RenderedText> {
+    let notice = registry
+        .types_for("goal.ready_to_confirm", 1)
+        .context("no goal ready type")?;
+    let mut ev = moment("goal.ready_to_confirm", "AddFinding", metadata(meta)?)?;
+    ev.refs.space_id = Some(SPACE);
+    ev.refs.record = Some(record("goal", goal, None));
+    let fields = notice.handler.fields(&ev).context("ready fields")?;
+    registry
+        .render(&notice.key, &fields, ctx)
+        .context("ready text")
+}
+
+#[test]
+fn goals_ready_to_confirm_renders_head_rest_and_link() -> Result<()> {
+    let registry = TypeRegistry::new(core_types())?;
+    let (goal, quill, scout) = (
+        Uuid::from_u128(908),
+        Uuid::from_u128(909),
+        Uuid::from_u128(910),
+    );
+    let mut names = directory_names();
+    names.extend([(quill, named("Quill")), (scout, named("Scout"))]);
+    let mut ctx = context(&names)?;
+    ctx.goal = Some(Box::new(GoalNoticeFacts {
+        title: "Launch plan".into(),
+        short_link: Some("https://lorebay.example.com/g/3vb8yt6c".into()),
+    }));
+    for (meta, expected_line) in [
+        (
+            json!({"key": "G-1", "checks_total": 3, "claimed_count": 0, "claimant_count": 0}),
+            "G-1 Launch plan: All 3 checks pass · confirm it's achieved · Annual plans",
+        ),
+        (
+            json!({"key": "G-1", "checks_total": 1, "claimed_count": 0, "claimant_count": 0}),
+            "G-1 Launch plan: The check passes · confirm it's achieved · Annual plans",
+        ),
+        (
+            json!({"key": "G-1", "checks_total": 2, "claimed_count": 1, "claimant_count": 1, "claimant_agent_id": quill}),
+            "G-1 Launch plan: Quill says 1 check passes · review it to confirm · Annual plans",
+        ),
+        (
+            json!({"key": "G-1", "checks_total": 2, "claimed_count": 2, "claimant_count": 2, "claimant_agent_id": quill, "second_claimant_agent_id": scout}),
+            "G-1 Launch plan: Quill and Scout report 2 checks pass · review them to confirm · Annual plans",
+        ),
+        (
+            json!({"key": "G-1", "checks_total": 3, "claimed_count": 3, "claimant_count": 3}),
+            "G-1 Launch plan: 3 agents report 3 checks pass · review them to confirm · Annual plans",
+        ),
+    ] {
+        let text = render_ready_notice(&registry, &ctx, goal, meta)?;
+        assert_eq!(text.lines, [expected_line]);
+        assert_eq!(
+            link(&text).as_deref(),
+            Some("https://lorebay.example.com/g/3vb8yt6c")
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn goals_ready_to_confirm_handles_missing_claimant_and_missing_short_link() -> Result<()> {
+    let registry = TypeRegistry::new(core_types())?;
+    let (goal, quill) = (Uuid::from_u128(908), Uuid::from_u128(909));
+    let mut ctx = context(&directory_names())?;
+    ctx.goal = Some(Box::new(GoalNoticeFacts {
+        title: "Launch plan".into(),
+        short_link: None,
+    }));
+    let text = render_ready_notice(
+        &registry,
+        &ctx,
+        goal,
+        json!({"key": "G-1", "checks_total": 2, "claimed_count": 1, "claimant_count": 1, "claimant_agent_id": quill}),
+    )?;
+    assert_eq!(
+        text.lines,
+        ["G-1 Launch plan: An agent says 1 check passes · review it to confirm · Annual plans"]
+    );
+    assert!(link(&text).is_none());
     Ok(())
 }
 

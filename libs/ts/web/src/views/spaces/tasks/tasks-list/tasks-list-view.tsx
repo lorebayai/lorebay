@@ -167,6 +167,7 @@ interface TasksListCommonProps extends SceneNavigation {
   renderRecord?: (task: Task, close: () => void) => ReactNode;
   renderRecordFooter?: (task: Task) => ReactNode;
   renderRecordActions?: (task: Task) => ReactNode;
+  renderRowControls?: (task: Task) => ReactNode;
   onAddress: (address: TasksListAddress) => void;
   onOpen?: (id: string) => void;
   onAcceptBatch?: (results: readonly TaskResultBinding[]) => void;
@@ -998,6 +999,7 @@ function ScopedTasksList(props: TasksListViewProps) {
         status={localizedStatus(t, task, reader, readerId)}
         age={taskQuietWords(task) ? undefined : task.age}
         tone={taskTone(task)}
+        controls={props.renderRowControls?.(task)}
         selected={selected?.key === task.key}
         kept={selected?.key !== task.key && keptTask === task.key}
         href={sceneRouteHref(webBase, props, "task", task.key)}

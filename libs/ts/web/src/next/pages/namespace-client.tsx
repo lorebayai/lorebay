@@ -59,6 +59,7 @@ export function NamespaceClient({
   focusedRequest,
   personal,
   spacesTabEmpty,
+  privateSpaceReach,
 }: {
   organization: string;
   namespace: string;
@@ -71,6 +72,7 @@ export function NamespaceClient({
   focusedRequest?: FocusedRequestModel;
   personal: boolean;
   spacesTabEmpty?: ReactNode;
+  privateSpaceReach?: ReactNode;
 }) {
   const t = useTranslations();
   const router = useRouter();
@@ -314,6 +316,7 @@ export function NamespaceClient({
           dialog={dialog}
           canJoin
           canJoinAsOwner={false}
+          privateSpaceReach={privateSpaceReach}
           restorable={restorable}
           restores={Object.fromEntries(
             spaces.flatMap(({ id, archived }) =>
