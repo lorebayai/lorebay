@@ -284,30 +284,26 @@ export function Rows({
   rows,
   preview,
   tiles,
-  inlineMarks,
 }: {
   rows: readonly Row[];
   preview?: boolean;
   tiles?: boolean;
-  inlineMarks?: boolean;
 }) {
   return (
-    <ul
-      className={css.rows}
-      data-tiles={tiles || undefined}
-      data-inline-marks={inlineMarks || undefined}
-    >
+    <ul className={css.rows} data-tiles={tiles || undefined}>
       {rows.map(({ id, title, note, icon, mark, open, expanded }) => {
         const contents = (
           <>
-            {icon && <span className={css.rowIcon}>{icon}</span>}
-            <span className={css.rowWords}>
-              <strong dir="auto">{title}</strong>
-              {note && (
-                <span className={css.note} dir="auto">
-                  {note}
-                </span>
-              )}
+            <span className={css.rowLabel}>
+              {icon && <span className={css.rowIcon}>{icon}</span>}
+              <span className={css.rowWords}>
+                <strong dir="auto">{title}</strong>
+                {note && (
+                  <span className={css.note} dir="auto">
+                    {note}
+                  </span>
+                )}
+              </span>
             </span>
             {mark && <span className={css.rowMark}>{mark}</span>}
           </>

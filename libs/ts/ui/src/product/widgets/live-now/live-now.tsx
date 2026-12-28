@@ -147,7 +147,7 @@ function Here({ viewers }: { viewers: readonly LiveNowPresence[] }) {
   const t = useTranslations();
   const format = useFormats();
   return (
-    <span>
+    <span className={styles.here}>
       <VisuallyHidden>
         {t("ui.spaceOverview.liveNow.lookingNow", {
           names: format.list(
@@ -378,11 +378,11 @@ function CompactRun({
         </p>
         <p className={styles.compactUpdate}>
           <Update item={item} now={now} />
-          <span className={styles.age}>
-            <Age timestamp={item.reportedAt} now={now} />
-          </span>
         </p>
       </div>
+      <span className={styles.age}>
+        <Age timestamp={item.reportedAt} now={now} />
+      </span>
       {request && request.canOpen !== false && onOpen && (
         <button
           type="button"

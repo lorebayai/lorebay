@@ -1117,7 +1117,7 @@
         --row-overflow-width
       );
   }
-  .row[data-row-role]:not([data-keep-end]) .rowButton .chevron {
+  .row[data-row-role]:not([data-keep-end]) .rowButton :is(.leading, .chevron) {
     grid-row: 1 / span 3;
   }
   .row[data-row-role]:not([data-keep-end]) .rowButton .rowTitle {

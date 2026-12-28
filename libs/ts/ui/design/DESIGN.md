@@ -1173,8 +1173,9 @@ here.
   a phone. In Goals, include the owner, health and checks passed on desktop;
   on a phone, show the title, what happened last and health, leaving the
   owner and checks in the opened record. In Tasks, include the agent and
-  state with its age. In Members, include the role and work. Put the
-  remaining facts and actions in the opened record.
+  state with its age. In Members, give the role its own line below the name
+  and work at every width. Put the remaining facts and actions in the opened
+  record.
 - **Tasks board.** Use Kanban at 52.5rem of sheet width before opening a
   record. Use Shelves below that width and on phones. In the phone header,
   place the view choices on their own full-width row below the title and

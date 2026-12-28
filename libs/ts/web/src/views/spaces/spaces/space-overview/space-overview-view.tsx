@@ -549,7 +549,6 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
               size="L"
             >
               <Rows
-                inlineMarks
                 rows={[
                   {
                     id: "sample-goal",
