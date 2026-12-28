@@ -154,7 +154,12 @@ export function useForgetKeptDraft() {
   const start = useKeyPrefix();
   return useCallback(
     (requestId: string) => {
-      if (start) removeKeys(`${start}${requestId}`);
+      // This key alone: version 1 of a result begins the key of version 10.
+      try {
+        if (start) sessionStorage.removeItem(`${start}${requestId}`);
+      } catch {
+        // Nothing was kept where storage is refused.
+      }
     },
     [start],
   );

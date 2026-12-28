@@ -224,7 +224,8 @@ export function RequestDetail({
     "reasons",
     noReasons,
   );
-  useForgetOnLeave(outcome && !held ? [keptAs] : []);
+  // A withdrawn or stale request has a notice in place of an outcome.
+  useForgetOnLeave((outcome || notice) && !held ? [keptAs] : []);
   const drop = (key: string) => (c: typeof ownReasons) =>
     Object.fromEntries(Object.entries(c).filter(([k]) => k !== key));
   const reasons: DeclineReasons = declineReasons ?? {

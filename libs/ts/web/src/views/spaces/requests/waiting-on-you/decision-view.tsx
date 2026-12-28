@@ -659,6 +659,10 @@ export function DecisionActions({
   const [picked, setWriting] = useState(initialForm);
   const keptAs = request.recordId ?? request.id;
   const [ownReason, setOwnReason] = useKeptDraft(keptAs, "reason", emptyReason);
+  const kept = declineDraft?.value ?? ownReason;
+  // Latched, so deleting kept words leaves their form open.
+  const [reopened, setReopened] = useState(false);
+  if (!reopened && (kept.text || kept.selectedId)) setReopened(true);
   const tooSoon = usePressHold(request.id);
   const decide = (...details: Parameters<Decide>) => {
     if (!tooSoon(details[2])) send(...details);
@@ -884,10 +888,7 @@ export function DecisionActions({
   };
   // A reason kept from before a reload opens its form again, without taking focus.
   const writing =
-    picked ??
-    (held.value.text || held.value.selectedId
-      ? others.findIndex((option) => option.form)
-      : -1);
+    picked ?? (reopened ? others.findIndex((option) => option.form) : -1);
   const form = keepDecline
     ? others.find((option) => option.verb === "Declined")
     : others[writing];

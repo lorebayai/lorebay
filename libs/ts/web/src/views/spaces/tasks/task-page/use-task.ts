@@ -1582,6 +1582,7 @@ export function useTask(
           t("web.tasks.taskPage.saveDecisionFailed", { brand }),
           () => {
             discardRequestDraft(decisionAsk.id);
+            forgetDraft(decisionAsk.id);
           },
         );
       });
@@ -1662,6 +1663,7 @@ export function useTask(
         "text" in input
           ? () => {
               discardRequestDraft(ask.id);
+              forgetDraft(ask.id);
             }
           : undefined,
       );

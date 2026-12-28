@@ -355,7 +355,10 @@ function ScopedApproval({ view, ask }: { view: TaskView; ask: Ask }) {
   const [picked, setDeclining] = useState<boolean>();
   const reason = view.approvalDraft ?? "";
   // A reason kept from before a reload opens the form again, without taking focus.
-  const declining = picked ?? Boolean(reason);
+  const [reopened, setReopened] = useState(false);
+  // Latched, so deleting those words leaves the form open.
+  if (!reopened && reason) setReopened(true);
+  const declining = picked ?? reopened;
   const declineTrigger = useRef<HTMLButtonElement>(null);
   const approval = ask.approval;
   if (!approval) return null;
