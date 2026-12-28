@@ -67,6 +67,8 @@ class _DummyHandler(BaseHTTPRequestHandler):
         state["requests"].append(self.path)
         if self.path.startswith("/.well-known/oauth-protected-resource"):
             body = json.dumps({"authorization_servers": [f"http://127.0.0.1:{self.server.server_port}/api"]}).encode()
+        elif self.path == "/v1/discovery":
+            body = json.dumps({"bases": {"mcp": f"http://127.0.0.1:{self.server.server_port}/mcp"}}).encode()
         elif "/session-start" in self.path:
             body = json.dumps({"text": "ok", "agent": {"id": "a1", "name": "Harbor"}}).encode("utf-8")
         elif self.path == "/members":
@@ -153,14 +155,32 @@ elif mode == "interrupt":
 
 def _write_fake_cli(path: Path, origin: str) -> None:
     script = f"""#!/usr/bin/env python3
-import json, sys, urllib.request
+import json, os, sys, urllib.request
 from pathlib import Path
 args, state = sys.argv[1:], Path({str(path.parent)!r})
 record = {{
     "id": "s1", "slug": "sp", "join_code": "JOIN-1", "key": "T-1", "agent_id": "ag-1", "state": "working",
     "claim": {{"lapses_at": "2026-12-22T00:00:00+00:00"}},
 }}
-if args[:2] == ["member", "list"]:
+with (state / "commands.jsonl").open("a") as log:
+    log.write(json.dumps(args) + "\\n")
+if args[:2] == ["agent", "list"]:
+    if Path(os.environ.get("LOREBAY_HOME", ""), "signed-out").exists():
+        print("Sign-in expired", file=sys.stderr)
+        raise SystemExit(1)
+    rows = (state / "agent-rows.json")
+    agents = json.loads(rows.read_text()) if rows.exists() else [
+        {{"name": name, "state": "connected", "connection": "connected"}} for name in ("A", "C", "O")]
+    pages_path = state / "agent-pages.json"
+    pages = json.loads(pages_path.read_text()) if pages_path.exists() else []
+    if pages:
+        index = int(args[args.index("--after") + 1]) if "--after" in args else 0
+        agents = pages[index]
+    for agent in agents:
+        print(json.dumps(agent))
+    if pages and index + 1 < len(pages):
+        print(json.dumps({{"next": f"lorebay agent list --namespace acme --after '{{index + 1}}' --json"}}))
+elif args[:2] == ["member", "list"]:
     with urllib.request.urlopen({origin!r} + "/members", timeout=3.0) as resp:
         for row in json.loads(resp.read()):
             print(json.dumps(row))
@@ -220,17 +240,45 @@ if "app-server" in sys.argv:
                 completed = {{"turn": {{"status": "completed"}}}}
                 print(json.dumps({{"method": "turn/completed", "params": completed}}), flush=True)
     raise SystemExit(0)
+if "--input-format" in sys.argv:
+    inventory_checks = 0
+    for line in sys.stdin:
+        req = json.loads(line)
+        servers = [{{"name": "lorebay-acme", "status": "connected", "tools": [{{"name": "start_task"}}]}}]
+        if "--pending-unrelated" in sys.argv and req["request"]["subtype"] == "mcp_status":
+            servers.append({{"name": "unrelated", "status": "pending"}})
+            if inventory_checks == 0:
+                servers[0]["status"] = "pending"
+            inventory_checks += 1
+        print(json.dumps({{"type": "control_response", "response": {{"subtype": "success",
+            "request_id": req["request_id"], "response": {{"mcpServers": servers}}}}}}), flush=True)
+    raise SystemExit(0)
 prompt = sys.stdin.read()
+model_error_turn = next((arg.split("=", 1)[1] for arg in sys.argv if arg.startswith("--model-error-on=")), None)
 with (state / "log.jsonl").open("a") as log:
     log.write(json.dumps({{"turn": prompt}}) + "\\n")
 if prompt.startswith("Call Lorebay join_space"):
     for marker in ("worked", "disconnected"):
         (state / marker).unlink(missing_ok=True)
+elif (any(arg.startswith("--model-error=") for arg in sys.argv)
+      and (model_error_turn is None or prompt == model_error_turn)):
+    message = next(arg.split("=", 1)[1] for arg in sys.argv if arg.startswith("--model-error="))
+    if "--terminal-failure" in sys.argv:
+        event = ({{"type": "result", "is_error": True, "result": message}} if {harness_name!r} == "claude"
+                 else {{"type": "turn.failed", "error": {{"message": message}}}})
+        print(json.dumps(event))
+        raise SystemExit(0)
+    print(json.dumps({{"type": "error", "message": message}}))
+    raise SystemExit(1)
 elif "--fail-turns" in sys.argv:
     raise SystemExit(1)
 elif "a task" in prompt:
     (state / "worked").touch()
-loads = "--no-skill" not in sys.argv and not prompt.startswith(("/lorebay:", "$lorebay:"))
+if "--recovered-error" in sys.argv:
+    event = ({{"type": "system", "subtype": "api_retry", "error": "rate_limit"}} if {harness_name!r} == "claude"
+             else {{"type": "error", "message": "rate limit; reconnecting stream"}})
+    print(json.dumps(event))
+loads = "--no-skill" not in sys.argv and not prompt.startswith(("/lorebay:", "$lorebay:", "Reply only OK"))
 # The hook costs most of a turn's time and only admission and an outage proxy observe it.
 if "Call Lorebay join_space" in prompt or os.environ.get("HTTP_PROXY"):
     hook = session_start()
@@ -351,6 +399,18 @@ def _run_seeded_attempt(scenario, directory, ev, home, data_dir, mcp_url, cli_fn
 
 
 class SkillHarnessIntegrationTest(unittest.TestCase):
+    def test_claude_inventory_waits_only_for_lorebay_servers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with _deployment(root, "claude", flags=["--pending-unrelated"]) as (config, _callers):
+                session = Harness(config["homes"]["claude"], root, 3, lambda text: text)
+                clock = types.SimpleNamespace(now=0)
+                clock.monotonic = lambda: clock.now
+                clock.sleep = lambda _: setattr(clock, "now", clock.now + 1)
+                with mock.patch("harness.time", clock):
+                    session.inventory()
+                self.assertEqual(session.tools, {"start_task"})
+
     def test_codex_app_session_cleans_up_child_and_lock_on_enter_failure(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -666,6 +726,7 @@ class SkillHarnessIntegrationTest(unittest.TestCase):
                         config, callers, "space-1", ["claude"], Path(tmp), lambda text: text, setup_sessions
                     )
             self.assertIn("setup-claude", setup_sessions)
+            self.assertNotIn("Do not record", setup_sessions["setup-claude"].turns[0])
 
         valid_members = [
             {
