@@ -1279,7 +1279,10 @@ async fn draft_health(
         (&standings, spend),
         (state.read_time(), state.settings().core.tasks.stalled_after),
     );
-    let updates = super::update_reads::load(tx, state, from_ref(row)).await?;
+    let mut updates = super::update_reads::load(tx, state, from_ref(row)).await?;
+    if draft.checks.iter().any(|check| check.wording_version == 0) {
+        updates.updates.remove(&row.id);
+    }
     let reset_at = super::health::check_reset_times(tx, &[(row.id, row.terms_version)])
         .await?
         .get(&row.id)

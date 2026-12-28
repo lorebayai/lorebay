@@ -150,6 +150,62 @@ async fn change_preview_keeps_update_derived_health() {
 }
 
 #[tokio::test]
+async fn change_preview_clears_update_health_when_checks_reset() {
+    for added in [true, false] {
+        databases(async |f| {
+            f.space().await;
+            let clock = super::health::clock();
+            let state = f.state_with(Gates {
+                clock: Some(clock.clone()),
+                ..Gates::default()
+            });
+            let mut terms = input();
+            terms.cadence = Some("daily".into());
+            state
+                .run_write(async |w| set_goal(w, &f.person, SPACE, terms).await)
+                .await
+                .unwrap();
+            super::pursuit::pursue(&state, &f.agent, "G-1")
+                .await
+                .unwrap();
+            let update = NewGoalUpdate {
+                headline: Some("The release needs another review".into()),
+                health: Some(GoalHealthValue::AtRisk),
+                ..NewGoalUpdate::default()
+            };
+            state
+                .run_write(async |w| add_goal_update(w, &f.agent, at("G-1"), update).await)
+                .await
+                .unwrap();
+            clock.advance(1);
+            let fields = if added {
+                json!({"checks":[{"wording":{"parts":[{"quoted":"Partners can sign in"}]}}]})
+            } else {
+                json!({"checks":[{"check":"C-1","kind":"judgment","decider":f.person.person_id()}]})
+            };
+            let proposed = propose(&state, &f.agent, change(1, fields)).await;
+            let key = request(&proposed);
+            let detail = serde_json::to_value(
+                read_person_request(&state, &f.person, SPACE, &key)
+                    .await
+                    .unwrap(),
+            )
+            .unwrap();
+            let preview = &detail["words"]["proposals"][0]["preview"];
+            assert!(preview["health"].is_null(), "{preview}");
+            assert!(preview["stated"].is_null(), "{preview}");
+            let ConfirmGoalOutcome::Done(saved) =
+                approve(&state, &f.person, &key, 1, None).await.unwrap()
+            else {
+                panic!("unexpected wait")
+            };
+            assert_eq!(*preview, serde_json::to_value(saved.health).unwrap());
+        })
+        .await;
+    }
+}
+
+#[tokio::test]
 async fn landed_version_makes_other_changes_stale() {
     databases(async |f| {
         f.space().await;
