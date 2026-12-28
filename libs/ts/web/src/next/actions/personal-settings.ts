@@ -36,7 +36,7 @@ import {
 } from "../../server/fresh-challenge";
 import { signOutChanges } from "../../server/sign-out";
 import { gate, getAcceptedViewer, isDeletedSignIn } from "../../server/gate";
-import { endedSignInAddress, requireViewer } from "../../server/session";
+import { passwordRefusalAddress, requireViewer } from "../../server/session";
 import {
   newIdempotencyKey,
   type ActionResult,
@@ -475,15 +475,14 @@ export async function changePasswordAction(raw: {
   }
   if (result.value.refused.code !== "session.fresh_sign_in_required") {
     clearResume();
-    const signIn = endedSignInAddress(
-      host.bases,
-      await inPageNamespace(returnPath),
+    redirect(
+      passwordRefusalAddress(
+        host.bases,
+        await inPageNamespace(returnPath),
+        retryUnconfirmed === true,
+      ).href,
+      RedirectType.replace,
     );
-    signIn.searchParams.set(
-      "notice",
-      retryUnconfirmed ? "password.save_unconfirmed" : "password.not_saved",
-    );
-    redirect(signIn.href, RedirectType.replace);
   }
   const challenge = freshChallengeCookie(result.value.refused);
   if (challenge) store.set(challenge);

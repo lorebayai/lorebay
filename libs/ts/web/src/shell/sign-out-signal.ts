@@ -206,9 +206,14 @@ export type SignOutState = {
 
 export function useSignOutRedirect(
   webBase: string,
-  options: { reader?: string; returnPath: string; keepDraft?: boolean },
+  options: {
+    reader?: string;
+    returnPath: string;
+    keepDraft?: boolean;
+    awaitingAction?: boolean;
+  },
 ): SignOutState {
-  const { returnPath, reader, keepDraft } = options;
+  const { returnPath, reader, keepDraft, awaitingAction } = options;
   const { base, basePath, signInHref } = signOutTarget(webBase, returnPath);
   const returnHref =
     navigationTarget(base, returnPath, base)?.href ?? signInHref;
@@ -296,9 +301,16 @@ export function useSignOutRedirect(
       if (response?.status === 401) {
         const deleted =
           response.headers.get("X-Lorebay-Account-Deleted") === "1";
+        const ended = !deleted && !response.headers.has(readerChangedHeader);
+        if (ended && awaitingAction) {
+          // The password action can carry its refusal through to sign-in.
+          restoringRef.current = true;
+          setRestoring(true);
+          return false;
+        }
         leave(
           deleted ? `${base}${routePath("account_deleted")}` : returnHref,
-          !deleted && !response.headers.has(readerChangedHeader),
+          ended,
         );
         return false;
       }

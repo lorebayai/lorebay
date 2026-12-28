@@ -17,7 +17,6 @@ import {
 } from "../auth/auth-page";
 import { withAreas } from "../messages";
 import { NewPasswordClient } from "./new-password-client";
-import { StandaloneNoticeClient } from "./standalone-notice-client";
 
 export const generateMetadata = authPageMetadata("new_password");
 
@@ -35,23 +34,18 @@ const Page = withAuthPageRetry(async function NewPasswordPage() {
       ? (await getTranslations())(validation.passwordRule)
       : host.passwordRule?.(await getLocale()).sentence;
   return (
-    <StandaloneNoticeClient
+    <NewPasswordClient
       key={viewer.userId}
-      webBase={host.bases.web}
-      reader={viewer.userId}
-      returnPath={path}
-    >
-      <NewPasswordClient
-        action={newPasswordAction.bind(null, viewer.userId)}
-        passwordRule={passwordRule}
-        recovery={{
-          forgotPasswordHref,
-          newerEmail: mode === "hosted",
-          webBase: host.bases.web,
-          expired,
-        }}
-      />
-    </StandaloneNoticeClient>
+      action={newPasswordAction.bind(null, viewer.userId)}
+      passwordRule={passwordRule}
+      signedIn={{ reader: viewer.userId, returnPath: path }}
+      recovery={{
+        forgotPasswordHref,
+        newerEmail: mode === "hosted",
+        webBase: host.bases.web,
+        expired,
+      }}
+    />
   );
 });
 

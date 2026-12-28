@@ -19,7 +19,10 @@ import {
   isDeletedSignIn,
 } from "../../server/gate";
 import { heldRecovery, holdRecovery } from "../../server/held-recovery";
-import { sessionRefusalAddress } from "../../server/session";
+import {
+  passwordRefusalAddress,
+  sessionRefusalAddress,
+} from "../../server/session";
 import {
   cookieChange,
   recoveryCookie,
@@ -65,13 +68,17 @@ export async function newPasswordAction(
   const pendingKey = previous?.key === key ? key : undefined;
   const mode = await readAuthPreamble(async () => {
     const viewer = await getAcceptedViewer();
-    if (!viewer && (await isDeletedSignIn()))
-      redirect(webAddress(host.bases, routePath("account_deleted")).href);
-    if (viewer?.userId !== reader) return "ended" as const;
+    if (!viewer) {
+      if (await isDeletedSignIn())
+        redirect(webAddress(host.bases, routePath("account_deleted")).href);
+      return "ended" as const;
+    }
+    if (viewer.userId !== reader) return "changed" as const;
     if (await authAccess("new_password", true))
       return (await readDiscovery()).capabilities.flow_modes.recovery;
   });
-  if (mode === "ended") return recoveryEnded("session.ended", pendingKey);
+  if (mode === "ended") return leaveForPasswordRefusal(pendingKey);
+  if (mode === "changed") return recoveryEnded("auth.unauthorized", pendingKey);
   if (!mode) return { ok: false, code: "unavailable", key: pendingKey };
   const input = await passwordPair(form, mode);
   if (!input.success)
@@ -83,6 +90,11 @@ export async function newPasswordAction(
     pendingKey,
     mode === "run" ? input.data.password : undefined,
   );
+  if (
+    !result.ok &&
+    (result.code === "session.ended" || result.code === "auth.unauthorized")
+  )
+    return leaveForPasswordRefusal(pendingKey);
   return result.ok ? { ...result, sessionEnded: true } : result;
 }
 
@@ -94,18 +106,20 @@ export async function recoveryLinkAction(
 ): Promise<NewPasswordResult> {
   const link = opaqueCode.safeParse(code);
   if (!link.success) return { ok: false, code: "link.invalid" };
+  const pendingKey =
+    previous?.key === submissionKey(form) ? previous.key : undefined;
   const mode = await readAuthPreamble(async () => {
     const access = await gateConfirmation("recovery");
     if (access.kind === "open")
       return (await readAccountDiscovery()).capabilities.flow_modes.recovery;
   });
   if (mode !== "hosted")
-    return { ok: false, code: "unavailable", key: previous?.key };
+    return pendingKey
+      ? passwordUnconfirmed({ ok: false, code: "unavailable" }, pendingKey)
+      : { ok: false, code: "unavailable" };
   const input = await passwordPair(form, mode);
   if (!input.success)
     return { ...validationFailure(input.error), key: previous?.key };
-  const pendingKey =
-    previous?.key === submissionKey(form) ? previous.key : undefined;
 
   // A refused password leaves the link used, so an earlier press's session serves again.
   let opened: readonly CookieChange[] | undefined = heldRecovery(
@@ -114,10 +128,14 @@ export async function recoveryLinkAction(
   );
   if (!opened) {
     const used = await openRecoveryLink(link.data);
-    if ("failure" in used)
-      return !used.failure.ok && deadLink.has(used.failure.code)
-        ? { ...used.failure, ...recoveryEnded(used.failure.code, pendingKey) }
-        : used.failure;
+    if ("failure" in used) {
+      const { failure } = used;
+      if (!failure.ok && deadLink.has(failure.code))
+        return { ...failure, ...recoveryEnded(failure.code, pendingKey) };
+      if (pendingKey && !failure.ok && retryablePassword(failure.code))
+        return passwordUnconfirmed(failure, pendingKey);
+      return failure;
+    }
     opened = used.opened;
   }
   // Dated before the save: dating it afterwards would outlast the proof's own end.
@@ -248,17 +266,7 @@ async function savePassword(
   );
   if (result.ok) return result;
   // The change may still happen, so the client gets the key to repeat it unchanged.
-  if (
-    result.code === "unavailable" ||
-    result.code === "idempotency.in_progress"
-  ) {
-    return {
-      ...result,
-      detail: undefined,
-      messageKey: "web.account.newPassword.unconfirmed",
-      key,
-    };
-  }
+  if (retryablePassword(result.code)) return passwordUnconfirmed(result, key);
   if (endedRecovery.has(result.code)) {
     if (result.code !== "session.ended" && result.code !== "auth.unauthorized")
       await expireRecovery();
@@ -285,6 +293,35 @@ function recoveryEnded(code: string, pendingKey: string | undefined) {
     code,
     ...(pendingKey && { outcomeUnconfirmed: true as const }),
   };
+}
+
+function retryablePassword(code: string) {
+  return code === "unavailable" || code === "idempotency.in_progress";
+}
+
+function passwordUnconfirmed(
+  result: Extract<NewPasswordResult, { ok: false }>,
+  key: string,
+): NewPasswordResult {
+  return {
+    ...result,
+    detail: undefined,
+    messageKey: "web.account.newPassword.unconfirmed",
+    key,
+  };
+}
+
+async function leaveForPasswordRefusal(
+  pendingKey: string | undefined,
+): Promise<never> {
+  redirect(
+    passwordRefusalAddress(
+      host.bases,
+      await requestAddress(),
+      pendingKey !== undefined,
+    ).href,
+    RedirectType.replace,
+  );
 }
 
 async function expireRecovery() {
