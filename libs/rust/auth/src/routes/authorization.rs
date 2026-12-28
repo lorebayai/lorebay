@@ -35,7 +35,9 @@ use crate::domain::authorization::{
 };
 use crate::domain::caller::VerifiedCaller;
 use crate::domain::client_document::document_host;
-use crate::domain::named_agents::{self, HandOffDecisionError, HandOffDecisionInput};
+use crate::domain::named_agents::{
+    self, HandOffDecisionError, HandOffDecisionInput, NamedAgentError,
+};
 use crate::domain::stored::wire_time;
 use crate::entity::hand_off;
 use crate::entity::{agent, agent_sign_in, oauth_client};
@@ -161,6 +163,7 @@ pub(crate) async fn get_sign_in_request(
         (status = 402, description = "agent_sign_in.too_many; a refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "caller.browser_only; sign_in.wrong_account; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "sign_in.already_used", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; sign_in.app_refused; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
@@ -299,7 +302,7 @@ async fn decide_link_request(
         SignInDecision::Cancel => AuthorizationDecision::Decline,
         SignInDecision::Connect => AuthorizationDecision::Approve,
     };
-    let (sign_in_id, answer) = named_agents::decide_hand_off_keyed(
+    let (sign_in_id, answer) = match named_agents::decide_hand_off_keyed(
         state,
         caller,
         HandOffDecisionInput::builder()
@@ -313,13 +316,19 @@ async fn decide_link_request(
             .build(),
     )
     .await
-    .map_err(|error| match error {
-        HandOffDecisionError::FixedPosts => {
-            let detail = message!(messages, "auth-validation-failed-posts-connection");
-            field_problem("posts", "fixed", detail).into()
+    {
+        Ok(pair) => pair,
+        Err(HandOffDecisionError::Named(NamedAgentError::NotFound))
+            if named_agents::hand_off_used(state, caller, request_id, Some(tenant_id)).await =>
+        {
+            return Err(AuthProblem::already_used());
         }
-        HandOffDecisionError::Named(error) => super::agents::named_problem(error),
-    })?;
+        Err(HandOffDecisionError::FixedPosts) => {
+            let detail = message!(messages, "auth-validation-failed-posts-connection");
+            return Err(field_problem("posts", "fixed", detail).into());
+        }
+        Err(HandOffDecisionError::Named(error)) => return Err(super::agents::named_problem(error)),
+    };
     Ok((
         decision_status(decision),
         no_store_headers(),
@@ -519,6 +528,7 @@ impl From<SignInRequestDetails> for SignInRequestResponse {
     responses(
         (status = 200, body = SignInRequestResponse),
         (status = 403, description = "caller.browser_only", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "sign_in.already_used", body = ProblemDocument, content_type = "application/problem+json"),
     ),
     extensions(("x-internal" = json!(true))),
 )]
@@ -528,9 +538,15 @@ pub(crate) async fn get_hand_off_request(
     caller: VerifiedCaller,
     Path(request): Path<String>,
 ) -> Result<Response, AuthProblem> {
-    let row = named_agents::resolve_hand_off(&state, &caller, &request)
-        .await
-        .map_err(super::agents::named_problem)?;
+    let row = match named_agents::resolve_hand_off(&state, &caller, &request).await {
+        Ok(row) => row,
+        Err(NamedAgentError::NotFound)
+            if named_agents::hand_off_used(&state, &caller, &request, None).await =>
+        {
+            return Err(AuthProblem::already_used());
+        }
+        Err(error) => return Err(super::agents::named_problem(error)),
+    };
     let response = hand_off_response(&state, &row).await?;
     Ok((no_store_headers(), Json(response)).into_response())
 }

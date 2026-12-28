@@ -116,7 +116,7 @@ async fn request_list_shows_outdated_pending_and_empty_decided_marks() {
     assert_eq!(
         text,
         format!(
-            "Key\tStatus\tWaits on\tProposals\nR-3\tresolved\t{}\t{} K-3 Decided revision 1 rejected create outdated  Withdrawn\nR-2\tpending\t{}\t{} K-2 Available revision 1 pending create outdated false Current\nR-1\tpending\t{}\t{} K-1 Guide revision 1 pending change outdated true \n",
+            "Key\tStatus\tWaits on\tAsk\tProposals\nR-3\tresolved\t{}\tcreate Decided\t{} K-3 Decided revision 1 rejected create outdated  Withdrawn\nR-2\tpending\t{}\tcreate Available\t{} K-2 Available revision 1 pending create outdated false Current\nR-1\tpending\t{}\tchange Guide\t{} K-1 Guide revision 1 pending change outdated true \n",
             server.username,
             show_person_request(&server, &space, "R-3").await["proposals"][0]["id"]
                 .as_str()
@@ -174,7 +174,7 @@ async fn request_approve_guides_reconciliation_and_revise_reports_prior_state() 
         ],
     )
     .await;
-    let guidance = "Read the parent request and current entry, then revise the selected proposal with --proposal-id and reconciled changes before approving its new hash.";
+    let guidance = "Read the parent request and current entry. The original submitter can revise the proposal with --proposal-id and reconciled changes. Review the revision before approving it.";
     assert_outdated_approval(&server, &space, None, guidance).await;
     contributor(&server, &space).await;
     assert_outdated_approval(&server, &space, Some(SECOND_USERNAME), guidance).await;

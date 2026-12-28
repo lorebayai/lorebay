@@ -654,7 +654,7 @@ async fn owner_confirms_goal_after_its_space_is_restored() {
 
 pub(super) struct RelayTeam {
     pub(super) state: LibraryState,
-    clock: Arc<StepClock>,
+    pub(super) clock: Arc<StepClock>,
     resolver: Arc<TestCallerResolver>,
     pub(super) sam: Caller,
     pub(super) quill: Caller,

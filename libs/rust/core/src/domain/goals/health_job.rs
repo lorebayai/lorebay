@@ -97,7 +97,14 @@ pub async fn change_goal_health(
         write.finish_without_record();
         return Ok(next);
     }
-    refresh_health(write, row, now).await?;
+    if refresh_health(write, row, now).await? {
+        let before = candidate
+            .health_due_at
+            .map(|at| at.with_timezone(&Utc))
+            .unwrap_or(now)
+            - chrono::Duration::milliseconds(1);
+        return Ok(Some((before, Uuid::nil())));
+    }
     Ok(next)
 }
 
@@ -105,15 +112,20 @@ async fn refresh_health(
     write: &mut Write<'_>,
     row: space_goal::Model,
     now: DateTime<Utc>,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<bool> {
+    let period_changed = super::periods::advance(write, &row, now).await?;
     let latest = latest_row(write, row.id).await?;
     let loaded = health::load_facts(write, from_ref(&row)).await?;
     let at = (now, write.task_settings().stalled_after);
     let derived = loaded.derive(&row, latest.as_ref(), at)?;
     let visible = row.health != derived.health() || row.health_rules != derived.rules_json();
-    if !visible && row.health_due_at == derived.due_at.map(|at| at.fixed_offset()) {
+    if !period_changed
+        && !loaded.snapshot_due(row.id, now)
+        && !visible
+        && row.health_due_at == derived.due_at.map(|at| at.fixed_offset())
+    {
         write.finish_without_record();
-        return Ok(());
+        return Ok(false);
     }
     let mut active = row.clone().into_active_model();
     if visible {
@@ -123,17 +135,18 @@ async fn refresh_health(
     } else {
         active.health_due_at = Set(derived.due_at.map(|at| at.fixed_offset()));
     }
-    GoalRepository::builder()
+    let updated = GoalRepository::builder()
         .connection(write.transaction())
         .build()
         .update(active)
         .await?;
+    super::update_reads::capture(write, &updated, now).await?;
     if row.health != derived.health() {
         health::record_change(write, WriteOperation::ChangeGoalHealth, &row, &derived);
     } else {
         write.finish_without_record();
     }
-    Ok(())
+    Ok(updated.health_due_at.is_some_and(|at| at <= now))
 }
 
 async fn run_tick(

@@ -2186,6 +2186,46 @@ pub(crate) async fn resolve_hand_off(
     Ok(row)
 }
 
+pub(crate) async fn hand_off_used(
+    state: &AuthState,
+    caller: &VerifiedCaller,
+    token: &str,
+    expected_tenant: Option<&str>,
+) -> bool {
+    let Ok(person) = caller.person() else {
+        return false;
+    };
+    let Ok(tx) = state.database.connection().begin().await else {
+        return false;
+    };
+    let repo = HandOffRepository::builder().connection(&tx).build();
+    let row = match Uuid::parse_str(token) {
+        Ok(id) => repo.by_id(id).await,
+        Err(_) if valid_link_token(token) => repo.by_token(token).await,
+        Err(_) => return false,
+    };
+    let Some(row) = row.ok().flatten().filter(|r| {
+        r.kind == CONSENT_HAND_OFF_KIND
+            && r.account_id.to_string() == person.account_id
+            && expected_tenant.is_none_or(|t| r.tenant_id.is_some_and(|id| id.to_string() == t))
+            && (!matches!(person.sign_in, PersonSignIn::Cli(_))
+                || r.tenant_id
+                    .is_some_and(|id| id.to_string() == person.tenant_id))
+            && r.taken_at.is_some()
+            && r.answer.as_deref() == Some("connect")
+    }) else {
+        return false;
+    };
+    let Some(tenant_id) = row.tenant_id else {
+        return false;
+    };
+    super::access::linked_person(&tx, row.account_id, &tenant_id.to_string())
+        .await
+        .ok()
+        .flatten()
+        .is_some()
+}
+
 async fn find_hand_off(
     transaction: &DatabaseTransaction,
     person: &PersonCaller,
@@ -3594,7 +3634,11 @@ async fn complete_hand_off(
         }
         (AuthorizationDecision::Decline, _) => JoinAttempt::Answer(Box::new(canceled_join())),
     };
-    consume_hand_off(write.transaction(), row, decision, now).await?;
+    let outcome = match (&decision, &answer) {
+        (AuthorizationDecision::Approve, JoinAttempt::Answer(_)) => AuthorizationDecision::Approve,
+        _ => AuthorizationDecision::Decline,
+    };
+    consume_hand_off(write.transaction(), row, outcome, now).await?;
     if decision == AuthorizationDecision::Decline {
         write.record(operation, &agent_caller.tenant_id, Vec::new());
     }
