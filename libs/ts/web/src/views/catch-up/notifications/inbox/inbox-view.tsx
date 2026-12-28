@@ -586,15 +586,14 @@ function InboxContent(projection: InboxViewProps) {
             }));
         } finally {
           pending.current.delete(action.key);
-          if (active.current)
-            setBusy(
-              (previous) =>
-                new Set(
-                  [...previous].filter(
-                    (key) => key !== action.key && key !== action.reason,
-                  ),
+          setBusy(
+            (previous) =>
+              new Set(
+                [...previous].filter(
+                  (key) => key !== action.key && key !== action.reason,
                 ),
-            );
+              ),
+          );
           flushAccepted();
         }
       }
