@@ -162,9 +162,10 @@ pub(super) fn stale_text(limit: i64) -> SimpleExpr {
 
 pub(super) fn searchable_text() -> SimpleExpr {
     // Only extracted byte-for-byte text has a line count without renderer verification.
+    // A literal verification predicate lets SQLite use the partial pending index.
     version::Column::TextLines
         .is_not_null()
-        .or(version::Column::TextVisibilityVerified.eq(true))
+        .or(version::Column::TextVisibilityVerified.eq(Expr::Constant(true.into())))
 }
 
 fn scoped_text((tenant, space): (Uuid, Uuid), limit: i64) -> Select<text::Entity> {
