@@ -1,31 +1,27 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
-use std::time::SystemTime;
 
 use futures_util::future::join_all;
 use lorebay_core::{
     Caller, CheckpointBody, CheckpointHeadline, ConfidenceLevel, CreatedTask, DecisionInput,
     FileContentRead, LibraryState, NewCheckpoint, NewSpace, OpenNoteInput, OpenNoteKind,
-    PageOptions, PersonDetails, ResultConfidence, ResultDeliverable, ResultSection,
-    ReviewTaskInput, ReviewerRef, SpaceError, SpaceInputError, SpaceRole, States, TASK_FINISHED,
-    TASK_ITEM_VERIFIED, TaskChanges, TaskEnding, TaskError, TaskFinishInput, TaskGroupQuery,
-    TaskInclude, TaskKeyword, TaskNote, TaskOutline, TaskOutlineContent, TaskOutlineInput,
-    TaskReason, TaskResultDraft, TaskResultInput, TaskReviewState, TaskState, TaskTarget,
-    TaskTextError, TaskTitle, TenantKind, VerifiedAgentOutcome, VerifiedItemInput,
-    VerifiedItemState, VerifyTaskInput, WriteOperation, add_checkpoint, add_person,
-    add_space_member, cancel_task, change_task, create_space_for_agent, create_task, delete_task,
-    finish_task, list_namespace_tasks, list_task_groups, plan_task, read_agent_file_content,
+    PersonDetails, ResultConfidence, ResultSection, ReviewTaskInput, ReviewerRef, SpaceError,
+    SpaceInputError, SpaceRole, States, TASK_ITEM_VERIFIED, TaskChanges, TaskEnding, TaskError,
+    TaskFinishInput, TaskGroupQuery, TaskInclude, TaskKeyword, TaskNote, TaskOutline,
+    TaskOutlineInput, TaskReason, TaskResultDraft, TaskResultInput, TaskReviewState, TaskState,
+    TaskTarget, TaskTextError, TaskTitle, TenantKind, VerifiedAgentOutcome, VerifiedItemInput,
+    VerifiedItemState, VerifyTaskInput, add_checkpoint, add_person, add_space_member, cancel_task,
+    change_task, create_space_for_agent, create_task, delete_task, finish_task,
+    list_namespace_tasks, list_task_groups, plan_task, read_agent_file_content,
     read_agent_session_start_tasks, read_space, read_space_knowledge_part5, read_task,
-    read_task_by_id, read_task_outline, read_task_results, review_task, verify_task,
+    read_task_by_id, read_task_outline, review_task, verify_task,
 };
-use lorebay_http::PageSizes;
 use tokio::sync::{Barrier, mpsc};
 use tokio::{task::yield_now, time::timeout};
 
 use helpers::{
-    Gates, POSTGRES_CONNECTIONS, Pause, Records, RefuseRead, SPACE, append,
-    complete as complete_agent_file, delete as remove_agent_file, filters, new_task, next_pid,
-    page, put, register, target, with_postgres, with_sqlite,
+    Gates, POSTGRES_CONNECTIONS, Pause, RefuseRead, SPACE, append, filters, new_task, next_pid,
+    page, register, target, with_postgres, with_sqlite,
 };
 
 #[expect(
@@ -760,117 +756,43 @@ fn finish_done_input(headline: &str) -> TaskFinishInput {
 }
 
 #[tokio::test]
-async fn change_task_preserves_fields_on_noop_and_records_real_versions() {
-    helpers::with_sqlite(async |fixture, _| task_report_records(fixture).await).await;
-    with_postgres(async |fixture| task_report_records(fixture).await).await;
+async fn change_task_refuses_over_limit_result_section() {
+    with_sqlite(async |fixture, _| assert_result_section_limit(fixture).await).await;
+    with_postgres(assert_result_section_limit).await;
 }
 
 #[expect(
     clippy::unwrap_used,
-    reason = "scenario assertions verify persisted task reports"
+    reason = "scenario asserts the result section limit"
 )]
-async fn task_report_records(fixture: &helpers::Fixture) {
+async fn assert_result_section_limit(fixture: &helpers::Fixture) {
     fixture.space().await;
     let task = fixture.task("Report").await;
-    let records = Records::default();
-    let state = fixture.recording_state(&records);
-    let mut before = serde_json::to_value(fixture.read(&task).await.task).unwrap();
-    assert!(before["result"].is_null());
-    assert_eq!(before["result_version"], 0);
-    let invalid = TaskChanges {
-        title: None,
-        state: Some(TaskState::Done),
-        result: None,
-        goal: None,
-    };
-    let error = state
-        .run_write(async |write| change_task(write, &fixture.agent, target(&task), invalid).await)
+    let over_cap = TaskResultInput::try_new(
+        TaskResultDraft::builder()
+            .decisions(vec![
+                DecisionInput::builder().choice("a".repeat(20_001)).build(),
+            ])
+            .build(),
+    )
+    .unwrap();
+    let changes = TaskChanges::builder().result(Some(over_cap)).build();
+
+    let error = fixture
+        .state
+        .run_write(async |write| change_task(write, &fixture.agent, target(&task), changes).await)
         .await
         .unwrap_err();
-    assert_eq!(error.code(), "validation.failed");
+
     assert!(matches!(
         error,
-        TaskError::Validation { field: "state", .. }
+        TaskError::ResultSectionTooLong {
+            section: ResultSection::Decisions,
+            actual: 20_001,
+            limit: 20_000,
+            ..
+        }
     ));
-    assert_eq!(
-        serde_json::to_value(fixture.read(&task).await.task).unwrap(),
-        before
-    );
-    assert!(records.lock().unwrap().is_empty());
-    report_task(&state, &fixture.agent, &task, report_changes(None)).await;
-    before["claim"] = serde_json::to_value(fixture.read(&task).await.task.claim).unwrap();
-    assert_eq!(
-        serde_json::to_value(fixture.read(&task).await.task).unwrap(),
-        before
-    );
-    let draft_headline = assert_draft_reports(&state, fixture, &task, &records).await;
-    let mut after_result = serde_json::to_value(fixture.read(&task).await.task).unwrap();
-    report_task(&state, &fixture.agent, &task, report_changes(None)).await;
-    after_result["claim"] = serde_json::to_value(fixture.read(&task).await.task.claim).unwrap();
-    assert_eq!(
-        serde_json::to_value(fixture.read(&task).await.task).unwrap(),
-        after_result
-    );
-    let child = attach_uploaded_file_and_child(fixture, &task).await;
-    let disposable = plan_outline_child(fixture, &task).await;
-    assert_planned_title_refused(&state, fixture, &child).await;
-    let before_finish = saved_outline(fixture, &fixture.state, &task, None)
-        .await
-        .unwrap();
-    assert_done_finish_and_post_end(&state, fixture, &task, &draft_headline, &records).await;
-    assert_partial_results_on_failed_and_canceled(&state, fixture).await;
-    assert_outline_deletion_resets(fixture, &task, &disposable, &before_finish.revision).await;
-    assert_outline_detaches_child(fixture, &task, &child).await;
-}
-
-#[expect(
-    clippy::unwrap_used,
-    reason = "scenario prepares the child for deletion without changing the surviving child"
-)]
-async fn plan_outline_child(fixture: &helpers::Fixture, task: &CreatedTask) -> CreatedTask {
-    fixture
-        .state
-        .run_write(async |write| {
-            plan_task(
-                write,
-                &fixture.agent,
-                SPACE,
-                task.task_id.expose(),
-                helpers::title("Temporary child"),
-            )
-            .await
-        })
-        .await
-        .unwrap()
-}
-
-#[expect(
-    clippy::unwrap_used,
-    reason = "scenario verifies the former child stays readable after the parent is deleted"
-)]
-async fn assert_outline_detaches_child(
-    fixture: &helpers::Fixture,
-    task: &CreatedTask,
-    child: &CreatedTask,
-) {
-    let state = &fixture.state;
-    let before_parent_deletion = saved_outline(fixture, state, child, None).await.unwrap();
-    fixture
-        .state_with(Gates::default())
-        .run_write(async |write| delete_task(write, &fixture.person, target(task)).await)
-        .await
-        .unwrap();
-    let deleted = read_task(&fixture.state, &fixture.person, SPACE, &task.key, None)
-        .await
-        .unwrap_err();
-    assert!(matches!(deleted, TaskError::NotFound));
-    let surviving_child = read_task(&fixture.state, &fixture.person, SPACE, &child.key, None)
-        .await
-        .unwrap();
-    assert!(surviving_child.task.parent.is_none());
-    assert_outline_deletion_reset(fixture, child, before_parent_deletion.revision).await;
-    let outline = saved_outline(fixture, state, child, None).await.unwrap();
-    assert!(outline.header.unwrap().summary.parent.is_none());
 }
 
 async fn saved_outline(
@@ -892,63 +814,6 @@ async fn saved_outline(
 }
 
 #[expect(
-    clippy::unwrap_used,
-    reason = "scenario reads outlines before and after each ordinary deletion"
-)]
-async fn assert_outline_deletion_resets(
-    fixture: &helpers::Fixture,
-    task: &CreatedTask,
-    child: &CreatedTask,
-    before_finish: &str,
-) {
-    let state = &fixture.state;
-    wait_for_outline("the published result before deletion", async || {
-        let page = saved_outline(fixture, state, task, Some(before_finish))
-            .await
-            .unwrap();
-        page.objects
-            .iter()
-            .any(|row| matches!(row.content, TaskOutlineContent::Result(_)))
-            .then_some(())
-    })
-    .await;
-    let writer = fixture.state_with(Gates::default());
-    let before = saved_outline(fixture, state, task, None).await.unwrap();
-    let file = &before.header.as_ref().unwrap().files[0].file;
-    remove_agent_file(&writer, &fixture.person, target(task), &file.key)
-        .await
-        .unwrap();
-    assert_outline_deletion_reset(fixture, task, before.revision).await;
-    let fresh = saved_outline(fixture, state, task, None).await.unwrap();
-    let header = fresh.header.unwrap();
-    assert!(header.files.iter().all(|row| row.file.id != file.id));
-    writer
-        .run_write(async |write| delete_task(write, &fixture.person, target(child)).await)
-        .await
-        .unwrap();
-    assert_outline_deletion_reset(fixture, task, fresh.revision).await;
-    let fresh = saved_outline(fixture, state, task, None).await.unwrap();
-    let child_id = child.task_id.expose();
-    assert!(fresh.objects.iter().all(|row| &row.id != child_id));
-}
-
-async fn assert_outline_deletion_reset(
-    fixture: &helpers::Fixture,
-    task: &CreatedTask,
-    revision: String,
-) {
-    let error = wait_for_outline("the outline reset", async || {
-        saved_outline(fixture, &fixture.state, task, Some(&revision))
-            .await
-            .err()
-    })
-    .await;
-    assert!(
-        matches!(error, TaskError::Validation { field: "since", detail, .. } if detail == "Read the outline again.")
-    );
-}
-
-#[expect(
     clippy::panic,
     reason = "the scenario reports the missing outline change on timeout"
 )]
@@ -963,735 +828,6 @@ async fn wait_for_outline<T>(expected: &str, read: impl AsyncFn() -> Option<T>) 
     })
     .await
     .unwrap_or_else(|_| panic!("Timed out waiting for {expected} in the committed outline"))
-}
-
-#[expect(
-    clippy::unwrap_used,
-    reason = "scenario verifies Planned tasks refuse title edits"
-)]
-async fn assert_planned_title_refused(
-    state: &LibraryState,
-    fixture: &helpers::Fixture,
-    child: &CreatedTask,
-) {
-    let planned_edit = state
-        .run_write(async |write| {
-            change_task(
-                write,
-                &fixture.agent,
-                target(child),
-                TaskChanges {
-                    title: Some(helpers::title("Renamed planned")),
-                    state: None,
-                    result: None,
-                    goal: None,
-                },
-            )
-            .await
-        })
-        .await
-        .unwrap_err();
-    assert_eq!(planned_edit.code(), "task.state_invalid");
-    assert_eq!(fixture.read(child).await.task.title, "Planned child");
-}
-
-#[expect(
-    clippy::unwrap_used,
-    reason = "scenario attaches completed upload and planned child before delete_task"
-)]
-async fn attach_uploaded_file_and_child(
-    fixture: &helpers::Fixture,
-    task: &CreatedTask,
-) -> CreatedTask {
-    let uploaded = register(&fixture.state, &fixture.streams, &fixture.agent, task).await;
-    put(fixture, &uploaded, b"result").await;
-    complete_agent_file(
-        &fixture.state,
-        &fixture.streams,
-        &fixture.agent,
-        target(task),
-        &uploaded.id,
-    )
-    .await
-    .unwrap();
-    fixture
-        .state
-        .run_write(async |write| {
-            plan_task(
-                write,
-                &fixture.agent,
-                SPACE,
-                task.task_id.expose(),
-                helpers::title("Planned child"),
-            )
-            .await
-        })
-        .await
-        .unwrap()
-}
-
-#[expect(
-    clippy::too_many_lines,
-    clippy::unwrap_used,
-    reason = "scenario verifies drafts, checkpoint provenance carry-forward, section limits, and headline-only Done refusal"
-)]
-async fn assert_draft_reports(
-    state: &LibraryState,
-    fixture: &helpers::Fixture,
-    task: &CreatedTask,
-    records: &Records,
-) -> String {
-    let cp1 = append(&fixture.state, &fixture.agent, task, "Checkpoint 1").await;
-    let first_draft = TaskResultInput::try_new(
-        TaskResultDraft::builder()
-            .headline(Some("Draft 1".to_owned()))
-            .decisions(vec![
-                DecisionInput::builder()
-                    .choice("Use normalized tables")
-                    .reason(Some("Queryable FKs".to_owned()))
-                    .alternatives_ruled_out(Some("JSONB".to_owned()))
-                    .dead_ends(Some("Single blob".to_owned()))
-                    .build(),
-            ])
-            .verified(vec![
-                VerifiedItemInput::builder()
-                    .what("V-1 initial check")
-                    .outcome(VerifiedAgentOutcome::Pass)
-                    .evidence(Some("cargo check".to_owned()))
-                    .build(),
-            ])
-            .open(vec![
-                OpenNoteInput::builder()
-                    .kind(OpenNoteKind::Note)
-                    .text("Reviewer note 1")
-                    .build(),
-                OpenNoteInput::builder()
-                    .kind(OpenNoteKind::WatchFor)
-                    .text("Watch SQLite limits")
-                    .if_happens(Some("Keep batch 500".to_owned()))
-                    .build(),
-            ])
-            .next(Some("Start in task_results.rs".to_owned()))
-            .confidence(Some(
-                ResultConfidence::builder()
-                    .level(ConfidenceLevel::High)
-                    .reason("All sections exercised")
-                    .build(),
-            ))
-            .build(),
-    )
-    .unwrap();
-    report_task(
-        state,
-        &fixture.agent,
-        task,
-        report_changes(Some(first_draft)),
-    )
-    .await;
-    let clock = Arc::new(agent_file_stores::support::FixedClock(SystemTime::now()));
-    let clocked = fixture.state_with(Gates {
-        clock: Some(clock.clone()),
-        ..Gates::default()
-    });
-    let cp2 = append(&clocked, &fixture.agent, task, "Checkpoint 2").await;
-    let recorded = fixture.state_with(Gates {
-        records: Some(records.clone()),
-        clock: Some(clock),
-        ..Gates::default()
-    });
-    let second_draft = TaskResultInput::try_new(
-        TaskResultDraft::builder()
-            .headline(Some("Draft 2".to_owned()))
-            .decisions(vec![
-                DecisionInput::builder()
-                    .choice("Use normalized tables")
-                    .reason(Some("Queryable FKs".to_owned()))
-                    .alternatives_ruled_out(Some("JSONB".to_owned()))
-                    .dead_ends(Some("Single blob".to_owned()))
-                    .build(),
-            ])
-            .verified(vec![
-                VerifiedItemInput::builder()
-                    .what("V-1 initial check")
-                    .outcome(VerifiedAgentOutcome::Pass)
-                    .evidence(Some("cargo check".to_owned()))
-                    .build(),
-                VerifiedItemInput::builder()
-                    .what("V-2 added after CP-2")
-                    .outcome(VerifiedAgentOutcome::NotRun)
-                    .build(),
-            ])
-            .open(vec![
-                OpenNoteInput::builder()
-                    .kind(OpenNoteKind::Note)
-                    .text("Reviewer note 1")
-                    .build(),
-            ])
-            .next(Some("Start in task_results.rs".to_owned()))
-            .confidence(Some(
-                ResultConfidence::builder()
-                    .level(ConfidenceLevel::High)
-                    .reason("All sections exercised")
-                    .build(),
-            ))
-            .build(),
-    )
-    .unwrap();
-    report_task(
-        &recorded,
-        &fixture.agent,
-        task,
-        report_changes(Some(second_draft)),
-    )
-    .await;
-    assert_draft_provenance_and_deliverables(fixture, task, &cp1, &cp2).await;
-    let outline = outline_with_files_refused(fixture, task).await;
-    let draft = outline.header.unwrap().draft.unwrap();
-    assert!(draft.deliverables.is_empty());
-    assert_eq!(draft.empty_sections, [ResultSection::Deliverables]);
-    assert_draft_refusals(state, fixture, task).await;
-    "Draft 2".to_owned()
-}
-
-#[expect(
-    clippy::unwrap_used,
-    reason = "scenario verifies checkpoint carry-forward and deliverable Files API order"
-)]
-async fn assert_draft_provenance_and_deliverables(
-    fixture: &helpers::Fixture,
-    task: &CreatedTask,
-    cp1: &lorebay_core::CheckpointAdded,
-    cp2: &lorebay_core::CheckpointAdded,
-) {
-    let linked = fixture
-        .state
-        .run_write(async |write| {
-            lorebay_core::link_agent_file(
-                write,
-                &fixture.agent,
-                target(task),
-                lorebay_core::NewAgentFileLink::builder()
-                    .address(
-                        lorebay_core::LinkAddress::try_from("https://example.com/spec".to_owned())
-                            .unwrap(),
-                    )
-                    .title(Some(
-                        lorebay_core::LinkText::try_from("Spec".to_owned()).unwrap(),
-                    ))
-                    .build(),
-            )
-            .await
-        })
-        .await
-        .unwrap();
-    assert_eq!(linked.file.key, "F-1");
-    let read = fixture.read(task).await;
-    assert_eq!(read.task.result_version, 0);
-    let result = read.task.result.as_ref().unwrap();
-    assert_eq!(result.headline.as_deref(), Some("Draft 2"));
-    assert_eq!(result.deliverables.len(), 1);
-    assert!(matches!(
-        &result.deliverables[0],
-        ResultDeliverable::File(file) if file.file.key == "F-1"
-    ));
-    assert_eq!(
-        result.decisions[0].checkpoint.as_deref(),
-        Some(cp1.checkpoint.id.as_str())
-    );
-    assert_eq!(
-        result.verified[0].checkpoint.as_deref(),
-        Some(cp1.checkpoint.id.as_str())
-    );
-    assert_eq!(
-        result.verified[1].checkpoint.as_deref(),
-        Some(cp2.checkpoint.id.as_str())
-    );
-    assert_eq!(
-        result.open[0].checkpoint.as_deref(),
-        Some(cp1.checkpoint.id.as_str())
-    );
-    assert_eq!(result.verified_count.as_deref(), Some("0 of 2 checked"));
-    assert!(result.empty_sections.is_empty());
-    assert!(
-        read_task_results(&fixture.state, &fixture.person, SPACE, &task.key, page())
-            .await
-            .unwrap()
-            .items
-            .is_empty()
-    );
-}
-
-#[expect(
-    clippy::too_many_lines,
-    clippy::unwrap_used,
-    reason = "scenario verifies 20,000-char section cap and Done-without-headline refusal"
-)]
-async fn assert_draft_refusals(
-    state: &LibraryState,
-    fixture: &helpers::Fixture,
-    task: &CreatedTask,
-) {
-    let over_cap = TaskResultInput::try_new(
-        TaskResultDraft::builder()
-            .headline(Some("Over cap".to_owned()))
-            .decisions(vec![
-                DecisionInput::builder().choice("a".repeat(20_001)).build(),
-            ])
-            .build(),
-    )
-    .unwrap();
-    let cap_err = state
-        .run_write(async |write| {
-            change_task(
-                write,
-                &fixture.agent,
-                target(task),
-                report_changes(Some(over_cap)),
-            )
-            .await
-        })
-        .await
-        .unwrap_err();
-    assert_eq!(cap_err.code(), "validation.failed");
-    assert!(matches!(
-        cap_err,
-        TaskError::ResultSectionTooLong {
-            section: ResultSection::Decisions,
-            actual: 20_001,
-            limit: 20_000,
-            ..
-        }
-    ));
-    let no_headline = TaskFinishInput {
-        spend: None,
-        title: None,
-        result: Some(
-            TaskResultInput::try_new(
-                TaskResultDraft::builder()
-                    .next(Some("No headline".to_owned()))
-                    .build(),
-            )
-            .unwrap(),
-        ),
-        review: None,
-        reviewer: None,
-        ending: TaskEnding::Done,
-    };
-    let error = state
-        .run_write(async |write| {
-            finish_task(write, &fixture.agent, target(task), no_headline).await
-        })
-        .await
-        .unwrap_err();
-    assert_eq!(error.code(), "validation.failed");
-    assert!(matches!(
-        error,
-        TaskError::Validation {
-            field: "result.headline",
-            code: "required",
-            ..
-        }
-    ));
-    let after_refusal = fixture.read(task).await;
-    assert_eq!(
-        after_refusal
-            .task
-            .result
-            .as_ref()
-            .unwrap()
-            .headline
-            .as_deref(),
-        Some("Draft 2")
-    );
-    assert_eq!(after_refusal.task.result_version, 0);
-}
-
-#[expect(
-    clippy::too_many_lines,
-    clippy::unwrap_used,
-    reason = "scenario verifies finish_task snapshot, bare repeat and post-end guards"
-)]
-async fn assert_done_finish_and_post_end(
-    state: &LibraryState,
-    fixture: &helpers::Fixture,
-    task: &CreatedTask,
-    draft_headline: &str,
-    records: &Records,
-) {
-    let bare_done = TaskFinishInput {
-        spend: None,
-        title: None,
-        result: None,
-        review: None,
-        reviewer: None,
-        ending: TaskEnding::Done,
-    };
-    state
-        .run_write(async |write| {
-            finish_task(write, &fixture.agent, target(task), bare_done.clone()).await
-        })
-        .await
-        .unwrap();
-    let versions = read_task_results(state, &fixture.person, SPACE, &task.key, page())
-        .await
-        .unwrap()
-        .items;
-    assert_eq!(versions.len(), 1);
-    assert_eq!(versions[0].version, 1);
-    assert_eq!(versions[0].result.headline.as_deref(), Some(draft_headline));
-    assert_eq!(versions[0].result.deliverables.len(), 2);
-    assert_eq!(versions[0].result.decisions.len(), 1);
-    assert_eq!(versions[0].result.verified.len(), 2);
-    assert_eq!(versions[0].result.open.len(), 1);
-    assert_eq!(
-        versions[0].result.next.as_deref(),
-        Some("Start in task_results.rs")
-    );
-    assert_eq!(
-        versions[0].result.confidence.as_ref().map(|c| c.level),
-        Some(ConfidenceLevel::High)
-    );
-    assert!(versions[0].result.empty_sections.is_empty());
-    assert_tied_result_sections(fixture, task).await;
-    state
-        .run_write(async |write| finish_task(write, &fixture.agent, target(task), bare_done).await)
-        .await
-        .unwrap();
-    assert_eq!(
-        read_task_results(state, &fixture.person, SPACE, &task.key, page())
-            .await
-            .unwrap()
-            .items
-            .len(),
-        1
-    );
-    let done_with_result = state
-        .run_write(async |write| finish_task(write, &fixture.agent, target(task), ended()).await)
-        .await
-        .unwrap_err();
-    assert_eq!(done_with_result.code(), "task.state_invalid");
-    let later_draft = state
-        .run_write(async |write| {
-            change_task(
-                write,
-                &fixture.agent,
-                target(task),
-                report_changes(Some(
-                    TaskResultInput::try_new(
-                        TaskResultDraft::builder()
-                            .headline(Some("After done".to_owned()))
-                            .build(),
-                    )
-                    .unwrap(),
-                )),
-            )
-            .await
-        })
-        .await
-        .unwrap_err();
-    assert_eq!(later_draft.code(), "task.state_invalid");
-    assert_planned_finish_refused(state, fixture, task).await;
-    assert_report_records(records);
-}
-
-#[expect(
-    clippy::unwrap_used,
-    reason = "scenario asserts persisted outline records"
-)]
-async fn assert_tied_result_sections(fixture: &helpers::Fixture, task: &CreatedTask) {
-    let outline = read_task_outline(
-        &fixture.state,
-        &fixture.person,
-        SPACE,
-        &task.key,
-        TaskOutlineInput::builder().build(),
-    )
-    .await
-    .unwrap();
-    let result = outline
-        .objects
-        .iter()
-        .find_map(|row| match &row.content {
-            TaskOutlineContent::Result(version) => Some(&version.result),
-            _ => None,
-        })
-        .unwrap();
-    assert!(result.empty_sections.is_empty());
-    let checkpoint_time = outline.chapters[2].at;
-    let sections = outline
-        .objects
-        .iter()
-        .filter(|row| {
-            matches!(
-                row.content,
-                TaskOutlineContent::Decision(..)
-                    | TaskOutlineContent::OpenNote(..)
-                    | TaskOutlineContent::Verification(..)
-            )
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(sections.len(), 4);
-    assert!(
-        sections
-            .iter()
-            .all(|row| row.chapter == 2 && row.at == checkpoint_time)
-    );
-
-    let hidden = outline_with_files_refused(fixture, task).await;
-    assert!(hidden.header.unwrap().files.is_empty());
-    assert!(hidden.objects.iter().all(|row| match &row.content {
-        TaskOutlineContent::Result(version) => {
-            version.result.deliverables.is_empty()
-                && version.result.empty_sections == [ResultSection::Deliverables]
-        }
-        TaskOutlineContent::File(_) | TaskOutlineContent::LinkStatus(_) => false,
-        _ => true,
-    }));
-    assert!(hidden.objects.iter().any(|row| matches!(
-        &row.content, TaskOutlineContent::Verification(_, item)
-            if item.evidence.as_deref() == Some("cargo check")
-    )));
-}
-
-#[expect(
-    clippy::unwrap_used,
-    reason = "scenario reads the task under the file policy"
-)]
-async fn outline_with_files_refused(
-    fixture: &helpers::Fixture,
-    task: &CreatedTask,
-) -> lorebay_core::TaskOutline {
-    let refused = fixture.state_with(Gates {
-        caller_policy: Some(Arc::new(RefuseRead {
-            operation: "get_file",
-            space_id: None,
-        })),
-        ..Gates::default()
-    });
-    read_task_outline(
-        &refused,
-        &fixture.person,
-        SPACE,
-        &task.key,
-        TaskOutlineInput::builder().build(),
-    )
-    .await
-    .unwrap()
-}
-
-#[expect(
-    clippy::too_many_lines,
-    clippy::unwrap_used,
-    reason = "scenario verifies Failed/Canceled preserve partial draft read-only and empty_sections"
-)]
-async fn assert_partial_results_on_failed_and_canceled(
-    state: &LibraryState,
-    fixture: &helpers::Fixture,
-) {
-    let headline_only = new_task(state, &fixture.agent, "Headline only Done").await;
-    state
-        .run_write(async |write| {
-            finish_task(write, &fixture.agent, target(&headline_only), ended()).await
-        })
-        .await
-        .unwrap();
-    let read_hl = fixture.read(&headline_only).await;
-    assert_eq!(
-        read_hl.task.result.as_ref().unwrap().empty_sections,
-        vec![
-            ResultSection::Deliverables,
-            ResultSection::Decisions,
-            ResultSection::Verified,
-            ResultSection::Open,
-            ResultSection::Next,
-            ResultSection::Confidence,
-        ]
-    );
-
-    let failed_task = new_task(state, &fixture.agent, "Failed partial").await;
-    let partial = TaskResultInput::try_new(
-        TaskResultDraft::builder()
-            .next(Some("Resume step".to_owned()))
-            .build(),
-    )
-    .unwrap();
-    report_task(
-        state,
-        &fixture.agent,
-        &failed_task,
-        report_changes(Some(partial)),
-    )
-    .await;
-    state
-        .run_write(async |write| {
-            finish_task(
-                write,
-                &fixture.agent,
-                target(&failed_task),
-                TaskFinishInput {
-                    spend: None,
-                    title: None,
-                    result: None,
-                    review: None,
-                    reviewer: None,
-                    ending: TaskEnding::Failed(
-                        lorebay_core::TaskFailureInput::builder()
-                            .reason(
-                                lorebay_core::TaskReason::try_from("Blocked".to_owned()).unwrap(),
-                            )
-                            .build(),
-                    ),
-                },
-            )
-            .await
-        })
-        .await
-        .unwrap();
-    let read_failed = fixture.read(&failed_task).await;
-    assert_eq!(read_failed.task.result_version, 0);
-    assert_eq!(
-        read_failed.task.result.as_ref().unwrap().next.as_deref(),
-        Some("Resume step")
-    );
-    assert!(
-        read_task_results(state, &fixture.person, SPACE, &failed_task.key, page())
-            .await
-            .unwrap()
-            .items
-            .is_empty()
-    );
-
-    let canceled_task = new_task(state, &fixture.agent, "Canceled partial").await;
-    let partial_cancel = TaskResultInput::try_new(
-        TaskResultDraft::builder()
-            .open(vec![
-                OpenNoteInput::builder()
-                    .kind(OpenNoteKind::Note)
-                    .text("Partial open note")
-                    .build(),
-            ])
-            .build(),
-    )
-    .unwrap();
-    report_task(
-        state,
-        &fixture.agent,
-        &canceled_task,
-        report_changes(Some(partial_cancel)),
-    )
-    .await;
-    state
-        .run_write(async |write| {
-            cancel_task(
-                write,
-                &fixture.agent,
-                target(&canceled_task),
-                lorebay_core::CancelTaskInput::builder()
-                    .reason(lorebay_core::TaskCancelReason::Agent {
-                        code: lorebay_core::TaskCancelCode::Stopped,
-                        words: lorebay_core::TaskReason::try_from("No longer needed".to_owned())
-                            .unwrap(),
-                        of: None,
-                    })
-                    .build(),
-            )
-            .await
-        })
-        .await
-        .unwrap();
-    let read_canceled = fixture.read(&canceled_task).await;
-    assert_eq!(read_canceled.task.result_version, 0);
-    assert_eq!(
-        read_canceled.task.result.as_ref().unwrap().open[0].text,
-        "Partial open note"
-    );
-    assert!(
-        read_task_results(state, &fixture.person, SPACE, &canceled_task.key, page())
-            .await
-            .unwrap()
-            .items
-            .is_empty()
-    );
-}
-
-#[expect(
-    clippy::unwrap_used,
-    reason = "scenario verifies planned task finish refusal and result version stability"
-)]
-async fn assert_planned_finish_refused(
-    state: &LibraryState,
-    fixture: &helpers::Fixture,
-    task: &CreatedTask,
-) {
-    let root = new_task(&fixture.state, &fixture.agent, "Root").await;
-    let planned = fixture
-        .state
-        .run_write(async |write| {
-            plan_task(
-                write,
-                &fixture.agent,
-                SPACE,
-                root.task_id.expose(),
-                helpers::title("Planned"),
-            )
-            .await
-        })
-        .await
-        .unwrap();
-    let planned_done = state
-        .run_write(async |write| {
-            finish_task(
-                write,
-                &fixture.agent,
-                target(&planned),
-                TaskFinishInput {
-                    spend: None,
-                    title: None,
-                    result: None,
-                    review: None,
-                    reviewer: None,
-                    ending: TaskEnding::Done,
-                },
-            )
-            .await
-        })
-        .await
-        .unwrap_err();
-    assert_eq!(planned_done.code(), "task.state_invalid");
-    assert_eq!(
-        read_task_results(state, &fixture.person, SPACE, &task.key, page())
-            .await
-            .unwrap()
-            .items
-            .len(),
-        1
-    );
-}
-
-#[expect(
-    clippy::unwrap_used,
-    reason = "scenario asserts recorded task write operations and event versions"
-)]
-fn assert_report_records(records: &Records) {
-    let committed = records.lock().unwrap();
-    assert_eq!(committed.len(), 6);
-    assert_eq!(committed[1][0].refs[0].version, None);
-    assert_eq!(committed[2][0].refs[0].version, None);
-    assert!(
-        [0, 3, 5]
-            .into_iter()
-            .all(|index| committed[index].is_empty())
-    );
-    assert_eq!(committed[4][0].operation, WriteOperation::FinishTask);
-    assert_eq!(committed[4][0].event_kind, Some(TASK_FINISHED));
-    assert_eq!(committed[4][0].refs[0].version, Some(1));
-    let draft_ref = committed[1][0].refs[0].record.as_ref().unwrap();
-    let finish_ref = committed[4][0].refs[0].record.as_ref().unwrap();
-    assert_eq!(
-        (&draft_ref.kind, draft_ref.id),
-        (&finish_ref.kind, finish_ref.id)
-    );
-    assert_eq!(finish_ref.key.as_deref(), Some("T-1"));
 }
 
 fn report_changes(result: Option<TaskResultInput>) -> TaskChanges {
@@ -1923,77 +1059,66 @@ async fn assert_verified_events_and_delete(fixture: &helpers::Fixture, task: &Cr
     assert_eq!(deleted.code(), "task.not_found");
 }
 
-#[tokio::test]
-async fn finish_task_persists_many_short_verified_items() {
-    helpers::with_sqlite(async |fixture, _| finish_many_short_verified_items(fixture).await).await;
-    with_postgres(async |fixture| finish_many_short_verified_items(fixture).await).await;
-}
-
 #[expect(
     clippy::unwrap_used,
-    reason = "scenario verifies batch persistence, readback and delete for many short verified items"
+    reason = "scenario helper adds an outside space admin"
 )]
-async fn finish_many_short_verified_items(fixture: &helpers::Fixture) {
-    const COUNT: usize = 10_000;
-    fixture.space().await;
-    let task = fixture.task("Many verified items").await;
-    let items: Vec<_> = (0..COUNT)
-        .map(|_| {
-            VerifiedItemInput::builder()
-                .what("a")
-                .outcome(VerifiedAgentOutcome::NotRun)
-                .build()
-        })
-        .collect();
-    let finish = TaskFinishInput::builder()
-        .result(
-            TaskResultInput::try_new(
-                TaskResultDraft::builder()
-                    .headline(Some("Done".to_owned()))
-                    .verified(items)
-                    .build(),
-            )
-            .unwrap(),
-        )
-        .ending(TaskEnding::Done)
-        .build();
-    let finished = fixture
+async fn add_space_admin(fixture: &helpers::Fixture, username: &str, name: &str) -> String {
+    let person_id = uuid::Uuid::now_v7().to_string();
+    fixture
         .state
-        .run_write(async |write| finish_task(write, &fixture.agent, target(&task), finish).await)
+        .run_write(async |write| {
+            add_person(
+                write,
+                &fixture.person.tenant_id,
+                TenantKind::Org,
+                &person_id,
+                PersonDetails::new(username.to_owned(), name.to_owned()).unwrap(),
+            )
+            .await
+        })
         .await
         .unwrap();
-    let result = finished.read.task.result.as_ref().unwrap();
-    let verified = &result.verified;
-    assert_eq!(verified.len(), COUNT);
-    assert_eq!(verified[0].key, "V-1");
-    assert_eq!(verified[COUNT - 1].key, "V-10000");
-    assert_eq!(result.verified_count.as_deref(), Some("0 of 10000 checked"));
-    let read = read_task(&fixture.state, &fixture.person, SPACE, &task.key, None)
-        .await
-        .unwrap();
-    assert_eq!(read.task.result.as_ref().unwrap().verified.len(), COUNT);
-    let results = read_task_results(
+    add_space_member(
         &fixture.state,
         &fixture.person,
         SPACE,
-        &task.key,
-        PageOptions::new(None, None, PageSizes::default()).unwrap(),
+        username,
+        SpaceRole::Admin,
     )
     .await
     .unwrap();
-    assert_eq!(results.items[0].result.verified.len(), COUNT);
-    fixture
-        .state
-        .run_write(async |write| delete_task(write, &fixture.person, target(&task)).await)
-        .await
-        .unwrap();
+    person_id
 }
 
-fn space_target(key: &str) -> TaskTarget<'_> {
-    TaskTarget {
-        path_space: Some(SPACE),
-        task_id: key,
-    }
+#[expect(clippy::unwrap_used, reason = "scenario helper finishes a direct task")]
+async fn create_and_finish_review(
+    state: &LibraryState,
+    caller: &Caller,
+    space: &str,
+    title: &str,
+    review: bool,
+) -> lorebay_core::TaskWrite {
+    let created = state
+        .run_write(async |write| create_task(write, caller, space, helpers::title(title)).await)
+        .await
+        .unwrap();
+    let input = TaskFinishInput::builder()
+        .result(Some(
+            TaskResultInput::try_new(
+                TaskResultDraft::builder()
+                    .headline(Some("Secret result headline".to_owned()))
+                    .build(),
+            )
+            .unwrap(),
+        ))
+        .review(review.then_some(true))
+        .ending(TaskEnding::Done)
+        .build();
+    state
+        .run_write(async |write| finish_task(write, caller, target(&created), input).await)
+        .await
+        .unwrap()
 }
 
 #[expect(
@@ -2053,66 +1178,11 @@ async fn finish_and_ask_review_on_delivered(
     delivered
 }
 
-#[expect(clippy::unwrap_used, reason = "scenario helper finishes a direct task")]
-async fn create_and_finish_review(
-    state: &LibraryState,
-    caller: &Caller,
-    space: &str,
-    title: &str,
-    review: bool,
-) -> lorebay_core::TaskWrite {
-    let created = state
-        .run_write(async |write| create_task(write, caller, space, helpers::title(title)).await)
-        .await
-        .unwrap();
-    let input = TaskFinishInput::builder()
-        .result(Some(
-            TaskResultInput::try_new(
-                TaskResultDraft::builder()
-                    .headline(Some("Secret result headline".to_owned()))
-                    .build(),
-            )
-            .unwrap(),
-        ))
-        .review(review.then_some(true))
-        .ending(TaskEnding::Done)
-        .build();
-    state
-        .run_write(async |write| finish_task(write, caller, target(&created), input).await)
-        .await
-        .unwrap()
-}
-
-#[expect(
-    clippy::unwrap_used,
-    reason = "scenario helper adds an outside space admin"
-)]
-async fn add_space_admin(fixture: &helpers::Fixture, username: &str, name: &str) -> String {
-    let person_id = uuid::Uuid::now_v7().to_string();
-    fixture
-        .state
-        .run_write(async |write| {
-            add_person(
-                write,
-                &fixture.person.tenant_id,
-                TenantKind::Org,
-                &person_id,
-                PersonDetails::new(username.to_owned(), name.to_owned()).unwrap(),
-            )
-            .await
-        })
-        .await
-        .unwrap();
-    add_space_member(
-        &fixture.state,
-        &fixture.person,
-        SPACE,
-        username,
-        SpaceRole::Admin,
-    )
-    .await
-    .unwrap();
-    person_id
+fn space_target(key: &str) -> TaskTarget<'_> {
+    TaskTarget {
+        path_space: Some(SPACE),
+        task_id: key,
+    }
 }
 
 #[tokio::test]

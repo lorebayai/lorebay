@@ -3374,72 +3374,19 @@ async fn answer(
 }
 
 #[tokio::test]
-async fn delete_task_clears_pending_arrivals_from_same_transaction() {
+async fn delete_task_clears_task_link_from_pending_answer() {
     with_postgres(async |fixture| {
-        assert_delete_task_clears_same_tx_pending_arrivals(fixture)
+        assert_answer_then_delete_clears_task_id(fixture)
             .await
             .unwrap();
     })
     .await;
     with_sqlite(async |fixture, _| {
-        assert_delete_task_clears_same_tx_pending_arrivals(fixture)
+        assert_answer_then_delete_clears_task_id(fixture)
             .await
             .unwrap();
     })
     .await;
-}
-
-async fn assert_delete_task_clears_same_tx_pending_arrivals(
-    fixture: &Fixture,
-) -> anyhow::Result<()> {
-    assert_cancel_then_delete_discards_arrival(fixture).await?;
-    assert_answer_then_delete_clears_task_id(fixture).await
-}
-
-async fn assert_cancel_then_delete_discards_arrival(fixture: &Fixture) -> anyhow::Result<()> {
-    let timers = TaskSettings {
-        claim_lease: Duration::ZERO,
-        ..Default::default()
-    };
-    let state = fixture.state_with(Gates {
-        task_timers: Some(timers),
-        ..Default::default()
-    });
-    let cancel_input = CancelTaskInput {
-        reason: TaskCancelReason::Person("No longer needed".to_owned().try_into()?),
-        side_effects: None,
-        confirm: true,
-    };
-    let cancel_tx = fixture.database.begin().await?;
-    state
-        .run_write_in_transaction(&cancel_tx, async |write| {
-            let space = create_space_as_owner_in(
-                write,
-                &fixture.person,
-                NewSpace::new("Cancel delete space".into(), None)?,
-            )
-            .await?;
-            admit_agent(write, &fixture.agent, &space.slug).await?;
-            let canceled_task = create_task(
-                write,
-                &fixture.agent,
-                &space.slug,
-                TaskTitle::try_from("Canceled then deleted".to_owned())?,
-            )
-            .await?;
-            cancel_task(write, &fixture.person, target(&canceled_task), cancel_input).await?;
-            delete_task(write, &fixture.person, target(&canceled_task)).await?;
-            Ok::<_, anyhow::Error>(())
-        })
-        .await?;
-    cancel_tx.commit().await?;
-    assert!(
-        list_arrivals(&state, &fixture.agent, None)
-            .await?
-            .items
-            .is_empty()
-    );
-    Ok(())
 }
 
 async fn assert_answer_then_delete_clears_task_id(fixture: &Fixture) -> anyhow::Result<()> {

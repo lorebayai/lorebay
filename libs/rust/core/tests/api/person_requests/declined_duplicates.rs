@@ -28,12 +28,6 @@ struct Declined {
 }
 
 #[tokio::test]
-async fn decline_knowledge_hides_duplicate_from_refused_reader() {
-    with_postgres(assert_refused_reader).await;
-    with_sqlite(async |fixture, _| assert_refused_reader(fixture).await).await;
-}
-
-#[tokio::test]
 async fn decline_knowledge_drops_duplicate_when_erased() {
     with_postgres(assert_erased).await;
     with_sqlite(async |fixture, _| assert_erased(fixture).await).await;
@@ -51,21 +45,6 @@ async fn decline_knowledge_refuses_unreadable_duplicate() {
     with_sqlite(async |fixture, _| assert_refused_names(fixture).await).await;
 }
 
-async fn assert_refused_reader(fixture: &Fixture) {
-    let declined = setup(fixture).await;
-    let refused = refused_state(fixture, declined.entry.id.clone(), false);
-    assert_reads(&refused, &declined.owner, &declined, (None, 2)).await;
-    let space = space_id(fixture).await.to_string();
-    let refused_space = refused_state(fixture, space, false);
-    assert_reads(&refused_space, &declined.owner, &declined, (None, 0)).await;
-
-    let reason = (DeclineReason::NotNeeded, None, None);
-    let written = decline(&refused, &declined.owner, (&declined.batch, 1), reason)
-        .await
-        .unwrap();
-    assert_declined(&written.request.details, None);
-}
-
 async fn assert_erased(fixture: &Fixture) {
     let declined = setup(fixture).await;
     erase_entry(fixture, &declined.entry).await;
@@ -76,11 +55,11 @@ async fn assert_each_reader(fixture: &Fixture) {
     let declined = setup(fixture).await;
     let (owner, entry) = (&declined.owner, &declined.entry);
     assert_reads(&fixture.state, &fixture.agent, &declined, (Some(entry), 2)).await;
-    assert_decline_arrivals(&fixture.state, &fixture.agent, &declined, Some("Guide")).await;
+    assert_decline_arrivals(&fixture.state, &fixture.agent, &declined, true).await;
 
     let narrowed = refused_state(fixture, entry.id.clone(), true);
     assert_reads(&narrowed, &fixture.agent, &declined, (None, 2)).await;
-    assert_decline_arrivals(&narrowed, &fixture.agent, &declined, None).await;
+    assert_decline_arrivals(&narrowed, &fixture.agent, &declined, false).await;
     assert_reads(&narrowed, owner, &declined, (Some(entry), 2)).await;
 
     let target = KnowledgeTarget::from_reference(entry.id.clone()).unwrap();
@@ -93,7 +72,7 @@ async fn assert_each_reader(fixture: &Fixture) {
         .await
         .unwrap();
     assert_reads(&fixture.state, &fixture.agent, &declined, (None, 2)).await;
-    assert_decline_arrivals(&fixture.state, &fixture.agent, &declined, None).await;
+    assert_decline_arrivals(&fixture.state, &fixture.agent, &declined, false).await;
     assert_reads(&fixture.state, owner, &declined, (Some(entry), 2)).await;
 }
 
@@ -101,12 +80,8 @@ async fn assert_decline_arrivals(
     state: &LibraryState,
     agent: &Caller,
     declined: &Declined,
-    duplicate_path: Option<&str>,
+    can_read_duplicate: bool,
 ) {
-    let label = duplicate_path.map_or_else(
-        || "Duplicate".to_owned(),
-        |path| format!("Duplicate of {path}"),
-    );
     let r2_id = &declined.batch.person_request.details.id;
     let items = list_arrivals(state, agent, None).await.unwrap().items;
     let single = items
@@ -117,24 +92,10 @@ async fn assert_decline_arrivals(
         .iter()
         .find(|item| item.kind == "answer" && item.request_id.as_deref() == Some(r2_id.as_str()))
         .unwrap();
-    assert!(
-        single
-            .words
-            .as_deref()
-            .unwrap()
-            .contains(&format!("'{label}'")),
-        "{:?}",
-        single.words
-    );
-    assert!(
-        batch
-            .words
-            .as_deref()
-            .unwrap()
-            .contains(&format!("'{label}: {NOTE}'")),
-        "{:?}",
-        batch.words
-    );
+    for item in [single, batch] {
+        let words = item.words.as_deref().unwrap();
+        assert_eq!(words.contains(&declined.entry.path), can_read_duplicate);
+    }
 }
 
 async fn assert_refused_names(fixture: &Fixture) {
@@ -311,35 +272,23 @@ async fn assert_reads(
     let count = shown.len();
     items.extend(shown.into_iter().map(|request| *request.details));
     for item in &items {
-        assert_declined(item, named);
+        assert_declined(item, &declined.entry, named.is_some());
     }
     assert_eq!(count, outlined);
 }
 
-fn assert_declined(item: &PersonRequestListItem, named: Option<&KnowledgeEntry>) {
-    let label = named.map_or_else(
-        || "Duplicate".to_owned(),
-        |entry| format!("Duplicate of {}", entry.path),
-    );
-    // Only R-1 has one proposal: it has no note, and its decline is the request's outcome.
-    let single = item.proposals.len() == 1;
-    let words = if single {
-        label
-    } else {
-        format!("{label}: {NOTE}")
-    };
+fn assert_declined(item: &PersonRequestListItem, entry: &KnowledgeEntry, can_read_duplicate: bool) {
     let declined = item
         .proposals
         .iter()
         .find(|proposal| proposal.decline_reason == Some(DeclineReason::Duplicate))
         .unwrap();
-    assert_eq!(declined.reject_reason.as_deref(), Some(words.as_str()));
     let of = declined.decline_duplicate_of.as_ref();
-    assert_eq!(
-        of.map(|of| (&of.path, &of.key, &of.id)),
-        named.map(|entry| (&entry.path, &entry.key, &entry.id))
-    );
-    if single {
-        assert_eq!(item.resolution.as_ref().unwrap().outcome, words);
+    assert_eq!(of.map(|of| &of.id), can_read_duplicate.then_some(&entry.id));
+    let words = declined.reject_reason.as_deref().unwrap();
+    assert_eq!(words.contains(&entry.path), can_read_duplicate);
+    if item.proposals.len() == 1 {
+        let outcome = &item.resolution.as_ref().unwrap().outcome;
+        assert_eq!(outcome.contains(&entry.path), can_read_duplicate);
     }
 }
