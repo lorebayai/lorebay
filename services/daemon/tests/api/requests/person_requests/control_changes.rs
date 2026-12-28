@@ -4,7 +4,7 @@ use uuid::Uuid;
 
 use crate::exports::browser_request;
 use crate::helpers::{
-    DEVICE_A, REDIRECT_URI, Server, assert_problem, authorize_for, authorize_for_client_with, call,
+    DEVICE_A, Server, assert_problem, authorize_for, call,
     call_error, create_password_session_for, create_password_session_ok, create_space, list_page,
     login, named_agent_id, namespace_space_path, request, two_people,
     two_people_with_personal_spaces,

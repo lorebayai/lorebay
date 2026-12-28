@@ -17,7 +17,7 @@ use uuid::Uuid;
 use super::Snaps;
 use crate::helpers::{Fixture, SPACE, with_sqlite};
 use crate::knowledge::create;
-use crate::person_requests::relay_state;
+use crate::person_requests::relays::relay_state;
 
 #[tokio::test]
 async fn backup_restore_erasure_withdraws_emptied_knowledge_request() {

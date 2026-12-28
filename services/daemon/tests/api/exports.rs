@@ -27,7 +27,7 @@ use super::helpers::{
 };
 use super::idempotency::send as send_keyed;
 use super::knowledge::helpers::{by_key, change, seed};
-use super::tasks::helpers::{SPACE, append, create, plan, space_member};
+use super::tasks::helpers::{SPACE, append, create, space_member};
 
 const KNOWLEDGE: &str = "# Release notes\n\nRecord the verified choices.\n";
 const CONTEXT: &str = "Only in my context";
