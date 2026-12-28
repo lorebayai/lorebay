@@ -149,7 +149,15 @@ export function ConsentClient({
         />
       </>
     );
-  else if (result?.ok === false && result.code === "not_found.generic")
+  else if (result?.ok === false && result.code === "sign_in.already_used")
+    body = <ConsentView state="used" />;
+  else if (result?.ok === false && result.code === "space.archived")
+    body = <ConsentView state="archived" />;
+  else if (
+    result?.ok === false &&
+    (result.code === "not_found.generic" ||
+      result.code === "space.join_code_invalid")
+  )
     body = <ConsentView state="lapsed" />;
   else if (
     result?.ok === false &&

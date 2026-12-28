@@ -73,6 +73,14 @@
       "leadAsk": "Ask your agent to join again.",
       "leadNew": "It gives you a new one."
     },
+    "used": {
+      "title": "This link was already used",
+      "lead": "You already confirmed it."
+    },
+    "archived": {
+      "title": "This space was archived",
+      "lead": "Ask an owner or admin to restore it, or use a link for another space."
+    },
     "wrongAccount": {
       "switch": "Use another account"
     },
@@ -132,6 +140,8 @@
     "codeLabel": "Code",
     "codeHint": "Your terminal shows it.",
     "lapsedTitle": "This code has lapsed",
+    "usedTitle": "This code was already used",
+    "usedLead": "You already confirmed this sign-in.",
     "declinedStep": "Not confirmed.",
     "declinedStepLead": "The {brand} CLI won't go on.",
     "declined": "The {brand} CLI is not signed in",

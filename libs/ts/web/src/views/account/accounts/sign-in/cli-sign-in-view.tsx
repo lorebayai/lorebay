@@ -350,6 +350,22 @@ export function CliCodeLapsedView() {
   );
 }
 
+export function CliCodeUsedView() {
+  const t = useTranslations();
+  return (
+    <AccountFocused
+      title={t("web.accountAccess.cliCode.usedTitle")}
+      titleSize="section"
+      description={
+        <FocusedPageLead>
+          {t("web.accountAccess.cliCode.usedLead")}{" "}
+          {t("web.accountAccess.cliCode.closeThis")}
+        </FocusedPageLead>
+      }
+    />
+  );
+}
+
 export function CliNotSignedInView({ step }: { step?: CliStep } = {}) {
   const t = useTranslations();
   return (

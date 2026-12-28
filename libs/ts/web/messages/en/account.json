@@ -205,7 +205,7 @@
     "trySignInPassword": "Try to sign in with the password you chose.",
     "forgotPassword": "Forgot password",
     "invalidTitle": "This link is invalid",
-    "invalidDescription": "Open the link from your email to continue."
+    "invalidDescription": "Request a new link to continue."
   },
   "setupLink": {
     "roles": {
