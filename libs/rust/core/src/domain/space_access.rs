@@ -151,11 +151,9 @@ impl SpaceAccessError {
                 "core-access-role-not-allowed-comment-removal",
                 space = text(space)
             ),
-            Self::KnowledgeEraseRoleRequired { space } => message!(
-                messages,
-                "knowledge-erase-role-required",
-                space = text(space)
-            ),
+            Self::KnowledgeEraseRoleRequired { space } => {
+                knowledge_erase_role_required(text(space))
+            }
             Self::LayoutRoleRequired { space } => message!(
                 messages,
                 "core-access-role-not-allowed-layout",
@@ -372,6 +370,10 @@ fn goal_role_required(space: Value) -> Message {
         "core-access-role-not-allowed-goal-role",
         space = space
     )
+}
+
+fn knowledge_erase_role_required(space: Value) -> Message {
+    message!(messages, "knowledge-erase-role-required", space = space)
 }
 
 fn member_role_required(role: SpaceRole, space: Value) -> Message {
