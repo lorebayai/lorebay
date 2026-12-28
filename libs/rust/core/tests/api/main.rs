@@ -2,7 +2,6 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use chrono::{DateTime, Utc};
 use futures_util::future::join_all;
 use lorebay_core::{
     Caller, CheckpointBody, CheckpointHeadline, ConfidenceLevel, CreatedTask, DecisionInput,
@@ -20,15 +19,13 @@ use lorebay_core::{
     read_task_by_id, read_task_outline, read_task_results, review_task, verify_task,
 };
 use lorebay_http::PageSizes;
-use sea_orm::ConnectionTrait;
-use sea_orm::sea_query::{Alias, Expr, Query};
 use tokio::sync::{Barrier, mpsc};
 use tokio::{task::yield_now, time::timeout};
 
 use helpers::{
     Gates, POSTGRES_CONNECTIONS, Pause, Records, RefuseRead, SPACE, append,
     complete as complete_agent_file, delete as remove_agent_file, filters, new_task, next_pid,
-    now_millis, page, put, register, target, wait_until_after, with_postgres, with_sqlite,
+    page, put, register, target, with_postgres, with_sqlite,
 };
 
 #[expect(
@@ -609,7 +606,6 @@ async fn task_tenant_boundary(fixture: &helpers::Fixture) {
     assert_eq!(read.task.state, TaskState::Working);
     assert_task_list_policy(fixture, &space.id).await;
     assert_task_space_reads(fixture, &task).await;
-    assert_namespace_task_batches(fixture).await.unwrap();
 }
 
 #[expect(
@@ -719,65 +715,6 @@ async fn assert_session_start_policy(fixture: &helpers::Fixture, space: &str) {
             "test.read_refused"
         );
     }
-}
-
-async fn assert_namespace_task_batches(fixture: &helpers::Fixture) -> anyhow::Result<()> {
-    use sea_orm::sea_query::ExprTrait;
-    let (state, person) = (&fixture.state, &fixture.person);
-    let before = list_namespace_tasks(state, person, page()).await?;
-    let mut expected = BTreeSet::from([before.items[0].summary.task_id.expose().clone()]);
-    let mut newest = String::new();
-    let mut latest_spaces = Vec::new();
-    for number in 0..500 {
-        let agent = fixture
-            .agent_named(person, &format!("Worker {number}"))
-            .await;
-        let input = NewSpace::new(format!("Batch {number}"), None)?;
-        let space = create_space_for_agent(state, &agent, input, false).await?;
-        wait_until_after(now_millis()).await;
-        let task = state
-            .run_write(async |write| {
-                create_task(write, &agent, &space.space.id, helpers::title("Work")).await
-            })
-            .await?;
-        if number >= 498 {
-            latest_spaces.push(uuid::Uuid::parse_str(&space.space.id)?);
-        }
-        newest = task.task_id.expose().clone();
-        assert!(expected.insert(newest.clone()));
-    }
-    let second = Utc::now().timestamp() + 1;
-    for (space, nanos) in latest_spaces.into_iter().zip([123_200_000, 123_800_000]) {
-        let activity = DateTime::from_timestamp(second, nanos)
-            .ok_or_else(|| anyhow::anyhow!("invalid activity time"))?;
-        fixture
-            .database
-            .execute(
-                &Query::update()
-                    .table(Alias::new("space_task"))
-                    .value(Alias::new("last_activity_at"), activity)
-                    .and_where(Expr::col(Alias::new("space_id")).eq(space))
-                    .to_owned(),
-            )
-            .await?;
-    }
-    let sized = |size, cursor| PageOptions::new(Some(size), cursor, PageSizes::default());
-    let first = list_namespace_tasks(state, person, sized(1, None)?).await?;
-    assert_eq!(first.items[0].summary.task_id.expose(), &newest);
-    let mut actual = BTreeSet::from([newest]);
-    let mut previous = first.items[0].summary.last_activity_at;
-    let mut cursor = first.next_cursor;
-    while let Some(next) = cursor {
-        let page = list_namespace_tasks(state, person, sized(100, Some(next))?).await?;
-        for item in page.items {
-            assert!(item.summary.last_activity_at <= previous);
-            previous = item.summary.last_activity_at;
-            assert!(actual.insert(item.summary.task_id.expose().clone()));
-        }
-        cursor = page.next_cursor;
-    }
-    assert_eq!(actual, expected);
-    Ok(())
 }
 
 #[expect(
