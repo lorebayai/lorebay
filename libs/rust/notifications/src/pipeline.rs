@@ -65,6 +65,7 @@ const NOTIFICATIONS_HANDLER_CHANGES: &[&str] = &[
     "resolved-request-reply-updates-and-email",
     "setup-links-through-confirm-links",
     "space-archived-updates",
+    "space-owner-promotion-updates",
     "space-task-knowledge-agent-and-token-moments",
     "sponsor-result-verdicts",
     "sponsor-reused-credential-sign-in-ends",

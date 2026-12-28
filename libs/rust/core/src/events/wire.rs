@@ -1548,7 +1548,10 @@ fn role_moment(roles: &Roles, event: &mut Event, operation: WriteOperation) {
     // Read only to pick the recipient, and no part of the event.
     let already_viewer = event.metadata.remove(ALREADY_VIEWER).is_some();
     match roles.get(&changed) {
-        Some(SpaceRole::Owner) => member_moment(event, operation),
+        Some(SpaceRole::Owner) => {
+            event.metadata.insert(ROLE.into(), Value::from("owner"));
+            member_moment(event, operation);
+        }
         Some(SpaceRole::Viewer) if !already_viewer => {
             event.metadata.insert(ROLE.into(), Value::from("viewer"));
             member_moment(event, operation);

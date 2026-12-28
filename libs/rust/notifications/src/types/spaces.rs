@@ -39,7 +39,7 @@ pub(super) fn types() -> [NotificationType; 5] {
             &["member.removed"][..],
             SpaceNotice::Removed,
         ),
-        // One type may claim a moment, so this one tells a new Viewer too.
+        // One type may claim a moment, so this one also handles role changes.
         (
             "spaces.joined_through_reach",
             &["member.joined", "member.changed"][..],
@@ -98,7 +98,11 @@ enum SpaceNotice {
 
 impl TypeHandler for SpaceNotice {
     fn fields(&self, event: &Event) -> Option<Fields> {
-        let made_viewer = event.metadata.get(ROLE).and_then(Value::as_str) == Some("viewer");
+        let role = event
+            .metadata
+            .get(ROLE)
+            .and_then(Value::as_str)
+            .filter(|role| matches!(*role, "viewer" | "owner"));
         let reach = event.metadata.get("reach") == Some(&Value::Bool(true));
         let cause = event.metadata.get("cause").and_then(Value::as_str);
         // Only a role change or departure passes on goals without a direct handover.
@@ -107,7 +111,7 @@ impl TypeHandler for SpaceNotice {
             Some("role_changed" | "member_left" | "person_left" | "person_removed")
         );
         match self {
-            Self::Changed if !made_viewer && !reach => return None,
+            Self::Changed if role.is_none() && !reach => return None,
             Self::GoalsReceived if !passed => return None,
             _ => {}
         }
@@ -117,8 +121,8 @@ impl TypeHandler for SpaceNotice {
         ]);
         if *self == Self::Archived {
             fields.insert(AT.into(), json!(event.occurred_at));
-        } else if made_viewer {
-            fields.insert(ROLE.into(), json!("viewer"));
+        } else if let Some(role) = role {
+            fields.insert(ROLE.into(), json!(role));
         }
         if *self == Self::GoalsReceived {
             fields.insert(CAUSE.into(), json!(cause?));
@@ -191,12 +195,9 @@ impl TypeHandler for SpaceNotice {
             }
             Self::GoalsReceived => render_goals_received(fields, context, (space_id, space)),
             Self::Changed if fields.0.get(ROLE).is_some_and(|role| !role.is_null()) => {
-                if fields.text(ROLE) != Some("viewer") {
-                    return None;
-                }
+                let words = changed_role(fields.text(ROLE)?, space.clone(), actor)?;
                 let link = opening(space.clone());
-                let action = Action::open_in_lorebay(space.clone(), link);
-                let words = made_viewer(space, actor);
+                let action = Action::open_in_lorebay(space, link);
                 Some(RenderedText::sentence(words, Some(action)))
             }
             Self::Changed => {
@@ -228,16 +229,24 @@ impl TypeHandler for SpaceNotice {
     }
 }
 
-fn made_viewer(space: MessageValue, actor: Option<MessageValue>) -> Message {
-    match actor {
-        Some(actor) => message!(
+fn changed_role(role: &str, space: MessageValue, actor: Option<MessageValue>) -> Option<Message> {
+    Some(match (role, actor) {
+        ("viewer", Some(actor)) => message!(
             messages,
             "notifications-space-viewer-by",
             space = space,
             actor = actor,
         ),
-        None => message!(messages, "notifications-space-viewer", space = space),
-    }
+        ("viewer", None) => message!(messages, "notifications-space-viewer", space = space),
+        ("owner", Some(actor)) => message!(
+            messages,
+            "notifications-space-owner-by",
+            space = space,
+            actor = actor,
+        ),
+        ("owner", None) => message!(messages, "notifications-space-owner", space = space),
+        _ => return None,
+    })
 }
 
 /// An ID and its current display name.
