@@ -414,13 +414,13 @@ async fn shows_removal(fixture: &Fixture) -> anyhow::Result<()> {
     fixture.space().await;
     let (state, person, agent) = (&fixture.state, &fixture.person, fixture.agent.agent()?);
     let pending = async || anyhow::Ok(read_agent_admissions(state, person, agent).await?);
+    let (owner, viewer) = (browser(person), SpaceRole::Viewer);
+    change_agent_member_role(state, &owner, SPACE, agent, person.person_id(), viewer).await?;
     remove_agent(state, person, SPACE, agent, true).await?;
     fixture.join_agent(&fixture.agent, SPACE).await;
     let asked = pending().await?.remove(0).request.context("first ask")?;
     decide_agent_join(state, &browser(person), &asked, false).await?;
     fixture.join_agent(&fixture.agent, SPACE).await;
-    let (owner, viewer) = (browser(person), SpaceRole::Viewer);
-    change_agent_member_role(state, &owner, SPACE, agent, person.person_id(), viewer).await?;
 
     let id = pending().await?.remove(0).request.context("second ask")?;
     let (read, _) = read_person_request_by_id(state, person, &id).await?;

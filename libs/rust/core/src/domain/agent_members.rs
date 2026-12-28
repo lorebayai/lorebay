@@ -2318,15 +2318,20 @@ async fn removal_values(
                 .map(|value| value.value)
         }
     };
-    let values: Vec<_> = [("Removed by", Some(actor)), (REMOVED_ON, removed_on)]
-        .into_iter()
-        .filter_map(|(name, value)| {
-            value.map(|value| ApprovalValue {
-                name: name.into(),
-                value,
-            })
+    let role = SpaceRole::try_from(membership.role.as_str()).map_err(anyhow::Error::from)?;
+    let values: Vec<_> = [
+        ("Removed by", Some(actor)),
+        (REMOVED_ON, removed_on),
+        ("Role", Some(role.label().to_owned())),
+    ]
+    .into_iter()
+    .filter_map(|(name, value)| {
+        value.map(|value| ApprovalValue {
+            name: name.into(),
+            value,
         })
-        .collect();
+    })
+    .collect();
     Ok(serde_json::to_value(values).map_err(anyhow::Error::from)?)
 }
 

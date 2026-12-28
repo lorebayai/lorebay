@@ -23,7 +23,8 @@ When the kind of an Approval says nothing is left to change, the person who
 decides it reads that sentence above the actions.
 
 The empty heading reads `Nothing is waiting on you in <name>.` with the
-current namespace's name.
+current namespace's name. Beside an open request for an agent to join that the
+reader can't answer, it reads `Waiting on <person>.` instead.
 
 Stories in Storybook
 
