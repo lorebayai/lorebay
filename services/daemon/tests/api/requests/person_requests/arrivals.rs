@@ -1102,6 +1102,11 @@ async fn shared_request_feeds_use_id_addresses_and_private_feeds_keep_keys() {
         assert!(start.to_string().contains(&suffix), "{start}");
         let page = list_page(&server, token, &namespace_path("/requests"), &[]).await;
         assert!(page["text"].as_str().unwrap().contains(&suffix), "{page}");
+        if field == "id" {
+            for read in [&arrivals, &start, &page] {
+                assert!(!read.to_string().contains("R-"), "{read}");
+            }
+        }
     }
     server.stop().await;
 }
