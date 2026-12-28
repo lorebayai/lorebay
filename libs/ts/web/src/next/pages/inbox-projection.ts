@@ -257,6 +257,14 @@ function isAgentJoin(row: InboxRequest) {
   );
 }
 
+// An entry's own name says little without its folder, so its proposal is named as its page is.
+function proposedEntryName(t: Translate, row: InboxRequest, reader?: string) {
+  const path = row.kind === "proposal" ? row.target?.path : undefined;
+  return path
+    ? knowledgeProposalName(t, { ...row, target: { path } }, reader)
+    : undefined;
+}
+
 function shownTitle(t: Translate, row: InboxRequest, reader?: string) {
   if (row.target) return row.target.title;
   if (isAgentJoin(row)) return agentJoinName(t, row, reader);
@@ -369,7 +377,9 @@ export function requestView(
             ? words.ask
             : "needs" in words
               ? words.needs
-              : (shownTitle(t, row, reader) ?? "");
+              : (proposedEntryName(t, row, reader) ??
+                shownTitle(t, row, reader) ??
+                "");
   const minutes = (now - Date.parse(row.asked_at)) / minute;
   const focusTarget = focus?.target;
   const space = row.space;

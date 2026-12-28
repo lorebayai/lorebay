@@ -271,6 +271,7 @@ const row = ref.extend({
       key: z.string().nullable(),
       kind: z.string(),
       title: z.string(),
+      path: z.string().optional(),
       version: positive,
     })
     .nullable(),

@@ -60,6 +60,10 @@ function RequestKeyLink({
   );
 }
 
+function retryLine({ content, scene }: TaskView) {
+  return content.failed?.retrySummary ?? content.failed?.needs ?? scene.title;
+}
+
 export function AskSponsor({
   view,
   topic,
@@ -104,10 +108,7 @@ export function AskSponsor({
                   heading: label,
                   title: label,
                   actor: <Mark name={view.scene.agent} size="md" />,
-                  short:
-                    view.content.failed?.retrySummary ??
-                    view.content.failed?.needs ??
-                    view.scene.title,
+                  short: retryLine(view),
                   subtitle: t("web.tasks.taskPage.sponsorCanRetry", {
                     sponsor,
                   }),
@@ -568,7 +569,9 @@ export function currentAction(
               : "web.tasks.taskPage.answeredVerb",
           )
         : ask.kind === "prompt"
-          ? heading
+          ? view.scene.kind === "failed"
+            ? retryLine(view)
+            : heading
           : waitingOnReviewer,
     actions: (
       <Controls

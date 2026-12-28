@@ -119,7 +119,7 @@
     "toReview": "{count, plural, one {# to review.} other {# to review.}}",
     "toReviewAtLeast": "{count, plural, one {At least # to review.} other {At least # to review.}}",
     "deliveredResults": "Delivered results",
-    "homeEmpty": "Files your agents deliver show up here.",
+    "homeEmpty": "Results with files show up here.",
     "deliveredAgo": "Delivered {age} ago",
     "openSpaceFiles": "Open {space} files"
   },

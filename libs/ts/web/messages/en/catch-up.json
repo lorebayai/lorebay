@@ -82,7 +82,8 @@
     "stateActive": "Active",
     "stateDeclined": "Declined",
     "stateDropped": "Dropped",
-    "stateProposed": "Proposed"
+    "stateProposed": "Proposed",
+    "stateReturned": "Returned"
   },
   "unsubscribe": {
     "loading": "Loading unsubscribe…",
