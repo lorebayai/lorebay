@@ -27,20 +27,21 @@ import styles from "./dialog.module.css";
 export function PointerSheet({
   onClose,
   ...props
-}: PointerSheetSurfaceProps & { onClose: () => void }) {
+}: PointerSheetSurfaceProps & { onClose?: () => void }) {
   const [open, setOpen] = useState(true);
   return (
     <Drawer
       open={open}
       side="bottom"
       driver="pointer"
+      dismissible={Boolean(onClose)}
       onOpenChange={(nextOpen, details) => {
-        if (nextOpen) return;
+        if (nextOpen || !onClose) return;
         if (details.reason === "swipe" || !prefersReducedMotion()) onClose();
         else setOpen(false);
       }}
       onOpenChangeComplete={(nextOpen) => {
-        if (!nextOpen && !open) onClose();
+        if (!nextOpen && !open) onClose?.();
       }}
     >
       <PointerSheetSurface {...props} initialFocus="content" />
@@ -90,15 +91,18 @@ export function PointerSheetTitle({
 export function PointerSheetClose({
   className,
   "aria-label": label,
+  disabled,
 }: {
   className?: string;
   "aria-label"?: string;
+  disabled?: boolean;
 }) {
   const t = useTranslations();
   return (
     <DrawerClose
       className={cx(styles.close, className)}
       aria-label={label ?? t("ui.primitives.dialog.close")}
+      disabled={disabled}
       data-icon-only=""
     >
       <Icon icon={X} />
@@ -123,7 +127,7 @@ export function FormSheet({
   closeClassName?: string;
   style?: CSSProperties;
   children: ReactNode;
-  onClose: () => void;
+  onClose?: () => void;
 }) {
   return (
     <PointerSheet
@@ -136,7 +140,7 @@ export function FormSheet({
         <PointerSheetTitle className={titleClassName}>
           {title}
         </PointerSheetTitle>
-        <PointerSheetClose className={closeClassName} />
+        <PointerSheetClose className={closeClassName} disabled={!onClose} />
         {description && (
           <DrawerDescription className={styles.description}>
             {description}

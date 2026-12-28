@@ -286,7 +286,7 @@ async fn resolve_archive(
     .map_err(anyhow::Error::from)?
     .preview(write, space)
     .await?;
-    let values = [
+    let mut values = [
         (
             message!(messages, "request-archive-label-agents"),
             preview.agents_disconnected,
@@ -316,6 +316,12 @@ async fn resolve_archive(
             .build()
     })
     .collect::<Vec<_>>();
+    values.push(
+        ApprovalValue::builder()
+            .name(message!(messages, "request-archive-label-effect").english())
+            .value(message!(messages, "request-archive-effect").english())
+            .build(),
+    );
     // Named by its target alone, so no stored or shown wording goes stale when the space is renamed.
     let prompt = message!(messages, "request-archive-prompt");
     Ok(ResolvedAsk::builder()

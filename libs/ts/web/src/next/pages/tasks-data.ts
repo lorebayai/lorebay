@@ -59,16 +59,15 @@ export function viewGroup(group: ApiGroup | null): TaskGroup {
 export function quietWords(
   task: Pick<TaskSummary, "state" | "flags">,
 ): string | undefined {
-  return taskQuietFlag(task)?.words || undefined;
+  if (task.state !== "working") return undefined;
+  return task.flags.find((flag) => flag.kind === "quiet")?.words || undefined;
 }
 
-export function taskQuietFlag({
+export function isQuietTask({
   state,
   flags,
 }: Pick<TaskSummary, "state" | "flags">) {
-  return state === "working"
-    ? flags.find(({ kind }) => kind === "quiet")
-    : undefined;
+  return state === "working" && flags.some(({ kind }) => kind === "quiet");
 }
 
 function ageAt(locale: string, at: string | undefined, now: number) {
@@ -139,8 +138,8 @@ function reviewRowFields(
       ? summary.waiting_request?.waits_on
       : summary.review_request?.waits_on;
   const latest = summary.latest_checkpoint;
-  const quiet = taskQuietFlag(summary);
-  const quietFlag = quiet?.words || undefined;
+  const quiet = isQuietTask(summary);
+  const quietFlag = quietWords(summary);
   return {
     status: quiet ? "quiet" : summary.state,
     waiter: waiter?.name ?? undefined,

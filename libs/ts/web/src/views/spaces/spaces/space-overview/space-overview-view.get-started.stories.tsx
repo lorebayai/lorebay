@@ -82,12 +82,14 @@ export const SetupWithRequestPhone: Story = {
 export const NoRequiredStep: Story = {
   name: "Get started, no required step",
   args: { state: "new-space" },
+  tags: ["rtl"],
 };
 
 export const NoRequiredStepPhone: Story = {
   name: "Get started on a phone",
   args: { state: "phone-new-space", phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
+  tags: ["rtl"],
 };
 
 export const GetStarted: Story = {

@@ -130,11 +130,17 @@ impl Freshness {
 }
 
 #[derive(Clone, Copy, Debug)]
+pub(crate) enum AuthTimeProof {
+    Claim(Option<i64>),
+    Waived,
+}
+
+#[derive(Clone, Copy, Debug)]
 pub(crate) enum FreshProof {
     Hosted {
         now: i64,
         qualifying_at: Option<i64>,
-        auth_time: Option<i64>,
+        auth_time: AuthTimeProof,
         /// `sign_in.advanced.clock.step_skew`.
         step_skew: Duration,
     },
@@ -418,16 +424,23 @@ impl FreshProof {
         else {
             return true;
         };
-        let Some(auth_time) = auth_time else {
-            tracing::warn!("Hosted fresh sign-in proof omitted auth_time");
-            return false;
+        let provider_time = match auth_time {
+            AuthTimeProof::Claim(Some(time)) => Some(time),
+            AuthTimeProof::Claim(None) => {
+                tracing::warn!("Hosted fresh sign-in proof omitted auth_time");
+                return false;
+            }
+            AuthTimeProof::Waived => None,
         };
         let latest = now.saturating_add_unsigned(step_skew.as_secs());
-        if auth_time > latest || qualifying_at.is_some_and(|at| at > latest) {
+        if provider_time.is_some_and(|at| at > latest)
+            || qualifying_at.is_some_and(|at| at > latest)
+        {
             tracing::warn!("Hosted fresh sign-in proof is ahead of the server clock");
             return false;
         }
         // A same-second sign-in may predate the refusal.
-        refused_at < auth_time.min(now) && qualifying_at.is_some_and(|at| refused_at < at.min(now))
+        provider_time.is_none_or(|at| refused_at < at.min(now))
+            && qualifying_at.is_some_and(|at| refused_at < at.min(now))
     }
 }

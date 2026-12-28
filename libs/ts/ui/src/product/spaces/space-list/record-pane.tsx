@@ -255,7 +255,7 @@ export function Modal({
   description?: ReactNode;
   children?: ReactNode;
   action?: ReactNode;
-  onClose: () => void;
+  onClose?: () => void;
   phone: boolean;
   scrollBody?: boolean;
 }) {
@@ -304,8 +304,9 @@ export function Modal({
     <Dialog
       open
       presentation={phone ? "sheet" : "dialog"}
+      dismissible={Boolean(onClose)}
       onOpenChange={(open) => {
-        if (!open) onClose();
+        if (!open) onClose?.();
       }}
     >
       <DialogBackdrop />
@@ -320,6 +321,7 @@ export function Modal({
           <DialogClose
             className={css.plainClose}
             aria-label={t("ui.spaces.recordPane.close")}
+            disabled={!onClose}
           />
           {description && <DialogDescription>{description}</DialogDescription>}
         </DialogHeader>

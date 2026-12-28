@@ -24,7 +24,7 @@ import {
 } from "../../views/spaces/requests/take-back-dialog";
 import { refreshErrorCodes } from "./request-decision";
 import { standingVerdict } from "./task-review";
-import { taskQuietFlag } from "./tasks-data";
+import { isQuietTask } from "./tasks-data";
 import { useQuietSponsorQuestion } from "../../views/spaces/tasks/task-page/decision-dialogs";
 import { OpenedSignal, Opening } from "../../shell/opening";
 import {
@@ -597,7 +597,7 @@ export function TaskClient({
       ? (heldRequest ?? reviewRequest)
       : undefined;
   const quietAgent =
-    canAct && reader && taskQuietFlag(task) ? task.agent_name : undefined;
+    canAct && reader && isQuietTask(task) ? task.agent_name : undefined;
   const askAgent = projected.isSponsor ? undefined : quietAgent;
   const sponsorQuestion = useQuietSponsorQuestion(
     phone,

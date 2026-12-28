@@ -1009,7 +1009,7 @@ function WaitingOnPeople({
                       })}
                 </span>
               </span>
-              <span className={css.waitingAge}>
+              <span>
                 <bdi>{age}</bdi>
               </span>
             </>

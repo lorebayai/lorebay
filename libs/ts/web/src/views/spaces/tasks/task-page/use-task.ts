@@ -1290,10 +1290,11 @@ export function useTask(
           setMode("ask");
           return;
         }
-        if (
-          answer.conflict === "already_decided" ||
-          answer.conflict === "version_changed"
-        ) {
+        if (answer.conflict === "already_decided") {
+          closeReview();
+          return;
+        }
+        if (answer.conflict === "version_changed") {
           setMode("ask");
           setReviewConflict(answer.error);
           setDecisionErrorState({

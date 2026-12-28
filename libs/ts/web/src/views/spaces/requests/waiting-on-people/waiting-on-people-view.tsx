@@ -414,6 +414,27 @@ export function PeoplePanel({
           ],
           "dot",
         );
+        const entries = items.map((row) => {
+          const { request, canDecide, href } = row;
+          const acts =
+            isSpace &&
+            Boolean(canDecide) &&
+            (mayAct ?? navigation.permissions?.has("write_content"));
+          return {
+            row,
+            acts,
+            destination:
+              !isSpace || acts
+                ? peopleRequestHref(base, navigation, request, href)
+                : undefined,
+            words: t("web.requestPages.waitingOnPeople.quotedWords", {
+              question: request.question,
+            }),
+          };
+        });
+        const waitingWords = entries.flatMap(({ destination, words }) =>
+          destination ? [words] : [],
+        );
         return (
           <section key={key}>
             <div className={css.peopleGroupHead}>
@@ -438,24 +459,10 @@ export function PeoplePanel({
               </div>
             </div>
             <div className={css.peopleRows}>
-              {items.map((row) => {
-                const { request, person, personId, canDecide, href } = row;
+              {entries.map(({ row, acts, destination, words }) => {
+                const { request, person, personId } = row;
                 const reader = isReader(row);
-                const acts =
-                  isSpace &&
-                  Boolean(canDecide) &&
-                  (mayAct ?? navigation.permissions?.has("write_content"));
-                const destination =
-                  !isSpace || acts
-                    ? peopleRequestHref(base, navigation, request, href)
-                    : undefined;
                 const actor = actors[personId ?? person] ?? { name: person };
-                const words = t(
-                  "web.requestPages.waitingOnPeople.quotedWords",
-                  {
-                    question: request.question,
-                  },
-                );
                 const detail = t.rich(
                   "web.requestPages.waitingOnPeople.detail",
                   {
@@ -496,6 +503,7 @@ export function PeoplePanel({
                     href={destination}
                     when={request.age}
                     words={words}
+                    waitingWords={waitingWords}
                     detail={detail}
                     detailSuffix={
                       acts && !reader

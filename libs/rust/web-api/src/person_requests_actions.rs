@@ -344,6 +344,7 @@ pub(crate) async fn ask_approval_in_namespace<S: WebApiState>(
 #[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/answer", operation_id = "answer_request",
     params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("space" = String, Path), ("request" = String, Path)), request_body = AnswerBody, responses(
         (status = 200, body = WriteResult<ActionResponse>),
+        (status = 202, body = WaitingApprovalResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "caller.person_only; caller.browser_only; access.role_not_allowed; request.not_decider; request.relay_not_allowed", body = ProblemDocument, content_type = "application/problem+json"),
@@ -381,6 +382,7 @@ pub(crate) async fn answer<S: WebApiState>(
 #[utoipa::path(post, path = "/v1/namespaces/{namespace}/requests/{request}/answer", operation_id = "answer_namespace_request",
     params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("request" = String, Path)), request_body = AnswerBody, responses(
         (status = 200, body = WriteResult<ActionResponse>),
+        (status = 202, body = WaitingApprovalResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "caller.person_only; caller.browser_only; access.role_not_allowed; request.not_decider; request.relay_not_allowed", body = ProblemDocument, content_type = "application/problem+json"),
@@ -492,6 +494,7 @@ pub(crate) async fn approve_namespace<S: WebApiState>(
 #[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/decline", operation_id = "decline_request",
     params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("space" = String, Path), ("request" = String, Path)), request_body = DeclineBody, responses(
         (status = 200, body = WriteResult<ActionResponse>),
+        (status = 202, body = WaitingApprovalResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "caller.person_only; access.role_not_allowed; request.not_decider; request.relay_not_allowed", body = ProblemDocument, content_type = "application/problem+json"),
@@ -566,6 +569,7 @@ pub(crate) async fn not_me<S: WebApiState>(
 #[utoipa::path(post, path = "/v1/namespaces/{namespace}/requests/{request}/decline", operation_id = "decline_namespace_request",
     params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("request" = String, Path)), request_body = DeclineBody, responses(
         (status = 200, body = WriteResult<ActionResponse>),
+        (status = 202, body = WaitingApprovalResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "caller.person_only; access.role_not_allowed; request.not_decider; request.relay_not_allowed", body = ProblemDocument, content_type = "application/problem+json"),
@@ -750,25 +754,19 @@ impl Action {
                 return asked(ask_control_operation(write, caller, space, input).await);
             }
             (Self::Answer(input), Some(space)) => {
-                answer_request(write, caller, space, request, input)
-                    .await
-                    .map_err(ApiProblem::from)
-                    .map_err(ApproveExit::Problem)?
+                decided_exit(answer_request(write, caller, space, request, input).await)?
             }
             (Self::Answer(input), None) => {
-                answer_request_in_namespace(write, caller, request, input)
-                    .await
-                    .map_err(ApiProblem::from)
-                    .map_err(ApproveExit::Problem)?
+                decided_exit(answer_request_in_namespace(write, caller, request, input).await)?
             }
             (Self::Approve(input), space) => {
                 approve_outcome(write, caller, space, request, input).await?
             }
-            (Self::Decline(input), space) => {
-                let target = space.map_or(PersonRequestTarget::Id(request), |space| {
-                    PersonRequestTarget::Space { space, request }
-                });
-                decline_outcome(write, caller, target, input).await?
+            (Self::Decline(input), Some(space)) => {
+                decided_exit(decline_request(write, caller, space, request, input).await)?
+            }
+            (Self::Decline(input), None) => {
+                decided_exit(decline_request_in_namespace(write, caller, request, input).await)?
             }
             (Self::Offer(input), Some(space)) => {
                 return asked(offer_task(write, caller, space, input).await);
@@ -780,6 +778,16 @@ impl Action {
         let DecidedRequest { request, removed } = decided;
         Ok((request, (None, None), removed))
     }
+}
+
+fn decided_exit(
+    result: Result<DecidedRequest, PersonRequestError>,
+) -> Result<DecidedRequest, ApproveExit> {
+    result.map_err(|error| match error {
+        // The refusal leaves with nothing recorded, and reads as waiting for the browser click.
+        PersonRequestError::NeedsClick(wait) => ApproveExit::Waiting(wait),
+        error => ApproveExit::Problem(error.into()),
+    })
 }
 
 fn asked(
@@ -837,24 +845,6 @@ pub async fn ask_for_change(
     )
     .await
     .map_err(ApiProblem::into_response_inner)
-}
-
-async fn decline_outcome(
-    write: &mut Write<'_>,
-    caller: &Caller,
-    target: PersonRequestTarget<'_>,
-    input: RequestDecline,
-) -> Result<DecidedRequest, ApproveExit> {
-    match target {
-        PersonRequestTarget::Space { space, request } => {
-            decline_request(write, caller, space, request, input).await
-        }
-        PersonRequestTarget::Id(request) => {
-            decline_request_in_namespace(write, caller, request, input).await
-        }
-    }
-    .map_err(ApiProblem::from)
-    .map_err(ApproveExit::Problem)
 }
 
 /// An ask's sentence and the request's web address.

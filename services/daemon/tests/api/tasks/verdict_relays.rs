@@ -528,7 +528,14 @@ async fn asking_agent_hears_a_verdict_and_then_that_it_was_taken_back() {
         assert_eq!(items[1]["kind"], "not_me");
         let asked = read_request(&server, &alice, req_id).await;
         let request = asked["key"].as_str().unwrap();
-        let words = format!("{request}'s {noun} was taken back by alice (Not me).");
+        let address = items[1]["address"].as_str().unwrap();
+        assert!(
+            address.ends_with(&format!("/requests/{request}")),
+            "{items:?}"
+        );
+        let words = format!(
+            "{request}'s {noun} was taken back by alice (Not me) · open in Lorebay: {address}"
+        );
         assert_eq!(items[1]["words"], words);
         session["seen"] = items[1]["id"].clone();
     }
@@ -569,15 +576,9 @@ async fn not_me_by_person_over_web_api_previews_then_voids_and_reopens() {
     assert_eq!(after["state"], "open");
     assert!(after["resolution"].is_null());
 
-    let second = post_verdict_ok(&server, &alice, key, "accept", json!({"version":1})).await;
-    let repeat = post_verdict_ok(
-        &server,
-        &alice,
-        key,
-        "accept",
-        json!({"version":1,"review_revision":0}),
-    )
-    .await;
+    let web = create_password_session_ok(&server, DEVICE_A).await;
+    let second = web_accept(&server, &web, key, json!({"version":1})).await;
+    let repeat = web_accept(&server, &web, key, json!({"version":1,"review_revision":0})).await;
     assert_eq!(repeat["verdict"]["id"], second["verdict"]["id"]);
     assert_eq!(
         history_verdicts(&server, &alice, key).await[0]["verdicts"]
@@ -587,6 +588,17 @@ async fn not_me_by_person_over_web_api_previews_then_voids_and_reopens() {
         2
     );
     server.stop().await;
+}
+
+async fn web_accept(server: &Server, web: &Value, key: &str, payload: Value) -> Value {
+    let accept_path = format!("{}/tasks/{key}/accept", namespace_space_path("team"));
+    let idemp = Uuid::now_v7().to_string();
+    let call = (Method::POST, accept_path.as_str(), idemp.as_str());
+    body(
+        idempotency::send(server, web, call, payload).await,
+        StatusCode::OK,
+    )
+    .await
 }
 
 #[tokio::test]
