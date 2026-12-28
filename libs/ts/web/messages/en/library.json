@@ -185,7 +185,7 @@
     "keepEntry": "Keep entry",
     "removeTitle": "Remove this entry?",
     "discardTitle": "Discard unsaved changes?",
-    "removeDescription": "{count, plural, =0 {} one {{hasAuthors, select, yes {{count} change by {authors} is waiting and will end. } other {{count} change is waiting and will end. }}} other {{hasAuthors, select, yes {{count} changes by {authors} are waiting and will end. } other {{count} changes are waiting and will end. }}}}The entry leaves Knowledge. Its History stays at this address.",
+    "removeDescription": "{count, plural, =0 {} one {# change is waiting and will end. } other {# changes are waiting and will end. }}The entry leaves Knowledge. Its History stays at this address.",
     "discardDescription": "Your edits have not been saved.",
     "removeVerb": "Remove",
     "discardVerb": "Discard changes",
@@ -212,7 +212,6 @@
     "titleTaken": "This title is taken.",
     "attaches": "Attaches <file>{name}</file>",
     "previewAsApproved": "Preview as approved",
-    "openProposal": "Open {request}",
     "close": "Close"
   },
   "client": {

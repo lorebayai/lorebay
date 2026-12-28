@@ -759,10 +759,6 @@ impl From<KnowledgeError> for ApiProblem {
             KnowledgeError::InvalidReviewDate => Self::invalid("on", "invalid", detail),
             KnowledgeError::InvalidPageSize(error) => invalid_limit(error.largest).into(),
             KnowledgeError::NameTaken { .. } => Self::new(KNOWLEDGE_PATH_TAKEN, detail),
-            KnowledgeError::NameTakenByProposal {
-                request_key,
-                request_id,
-            } => proposal_conflict(detail, request_key, request_id),
             KnowledgeError::NotFound => Self::not_found(),
             KnowledgeError::OwnVersionMark => Self::new(ACCESS_ROLE_NOT_ALLOWED, detail),
             KnowledgeError::RulesLimitReached { .. } => {

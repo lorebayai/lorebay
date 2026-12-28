@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 use std::slice::from_ref;
 
 use chrono::{DateTime, Utc};
-use sea_orm::{ActiveModelTrait, DatabaseTransaction, IntoActiveModel};
+use sea_orm::{DatabaseTransaction, IntoActiveModel};
 use serde::Serialize;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -22,10 +22,9 @@ use super::knowledge_rebase::check_edit_version;
 use super::person_request_events::request_event_metadata;
 use super::person_request_input::{PersonRequestStatus, clean_rationale};
 use super::person_request_list::{
-    PersonRequestListItem, RequestProjectionMode, RequestWords, project_requests,
-    project_requests_at, proposal_outdated,
+    PersonRequestListItem, RequestProjectionMode, RequestWords, approval_values, project_requests,
+    project_requests_at,
 };
-use super::person_request_revisions::revision_of;
 use super::request_decide::{HoldAction, host_target, settle_held_voids};
 use super::request_routing::{lock_request_space, next_leads};
 use super::short_links::{LinkKind, reserve_link_token};
@@ -37,15 +36,13 @@ use super::{KnowledgeError, PersonRequestContent, PersonRequestError, PersonRequ
 use crate::domain::stored::{require_stored_id, stored_id, stored_time, wire_time};
 use crate::entity::{
     space, space_knowledge as entry, space_knowledge_proposal as proposal,
-    space_knowledge_proposal_revision as proposal_revision, space_person_request as person_request,
-    space_task,
+    space_person_request as person_request, space_task,
 };
 use crate::events::{KNOWLEDGE_PROPOSED, REQUEST_CREATED};
 use crate::operation::{OperationAccess, object_refs};
 use crate::repository::{
-    AgentApprovalRepository, KnowledgeProposalRepository, KnowledgeProposalRevisionRepository,
-    KnowledgeRepository, PersonRequestRepository, RequestHoldRepository, SpaceRepository,
-    TaskRepository,
+    AgentApprovalRepository, KnowledgeProposalRepository, KnowledgeRepository,
+    PersonRequestRepository, RequestHoldRepository, SpaceRepository, TaskRepository,
 };
 use crate::{
     CallTarget, Caller, KindReadAsk, LibrarySettings, LibraryState, OperationHandle, TargetKind,
@@ -896,53 +893,24 @@ pub(super) async fn persist_batches(
         .filter(|batch| batch.opened)
         .map(|batch| batch.parent.clone().into_active_model())
         .collect();
+    let proposals = batches
+        .iter()
+        .flat_map(|batch| &batch.proposals)
+        .cloned()
+        .map(IntoActiveModel::into_active_model)
+        .collect();
     PersonRequestRepository::builder()
         .connection(write.transaction())
         .build()
         .insert_many(parents)
         .await?;
-    persist_proposal_rows(write, batches).await?;
+    KnowledgeProposalRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .insert_many(proposals)
+        .await?;
     if let Some(tenant_id) = tenant_id {
         write.queue_arrivals(tenant_id, arrivals);
-    }
-    Ok(())
-}
-
-async fn persist_proposal_rows(
-    write: &Write<'_>,
-    batches: &[PreparedBatch],
-) -> Result<(), PersonRequestError> {
-    let replaced_ids: BTreeSet<_> = batches
-        .iter()
-        .flat_map(|batch| &batch.replaced)
-        .map(|proposal| proposal.id)
-        .collect();
-    let proposals: Vec<_> = batches
-        .iter()
-        .flat_map(|batch| &batch.proposals)
-        .filter(|proposal| !replaced_ids.contains(&proposal.id))
-        .cloned()
-        .map(IntoActiveModel::into_active_model)
-        .collect();
-    let revisions_repo = KnowledgeProposalRevisionRepository::builder()
-        .connection(write.transaction())
-        .build();
-    let proposals_repo = KnowledgeProposalRepository::builder()
-        .connection(write.transaction())
-        .build();
-    if !proposals.is_empty() {
-        proposals_repo.insert_many(proposals).await?;
-    }
-    let revisions: Vec<_> = batches
-        .iter()
-        .flat_map(|batch| batch.revisions.iter().cloned())
-        .collect();
-    revisions_repo.insert_many(revisions).await?;
-    // Each replaced proposal carries its own updated revision, base and content columns.
-    for replaced in batches.iter().flat_map(|batch| &batch.replaced) {
-        proposals_repo
-            .update(replaced.clone().into_active_model().reset_all())
-            .await?;
     }
     Ok(())
 }
@@ -1110,13 +1078,29 @@ async fn prepare_batch(
     contents: Vec<PersonRequestContent>,
     entries: &[entry::Model],
 ) -> Result<PreparedBatch, PersonRequestError> {
-    let (opened, number) = reserve_parent_number(write, &mut parent).await?;
+    let parent_space_id = parent
+        .space_id
+        .ok_or_else(|| anyhow::anyhow!("Proposal parent request has no space"))?;
+    let opened = parent.number == Some(0);
+    // The existing counter allocator reserves each parent number before its child identities.
+    if opened {
+        parent.number = Some(
+            SpaceRepository::builder()
+                .connection(write.transaction())
+                .build()
+                .take_number(
+                    &parent_space_id.to_string(),
+                    space::Column::NextPersonRequestNumber,
+                )
+                .await?,
+        );
+    }
     let mut models = Vec::new();
-    let mut replaced = Vec::new();
-    let mut revisions = Vec::new();
-    let mut existing = load_own_pending_proposals(write, caller, &parent, opened).await?;
     let core = &write.state().settings().core;
     let mut sanitizer = TextSanitizer::new();
+    let number = parent
+        .number
+        .ok_or_else(|| anyhow::anyhow!("Proposal parent request has no number"))?;
     let location = format!("{}'s proposal", format_key(KeyKind::Request, number));
     let contents = contents
         .into_iter()
@@ -1137,118 +1121,15 @@ async fn prepare_batch(
             || entries
                 .iter()
                 .any(|entry| entry.id == proposal.knowledge_id && entry.rule);
-        if let Some(index) = outdated_match(&existing, &proposal, entries) {
-            let (updated, revision) = replace_outdated(existing.swap_remove(index), proposal)?;
-            revisions.push(revision);
-            replaced.push(updated.clone());
-            models.push(updated);
-        } else {
-            models.push(proposal);
-        }
+        models.push(proposal);
     }
     Ok(PreparedBatch {
         parent,
         proposals: models,
-        replaced,
-        revisions,
         removed: sanitizer.into_removals(),
         opened,
         rule_change,
     })
-}
-
-async fn reserve_parent_number(
-    write: &Write<'_>,
-    parent: &mut person_request::Model,
-) -> Result<(bool, i64), PersonRequestError> {
-    let parent_space_id = parent
-        .space_id
-        .ok_or_else(|| anyhow::anyhow!("Proposal parent request has no space"))?;
-    let opened = parent.number == Some(0);
-    // The existing counter allocator reserves each parent number before its child identities.
-    if opened {
-        parent.number = Some(
-            SpaceRepository::builder()
-                .connection(write.transaction())
-                .build()
-                .take_number(
-                    &parent_space_id.to_string(),
-                    space::Column::NextPersonRequestNumber,
-                )
-                .await?,
-        );
-    }
-    let number = parent
-        .number
-        .ok_or_else(|| anyhow::anyhow!("Proposal parent request has no number"))?;
-    Ok((opened, number))
-}
-
-async fn load_own_pending_proposals(
-    write: &Write<'_>,
-    caller: &Caller,
-    parent: &person_request::Model,
-    opened: bool,
-) -> Result<Vec<proposal::Model>, PersonRequestError> {
-    if opened || !caller.is_agent() {
-        return Ok(Vec::new());
-    }
-    let person = stored_id(caller.person_id());
-    let agent = caller.agent_id();
-    Ok(KnowledgeProposalRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .children(&[parent.id])
-        .await?
-        .into_iter()
-        .map(|(child, _)| child)
-        .filter(|child| {
-            child.status == "pending"
-                && Some(child.requested_by) == person
-                && child.requester_agent_id == agent
-        })
-        .collect())
-}
-
-fn outdated_match(
-    existing: &[proposal::Model],
-    fresh: &proposal::Model,
-    entries: &[entry::Model],
-) -> Option<usize> {
-    let entry = entries
-        .iter()
-        .find(|entry| entry.id == fresh.knowledge_id)?;
-    existing
-        .iter()
-        .position(|old| old.knowledge_id == fresh.knowledge_id && proposal_outdated(old, entry))
-}
-
-fn replace_outdated(
-    mut old: proposal::Model,
-    fresh: proposal::Model,
-) -> Result<(proposal::Model, proposal_revision::Model), PersonRequestError> {
-    let revision = revision_of(&old);
-    old.action = fresh.action;
-    old.base_version = fresh.base_version;
-    old.base_path = fresh.base_path;
-    old.base_display_name = fresh.base_display_name;
-    old.new_path = fresh.new_path;
-    old.new_display_name = fresh.new_display_name;
-    old.clear_display_name = fresh.clear_display_name;
-    old.new_summary = fresh.new_summary;
-    old.new_content = fresh.new_content;
-    old.new_rule = fresh.new_rule;
-    old.rationale = fresh.rationale;
-    old.revision = old
-        .revision
-        .checked_add(1)
-        .ok_or_else(|| anyhow::anyhow!("Proposal revision exhausted"))?;
-    old.revised_by = Some(fresh.requested_by);
-    old.reviser_agent_id = fresh.requester_agent_id;
-    old.revised_at = Some(fresh.created_at);
-    old.held_edit = None;
-    old.held_edit_by = None;
-    Ok((old, revision))
 }
 
 pub(super) async fn person_request_result(
@@ -1686,10 +1567,6 @@ pub(super) fn unknown_request(error: PersonRequestError) -> PersonRequestError {
 pub(super) struct PreparedBatch {
     pub parent: person_request::Model,
     pub proposals: Vec<proposal::Model>,
-    #[builder(default = Vec::new())]
-    pub replaced: Vec<proposal::Model>,
-    #[builder(default = Vec::new())]
-    pub revisions: Vec<proposal_revision::Model>,
     pub removed: Vec<String>,
     pub opened: bool,
     pub rule_change: bool,

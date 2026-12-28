@@ -14,7 +14,6 @@ use super::request_hold::{
     PickDeadlines, RequestHoldRepository, due_voided_decisions, effective_waits_on,
 };
 use crate::domain::key::ItemRef;
-use crate::domain::open_proposal_outdated;
 use crate::domain::stored::{stored_id, stored_time};
 use crate::entity::{
     space_knowledge as entry, space_knowledge_proposal as proposal, space_person_request as request,
@@ -28,11 +27,6 @@ pub(crate) struct OpenProposalMeta {
     pub request_id: Uuid,
     pub reverses_decision: Option<Uuid>,
     pub knowledge_id: Uuid,
-    pub action: String,
-    pub status: String,
-    pub base_version: Option<i64>,
-    pub base_path: Option<String>,
-    pub base_display_name: Option<String>,
     pub new_path: Option<String>,
     pub new_rule: Option<bool>,
     pub requested_by: Uuid,
@@ -42,9 +36,7 @@ pub(crate) struct OpenProposalMeta {
     pub request_link_token: String,
     pub request_waits_on: Option<Uuid>,
     pub request_created_at: DateTimeWithTimeZone,
-    pub entry_latest_version: Option<i64>,
     pub entry_path: String,
-    pub entry_display_name: Option<String>,
     pub entry_rule: bool,
 }
 
@@ -89,22 +81,6 @@ impl<C: ConnectionTrait> KnowledgeProposalRepository<'_, C> {
             .filter(proposal::Column::Status.eq("pending"))
             .into_tuple()
             .all(self.connection)
-            .await
-    }
-
-    pub async fn pending_create_parent_id_for_entry(
-        &self,
-        id: Uuid,
-    ) -> Result<Option<Uuid>, DbErr> {
-        proposal::Entity::find()
-            .select_only()
-            .column(proposal::Column::RequestId)
-            .filter(proposal::Column::KnowledgeId.eq(id))
-            .filter(proposal::Column::Action.eq("create"))
-            .filter(proposal::Column::Status.eq("pending"))
-            .order_by_asc(proposal::Column::Id)
-            .into_tuple()
-            .one(self.connection)
             .await
     }
 
@@ -392,21 +368,24 @@ impl<C: ConnectionTrait> KnowledgeProposalRepository<'_, C> {
             .filter(request::Column::SpaceId.eq(space))
             .filter(request::Column::Kind.eq("knowledge"));
         let picks = holds.deadlines(scope, now).await?;
-        let mut query = proposals_in_space(space)
-            .column_as(effective_waits_on(now, &picks), "request_waits_on")
+        let mut query = proposal::Entity::find()
+            .select_only()
+            .columns([proposal::Column::Id, proposal::Column::KnowledgeId])
+            .join(
+                JoinType::InnerJoin,
+                proposal::Relation::SpacePersonRequest.def(),
+            )
+            .filter(proposal::Column::SpaceId.eq(space))
+            .filter(request::Column::SpaceId.eq(space))
+            .filter(request::Column::Kind.eq("knowledge"))
             .filter(effective_open_condition(now, &picks));
         if let Some(entry_id) = entry {
             query = query.filter(proposal::Column::KnowledgeId.eq(entry_id));
         }
-        let rows = query
-            .into_model::<OpenProposalMeta>()
-            .all(self.connection)
-            .await?;
+        let rows: Vec<(Uuid, Uuid)> = query.into_tuple().all(self.connection).await?;
         let mut counts = HashMap::new();
-        for row in rows {
-            if !open_proposal_outdated(&row) {
-                *counts.entry(row.knowledge_id).or_insert(0) += 1;
-            }
+        for (_, knowledge_id) in rows {
+            *counts.entry(knowledge_id).or_insert(0) += 1;
         }
         Ok(counts)
     }
@@ -439,11 +418,6 @@ fn proposals_in_space(space: Uuid) -> Select<proposal::Entity> {
             proposal::Column::Id,
             proposal::Column::RequestId,
             proposal::Column::KnowledgeId,
-            proposal::Column::Action,
-            proposal::Column::Status,
-            proposal::Column::BaseVersion,
-            proposal::Column::BasePath,
-            proposal::Column::BaseDisplayName,
             proposal::Column::NewPath,
             proposal::Column::NewRule,
             proposal::Column::RequestedBy,
@@ -454,9 +428,7 @@ fn proposals_in_space(space: Uuid) -> Select<proposal::Entity> {
         .column_as(request::Column::Number, "request_number")
         .column_as(request::Column::LinkToken, "request_link_token")
         .column_as(request::Column::CreatedAt, "request_created_at")
-        .column_as(entry::Column::LatestVersion, "entry_latest_version")
         .column_as(entry::Column::Path, "entry_path")
-        .column_as(entry::Column::DisplayName, "entry_display_name")
         .column_as(entry::Column::Rule, "entry_rule")
         .join(
             JoinType::InnerJoin,

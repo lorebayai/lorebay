@@ -43,11 +43,6 @@ pub enum KnowledgeError {
     #[error("{}", self.message().english())]
     NameTaken { deleted: bool },
     #[error("{}", self.message().english())]
-    NameTakenByProposal {
-        request_key: String,
-        request_id: String,
-    },
-    #[error("{}", self.message().english())]
     NotFound,
     #[error("{}", self.message().english())]
     OwnVersionMark,
@@ -92,11 +87,6 @@ impl KnowledgeError {
                 message!(messages, "knowledge-name-taken-deleted")
             }
             Self::NameTaken { deleted: false } => message!(messages, "knowledge-name-taken"),
-            Self::NameTakenByProposal { request_key, .. } => message!(
-                messages,
-                "knowledge-name-taken-proposal",
-                request = Value::Text(request_key.clone()),
-            ),
             Self::NotFound => message!(messages, "knowledge-not-found"),
             Self::OwnVersionMark => message!(messages, "knowledge-own-version-mark"),
             Self::RulesLimitReached { needed, left } => message!(
@@ -134,7 +124,7 @@ impl KnowledgeError {
             Self::InvalidMarkBatch { .. }
             | Self::InvalidMarkVersionConflict
             | Self::InvalidReviewDate => "validation.failed",
-            Self::NameTaken { .. } | Self::NameTakenByProposal { .. } => "knowledge.name_taken",
+            Self::NameTaken { .. } => "knowledge.name_taken",
             Self::NotFound => "knowledge.not_found",
             Self::OwnVersionMark => "access.role_not_allowed",
             Self::RulesLimitReached { .. } => "knowledge.rules_limit_reached",

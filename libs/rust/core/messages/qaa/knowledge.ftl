@@ -12,4 +12,3 @@ knowledge-erase-proposals = [qaa] Proposals: { $count }
 knowledge-erase-comments = [qaa] Comments and replies: { $count }
 knowledge-erase-pins = [qaa] Pins: { $count }
 knowledge-erase-copies = [qaa] The entry, History, search, map, Rules and outlines lose this Knowledge. What agents already hold in their own tools can't be recalled.
-knowledge-name-taken-proposal = [qaa] A proposal for this name is waiting for review ({ $request }).

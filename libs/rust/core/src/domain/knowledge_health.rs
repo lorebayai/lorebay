@@ -271,10 +271,7 @@ async fn readable_proposals(
     .await?;
     Ok(rows
         .into_iter()
-        .filter(|row| {
-            allowed.contains(&row.knowledge_id)
-                && !super::person_request_list::open_proposal_outdated(row)
-        })
+        .filter(|row| allowed.contains(&row.knowledge_id))
         .collect())
 }
 
