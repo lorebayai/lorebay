@@ -163,6 +163,8 @@ use crate::{
     files::list,
     files::read,
     files::remove,
+    files::restore,
+    files::compare,
     files::storage,
     files::link,
     files::start,

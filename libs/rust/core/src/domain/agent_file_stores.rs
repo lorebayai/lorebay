@@ -871,7 +871,7 @@ async fn persist_completed_file(
     Ok((parent, row))
 }
 
-fn next_file_version(parent: &file::Model) -> Result<i64, AgentFileError> {
+pub(super) fn next_file_version(parent: &file::Model) -> Result<i64, AgentFileError> {
     parent
         .latest_version
         .unwrap_or_default()
@@ -1910,7 +1910,9 @@ fn storage_db(error: DbErr) -> StorageError {
     StorageError::Other(error.into())
 }
 
-async fn purge_time(tx: &DatabaseTransaction) -> Result<DateTime<FixedOffset>, StorageError> {
+pub(super) async fn purge_time(
+    tx: &DatabaseTransaction,
+) -> Result<DateTime<FixedOffset>, StorageError> {
     let query = Query::select()
         .expr_as(Expr::current_timestamp(), Alias::new("now"))
         .to_owned();
@@ -2441,11 +2443,11 @@ async fn store_row(
         .build()
         .by_id(id, false)
         .await?
-        .filter(|row| row.tenant_id == tenant)
+        .filter(|row| row.tenant_id == tenant && row.restored_from.is_none())
         .ok_or(AgentFileError::NotFound)
 }
 
-async fn file_parent(
+pub(super) async fn file_parent(
     tx: &DatabaseTransaction,
     id: Uuid,
     lock: bool,
@@ -2473,7 +2475,7 @@ async fn checked_content(
     Ok((parent, row))
 }
 
-async fn content_address(
+pub(super) async fn content_address(
     handle: OperationHandle<'_>,
     caller: &Caller,
     row: &file::Model,

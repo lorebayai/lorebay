@@ -101,6 +101,17 @@ pub(crate) enum AgentCommand {
 
 #[derive(Clone, Debug, Subcommand)]
 pub(crate) enum AgentFileCommand {
+    /// Compare two versions of a text file.
+    Compare {
+        #[arg(long, help = "Space containing the file")]
+        space: Option<String>,
+        #[arg(help = "File key, ID, text reference, address or short link")]
+        file: String,
+        #[arg(value_parser = parse_positive_version, help = "First version")]
+        from: i64,
+        #[arg(value_parser = parse_positive_version, help = "Second version")]
+        to: i64,
+    },
     /// Download a file into a directory.
     Download {
         #[arg(long, help = "Space containing the file")]
@@ -136,6 +147,15 @@ pub(crate) enum AgentFileCommand {
         file: String,
         #[arg(long, help = "Skip the confirmation prompt")]
         yes: bool,
+    },
+    /// Copy a version of a Done task's file as its new latest version.
+    Restore {
+        #[arg(long, help = "Space containing the file")]
+        space: Option<String>,
+        #[arg(help = "File key, ID, text reference, address or short link")]
+        file: String,
+        #[arg(long, value_name = "N", value_parser = parse_positive_version)]
+        version: i64,
     },
     /// Show a file's record and versions.
     Show {

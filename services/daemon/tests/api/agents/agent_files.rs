@@ -24,6 +24,88 @@ pub(crate) mod records;
 const MIB: usize = 1024 * 1024;
 
 #[tokio::test]
+async fn restore_file_replays_recorded_version() {
+    let (server, owner, agent) = setup().await;
+    let file = restorable_file(&server, &agent).await;
+    let path = format!(
+        "{}/files/{}/restore",
+        namespace_space_path(SPACE),
+        file["id"].as_str().unwrap()
+    );
+    let (restored, _) = idempotency::replay(
+        &server,
+        &owner,
+        (Method::POST, &path),
+        (json!({"version":1}), Some(json!({"version":2}))),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(restored["version"], 2);
+    let path = path.trim_end_matches("/restore");
+    let latest = request(&server, &owner, Method::GET, path, Value::Null)
+        .await
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(latest["version"], 2);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn restore_file_refuses_contributor() {
+    let (server, owner, agent) = setup().await;
+    let file = restorable_file(&server, &agent).await;
+    task_helpers::space_member(&server, &owner, Method::POST, "contributor").await;
+    let contributor =
+        api_helpers::create_password_session_for(&server, "bob", api_helpers::DEVICE_A).await;
+    let path = format!(
+        "{}/files/{}/restore",
+        namespace_space_path(SPACE),
+        file["id"].as_str().unwrap()
+    );
+    assert_problem(
+        request(
+            &server,
+            &contributor,
+            Method::POST,
+            &path,
+            json!({"version":1}),
+        )
+        .await,
+        StatusCode::FORBIDDEN,
+        "access.role_not_allowed",
+    )
+    .await;
+    server.stop().await;
+}
+
+async fn restorable_file(server: &Server, agent: &Value) -> Value {
+    let task = create(server, agent, SPACE, "Prepare the handoff").await;
+    let id = task["task_id"].as_str().unwrap();
+    let space = namespace_space_path(SPACE);
+    let uploaded = request(
+        server,
+        agent,
+        Method::POST,
+        &format!("{space}/tasks/{id}/upload"),
+        json!({"name":"handoff.txt","description":"Handoff","size":5,"content":"Ready","encoding":"utf-8"}),
+    )
+    .await;
+    assert_eq!(uploaded.status(), StatusCode::CREATED);
+    let file = uploaded.json::<Value>().await.unwrap();
+    let ended = request(
+        server,
+        agent,
+        Method::POST,
+        &format!("{space}/tasks/{id}/finish"),
+        json!({"state":"done","result":{"headline":"Handoff ready"}}),
+    )
+    .await;
+    assert_eq!(ended.status(), StatusCode::OK);
+    file
+}
+
+#[tokio::test]
 async fn upload_file_stores_parts_and_downloads_attachment() {
     let (server, person, agent) = setup().await;
     round_trip(&server, &person, &agent).await;

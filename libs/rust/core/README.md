@@ -59,7 +59,7 @@ Reservations release on drop unless committed. Register
 deletions, including quota release and byte cleanup. Task file uploads scan UTF-8
 and PDF text in memory, seal extracted text and hidden runs under the version
 scope, and purge both on delete/erase; `read_agent_file` returns stripped text
-(`files.advanced.scanned_text` at most) or metadata.
+(`files.advanced.scanned_text` at most) or metadata. People compare stored text up to `files.advanced.largest_comparison` per version.
 
 Removal keeps historical names; rejoining resets `created_at` and clears `left`.
 Active usernames are unique per tenant. Rejoining with the same ID and name

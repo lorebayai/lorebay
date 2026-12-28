@@ -2128,7 +2128,7 @@ fn repeat_roles(
         MarkUnusedAgentSignIn, MovePin, NotMeKnowledge, NotMeRequest, OkAgent, PassPersonRequest,
         ProposePersonalContext, PursueGoal, RecordRequestPickup, RecordSpaceContextDelivery,
         RecordStepUpOpener, RefuseAgentFile, RegisterAgentFile, RejectPersonRequest, ReleaseGoal,
-        RemoveAgent, RemoveComment, RemoveFile, RemoveMember, RemovePerson, RemovePin,
+        RemoveAgent, RemoveComment, RemoveFile, RemoveMember, RemovePerson, RemovePin, RestoreFile,
         RestoreHomeLayout, RestoreSpace, RestoreSpaceLayout, ReturnTask, ReviewDateKnowledge,
         ReviewTask, RevisePersonRequest, RevokeExports, RollBackKnowledgeEntry, RotateJoinCode,
         RuleKnowledge, SetGoal, SetPersonalContext, StartTask, SubmitPersonRequest,
@@ -2167,7 +2167,7 @@ fn repeat_roles(
         AddMember | ChangeMember | ChangeSpace | RemoveMember | RotateJoinCode => {
             Ok(RepeatAccess::Roles(CHANGE_ROLES))
         }
-        ReviewDateKnowledge => {
+        RestoreFile | ReviewDateKnowledge => {
             caller.person()?;
             Ok(RepeatAccess::Roles(CHANGE_ROLES))
         }
