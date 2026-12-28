@@ -382,11 +382,13 @@ function EditStep({
       field.current?.focus();
       return;
     }
+    const revision =
+      session.outcome?.kind === "unknown" ? start.revision : current.revision;
     void run(
       "save",
       () =>
         source.save({
-          revision: current.revision,
+          revision,
           text: normalizeText(draft),
         }),
       ({ removed }) => {

@@ -154,6 +154,11 @@ export function usePersonalContextSession(source: PersonalContextSource) {
     outcome,
     shareUncertain,
     run,
+    checkAgain: () => {
+      const current = opening.current;
+      if (!current || isOver(current) || busy.current) return;
+      void read();
+    },
     readAgain: () => {
       const current = opening.current;
       if (!current || isOver(current) || busy.current) return;
