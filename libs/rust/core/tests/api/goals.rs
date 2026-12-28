@@ -7,12 +7,14 @@ mod confirming;
 mod departure;
 mod findings;
 mod health;
+pub(crate) use health::tick as tick_goal_health;
 mod plans;
 mod proposing;
 mod pursuit;
 mod rounds;
 mod spend;
 mod tasks;
+mod updates;
 mod verifying;
 
 use lorebay_core::{

@@ -56,7 +56,7 @@ import {
 } from "../../shell/back-step";
 import { ConfirmDialogPresence } from "../../shell/confirm-dialog-presence";
 import { copyText } from "../../shell/copy-text";
-import { useAppNavigate } from "../../shell/navigation";
+import { useAppNavigate, useAppRefresh } from "../../shell/navigation";
 import { isReleased } from "../../capabilities";
 import { useKnowledgeSearch } from "./use-knowledge-search";
 import { FrameOfflineRetry } from "../../shell/offline-retry";
@@ -535,17 +535,16 @@ function KnowledgeWorkspace({
   );
 
   const hasPersonalContext = Boolean(personalContext);
+  const refreshApp = useAppRefresh();
   const contextSource = useMemo(
     () =>
       hasPersonalContext
         ? personalContextSource(
             { webBase, namespace: scene.namespaceId, space: scene.spaceId },
-            () => {
-              router.refresh();
-            },
+            refreshApp,
           )
         : undefined,
-    [hasPersonalContext, router, scene.namespaceId, scene.spaceId, webBase],
+    [hasPersonalContext, refreshApp, scene.namespaceId, scene.spaceId, webBase],
   );
   const { query, onQuery, search } = useKnowledgeSearch({
     base: webBase,

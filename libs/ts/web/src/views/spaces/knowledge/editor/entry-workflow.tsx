@@ -945,12 +945,17 @@ export function EntryConfirmation({
         );
       } catch (error) {
         const answer = thrownWrite(error);
-        return "messageKey" in answer
+        return answer.kind === "refused"
           ? {
-              kind: answer.kind,
+              kind: "refused",
               message: refusalText(t, answer) ?? answer.message,
             }
-          : answer;
+          : "messageKey" in answer
+            ? {
+                kind: "unknown",
+                message: refusalText(t, answer) ?? answer.message,
+              }
+            : answer;
       }
     });
   }

@@ -114,12 +114,17 @@ export function ReviewView(props: ReviewViewProps) {
         } catch (error) {
           const raw = thrownWrite(error);
           const answer =
-            "messageKey" in raw
+            raw.kind === "refused"
               ? {
-                  kind: raw.kind,
+                  kind: "refused" as const,
                   message: refusalText(t, raw) ?? raw.message,
                 }
-              : raw;
+              : "messageKey" in raw
+                ? {
+                    kind: "unknown" as const,
+                    message: refusalText(t, raw) ?? raw.message,
+                  }
+                : raw;
           for (const key of keys) claimed.current.delete(key);
           setResults((current) => new Map(current).set(target, answer));
         }

@@ -65,6 +65,9 @@ Every pull request must pass these jobs, then pass them again in the merge queue
 - `ci` runs `python3 -B ci/check-ci.py` to require every job to pass, reject
   cancelled runs, and check `needs`, job timeouts, matrices and `.moon/ci-jobs.toml`.
 
+After a merge to `main` that changes the plugin or the workspace version,
+`stamp-skill-plugin.yml` writes the plugin version and pushes it to `main`.
+
 Run a job's checks locally with the command its step runs, such as `moon run root:integration-batch -- libs`
 or `cargo test --workspace --exclude lorebay-cli --lib --bins --locked --features lorebay-server/entity-generation`.
 
@@ -77,10 +80,8 @@ or `cargo test --workspace --exclude lorebay-cli --lib --bins --locked --feature
 - `docs/`: the user manuals, listed in its README.
 - `libs/`: the Rust crates in `rust/`, among them the library crates and the
   migrations, and the shared TypeScript web packages in `ts/`.
-- `playbook/`: conventions for coding agents, imported from `AGENTS.md`
-  files.
-- `services/`: `daemon/`, the Rust crate that builds the `lorebayd`
-  executable.
+- `playbook/`: conventions for coding agents, imported from `AGENTS.md` files.
+- `services/`: `daemon/`, the Rust crate that builds the `lorebayd` executable.
 - `skill/`: the agent skill Lorebay ships, which tells agents how to record
   their work in a space.
 - `tests/`: team journeys, deployment qualification and real-harness skill
@@ -94,7 +95,6 @@ Start at the [manual index](docs/README.md).
 
 Lorebay is licensed under the [Apache License, Version 2.0](LICENSE).
 
-Unless you explicitly state otherwise, any contribution intentionally
-submitted for inclusion in Lorebay by you, as defined in the Apache-2.0
-license, shall be licensed as above, without any additional terms or
-conditions.
+Unless you explicitly state otherwise, any contribution intentionally submitted
+for inclusion in Lorebay by you, as defined in the Apache-2.0 license, shall be
+licensed as above, without any additional terms or conditions.

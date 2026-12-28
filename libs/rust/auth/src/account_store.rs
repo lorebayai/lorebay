@@ -6,7 +6,7 @@ use chrono::{DateTime, Utc};
 use futures_util::FutureExt;
 use futures_util::future::{BoxFuture, ready};
 use lorebay_core::CallerError;
-use lorebay_http::IdempotencyKey;
+use lorebay_http::{ApiTime, IdempotencyKey};
 use lorebay_messages::{Message, message};
 use lorebay_problem::{ErrorCode, Problem};
 use lorebay_types::{Secret, Unsupported};
@@ -136,6 +136,12 @@ pub enum AccountChangeError {
     KeyExpired { kept: Duration },
     #[error("This request key was already used for another change.")]
     KeyReused,
+    /// No more email changes until `retry_at`; nothing was sent.
+    #[error("Too many changes were asked for.")]
+    Limited {
+        retry_after: Duration,
+        retry_at: ApiTime,
+    },
     #[error("This account was not found.")]
     NotFound,
     #[error("{}", .sentence.english())]
@@ -165,6 +171,7 @@ impl AccountChangeError {
             Self::AccountDeleted
             | Self::KeyExpired { .. }
             | Self::KeyReused
+            | Self::Limited { .. }
             | Self::NotFound
             | Self::PlatformFailure
             | Self::Unsettled

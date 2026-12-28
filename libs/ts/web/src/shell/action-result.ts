@@ -41,6 +41,11 @@ export const noAnswerKey =
 export const signInUnreachableKey =
   "web.shell.actionResult.signInUnreachable" as const satisfies WebMessageKey;
 
+export const draftSignedOutKey =
+  "web.shell.stateView.draftSignedOut" as const satisfies WebMessageKey;
+
+export class SessionEndedError extends Error {}
+
 /** A refusal's words: the web's own by key, an API refusal's as the server wrote it. */
 export function refusalText(
   t: Translate,
@@ -93,6 +98,12 @@ export function droppedWrite() {
 
 /** What a write that threw shows; only for writes that keep their idempotency key until answered. */
 export function thrownWrite(error: unknown) {
+  if (error instanceof SessionEndedError)
+    return {
+      kind: "refused" as const,
+      message: error.message,
+      messageKey: draftSignedOutKey,
+    };
   return isDroppedConnection(error)
     ? droppedWrite()
     : { kind: "unknown" as const };
