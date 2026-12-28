@@ -1908,7 +1908,10 @@ async fn archived_agent_targets(fixture: &Fixture) -> Result<()> {
         .await?;
     let hidden = opened.person_request.details.proposals[0].target.id.clone();
     archive_space(state, owner, SPACE, true).await?;
-    let archived = read_space(state, &agent, SPACE).await.unwrap_err();
+    let archived = read_space(state, &agent, SPACE)
+        .await
+        .err()
+        .context("expected an archive refusal")?;
     assert_eq!(archived.code(), "space.archived");
     assert_eq!(
         archived.to_string(),
@@ -2140,7 +2143,8 @@ async fn removed_agent_refusal(fixture: &Fixture) -> Result<()> {
 
     let refusal = lorebay_core::read_space(state, agent, SPACE)
         .await
-        .unwrap_err();
+        .err()
+        .context("expected a removal refusal")?;
     assert_eq!(refusal.code(), "agent.disconnected");
     assert!(refusal.to_string().contains("was removed from the space"));
     assert_eq!(

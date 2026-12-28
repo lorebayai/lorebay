@@ -3974,7 +3974,10 @@ async fn check_person_join_state(
     .await?;
     archive_space(state, owner, &space.id, true).await?;
     for (caller, name) in [(member, "Joinable"), (&outsider, "The space")] {
-        let error = person_join(state, caller, &space.slug).await.unwrap_err();
+        let error = person_join(state, caller, &space.slug)
+            .await
+            .err()
+            .context("expected an archive refusal")?;
         assert!(matches!(
             &error,
             SpaceMemberError::Access(SpaceAccessError::Archived { .. })
