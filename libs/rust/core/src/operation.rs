@@ -154,6 +154,16 @@ pub enum PersonalContextAccess {
     PersonalTool,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct PersonSignInLookup {
+    pub tenant_id: Uuid,
+    pub sign_in: Uuid,
+    pub person: Uuid,
+    #[builder(default = None)]
+    pub channel: Option<crate::ActorChannel>,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct Caller {
@@ -378,6 +388,34 @@ pub trait CallerResolver: Send + Sync {
         _sign_in: Uuid,
         _agent: Uuid,
     ) -> BoxFuture<'a, InterfaceResult<Option<Caller>>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    /// Reads the person caller under `lookup` without locking rows, for pre-settlement reconstruction.
+    fn signed_in_person_in_transaction<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        _lookup: PersonSignInLookup,
+    ) -> BoxFuture<'a, InterfaceResult<Option<Caller>>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    /// Locks and verifies the person's account, tenant, and `account_person` link before Host Entitlements.
+    fn lock_person_authority_in_transaction<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        _lookup: PersonSignInLookup,
+    ) -> BoxFuture<'a, InterfaceResult<Option<Caller>>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    /// Locks and verifies the person's matching browser session or CLI sign-in after Host Entitlements.
+    fn lock_person_sign_in_in_transaction<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        _account_id: Uuid,
+        _lookup: PersonSignInLookup,
+    ) -> BoxFuture<'a, InterfaceResult<Option<Option<String>>>> {
         Box::pin(async { Ok(None) })
     }
 
@@ -886,6 +924,37 @@ impl LibraryState {
     ) -> InterfaceResult<Option<Caller>> {
         self.caller
             .signed_in_agent_in_transaction(transaction, tenant_id, sign_in, agent)
+            .await
+    }
+
+    pub(crate) async fn signed_in_person(
+        &self,
+        transaction: &DatabaseTransaction,
+        lookup: PersonSignInLookup,
+    ) -> InterfaceResult<Option<Caller>> {
+        self.caller
+            .signed_in_person_in_transaction(transaction, lookup)
+            .await
+    }
+
+    pub(crate) async fn lock_person_authority(
+        &self,
+        transaction: &DatabaseTransaction,
+        lookup: PersonSignInLookup,
+    ) -> InterfaceResult<Option<Caller>> {
+        self.caller
+            .lock_person_authority_in_transaction(transaction, lookup)
+            .await
+    }
+
+    pub(crate) async fn lock_person_sign_in(
+        &self,
+        transaction: &DatabaseTransaction,
+        account_id: Uuid,
+        lookup: PersonSignInLookup,
+    ) -> InterfaceResult<Option<Option<String>>> {
+        self.caller
+            .lock_person_sign_in_in_transaction(transaction, account_id, lookup)
             .await
     }
 
@@ -2047,7 +2116,28 @@ impl<'a> Write<'a> {
         target: CallTarget<'_>,
         subject: Option<WriteSubject<'_>>,
     ) -> InterfaceResult<Result<(), CallerError>> {
-        boxed(|| self.begin_operation_with_space(caller, operation, (target, None), subject)).await
+        boxed(|| {
+            self.begin_operation_with_space(caller, (operation, false), (target, None), subject)
+        })
+        .await
+    }
+
+    /// Begins a target-aware write after caller policy and space planning while deferring `allow_write`
+    /// so locked authority and role refresh can run before Host Entitlements.
+    pub(crate) async fn begin_operation_deferring_allowance(
+        &mut self,
+        caller: &Caller,
+        operation: WriteOperation,
+        target: CallTarget<'_>,
+    ) -> InterfaceResult<Result<Option<String>, CallerError>> {
+        match boxed(|| {
+            self.begin_operation_with_space(caller, (operation, true), (target, None), None)
+        })
+        .await?
+        {
+            Ok(()) => Ok(Ok(self.planned_space.flatten().map(|id| id.to_string()))),
+            Err(refused) => Ok(Err(refused)),
+        }
     }
 
     pub(crate) async fn begin_add_member(
@@ -2058,7 +2148,7 @@ impl<'a> Write<'a> {
     ) -> InterfaceResult<Result<(), CallerError>> {
         self.begin_operation_with_space(
             caller,
-            WriteOperation::AddMember,
+            (WriteOperation::AddMember, false),
             (CallTarget::Space(reference), Some(checked)),
             None,
         )
@@ -2068,7 +2158,7 @@ impl<'a> Write<'a> {
     async fn begin_operation_with_space(
         &mut self,
         caller: &Caller,
-        operation: WriteOperation,
+        (operation, defer_explicit): (WriteOperation, bool),
         (target, checked): (CallTarget<'_>, Option<&TargetSpace>),
         subject: Option<WriteSubject<'_>>,
     ) -> InterfaceResult<Result<(), CallerError>> {
@@ -2108,7 +2198,7 @@ impl<'a> Write<'a> {
         {
             return Ok(Err(refused));
         }
-        let defer_allowance = preapproved || defers_allowance(operation, subject);
+        let defer_allowance = defer_explicit || preapproved || defers_allowance(operation, subject);
         let space_id = space.map(|space| space.id.as_str());
         if !defer_allowance
             && let Err(refused) = self

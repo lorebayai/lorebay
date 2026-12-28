@@ -65,9 +65,10 @@ use crate::operation::OperationAccess;
 use crate::repository::pending_attachments;
 use crate::repository::{
     AgentApprovalRepository, GoalPursuitRepository, GoalRepository, KnowledgeProposalRepository,
-    KnowledgeRepository, KnowledgeVersionRepository, PersonRequestAfter, PersonRequestListRequest,
-    PersonRequestRepository, RequestAssignmentRepository, RequestHoldRepository, SpaceRepository,
-    TaskRepository, TaskResultRepository, TaskVerdictRepository, WaitingRequestRepository,
+    KnowledgeRepository, KnowledgeVersionRepository, OpenProposalMeta, PersonRequestAfter,
+    PersonRequestListRequest, PersonRequestRepository, RequestAssignmentRepository,
+    RequestHoldRepository, SpaceRepository, TaskRepository, TaskResultRepository,
+    TaskVerdictRepository, WaitingRequestRepository,
 };
 use crate::{
     ActorChannel, AgentVendorMark, CallTarget, Caller, GoalTextPart, HostTarget, LibrarySettings,
@@ -2450,10 +2451,11 @@ impl RequestProjection<'_> {
                     Some(SpaceRole::Owner | SpaceRole::Admin | SpaceRole::Contributor)
                 )
             };
-        // Approving a reversal that no longer fits is refused, and it never reads as out of date.
-        let unfit_reversal = reverses.is_some() && proposal_outdated(child, entry);
+        // Approving a reversal that no longer fits or an outdated pending proposal is refused.
+        let blocked_outdated =
+            proposal_outdated(child, entry) && (reverses.is_some() || child.status == "pending");
         let can_approve = can_decide
-            && !unfit_reversal
+            && !blocked_outdated
             && (role != Some(SpaceRole::Contributor)
                 || reverses.is_some()
                 || child.requested_by.to_string() != caller.person_id);
@@ -3429,10 +3431,50 @@ fn proposal_target(
 }
 
 pub(super) fn proposal_outdated(child: &proposal::Model, entry: &entry::Model) -> bool {
-    child.action != "create"
-        && (entry.latest_version != child.base_version
-            || Some(&entry.path) != child.base_path.as_ref()
-            || entry.display_name != child.base_display_name)
+    proposal_basis_outdated(
+        &child.action,
+        (
+            child.base_version,
+            child.base_path.as_deref(),
+            child.base_display_name.as_deref(),
+        ),
+        (
+            entry.latest_version,
+            &entry.path,
+            entry.display_name.as_deref(),
+        ),
+    )
+}
+
+pub(crate) fn proposal_basis_outdated(
+    action: &str,
+    (base_version, base_path, base_display_name): (Option<i64>, Option<&str>, Option<&str>),
+    (latest_version, entry_path, entry_display_name): (Option<i64>, &str, Option<&str>),
+) -> bool {
+    action != "create"
+        && (latest_version != base_version
+            || Some(entry_path) != base_path
+            || entry_display_name != base_display_name)
+}
+
+pub(crate) fn open_proposal_outdated(meta: &OpenProposalMeta) -> bool {
+    // Only an effectively reopened approval resets its base on settle; pending proposals and
+    // effectively reopened declines keep their stored base and must still match the entry.
+    meta.status != "approved"
+        && meta.reverses_decision.is_none()
+        && proposal_basis_outdated(
+            &meta.action,
+            (
+                meta.base_version,
+                meta.base_path.as_deref(),
+                meta.base_display_name.as_deref(),
+            ),
+            (
+                meta.entry_latest_version,
+                &meta.entry_path,
+                meta.entry_display_name.as_deref(),
+            ),
+        )
 }
 
 pub(super) fn proposal_decision(

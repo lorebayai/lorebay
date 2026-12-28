@@ -709,6 +709,7 @@ struct LoadedLookups {
     requests: HashMap<Uuid, space_person_request::Model>,
     assignments: HashMap<Uuid, space_request_assignment::Model>,
     proposals: HashMap<Uuid, Vec<space_knowledge_proposal::Model>>,
+    stale_entries: HashMap<Uuid, String>,
     duplicates: HashMap<Uuid, String>,
     relays: HashMap<Uuid, space_request_relay::Model>,
     verdicts: HashMap<Uuid, space_task_verdict::Model>,
@@ -1211,7 +1212,7 @@ async fn load_lookups(
     let flips = load_flips((tx, state), caller, rows).await?;
     let goals = load_goals(tx, rows, &requests, (&pursuits, &flips, &plans)).await?;
     let assignments = load_latest_assignments(tx, rows, &requests).await?;
-    let mut proposals = load_proposals_by_request(tx, rows, &requests).await?;
+    let (mut proposals, stale_entries) = load_proposals_by_request(tx, rows, &requests).await?;
     let duplicates = load_duplicate_entries(state, tx, caller, &proposals).await?;
     let expired_picks = apply_due_holds(tx, (&mut requests, &mut proposals), context.now).await?;
     let relays = load_relays(tx, rows, &requests, &proposals).await?;
@@ -1241,6 +1242,7 @@ async fn load_lookups(
         requests,
         assignments,
         proposals,
+        stale_entries,
         duplicates,
         relays,
         verdicts,
@@ -1438,7 +1440,10 @@ async fn load_relays(
             // A Question or plain Approval decision is worded from its relay, voided or not.
             let missed = match request.kind.as_str() {
                 "knowledge" => !proposals.get(&request.id).is_some_and(|list| {
-                    list.iter().any(|proposal| proposal.decision_id == Some(id))
+                    list.iter().any(|proposal| {
+                        proposal.decision_id == Some(id)
+                            || (proposal.id == id && proposal.status == "stale")
+                    })
                 }),
                 kind => matches!(kind, "question" | "approval" | "goal_proposal"),
             };
@@ -1669,11 +1674,16 @@ async fn load_latest_assignments(
     Ok(latest)
 }
 
+type ProposalsAndStaleEntries = (
+    HashMap<Uuid, Vec<space_knowledge_proposal::Model>>,
+    HashMap<Uuid, String>,
+);
+
 async fn load_proposals_by_request(
     tx: &DatabaseTransaction,
     rows: &[agent_arrival::Model],
     requests: &HashMap<Uuid, space_person_request::Model>,
-) -> Result<HashMap<Uuid, Vec<space_knowledge_proposal::Model>>, DbErr> {
+) -> Result<ProposalsAndStaleEntries, DbErr> {
     let ids: Vec<Uuid> = rows
         .iter()
         .filter(|row| row.kind == "answer")
@@ -1687,7 +1697,7 @@ async fn load_proposals_by_request(
         .into_iter()
         .collect();
     if ids.is_empty() {
-        return Ok(HashMap::new());
+        return Ok((HashMap::new(), HashMap::new()));
     }
     let children = KnowledgeProposalRepository::builder()
         .connection(tx)
@@ -1695,10 +1705,17 @@ async fn load_proposals_by_request(
         .children(&ids)
         .await?;
     let mut map: HashMap<Uuid, Vec<space_knowledge_proposal::Model>> = HashMap::new();
-    for (child, _) in children {
+    let mut stale_entries = HashMap::new();
+    for (child, entry) in children {
+        if child.status == "stale"
+            && let Some(entry) = entry
+        {
+            let key = super::key::format_key(super::key::KeyKind::Knowledge, entry.number);
+            stale_entries.insert(child.knowledge_id, key);
+        }
         map.entry(child.request_id).or_default().push(child);
     }
-    Ok(map)
+    Ok((map, stale_entries))
 }
 
 async fn load_pending_approvals(
@@ -2046,6 +2063,7 @@ fn assemble_items(
         requests: &lookups.requests,
         assignments: &lookups.assignments,
         proposals: &lookups.proposals,
+        stale_entries: &lookups.stale_entries,
         duplicates: &lookups.duplicates,
         relays: &lookups.relays,
         verdicts: &lookups.verdicts,
