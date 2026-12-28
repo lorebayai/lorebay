@@ -170,7 +170,8 @@ async fn write_deletion_hand_off(
         ));
     }
     refuse_inactive_account(transaction, account_id).await?;
-    let token = reserve_link_token(transaction, LinkKind::StepUpHandOff).await?;
+    let tries = state.library.settings().core.short_link_tries;
+    let token = reserve_link_token(transaction, LinkKind::StepUpHandOff, tries).await?;
     let now = unix_millis(state.clock.now()).map_err(anyhow::Error::from)?;
     let created_at = stored_time(now)?;
     let expires_at = stored_time(now + millis(state.settings.step))?;
