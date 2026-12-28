@@ -101,6 +101,7 @@ pub enum PersonRequestSource<'a> {
 pub struct PersonRequestRevision {
     pub proposal_id: String,
     pub changes: Option<KnowledgeChanges>,
+    pub rationale: Option<String>,
 }
 
 #[derive(Clone, Debug)]

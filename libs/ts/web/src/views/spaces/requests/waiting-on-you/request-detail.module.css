@@ -82,6 +82,10 @@
   margin: 0;
 }
 
+.asWritten {
+  white-space: pre-wrap;
+}
+
 .activityTitle:focus,
 .question:focus,
 .longWords:focus {
