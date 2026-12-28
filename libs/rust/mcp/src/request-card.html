@@ -355,7 +355,8 @@
         ["rejected", "declined"],
       ]);
 
-      /** @typedef {{ request_id: string }} RequestLookup */
+      /** @typedef {{ request_id: string, agent_id?: string, session_id?: string }} RequestLookup */
+      /** @typedef {Partial<RequestLookup>} RequestInput */
       /** @typedef {NonNullable<ReturnType<typeof proposalSnapshot>>} ProposalSnapshot */
       /** @typedef {NonNullable<ReturnType<typeof requestSnapshot>>} RequestSnapshot */
       /** @typedef {(message: Record<string, unknown>) => void} Reply */
@@ -379,7 +380,7 @@
 
       /** @type {Map<number, Reply>} */
       const replies = new Map();
-      /** @type {RequestLookup | undefined} */
+      /** @type {RequestInput | undefined} */
       let inputLookup;
       /** @type {RequestLookup | undefined} */
       let requestLookup;
@@ -457,10 +458,15 @@
       }
 
       /** @param {unknown} value */
-      function requestSnapshot(value) {
+      function requestData(value) {
         const result = object(value);
         if (result?.isError) return;
-        const data = object(result?.structuredContent);
+        return object(result?.structuredContent);
+      }
+
+      /** @param {unknown} value */
+      function requestSnapshot(value) {
+        const data = requestData(value);
         if (!data) return;
 
         const requestId = text(data.id);
@@ -917,23 +923,35 @@
         switch (method) {
           case "ui/notifications/tool-input": {
             const args = object(object(params)?.arguments);
-            const requestId = text(args?.request_id);
-            if (requestId) inputLookup = { request_id: requestId };
+            inputLookup = {
+              request_id: text(args?.request_id),
+              agent_id: text(args?.agent_id),
+              session_id: text(args?.session_id),
+            };
             break;
           }
           case "ui/notifications/tool-result": {
             originalToolFinished = true;
             snapshot = requestSnapshot(params);
-            requestLookup = snapshot?.lookup ?? inputLookup;
+            requestLookup = lookupById(text(requestData(params)?.id));
             showRequest();
             break;
           }
           case "ui/notifications/tool-cancelled":
             originalToolFinished = true;
-            requestLookup = inputLookup;
+            requestLookup = lookupById();
             showRequest(false);
             break;
         }
+      }
+
+      /** @param {string} [requestId] */
+      function lookupById(requestId = inputLookup?.request_id) {
+        if (
+          requestId &&
+          /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(requestId)
+        )
+          return { ...inputLookup, request_id: requestId };
       }
 
       /** @param {boolean} showTransportError */
