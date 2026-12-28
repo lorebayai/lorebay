@@ -64,11 +64,7 @@ export async function withUnlisted(
         async (
           item,
         ): Promise<
-          KnowledgeReview & {
-            complete: boolean;
-            decidedBy?: string;
-            rejectReason?: string;
-          }
+          Extract<DecisionReview, { kind: "knowledge" }>["proposals"][number]
         > => {
           const pending = item.status === "pending";
           const live =
@@ -137,6 +133,7 @@ export async function withUnlisted(
             rationale: item.rationale,
             written_for: item.base_version,
             state: reviewState(item.status),
+            takenBackBy: item.taken_back_by,
             out_of_date: pending && item.outdated === true,
             rule_change: item.rule_change === true,
             viewed: false,

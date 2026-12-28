@@ -1043,13 +1043,16 @@ export function KnowledgeProposal({
     setDeclining(false);
     requestAnimationFrame(() => next.current?.focus());
   }
-  const state = (proposal.takenBackBy || proposal.state !== "open") && (
+  const takenBack = proposal.takenBackBy
+    ? notMeWords.takenBackBy(proposal.takenBackBy)
+    : undefined;
+  const state = (takenBack || proposal.state !== "open") && (
     <span className={css.sectionMeta}>
       <DotValues
         leads
         values={
-          proposal.takenBackBy
-            ? [notMeWords.takenBackBy(proposal.takenBackBy)]
+          takenBack
+            ? [takenBack]
             : [
                 t("web.requestReview.evidence.proposalState", {
                   state: proposal.state,
@@ -1386,6 +1389,7 @@ export function KnowledgeProposal({
   if (around?.named)
     return (
       <div ref={root} className={css.proposal}>
+        {takenBack && <p className={css.muted}>{takenBack}</p>}
         {evidence}
       </div>
     );

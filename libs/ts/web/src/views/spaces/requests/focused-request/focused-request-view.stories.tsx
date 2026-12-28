@@ -568,6 +568,49 @@ const knowledgeChange: Request = {
   kind: "Review",
 };
 
+export const KnowledgeReopened: Story = {
+  name: "Standalone request page · Knowledge change reopened",
+  args: {
+    ...ApprovalPage.args,
+    request: {
+      ...knowledgeChange,
+      question:
+        reviewRequests.oneChange.review.proposals[0]?.title ??
+        knowledgeChange.question,
+      target: undefined,
+      approval: undefined,
+      meanwhile: undefined,
+      review: {
+        kind: "knowledge",
+        proposals: reviewRequests.oneChange.review.proposals.map(
+          (proposal) => ({
+            ...proposal,
+            takenBackBy: focusedHarbor.sponsor,
+          }),
+        ),
+      },
+    },
+    knowledgeReview: {
+      approve: () => () => undefined,
+      decline: () => undefined,
+    },
+  },
+  async play({ canvasElement }) {
+    const page = within(canvasElement.ownerDocument.body);
+    await expect(page.getByText(/Taken back by/)).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Approve change" }),
+    ).toBeEnabled();
+  },
+};
+
+export const KnowledgeReopenedPhone: Story = {
+  ...KnowledgeReopened,
+  name: "Phone · Knowledge change reopened",
+  args: { ...KnowledgeReopened.args, phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
 export const KnowledgeRevisedWhileOpen: Story = {
   name: "Standalone request page · Knowledge change revised while open",
   args: {

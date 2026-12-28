@@ -10,6 +10,7 @@ type DecisionCounts = {
   declined: number;
   withdrawn: number;
   stale: number;
+  takenBack: number;
 };
 
 export function knowledgeReceiptValues({
@@ -17,6 +18,7 @@ export function knowledgeReceiptValues({
   declined,
   withdrawn,
   stale,
+  takenBack,
 }: DecisionCounts) {
   const present = (count: number) => (count ? "yes" : "no");
   return {
@@ -24,13 +26,16 @@ export function knowledgeReceiptValues({
     declined,
     withdrawn,
     stale,
+    takenBack,
     hasApproved: present(approved),
     hasDeclined: present(declined),
     hasWithdrawn: present(withdrawn),
     hasStale: present(stale),
-    sep1: present(approved && (declined || withdrawn || stale)),
-    sep2: present(declined && (withdrawn || stale)),
-    sep3: present(withdrawn && stale),
+    hasTakenBack: present(takenBack),
+    sep1: present(approved && (declined || withdrawn || stale || takenBack)),
+    sep2: present(declined && (withdrawn || stale || takenBack)),
+    sep3: present(withdrawn && (stale || takenBack)),
+    sep4: present(stale && takenBack),
   };
 }
 
@@ -65,11 +70,10 @@ export function knowledgeBatchOutcome(
   if (row.proposals.length < 2 || !isKnowledgeProposal(row)) return;
   const proposals = inboxKnowledgeProposals.safeParse(row.proposals);
   if (!proposals.success) return;
-  const approved = proposals.data.filter(({ status }) => status === "approved");
-  const rejected = proposals.data.filter(({ status }) => status === "rejected");
-  const dismissed = proposals.data.filter(
-    ({ status }) => status === "dismissed",
-  );
+  const standing = proposals.data.filter(({ taken_back_by }) => !taken_back_by);
+  const approved = standing.filter(({ status }) => status === "approved");
+  const rejected = standing.filter(({ status }) => status === "rejected");
+  const dismissed = standing.filter(({ status }) => status === "dismissed");
   const closing =
     decision === "approve_knowledge"
       ? approved
@@ -90,9 +94,9 @@ export function knowledgeBatchOutcome(
     summary: knowledgeReceipt(t, {
       approved: approved.length,
       declined: rejected.length + dismissed.length,
-      withdrawn: proposals.data.filter(({ status }) => status === "withdrawn")
-        .length,
-      stale: proposals.data.filter(({ status }) => status === "stale").length,
+      withdrawn: standing.filter(({ status }) => status === "withdrawn").length,
+      stale: standing.filter(({ status }) => status === "stale").length,
+      takenBack: proposals.data.length - standing.length,
     }),
     closing: t("web.requests.resolved.closingKnowledgeDecision", {
       decision,
@@ -105,7 +109,10 @@ export function knowledgeBatchOutcome(
         id: proposal.id,
         words: t("web.requests.resolved.knowledgeChangeOutcome", {
           title: `\u2068${proposal.proposed_title}\u2069`,
-          status: proposal.status,
+          status: proposal.taken_back_by ? "takenBack" : proposal.status,
+          name: proposal.taken_back_by
+            ? `\u2068${proposal.taken_back_by}\u2069`
+            : "",
         }),
         actor: proposal.decided_by,
         reason: proposal.reject_reason,

@@ -635,7 +635,9 @@ export function approvedRemovals(row: {
   if (!parsed.success) return [];
   return parsed.data.filter(
     (proposal) =>
-      proposal.action === "delete" && proposal.status === "approved",
+      proposal.action === "delete" &&
+      proposal.status === "approved" &&
+      !proposal.taken_back_by,
   );
 }
 
