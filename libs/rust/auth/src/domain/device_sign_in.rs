@@ -57,6 +57,8 @@ pub(crate) enum DeviceError {
     AccountDeleted,
     #[error("{}", self.message().english())]
     AccountStopped,
+    #[error("This sign-in link was already used.")]
+    AlreadyUsed,
     #[error("Authorization is pending")]
     AuthorizationPending,
     #[error(transparent)]
@@ -114,6 +116,7 @@ impl DeviceError {
             Self::Tenant(error) => error.message(),
             Self::AccessDenied
             | Self::AccountDeleted
+            | Self::AlreadyUsed
             | Self::AuthorizationPending
             | Self::Database(_)
             | Self::DeviceNameTooLong(_)
@@ -238,6 +241,7 @@ pub(crate) async fn request_device_code(
             fresh_challenge: Set(None),
             ..Default::default()
         },
+        state.settings.device_code_tries,
     )
     .await?;
     database.commit_write(transaction).await?;
@@ -247,8 +251,9 @@ pub(crate) async fn request_device_code(
 pub(super) async fn mint_device_codes(
     transaction: &DatabaseTransaction,
     row: ActiveModel,
+    tries: usize,
 ) -> Result<DeviceCodes, DeviceError> {
-    for _ in 0..CODE_ALLOCATION_ATTEMPTS {
+    for _ in 0..tries {
         let codes = DeviceCodes::builder()
             .device_code(new_refresh_token()?)
             .user_code(new_user_code()?)
@@ -318,6 +323,9 @@ async fn read_device_target(
         .as_ref()
         .filter(|row| row.fresh_challenge.is_some() && row.account_id == Some(caller.account_id))
     {
+        if is_approved_or_used(&row.status) {
+            return Err(DeviceError::AlreadyUsed);
+        }
         if row.status != DeviceStatus::Pending.as_str() {
             return Err(DeviceError::InvalidUserCode);
         }
@@ -330,6 +338,13 @@ async fn read_device_target(
         .await?
     {
         return Err(CallerError::FreshSignInRequired { challenge: None }.into());
+    }
+    if row.as_ref().is_some_and(|row| {
+        row.fresh_challenge.is_none()
+            && row.account_id == Some(caller.account_id)
+            && is_approved_or_used(&row.status)
+    }) {
+        return Err(DeviceError::AlreadyUsed);
     }
     let now = unix_millis(state.clock.now()).map_err(anyhow::Error::from)?;
     let row = row
@@ -582,13 +597,14 @@ async fn write_device_decision(
     let row = repository
         .by_user_hash(&sha256_hex(normalize_user_code(&input.user_code).expose()))
         .await?
-        .filter(|row| {
-            row.fresh_challenge.is_none()
-                && wire_time(row.expires_at) > now
-                && row.status == DeviceStatus::Pending.as_str()
-                && resolved.is_none_or(|id| id == row.id)
-        })
+        .filter(|row| row.fresh_challenge.is_none() && resolved.is_none_or(|id| id == row.id))
         .ok_or(DeviceError::InvalidUserCode)?;
+    if row.account_id == Some(browser.account_id) && is_approved_or_used(&row.status) {
+        return Err(DeviceError::AlreadyUsed);
+    }
+    if wire_time(row.expires_at) <= now || row.status != DeviceStatus::Pending.as_str() {
+        return Err(DeviceError::InvalidUserCode);
+    }
     let row_id = row.id;
     let mut model: ActiveModel = row.into();
     let status = match decision {
@@ -662,6 +678,41 @@ pub(crate) async fn exchange_device_code(
     Ok(tokens)
 }
 
+pub(crate) async fn cancel_device_code(
+    state: &AuthState,
+    client_id: &str,
+    device_code: &Secret<String>,
+) -> Result<(), DeviceError> {
+    require_cli(client_id)?;
+    let transaction = state.database.begin_write().await?;
+    let hash = sha256_hex(device_code.expose());
+    match lock_device_request(state, &transaction, &hash).await {
+        Ok(row)
+            if row.fresh_challenge.is_none()
+                && (row.status == DeviceStatus::Pending.as_str()
+                    || row.status == DeviceStatus::Approved.as_str()) =>
+        {
+            let mut model: ActiveModel = row.into();
+            model.status = Set(DeviceStatus::Declined.as_str().to_owned());
+            model.account_id = Set(None);
+            model.tenant_id = Set(None);
+            DeviceSignInRequestRepository::builder()
+                .connection(&transaction)
+                .build()
+                .update(model)
+                .await?;
+            state.database.commit_write(transaction).await?;
+        }
+        Ok(_) | Err(DeviceError::InvalidGrant) => drop(transaction.rollback().await),
+        Err(error) => return Err(error),
+    }
+    Ok(())
+}
+
+pub(super) fn is_approved_or_used(status: &str) -> bool {
+    status == DeviceStatus::Approved.as_str() || status == DeviceStatus::Used.as_str()
+}
+
 pub(crate) async fn delete_approved_device_requests(
     transaction: &DatabaseTransaction,
     account_id: Uuid,
@@ -675,7 +726,6 @@ pub(crate) async fn delete_approved_device_requests(
 }
 
 pub(super) const CLI_DEVICE_NAME: &str = "Command line on an unnamed computer";
-const CODE_ALLOCATION_ATTEMPTS: usize = 5;
 const MILLIS_PER_SECOND: i64 = 1000;
 const SLOW_DOWN_SECONDS: i64 = 5;
 const USER_CODE_ALPHABET: &[u8; 20] = b"BCDFGHJKLMNPQRSTVWXZ";

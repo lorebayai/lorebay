@@ -73,6 +73,7 @@ pub async fn set_goal(
     .await?;
     insert_terms(write, caller, &row, (&input, None), (gates, now)).await?;
     insert_checks(write, caller, &row, (&input, None), (&deciders, now)).await?;
+    let row = super::periods::initialize(write, row).await?;
     write.record_metadata(
         WriteOperation::SetGoal,
         &caller.tenant_id,
@@ -141,7 +142,12 @@ pub(super) async fn insert_goal(
             tenant_id: Set(require_stored_id(&caller.tenant_id)?),
             space_id: Set(space),
             number: Set(number),
-            link_token: Set(reserve_link_token(tx, LinkKind::Goal).await?),
+            link_token: Set(reserve_link_token(
+                tx,
+                LinkKind::Goal,
+                write.state().settings().core.short_link_tries,
+            )
+            .await?),
             title: Set(input.title.clone()),
             state: Set(stored_state.clone()),
             kind: Set("finite".into()),
@@ -153,19 +159,7 @@ pub(super) async fn insert_goal(
                 + 1),
             health: Set(None),
             health_rules: Set(None),
-            health_due_at: Set(super::health::derive(
-                super::health::HealthFacts {
-                    spend: None,
-                    state: &stored_state,
-                    deadline: chrono::NaiveDate::parse_from_str(&input.due, "%Y-%m-%d").ok(),
-                    unpursued_since: Some(now.with_timezone(&Utc)),
-                    standings: &[],
-                },
-                now.with_timezone(&Utc).date_naive(),
-                (now.with_timezone(&Utc), write.task_settings().stalled_after),
-            )
-            .due_at
-            .map(|at| at.fixed_offset())),
+            health_due_at: Set(None),
             finished_at: Set(None),
             finished_by_person_id: Set(None),
             drop_reason: Set(None),

@@ -91,6 +91,10 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
         "POST",
         "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/spend-reports",
     ),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/updates",
+    ),
     ("POST", "/v1/namespaces/{namespace}/spaces/{space}/goals"),
     ("GET", "/v1/namespaces/{namespace}/spaces/{space}/goals"),
     (
@@ -238,6 +242,7 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
         "/v1/namespaces/{namespace}/cli-sign-ins/{cli_sign_in}",
     ),
     ("GET", "/v1/namespaces/{namespace}/audit-events"),
+    ("POST", "/v1/namespaces/{namespace}/join"),
     ("GET", "/v1/namespaces/{namespace}/join-prompt"),
     ("GET", "/v1/namespaces/{namespace}/session-start"),
     ("GET", "/v1/namespaces/{namespace}/sign-ins"),
@@ -273,6 +278,14 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
     (
         "GET",
         "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/content",
+    ),
+    (
+        "GET",
+        "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/compare",
+    ),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/restore",
     ),
     ("GET", "/v1/namespaces/{namespace}/spaces/{space}/knowledge"),
     (
@@ -791,12 +804,14 @@ pub async fn namespace_routes(
 ) -> Result<()> {
     let before = target.snapshot(server).await?;
     let discovery = discovery(server).await?;
-    let surfaces = discovery["surfaces"]
-        .as_array()
-        .map_or(&[][..], Vec::as_slice);
     let flags = SweepSurfaces {
+        org_join_prompt: discovery["capabilities"]["org_join_prompt"]
+            .as_bool()
+            .unwrap_or(false),
         setup_links: server.host.setup_links(),
-        surfaces,
+        surfaces: discovery["surfaces"]
+            .as_array()
+            .map_or(&[][..], Vec::as_slice),
     };
     for (method, template) in NAMESPACE_ROUTES {
         let mut path = target.path(template)?;
@@ -808,6 +823,9 @@ pub async fn namespace_routes(
         }
         if template.ends_with("/search") {
             path.push_str("?q=Private");
+        }
+        if template.ends_with("/files/{file}/compare") {
+            path.push_str("?from=1&to=1");
         }
         if template.ends_with("/since-you-looked") {
             path.push_str("?read=changed_spaces");
@@ -909,6 +927,8 @@ fn namespace_payload(
         request.json(&json!({"space":target.space["slug"]}))
     } else if *method == Method::POST && template.ends_with("/people") {
         request.json(&json!({"setup_link":"019b0200-0000-7000-8000-000000000099", "revision":1, "code":"unknown"}))
+    } else if *method == Method::POST && template == "/v1/namespaces/{namespace}/join" {
+        request.json(&json!({"name":"foreign-agent"}))
     } else if *method == Method::POST && template.ends_with("/join") {
         request.json(&json!({"name":"foreign-agent", "code":"foreign-code"}))
     } else if *method == Method::POST
@@ -963,13 +983,18 @@ fn namespace_payload(
         request.json(&finding_body())
     } else if template.ends_with("/plan/revisions") {
         request.json(&plan_body())
+    } else if template.ends_with("/updates") {
+        request.json(&update_body())
     } else if template.ends_with("/spend-reports") {
         request.json(&spend_body())
     } else if template.ends_with("/rounds") {
         request.json(&round_body())
     } else if *method == Method::POST && template.ends_with("/goals/propose") {
         request.json(&proposal_body())
-    } else if *method == Method::POST && template.ends_with("/goals/{goal}/approve") {
+    } else if *method == Method::POST
+        && (template.ends_with("/goals/{goal}/approve")
+            || template.ends_with("/files/{file}/restore"))
+    {
         request.json(&json!({"version":1}))
     } else if *method == Method::POST && template.ends_with("/goals/{goal}/decline") {
         request.json(&json!({"version":1,"reason":"Not needed"}))
@@ -1207,6 +1232,7 @@ async fn provision_files(
 
 #[derive(Clone, Copy)]
 struct SweepSurfaces<'a> {
+    org_join_prompt: bool,
     setup_links: SetupLinks,
     surfaces: &'a [Value],
 }
@@ -1251,7 +1277,8 @@ fn display_state_released(template: &str, config: SweepSurfaces<'_>) -> Option<b
 
 /// Whether the route's surface is one this server hasn't released.
 fn switched_off(template: &str, config: SweepSurfaces<'_>) -> bool {
-    !config.has("feed") && template.ends_with("/feed")
+    !config.org_join_prompt && template == "/v1/namespaces/{namespace}/join"
+        || !config.has("feed") && template.ends_with("/feed")
         || !config.has("figures")
             && (template.ends_with("/figures/{figure}")
                 || template == AGENT_SPEND
@@ -1341,6 +1368,10 @@ async fn provision_goal(server: &RunningServer, owner: &TokenHandle, base: &str)
             .await?,
     )
     .await
+}
+
+pub(super) fn update_body() -> Value {
+    json!({"headline":"Release ready","health":"on_track"})
 }
 
 pub(super) fn proposal_body() -> Value {

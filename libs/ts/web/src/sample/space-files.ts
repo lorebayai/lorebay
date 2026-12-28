@@ -87,7 +87,12 @@ export function linkRecord(reported: boolean): LinkCardRecord {
       "Crew includes up to 25 users.",
       "Phone support comes with Fleet.",
     ],
-    reporters: reported ? ["Priya Nair", "Dana Brooks"] : [],
+    reporters: reported
+      ? [
+          { id: "priya", name: "Priya Nair" },
+          { id: "dana", name: "Dana Brooks" },
+        ]
+      : [],
     reportedOn: reported ? "Nov 23 and 24" : undefined,
   };
 }

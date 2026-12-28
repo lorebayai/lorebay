@@ -25,6 +25,7 @@ pub(crate) enum ToolName {
     AcceptTask,
     AddCheckpoint,
     AddFinding,
+    AddGoalUpdate,
     AddRound,
     AddSpendReport,
     AnswerRequest,
@@ -99,6 +100,7 @@ impl ToolName {
             Self::AddCheckpoint => "add_checkpoint",
             Self::AddFinding => "add_finding",
             Self::AddRound => "add_round",
+            Self::AddGoalUpdate => "add_goal_update",
             Self::AddSpendReport => "add_spend_report",
             Self::ApproveKnowledge => "approve_knowledge",
             Self::NotMeKnowledge => "not_me_knowledge",
@@ -195,6 +197,7 @@ pub(crate) fn tool_target(
     match name {
         ToolName::AddFinding
         | ToolName::AddRound
+        | ToolName::AddGoalUpdate
         | ToolName::AddSpendReport
         | ToolName::ApproveGoal
         | ToolName::DeclineGoal

@@ -2,6 +2,7 @@ import { formats } from "@lorebay/ui/format";
 import { person, world } from "@lorebay/ui/story-data";
 import { sampleNavigation } from "./frame";
 import { sampleCounts } from "./frame";
+import { useStoryRevision } from "./story-revision";
 import { matchRoute, routePath } from "../routes";
 import { FrameWebBase } from "../shell/app-frame";
 import { Button } from "@lorebay/ui/button";
@@ -49,6 +50,7 @@ import {
 import { useCommentsStory } from "./comments";
 import { SampleAppFrame, useSampleCopy } from "./frame-search";
 import { sharedFrame } from "./frame";
+import { searchSample } from "./knowledge-search";
 import { samplePersonalContext } from "./personal-context";
 import { personalSettingsLinks } from "./settings";
 import {
@@ -187,6 +189,22 @@ function KnowledgeScenario({
     samplePersonalContext(personalContextState),
   );
   const [shortcuts, setShortcuts] = useState(true);
+  const revised = useStoryRevision();
+  const queue = useMemo(
+    () =>
+      revised
+        ? review.queue.map((proposal) => ({
+            ...proposal,
+            changes: proposal.changes.map((change) => ({
+              ...change,
+              after: "Refunds start the week after the customer cancels.",
+              revision: "revised",
+              revisedAt: new Date().toISOString(),
+            })),
+          }))
+        : review.queue,
+    [revised, review],
+  );
   const [cleared, setCleared] = useState<ReadonlySet<string>>(() => new Set());
   const [surface, setSurface] = useState<Surface>(
     Object.hasOwn(reviewOptions, state)
@@ -633,7 +651,7 @@ function KnowledgeScenario({
         {surface === "review" ? (
           <ReviewView
             {...scopedNavigation}
-            proposals={review.queue}
+            proposals={queue}
             decisions={decisions}
             initial={target}
             otherWaits={review.others.map(({ hours }) => hours)}
@@ -682,6 +700,11 @@ function KnowledgeScenario({
             root={root}
             location={location}
             query={query}
+            search={{
+              state: "ready",
+              page: 1,
+              hits: searchSample(folder, levels, query),
+            }}
             phone={phone}
             spacePageLayout
 

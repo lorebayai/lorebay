@@ -3,6 +3,7 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 use axum::body::Bytes;
 use axum::extract::FromRef;
+use lorebay_audit::AuditExportBatch;
 use lorebay_auth::AuthState;
 use lorebay_http::{HttpLimits, ProblemSettings};
 use lorebay_live::LiveState;
@@ -23,6 +24,7 @@ use crate::web_proxy::WebProxy;
 /// What every route of a server shares: each route-serving crate's state, whole.
 #[derive(Clone, Debug)]
 pub struct AppState {
+    pub(crate) audit_export: AuditExportBatch,
     pub(crate) bases: Bases,
     pub(crate) documents: Arc<Documents>,
     pub(crate) web_api: WebApiParts,
@@ -43,6 +45,9 @@ impl AppState {
     pub(crate) fn new(parts: &Parts, config: &ServerConfig) -> Result<Self> {
         let limits = parts.get::<HttpLimits>().context("missing HttpLimits")?;
         Ok(Self {
+            audit_export: parts
+                .get::<AuditExportBatch>()
+                .context("missing AuditExportBatch")?,
             documents: parts
                 .get::<Arc<Documents>>()
                 .context("missing OpenAPI documents")?,

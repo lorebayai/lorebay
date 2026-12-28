@@ -61,6 +61,8 @@ export interface DecisionDetails {
   version?: number;
   knowledge?: Settled;
   message?: string;
+  /** Called when a Knowledge decline is recorded, which a retry can do later. */
+  onRecorded?: () => void;
 }
 export type Decide = (
   verb: string,

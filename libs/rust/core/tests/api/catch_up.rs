@@ -4,7 +4,7 @@ use std::iter::once;
 use std::mem::take;
 use std::slice::from_ref;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 use tokio::task::yield_now;
 use tokio::time::timeout;
 
@@ -27,6 +27,8 @@ use lorebay_core::{
     resolve_viewer_scopes_in_namespace, space_of_target,
 };
 
+use crate::goals::tick_goal_health;
+use crate::task_claims::StepClock;
 use http::{Extensions, HeaderMap};
 use lorebay_core::{
     ActorChannel, AgentVendorMark, CallerResolver, CreateStepUpInput, DecisionPages, FeedLine,
@@ -450,6 +452,7 @@ async fn record_purge_resumes_past_a_full_part() {
         assert!(last.to.is_none());
         for range in [last, first] {
             let request = PurgeRequest::builder()
+                .step_rows(250_u64)
                 .scope(&scope)
                 .from(range.from.as_deref())
                 .to(range.to.as_deref())
@@ -513,6 +516,7 @@ async fn purge_parts(db: &Database, scope: ErasureScope, cause: ErasureCause) ->
     let mut parts = 0;
     for function in matching_purges(scope, cause) {
         let request = PurgeRequest::builder()
+            .step_rows(250_u64)
             .scope(&scope)
             .from(None)
             .to(None)
@@ -538,6 +542,7 @@ async fn purge_range(
     let mut key = request.from.map(str::to_owned);
     for parts in 0..3 {
         let request = PurgeRequest::builder()
+            .step_rows(request.step_rows)
             .scope(request.scope)
             .from(key.as_deref())
             .to(request.to)
@@ -2258,6 +2263,97 @@ async fn check_erased_space(fixture: &Fixture, state: &LibraryState, note: &Even
 }
 
 #[tokio::test]
+async fn card_states_reads_past_many_refused_requests_when_feed_batch_is_thousand() {
+    with_sqlite(async |fixture, _| {
+        let base = (Utc::now() + TimeDelta::seconds(1))
+            .with_nanosecond(0)
+            .unwrap();
+        let card_id = seed_crowded_request_card(fixture, base).await;
+        let mut core = lorebay_core::Settings::default();
+        core.feed_batch = 1_000;
+        let denied = fixture.state_with(Gates {
+            seen_state: true,
+            hash_key: Some(seen_key()),
+            clock: Some(Arc::new(FixedClock((base + TimeDelta::days(15)).into()))),
+            core: Some(core),
+            caller_policy: Some(Arc::new(RefuseRead {
+                operation: "get_request",
+                space_id: None,
+            })),
+            ..Gates::default()
+        });
+        let states = read_seen(
+            &denied,
+            &fixture.person,
+            SeenRead::CardStates {
+                cards: vec![card_id],
+                mutes: SeenMutes::Apply,
+            },
+        )
+        .await;
+        assert_eq!(
+            states["items"],
+            json!([{"id": card_id, "unseen": false, "unseen_changes": []}])
+        );
+    })
+    .await;
+}
+
+async fn seed_crowded_request_card(fixture: &Fixture, base: DateTime<Utc>) -> Uuid {
+    use lorebay_core::{AGENT_WRITE_WINDOW, AskQuestion, ask_question};
+
+    fixture.space().await;
+    let task = fixture.task("Crowded card").await;
+    let rate_clock = Arc::new(StepClock::at(SystemTime::now()));
+    let write_state = fixture.state_with(Gates {
+        rate_limits: Some(Arc::new(lorebay_http::MemoryRateLimitStore::new(
+            rate_clock.clone(),
+        ))),
+        ..Gates::default()
+    });
+    for _ in 0..1_000 {
+        let input = AskQuestion::builder()
+            .to(fixture.person.person_id.clone())
+            .question("Which route?".to_owned())
+            .task_id(Some(task.task_id.clone()))
+            .build();
+        write_state
+            .run_write(async |write| ask_question(write, &fixture.agent, SPACE, input).await)
+            .await
+            .unwrap();
+        rate_clock.advance(AGENT_WRITE_WINDOW.as_secs());
+    }
+    let mut requests: Vec<_> = read_events(&fixture.database, Position::START, 2_000)
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|event| event.kind == "request.created")
+        .collect();
+    assert_eq!(requests.len(), 1_000);
+    let task_id: Uuid = requests[0].metadata["task_id"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    let mut readable = feed_event(&requests[0], base);
+    readable.kind = "task.started".into();
+    readable.refs.record = Some(RecordRef::builder().kind("task").id(task_id).build());
+    readable.metadata.clear();
+    for (offset, event) in requests.iter_mut().enumerate() {
+        event.occurred_at = base + TimeDelta::milliseconds(offset as i64 + 1);
+    }
+    let consumer = change_index_consumer(Arc::new(Hints::default()), [], GROUPED_WITHIN);
+    let handler = consumer.after_commit().unwrap();
+    apply_batch(&fixture.runtime, handler, from_ref(&readable))
+        .await
+        .unwrap();
+    for chunk in requests.chunks(250) {
+        apply_batch(&fixture.runtime, handler, chunk).await.unwrap();
+    }
+    readable.id
+}
+
+#[tokio::test]
 async fn seen_point_follows_join_leave_and_rejoin() {
     with_postgres(check_seen_point).await;
     with_sqlite(async |fixture, _| check_seen_point(fixture).await).await;
@@ -3094,29 +3190,12 @@ async fn assert_bounded_feed_pages(fixture: &Fixture) {
 
 #[tokio::test]
 async fn feed_wording_keeps_relayed_goal_decisions_after_not_me() {
-    use lorebay_core::{GoalVerdict, NewFinding, PursuitTarget, add_finding, set_goal};
     with_sqlite(async |fixture, _| {
         fixture.space().await;
         let (state, juno) = super::person_requests::relay_state(fixture, Gates::default());
-        let goal_at = PursuitTarget {
-            path_space: Some(SPACE),
-            goal_id: "G-1",
-        };
-        state
-            .run_write(async |w| set_goal(w, &fixture.person, SPACE, super::goals::input()).await)
-            .await
-            .unwrap();
-        let pass = NewFinding {
-            verdict: Some(GoalVerdict::Pass),
-            evidence: Some("https://ci.example.com/1".into()),
-            wording_version: Some(1),
-            ..NewFinding::default()
-        };
-        state
-            .run_write(async |w| add_finding(w, &fixture.person, goal_at, "C-1", pass).await)
-            .await
-            .unwrap();
-        let (ev1, ev2) = relay_and_void_goal_decisions(fixture, &state, &juno, goal_at).await;
+        let first = ready_goal(fixture, &state, "G-1").await;
+        let second = ready_goal(fixture, &state, "G-2").await;
+        let (ev1, ev2) = relay_and_void_goal_decisions(fixture, &state, &juno, first, second).await;
         let consumer = change_index_consumer(Arc::new(Hints::default()), [], GROUPED_WITHIN);
         let handler = consumer.after_commit().unwrap();
         let base = Utc::now();
@@ -3146,11 +3225,39 @@ async fn feed_wording_keeps_relayed_goal_decisions_after_not_me() {
     .await;
 }
 
+async fn ready_goal<'a>(
+    fixture: &Fixture,
+    state: &LibraryState,
+    goal_id: &'a str,
+) -> lorebay_core::PursuitTarget<'a> {
+    use lorebay_core::{GoalVerdict, NewFinding, PursuitTarget, add_finding, set_goal};
+    let goal_at = PursuitTarget {
+        path_space: Some(SPACE),
+        goal_id,
+    };
+    state
+        .run_write(async |w| set_goal(w, &fixture.person, SPACE, super::goals::input()).await)
+        .await
+        .unwrap();
+    let pass = NewFinding {
+        verdict: Some(GoalVerdict::Pass),
+        evidence: Some("https://ci.example.com/1".into()),
+        wording_version: Some(1),
+        ..NewFinding::default()
+    };
+    state
+        .run_write(async |w| add_finding(w, &fixture.person, goal_at, "C-1", pass).await)
+        .await
+        .unwrap();
+    goal_at
+}
+
 async fn relay_and_void_goal_decisions(
     fixture: &Fixture,
     state: &LibraryState,
     juno: &Caller,
-    goal_at: lorebay_core::PursuitTarget<'_>,
+    first: lorebay_core::PursuitTarget<'_>,
+    second: lorebay_core::PursuitTarget<'_>,
 ) -> (Event, Event) {
     use lorebay_core::{GoalNotYetAnswer, not_yet_goal};
     let ny = GoalNotYetAnswer {
@@ -3160,7 +3267,7 @@ async fn relay_and_void_goal_decisions(
         quote: Some("Hold on".into()),
     };
     state
-        .run_write(async |w| not_yet_goal(w, juno, goal_at, ny.clone()).await)
+        .run_write(async |w| not_yet_goal(w, juno, first, ny.clone()).await)
         .await
         .unwrap();
     let ev1 = wait_for_events(&fixture.database, 1, |e| e.kind == "request.resolved")
@@ -3169,18 +3276,19 @@ async fn relay_and_void_goal_decisions(
         .into_iter()
         .find(|e| e.kind == "request.resolved")
         .unwrap();
-    let req_uuid = ev1.refs.record.as_ref().unwrap().id.to_string();
+    let req1 = ev1.refs.record.as_ref().unwrap().id.to_string();
     let d1 = ev1.metadata["decision"].as_str().unwrap().to_owned();
-    void_relayed_decision(fixture, state, &req_uuid, d1, false).await;
-    confirm_relayed_goal(state, juno, goal_at).await;
+    void_relayed_decision(fixture, state, &req1, d1, false).await;
+    confirm_relayed_goal(state, juno, second).await;
     let ev2 = wait_for_events(&fixture.database, 2, |e| e.kind == "request.resolved")
         .await
         .unwrap()
         .into_iter()
         .rfind(|e| e.kind == "request.resolved")
         .unwrap();
+    let req2 = ev2.refs.record.as_ref().unwrap().id.to_string();
     let d2 = ev2.metadata["decision"].as_str().unwrap().to_owned();
-    void_relayed_decision(fixture, state, &req_uuid, d2, true).await;
+    void_relayed_decision(fixture, state, &req2, d2, true).await;
     (ev1, ev2)
 }
 
@@ -4640,11 +4748,11 @@ async fn check_spend_feed(f: &Fixture) {
     for failed in [false, true] {
         let goal = spend_feed_goal(f, &state, failed).await;
         let report = feed_spend(f, &state, &goal.key, 410.0).await;
-        index_spend_feed(f, report).await;
+        index_goal_record(f, report).await;
         let expected = (1, usize::from(failed));
         assert_eq!(spend_feed_counts(f, &state, &goal.key).await, expected);
         let report = feed_spend(f, &state, &goal.key, 420.0).await;
-        index_spend_feed(f, report).await;
+        index_goal_record(f, report).await;
         assert_eq!(spend_feed_counts(f, &state, &goal.key).await, expected);
     }
     let goal = spend_feed_goal(f, &state, false).await;
@@ -4653,7 +4761,7 @@ async fn check_spend_feed(f: &Fixture) {
         .await
         .unwrap();
     assert_eq!(read.checks[0].state, "failed");
-    index_spend_feed(f, round).await;
+    index_goal_record(f, round).await;
     assert_eq!(spend_feed_counts(f, &state, &goal.key).await, (1, 0));
 }
 
@@ -4764,14 +4872,14 @@ async fn feed_spend(f: &Fixture, state: &LibraryState, goal: &str, amount: f64) 
         .id
 }
 
-async fn index_spend_feed(f: &Fixture, record_id: Uuid) {
+async fn index_goal_record(f: &Fixture, record_id: Uuid) {
     let result = timeout(WAIT, async {
         loop {
             let events = read_events(&f.database, Position::START, 1_000)
                 .await
                 .unwrap();
             if events.iter().any(|event| {
-                ["report_id", "round_id"]
+                ["report_id", "round_id", "update_id"]
                     .iter()
                     .any(|key| event.metadata.get(*key) == Some(&json!(record_id)))
             }) {
@@ -4783,11 +4891,80 @@ async fn index_spend_feed(f: &Fixture, record_id: Uuid) {
     .await;
     assert!(
         result.is_ok(),
-        "timed out waiting for spend feed event with report_id or round_id {record_id}"
+        "timed out waiting for goal report event with report_id, round_id or update_id {record_id}"
     );
     let events = result.unwrap();
     let consumer = change_index_consumer(Arc::new(Hints::default()), [], GROUPED_WITHIN);
     apply_batch(&f.runtime, consumer.after_commit().unwrap(), &events)
         .await
         .unwrap();
+}
+
+#[tokio::test]
+async fn missing_goal_update_is_live_on_an_off_track_card_and_clears_after_an_update() {
+    let scenario = async |f: &Fixture| {
+        f.space().await;
+        let clock = Arc::new(StepClock::at(Utc::now().into()));
+        let state = f.state_with(Gates {
+            clock: Some(clock.clone()),
+            ..Gates::default()
+        });
+        let goal = spend_feed_goal(f, &state, true).await;
+        let report = feed_spend(f, &state, &goal.key, 12.0).await;
+        index_goal_record(f, report).await;
+        let before = goal_feed_page(f, &state, &goal.key).await;
+        clock.advance(10 * 24 * 3600);
+        tick_goal_health(&state).await;
+        let missed = goal_feed_page(f, &state, &goal.key).await;
+        assert_eq!(missed.total, before.total);
+        assert_eq!(missed.items[0].count, before.items[0].count);
+        assert!(
+            missed.items[0]
+                .lines
+                .iter()
+                .any(|line| line.text.starts_with("No goal update since "))
+        );
+        let update = state
+            .run_write(async |w| {
+                lorebay_core::add_goal_update(
+                    w,
+                    &f.agent,
+                    feed_goal_at(&goal.key),
+                    lorebay_core::NewGoalUpdate {
+                        headline: Some("Review ready".into()),
+                        health: Some(lorebay_core::GoalHealthValue::OnTrack),
+                        ..Default::default()
+                    },
+                )
+                .await
+            })
+            .await
+            .unwrap();
+        index_goal_record(f, update.id).await;
+        let after = goal_feed_page(f, &state, &goal.key).await;
+        assert_eq!(after.items[0].lines[0].kind, "goal_update");
+        assert!(after.items[0].lines[0].text.contains("Review ready"));
+        assert!(after.items[0].lines[0].text.contains("goal Off track"));
+        assert!(
+            !after
+                .items
+                .iter()
+                .flat_map(|card| &card.lines)
+                .any(|line| line.text.starts_with("No goal update since "))
+        );
+    };
+    with_postgres(scenario).await;
+    with_sqlite(async |f, _| scenario(f).await).await;
+}
+
+async fn goal_feed_page(f: &Fixture, state: &LibraryState, key: &str) -> lorebay_core::FeedPage {
+    list_feed(
+        state,
+        &f.person,
+        "team",
+        goal_filter(key),
+        FeedPosition::default(),
+    )
+    .await
+    .unwrap()
 }

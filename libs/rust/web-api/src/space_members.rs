@@ -404,6 +404,7 @@ pub(crate) async fn add<S: WebApiState>(
         .map_err(ApiProblem::from);
     }
     let added = retry_stale_plan(
+        state.library().settings().core.write_tries,
         || add_attempt(state.library(), &caller, (&path.space, key), &request, role),
         ApiProblem::is_stale_plan,
     )

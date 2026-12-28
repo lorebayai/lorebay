@@ -248,6 +248,7 @@ macro_rules! isolation_sweep {
             NotYetGoal => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/not-yet"),
             AddFinding => $crate::IsolationWriteDriver::Tool("add_finding"),
             AddRound => $crate::IsolationWriteDriver::Tool("add_round"),
+            AddGoalUpdate => $crate::IsolationWriteDriver::Tool("add_goal_update"),
             AddSpendReport => $crate::IsolationWriteDriver::Tool("add_spend_report"),
             RevisePlan => $crate::IsolationWriteDriver::Tool("revise_plan"),
             JoinGoal => $crate::IsolationWriteDriver::Tool("join_goal"),
@@ -295,6 +296,7 @@ macro_rules! isolation_sweep {
             ClaimTask => $crate::IsolationWriteDriver::Tool("claim_task"),
             CompleteAgentFile => $crate::IsolationWriteDriver::Case("complete_foreign_store"),
             RemoveFile => $crate::IsolationWriteDriver::Http("DELETE", "/v1/namespaces/{namespace}/spaces/{space}/files/{file}"),
+            RestoreFile => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/restore"),
             CreateAccount => $crate::IsolationWriteDriver::Http("POST", "/v1/me/sessions"),
             AddRun => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/agents/{agent}/runs"),
             CreateAgentSignIn => $crate::IsolationWriteDriver::Library("lorebay-auth/tests/api"),
@@ -335,6 +337,7 @@ macro_rules! isolation_sweep {
             EditComment => $crate::IsolationWriteDriver::Http("PATCH", "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/comments/{comment}"),
             EndAbandonedStores => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api"),
             FinishTask => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/finish"),
+            JoinOrg => $crate::IsolationWriteDriver::Library("lorebay-auth/tests/api"),
             JoinSpace => $crate::IsolationWriteDriver::Library("lorebay-auth/tests/api"),
             JoinSpaceAsOwner => $crate::IsolationWriteDriver::Http(
                 "POST",

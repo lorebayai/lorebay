@@ -3,6 +3,7 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::time::Duration;
 
+use lorebay_audit::AuditExportBatch;
 use lorebay_auth::{AgentSignInTimers, normalized_address};
 use lorebay_config::{
     Checked, Checks, Group, Loaded, SectionSources, SectionsError, comma_list, load_sections,
@@ -234,6 +235,7 @@ impl ServerConfig {
         let mut limits = http.limits;
         limits.write_replay = history.write_replay;
         Built {
+            audit_export: self.check_audit_export(group),
             agent_timers,
             core,
             database,
@@ -313,6 +315,13 @@ impl ServerConfig {
             .core()
             .check(&mut group.group("capacity"), &mut core);
         (core, event_poll, name_limit)
+    }
+
+    fn check_audit_export(&self, group: &mut Group<'_>) -> AuditExportBatch {
+        AuditExportBatch::check(
+            self.capacity.advanced.batches.audit_export,
+            &mut group.group("capacity").group("advanced").group("batches"),
+        )
     }
 
     /// Auth's section, with the capacity numbers other sections give it.
@@ -513,6 +522,7 @@ impl ServerConfig {
 /// What each crate built from its settings in one check.
 #[derive(Debug)]
 pub(crate) struct Built {
+    audit_export: AuditExportBatch,
     agent_timers: AgentSignInTimers,
     core: lorebay_core::Settings,
     database: Option<DatabaseOptions>,
@@ -531,6 +541,7 @@ pub(crate) struct Built {
 
 impl Built {
     pub(crate) fn insert_into(self, parts: &mut Parts) {
+        parts.insert(self.audit_export);
         parts.insert(self.agent_timers);
         parts.insert(self.core);
         // Unset only when the check refused `database_url`, which ends startup.

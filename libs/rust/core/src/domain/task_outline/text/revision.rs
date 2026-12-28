@@ -20,11 +20,11 @@ use crate::domain::task_leases::TASK_FINISHED;
 use crate::domain::task_verdicts::{TASK_ACCEPTED, TASK_DECLINED, TASK_RETURNED};
 use crate::domain::task_verified::TASK_ITEM_VERIFIED;
 use crate::events::{
-    Event, FILE_LINKED, FILE_UPLOADED, KNOWLEDGE_APPROVED, KNOWLEDGE_DECLINED, KNOWLEDGE_DISMISSED,
-    KNOWLEDGE_OUT_OF_DATE, KNOWLEDGE_PROPOSED, Position, REQUEST_CREATED, REQUEST_PASSED_ON,
-    REQUEST_RESOLVED, REQUEST_REVISED, REQUEST_STALE, REQUEST_WITHDRAWN, TASK_CANCELED,
-    TASK_CHANGED, TASK_CHECKPOINT_ADDED, TASK_CLAIMED, TASK_PLANNED, TASK_STARTED, TASK_UNCLAIMED,
-    has_uncommitted_space_event, head_event, head_position, outline_event_by_id,
+    Event, FILE_LINKED, FILE_RESTORED, FILE_UPLOADED, KNOWLEDGE_APPROVED, KNOWLEDGE_DECLINED,
+    KNOWLEDGE_DISMISSED, KNOWLEDGE_OUT_OF_DATE, KNOWLEDGE_PROPOSED, Position, REQUEST_CREATED,
+    REQUEST_PASSED_ON, REQUEST_RESOLVED, REQUEST_REVISED, REQUEST_STALE, REQUEST_WITHDRAWN,
+    TASK_CANCELED, TASK_CHANGED, TASK_CHECKPOINT_ADDED, TASK_CLAIMED, TASK_PLANNED, TASK_STARTED,
+    TASK_UNCLAIMED, has_uncommitted_space_event, head_event, head_position, outline_event_by_id,
 };
 use crate::repository::{KnowledgeProposalRepository, TaskResultRepository};
 
@@ -279,7 +279,7 @@ fn apply_task_event(
         "file" if event.kind == FILE_LINKED.name => {
             rebuilt.dropped_files.insert(id);
         }
-        "file" if event.kind == FILE_UPLOADED.name => {
+        "file" if [FILE_UPLOADED.name, FILE_RESTORED.name].contains(&event.kind.as_str()) => {
             if let Some(ver) = event.refs.version.and_then(|v| u64::try_from(v).ok()) {
                 rebuilt.dropped_file_versions.insert((id, ver));
             }

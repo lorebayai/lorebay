@@ -972,7 +972,12 @@ async fn submission_parents(
         .await?
         {
             // Each parent takes its own token, so they are reserved one at a time.
-            let link_token = reserve_link_token(write.transaction(), LinkKind::Request).await?;
+            let link_token = reserve_link_token(
+                write.transaction(),
+                LinkKind::Request,
+                write.state().settings().core.short_link_tries,
+            )
+            .await?;
             parents.push(new_parent(
                 (&caller.tenant_id, caller.person_id(), caller.agent_id()),
                 (space, link_token),
@@ -1083,7 +1088,7 @@ async fn build_batch_models(
             (write.transaction(), caller, parent),
             content,
             entries,
-            rules_limit,
+            (rules_limit, write.state().settings().core.short_link_tries),
         )
         .await?;
         rule_change |= proposal.new_rule.is_some()
@@ -1327,10 +1332,11 @@ async fn proposed_model(
     (transaction, caller, parent): (&DatabaseTransaction, &Caller, &person_request::Model),
     content: PersonRequestContent,
     entries: &[entry::Model],
-    rules_limit: u64,
+    (rules_limit, tries): (u64, usize),
 ) -> Result<proposal::Model, PersonRequestError> {
     let (version, rationale) = proposal_basis(&content, entries)?;
-    let (action, entry, changes) = proposal_content(transaction, parent, content, entries).await?;
+    let (action, entry, changes) =
+        proposal_content((transaction, tries), parent, content, entries).await?;
     if action == "change" {
         super::knowledge_rules::check_proposal_rules_limit(
             transaction,
@@ -1484,7 +1490,7 @@ pub(super) struct PreparedBatch {
 }
 
 async fn proposal_content(
-    transaction: &DatabaseTransaction,
+    (transaction, tries): (&DatabaseTransaction, usize),
     parent: &person_request::Model,
     content: PersonRequestContent,
     entries: &[entry::Model],
@@ -1501,7 +1507,7 @@ async fn proposal_content(
                 Some(&input.content),
             );
             let entry = insert_entry(
-                transaction,
+                (transaction, tries),
                 (parent.tenant_id, &space_id.to_string()),
                 &input.path,
                 (input.display_name.clone(), derived),

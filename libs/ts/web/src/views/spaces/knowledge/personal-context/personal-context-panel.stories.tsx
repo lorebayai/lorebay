@@ -1,6 +1,7 @@
 import type { Meta, StoryContext, StoryObj } from "@storybook/react-vite";
 import { expect, userEvent, waitFor, within } from "storybook/test";
 import { KnowledgeStory } from "../../../../sample/knowledge-story";
+import { readToEnd } from "../../../../sample/story-read-first";
 
 const meta = {
   title: "Spaces/Knowledge/Personal context",
@@ -301,6 +302,7 @@ export const Suggestion: Story = {
     await expect(await panel.findByText("Current text")).toBeVisible();
     await panel.findByText("Proposed text");
     await panel.findByText(/If you approve:/u);
+    await readToEnd(panel);
     await panel.findByRole("button", { name: "Approve" });
   }),
   name: "Suggestion waiting",

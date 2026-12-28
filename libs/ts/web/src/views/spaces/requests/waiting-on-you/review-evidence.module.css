@@ -86,16 +86,23 @@
   margin-inline: calc(-1 * var(--space-2xs));
 }
 
-/* `hidden` would make the fold the scroller its sticky actions hold to. */
-.proposal > .panel {
-  overflow: clip;
+.proposal > .panel[data-open]:not([data-starting-style], [data-ending-style]) {
+  overflow: visible;
+}
+
+.proposal > .panel:has(.sheetBody) {
+  margin-inline: calc(-1 * var(--sheet-pad, var(--space-2xs)));
+  padding-inline: var(--sheet-pad, var(--space-2xs));
 }
 
 /* A box (not a shadow) hides text in the pane's padding so hit tests see it. */
 .proposal [data-sticky] {
   position: sticky;
   inset-block-end: 0;
+  inline-size: auto;
+  margin-inline: calc(-1 * var(--sheet-pad, 0px));
   margin-block-end: var(--space-xs);
+  padding-inline: var(--sheet-pad, 0px);
   padding-block-start: var(--space-xs);
   border-block-start: var(--space-border) solid var(--color-outline-subtle);
   background: var(--color-surface-raised);
@@ -127,8 +134,22 @@
   scroll-margin-block-end: var(--held-actions, 5rem);
 }
 
-.proposal:has([data-sticky][data-stacked]) {
+.proposal:has([data-sticky] [data-stacked]),
+.proposal:has(
+  [data-sticky]
+    [data-ends-as-dialog]
+    > :is(button, a)
+    ~ :is(button, a)
+    ~ :is(button, a)
+) {
   --held-actions: 9rem;
+}
+
+@container review (width < 30rem) {
+  .proposal:has([data-sticky])
+    :is(a, button, summary, [tabindex]):not([data-sticky] *) {
+    --held-actions: 9rem;
+  }
 }
 
 .body {
@@ -140,6 +161,7 @@
 .sheetBody {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-sm);
 }
 
 .items {
@@ -355,4 +377,8 @@
 .askedChecks > :first-child {
   color: var(--color-on-surface);
   font: var(--type-label-button);
+}
+
+.revised {
+  margin-block-start: var(--space-sm);
 }

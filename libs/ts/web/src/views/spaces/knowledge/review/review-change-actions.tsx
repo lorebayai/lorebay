@@ -11,6 +11,7 @@ import type { ReasonFieldValue } from "@lorebay/ui/reason-field";
 import { useState, type Ref } from "react";
 import { refusalText, thrownWrite } from "../../../../shell/action-result";
 import type { GoalDecisionResult } from "../../goals/confirm-achieved/confirm-achieved-view";
+import { ActionRow } from "../../requests/waiting-on-you/action-row";
 import {
   declineKnowledge,
   emptyReason,
@@ -65,7 +66,7 @@ export function TakeBack({
   onTakeBack,
 }: {
   phone: boolean;
-  size: "touch" | "lg" | "sm";
+  size: "touch" | "lg" | "md" | "sm";
   disabled?: boolean;
   onTakeBack: () => Promise<GoalDecisionResult>;
 }) {
@@ -136,6 +137,7 @@ export function ReviewChangeActions({
   onTakeBack,
   textKey,
   onShowRest,
+  held,
 }: {
   change: ReviewChange;
   decisions: Decisions;
@@ -168,6 +170,8 @@ export function ReviewChangeActions({
   onShowRest?: () => void;
   /** Takes back a change the reader wrote, before anyone decides it. */
   onTakeBack?: (changeId: string) => Promise<GoalDecisionResult>;
+  /** The text shown is older than the change, so nothing is decided. */
+  held?: boolean;
 }) {
   const t = useTranslations();
   const { id, kind, stale, withdrawn } = change;
@@ -240,7 +244,7 @@ export function ReviewChangeActions({
       <div className={css.declineForm}>
         <ReasonForm
           key={id}
-          readOnly={readOnlyDecline}
+          readOnly={readOnlyDecline || held}
           form={{
             label: t("web.knowledge.reviewActions.whyDecline"),
             variant: "optional",
@@ -279,6 +283,7 @@ export function ReviewChangeActions({
     <TakeBack
       phone={phone}
       size={actionSize}
+      disabled={held}
       onTakeBack={() => onTakeBack(id)}
     />
   );
@@ -289,6 +294,7 @@ export function ReviewChangeActions({
       ref={declineTrigger}
       variant={ownParty ? "ghost" : "secondary"}
       size={actionSize}
+      disabled={held}
       onClick={() => {
         onOpenForm("decline");
       }}
@@ -312,10 +318,10 @@ export function ReviewChangeActions({
           {redoLine(t, mine, agent, declinable, Boolean(takeBack))}
         </p>
         {(takeBack || declinable) && (
-          <div className={css.actions}>
+          <ActionRow>
             {takeBack}
             {declinable && decline}
-          </div>
+          </ActionRow>
         )}
       </div>
     );
@@ -330,6 +336,7 @@ export function ReviewChangeActions({
         folders={folders}
         phone={phone}
         rule={rule}
+        disabled={held}
         focusOnOpen={draft.focus}
         onValueChange={(edit) => {
           onDraftChange({ ...draft, edit });
@@ -343,51 +350,66 @@ export function ReviewChangeActions({
     );
   }
 
+  const showUnapprovable = !(ownParty && mine) && change.unapprovable;
+  const showApprove =
+    !ownParty && !change.unapprovable && !change.noApproveDecision;
+  const showMarkViewed =
+    approveAll && !phone && !ownParty && !single && !viewed;
+  const hasButtons =
+    showApprove || canEdit || Boolean(takeBack) || declines || showMarkViewed;
+
+  if (!showUnapprovable && !hasButtons) return null;
+
   return (
-    <div className={css.actions}>
-      {!(ownParty && mine) && change.unapprovable && <UnapprovableRule />}
-      {!ownParty && !change.unapprovable && !change.noApproveDecision && (
-        <ReadFirstButton
-          textKey={textKey}
-          onShowRest={onShowRest}
-          size={actionSize}
-          variant={single || phone ? "primary" : "secondary"}
-          disabled={mustView}
-          onClick={(event) => {
-            if (!isTextRead(textKey) || tooSoon(event.detail > 0)) return;
-            if (rule) onConfirm(change);
-            else onDecision(change, { kind: "approved" });
-          }}
-        >
-          {rule
-            ? t("web.knowledge.reviewActions.continueToApproval")
-            : t("web.knowledge.reviewActions.approve")}
-        </ReadFirstButton>
-      )}
-      {canEdit && (
-        <Button
-          ref={editTrigger}
-          size={actionSize}
-          disabled={mustView}
-          onClick={() => {
-            onOpenForm("edit");
-          }}
-        >
-          {t("web.knowledge.reviewActions.edit")}
-        </Button>
-      )}
-      {takeBack}
-      {declines && decline}
-      {approveAll && !phone && !ownParty && !single && !viewed && (
-        <Button
-          size={actionSize}
-          variant="ghost"
-          onClick={() => {
-            onMarkViewed(id);
-          }}
-        >
-          {t("web.knowledge.reviewActions.markViewed")}
-        </Button>
+    <div className={css.outcomes}>
+      {showUnapprovable && <UnapprovableRule />}
+      {hasButtons && (
+        <ActionRow>
+          {showApprove && (
+            <ReadFirstButton
+              textKey={textKey}
+              onShowRest={onShowRest}
+              size={actionSize}
+              variant={single || phone ? "primary" : "secondary"}
+              data-dialog-submit=""
+              disabled={mustView || held}
+              onClick={(event) => {
+                if (!isTextRead(textKey) || tooSoon(event.detail > 0)) return;
+                if (rule) onConfirm(change);
+                else onDecision(change, { kind: "approved" });
+              }}
+            >
+              {rule
+                ? t("web.knowledge.reviewActions.continueToApproval")
+                : t("web.knowledge.reviewActions.approve")}
+            </ReadFirstButton>
+          )}
+          {canEdit && (
+            <Button
+              ref={editTrigger}
+              size={actionSize}
+              disabled={mustView || held}
+              onClick={() => {
+                onOpenForm("edit");
+              }}
+            >
+              {t("web.knowledge.reviewActions.edit")}
+            </Button>
+          )}
+          {takeBack}
+          {declines && decline}
+          {showMarkViewed && (
+            <Button
+              size={actionSize}
+              variant="ghost"
+              onClick={() => {
+                onMarkViewed(id);
+              }}
+            >
+              {t("web.knowledge.reviewActions.markViewed")}
+            </Button>
+          )}
+        </ActionRow>
       )}
     </div>
   );

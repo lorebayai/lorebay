@@ -12,6 +12,7 @@ use super::space_rows_purge::{
     PURGE_STEPS, delete_batch, ids, purge_row_batches, purge_space_batch, remove_next_batch,
     require_deletion,
 };
+use crate::entity::agent_org_join;
 use crate::entity::{
     agent_activity as activity, agent_arrival as arrival, agent_arrival_ack as ack,
     agent_arrival_counter as counter, space_hold as hold, space_person as person,
@@ -27,7 +28,7 @@ pub fn tenant_purge_functions() -> Vec<Arc<dyn PurgeFunction>> {
 }
 
 const PEOPLE_STEPS: usize = 7;
-const UNSPACED_REQUEST_STEPS: usize = 4;
+const UNSPACED_REQUEST_STEPS: usize = 5;
 
 struct TenantSpaceRows;
 
@@ -149,7 +150,9 @@ async fn purge_next_content(
                 .await
                 .map_err(anyhow::Error::from)?)
         };
-        if let Some(last_key) = remove_next_batch(resume(space), PURGE_STEPS, remove).await? {
+        if let Some(last_key) =
+            remove_next_batch(resume(space), PURGE_STEPS, request.row_ceiling(), remove).await?
+        {
             return Ok(PurgeStep {
                 done: false,
                 last_key: Some(format!("{space}:{last_key}")),
@@ -159,7 +162,13 @@ async fn purge_next_content(
     // A host approval request names no space, so it outlives the spaces.
     let id = request.scope.id;
     let remove = |step, limit| remove_unspaced_request_batch(tx, id, step, limit);
-    let last_key = remove_next_batch(resume(id), UNSPACED_REQUEST_STEPS, remove).await?;
+    let last_key = remove_next_batch(
+        resume(id),
+        UNSPACED_REQUEST_STEPS,
+        request.row_ceiling(),
+        remove,
+    )
+    .await?;
     Ok(PurgeStep {
         done: last_key.is_none(),
         last_key: last_key.map(|last_key| format!("{id}:{last_key}")),
@@ -192,7 +201,12 @@ async fn remove_unspaced_request_batch(
             request_hold::Column::RequestId.in_subquery(requests()),
             limit,
         ),
-        3 => delete_batch(request::Entity, request::Column::TenantId.eq(id), limit),
+        3 => delete_batch(
+            agent_org_join::Entity,
+            agent_org_join::Column::TenantId.eq(id),
+            limit,
+        ),
+        4 => delete_batch(request::Entity, request::Column::TenantId.eq(id), limit),
         _ => return Err(StorageError::Corrupt),
     };
     let deleted = tx.execute(&delete).await.map_err(anyhow::Error::from)?;

@@ -356,7 +356,13 @@ async fn read_add_plan(
         tx.commit().await?;
         return Ok(ReadOutcome::Replay(Box::new(replayed)));
     }
-    let resolved = resolve_target(&tx, context.tenant_uuid, &tenant, input).await?;
+    let resolved = resolve_target(
+        (&tx, state.library.settings().core.new_name_tries),
+        context.tenant_uuid,
+        &tenant,
+        input,
+    )
+    .await?;
     if !resolved.already_in() {
         preview_add_entitlements(state, &tx, context, &resolved).await?;
     }
@@ -428,13 +434,13 @@ async fn preview_add_entitlements(
 }
 
 async fn resolve_target(
-    tx: &DatabaseTransaction,
+    (tx, batch): (&DatabaseTransaction, u64),
     org_uuid: Uuid,
     tenant: &Tenant,
     input: &PersonAddInput,
 ) -> Result<ResolvedTarget, PersonAddError> {
     if let Some(username) = &input.username {
-        return resolve_by_username(tx, org_uuid, username, &input.name).await;
+        return resolve_by_username((tx, batch), org_uuid, username, &input.name).await;
     }
     if let Some(id) = &input.id {
         return resolve_by_id(tx, org_uuid, tenant, id, &input.name).await;
@@ -443,12 +449,12 @@ async fn resolve_target(
 }
 
 async fn resolve_by_username(
-    tx: &DatabaseTransaction,
+    (tx, batch): (&DatabaseTransaction, u64),
     org_uuid: Uuid,
     username: &TenantSlug,
     name: &str,
 ) -> Result<ResolvedTarget, PersonAddError> {
-    let availability = tenant_slug_availability(tx, username, TenantKind::Personal).await?;
+    let availability = tenant_slug_availability(tx, username, TenantKind::Personal, batch).await?;
     if availability.available {
         return Ok(ResolvedTarget::New {
             username: username.clone(),
@@ -762,21 +768,23 @@ async fn add_in_org(
     write
         .ask_caller_policy(&context.library_caller, WriteOperation::AddPerson)
         .await??;
+    let batch = state.library.settings().core.new_name_tries;
     let (target_account_id, username_slug) =
-        resolve_step4_target(write.transaction(), target).await?;
+        resolve_step4_target((write.transaction(), batch), target).await?;
     let auth = OrgAddAuth::builder()
         .tenant_id(context.tenant_uuid)
         .actor_account_id(context.actor_account_id)
         .target_account_id(Some(target_account_id))
         .caller(&context.library_caller)
         .build();
-    let authorized = authorize_step4_target(write.transaction(), &auth, username_slug).await?;
+    let authorized =
+        authorize_step4_target((write.transaction(), batch), &auth, username_slug).await?;
     let target_account = authorized.target_account.ok_or(PersonAddError::NotFound)?;
     let current_username =
         read_personal_slug(write.transaction(), target_account.namespace_tenant_id).await?;
     if let Some(slug) = username_slug {
         ensure_unfinished_username(
-            write.transaction(),
+            (write.transaction(), batch),
             context.tenant_uuid,
             &target_account,
             slug,
@@ -860,14 +868,14 @@ async fn give_person_link(
 }
 
 async fn resolve_step4_target<'a>(
-    tx: &DatabaseTransaction,
+    (tx, batch): (&DatabaseTransaction, u64),
     target: &'a Step4Target,
 ) -> Result<(Uuid, Option<&'a TenantSlug>), PersonAddError> {
     match target {
         Step4Target::Account(account_id) => Ok((*account_id, None)),
         Step4Target::Username(slug) => {
             let Some(account) = current_slug_account(tx, slug.as_str()).await? else {
-                return Err(slug_taken_error(tx, slug).await?);
+                return Err(slug_taken_error((tx, batch), slug).await?);
             };
             Ok((account.id, Some(slug)))
         }
@@ -875,7 +883,7 @@ async fn resolve_step4_target<'a>(
 }
 
 async fn authorize_step4_target(
-    tx: &DatabaseTransaction,
+    (tx, batch): (&DatabaseTransaction, u64),
     auth: &OrgAddAuth<'_>,
     username_slug: Option<&TenantSlug>,
 ) -> Result<AuthorizedOrgAdd, PersonAddError> {
@@ -883,7 +891,7 @@ async fn authorize_step4_target(
         Ok(authorized) => Ok(authorized),
         Err(OrgAddAuthError::TargetDeleted | OrgAddAuthError::TargetMissing) => {
             Err(match username_slug {
-                Some(slug) => slug_taken_error(tx, slug).await?,
+                Some(slug) => slug_taken_error((tx, batch), slug).await?,
                 None => PersonAddError::NotFound,
             })
         }
@@ -892,7 +900,7 @@ async fn authorize_step4_target(
 }
 
 async fn ensure_unfinished_username(
-    tx: &DatabaseTransaction,
+    (tx, batch): (&DatabaseTransaction, u64),
     org_uuid: Uuid,
     account: &account::Model,
     slug: &TenantSlug,
@@ -901,16 +909,16 @@ async fn ensure_unfinished_username(
     if !is_unfinished_account(tx, account, UnfinishedScope::Org(org_uuid)).await?
         || current_username != slug.as_str()
     {
-        return Err(slug_taken_error(tx, slug).await?);
+        return Err(slug_taken_error((tx, batch), slug).await?);
     }
     Ok(())
 }
 
 async fn slug_taken_error(
-    tx: &DatabaseTransaction,
+    (tx, batch): (&DatabaseTransaction, u64),
     slug: &TenantSlug,
 ) -> Result<PersonAddError, PersonAddError> {
-    let availability = tenant_slug_availability(tx, slug, TenantKind::Personal).await?;
+    let availability = tenant_slug_availability(tx, slug, TenantKind::Personal, batch).await?;
     Ok(PersonAddError::SlugTaken {
         username: slug.as_str().to_owned(),
         suggestion: availability.suggestion,

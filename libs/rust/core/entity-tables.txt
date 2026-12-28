@@ -3,6 +3,7 @@ agent_arrival
 agent_arrival_ack
 agent_arrival_counter
 agent_departure_notice
+agent_org_join
 change_card
 change_index_instance
 consumer_position
@@ -88,3 +89,6 @@ space_task_verified_outcome
 space_tenant
 space_tenant_slug
 space_view_choice
+space_goal_period
+space_goal_update
+space_goal_update_result

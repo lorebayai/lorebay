@@ -74,6 +74,7 @@ pub(in crate::domain) enum SpendSource {
     Round(Uuid),
     Standalone,
     Task,
+    Update,
 }
 
 /// Records cumulative spending from an agent pursuing or holding work on the goal.
@@ -265,7 +266,10 @@ fn prefixed(error: GoalError, source: SpendSource) -> GoalError {
     match (error, source) {
         (
             GoalError::Validation { field, detail },
-            SpendSource::Checkpoint(_) | SpendSource::Round(_) | SpendSource::Task,
+            SpendSource::Checkpoint(_)
+            | SpendSource::Round(_)
+            | SpendSource::Task
+            | SpendSource::Update,
         ) => GoalError::Validation {
             field: format!("spend.{field}"),
             detail,

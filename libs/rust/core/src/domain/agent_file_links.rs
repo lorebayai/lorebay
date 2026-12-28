@@ -25,6 +25,7 @@ use super::{
 use crate::entity::{space, space_agent_file as agent_file, space_task};
 use crate::operation::OperationAccess;
 use crate::repository::{AgentFileRepository, SpaceRepository};
+use crate::text_safety::strip_hidden_text;
 use crate::{
     CallTarget, Caller, LibraryState, TargetKind, TextSanitizer, TextSettings, Write,
     WriteOperation, check_bytes_changed, check_changed, find_first_secret,
@@ -131,7 +132,8 @@ impl From<LinkAddress> for String {
 impl TryFrom<String> for LinkAddress {
     type Error = AgentFileTextError;
 
-    fn try_from(value: String) -> Result<Self, Self::Error> {
+    fn try_from(mut value: String) -> Result<Self, Self::Error> {
+        strip_hidden_text(&mut value);
         super::reject_nul(&value, || AgentFileTextError::NulByte)?;
         if value.trim().is_empty() {
             return Err(AgentFileTextError::Empty);
@@ -267,7 +269,14 @@ async fn save_link(
         .await?;
     // Reserve before next_or_existing_number locks space to keep short_link -> space lock order.
     let link_token = if existing.is_none() {
-        Some(reserve_link_token(write.transaction(), LinkKind::File).await?)
+        Some(
+            reserve_link_token(
+                write.transaction(),
+                LinkKind::File,
+                write.state().settings().core.short_link_tries,
+            )
+            .await?,
+        )
     } else {
         None
     };
@@ -412,9 +421,10 @@ fn clean_link_input(
     existing: Option<&agent_file::Model>,
     texts: &TextSettings,
 ) -> Result<CleanedLinkInput, AgentFileError> {
-    check_link_audience(input.audience.as_ref(), most_people)?;
-    let (source, source_kind) = check_link_byte_fields(&input, existing, texts)?;
     let mut sanitizer = TextSanitizer::new();
+    let (source, source_kind) =
+        clean_link_byte_fields(&input, existing, texts, key, &mut sanitizer)?;
+    let audience = clean_audience(input.audience, most_people, key, &mut sanitizer)?;
     let title = clean_link_text(
         (input.title, "title", key),
         &mut sanitizer,
@@ -455,7 +465,7 @@ fn clean_link_input(
                 field: "status_at",
                 error: AgentFileTextError::InvalidTimestamp,
             })?;
-    let (audience, audience_people) = encode_audience(input.audience)?;
+    let (audience, audience_people) = encode_audience(audience)?;
     Ok(CleanedLinkInput {
         fields: CleanedLinkFields {
             address: input.address.into(),
@@ -474,29 +484,12 @@ fn clean_link_input(
     })
 }
 
-fn check_link_audience(
-    audience: Option<&LinkAudience>,
-    most_people: usize,
-) -> Result<(), AgentFileError> {
-    let Some(audience) = audience else {
-        return Ok(());
-    };
-    let checked = match audience {
-        LinkAudience::People { people } if people.len() > most_people => {
-            Err(AgentFileTextError::TooManyPeople(most_people))
-        }
-        _ => audience.validate(),
-    };
-    checked.map_err(|error| AgentFileError::Text {
-        field: "audience",
-        error,
-    })
-}
-
-fn check_link_byte_fields(
+fn clean_link_byte_fields(
     input: &NewAgentFileLink,
     existing: Option<&agent_file::Model>,
     texts: &TextSettings,
+    key: &str,
+    sanitizer: &mut TextSanitizer,
 ) -> Result<(Option<String>, Option<String>), AgentFileError> {
     check_bytes_changed(
         input.address.as_str(),
@@ -507,31 +500,51 @@ fn check_link_byte_fields(
         field: "address",
         error: AgentFileTextError::TooManyBytes(over),
     })?;
-    let source = input.source.clone().map(String::from);
-    if let Some(source) = source.as_deref() {
-        check_bytes_changed(
-            source,
+    let source = clean_link_text(
+        (input.source.clone(), "source", key),
+        sanitizer,
+        (
             existing.and_then(|row| row.link_source.as_deref()),
             texts.link_detail,
-        )
-        .map_err(|over| AgentFileError::Text {
-            field: "source",
-            error: AgentFileTextError::TooManyBytes(over),
-        })?;
-    }
-    let source_kind = input.source_kind.clone().map(String::from);
-    if let Some(source_kind) = source_kind.as_deref() {
-        check_bytes_changed(
-            source_kind,
+        ),
+    )?;
+    let source_kind = clean_link_text(
+        (input.source_kind.clone(), "source_kind", key),
+        sanitizer,
+        (
             existing.and_then(|row| row.link_source_kind.as_deref()),
             texts.link_detail,
-        )
-        .map_err(|over| AgentFileError::Text {
-            field: "source_kind",
-            error: AgentFileTextError::TooManyBytes(over),
-        })?;
-    }
+        ),
+    )?;
     Ok((source, source_kind))
+}
+
+fn clean_audience(
+    mut audience: Option<LinkAudience>,
+    most_people: usize,
+    key: &str,
+    sanitizer: &mut TextSanitizer,
+) -> Result<Option<LinkAudience>, AgentFileError> {
+    let Some(ref mut value) = audience else {
+        return Ok(None);
+    };
+    if let LinkAudience::People { people } = value {
+        if people.len() > most_people {
+            return Err(AgentFileError::Text {
+                field: "audience",
+                error: AgentFileTextError::TooManyPeople(most_people),
+            });
+        }
+        let location = format!("{key}'s audience");
+        for person in people {
+            sanitizer.clean(person, &location);
+        }
+    }
+    value.validate().map_err(|error| AgentFileError::Text {
+        field: "audience",
+        error,
+    })?;
+    Ok(audience)
 }
 
 fn clean_link_text(

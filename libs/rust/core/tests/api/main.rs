@@ -90,6 +90,11 @@ mod goals;
     reason = "this integration target uses fixture assertions that must fail the scenario"
 )]
 mod helpers;
+#[expect(
+    clippy::unwrap_used,
+    reason = "hidden-text scenario setup and assertions must fail the test"
+)]
+mod hidden_text;
 mod host_checks;
 #[expect(
     clippy::unwrap_used,

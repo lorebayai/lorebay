@@ -97,6 +97,8 @@ def _harness_dir(home):
     env = home["environment"]
     if home["harness"] == "claude":
         return Path(env.get("CLAUDE_CONFIG_DIR") or Path(env["HOME"]) / ".claude")
+    if home["harness"] == "antigravity":
+        return Path(env["HOME"]) / ".gemini" / "antigravity-cli" / "plugin_data" / "lorebay"
     return Path(env.get("CODEX_HOME") or Path(env["HOME"]) / ".codex")
 
 
@@ -110,6 +112,9 @@ def _state_files(home, kind):
         candidates.extend(sorted((base / "plugins" / "data").glob(f"*/{kind}.json")))
         candidates.append(base / f"lorebay-{kind}.json")
         return [path for path in candidates if path.is_file()]
+    if home["harness"] == "antigravity":
+        path = base / f"{kind}.json"
+        return [path] if path.is_file() else []
     path = base / f"lorebay-{kind}.json"
     return [path] if path.is_file() else []
 
@@ -120,6 +125,8 @@ def _default_choices_path(home):
         return None
     if home.get("harness") == "claude" and env.get("CLAUDE_PLUGIN_DATA"):
         return Path(env["CLAUDE_PLUGIN_DATA"]) / "choices.json"
+    if home.get("harness") == "antigravity":
+        return _harness_dir(home) / "choices.json"
     return _harness_dir(home) / "lorebay-choices.json"
 
 
@@ -147,7 +154,7 @@ def _find_path_entry(mapping, target_key):
     )
 
 
-def _seed_choices(home, directory, home_name, project, repo_paths, space, namespace, mcp_url):
+def _seed_choices(home, directory, home_name, project, repo_paths, space, space_id, namespace, mcp_url):
     choice_files = _choice_files_for_seed(home)
     if not choice_files:
         return
@@ -177,6 +184,7 @@ def _seed_choices(home, directory, home_name, project, repo_paths, space, namesp
                 "agent_name": setup_entry.get("agent_name") or home.get("agent"),
                 "tenant": setup_entry.get("tenant") or namespace,
                 "server": setup_entry.get("server") or resolved_mcp,
+                "space_id": space_id,
                 "space_slug": space,
                 "confirmed": True,
             }.items() if v is not None and v != ""
@@ -194,6 +202,7 @@ def _seed_choices(home, directory, home_name, project, repo_paths, space, namesp
 def _setup_folder_override(setup, home, project, namespace, mcp_url, variables):
     folder = Path(expand(setup["folder"], variables)).resolve()
     space = expand(setup["space"], variables)
+    space_id = expand(setup["space_id"], variables)
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     _write_agent_instructions(folder)
     choice_files = _state_files(home, "choices")
@@ -209,6 +218,7 @@ def _setup_folder_override(setup, home, project, namespace, mcp_url, variables):
             "agent_name": repo_entry.get("agent_name") or home.get("agent"),
             "tenant": repo_entry.get("tenant") or namespace,
             "server": repo_entry.get("server") or mcp_url,
+            "space_id": space_id,
             "space_slug": space,
         }
         folders[str(folder)] = {k: v for k, v in entry.items() if v}
@@ -227,6 +237,15 @@ def _configured_mcp_url(home, default_mcp_url):
                 url = str(entry.get("url") or "").strip().rstrip("/")
                 if name.startswith("lorebay-") and url.rsplit("/", 1)[-1] == default_mcp_url.rsplit("/", 1)[-1]:
                     return url
+    elif home["harness"] == "antigravity":
+        cfg_path = Path(env["HOME"]) / ".gemini" / "config" / "mcp_config.json"
+        if cfg_path.is_file():
+            servers = json.loads(cfg_path.read_text(encoding="utf-8")).get("mcpServers", {})
+            lorebay = servers.get("lorebay") if isinstance(servers, dict) else None
+            if isinstance(lorebay, dict) and lorebay.get("disabled") is not True:
+                raw_url = lorebay.get("serverUrl") or lorebay.get("url")
+                if isinstance(raw_url, str) and raw_url.strip():
+                    return raw_url.strip().rstrip("/")
     else:
         cfg_path = _harness_dir(home) / "config.toml"
         if cfg_path.is_file():
@@ -649,6 +668,34 @@ def _unreachable_home(home, default_mcp_url, stall_when=None):
             worker.join(timeout=1)
 
 
+def _record_saved_choices(session, home, directory, command_text, clean):
+    real_dir = Path(os.path.realpath(directory))
+    repositories, folders = {}, {}
+    for choices_path in _state_files(home, "choices"):
+        try:
+            doc = json.loads(choices_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(doc, dict):
+            continue
+        for section, target in (("repositories", repositories), ("folders", folders)):
+            mapping = doc.get(section)
+            if not isinstance(mapping, dict):
+                continue
+            for key, entry in mapping.items():
+                if not isinstance(key, str) or not isinstance(entry, dict):
+                    continue
+                if Path(os.path.realpath(key)).is_relative_to(real_dir):
+                    target[key] = entry
+    session.events.append(scrub({
+        "type": "saved_choices",
+        "turn": session.turn_count,
+        "command": command_text,
+        "repositories": repositories,
+        "folders": folders,
+    }, clean))
+
+
 def _agent_admitted(members, username, agent_name):
     for member in members:
         if not isinstance(member, dict) or member.get("kind") != "person" or member.get("former"):
@@ -753,7 +800,7 @@ def attempt(config, scenario, selected, directory, evidence, callers_for_attempt
         variables = {
             "space": space, "space_id": created["id"],
             "namespace": config["namespace"], "second": config.get("second"),
-            "cmd_prefix": "/" if selected == "claude" else "$",
+            "cmd_prefix": "$" if selected == "codex" else "/",
             "owner": people[0]["username"], "other": people[1]["username"],
             "primary_agent": config["homes"][selected]["agent"],
             "same_agent": config["homes"][same_home]["agent"],
@@ -763,7 +810,7 @@ def attempt(config, scenario, selected, directory, evidence, callers_for_attempt
         for home_name in needed_homes:
             _seed_choices(
                 config["homes"][home_name], directory, home_name, project, repo_paths,
-                space, config["namespace"], config["mcp"],
+                space, created["id"], config["namespace"], config["mcp"],
             )
         checks = Checks(clients, space, variables, agents, project, config.get("timeout", 600))
         expected_tools = server_tools(agents["owner"])
@@ -856,11 +903,16 @@ def attempt(config, scenario, selected, directory, evidence, callers_for_attempt
                                 backdated_at=backdated_at,
                             )
                     else:
-                        sessions[role].turn(expand(step["turn"], variables))
+                        turn_text = expand(step["turn"], variables)
+                        sessions[role].turn(turn_text)
                         if backdated_at is not None:
                             _wait_renewal_settle(config["homes"][home_name], sessions[role].session, backdated_at)
                         else:
                             _wait_renewal_idle(config["homes"][home_name], sessions[role].session)
+                        if PLUGIN_COMMAND.match(step["turn"]):
+                            _record_saved_choices(
+                                sessions[role], config["homes"][home_name], directory, turn_text, clean,
+                            )
             for expectation in step.get("expect", []):
                 checks.check(expectation)
     except RunInterrupted:
@@ -904,7 +956,11 @@ def attempt(config, scenario, selected, directory, evidence, callers_for_attempt
                         checks.results.append({"label": "tools " + name, "passed": bool(tools_pass)})
                         print(f'{"PASS" if tools_pass else "FAIL"} tools {name}', flush=True)
                     loaded = bool(session.loaded)
-                    optional = name in skip_tools_sessions or session not in work_sessions
+                    optional = (
+                        not scenario.get("require_skill_load", True)
+                        or name in skip_tools_sessions
+                        or session not in work_sessions
+                    )
                     row = {"label": "loaded SKILL.md " + name, "passed": loaded}
                     if optional:
                         row["required"] = False

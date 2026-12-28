@@ -942,6 +942,7 @@ async fn agents_space_decisions_write_one_update_for_sponsor() -> Result<()> {
         seed_directory(db, Some(TENANT), &directory).await?;
         let producer = Arc::new(consumer_for(&directory)?);
         let cases = [
+            (org_declined_event()?, "agents.declined", Some("org"), "Sam declined Harbor in Acme, so Harbor can't work there."),
             (
                 space_decision_event("agent.declined", "DeclineAgent", json!({"member_state": "declined", "membership_changed": true}))?,
                 "agents.declined",
@@ -975,7 +976,7 @@ async fn agents_space_decisions_write_one_update_for_sponsor() -> Result<()> {
             &inbox_query(LARK_ACCOUNT, TENANT, 10),
         )
         .await?;
-        assert_eq!(rows.len(), 4);
+        assert_eq!(rows.len(), cases.len());
         for (event, key, kind, words) in &cases {
             let row = rows
                 .iter()
@@ -983,11 +984,15 @@ async fn agents_space_decisions_write_one_update_for_sponsor() -> Result<()> {
                 .context("missing space decision row")?;
             assert_eq!(
                 (row.type_key.as_str(), row.kind.as_deref(), row.agent_id, row.space_id),
-                (*key, *kind, Some(HARBOR), Some(SPACE))
+                (*key, *kind, Some(HARBOR), event.refs.space_id)
             );
             let text = render(&directory, row, None).await?;
             assert_eq!(text.lines, [*words]);
-            assert!(text.action.is_none());
+            if event.refs.space_id.is_none() {
+                assert_eq!(link(&text), Some(format!("https://lorebay.example.com/team/agents/{HARBOR}?namespace={TENANT}")));
+            } else {
+                assert!(text.action.is_none());
+            }
         }
         assert_no_email(db, "space decisions send no email").await
     })
@@ -1103,15 +1108,16 @@ fn types_read_nothing_when_required_field_is_missing() -> Result<()> {
     blank_entry.refs.record = Some(record("knowledge", Uuid::now_v7(), Some("")));
     let mut no_tenant = request_event("request.reminder_due")?;
     no_tenant.tenant_id = None;
-    let mut missing_space = vec![
+    let mut missing_location = vec![
         space_decision_event("agent.declined", "DeclineAgent", json!({}))?,
         space_decision_event("agent.removed_from_space", "RemoveAgent", json!({}))?,
         space_decision_event("agent.ok_given", "OkAgent", json!({}))?,
     ];
-    for event in &mut missing_space {
+    for event in &mut missing_location {
         event.refs.space_id = None;
+        event.tenant_id = None;
     }
-    for event in missing_record.into_iter().chain(missing_space).chain([
+    for event in missing_record.into_iter().chain(missing_location).chain([
         no_tenant,
         token,
         space,
@@ -1294,7 +1300,7 @@ fn unreadable_required_cases() -> &'static [(
             &["at"],
         ),
         ("agents.disconnected", &["agent_id"], &[]),
-        ("agents.declined", &["agent_id", "space_id"], &[]),
+        ("agents.declined", &["agent_id", "tenant_id"], &[]),
         ("agents.removed_from_space", &["agent_id", "space_id"], &[]),
         ("agents.ok_given", &["agent_id", "space_id"], &[]),
         ("tokens.stopped", &["token_id", "tenant_id"], &[]),
@@ -1425,9 +1431,8 @@ fn valid_fields(key: &str) -> BTreeMap<String, Value> {
         "agents.new_sign_in" => ids(&["agent_id", "tenant_id", "sign_in_id"]),
         "agents.sign_in_unused" | "agents.sign_in_cut_off" => ids(&["sign_in_id", "tenant_id"]),
         "agents.disconnected" => ids(&["agent_id"]),
-        "agents.declined" | "agents.removed_from_space" | "agents.ok_given" => {
-            ids(&["agent_id", "space_id"])
-        }
+        "agents.declined" => ids(&["agent_id", "tenant_id"]),
+        "agents.removed_from_space" | "agents.ok_given" => ids(&["agent_id", "space_id"]),
         "requests.waiting" | "requests.reminder" | "requests.answered" => {
             ids(&["request_id", "tenant_id"])
         }
@@ -1850,6 +1855,16 @@ fn space_decision_event(kind: &str, operation: &str, extra: Value) -> Result<Eve
     Ok(event)
 }
 
+fn org_declined_event() -> Result<Event> {
+    let mut event = space_decision_event(
+        "agent.declined",
+        "DeclineAgent",
+        json!({"member_state":"declined", "server_ok":true}),
+    )?;
+    event.refs.space_id = None;
+    Ok(event)
+}
+
 fn token_event(reason: Option<&str>) -> Result<Event> {
     let mut event = moment(
         "token.stopped",
@@ -2071,6 +2086,33 @@ fn goals_changed_renders_health_words_and_goal_link() -> Result<()> {
         link(&text).as_deref(),
         Some("https://lorebay.example.com/team/acme/annual-plans/goals/G-1")
     );
+    Ok(())
+}
+
+#[test]
+fn goals_changed_reports_recovery_when_health_becomes_on_track() -> Result<()> {
+    let registry = TypeRegistry::new(core_types())?;
+    let notice = registry
+        .types_for("goal.health_changed", 1)
+        .context("no goal health type")?;
+    let ctx = context(&directory_names())?;
+    for (from, words) in [("off_track", "Off track"), ("at_risk", "At risk")] {
+        let mut event = moment(
+            "goal.health_changed",
+            "ChangeGoalHealth",
+            metadata(json!({"from": from, "to": "on_track"}))?,
+        )?;
+        event.refs.space_id = Some(SPACE);
+        event.refs.record = Some(record("goal", Uuid::from_u128(908), Some("G-1")));
+        let fields = notice.handler.fields(&event).context("recovery fields")?;
+        let text = registry
+            .render(&notice.key, &fields, &ctx)
+            .context("recovery text")?;
+        assert_eq!(
+            text.lines,
+            [format!("G-1 is no longer {words} · Annual plans")]
+        );
+    }
     Ok(())
 }
 

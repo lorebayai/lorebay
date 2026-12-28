@@ -22,6 +22,7 @@ import { routePath } from "../../routes";
 import { newIdempotencyKey, refusalText } from "../../shell/action-result";
 import { basedRouteHref } from "../../shell/route-navigation";
 import { FrameContext } from "../../shell/frame-context";
+import { FrameOfflineRetry } from "../../shell/offline-retry";
 import { waitForTaskOpenings } from "../../shell/opening";
 import { useWebSettings } from "../../shell/web-settings";
 import {
@@ -159,6 +160,7 @@ function MyAgentsClientInNamespace({
   const format = useFormats();
   const searchDelayMs = useWebSettings().forms.searchDelayMs;
   const frameContext = useContext(FrameContext);
+  const frameOffline = useContext(FrameOfflineRetry) !== null;
   if (!frameContext) {
     throw new Error("MyAgentsClient requires FrameContext from FrameRoute.");
   }
@@ -742,8 +744,15 @@ function MyAgentsClientInNamespace({
       state={viewState}
       selection={effectiveSelection}
       onSelection={onSelection}
-      join={join}
-      joinFlow={joinFlow}
+      join={initialJoin?.account && frameOffline ? undefined : join}
+      joinFlow={
+        joinFlow && {
+          ...joinFlow,
+          title: initialJoin?.account
+            ? t("web.agents.myAgents.setUpWithAgent")
+            : undefined,
+        }
+      }
       canAnswer={canAnswer}
       decisions={decisions}
       onDecision={onDecision}
@@ -769,6 +778,7 @@ function MyAgentsClientInNamespace({
           !openSpaces && canCreateSpace
             ? frameContext.frame.onCreateSpace
             : undefined,
+        accountJoin: initialJoin?.account,
         openSpaces: openSpaces ? namespace.name : undefined,
         connect: connect && (
           <ConnectAi

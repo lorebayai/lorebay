@@ -260,6 +260,45 @@ pub(crate) async fn show_inbox_update(
     Ok(detail)
 }
 
+async fn attach_held_not_me(
+    state: &NotificationsState,
+    scope: &InboxScope,
+    items: &mut [(Place, InboxListItemResponse)],
+    targets: Vec<(usize, DecisionTarget)>,
+) -> Result<(), InboxReadError> {
+    if targets.is_empty() {
+        return Ok(());
+    }
+    let unique: Vec<_> = targets
+        .iter()
+        .map(|(_, target)| *target)
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect();
+    let tx = begin_read(state.database.connection())
+        .await
+        .map_err(anyhow::Error::from)?;
+    let states = read_not_me_states(
+        &tx,
+        scope.tenant_id,
+        scope.person_id,
+        &unique,
+        state.library.settings(),
+    )
+    .await
+    .map_err(anyhow::Error::from)?;
+    tx.commit().await.map_err(anyhow::Error::from)?;
+    for (index, target) in targets {
+        if let Some(NotMeRead::State(not_me)) = states.get(&target)
+            && not_me.state == "held"
+        {
+            items[index].1.not_me =
+                Some(serde_json::to_value(not_me).map_err(anyhow::Error::from)?);
+        }
+    }
+    Ok(())
+}
+
 async fn inbox_not_me(
     state: &NotificationsState,
     scope: &InboxScope,
@@ -489,7 +528,6 @@ impl InboxDb<'_> {
 }
 
 const MAX_SQL_SPACES: usize = 400;
-const SCAN_BATCH: u64 = 100;
 
 /// An update's place in the list: its time, then its ID.
 type Place = (DateTime<Utc>, Uuid);
@@ -566,6 +604,7 @@ struct ScanOutcome {
     ids: Vec<Uuid>,
     items: Vec<(Place, InboxListItemResponse)>,
     more: bool,
+    targets: Vec<(usize, DecisionTarget)>,
     total: u64,
 }
 
@@ -584,6 +623,7 @@ struct ScanState {
     more: bool,
     /// The tasks New for you has taken.
     seen: HashSet<Uuid>,
+    targets: Vec<(usize, DecisionTarget)>,
     total: u64,
 }
 
@@ -713,7 +753,7 @@ impl<'a> InboxReader<'a> {
             options.agent,
             options.unread.unwrap_or(false),
         );
-        let page = self
+        let mut page = self
             .scan(&ScanRequest {
                 after: request.after,
                 base: request.base,
@@ -727,6 +767,7 @@ impl<'a> InboxReader<'a> {
                 }),
             })
             .await?;
+        attach_held_not_me(self.state, self.scope, &mut page.items, page.targets).await?;
         let total = if request.after.is_none() {
             page.total
         } else {
@@ -830,7 +871,7 @@ impl<'a> InboxReader<'a> {
                     account_id: self.account_id,
                     after: scan_after.map(|(at, id)| (at.fixed_offset(), id)),
                     agent_id: req.filter.agent,
-                    limit: SCAN_BATCH,
+                    limit: self.state.emails.inbox_scan,
                     newest_first: req.order == InboxOrder::Newest,
                     since: self.cutoff.fixed_offset(),
                     space_id: req.filter.space,
@@ -841,7 +882,7 @@ impl<'a> InboxReader<'a> {
                 })
                 .await
                 .map_err(anyhow::Error::from)?;
-            let done = (batch.len() as u64) < SCAN_BATCH;
+            let done = (batch.len() as u64) < self.state.emails.inbox_scan;
             scan_after = batch.last().map(|u| (u.row.occurred_at.to_utc(), u.row.id));
             if let Some(delivered) = req.filter.delivered {
                 batch.retain(|update| delivered.holds(update));
@@ -853,6 +894,7 @@ impl<'a> InboxReader<'a> {
                     ids: out.ids,
                     items: out.items,
                     more: out.more,
+                    targets: out.targets,
                     total: out.total,
                 });
             }
@@ -1219,6 +1261,9 @@ impl ScanState {
             let (at, id) = (item.update.row.occurred_at.to_utc(), item.update.row.id);
             let pos = encode_pos(window.pos_binding, at, id);
             let response = build_list_item(scope, item, pos, window.include_read, &window.locale);
+            if let Some(target) = decision_target(item.fields) {
+                self.targets.push((self.items.len(), target));
+            }
             self.items.push(((at, id), response));
         } else {
             self.more = true;

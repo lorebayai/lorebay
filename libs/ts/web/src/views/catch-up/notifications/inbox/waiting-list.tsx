@@ -21,6 +21,7 @@ import type { ReactNode, RefObject } from "react";
 import type { Activity } from "./activity";
 import {
   countLabel,
+  isTakenBack,
   lowerInitial,
   quietOutcome,
   requestWords,
@@ -79,6 +80,16 @@ export function WaitingList({
   const { phone, actors, outcomes, unavailable, notes, takenBack, errors } =
     view;
 
+  const shownWords = new Map(
+    [...rows, ...also].map((row) => [
+      row.id,
+      requestWords(t, row, viewed[row.id]?.length, phone),
+    ]),
+  );
+  const waitingWords = [...rows, ...(zones.includes("also") ? also : [])]
+    .filter((row) => !outcomes[row.id] && !unavailable?.[row.id])
+    .map((row) => shownWords.get(row.id) ?? "");
+
   function queueRow(row: Request, otherwise: ReactNode) {
     const outcome = outcomes[row.id];
     const error = errors?.[row.id];
@@ -90,7 +101,10 @@ export function WaitingList({
         phone={phone}
         actor={requestActor(row, actors)}
         when={row.age}
-        words={requestWords(t, row, viewed[row.id]?.length, phone)}
+        words={shownWords.get(row.id) ?? ""}
+        waitingWords={
+          outcome || unavailable?.[row.id] ? undefined : waitingWords
+        }
         detail={
           error ??
           (outcome
@@ -240,7 +254,7 @@ export function WaitingList({
                       phone,
                     )}
                     detail={
-                      takenBack === item.id ? (
+                      isTakenBack(takenBack, item.id) ? (
                         t("web.catchUp.inbox.takenBack")
                       ) : (
                         <span
@@ -274,7 +288,7 @@ export function WaitingList({
                       pick(item.id, "resolved", keyboard);
                     }}
                     onUndo={
-                      !phone && takenBack === item.id
+                      !phone && isTakenBack(takenBack, item.id)
                         ? undoTakeBack(item)
                         : undefined
                     }

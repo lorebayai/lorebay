@@ -1168,7 +1168,9 @@ function FileRecordStory({
           }}
           link={link}
           mayReportLink={canReport}
+          namespaceId={world.org.id}
           viewer={viewer}
+          viewerId={pinReader.id}
           allFilesHref={allFilesHref}
           tasksHref={spaceHref + "/tasks"}
           origin={origin}
@@ -1255,6 +1257,7 @@ function FileRecordStory({
               !canReport ||
               !link ||
               subject.namespace !== world.org.slug ||
+              subject.namespaceId !== world.org.id ||
               subject.spaceId !== spaceId ||
               subject.recordId !== link.id ||
               subject.version !== link.version
@@ -1265,7 +1268,8 @@ function FileRecordStory({
               if (
                 current.id !== subject.recordId ||
                 current.version !== subject.version ||
-                current.reporters.includes(viewer) === reported
+                current.reporters.some(({ id }) => id === pinReader.id) ===
+                  reported
               )
                 return links;
               return {
@@ -1273,8 +1277,13 @@ function FileRecordStory({
                 [linkHref]: {
                   ...current,
                   reporters: reported
-                    ? [...new Set([...current.reporters, viewer])]
-                    : current.reporters.filter((name) => name !== viewer),
+                    ? current.reporters.some(({ id }) => id === pinReader.id)
+                      ? current.reporters
+                      : [
+                          ...current.reporters,
+                          { id: pinReader.id, name: viewer },
+                        ]
+                    : current.reporters.filter(({ id }) => id !== pinReader.id),
                   reportedOn: reported
                     ? current.live
                       ? "Nov 23 and 24, and today"

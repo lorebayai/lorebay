@@ -12,7 +12,7 @@ use uuid::Uuid;
 use super::access::lock_account_link;
 use super::device_sign_in::{
     CLI_DEVICE_NAME, DeviceDecision, DeviceError, DeviceStatus, DeviceVerification,
-    check_device_code_limit, mint_device_codes,
+    check_device_code_limit, is_approved_or_used, mint_device_codes,
 };
 use super::person_sign_in::cli_sign_in_is_live;
 use super::primary_key;
@@ -70,20 +70,16 @@ pub(crate) async fn start_step(
     if !cli_sign_in_is_live(&sign_in, now.timestamp_millis(), state.settings.cli_idle) {
         return Err(DeviceError::InvalidUserCode);
     }
+    let device = &state.settings.device;
     let expires_in = u64::try_from(challenge.until() - now.timestamp())
         .unwrap_or_default()
-        .min(state.settings.device.code.as_secs());
+        .min(device.code.as_secs());
     if expires_in == 0 {
         return Err(DeviceError::InvalidUserCode);
     }
     let expires_at = DateTime::from_timestamp(now.timestamp() + expires_in as i64, 0)
         .ok_or_else(|| anyhow::anyhow!("invalid CLI step expiry"))?;
-    let interval = state
-        .settings
-        .device
-        .poll
-        .as_secs()
-        .min((expires_in / 2).max(1));
+    let interval = device.poll.as_secs().min((expires_in / 2).max(1));
     let id = primary_key();
     let codes = mint_device_codes(
         &transaction,
@@ -98,6 +94,7 @@ pub(crate) async fn start_step(
             fresh_challenge: Set(Some(text.expose().clone())),
             ..Default::default()
         },
+        state.settings.device_code_tries,
     )
     .await?;
     state.database.commit_write(transaction).await?;
@@ -224,8 +221,13 @@ pub(super) async fn decide_step(
     let row = requests
         .lock_by_id(row.id)
         .await?
-        .filter(|row| row.status == DeviceStatus::Pending.as_str())
         .ok_or(DeviceError::InvalidUserCode)?;
+    if row.account_id == Some(caller.account_id) && is_approved_or_used(&row.status) {
+        return Err(DeviceError::AlreadyUsed);
+    }
+    if row.status != DeviceStatus::Pending.as_str() {
+        return Err(DeviceError::InvalidUserCode);
+    }
     step_challenge(state, &row, caller.account_id)?;
     if let Freshness::Stale(error) = proof {
         return Err(DeviceError::Caller(error));

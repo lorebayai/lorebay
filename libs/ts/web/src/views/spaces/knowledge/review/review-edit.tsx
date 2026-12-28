@@ -13,6 +13,7 @@ import {
 } from "@lorebay/ui/select";
 import { Textarea } from "@lorebay/ui/textarea";
 import { useEffect, useId, useRef } from "react";
+import { ActionRow } from "../../requests/waiting-on-you/action-row";
 import type { ReviewChange, ReviewContext, ReviewEdits } from "./review-model";
 import css from "./focused-review.module.css";
 
@@ -39,6 +40,7 @@ export function ReviewEdit({
   onValueChange,
   onSubmit,
   onCancel,
+  disabled,
 }: {
   change: ReviewChange;
   value: EditDraft;
@@ -49,6 +51,7 @@ export function ReviewEdit({
   onValueChange: (value: EditDraft) => void;
   onSubmit: (edits: ReviewEdits) => void;
   onCancel: () => void;
+  disabled?: boolean;
 }) {
   const t = useTranslations();
   const labelId = useId();
@@ -58,7 +61,8 @@ export function ReviewEdit({
   const destination = folders.find(
     (folder) => `/${folder.path.join("/")}` === path,
   );
-  const ready = move ? Boolean(destination) : Boolean(words.trim());
+  const ready =
+    !disabled && (move ? Boolean(destination) : Boolean(words.trim()));
 
   useEffect(() => {
     if (!focusOnOpen) return;
@@ -141,7 +145,15 @@ export function ReviewEdit({
           }}
         />
       )}
-      <div className={css.actions}>
+      <ActionRow>
+        <Button
+          type="button"
+          size={phone ? "touch" : "lg"}
+          variant="secondary"
+          onClick={onCancel}
+        >
+          {t("web.knowledgeReview.reviewEdit.cancel")}
+        </Button>
         <Button
           type="submit"
           size={phone ? "touch" : "lg"}
@@ -152,15 +164,7 @@ export function ReviewEdit({
             ? t("web.knowledgeReview.reviewEdit.submitRule")
             : t("web.knowledgeReview.reviewEdit.submit")}
         </Button>
-        <Button
-          type="button"
-          size={phone ? "touch" : "lg"}
-          variant="ghost"
-          onClick={onCancel}
-        >
-          {t("web.knowledgeReview.reviewEdit.cancel")}
-        </Button>
-      </div>
+      </ActionRow>
     </form>
   );
 }

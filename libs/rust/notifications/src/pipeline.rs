@@ -52,6 +52,7 @@ const NOTIFICATIONS_HANDLER_CHANGES: &[&str] = &[
     "erasure-tombstones-and-purges",
     "export-ready-email",
     "goal-health-and-org-departure-updates",
+    "goal-health-recovery-notices-on-track",
     "knowledge-proposal-ended-on-removal",
     "knowledge-review-wait-and-redo",
     "named-agents-apart-from-tool-connections",
@@ -302,7 +303,9 @@ impl LogHandler for NotificationConsumer {
             let rows = NotificationRows::new(database.connection());
             let mut after = None;
             loop {
-                let accounts = rows.recovery_accounts(&event_ids, after).await?;
+                let accounts = rows
+                    .recovery_accounts(&event_ids, after, self.settings.emails.fan_out)
+                    .await?;
                 let Some(&last_account) = accounts.last() else {
                     break;
                 };
@@ -429,7 +432,9 @@ impl NotificationConsumer {
         let rows = NotificationRows::new(database.connection());
         let mut after = None;
         loop {
-            let accounts = rows.mention_accounts(comment, after).await?;
+            let accounts = rows
+                .mention_accounts(comment, after, self.settings.emails.fan_out)
+                .await?;
             let Some(&last_account) = accounts.last() else {
                 return Ok(());
             };
@@ -451,7 +456,9 @@ impl NotificationConsumer {
         let rows = NotificationRows::new(transaction);
         let mut after = None;
         loop {
-            let accounts = rows.mention_accounts(comment, after).await?;
+            let accounts = rows
+                .mention_accounts(comment, after, self.settings.emails.fan_out)
+                .await?;
             let Some(&last_account) = accounts.last() else {
                 return Ok(());
             };

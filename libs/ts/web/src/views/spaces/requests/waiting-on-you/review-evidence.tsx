@@ -59,6 +59,7 @@ import {
   folderPathLabel,
 } from "../../knowledge/library/model";
 import {
+  actInText,
   actText,
   ChangeToDecide,
   topLevelText,
@@ -68,13 +69,18 @@ import {
 } from "../../knowledge/review/change-to-decide";
 import { TakeBack } from "../../knowledge/review/review-change-actions";
 import { redoLine } from "../../knowledge/review/review-model";
+import { ActionRow } from "./action-row";
 import { declineKnowledge, emptyReason, ReasonForm } from "./decision-reason";
 
 import { keepTogether } from "../../space-words";
-import { markedRevision, textChange } from "./marked-difference";
+import {
+  foldedDifference,
+  markedRevision,
+  textChange,
+} from "./marked-difference";
 import { proposalReadKey } from "../read-first-keys";
+import type { useHeldRequest } from "../use-held";
 import { usePressHold } from "../use-press-hold";
-import decisionCss from "./decision-view.module.css";
 import css from "./review-evidence.module.css";
 
 type ReviewNavigation = { navigation: RouteNavigation; spaceId: string };
@@ -90,13 +96,34 @@ export type KnowledgeDeclineDrafts = {
     title: string,
   ) => void;
   clear: (id: string, hash: string) => void;
+  /** Sent words stay until recorded, so the form shows them again if they weren't. */
+  keeps?: boolean;
+  /** Sent words that may still be recorded can't be called unsent. */
+  pending?: (id: string) => boolean;
+};
+
+/** One request's decline reasons, by proposal, as a host keeps them past the detail. */
+export type DeclineReasons = {
+  entries: readonly {
+    proposalId: string;
+    title: string;
+    value: ReasonFieldValue;
+    /** Sent, with its send or retry still open. */
+    pending?: boolean;
+  }[];
+  set: (proposalId: string, value: ReasonFieldValue, title: string) => void;
+  clear: (proposalId: string) => void;
 };
 
 export type KnowledgeReviewActions = {
   approve: (id: string) => (() => void) | undefined;
   decline: (
     id: string,
-  ) => ((reason: string, fields?: DecisionDetails) => void) | undefined;
+  ) =>
+    | ((reason: string, fields?: DecisionDetails) => void)
+    | ((reason: string, fields?: DecisionDetails) => Promise<boolean>)
+    | undefined;
+  canBatchDecline?: (id: string) => boolean;
   /** Set where the reader may take the change back. */
   takeBack?: (id: string) => (() => Promise<GoalDecisionResult>) | undefined;
 };
@@ -780,14 +807,22 @@ function proposalFacts(
     around,
     sheet,
     topLevel,
-  }: { around?: { named?: boolean }; sheet: boolean; topLevel: string },
+    newRuleShown,
+  }: {
+    around?: { named?: boolean };
+    sheet: boolean;
+    topLevel: string;
+    newRuleShown?: boolean;
+  },
 ): ChangeFacts {
   const facts: ChangeFacts = {
     effects,
     removes: !entry,
     rule:
       entry?.rule && !before?.rule
-        ? "becomes"
+        ? newRuleShown
+          ? undefined
+          : "becomes"
         : before?.rule && !entry?.rule
           ? "stops"
           : around && rule_change && (!sheet || entry?.rule)
@@ -825,19 +860,23 @@ function proposalFacts(
 export function KnowledgeProposal({
   proposal,
   entries,
+  spaceName,
   phone,
   approve,
   decidable,
   decline,
   canDecline = false,
   takeBack,
-  suspended,
+  suspended: paused,
+  revised,
   declineDrafts,
   around,
   sheet,
   headingLevel = 3,
   ...context
 }: ReviewNavigation & {
+  /** Resolved space name shown in the sheet band's opening line. */
+  spaceName?: string;
   /** Set where the page already gives the space and the asker: its why, and whether it names this proposal. */
   around?: { why?: string; named?: boolean };
   /** Draws the evidence on a decision's own sheet, around what that page adds. */
@@ -854,11 +893,15 @@ export function KnowledgeProposal({
   canDecline?: boolean;
   takeBack?: ReturnType<NonNullable<KnowledgeReviewActions["takeBack"]>>;
   suspended?: boolean;
+  /** Set while a newer text waits for `show`; no `at` when the entry changed, not the proposer. */
+  revised?: { at?: string | null; show: () => void };
   declineDrafts?: KnowledgeDeclineDrafts;
 }) {
   const t = useTranslations();
   const format = useFormats();
-  const [declining, setDeclining] = useState(false);
+  const suspended = paused || Boolean(revised);
+  // A form that reopens on kept words must not take focus.
+  const [declining, setDeclining] = useState<false | "asked" | "kept">(false);
   const [localDraft, setLocalDraft] = useState<ReasonFieldValue>(emptyReason);
   const declineDraft =
     declineDrafts?.get(proposal.id, proposal.change.hash) ?? localDraft;
@@ -893,6 +936,13 @@ export function KnowledgeProposal({
     byHand && open && (outdated || proposal.leftToAdmin)
       ? false
       : Boolean(declines || canDecline);
+  if (
+    !declining &&
+    declines &&
+    declineDrafts?.keeps &&
+    declineDraft.text.trim()
+  )
+    setDeclining("kept");
   const line = !open
     ? undefined
     : proposal.unfit
@@ -913,12 +963,23 @@ export function KnowledgeProposal({
   const sub = around?.named ? headingLevel : headingLevel === 2 ? 3 : 4;
   const Sub = headingTags[sub];
   const section = { heading: sub === 4 ? "h4" : "h3" } as const;
-  const actionSize = phone ? "touch" : "sm";
   const tooLarge = Array.isArray(change.difference)
     ? undefined
     : change.difference.too_large;
   const rows = Array.isArray(change.difference) ? change.difference : [];
-  const { spacing, body } = textChange(rows);
+  const marked = textChange(rows);
+  const after = entry === null ? "" : entry.body;
+  const fullBody =
+    before &&
+    !tooLarge &&
+    change.text_changed &&
+    foldedDifference.test(rows.at(-1) ?? "") &&
+    proposal.previousBody !== undefined &&
+    typeof after === "string"
+      ? { before: proposal.previousBody, after }
+      : undefined;
+  const body = fullBody ?? marked.body;
+  const spacing = fullBody ? [] : marked.spacing;
   // The last row compares the text when it changed.
   const serverRows = (change.text_changed ? rows.slice(0, -1) : rows).filter(
     (row) =>
@@ -960,30 +1021,64 @@ export function KnowledgeProposal({
       />
     </span>
   );
+  const isNewRule = !before && Boolean(entry?.rule);
+  const kindLine =
+    sheet && spaceName
+      ? actInText(t, act, spaceName, { newRule: isNewRule })
+      : undefined;
   const facts = proposalFacts(proposal, {
     around,
     sheet: Boolean(sheet),
     topLevel: topLevelText(t),
+    newRuleShown: Boolean(kindLine && isNewRule),
   });
+  const isRule = Boolean(proposal.rule_change || entry?.rule);
+  const soleDecidable = !decidable || decidable === proposal.id;
   const revisedAt = proposal.revised_at;
   const revisedLabel =
     revisedAt &&
     t.rich("web.requestReview.evidence.revisedAt", {
       when: () => <RelativeTime dateTime={revisedAt} />,
     });
+  const revisedNotice = revised && (
+    <Notice
+      className={css.revised}
+      tone="warning"
+      role="status"
+      action={{
+        label: t("web.requestReview.evidence.showNewVersion"),
+        onClick: () => {
+          const heading = paneHeading();
+          revised.show();
+          requestAnimationFrame(() => heading?.focus());
+        },
+      }}
+    >
+      {revised.at
+        ? t.rich("web.requestReview.evidence.revisedSince", {
+            name: () => (
+              <bdi>
+                {proposer.kind === "lorebay" ? t("brand") : proposer.name}
+              </bdi>
+            ),
+            when: () =>
+              revised.at && (
+                <RelativeTime dateTime={revised.at} variant="sentence" />
+              ),
+          })
+        : t("web.requestReview.evidence.entryChanged")}
+    </Notice>
+  );
   const evidence = (
     <div className={sheet ? css.sheetBody : css.body}>
       <ChangeToDecide
-        sheet={
-          sheet && {
-            ...sheet,
-            heading: !around?.named && (
-              <Title className={css.title} dir="auto">
-                {proposal.title} {state}
-              </Title>
-            ),
-          }
+        kindLine={kindLine}
+        ruleText={isRule}
+        sheet={sheet}
+        attachments={
+          <Attached {...context} rows={serverRows} files={entry?.files ?? []} />
         }
+        end={<TextEnd textKey={readKey} />}
         context={
           !around ? (
             <>
@@ -1087,7 +1182,7 @@ export function KnowledgeProposal({
                       markdown={entry.body}
                       entries={entries}
                       headingLevel={sub}
-                      variant="compact"
+                      variant="review"
                     />
                   ) : (
                     <LargeText which="text" {...entry.body.too_large} />
@@ -1109,7 +1204,6 @@ export function KnowledgeProposal({
           </>
         }
       >
-        <Attached {...context} rows={serverRows} files={entry?.files ?? []} />
         {tooLarge && <LargeText which="difference" {...tooLarge} />}
         {showsNewText &&
           entry &&
@@ -1119,7 +1213,7 @@ export function KnowledgeProposal({
               entries={entries}
               headingLevel={sub}
               topDepth="first"
-              variant="compact"
+              variant="review"
             />
           ) : (
             <LargeText which="text" {...entry.body.too_large} />
@@ -1134,7 +1228,7 @@ export function KnowledgeProposal({
               markdown={proposal.previousBody}
               entries={entries}
               headingLevel={sub}
-              variant="compact"
+              variant="review"
             />
           </EvidenceSection>
         )}
@@ -1151,8 +1245,8 @@ export function KnowledgeProposal({
             headingLevel={sub === 2 ? 1 : sub === 3 ? 2 : 3}
           />
         )}
-        <TextEnd textKey={readKey} />
       </ChangeToDecide>
+      {revisedNotice}
       {declining && declines ? (
         <div inert={suspended}>
           <ReasonForm
@@ -1170,11 +1264,11 @@ export function KnowledgeProposal({
             size="compact"
             draft={{
               value: declineDraft,
-              focus: true,
+              focus: declining === "asked",
               onValueChange: setDeclineDraft,
             }}
             send={(reason, choice) => {
-              clearDeclineDraft();
+              if (!declineDrafts?.keeps) clearDeclineDraft();
               declines(reason, {
                 reasonChoice: choice.selectedId,
                 reasonText: choice.text,
@@ -1187,8 +1281,11 @@ export function KnowledgeProposal({
             }}
           />
         </div>
-      ) : !declines && declineDraft.text.trim() ? (
+      ) : !declines &&
+        declineDraft.text.trim() &&
+        !declineDrafts?.pending?.(proposal.id) ? (
         <UnsentWords
+          title={proposal.title}
           words={declineDraft.text}
           phone={phone}
           onDismiss={() => {
@@ -1198,15 +1295,12 @@ export function KnowledgeProposal({
         />
       ) : (
         (approve || declines || takeBack) && (
-          <div
-            className={decisionCss.actions}
-            data-stacked={phone || undefined}
-            data-sticky={around && around.named !== false ? true : undefined}
-          >
+          <ActionRow sticky={Boolean(around && around.named !== false)}>
             {approve && (
               <ReadFirstButton
                 textKey={readKey}
-                size={actionSize}
+                variant={soleDecidable ? "primary" : "secondary"}
+                data-dialog-submit=""
                 onClick={(event) => {
                   if (!isTextRead(readKey) || tooSoon(event.detail > 0)) return;
                   approve();
@@ -1219,7 +1313,7 @@ export function KnowledgeProposal({
             {takeBack && (
               <TakeBack
                 phone={phone}
-                size={actionSize}
+                size={phone ? "touch" : "md"}
                 disabled={suspended}
                 onTakeBack={takeBack}
               />
@@ -1227,10 +1321,10 @@ export function KnowledgeProposal({
             {declines && (
               <Button
                 ref={declineButton}
-                size={actionSize}
+                variant="secondary"
                 disabled={suspended}
                 onClick={(event) => {
-                  if (proposer.kind !== "lorebay") setDeclining(true);
+                  if (proposer.kind !== "lorebay") setDeclining("asked");
                   else if (!tooSoon(event.detail > 0)) declines("");
                 }}
               >
@@ -1241,12 +1335,12 @@ export function KnowledgeProposal({
                     })}
               </Button>
             )}
-          </div>
+          </ActionRow>
         )
       )}
     </div>
   );
-  if (around?.named || sheet)
+  if (around?.named)
     return (
       <div ref={root} className={css.proposal}>
         {evidence}
@@ -1687,8 +1781,10 @@ export function SelectedReview({
   request,
   navigation,
   phone,
+  spaceName,
   knowledge,
   knowledgeSuspended,
+  revised,
   declineDrafts,
   headShown,
   sheet,
@@ -1696,8 +1792,11 @@ export function SelectedReview({
   request: Request;
   navigation: RouteNavigation;
   phone: boolean;
+  /** Resolved space name shown in the sheet band's opening line. */
+  spaceName?: string;
   knowledge?: KnowledgeReviewActions;
   knowledgeSuspended?: boolean;
+  revised?: ReturnType<typeof useHeldRequest>["revised"];
   declineDrafts?: KnowledgeDeclineDrafts;
   /** The pane above already gives the request's space, asker, question and why. */
   headShown?: boolean;
@@ -1742,30 +1841,30 @@ export function SelectedReview({
         )
         .map(({ id }) => id)
         .join();
+      const single = review.proposals.length === 1;
       const proposals = review.proposals.map((proposal) => (
         <KnowledgeProposal
           key={`${proposal.id}:${proposal.change.hash}`}
           {...context}
+          spaceName={spaceName}
           phone={phone}
           proposal={proposal}
           entries={review.entries ?? request.knowledgeEntries}
-          around={
-            headShown
-              ? { why: request.why, named: review.proposals.length === 1 }
-              : undefined
-          }
+          around={headShown ? { why: request.why, named: single } : undefined}
+          sheet={sheet ? (single ? { why: sheet.why } : {}) : undefined}
           approve={knowledge?.approve(proposal.id)}
           decidable={decidable}
           decline={knowledge?.decline(proposal.id)}
           takeBack={knowledge?.takeBack?.(proposal.id)}
+          revised={revised?.(proposal)}
           suspended={knowledgeSuspended}
           declineDrafts={declineDrafts}
         />
       ));
       return (
         <>
-          {sheet?.why}
           {proposals}
+          {!single && sheet?.why}
         </>
       );
     }

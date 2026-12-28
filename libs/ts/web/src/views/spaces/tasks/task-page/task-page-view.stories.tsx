@@ -309,17 +309,33 @@ export const PhoneReviewSheet: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
+export const PhoneReviewSheetFailedCheck: Story = {
+  name: "Phone · the review sheet with a failed check",
+  args: { state: "review-sheet-failed", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+  async play({ canvasElement }) {
+    const sheet = within(
+      await within(canvasElement.ownerDocument.body).findByRole("dialog"),
+    );
+    const [first] = sheet.getAllByRole("button", {
+      name: /^(Failed|Claimed pass|Not checked)/u,
+    });
+    await expect(first).toHaveAccessibleName(/^Failed.*V-2/u);
+    await expect(sheet.getByText(/Deliverables \d/u)).toBeInTheDocument();
+    await expect(
+      sheet.getByRole("radio", { name: "Accept version 2" }),
+    ).not.toBeChecked();
+  },
+};
+
 export const ReviewSheetCheckSendsNoVerdict: Story = {
   name: "Review sheet · recording a check sends no verdict",
   args: { state: "review-sheet" },
   async play({ canvasElement }) {
     const page = within(canvasElement.ownerDocument.body);
-    const submit = await page.findByRole("button", {
-      name: /^(Looks good|Accept version \d+)$/u,
-    });
-    const popup = submit.closest<HTMLElement>("[role='dialog']");
-    if (!popup) throw new Error("The review sheet is not a dialog");
-    const sheet = within(popup);
+    const sheet = within(
+      await page.findByRole("dialog", { name: /^Review version/u }),
+    );
     await userEvent.click(sheet.getByRole("button", { name: /^Tested/u }));
     await userEvent.click(
       await sheet.findByRole("button", {
@@ -342,7 +358,12 @@ export const ReviewSheetCheckSendsNoVerdict: Story = {
         sheet.queryByRole("button", { name: "Record failure" }),
       ).not.toBeInTheDocument();
     });
-    await expect(submit).toBeVisible();
+    await expect(
+      sheet.getByText("Too much jargon for a dispatcher."),
+    ).toBeVisible();
+    await expect(
+      sheet.getByRole("radio", { name: /^(Looks good|Accept version \d+)$/u }),
+    ).toBeChecked();
   },
 };
 
@@ -3384,6 +3405,9 @@ export const SomeoneElseDecided: Story = {
     );
     await waitFor(async () => {
       await expect(
+        page.queryByRole("dialog", { name: /^Review version/u }),
+      ).not.toBeInTheDocument();
+      await expect(
         view.getByText(
           "Nothing new was recorded. R-77 was already returned by Miles Carter.",
         ),
@@ -3408,7 +3432,10 @@ export const SomeoneElseDecidedPhone: Story = {
     );
     await waitFor(async () => {
       await expect(
-        page.getByText(
+        page.queryByRole("dialog", { name: /^Review version/u }),
+      ).not.toBeInTheDocument();
+      await expect(
+        within(canvasElement).getByText(
           "Nothing new was recorded. R-77 was already returned by Miles Carter.",
         ),
       ).toBeVisible();
@@ -3728,7 +3755,8 @@ function playReviewFormsLoseAccess(phone: boolean): NonNullable<Story["play"]> {
       name: "What should change?",
     });
     await userEvent.type(changeBox, "Clarify the rollout check.");
-    await userEvent.click(sheet.getByRole("button", { name: /^Tested/u }));
+    if (!phone)
+      await userEvent.click(sheet.getByRole("button", { name: /^Tested/u }));
     await userEvent.click(
       await sheet.findByRole("button", { name: /Reads clearly/u }),
     );

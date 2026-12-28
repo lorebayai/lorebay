@@ -168,7 +168,13 @@ pub(super) async fn process_parked(
     let mut publication_pending = false;
     while !context.is_stopping() {
         let page = context
-            .step(replay_page(connection, &taken.consumer, after, pass))
+            .step(replay_page(
+                connection,
+                &taken.consumer,
+                after,
+                pass,
+                run.settings.events_batch,
+            ))
             .await?;
         if page.is_empty() {
             break;
@@ -180,7 +186,7 @@ pub(super) async fn process_parked(
             ))
             .await?;
         let events: HashMap<_, _> = events.into_iter().map(|event| (event.id, event)).collect();
-        let short = page.len() as u64 != REPLAY_PAGE;
+        let short = page.len() as u64 != run.settings.events_batch;
         for mut row in page {
             if context.is_stopping() {
                 return Ok(publication_pending);
@@ -206,13 +212,12 @@ pub(super) async fn process_parked(
     Ok(publication_pending)
 }
 
-const REPLAY_PAGE: u64 = 100;
-
 async fn replay_page(
     connection: &impl ConnectionTrait,
     consumer: &str,
     after: Option<Position>,
     pass: ParkedPass,
+    limit: u64,
 ) -> Result<Vec<Model>, EventError> {
     let pending = match pass {
         ParkedPass::Recover => publication_gap(),
@@ -225,7 +230,7 @@ async fn replay_page(
         .filter(pending)
         .order_by_asc(Column::Xid)
         .order_by_asc(Column::Seq)
-        .limit(REPLAY_PAGE);
+        .limit(limit);
     if let Some(after) = after {
         query = query.filter(
             Condition::any().add(Column::Xid.gt(after.xid)).add(

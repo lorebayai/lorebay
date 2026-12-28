@@ -92,9 +92,14 @@ async fn assert_claimed_slug(
     assert_eq!(harness.personal_tenant(slug).await?.id, tenant);
     let transaction = harness.state.database.connection().begin().await?;
     assert!(
-        !tenant_slug_availability(&transaction, &TenantSlug::try_from(slug.to_owned())?, kind)
-            .await?
-            .available
+        !tenant_slug_availability(
+            &transaction,
+            &TenantSlug::try_from(slug.to_owned())?,
+            kind,
+            lorebay_core::Settings::default().new_name_tries
+        )
+        .await?
+        .available
     );
     transaction.commit().await?;
     Ok(())
@@ -247,7 +252,13 @@ async fn change_profile_frees_only_a_username_the_person_never_chose() -> Result
         let suggested = TenantSlug::try_from("person".to_owned())?;
         until(LONG_WAIT, async || {
             let tx = harness.state.database.connection().begin().await?;
-            let free = tenant_slug_availability(&tx, &suggested, TenantKind::Personal).await?;
+            let free = tenant_slug_availability(
+                &tx,
+                &suggested,
+                TenantKind::Personal,
+                lorebay_core::Settings::default().new_name_tries,
+            )
+            .await?;
             tx.commit().await?;
             Ok(free.available.then_some(()))
         })

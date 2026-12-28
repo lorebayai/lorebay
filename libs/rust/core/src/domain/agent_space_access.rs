@@ -9,10 +9,10 @@ use super::person_request_withdraw::JOIN_WITHDRAWN_CAUSE;
 use super::request_arrivals_format::withdrawal_reason;
 use crate::caller_policy::target_space_row;
 use crate::domain::stored::require_stored_id;
-use crate::entity::{member, space, space_agent_approval};
+use crate::entity::{agent_org_join, member, space, space_agent_approval};
 use crate::repository::{
-    AgentApprovalRepository, MemberRepository, PersonRepository, PersonRequestRepository,
-    SpaceRepository,
+    AgentApprovalRepository, AgentOrgJoinRepository, MemberRepository, PersonRepository,
+    PersonRequestRepository, SpaceRepository,
 };
 use crate::{
     CallContext, CallOperation, CallTarget, Caller, CallerError, LibraryState, Refusal,
@@ -27,7 +27,13 @@ pub async fn is_admitted_agent(
     agent_id: uuid::Uuid,
 ) -> anyhow::Result<bool> {
     let memberships = agent_memberships_in_tenant(transaction, tenant_id, agent_id).await?;
-    Ok(memberships.iter().any(|row| row.admitted_at.is_some()))
+    let org = AgentOrgJoinRepository::builder()
+        .connection(transaction)
+        .build()
+        .for_agents(require_stored_id(tenant_id)?, &[agent_id])
+        .await?;
+    Ok(memberships.iter().any(|row| row.admitted_at.is_some())
+        || org.iter().any(|row| row.state == "admitted"))
 }
 
 /// Whether the sponsor's agent is in a space, as its rename prompt requires.
@@ -136,6 +142,7 @@ pub(crate) fn no_space_exempt(operation: CallOperation) -> bool {
             WriteOperation::BindAgentSession
                 | WriteOperation::RecordSpaceContextDelivery
                 | WriteOperation::WithdrawRequest
+                | WriteOperation::JoinOrg
                 | WriteOperation::JoinSpace
                 | WriteOperation::CreateSpace
         ) | CallOperation::Read(
@@ -193,7 +200,7 @@ pub(crate) async fn check_agent_in_space(
     }
     if !matches!(
         call.operation,
-        CallOperation::Write(WriteOperation::JoinSpace)
+        CallOperation::Write(WriteOperation::JoinSpace | WriteOperation::JoinOrg)
             | CallOperation::Read("resolve_caller_namespace")
     ) {
         let target = call
@@ -205,7 +212,7 @@ pub(crate) async fn check_agent_in_space(
     }
     if !matches!(
         call.operation,
-        CallOperation::Write(WriteOperation::JoinSpace)
+        CallOperation::Write(WriteOperation::JoinSpace | WriteOperation::JoinOrg)
             | CallOperation::Read("resolve_caller_namespace")
     ) && let Some(error) = Box::pin(ended_host_join((transaction, &state.settings().catalogs), call.caller)).await?
         // The agent may repeat the withdrawal that ended its join.
@@ -216,6 +223,15 @@ pub(crate) async fn check_agent_in_space(
                 CallOperation::Write(WriteOperation::WithdrawRequest)
             )
         )
+    {
+        return Ok(Err(membership_refusal(&error)));
+    }
+    if !matches!(
+        call.operation,
+        CallOperation::Write(
+            WriteOperation::JoinSpace | WriteOperation::JoinOrg | WriteOperation::WithdrawRequest
+        ) | CallOperation::Read("resolve_caller_namespace")
+    ) && let Some(error) = pending_org_join(state, transaction, call.caller).await?
     {
         return Ok(Err(membership_refusal(&error)));
     }
@@ -272,7 +288,17 @@ pub(super) async fn ended_host_join(
     {
         return Ok(None);
     }
-    let Some(approval) = latest_host_ending(transaction, &memberships).await? else {
+    let latest = latest_host_ending(transaction, &memberships).await?;
+    if let Some(org) = super::agent_org_join::org_join_for_caller(transaction, caller)
+        .await?
+        .filter(|row| row.state == "declined")
+        && latest
+            .as_ref()
+            .is_none_or(|approval| approval.decided_at.is_none_or(|at| org.updated_at > at))
+    {
+        return ended_org_join(transaction, caller, catalogs, org).await;
+    }
+    let Some(approval) = latest else {
         return Ok(None);
     };
     let Some(space) = first_joined_space(transaction, &approval).await? else {
@@ -486,7 +512,12 @@ async fn space_words_input(
                 .unwrap_or_default(),
         )
         .sponsor(sponsor.name)
-        .awaiting_first_space(memberships.is_empty())
+        .awaiting_first_space(
+            !memberships.iter().any(|row| row.admitted_at.is_some())
+                && super::agent_org_join::org_join_for_caller(transaction, caller)
+                    .await?
+                    .is_some_and(|row| row.state == "admitted"),
+        )
         .sponsor_can_create_spaces(state.sponsor_can_create_spaces(transaction, caller).await?)
         .build())
 }
@@ -500,6 +531,9 @@ pub async fn require_agent_space(
     state
         .run_server_read(async |handle| {
             let transaction = handle.transaction();
+            if let Some(error) = pending_org_join(state, transaction, caller).await? {
+                return Ok(Err(membership_refusal(&error)));
+            }
             let answer = require_named_agent_space(state, transaction, caller, target).await?;
             if matches!(answer, Err(CallerError::AgentNoSpace(_)))
                 && let Some(error) = Box::pin(ended_host_join(
@@ -513,4 +547,73 @@ pub async fn require_agent_space(
             Ok(answer)
         })
         .await
+}
+
+async fn pending_org_join(
+    state: &LibraryState,
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+) -> anyhow::Result<Option<SpaceAccessError>> {
+    let Some(row) = super::agent_org_join::org_join_for_caller(transaction, caller)
+        .await?
+        .filter(|row| row.state == "pending")
+    else {
+        return Ok(None);
+    };
+    if agent_memberships(transaction, caller)
+        .await?
+        .iter()
+        .any(|row| row.state == "active")
+    {
+        return Ok(None);
+    }
+    let agent = caller
+        .agent
+        .as_ref()
+        .map(|agent| agent.name.as_str())
+        .unwrap_or_default();
+    let detail = super::agent_org_join::org_waiting_line(
+        transaction,
+        &state.settings().catalogs,
+        &row,
+        agent,
+    )
+    .await?;
+    Ok(Some(SpaceAccessError::AgentJoinWaiting { detail }))
+}
+
+async fn ended_org_join(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    catalogs: &lorebay_messages::Catalogs,
+    row: agent_org_join::Model,
+) -> anyhow::Result<Option<SpaceAccessError>> {
+    let namespace = crate::tenants_by_id(transaction, from_ref(&caller.tenant_id))
+        .await?
+        .remove(&caller.tenant_id)
+        .ok_or_else(|| anyhow::anyhow!("Missing org join namespace"))?;
+    let agent = caller
+        .agent
+        .as_ref()
+        .map(|agent| agent.name.clone())
+        .unwrap_or_default();
+    let request = PersonRequestRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_ids(&row.request_id.into_iter().collect::<Vec<_>>())
+        .await?
+        .pop();
+    let error = if let Some(request) = request.filter(|request| request.status == "withdrawn") {
+        SpaceAccessError::AgentJoinWithdrawn {
+            agent,
+            space: namespace.name,
+            reason: withdrawal_reason(&request, catalogs),
+        }
+    } else {
+        SpaceAccessError::AgentDeclined {
+            agent,
+            space: namespace.name,
+        }
+    };
+    Ok(Some(error))
 }

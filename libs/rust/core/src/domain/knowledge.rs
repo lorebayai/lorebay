@@ -894,13 +894,13 @@ pub(super) async fn ensure_path_available(
 }
 
 pub(super) async fn insert_entry(
-    transaction: &DatabaseTransaction,
+    (transaction, tries): (&DatabaseTransaction, usize),
     (tenant_id, space_id): (Uuid, &str),
     path: &str,
     (display_name, derived_display_name): (Option<String>, Option<String>),
     latest_version: Option<i64>,
 ) -> Result<entry::Model, KnowledgeError> {
-    let link_token = reserve_link_token(transaction, LinkKind::Knowledge).await?;
+    let link_token = reserve_link_token(transaction, LinkKind::Knowledge, tries).await?;
     let number = SpaceRepository::builder()
         .connection(transaction)
         .build()
@@ -1101,6 +1101,9 @@ async fn create_direct_entry(
     input: NewKnowledgeEntry,
 ) -> Result<KnowledgeEntryWrite, KnowledgeError> {
     let mut sanitizer = TextSanitizer::new();
+    let mut path = input.path;
+    sanitizer.clean(&mut path, "the entry's path");
+    let input = NewKnowledgeEntry { path, ..input };
     let location = input.path.clone();
     let input = clean_new_entry(
         input,
@@ -1115,7 +1118,10 @@ async fn create_direct_entry(
         Some(&input.content),
     );
     let entry = insert_entry(
-        write.transaction(),
+        (
+            write.transaction(),
+            write.state().settings().core.short_link_tries,
+        ),
         (require_stored_id(&caller.tenant_id)?, space_id),
         &input.path,
         (input.display_name, derived),
@@ -1820,6 +1826,7 @@ pub(super) fn clean_new_entry(
     location: &str,
     texts: &TextSettings,
 ) -> Result<NewKnowledgeEntry, KnowledgeInputError> {
+    sanitizer.clean(&mut input.path, location);
     sanitizer.clean_optional(&mut input.display_name, location);
     sanitizer.clean(&mut input.summary, location);
     sanitizer.clean(&mut input.content, location);
@@ -1840,6 +1847,7 @@ pub(super) fn clean_changes(
     location: &str,
     measure: Option<(Option<&EntrySnapshot>, &TextSettings)>,
 ) -> Result<KnowledgeChanges, KnowledgeInputError> {
+    sanitizer.clean_optional(&mut changes.path, location);
     if let DisplayNameChange::Set(name) = &mut changes.display_name {
         sanitizer.clean(name, location);
     }

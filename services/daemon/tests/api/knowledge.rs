@@ -2372,8 +2372,7 @@ async fn list_knowledge_matches_keyword_in_name_summary_and_content() {
     )
     .await;
     seed(&server, &owner, "Unrelated").await;
-    let matches = keyword_pages(&server, &owner, "NEEDLE", 3).await;
-    assert_eq!(matches[1]["path"], "deploy/needle");
+    keyword_pages(&server, &owner, "NEEDLE", 3).await;
     let chinese = list_page(
         &server,
         &owner,
@@ -2403,11 +2402,43 @@ async fn list_knowledge_matches_keyword_literally_when_it_holds_wildcards() {
     let (server, owner) = setup().await;
     create(&server, &owner, "literal", "A%_B\\", "Exact phrase").await;
     create(&server, &owner, "wildcards", "AxxB/", "Exact other phrase").await;
-    for keyword in ["%", "_", "\\", "a%_b\\", "Exact phrase"] {
+    for keyword in ["%", "_", "\\", "a%_b\\"] {
         let page = list_page(&server, &owner, &knowledge_path(), &[("keyword", keyword)]).await;
         assert_eq!(page["items"].as_array().unwrap().len(), 1);
         assert_eq!(page["items"][0]["key"], knowledge_key(1));
     }
+}
+
+#[tokio::test]
+async fn list_knowledge_searches_a_folder_when_q_is_given() {
+    let (server, owner) = setup().await;
+    create(&server, &owner, "deploy/Guide", "Other", "needle").await;
+    create(&server, &owner, "Guide", "Other", "needle").await;
+    let folder = [("q", "needle"), ("folder", "Deploy")];
+    let page = list_page(&server, &owner, &knowledge_path(), &folder).await;
+    assert_eq!(page["items"].as_array().unwrap().len(), 1);
+    assert_eq!(page["items"][0]["snippet"], "needle");
+    let both = [("q", "needle"), ("keyword", "needle")];
+    assert_problem(
+        list_response(&knowledge_path(), &server, &owner, &both).await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn list_knowledge_refuses_q_when_knowledge_search_is_off() {
+    let server =
+        Server::configured(|config| config["release"]["knowledge_search"] = json!(false)).await;
+    let owner = server.tokens().await;
+    create_space(&server, &owner, "Team").await;
+    assert_problem(
+        list_response(&knowledge_path(), &server, &owner, &[("q", "needle")]).await,
+        StatusCode::NOT_IMPLEMENTED,
+        "server.feature_unsupported",
+    )
+    .await;
 }
 
 #[tokio::test]

@@ -42,6 +42,7 @@ use crate::{
 pub(super) enum PursuerAction {
     Plan,
     Rounds,
+    Updates,
 }
 
 impl PursuerAction {
@@ -49,6 +50,7 @@ impl PursuerAction {
         match self {
             Self::Plan => "plan",
             Self::Rounds => "rounds",
+            Self::Updates => "updates",
         }
     }
 }
@@ -254,7 +256,7 @@ fn clean_read_back(
     Ok(Some(text))
 }
 
-fn clean_headline(
+pub(super) fn clean_headline(
     mut headline: String,
     sanitizer: &mut TextSanitizer,
     limit: usize,
@@ -346,7 +348,7 @@ fn clean_found(
     Ok(cleaned)
 }
 
-fn clean_round_text(
+pub(super) fn clean_round_text(
     mut value: String,
     field: String,
     sanitizer: &mut TextSanitizer,
@@ -367,7 +369,7 @@ fn clean_round_text(
     Ok(value)
 }
 
-fn clean_optional_round_text(
+pub(super) fn clean_optional_round_text(
     value: Option<String>,
     field: String,
     sanitizer: &mut TextSanitizer,

@@ -165,6 +165,10 @@ pub const AGENT_DECLINED: EventKind = EventKind {
     name: "agent.declined",
     version: 1,
 };
+pub const AGENT_JOINED: EventKind = EventKind {
+    name: "agent.joined",
+    version: 1,
+};
 /// One required OK for an agent join.
 pub const AGENT_OK_GIVEN: EventKind = EventKind {
     name: "agent.ok_given",
@@ -257,6 +261,11 @@ pub const FILE_BYTES_FREED: EventKind = EventKind {
 /// `RemoveFile`: a person removed a check file version.
 pub const FILE_REMOVED: EventKind = EventKind {
     name: "file.removed",
+    version: 1,
+};
+/// A space lead copied a stored version of a Done task's file.
+pub const FILE_RESTORED: EventKind = EventKind {
+    name: "file.restored",
     version: 1,
 };
 /// `CompleteAgentFile`: a file committed.
@@ -550,6 +559,8 @@ const CORE_KINDS: &[EventKind] = &[
     FINDING_ADDED,
     ROUND_ADDED,
     SPEND_REPORT_ADDED,
+    GOAL_UPDATE_ADDED,
+    GOAL_UPDATE_MISSED,
     PLAN_REVISED,
     GOAL_VERIFIER_JOINED,
     GOAL_SET,
@@ -562,6 +573,7 @@ const CORE_KINDS: &[EventKind] = &[
     KNOWLEDGE_REVIEW_DATE_SET,
     KNOWLEDGE_TAKEN_BACK,
     AGENT_DECLINED,
+    AGENT_JOINED,
     AGENT_OK_GIVEN,
     AGENT_RENAMED,
     MEMBER_JOINED,
@@ -577,6 +589,7 @@ const CORE_KINDS: &[EventKind] = &[
     FILE_BYTES_FREED,
     FILE_LINKED,
     FILE_REMOVED,
+    FILE_RESTORED,
     FILE_STORE_ENDED,
     FILE_VERSION_PREVIEW_CHANGED,
     FILE_UPLOADED,
@@ -680,6 +693,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::NotYetGoal => "NotYetGoal",
         WriteOperation::AddFinding => "AddFinding",
         WriteOperation::AddRound => "AddRound",
+        WriteOperation::AddGoalUpdate => "AddGoalUpdate",
         WriteOperation::AddSpendReport => "AddSpendReport",
         WriteOperation::RevisePlan => "RevisePlan",
         WriteOperation::JoinGoal => "JoinGoal",
@@ -723,6 +737,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::ClaimTask => "ClaimTask",
         WriteOperation::CompleteAgentFile => "CompleteAgentFile",
         WriteOperation::RemoveFile => "RemoveFile",
+        WriteOperation::RestoreFile => "RestoreFile",
         WriteOperation::CreateAccount => "CreateAccount",
         WriteOperation::AddRun => "AddRun",
         WriteOperation::CreateAgentSignIn => "CreateAgentSignIn",
@@ -765,6 +780,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::RemoveComment => "RemoveComment",
         WriteOperation::EndAbandonedStores => "EndAbandonedStores",
         WriteOperation::FinishTask => "FinishTask",
+        WriteOperation::JoinOrg => "JoinOrg",
         WriteOperation::JoinSpace => "JoinSpace",
         WriteOperation::JoinSpaceAsOwner => "JoinSpaceAsOwner",
         WriteOperation::LeaveSpace => "LeaveSpace",
@@ -839,6 +855,7 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::NotYetGoal => Some(GOAL_NOT_YET),
         WriteOperation::AddFinding => Some(FINDING_ADDED),
         WriteOperation::AddRound => Some(ROUND_ADDED),
+        WriteOperation::AddGoalUpdate => Some(GOAL_UPDATE_ADDED),
         WriteOperation::AddSpendReport => Some(SPEND_REPORT_ADDED),
         WriteOperation::RevisePlan => Some(PLAN_REVISED),
         WriteOperation::JoinGoal => Some(GOAL_VERIFIER_JOINED),
@@ -876,6 +893,7 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::ClaimTask => Some(TASK_CLAIMED),
         WriteOperation::CompleteAgentFile => Some(FILE_UPLOADED),
         WriteOperation::RemoveFile => Some(FILE_REMOVED),
+        WriteOperation::RestoreFile => Some(FILE_RESTORED),
         WriteOperation::CreateAccount => Some(ACCOUNT_CREATED),
         WriteOperation::AddRun => None,
         WriteOperation::CreateAgentSignIn => None,
@@ -915,6 +933,7 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::RemoveComment => Some(COMMENT_REMOVED),
         WriteOperation::EndAbandonedStores => Some(FILE_STORE_ENDED),
         WriteOperation::FinishTask => Some(TASK_FINISHED),
+        WriteOperation::JoinOrg => None,
         WriteOperation::JoinSpace => None,
         WriteOperation::JoinSpaceAsOwner => None,
         WriteOperation::LeaveSpace => Some(MEMBER_LEFT),
@@ -1095,6 +1114,7 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::NotYetGoal
         | WriteOperation::AddFinding
         | WriteOperation::AddRound
+        | WriteOperation::AddGoalUpdate
         | WriteOperation::AddSpendReport
         | WriteOperation::RevisePlan
         | WriteOperation::JoinGoal
@@ -1141,6 +1161,7 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::ClaimTask
         | WriteOperation::CompleteAgentFile
         | WriteOperation::RemoveFile
+        | WriteOperation::RestoreFile
         | WriteOperation::CreateAccount
         | WriteOperation::AddRun
         | WriteOperation::CreateAgentSignIn
@@ -1185,6 +1206,7 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::DeleteReadyExports
         | WriteOperation::RevokeExports
         | WriteOperation::FinishTask
+        | WriteOperation::JoinOrg
         | WriteOperation::JoinSpace
         | WriteOperation::JoinSpaceAsOwner
         | WriteOperation::LeaveSpace
@@ -1297,6 +1319,7 @@ async fn complete(
         COMMENT_ADDED
         | COMMENT_EDITED
         | EXPORT_READY
+        | FILE_RESTORED
         | GOAL_HEALTH_CHANGED
         | KNOWLEDGE_APPROVED
         | KNOWLEDGE_DECLINED
@@ -1305,8 +1328,7 @@ async fn complete(
         FILE_VERSION_DELETED => mark_owner_authorized(transaction, record, event).await,
         SPACE_ARCHIVED => space_archive_moment(transaction, event).await,
         AGENT_DECLINED | AGENT_OK_GIVEN | AGENT_REMOVED => {
-            agent_removal_moment(members, record.operation, kind, event);
-            Ok(())
+            agent_removal_moment(members, record.operation, kind, event)
         }
         MEMBER_ADDED | MEMBER_REMOVED => {
             member_moment(event, record.operation);
@@ -1362,8 +1384,11 @@ fn agent_removal_moment(
     operation: WriteOperation,
     kind: EventKind,
     event: &mut Event,
-) {
+) -> Result<()> {
     let declined = kind == AGENT_DECLINED;
+    if declined && event.refs.space_id.is_none() {
+        return take_recipients(event);
+    }
     let ok_admitted = kind == AGENT_OK_GIVEN
         && event.metadata.get("member_state").and_then(Value::as_str) == Some("active");
     let direct = operation == WriteOperation::RemoveAgent
@@ -1375,6 +1400,7 @@ fn agent_removal_moment(
     {
         event.recipients = vec![account];
     }
+    Ok(())
 }
 
 async fn reach_join_moment(transaction: &DatabaseTransaction, event: &mut Event) -> Result<()> {
@@ -2033,3 +2059,14 @@ fn cancellation_recipients(event: &Event, recipients: &[Uuid]) -> Vec<Uuid> {
         .filter(|person| *person != actor.person_id)
         .collect()
 }
+
+/// A pursuing agent posted a periodic goal update.
+pub const GOAL_UPDATE_ADDED: EventKind = EventKind {
+    name: "goal_update.added",
+    version: 1,
+};
+/// A pursued update period passed its grace time without an update.
+pub const GOAL_UPDATE_MISSED: EventKind = EventKind {
+    name: "goal.update_missed",
+    version: 1,
+};

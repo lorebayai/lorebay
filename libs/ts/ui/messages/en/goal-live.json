@@ -38,6 +38,7 @@
     "viewHistory": "View history",
     "statusPlanned": "Planned",
     "statusWorking": "Working",
+    "statusQuiet": "Quiet",
     "statusWaiting": "Waiting on a person",
     "statusToReview": "To review",
     "statusDone": "Done",

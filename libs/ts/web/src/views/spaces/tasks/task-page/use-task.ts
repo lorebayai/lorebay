@@ -215,6 +215,12 @@ export interface TaskPageViewProps extends SceneNavigation {
   taskId: string;
   taskKey: string;
   result?: BoundTaskResult;
+  /** The selected result version, for a sheet that covers it. */
+  resultParts?: {
+    headline?: string | null;
+    deliverables: readonly unknown[];
+    decisions: readonly unknown[];
+  };
   liveResult?: LiveTaskResultBinding;
   duplicateTaskKeys?: ReadonlySet<string>;
   layout: "page" | "panel" | "sheet";
@@ -1286,10 +1292,11 @@ export function useTask(
           setMode("ask");
           return;
         }
-        if (
-          answer.conflict === "already_decided" ||
-          answer.conflict === "version_changed"
-        ) {
+        if (answer.conflict === "already_decided") {
+          closeReview();
+          return;
+        }
+        if (answer.conflict === "version_changed") {
           setMode("ask");
           setReviewConflict(answer.error);
           setDecisionErrorState({
@@ -1717,6 +1724,7 @@ export function useTask(
         ? (base.headline ?? null)
         : null,
     reviewer: props.reviewer ?? null,
+    resultParts: props.resultParts,
     askForReview: (name: string) => {
       if (!canRequestReview || !props.reviewers.includes(name)) return;
       setMode("ask");

@@ -2,6 +2,8 @@
 
 import { useFormats } from "@lorebay/ui/format";
 import { DiffView } from "@lorebay/ui/diff-view";
+import { FactMeter, type Fact } from "@lorebay/ui/fact-list";
+import { LtrValue } from "@lorebay/ui/ltr-value";
 import { TextEnd } from "@lorebay/ui/read-first";
 import {
   MarkdownView,
@@ -29,7 +31,12 @@ import {
   type ReviewChange as Change,
   type ReviewProposal as Proposal,
 } from "./review-model";
-import { ChangeToDecide, type ChangeFacts } from "./change-to-decide";
+import {
+  ChangeToDecide,
+  ruleRowLabels,
+  type ChangeFacts,
+} from "./change-to-decide";
+import type { ruleImpact } from "./rule-confirmation";
 import css from "./focused-review.module.css";
 
 export type DiffLayout = "inline" | "side-by-side";
@@ -54,7 +61,8 @@ function ResultPreview({
   const t = useTranslations();
   const format = useFormats();
   const approved = previewApprovals(proposal, decisions, drafts, selected.id);
-  const root = context.preview(proposal, approved);
+  // The selected change's base already holds what was approved before it.
+  const root = context.preview({ ...proposal, changes: [selected] }, approved);
   const entries = entriesIn(root);
   const location = entryAddress(root, selected.entryId);
   const folder =
@@ -98,7 +106,7 @@ function ResultPreview({
               markdown={entry.body}
               entries={links}
               headingLevel={4}
-              variant="compact"
+              variant="review"
             />
           </>
         ) : (
@@ -124,6 +132,9 @@ export function ChangeEvidence({
   onViewed,
   textKey,
   context,
+  kindLine,
+  impact,
+  pending = false,
   why,
   tools,
   detailsOpen,
@@ -139,6 +150,11 @@ export function ChangeEvidence({
   links: Readonly<Record<string, MarkdownEntryLink>>;
   onViewed: (id: string, revision: string) => void;
   textKey?: string;
+  /** What the change does and where, drawn at the top of the sheet band. */
+  kindLine?: ReactNode;
+  /** Computed Rules limit impact, shown as a row when present on a pending Rule change. */
+  impact?: ReturnType<typeof ruleImpact>;
+  pending?: boolean;
   why?: string;
   /** Controls that stand right above the text. */
   tools?: ReactNode;
@@ -193,6 +209,8 @@ export function ChangeEvidence({
 
   const rule = isRuleChange(change, context);
   const isNew = change.kind === "new";
+  const isNewRule = isNew && rule;
+  const stopsOrRemoves = change.rule === false || change.kind === "remove";
   const edited =
     edits?.destinationPath &&
     folderLabel(context.folders, edits.destinationPath);
@@ -210,9 +228,10 @@ export function ChangeEvidence({
     summary: isNew ? undefined : summaryRevision(change),
     rule:
       (change.rule ?? change.kind === "rule") && !change.ruleBefore
-        ? "becomes"
-        : change.ruleBefore &&
-            (change.rule === false || change.kind === "remove")
+        ? isNewRule && kindLine
+          ? undefined
+          : "becomes"
+        : change.ruleBefore && stopsOrRemoves
           ? "stops"
           : markRule && change.ruleBefore
             ? "changes"
@@ -220,15 +239,66 @@ export function ChangeEvidence({
     effects: change.effects,
     removes: change.kind === "remove",
   };
+  const labels = ruleRowLabels(t);
+  const showFutureRuleRows =
+    rule && pending && !change.stale && !change.withdrawn;
+  const rows: Fact[] = showFutureRuleRows
+    ? [
+        ...(!stopsOrRemoves
+          ? [
+              {
+                id: "who-reads",
+                label: labels.whoReads,
+                value: labels.everyAgent,
+              },
+            ]
+          : []),
+        ...(impact
+          ? [
+              {
+                id: "rules-limit",
+                label: labels.rulesLimit,
+                value: (
+                  <span className={css.ruleLimitValue}>
+                    <LtrValue>
+                      {labels.limitChange(
+                        impact.beforeLabel,
+                        impact.afterLabel,
+                      )}
+                    </LtrValue>
+                  </span>
+                ),
+                figure: <FactMeter share={Math.min(1, impact.share)} />,
+              },
+            ]
+          : []),
+      ]
+    : [];
+  const underRows =
+    showFutureRuleRows && impact?.restriction ? (
+      <p className={css.outcome} role="status">
+        {impact.restriction}
+      </p>
+    ) : undefined;
 
   return (
     <div className={css.evidence}>
       <span ref={start} className={css.sentinel} aria-hidden="true" />
       <ChangeToDecide
+        kindLine={kindLine}
+        ruleText={rule}
         summary={isNew ? change.summary : undefined}
         why={why}
         facts={facts}
+        sheet={{ rows, underRows }}
         detailsOpen={detailsOpen}
+        end={
+          <>
+            {/* In flow after the text, so it is seen only once the text's end was. */}
+            <div ref={end} className={css.textEnd} aria-hidden="true" />
+            {textKey && <TextEnd textKey={textKey} />}
+          </>
+        }
         details={
           <>
             {(change.key || change.path) && (
@@ -273,7 +343,7 @@ export function ChangeEvidence({
             entries={links}
             headingLevel={titleLevel === 2 ? 3 : 4}
             topDepth="first"
-            variant="compact"
+            variant="review"
           />
         ) : (
           !change.textUnchanged &&
@@ -293,9 +363,6 @@ export function ChangeEvidence({
             />
           )
         )}
-        {/* In flow after the text, so it is seen only once the text's end was. */}
-        <div ref={end} className={css.textEnd} aria-hidden="true" />
-        {textKey && <TextEnd textKey={textKey} />}
       </ChangeToDecide>
     </div>
   );

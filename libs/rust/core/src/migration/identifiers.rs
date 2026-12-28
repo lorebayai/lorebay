@@ -113,6 +113,8 @@ pub(super) enum SpaceAgentFileVersion {
     Received,
     RefusedAt,
     RemovedBy,
+    RestoredAgentId,
+    RestoredFrom,
     Role,
     Scanned,
     Size,
@@ -1305,4 +1307,53 @@ pub(super) enum SpaceGoalSpendReport {
     TenantId,
     Unit,
     UnitKey,
+}
+
+#[derive(DeriveIden)]
+pub(super) enum SpaceGoalPeriod {
+    CreatedAt,
+    DueAt,
+    DueDay,
+    EndedAt,
+    GoalId,
+    Health,
+    HealthReason,
+    Id,
+    MissingAt,
+    Number,
+    Outcome,
+    StartsAt,
+    Table,
+    TenantId,
+    Zone,
+}
+#[derive(DeriveIden)]
+pub(super) enum SpaceGoalUpdate {
+    AgentId,
+    Answer,
+    CreatedAt,
+    Done,
+    GoalId,
+    Headline,
+    Health,
+    Id,
+    Next,
+    PeriodId,
+    Plan,
+    PursuitId,
+    Remaining,
+    SpaceId,
+    SpendReportId,
+    SponsorPersonId,
+    StoppedReason,
+    Table,
+    TenantId,
+    Verified,
+}
+#[derive(DeriveIden)]
+pub(super) enum SpaceGoalUpdateResult {
+    Table,
+    TaskId,
+    UpdateId,
+    Version,
 }

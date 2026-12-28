@@ -1,7 +1,7 @@
 {
   "number": 15,
   "name": "Worktrees, specific folder override, and lost connection",
-  "harnesses": ["claude", "codex"],
+  "harnesses": ["claude", "codex", "antigravity"],
   "roles": {
     "primary": "Selected harness acting for the owner"
   },
@@ -63,7 +63,8 @@
     {
       "folder_setup": {
         "folder": "{wt-b/sub}",
-        "space": "{sub_space}"
+        "space": "{sub_space}",
+        "space_id": "{sub_space_id}"
       },
       "workdir": "{wt-b/sub}",
       "new_session": true,

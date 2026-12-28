@@ -204,6 +204,18 @@ export const RequestOnItsOwnPagePhone: Story = {
 export const ApprovalWithoutTaskPhone: Story = {
   ...story("approval-no-task", true),
   name: "Approval without a task on a phone",
+  play: async ({ canvasElement }) => {
+    const sheet = within(
+      await within(canvasElement.ownerDocument.body).findByRole("dialog"),
+    );
+    await expect(sheet.queryByRole("button", { name: /^Approve/ })).toBeNull();
+    await expect(
+      sheet.getByRole("link", { name: "Open request" }),
+    ).toHaveAttribute(
+      "href",
+      expect.stringMatching(/\?request=.*launch-note-lead$/),
+    );
+  },
 };
 export const WaitingOnAnotherPerson: Story = {
   ...story("waiting-on-another"),

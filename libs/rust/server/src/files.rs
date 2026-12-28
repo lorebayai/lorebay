@@ -45,6 +45,8 @@ pub struct FilesAdvanced {
     pub prepared_text: Option<DurationText>,
     /// The most text of a file an agent reads, `64KB` to `16MB`; `1MB` by default.
     pub scanned_text: Option<SizeText>,
+    /// The largest version compared as text, `64KB` to `16MB`; `1MB` by default.
+    pub largest_comparison: Option<SizeText>,
     pub scanned_pdf: ScannedPdfConfig,
     /// How long one preview may take, `10s` to `50s`; `50s` by default.
     pub preview_time: Option<DurationText>,
@@ -110,6 +112,7 @@ impl Files {
             .unfinished_upload(advanced.unfinished_upload.clone())
             .prepared_text(advanced.prepared_text.clone())
             .scanned_text(advanced.scanned_text.clone())
+            .largest_comparison(advanced.largest_comparison.clone())
             .scanned_pdf(advanced.scanned_pdf.clone())
             .preview_time(advanced.preview_time.clone())
             .preview_memory(advanced.preview_memory.clone())

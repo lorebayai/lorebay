@@ -11,6 +11,7 @@ use uuid::Uuid;
 
 use super::TaskState;
 use super::comments::PersonRef;
+use super::person_request_apply::StepUpWait;
 use super::task_result_sections::DecisionInput;
 use crate::{CallerError, SpaceAccessError, TenantError, messages};
 
@@ -71,7 +72,7 @@ pub use write::set_goal;
 
 pub(in crate::domain) use check_state::state_words;
 pub(in crate::domain) use plan::compute_diff;
-pub(in crate::domain) use read::summaries;
+pub(in crate::domain) use read::summaries_with_updates;
 
 mod bearings;
 mod change;
@@ -87,6 +88,7 @@ mod health_job;
 mod input;
 mod not_me;
 mod not_me_proposal;
+mod periods;
 mod plan;
 mod plan_input;
 mod proposal;
@@ -96,8 +98,17 @@ mod read;
 mod rounds;
 mod spend;
 mod spend_words;
+mod update_reads;
 mod verifying;
 mod words;
+pub(in crate::domain) use update_reads::{load as load_goal_updates, missed_update_notes};
+mod update_notice;
+mod update_types;
+mod updates;
+pub(in crate::domain) use update_notice::goal_updates_due_in;
+pub use update_notice::{GoalUpdateDue, goal_updates_due};
+pub use update_types::*;
+pub use updates::{add_goal_update, read_goal_update};
 mod write;
 
 /// The goal returned by a successful set operation.
@@ -427,7 +438,7 @@ pub struct NewRoundFinding {
 }
 
 /// One planned task result version used during a round.
-#[derive(Clone, Debug, Default, Deserialize, TypedBuilder)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct NewRoundUsed {
     /// Task key or public task ID.
@@ -816,7 +827,7 @@ pub struct GoalHealth {
 }
 
 /// A fired health rule.
-#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct GoalHealthReason {
     /// The goal's health or its explanation; null before a health rule fires.
@@ -832,7 +843,8 @@ pub struct GoalHealthPeriod {
     /// The repeating period of a standing goal, or null for a finite goal.
     pub period: String,
     /// The goal's health or its explanation; null before a health rule fires.
-    pub health: GoalHealthValue,
+    #[schema(required = true)]
+    pub health: Option<GoalHealthValue>,
     /// The recorded reason explaining this state or decision.
     pub reason: String,
 }
@@ -1209,20 +1221,6 @@ pub struct GoalSummary {
     pub passed_on: Option<GoalPassedOn>,
 }
 
-/// The latest update and its age.
-#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
-pub struct GoalUpdate {
-    /// The short headline of this activity.
-    pub headline: String,
-    /// The goal's health or its explanation; null before a health rule fires.
-    pub health: GoalHealthValue,
-    /// When the described action occurred, in RFC 3339 UTC.
-    pub at: ApiTime,
-    /// How long ago this activity occurred, in readable words.
-    pub age: String,
-}
-
 /// What the pursuing agent is doing now.
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -1545,7 +1543,7 @@ pub enum GoalDirection {
 }
 
 /// The stored health labels that rules can assign to a goal.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum GoalHealthValue {
     AtRisk,
@@ -1588,6 +1586,9 @@ pub enum GoalError {
     File(#[from] crate::AgentFileError),
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
+    /// The person's own decision over a channel that isn't their browser; nothing was recorded.
+    #[error("{}", .0.detail.english())]
+    NeedsClick(StepUpWait),
     #[error("{}", self.message().english())]
     NotFound,
     #[error("{}", .0.english())]
@@ -1665,6 +1666,12 @@ pub enum GoalError {
 impl GoalError {
     /// The refusal's words; none for a failure that answers as a server error.
     pub fn message(&self) -> Message {
+        if let Some(detail) = self.direct_detail() {
+            return detail.clone();
+        }
+        if let Some(detail) = self.version_or_unit_message() {
+            return detail;
+        }
         let text = |s: &String| MessageValue::Text(s.clone());
         match self {
             Self::Access(error) => error.message(),
@@ -1681,7 +1688,17 @@ impl GoalError {
                 goal = text(goal)
             ),
             Self::File(error) => error.message(),
+            Self::NeedsClick(wait) => wait.detail.clone(),
             Self::NotFound => message!(messages, "core-not-found-generic-record"),
+            Self::NotTargetCheck { check } => not_target_msg(*check),
+            Self::RoundFinding { source, .. } => source.message(),
+            Self::Tenant(error) => error.message(),
+            _ => Message::default(),
+        }
+    }
+
+    fn direct_detail(&self) -> Option<&Message> {
+        match self {
             Self::CheckChanged(detail)
             | Self::NotJoined(detail)
             | Self::NotPursuer(detail)
@@ -1695,8 +1712,13 @@ impl GoalError {
             | Self::RoleHeld(detail)
             | Self::RoleNotAllowed(detail)
             | Self::StateInvalid(detail)
-            | Self::Validation { detail, .. } => detail.clone(),
-            Self::NotTargetCheck { check } => not_target_msg(*check),
+            | Self::Validation { detail, .. } => Some(detail),
+            _ => None,
+        }
+    }
+
+    fn version_or_unit_message(&self) -> Option<Message> {
+        Some(match self {
             Self::PlanChanged {
                 goal,
                 current,
@@ -1707,8 +1729,6 @@ impl GoalError {
                 given,
                 expected,
             } => reading_unit_msg(*check, given, expected),
-            Self::RoundFinding { source, .. } => source.message(),
-            Self::Tenant(error) => error.message(),
             Self::UnitMismatch {
                 check,
                 given,
@@ -1724,7 +1744,8 @@ impl GoalError {
                 current,
                 given,
             } => version_changed_msg(goal, *current, *given),
-        }
+            _ => return None,
+        })
     }
 }
 
@@ -1883,6 +1904,29 @@ fn plan_changed_msg(goal: &str, current: i64, given: i64) -> Message {
         current = MessageValue::Count(current),
         given = MessageValue::Count(given)
     )
+}
+
+impl GoalHealthValue {
+    pub(super) const fn as_str(self) -> &'static str {
+        match self {
+            Self::AtRisk => "at_risk",
+            Self::BlockedGoal => "blocked_goal",
+            Self::OffTrack => "off_track",
+            Self::OnTrack => "on_track",
+            Self::Proposed => "proposed",
+            Self::UpdateMissing => "update_missing",
+        }
+    }
+    pub(super) const fn severity(self) -> u8 {
+        match self {
+            Self::OffTrack => 5,
+            Self::BlockedGoal => 4,
+            Self::AtRisk => 3,
+            Self::UpdateMissing => 2,
+            Self::OnTrack => 1,
+            Self::Proposed => 0,
+        }
+    }
 }
 
 fn proposal_version_changed_msg(goal: &str, current: i64, given: i64) -> Message {
