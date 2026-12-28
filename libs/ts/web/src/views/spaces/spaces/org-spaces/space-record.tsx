@@ -1,6 +1,7 @@
 "use client";
 
 import { useTranslations } from "#translator";
+import { archiveEffect } from "../space-archive-words";
 import type { OverlayLifecycle } from "../../../../shell/overlay-presence";
 import { followRouteLink } from "../../../../shell/route-navigation";
 import { Button } from "@lorebay/ui/button";
@@ -126,7 +127,7 @@ export function SpaceRecord({
       {space.joined && space.archived && (
         <>
           <ArchiveCredit space={space} />
-          <p>{t("web.spaces.spaceRecord.readOnly")}</p>
+          <p>{archiveEffect(t)}</p>
         </>
       )}
       {privateTeaser ? (
