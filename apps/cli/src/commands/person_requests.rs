@@ -410,6 +410,7 @@ pub(super) fn request_outcome(response: Value) -> Outcome {
         .chain(words_fields(request));
     values.splice(1..1, words);
     values.extend(assignment_fields(request));
+    values.extend(answer_fields(request));
     for proposal in body["proposals"].as_array().into_iter().flatten() {
         values.extend(proposal_fields(&body["words"], proposal, unapprovable));
     }
@@ -426,6 +427,21 @@ pub(super) fn request_outcome(response: Value) -> Outcome {
         ));
     }
     Outcome::new(response, Fields::builder().values(values).build())
+}
+
+fn answer_fields(request: &Value) -> impl Iterator<Item = Field> {
+    let resolution = &request["resolution"];
+    let answered = resolution["decision"] == "answer_request";
+    [
+        ("Answer", &resolution["outcome"]),
+        ("Channel", &resolution["channel"]),
+        ("Quoted words", &resolution["relay"]["quote"]),
+    ]
+    .into_iter()
+    .filter_map(move |(label, value)| {
+        let text = value.as_str().filter(|_| answered)?;
+        Some(Field::Multiline(label, multiline_indent(text)))
+    })
 }
 
 // Words such as "Archive this space" leave the space to this line.

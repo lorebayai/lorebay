@@ -141,6 +141,26 @@ async fn asking(server: &Server, args: &[&str]) -> (Child, File, Lines<BufReader
 }
 
 #[tokio::test]
+async fn request_show_prints_relayed_answer_and_quote() {
+    let (server, space) = knowledge_context().await;
+    let team = Team::new(&server, space).await;
+    let key = team.relayed_answer().await;
+
+    let output = server
+        .run(&["request", "show", &key, "--space", &team.space])
+        .await;
+
+    assert_success(&output);
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(text.contains("Answer: The first\n"), "{text}");
+    assert!(text.contains("relayed by Juno"), "{text}");
+    assert!(
+        text.contains("Quoted words: Release the first one.\n"),
+        "{text}"
+    );
+}
+
+#[tokio::test]
 async fn request_not_me_takes_back_a_relayed_answer_without_asking() {
     let (server, space) = knowledge_context().await;
     let team = Team::new(&server, space).await;
