@@ -1500,8 +1500,13 @@ async fn lapse_outcome(
         if let Some(planner) = row.planner_person_id {
             let reason = if let Some(parent) = parent.filter(|parent| parent.state == "canceled") {
                 Some(super::agent_departure::cascade_reason(parent.number))
-            } else if let Some(reason) =
-                inactive_goal_cancel_reason(write.transaction(), tenant, goal).await?
+            } else if let Some(reason) = inactive_goal_cancel_reason(
+                write.transaction(),
+                tenant,
+                goal,
+                write.state().settings().core.texts.reason,
+            )
+            .await?
             {
                 Some(reason)
             } else {
@@ -1559,6 +1564,7 @@ async fn lapsed_claim_reason(
 pub(super) fn inactive_goal_reason(
     goal: &space_goal::Model,
     names: &HashMap<String, String>,
+    reason_limit: usize,
 ) -> Option<StoredReason> {
     if goal.state == "active" {
         return None;
@@ -1580,13 +1586,18 @@ pub(super) fn inactive_goal_reason(
         .finished_by_person_id
         .and_then(|id| names.get(&id.to_string()))
         .map(String::as_str);
-    Some(super::goals::goal_dropped_reason(&goal_key, dropper))
+    Some(super::goals::goal_dropped_reason(
+        &goal_key,
+        dropper,
+        reason_limit,
+    ))
 }
 
 pub(super) async fn inactive_goal_cancel_reason(
     tx: &DatabaseTransaction,
     tenant: &str,
     goal: Option<&space_goal::Model>,
+    reason_limit: usize,
 ) -> Result<Option<StoredReason>, sea_orm::DbErr> {
     let Some(goal) = goal.filter(|goal| goal.state != "active") else {
         return Ok(None);
@@ -1596,7 +1607,7 @@ pub(super) async fn inactive_goal_cancel_reason(
     } else {
         HashMap::new()
     };
-    Ok(inactive_goal_reason(goal, &names))
+    Ok(inactive_goal_reason(goal, &names, reason_limit))
 }
 
 pub(in crate::domain) async fn finish_canceled_task(

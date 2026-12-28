@@ -1357,6 +1357,7 @@ function InboxContent(projection: InboxViewProps) {
     text.trim() &&
     !openIds.has(id) &&
     paneRecordId !== id &&
+    !view.lostReplies?.has(id) &&
     !busy.has(`decision:${id}`)
       ? [{ id, text, title: writtenTitles[id] }]
       : [],

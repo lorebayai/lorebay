@@ -93,10 +93,12 @@ test("core/spaces/goals: Confirm a goal from the CLI and answer Not yet on anoth
   const { session, inSpace, show, passed } = ctx;
   const launch = await passed("Launch the partner program");
   if (!test.needs("surface.achievement_requests")) {
-    const refused = await session.cli.run(
+    const waiting = await session.cli.run(
       ...["goal", "not-yet", launch.key, "--reason", "Later", ...inSpace],
     );
-    expect(refused.problem?.status).toBe(501);
+    expect(waiting.exitCode).toBe(5);
+    expect(waiting.problem).toBeUndefined();
+    expect(waiting.output[0]).toMatchObject({ outcome: "waiting" });
     return;
   }
   const request = launch.waiting[0]?.request.key ?? "";

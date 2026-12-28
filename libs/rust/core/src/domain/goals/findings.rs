@@ -22,7 +22,7 @@ use super::check_state::{
 };
 use super::confirmation::{self, Touched};
 use super::health;
-use super::input::{TEXT_LIMIT, UNIT_LIMIT, clean, invalid};
+use super::input::{clean, clean_changed, invalid};
 use super::pursuit::{
     PursuitTarget, begin_goal_operation, enter, latest_row, lock_and_authorize_goal, named_agents,
     update_goal,
@@ -89,7 +89,7 @@ pub async fn add_finding(
     // The check is part of the address, so an unknown one is a missing record.
     let (number, worded) = check_by_reference(&row, &draft, &identities, check, "check")
         .map_err(|_| GoalError::NotFound)?;
-    let mut findings = record_findings(
+    let (mut findings, synced) = record_findings(
         write,
         (caller, &space),
         (&row, pursuer, WriteOperation::AddFinding),
@@ -106,9 +106,23 @@ pub async fn add_finding(
     .await
     .map_err(|(_, err)| err)?;
     let finding = findings.pop().ok_or(GoalError::NotFound)?;
-    let updated = update_goal(write, &row, pursuit.as_ref(), health::now(write)?).await?;
+    let updated = finish_finding_goal(write, &row, synced, pursuit.as_ref()).await?;
     let at = (write.transaction(), write.state());
     recorded(at, caller, updated, &space, finding).await
+}
+
+async fn finish_finding_goal(
+    write: &mut Write<'_>,
+    row: &space_goal::Model,
+    synced: confirmation::Synced,
+    pursuit: Option<&space_goal_pursuit::Model>,
+) -> Result<space_goal::Model, GoalError> {
+    let now = health::now(write)?;
+    if let Some(columns) = synced.columns {
+        let (facts, active) = columns.apply(row);
+        return super::pursuit::apply_health(write, (row, active, &facts), pursuit, now).await;
+    }
+    update_goal(write, row, pursuit, now).await
 }
 
 pub(super) struct FindingInput<'a> {
@@ -165,7 +179,14 @@ async fn validate_findings<'a>(
         .into_iter()
         .enumerate()
         .map(|(idx, item)| {
-            validate_finding(caller, row, &older, item).map_err(|err| (Some(idx), err))
+            validate_finding(
+                caller,
+                row,
+                &older,
+                item,
+                &write.state().settings().core.texts,
+            )
+            .map_err(|err| (Some(idx), err))
         })
         .collect()
 }
@@ -186,6 +207,7 @@ fn validate_finding<'a>(
     row: &space_goal::Model,
     older: &OlderWordings,
     item: FindingInput<'a>,
+    limits: &crate::TextSettings,
 ) -> Result<ValidatedFinding<'a>, GoalError> {
     require_wording(
         caller,
@@ -199,9 +221,15 @@ fn validate_finding<'a>(
         item.check,
         item.input.verdict,
         item.input.reading,
+        limits.unit,
     )?;
-    let (evidence_link, evidence_note) =
-        evidence(caller, item.input.evidence, item.input.note, item.has_file)?;
+    let (evidence_link, evidence_note) = evidence(
+        caller,
+        item.input.evidence,
+        item.input.note,
+        item.has_file,
+        limits.reason,
+    )?;
     Ok(ValidatedFinding {
         check: item.check,
         round_id: item.round_id,
@@ -346,9 +374,11 @@ pub(super) async fn record_findings(
         WriteOperation,
     ),
     items: Vec<FindingInput<'_>>,
-) -> Result<Vec<space_goal_finding::Model>, (Option<usize>, GoalError)> {
+) -> Result<(Vec<space_goal_finding::Model>, confirmation::Synced), (Option<usize>, GoalError)> {
     let findings = insert_findings(write, caller, (row, pursuer, operation), items).await?;
-    if !findings.is_empty() {
+    let synced = if findings.is_empty() {
+        confirmation::Synced::default()
+    } else {
         confirmation::sync(
             write,
             (caller, space),
@@ -356,9 +386,9 @@ pub(super) async fn record_findings(
             Touched::Finding(row.revision + 1),
         )
         .await
-        .map_err(|err| (None, err))?;
-    }
-    Ok(findings)
+        .map_err(|err| (None, err))?
+    };
+    Ok((findings, synced))
 }
 
 pub(super) async fn insert_findings(
@@ -647,6 +677,7 @@ fn judge(
     check: &space_goal_term_check::Model,
     verdict: Option<GoalVerdict>,
     reading: Option<NewGoalReading>,
+    limit: usize,
 ) -> Result<Judged, GoalError> {
     if verdict.is_some() && reading.is_some() {
         return Err(invalid(
@@ -667,13 +698,14 @@ fn judge(
             )),
         };
     }
-    judge_reading(number, check, reading)
+    judge_reading(number, check, reading, limit)
 }
 
 fn judge_reading(
     number: i64,
     check: &space_goal_term_check::Model,
     reading: Option<NewGoalReading>,
+    limit: usize,
 ) -> Result<Judged, GoalError> {
     let (Some(expected), Some(target), Some(direction)) = (
         &check.target_unit,
@@ -703,7 +735,7 @@ fn judge_reading(
             message!(messages, "core-validation-failed-goal-reading-finite"),
         ));
     }
-    clean(&mut unit, "reading.unit", UNIT_LIMIT)?;
+    clean_changed(&mut unit, "reading.unit", limit, Some(expected))?;
     if &unit != expected {
         return Err(GoalError::ReadingUnit {
             check: number,
@@ -725,6 +757,7 @@ fn evidence(
     link: Option<String>,
     note: Option<String>,
     has_file: bool,
+    limit: usize,
 ) -> Result<(Option<String>, Option<String>), GoalError> {
     if caller.is_agent() && has_file {
         #[expect(
@@ -750,7 +783,7 @@ fn evidence(
         })
         .transpose()?;
     let note = note
-        .map(|mut note| clean(&mut note, "note", TEXT_LIMIT).map(|()| note))
+        .map(|mut note| clean(&mut note, "note", limit).map(|()| note))
         .transpose()?;
     if !caller.is_agent() && link.is_none() && note.is_none() && !has_file {
         return Err(invalid(
@@ -1351,7 +1384,7 @@ async fn create_goal_store_rows(
 
 /// Verifies a goal attachment store can still land before reading or scanning its bytes.
 pub(in crate::domain) async fn preflight_goal_file_report(
-    handle: OperationHandle<'_>,
+    (library, handle): (&LibraryState, OperationHandle<'_>),
     caller: &Caller,
     parent: &space_agent_file::Model,
     version: &space_agent_file_version::Model,
@@ -1411,6 +1444,7 @@ pub(in crate::domain) async fn preflight_goal_file_report(
             evidence_file_id: Some(parent.id),
             has_file: true,
         },
+        &library.settings().core.texts,
     )?;
     Ok(())
 }
@@ -1661,7 +1695,7 @@ async fn commit_goal_finding(
     let pursuer = pursuit
         .as_ref()
         .filter(|pursuit| pursuit.ended_at.is_none());
-    let mut findings = record_findings(
+    let (mut findings, synced) = record_findings(
         write,
         (caller, space),
         (row, pursuer, WriteOperation::AddFinding),
@@ -1684,7 +1718,7 @@ async fn commit_goal_finding(
     .await
     .map_err(|(_, err)| err)?;
     let finding = findings.pop().ok_or(GoalError::NotFound)?;
-    let updated = update_goal(write, row, pursuit.as_ref(), health::now(write)?).await?;
+    let updated = finish_finding_goal(write, row, synced, pursuit.as_ref()).await?;
     let at = (write.transaction(), write.state());
     Ok(GoalFileCommit::Committed(Box::new(
         recorded(at, caller, updated, space, finding).await?,

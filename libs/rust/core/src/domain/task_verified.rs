@@ -16,14 +16,12 @@ use super::agent_names::{agent_name, agent_names_for_caller, agent_names_for_rea
 use super::id::{encode_task_id, primary_key};
 use super::key::{KeyKind, format_key, parse_key};
 use super::people::people_names;
+use super::short_links::{LinkKind, short_link};
 use super::stored::{require_stored_id, stored_id, stored_time, wire_time};
 use super::task_access::{TaskAction, check_task};
 use super::task_endings::clean_task_text;
 use super::task_marks::{add_agent_marks, verified_slots};
-use super::task_result_sections::{
-    RESULT_SECTION_MAX_CHARACTERS, ResultDeliverableTombstone, ResultSection,
-    attach_single_evidence_tombstone,
-};
+use super::task_result_sections::{ResultDeliverableTombstone, attach_single_evidence_tombstone};
 use super::tasks::{TaskError, TaskTarget, readable_task};
 use super::{AgentFileTextError, AgentMark, TaskNote, TaskTextError, reject_nul};
 use crate::entity::{
@@ -352,9 +350,9 @@ pub async fn read_verified_item(
                 Ok(VerifyTaskResult::builder()
                     .task_id(Secret::from(encode_task_id(task.random_id)))
                     .key(format_key(KeyKind::Task, task.number))
-                    .short_link(super::short_links::short_link(
+                    .short_link(short_link(
                         state.settings(),
-                        super::short_links::LinkKind::Task,
+                        LinkKind::Task,
                         &task.link_token,
                     ))
                     .title(task.title)
@@ -375,7 +373,6 @@ pub(super) fn prepare_verified_items(
 ) -> Result<Vec<VerifiedItemInput>, TaskError> {
     let location = format!("{key}'s verified items");
     let mut prepared = Vec::with_capacity(items.len());
-    let mut total_chars = 0_usize;
     for item in items {
         let mut what = item.what;
         reject_nul(&what, || TaskTextError::NulByte).map_err(|error| TaskError::Text {
@@ -390,20 +387,10 @@ pub(super) fn prepare_verified_items(
             });
         }
         let evidence = clean_item_evidence(item.evidence, &location, sanitizer)?;
-        total_chars +=
-            what.chars().count() + evidence.as_deref().map_or(0, |text| text.chars().count());
         prepared.push(VerifiedItemInput {
             what,
             outcome: item.outcome,
             evidence,
-        });
-    }
-    if total_chars > RESULT_SECTION_MAX_CHARACTERS {
-        return Err(TaskError::ResultSectionTooLong {
-            key: key.to_owned(),
-            section: ResultSection::Verified,
-            actual: total_chars,
-            limit: RESULT_SECTION_MAX_CHARACTERS,
         });
     }
     Ok(prepared)
@@ -568,8 +555,9 @@ async fn record_verified_outcome(
     let created_at = stored_time(write.now_millis()?.max(last_at))?;
     let independent =
         !caller.is_agent() || stored_id(caller.person_id()) != Some(result_row.person_id);
+    let limit = write.state().settings().core.texts.note;
     let (pass, evidence, note) =
-        clean_outcome_inputs(caller, &key, input, &item_row, &mut sanitizer)?;
+        clean_outcome_inputs(caller, &key, input, &item_row, (&mut sanitizer, limit))?;
     let inserted = insert_outcome(
         write.transaction(),
         caller,
@@ -599,14 +587,12 @@ async fn record_verified_outcome(
         (task, &result_row, &key),
         (before_state, &built_item, pass, independent),
     );
+    let settings = write.state().settings();
+    let link = short_link(settings, LinkKind::Task, &task.link_token);
     Ok(VerifyTaskResult::builder()
         .task_id(Secret::from(encode_task_id(task.random_id)))
         .key(key)
-        .short_link(super::short_links::short_link(
-            write.state().settings(),
-            super::short_links::LinkKind::Task,
-            &task.link_token,
-        ))
+        .short_link(link)
         .title(task.title.clone())
         .version(result_row.version)
         .verified_count(count)
@@ -640,7 +626,7 @@ fn clean_outcome_inputs(
     key: &str,
     input: ValidatedVerifyInput,
     item_row: &item::Model,
-    sanitizer: &mut TextSanitizer,
+    (sanitizer, limit): (&mut TextSanitizer, usize),
 ) -> Result<(bool, Option<String>, Option<String>), TaskError> {
     let note = input
         .note
@@ -650,6 +636,7 @@ fn clean_outcome_inputs(
                 &format!("{key}'s verification note"),
                 "note",
                 sanitizer,
+                limit,
             )
         })
         .transpose()?

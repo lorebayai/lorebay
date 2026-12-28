@@ -25,7 +25,7 @@ pub enum AgentFileTextError {
     NotHttpAddress,
     NulByte,
     TooManyBytes(usize),
-    TooManyCharacters(usize),
+    TooManyCharacters(crate::OverLimit),
     TooManyPeople(usize),
 }
 
@@ -63,10 +63,11 @@ impl AgentFileTextError {
                 "core-validation-failed-file-text-too-many-bytes",
                 max = count(*max),
             ),
-            Self::TooManyCharacters(max) => message!(
+            Self::TooManyCharacters(length) => message!(
                 messages,
                 "core-validation-failed-too-many-chars",
-                max = count(*max),
+                max = count(length.limit),
+                actual = count(length.actual),
             ),
             Self::TooManyPeople(max) => message!(
                 messages,
@@ -163,9 +164,10 @@ impl TryFrom<String> for AgentFileSummary {
             return Err(AgentFileTextError::Empty);
         }
         if value.chars().count() > AGENT_FILE_SUMMARY_MAX_CHARACTERS {
-            return Err(AgentFileTextError::TooManyCharacters(
-                AGENT_FILE_SUMMARY_MAX_CHARACTERS,
-            ));
+            return Err(AgentFileTextError::TooManyCharacters(crate::OverLimit {
+                actual: value.chars().count(),
+                limit: AGENT_FILE_SUMMARY_MAX_CHARACTERS,
+            }));
         }
         Ok(Self { value })
     }

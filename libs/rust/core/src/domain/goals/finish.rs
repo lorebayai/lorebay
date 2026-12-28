@@ -2,14 +2,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::slice::from_ref;
 
 use lorebay_messages::{Message, Value as MessageValue, message};
-use sea_orm::{DatabaseTransaction, DbErr, IntoActiveModel, Set};
+use sea_orm::{DatabaseTransaction, DbErr, Set};
 use serde_json::json;
 use uuid::Uuid;
 
 use super::change::{draft, goal_key, lock_owned_goal, next_version, require_state};
 use super::confirmation::{self, Touched};
 use super::health;
-use super::input::invalid;
 use super::pursuit::{end_pursuits, pursuer_name, queue_pursuer_notice};
 use super::read::render;
 use super::words::{
@@ -21,7 +20,6 @@ use crate::domain::key::{KeyKind, format_key};
 use crate::domain::people::people_names;
 use crate::domain::space_access::SpaceAccessError;
 use crate::domain::stored::require_stored_id;
-use crate::domain::task_input::{TASK_REASON_MAX_CHARACTERS, validate_one_line};
 use crate::domain::task_leases::{
     cascade_walk, finish_canceled_task, has_unlocked_open_children, open_descendant_ids, task_event,
 };
@@ -29,7 +27,7 @@ use crate::domain::task_state::{TaskState, change_state};
 use crate::entity::{space_goal, space_goal_pursuit, space_task};
 use crate::operation::object_refs;
 use crate::repository::{GoalRepository, TaskRepository};
-use crate::{Caller, TASK_CANCELED, TextSanitizer, Write, WriteOperation, messages};
+use crate::{Caller, TASK_CANCELED, Write, WriteOperation, messages};
 
 /// Whether ending preview lines join into one sentence or stand on their own.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -92,13 +90,12 @@ pub async fn drop_goal(
     let (authorized, row) =
         lock_owned_goal(write, caller, space, goal, WriteOperation::DropGoal).await?;
     require_state(write, &row).await?;
-    TextSanitizer::new().clean(&mut input.reason, "reason");
-    validate_one_line(&input.reason, TASK_REASON_MAX_CHARACTERS).map_err(|_| {
-        invalid(
-            "reason",
-            message!(messages, "core-validation-failed-goal-reason-line"),
-        )
-    })?;
+    super::input::clean_line(
+        &mut input.reason,
+        "reason",
+        write.state().settings().core.texts.reason,
+        message!(messages, "core-validation-failed-goal-reason-line"),
+    )?;
     if !input.confirm {
         let pursuer = pursuer_name(write, caller, row.id).await?;
         let open = preview_open_with_descendants(write.transaction(), row.id).await?;
@@ -220,7 +217,7 @@ async fn update_ended_goal(
     ending: &Ending,
     now: chrono::DateTime<chrono::Utc>,
 ) -> Result<space_goal::Model, GoalError> {
-    let mut active = row.clone().into_active_model();
+    let mut active = confirmation::ConfirmationColumns::default().apply(row).1;
     active.state = Set(ending.state().into());
     active.finished_at =
         Set((!matches!(ending, Ending::ReturnedToProposed)).then_some(now.fixed_offset()));
@@ -265,7 +262,11 @@ async fn ending_reason(
     )
     .await?;
     let dropper = names.get(caller.person_id()).map(String::as_str);
-    Ok(goal_dropped_reason(&goal_key(goal), dropper))
+    Ok(goal_dropped_reason(
+        &goal_key(goal),
+        dropper,
+        write.state().settings().core.texts.reason,
+    ))
 }
 
 /// Computes the deduplicated open tasks a goal ending cancels or notifies, matching execution.
@@ -469,11 +470,11 @@ pub async fn reopen_goal(
     facts.terms_version = draft.terms.version;
     facts.revision = row.revision + 1;
     let actor = (caller, &authorized);
-    confirmation::sync(write, actor, &facts, Touched::Terms(facts.revision)).await?;
+    let synced = confirmation::sync(write, actor, &facts, Touched::Terms(facts.revision)).await?;
+    let (facts, mut active) = synced.columns.unwrap_or_default().apply(&facts);
     let loaded = health::load_facts(write, from_ref(&facts)).await?;
     let at = (now, write.task_settings().stalled_after);
     let derived = loaded.derive(&facts, None, at)?;
-    let mut active = row.clone().into_active_model();
     active.state = Set("active".into());
     active.active_since = Set(now.fixed_offset());
     active.terms_version = Set(draft.terms.version);

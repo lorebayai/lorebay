@@ -20,7 +20,7 @@ use super::agent_files::{agent_file_refs, file_person_names};
 use super::agent_names::{agent_name, agent_names_for_caller};
 use super::agent_waiting::waiting_words_input;
 use super::comments::lock_task_pins_and_comments;
-use super::goals::{GoalQuery, list_goals};
+use super::goals::{GoalQuery, SpendSource, list_goals, record_task_spend};
 use super::id::{decode_task_id, encode_task_id, primary_key, random_task_id};
 use super::key::{KeyKind, format_key};
 use super::live::{can_read_live_task, readable_live_tasks};
@@ -63,11 +63,11 @@ use super::task_state::change_state;
 use super::task_verdicts::{TaskReturnTag, TaskVerdict, VerdictResultMeta, build_task_verdicts};
 use super::turned_down::TurnedDown;
 use super::{
-    AgentCheckpointPreview, AgentFile, AgentMark, CHECKPOINT_MAX_CHARACTERS, CallerError,
-    CheckpointBody, CheckpointHeadline, CheckpointSize, CheckpointSteps, NewCheckpoint,
-    TaskCancelCode, TaskCancellation, TaskFailure, TaskFailureSource, TaskFilterError, TaskFilters,
-    TaskGroup, TaskKeyword, TaskKnowledgeLink, TaskLink, TaskPassageError, TaskResult,
-    TaskResultInput, TaskResultVersion, TaskState, TaskTextError, TaskTitle, VerifiedAgentOutcome,
+    AgentCheckpointPreview, AgentFile, AgentMark, CallerError, CheckpointBody, CheckpointHeadline,
+    CheckpointSize, CheckpointSteps, NewCheckpoint, TaskCancelCode, TaskCancellation, TaskFailure,
+    TaskFailureSource, TaskFilterError, TaskFilters, TaskGroup, TaskKeyword, TaskKnowledgeLink,
+    TaskLink, TaskPassageError, TaskResult, TaskResultInput, TaskResultVersion, TaskState,
+    TaskTextError, TaskTitle, VerifiedAgentOutcome,
 };
 use crate::StoredReason;
 use crate::domain::stored::{require_stored_id, stored_time, valid_wire_time, wire_time};
@@ -1160,9 +1160,6 @@ pub async fn add_checkpoint(
     .await?;
     super::task_leases::renew(write, caller, &mut task).await?;
     let key = format_key(KeyKind::Task, task.number);
-    if let Some(body) = &input.body {
-        check_checkpoint_body_length(&key, body.as_str())?;
-    }
     let spend = input.spend.clone();
     let transaction = write.transaction();
     let next_count = task
@@ -1173,24 +1170,27 @@ pub async fn add_checkpoint(
         .checked_add(1)
         .ok_or_else(|| DbErr::Type("Checkpoint chapters exhausted".into()))?;
     let mut sanitizer = TextSanitizer::new();
-    let input = clean_checkpoint(input, &key, &mut sanitizer)?;
+    let limits = &write.state().settings().core.texts;
+    let input = clean_checkpoint(input, &key, &mut sanitizer, limits)?;
     let time = checkpoint_time(&task, write.now_millis()?)?;
     let (checkpoint, task, has_result) = save_checkpoint_and_result(
         transaction,
         caller,
         task,
-        (input, &key, time, next_count, chapter, &mut sanitizer),
+        (
+            input,
+            &key,
+            time,
+            next_count,
+            chapter,
+            &mut sanitizer,
+            limits,
+        ),
     )
     .await?;
     if let Some(spend) = spend {
-        super::goals::record_task_spend(
-            write,
-            caller,
-            goal.as_ref(),
-            spend,
-            super::goals::SpendSource::Checkpoint(checkpoint.id),
-        )
-        .await?;
+        let source = SpendSource::Checkpoint(checkpoint.id);
+        record_task_spend(write, caller, goal.as_ref(), spend, source).await?;
     }
     let task = if has_result {
         settle_task_requests(write, caller, task, true).await?
@@ -1210,13 +1210,14 @@ async fn save_checkpoint_and_result(
     transaction: &DatabaseTransaction,
     caller: &Caller,
     mut task: task::Model,
-    (input, key, time, next_count, chapter, sanitizer): (
+    (input, key, time, next_count, chapter, sanitizer, limits): (
         NewCheckpoint,
         &str,
         i64,
         i64,
         i64,
         &mut TextSanitizer,
+        &crate::TextSettings,
     ),
 ) -> Result<(checkpoint::Model, task::Model, bool), TaskError> {
     let headline = String::from(input.headline);
@@ -1243,7 +1244,7 @@ async fn save_checkpoint_and_result(
             caller,
             &mut task,
             result,
-            (key, time, sanitizer),
+            (key, time, sanitizer, limits),
         )
         .await?;
         snapshot_draft(transaction, &task, checkpoint.id).await?;
@@ -1343,7 +1344,14 @@ async fn apply_task_changes(
     let result = if action == TaskAction::File {
         Ok((changed, Vec::new()))
     } else {
-        changed_task(tx, caller, changed, rest, write.now_millis()?).await
+        changed_task(
+            tx,
+            caller,
+            changed,
+            rest,
+            (write.now_millis()?, &write.state().settings().core.texts),
+        )
+        .await
     };
     match result {
         Err(TaskError::Access(error @ TaskAccessError::Waiting { .. })) => {
@@ -2193,7 +2201,12 @@ pub(in crate::domain) async fn create_goal_planned_tasks(
     let mut models = Vec::with_capacity(planned.len());
     for ((number, (title, brief)), token) in (first..).zip(planned).zip(tokens) {
         let content = (title, Some(brief));
-        let (title, brief) = clean_text(content, number, &mut TextSanitizer::new())?;
+        let (title, brief) = clean_text(
+            content,
+            number,
+            &mut TextSanitizer::new(),
+            &write.state().settings().core.texts,
+        )?;
         let ids = (goal.space_id, Some(goal.id));
         let mut model = creation.model(caller, ids, (number, title, token), now)?;
         model.brief = Set(brief);
@@ -2244,7 +2257,12 @@ async fn create_new_task(
     let link_token = reserve_link_token(write.transaction(), LinkKind::Task).await?;
     let number = take_task_number(write.transaction(), space_id).await?;
     let mut sanitizer = TextSanitizer::new();
-    let (title, brief) = clean_text((content.title, content.brief), number, &mut sanitizer)?;
+    let (title, brief) = clean_text(
+        (content.title, content.brief),
+        number,
+        &mut sanitizer,
+        &write.state().settings().core.texts,
+    )?;
     let now = write.now_millis()?;
     let mut model = creation.model(
         caller,
@@ -2303,10 +2321,11 @@ fn clean_text(
     (title, brief): (TaskTitle, Option<String>),
     number: i64,
     sanitizer: &mut TextSanitizer,
+    limits: &crate::TextSettings,
 ) -> Result<(TaskTitle, Option<String>), TaskError> {
-    let title = clean_created_title(title, number, sanitizer)?;
+    let title = clean_created_title(title, number, sanitizer, limits.title)?;
     let brief = brief
-        .map(|brief| clean_brief(brief, number, sanitizer))
+        .map(|brief| clean_brief(brief, number, sanitizer, limits.brief))
         .transpose()?;
     Ok((title, brief))
 }
@@ -2333,12 +2352,17 @@ fn clean_created_title(
     title: TaskTitle,
     number: i64,
     sanitizer: &mut TextSanitizer,
+    limit: usize,
 ) -> Result<TaskTitle, TaskError> {
     let mut title = String::from(title);
     sanitizer.clean(
         &mut title,
         &format!("{}'s title", format_key(KeyKind::Task, number)),
     );
+    crate::check_length(&title, limit).map_err(|length| TaskError::Text {
+        field: "title",
+        error: TaskTextError::TooLong(length),
+    })?;
     TaskTitle::try_from(title).map_err(|error| TaskError::Text {
         field: "title",
         error,
@@ -2350,7 +2374,7 @@ async fn changed_task(
     caller: &Caller,
     mut task: task::Model,
     changes: TaskChanges,
-    now: i64,
+    (now, limits): (i64, &crate::TextSettings),
 ) -> Result<(task::Model, Vec<String>), TaskError> {
     check_task_changes(&task)?;
     if let Some(state) = changes.state {
@@ -2359,7 +2383,7 @@ async fn changed_task(
     let mut sanitizer = TextSanitizer::new();
     let key = format_key(KeyKind::Task, task.number);
     if let Some(title) = changes.title {
-        apply_title(&mut task, title, &key, &mut sanitizer)?;
+        apply_title(&mut task, title, &key, &mut sanitizer, limits.title)?;
     }
     if let Some(result) = changes.result {
         apply_result(
@@ -2367,7 +2391,7 @@ async fn changed_task(
             caller,
             &mut task,
             result,
-            (&key, now, &mut sanitizer),
+            (&key, now, &mut sanitizer, limits),
         )
         .await?;
     }
@@ -3688,6 +3712,7 @@ fn clean_checkpoint(
     input: NewCheckpoint,
     key: &str,
     sanitizer: &mut TextSanitizer,
+    limits: &crate::TextSettings,
 ) -> Result<NewCheckpoint, TaskError> {
     let location = format!("{key}'s checkpoint");
     let input = NewCheckpoint {
@@ -3697,18 +3722,25 @@ fn clean_checkpoint(
             &location,
             "headline",
             sanitizer,
+            limits.title,
         )?,
         body: input
             .body
             .map(|body| {
-                clean_task_text::<CheckpointBody>(body.into(), &location, "body", sanitizer)
+                clean_task_text::<CheckpointBody>(
+                    body.into(),
+                    &location,
+                    "body",
+                    sanitizer,
+                    usize::MAX,
+                )
             })
             .transpose()?,
         steps: input.steps,
         result: input.result,
     };
     if let Some(body) = &input.body {
-        check_checkpoint_body_length(key, body.as_str())?;
+        check_checkpoint_body_length(key, body.as_str(), limits.note)?;
     }
     Ok(input)
 }
@@ -3725,13 +3757,13 @@ fn checkpoint_time(task: &task::Model, now: i64) -> Result<i64, TaskError> {
     ))
 }
 
-fn check_checkpoint_body_length(key: &str, body: &str) -> Result<(), TaskError> {
+fn check_checkpoint_body_length(key: &str, body: &str, limit: usize) -> Result<(), TaskError> {
     let actual = body.chars().count();
-    if actual > CHECKPOINT_MAX_CHARACTERS {
+    if actual > limit {
         return Err(TaskError::CheckpointTooLong {
             key: key.to_owned(),
             actual,
-            limit: CHECKPOINT_MAX_CHARACTERS,
+            limit,
         });
     }
     Ok(())

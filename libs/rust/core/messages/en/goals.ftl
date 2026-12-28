@@ -208,7 +208,7 @@ goal-confirm-to-check = { $count } to check
 
 goal-mode-no-pursuer = Only { $goal }'s pursuer can run a goal mode toward { $goal }. Take up { $goal }'s pursuit first.
 goal-mode-other-pursuer = Only { $goal }'s pursuer can run a goal mode toward { $goal }. { $agent } has been working on { $goal } since { $date }. Ask { $sponsor }.
-goal-mode-one-line = Send a nonblank goal mode on one line, at most 200 characters.
+goal-mode-one-line = Send a nonblank goal mode on one line.
 goal-dead-ends-part = Choose a part from 1 to { $parts }.
 
 core-feed-removed = Removed
@@ -230,6 +230,9 @@ core-feed-goal-health =
     }
 core-feed-plan-changed = Plan changed · { $diff } · "{ $reason }"
 core-feed-readings = { $check } · { $count } readings · latest { $reading } · { $day }
+
+goal-decision-wait = Review { $goal } and confirm it or answer Not yet at { $link }.
+goal-decision-wait-no-link = { $goal } waits for you to confirm it's achieved or answer Not yet.
 
 goal-take-back-proposal = Returns { $goal } to Proposed and cancels { $count } planned { $count ->
     [one] task

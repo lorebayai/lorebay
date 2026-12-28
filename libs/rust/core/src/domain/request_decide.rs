@@ -1,3 +1,4 @@
+use crate::TextSettings;
 use lorebay_http::ApiTime;
 use lorebay_messages::{Message, TimeStyle, Value, message};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -44,8 +45,7 @@ use super::space_access::{
 use super::space_state::{HeldRequest, carry_request, open_spaces, open_spaces_for};
 use super::stored::{require_stored_id, stored_id, stored_time};
 use super::{
-    CHECKPOINT_MAX_CHARACTERS, PERSON_REQUEST_REASON_MAX_CHARACTERS, PersonRequest,
-    PersonRequestError, PersonRequestStatus, agent_only, lock_tenant_for_write,
+    PersonRequest, PersonRequestError, PersonRequestStatus, agent_only, lock_tenant_for_write,
 };
 use crate::StoredReason;
 use crate::entity::{space_person_request, space_request_hold, space_task};
@@ -409,7 +409,7 @@ async fn non_web_join_approve(
         write.finish_without_record();
         return Ok(ApproveRequestOutcome::Waiting(StepUpWait {
             waiting_on,
-            request_id: parent.id.to_string(),
+            request_id: Some(parent.id.to_string()),
             short_link: request_short_link(write.state().settings(), &parent.link_token),
             detail: message!(messages, "core-caller-browser-only-join-ok"),
             destination: None,
@@ -1881,7 +1881,13 @@ async fn decision_words(
                 .await?
                 .is_some_and(|task| task.state == "done"));
     let mut cleaner = TextSanitizer::new();
-    clean_decision(caller, row, (operation, allow_dismiss), input, &mut cleaner)?;
+    clean_decision(
+        caller,
+        row,
+        (operation, allow_dismiss),
+        input,
+        (&mut cleaner, &write.state().settings().core.texts),
+    )?;
     let mut removed = cleaner.into_removals();
     removed.extend(relay.iter().flat_map(|relay| relay.removed.clone()));
     Ok((relay, removed))
@@ -2068,7 +2074,7 @@ fn clean_decision(
     row: &space_person_request::Model,
     (operation, allow_dismiss): (WriteOperation, bool),
     input: &mut RequestAnswer,
-    cleaner: &mut TextSanitizer,
+    (cleaner, limits): (&mut TextSanitizer, &TextSettings),
 ) -> Result<(), PersonRequestError> {
     let answer = operation == WriteOperation::AnswerRequest;
     if (answer && row.kind != "question") || (!answer && row.kind != "approval" && !allow_dismiss) {
@@ -2082,13 +2088,9 @@ fn clean_decision(
     }
     let key = request_label(row);
     let (location, field, limit) = if answer {
-        (format!("{key}'s answer"), "text", CHECKPOINT_MAX_CHARACTERS)
+        (format!("{key}'s answer"), "text", limits.note)
     } else {
-        (
-            format!("{key}'s decline reason"),
-            "reason",
-            PERSON_REQUEST_REASON_MAX_CHARACTERS,
-        )
+        (format!("{key}'s decline reason"), "reason", limits.reason)
     };
     clean_optional(cleaner, &mut input.text, &location, field, limit)?;
     if let Some(option) = &input.option
