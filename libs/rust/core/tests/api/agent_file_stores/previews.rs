@@ -177,7 +177,7 @@ async fn dispatch_records_attempts_up_to_configured_preview_tries() {
         let task = new_task(&state, &fixture.agent, "Configured preview tries").await;
         let fourth = uploaded_named(store, &task, "fourth.csv", b"ok").await;
         make_render_jobs(store, &fourth).await;
-        lapse_text_claim(fixture, &fourth, 3).await;
+        lapse_claim(fixture, &fourth, "text", 3).await;
         let runner = dispatch(store, &state).await;
         wait_for_changes(fixture, 1).await;
         runner.stop().await;
@@ -188,7 +188,7 @@ async fn dispatch_records_attempts_up_to_configured_preview_tries() {
 
         let tenth = uploaded_named(store, &task, "tenth.csv", b"ok").await;
         make_render_jobs(store, &tenth).await;
-        lapse_text_claim(fixture, &tenth, 9).await;
+        lapse_claim(fixture, &tenth, "text", 9).await;
         let runner = dispatch(store, &state).await;
         wait_for_changes(fixture, 2).await;
         runner.stop().await;
@@ -275,7 +275,7 @@ async fn dispatch(store: &StoreFixture, state: &LibraryState) -> RunningJobs {
     run_jobs(store, state, vec![Arc::new(PreviewDispatchJob)]).await
 }
 
-async fn dispatch_with(
+pub(super) async fn dispatch_with(
     store: &StoreFixture,
     state: &LibraryState,
     renderer: impl PreviewRenderer + 'static,
@@ -311,8 +311,13 @@ fn is_change(event: &Event) -> bool {
     event.kind == FILE_VERSION_PREVIEW_CHANGED.name
 }
 
-/// Leaves the file's text job as a crashed attempt would, which no API can.
-async fn lapse_text_claim(fixture: &Fixture, file: &AgentFileStore, attempts: i16) {
+/// Leaves the file's `kind` job as a crashed attempt would, which no API can.
+pub(super) async fn lapse_claim(
+    fixture: &Fixture,
+    file: &AgentFileStore,
+    kind: &str,
+    attempts: i16,
+) {
     let lapsed = Utc::now().fixed_offset() - TimeDelta::hours(1);
     let location = format!("lorebay/tenants/{TENANT_ID}/renditions/{}", Uuid::now_v7());
     let written = fixture
@@ -328,7 +333,7 @@ async fn lapse_text_claim(fixture: &Fixture, file: &AgentFileStore, attempts: i1
                 .and_where(
                     Expr::col(Alias::new("version_id")).eq(Uuid::parse_str(&file.id).unwrap()),
                 )
-                .and_where(Expr::col(Alias::new("rendition_kind")).eq("text"))
+                .and_where(Expr::col(Alias::new("rendition_kind")).eq(kind))
                 .to_owned(),
         )
         .await

@@ -334,7 +334,7 @@ async fn lock_for_change(write: &mut Write<'_>, job: &render_job::Model) -> Resu
     Ok(job.map(|job| Locked { file, version, job }))
 }
 
-fn is_current(row: &render_job::Model, attempt: Uuid) -> bool {
+pub(super) fn is_current(row: &render_job::Model, attempt: Uuid) -> bool {
     row.state == RenditionState::Pending.as_str() && row.attempt_id == Some(attempt)
 }
 
