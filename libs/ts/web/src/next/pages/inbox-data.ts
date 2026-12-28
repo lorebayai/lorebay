@@ -730,18 +730,14 @@ export async function readInboxReview(
     if (typeof version !== "number") invalidProjection();
     const exact = words.proposals.length === 1 ? words.proposals[0] : undefined;
     const change = exact && "fields" in exact ? exact : undefined;
-    const goal = await call(getGoal, {
-      ...scope,
-      goal: target.id,
-      v: change ? undefined : version,
-    });
+    const goal = await call(getGoal, { ...scope, goal: target.id });
     if (goal.id !== target.id || goal.space.id !== space.id)
       invalidProjection();
     if (
       goal.state === "proposed" &&
       goal.terms &&
       goal.owner &&
-      goal.terms.version === version
+      goal.proposed?.version === version
     )
       return { kind: "goal-terms", terms: goal.terms, owner: goal.owner };
     if (
