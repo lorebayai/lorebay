@@ -24,7 +24,9 @@ use super::task_result_sections::{
     resolve_decision_checkpoints, resolve_open_note_checkpoints, resolve_verified_checkpoints,
     snapshot_deliverables, verified_matches,
 };
-use super::task_review::{TaskReviewState, append_used_by, unreviewed_to_review_words};
+use super::task_review::{
+    TaskReviewState, append_used_by, delivered_review_words, unreviewed_to_review_words,
+};
 use super::task_verdicts::{TaskVerdict, VerdictResultMeta, build_verdicts_by_result};
 use super::task_verified::{VerifiedItem, insert_verified_items, load_verified_for_results};
 use super::tasks::task_in_space;
@@ -62,6 +64,7 @@ pub struct TaskResultVersion {
     pub used_by: Option<AgentIdentity>,
     pub verdicts: Vec<TaskVerdict>,
     pub person: String,
+    pub person_id: String,
     pub agent_id: String,
     pub agent_name: String,
     #[builder(default = None)]
@@ -1008,6 +1011,7 @@ pub(super) fn result_version(
         used_by,
         verdicts,
         person,
+        person_id: row.person_id.to_string(),
         agent_id: row.agent_id.to_string(),
         agent_name: agent_name(context.agents, row.agent_id)?,
         agent_mark: None,
@@ -1111,14 +1115,14 @@ fn result_version_review_words(
                     used_by,
                 )
             } else if row.no_reviewer_yet {
-                append_used_by("No reviewer yet".to_owned(), used_by)
+                delivered_review_words(person, used_by)
             } else if let Some(planner) = planner {
                 used_by.map_or_else(
                     || format!("for {planner}"),
                     |agent| format!("used by {agent}"),
                 )
             } else {
-                append_used_by(format!("Delivered to {person}"), used_by)
+                delivered_review_words(person, used_by)
             }
         }
     }

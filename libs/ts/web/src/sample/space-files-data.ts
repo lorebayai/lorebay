@@ -1254,10 +1254,8 @@ export function age(days: number) {
 export function verdict(item: LibraryFile) {
   if (item.review === "to-review" && item.reviewer !== "Elena Ortiz")
     return (item.reviewer?.split(" ")[0] ?? "Priya") + " reviews";
-  if (item.review === "delivered")
-    return item.reviewer
-      ? "Delivered to " + (item.reviewer.split(" ")[0] ?? item.reviewer)
-      : "No reviewer yet";
+  if (item.review === "delivered" && item.reviewer)
+    return "Delivered to " + (item.reviewer.split(" ")[0] ?? item.reviewer);
   return reviewNames[item.review] ?? item.review;
 }
 function typoOf(input: string, name: string) {
