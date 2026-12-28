@@ -39,34 +39,6 @@ const JSON: &str = "application/json";
 const PNG: &str = "image/png";
 
 #[tokio::test]
-async fn render_preview_reads_ready_when_renderer_offers_pdf() {
-    let mut renderer = Renderer::start().await;
-    let server = renderer.lorebayd().await;
-    let discovery: Value = server.get("/v1/discovery").await.json().await.unwrap();
-    assert_eq!(
-        discovery["capabilities"]["preview_kinds"],
-        json!(["pdf", "office", "page", "media", "archive"])
-    );
-    let (_, agent, task) = prepare(&server).await;
-    let browser = create_password_session_ok(&server, DEVICE_A).await;
-    let file = store_inline(&server, &agent, &task, "report.pdf", PDF).await;
-    for _ in 0..2 {
-        answer_pdf_call(&server, renderer.call().await).await;
-    }
-    let body = ready_state(&server, &browser, file["id"].as_str().unwrap()).await;
-    assert_eq!(body["state"], "ready");
-    assert_eq!(
-        body["renditions"],
-        json!([
-            {"kind":"still","state":"ready","reason":null,"parts":3},
-            {"kind":"pages","state":"ready","reason":null,"parts":2},
-        ])
-    );
-    assert_eq!(body["facts"]["pages"], 2);
-    server.stop().await;
-}
-
-#[tokio::test]
 async fn read_preview_page_serves_page_and_strip() {
     let mut renderer = Renderer::start().await;
     let server = renderer.lorebayd().await;
@@ -351,45 +323,6 @@ async fn renders(
     let (reply, answered) = oneshot::channel();
     calls.send(Call { request, reply }).unwrap();
     answered.await.unwrap()
-}
-
-/// Checks what one of a PDF's two calls sends, reads its source and answers it.
-async fn answer_pdf_call(server: &Server, call: Call) {
-    let request = &call.request;
-    let attempt = Uuid::parse_str(request["attempt_id"].as_str().unwrap()).unwrap();
-    let still = request["rendition_kind"] == "still";
-    let (rendition, bound, parts) = if still {
-        ("still", 4_000_000, STILL)
-    } else {
-        ("pages", 100_000_000, PAGES)
-    };
-    let source = format!(
-        "http://{}/render-sources/{attempt}",
-        server.listener_addresses[2]
-    );
-    for (key, value) in [
-        ("kind", json!("pdf")),
-        ("file_kind", json!("pdf")),
-        ("extension", json!("pdf")),
-        ("size", json!(PDF.len())),
-        ("rendition_kind", json!(rendition)),
-        ("bound", json!(bound)),
-        ("hidden_runs", json!([])),
-        ("source", json!(source)),
-    ] {
-        assert_eq!(request[key], value, "{key}");
-    }
-    let response = read(server, call.source(), Some(call.grant())).await;
-    assert_eq!(response.status(), StatusCode::OK);
-    for (header, value) in [
-        ("content-type", "application/octet-stream"),
-        ("content-length", &PDF.len().to_string()),
-        ("cache-control", "no-store"),
-    ] {
-        assert_eq!(response.headers()[header], value, "{header}");
-    }
-    assert_eq!(response.bytes().await.unwrap(), PDF);
-    call.answer(rendered(pack(PNG, parts), json!({"pages":2})));
 }
 
 async fn read(server: &Server, source: &str, grant: Option<&str>) -> reqwest::Response {

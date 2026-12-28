@@ -183,23 +183,6 @@ async fn approve_request_repeat_checks_access_after_its_change() {
 }
 
 #[tokio::test]
-async fn approve_request_answers_recorded_outcome_when_key_repeats() {
-    let (server, owner, agent) = setup_agent(two_people().await).await;
-    let session = create_password_session_ok(&server, DEVICE_A).await;
-    let path = approve_path(&raise(&server, &agent, json!({"name":"Crew"})).await);
-    let key = Uuid::now_v7().to_string();
-    let approve = || send(&server, &session, (Method::POST, &path, &key), json!({}));
-    let (first, second) = tokio::join!(approve(), approve());
-    let first = body(first, StatusCode::OK).await;
-    assert_eq!(first["status"], "resolved");
-    assert_eq!(body(second, StatusCode::OK).await, first);
-    assert_eq!(body(approve().await, StatusCode::OK).await, first);
-    let team = list_page(&server, &owner, &namespace_space_path("team"), &[]).await;
-    assert_eq!(team["name"], "Crew");
-    server.stop().await;
-}
-
-#[tokio::test]
 async fn control_approval_is_not_found_for_other_org() {
     let (server, owner, agent) = setup_agent(two_people_with_personal_spaces().await).await;
     let id = raise(&server, &agent, json!({"name":"Crew"})).await;

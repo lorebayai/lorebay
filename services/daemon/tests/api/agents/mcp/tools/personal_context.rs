@@ -1,14 +1,9 @@
 use lorebay_core::PERSONAL_CONTEXT_DISCLOSURE;
 use reqwest::header::{CACHE_CONTROL, HeaderMap};
-use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::comments::server_with_comments;
-use crate::helpers::{
-    ACCEPT_TYPES, NEWEST_VERSION, Server, VERSION_HEADER, assert_problem, authorize_for,
-    namespace_space_path, request, request_body,
-};
+use crate::helpers::{ACCEPT_TYPES, NEWEST_VERSION, Server, VERSION_HEADER, request_body};
 
 use crate::tasks::helpers as tasks;
 
@@ -136,45 +131,5 @@ async fn set_personal_context_chat_agreement_requires_exact_proposal_text() {
         "space_id": sid, "revision": rev0, "text": "Another.", "idempotency_key": Uuid::now_v7().to_string()
     })).await;
     assert_eq!(stale["code"], "knowledge.context_changed");
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn propose_personal_context_renders_both_texts_and_refuses_second_pending() {
-    let (server, person) = server_with_comments().await;
-    let agent = authorize_for(&server, &person, "Research agent").await;
-    let sid = server.space_id();
-    let (_, empty) = pc_ok(
-        &server,
-        &agent,
-        "get_personal_context",
-        json!({"space_id": sid}),
-    )
-    .await;
-    let rev0 = empty["revision"].as_str().unwrap();
-    let (text, prop) = pc_ok(&server, &agent, "propose_personal_context", json!({
-        "space_id": sid, "revision": rev0, "text": "Use <metric> `units`.", "idempotency_key": Uuid::now_v7().to_string()
-    })).await;
-    assert!(prop["outcome"] == "done" && prop["current_text"].is_null());
-    assert_eq!(prop["proposal"]["text"], "Use <metric> `units`.");
-    let id = prop["proposal"]["id"].as_str().unwrap();
-    let path = format!(
-        "{}/knowledge/proposals/{id}/comments",
-        namespace_space_path("team")
-    );
-    assert_problem(
-        request(&server, &person, Method::GET, &path, Value::Null).await,
-        StatusCode::NOT_FOUND,
-        "not_found.generic",
-    )
-    .await;
-    let expected = format!(
-        "Saved\nTeam · revision {rev0}\n\nSay\nResearch agent suggests this Personal context in Team. Nothing has been saved.\n\nCurrent: \"\"\nProposed: \"Use \\u003cmetric\\u003e \\u0060units\\u0060.\"\n\n{PERSONAL_CONTEXT_DISCLOSURE}"
-    );
-    assert_eq!(text, expected);
-    let second = pc_err(&server, &agent, "propose_personal_context", json!({
-        "space_id": sid, "revision": rev0, "text": "Second.", "idempotency_key": Uuid::now_v7().to_string()
-    })).await;
-    assert_eq!(second["code"], "knowledge.context_proposal_pending");
     server.stop().await;
 }

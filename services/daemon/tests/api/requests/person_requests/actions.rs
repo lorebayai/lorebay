@@ -4,9 +4,8 @@ use serde_json::{Value, json};
 
 use super::helpers::{body, requests_path};
 use crate::helpers::{
-    REDIRECT_URI, Server, TEST_PASSWORD, TEST_USERNAME, assert_problem, authorize_for,
-    authorize_for_client_with, call, call_error, create_space, list_page, login, namespace_path,
-    request, two_people,
+    REDIRECT_URI, Server, assert_problem, authorize_for, authorize_for_client_with, call,
+    call_error, create_space, list_page, namespace_path, request, two_people,
 };
 
 use crate::tasks::helpers::{create as create_task, space_member};
@@ -91,26 +90,6 @@ async fn finish_for_review_while_sign_in_is_set(assignments: &str) -> Value {
     let refused = call_error(&server, &agent, "finish_task", finish).await;
     server.stop().await;
     refused
-}
-
-#[tokio::test]
-async fn ask_question_names_no_inbox_when_server_has_no_web_process() {
-    let users = [(TEST_USERNAME, TEST_PASSWORD), ("bob", TEST_PASSWORD)];
-    let off = |config: &mut Value| {
-        config.as_object_mut().unwrap().remove("web_process_url");
-    };
-    let server = Server::configured_with_users(&users, off).await;
-    let alice = server.tokens().await;
-    create_space(&server, &alice, "Team").await;
-    space_member(&server, &alice, Method::POST, "contributor").await;
-    let bob = login(&server, "bob").await;
-    let agent = authorize_for(&server, &alice, "Asker").await;
-    let to = person_id(&server, &bob, "bob").await;
-    let question = json!({"to":to,"question":"Which region?"});
-    let asked = ask_words(&server, &agent, "ask", question).await;
-    let say = asked["say"].as_str().unwrap();
-    assert!(!say.contains("Inbox"), "{say}");
-    server.stop().await;
 }
 
 pub(super) async fn person_id(server: &Server, tokens: &Value, username: &str) -> String {

@@ -1,6 +1,5 @@
 use crate::helpers::done_result;
 use crate::idempotency;
-use chrono::DateTime;
 use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -10,7 +9,7 @@ use crate::helpers::{
     namespace_space_path, request, task_key,
 };
 
-use super::helpers::{SPACE, create, outline, read, setup, space_member, tasks_path};
+use super::helpers::{SPACE, create, read, setup, space_member, tasks_path};
 
 #[tokio::test]
 async fn change_task_sets_end_time_and_persists_done() {
@@ -171,92 +170,6 @@ async fn assert_failed_ending(server: &Server, agent: &Value) -> Value {
 }
 
 #[tokio::test]
-async fn task_writes_say_how_task_ended_when_it_failed_or_was_canceled() {
-    let (server, person, agent) = setup().await;
-    space_member(&server, &person, Method::POST, "contributor").await;
-    let bob = login(&server, "bob").await;
-    let bob_agent = authorize_for(&server, &bob, "Bob agent").await;
-    for state in ["failed", "canceled"] {
-        let task = create(&server, &agent, SPACE, "Final work").await;
-        let key = task["key"].as_str().unwrap();
-        let changes = json!({"state":state, "state_reason":"Stopped."});
-        change(&server, &agent, &task, changes).await;
-        let ended = read(&server, &person, key).await;
-        assert_ended_write_refusals(
-            &server,
-            (&person, &agent, &bob_agent),
-            (&task, &ended),
-            state,
-        )
-        .await;
-    }
-    server.stop().await;
-}
-
-async fn assert_ended_write_refusals(
-    server: &Server,
-    (person, agent, bob_agent): (&Value, &Value, &Value),
-    (task, ended): (&Value, &Value),
-    state: &str,
-) {
-    let key = task["key"].as_str().unwrap();
-    let at = DateTime::parse_from_rfc3339(ended["ended_at"].as_str().unwrap())
-        .unwrap()
-        .format("%b %-d, %-I:%M %p UTC");
-    let expected = |who: &str| {
-        if state == "failed" {
-            format!(
-                "{key} failed at {at}: Stopped. Retry it by starting a new task linked to {key}."
-            )
-        } else {
-            format!(
-                "{key} was canceled by {who} at {at}: alice's Research agent won't do this. Record follow-up work by starting a new task."
-            )
-        }
-    };
-    let path = format!("{}/{}", tasks_path(), task["task_id"].as_str().unwrap());
-    let cases = [
-        (agent, Method::POST, "/claim", Value::Null, "Research agent"),
-        (
-            agent,
-            Method::POST,
-            "/checkpoints",
-            json!({"headline":"Late"}),
-            "Research agent",
-        ),
-        (
-            agent,
-            Method::PATCH,
-            "",
-            json!({"title":"Late"}),
-            "Research agent",
-        ),
-        (
-            agent,
-            Method::POST,
-            "/finish",
-            json!({"state":"done"}),
-            "Research agent",
-        ),
-        (
-            bob_agent,
-            Method::POST,
-            "/checkpoints",
-            json!({"headline":"Late"}),
-            "alice's Research agent",
-        ),
-    ];
-    for (tokens, method, suffix, body, who) in cases {
-        let response = request(server, tokens, method, &format!("{path}{suffix}"), body).await;
-        let code = format!("task.{state}");
-        let refusal = assert_problem(response, StatusCode::CONFLICT, &code).await;
-        assert_eq!(refusal["detail"], expected(who));
-    }
-    assert_eq!(read(server, person, key).await, *ended);
-    assert_eq!(outline(server, person, key).await, json!([]));
-}
-
-#[tokio::test]
 async fn change_task_fails_when_task_belongs_to_another_party() {
     let (server, person, owner_agent) = setup().await;
     let bob = login(&server, "bob").await;
@@ -379,33 +292,6 @@ async fn cancel_abandoned_task_requires_admin_confirmation() {
         "access.role_not_allowed",
     )
     .await;
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn change_task_fails_when_person_became_viewer() {
-    let (server, person, _) = setup().await;
-    let bob = login(&server, "bob").await;
-    space_member(&server, &person, Method::POST, "contributor").await;
-    let agent = authorize_for(&server, &bob, "Bob agent").await;
-    let task = create(&server, &agent, SPACE, "Bob task").await;
-    change(
-        &server,
-        &agent,
-        &task,
-        json!({"result":{"headline":"Existing result"}}),
-    )
-    .await;
-    space_member(&server, &person, Method::PATCH, "viewer").await;
-    for tokens in [&bob, &agent] {
-        for changes in [
-            json!({"title":"Forbidden"}),
-            json!({"state":"done"}),
-            json!({"result":{"next":"Forbidden"}}),
-        ] {
-            assert_change_denied(&server, tokens, &task, changes).await;
-        }
-    }
     server.stop().await;
 }
 

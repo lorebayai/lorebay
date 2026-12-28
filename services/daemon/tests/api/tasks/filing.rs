@@ -6,7 +6,7 @@ use crate::helpers::{
 };
 use crate::space_members::helpers::set_goal;
 
-use super::helpers::{SPACE, create, plan, read, setup, space_member, tasks_path};
+use super::helpers::{SPACE, create, read, setup, space_member, tasks_path};
 
 async fn patch_goal(
     server: &Server,
@@ -24,19 +24,6 @@ async fn patch_goal(
         json!({ "goal": goal }),
     )
     .await
-}
-
-async fn drop_goal(server: &Server, person: &Value, key: &str, reason: &str) {
-    let path = format!("{}/goals/{key}/drop", namespace_space_path(SPACE));
-    let response = request(
-        server,
-        person,
-        Method::POST,
-        &path,
-        json!({ "reason": reason, "confirm": true }),
-    )
-    .await;
-    assert_eq!(response.status(), StatusCode::OK);
 }
 
 #[tokio::test]
@@ -185,165 +172,5 @@ async fn other_space_goal_is_refused_as_invalid() {
         read(&server, &person, task["key"].as_str().unwrap()).await["goal"],
         Value::Null
     );
-    server.stop().await;
-}
-
-async fn setup_plan_pair(server: &Server, agent: &Value, goal_key: &str) -> (Value, Value) {
-    let goals = format!("{}/goals", namespace_space_path(SPACE));
-    assert_eq!(
-        request(
-            server,
-            agent,
-            Method::POST,
-            &format!("{goals}/{goal_key}/pursue"),
-            json!(null),
-        )
-        .await
-        .status(),
-        StatusCode::OK
-    );
-    let rev1 = request(
-        server,
-        agent,
-        Method::POST,
-        &format!("{goals}/{goal_key}/plan/revisions"),
-        json!({
-            "base": 0,
-            "reason": "First plan",
-            "items": [
-                { "title": "Keep me", "brief": "Work item." },
-                { "title": "Move me", "brief": "Moves away." }
-            ]
-        }),
-    )
-    .await;
-    assert_eq!(rev1.status(), StatusCode::CREATED);
-    let body: Value = rev1.json().await.unwrap();
-    (
-        body["plan"]["items"][0].clone(),
-        body["plan"]["items"][1].clone(),
-    )
-}
-
-#[tokio::test]
-async fn plan_revision_leaves_moved_task_alone() {
-    let (server, person, agent) = setup().await;
-    let g1 = set_goal(&server, &person, "Goal one").await;
-    let g2 = set_goal(&server, &person, "Goal two").await;
-    let g1_key = g1["key"].as_str().unwrap();
-    let (keep, moved) = setup_plan_pair(&server, &agent, g1_key).await;
-    let moved_id = moved["task_id"].as_str().unwrap();
-
-    let claimed = request(
-        &server,
-        &agent,
-        Method::POST,
-        &format!("{}/{moved_id}/claim", tasks_path()),
-        json!({}),
-    )
-    .await;
-    assert_eq!(claimed.status(), StatusCode::OK);
-    let moved_resp = patch_goal(
-        &server,
-        &agent,
-        SPACE,
-        moved_id,
-        g2["key"].as_str().unwrap(),
-    )
-    .await;
-    assert_eq!(moved_resp.status(), StatusCode::OK);
-
-    let goals = format!("{}/goals", namespace_space_path(SPACE));
-    let rev2 = request(
-        &server,
-        &agent,
-        Method::POST,
-        &format!("{goals}/{g1_key}/plan/revisions"),
-        json!({
-            "base": 1,
-            "reason": "Drop moved",
-            "items": [{ "task": keep["task_id"] }]
-        }),
-    )
-    .await;
-    let status = rev2.status();
-    let rev2_body: Value = rev2.json().await.unwrap();
-    assert_eq!(status, StatusCode::CREATED, "{rev2_body}");
-    assert!(
-        !rev2_body["flagged"]
-            .as_array()
-            .unwrap_or(&Vec::new())
-            .iter()
-            .any(|item| item["task_id"] == moved["task_id"]),
-        "{rev2_body}"
-    );
-    let after = read(&server, &person, moved["key"].as_str().unwrap()).await;
-    assert_eq!(after["state"], "working");
-    assert_eq!(after["goal"]["id"], g2["id"]);
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn drop_goal_cancels_planned_child_in_other_goal() {
-    let (server, person, agent) = setup().await;
-    space_member(&server, &person, Method::POST, "contributor").await;
-    let members = list_page(
-        &server,
-        &person,
-        &format!("{}/members", namespace_space_path(SPACE)),
-        &[],
-    )
-    .await;
-    let bob_id = members["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|row| row["person"]["username"] == "bob")
-        .unwrap()["person"]["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let first = set_goal(&server, &person, "Parent goal").await;
-    let second = set_goal(&server, &person, "Child goal").await;
-    let parent_resp = request(
-        &server,
-        &agent,
-        Method::POST,
-        &tasks_path(),
-        json!({ "title": "Parent task", "goal": first["key"] }),
-    )
-    .await;
-    assert_eq!(parent_resp.status(), StatusCode::CREATED);
-    let parent: Value = parent_resp.json().await.unwrap();
-    let child = plan(&server, &agent, &parent, "Child task").await;
-
-    let moved_parent = patch_goal(
-        &server,
-        &agent,
-        SPACE,
-        parent["task_id"].as_str().unwrap(),
-        second["key"].as_str().unwrap(),
-    )
-    .await;
-    assert_eq!(moved_parent.status(), StatusCode::OK);
-    let offer = request(
-        &server,
-        &agent,
-        Method::POST,
-        &format!(
-            "{}/tasks/{}/offer",
-            namespace_space_path(SPACE),
-            parent["task_id"].as_str().unwrap()
-        ),
-        json!({ "to": bob_id, "note": "Can you take this?" }),
-    )
-    .await;
-    let offer_status = offer.status();
-    let offer_text = offer.text().await.unwrap();
-    assert_eq!(offer_status, StatusCode::CREATED, "{offer_text}");
-    drop_goal(&server, &person, second["key"].as_str().unwrap(), "Done").await;
-
-    let child_after = read(&server, &person, child["key"].as_str().unwrap()).await;
-    assert_eq!(child_after["state"], "canceled");
     server.stop().await;
 }

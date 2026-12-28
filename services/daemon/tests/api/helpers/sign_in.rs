@@ -149,19 +149,6 @@ impl Server {
             .await
     }
 
-    pub async fn expire_person_sign_ins(&self) {
-        let database = self.open_database().await;
-        let statement = Query::update()
-            .table(Alias::new("person_sign_in"))
-            .value(
-                Alias::new("expires_at"),
-                Expr::value(DateTime::UNIX_EPOCH.fixed_offset()),
-            )
-            .to_owned();
-        database.execute(&statement).await.unwrap();
-        database.close().await.unwrap();
-    }
-
     pub async fn assert_token_issuer(&self, tokens: &Value) {
         let claims = decode_claims(tokens["access_token"].as_str().unwrap());
         assert_eq!(claims["iss"], self.api_issuer);

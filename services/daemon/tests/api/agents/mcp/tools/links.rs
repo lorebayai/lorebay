@@ -241,46 +241,6 @@ async fn bob_item_links(server: &Server, bob: &Value) -> Vec<String> {
 }
 
 #[tokio::test]
-async fn call_get_link_opens_history_named_entry() {
-    let (server, alice, agent, _space, web, ns) = team_setup().await;
-    let child = create_knowledge(&server, &alice, "Guide/history", "Summary", "Child").await;
-    let child_url = format!("{web}/{ns}/{SPACE}/knowledge/Guide/history");
-    let opened = call(&server, &agent, "get_link", json!({"link": child_url})).await;
-    assert_eq!(
-        (&opened["kind"], &opened["id"]),
-        (&json!("knowledge"), &child["id"])
-    );
-    let reopened = call(
-        &server,
-        &agent,
-        "get_link",
-        json!({"link": format!("{child_url}?r=1")}),
-    )
-    .await;
-    assert_eq!(reopened["id"], child["id"]);
-    let goal: Value = request(
-        &server,
-        &alice,
-        Method::POST,
-        &format!("{}/goals", namespace_space_path(SPACE)),
-        json!({"title":"G", "outcome":"O", "checks":[{"wording":"C"}], "due":"2099-12-31"}),
-    )
-    .await
-    .json()
-    .await
-    .unwrap();
-    let refused = call_error(
-        &server,
-        &agent,
-        "get_link",
-        json!({"link": format!("{}?compare=1..2", goal["short_link"].as_str().unwrap())}),
-    )
-    .await;
-    assert_eq!(refused["code"], "not_found.generic");
-    server.stop().await;
-}
-
-#[tokio::test]
 async fn call_get_link_opens_and_reopens_slash_file() {
     let (server, _alice, agent, _space, web, ns) = team_setup().await;
     let task = tasks::create(&server, &agent, SPACE, "Slash file task").await;

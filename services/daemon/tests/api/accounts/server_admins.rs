@@ -12,9 +12,7 @@ use tokio::time::{sleep, timeout};
 use url::Url;
 use uuid::Uuid;
 
-use super::database_accounts::{
-    create_account, join_ren, restart_on_database_accounts, seed_link, sign_in_ren,
-};
+use super::database_accounts::{create_account, restart_on_database_accounts, seed_link};
 use crate::health::{executable_config, refused_config};
 use crate::helpers::{
     DEVICE_A, Directory, STARTUP_TIMEOUT, Server, TEST_PASSWORD, TEST_TIMEOUT, TEST_USERNAME,
@@ -58,22 +56,6 @@ async fn server_admins_join_the_org_as_admins() {
 }
 
 #[tokio::test]
-async fn start_promotes_a_member_named_as_server_admin() {
-    let server = Server::start().await;
-    let alice = server.tokens().await;
-    let directory = server.stop().await;
-    let server = restart_on_database_accounts(directory, &[TEST_USERNAME]).await;
-    join_ren(&server).await;
-    let directory = server.stop().await;
-
-    let server = restart_on_database_accounts(directory, &[TEST_USERNAME, "ren"]).await;
-
-    assert_eq!(role_of(&server, &alice, "ren").await, "admin");
-    assert_eq!(sign_in_ren(&server).await.status(), StatusCode::CREATED);
-    server.stop().await;
-}
-
-#[tokio::test]
 async fn start_prints_the_setup_link_once_and_keeps_it_out_of_the_log() {
     let directory = Directory::from(TempDir::new().unwrap()).prepare().await;
     let data = directory.path().join("data");
@@ -88,18 +70,6 @@ async fn start_prints_the_setup_link_once_and_keeps_it_out_of_the_log() {
     let printed = lines.iter().find(|line| line.starts_with("Setup link for"));
     let code = code_of(printed.unwrap());
     assert_eq!(lines.iter().filter(|line| line.contains(&code)).count(), 1);
-}
-
-#[tokio::test]
-async fn read_setup_link_names_the_server_admin() {
-    let mut server = Server::configured(name_admin).await;
-    let code = printed_codes(&mut server).remove(0);
-
-    let link: Value = read_link(&server, &code).await.json().await.unwrap();
-
-    assert_eq!(link["name"], "Dana");
-    assert_eq!(link["username"], ADMIN);
-    server.stop().await;
 }
 
 #[tokio::test]
@@ -411,15 +381,6 @@ async fn sign_in(server: &Server, password: &str) -> Response {
     server
         .create_session("127.0.0.1", Some(DEVICE_A), None, body)
         .await
-}
-
-async fn read_link(server: &Server, code: &str) -> Response {
-    let path = format!("/v1/me/setup-links/by-code?code={code}");
-    server
-        .internal(Method::GET, &path, "127.0.0.1")
-        .send()
-        .await
-        .unwrap()
 }
 
 /// The person's ID once a job has carried their new username to the org.

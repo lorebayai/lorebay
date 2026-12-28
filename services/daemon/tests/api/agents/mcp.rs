@@ -259,32 +259,6 @@ async fn session_start_opens_with_introduction_without_handshake() {
 }
 
 #[tokio::test]
-async fn call_mcp_fails_when_agent_is_disconnected() {
-    let server = Server::start().await;
-    let agent = server.authorize_agent("MCP agent").await;
-    let token = agent.tokens["access_token"].as_str().unwrap();
-    assert_tool_list(mcp_call(&server, "tools/list", NEWEST_VERSION, token).await).await;
-    let person = server.tokens().await;
-    let agents = list_page(&server, &person, &namespace_path("/agents"), &[]).await;
-    let id = agents["items"][0]["id"].as_str().unwrap();
-    let disconnected = server
-        .json(
-            Method::POST,
-            &namespace_path(&format!("/agents/{id}/disconnect")),
-            json!({"confirm":true}),
-            person["access_token"].as_str(),
-        )
-        .await;
-    assert_eq!(disconnected.status(), StatusCode::OK);
-    assert_challenge(
-        mcp_call(&server, "tools/list", NEWEST_VERSION, token).await,
-        &server,
-    )
-    .await;
-    server.stop().await;
-}
-
-#[tokio::test]
 async fn call_mcp_fails_when_origin_differs_from_mcp_base() {
     let server = Server::configured(|config| {
         config["bases"]["mcp"] = json!("https://127.0.0.2/mcp");

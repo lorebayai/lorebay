@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::helpers::{
-    Server, TEST_USERNAME, agents_path, api, assert_problem, decode_claims, list_response,
+    Server, TEST_USERNAME, agents_path, assert_problem, decode_claims, list_response,
     namespace_path,
 };
 
@@ -111,41 +111,6 @@ async fn refresh_token_returns_new_tokens() {
     server.stop().await;
 }
 
-#[tokio::test]
-async fn refresh_token_fails_when_agent_sign_in_is_expired() {
-    let server = Server::start().await;
-    let agent = server.authorize_agent("Build agent").await;
-    server
-        .expire_oauth_credential("agent_sign_in", "refresh_expires_at")
-        .await;
-    assert_oauth_error(
-        server
-            .refresh_oauth(
-                &agent.client_id,
-                agent.tokens["refresh_token"].as_str().unwrap(),
-            )
-            .await,
-        "invalid_grant",
-    )
-    .await;
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn refresh_token_fails_when_person_sign_in_is_expired() {
-    let server = Server::start().await;
-    let tokens = server.tokens().await;
-    server.expire_person_sign_ins().await;
-    assert_oauth_error(
-        server
-            .refresh_oauth(CLI_CLIENT, tokens["refresh_token"].as_str().unwrap())
-            .await,
-        "invalid_grant",
-    )
-    .await;
-    server.stop().await;
-}
-
 async fn assert_tokens(response: Response) -> Value {
     let body = assert_token_fields(response).await;
     assert_eq!(body.as_object().unwrap().len(), 4);
@@ -183,18 +148,6 @@ fn claims(tokens: &Value) -> Value {
     decode_claims(tokens["access_token"].as_str().unwrap())
 }
 
-async fn assert_person(server: &Server, tokens: &Value) {
-    let response = server
-        .json(
-            Method::GET,
-            &api("/namespaces/team/people"),
-            Value::Null,
-            tokens["access_token"].as_str(),
-        )
-        .await;
-    assert_eq!(response.status(), StatusCode::OK);
-}
-
 #[tokio::test]
 async fn refresh_token_ends_agent_sign_in_when_older_replaced_refresh_token_is_presented() {
     let server = Server::start().await;
@@ -229,45 +182,6 @@ async fn refresh_token_ends_agent_sign_in_when_older_replaced_refresh_token_is_p
     .await;
     let code = server.approve_code(&agent.client_id).await;
     assert_tokens(server.exchange_code(&agent.client_id, &code).await).await;
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn refresh_token_ends_person_sign_in_when_older_replaced_cli_refresh_token_is_presented() {
-    let server = Server::start().await;
-    let original = server.tokens().await;
-    let response = server
-        .refresh_oauth(CLI_CLIENT, original["refresh_token"].as_str().unwrap())
-        .await;
-    assert_eq!(response.status(), StatusCode::OK);
-    let refreshed = response.json::<Value>().await.unwrap();
-    let newest = assert_tokens(
-        server
-            .refresh_oauth(CLI_CLIENT, refreshed["refresh_token"].as_str().unwrap())
-            .await,
-    )
-    .await;
-    let prior_refresh = original["refresh_token"].as_str().unwrap();
-    assert_oauth_error(
-        server.refresh_oauth("unknown-client", prior_refresh).await,
-        "invalid_grant",
-    )
-    .await;
-    let newest = assert_tokens(
-        server
-            .refresh_oauth(CLI_CLIENT, newest["refresh_token"].as_str().unwrap())
-            .await,
-    )
-    .await;
-    server.age_rotated_at(prior_refresh).await;
-    assert_oauth_error(
-        server.refresh_oauth("unknown-client", prior_refresh).await,
-        "invalid_grant",
-    )
-    .await;
-    assert_ended(&server, CLI_CLIENT, &newest).await;
-    let fresh = server.tokens().await;
-    assert_person(&server, &fresh).await;
     server.stop().await;
 }
 

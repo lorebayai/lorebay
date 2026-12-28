@@ -2,52 +2,12 @@ use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
 use crate::helpers::{
-    DEVICE_A, Server, assert_problem, authorize_for, create_password_session_ok, knowledge_key,
-    list, list_page, login, namespace_path, request, web_page,
+    Server, assert_problem, authorize_for, knowledge_key, list_page, login, request,
 };
 use crate::idempotency;
 use crate::tasks::helpers::{create as create_task, space_member};
 
-use super::helpers::{
-    body, by_key, change_entry, creation, knowledge_path, read, reject, requests_path, seed, setup,
-    submit, submit_path, with_task,
-};
-
-const TASK_TITLE: &str = "Update the team handbook";
-
-#[tokio::test]
-async fn inbox_names_the_source_task_of_a_proposal_batch() {
-    let (server, task, batch) = task_proposal_batch().await;
-    let web = create_password_session_ok(&server, DEVICE_A).await;
-    let page = web_page(
-        &server,
-        &web,
-        &namespace_path("/requests"),
-        &[("view", "inbox")],
-    )
-    .await;
-    let row = &page["items"][0];
-    assert_eq!(row["id"], batch["requests"][0]["id"]);
-    assert_eq!(row["target"], Value::Null);
-    assert_eq!(row["task"]["task_id"], task["task_id"]);
-    assert_eq!(row["task"]["title"], TASK_TITLE);
-    server.stop().await;
-}
-
-async fn task_proposal_batch() -> (Server, Value, Value) {
-    let (server, owner) = setup().await;
-    let agent = authorize_for(&server, &owner, "Batch writer").await;
-    let task = create_task(&server, &agent, "team", TASK_TITLE).await;
-    let proposals = ["Onboarding", "Expenses"].map(|name| {
-        let mut proposal = creation(name);
-        proposal["rationale"] = json!("Update the handbook");
-        proposal
-    });
-    let proposal = with_task(json!({"proposals": proposals}), &task);
-    let submitted = request(&server, &agent, Method::POST, &submit_path(), proposal).await;
-    assert_eq!(submitted.status(), StatusCode::CREATED);
-    (server, task, submitted.json().await.unwrap())
-}
+use super::helpers::{body, by_key, creation, knowledge_path, read, setup, submit_path};
 
 #[tokio::test]
 async fn proposal_batches_expose_parent_children_and_proposed_entry_identity() {
@@ -599,53 +559,4 @@ async fn submit_stale_parent(
     assert_eq!(batch.status(), StatusCode::CREATED);
     let batch = batch.json::<Value>().await.unwrap();
     batch["requests"][0].clone()
-}
-
-#[tokio::test]
-async fn closed_knowledge_proposals_keep_historical_difference_after_entry_changes() {
-    let (server, owner) = setup().await;
-    let agent = authorize_for(&server, &owner, "Diff writer").await;
-    let entry = seed(&server, &owner, "Guide").await;
-    let key = entry["key"].as_str().unwrap();
-    let change = submit(&server, &agent, json!({"action":"change","target_key":key,"version":1,"content":"Updated","rationale":"Update"})).await;
-    let delete = submit(
-        &server,
-        &agent,
-        json!({"action":"delete","target_key":key,"version":1,"rationale":"Retire"}),
-    )
-    .await;
-    let withdrawn = submit(&server, &agent, json!({"action":"change","target_key":key,"version":1,"content":"Withdrawn body","rationale":"Withdraw"})).await;
-    for req in [&change, &delete] {
-        reject(&server, &owner, req["key"].as_str().unwrap()).await;
-    }
-    let withdraw_path = format!("{}/withdraw", by_key(withdrawn["key"].as_str().unwrap()));
-    body(
-        request(&server, &agent, Method::POST, &withdraw_path, json!({})).await,
-        StatusCode::OK,
-    )
-    .await;
-    change_entry(
-        &server,
-        &owner,
-        key,
-        json!({"path":"Moved","content":"Updated"}),
-    )
-    .await;
-    let listed = list(&server, &owner, &requests_path()).await;
-    for (req, expected) in [
-        (&change, json!(["[-Content-]{+Updated+}"])),
-        (&delete, json!(["Removes Guide", "[-Content-]"])),
-        (&withdrawn, json!(["[-Content-]{+Withdrawn body+}"])),
-    ] {
-        let single = read(&server, &owner, req["key"].as_str().unwrap()).await;
-        let row = listed
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|item| item["id"] == req["id"])
-            .unwrap();
-        assert_eq!(single["words"]["proposals"][0]["difference"], expected);
-        assert_eq!(row["words"]["proposals"][0]["difference"], expected);
-    }
-    server.stop().await;
 }

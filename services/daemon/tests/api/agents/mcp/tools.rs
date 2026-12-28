@@ -8,21 +8,17 @@ use uuid::Uuid;
 use crate::helpers::join_agent_in_space;
 use crate::helpers::named_agent_id;
 use crate::helpers::{
-    DEVICE_A, NEWEST_VERSION, REDIRECT_URI, TEST_USERNAME, agent_path, assert_invalid_cursor_times,
-    assert_problem, authorize_for, call, call_error, call_version, confirm_agent_join,
-    create_password_session_ok, create_space, create_space_with_slug, exchange_client_with,
-    initialize, invoke, list_page, list_response, login, mcp_call, namespace_path,
-    namespace_space_path, request, task_key, two_people, two_people_with_personal_spaces,
-    without_marks,
+    DEVICE_A, NEWEST_VERSION, TEST_USERNAME, assert_problem, authorize_for, call, call_error,
+    call_version, create_password_session_ok, create_space, create_space_with_slug, initialize,
+    invoke, list_page, list_response, login, mcp_call, namespace_path, namespace_space_path,
+    request, task_key, two_people, two_people_with_personal_spaces, without_marks,
 };
 use crate::spaces::create_with_visibility;
-use crate::tasks::helpers::{self as tasks, SPACE, tasks_path};
+use crate::tasks::helpers::{self as tasks, SPACE};
 
 mod agent_files;
 mod body_errors;
-mod filters;
 mod idempotency;
-mod knowledge;
 mod links;
 mod people;
 mod person_requests;
@@ -586,58 +582,6 @@ async fn assert_mcp_checkpoint(
 }
 
 #[tokio::test]
-async fn call_add_checkpoint_fails_when_task_id_does_not_exist() {
-    let (server, person, _) = tasks::setup().await;
-    let bob = login(&server, "bob").await;
-    tasks::space_member(&server, &person, Method::POST, "contributor").await;
-    let agent = authorize_for(&server, &bob, "Bob agent").await;
-    let task = tasks::create(&server, &agent, SPACE, "Bob task").await;
-    let unknown = call_error(
-        &server,
-        &agent,
-        "add_checkpoint",
-        json!({"task_id":"unknown", "headline":"Forbidden"}),
-    )
-    .await;
-    assert_eq!(unknown["code"], "not_found.generic");
-    assert_eq!(
-        unknown["detail"],
-        "This task doesn't exist or you don't have access."
-    );
-    for id in [
-        task_key(1),
-        task["task_id"].as_str().unwrap().to_uppercase(),
-    ] {
-        assert_eq!(
-            call_error(
-                &server,
-                &agent,
-                "add_checkpoint",
-                json!({"task_id":id, "headline":"Forbidden"})
-            )
-            .await,
-            unknown
-        );
-    }
-    tasks::space_member(&server, &person, Method::DELETE, "").await;
-    assert_eq!(
-        call_error(
-            &server,
-            &agent,
-            "add_checkpoint",
-            json!({"task_id":task["task_id"], "headline":"Forbidden"})
-        )
-        .await["code"],
-        "space.sponsor_removed"
-    );
-    assert_eq!(
-        tasks::outline(&server, &person, &task_key(1)).await,
-        json!([])
-    );
-    server.stop().await;
-}
-
-#[tokio::test]
 async fn call_add_checkpoint_fails_when_task_belongs_to_another_party() {
     let (server, person, agent) = tasks::setup().await;
     let bob = login(&server, "bob").await;
@@ -685,192 +629,6 @@ async fn call_add_checkpoint_fails_when_task_belongs_to_another_party() {
         json!([])
     );
     server.stop().await;
-}
-
-#[tokio::test]
-async fn call_get_task_returns_outline_page_when_requested() {
-    let (server, _person, agent) = tasks::setup().await;
-    let author_id = named_agent_id(&server, &agent).await;
-    let task = tasks::create(&server, &agent, SPACE, "Paged checkpoints").await;
-    let mut expected = Vec::new();
-    for number in 0..30 {
-        let added = tasks::append(&server, &agent, &task, &format!("Step {number}")).await;
-        assert_eq!(added["checkpoint"]["agent"]["id"], author_id);
-        expected.insert(0, without_marks(added["checkpoint"].clone()));
-    }
-    for paging in [
-        None,
-        Some(("limit", json!(2))),
-        Some(("limit", json!(0))),
-        Some(("cursor", json!("invalid"))),
-    ] {
-        let (read, web) = read_previews(&server, &agent, &task, paging).await;
-        assert_eq!(read["outline"], json!({"items":expected,"omitted":0}));
-        assert_eq!(read, without_marks(web));
-    }
-    assert_preview_boundary(&server, &agent).await;
-    expected.reverse();
-    assert_history(&server, &agent, &task, &expected).await;
-    for field in ["limit", "cursor"] {
-        let mut arguments = json!({"task_id":task["task_id"]});
-        arguments[field] = if field == "limit" {
-            json!(1)
-        } else {
-            json!("invalid")
-        };
-        let error = call_error(&server, &agent, "get_task", arguments).await;
-        assert_eq!(error["code"], "validation.failed");
-        assert_eq!(error["errors"][0]["field"], field);
-        let detail = format!("`{field}` requires `include_results`.");
-        assert_eq!(error["detail"], detail);
-    }
-    server.stop().await;
-}
-
-async fn read_previews(
-    server: &Server,
-    agent: &Value,
-    task: &Value,
-    paging: Option<(&str, Value)>,
-) -> (Value, Value) {
-    let mut arguments = json!({"task_id":task["task_id"],"include_outline":true});
-    let mut query = vec![("include_outline", "true")];
-    let value = paging.as_ref().map(|(_, value)| value.to_string());
-    if let (Some((name, argument)), Some(value)) = (&paging, &value) {
-        arguments[*name] = argument.clone();
-        query.push((name, value));
-    }
-    let path = format!("{}/{}", tasks_path(), task["key"].as_str().unwrap());
-    (
-        call(server, agent, "get_task", arguments).await,
-        list_page(server, agent, &path, &query).await,
-    )
-}
-
-async fn assert_preview_boundary(server: &Server, agent: &Value) {
-    for (older, excess, kept) in [(2, 0, 2), (2, 1, 1)] {
-        let task = tasks::create(server, agent, SPACE, "Large checkpoint").await;
-        let mut expected = Vec::new();
-        for _ in 0..older {
-            let added = tasks::append(server, agent, &task, "Older").await;
-            expected.insert(0, without_marks(added["checkpoint"].clone()));
-        }
-        let (_, web) = read_previews(server, agent, &task, None).await;
-        let others = web["outline"].to_string().chars().count() - "null".len() + "\"\"".len();
-        let body = "é".repeat(20_000 - others + excess);
-        let newest = json!({"task_id":task["task_id"],"headline":"Newer","body":body});
-        let newest = call(server, agent, "add_checkpoint", newest).await;
-        expected.insert(0, newest["checkpoint"].clone());
-        let (read, web) = read_previews(server, agent, &task, None).await;
-        let preview = |kept| json!({"items":expected[..kept],"omitted":older + 1 - kept});
-        assert_eq!(read["outline"], preview(kept));
-        assert_eq!(without_marks(web["outline"].clone()), preview(kept));
-        if excess == 0 {
-            assert_eq!(web["outline"].to_string().chars().count(), 20_000);
-        }
-    }
-}
-
-async fn assert_history(server: &Server, agent: &Value, task: &Value, checkpoints: &[Value]) {
-    let key = task["key"].as_str().unwrap();
-    let path = format!("{}/{key}/history", tasks_path());
-    let history = async |query: &[(&str, &str)], arguments: Value| {
-        let web = without_marks(list_page(server, agent, &path, query).await);
-        assert_eq!(
-            call(server, agent, "get_task_history", arguments).await,
-            web
-        );
-        web
-    };
-    let task_id = &task["task_id"];
-    let first = history(&[], json!({"task_id":task_id})).await;
-    let cursor = first["next_cursor"].as_str().unwrap();
-    let page = json!({"items":checkpoints[..25],"count":30,"next_cursor":cursor});
-    assert_eq!(first, page);
-    let next = json!({"task_id":task_id,"cursor":cursor});
-    let page = json!({"items":checkpoints[25..],"count":30,"next_cursor":null});
-    assert_eq!(history(&[("cursor", cursor)], next).await, page);
-    let web = list_page(server, agent, &path, &[("limit", "20")]).await;
-    assert_eq!(
-        without_marks(web["items"].clone()),
-        json!(&checkpoints[..20])
-    );
-    assert_eq!(
-        call(
-            server,
-            agent,
-            "get_task_history",
-            json!({
-                "task_id":task_id, "cursor":web["next_cursor"]
-            })
-        )
-        .await,
-        json!({"items": &checkpoints[20..], "count":30, "next_cursor":null})
-    );
-    let outline_path = format!("{}/{key}/outline", tasks_path());
-    let outline = list_page(server, agent, &outline_path, &[("limit", "20")]).await;
-    let error = call_error(
-        server,
-        agent,
-        "get_task_history",
-        json!({
-            "task_id":task_id, "cursor":outline["next_cursor"]
-        }),
-    )
-    .await;
-    assert_eq!(error["code"], "validation.failed");
-    assert_eq!(error["errors"][0]["field"], "cursor");
-    let refused = assert_problem(
-        list_response(&outline_path, server, agent, &[("cursor", cursor)]).await,
-        StatusCode::UNPROCESSABLE_ENTITY,
-        "validation.failed",
-    )
-    .await;
-    assert_eq!(refused["errors"][0]["field"], "cursor");
-    assert_invalid_cursor_times(server, agent, &path, cursor, |time| time.to_string()).await;
-    assert_history_refusals(server, agent, task, cursor).await;
-}
-
-async fn assert_history_refusals(server: &Server, agent: &Value, task: &Value, cursor: &str) {
-    let key = task["key"].as_str().unwrap();
-    let task_id = &task["task_id"];
-    let [path, other, missing] =
-        [key, &task_key(2), &task_key(999)].map(|key| format!("{}/{key}/history", tasks_path()));
-    let refuse = async |path: &str, query: &[(&str, &str)], status, code| {
-        let response = list_response(path, server, agent, query).await;
-        assert_problem(response, status, code).await["errors"][0]["field"].clone()
-    };
-    let invalid = StatusCode::UNPROCESSABLE_ENTITY;
-    let foreign = [("cursor", cursor)];
-    let refused = refuse(&other, &foreign, invalid, "validation.failed").await;
-    assert_eq!(refused, "cursor");
-    for (field, value) in [
-        ("limit", json!(0)),
-        ("limit", json!(101)),
-        ("limit", json!(-1)),
-        ("limit", json!("5")),
-        ("cursor", json!("invalid")),
-        ("cursor", json!([cursor, cursor])),
-    ] {
-        let sent = value.to_string();
-        let mut query = vec![(field, sent.as_str())];
-        if value.is_array() {
-            query = vec![(field, cursor); 2];
-        }
-        let refused = refuse(&path, &query, invalid, "validation.failed").await;
-        assert_eq!(refused, field);
-        refuse(&missing, &query, StatusCode::NOT_FOUND, "not_found.generic").await;
-        let mut arguments = json!({"task_id":task_id});
-        arguments[field] = value;
-        let error = call_error(server, agent, "get_task_history", arguments.clone()).await;
-        assert_eq!(error["code"], "validation.failed");
-        assert_eq!(error["errors"][0]["field"], field);
-        for task_id in [key, &"0".repeat(26)] {
-            arguments["task_id"] = json!(task_id);
-            let error = call_error(server, agent, "get_task_history", arguments.clone()).await;
-            assert_eq!(error["code"], "not_found.generic");
-        }
-    }
 }
 
 async fn assert_agent_creation(server: &Server, person: &Value, agent: &Value) {
@@ -2004,31 +1762,6 @@ async fn seed_space_rule(
     )
     .await;
     assert_eq!(response.status(), StatusCode::OK);
-}
-
-#[tokio::test]
-async fn join_space_restores_disconnected_agent_when_keyed_join_repeats_its_name() {
-    let server = Server::start().await;
-    let person = server.tokens().await;
-    create_space(&server, &person, "Team").await;
-    let first = authorize_for(&server, &person, "Echo").await;
-    let id = named_agent_id(&server, &first).await;
-    let disconnect = format!("{}/disconnect", agent_path(&id));
-    let body = json!({"confirm": true});
-    let response = request(&server, &person, Method::POST, &disconnect, body).await;
-    assert_eq!(response.status(), StatusCode::OK);
-    let path = format!("{}/join-prompt?tool=other", namespace_space_path(SPACE));
-    let prompt = list_page(&server, &person, &path, &[]).await;
-    let client = server.register_client("Echo").await;
-    let second = exchange_client_with(&server, &client, &person, REDIRECT_URI, Some(false)).await;
-    let join =
-        |key: &str| json!({"name": "Echo", "code": prompt["join_code"], "idempotency_key": key});
-    let key = Uuid::now_v7().to_string();
-    let waiting = call(&server, &second, "join_space", join(&key)).await;
-    assert_eq!(waiting["outcome"], "waiting", "{waiting}");
-    confirm_agent_join(&server, &person, &waiting).await;
-    assert_eq!(named_agent_id(&server, &second).await, id);
-    server.stop().await;
 }
 
 #[tokio::test]

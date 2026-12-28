@@ -1,5 +1,5 @@
 use crate::helpers::done_result;
-use crate::idempotency;
+
 use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
 
@@ -124,11 +124,6 @@ pub async fn submit_in(server: &Server, caller: &Value, space: &str, proposal: V
 
 pub async fn read(server: &Server, caller: &Value, key: &str) -> Value {
     list_page(server, caller, &by_key(key), &[]).await
-}
-
-pub async fn web_post(server: &Server, web: &Value, path: &str, payload: Value) -> Response {
-    let key = uuid::Uuid::now_v7().to_string();
-    idempotency::send(server, web, (Method::POST, path, &key), payload).await
 }
 
 pub async fn approve(server: &Server, caller: &Value, key: &str) -> Value {

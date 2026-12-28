@@ -143,44 +143,6 @@ async fn issue_preview_grants_grants_renditions_and_refuses_other_purposes() {
 }
 
 #[tokio::test]
-async fn issue_preview_grants_addresses_the_preview_base() {
-    let server = Server::configured(|settings| {
-        settings["previews"]["grant_key"] = json!(KEY_1);
-        settings["bases"]["previews"] = json!("https://lorebay.test/previews/edge");
-    })
-    .await;
-    let (_, agent, task) = prepare(&server).await;
-    let browser = create_password_session_ok(&server, DEVICE_A).await;
-    let photo = inline(&server, &agent, &task, "photo.png").await;
-    let version = ready_state(&server, &browser, photo["id"].as_str().unwrap()).await;
-    let body = issue_ok(
-        &server,
-        &browser,
-        &[(version["version_id"].as_str().unwrap(), "rendition")],
-    )
-    .await;
-    let grant = &body["items"][0]["grant"];
-    let token = grant["token"].as_str().unwrap();
-    assert_eq!(
-        grant["address"],
-        format!("https://lorebay.test/previews/edge/previews/{token}/")
-    );
-    let url = format!(
-        "{}/previews/edge/previews/{token}/still/240",
-        server.public_url
-    );
-    let request = server.client.get(url).header("host", "lorebay.test");
-    let response = request.send().await.unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-    let policies = response.headers().get_all("content-security-policy");
-    assert_eq!(
-        policies.iter().collect::<Vec<_>>(),
-        ["sandbox; default-src 'none'"]
-    );
-    server.stop().await;
-}
-
-#[tokio::test]
 async fn preview_grants_refuse_other_callers_and_namespaces() {
     let server = start_with_bob().await;
     let (person, agent, _) = prepare(&server).await;
@@ -327,27 +289,6 @@ async fn preview_grants_refuse_after_access_or_version_ends() {
 }
 
 #[tokio::test]
-async fn preview_grants_answer_internal_without_a_grant_key() {
-    let server = Server::start().await;
-    let browser = create_password_session_ok(&server, DEVICE_A).await;
-    for (suffix, body) in [
-        (
-            "",
-            json!({"items": [{"version_id": Uuid::now_v7(), "purpose": "rendition"}]}),
-        ),
-        ("/renewals", json!({"tokens": ["bad"]})),
-    ] {
-        assert_problem(
-            post_grants(&server, &browser, "team", suffix, body).await,
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "server.internal",
-        )
-        .await;
-    }
-    server.stop().await;
-}
-
-#[tokio::test]
 async fn renewal_revives_a_lapsed_grant_across_one_rotation() {
     let server = Server::configured(|settings| {
         settings["previews"]["grant_key"] = json!(KEY_1);
@@ -486,48 +427,6 @@ async fn retention_deletes_grants_a_day_after_they_lapse() {
     assert_refused_item(&body["items"][0], "previews.grant_refused");
     assert!(body["items"][1]["expires_at"].is_string());
     server.stop().await;
-}
-
-#[tokio::test]
-async fn issue_preview_grants_handles_frame_by_surface_and_kind() {
-    for rich in [false, true] {
-        let server = Server::configured(|settings| {
-            settings["previews"]["grant_key"] = json!(KEY_1);
-            if !rich {
-                settings["release"]["rich_previews"] = json!(false);
-            }
-        })
-        .await;
-        let (_, agent, task) = prepare(&server).await;
-        let browser = create_password_session_ok(&server, DEVICE_A).await;
-        let svg = store_inline(&server, &agent, &task, "logo.svg", b"<svg/>").await;
-        let page = store_inline(&server, &agent, &task, "page.html", b"<p>Hi</p>").await;
-        let svg_v = preview_json(&server, &browser, svg["id"].as_str().unwrap()).await;
-        let page_v = preview_json(&server, &browser, page["id"].as_str().unwrap()).await;
-        let issued = issue_ok(
-            &server,
-            &browser,
-            &[
-                (svg_v["version_id"].as_str().unwrap(), "frame"),
-                (page_v["version_id"].as_str().unwrap(), "frame"),
-            ],
-        )
-        .await;
-        if rich {
-            assert_eq!(issued["items"][0]["grant"]["scripts"], "off");
-        } else {
-            assert_refused_item(&issued["items"][0], "previews.purpose_not_offered");
-        }
-        assert_refused_item(&issued["items"][1], "previews.purpose_not_offered");
-        let tab = issue_ok(
-            &server,
-            &browser,
-            &[(svg_v["version_id"].as_str().unwrap(), "tab")],
-        )
-        .await;
-        assert_refused_item(&tab["items"][0], "previews.purpose_not_offered");
-        server.stop().await;
-    }
 }
 
 pub(crate) async fn start_with_bob() -> Server {

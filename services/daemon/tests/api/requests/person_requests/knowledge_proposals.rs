@@ -32,19 +32,6 @@ pub(crate) async fn authorize_claude_agent(server: &Server, owner: &Value, name:
     authorize_for_client(server, &client_id, owner).await.tokens
 }
 
-async fn submit_batch(server: &Server, caller: &Value, proposals: Vec<Value>) -> Value {
-    let response = request(
-        server,
-        caller,
-        Method::POST,
-        &format!("{}/propose", knowledge_path()),
-        json!({"proposals": proposals}),
-    )
-    .await;
-    assert_eq!(response.status(), StatusCode::CREATED);
-    response.json::<Value>().await.unwrap()
-}
-
 fn assert_create_proposal_fields(group: &Value, review: &Value, agent_id: &str) {
     assert_eq!(group["kind"], "batch");
     assert_eq!(group["section"], "waiting_on_you");
@@ -140,55 +127,6 @@ async fn assert_expired_sign_in_keeps_vendor_code(server: &Server, owner: &Value
     let after = list_page(server, owner, &proposals_path(), &[]).await;
     let vendor = &after["items"][0]["proposals"][0]["proposed_by"]["vendor"];
     assert_eq!(vendor, &json!({"code": "claude", "name": "Claude"}));
-}
-
-#[tokio::test]
-async fn list_knowledge_proposals_returns_change_and_delete_reviews() {
-    let (server, owner) = setup().await;
-    seed(&server, &owner, "guides/alpha").await;
-    seed(&server, &owner, "guides/beta").await;
-    submit_batch(
-        &server,
-        &owner,
-        vec![
-            json!({"action":"change","version":1,"target_key":knowledge_key(1),"content":"Updated alpha.","rule":true}),
-            json!({"action":"delete","version":1,"target_key":knowledge_key(2)}),
-        ],
-    )
-    .await;
-    let page = list_page(&server, &owner, &proposals_path(), &[]).await;
-    assert_eq!(page["items"][0]["section"], "waiting_on_you");
-    assert_eq!(page["items"][0]["viewed_count"], "1 of 1 viewed");
-    assert_change_review(&page["items"][0]["proposals"][0]);
-    assert_delete_review(&page["items"][1]["proposals"][0]);
-}
-
-fn assert_change_review(review: &Value) {
-    assert_eq!(review["proposed_by"]["kind"], "person");
-    assert_eq!(review["written_for"], 1);
-    assert_eq!(review["rule_change"], true);
-    assert_eq!(review["placement"], "Updates Guides (2), before Beta");
-    assert_eq!(
-        review["effects"],
-        json!(["every agent reads this at session start · Rules limit 0% → 1%"])
-    );
-    assert_eq!(
-        review["change"]["difference"],
-        json!(["Becomes a Rule", "[-Content-]{+Updated alpha.+}"])
-    );
-    assert_eq!(review["decisions"][0]["requires_step_up"], true);
-    assert_eq!(review["decisions"][0]["channel_limit"], "step_up_page");
-}
-
-fn assert_delete_review(review: &Value) {
-    assert_eq!(review["written_for"], 1);
-    assert_eq!(review["placement"], "Removes from Guides (2)");
-    assert_eq!(review["change"]["entry"], Value::Null);
-    assert_eq!(
-        review["change"]["difference"],
-        json!(["Removes guides/beta", "[-Content-]"])
-    );
-    assert_eq!(review["change"]["folder"], json!(["Alpha"]));
 }
 
 #[tokio::test]

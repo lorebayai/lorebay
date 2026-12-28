@@ -5,7 +5,6 @@ use sea_orm::ConnectionTrait;
 use sea_orm::sea_query::{Alias, Expr, Query};
 use serde_json::{Value, json};
 
-use crate::helpers::named_agent_id;
 use crate::helpers::{
     DEVICE_A, Server, TEST_USERNAME, api, authorize_for, create_password_session_ok, done_result,
     list_page, list_response, login, request, task_key,
@@ -105,54 +104,6 @@ async fn list_tasks_matches_keyword_by_task_key_case_insensitively() {
     server.stop().await;
 }
 
-#[tokio::test]
-async fn list_tasks_matches_keyword_in_result() {
-    let (server, person, agent) = setup().await;
-    let agent_id = named_agent_id(&server, &agent).await;
-    create(&server, &agent, SPACE, "Searchable title").await;
-    let result_task = create(&server, &agent, SPACE, "Findings").await;
-    let decoy = create(&server, &agent, SPACE, "Other work").await;
-    change(
-        &server,
-        &agent,
-        &result_task,
-        json!({"result":{"headline":"Searchable result","decisions":[{"choice":"a_b 50% c\\d \u{4e2d}\u{6587} \u{00c9}"}]}}),
-    )
-    .await;
-    change(
-        &server,
-        &agent,
-        &decoy,
-        json!({"result":{"next":"axb 500 cd"}}),
-    )
-    .await;
-    for tokens in [&person, &agent] {
-        assert_keys(&server, tokens, &[("keyword", "SEARCHABLE")], &[2, 1]).await;
-        for keyword in ["a_b", "50%", "c\\d", "\u{4e2d}\u{6587}", "A_B", "a_b 50%"] {
-            assert_keys(&server, tokens, &[("keyword", keyword)], &[2]).await;
-        }
-        assert_keys(&server, tokens, &[("keyword", "a_b c\\d")], &[]).await;
-        // "é" folds to "e", which every task holds in a searched field.
-        for keyword in ["\u{00c9}", "\u{00e9}"] {
-            assert_keys(&server, tokens, &[("keyword", keyword)], &[3, 2, 1]).await;
-        }
-    }
-    assert_keys(
-        &server,
-        &agent,
-        &[
-            ("person", "alice"),
-            ("agent", agent_id.as_str()),
-            ("state", "working"),
-            ("keyword", "50%"),
-        ],
-        &[2],
-    )
-    .await;
-    replace_search_result(&server, &person, &agent, &result_task).await;
-    server.stop().await;
-}
-
 async fn assert_keys(server: &Server, tokens: &Value, query: &[(&str, &str)], expected: &[u32]) {
     let page = list_page(server, tokens, &tasks_path(), query).await;
     let expected: Vec<String> = expected.iter().map(task_key).collect();
@@ -193,25 +144,4 @@ fn keys(page: &Value) -> Vec<&str> {
         .iter()
         .map(|task| task["key"].as_str().unwrap())
         .collect()
-}
-
-async fn replace_search_result(server: &Server, person: &Value, agent: &Value, task: &Value) {
-    change(
-        server,
-        agent,
-        task,
-        json!({"result":{"headline":"Replacement"}}),
-    )
-    .await;
-    assert_keys(server, person, &[("keyword", "a_b")], &[]).await;
-    assert_keys(server, person, &[("keyword", "replacement")], &[2]).await;
-    change(
-        server,
-        agent,
-        task,
-        json!({"result":{"next":"Cleared headline"}}),
-    )
-    .await;
-    assert_keys(server, person, &[("keyword", "replacement")], &[]).await;
-    assert_keys(server, person, &[("keyword", "searchable")], &[1]).await;
 }

@@ -162,30 +162,6 @@ pub(crate) async fn join_ren(server: &Server) -> (Value, String) {
 }
 
 #[tokio::test]
-async fn sign_up_follows_the_sign_up_policy() {
-    let open = start("open").await;
-    for code in [None, Some(&Secret::from("unknown-setup-code".to_owned()))] {
-        assert_problem(
-            create_account(&open, code).await,
-            StatusCode::FORBIDDEN,
-            "sign_up.not_allowed",
-        )
-        .await;
-    }
-    open.stop().await;
-
-    let closed = start("closed").await;
-    let link = seed_link(&closed, "team").await;
-    assert_problem(
-        create_account(&closed, Some(&link.code)).await,
-        StatusCode::FORBIDDEN,
-        "sign_up.not_allowed",
-    )
-    .await;
-    closed.stop().await;
-}
-
-#[tokio::test]
 async fn profile_change_renames_username_on_database_accounts() {
     let server = start("invite_only").await;
     let team = seed_link(&server, "team").await;

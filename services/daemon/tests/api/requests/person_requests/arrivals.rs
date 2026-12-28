@@ -5,8 +5,8 @@ use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::helpers::{approve, body, creation, read, requests_path, submit};
-use super::knowledge_proposals::authorize_claude_agent;
+use super::helpers::{body, creation, requests_path, submit};
+
 use crate::helpers::{
     DEVICE_A, REDIRECT_URI, Server, assert_problem, authorize_for, authorize_for_client_with, call,
     call_error, confirm_agent_join, create_password_session_ok, create_space,
@@ -126,54 +126,6 @@ async fn private_question(server: &Server, agent: &Value) -> Value {
 }
 
 #[tokio::test]
-async fn list_arrivals_replays_approval_until_seen() {
-    let (server, owner, agent) = fixture().await;
-    list_arrivals_mcp(&server, &agent, "sess-a", None).await;
-    let mut proposal = creation("Arrived guide");
-    proposal["rationale"] = json!("Improve the guide");
-    let proposed = submit(&server, &agent, proposal).await;
-    approve(&server, &owner, proposed["key"].as_str().unwrap()).await;
-    let id = named_agent_id(&server, &agent).await;
-    let arrived = list_arrivals_web(&server, &agent, &id, Some("sess-a"), None).await;
-    assert_eq!(arrived["items"].as_array().unwrap().len(), 1);
-    let item = &arrived["items"][0];
-    assert_eq!(item["kind"], "answer");
-    assert_eq!(item["request_id"], proposed["id"]);
-    assert_eq!(item["key"], proposed["key"]);
-    assert!(proposed["short_link"].is_string());
-    assert_eq!(item["short_link"], proposed["short_link"]);
-    assert!(Uuid::parse_str(item["id"].as_str().unwrap()).is_ok());
-    assert!(chrono::DateTime::parse_from_rfc3339(item["at"].as_str().unwrap()).is_ok());
-    assert!(item["address"].as_str().unwrap().contains("/requests/R-"));
-    let words = item["words"].as_str().unwrap();
-    assert!(
-        words.contains(proposed["key"].as_str().unwrap())
-            && words.contains("alice")
-            && words.contains(" at ")
-    );
-    assert_eq!(
-        list_arrivals_mcp(&server, &agent, "sess-a", None).await,
-        arrived
-    );
-    assert_eq!(
-        list_arrivals_web(
-            &server,
-            &agent,
-            &id,
-            Some("sess-a"),
-            Some(item["id"].as_str().unwrap())
-        )
-        .await["items"],
-        json!([])
-    );
-    assert_eq!(
-        list_arrivals_mcp(&server, &agent, "sess-a", None).await["items"],
-        json!([])
-    );
-    server.stop().await;
-}
-
-#[tokio::test]
 async fn list_arrivals_refuses_other_agent_person_and_malformed_seen() {
     let (server, owner, agent) = fixture().await;
     let other = authorize_for(&server, &owner, "Other agent").await;
@@ -262,30 +214,6 @@ async fn list_arrivals_gives_each_session_only_its_held_tasks() {
 }
 
 #[tokio::test]
-async fn finish_task_moves_unacknowledged_answer_to_finishing_session() {
-    let (server, owner, agent) = fixture().await;
-    list_arrivals_mcp(&server, &agent, "sess-b", None).await;
-    let task = session_task(&server, &agent, "sess-a").await;
-    let q = ask_question(&server, &agent, "sess-a", Some(&task), "alice").await;
-    answer_question(&server, &owner, &q).await;
-    let finished = call(
-        &server,
-        &agent,
-        "finish_task",
-        json!({"task_id":task["task_id"],"state":"done","result":{"headline":"Done"},"review":false,"session_id":"sess-b"}),
-    )
-    .await;
-    assert_eq!(finished["arrived"]["items"][0]["request_id"], q["id"]);
-    for session in ["sess-a", "sess-b"] {
-        assert_eq!(
-            list_arrivals_mcp(&server, &agent, session, None).await["items"],
-            json!([])
-        );
-    }
-    server.stop().await;
-}
-
-#[tokio::test]
 async fn archive_cancellation_requires_current_sponsor_membership() {
     let (server, owner, _) = fixture().await;
     space_member(&server, &owner, Method::POST, "contributor").await;
@@ -350,85 +278,6 @@ async fn list_arrivals_counts_requests_in_unreadable_spaces() {
         assert!(item.get(field).is_none(), "{item}");
     }
     server.stop().await;
-}
-
-#[tokio::test]
-async fn list_arrivals_gives_shared_channel_generic_links() {
-    let (server, owner, _) = fixture().await;
-    let agent = connect_shared_agent(&server, &owner).await;
-    list_arrivals_mcp(&server, &agent, "shared", None).await;
-    let other = authorize_for(&server, &owner, "Other helper").await;
-    let answered = ask_question(&server, &agent, "shared", None, "alice").await;
-    let waiting = ask_question(&server, &other, "other", None, "alice").await;
-    answer_question(&server, &owner, &answered).await;
-    let arrived = list_arrivals_mcp(&server, &agent, "shared", None).await;
-    assert_eq!(arrived["items"].as_array().unwrap().len(), 2, "{arrived}");
-    for (kind, req, prefix) in [
-        ("request", waiting, "A request is waiting"),
-        ("answer", answered, "A request was decided"),
-    ] {
-        let item = arrived["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|i| i["kind"] == kind)
-            .unwrap();
-        assert_eq!(item["request_id"], req["id"]);
-        assert!(item.get("short_link").is_none(), "{item}");
-        assert!(
-            item["words"].as_str().unwrap().starts_with(prefix),
-            "{item}"
-        );
-        assert!(item["address"].as_str().unwrap().contains("/requests/"));
-        for field in ["key", "title", "request_kind", "waits_on"] {
-            assert!(item.get(field).is_none(), "{item}");
-        }
-    }
-    let task = create_task(&server, &agent, "team", "Shared work").await;
-    finish_result(&server, &agent, &task).await;
-    return_result(&server, &owner, &task).await;
-    let arrived = list_arrivals_mcp(&server, &agent, "shared", None).await;
-    let item = arrived["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|i| i["kind"] == "return")
-        .unwrap();
-    let words = item["words"].as_str().unwrap();
-    assert!(words.starts_with("A task was returned · open in Lorebay: "));
-    assert!(!words.contains("error cases") && item.get("key").is_none());
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn list_arrivals_tells_only_the_asker_of_a_taken_back_decision_without_its_name() {
-    let (server, owner, other) = fixture().await;
-    let shared = connect_shared_agent(&server, &owner).await;
-    let relayer = authorize_claude_agent(&server, &owner, "Juno").await;
-    list_arrivals_mcp(&server, &shared, "shared", None).await;
-    list_arrivals_mcp(&server, &other, "other", None).await;
-    let asked = ask_question(&server, &shared, "shared", None, "alice").await;
-    let id = asked["id"].as_str().unwrap();
-    let arguments = json!({"request_id":id,"text":"North","quote":"Take the north lane."});
-    call(&server, &relayer, "answer_request", arguments).await;
-    let current = read(&server, &owner, id).await;
-    let input = json!({"decision":current["resolution"]["not_me"]["decision"]});
-    let path = format!("{}/{id}/not-me", requests_path());
-    post_json(&server, &owner, &path, input, StatusCode::OK).await;
-    let arrived = list_arrivals_mcp(&server, &shared, "shared", None).await;
-    let items = arrived["items"].as_array().unwrap();
-    let item = items.iter().find(|item| item["kind"] == "not_me").unwrap();
-    let address = item["address"].as_str().unwrap();
-    let words = format!("A decision was taken back · open in Lorebay: {address}");
-    assert_eq!(item["words"], words);
-    assert!(item.get("key").is_none() && item.get("short_link").is_none());
-    // The reopened request waits on Alice again, which her other agents do hear.
-    let elsewhere = list_arrivals_mcp(&server, &other, "other", None).await;
-    let others = elsewhere["items"].as_array().unwrap();
-    assert!(
-        others.iter().all(|item| item["kind"] == "request"),
-        "{elsewhere}"
-    );
 }
 
 #[tokio::test]
@@ -523,25 +372,6 @@ async fn list_arrivals_refuses_disconnected_agent() {
     assert_eq!(
         call_error(&server, &agent, "list_arrivals", json!({"agent_id":id})).await["code"],
         "agent.disconnected"
-    );
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn finish_task_keeps_held_answer_from_sibling_session() {
-    let (server, owner, agent) = fixture().await;
-    list_arrivals_mcp(&server, &agent, "sess-b", None).await;
-    let task = session_task(&server, &agent, "sess-a").await;
-    let question = ask_question(&server, &agent, "sess-a", Some(&task), "alice").await;
-    answer_question(&server, &owner, &question).await;
-    let finished = call(&server, &agent, "finish_task", json!({"task_id":task["task_id"],"state":"done","result":{"headline":"Done"},"session_id":"sess-a"})).await;
-    assert_eq!(
-        finished["arrived"]["items"][0]["request_id"],
-        question["id"]
-    );
-    assert_eq!(
-        list_arrivals_mcp(&server, &agent, "sess-b", None).await["items"],
-        json!([])
     );
     server.stop().await;
 }

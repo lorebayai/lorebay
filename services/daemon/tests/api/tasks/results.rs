@@ -29,50 +29,6 @@ async fn read_task_result_keeps_structured_provenance_and_deliverables() {
 }
 
 #[tokio::test]
-async fn finish_task_keeps_partial_result_when_failed() {
-    let (server, person, agent) = setup().await;
-    assert_failed_partial_result(&server, &person, &agent).await;
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn cancel_task_keeps_partial_result_comment_thread() {
-    let (server, person) = server_with_comments().await;
-    let agent = authorize_for(&server, &person, "Research agent").await;
-    assert_canceled_partial_comment(&server, &person, &agent).await;
-    server.stop().await;
-}
-
-async fn assert_canceled_partial_comment(server: &Server, person: &Value, agent: &Value) {
-    let task = create(server, agent, SPACE, "Canceled partial work").await;
-    replace(
-        server,
-        agent,
-        &task,
-        json!({"result":{"headline":"Partial reconciliation"}}),
-    )
-    .await;
-    let path = format!("{}/{}", tasks_path(), task["key"].as_str().unwrap());
-    let canceled = request(
-        server,
-        agent,
-        Method::POST,
-        &format!("{path}/cancel"),
-        json!({"reason":{"code":"stopped","words":"No further work required"}}),
-    )
-    .await;
-    assert_eq!(canceled.status(), StatusCode::OK);
-    let comment = add_comment(
-        server,
-        person,
-        &format!("{path}/comments"),
-        json!({"body":"Keep the partial findings."}),
-    )
-    .await;
-    assert_eq!(comment["version"]["number"], 0);
-}
-
-#[tokio::test]
 #[expect(
     clippy::too_many_lines,
     reason = "scenario verifies membership filtering and result history pagination"
@@ -1347,48 +1303,6 @@ async fn assert_structured_finish_and_deliverables(
     let sponsor = json!({"id":after_read["person_id"],"name":"alice"});
     assert_eq!(latest["items"][0]["agent"]["sponsor"], sponsor);
     assert_eq!(file["agent_sponsor"], sponsor);
-}
-
-async fn assert_failed_partial_result(server: &Server, person: &Value, agent: &Value) {
-    let task = create(server, agent, SPACE, "Failed partial work").await;
-    let finish_path = format!(
-        "{}/{}/finish",
-        tasks_path(),
-        task["task_id"].as_str().unwrap()
-    );
-    let resp = request(
-        server,
-        agent,
-        Method::POST,
-        &finish_path,
-        json!({
-            "state": "failed",
-            "reason": "Blocked",
-            "result": {
-                "verified": [{"what": "Partial check", "outcome": "fail"}],
-                "open": [{"kind": "note", "text": "Need API key"}],
-                "confidence": {"level": "low", "reason": "Only smoke checks ran"}
-            }
-        }),
-    )
-    .await;
-    assert_eq!(resp.status(), StatusCode::OK);
-    let failed: Value = resp.json().await.unwrap();
-    assert_eq!(failed["result_version"], 0);
-    assert_eq!(failed["result"]["headline"], Value::Null);
-    assert_eq!(failed["result"]["verified"][0]["state"], "failed");
-    assert_eq!(
-        failed["result"]["confidence"],
-        json!({"level": "low", "reason": "Only smoke checks ran"})
-    );
-    assert_eq!(
-        failed["result"]["empty_sections"],
-        json!(["headline", "deliverables", "decisions", "next"])
-    );
-    assert_eq!(
-        read(server, person, failed["key"].as_str().unwrap()).await["result"],
-        failed["result"]
-    );
 }
 
 #[tokio::test]

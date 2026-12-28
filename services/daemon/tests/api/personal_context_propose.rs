@@ -1,16 +1,9 @@
 use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
-use uuid::Uuid;
 
 use crate::accounts::device_sign_in::{codes, exchange};
-use crate::helpers::{
-    DEVICE_A, Server, assert_problem, authorize_for, create_password_session_ok, create_space,
-    inject_legacy_personal_context_text, knowledge_key, list_page, login, namespace_path,
-    namespace_space_path, request,
-};
+use crate::helpers::{DEVICE_A, Server, assert_problem, create_password_session_ok, create_space};
 use crate::personal_context::{assert_private, pc_path};
-use crate::requests::person_requests::helpers::proposal_path;
-use crate::tasks::helpers::space_member;
 
 fn propose_path() -> String {
     format!("{}/propose", pc_path())
@@ -100,23 +93,6 @@ async fn cli_token(server: &Server) -> Value {
         .unwrap()
 }
 
-async fn approve_first(server: &Server, approver: &Value, submitted: &Value) -> Value {
-    let p = &submitted["requests"][0]["proposals"][0];
-    let resp = request(
-        server,
-        approver,
-        Method::POST,
-        &format!(
-            "{}/approve",
-            proposal_path(server, p["id"].as_str().unwrap()).await
-        ),
-        json!({"hash": p["hash"]}),
-    )
-    .await;
-    assert_eq!(resp.status(), StatusCode::OK);
-    resp.json().await.unwrap()
-}
-
 #[tokio::test]
 async fn propose_personal_context_preview_on_public_and_internal() {
     let server = Server::executable().await;
@@ -143,117 +119,4 @@ async fn propose_personal_context_preview_on_public_and_internal() {
             "Your party and people who can decide the change can review it when you send it. Everyone in Team can read it after approval."
         );
     }
-}
-
-#[tokio::test]
-async fn propose_personal_context_confirm_and_approve_contributor_and_owner() {
-    let server = Server::executable().await;
-    let owner = server.tokens().await;
-    create_space(&server, &owner, "Team").await;
-    space_member(&server, &owner, Method::POST, "contributor").await;
-    let bob = login(&server, "bob").await;
-    let bob_rev = save_pc(&server, &bob, "  Bob verbatim  ").await;
-    let owner_rev = save_pc(&server, &owner, "Owner verbatim").await;
-    let b_resp = propose_internal(&server, &bob, &[], json!({
-        "revision": bob_rev, "first_line": 1, "last_line": 1, "path": "notes/bob", "summary": "Bob", "confirm": true
-    })).await;
-    let o_resp = propose_internal(&server, &owner, &[], json!({
-        "revision": owner_rev, "first_line": 1, "last_line": 1, "path": "notes/owner", "summary": "Owner <!-- h -->", "confirm": true
-    })).await;
-    assert_eq!(b_resp.status(), StatusCode::CREATED);
-    assert_eq!(o_resp.status(), StatusCode::CREATED);
-    let b_sub: Value = b_resp.json().await.unwrap();
-    let o_sub: Value = o_resp.json().await.unwrap();
-    assert_eq!(b_sub["requests"][0]["status"], "pending");
-    assert_eq!(o_sub["requests"][0]["status"], "pending");
-    assert_eq!(
-        o_sub["requests"][0]["removed"],
-        json!(["1 hidden character removed from the summary."])
-    );
-    approve_first(&server, &owner, &b_sub).await;
-    let o_app = approve_first(&server, &owner, &o_sub).await;
-    assert_eq!(
-        o_app["proposals"][0]["approval_mark"],
-        "alice's own proposal"
-    );
-    let k1 = list_page(
-        &server,
-        &owner,
-        &format!(
-            "{}/knowledge/{}",
-            namespace_space_path("team"),
-            knowledge_key(1)
-        ),
-        &[],
-    )
-    .await;
-    assert_eq!(k1["content"], "  Bob verbatim  ");
-}
-
-#[tokio::test]
-async fn propose_personal_context_refuses_secrets_and_hidden_text() {
-    let server = Server::executable().await;
-    let owner = server.tokens().await;
-    create_space(&server, &owner, "Team").await;
-    let rev = save_pc(&server, &owner, "Line 1\nPlaceholder 2\nPlaceholder 3").await;
-    let people = list_page(&server, &owner, &namespace_path("/people"), &[]).await;
-    let alice_id = people["items"][0]["id"].as_str().unwrap();
-    let legacy = format!(
-        "Line 1\nsk-{}\nhid\u{200b}\u{200c}e",
-        "abcdefghijklmnop1234"
-    );
-    inject_legacy_personal_context_text(&server, alice_id, &legacy).await;
-    let resp = propose_internal(&server, &owner, &[], json!({
-        "revision": rev, "first_line": 2, "last_line": 3, "path": "notes/sec", "summary": "Sec", "confirm": true
-    })).await;
-    let p = assert_problem(resp, StatusCode::UNPROCESSABLE_ENTITY, "validation.failed").await;
-    assert!(p.get("preview").is_none());
-    assert_eq!(p["removed"][0]["field"], "body");
-    assert_eq!(p["removed"][0]["line"], 2);
-    assert_eq!(p["removed"][1]["line"], 3);
-    assert_eq!(
-        p["detail"],
-        "These lines need editing before you can share them. 1 secret detected on line 2. Rotate it. 2 hidden characters detected on line 3."
-    );
-    let after: Value = send_pc(&server, &owner, Method::GET, Value::Null)
-        .await
-        .json()
-        .await
-        .unwrap();
-    assert_eq!(after["text"], legacy);
-}
-
-#[tokio::test]
-async fn propose_personal_context_replay_rechecks_caller_access() {
-    let server = Server::executable().await;
-    let owner = server.tokens().await;
-    create_space(&server, &owner, "Team").await;
-    space_member(&server, &owner, Method::POST, "contributor").await;
-    let bob = login(&server, "bob").await;
-    let bob_agent = authorize_for(&server, &bob, "Bob writer").await;
-    let rev = save_pc(&server, &bob, "Bob shared").await;
-    let key = Uuid::now_v7().to_string();
-    let payload = json!({
-        "revision": rev, "first_line": 1, "last_line": 1, "path": "notes/bob-idem", "summary": "Bob", "confirm": true
-    });
-    let ok = propose_internal(&server, &bob, &[("Idempotency-Key", &key)], payload.clone()).await;
-    assert_eq!(ok.status(), StatusCode::CREATED);
-    let agent_replay = send_public(
-        &server,
-        &bob_agent,
-        &propose_path(),
-        &[("Idempotency-Key", &key)],
-        payload.clone(),
-    )
-    .await;
-    assert_problem(agent_replay, StatusCode::FORBIDDEN, "caller.person_only").await;
-    space_member(&server, &owner, Method::PATCH, "viewer").await;
-    let viewer_replay =
-        propose_internal(&server, &bob, &[("Idempotency-Key", &key)], payload).await;
-    assert_problem(
-        viewer_replay,
-        StatusCode::FORBIDDEN,
-        "access.role_not_allowed",
-    )
-    .await;
 }

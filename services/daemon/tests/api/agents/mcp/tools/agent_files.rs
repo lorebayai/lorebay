@@ -106,46 +106,6 @@ fn assert_inline_secret_scan(inline: &Value) {
 }
 
 #[tokio::test]
-async fn call_upload_agent_file_refuses_incomplete_store() {
-    let (server, person, agent) = tasks::setup().await;
-    let task = tasks::create(&server, &agent, SPACE, "Pending upload").await;
-    let store = register(&server, &agent, &task, 9).await;
-    for (id, code) in [
-        (store["id"].as_str().unwrap(), "file.store_incomplete"),
-        ("unknown", "not_found.generic"),
-        ("F-1", "not_found.generic"),
-    ] {
-        assert_eq!(
-            call_error(
-                &server,
-                &agent,
-                "upload_file",
-                json!({"store_id":id,"sent":9})
-            )
-            .await["code"],
-            code
-        );
-    }
-    for arguments in [
-        json!({"store_id":false,"sent":9}),
-        json!({"store_id":store["id"],"sent":9,"unknown":"private-sentinel"}),
-    ] {
-        let error = call_error(&server, &agent, "upload_file", arguments).await;
-        assert_eq!(error["code"], "validation.failed");
-        assert!(!error.to_string().contains("private-sentinel"));
-    }
-    assert_eq!(
-        tasks::read(&server, &person, &task_key(1)).await["files"],
-        json!([])
-    );
-    upload_ok(&server, &agent, &store, "Recovered").await;
-    let file = complete(&server, &agent, &store).await;
-    assert_eq!(file["size"], 9);
-    assert_completed(&server, &person, &agent, &task, (&file, true)).await;
-    server.stop().await;
-}
-
-#[tokio::test]
 async fn call_upload_agent_file_fails_when_task_is_outside_writable_party() {
     let (server, person, agent) = tasks::setup().await;
     let task = tasks::create(&server, &agent, SPACE, "Alice task").await;

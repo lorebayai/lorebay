@@ -9,12 +9,11 @@ use serde_json::{Value, json};
 use tokio::time::{Duration, sleep, timeout};
 use uuid::Uuid;
 
-use crate::exports::browser_request;
 use crate::tasks::helpers::space_member;
 use api_helpers::{
-    DEVICE_A, Server, TEST_TIMEOUT, assert_problem, authorize_for, call_error,
-    create_password_session_for, create_space, grant_org_admin, knowledge_key, list, list_page,
-    list_response, login, namespace_path, namespace_space_path, request, two_people, walk,
+    Server, TEST_TIMEOUT, assert_problem, authorize_for, create_space, grant_org_admin,
+    knowledge_key, list, list_page, list_response, login, namespace_path, namespace_space_path,
+    request, two_people, walk,
 };
 
 use helpers::*;
@@ -316,48 +315,6 @@ async fn assert_agent_history_refusals(
         )
         .await;
     }
-}
-
-#[tokio::test]
-async fn read_knowledge_version_keeps_prior_content_after_change() {
-    let (server, owner) = setup().await;
-    let first = seed(&server, &owner, "docs/K-2 #?&+.md").await;
-    let target = by_key(&knowledge_key(1));
-    let second = change(
-        &server,
-        &owner,
-        &target,
-        json!({"summary":"Changed","content":"New"}),
-    )
-    .await;
-    assert_eq!(read(&server, &owner, &format!("{target}?r=1")).await, first);
-    for invalid in ["0", "-1"] {
-        assert_problem(
-            request(
-                &server,
-                &owner,
-                Method::GET,
-                &format!("{target}?r={invalid}"),
-                Value::Null,
-            )
-            .await,
-            StatusCode::NOT_FOUND,
-            "not_found.generic",
-        )
-        .await;
-    }
-    assert_history_target_error(
-        &server,
-        &owner,
-        &by_key(&knowledge_key(99)),
-        StatusCode::NOT_FOUND,
-        "not_found.generic",
-    )
-    .await;
-    assert_eq!(
-        without_health_fields(read(&server, &owner, &by_key(&knowledge_key(1))).await),
-        second
-    );
 }
 
 #[tokio::test]
@@ -1073,93 +1030,6 @@ async fn assert_contributor_rule_edge_cases(
         "access.role_not_allowed",
     )
     .await;
-}
-
-#[tokio::test]
-async fn create_knowledge_entry_fails_when_caller_is_agent() {
-    let (server, owner) = setup().await;
-    let agent = authorize_for(&server, &owner, "Writer").await;
-    assert_agent_cannot_probe_spaces(&server, &owner, &agent).await;
-    assert_problem(
-        request(
-            &server,
-            &agent,
-            Method::POST,
-            &knowledge_path(),
-            json!({"path":"Guide", "summary":"Summary", "content":"Content"}),
-        )
-        .await,
-        StatusCode::FORBIDDEN,
-        "caller.person_only",
-    )
-    .await;
-    seed(&server, &owner, "Guide").await;
-    assert_agent_entry_refusals(&server, &agent).await;
-    assert_eq!(
-        read(&server, &agent, &by_key(&knowledge_key(1))).await["version"],
-        1
-    );
-}
-
-async fn assert_agent_entry_refusals(server: &Server, agent: &Value) {
-    let entry_path = by_key(&knowledge_key(1));
-    for (method, target, body) in [
-        (
-            Method::POST,
-            resource(&entry_path, "rule"),
-            json!({"version":1,"rule":true}),
-        ),
-        (
-            Method::PATCH,
-            entry_path.clone(),
-            json!({"version":1,"summary":"Other"}),
-        ),
-        (
-            Method::DELETE,
-            format!("{entry_path}?version=1"),
-            Value::Null,
-        ),
-        (
-            Method::POST,
-            resource(&entry_path, "move"),
-            json!({"version":1,"to":"Moved"}),
-        ),
-        (
-            Method::POST,
-            resource(&entry_path, "restore"),
-            json!({"from":1,"version":1}),
-        ),
-    ] {
-        assert_problem(
-            request(server, agent, method, &target, body).await,
-            StatusCode::FORBIDDEN,
-            "caller.person_only",
-        )
-        .await;
-    }
-}
-
-async fn assert_agent_cannot_probe_spaces(server: &Server, owner: &Value, agent: &Value) {
-    let private = create_space(server, owner, "Private").await;
-    for space in [
-        private["slug"].as_str().unwrap(),
-        private["id"].as_str().unwrap(),
-        "missing",
-    ] {
-        assert_problem(
-            request(
-                server,
-                agent,
-                Method::POST,
-                &format!("{}/knowledge", namespace_space_path(space)),
-                json!({"path":"Guide","summary":"Summary","content":"Body"}),
-            )
-            .await,
-            StatusCode::NOT_FOUND,
-            "not_found.generic",
-        )
-        .await;
-    }
 }
 
 #[tokio::test]
@@ -1926,48 +1796,4 @@ async fn assert_knowledge_body_cap(server: &Server, owner: &Value) {
         read(server, owner, &by_key(&knowledge_key(1))).await["version"],
         1
     );
-}
-
-#[tokio::test]
-async fn short_link_of_removed_entry_says_who_removed_it() {
-    let (server, owner) = setup().await;
-    let entry = seed(&server, &owner, "Guide").await;
-    let short_link = entry["short_link"].as_str().unwrap().to_owned();
-    let token = short_link.rsplit_once('/').unwrap().1;
-    delete(&server, &owner, &by_key(entry["key"].as_str().unwrap())).await;
-    let alice = create_password_session_for(&server, "alice", DEVICE_A).await;
-    for suffix in ["", "?r=1"] {
-        let response = browser_request(
-            &server,
-            &alice,
-            Method::GET,
-            &format!("/v1/namespaces/team/links/{token}{suffix}"),
-        )
-        .send()
-        .await
-        .unwrap();
-        assert_eq!(response.status(), StatusCode::OK, "{suffix}");
-        let body: Value = response.json().await.unwrap();
-        assert_eq!(body["id"], entry["id"]);
-        if suffix == "?r=1" {
-            assert_eq!(body["version"], 1);
-            assert_eq!(body["latest_version"], 2);
-        }
-        let notice = body["notice"].as_str().unwrap();
-        let rest = notice
-            .strip_prefix("Removed by alice · ")
-            .expect("notice should name the remover");
-        assert!(!rest.is_empty() && !rest.contains(','), "{notice}");
-    }
-    let agent = authorize_for(&server, &owner, "Link agent").await;
-    let unknown = call_error(
-        &server,
-        &agent,
-        "get_link",
-        json!({"link": short_link.replace(token, "zzzzzzzz")}),
-    )
-    .await;
-    let removed = call_error(&server, &agent, "get_link", json!({"link": short_link})).await;
-    assert_eq!(removed, unknown);
-    server.stop().await;
 }

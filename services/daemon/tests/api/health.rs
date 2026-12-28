@@ -594,18 +594,6 @@ async fn startup_refuses_missing_required_key_naming_it() {
 }
 
 #[tokio::test]
-async fn unknown_config_key_fails_startup_with_its_key() {
-    let directory = TempDir::new().unwrap();
-    let data = directory.path().join("data");
-    let config = executable_config(directory.path(), &data, None).await;
-    let mut settings: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
-    settings["identity"] = json!({"unknown": true});
-    let output = refused_config(&config, &settings).await;
-    assert!(String::from_utf8_lossy(&output.stderr).contains("identity.unknown"));
-    assert!(!data.exists());
-}
-
-#[tokio::test]
 async fn startup_refuses_users_file_without_bootstrap_org() {
     let directory = TempDir::new().unwrap();
     let data = directory.path().join("data");

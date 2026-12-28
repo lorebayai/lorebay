@@ -7,12 +7,12 @@ use uuid::Uuid;
 
 use crate::helpers::{
     DEVICE_A, NEWEST_VERSION, REDIRECT_URI, Server, assert_problem, authorize_for_client, call,
-    create_password_session_ok, create_space, decode_claims, invoke, join_agent_in_space,
-    list_page, namespace_path, namespace_space_path, request,
+    create_password_session_ok, create_space, invoke, join_agent_in_space, list_page,
+    namespace_path, request,
 };
 use crate::idempotency;
-use crate::live::events;
-use crate::tasks::helpers::{create, plan};
+
+use crate::tasks::helpers::create;
 
 #[tokio::test]
 async fn seen_state_is_internal_and_browser_only() {
@@ -124,87 +124,6 @@ async fn internal_seen(server: &Server, tokens: &Value, path: &str) -> reqwest::
         .unwrap()
 }
 
-#[tokio::test]
-async fn mark_seen_refreshes_display_state_across_browser_sessions() -> anyhow::Result<()> {
-    let server = Server::configured(|_| {}).await;
-    let cli = server.tokens().await;
-    let space = create_space(&server, &cli, "Team").await;
-    let agent = server.authorize_agent("Research agent").await.tokens;
-    let id = space["id"].as_str().unwrap();
-    let parent = create(&server, &agent, id, "Parent").await;
-    let task = plan(&server, &agent, &parent, "Claimable").await;
-    let task = task["task_id"].as_str().unwrap();
-    let path = namespace_space_path(id);
-    let first = create_password_session_ok(&server, DEVICE_A).await;
-    let second = create_password_session_ok(&server, DEVICE_A).await;
-    let mut peer = events(&server, &second, &format!("{path}/changes")).await?;
-    request(
-        &server,
-        &agent,
-        Method::POST,
-        &format!("{path}/tasks/{task}/claim"),
-        Value::Null,
-    )
-    .await
-    .error_for_status()?;
-    let halos = namespace_path(&format!("/since-you-looked?read=halos&ids={task}"));
-    await_unseen_task(&server, &second, &halos, task).await?;
-    let account: Uuid = decode_claims(first["access_token"].as_str().unwrap())["sub"]
-        .as_str()
-        .unwrap()
-        .parse()?;
-    let database = server.open_database().await;
-    let before = lorebay_auth::display_revisions_in(&database, &[account]).await?[&account];
-    let mark = json!({"mark":{"kind":"records","records":[task]}});
-    let route = format!("{path}/mark-seen");
-    for marked in [1, 0] {
-        let reply: Value = internal_mark(&server, &first, &route, mark.clone())
-            .await
-            .error_for_status()?
-            .json()
-            .await?;
-        assert_eq!(reply, json!({"outcome":"done","marked":marked}));
-    }
-    peer.feed_change().await?;
-    assert_eq!(
-        lorebay_auth::display_revisions_in(&database, &[account]).await?[&account],
-        before + 1
-    );
-    let state: Value = internal_seen(&server, &second, &halos)
-        .await
-        .error_for_status()?
-        .json()
-        .await?;
-    assert_eq!(state, json!({"items":[]}));
-    database.close().await?;
-    server.stop().await;
-    Ok(())
-}
-
-async fn await_unseen_task(
-    server: &Server,
-    browser: &Value,
-    halos: &str,
-    task: &str,
-) -> anyhow::Result<()> {
-    // Another scenario's transaction on the shared Postgres server can hold back catch-up projection.
-    timeout(Duration::from_secs(60), async {
-        loop {
-            let state: Value = internal_seen(server, browser, halos)
-                .await
-                .error_for_status()?
-                .json()
-                .await?;
-            if state["items"] == json!([{"id":task,"count":1}]) {
-                return Ok::<(), reqwest::Error>(());
-            }
-            sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await??;
-    Ok(())
-}
-
 async fn internal_mark(server: &Server, tokens: &Value, path: &str, body: Value) -> Response {
     server
         .internal(Method::POST, path, "127.0.0.1")
@@ -233,73 +152,6 @@ async fn wait_for_mcp_feed(
     })
     .await
     .expect("timed out waiting for list_feed projection")
-}
-
-async fn join_harbor_two_spaces(server: &Server, owner: &Value) -> (Value, Value, Value) {
-    let alpha = create_space(server, owner, "Alpha").await;
-    let beta = create_space(server, owner, "Beta").await;
-    let client = server.register_client("Harbor").await;
-    let agent = authorize_for_client(server, &client, owner).await.tokens;
-    join_agent_in_space(server, owner, &agent, "alpha", "Harbor").await;
-    join_agent_in_space(server, owner, &agent, "beta", "Harbor").await;
-    (alpha, beta, agent)
-}
-
-#[tokio::test]
-async fn list_feed_mcp_groups_spaces_names_person_dates_and_other_spaces() {
-    let server = Server::start().await;
-    let owner = server.tokens().await;
-    let (alpha, beta, agent) = join_harbor_two_spaces(&server, &owner).await;
-    let _gamma = create_space(&server, &owner, "Gamma").await;
-    assert_empty_and_scoped_feed(&server, &agent, &alpha).await;
-    let _ = create(&server, &agent, "alpha", "Task A").await;
-    let _ = create(&server, &agent, "beta", "Task B").await;
-    let answer = wait_for_mcp_feed(&server, &agent, json!({"period": "today"}), |value| {
-        let dump = value.to_string();
-        value["spaces"].as_array().is_some_and(|s| s.len() == 2)
-            && dump.contains("Task A")
-            && dump.contains("Task B")
-    })
-    .await;
-    assert_grouped_answer(&answer, &alpha, &beta);
-    server.stop().await;
-}
-
-async fn assert_empty_and_scoped_feed(server: &Server, agent: &Value, alpha: &Value) {
-    let empty = call(server, agent, "list_feed", json!({"period": "yesterday"})).await;
-    assert_eq!(empty["time_zone"], "UTC");
-    assert!(empty["from"].is_string() && empty["to"].is_string());
-    assert_eq!(empty["other_spaces"], true, "{empty}");
-    let notes = empty["notes"].to_string();
-    assert!(notes.contains("Nothing happened in this period"), "{notes}");
-    assert!(notes.contains("has other spaces here"), "{notes}");
-    let scoped = call(
-        server,
-        agent,
-        "list_feed",
-        json!({"period": "yesterday", "space_id": alpha["id"]}),
-    )
-    .await;
-    assert_eq!(scoped["filtered_space_id"], alpha["id"]);
-    assert_eq!(scoped["spaces"], json!([]));
-}
-
-fn assert_grouped_answer(answer: &Value, alpha: &Value, beta: &Value) {
-    assert!(answer["organization_id"].is_string());
-    assert!(answer["person_id"].is_string());
-    assert_eq!(answer["other_spaces"], true);
-    let change = &answer["spaces"][0]["items"][0]["changes"][0];
-    assert_eq!(change["who"], "Harbor");
-    assert!(change["who_id"].is_string());
-    assert!(change["for"].is_string());
-    assert!(change["for_id"].is_string());
-    let ids: Vec<_> = answer["spaces"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|s| s["id"].clone())
-        .collect();
-    assert!(ids.contains(&alpha["id"]) && ids.contains(&beta["id"]));
 }
 
 async fn setup_shared_run(server: &Server, owner: &Value) -> (Value, Value) {

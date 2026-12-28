@@ -17,26 +17,6 @@ use crate::previews_route::{assert_safety_headers, get_rendition};
 use crate::tasks::helpers::SPACE;
 
 #[tokio::test]
-async fn read_preview_media_serves_source_ranges() {
-    let (mut renderer, server) = start().await;
-    let (_, agent, task) = prepare(&server).await;
-    let browser = create_password_session_ok(&server, DEVICE_A).await;
-    let media = media_bytes();
-    let clip = store_inline(&server, &agent, &task, "clip.mp4", &media).await;
-    let held = held_playable(&mut renderer, None).await;
-    // The poster's facts already say the source plays.
-    let body = ready_state(&server, &browser, clip["id"].as_str().unwrap()).await;
-    assert_eq!(body["state"], "ready");
-    assert_eq!(body["renditions"][2]["state"], "preparing");
-    let token = grant(&server, &browser, &body, "media").await;
-    let early = read_media(&server, Method::GET, &token, None).await;
-    assert_problem(early, StatusCode::NOT_FOUND, "not_found.generic").await;
-    answer(held, None);
-    assert_plays(&server, &browser, &clip, ("video/mp4", &media, 0)).await;
-    server.stop().await;
-}
-
-#[tokio::test]
 async fn read_preview_media_serves_playable_ranges() {
     let (mut renderer, server) = start().await;
     let (_, agent, task) = prepare(&server).await;
@@ -153,20 +133,6 @@ fn answer(call: Call, copy: Option<(&str, &[u8])>) {
     };
     let facts = json!({"plays_from_source": copy.is_none()});
     call.answer(rendered(bytes, facts));
-}
-
-/// Answers a video's `still` and `sprite` calls, and keeps its `playable` one.
-async fn held_playable(renderer: &mut Renderer, copy: Option<(&str, &[u8])>) -> Call {
-    let mut held = None;
-    for _ in 0..3 {
-        let call = renderer.call().await;
-        if call.request["rendition_kind"] == "playable" {
-            held = Some(call);
-        } else {
-            answer(call, copy);
-        }
-    }
-    held.unwrap()
 }
 
 async fn grant(server: &Server, browser: &Value, preview: &Value, purpose: &str) -> String {

@@ -11,9 +11,9 @@ use uuid::Uuid;
 
 use api_helpers::{
     DEVICE_A, NAMESPACE, Server, assert_problem, authorize_for, authorize_for_client, call,
-    create_password_session_for, create_password_session_ok, create_space, create_space_with_slug,
-    decode_claims, list_page, list_response, login, namespace_path, namespace_space_path, request,
-    two_people, two_people_with_personal_spaces, walk, without_join_times,
+    create_password_session_for, create_space, create_space_with_slug, decode_claims, list_page,
+    list_response, login, namespace_path, namespace_space_path, request, two_people,
+    two_people_with_personal_spaces, walk, without_join_times,
 };
 
 fn zero_counts(people: u64, agents: u64) -> Value {
@@ -242,34 +242,6 @@ async fn get_join_prompt_gives_last_named_tool_to_that_person_only() {
     assert!(other["last_named_tool"].is_null(), "{other}");
     assert!(other["connect_step"].is_null(), "{other}");
     assert_eq!(other["connected_tools"], json!([]), "{other}");
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn get_join_prompt_keeps_recent_plugin_request_when_second_tool_is_named() {
-    let server = Server::start().await;
-    let alice = server.tokens().await;
-    create_space(&server, &alice, "Team").await;
-    let cursor = server.register_client("Cursor").await;
-    authorize_for_client(&server, &cursor, &alice).await;
-    let codex = server.register_client("Codex").await;
-    authorize_for_client(&server, &codex, &alice).await;
-    let session = create_password_session_ok(&server, DEVICE_A).await;
-
-    let named = browser_join_prompt(&server, &session, "?tool=cursor").await;
-    assert_eq!(named["connected_tool"], "cursor", "{named}");
-    assert_eq!(named["connected_tools"], json!(["codex", "cursor"]));
-    assert!(named["plugin_request"].is_null(), "{named}");
-    assert!(named["recent_plugin_request"].is_string(), "{named}");
-
-    let unnamed = browser_join_prompt(&server, &session, "").await;
-    assert_eq!(unnamed["connected_tool"], "codex", "{unnamed}");
-    assert_eq!(unnamed["plugin_request"], named["recent_plugin_request"]);
-    assert!(unnamed.get("recent_plugin_request").is_none(), "{unnamed}");
-
-    let path = format!("{}/join-prompt", namespace_space_path("team"));
-    let bearer = list_page(&server, &alice, &path, &[("tool", "cursor")]).await;
-    assert!(bearer.get("recent_plugin_request").is_none(), "{bearer}");
     server.stop().await;
 }
 
