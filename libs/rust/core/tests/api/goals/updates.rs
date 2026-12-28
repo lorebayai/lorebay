@@ -623,6 +623,19 @@ async fn changing_terms_clears_earlier_stated_health() {
         assert!(goal.health.stated.is_none());
         assert!(!goal.health.reason.contains("says"));
         assert_eq!(goal.health.health, None);
+        clock.advance(8 * 24 * 3600);
+        tick(&state).await;
+        let captured = read(&state, &f.person, "G-1").await;
+        assert_eq!(captured.health.history.len(), 1);
+        assert_eq!(
+            captured.health.history[0].health,
+            Some(GoalHealthValue::OnTrack)
+        );
+        assert!(
+            !captured.health.history[0].reason.contains("says"),
+            "{}",
+            captured.health.history[0].reason
+        );
     })
     .await;
 }

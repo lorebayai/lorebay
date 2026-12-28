@@ -455,7 +455,9 @@ async fn capture_reason(
         .await?
         .filter(|p| p.ended_at.is_none());
     if let Some(update) = reads.updates.get(&row.id).filter(|u| {
-        pursuit.as_ref().is_some_and(|p| p.id == u.pursuit_id) && u.stopped_reason.is_none()
+        pursuit.as_ref().is_some_and(|p| p.id == u.pursuit_id)
+            && u.stopped_reason.is_none()
+            && health::update_is_current(u, reads.reset_times.get(&row.id).copied())
     }) {
         return snapshot_statement(write, row, update).await;
     }
