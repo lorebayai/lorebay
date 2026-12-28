@@ -22,6 +22,7 @@ import { call, WebApiError } from "../../server/caller";
 import { startDevice } from "../../server/device";
 import {
   clearFreshChallenge,
+  isFreshReturn,
   readPasswordResume,
 } from "../../server/fresh-challenge";
 import { gate, withEndedNotice } from "../../server/gate";
@@ -173,7 +174,7 @@ export function usernameAddress(next: unknown): URL {
 }
 
 /**
- * Where a finished sign-in goes: `next`, behind the username page for an account that never confirmed one.
+ * Where a finished sign-in goes: `next`, behind the username page for an unconfirmed account unless fresh.
  * `written` holds the sign-in's cookie changes where the request's cookie store lacks them.
  */
 export async function signedInAddress(
@@ -204,6 +205,10 @@ export async function signedInAddress(
       webAddress(host.bases, routePath("settings_security")).pathname
   ) {
     target.searchParams.delete("resume");
+  }
+  // The step comes first; the next ordinary sign-in asks for the username.
+  if (isFreshReturn(heldCookies, returnPath(next))) {
+    return afterAuthAddress(target);
   }
   const cleanedNext = `${target.pathname}${target.search}${target.hash}`;
   try {

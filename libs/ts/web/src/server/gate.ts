@@ -62,6 +62,13 @@ async function refusesCookieAs(code: string): Promise<boolean> {
   );
 }
 
+/** Whether the cookie's sign-in reads the server, which one still owing its second step does not. */
+export const readsAsSignedIn = () =>
+  readSignIn().then(
+    () => true,
+    () => false,
+  );
+
 /** Whether the server refuses the cookie's sign-in because its account is deleted. */
 export const isDeletedSignIn = () => refusesCookieAs("caller.account_deleted");
 
