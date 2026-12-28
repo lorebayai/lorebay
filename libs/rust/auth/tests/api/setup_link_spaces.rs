@@ -1,13 +1,11 @@
 use std::collections::HashSet;
-use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
 use lorebay_auth::{
-    AccountStore, AuthState, NewAccount, NewSetupLink, SetupLinkAcceptance, SetupLinkAccepted,
-    SetupLinkError, SetupLinkGiven, VerifiedCaller, accept_setup_link_in_transaction,
-    accepted_spaces_in, create_setup_link, live_setup_link_ids_in, read_setup_link_in,
-    setup_link_offers_in,
+    AccountStore, AuthState, NewSetupLink, SetupLinkAcceptance, SetupLinkAccepted, SetupLinkError,
+    SetupLinkGiven, VerifiedCaller, accept_setup_link_in_transaction, accepted_spaces_in,
+    create_setup_link, live_setup_link_ids_in, read_setup_link_in, setup_link_offers_in,
 };
 use lorebay_core::{
     ActorChannel, Caller, NewSpace, OperationWriteRecord, OrgRole, SetupLinkSpace,
@@ -15,15 +13,13 @@ use lorebay_core::{
     change_space, create_space_as_owner,
 };
 use lorebay_database::begin_read;
-use lorebay_http::RateLimitStore;
-use lorebay_types::Secret;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::account_deletion::org_person_identity;
 use super::helpers::{
     AuthHarness, TestDatabase, auth_request, auth_request_with_headers, change_space_member_role,
-    create_browser_session, response_json, token, with_database,
+    create_browser_session, create_password_account, response_json, token, with_database,
 };
 use super::org_people::make_org;
 
@@ -102,7 +98,7 @@ async fn setup_link_stored_offers_return_not_found_in_another_organization() -> 
 #[tokio::test]
 async fn setup_link_recipient_may_choose_only_local_open_spaces() -> Result<()> {
     with_database(async |db| {
-        let team = Team::new(db).await?;
+        let mut team = Team::new(db).await?;
         let launch = team.space("launch", &[]).await?;
         let (vault, foreign) = private_and_foreign_spaces(&team).await?;
         let link = team.give(&[]).await?;
@@ -118,7 +114,7 @@ async fn setup_link_recipient_may_choose_only_local_open_spaces() -> Result<()> 
             .collect();
         assert!(open_ids.contains(&launch.to_string().as_str()));
 
-        let newcomer = newcomer_session(&team).await?;
+        let newcomer = newcomer_session(&mut team).await?;
         let bearer = token(&newcomer)?;
         for bad in [vault, foreign] {
             let body = json!({"setup_link": link.id, "revision": link.revision, "code": code, "spaces": [bad]});
@@ -185,36 +181,16 @@ async fn accept_via_http(
     response_json(response, status).await
 }
 
-async fn newcomer_session(team: &Team) -> Result<Value> {
-    let state = &team.harness.state;
+async fn newcomer_session(team: &mut Team) -> Result<Value> {
     let accounts = team
         .harness
         .store
         .clone()
         .database_accounts()
         .context("database accounts")?;
-    let limits = team
-        .harness
-        .parts
-        .get::<Arc<dyn RateLimitStore>>()
-        .context("missing RateLimitStore")?;
-    accounts
-        .bind(
-            state.database.clone(),
-            &state.config,
-            &state.settings,
-            (state.clock.clone(), limits),
-        )
-        .await?;
-    let library = Arc::new(state.library.clone());
-    accounts.bind_library(&library)?;
-    let erin = NewAccount::builder()
-        .username("erin")
-        .email(None)
-        .password(Some(Secret::from("test-password".to_owned())))
-        .build();
-    accounts.create(None, erin).await?;
-    create_browser_session(state, "erin").await
+    team.harness.bind_database_accounts(&accounts).await?;
+    create_password_account(accounts.as_ref(), "erin", "test-password").await?;
+    create_browser_session(&team.harness.state, "erin").await
 }
 
 #[tokio::test]

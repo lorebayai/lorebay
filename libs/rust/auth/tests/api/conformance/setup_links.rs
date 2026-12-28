@@ -432,7 +432,7 @@ async fn approve_request_commits_readable_setup_link() -> Result<()> {
         assert!(!view.ended);
         let _ = org;
         read.commit().await?;
-        Ok(())
+        driver.finish().await
     })
     .await
 }

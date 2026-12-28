@@ -1077,7 +1077,8 @@ async fn delete_account_purges_former_org_export_and_appearance() -> Result<()> 
             .status(),
             StatusCode::OK
         );
-        let (alice_key, bob_export) = seed_exports(db, org, alice_person, bob_person).await?;
+        let (alice_key, bob_export, bob_key) =
+            seed_exports(db, org, alice_person, bob_person).await?;
         harness.apply_users(org, "org-a", &["bob"]).await?;
 
         let connection = db.database.connection();
@@ -1102,8 +1103,11 @@ async fn delete_account_purges_former_org_export_and_appearance() -> Result<()> 
 
         let queued = Cond::all().add(Expr::col(Alias::new("location")).eq(alice_key));
         assert!(count_where(connection, "purge_rows", queued).await? > 0);
+        let bob_queued = Cond::all().add(Expr::col(Alias::new("location")).eq(bob_key.clone()));
+        assert_eq!(count_where(connection, "purge_rows", bob_queued).await?, 0);
         let survivor = Cond::all()
             .add(Expr::col(Alias::new("id")).eq(bob_export))
+            .add(Expr::col(Alias::new("storage_key")).eq(bob_key))
             .add(Expr::col(Alias::new("revoked_at")).is_null());
         assert_eq!(count_where(connection, "export", survivor).await?, 1);
         Ok(())
@@ -1116,7 +1120,7 @@ async fn seed_exports(
     org: Uuid,
     alice_person: Uuid,
     bob_person: Uuid,
-) -> Result<(String, Uuid)> {
+) -> Result<(String, Uuid, String)> {
     let root = Root::new("lorebay")?;
     let scope = Scope {
         kind: ScopeKind::Tenant,
@@ -1167,7 +1171,7 @@ async fn seed_exports(
         tx.execute(&insert).await?;
     }
     tx.commit().await?;
-    Ok((alice_key, bob_export))
+    Ok((alice_key, bob_export, bob_key))
 }
 
 #[tokio::test]

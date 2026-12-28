@@ -278,21 +278,7 @@ async fn token_refuses_run_code_when_app_document_was_refused() -> Result<()> {
         let config = harness.state.config.clone();
         let store = harness.store.clone();
         harness.configure(config, store, Vec::new()).await?;
-        let seed = Uuid::now_v7();
-        harness.create_org(seed, "seed").await?;
-        let people = [&["alice"], OTHERS.as_slice()].concat();
-        let (_, mut parts) = harness.apply_org(seed, "seed", &people).await?;
-        let documents = Arc::new(Documents::default());
-        parts.insert(documents.clone() as Arc<dyn ClientDocumentSource>);
-        let state = auth_state(&parts)?;
-        let mut apps = Apps {
-            harness,
-            state,
-            documents,
-            session: String::new(),
-            elapsed: Duration::ZERO,
-        };
-        apps.advance(Duration::ZERO).await?;
+        let mut apps = Apps::on(harness).await?;
         apps.documents
             .publish(APP, document(APP, "Claude Code", CALLBACK));
         apps.consent(APP, CALLBACK, StatusCode::OK).await?;

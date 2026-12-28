@@ -14,7 +14,7 @@ use sea_orm::ConnectionTrait;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
 use serde_json::{Value, json};
 use tokio::task::JoinHandle;
-use tokio::time::{Instant, sleep};
+use tokio::time::Instant;
 use url::Url;
 use uuid::Uuid;
 
@@ -265,12 +265,7 @@ async fn unused_recovery_link_ends_on_expiry_reset_and_email_change() {
     // 4. Password reset via setup link ends an unused recovery code.
     let before = server.mail.messages().len();
     done(server.recovery("alice-new@example.com")).await;
-    let mails = server
-        .mail
-        .wait_for_messages(before + 1, MAIL_BUDGET)
-        .await
-        .unwrap();
-    let after_reset = code_in_mail(&mails[before]).unwrap();
+    let after_reset = mail_code(&server.mail, before, "alice-new@example.com", "recovery").await;
     give_server_admin_link(
         &server.auth,
         server.auth.org_tenant.get().unwrap(),
@@ -284,6 +279,7 @@ async fn unused_recovery_link_ends_on_expiry_reset_and_email_change() {
 }
 
 async fn assert_recovery_ends_email_change(server: &RecoveryServer, session: &Value) {
+    let before = server.mail.messages().len();
     answer(
         server
             .request(Method::PATCH, "/v1/me/profile")
@@ -293,9 +289,10 @@ async fn assert_recovery_ends_email_change(server: &RecoveryServer, session: &Va
         StatusCode::OK,
     )
     .await;
-    let email_change_code = mail_code(&server.mail, "alice-third@example.com").await;
+    let email_change_code = mail_code(&server.mail, before, "alice-third@example.com", "").await;
+    let before = server.mail.messages().len();
     done(server.recovery("alice-new@example.com")).await;
-    let recovery_code = mail_code(&server.mail, "alice-new@example.com").await;
+    let recovery_code = mail_code(&server.mail, before, "alice-new@example.com", "recovery").await;
     let recovered = answer(server.confirm(&recovery_code), StatusCode::CREATED).await;
     answer(
         server
@@ -317,33 +314,37 @@ async fn assert_recovery_ends_email_change(server: &RecoveryServer, session: &Va
     .await;
 }
 
-async fn mail_code(mail: &MailStub, to: &str) -> String {
+async fn mail_code(mail: &MailStub, after: usize, to: &str, kind: &str) -> String {
     let deadline = Instant::now() + MAIL_BUDGET;
+    let mut seen = after;
     loop {
-        if let Some(code) = mail
-            .messages()
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        assert!(
+            !remaining.is_zero(),
+            "timed out waiting for {kind} mail to {to}"
+        );
+        let mails = mail.wait_for_messages(seen + 1, remaining).await.unwrap();
+        if let Some(code) = mails[seen..]
             .iter()
-            .rev()
             .filter(|msg| msg.to.as_deref() == Some(to))
-            .find_map(code_in_mail)
+            .find_map(|msg| code_in_mail(msg, kind))
         {
             return code;
         }
-        assert!(
-            Instant::now() < deadline,
-            "timed out waiting for code mail to {to}"
-        );
-        sleep(Duration::from_millis(25)).await;
+        seen = mails.len();
     }
 }
 
-fn code_in_mail(msg: &lorebay_testkit::RecordedMail) -> Option<String> {
+fn code_in_mail(msg: &lorebay_testkit::RecordedMail, kind: &str) -> Option<String> {
     let url = msg
         .text
         .as_deref()?
         .split_whitespace()
         .filter_map(|word| Url::parse(word).ok())
-        .find(|url| url.query_pairs().any(|(k, _)| k == "code"))?;
+        .find(|url| {
+            url.query_pairs().any(|(k, _)| k == "code")
+                && (kind.is_empty() || url.query_pairs().any(|(k, v)| k == "kind" && v == kind))
+        })?;
     url.query_pairs()
         .find(|(k, _)| k == "code")
         .map(|(_, v)| v.into_owned())
