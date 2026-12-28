@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::fs;
+use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
 use axum::Router;
@@ -210,13 +211,16 @@ async fn load_reports_a_wrong_number_of_three_crates_in_one_error() {
             },
             "sign_in": {"advanced": {"device": {"code": "30s", "poll": "1m"}}},
             "live": {"replay_seconds": 0},
+            "capacity": {"advanced": {"paces": {
+                "extract_retry": "0s", "office_report_poll": "3s"
+            }}},
         })
         .to_string(),
     )
     .unwrap();
     let sources = SectionSources::builder()
         .env_prefix("LOREBAY")
-        .json_file(Some(file))
+        .json_file(Some(file.clone()))
         .environment(BTreeMap::from([(
             "LOREBAY__TELEMETRY__EXPORT_EVERY".to_owned(),
             "0s".to_owned(),
@@ -226,6 +230,8 @@ async fn load_reports_a_wrong_number_of_three_crates_in_one_error() {
     for line in [
         "sign_in.advanced.device.poll is \"1m\". Allowed: less than 30s, because sign_in.advanced.device.code is 30s.",
         "live.replay_seconds is 0. Allowed: 1 or more.",
+        "capacity.advanced.paces.extract_retry is \"0s\". Allowed: 1s to 1h.",
+        "capacity.advanced.paces.office_report_poll is \"3s\". Allowed: 50ms to 2s.",
         "telemetry.export_every is \"0s\". Allowed: 1s to 3650d.",
     ] {
         assert!(message.contains(line), "{message}");
@@ -238,9 +244,38 @@ async fn load_reports_a_wrong_number_of_three_crates_in_one_error() {
     for line in [
         "server.sign_in.advanced.device.poll is \"1m\". Allowed: less than 30s, because server.sign_in.advanced.device.code is 30s.",
         "server.live.replay_seconds is 0. Allowed: 1 or more.",
+        "server.capacity.advanced.paces.extract_retry is \"0s\". Allowed: 1s to 1h.",
+        "server.capacity.advanced.paces.office_report_poll is \"3s\". Allowed: 50ms to 2s.",
         "server.telemetry.export_every is \"0s\". Allowed: 1s to 3650d.",
     ] {
         assert!(prefixed.contains(line), "{prefixed}");
     }
+    assert_office_paces(&file, database_url);
     fixture.close().await;
+}
+
+fn assert_office_paces(file: &Path, database_url: &str) {
+    fs::write(
+        file,
+        json!({
+            "database_url": database_url,
+            "identity": {"hash_key": TEST_HASH_KEY},
+            "capacity": {"advanced": {"paces": {
+                "extract_retry": "90s", "office_report_poll": "125ms"
+            }}}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let sources = SectionSources::builder()
+        .env_prefix("LOREBAY")
+        .json_file(Some(file.to_path_buf()))
+        .build();
+    let config = ServerConfig::load(&sources).unwrap();
+    let mut checks = Checks::new(Vec::new());
+    config.check(&mut checks.root());
+    let checked = checks.finish().unwrap();
+    for (key, value) in [("extract_retry", "90s"), ("office_report_poll", "125ms")] {
+        assert!(checked.contains(&(format!("capacity.advanced.paces.{key}"), value.to_owned())));
+    }
 }

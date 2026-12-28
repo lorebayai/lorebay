@@ -595,7 +595,7 @@ async fn resolve_authorized_tenant(
     Ok((namespace.tenant.id, person))
 }
 
-async fn wrong_account(
+pub(crate) async fn wrong_account(
     transaction: &DatabaseTransaction,
     account_id: Uuid,
 ) -> Result<AuthorizationError, AuthorizationError> {

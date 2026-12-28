@@ -307,6 +307,8 @@ impl ServerConfig {
         core.requests = self.requests.check(&mut group.group("requests"));
         core.write_time = write_time;
         core.quick_request_timeout = http.quick_request_timeout;
+        let request_timeout = http.limits.request_timeout;
+        core.report_wait = Duration::from_secs(25).min(request_timeout.saturating_mul(5) / 6);
         core.pages = http.limits.pages;
         let event_poll = self
             .capacity

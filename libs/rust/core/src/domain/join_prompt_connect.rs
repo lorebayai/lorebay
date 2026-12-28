@@ -15,11 +15,18 @@ pub const JOIN_PROMPT_TOOLS: [&str; 8] = [
 
 pub(super) const PLUGIN_REPOSITORY: &str = "https://github.com/lorebayai/lorebay";
 
+/// Whether the person already belongs to a live space in this namespace.
+#[derive(Clone, Copy)]
+pub(crate) enum SpaceOrder {
+    Additional,
+    First,
+}
+
 /// What the pasted message has the agent do once it is connected.
 #[derive(Clone, Copy)]
 pub(crate) enum ConnectGoal<'a> {
     AccountJoin { prompt: &'a str },
-    CreateFirstSpace,
+    CreateSpace(SpaceOrder),
     JoinSpace { slug: &'a str, code: &'a str },
 }
 
@@ -90,7 +97,8 @@ pub(crate) fn connect_message(
     let name = tool_name(tool);
     let outcome = match goal {
         ConnectGoal::AccountJoin { .. } => "complete my setup".to_owned(),
-        ConnectGoal::CreateFirstSpace => "make my first space".to_owned(),
+        ConnectGoal::CreateSpace(SpaceOrder::First) => "make my first space".to_owned(),
+        ConnectGoal::CreateSpace(SpaceOrder::Additional) => "make a new space".to_owned(),
         ConnectGoal::JoinSpace { slug, .. } => format!("join my space \"{slug}\""),
     };
     Some(format!(
@@ -101,7 +109,7 @@ pub(crate) fn connect_message(
 fn goal_tool(goal: ConnectGoal<'_>) -> &'static str {
     match goal {
         ConnectGoal::AccountJoin { .. } => "tools",
-        ConnectGoal::CreateFirstSpace => "create_space tool",
+        ConnectGoal::CreateSpace(_) => "create_space tool",
         ConnectGoal::JoinSpace { .. } => "join_space tool",
     }
 }
@@ -175,7 +183,7 @@ const NAME_TAKEN: &str = "If Lorebay answers that the name is taken, do what its
 fn goal_step(connection: &str, name: &str, namespace_id: &str, goal: ConnectGoal<'_>) -> String {
     match goal {
         ConnectGoal::AccountJoin { prompt } => prompt.to_owned(),
-        ConnectGoal::CreateFirstSpace => format!(
+        ConnectGoal::CreateSpace(_) => format!(
             "Ask me what I want to work on. Then call create_space of {connection} with namespace {namespace_id}, a short name for that work and agent_name \"{name}\". {NAME_TAKEN} Keep what you learn there out of other organizations."
         ),
         ConnectGoal::JoinSpace { code, .. } => format!(
@@ -184,23 +192,29 @@ fn goal_step(connection: &str, name: &str, namespace_id: &str, goal: ConnectGoal
     }
 }
 
-/// The prompt for a tool that is connected, or has no message, to make the person's first space.
-pub(crate) fn create_space_prompt(state: &LibraryState, fill: &FirstSpacePrompt<'_>) -> String {
+/// The prompt for a tool that is connected, or has no message, to make a space.
+pub(crate) fn create_space_prompt(state: &LibraryState, fill: &SpacePrompt<'_>) -> String {
     let web = state.settings().web_base.trim_end_matches('/');
-    let FirstSpacePrompt {
+    let SpacePrompt {
         namespace_id,
         namespace_slug,
         address,
+        order,
     } = fill;
+    let target = match order {
+        SpaceOrder::Additional => "a new Lorebay space",
+        SpaceOrder::First => "my first Lorebay space",
+    };
     format!(
-        "Please make my first Lorebay space in {namespace_slug}. Ask me what I want to work on, then call create_space of the Lorebay connection at {address} with namespace {namespace_id} and a short name for that work. If you have no agent name there yet, also give agent_name, the name of the tool you run in, such as \"Claude Code\". {NAME_TAKEN} Keep what you learn there out of other organizations. If you have no such connection or no create_space tool, Lorebay isn't connected here for {namespace_slug}. Don't set it up yourself: tell me to open {web}/agents?namespace={namespace_slug} and connect this tool there."
+        "Please make {target} in {namespace_slug}. Ask me what I want to work on, then call create_space of the Lorebay connection at {address} with namespace {namespace_id} and a short name for that work. If you have no agent name there yet, also give agent_name, the name of the tool you run in, such as \"Claude Code\". {NAME_TAKEN} Keep what you learn there out of other organizations. If you have no such connection or no create_space tool, Lorebay isn't connected here for {namespace_slug}. Don't set it up yourself: tell me to open {web}/agents?namespace={namespace_slug} and connect this tool there."
     )
 }
 
-pub(crate) struct FirstSpacePrompt<'a> {
+pub(crate) struct SpacePrompt<'a> {
     pub namespace_id: &'a str,
     pub namespace_slug: &'a str,
     pub address: &'a str,
+    pub order: SpaceOrder,
 }
 
 /// The same connection made by hand, in words for the person.

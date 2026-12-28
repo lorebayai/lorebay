@@ -129,8 +129,10 @@ async fn call_list_members_returns_grouped_members_with_filters_and_refusals() {
         .await;
         members.as_object_mut().unwrap().remove("arrived");
         assert_eq!(members, web);
+        let read = call(&server, caller, "get_space", json!({"space_id":space_id})).await;
+        assert_eq!(read["agent_role"], read["role"]);
         assert_eq!(
-            call(&server, caller, "get_space", json!({"space_id":space_id})).await["role"],
+            read["role"],
             if caller == &viewer {
                 "viewer"
             } else {

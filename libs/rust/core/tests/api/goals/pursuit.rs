@@ -373,14 +373,17 @@ async fn pursuit_ends_when_its_agent_loses_access() {
                 "agent_viewer" => format!("Agent{number} became a Viewer of Team"),
                 "sponsor_viewer" | "sponsor_capped" => format!("{name} became a Viewer of Team"),
                 "disconnected" | "agent_removed" => "disconnected by alice".into(),
+                "sponsor_left" | "sponsor_removed" => {
+                    format!("{name} was removed from Team by alice")
+                }
                 _ => "disconnected by Lorebay".into(),
             };
             let released = goal.released.unwrap();
             assert_eq!(released.reason, expected, "{mode}");
-            let code = if mode.contains("viewer") || mode == "sponsor_capped" {
-                "work_end.became_viewer"
-            } else {
-                "work_end.disconnected"
+            let code = match mode {
+                "agent_viewer" | "sponsor_viewer" | "sponsor_capped" => "work_end.became_viewer",
+                "sponsor_left" | "sponsor_removed" => "work_end.member_removed_by",
+                _ => "work_end.disconnected",
             };
             assert_eq!(released.reason_code.as_deref(), Some(code));
             assert!(released.reason_values.unwrap().is_object());

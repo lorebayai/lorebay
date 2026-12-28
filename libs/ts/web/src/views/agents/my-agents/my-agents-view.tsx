@@ -358,14 +358,25 @@ function AgentSetup({
   const lined = filled(setupLine);
   if (!lined && viewerOnly && hasSpaces)
     return (
-      <Card className={styles.setupCard}>
-        <h2>{t("web.agents.myAgents.noAgentsYet")}</h2>
-        <p>
-          {t("web.agents.myAgents.viewerOnlyLine", {
-            namespace: `\u2068${namespace}\u2069`,
-          })}
-        </p>
-      </Card>
+      <>
+        <Card className={styles.setupCard}>
+          <h2>{t("web.agents.myAgents.noAgentsYet")}</h2>
+          <p>
+            {t("web.agents.myAgents.viewerOnlyLine", {
+              namespace: `\u2068${namespace}\u2069`,
+            })}
+          </p>
+        </Card>
+        {join && (
+          <JoinCard
+            {...join}
+            namespace={namespace}
+            phone={phone}
+            offline={offline}
+            primary
+          />
+        )}
+      </>
     );
   return (
     <section
