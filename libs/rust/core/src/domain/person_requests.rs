@@ -695,11 +695,12 @@ fn clean_proposal(
     caller: &Caller,
     sanitizer: &mut TextSanitizer,
     location: &str,
+    title_limit: usize,
 ) -> Result<PersonRequestContent, PersonRequestError> {
     Ok(match content {
         PersonRequestContent::Create { entry, rationale } => PersonRequestContent::Create {
             entry: clean_new_entry(entry, sanitizer, location)?,
-            rationale: clean_rationale(caller, rationale, sanitizer, location)?,
+            rationale: clean_rationale(caller, rationale, sanitizer, location, title_limit)?,
         },
         PersonRequestContent::Change {
             target,
@@ -708,11 +709,11 @@ fn clean_proposal(
         } => PersonRequestContent::Change {
             target,
             changes: clean_changes(changes, sanitizer, location)?,
-            rationale: clean_rationale(caller, rationale, sanitizer, location)?,
+            rationale: clean_rationale(caller, rationale, sanitizer, location, title_limit)?,
         },
         PersonRequestContent::Delete { target, rationale } => PersonRequestContent::Delete {
             target,
-            rationale: clean_rationale(caller, rationale, sanitizer, location)?,
+            rationale: clean_rationale(caller, rationale, sanitizer, location, title_limit)?,
         },
     })
 }
@@ -967,7 +968,15 @@ async fn prepare_batch(
     let location = format!("{}'s proposal", format_key(KeyKind::Request, number));
     let contents = contents
         .into_iter()
-        .map(|content| clean_proposal(content, caller, &mut sanitizer, &location))
+        .map(|content| {
+            clean_proposal(
+                content,
+                caller,
+                &mut sanitizer,
+                &location,
+                write.state().settings().core.texts.title,
+            )
+        })
         .collect::<Result<Vec<_>, PersonRequestError>>()?;
     let mut rule_change = false;
     // Creates reserve their K-key and expose each reserved path to the next item.

@@ -13,8 +13,8 @@ use crate::helpers::{
     agent_path, assert_invalid_cursor_times, assert_problem, authorize_for, call, call_error,
     call_version, confirm_agent_join, connect_personal_agent, create_password_session_ok,
     create_space, create_space_with_slug, exchange_client_with, initialize, invoke, invoke_at,
-    list_page, list_response, login, mcp_path_for, namespace_path, namespace_space_path, request,
-    request_body, task_key, two_people, two_people_with_personal_spaces, without_marks,
+    list_page, list_response, login, mcp_call, mcp_path_for, namespace_path, namespace_space_path,
+    request, request_body, task_key, two_people, two_people_with_personal_spaces, without_marks,
 };
 use crate::spaces::create_with_visibility;
 use crate::tasks::helpers::{self as tasks, SPACE, tasks_path};
@@ -55,8 +55,15 @@ async fn call_start_task_fails_with_error_result_when_argument_is_unknown() {
         arguments["space_id"] = json!(server.space_id());
         let error = call_error(&server, &agent, "start_task", arguments).await;
         assert_eq!(error["code"], "validation.failed");
-        let response = request(&server, &agent, Method::POST, &tasks_path(), body).await;
+        let response = request(&server, &agent, Method::POST, &tasks_path(), body.clone()).await;
         let problem = assert_problem(response, status, code).await;
+        if body["title"]
+            .as_str()
+            .is_some_and(|title| title.len() == 201)
+        {
+            let detail = error["errors"][0]["detail"].as_str().unwrap();
+            assert!(detail.contains("201") && detail.contains("200"), "{error}");
+        }
         if status == StatusCode::UNPROCESSABLE_ENTITY {
             assert_eq!(problem["errors"], error["errors"]);
         } else {
@@ -3209,5 +3216,107 @@ async fn join_space_renames_self_without_code_and_reports_both_names() {
     assert_eq!(renamed["previous_name"], "Research agent");
     let started = call(&server, &agent, "get_session_start", json!({})).await;
     assert_eq!(started["agent"]["name"], "Comet");
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn goal_proposal_and_decision_schemas_use_configured_text_lengths() {
+    let server = Server::executable_configured(None, |config| {
+        config["texts"]["title"] = json!(400);
+        config["texts"]["note"] = json!(30000);
+        config["texts"]["advanced"]["reason"] = json!(3000);
+        config["texts"]["advanced"]["unit"] = json!(40);
+    })
+    .await;
+    let (server, _, agent) = tasks::setup_on(server).await;
+    let response = mcp_call(
+        &server,
+        "tools/list",
+        NEWEST_VERSION,
+        agent["access_token"].as_str().unwrap(),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let listed: Value = response.json().await.unwrap();
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    let schema = |name| &tools.iter().find(|tool| tool["name"] == name).unwrap()["inputSchema"]["properties"];
+    let proposal = schema("propose_goal");
+    let target = &proposal["checks"]["items"]["properties"]["target"]["properties"];
+    let parts = &proposal["outcome"]["properties"]["parts"]["items"];
+    for (field, limit) in [
+        (&proposal["title"], 400),
+        (&target["name"], 400),
+        (&target["unit"], 40),
+        (&proposal["budget"]["properties"]["unit"], 40),
+        (&parts["properties"]["quoted"], 3000),
+        (&parts["properties"]["inferred"], 3000),
+        (&parts["oneOf"][0]["properties"]["quoted"], 3000),
+        (&parts["oneOf"][1]["properties"]["inferred"], 3000),
+        (&schema("approve_goal")["quote"], 30000),
+        (&schema("decline_goal")["quote"], 30000),
+        (&schema("decline_goal")["reason"], 3000),
+    ] {
+        assert_eq!(field["maxLength"], limit, "{field}");
+    }
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn start_task_and_schema_use_configured_title_length() {
+    let server = Server::executable_configured(None, |config| {
+        config["texts"]["title"] = json!(400);
+        config["texts"]["note"] = json!(30000);
+    })
+    .await;
+    let (server, person, agent) = tasks::setup_on(server).await;
+    let created = call(
+        &server,
+        &agent,
+        "start_task",
+        json!({"space_id":server.space_id(), "title":"\u{4e2d}".repeat(400)}),
+    )
+    .await;
+    let stored = tasks::read(&server, &person, created["key"].as_str().unwrap()).await;
+    assert_eq!(stored["title"], "\u{4e2d}".repeat(400));
+    let error = call_error(
+        &server,
+        &agent,
+        "start_task",
+        json!({"space_id":server.space_id(), "title":"\u{4e2d}".repeat(401)}),
+    )
+    .await;
+    let detail = error["errors"][0]["detail"].as_str().unwrap();
+    assert!(detail.contains("401") && detail.contains("400"), "{error}");
+    let response = mcp_call(
+        &server,
+        "tools/list",
+        NEWEST_VERSION,
+        agent["access_token"].as_str().unwrap(),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let listed: Value = response.json().await.unwrap();
+    let schema = listed["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|tool| tool["name"] == "start_task")
+        .unwrap();
+    assert_eq!(
+        schema["inputSchema"]["properties"]["title"]["maxLength"],
+        400
+    );
+    let checkpoint = listed["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|tool| tool["name"] == "add_checkpoint")
+        .unwrap();
+    assert!(
+        checkpoint["description"]
+            .as_str()
+            .unwrap()
+            .contains("30000")
+    );
     server.stop().await;
 }

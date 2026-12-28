@@ -518,6 +518,7 @@ export function Evidence({
             <KnowledgeProposal
               navigation={navigation}
               spaceId={spaceId}
+              spaceName={target.space}
               phone={phone}
               proposal={current.proposal}
               entries={current.knowledge.review.entries}

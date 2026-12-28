@@ -152,7 +152,7 @@ pub async fn search_space_files(
         )
         .await?;
     let sort = query.sort;
-    let snippet_size = state.settings().core.spaces.knowledge_snippet_characters;
+    let snippet_size = state.settings().core.knowledge_snippet_characters.get();
     let (slot, words, mut page, texts) = spawn_blocking(move || {
         // A cancelled request must still count against the limit until its comparison ends.
         let page = rank_page(candidates, &words, &binding, options, (sort, snippet_size));
@@ -549,7 +549,7 @@ fn score(
                 priority,
                 mistakes,
                 place,
-                matching_snippet(&text, &words.text[0], characters),
+                file_snippet(&text, &words.text[0], characters),
                 None,
             )
         } else if let Some(summary) = &file.summary
@@ -559,7 +559,7 @@ fn score(
                 2,
                 0,
                 Description,
-                matching_snippet(summary, &words.text[0], characters),
+                file_snippet(summary, &words.text[0], characters),
                 file.agent_name.clone(),
             )
         } else {
@@ -602,7 +602,7 @@ fn score_content(candidate: Candidate, words: &[String], characters: usize) -> O
             .map_or((FileMatchPlace::Text, String::new()), |value| {
                 (
                     FileMatchPlace::Rendition,
-                    matching_snippet(&value, &words[0], characters),
+                    file_snippet(&value, &words[0], characters),
                 )
             });
     let found = FileMatch {
@@ -622,6 +622,11 @@ fn score_content(candidate: Candidate, words: &[String], characters: usize) -> O
         },
         text,
     })
+}
+
+fn file_snippet(content: &str, word: &str, characters: usize) -> String {
+    matching_snippet(content, word, characters)
+        .unwrap_or_else(|| content.trim().chars().take(characters).collect())
 }
 
 fn name_match(
@@ -822,7 +827,7 @@ async fn fill_snippets(
         .collect::<Vec<_>>();
     let versions = texts.iter().map(|(_, (id, _))| *id).collect::<Vec<_>>();
     let limit = i64::try_from(file_text_limit(state)).map_err(anyhow::Error::from)?;
-    let characters = state.settings().core.spaces.knowledge_snippet_characters;
+    let characters = state.settings().core.knowledge_snippet_characters.get();
     let (snippets, limits) = state
         .run_read(
             caller,
@@ -833,7 +838,7 @@ async fn fill_snippets(
                 let repo = FileTextRepository(handle.transaction());
                 Ok::<_, AgentFileError>((
                     repo.snippets(scope, &ids, limit, |text| {
-                        matching_snippet(text, &words.text[0], characters)
+                        file_snippet(text, &words.text[0], characters)
                     })
                     .await?,
                     repo.cut_limits(scope, &versions, limit).await?,
