@@ -296,7 +296,7 @@ pub enum PersonRequestError {
     NameTaken,
     /// The person's own approval over a channel that isn't their browser; nothing was recorded.
     #[error("{}", self.message().english())]
-    NeedsClick(StepUpWait),
+    NeedsClick(Box<StepUpWait>),
     /// No page of this server could approve what was asked, so nothing was asked.
     #[error("{}", self.message().english())]
     NoApprovalPage(Message),
@@ -317,7 +317,10 @@ pub enum PersonRequestError {
     #[error("{}", self.message().english())]
     Problem(Box<Problem>),
     #[error("{}", self.message().english())]
-    ProposalChanged { proposal: Box<KnowledgeProposal> },
+    ProposalChanged {
+        proposal: Box<KnowledgeProposal>,
+        difference: Vec<String>,
+    },
     #[error("{}", self.message().english())]
     ProposalStale,
     #[error("{}", self.message().english())]

@@ -121,7 +121,7 @@ pub enum TaskError {
     InvalidPageSize(#[from] PageSizeError),
     /// The person's own verdict over a channel that isn't their browser; nothing was recorded.
     #[error("{}", self.message().english())]
-    NeedsClick(StepUpWait),
+    NeedsClick(Box<StepUpWait>),
     #[error(transparent)]
     NoChanges(#[from] TaskChangeError),
     NotAbandoned(Message),

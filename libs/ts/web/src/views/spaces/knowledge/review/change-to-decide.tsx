@@ -87,7 +87,7 @@ function SummaryDiff({
       <DiffView
         path=""
         title=""
-        changes={[{ byline: null, body: summary }]}
+        changes={[{ byline: null, summary }]}
         surface="embedded"
         context="full"
         header="legend"

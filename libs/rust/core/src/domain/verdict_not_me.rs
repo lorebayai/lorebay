@@ -79,7 +79,8 @@ pub(super) async fn not_me_verdict(
         write,
         caller,
         (&prep.row, after),
-        (plan.relay.id, actor, now),
+        (plan.relay.id, plan.relay.agent_id),
+        (actor, now),
     )?;
     not_me_result(write, caller, after, removed).await
 }

@@ -1,5 +1,8 @@
-use sea_orm::sea_query::ExprTrait;
-use sea_orm::{ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QueryOrder};
+use sea_orm::sea_query::{Expr, ExprTrait};
+use sea_orm::{
+    ColumnTrait, Condition, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QueryOrder,
+    QuerySelect,
+};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
@@ -26,13 +29,33 @@ impl<C: ConnectionTrait> GoalTermCheckRepository<'_, C> {
     }
 
     pub async fn for_versions(&self, pairs: &[(Uuid, i64)]) -> Result<Vec<Model>, DbErr> {
-        let mut condition = sea_orm::Condition::any();
+        let mut condition = Condition::any();
         for &(goal, version) in pairs {
             condition = condition.add(Column::GoalId.eq(goal).and(Column::Version.eq(version)));
         }
         Entity::find()
             .filter(condition)
             .order_by_asc(Column::Position)
+            .all(self.connection)
+            .await
+    }
+
+    /// The highest `wording_version` across each goal's terms history up to its given version.
+    pub async fn latest_wording_versions(
+        &self,
+        pairs: &[(Uuid, i64)],
+    ) -> Result<Vec<(Uuid, i64)>, DbErr> {
+        let mut condition = Condition::any();
+        for &(goal, version) in pairs {
+            condition = condition.add(Column::GoalId.eq(goal).and(Column::Version.lte(version)));
+        }
+        Entity::find()
+            .select_only()
+            .column(Column::GoalId)
+            .column_as(Expr::col(Column::WordingVersion).max(), "max_wording")
+            .filter(condition)
+            .group_by(Column::GoalId)
+            .into_tuple()
             .all(self.connection)
             .await
     }
