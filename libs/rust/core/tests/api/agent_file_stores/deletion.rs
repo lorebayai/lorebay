@@ -1,9 +1,11 @@
 use lorebay_core::{
-    FileAt, FileVersionDeletion, SearchQuery, delete_file_version, get_file_storage, search_records,
+    FileAt, FileDetailBody, FileVersion, FileVersionDeletion, FileVersionState, SearchQuery,
+    TaskEnding, TaskFinishInput, TaskResultDraft, TaskResultInput, delete_file_version,
+    finish_task, get_file_storage, read_space_file, search_records,
 };
 
 use super::uploaded;
-use crate::helpers::{SPACE, with_blob_stores};
+use crate::helpers::{SPACE, target, with_blob_stores};
 
 #[tokio::test]
 async fn deleted_latest_version_reads_current() {
@@ -92,4 +94,133 @@ async fn deletion_checks_space_access_before_reason() {
         assert_eq!(refused.code(), "space.not_found");
     })
     .await;
+}
+
+#[tokio::test]
+async fn deleting_latest_version_restores_kept_version_state_for_task_finish() {
+    with_blob_stores(async |store| {
+        let f = &store.fixture;
+        f.space().await;
+        let task = f.task("Draft recovery").await;
+        let first = uploaded(store, &task, b"First").await;
+        uploaded(store, &task, b"Second").await;
+        f.state
+            .run_write(async |write| {
+                delete_file_version(
+                    write,
+                    &f.person,
+                    FileAt {
+                        space: SPACE,
+                        file: &first.key,
+                    },
+                    FileVersionDeletion {
+                        version: 2,
+                        reason: "Outdated".into(),
+                        confirm: true,
+                    },
+                )
+                .await
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            current_version_states(store, &first.key).await,
+            (Some(FileVersionState::Draft), Some(FileVersionState::Draft))
+        );
+        let finish = TaskFinishInput::builder()
+            .result(
+                TaskResultInput::try_new(
+                    TaskResultDraft::builder()
+                        .headline(Some("Done".to_owned()))
+                        .build(),
+                )
+                .unwrap(),
+            )
+            .ending(TaskEnding::Done)
+            .build();
+        f.state
+            .run_write(async |write| finish_task(write, &f.agent, target(&task), finish).await)
+            .await
+            .unwrap();
+        assert_eq!(
+            current_version_states(store, &first.key).await,
+            (Some(FileVersionState::Final), Some(FileVersionState::Final))
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn deleting_latest_version_on_done_task_restores_kept_version_to_final() {
+    with_blob_stores(async |store| {
+        let f = &store.fixture;
+        f.space().await;
+        let task = f.task("Done recovery").await;
+        let first = uploaded(store, &task, b"First").await;
+        uploaded(store, &task, b"Second").await;
+        let finish = TaskFinishInput::builder()
+            .result(
+                TaskResultInput::try_new(
+                    TaskResultDraft::builder()
+                        .headline(Some("Done".to_owned()))
+                        .build(),
+                )
+                .unwrap(),
+            )
+            .ending(TaskEnding::Done)
+            .build();
+        f.state
+            .run_write(async |write| finish_task(write, &f.agent, target(&task), finish).await)
+            .await
+            .unwrap();
+        f.state
+            .run_write(async |write| {
+                delete_file_version(
+                    write,
+                    &f.person,
+                    FileAt {
+                        space: SPACE,
+                        file: &first.key,
+                    },
+                    FileVersionDeletion {
+                        version: 2,
+                        reason: "Outdated".into(),
+                        confirm: true,
+                    },
+                )
+                .await
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            current_version_states(store, &first.key).await,
+            (Some(FileVersionState::Final), Some(FileVersionState::Final))
+        );
+    })
+    .await;
+}
+
+async fn current_version_states(
+    store: &super::support::StoreFixture,
+    file: &str,
+) -> (Option<FileVersionState>, Option<FileVersionState>) {
+    let read = read_space_file(
+        &store.fixture.state,
+        &store.streams,
+        &store.fixture.person,
+        FileAt { space: SPACE, file },
+        None,
+    )
+    .await
+    .unwrap();
+    let FileDetailBody::Live(detail) = read.detail else {
+        panic!("expected live file detail");
+    };
+    let history = detail.versions.iter().find_map(|version| match version {
+        FileVersion::Live {
+            number: 1, state, ..
+        } => Some(*state),
+        _ => None,
+    });
+    (detail.file.file.state, history)
 }

@@ -327,7 +327,21 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
     }
 
     pub async fn latest_live_version(&self, file: Uuid) -> Result<Option<(Uuid, i64)>, DbErr> {
-        self.latest_version_matching(live_file_versions(file)).await
+        self.latest_live_version_excluding(file, &[]).await
+    }
+
+    pub async fn latest_live_version_excluding(
+        &self,
+        file: Uuid,
+        exclude: &[Uuid],
+    ) -> Result<Option<(Uuid, i64)>, DbErr> {
+        let query = live_file_versions(file);
+        let query = if exclude.is_empty() {
+            query
+        } else {
+            query.filter(Column::Id.is_not_in(exclude.iter().copied()))
+        };
+        self.latest_version_matching(query).await
     }
 
     /// Newest kept version visible to pins (which keep `Removal` tombstones until scrubbed).

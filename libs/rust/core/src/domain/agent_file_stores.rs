@@ -1682,21 +1682,37 @@ async fn purge_versions(
     rule: FilePurgeRule,
     settlement: &StorageSettlement<'_>,
 ) -> Result<usize, StorageError> {
-    let ids = keys
+    let target_ids: BTreeSet<Uuid> = keys
         .iter()
         .filter_map(|key| match key.cursor {
             FileCursor::Version(id) => Some(id),
             FileCursor::File(_) => None,
         })
         .collect();
+    let mut lock_ids: Vec<Uuid> = target_ids.iter().copied().collect();
     let parent_ids: BTreeSet<_> = keys.iter().map(|key| key.file).collect();
     let files = AgentFileRepository::builder().connection(tx).build();
     let parents = files
-        .lock_by_ids_asc(&parent_ids.into_iter().collect::<Vec<_>>())
+        .lock_by_ids_asc(&parent_ids.iter().copied().collect::<Vec<_>>())
         .await
         .map_err(storage_db)?;
     let versions = AgentFileVersionRepository::builder().connection(tx).build();
-    let rows = versions.lock_ids(ids).await.map_err(storage_db)?;
+    if request.scope.kind == ScopeKind::Version
+        && let Some(file_id) = parent_ids.iter().next().copied()
+        && let Some((next_id, _)) = versions
+            .latest_live_version_excluding(file_id, &lock_ids)
+            .await
+            .map_err(storage_db)?
+    {
+        lock_ids.push(next_id);
+    }
+    let rows: Vec<_> = versions
+        .lock_ids(lock_ids)
+        .await
+        .map_err(storage_db)?
+        .into_iter()
+        .filter(|row| target_ids.contains(&row.id))
+        .collect();
     check_version_owners(keys, &parents, &rows)?;
     let now = purge_time(tx).await?;
     let mut erased_at = now;
@@ -3604,6 +3620,10 @@ pub(super) async fn refresh_current_version(
         .by_id(file)
         .await?
         .ok_or_else(|| DbErr::Type("Missing file".into()))?;
+    let current = match current {
+        Some(row) => Some(restore_current_version_state(tx, &versions, &parent, row).await?),
+        None => None,
+    };
     let mut active = parent.into_active_model();
     active.agent_id = Set(current.as_ref().and_then(|row| row.agent_id));
     active.summary = Set(current.as_ref().and_then(|row| row.summary.clone()));
@@ -3611,6 +3631,35 @@ pub(super) async fn refresh_current_version(
     active.completed_at = Set(current.and_then(|row| row.completed_at));
     files.update(active).await?;
     Ok(())
+}
+
+async fn restore_current_version_state(
+    tx: &DatabaseTransaction,
+    versions: &AgentFileVersionRepository<'_, DatabaseTransaction>,
+    parent: &file::Model,
+    row: version::Model,
+) -> Result<version::Model, DbErr> {
+    if row.state.as_deref() != Some(FileVersionState::Superseded.as_str()) {
+        return Ok(row);
+    }
+    let state = match parent.task_id {
+        Some(task_id) => {
+            let task = TaskRepository::builder()
+                .connection(tx)
+                .build()
+                .by_id(&task_id.to_string())
+                .await?;
+            if task.is_some_and(|task| task.state == super::TaskState::Done.as_str()) {
+                FileVersionState::Final
+            } else {
+                FileVersionState::Draft
+            }
+        }
+        None => FileVersionState::Final,
+    };
+    let mut active = row.into_active_model();
+    active.state = Set(Some(state.as_str().to_owned()));
+    versions.update(active).await
 }
 
 pub(in crate::domain) fn new_multipart_json() -> Result<Value, AgentFileError> {

@@ -115,10 +115,18 @@ pub(super) async fn delete_file_version_locked(
     let versions = AgentFileVersionRepository::builder()
         .connection(write.transaction())
         .build();
-    let mut row = versions
-        .lock_ids(vec![row.id])
+    let mut lock_ids = vec![row.id];
+    if let Some((next_id, _)) = versions
+        .latest_live_version_excluding(file.id, &[row.id])
         .await?
-        .pop()
+    {
+        lock_ids.push(next_id);
+    }
+    let mut row = versions
+        .lock_ids(lock_ids)
+        .await?
+        .into_iter()
+        .find(|locked| locked.id == row.id)
         .ok_or(AgentFileError::NotFound)?;
     check_scopes(write.transaction(), &row).await?;
     if !input.confirm {

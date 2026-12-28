@@ -260,6 +260,7 @@ async fn delete_preview_omits_pins_when_surface_off() {
 async fn assert_current_person_version(server: &Server, owner: &Value, task: &Value, file: &Value) {
     let live = list_page(server, owner, &file_path(file), &[]).await;
     assert_eq!(live["version"], 1);
+    assert_eq!(live["state"], "draft");
     assert_eq!(live["summary"], Value::Null);
     assert_eq!(live["agent_id"], Value::Null);
     assert_eq!(live["added_by"]["name"], "alice");
