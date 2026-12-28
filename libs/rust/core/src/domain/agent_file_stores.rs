@@ -853,7 +853,7 @@ async fn persist_completed_file(
     let versions = AgentFileVersionRepository::builder()
         .connection(transaction)
         .build();
-    if let Some(previous) = parent.latest_version {
+    if let Some((_, previous)) = versions.latest_live_version(parent.id).await? {
         versions.supersede_latest(parent.id, previous).await?;
     }
     let row = versions.update(row).await?;
@@ -2394,9 +2394,11 @@ async fn lock_store(
     };
     let versions = AgentFileVersionRepository::builder().connection(tx).build();
     let row = if lock && completing && candidate.completed_at.is_none() {
-        versions
-            .lock_for_completion(&candidate, parent.latest_version)
+        let previous = versions
+            .latest_live_version(parent.id)
             .await?
+            .map(|(_, number)| number);
+        versions.lock_for_completion(&candidate, previous).await?
     } else {
         versions.by_id(candidate.id, lock).await?
     }

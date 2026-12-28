@@ -1,3 +1,7 @@
+use std::sync::Arc;
+
+use lorebay_storage::{ErasureCause, Scope, ScopeKind};
+
 use lorebay_core::{
     FileAt, FileDetailBody, FileVersion, FileVersionDeletion, FileVersionState, SearchQuery,
     TaskEnding, TaskFinishInput, TaskResultDraft, TaskResultInput, delete_file_version,
@@ -195,6 +199,61 @@ async fn deleting_latest_version_on_done_task_restores_kept_version_to_final() {
         assert_eq!(
             current_version_states(store, &first.key).await,
             (Some(FileVersionState::Final), Some(FileVersionState::Final))
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn upload_after_latest_deletion_supersedes_kept_version() {
+    with_blob_stores(async |store| {
+        let f = &store.fixture;
+        f.space().await;
+        let task = f.task("Continue recovered draft").await;
+        let first = uploaded(store, &task, b"First").await;
+        uploaded(store, &task, b"Second").await;
+        crate::helpers::delete(&f.state, &f.person, target(&task), &first.key)
+            .await
+            .unwrap();
+        uploaded(store, &task, b"Third").await;
+        assert_eq!(
+            current_version_states(store, &first.key).await,
+            (
+                Some(FileVersionState::Draft),
+                Some(FileVersionState::Superseded)
+            )
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn upload_after_latest_purge_supersedes_restored_kept_version() {
+    with_blob_stores(async |store| {
+        let f = &store.fixture;
+        f.space().await;
+        let task = f.task("Continue purged draft").await;
+        let first = uploaded(store, &task, b"First").await;
+        let second = uploaded(store, &task, b"Second").await;
+        let scope = Scope {
+            kind: ScopeKind::Version,
+            id: second.id.parse().unwrap(),
+        };
+        let cause = ErasureCause::Erasure;
+        super::erase_with_cause(store, scope, cause).await;
+        let entitlements = Arc::new(super::StoresRecorded::default());
+        super::purge_file_scope(store, &entitlements, &scope, cause).await;
+        assert_eq!(
+            current_version_states(store, &first.key).await,
+            (Some(FileVersionState::Draft), Some(FileVersionState::Draft))
+        );
+        uploaded(store, &task, b"Third").await;
+        assert_eq!(
+            current_version_states(store, &first.key).await,
+            (
+                Some(FileVersionState::Draft),
+                Some(FileVersionState::Superseded)
+            )
         );
     })
     .await;
