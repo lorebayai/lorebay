@@ -489,6 +489,13 @@ fn agent_file_version() -> TableCreateStatement {
         .to_owned();
     version_keys(&mut table);
     store_columns(&mut table);
+    table
+        .col(big_integer_null(Version::RestoredFrom))
+        .col(uuid_null(Version::RestoredAgentId))
+        .check((
+            "space_agent_file_version_restore_check",
+            restored_version_check(),
+        ));
     version_checks(&mut table);
     table
 }
@@ -613,6 +620,32 @@ fn version_checks(table: &mut TableCreateStatement) {
         ));
 }
 
+fn restored_version_check() -> Condition {
+    use Version::*;
+    Condition::any()
+        .add(
+            Condition::all()
+                .add(Expr::col(RestoredFrom).is_null())
+                .add(Expr::col(RestoredAgentId).is_null()),
+        )
+        .add(
+            Condition::all()
+                .add(Expr::col(RestoredFrom).is_not_null())
+                .add(Expr::col(RestoredFrom).gte(1))
+                .add(Expr::col(AgentId).is_null())
+                .add(
+                    Condition::any()
+                        .add(Expr::col(VersionNumber).is_null())
+                        .add(
+                            Condition::all()
+                                .add(Expr::col(RestoredFrom).lt(Expr::col(VersionNumber)))
+                                .add(Expr::col(State).is_not_null())
+                                .add(Expr::col(State).eq("final")),
+                        ),
+                ),
+        )
+}
+
 fn erased_version_check() -> Condition {
     use Version::*;
     let required = [
@@ -643,6 +676,8 @@ fn erased_version_check() -> Condition {
         EndCode,
         EndValues,
         AttachCall,
+        RestoredFrom,
+        RestoredAgentId,
     ];
     let author = Expr::col(AgentId)
         .is_not_null()
