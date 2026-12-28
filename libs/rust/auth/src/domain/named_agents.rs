@@ -56,7 +56,7 @@ use crate::repository::agent::AgentRepository;
 use crate::repository::agent_session::AgentSessionRepository;
 use crate::repository::agent_sign_in::AgentSignInRepository;
 use crate::repository::agent_sign_in_agent::AgentSignInAgentRepository;
-use crate::repository::hand_off::HandOffRepository;
+use crate::repository::hand_off::{CONSENT_HAND_OFF_KIND, HandOffRepository};
 
 #[derive(Debug, Error)]
 pub enum NamedAgentError {
@@ -2140,18 +2140,19 @@ async fn find_hand_off(
         return Err(NamedAgentError::NotFound);
     }
     .filter(|row| {
-        row.account_id.to_string() == person.account_id
+        row.kind == CONSENT_HAND_OFF_KIND
+            && row.account_id.to_string() == person.account_id
             && row.taken_at.is_none()
             && wire_time(row.expires_at) > now
-            && expected_tenant.is_none_or(|tenant| row.tenant_id.to_string() == tenant)
+            && expected_tenant
+                .is_none_or(|tenant| row.tenant_id.is_some_and(|id| id.to_string() == tenant))
     })
     .ok_or(NamedAgentError::NotFound)?;
-    if matches!(person.sign_in, PersonSignIn::Cli(_))
-        && row.tenant_id.to_string() != person.tenant_id
-    {
+    let tenant_id = row.tenant_id.ok_or(NamedAgentError::NotFound)?;
+    if matches!(person.sign_in, PersonSignIn::Cli(_)) && tenant_id.to_string() != person.tenant_id {
         return Err(NamedAgentError::NotFound);
     }
-    super::access::linked_person(transaction, row.account_id, &row.tenant_id.to_string())
+    super::access::linked_person(transaction, row.account_id, &tenant_id.to_string())
         .await
         .map_err(anyhow::Error::from)?
         .ok_or(NamedAgentError::NotFound)?;
@@ -2404,15 +2405,18 @@ async fn execute_hand_off(
         hand_off_lifetime: state.settings.step,
         catalogs: state.library.settings().catalogs.clone(),
     });
+    let agent_sign_in_id = discovered
+        .agent_sign_in_id
+        .ok_or(NamedAgentError::NotFound)?;
     let attempt =
         complete_hand_off(write, &agent_caller, locked, (intent, now), input.decision).await?;
     if let (Some(run), JoinAttempt::Answer(answer)) = (run, &attempt) {
-        let outcome = hand_off_outcome(discovered.agent_sign_in_id, answer, input.decision)?;
+        let outcome = hand_off_outcome(agent_sign_in_id, answer, input.decision)?;
         run.record(write.transaction(), &outcome)
             .await
             .map_err(NamedAgentError::from)?;
     }
-    Ok((discovered.agent_sign_in_id, attempt))
+    Ok((agent_sign_in_id, attempt))
 }
 
 async fn lock_checked_hand_off(
@@ -2584,7 +2588,8 @@ async fn lock_pending_hand_off(
         .lock_by_id(discovered.id)
         .await?
         .filter(|row| {
-            row.taken_at.is_none()
+            row.kind == CONSENT_HAND_OFF_KIND
+                && row.taken_at.is_none()
                 && row.account_id == discovered.account_id
                 && row.tenant_id == discovered.tenant_id
         })
@@ -2596,8 +2601,13 @@ async fn validate_hand_off_request(
     row: &hand_off::Model,
     input: &HandOffDecisionInput<'_>,
 ) -> Result<(), HandOffDecisionError> {
-    let carried = carried_agents(transaction, row.tenant_id, row.agent_sign_in_id).await?;
-    let expected_agent = if row.kind == "second_sign_in" {
+    let (Some(tenant_id), Some(agent_sign_in_id), Some(row_name)) =
+        (row.tenant_id, row.agent_sign_in_id, row.name.as_deref())
+    else {
+        return Err(NamedAgentError::NotFound.into());
+    };
+    let carried = carried_agents(transaction, tenant_id, agent_sign_in_id).await?;
+    let expected_agent = if row.decision == "second_sign_in" {
         row.agent_id
     } else {
         carried
@@ -2608,7 +2618,7 @@ async fn validate_hand_off_request(
     if input
         .agent
         .is_some_and(|agent| expected_agent.map(|id| id.to_string()).as_deref() != Some(agent))
-        || input.name.is_some_and(|name| name != row.name)
+        || input.name.is_some_and(|name| name != row_name)
     {
         return Err(NamedAgentError::NotFound.into());
     }
@@ -2616,7 +2626,7 @@ async fn validate_hand_off_request(
         let sign_in = AgentSignInRepository::builder()
             .connection(transaction)
             .build()
-            .read_by_id(row.agent_sign_in_id)
+            .read_by_id(agent_sign_in_id)
             .await?
             .ok_or(NamedAgentError::NotFound)?;
         if posts != sign_in.posts {
@@ -3450,7 +3460,7 @@ async fn consume_hand_off(
         AuthorizationDecision::Approve => "connect",
         AuthorizationDecision::Decline => "cancel",
     };
-    row.decision = Set(Some(label.into()));
+    row.answer = Set(Some(label.into()));
     row.taken_at = Set(Some(stored_time(now)?));
     row.updated_at = Set(stored_time(now)?);
     HandOffRepository::builder()
@@ -3487,16 +3497,19 @@ async fn prepare_hand_off(
     person: &PersonCaller,
     discovered: &hand_off::Model,
 ) -> Result<(AgentCaller, Option<NamedJoinInput>), NamedAgentError> {
+    let agent_sign_in_id = discovered
+        .agent_sign_in_id
+        .ok_or(NamedAgentError::NotFound)?;
     let connection = AgentSignInRepository::builder()
         .connection(transaction)
         .build()
-        .read_by_id(discovered.agent_sign_in_id)
+        .read_by_id(agent_sign_in_id)
         .await?
         .ok_or(NamedAgentError::NotFound)?;
     let agent_caller = hand_off_agent_caller(person, connection.id, person.org_role);
     let input = match (discovered.space_id, discovered.join_code.as_ref()) {
         (Some(space_id), Some(join_code)) => Some(NamedJoinInput {
-            name: discovered.name.clone(),
+            name: discovered.name.clone().ok_or(NamedAgentError::NotFound)?,
             join_code: join_code.clone(),
             target_space: Some(space_id.to_string()),
             rename_of: None,
@@ -3504,7 +3517,9 @@ async fn prepare_hand_off(
             session: None,
             mode: JoinMode::Coded,
         }),
-        (None, None) if discovered.kind == "second_sign_in" && discovered.agent_id.is_some() => {
+        (None, None)
+            if discovered.decision == "second_sign_in" && discovered.agent_id.is_some() =>
+        {
             None
         }
         _ => return Err(NamedAgentError::NotFound),
@@ -4205,7 +4220,7 @@ async fn hand_off(
 async fn insert_or_reuse_hand_off(
     transaction: &DatabaseTransaction,
     caller: &AgentCaller,
-    (agent, name, kind): (Option<Uuid>, &str, &str),
+    (agent, name, decision): (Option<Uuid>, &str, &str),
     space: Option<(Uuid, &str)>,
     (now, hand_off_lifetime): (i64, Duration),
 ) -> Result<String, NamedAgentError> {
@@ -4213,7 +4228,7 @@ async fn insert_or_reuse_hand_off(
     let sign_in = require_stored_id(&caller.agent_sign_in_id)?;
     let repo = HandOffRepository::builder().connection(transaction).build();
     if let Some(existing) = repo
-        .open_hand_off((tenant, sign_in), (agent, name, kind), space, now)
+        .open_hand_off((tenant, sign_in), (agent, name, decision), space, now)
         .await?
     {
         return Ok(existing.token);
@@ -4224,14 +4239,15 @@ async fn insert_or_reuse_hand_off(
         id: Set(id),
         token: Set(token.clone()),
         account_id: Set(require_stored_id(&caller.account_id)?),
-        tenant_id: Set(tenant),
-        agent_sign_in_id: Set(sign_in),
+        tenant_id: Set(Some(tenant)),
+        agent_sign_in_id: Set(Some(sign_in)),
         agent_id: Set(agent),
-        name: Set(name.to_owned()),
+        name: Set(Some(name.to_owned())),
         space_id: Set(space.map(|(space_id, _)| space_id)),
         join_code: Set(space.map(|(_, join_code)| join_code.to_owned())),
-        kind: Set(kind.into()),
-        decision: Set(None),
+        kind: Set(CONSENT_HAND_OFF_KIND.into()),
+        decision: Set(decision.into()),
+        answer: Set(None),
         created_at: Set(stored_time(now)?),
         updated_at: Set(stored_time(now)?),
         expires_at: Set(stored_time(now + millis(hand_off_lifetime))?),
@@ -4295,10 +4311,11 @@ async fn confirm_sign_in_link(
     now: i64,
 ) -> Result<JoinAttempt, NamedAgentError> {
     let tenant = require_stored_id(&caller.tenant_id)?;
+    let agent_sign_in_id = request.agent_sign_in_id.ok_or(NamedAgentError::NotFound)?;
     let connection = AgentSignInRepository::builder()
         .connection(write.transaction())
         .build()
-        .read_by_id(request.agent_sign_in_id)
+        .read_by_id(agent_sign_in_id)
         .await?
         .filter(|row| row.ended_at.is_none())
         .ok_or(NamedAgentError::Ended)?;
@@ -4340,10 +4357,12 @@ async fn confirm_link(
 ) -> Result<JoinAttempt, NamedAgentError> {
     let now = intent.now;
     let tenant = require_stored_id(&caller.tenant_id)?;
+    let agent_sign_in_id = request.agent_sign_in_id.ok_or(NamedAgentError::NotFound)?;
+    let name = request.name.as_deref().ok_or(NamedAgentError::NotFound)?;
     let connection = AgentSignInRepository::builder()
         .connection(write.transaction())
         .build()
-        .read_by_id(request.agent_sign_in_id)
+        .read_by_id(agent_sign_in_id)
         .await?
         .filter(|row| row.ended_at.is_none())
         .ok_or(NamedAgentError::Ended)?;
@@ -4362,14 +4381,14 @@ async fn confirm_link(
             .by_name(
                 tenant,
                 require_stored_id(&caller.person_id)?,
-                &request.name.to_lowercase(),
+                &name.to_lowercase(),
             )
             .await?
             .is_some()
         {
             return Err(NamedAgentError::NameTaken);
         }
-        create_named_agent(write.transaction(), caller, &connection, &request.name, now).await?
+        create_named_agent(write.transaction(), caller, &connection, name, now).await?
     };
     if !same_vendor(&named, &connection) {
         return Err(NamedAgentError::VendorMismatch);
