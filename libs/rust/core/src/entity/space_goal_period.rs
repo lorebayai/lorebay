@@ -22,6 +22,11 @@ pub struct Model {
     pub outcome: Option<String>,
     pub ended_at: Option<DateTimeWithTimeZone>,
     #[sea_orm(column_type = "Text", nullable)]
+    pub finish_state: Option<String>,
+    pub finished_by_person_id: Option<Uuid>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub finish_reason: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
     pub health: Option<String>,
     #[sea_orm(column_type = "Text", nullable)]
     pub health_reason: Option<String>,

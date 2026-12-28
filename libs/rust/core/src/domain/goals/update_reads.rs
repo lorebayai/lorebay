@@ -217,6 +217,7 @@ impl UpdateReads {
 fn history(periods: &[space_goal_period::Model]) -> Vec<GoalHealthPeriod> {
     periods
         .iter()
+        .filter(|p| p.ended_at.is_none_or(|end| end >= p.starts_at))
         .filter_map(|period| {
             Some(GoalHealthPeriod {
                 period: period_words(period),
@@ -239,10 +240,17 @@ fn has_reason_rule(row: &space_goal::Model) -> bool {
 }
 
 fn period_words(period: &space_goal_period::Model) -> String {
-    let start = date_in_zone(period.starts_at, &period.zone)
-        .unwrap_or_else(|_| format_month_day(period.starts_at));
-    let end = date_in_zone(period.due_at, &period.zone)
-        .unwrap_or_else(|_| format_month_day(period.due_at));
+    period_dates(period, period)
+}
+
+pub(super) fn period_dates(
+    first: &space_goal_period::Model,
+    last: &space_goal_period::Model,
+) -> String {
+    let start = date_in_zone(first.starts_at, &first.zone)
+        .unwrap_or_else(|_| format_month_day(first.starts_at));
+    let end =
+        date_in_zone(last.due_at, &last.zone).unwrap_or_else(|_| format_month_day(last.due_at));
     if start.split_once(' ').map(|p| p.0) == end.split_once(' ').map(|p| p.0) {
         format!(
             "{start}–{}",

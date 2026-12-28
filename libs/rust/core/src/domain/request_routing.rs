@@ -237,7 +237,7 @@ pub(crate) async fn pass_ineligible_requests(
     let (mut changes, mut assignments, mut returned_offers) = (Vec::new(), Vec::new(), Vec::new());
     clear_lost_held_edits(write.transaction(), tenant, spaces, person).await?;
     let (mut pending, waiting, rosters, rule_requests) =
-        pending_rosters(write.transaction(), tenant, spaces, person).await?;
+        pending_rosters(write, tenant, spaces, person).await?;
     // Holds end before the handoffs below, whose task reconciles would settle a sibling still
     // read there.
     take_back_lost_holds(write, &mut pending, person, (&rosters, &rule_requests)).await?;
@@ -895,7 +895,7 @@ async fn take_back_lost_holds(
 }
 
 async fn pending_rosters(
-    transaction: &DatabaseTransaction,
+    write: &Write<'_>,
     tenant: &str,
     spaces: &[Uuid],
     person: Uuid,
@@ -905,6 +905,7 @@ async fn pending_rosters(
     SpaceRosters,
     HashSet<Uuid>,
 )> {
+    let transaction = write.transaction();
     let members = MemberRepository::builder().connection(transaction).build();
     let (pending, waiting) = departing_requests(transaction, spaces, person).await?;
     if pending.is_empty() {
@@ -922,6 +923,9 @@ async fn pending_rosters(
         .build()
         .lock_by_ids(&goals)
         .await?;
+    if !write.time_is_fixed() {
+        super::goals::hold_after_close(write, &goals).await?;
+    }
     let mut tasks: Vec<_> = pending.iter().filter_map(|row| row.from_task_id).collect();
     tasks.sort();
     tasks.dedup();

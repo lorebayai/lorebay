@@ -77,6 +77,12 @@ pub(in crate::domain) use read::summaries_with_updates;
 
 mod bearings;
 mod change;
+mod chapters;
+mod history;
+pub use history::{
+    GoalChapterEvent, GoalChapterHeading, GoalHistory, GoalHistoryChapter, GoalHistoryInput,
+    get_goal_history,
+};
 mod check_state;
 mod confirm;
 mod confirmation;
@@ -90,6 +96,7 @@ mod input;
 mod not_me;
 mod not_me_proposal;
 mod periods;
+pub(in crate::domain) use periods::hold_after_close;
 mod plan;
 mod plan_input;
 mod proposal;

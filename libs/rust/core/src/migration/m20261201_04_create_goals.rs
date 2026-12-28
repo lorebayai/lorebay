@@ -888,6 +888,9 @@ fn period() -> TableCreateStatement {
         .col(integer(DueDay))
         .col(text_null(Outcome))
         .col(timestamp_with_time_zone_null(EndedAt))
+        .col(text_null(FinishState))
+        .col(uuid_null(FinishedByPersonId))
+        .col(text_null(FinishReason))
         .col(text_null(Health))
         .col(text_null(HealthReason))
         .col(timestamp_with_time_zone(CreatedAt))
@@ -913,6 +916,10 @@ fn period() -> TableCreateStatement {
         .check((
             "space_goal_period_outcome_check",
             Expr::col(Outcome).is_in(["closed", "missing", "skipped", "ended"]),
+        ))
+        .check((
+            "space_goal_period_finish_state_check",
+            Expr::col(FinishState).is_in(["achieved", "dropped", "proposed"]),
         ))
         .check((
             "space_goal_period_health_check",

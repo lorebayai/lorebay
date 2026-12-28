@@ -14,6 +14,10 @@ use super::{Ledger, record, text};
 pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
     (
         "GET",
+        "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/history",
+    ),
+    (
+        "GET",
         "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/bearings",
     ),
     (

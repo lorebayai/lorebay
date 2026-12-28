@@ -678,3 +678,23 @@ struct GoalUpdateArguments {
     #[serde(flatten)]
     input: lorebay_core::NewGoalUpdate,
 }
+
+pub(super) async fn history(
+    state: &LibraryState,
+    caller: &Caller,
+    args: &Arguments,
+) -> Result<Value, ToolError> {
+    let goal_id = args.id("goal_id")?;
+    value(
+        lorebay_core::get_goal_history(
+            state,
+            caller,
+            PursuitTarget {
+                path_space: None,
+                goal_id: &goal_id,
+            },
+            args.goal_history(),
+        )
+        .await?,
+    )
+}

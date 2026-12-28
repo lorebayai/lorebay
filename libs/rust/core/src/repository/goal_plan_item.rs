@@ -1,3 +1,5 @@
+use sea_orm::QueryTrait;
+use sea_orm::prelude::DateTimeWithTimeZone;
 use std::collections::{HashMap, HashSet};
 
 use sea_orm::{
@@ -89,5 +91,24 @@ impl<C: ConnectionTrait> GoalPlanItemRepository<'_, C> {
             }
         }
         Ok(agents)
+    }
+}
+
+impl<C: ConnectionTrait> GoalPlanItemRepository<'_, C> {
+    pub async fn history_through(
+        &self,
+        (tenant, goal): (Uuid, Uuid),
+        through: Option<DateTimeWithTimeZone>,
+    ) -> Result<Vec<Model>, DbErr> {
+        Entity::find()
+            .join(JoinType::InnerJoin, Relation::SpaceGoalPlan.def())
+            .filter(space_goal_plan::Column::TenantId.eq(tenant))
+            .filter(space_goal_plan::Column::GoalId.eq(goal))
+            .apply_if(through, |query, end| {
+                query.filter(space_goal_plan::Column::CreatedAt.lte(end))
+            })
+            .order_by_asc(Column::Position)
+            .all(self.connection)
+            .await
     }
 }

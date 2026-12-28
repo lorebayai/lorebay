@@ -12,7 +12,8 @@ use tokio::time::timeout;
 use crate::agent_shell::{agent_shell, find_agent_id, run_shell};
 use crate::helpers::{
     PASSWORD, SECOND_USERNAME, Server, WAIT, assert_json_error, assert_success, body, create,
-    knowledge_context, list_items, space_path, task_context, team, terminal, terminal_answer,
+    knowledge_context, list_items, next_command, space_path, task_context, team, terminal,
+    terminal_answer,
 };
 
 #[tokio::test]
@@ -2132,4 +2133,42 @@ async fn goal_check_attaches_file_shows_attached_to_and_removes() {
     assert_success(&removed_again);
     let again_text = String::from_utf8_lossy(&removed_again.stdout);
     assert!(again_text.contains("removed by "), "{again_text}");
+}
+
+#[tokio::test]
+async fn goal_history_prints_chapters_and_json_events() {
+    let (server, space, token) = task_context().await;
+    assert_success(&set(&server, &space, &["--check", "The export opens"]).await);
+    let id = find_agent_id(&server, "Task agent").await;
+    let env = agent_shell(&server, Some(&token), (Some(&id), Some(&space)), "history").await;
+    assert_success(&spend_shell(&server, &env, &["goal", "pursue", "G-1"]).await);
+    let update = [
+        "goal",
+        "update",
+        "G-1",
+        "--headline",
+        "Ready",
+        "--health",
+        "on_track",
+    ];
+    assert_success(&spend_shell(&server, &env, &update).await);
+    let path = format!("{}/goals/G-1/history?limit=1", space_path(&space));
+    let web = get(&server, &path).await;
+    let output = goal_command(&server, &space, "history", &["--limit", "1", "--json"]).await;
+    assert_success(&output);
+    assert_eq!(list_items(&output)[0], web);
+    assert!(
+        next_command(&output)
+            .unwrap()
+            .starts_with("lorebay goal history ")
+    );
+    let cursor = web["next_cursor"].as_str().unwrap();
+    let older = goal_command(&server, &space, "history", &["--cursor", cursor, "--json"]).await;
+    assert_success(&older);
+    assert_eq!(body(&older)["items"][0]["number"], 1);
+    let text = goal_command(&server, &space, "history", &["--chapter", "1"]).await;
+    assert_success(&text);
+    let shown = String::from_utf8_lossy(&text.stdout);
+    assert!(shown.contains("Chapter 1"));
+    assert!(shown.contains("Terms v1"));
 }

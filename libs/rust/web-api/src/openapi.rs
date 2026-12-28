@@ -54,6 +54,7 @@ use crate::{
     goals::list_namespace,
     goals::read,
     goals::bearings::bearings,
+    goals::history::history,
     goals::bearings::dead_ends,
     goals::bearings::done_condition,
     goals::writes::bind,

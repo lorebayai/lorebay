@@ -7,6 +7,7 @@ mod confirming;
 mod departure;
 mod findings;
 mod health;
+mod history;
 mod plans;
 mod proposing;
 mod pursuit;
