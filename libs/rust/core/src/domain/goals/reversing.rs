@@ -11,16 +11,21 @@ pub(super) fn reverse(
             current.terms.$field.clone_from(&before.terms.$field);
         })* };
     }
-    fields!(
-        title,
-        outcome,
-        constraints,
-        deadline,
-        cadence,
-        budget_amount,
-        budget_unit,
-        budget_words
-    );
+    fields!(title, outcome, constraints, deadline, cadence,);
+    if before.terms.budget_amount != approved.terms.budget_amount
+        || before.terms.budget_unit != approved.terms.budget_unit
+        || before.terms.budget_words != approved.terms.budget_words
+    {
+        current.terms.budget_amount = before.terms.budget_amount;
+        current
+            .terms
+            .budget_unit
+            .clone_from(&before.terms.budget_unit);
+        current
+            .terms
+            .budget_words
+            .clone_from(&before.terms.budget_words);
+    }
     reverse_checks(current, before, approved)?;
     if let Some(gates) = current.terms.gates.as_array_mut()
         && let Some(added) = approved.terms.gates.as_array()

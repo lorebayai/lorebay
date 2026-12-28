@@ -2800,3 +2800,54 @@ async fn reversing_goal_change_restores_check_requirements_together() {
     assert_eq!(saved["terms"]["checks"][0]["decider"], original);
     server.stop().await;
 }
+
+#[tokio::test]
+async fn reversing_goal_change_restores_budget_together() {
+    let (server, person, agent) = setup().await;
+    let juno = setup_juno_relay(&server, &person).await;
+    let mut terms = input();
+    terms["budget"] = json!({"amount":400,"unit":"USD"});
+    let goal: Value = request(&server, &person, Method::POST, GOALS, terms)
+        .await
+        .json()
+        .await
+        .unwrap();
+    let original = goal["terms"]["budget"].clone();
+    let proposed = call(&server, &agent, "propose_goal_change", json!({"goal_id":goal["id"],"version":1,"rationale":"Reduce spend","budget":{"amount":200,"unit":"USD"}})).await;
+    let req_id = proposed["waiting"][0]["request"]["id"].as_str().unwrap();
+    call(
+        &server,
+        &juno,
+        "approve_goal",
+        json!({"goal_id":goal["id"],"version":1,"quote":"Approved"}),
+    )
+    .await;
+    request(
+        &server,
+        &person,
+        Method::PATCH,
+        &format!("{GOALS}/G-1"),
+        json!({"version":2,"budget":null}),
+    )
+    .await
+    .error_for_status()
+    .unwrap();
+    take_back_proposal_via_agent(&server, &person, &juno, req_id).await;
+    let current = list_page(&server, &person, &format!("{GOALS}/G-1"), &[]).await;
+    let key = current["waiting"][0]["request"]["key"].as_str().unwrap();
+    let detail = list_page(
+        &server,
+        &person,
+        &format!("/v1/namespaces/team/spaces/team/requests/{key}"),
+        &[],
+    )
+    .await;
+    assert_eq!(
+        detail["words"]["proposals"][0]["goal"]["terms"]["budget"],
+        original
+    );
+    approve_via_http(&server, &person, "G-1", 1).await;
+    let saved = list_page(&server, &person, &format!("{GOALS}/G-1"), &[]).await;
+    assert_eq!(saved["terms"]["budget"], original);
+    server.stop().await;
+}
