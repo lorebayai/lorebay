@@ -50,7 +50,9 @@ export const MembersOnAPhone: Story = {
 
 export const MembersOnANarrowScreen: Story = {
   name: "Members on a narrow screen",
+  args: Members.args,
   globals: phone,
+  tags: ["rtl"],
 };
 
 export const MemberDetails: Story = {

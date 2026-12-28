@@ -61,6 +61,8 @@ pub struct Model {
     pub end_code: Option<String>,
     #[sea_orm(column_type = "JsonBinary", nullable)]
     pub end_values: Option<Json>,
+    pub restored_from: Option<i64>,
+    pub restored_agent_id: Option<Uuid>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

@@ -45,6 +45,8 @@ pub struct FilesAdvanced {
     pub prepared_text: Option<DurationText>,
     /// The most text of a file an agent reads, `64KB` to `16MB`; `1MB` by default.
     pub scanned_text: Option<SizeText>,
+    /// The largest version compared as text, `64KB` to `16MB`; `1MB` by default.
+    pub largest_comparison: Option<SizeText>,
     /// How often committed file text is added to search, `1s` to `1h`; `5s` by default.
     pub text_index_every: Option<DurationText>,
     pub scanned_pdf: ScannedPdfConfig,
@@ -112,6 +114,7 @@ impl Files {
             .unfinished_upload(advanced.unfinished_upload.clone())
             .prepared_text(advanced.prepared_text.clone())
             .scanned_text(advanced.scanned_text.clone())
+            .largest_comparison(advanced.largest_comparison.clone())
             .text_index_every(advanced.text_index_every.clone())
             .scanned_pdf(advanced.scanned_pdf.clone())
             .preview_time(advanced.preview_time.clone())

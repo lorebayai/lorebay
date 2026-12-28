@@ -1,6 +1,7 @@
 "use client";
 
 import { useTranslations } from "#translator";
+import { restoredSpaceWords } from "../../views/spaces/spaces/space-archive-words";
 import type { DirectorySpace } from "@lorebay/ui/space-card";
 import type { WriteOutcome } from "@lorebay/ui/outcome-line";
 import { SpacePageLoading } from "@lorebay/ui/space-list";
@@ -141,11 +142,7 @@ export function NamespaceClient({
     restore.clear(restored.id);
     if (dialog?.kind === "space" && dialog.id === restored.id)
       setDialog(undefined);
-    setReceipt(
-      t("web.spaces.namespace.restored", {
-        name: `\u2068${restored.name}\u2069`,
-      }),
-    );
+    setReceipt(restoredSpaceWords(t, restored.name));
   }
 
   const takenSlugs = useMemo(

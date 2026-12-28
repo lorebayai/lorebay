@@ -275,16 +275,29 @@ async fn request_not_me_refuses_another_runs_confirmed_knowledge_version() {
     let server = &proxy.server;
     let space = create(server, "Team").await;
     let team = Team::new(server, space).await;
-    let (entry, key) = team.relayed_approval().await;
-    let args = ["request", "not-me", &key, "--space", &team.space, "--json"];
+    let (first_entry, _key) = team.relayed_approval().await;
+    let args = [
+        "knowledge",
+        "not-me",
+        "guide.md",
+        "--version",
+        "2",
+        "--space",
+        &team.space,
+        "--json",
+    ];
     let (mut first, mut keyboard, mut shown) = asking(server, &args).await;
-    let path = format!("knowledge/{entry}/not-me");
-    let input = json!({"version":2,"confirm":true});
-    team.post(&server.credentials(), &path, input).await;
-    let pending = team.shown(&key).await;
-    team.approve(&team.juno, &pending, Some("Approve the change again."))
-        .await;
-    assert_eq!(show_entry(server, &team.space, &entry).await["version"], 4);
+    let move_args = [
+        "knowledge",
+        "move",
+        &first_entry,
+        "--space",
+        &team.space,
+        "--to",
+        "old-guide.md",
+    ];
+    assert_success(&server.run(&move_args).await);
+    let (entry, _key2) = team.relayed_approval().await;
 
     let (mut other, mut answer, _preview) = asking(server, &args).await;
     proxy.fault.store(LOSE_KNOWLEDGE_WRITE, Ordering::SeqCst);
@@ -292,7 +305,7 @@ async fn request_not_me_refuses_another_runs_confirmed_knowledge_version() {
     let lost = timeout(WAIT, other.wait()).await.unwrap().unwrap();
     assert_eq!(lost.code(), Some(8));
     let current = show_entry(server, &team.space, &entry).await;
-    assert_eq!(current["version"], 5);
+    assert_eq!(current["version"], 3);
     keyboard.write_all(b"y\n").unwrap();
     let status = timeout(WAIT, first.wait()).await.unwrap().unwrap();
 
@@ -316,18 +329,11 @@ async fn request_not_me_does_not_replay_another_runs_completed_receipt() {
     let (entry, key) = team.relayed_approval().await;
     let args = ["request", "not-me", &key, "--space", &team.space, "--json"];
     let (mut first, mut keyboard, _shown) = asking(&server, &args).await;
-    let path = format!("knowledge/{entry}/not-me");
-    let input = json!({"version":2,"confirm":true});
-    team.post(&server.credentials(), &path, input).await;
-    let pending = team.shown(&key).await;
-    team.approve(&team.juno, &pending, Some("Approve the change again."))
-        .await;
-    assert_eq!(show_entry(&server, &team.space, &entry).await["version"], 4);
 
     let other = terminal_answer(&server, &args, b"y\n").await;
     assert_success(&other);
     let current = show_entry(&server, &team.space, &entry).await;
-    assert_eq!(current["version"], 5);
+    assert_eq!(current["version"], 3);
     keyboard.write_all(b"y\n").unwrap();
     let status = timeout(WAIT, first.wait()).await.unwrap().unwrap();
 

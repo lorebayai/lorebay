@@ -133,10 +133,9 @@
 
 .path {
   display: -webkit-box;
-  flex: 1;
   min-inline-size: 0;
   overflow: hidden;
-  overflow-wrap: normal;
+  overflow-wrap: anywhere;
   font: var(--type-body-md);
   font-weight: 500;
   -webkit-line-clamp: 2;
@@ -146,37 +145,24 @@
   text-align: match-parent;
 }
 
+.rowContent,
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3xs) var(--space-xs);
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
 .status {
-  flex: none;
   max-inline-size: 100%;
   white-space: normal;
 }
 
 .reads {
-  flex: none;
   color: var(--color-on-surface-muted);
   font: var(--type-body-xs);
-  white-space: nowrap;
-}
-
-@container widget (width < 720px) {
-  .row {
-    flex-wrap: wrap;
-    row-gap: 6px;
-  }
-
-  .path {
-    flex-basis: calc(100% - var(--space-control-sm) - 10px);
-  }
-
-  .row > .status {
-    max-inline-size: calc(100% - var(--space-control-sm) - 10px);
-    margin-inline-start: calc(var(--space-control-sm) + 10px);
-  }
-
-  .reads {
-    margin-inline-start: auto;
-  }
 }
 
 @media (pointer: coarse) {
