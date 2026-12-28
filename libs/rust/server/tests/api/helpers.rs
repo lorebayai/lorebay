@@ -6,10 +6,7 @@ use std::future::ready;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::thread::{self, JoinHandle};
-use std::time::Duration;
 
 use anyhow::{Context, Result};
 use axum::extract::FromRef;
@@ -21,8 +18,7 @@ use lorebay_auth::{AuthState, Config as IdentityConfig, UsersFileAccountMap};
 use lorebay_core::{
     AllowAll, Allowance, CallContext, CallOperation, Caller, CallerPolicy, CallerResolver,
     DatabaseTransactions, LibraryInterfaces, LibrarySettings, LibraryState, NewTenant,
-    OperationWriteRecord, Refusal, RefusalKind, WriteRecord, WriteScope, create_tenant,
-    person_by_id,
+    OperationWriteRecord, Refusal, RefusalKind, WriteRecord, create_tenant, person_by_id,
 };
 use lorebay_database::{Database, DatabaseOptions, HostMigrations, begin_read, migrate};
 use lorebay_jobs::{Job, JobContext, LeaseKey, ProcessRole, RunMode};
@@ -39,12 +35,10 @@ use sea_orm_migration::prelude::*;
 use sea_orm_migration::schema::{text, timestamp_with_time_zone, uuid};
 use serde_json::{Value, json};
 use tempfile::TempDir;
-use tokio::runtime::Builder;
 use tokio::sync::{Notify, oneshot};
 use tokio::task::yield_now;
 use tokio::time::timeout;
 use tracing::field::{Field, Visit};
-use tracing::instrument::WithSubscriber;
 use tracing::span::{Attributes, Id};
 use tracing::{Dispatch, Event, Subscriber};
 use tracing_subscriber::Layer;
@@ -514,10 +508,6 @@ impl WriteBoundary {
         .await?;
         Ok(())
     }
-
-    pub fn rollback_reported(&self) -> bool {
-        self.rollback_reported.load(Ordering::Acquire)
-    }
 }
 
 impl<S: Subscriber> Layer<S> for WriteBoundary {
@@ -601,7 +591,6 @@ pub type Records = Arc<Mutex<Vec<Vec<OperationWriteRecord>>>>;
 
 pub enum Commit {
     Fail,
-    FailScope(WriteScope),
     Save,
 }
 
@@ -630,9 +619,7 @@ impl DatabaseTransactions for Transactions {
         records: &'a [WriteRecord<'a>],
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
-            if matches!(self.commit, Commit::Fail)
-                || matches!(&self.commit, Commit::FailScope(scope) if records.iter().any(|record| record.scope == scope))
-            {
+            if matches!(self.commit, Commit::Fail) {
                 transaction.rollback().await?;
                 anyhow::bail!("commit refused by host adapter");
             }
@@ -675,22 +662,6 @@ pub async fn recording_library(
 ) -> Result<LibraryState> {
     let caller = Arc::new(NoIdentity);
     observed_library(fixture, database, records, Commit::Save, caller).await
-}
-
-pub async fn recording_library_with_settings(
-    settings: LibrarySettings,
-    database: &Database,
-    records: Records,
-) -> Result<LibraryState> {
-    let interfaces = LibraryInterfaces::builder()
-        .caller(Arc::new(NoIdentity))
-        .database(Arc::new(Transactions {
-            commit: Commit::Save,
-            database: database.clone(),
-            records,
-        }))
-        .build();
-    LibraryState::new(settings, interfaces)
 }
 
 pub async fn rollback_library(
@@ -780,41 +751,6 @@ pub async fn wait_for_database_lock_waiters(
     })?
 }
 
-pub fn settings_starter(
-    config: ServerConfig,
-    events: Sender<Result<()>>,
-    released: Receiver<()>,
-    boundary: WriteBoundary,
-) -> JoinHandle<()> {
-    thread::spawn(move || {
-        let result = (|| {
-            let passed = Arc::new(AtomicBool::new(false));
-            let gate = SettingsGate {
-                begins: AtomicUsize::new(0),
-                events: events.clone(),
-                released: Mutex::new(released),
-                passed: passed.clone(),
-            };
-            // Count SQLite attempts only after the gate receives release.
-            let dispatch = Dispatch::new(tracing_subscriber::registry().with(gate).with(boundary));
-            let runtime = Builder::new_current_thread().enable_all().build()?;
-            let result = runtime.block_on(async {
-                timeout(STARTUP_TIMEOUT, Server::builder(config).build())
-                    .with_subscriber(dispatch)
-                    .await
-            });
-            runtime.shutdown_timeout(Duration::from_secs(1));
-            drop(result??);
-            anyhow::ensure!(
-                passed.load(Ordering::Acquire),
-                "settings start did not cross the gate"
-            );
-            Ok(())
-        })();
-        let _ = events.send(result);
-    })
-}
-
 #[derive(Default)]
 struct TransactionMode {
     immediate: bool,
@@ -839,35 +775,6 @@ pub fn public_listener() -> (Dispatch, oneshot::Receiver<ListenerAddresses>) {
         Dispatch::new(tracing_subscriber::registry().with(listener)),
         receive,
     )
-}
-
-struct SettingsGate {
-    begins: AtomicUsize,
-    events: Sender<Result<()>>,
-    released: Mutex<Receiver<()>>,
-    passed: Arc<AtomicBool>,
-}
-
-impl<S: Subscriber> Layer<S> for SettingsGate {
-    fn on_new_span(&self, attributes: &Attributes<'_>, _id: &Id, _context: LayerContext<'_, S>) {
-        let mut mode = TransactionMode::default();
-        attributes.record(&mut mode);
-        if attributes.metadata().target() == "sea_orm::database::transaction"
-            && attributes.metadata().name() == "begin"
-            // Postgres migration savepoints are not runtime read-write transactions.
-            && ((mode.immediate && self.begins.fetch_add(1, Ordering::AcqRel) == 1)
-                || (mode.write && self.begins.fetch_add(1, Ordering::AcqRel) == 0))
-            && self.events.send(Ok(())).is_ok()
-            && self
-                    .released
-                    .lock()
-                    .unwrap()
-                    .recv_timeout(STARTUP_TIMEOUT)
-                    .is_ok()
-        {
-            self.passed.store(true, Ordering::Release);
-        }
-    }
 }
 
 struct Listening(Mutex<Option<oneshot::Sender<ListenerAddresses>>>);

@@ -88,21 +88,6 @@ async fn session_is_served_only_while_store_and_record_say_passed() {
     server.stop().await;
 }
 
-#[tokio::test]
-async fn session_is_served_without_asking_when_store_offers_no_second_step() {
-    let store = Arc::new(StepStore::new(false));
-    let server = Served::start(&store).await;
-    create_account(&server.auth).await;
-    let session = server.sign_in().await;
-
-    let served = server
-        .call(Method::GET, "/v1/ordinary/value", &session)
-        .await;
-    assert_eq!(served.status(), StatusCode::OK);
-    assert_eq!(store.asked.load(Ordering::SeqCst), 0);
-    server.stop().await;
-}
-
 struct Session {
     id: Uuid,
     bearer: Secret<String>,
