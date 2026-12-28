@@ -47,6 +47,23 @@ export const UnclosedParenthesis: Story = {
   },
 };
 
+export const LinkAgainstAddress: Story = {
+  args: {
+    markdown: [
+      "https://docs.example/start[Guide](https://help.example/pay)",
+      "https://docs.example/start [Guide](https://help.example/pay)",
+      "HTTPS://docs.example/start",
+    ].join("\n\n"),
+  },
+  play: async ({ canvasElement }) => {
+    const drawn = Array.from(canvasElement.querySelectorAll("p"), (line) =>
+      Array.from(line.querySelectorAll("a"), (a) => a.getAttribute("href")),
+    );
+    const both = ["https://docs.example/start", "https://help.example/pay"];
+    await expect(drawn).toEqual([both, both, ["https://docs.example/start"]]);
+  },
+};
+
 export const HiddenInEmphasis: Story = {
   args: { variant: "review", markdown: "**\u00AD**" },
   play: async ({ canvas }) => {

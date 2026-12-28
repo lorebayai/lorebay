@@ -123,7 +123,6 @@ export const reviewTextExamples = {
   hiddenInBold: "**\u00AD**",
   // Two blank fillers, which the server keeps, each in bold italics.
   hiddenInBoldPairs: "**_\u2800_****_\u2800_**",
-  // An apostrophe and nested parentheses, both legal in an entry path.
   // Right-to-left cells, a spaced entry path, an uppercase scheme and a typed code.
   sourceTable:
     "| אבג | דהו |\n|---|---|\n| [Guide](entry:Help א/ב) | HTTPS://example.org/[U+200E] \\| |",
