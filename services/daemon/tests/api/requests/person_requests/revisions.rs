@@ -56,10 +56,6 @@ async fn revise_request_keeps_key_and_allows_only_the_proposing_agent() {
             "Hidden text removed from R-1's proposal: 2 zero-width characters."
         ]))
     );
-    assert_eq!(
-        third["proposals"][0]["rationale"],
-        first["proposals"][0]["rationale"]
-    );
     assert_eq!(third["key"], first["key"]);
     assert_eq!(third["proposals"][0]["target"]["title"], "Revised guide");
     assert_eq!(third["proposals"][0]["new_name"], Value::Null);
@@ -573,7 +569,7 @@ async fn assert_delete_proposal_hash_and_refresh(
     assert_eq!(
         refreshed["proposals"][0]["hash"],
         lorebay_types::sha256_hex(
-            r#"{"action":"delete","base_version":2,"name":"Available","path":"Available","rule":false}"#
+            r#"{"action":"delete","base_version":2,"name":"Available","path":"Available","revision":2,"rule":false}"#
         )
     );
     approve_revision(server, person, person_request, 2).await;

@@ -805,6 +805,40 @@ async fn revise_fresh_change_allows_summary_only() {
     with_sqlite(async |fixture, _| fresh_summary_revision(fixture).await.unwrap()).await;
 }
 
+#[tokio::test]
+async fn revising_only_the_reason_refuses_a_decision_on_the_earlier_one() {
+    with_sqlite(async |fixture, _| reason_revision(fixture).await.unwrap()).await;
+}
+
+async fn reason_revision(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let submitted = proposal(fixture, &fixture.agent, "Guide").await?;
+    let id = &submitted.person_request.details.id;
+    let seen = submitted.person_request.details.proposals[0].hash.clone();
+    let revision = PersonRequestRevision {
+        proposal_id: submitted.proposal_ids[0].clone(),
+        changes: None,
+        rationale: Some("Another reason".into()),
+    };
+    fixture
+        .state
+        .run_write(async |write| {
+            revise_person_request(write, &fixture.agent, SPACE, id, revision).await
+        })
+        .await?;
+    let refused = fixture
+        .state
+        .run_write(async |write| {
+            let decision = (seen, None);
+            let proposal = &submitted.proposal_ids[0];
+            approve_person_request(write, &fixture.person, SPACE, proposal, decision).await
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code(), "knowledge.proposal_changed");
+    Ok(())
+}
+
 async fn outdated_change(fixture: &Fixture) -> anyhow::Result<(String, SubmittedPersonRequest)> {
     fixture.space().await;
     let (key, submitted) = proposed_content_change(fixture).await?;
