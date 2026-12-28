@@ -2853,6 +2853,54 @@ async fn reversing_goal_change_restores_budget_together() {
 }
 
 #[tokio::test]
+async fn goal_change_preview_uses_draft_budget() {
+    let (server, person, agent) = setup().await;
+    for (budget, words) in [
+        (
+            json!({"amount":200,"unit":"USD"}),
+            "$200 budget · nothing reported",
+        ),
+        (
+            json!({"amount":200,"unit":"EUR"}),
+            "200 EUR budget · nothing reported",
+        ),
+        (Value::Null, "Nothing reported yet"),
+    ] {
+        let mut terms = input();
+        terms["budget"] = json!({"amount":400,"unit":"USD"});
+        let goal: Value = request(&server, &person, Method::POST, GOALS, terms)
+            .await
+            .json()
+            .await
+            .unwrap();
+        let proposed = call(
+            &server,
+            &agent,
+            "propose_goal_change",
+            json!({"goal_id":goal["id"],"version":1,"rationale":"Adjust budget","budget":budget}),
+        )
+        .await;
+        let key = proposed["waiting"][0]["request"]["key"].as_str().unwrap();
+        let detail = list_page(
+            &server,
+            &person,
+            &format!("/v1/namespaces/team/spaces/team/requests/{key}"),
+            &[],
+        )
+        .await;
+        let preview = &detail["words"]["proposals"][0]["goal"];
+        assert_eq!(
+            preview["terms"]["budget"]["amount"].as_f64(),
+            budget["amount"].as_f64()
+        );
+        assert_eq!(preview["terms"]["budget"]["unit"], budget["unit"]);
+        assert_eq!(preview["spend"]["budget"], preview["terms"]["budget"]);
+        assert_eq!(preview["spend"]["words"], words);
+    }
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn goal_change_preview_counts_draft_checks() {
     let (server, person, agent) = setup().await;
     let goal: Value = request(&server, &person, Method::POST, GOALS, input())

@@ -1132,6 +1132,9 @@ pub(super) async fn render_draft(
     )
     .await?;
     let checks = words::checks(&draft.identities, &draft.checks, &names, &board)?;
+    goal.spend =
+        super::spend_words::read(context, row, &draft.terms, (&names, goal.pursuer.as_ref()))
+            .await?;
     goal.checks_passed = checks_passed(
         checks.iter().filter(|check| check.state == PASSED).count(),
         checks.len(),
