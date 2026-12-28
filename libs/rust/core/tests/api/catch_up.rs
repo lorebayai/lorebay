@@ -3368,10 +3368,9 @@ async fn declined_proposal_and_take_back_show_on_feed() {
         .unwrap();
         let after = goal_feed_page(f, &state, &key).await;
         assert!(
-            after.items[0]
-                .lines
-                .iter()
-                .any(|l| l.text == "Took back decline on Launch plan (Not me)"),
+            after.items[0].lines.iter().any(|l| {
+                l.kind == "decision_voided" && l.text == "Took back decline on Launch plan (Not me)"
+            }),
             "{:?}",
             after.items[0].lines
         );

@@ -1360,29 +1360,29 @@ impl Records {
         record.short_link = (!removed)
             .then(|| request_short_link(settings, &request.link_token))
             .flatten();
-        let kind = if matches!(row.subkind.as_str(), "answer" | "decision_voided") {
-            "answer"
-        } else {
-            "request_opened"
+        let kind = match row.subkind.as_str() {
+            "answer" => "answer",
+            "decision_voided" => "decision_voided",
+            _ => "request_opened",
         };
         let join_action = (!removed && request.kind == "agent_join")
             .then(|| self.join_action(request))
             .flatten();
         let named_agent = join_action.as_ref().and(request.requester_agent_id);
         let words = if removed {
-            if row.subkind == "decision_voided" {
-                message!(messages, "core-feed-decision-voided-removed").english()
-            } else if kind == "answer" {
-                "Answered a removed request".into()
-            } else {
-                "Opened a removed request".into()
+            match kind {
+                "decision_voided" => {
+                    message!(messages, "core-feed-decision-voided-removed").english()
+                }
+                "answer" => "Answered a removed request".into(),
+                _ => "Opened a removed request".into(),
             }
-        } else if row.subkind == "decision_voided" {
-            self.decision_voided_sentence(row, request)
-        } else if kind == "answer" {
-            self.answer_sentence(row, request, join_action.as_deref())
         } else {
-            self.request_opened_sentence(request, join_action.as_deref())
+            match kind {
+                "decision_voided" => self.decision_voided_sentence(row, request),
+                "answer" => self.answer_sentence(row, request, join_action.as_deref()),
+                _ => self.request_opened_sentence(request, join_action.as_deref()),
+            }
         };
         Some((kind, words, named_agent))
     }
