@@ -8,6 +8,7 @@ import { SignOutGuard } from "../../shell/sign-out-guard";
 import { useSignOutRedirect } from "../../shell/sign-out-signal";
 import {
   CliCodeLapsedView,
+  CliCodeUsedView,
   CliCodeView,
   CliNotSignedInView,
   CliSignInView,
@@ -43,6 +44,11 @@ type Request = {
 export function CliCodeLapsed() {
   useStripCode();
   return <CliCodeLapsedView />;
+}
+
+export function CliCodeUsed() {
+  useStripCode();
+  return <CliCodeUsedView />;
 }
 
 type Locked = { detail?: string; retryAt?: string };
@@ -97,6 +103,8 @@ function CliDecision({
         ) : (
           <CliNotSignedInView step={step} />
         )
+      ) : result?.code === "sign_in.already_used" ? (
+        <CliCodeUsedView />
       ) : result?.code === "not_found.generic" ? (
         <CliCodeLapsedView />
       ) : (

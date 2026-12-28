@@ -7,6 +7,7 @@ from pathlib import Path
 DIRECTORY = Path(__file__).resolve().parent
 WORKSPACE = DIRECTORY.parents[1]
 OPERATORS = {"equals", "contains", "at_least", "nonempty", "count", "absent", "matches", "after"}
+HARNESSES = {"claude", "codex", "antigravity"}
 SCENARIOS = range(1, 28)
 TWO_ORGANIZATIONS = 26
 SLUG = r"[a-z0-9]([a-z0-9-]*[a-z0-9])?"
@@ -74,7 +75,7 @@ def load_scenarios():
             _validate_rel_paths(row["folders"], "folders")
         if "repos" in row:
             _validate_rel_paths(row["repos"], "repos")
-        require(row["harnesses"] and set(row["harnesses"]) <= {"claude", "codex"}, "Invalid harnesses")
+        require(row["harnesses"] and set(row["harnesses"]) <= HARNESSES, "Invalid harnesses")
         require(row["roles"] and row["questions"] and row["starting_state"], "Scenario is incomplete")
         require(any("turn" in step for step in row["steps"]), "Scenario needs a person's turn")
         require(any(step.get("expect") for step in row["steps"]), "Scenario needs end-state expectations")
@@ -149,7 +150,9 @@ def validate_configuration(config):
         second = config.get("second")
         require(isinstance(second, str) and re.fullmatch(SLUG, second) and second != config["namespace"],
                 f"Scenario {TWO_ORGANIZATIONS} needs second, the slug of another organization than namespace")
-    require(config["harnesses"] and set(config["harnesses"]) <= {"claude", "codex"}, "Invalid harness selection")
+    require(config["harnesses"] and set(config["harnesses"]) <= HARNESSES, "Invalid harness selection")
+    if "antigravity" in config["harnesses"]:
+        require("antigravity" in config["homes"], "Selecting antigravity requires homes.antigravity")
     require(set(config["people"]) == {"owner", "other", "admin"}, "Configure three CLI people")
     for person in config["people"].values():
         require(set(person) == {"username", "home", "lock"} and person["username"], "Invalid CLI profile")
@@ -160,7 +163,8 @@ def validate_configuration(config):
         require(set(agent) == {"agent", "command", "home", "lock"} and agent["command"], "Invalid script-agent command")
         require(isinstance(agent["agent"], str) and agent["agent"].strip(), "Invalid script-agent name")
         agent["home"] = str(outside(agent["home"]))
-    require(set(config["homes"]) == {"claude", "codex", "other"}, "Configure three harness homes")
+    require({"claude", "codex", "other"} <= set(config["homes"]) <= {"claude", "codex", "other", "antigravity"},
+            "Configure three harness homes and optional antigravity")
     for name, home in config["homes"].items():
         require(set(home) == {"harness", "person", "agent", "command", "environment", "skill", "lock"},
                 "Invalid home keys")
@@ -176,7 +180,7 @@ def validate_configuration(config):
             "HOME", "CLAUDE_CONFIG_DIR", "CLAUDE_PLUGIN_DATA", "CODEX_HOME", "PATH",
             "NODE_EXTRA_CA_CERTS", "CODEX_CA_CERTIFICATE", "SSL_CERT_FILE", "CURL_CA_BUNDLE", "BROWSER",
         }, "Home environment contains an unsupported key")
-    require(len({home["environment"]["HOME"] for home in config["homes"].values()}) == 3,
+    require(len({home["environment"]["HOME"] for home in config["homes"].values()}) == len(config["homes"]),
             "Harness homes must differ")
     entries = [entry for section in ("people", "script_agents", "homes") for entry in config[section].values()]
     paths = []
