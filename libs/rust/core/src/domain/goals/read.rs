@@ -1155,7 +1155,7 @@ async fn taken_back(
     let Some(relay) = crate::repository::RequestRelayRepository::builder()
         .connection(tx)
         .build()
-        .by_ids(&[decision])
+        .by_ids(row.tenant_id, &[decision])
         .await?
         .into_iter()
         .next()
