@@ -481,10 +481,16 @@ async fn person_request_show_marks_outdated() {
         .run(&["request", "show", &key, "--space", &space])
         .await;
     assert_person_request_fields(&human, &shown, r#"K-1 guides/a "quoted"\path ?#%+.md"#);
+    let text = String::from_utf8(human.stdout).unwrap();
+    assert!(text.contains("Needs redoing · the entry changed since (written for version 1)"));
+    let title = shown["proposals"][0]["proposed_title"].as_str().unwrap();
     assert!(
-        String::from_utf8(human.stdout)
-            .unwrap()
-            .contains("Needs redoing · the entry changed since (written for version 1)")
+        text.contains(&format!("Decisions: {title}: Decline\n")),
+        "{text}"
+    );
+    assert!(
+        text.contains("\n  - Old\n  + # Proposed\n  + \tcontent\n"),
+        "{text}"
     );
     assert_request_opened(&server, &space, &shown).await;
     assert_current_request_approval(&server, &space, &person_request).await;
@@ -513,7 +519,7 @@ async fn request_approve_shows_revised_proposal_before_deciding() {
         .run(&["request", "approve", &key, "--space", &space])
         .await;
 
-    assert_usage(&output);
+    assert_eq!(output.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&output.stderr).contains("changed since you read it"));
     assert!(String::from_utf8_lossy(&output.stdout).contains("Revised draft"));
     assert_eq!(
@@ -563,7 +569,7 @@ async fn person_request_approve_makes_agent_person_request_readable_as_knowledge
         ])
         .await;
     assert_success(&output);
-    let approved = body(&output);
+    let approved = done_body(&output);
     assert_eq!(approved["proposals"][0]["status"], "approved");
     assert_eq!(approved["decided_by"], server.username);
     assert!(
@@ -680,7 +686,7 @@ async fn assert_rule_proposal_waiting_and_decline(server: &Server, space: &str) 
     let shown_text = String::from_utf8_lossy(&shown.stdout);
     assert!(shown_text.contains("Rule change: true\n"));
     assert!(shown_text.contains("Proposed rule: true\n"));
-    assert!(shown_text.contains("Decisions: Decline\n"));
+    assert!(shown_text.contains("Decisions: rule.md: Decline\n"));
     assert_eq!(
         shown_text
             .matches(
@@ -760,7 +766,7 @@ async fn request_show_offers_a_rule_change_approval_on_a_default_server() {
     assert_success(&shown);
     let text = String::from_utf8_lossy(&shown.stdout);
     assert!(
-        text.contains("Decisions: Approve (requires step-up · step_up_page), Decline\n"),
+        text.contains("Decisions: rule.md: Approve (requires step-up · step_up_page), Decline\n"),
         "{text}"
     );
     assert!(!text.contains("can't be approved here"), "{text}");
@@ -792,7 +798,7 @@ async fn declining_one_rule_change_offers_no_approval_for_the_other_without_a_st
         ),
         "{text}"
     );
-    assert!(text.contains("Decisions: Decline\n"), "{text}");
+    assert!(text.contains("Decisions: second.md: Decline\n"), "{text}");
     assert!(!text.contains("Approve ("), "{text}");
 }
 

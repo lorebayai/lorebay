@@ -35,6 +35,8 @@ import {
 import { ActionRow, type SplitDecisionLayout } from "./action-row";
 import css from "./decision-view.module.css";
 
+const REASON_LIMIT = 2_000;
+
 export type DecisionReason = {
   cancelLabel?: string;
   label: string;
@@ -117,6 +119,7 @@ function FocusedReasonFields({
   invalidDuplicate,
   duplicateError,
   choiceLabel,
+  countId,
 }: {
   form: DecisionReason;
   phone: boolean;
@@ -127,6 +130,7 @@ function FocusedReasonFields({
   invalidDuplicate: boolean;
   duplicateError?: string;
   choiceLabel?: string;
+  countId: string;
 }) {
   const t = useTranslations();
   const optionalChoice = form.written || form.variant === "optional";
@@ -145,8 +149,8 @@ function FocusedReasonFields({
           : form.label}
       </FieldLabel>
       <Textarea
+        aria-describedby={countId}
         rows={3}
-        maxLength={2_000}
         required={form.variant === "required"}
         disabled={disabled}
         value={value.text}
@@ -314,11 +318,16 @@ export function ReasonForm({
 }) {
   const t = useTranslations();
   const formId = useId();
+  const countId = useId();
+  const [tooLong, setTooLong] = useState(false);
   const [ownValue, setOwnValue] = useState<ReasonFieldValue>(emptyReason);
   const [invalidSubmit, setInvalidSubmit] = useState(false);
   const value = draft?.value ?? ownValue;
   const setValue = draft?.onValueChange ?? setOwnValue;
   const updateValue = (next: ReasonFieldValue) => {
+    const overLimit = Array.from(next.text).length > REASON_LIMIT;
+    setTooLong(overLimit);
+    if (overLimit) return;
     if (error) onClearError?.();
     if (invalidSubmit) setInvalidSubmit(false);
     setValue(next);
@@ -328,6 +337,7 @@ export function ReasonForm({
   const compactChanges = Boolean(compactTaskKey && form.written);
   const formDisabled = Boolean(disabled || focused?.disabled);
   const duplicate = value.selectedId === "duplicate";
+  const count = Array.from(value.text).length;
   const text = value.text.trim();
   const { filled, value: resolved } = resolveReasonField(value, form.options);
   const label = form.options.find(({ id }) => id === value.selectedId)?.label;
@@ -349,7 +359,8 @@ export function ReasonForm({
         : form.written || duplicate || form.options.length === 0
           ? !!text
           : filled);
-  const ready = !formDisabled && !readOnly && inputsValid;
+  const ready =
+    !formDisabled && !readOnly && inputsValid && count <= REASON_LIMIT;
   const focusOnOpen = draft?.focus ?? focused?.focusOnOpen ?? true;
   useEffect(() => {
     if (!focusOnOpen) return;
@@ -527,9 +538,10 @@ export function ReasonForm({
           <Field className={css.focusedField}>
             <FieldLabel>{form.label}</FieldLabel>
             <Textarea
-              aria-describedby={form.hint ? taskChangeHintId : undefined}
+              aria-describedby={
+                form.hint ? `${taskChangeHintId} ${countId}` : countId
+              }
               rows={1}
-              maxLength={2_000}
               required
               disabled={formDisabled}
               value={value.text}
@@ -555,6 +567,7 @@ export function ReasonForm({
           invalidDuplicate={duplicate && !!text && !validDuplicate}
           duplicateError={error ?? (duplicate ? invalidMessage : undefined)}
           choiceLabel={compactTaskKey && !form.written ? form.label : undefined}
+          countId={countId}
         />
       ) : (
         <ReasonField
@@ -562,7 +575,7 @@ export function ReasonForm({
           size={phone ? "phone" : "default"}
           variant={form.variant}
           options={form.options}
-          maxLength={2_000}
+          aria-describedby={countId}
           disabled={formDisabled}
           placeholder={
             duplicate
@@ -574,6 +587,17 @@ export function ReasonForm({
           value={value}
           onValueChange={updateValue}
         />
+      )}
+      {!readOnly && !duplicate && (
+        <p className={css.evidence} id={countId}>
+          {t("web.requests.reasonForm.characterCount", {
+            count,
+            limit: REASON_LIMIT,
+          })}
+          <span aria-live="polite">
+            {tooLong && <> {t("web.requests.reasonForm.editTooLong")}</>}
+          </span>
+        </p>
       )}
       {!children && actions}
     </form>

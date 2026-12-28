@@ -397,6 +397,7 @@ pub(super) fn request_outcome(response: Value) -> Outcome {
         ("Decisions", "decisions"),
     ]
     .into_iter()
+    .filter(|(_, field)| *field != "decisions" || body["proposals"][0].is_null())
     .map(|(label, field)| {
         let value = match field {
             "key" => request_label(request).unwrap_or_default().to_owned(),
@@ -794,7 +795,7 @@ fn wait_age(now: &Value, asked_at: &Value) -> Result<String> {
 fn waiting_field(request: &Value, field: &str) -> String {
     match field {
         "asker" => display_value(&request["asker"]["name"]),
-        "ask" => ask_text(request),
+        "ask" => one_line(ask_text(request)),
         "blocking" if request["blocking"] == true => "yes".to_owned(),
         "blocking" => "no".to_owned(),
         "key" => request_label(request).unwrap_or_default().to_owned(),
@@ -824,7 +825,7 @@ fn person_request_field(request: &Value, field: &str) -> String {
         ),
         "waits_on" if request["waits_on"].is_null() => "Unassigned".to_owned(),
         "waits_on" => display_value(&request["waits_on"]["name"]),
-        "ask" => ask_text(request),
+        "ask" => one_line(ask_text(request)),
         "target" => format!(
             "{} {}",
             display_value(&request["target"]["key"]),
@@ -837,7 +838,7 @@ fn person_request_field(request: &Value, field: &str) -> String {
                     .iter()
                     .map(proposal_summary)
                     .collect::<Vec<_>>()
-                    .join("\n")
+                    .join(" · ")
             })
             .unwrap_or_default(),
         "rationale" => proposal_rationale(request),
@@ -882,13 +883,17 @@ fn decision_line(record: &Value, unapprovable: bool) -> String {
         .into_iter()
         .flatten()
         .filter(|decision| {
-            !(unapprovable
-                && decision["operation"] == "approve_knowledge"
-                && decision["requires_step_up"] == true)
+            decision["operation"] != "approve_knowledge"
+                || (record["outdated"] != true
+                    && !(unapprovable && decision["requires_step_up"] == true))
         })
         .map(decision_label)
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+fn one_line(text: String) -> String {
+    text.replace("\r\n", " ").replace(['\r', '\n'], " ")
 }
 
 fn decision_label(decision: &Value) -> String {
@@ -905,7 +910,7 @@ fn decision_label(decision: &Value) -> String {
 }
 
 fn proposal_summary(proposal: &Value) -> String {
-    format!(
+    one_line(format!(
         "{} {} {} revision {} {} {} outdated {} {}",
         display_value(&proposal["id"]),
         display_value(&proposal["target"]["key"]),
@@ -915,7 +920,7 @@ fn proposal_summary(proposal: &Value) -> String {
         display_value(&proposal["action"]),
         display_value(&proposal["outdated"]),
         display_value(&proposal["new_summary"])
-    )
+    ))
 }
 
 fn proposal_rationale(proposal: &Value) -> String {
@@ -1682,7 +1687,16 @@ fn proposal_fields(words: &Value, proposal: &Value, unapprovable: bool) -> Vec<F
     .filter(|(_, field)| *field != "new_rule" || !proposal["new_rule"].is_null())
     .flat_map(|(label, field)| {
         let value = match field {
-            "decisions" => decision_line(proposal, unapprovable),
+            "decisions" => {
+                let decisions = decision_line(proposal, unapprovable);
+                if decisions.is_empty() {
+                    return [None, None];
+                }
+                format!(
+                    "{}: {decisions}",
+                    display_value(&proposal["proposed_title"])
+                )
+            }
             _ => person_request_field(proposal, field),
         };
         if field == "new_content" {

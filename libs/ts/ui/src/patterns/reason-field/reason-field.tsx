@@ -26,6 +26,7 @@ export interface ReasonFieldResolution {
 }
 
 export interface ReasonFieldProps {
+  "aria-describedby"?: string;
   className?: string;
   variant?: "optional" | "required";
   size?: "default" | "phone";
@@ -61,6 +62,7 @@ export function resolveReasonField(
 }
 
 export function ReasonField({
+  "aria-describedby": description,
   className,
   variant = "optional",
   size = "default",
@@ -138,7 +140,13 @@ export function ReasonField({
           readOnly={readOnly}
           placeholder={placeholder}
           aria-labelledby={labelId}
-          aria-describedby={hint ? hintId : undefined}
+          aria-describedby={
+            hint && description
+              ? `${hintId} ${description}`
+              : hint
+                ? hintId
+                : description
+          }
           value={value.text}
           onValueChange={(text) => {
             change({ ...value, text });

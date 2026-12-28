@@ -48,6 +48,8 @@
     "verdictWithReason": "{verb, select, Answered {Answered} Approved {Approved} Declined {Declined} Confirmed {Confirmed} Not_yet {Not yet} Accepted {Accepted} Changes_requested {Changes requested} Provided {Provided} Dismissed {Dismissed} Acknowledged {Acknowledged} Handed_off {Handed off} Reassigned {Reassigned} Taken_back {Taken back} other {{fallback}}} · {reason}"
   },
   "reasonForm": {
+    "characterCount": "{count, number} of {limit, number} characters",
+    "editTooLong": "That edit was too long. Use fewer characters.",
     "tag": "Tag",
     "reason": "Reason",
     "optionalLabel": "{label} (optional)",

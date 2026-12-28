@@ -153,6 +153,7 @@ pub fn assert_person_request_fields(output: &Output, request: &Value, target: &s
     assert!(output.stderr.is_empty());
     let mut fields = REQUEST_FIELDS
         .into_iter()
+        .filter(|(_, field)| *field != "decisions" || request["proposals"][0].is_null())
         .map(|(label, field)| (label, field, request))
         .collect::<Vec<_>>();
     for assignment in request["assignments"].as_array().unwrap() {
@@ -168,13 +169,11 @@ pub fn assert_person_request_fields(output: &Output, request: &Value, target: &s
             .contains(target)
         );
         for (label, field) in PROPOSAL_FIELDS {
+            if field == "decisions" && expected_proposal_decisions(child).is_empty() {
+                continue;
+            }
             if field != "new_rule" || !child["new_rule"].is_null() {
                 fields.push((label, field, child));
-            }
-            if field == "new_content" && child["action"] != "create" {
-                let words = request["words"]["proposals"].as_array().unwrap();
-                let change = words.iter().find(|item| item["id"] == child["id"]);
-                fields.push(("Change", "difference", change.unwrap()));
             }
         }
     }
@@ -182,7 +181,14 @@ pub fn assert_person_request_fields(output: &Output, request: &Value, target: &s
         .into_iter()
         .map(|(label, field, value)| format!("{label}: {}\n", expected_field(value, field)))
         .collect::<String>();
-    assert_eq!(String::from_utf8_lossy(&output.stdout), expected);
+    let actual = String::from_utf8_lossy(&output.stdout)
+        .split_inclusive('\n')
+        .scan(false, |diff, line| {
+            *diff = line.starts_with("Change: ") || (*diff && line.starts_with("  "));
+            Some(if *diff { "" } else { line })
+        })
+        .collect::<String>();
+    assert_eq!(actual, expected);
 }
 
 pub async fn assert_request_opened(server: &Server, space: &str, shown: &Value) {
@@ -517,7 +523,7 @@ pub async fn assert_pending_request_listing(server: &Server, space: &str) {
     assert!(
         text.contains("draft \"quoted\"\\new.md revision 1 pending create outdated false Draft")
     );
-    assert!(text.contains("New\\n\\t\\u{1b}[31m"));
+    assert!(text.contains("New \\t\\u{1b}[31m"));
 }
 
 pub async fn assert_keyword_request_pages(server: &Server, space: &str, keyword: &str) {
@@ -784,12 +790,13 @@ fn expected_field(record: &Value, field: &str) -> String {
             record["target"]["key"].as_str().unwrap(),
             record["target"]["path"].as_str().unwrap()
         ),
+        ("decisions", Value::Array(_)) if record.get("proposed_title").is_some() => format!(
+            "{}: {}",
+            record["proposed_title"].as_str().unwrap(),
+            expected_proposal_decisions(record)
+        ),
         ("decisions", Value::Array(decisions)) => expected_decisions(decisions),
         ("new_content", Value::String(value)) => value.replace('\n', "\n  "),
-        ("difference", Value::Array(lines)) => lines
-            .iter()
-            .map(|line| format!("\n  {}", line.as_str().unwrap().replace('\n', "\n  ")))
-            .collect(),
         ("waits_on", Value::Null) => "Unassigned".into(),
         ("waits_on", person) => person["name"].as_str().unwrap().to_owned(),
         (_, Value::Null) => String::new(),
@@ -801,8 +808,7 @@ fn expected_field(record: &Value, field: &str) -> String {
         .chars()
         .flat_map(|character| {
             if (character.is_control() || character == '\u{202e}')
-                && !(matches!(field, "difference" | "new_content")
-                    && matches!(character, '\n' | '\t'))
+                && !(field == "new_content" && matches!(character, '\n' | '\t'))
             {
                 character.escape_default().collect::<Vec<_>>()
             } else {
@@ -810,6 +816,19 @@ fn expected_field(record: &Value, field: &str) -> String {
             }
         })
         .collect()
+}
+
+fn expected_proposal_decisions(record: &Value) -> String {
+    record["decisions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|decision| {
+            record["outdated"] != true || decision["operation"] != "approve_knowledge"
+        })
+        .map(expected_decision)
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 fn expected_decisions(decisions: &[Value]) -> String {
