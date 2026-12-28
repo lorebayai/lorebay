@@ -276,14 +276,21 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         task_id: Uuid,
         version: i64,
     ) -> Result<Option<Model>, DbErr> {
-        Entity::find()
-            .filter(Column::FromTaskId.eq(task_id))
-            .filter(Column::Kind.eq("result"))
-            .filter(Column::TargetVersion.eq(version))
-            .order_by_desc(Column::CreatedAt)
-            .order_by_desc(Column::Id)
+        latest_result_for_task_version(task_id, version)
             .one(self.connection)
             .await
+    }
+
+    pub async fn lock_latest_result_for_task_version(
+        &self,
+        task_id: Uuid,
+        version: i64,
+    ) -> Result<Option<Model>, DbErr> {
+        let mut query = latest_result_for_task_version(task_id, version);
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            query = query.lock(LockType::NoKeyUpdate);
+        }
+        query.one(self.connection).await
     }
 
     pub async fn open_results_for_tasks(&self, task_ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
@@ -1466,4 +1473,13 @@ fn goal_proposal_text(values: Option<&Value>) -> Vec<String> {
         .filter_map(Value::as_str)
         .map(str::to_owned)
         .collect()
+}
+
+fn latest_result_for_task_version(task_id: Uuid, version: i64) -> sea_orm::Select<Entity> {
+    Entity::find()
+        .filter(Column::FromTaskId.eq(task_id))
+        .filter(Column::Kind.eq("result"))
+        .filter(Column::TargetVersion.eq(version))
+        .order_by_desc(Column::CreatedAt)
+        .order_by_desc(Column::Id)
 }

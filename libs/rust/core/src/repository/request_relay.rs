@@ -80,6 +80,14 @@ impl<C: ConnectionTrait> RequestRelayRepository<'_, C> {
         query.one(self.connection).await
     }
 
+    pub async fn locked_by_id(&self, id: Uuid) -> Result<Option<Model>, DbErr> {
+        let mut query = Entity::find_by_id(id);
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            query = query.lock(LockType::Update);
+        }
+        query.one(self.connection).await
+    }
+
     pub async fn by_ids(&self, ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
         let mut rows = Vec::new();
         for chunk in ids.chunks(super::RESULT_BATCH) {

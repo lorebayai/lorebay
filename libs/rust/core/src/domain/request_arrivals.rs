@@ -14,7 +14,7 @@ use crate::entity::{
     agent_arrival, agent_arrival_ack::Model as AckModel, space_agent_approval, space_goal,
     space_goal_plan, space_goal_pursuit, space_knowledge_proposal, space_person_request,
     space_request_assignment, space_request_hold, space_request_relay, space_task,
-    space_task_verdict,
+    space_task_result, space_task_verdict,
 };
 use crate::operation::{ArrivalRoute, OperationHandle};
 use crate::repository::{
@@ -524,6 +524,31 @@ pub(super) fn queue_taken_back(
     }
 }
 
+pub(super) fn queue_verdict_taken_back(
+    write: &mut Write<'_>,
+    (task, result): (&space_task::Model, &space_task_result::Model),
+    (decision, actor): (Uuid, Uuid),
+    at: DateTimeWithTimeZone,
+) {
+    write.queue_arrival(
+        task.tenant_id,
+        NewArrival {
+            space_id: Some(task.space_id),
+            agent_id: Some(result.agent_id),
+            person_id: None,
+            kind: "not_me",
+            request_id: None,
+            task_id: Some(task.id),
+            source_id: Some(decision),
+            actor_person_id: Some(actor),
+            not_yet_reason: None,
+            captured_target: None,
+            version: Some(result.version),
+            created_at: at,
+        },
+    );
+}
+
 /// Lists arrivals strictly after `seen` (or the session's stored watermark) without advancing the watermark past returned items.
 pub async fn list_arrivals(
     state: &LibraryState,
@@ -1025,18 +1050,12 @@ async fn readable_links(
 ) -> Result<HashSet<Uuid>, PersonRequestError> {
     let linked: Vec<_> = rows
         .iter()
-        .filter(|row| {
-            matches!(
-                row.kind.as_str(),
-                "acceptance"
-                    | "cancellation"
-                    | "not_in_plan"
-                    | "plan_result"
-                    | "return"
-                    | "upstream_canceled"
-            )
+        .flat_map(|row| match row.kind.as_str() {
+            "acceptance" | "cancellation" | "not_in_plan" | "plan_result" | "return"
+            | "upstream_canceled" => [row.task_id, row.source_id],
+            "not_me" if row.request_id.is_none() => [row.task_id, None],
+            _ => [None, None],
         })
-        .flat_map(|row| [row.task_id, row.source_id])
         .flatten()
         .filter_map(|id| tasks.get(&id).cloned())
         .collect();
@@ -1881,6 +1900,7 @@ fn row_reaches_caller(
     }
     match row.kind.as_str() {
         "handoff" => handoff_reaches_caller(lookups, row),
+        "not_me" if row.request_id.is_none() => task_reaches_agent(lookups, row),
         "answer" | "not_me" | "withdrawal" => answer_reaches_caller(lookups, row),
         "cancellation" | "acceptance" => task_reaches_agent(lookups, row),
         "plan_result" => reads_task(lookups, row.task_id),
