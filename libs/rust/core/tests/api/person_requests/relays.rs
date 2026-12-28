@@ -1461,7 +1461,17 @@ async fn assert_taken_back_answer_feed(
     use lorebay_core::{FeedFilters, FeedPosition, list_feed};
 
     let request = id.parse::<Uuid>().unwrap();
-    crate::catch_up::index_feed(fixture, 4, |record| record.id == request).await;
+    wait_for_events(&fixture.database, 2, |event| {
+        event.kind == "request.resolved"
+            && event
+                .refs
+                .record
+                .as_ref()
+                .is_some_and(|record| record.id == request)
+    })
+    .await
+    .unwrap();
+    crate::catch_up::index_feed(fixture, 2, |record| record.id == request).await;
     let feed = list_feed(
         state,
         reader,
@@ -1474,10 +1484,10 @@ async fn assert_taken_back_answer_feed(
     let lines: Vec<_> = feed
         .items
         .iter()
-        .flat_map(|card| &card.lines)
+        .flat_map(|card| crate::catch_up::flat_lines(&card.lines))
         .filter(|line| line.kind == "answer")
         .collect();
-    assert_eq!(lines.len(), 2);
+    assert_eq!(lines.len(), 2, "{lines:?}");
     assert!(lines.iter().any(|line| line.text.contains("taken back by")));
     assert!(lines.iter().any(|line| line.text.ends_with("West")));
 }

@@ -4262,7 +4262,7 @@ async fn index_goal_events(f: &Fixture, last_kind: &str, minimum: usize) {
     .await;
 }
 
-fn flat_lines(lines: &[FeedLine]) -> Vec<&FeedLine> {
+pub(crate) fn flat_lines(lines: &[FeedLine]) -> Vec<&FeedLine> {
     lines
         .iter()
         .flat_map(|line| {
