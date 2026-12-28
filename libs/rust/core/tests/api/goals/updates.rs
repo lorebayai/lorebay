@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use futures_util::future::BoxFuture;
 use lorebay_core::{
@@ -29,6 +29,10 @@ async fn setup(f: &Fixture, cadence: &str) -> (LibraryState, Arc<StepClock>) {
     let clock = clock();
     let state = f.state_with(Gates {
         clock: Some(clock.clone()),
+        task_timers: Some(lorebay_core::TaskSettings {
+            goal_silent_after: Duration::from_secs(30 * 24 * 3600),
+            ..Default::default()
+        }),
         ..Gates::default()
     });
     let mut goal = input();

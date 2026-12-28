@@ -26,7 +26,7 @@ fn report(amount: f64, unit: &str) -> SpendInput {
         .amount(Some(amount))
         .unit(Some(unit.to_owned()))
         .basis(Some("estimated".to_owned()))
-        .as_of(Some("2026-01-02T00:00:00Z".to_owned()))
+        .as_of(Some("2026-12-01T12:00:00Z".to_owned()))
         .build()
 }
 
