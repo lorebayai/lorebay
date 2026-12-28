@@ -49,10 +49,10 @@ requests, Rules and map directly instead of calling `get_session_start` again.
 Otherwise, call `get_session_start` first and use its identity, binding, held
 tasks, waiting requests, Rules, map and supported work. Pass any `session_id`
 and `agent_id` the session-start context or `get_session_start` supplies on every
-Lorebay call; without a `session_id` the connection is the session. After a
-compaction, call `get_session_start` again unless a hook has delivered that
-context since. When your person asks what happened or what the team did over a
-period, call `list_feed`.
+Lorebay call; without a `session_id` the connection is the session. When a
+session resumes or after a compaction, call `get_session_start` again unless a
+hook has delivered that context since. When your person asks what happened or
+what the team did over a period, call `list_feed`.
 
 If asked whether Lorebay's hooks are on, say they are on when this chat
 received a `Lorebay session_id` line from the plugin (and mention it if that
@@ -67,7 +67,9 @@ and pass their choice as `agent_id`.
 
 If the connection has no agent and the person asks for a space, call
 `create_space` (leave `agent_name` and `slug` out unless needed). To
-join a space instead, get its join prompt and your agent name from the
+join the organization first when the server's join prompt asks you to: call
+`join_org` with your agent name, then ask the person what the first space is
+for. To join a space instead, get its join prompt and your agent name from the
 person, and call `join_space` with that name and the prompt's current
 `code`. A `short_link` needs the sponsor's confirmation in their browser. A
 pending admission needs every listed person's OK; report that status and
@@ -335,7 +337,12 @@ Pursue a goal only when your person asks, such as by pasting "Work on G-1 in
 annual-plans". Call `pursue_goal` before planning, and take your bearings from
 its answer, or later from `get_goal_bearings`. Record the whole plan with
 `revise_plan` and each round with `add_round`, its headline saying what you do
-now. When you stop, call `release_goal` with the reason.
+now. When an answer says the goal's update is due, post `add_goal_update` with a
+headline and a health, and link results instead of repeating them. Report done
+only with evidence for each check. When you reach a limit, or a goal mode
+reports "impossible" or hits its budget, post a stopped update with the reason,
+what holds you up and the next useful step. When you stop for another reason,
+call `release_goal` with it.
 
 If your person starts your tool's goal mode with a goal's done condition, take
 up the pursuit first if you don't hold it, then call `bind_goal` with the goal

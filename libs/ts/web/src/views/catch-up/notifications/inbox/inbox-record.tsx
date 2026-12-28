@@ -25,6 +25,7 @@ import {
   RequestDetail,
   RequestReference,
 } from "../../../spaces/requests/waiting-on-you/request-detail";
+import type { DeclineReasons } from "../../../spaces/requests/waiting-on-you/review-evidence";
 import { ActivityDetail } from "./all";
 import { isOpenRequest, type Activity } from "./activity";
 import { FailedWrites } from "./failed-writes";
@@ -135,6 +136,7 @@ export function InboxRecord({
   focusPane,
   written,
   onWrite,
+  declineReasons,
   answerSent,
   viewed,
   onView,
@@ -154,8 +156,9 @@ export function InboxRecord({
   onFoldChildChange: (id?: string) => void;
   answerScope: RefObject<HTMLElement | null>;
   focusPane: () => void;
-  written: Readonly<Record<string, string>>;
+  written: Readonly<Record<string, { text: string } | undefined>>;
   onWrite: (id: string, text: string) => void;
+  declineReasons: (requestId: string) => DeclineReasons;
   answerSent?: boolean;
   viewed: Readonly<Record<string, readonly string[]>>;
   onView: (id: string, changes: readonly string[]) => void;
@@ -178,7 +181,7 @@ export function InboxRecord({
     answer: string,
     pointer?: boolean,
     details?: DecisionDetails,
-  ) => void;
+  ) => Promise<boolean>;
 }) {
   const t = useTranslations();
   const [mode, setMode] = useState<ManagementMode>(
@@ -338,7 +341,7 @@ export function InboxRecord({
         return (
           binding &&
           (() => {
-            decide(current, binding, "");
+            void decide(current, binding, "");
           })
         );
       },
@@ -347,7 +350,7 @@ export function InboxRecord({
         return (
           binding &&
           ((reason: string) => {
-            decide(current, binding, "", false, { reason });
+            void decide(current, binding, "", false, { reason });
           })
         );
       },
@@ -355,7 +358,7 @@ export function InboxRecord({
         callbacks.approveRemaining &&
         (() => {
           const binding = callbacks.approveRemaining;
-          if (binding) decide(current, binding, "");
+          if (binding) void decide(current, binding, "");
         }),
     };
   const notice =
@@ -652,7 +655,7 @@ export function InboxRecord({
                   return (
                     binding &&
                     (() => {
-                      if (!suspended) decide(current, binding, "");
+                      if (!suspended) void decide(current, binding, "");
                     })
                   );
                 },
@@ -666,16 +669,19 @@ export function InboxRecord({
                     ? () => takeBack(change)
                     : undefined;
                 },
+                canBatchDecline: (id) =>
+                  editorCallbacks.changes?.[id]?.decline?.operation ===
+                  "decline_knowledge",
                 decline: (id) => {
                   const binding = editorCallbacks.changes?.[id]?.decline;
                   return (
                     binding &&
                     ((reason, details) => {
-                      if (!suspended)
-                        decide(current, binding, "", false, {
-                          ...details,
-                          reason,
-                        });
+                      if (suspended) return Promise.resolve(false);
+                      return decide(current, binding, "", false, {
+                        ...details,
+                        reason,
+                      });
                     })
                   );
                 },
@@ -689,7 +695,8 @@ export function InboxRecord({
         initialDecisionForm={view.initialDecisionForm}
         initialKnowledgeDecline={view.initialKnowledgeDecline}
         initialWriteAnswer={view.initialWriteAnswer}
-        written={written[id]}
+        written={written[id]?.text}
+        declineReasons={declineReasons(id)}
         answerSent={answerSent}
         sending={busy.has(`decision:${id}`)}
         onWrite={(text) => {
@@ -698,7 +705,7 @@ export function InboxRecord({
         onDecision={(verb, answer, pointer, details) => {
           const binding = callbacks?.inline?.[verb];
           if (binding && inlineAllowed(verb))
-            decide(current, binding, answer, pointer, details);
+            void decide(current, binding, answer, pointer, details);
         }}
         viewed={viewed[id] ?? []}
         onView={(changes) => {

@@ -584,3 +584,6 @@ mod verdict_not_me;
 
 mod stored_reason;
 pub use stored_reason::StoredReason;
+
+mod agent_org_join;
+pub use agent_org_join::*;

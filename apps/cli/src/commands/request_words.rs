@@ -48,9 +48,52 @@ pub(super) fn change_field(words: &Value, proposal: &Value) -> Option<Field> {
         .as_array()?
         .iter()
         .filter_map(Value::as_str)
-        .map(|line| format!("\n  {}", multiline_indent(line)))
+        .map(readable_change)
         .collect::<String>();
     (!lines.is_empty()).then_some(Field::Multiline("Change", lines))
+}
+
+fn readable_change(line: &str) -> String {
+    let (mut before, mut after) = (String::new(), String::new());
+    let mut end: Option<&str> = None;
+    let mut rest = line;
+    while let Some(ch) = rest.chars().next() {
+        let escaped = rest.strip_prefix('\\').and_then(|text| {
+            ["\\", "{+", "+}", "[-", "-]"]
+                .into_iter()
+                .find(|token| text.starts_with(token))
+        });
+        let text = if let Some(token) = escaped {
+            rest = &rest[1 + token.len()..];
+            token
+        } else if let Some(close) = end.filter(|close| rest.starts_with(*close)) {
+            rest = &rest[close.len()..];
+            end = None;
+            continue;
+        } else if end.is_none() && (rest.starts_with("{+") || rest.starts_with("[-")) {
+            end = Some(if ch == '{' { "+}" } else { "-]" });
+            rest = &rest[2..];
+            continue;
+        } else {
+            let (text, tail) = rest.split_at(ch.len_utf8());
+            rest = tail;
+            text
+        };
+        if end != Some("+}") {
+            before.push_str(text);
+        }
+        if end != Some("-]") {
+            after.push_str(text);
+        }
+    }
+    if before == after {
+        return format!("\n  {}", multiline_indent(&after));
+    }
+    before
+        .split('\n')
+        .map(|line| format!("\n  - {line}"))
+        .chain(after.split('\n').map(|line| format!("\n  + {line}")))
+        .collect()
 }
 
 /// What a confirmation rests on: each check, then its evidence.

@@ -27,6 +27,7 @@ export class CliCodePage {
 
   /** Waits until the page, opened here or by a redirect, takes a choice. */
   async ready(): Promise<void> {
+    await expect(this.page).toHaveURL(/\/sign-in\/code(\?|$)/);
     await expect(this.confirmButton()).toBeVisible();
     // Hydration replaces the native radios; a check made during the swap is lost.
     await expect(this.worksIn().locator('input[name="namespace"]')).toHaveCount(
@@ -48,7 +49,7 @@ export class CliCodePage {
   async expectConfirmed(): Promise<void> {
     await expect(
       this.page.getByText(
-        /^The Lorebay CLI on .+ is signed in\. You can close this\.$/,
+        /^Confirmed for the Lorebay CLI on .+\. Go back to the Lorebay CLI\. You can close this\.$/,
       ),
     ).toBeVisible();
   }

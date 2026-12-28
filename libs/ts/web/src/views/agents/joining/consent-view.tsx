@@ -158,7 +158,7 @@ export type ConsentViewProps =
       host?: string;
       retryMinutes?: number;
     }
-  | { state: "loading" | "lapsed" };
+  | { state: "loading" | "lapsed" | "used" | "dead" };
 
 const isolate = (value: string) => `\u2068${value}\u2069`;
 
@@ -975,6 +975,23 @@ export function ConsentView(props: ConsentViewProps) {
             t("web.accountAccess.consent.lapsed.leadAsk"),
             t("web.accountAccess.consent.lapsed.leadNew"),
           ]}
+        />
+      );
+    case "used":
+      return (
+        <Stopped
+          title={t("web.accountAccess.consent.used.title")}
+          lead={[
+            t("web.accountAccess.consent.used.lead"),
+            t("web.accountAccess.consent.closeTab"),
+          ]}
+        />
+      );
+    case "dead":
+      return (
+        <Stopped
+          title={t("web.accountAccess.consent.dead.title")}
+          lead={[t("web.accountAccess.consent.dead.lead")]}
         />
       );
     case "refused": {

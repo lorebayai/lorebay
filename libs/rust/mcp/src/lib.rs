@@ -150,11 +150,11 @@ impl ServerHandler for McpServer {
         mark_private_response(tool.definition.name.as_ref(), &context);
         let skip_arrivals = matches!(
             tool.definition.name.as_ref(),
-            "join_space" | "list_arrivals"
+            "join_space" | "join_org" | "list_arrivals"
         );
         let skip_part5 = matches!(
             tool.definition.name.as_ref(),
-            "join_space" | "get_session_start" | "create_space"
+            "join_space" | "join_org" | "get_session_start" | "create_space"
         );
         let mut target = if skip_part5 {
             None
@@ -256,6 +256,14 @@ impl McpServer {
             == Some(&Value::Bool(true));
         // Feed reads never consume arrivals or run session delivery, for direct or shared callers.
         let skip_extras = tool.definition.name.as_ref() == "list_feed";
+        if caller.is_agent()
+            && (skip_extras
+                || is_private_replay
+                || result.is_error == Some(true)
+                || tool.definition.name == "join_space")
+        {
+            result = self.with_due_notices(caller, result).await;
+        }
         if !is_private_replay
             && !skip_extras
             && caller.agent.is_some()
@@ -395,6 +403,21 @@ impl McpServer {
         result
     }
 
+    async fn with_due_notices(
+        &self,
+        caller: &Caller,
+        mut result: CallToolResult,
+    ) -> CallToolResult {
+        match lorebay_core::goal_updates_due(&self.state, caller).await {
+            Ok(due) if !due.is_empty() => {
+                attach_field(&mut result, "updates_due", serde_json::json!(due))
+            }
+            Err(error) => tracing::warn!(%error,"Could not attach goal update notices"),
+            Ok(_) => {}
+        }
+        result
+    }
+
     async fn with_arrivals(
         &self,
         caller: &Caller,
@@ -424,6 +447,13 @@ impl McpServer {
                     return Ok(result);
                 }
             };
+        if !arrivals.updates_due.is_empty() {
+            attach_field(
+                &mut result,
+                "updates_due",
+                serde_json::json!(arrivals.updates_due),
+            );
+        }
         let news = arrivals.news.take();
         if !arrivals.items.is_empty() {
             attach_arrived(caller, &mut result, &arrivals);
@@ -456,14 +486,17 @@ impl McpServer {
         self.check_created_namespace(caller, &request).await?;
         // A create that names its agent may come from a sign-in carrying none by that name yet.
         if caller.is_agent()
-            && request.name.as_ref() != "join_space"
+            && !matches!(request.name.as_ref(), "join_space" | "join_org")
             && (create_argument(&request, "agent_name").is_none() || agent.is_some())
         {
             *caller = self
                 .selected_caller(caller, &request, (agent, session))
                 .await?;
         }
-        if !matches!(request.name.as_ref(), "get_session_start" | "join_space") {
+        if !matches!(
+            request.name.as_ref(),
+            "get_session_start" | "join_space" | "join_org"
+        ) {
             lorebay_core::record_agent_call(&self.state, caller)
                 .await
                 .map_err(|error| ToolError::from_host(request.name.as_ref(), &error))?;
@@ -681,7 +714,10 @@ impl McpServer {
                 let mut values = request.arguments.unwrap_or_default();
                 if request.name.as_ref() != "get_session_start" {
                     values.remove("agent_id");
-                    if !matches!(request.name.as_ref(), "create_space" | "join_space") {
+                    if !matches!(
+                        request.name.as_ref(),
+                        "create_space" | "join_space" | "join_org"
+                    ) {
                         values.remove("session_id");
                     }
                 }
@@ -814,7 +850,7 @@ fn say_ids(result: &mut CallToolResult, tool: &str, session: Option<&str>, calle
         .and_then(Value::as_str);
     let agent = match tool {
         // A join that still waits for a person has no binding.
-        "join_space" => bound,
+        "join_space" | "join_org" => bound,
         "get_session_start" if waits_to_join(result) => None,
         _ if session.is_none() && CHAT_CALLS.contains(&tool) => {
             bound.or_else(|| caller.agent.as_ref().map(|agent| agent.id.as_str()))

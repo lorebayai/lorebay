@@ -59,12 +59,18 @@ jobs:
         run: |
           docker exec ${{ job.services.postgres.id }} createdb -U lorebay_test own
           docker exec ${{ job.services.postgres.id }} createdb -U lorebay_test db_accounts
+          docker exec ${{ job.services.postgres.id }} createdb -U lorebay_test reference_host
       - name: Run Journeys
         env:
           DATABASE_URL: postgres://lorebay_test:lorebay_test@127.0.0.1:55432/postgres
           LOREBAY_E2E_OWN_DATABASE_URL: postgres://lorebay_test:lorebay_test@127.0.0.1:55432/own
           LOREBAY_E2E_DB_ACCOUNTS_DATABASE_URL: postgres://lorebay_test:lorebay_test@127.0.0.1:55432/db_accounts
         run: moon run root:journeys
+      - name: Reference Host Journeys
+        if: ${{ !cancelled() && steps.chromium.outcome == 'success' }}
+        env:
+          DATABASE_URL: postgres://lorebay_test:lorebay_test@127.0.0.1:55432/reference_host
+        run: moon run root:journeys-reference-host -- --output=test-results/reference-host
       - name: Host Page Journeys
         if: ${{ !cancelled() && steps.chromium.outcome == 'success' }}
         run: moon run tests/e2e:host-pages -- --output=test-results/host-pages

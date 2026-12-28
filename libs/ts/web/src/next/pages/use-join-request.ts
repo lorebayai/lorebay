@@ -9,8 +9,8 @@ import {
 } from "react";
 
 import {
-  joinPromptAnswer,
-  type JoinPromptAnswer,
+  toolConnectAnswer,
+  type ToolConnectAnswer,
   type JoinPromptTool,
 } from "../../api/space-settings";
 
@@ -26,10 +26,10 @@ export type JoinRequest = {
 export type AnswerState = {
   readonly spaceId: string;
   readonly tool: JoinPromptTool | undefined;
-  readonly data: JoinPromptAnswer;
+  readonly data: ToolConnectAnswer;
 };
 export type FetchResult =
-  | { readonly ok: true; readonly answer: JoinPromptAnswer }
+  | { readonly ok: true; readonly answer: ToolConnectAnswer }
   | { readonly ok: false; readonly reload?: boolean };
 
 export function joinPromptEndpoint(
@@ -38,11 +38,12 @@ export function joinPromptEndpoint(
   spaceId: string,
   tool: JoinPromptTool | undefined,
   keep: boolean,
+  account = false,
 ): string {
   const url = new URL(webBase.replace(/\/+$/u, "") + "/web/join-prompt");
   url.searchParams.set("namespace", namespaceId);
   // A slug can be renamed and then taken by another space; the ID stays this one.
-  url.searchParams.set("space", spaceId);
+  if (!account) url.searchParams.set("space", spaceId);
   if (tool) url.searchParams.set("tool", tool);
   if (keep) url.searchParams.set("keep", "true");
   // The way by hand and the skill link stay on the page after the tool connects.
@@ -56,16 +57,20 @@ export async function fetchJoinPrompt(
   spaceId: string,
   tool: JoinPromptTool | undefined,
   keep: boolean,
+  account = false,
 ): Promise<FetchResult> {
   try {
     const res = await fetch(
-      joinPromptEndpoint(webBase, namespaceId, spaceId, tool, keep),
+      joinPromptEndpoint(webBase, namespaceId, spaceId, tool, keep, account),
       { cache: "no-store" },
     );
     if (res.status === 401) return { ok: false, reload: true };
     if (!res.ok) return { ok: false };
-    const parsed = joinPromptAnswer.safeParse(await res.json());
-    return parsed.success && parsed.data.space.id === spaceId
+    const parsed = toolConnectAnswer.safeParse(await res.json());
+    return parsed.success &&
+      (account
+        ? parsed.data.namespace?.id === namespaceId
+        : parsed.data.space?.id === spaceId)
       ? { ok: true, answer: parsed.data }
       : { ok: false };
   } catch {
@@ -77,15 +82,17 @@ export async function fetchJoinPrompt(
 export function useJoinRequest({
   namespaceId,
   webBase,
+  account = false,
   initialRequest,
   initialAnswer,
   onAnswer,
 }: {
   namespaceId: string;
   webBase: string;
+  account?: boolean;
   initialRequest?: () => JoinRequest | undefined;
   initialAnswer?: () => AnswerState | undefined;
-  onAnswer?: (req: JoinRequest, data: JoinPromptAnswer) => void;
+  onAnswer?: (req: JoinRequest, data: ToolConnectAnswer) => void;
 }) {
   const [request, setRequest] = useState<JoinRequest | undefined>(() =>
     initialRequest?.(),
@@ -135,7 +142,7 @@ export function useJoinRequest({
     setState("done");
   }, []);
 
-  const take = useEffectEvent((req: JoinRequest, data: JoinPromptAnswer) => {
+  const take = useEffectEvent((req: JoinRequest, data: ToolConnectAnswer) => {
     setAnswer({ spaceId: req.spaceId, tool: req.tool, data });
     setState("done");
     onAnswer?.(req, data);
@@ -151,6 +158,7 @@ export function useJoinRequest({
       request.spaceId,
       request.tool,
       request.keep,
+      account,
     ).then((result) => {
       if (!active || request.id !== currentId.current) return;
       if (!result.ok) {
@@ -163,7 +171,7 @@ export function useJoinRequest({
     return () => {
       active = false;
     };
-  }, [namespaceId, request, state, webBase]);
+  }, [account, namespaceId, request, state, webBase]);
 
   return { request, state, answer, send, retry, replace, clear, cancel };
 }
