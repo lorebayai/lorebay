@@ -35,7 +35,9 @@ use super::request_not_me::{
 };
 use super::request_reads::conceals_request_details;
 use super::short_links::{LinkKind, request_short_link, short_link};
-use super::space_access::{READ_ROLES, SpaceRole, check_space, readable_space_roles};
+use super::space_access::{
+    READ_ROLES, SpaceAccessError, SpaceRole, check_space, readable_space_roles,
+};
 use super::space_hold::EffectivePick;
 use super::space_state::HeldRequest;
 use super::spaces::SpaceIdentity;
@@ -48,7 +50,6 @@ use super::{
     Page, PageOptions, PersonRequestAction, PersonRequestError, PersonRequestFilters,
     PersonRequestStatus, TaskKeyword, agent_only,
 };
-use crate::StoredReason;
 use crate::domain::stored::{require_stored_id, stored_id, valid_wire_time, wire_time};
 use crate::entity::{
     space_agent_approval, space_goal, space_goal_pursuit, space_knowledge as entry,
@@ -69,6 +70,7 @@ use crate::{
     ActorChannel, AgentVendorMark, CallTarget, Caller, GoalTextPart, HostTarget, LibrarySettings,
     LibraryState, OperationHandle, RequestAudience, SpaceLimits, VendorStrength,
 };
+use crate::{StoredReason, read_role};
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
 #[serde(untagged)]
@@ -823,6 +825,7 @@ pub(super) async fn project_requests_at(
         caller,
         mode,
         leave_projection: &extras.4,
+        viewer_joins: &extras.5,
     };
     project_parents((handle, state), reader, &projection, rows).await
 }
@@ -958,6 +961,7 @@ type RequestExtras = (
     HashMap<Uuid, AgentVendorMark>,
     HashMap<(Uuid, Uuid), i64>,
     LeaveProjectionData,
+    HashSet<Uuid>,
 );
 
 async fn load_request_extras(
@@ -972,13 +976,51 @@ async fn load_request_extras(
     let vendor_marks = asker_vendor_marks(handle, state, tenant, rows, now).await?;
     let leave_projection =
         load_leave_projection(handle.transaction(), tenant, reader, rows).await?;
+    let viewer_joins = viewer_sponsored_joins(handle.transaction(), rows).await?;
     Ok((
         agents,
         bare_agents,
         vendor_marks,
         agent_counts,
         leave_projection,
+        viewer_joins,
     ))
+}
+
+async fn viewer_sponsored_joins(
+    transaction: &DatabaseTransaction,
+    rows: &[space_person_request::Model],
+) -> Result<HashSet<Uuid>, PersonRequestError> {
+    let mut joins = HashSet::new();
+    let pending = rows
+        .iter()
+        .filter(|row| row.kind == "agent_join" && row.status == "pending");
+    // Each row has its own sponsor and space, which no bulk role read covers; a page has few.
+    for row in pending {
+        if sponsor_only_views(transaction, row).await? {
+            joins.insert(row.id);
+        }
+    }
+    Ok(joins)
+}
+
+/// A Viewer's agent only reads, whatever role its join request carries.
+pub(super) async fn sponsor_only_views(
+    transaction: &DatabaseTransaction,
+    row: &space_person_request::Model,
+) -> Result<bool, SpaceAccessError> {
+    let Some(space) = row.space_id else {
+        return Ok(false);
+    };
+    let sponsor = row.requested_by.to_string();
+    let role = read_role(transaction, &sponsor, &space.to_string()).await?;
+    Ok(role == Some(SpaceRole::Viewer))
+}
+
+pub(super) fn show_viewer_role(values: &mut [ApprovalValue]) {
+    for value in values.iter_mut().filter(|value| value.name == "Role") {
+        value.value = SpaceRole::Viewer.label().into();
+    }
 }
 
 fn extend_projection_people(
@@ -1216,6 +1258,7 @@ struct RequestProjection<'a> {
     caller: Option<&'a Caller>,
     mode: RequestProjectionMode<'a>,
     leave_projection: &'a LeaveProjectionData,
+    viewer_joins: &'a HashSet<Uuid>,
 }
 
 impl RequestProjection<'_> {
@@ -2410,6 +2453,9 @@ impl RequestProjection<'_> {
             });
         }
         values.extend(approval_values(row.values.as_ref()).map_err(anyhow::Error::from)?);
+        if self.viewer_joins.contains(&row.id) {
+            show_viewer_role(&mut values);
+        }
         Ok(RequestWords::Approval(ApprovalWords {
             action: join_approval_action(&self.join_asker(row, &agent_name)?, space_name),
             values,

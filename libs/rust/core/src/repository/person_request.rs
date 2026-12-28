@@ -509,10 +509,12 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
 
     pub async fn latest_join_ask(
         &self,
+        tenant: Uuid,
         space: Uuid,
         agent: Option<Uuid>,
     ) -> Result<Option<Model>, DbErr> {
         Entity::find()
+            .filter(Column::TenantId.eq(tenant))
             .filter(Column::SpaceId.eq(space))
             .filter(Column::RequesterAgentId.eq(agent))
             .filter(Column::Kind.eq("agent_join"))

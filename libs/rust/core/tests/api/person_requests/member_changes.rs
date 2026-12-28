@@ -412,26 +412,50 @@ async fn return_request_says_who_removed_agent_and_its_role() {
 
 async fn shows_removal(fixture: &Fixture) -> anyhow::Result<()> {
     fixture.space().await;
-    let (state, person, agent) = (&fixture.state, &fixture.person, fixture.agent.agent()?);
-    let pending = async || anyhow::Ok(read_agent_admissions(state, person, agent).await?);
-    let (owner, viewer) = (browser(person), SpaceRole::Viewer);
-    change_agent_member_role(state, &owner, SPACE, agent, person.person_id(), viewer).await?;
-    remove_agent(state, person, SPACE, agent, true).await?;
-    fixture.join_agent(&fixture.agent, SPACE).await;
+    let (bob, bob_agent) = lead_with_agent(fixture, "bob").await?;
+    let (state, agent) = (&fixture.state, bob_agent.agent()?);
+    let owner = browser(&fixture.person);
+    let pending = async || anyhow::Ok(read_agent_admissions(state, &bob, agent).await?);
+    remove_agent(state, &fixture.person, SPACE, agent, true).await?;
+    fixture.join_agent(&bob_agent, SPACE).await;
     let asked = pending().await?.remove(0).request.context("first ask")?;
-    decide_agent_join(state, &browser(person), &asked, false).await?;
-    fixture.join_agent(&fixture.agent, SPACE).await;
+    decide_agent_join(state, &owner, &asked, false).await?;
+    fixture.join_agent(&bob_agent, SPACE).await;
+    let viewer = SpaceRole::Viewer;
+    change_space_member_role(state, &owner, SPACE, "bob", viewer).await?;
 
     let id = pending().await?.remove(0).request.context("second ask")?;
-    let (read, _) = read_person_request_by_id(state, person, &id).await?;
-    let words = serde_json::to_value(read.details.words)?;
-    let value = |name: &str| {
-        let rows = words["values"].as_array().unwrap();
-        rows.iter().find(|row| row["name"] == name).unwrap()["value"].clone()
+    let value = async |name: &str| {
+        let (read, _) = read_person_request_by_id(state, &fixture.person, &id).await?;
+        let words = serde_json::to_value(read.details.words)?;
+        let rows = words["values"].as_array().context("values")?;
+        let row = rows.iter().find(|row| row["name"] == name).context("row")?;
+        anyhow::Ok(row["value"].clone())
     };
-    assert_eq!(value("Removed by"), value("Sponsor"));
-    assert!(value("Removed on").is_string());
-    assert_eq!(value("Role"), "Viewer");
+    assert_ne!(value("Removed by").await?, value("Sponsor").await?);
+    assert!(value("Removed on").await?.is_string());
+    assert_eq!(value("Role").await?, "Viewer");
+    approve(state, &owner, &id).await?;
+    change_space_member_role(state, &owner, SPACE, "bob", SpaceRole::Contributor).await?;
+    assert_eq!(value("Role").await?, "Viewer");
+
+    // A join removed while it still waits is dated too.
+    let changes = SpaceChanges::new(None, None, None, Some(true), None)?;
+    state
+        .run_write(async |write| change_space(write, &fixture.person, SPACE, changes).await)
+        .await?;
+    let other = fixture.agent_named(&bob, "Waiting agent").await;
+    remove_agent(state, &fixture.person, SPACE, other.agent()?, true).await?;
+    fixture.join_agent(&other, SPACE).await;
+    let asks = read_agent_admissions(state, &bob, other.agent()?).await?;
+    let again = asks[0].request.as_ref().context("return")?;
+    let (read, _) = read_person_request_by_id(state, &fixture.person, again).await?;
+    let words = serde_json::to_value(read.details.words)?;
+    let rows = words["values"].as_array().context("values")?;
+    assert!(
+        rows.iter().any(|row| row["name"] == "Removed on"),
+        "{words}"
+    );
     Ok(())
 }
 

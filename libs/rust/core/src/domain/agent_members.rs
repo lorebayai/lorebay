@@ -23,7 +23,7 @@ use super::join_prompt_connect::{self, ConnectGoal, ConnectMessage};
 use super::key::{KeyKind, format_key};
 use super::notification_reads::format_month_day;
 use super::people::people_names;
-use super::person_request_list::approval_values;
+use super::person_request_list::{approval_values, show_viewer_role, sponsor_only_views};
 use super::request_arrivals::NewArrival;
 use super::short_links::{LinkKind, request_short_link, reserve_link_token};
 use super::space_access::{refusal_space, tenant_space};
@@ -1952,9 +1952,15 @@ fn returning_terms(
     };
     let prior = SpaceRole::try_from(member.own_role.as_str()).map_err(anyhow::Error::from)?;
     let removal = member.removed_actor_name.clone();
+    // Removing a waiting join sets no leave date, so its last update is when that happened.
+    let removed_waiting =
+        member.state == "removed" && member.removed_cause.as_deref() == Some("agent_removed");
+    let removed_at = member
+        .removed_at
+        .or_else(|| removed_waiting.then_some(member.updated_at));
     Ok((
         role.capped(Some(prior)),
-        removal.map(|actor| (actor, member.removed_at)),
+        removal.map(|actor| (actor, removed_at)),
     ))
 }
 
@@ -2311,14 +2317,18 @@ async fn removal_values(
     membership: &member::Model,
     (actor, removed_at): Removal,
 ) -> Result<JsonValue, AgentMembershipError> {
-    // A declined return leaves the member undated, so the request it declined holds the date.
+    // A declined or withdrawn return leaves the member undated, so that request holds the date.
     let removed_on = match removed_at {
         Some(at) => Some(format_month_day(at)),
         None => {
             let asked = PersonRequestRepository::builder()
                 .connection(transaction)
                 .build()
-                .latest_join_ask(membership.space_id, membership.agent_id)
+                .latest_join_ask(
+                    membership.tenant_id,
+                    membership.space_id,
+                    membership.agent_id,
+                )
                 .await?;
             approval_values(asked.and_then(|row| row.values).as_ref())
                 .map_err(anyhow::Error::from)?
@@ -2729,6 +2739,9 @@ async fn finish_terminal_join_parent(
     ),
     (approve, decision_id, decider, now): (bool, Option<Uuid>, Uuid, DateTimeWithTimeZone),
 ) -> Result<(), AgentMembershipError> {
+    if approve {
+        keep_given_role(write.transaction(), resolved_parent, updated_parent).await?;
+    }
     let (channel, device) = super::request_decide::decided_channel_and_device(caller);
     let decision = if approve { "ok_agent" } else { "decline_agent" }.to_owned();
     resolved_parent.status = "resolved".into();
@@ -2757,6 +2770,22 @@ async fn finish_terminal_join_parent(
         update_member_join_outcome(write, &caller.tenant_id, member_id, (decider, approve, now))
             .await?;
     }
+    Ok(())
+}
+
+/// The record keeps the role the approval gave, not the one the request asked under.
+async fn keep_given_role(
+    transaction: &DatabaseTransaction,
+    resolved: &mut space_person_request::Model,
+    update: &mut space_person_request::ActiveModel,
+) -> Result<(), AgentMembershipError> {
+    if !sponsor_only_views(transaction, resolved).await? {
+        return Ok(());
+    }
+    let mut values = approval_values(resolved.values.as_ref()).map_err(anyhow::Error::from)?;
+    show_viewer_role(&mut values);
+    resolved.values = Some(serde_json::to_value(values).map_err(anyhow::Error::from)?);
+    update.values = Set(resolved.values.clone());
     Ok(())
 }
 
