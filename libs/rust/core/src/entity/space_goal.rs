@@ -77,6 +77,8 @@ pub enum Relation {
     SpaceGoalCheck,
     #[sea_orm(has_many = "super::space_goal_finding::Entity")]
     SpaceGoalFinding,
+    #[sea_orm(has_many = "super::space_goal_period::Entity")]
+    SpaceGoalPeriod,
     #[sea_orm(has_many = "super::space_goal_plan::Entity")]
     SpaceGoalPlan,
     #[sea_orm(has_many = "super::space_goal_pursuit::Entity")]
@@ -89,6 +91,8 @@ pub enum Relation {
     SpaceGoalTermCheck,
     #[sea_orm(has_many = "super::space_goal_terms::Entity")]
     SpaceGoalTerms,
+    #[sea_orm(has_many = "super::space_goal_update::Entity")]
+    SpaceGoalUpdate,
     #[sea_orm(has_many = "super::space_goal_verifier::Entity")]
     SpaceGoalVerifier,
     #[sea_orm(
@@ -155,6 +159,12 @@ impl Related<super::space_goal_finding::Entity> for Entity {
     }
 }
 
+impl Related<super::space_goal_period::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceGoalPeriod.def()
+    }
+}
+
 impl Related<super::space_goal_plan::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpaceGoalPlan.def()
@@ -188,6 +198,12 @@ impl Related<super::space_goal_term_check::Entity> for Entity {
 impl Related<super::space_goal_terms::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpaceGoalTerms.def()
+    }
+}
+
+impl Related<super::space_goal_update::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceGoalUpdate.def()
     }
 }
 

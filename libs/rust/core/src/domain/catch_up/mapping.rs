@@ -34,6 +34,7 @@ const IGNORED: &[&str] = &[
     "file_version.preview_changed",
     "goal.not_yet",
     "goal.ready_to_confirm",
+    "goal.update_missed",
     "goal.verifier_joined",
     "goal.terms_changed",
     "goal.goal_mode_bound",
@@ -103,6 +104,7 @@ pub(super) fn versions(kind: &str) -> Option<&'static [i16]> {
 fn kind_mapping(kind: &str) -> Option<(&'static str, &'static str)> {
     Some(match kind {
         "spend_report.added" => ("goal_updates", "spend_passed_budget"),
+        "goal_update.added" => ("goal_updates", "goal_update"),
         "goal.health_changed" => ("goal_updates", "goal_health_changed"),
         "goal.achieved" => ("goal_updates", "goal_achieved"),
         "goal.dropped" => ("goal_updates", "goal_dropped"),
@@ -547,7 +549,7 @@ fn valid_record(event: &Event, record: &RecordRef, membership: bool) -> bool {
         || (record.kind == "goal"
             && matches!(
                 event.kind.as_str(),
-                "finding.added" | "plan.revised" | "spend_report.added"
+                "finding.added" | "goal_update.added" | "plan.revised" | "spend_report.added"
             ))
 }
 
@@ -619,42 +621,13 @@ fn change_values(event: &Event) -> Value {
             "agent_id",
             "from",
             "to",
+            "headline",
+            "stated_health",
+            "health",
         ]
         .into_iter()
         .filter_map(|field| {
-            let input = event.metadata.get(field)?;
-            let value = match field {
-                "decision" | "request" | "finding_id" | "plan_id" | "agent_id" => {
-                    json!(id(event, field)?)
-                }
-                "from" | "to" => json!(input.as_str().filter(|value| matches!(
-                    *value,
-                    "at_risk" | "off_track" | "not_checked" | "claimed_pass" | "failed" | "passed"
-                ))?),
-                "edited" | "relayed" => json!(input.as_bool()?),
-                "before" | "after" => json!({"rule": input.get("rule")?.as_bool()?}),
-                "action" => json!(
-                    input
-                        .as_str()
-                        .filter(|value| matches!(*value, "create" | "change" | "delete"))?
-                ),
-                "kind" => json!(input.as_str().filter(|value| matches!(
-                    *value,
-                    "achievement"
-                        | "approval"
-                        | "proposal"
-                        | "question"
-                        | "result"
-                        | "pass_fail"
-                        | "target"
-                        | "judgment"
-                ))?),
-                "verdict" => json!(input.as_str().filter(|value| matches!(
-                    *value,
-                    "accepted" | "declined" | "changes_requested" | "passed" | "failed"
-                ))?),
-                _ => return None,
-            };
+            let value = change_value(event, field)?;
             Some((field.into(), value))
         })
         .collect(),
@@ -680,4 +653,53 @@ pub(super) fn scopes(change: &indexed_change::Model) -> impl Iterator<Item = Sco
     .into_iter()
     .flatten()
     .map(|(kind, id)| Scope { kind, id })
+}
+
+fn change_value(event: &Event, field: &str) -> Option<Value> {
+    let input = event.metadata.get(field)?;
+    let value = match field {
+        "decision" | "request" | "finding_id" | "plan_id" | "agent_id" => {
+            json!(id(event, field)?)
+        }
+        "headline" => json!(input.as_str()?),
+        "health" | "stated_health" => json!(input.as_str().filter(|value| matches!(
+            *value,
+            "on_track" | "at_risk" | "off_track" | "update_missing" | "blocked_goal"
+        ))?),
+        "from" | "to" => json!(input.as_str().filter(|value| matches!(
+            *value,
+            "on_track"
+                | "update_missing"
+                | "at_risk"
+                | "off_track"
+                | "not_checked"
+                | "claimed_pass"
+                | "failed"
+                | "passed"
+        ))?),
+        "edited" | "relayed" => json!(input.as_bool()?),
+        "before" | "after" => json!({"rule": input.get("rule")?.as_bool()?}),
+        "action" => json!(
+            input
+                .as_str()
+                .filter(|value| matches!(*value, "create" | "change" | "delete"))?
+        ),
+        "kind" => json!(input.as_str().filter(|value| matches!(
+            *value,
+            "achievement"
+                | "approval"
+                | "proposal"
+                | "question"
+                | "result"
+                | "pass_fail"
+                | "target"
+                | "judgment"
+        ))?),
+        "verdict" => json!(input.as_str().filter(|value| matches!(
+            *value,
+            "accepted" | "declined" | "changes_requested" | "passed" | "failed"
+        ))?),
+        _ => return None,
+    };
+    Some(value)
 }

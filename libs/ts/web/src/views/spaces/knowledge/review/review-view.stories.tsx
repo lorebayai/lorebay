@@ -1,6 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, userEvent, waitFor, within } from "storybook/test";
 import { KnowledgeStory } from "../../../../sample/knowledge-story";
+import { reviseInStory } from "../../../../sample/story-revision";
 
 const meta = {
   title: "Spaces/Knowledge/Review/Proposal queue",
@@ -260,6 +261,24 @@ export const ReviewRevised: Story = {
     details.scrollIntoView({ block: "center" });
     const approve = await page.findByRole("button", { name: "Approve" });
     await waitFor(() => expect(approve).toBeEnabled());
+  },
+};
+export const ReviewRevisedWhileOpen: Story = {
+  ...story("review-ready"),
+  name: "Review · revised while open",
+  async play({ canvasElement }) {
+    const page = inPage(canvasElement);
+    await page.findByRole("button", { name: /^Approve/ });
+    reviseInStory();
+    const show = await page.findByRole("button", {
+      name: "Show the new version",
+    });
+    await expect(page.queryByText(/the week after/)).toBeNull();
+    await expect(page.getByRole("button", { name: /^Approve/ })).toBeDisabled();
+    await userEvent.click(show);
+    await expect(
+      (await page.findAllByText(/the week after/))[0],
+    ).toBeInTheDocument();
   },
 };
 export const ReviewRevisedPhone: Story = {

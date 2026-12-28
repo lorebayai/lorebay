@@ -350,6 +350,8 @@ pub(crate) enum GoalCommand {
     },
     /// Report your own cumulative spending on a goal.
     Spend(GoalSpendOptions),
+    /// Post a periodic update as the goal's pursuing agent
+    Update(GoalUpdateOptions),
 }
 
 #[derive(Clone, Debug, Args, TypedBuilder)]
@@ -2228,4 +2230,31 @@ pub(crate) struct TaskFinishOptions {
     pub body_file: Option<PathBuf>,
     #[command(flatten)]
     pub spend: SpendOptions,
+}
+
+#[derive(Clone, Debug, Args, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct GoalUpdateOptions {
+    #[command(flatten)]
+    pub target: GoalReference,
+    #[command(flatten)]
+    pub spend: SpendOptions,
+    #[arg(long, help = "One-line progress headline")]
+    pub headline: String,
+    #[arg(long,value_parser=["on_track","at_risk","off_track"],help="Your stated goal health")]
+    pub health: String,
+    #[arg(
+        long,
+        conflicts_with = "stopped",
+        help = "Report done without achieving the goal"
+    )]
+    pub done: bool,
+    #[arg(long, help = "Stop pursuing, with a one-line reason")]
+    pub stopped: Option<String>,
+    #[arg(
+        long,
+        value_name = "PATH|-",
+        help = "JSON file with plan, verified, remaining, next and results"
+    )]
+    pub body_file: Option<PathBuf>,
 }

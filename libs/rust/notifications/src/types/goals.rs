@@ -89,8 +89,7 @@ impl TypeHandler for GoalNotice {
                     (GOAL_ID.into(), json!(record.id)),
                     (GOAL_KEY.into(), json!(goal_key)),
                 ]);
-                if let Some(to) = health_value(event, TO) {
-                    Health::parse(to)?;
+                if let Some(to) = health_value(event, TO).filter(|to| Health::parse(to).is_some()) {
                     fields.insert(TO.into(), json!(to));
                 } else {
                     let from = health_value(event, FROM)?;

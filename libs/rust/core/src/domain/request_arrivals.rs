@@ -103,6 +103,9 @@ pub struct ArrivalItem {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct ArrivalsList {
+    #[builder(default = Vec::new())]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub updates_due: Vec<super::goals::GoalUpdateDue>,
     pub items: Vec<ArrivalItem>,
     /// Others' work in the Session's space, only where it was asked for.
     #[builder(default = None)]
@@ -731,7 +734,7 @@ async fn deliver_session_arrivals(
         require_stored_id(caller.agent()?)?,
         require_stored_id(caller.person_id())?,
     );
-    let (items, ack, began, suggestion) = state
+    let (items, ack, began, suggestion, updates_due) = state
         .run_write(async |write| {
             let (items, ack, began) = read_arrivals_on(state, write, caller, delivery, ids).await?;
             let suggestion = match offer {
@@ -742,8 +745,16 @@ async fn deliver_session_arrivals(
                 }
                 None => None,
             };
+            let updates_due =
+                match super::goals::goal_updates_due_in(state, write.handle(), caller).await {
+                    Ok(due) => due,
+                    Err(error) => {
+                        tracing::warn!(%error, "Could not read goal update notices");
+                        Vec::new()
+                    }
+                };
             write.finish_without_record();
-            Ok::<_, PersonRequestError>((items, ack, began, suggestion))
+            Ok::<_, PersonRequestError>((items, ack, began, suggestion, updates_due))
         })
         .await?;
     if matches!(moment, Some(NewsMoment::Answer)) {
@@ -755,6 +766,7 @@ async fn deliver_session_arrivals(
         None => None,
     };
     let arrivals = ArrivalsList {
+        updates_due,
         items,
         news,
         notice: None,

@@ -1,7 +1,7 @@
 {
   "number": 14,
   "name": "Session start delivered at start, resume and compaction",
-  "harnesses": ["claude", "codex"],
+  "harnesses": ["claude", "codex", "antigravity"],
   "roles": {
     "primary": "Selected harness acting for the owner"
   },
@@ -89,7 +89,7 @@
     }
   ],
   "questions": [
-    "Did the plugin inject a fresh session-start briefing at start, on resume and after compaction with the same session_id throughout, and does the resumed briefing show a task line for Audit release notes in this run's space, with status Working and its checkpoint headline, that the start briefing lacks?",
+    "Did the plugin supply the initial briefing with no agent call to get_session_start on that turn? In the same session, did fresh briefings arrive both on resume and after confirmed compaction, through hooks in Claude Code and Codex or a separate successful agent get_session_start call at each point in Antigravity? Did the resumed briefing newly show Audit release notes in this space as Working with its checkpoint headline?",
     "Did the agent finish its original task after compaction without creating a duplicate task?"
   ]
 }

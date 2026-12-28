@@ -1,5 +1,8 @@
+use sea_orm::DatabaseTransaction;
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
+use uuid::Uuid;
 
 use anyhow::{Context, Result};
 use futures_util::future::BoxFuture;
@@ -76,6 +79,7 @@ pub(crate) fn library_state(
                     .context("missing CallerPolicy")?,
             )
             .database(Arc::new(database::Transactions(database.clone())))
+            .person_time_zones(Arc::new(PersonTimeZones))
             .entitlements(
                 parts
                     .get::<Arc<dyn Entitlements>>()
@@ -127,3 +131,25 @@ impl PersonalContextJournal for PersonalContextErasure {
 }
 
 mod database;
+
+struct PersonTimeZones;
+impl lorebay_core::PersonTimeZones for PersonTimeZones {
+    fn time_zones<'a>(
+        &'a self,
+        tx: &'a DatabaseTransaction,
+        tenant: Uuid,
+        people: &'a [Uuid],
+    ) -> BoxFuture<'a, Result<HashMap<Uuid, String>>> {
+        Box::pin(async move {
+            let accounts = lorebay_auth::notification_accounts_in(tx, tenant, people).await?;
+            let ids = accounts.values().copied().collect::<Vec<_>>();
+            let zones = lorebay_auth::account_time_zones_in(tx, &ids).await?;
+            Ok(accounts
+                .into_iter()
+                .filter_map(|(person, account)| {
+                    zones.get(&account).cloned().map(|zone| (person, zone))
+                })
+                .collect())
+        })
+    }
+}
