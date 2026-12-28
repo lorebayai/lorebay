@@ -28,7 +28,9 @@ use super::knowledge_proposals::review_entry_links;
 use super::live::{readable_live_goals, readable_live_tasks};
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::people::names_and_former;
-use super::person_requests::{is_party, withhold_change_words};
+use super::person_requests::{
+    is_approved_archive, is_asking_agent, is_party, withhold_change_words,
+};
 use super::request_decide::{decision_outcome, live_database_now, option_label, own_words};
 use super::request_not_me::{
     apply_due_void, apply_offer_void_meta, close_void, closing_voids, reopened_proposal,
@@ -405,6 +407,7 @@ pub struct PersonRequestEntry {
     pub short_link: Option<String>,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub path: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
     pub title: String,
     pub version: Option<i64>,
 }
@@ -1260,6 +1263,8 @@ impl RequestProjection<'_> {
         let admission = self.join_admission(row);
         let may_decide = self.may_decide_join(admission.as_ref());
         let (reason, reason_code, reason_values) = self.effective_reason(row)?;
+        let space = self.space_identity(row)?;
+        let target = self.target(row, &proposals, space.as_ref());
         Ok(PersonRequestListItem {
             cause: row.cause.clone(),
             reason,
@@ -1280,7 +1285,7 @@ impl RequestProjection<'_> {
             hold: self.hold(row)?,
             kind: request_wire_kind(row).into(),
             verb: request_wire_verb(&row.kind).into(),
-            space: self.space_identity(row.space_id)?,
+            space,
             blocking: request_blocking(row),
             holds_up: self.holds_up(row),
             due: row.if_no_answer_at.map(|at| ApiTime(at.to_utc())),
@@ -1307,7 +1312,7 @@ impl RequestProjection<'_> {
                 .requester_agent_id
                 .and_then(|id| self.agents.get(row.space_id, id).cloned()),
             waits_on: row.waits_on.map(|id| person(self.names, id)).transpose()?,
-            target: self.target(row, &proposals),
+            target,
             proposals,
             assignments: history,
             created_at: wire_time(row.created_at),
@@ -1380,9 +1385,16 @@ impl RequestProjection<'_> {
 
     fn space_identity(
         &self,
-        space_id: Option<Uuid>,
+        row: &space_person_request::Model,
     ) -> Result<Option<SpaceIdentity>, PersonRequestError> {
-        space_id
+        row.space_id
+            .filter(|id| {
+                self.can_read_space(*id)
+                    || !is_approved_archive(row)
+                    || !self
+                        .caller
+                        .is_some_and(|caller| is_asking_agent(caller, row))
+            })
             .map(|id| {
                 let mut space = self
                     .spaces
@@ -1595,6 +1607,7 @@ impl RequestProjection<'_> {
         &self,
         row: &space_person_request::Model,
         proposals: &[KnowledgeProposal],
+        visible_space: Option<&SpaceIdentity>,
     ) -> Option<PersonRequestEntry> {
         if let Some(goal) = self.goal(row) {
             return Some(PersonRequestEntry {
@@ -1623,7 +1636,7 @@ impl RequestProjection<'_> {
                 });
         }
         if row.operation.is_some() {
-            return self.control_target(row);
+            return self.control_target(row, visible_space);
         }
         if row.kind == "agent_join" {
             return self.agent_join_target(row);
@@ -1674,18 +1687,24 @@ impl RequestProjection<'_> {
     }
 
     // A control Approval's target is the record its change is on.
-    fn control_target(&self, row: &space_person_request::Model) -> Option<PersonRequestEntry> {
+    fn control_target(
+        &self,
+        row: &space_person_request::Model,
+        visible_space: Option<&SpaceIdentity>,
+    ) -> Option<PersonRequestEntry> {
         if row.details.is_some() {
             return None;
         }
-        let space = self.spaces.get(&row.space_id?)?;
+        let id = row.space_id?;
         Some(PersonRequestEntry {
             kind: "space".into(),
-            id: space.id.clone(),
+            id: id.to_string(),
             key: None,
             short_link: None,
             path: String::new(),
-            title: space.name.clone(),
+            title: visible_space
+                .map(|space| space.name.clone())
+                .unwrap_or_default(),
             version: Some(1),
         })
     }

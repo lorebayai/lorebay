@@ -21,6 +21,7 @@ use super::id::encode_task_id;
 use super::key::{KeyKind, format_key};
 use super::notification_reads::format_month_day;
 use super::person_request_list::person as named_person;
+use super::person_requests::is_approved_archive;
 use super::request_arrivals::ArrivalItem;
 use super::request_ask::{inbox_destination, inbox_with_request};
 use super::request_decide::decision_outcome;
@@ -1138,11 +1139,12 @@ fn request_web_address(
     key: Option<&str>,
 ) -> Option<String> {
     let words = lookups.words_input;
-    let Some(space_id) = request.space_id else {
+    let slug = request.space_id.and_then(|id| lookups.space_slugs.get(&id));
+    if request.space_id.is_none() || (slug.is_none() && is_approved_archive(request)) {
         let inbox = inbox_destination(&words.host, &words.namespace_id);
         return Some(inbox_with_request(&inbox, request.id));
-    };
-    let slug = lookups.space_slugs.get(&space_id)?;
+    }
+    let slug = slug?;
     Some(match key {
         Some(key) => format!(
             "{}/requests/{}",

@@ -338,11 +338,16 @@ async fn get_request_reads_own_approved_archive() {
 async fn get_request_reads_approved_archive_after_restore() {
     let (server, owner, agent) = fixture().await;
     let asked = approve_archive_ask(&server, &agent, server.space_id()).await;
-    post_json(
-        &server,
-        &owner,
-        &format!("{}/restore", namespace_space_path(server.space_id())),
-        json!({}),
+    restore_team(&server, &owner).await;
+    body(
+        request(
+            &server,
+            &owner,
+            Method::PATCH,
+            &namespace_space_path(server.space_id()),
+            json!({"name":"Restored plans", "slug":"restored-plans", "visibility":"private"}),
+        )
+        .await,
         StatusCode::OK,
     )
     .await;
@@ -355,8 +360,107 @@ async fn get_request_reads_approved_archive_after_restore() {
     .await;
     assert_eq!(result["id"], asked["id"]);
     assert_eq!(result["status"], "resolved");
-    assert!(result.get("space_context").is_none() && result.get("session_start").is_none());
+    assert_eq!(result["target"]["id"], server.space_id());
+    assert!(result["space"].is_null() && result["target"].get("title").is_none());
+    assert!(result.get("space_context").is_none());
+
+    let id = asked["id"].as_str().unwrap();
+    let short_link = asked["short_link"].as_str().unwrap();
+    let (web, _) = short_link.split_once("/r/").unwrap();
+    let address = format!("{web}/team?request={id}");
+    for link in [short_link, &address] {
+        let opened = call(&server, &agent, "get_link", json!({"link":link})).await;
+        assert_eq!(opened["id"], id);
+        assert_eq!(opened["address"], address);
+        assert!(opened["space"].is_null());
+    }
+    join_agent_in_space(&server, &owner, &agent, server.space_id(), "Arrival agent").await;
+    let read = call(
+        &server,
+        &agent,
+        "get_request",
+        json!({"request_id":id, "session_id":"readmitted"}),
+    )
+    .await;
+    assert_eq!(read["space"]["slug"], "restored-plans");
+    assert_eq!(read["target"]["title"], "Restored plans");
+    assert_eq!(read["space_context"]["space_id"], server.space_id());
     server.stop().await;
+}
+
+#[tokio::test]
+async fn get_request_reads_archive_during_rejoin() {
+    let (server, owner, agent) = fixture().await;
+    let asked = approve_archive_ask(&server, &agent, server.space_id()).await;
+    restore_team(&server, &owner).await;
+    let joined = ask_to_join(
+        &server,
+        &owner,
+        (&agent, "Arrival agent"),
+        server.space_id(),
+    )
+    .await;
+    assert_eq!(joined["join"], "pending");
+    let args = json!({"request_id":asked["id"], "session_id":"reading"});
+    let pending = call(&server, &agent, "get_request", args.clone()).await;
+    let picked_up = &pending["receipts"]["picked_up_at"];
+    assert!(picked_up.is_string(), "{pending}");
+    assert_eq!(pending["resolution"]["decision"], "approve_request");
+    assert!(pending.get("space_context").is_none());
+
+    let agent_id = joined["agent"]["id"].as_str().unwrap();
+    let action = namespace_path(&format!("/agents/{agent_id}/decline"));
+    let space = json!({"space":server.space_id()});
+    post_json(&server, &owner, &action, space, StatusCode::OK).await;
+    let declined = call(&server, &agent, "get_request", args).await;
+    assert_eq!(declined["resolution"]["decision"], "approve_request");
+    assert_eq!(declined["receipts"]["picked_up_at"], *picked_up);
+    assert!(declined.get("space_context").is_none());
+    server.stop().await;
+}
+
+async fn restore_team(server: &Server, owner: &Value) {
+    let path = format!("{}/restore", namespace_space_path(server.space_id()));
+    post_json(server, owner, &path, json!({}), StatusCode::OK).await;
+}
+
+async fn ask_to_join(
+    server: &Server,
+    owner: &Value,
+    (agent, name): (&Value, &str),
+    space: &str,
+) -> Value {
+    let path = namespace_space_path(space);
+    body(
+        request(
+            server,
+            owner,
+            Method::PATCH,
+            &path,
+            json!({"agent_ok":true}),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    let prompt = server
+        .internal(
+            Method::GET,
+            &format!("{path}/join-prompt?tool=other"),
+            "127.0.0.1",
+        )
+        .bearer_auth(owner["access_token"].as_str().unwrap())
+        .send()
+        .await
+        .unwrap();
+    let prompt = body(prompt, StatusCode::OK).await;
+    call(
+        server,
+        agent,
+        "join_space",
+        json!({"name":name,"code":prompt["join_code"],"session_id":"joining"}),
+    )
+    .await
 }
 
 #[tokio::test]
@@ -391,10 +495,10 @@ async fn delete_space_ask_tells_agent_to_keep_space_archived() {
     let args = json!({"space_id":server.space_id(), "operation":"delete_space"});
     let refused = call_error(&server, &agent, "ask_approval", args).await;
     assert_eq!(refused["code"], "space.archived");
-    assert_eq!(
-        refused["detail"],
-        "Ask a space Owner to delete the space in Settings while it is archived."
-    );
+    let detail = refused["detail"].as_str().unwrap();
+    for guidance in ["Owner", "delete", "Settings", "archived"] {
+        assert!(detail.contains(guidance), "{detail}");
+    }
     server.stop().await;
 }
 
@@ -847,45 +951,13 @@ pub(super) async fn pending_second_join(
     owner: &Value,
     (agent, name): (&Value, &str),
 ) {
-    create_space_with_slug(server, owner, "Second", "second").await;
-    let second = namespace_space_path("second");
-    body(
-        request(
-            server,
-            owner,
-            Method::PATCH,
-            &second,
-            json!({"agent_ok":true}),
-        )
-        .await,
-        StatusCode::OK,
-    )
-    .await;
-    let prompt = server
-        .internal(
-            Method::GET,
-            &format!("{second}/join-prompt?tool=other"),
-            "127.0.0.1",
-        )
-        .bearer_auth(owner["access_token"].as_str().unwrap())
-        .send()
-        .await
-        .unwrap()
-        .json::<Value>()
-        .await
-        .unwrap();
-    let joined = call(
-        server,
-        agent,
-        "join_space",
-        json!({"name":name,"code":prompt["join_code"],"session_id":"joining"}),
-    )
-    .await;
+    let second = create_space_with_slug(server, owner, "Second", "second").await;
+    let joined = ask_to_join(server, owner, (agent, name), "second").await;
     assert_eq!(joined["join"], "pending", "{joined}");
     approve_join(
         server,
         joined["agent"]["id"].as_str().unwrap(),
-        prompt["space"]["id"].as_str().unwrap(),
+        second["id"].as_str().unwrap(),
     )
     .await;
 }

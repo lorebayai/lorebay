@@ -566,6 +566,9 @@ async fn delivery_space(
                 error,
                 SpaceAccessError::Archived { .. }
                     | SpaceAccessError::AgentDisconnected { .. }
+                    | SpaceAccessError::AgentDeclined { .. }
+                    | SpaceAccessError::AgentJoinWaiting { .. }
+                    | SpaceAccessError::AgentJoinWithdrawn { .. }
                     | SpaceAccessError::NotFound
             ) && super::reads_archive_target(handle, caller, target).await?
             {

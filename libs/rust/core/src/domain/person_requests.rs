@@ -550,8 +550,7 @@ pub(super) async fn read_request_in_tenant(
             &space.to_string(),
             ItemRef::Id(request_id),
         )
-        .await
-        .map(|(request, space)| (request, Some(space)));
+        .await;
     }
     super::space_access::check_active_person(handle, caller)
         .await
@@ -1389,7 +1388,7 @@ pub(in crate::domain) async fn request_in_space(
     caller: &Caller,
     space: &str,
     item: ItemRef<'_>,
-) -> Result<(PersonRequest, SpaceIdentity), PersonRequestError> {
+) -> Result<(PersonRequest, Option<SpaceIdentity>), PersonRequestError> {
     let (observed, _) = tenant_space(handle.transaction(), caller, space).await?;
     let row = PersonRequestRepository::builder()
         .connection(handle.transaction())
@@ -1416,11 +1415,7 @@ pub(in crate::domain) async fn request_in_space(
             item,
         )
         .await?;
-        let space = request
-            .details
-            .space
-            .clone()
-            .ok_or(PersonRequestError::NotFound)?;
+        let space = request.details.space.clone();
         return Ok((request, space));
     }
     let access = OperationAccess::Read(handle);
@@ -1433,7 +1428,7 @@ pub(in crate::domain) async fn request_in_space(
         item,
     )
     .await?;
-    Ok((request, space.identity(handle).await?))
+    Ok((request, Some(space.identity(handle).await?)))
 }
 
 // A call by request ID names no space, so a space the caller can't see answers as an unknown request.
