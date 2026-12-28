@@ -32,7 +32,7 @@ pub(super) fn resolved_proposal_title(
         .unwrap_or_else(|| derive_knowledge_title(path, Some(body)))
 }
 
-fn proposal_author_name(proposal: &proposal::Model) -> Option<&str> {
+pub(super) fn proposal_author_name(proposal: &proposal::Model) -> Option<&str> {
     if proposal.clear_display_name {
         return None;
     }
@@ -48,6 +48,7 @@ pub(super) fn proposal_hash(
     base: Option<&version::Model>,
 ) -> Result<String, PersonRequestError> {
     let title = resolved_proposal_title(proposal, entry, base);
+    let name_explicit = proposal_author_name(proposal).is_some();
     let path = proposal.base_path.as_deref().unwrap_or(&entry.path);
     let value = if proposal.action == "delete" {
         json!({"action":"delete", "base_version":proposal.base_version,
@@ -66,9 +67,9 @@ pub(super) fn proposal_hash(
             .ok_or_else(|| anyhow::anyhow!("Proposal has no content"))?;
         if proposal.action == "change" {
             // Revising a change must change its approval hash even when the text repeats.
-            json!({"body":body,"name":title,"path":path,"revision":proposal.revision,"rule":proposal.new_rule.unwrap_or(entry.rule),"summary":summary})
+            json!({"body":body,"name":title,"name_explicit":name_explicit,"path":path,"revision":proposal.revision,"rule":proposal.new_rule.unwrap_or(entry.rule),"summary":summary})
         } else {
-            json!({"body":body,"name":title,"path":path,"rule":proposal.new_rule.unwrap_or(entry.rule),"summary":summary})
+            json!({"body":body,"name":title,"name_explicit":name_explicit,"path":path,"rule":proposal.new_rule.unwrap_or(entry.rule),"summary":summary})
         }
     };
     Ok(sha256_hex(

@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::slice;
 
@@ -24,6 +25,7 @@ use super::id::encode_task_id;
 use super::key::{ItemRef, KeyKind, format_key};
 use super::knowledge::readable_entries;
 use super::knowledge_diff::proposal_difference;
+use super::knowledge_held_edit as held_edit;
 use super::knowledge_proposals::review_entry_links;
 use super::live::{readable_live_goals, readable_live_tasks};
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
@@ -429,6 +431,44 @@ pub struct RequestAssignment {
     pub at: i64,
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum ProposalEditState {
+    #[default]
+    Unchanged,
+    Edited,
+}
+
+impl ProposalEditState {
+    pub const fn is_edited(self) -> bool {
+        matches!(self, Self::Edited)
+    }
+
+    pub const fn is_unchanged(&self) -> bool {
+        matches!(self, Self::Unchanged)
+    }
+}
+
+pub(super) fn proposal_difference_for(
+    details: &PersonRequestListItem,
+    proposal_id: &str,
+) -> Vec<String> {
+    match &details.words {
+        Some(RequestWords::Proposal(words)) => words
+            .proposals
+            .iter()
+            .find(|item| item.id == proposal_id)
+            .map(|item| item.difference.clone())
+            .unwrap_or_default(),
+        _ => Vec::new(),
+    }
+}
+
+impl Serialize for ProposalEditState {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_bool(self.is_edited())
+    }
+}
+
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct KnowledgeProposal {
@@ -466,6 +506,9 @@ pub struct KnowledgeProposal {
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub approval_mark: Option<String>,
+    #[builder(default)]
+    #[serde(skip_serializing_if = "ProposalEditState::is_unchanged")]
+    pub edited: ProposalEditState,
     pub reject_reason: Option<String>,
     pub decline_reason: Option<DeclineReason>,
     pub decline_duplicate_of: Option<DuplicateEntryRef>,
@@ -719,6 +762,8 @@ pub(super) enum RequestProjectionMode<'a> {
     /// A list read as the agent's sponsor, for this agent.
     AgentSummary(&'a Caller),
     Full,
+    /// Single-request reads that show the caller's own unapproved edit of a Rule change.
+    FullWithHeldEdits,
     Inbox,
     Summary,
 }
@@ -728,7 +773,11 @@ impl<'a> RequestProjectionMode<'a> {
     fn reader(self, caller: Option<&'a Caller>) -> Option<&'a Caller> {
         match self {
             Self::AgentSummary(agent) => Some(agent),
-            Self::ActiveAgentSummary | Self::Full | Self::Inbox | Self::Summary => caller,
+            Self::ActiveAgentSummary
+            | Self::Full
+            | Self::FullWithHeldEdits
+            | Self::Inbox
+            | Self::Summary => caller,
         }
     }
 }
@@ -767,6 +816,13 @@ pub(super) async fn project_requests_at(
     let (mut children, assignments, approvals, versions, duplicates, linkable_entries) =
         projection_history((handle, state), reader, rows, &ids).await?;
     reopen_voided_proposals(&mut children, &holds, &picks)?;
+    if mode == RequestProjectionMode::FullWithHeldEdits {
+        for (child, entry) in &mut children {
+            if let Cow::Owned(overlaid) = held_edit::seen(child, reader, entry.as_ref()) {
+                *child = overlaid;
+            }
+        }
+    }
     let (children, versions, differences) =
         compare_proposals((children, versions), state.settings().core.spaces).await?;
     let (verdicts, results, decline_tasks) = result_verdicts((handle, state), caller, rows).await?;
@@ -839,7 +895,9 @@ async fn project_parents(
     let browser_title = reader.is_some_and(|reader| {
         matches!(
             projection.mode,
-            RequestProjectionMode::Inbox | RequestProjectionMode::Full
+            RequestProjectionMode::Inbox
+                | RequestProjectionMode::Full
+                | RequestProjectionMode::FullWithHeldEdits
         ) && !reader.is_agent()
             && reader.channel == Some(ActorChannel::Web)
     });
@@ -2214,9 +2272,12 @@ impl RequestProjection<'_> {
             proposed_title: proposed_title.to_owned(),
             clear_name: child.clear_display_name,
             new_summary: child.new_summary.clone(),
-            new_content: (self.mode == RequestProjectionMode::Full)
-                .then(|| child.new_content.clone())
-                .flatten(),
+            new_content: matches!(
+                self.mode,
+                RequestProjectionMode::Full | RequestProjectionMode::FullWithHeldEdits
+            )
+            .then(|| child.new_content.clone())
+            .flatten(),
             rule_change,
             new_rule: child.new_rule,
             base_version: child.base_version,
@@ -2227,6 +2288,11 @@ impl RequestProjection<'_> {
             decided_by,
             decided_at: child.decided_at.map(wire_time),
             approval_mark,
+            edited: if child.edited {
+                ProposalEditState::Edited
+            } else {
+                ProposalEditState::Unchanged
+            },
             reject_reason: None,
             decline_reason: None,
             decline_duplicate_of: None,

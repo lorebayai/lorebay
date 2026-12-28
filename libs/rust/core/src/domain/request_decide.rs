@@ -410,9 +410,11 @@ async fn non_web_join_approve(
         return Ok(ApproveRequestOutcome::Waiting(StepUpWait {
             waiting_on,
             request_id: Some(parent.id.to_string()),
+            proposal_id: None,
             short_link: request_short_link(write.state().settings(), &parent.link_token),
             detail: message!(messages, "core-caller-browser-only-join-ok"),
             destination: None,
+            removed: Vec::new(),
         }));
     }
     if parent.status == "resolved" && parent.resolution_decision.as_deref() == Some("ok_agent") {

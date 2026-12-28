@@ -313,7 +313,10 @@ pub enum PersonRequestError {
         preview: Vec<Message>,
     },
     #[error("{}", self.message().english())]
-    ProposalChanged { proposal: Box<KnowledgeProposal> },
+    ProposalChanged {
+        proposal: Box<KnowledgeProposal>,
+        difference: Vec<String>,
+    },
     #[error("{}", self.message().english())]
     ProposalStale,
     #[error("{}", self.message().english())]

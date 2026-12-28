@@ -458,6 +458,9 @@ fn knowledge_proposal() -> TableCreateStatement {
         .col(timestamp_with_time_zone_null(
             SpaceKnowledgeProposal::DecidedAt,
         ))
+        .col(boolean(SpaceKnowledgeProposal::Edited).default(false))
+        .col(json_binary_null(SpaceKnowledgeProposal::HeldEdit))
+        .col(uuid_null(SpaceKnowledgeProposal::HeldEditBy))
         .col(text_null(SpaceKnowledgeProposal::DeclineReason))
         .col(uuid_null(SpaceKnowledgeProposal::DeclineDuplicateOf))
         .col(text_null(SpaceKnowledgeProposal::RejectReason))
@@ -527,6 +530,18 @@ fn knowledge_proposal_checks(table: &mut TableCreateStatement) {
         .check((
             "space_knowledge_proposal_state_check",
             knowledge_proposal_state(),
+        ))
+        .check((
+            "space_knowledge_proposal_held_edit_pair_check",
+            Expr::col(SpaceKnowledgeProposal::HeldEdit)
+                .is_null()
+                .eq(Expr::col(SpaceKnowledgeProposal::HeldEditBy).is_null()),
+        ))
+        .check((
+            "space_knowledge_proposal_held_edit_pending_check",
+            Expr::col(SpaceKnowledgeProposal::HeldEditBy)
+                .is_null()
+                .or(Expr::col(SpaceKnowledgeProposal::Status).eq("pending")),
         ));
 }
 
@@ -603,6 +618,16 @@ fn knowledge_proposal_person_foreign_keys(table: &mut TableCreateStatement) {
             (
                 SpaceKnowledgeProposal::TenantId,
                 SpaceKnowledgeProposal::DecidedBy,
+            ),
+            SpacePerson::Table,
+            (SpacePerson::TenantId, SpacePerson::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_knowledge_proposal_tenant_id_held_edit_by_fkey",
+            SpaceKnowledgeProposal::Table,
+            (
+                SpaceKnowledgeProposal::TenantId,
+                SpaceKnowledgeProposal::HeldEditBy,
             ),
             SpacePerson::Table,
             (SpacePerson::TenantId, SpacePerson::Id),
@@ -1359,6 +1384,15 @@ async fn request_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
             "space_knowledge_proposal_request",
             SpaceKnowledgeProposal::Table,
             [SpaceKnowledgeProposal::RequestId],
+        ),
+        index(
+            "space_knowledge_proposal_tenant_id_held_edit_by_idx",
+            SpaceKnowledgeProposal::Table,
+            [
+                SpaceKnowledgeProposal::TenantId,
+                SpaceKnowledgeProposal::HeldEditBy,
+                SpaceKnowledgeProposal::SpaceId,
+            ],
         ),
         index(
             "space_request_assignment_request",

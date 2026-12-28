@@ -8,9 +8,10 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::id::primary_key;
+use super::knowledge_held_edit::HeldEdits;
 use super::person_request_input::validate_proposal_hash;
-use super::person_request_list::DecisionBound;
-use super::person_requests::{PersonRequest, read_request_in_tenant};
+use super::person_request_list::{DecisionBound, proposal_difference_for};
+use super::person_requests::{PersonRequest, read_request_in_tenant_with_held_edits};
 use super::request_decide::{ReaderWrite, live_database_now, lock_for_reader, open_request_spaces};
 use super::request_openings::ends_quietly;
 use super::space_access::{READ_ROLES, check_space};
@@ -176,8 +177,10 @@ pub fn check_step_up_target(
         return Err(PersonRequestError::NotFound);
     };
     if current_hash != hash {
+        let difference = proposal_difference_for(&request.details, &proposal.id);
         return Err(PersonRequestError::ProposalChanged {
             proposal: Box::new(proposal.clone()),
+            difference,
         });
     }
     Ok(())
@@ -260,8 +263,13 @@ where
         .await
         .map_err(Into::into);
     }
-    let (request, space) =
-        read_request_in_tenant((write.handle(), write.state()), caller, &request_id_str).await?;
+    let (request, space) = read_request_in_tenant_with_held_edits(
+        (write.handle(), write.state()),
+        caller,
+        &request_id_str,
+        HeldEdits::Shown,
+    )
+    .await?;
     check_step_up_target(write.state().settings(), &request, input.target)?;
     if let Some(space) = space {
         let authorized = check_space(write.access(), caller, &space.id, READ_ROLES)

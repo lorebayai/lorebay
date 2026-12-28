@@ -92,7 +92,7 @@ pub(super) async fn rebase_open_proposals(
     }
     let before = before.clone();
     // Merging long texts takes CPU for longer than an async worker may be held.
-    let (fitting, lost) =
+    let (fitting, stale_holds, lost) =
         spawn_blocking(move || rebase_all(pending, (&before, &after), merge_words))
             .await
             .map_err(anyhow::Error::from)?;
@@ -102,28 +102,35 @@ pub(super) async fn rebase_open_proposals(
             .update(proposal.into_active_model().reset_all())
             .await?;
     }
+    repository.clear_held_edits_for_ids(&stale_holds).await?;
     record_out_of_date(write, caller, operation, entry, &lost).await
 }
 
-/// The proposals the change still lets fit, merged onto it, and those it stops fitting.
+/// The proposals the change still lets fit, merged onto it, those needing held-edit clearing,
+/// and those it newly stops fitting.
 fn rebase_all(
     pending: Vec<proposal::Model>,
     (before, after): (&EntrySnapshot, &EntrySnapshot),
     merge_words: usize,
-) -> (Vec<proposal::Model>, Vec<LostProposal>) {
+) -> (Vec<proposal::Model>, Vec<Uuid>, Vec<LostProposal>) {
     let mut fitting = Vec::new();
+    let mut stale_holds = Vec::new();
     let mut lost = Vec::new();
     for proposal in pending {
         // Only the write that stops a proposal fitting tells its writer.
         let stops_fitting =
             written_against(&proposal, before) && !written_against(&proposal, after);
+        let id = proposal.id;
         let newly_lost = stops_fitting.then(|| LostProposal::from(&proposal));
         match rebased(proposal, (before, after), merge_words) {
             Some(proposal) => fitting.push(proposal),
-            None => lost.extend(newly_lost),
+            None => {
+                stale_holds.push(id);
+                lost.extend(newly_lost);
+            }
         }
     }
-    (fitting, lost)
+    (fitting, stale_holds, lost)
 }
 
 struct LostProposal {
@@ -531,6 +538,8 @@ pub(super) fn rebased(
     proposal.base_version = after.version;
     proposal.base_path = Some(after.path.clone());
     proposal.base_display_name = after.display_name.clone();
+    proposal.held_edit = None;
+    proposal.held_edit_by = None;
     Some(proposal)
 }
 

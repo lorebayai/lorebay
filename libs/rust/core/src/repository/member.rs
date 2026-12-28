@@ -165,6 +165,26 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
             .await
     }
 
+    pub async fn person_roles_in_spaces(
+        &self,
+        person: Uuid,
+        spaces: &[Uuid],
+    ) -> Result<Vec<(Uuid, String)>, DbErr> {
+        if spaces.is_empty() {
+            return Ok(Vec::new());
+        }
+        Entity::find()
+            .select_only()
+            .columns([Column::SpaceId, Column::Role])
+            .filter(Column::AccountId.eq(person))
+            .filter(Column::SpaceId.is_in(spaces.iter().copied()))
+            .filter(Column::AgentId.is_null())
+            .filter(Column::State.eq("active"))
+            .into_tuple()
+            .all(self.connection)
+            .await
+    }
+
     pub async fn list_grouped_people(
         &self,
         roster: GroupedRosterQuery<'_>,
