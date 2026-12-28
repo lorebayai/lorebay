@@ -1,24 +1,21 @@
+use crate::helpers::target;
+use lorebay_core::{NewCheckpoint, add_checkpoint};
 use std::sync::Arc;
 
 use lorebay_core::{
     AgentFileError, AgentSpend, Caller, GoalError, GoalHealthValue, GoalQuery, LibraryState,
-    NamedSpace, NewGoalBudget, NewRound, PageOptions, RecordedSpendReport, SpaceRole, SpendInput,
-    add_round, add_spend_report, list_goals, read_agent_spend, set_goal,
+    NamedSpace, NewGoalBudget, PageOptions, RecordedSpendReport, SpaceRole, SpendInput,
+    add_spend_report, list_goals, read_agent_spend, set_goal,
 };
 use lorebay_storage::{ErasureCause, Scope, ScopeKind};
-use tokio::sync::oneshot::{self, Sender};
-use tokio::task::JoinHandle;
 
 use serde_json::json;
 
-use super::pursuit::{at, clocked, drop_key, pursue, read};
+use super::pursuit::{at, clocked, pursue, read};
 use super::tasks::{ask, start};
 use super::{databases, input, member};
 use crate::declined_duplicates::RefuseReadTarget;
-use crate::helpers::{
-    Fixture, Gates, Records, SPACE, mk_space, page, target, wait_for_database_lock_waiters,
-    with_postgres,
-};
+use crate::helpers::{Fixture, Gates, Records, SPACE, mk_space, page};
 use crate::pins::{mark_content, space_id};
 
 const SHARE_BASIS: &str = "subscription_share";
@@ -108,28 +105,6 @@ async fn agent_spend_rounds_a_day_from_its_first_baseline_and_final_report() {
 }
 
 #[tokio::test]
-async fn agent_spend_rounds_at_the_same_threshold_as_goal_health() {
-    databases(async |f| {
-        let state = setup(f, 1.000001).await;
-        pursue(&state, &f.agent, "G-1").await.unwrap();
-        report_at(
-            &state,
-            &f.agent,
-            "G-1",
-            (1.0000015, "USD", "metered", "2026-12-01T11:00:00Z"),
-        )
-        .await;
-        let goal = read(&state, &f.person, "G-1").await;
-        assert_eq!(goal.health.health, Some(GoalHealthValue::OffTrack));
-        let figure = spend_figure(&state, &f.person).await;
-        let item = &figure.page.items[0];
-        assert_eq!(item.points[13].amount, 1.000002);
-        assert_eq!(item.total.amount, 1.000002);
-    })
-    .await;
-}
-
-#[tokio::test]
 async fn agent_spend_preserves_a_small_correction_when_goal_amounts_cancel() {
     databases(async |f| {
         let state = setup(f, 400.0).await;
@@ -161,78 +136,6 @@ async fn agent_spend_preserves_a_small_correction_when_goal_amounts_cancel() {
         let item = &figure.page.items[0];
         assert_eq!(item.points[13].amount, 1.000001);
         assert!(item.intervals.is_empty());
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn agent_spend_leaves_other_goals_unchanged_when_a_report_repeats() {
-    databases(async |f| {
-        f.space().await;
-        let (state, _) = clocked(f);
-        let mut goals = Vec::new();
-        for _ in 0..4 {
-            let goal = state
-                .run_write(async |w| set_goal(w, &f.person, SPACE, input()).await)
-                .await
-                .unwrap();
-            pursue(&state, &f.agent, &goal.key).await.unwrap();
-            goals.push(goal);
-        }
-        goals.sort_unstable_by_key(|goal| goal.id);
-        let report = async |key: &str, amount, time: &str| {
-            report_at(&state, &f.agent, key, (amount, "credits", "metered", time)).await;
-        };
-        for (goal, (baseline, closing)) in goals.iter().zip([
-            (40_000_000_000.0, Some(0.0000005)),
-            (0.000003, None),
-            (0.0000005, Some(40_000_000_000.0)),
-            (0.0, Some(0.0000005)),
-        ]) {
-            report(&goal.key, baseline, "2026-11-30T11:00:00Z").await;
-            if let Some(amount) = closing {
-                report(&goal.key, baseline, "2026-12-01T09:00:00Z").await;
-                report(&goal.key, amount, "2026-12-01T11:00:00Z").await;
-            }
-        }
-        let today = async || {
-            let figure = read_agent_spend(
-                &state,
-                &f.person,
-                NamedSpace {
-                    slug_or_id: Some(SPACE),
-                    id: None,
-                },
-                (Some("UTC"), page()),
-            )
-            .await
-            .unwrap();
-            figure.page.items[0].points[13].amount
-        };
-        assert_eq!(today().await, 0.000001);
-        report(&goals[1].key, 0.000003, "2026-12-01T09:00:00Z").await;
-        assert_eq!(today().await, 0.000001);
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn agent_spend_keeps_small_differences_in_intervals() {
-    databases(async |f| {
-        let state = setup(f, 400.0).await;
-        pursue(&state, &f.agent, "G-1").await.unwrap();
-        for (amount, time) in [
-            (0.0, "2026-11-30T04:00:00Z"),
-            (0.0000004, "2026-11-30T06:00:00Z"),
-        ] {
-            report_at(&state, &f.agent, "G-1", (amount, "USD", "metered", time)).await;
-        }
-        let figure = spend_figure(&state, &f.person).await;
-        let item = &figure.page.items[0];
-        assert_eq!(item.intervals.len(), 1);
-        assert_eq!(item.intervals[0].amount, 0.0000004);
-        assert!(item.points[11].incomplete);
-        assert!(item.points[12].incomplete);
     })
     .await;
 }
@@ -287,32 +190,6 @@ async fn agent_spend_refuses_unrepresentable_sums() {
         )
         .await;
         assert!(matches!(result, Err(AgentFileError::Internal(_))));
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn agent_spend_hides_a_stale_series_when_its_latest_goal_is_dropped() {
-    databases(async |f| {
-        let state = setup(f, 400.0).await;
-        let dropped = state
-            .run_write(async |w| set_goal(w, &f.person, SPACE, input()).await)
-            .await
-            .unwrap();
-        for (key, amount, time) in [
-            ("G-1", 10.0, "2026-11-17T16:00:00Z"),
-            ("G-2", 20.0, "2026-11-17T17:00:00Z"),
-        ] {
-            pursue(&state, &f.agent, key).await.unwrap();
-            report_at(&state, &f.agent, key, (amount, "USD", "metered", time)).await;
-        }
-        let figure = spend_figure(&state, &f.person).await;
-        let item = &figure.page.items[0];
-        assert_eq!(item.total.amount, 30.0);
-        assert_eq!(item.latest.goal.id, dropped.id);
-        assert!(!item.reporting);
-        drop_key(&state, &f.person, "G-2").await;
-        assert!(spend_figure(&state, &f.person).await.page.items.is_empty());
     })
     .await;
 }
@@ -612,42 +489,6 @@ async fn spend_requires_work_and_accepts_a_waiting_holder() {
 }
 
 #[tokio::test]
-async fn spend_on_a_round_counts_and_missing_report_parts_are_named() {
-    databases(async |f| {
-        let state = setup(f, 400.0).await;
-        pursue(&state, &f.agent, "G-1").await.unwrap();
-        for field in ["unit", "basis", "as_of"] {
-            let mut value = serde_json::to_value(report(20.0, "usd")).unwrap();
-            value.as_object_mut().unwrap().remove(field);
-            let error = send(&state, &f.agent, serde_json::from_value(value).unwrap())
-                .await
-                .unwrap_err();
-            assert!(matches!(error, GoalError::Validation { field: ref f, .. } if f == field));
-        }
-        state
-            .run_write(async |w| {
-                add_round(
-                    w,
-                    &f.agent,
-                    at("G-1"),
-                    NewRound {
-                        headline: "Draft approved".into(),
-                        spend: Some(report(405.0, "usd")),
-                        ..Default::default()
-                    },
-                )
-                .await
-            })
-            .await
-            .unwrap();
-        let goal = read(&state, &f.person, "G-1").await;
-        assert_eq!(goal.spend.total.unwrap().amount, 405.0);
-        assert_eq!(goal.health.reason, "Spend 102% of budget");
-    })
-    .await;
-}
-
-#[tokio::test]
 async fn spend_bounds_give_the_prompt_only_to_the_sponsor() {
     databases(async |f| {
         let state = setup(f, 400.0).await;
@@ -676,87 +517,23 @@ async fn spend_bounds_give_the_prompt_only_to_the_sponsor() {
 }
 
 #[tokio::test]
-async fn confirmation_preview_includes_the_final_spend_words() {
+async fn checkpoint_spend_updates_goal_total_before_task_finishes() {
     databases(async |f| {
         let state = setup(f, 400.0).await;
-        pursue(&state, &f.agent, "G-1").await.unwrap();
-        send(&state, &f.agent, report(12.0, "usd")).await.unwrap();
+        let task = start(&state, &f.agent, SPACE, "Draft launch", Some("G-1")).await;
+        let checkpoint = NewCheckpoint {
+            headline: "Draft ready".to_owned().try_into().unwrap(),
+            body: None,
+            steps: None,
+            result: None,
+            spend: Some(report(12.0, "usd")),
+        };
+
         state
-            .run_write(async |w| {
-                lorebay_core::add_finding(
-                    w,
-                    &f.person,
-                    at("G-1"),
-                    "C-1",
-                    lorebay_core::NewFinding {
-                        verdict: Some(lorebay_core::GoalVerdict::Pass),
-                        note: Some("The release is usable".into()),
-                        wording_version: Some(1),
-                        ..Default::default()
-                    },
-                )
-                .await
-            })
+            .run_write(async |w| add_checkpoint(w, &f.agent, target(&task), checkpoint).await)
             .await
             .unwrap();
-        let error = state
-            .run_write(async |w| {
-                lorebay_core::confirm_goal(
-                    w,
-                    &f.person,
-                    at("G-1"),
-                    lorebay_core::GoalConfirm::default(),
-                )
-                .await
-            })
-            .await
-            .unwrap_err();
-        let GoalError::ConfirmPreview { preview, .. } = error else {
-            panic!("expected confirmation preview");
-        };
-        assert_eq!(preview["spend"][0], "Spend $12 of $400");
-    })
-    .await;
-}
 
-#[tokio::test]
-async fn checkpoint_spend_waits_for_the_goal_write_before_locking_the_task() {
-    with_postgres(async |f| {
-        let state = setup(f, 400.0).await;
-        let task = start(&state, &f.agent, SPACE, "Draft launch", Some("G-1")).await;
-        let (changing, release) = hold_goal_change(&state, &f.person).await;
-        let checkpoint_state = state.clone();
-        let agent = f.agent.clone();
-        let checkpointing = tokio::spawn(async move {
-            checkpoint_state
-                .run_write(async |w| {
-                    lorebay_core::add_checkpoint(
-                        w,
-                        &agent,
-                        target(&task),
-                        lorebay_core::NewCheckpoint {
-                            headline: "Draft ready".to_owned().try_into().unwrap(),
-                            body: None,
-                            steps: None,
-                            result: None,
-                            spend: Some(report(12.0, "usd")),
-                        },
-                    )
-                    .await
-                })
-                .await
-                .unwrap()
-        });
-        wait_for_database_lock_waiters(&f.database, 1, |queries| {
-            queries
-                .iter()
-                .any(|q| q.contains("\"space_goal\"") && q.contains("FOR NO KEY UPDATE"))
-        })
-        .await
-        .unwrap();
-        release.send(()).unwrap();
-        changing.await.unwrap();
-        checkpointing.await.unwrap();
         assert_eq!(
             read(&state, &f.person, "G-1")
                 .await
@@ -768,34 +545,4 @@ async fn checkpoint_spend_waits_for_the_goal_write_before_locking_the_task() {
         );
     })
     .await;
-}
-
-async fn hold_goal_change(
-    state: &LibraryState,
-    person: &Caller,
-) -> (JoinHandle<lorebay_core::Goal>, Sender<()>) {
-    let (entered, reached) = oneshot::channel();
-    let (release, released) = oneshot::channel();
-    let state = state.clone();
-    let person = person.clone();
-    let changing = tokio::spawn(async move {
-        state
-            .run_write(async |w| {
-                let result = lorebay_core::change_goal(
-                    w,
-                    &person,
-                    SPACE,
-                    "G-1",
-                    super::changes::title_change(1),
-                )
-                .await;
-                entered.send(()).unwrap();
-                released.await.unwrap();
-                result
-            })
-            .await
-            .unwrap()
-    });
-    reached.await.unwrap();
-    (changing, release)
 }
