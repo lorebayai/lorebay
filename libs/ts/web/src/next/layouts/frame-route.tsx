@@ -57,6 +57,7 @@ import {
   WatchLiveSpace,
 } from "./moved-address";
 import { HoldDraft, type LeaveGuard } from "../../shell/hold-move";
+import { KeptDraftOwner } from "../../shell/kept-draft";
 import { useDraftSession } from "../../shell/draft-session";
 import { forgetTypedText, hasDraftText } from "../../shell/typed-text";
 import { DropMovedNotice } from "./space-moved";
@@ -1477,7 +1478,11 @@ export default function FrameRoute({
                           <DropMovedNotice />
                           <HoldDraft value={holdDraft}>
                             <ServerAway value={offline === "away"}>
-                              {shell}
+                              <KeptDraftOwner
+                                value={`${reader}:${namespaceId}`}
+                              >
+                                {shell}
+                              </KeptDraftOwner>
                             </ServerAway>
                           </HoldDraft>
                         </MoveHeld>
