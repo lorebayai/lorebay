@@ -138,7 +138,7 @@ export function ConsentClient({
   };
   let body;
   const stopped =
-    result?.ok === false ? consentStopState(result.code) : undefined;
+    result?.ok === false ? consentStopState(result.code, true) : undefined;
   if (outcome?.kind === "connected" || outcome?.kind === "canceled")
     body = (
       <>

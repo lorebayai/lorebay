@@ -36,7 +36,7 @@ use crate::domain::authorization::{
 use crate::domain::caller::VerifiedCaller;
 use crate::domain::client_document::document_host;
 use crate::domain::named_agents::{
-    self, HandOffDecisionError, HandOffDecisionInput, HandOffReadError, NamedAgentError,
+    self, HandOffDecisionError, HandOffDecisionInput, NamedAgentError,
 };
 use crate::domain::stored::wire_time;
 use crate::entity::hand_off;
@@ -160,7 +160,7 @@ pub(crate) async fn get_sign_in_request(
         (status = 402, description = "agent_sign_in.too_many; a refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "caller.browser_only; sign_in.wrong_account; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "sign_in.already_used; space.archived; space.join_code_invalid", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "sign_in.already_used", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; sign_in.app_refused; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
@@ -299,7 +299,7 @@ async fn decide_link_request(
         SignInDecision::Cancel => AuthorizationDecision::Decline,
         SignInDecision::Connect => AuthorizationDecision::Approve,
     };
-    let (sign_in_id, answer) = named_agents::decide_hand_off_keyed(
+    let (sign_in_id, answer) = match named_agents::decide_hand_off_keyed(
         state,
         caller,
         HandOffDecisionInput::builder()
@@ -310,21 +310,22 @@ async fn decide_link_request(
             .posts(request.posts)
             .decision(decision)
             .keyed(keyed)
-            .check_space(true)
             .build(),
     )
     .await
-    .map_err(|error| match error {
-        HandOffDecisionError::AlreadyUsed => AuthProblem::already_used(),
-        HandOffDecisionError::Archived(error) => {
-            super::agents::named_problem(NamedAgentError::Space(error))
+    {
+        Ok(pair) => pair,
+        Err(HandOffDecisionError::Named(NamedAgentError::NotFound))
+            if named_agents::hand_off_used(state, caller, request_id, Some(tenant_id)).await =>
+        {
+            return Err(AuthProblem::already_used());
         }
-        HandOffDecisionError::FixedPosts => {
+        Err(HandOffDecisionError::FixedPosts) => {
             let detail = message!(messages, "auth-validation-failed-posts-connection");
-            field_problem("posts", "fixed", detail).into()
+            return Err(field_problem("posts", "fixed", detail).into());
         }
-        HandOffDecisionError::Named(error) => super::agents::named_problem(error),
-    })?;
+        Err(HandOffDecisionError::Named(error)) => return Err(super::agents::named_problem(error)),
+    };
     Ok((
         decision_status(decision),
         no_store_headers(),
@@ -524,7 +525,7 @@ impl From<SignInRequestDetails> for SignInRequestResponse {
     responses(
         (status = 200, body = SignInRequestResponse),
         (status = 403, description = "caller.browser_only", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "sign_in.already_used; space.archived; space.join_code_invalid", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "sign_in.already_used", body = ProblemDocument, content_type = "application/problem+json"),
     ),
     extensions(("x-internal" = json!(true))),
 )]
@@ -534,12 +535,15 @@ pub(crate) async fn get_hand_off_request(
     caller: VerifiedCaller,
     Path(request): Path<String>,
 ) -> Result<Response, AuthProblem> {
-    let row = named_agents::resolve_hand_off_for_consent(&state, &caller, &request)
-        .await
-        .map_err(|error| match error {
-            HandOffReadError::AlreadyUsed => AuthProblem::already_used(),
-            HandOffReadError::Named(error) => super::agents::named_problem(error),
-        })?;
+    let row = match named_agents::resolve_hand_off(&state, &caller, &request).await {
+        Ok(row) => row,
+        Err(NamedAgentError::NotFound)
+            if named_agents::hand_off_used(&state, &caller, &request, None).await =>
+        {
+            return Err(AuthProblem::already_used());
+        }
+        Err(error) => return Err(super::agents::named_problem(error)),
+    };
     let response = hand_off_response(&state, &row).await?;
     Ok((no_store_headers(), Json(response)).into_response())
 }
@@ -563,32 +567,31 @@ async fn hand_off_response(
     let person = linked_person(&transaction, row.account_id, &tenant_id)
         .await?
         .ok_or_else(not_found_problem)?;
-    let kind = tenant_kind(&transaction, &tenant_id)
+    let carried = named_agents::carried_agents(&transaction, row.tenant_id, sign_in.id)
         .await
-        .map_err(|error| internal_problem(&error, "consent namespace"))?;
-    if let Some(space_id) = row.space_id {
-        let reader = Caller::builder()
-            .account_id(Some(row.account_id.to_string()))
-            .tenant_id(tenant_id.clone())
-            .person_id(person.id.clone())
-            .tenant_kind(kind)
-            .org_role(None)
-            .agent(None)
-            .agent_sign_in_id(None)
-            .build();
-        lorebay_core::check_hand_off_space(
-            &transaction,
-            &reader,
-            space_id,
-            row.join_code.as_deref(),
-        )
-        .await
-        .map_err(|error| super::agents::named_problem(error.into()))?;
+        .map_err(super::agents::named_problem)?;
+    let named = if row.kind == "second_sign_in" {
+        let agent = row.agent_id.ok_or_else(not_found_problem)?;
+        crate::repository::agent::AgentRepository::builder()
+            .connection(&transaction)
+            .build()
+            .by_ids(row.tenant_id, &[agent])
+            .await
+            .map_err(|error| internal_problem(&error, "consent agent"))?
+            .into_iter()
+            .next()
+    } else {
+        carried
+            .into_iter()
+            .find(|agent| agent.disconnected_at.is_none())
     }
-    let named = hand_off_named_agent(&transaction, row, sign_in.id).await?;
+    .ok_or_else(not_found_problem)?;
     let existing_tool =
         hand_off_existing_tool(state, &transaction, row, &named, sign_in.id).await?;
     let agent = hand_off_agent(state, &transaction, row, named).await?;
+    let kind = tenant_kind(&transaction, &tenant_id)
+        .await
+        .map_err(|error| internal_problem(&error, "consent namespace"))?;
     transaction
         .commit()
         .await
@@ -600,32 +603,6 @@ async fn hand_off_response(
         agent,
         existing_tool,
     ))
-}
-
-async fn hand_off_named_agent(
-    transaction: &sea_orm::DatabaseTransaction,
-    row: &hand_off::Model,
-    sign_in_id: Uuid,
-) -> Result<agent::Model, AuthProblem> {
-    if row.kind == "second_sign_in" {
-        let agent = row.agent_id.ok_or_else(not_found_problem)?;
-        return crate::repository::agent::AgentRepository::builder()
-            .connection(transaction)
-            .build()
-            .by_ids(row.tenant_id, &[agent])
-            .await
-            .map_err(|error| internal_problem(&error, "consent agent"))?
-            .into_iter()
-            .next()
-            .ok_or_else(|| not_found_problem().into());
-    }
-    let carried = named_agents::carried_agents(transaction, row.tenant_id, sign_in_id)
-        .await
-        .map_err(super::agents::named_problem)?;
-    carried
-        .into_iter()
-        .find(|agent| agent.disconnected_at.is_none())
-        .ok_or_else(|| not_found_problem().into())
 }
 
 async fn hand_off_sign_in(

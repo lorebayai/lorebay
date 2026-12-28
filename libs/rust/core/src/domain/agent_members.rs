@@ -22,10 +22,8 @@ use super::people::people_names;
 use super::request_arrivals::NewArrival;
 use super::short_links::{LinkKind, request_short_link, reserve_link_token};
 use super::space_access::tenant_space;
-use crate::SpaceVisibility;
 use crate::domain::request_routing::next_leads;
 use crate::domain::stored::{require_stored_id, stored_id, stored_time};
-use crate::domain::stored_visibility;
 use crate::entitlements::host_reason_values;
 use crate::entity::{member, space, space_agent_approval, space_person_request};
 use crate::members::{save_joining_person, sponsor_may_join_open};
@@ -262,48 +260,6 @@ pub async fn space_for_join(
     let name = caller.agent.as_ref().map_or(name, |agent| &agent.name);
     sponsor_standing(transaction, caller, &found, existing.as_ref(), name).await?;
     Ok(found.id.to_string())
-}
-
-/// Checks whether a space named by a hand-off link is still active with the same join code.
-pub async fn check_hand_off_space(
-    transaction: &DatabaseTransaction,
-    caller: &Caller,
-    space_id: Uuid,
-    join_code: Option<&str>,
-) -> Result<(), AgentMembershipError> {
-    let space = SpaceRepository::builder()
-        .connection(transaction)
-        .build()
-        .live_by_id(&space_id.to_string())
-        .await?
-        .filter(|space| space.tenant_id.to_string() == caller.tenant_id)
-        .ok_or(AgentMembershipError::NotFound)?;
-    let is_private = stored_visibility(space.visibility.as_deref())
-        .map_err(SpaceAccessError::from)?
-        == Some(SpaceVisibility::Private);
-    if is_private || space.state == "archived" {
-        let id = space.id.to_string();
-        let membership = MemberRepository::builder()
-            .connection(transaction)
-            .build()
-            .any_by_space_and_account(&id, caller.person_id())
-            .await?;
-        let member = membership
-            .as_ref()
-            .is_some_and(|row| row.removed_at.is_none());
-        if !member
-            && !sponsor_may_join_open(transaction, caller, &space, membership.as_ref()).await?
-        {
-            return Err(AgentMembershipError::NotFound);
-        }
-    }
-    if space.state == "archived" {
-        return Err(SpaceAccessError::Archived { space: space.name }.into());
-    }
-    if join_code.is_some_and(|code| space.join_code != code) {
-        return Err(AgentMembershipError::InvalidCode);
-    }
-    Ok(())
 }
 
 /// Checks the original code and authorized target after taking the tenant lock.

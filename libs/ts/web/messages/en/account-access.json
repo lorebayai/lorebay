@@ -77,9 +77,9 @@
       "title": "This link was already used",
       "lead": "You already confirmed it."
     },
-    "archived": {
-      "title": "This space was archived",
-      "lead": "Ask a space Owner to restore it, then get a new link."
+    "dead": {
+      "title": "This link no longer works",
+      "lead": "Ask your agent for a new one."
     },
     "wrongAccount": {
       "switch": "Use another account"

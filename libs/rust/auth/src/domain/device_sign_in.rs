@@ -684,10 +684,8 @@ pub(crate) async fn cancel_device_code(
     match lock_device_request(state, &transaction, &hash).await {
         Ok(row)
             if row.fresh_challenge.is_none()
-                && matches!(
-                    DeviceStatus::try_from(row.status.as_str())?,
-                    DeviceStatus::Pending | DeviceStatus::Approved
-                ) =>
+                && (row.status == DeviceStatus::Pending.as_str()
+                    || row.status == DeviceStatus::Approved.as_str()) =>
         {
             let mut model: ActiveModel = row.into();
             model.status = Set(DeviceStatus::Declined.as_str().to_owned());
@@ -700,9 +698,7 @@ pub(crate) async fn cancel_device_code(
                 .await?;
             state.database.commit_write(transaction).await?;
         }
-        Ok(_) | Err(DeviceError::InvalidGrant) => {
-            let _ = transaction.rollback().await;
-        }
+        Ok(_) | Err(DeviceError::InvalidGrant) => drop(transaction.rollback().await),
         Err(error) => return Err(error),
     }
     Ok(())

@@ -16,9 +16,10 @@ export const consentRefusalKeys = {
 
 export function consentStopState(
   code?: string,
-): "used" | "archived" | "lapsed" | undefined {
+  submitted?: boolean,
+): "used" | "dead" | "lapsed" | undefined {
   if (code === "sign_in.already_used") return "used";
-  if (code === "space.archived") return "archived";
-  if (code === "not_found.generic" || code === "space.join_code_invalid")
-    return "lapsed";
+  if (code?.startsWith("space.") || (submitted && code === "not_found.generic"))
+    return "dead";
+  if (code === "not_found.generic") return "lapsed";
 }
