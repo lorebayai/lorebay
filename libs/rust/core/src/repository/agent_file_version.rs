@@ -1,12 +1,13 @@
 use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, FixedOffset};
+use futures_util::TryStreamExt;
 use lorebay_storage::{Scope, ScopeKind, scope_has_tombstone};
 use sea_orm::sea_query::{Expr, ExprTrait, Func, IntoCondition, JoinType, LockBehavior, LockType};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
     FromQueryResult, IntoActiveModel, QueryFilter, QueryOrder, QuerySelect, QueryTrait,
-    RelationTrait, Select,
+    RelationTrait, Select, StreamTrait,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -112,36 +113,40 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
         query.one(self.connection).await
     }
 
-    pub(crate) async fn search_renditions(
+    pub(crate) async fn visit_search_renditions(
         &self,
         (tenant, space): (Uuid, Uuid),
         ids: &[Uuid],
-    ) -> Result<Vec<SearchRendition>, DbErr> {
-        let mut rows = Vec::new();
+        mut visit: impl FnMut(SearchRendition),
+    ) -> Result<(), DbErr>
+    where
+        C: StreamTrait + Send,
+    {
         for ids in unique_uuids(ids).chunks(RESULT_BATCH) {
-            rows.extend(
-                Entity::find()
-                    .select_only()
-                    .columns([
-                        Column::Id,
-                        Column::FileId,
-                        Column::VersionNumber,
-                        Column::CompletedAt,
-                        Column::Text,
-                    ])
-                    .join(JoinType::InnerJoin, Relation::SpaceAgentFile1.def())
-                    .filter(Column::TenantId.eq(tenant))
-                    .filter(Column::SpaceId.eq(space))
-                    .filter(Column::FileId.is_in(ids.iter().copied()))
-                    .filter(Column::Text.is_not_null())
-                    .filter(live_version_condition())
-                    .filter(listed_file_condition())
-                    .into_tuple::<SearchRendition>()
-                    .all(self.connection)
-                    .await?,
-            );
+            let mut rows = Entity::find()
+                .select_only()
+                .columns([
+                    Column::Id,
+                    Column::FileId,
+                    Column::VersionNumber,
+                    Column::CompletedAt,
+                    Column::Text,
+                ])
+                .join(JoinType::InnerJoin, Relation::SpaceAgentFile1.def())
+                .filter(Column::TenantId.eq(tenant))
+                .filter(Column::SpaceId.eq(space))
+                .filter(Column::FileId.is_in(ids.iter().copied()))
+                .filter(Column::Text.is_not_null())
+                .filter(live_version_condition())
+                .filter(listed_file_condition())
+                .into_tuple::<SearchRendition>()
+                .stream(self.connection)
+                .await?;
+            while let Some(row) = rows.try_next().await? {
+                visit(row);
+            }
         }
-        Ok(rows)
+        Ok(())
     }
 
     /// Up to `limit` versions of named files outside erased scopes, newest completed first,

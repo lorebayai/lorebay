@@ -291,14 +291,6 @@ fn search_continuation(
         output::shell_word(&format!("{namespace}/{space_id}")),
         output::shell_word(&options.sort)
     );
-    if options.task.is_some() {
-        let task = required_text(&group["task"], "task_id")?;
-        command.push_str(&format!(" --task {}", output::shell_word(task)));
-    }
-    if options.name.is_some() {
-        let file = required_text(file, "id")?;
-        command.push_str(&format!(" --name {}", output::shell_word(file)));
-    }
     if let Some(limit) = options.limit {
         command.push_str(&format!(" --limit {limit}"));
     }

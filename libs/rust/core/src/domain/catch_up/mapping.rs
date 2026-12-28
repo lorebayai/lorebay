@@ -28,6 +28,7 @@ const IGNORED: &[&str] = &[
     "file.removed",
     "file.restored",
     "file.store_ended",
+    "file.text_added",
     "file.uploaded",
     "file.version_deleted",
     "file_version.preview_changed",

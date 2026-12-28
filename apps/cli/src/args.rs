@@ -180,7 +180,8 @@ pub(crate) enum AgentFileCommand {
     },
 }
 
-#[derive(Args, Clone, Debug)]
+#[derive(Args, Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(crate) struct FileSearchOptions {
     #[arg(long, help = "Search one task, by key or ID")]
     pub task: Option<String>,

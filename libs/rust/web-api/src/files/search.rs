@@ -5,19 +5,22 @@ use lorebay_core::{
 };
 use lorebay_messages::{Value, message};
 use serde::Serialize;
+use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 
 use super::records::{FileFilters, FileTaskResponse, SpaceFileResponse};
 use crate::{messages, problems::ApiProblem};
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(crate) struct FileSearchResponse {
     items: Vec<FileHitGroupResponse>,
     matches: Vec<FileMatchCount>,
     next_cursor: Option<String>,
 }
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 struct FileHitGroupResponse {
     task: FileTaskResponse,
     files: Vec<FileHitResponse>,
@@ -39,7 +42,8 @@ impl TryFrom<FileHitGroup> for FileHitGroupResponse {
     }
 }
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 struct FileHitResponse {
     #[serde(flatten)]
     file: SpaceFileResponse,

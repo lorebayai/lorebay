@@ -6,6 +6,7 @@ use sea_orm::DatabaseTransaction;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use tokio::{task::spawn_blocking, time::timeout};
+use typed_builder::TypedBuilder;
 use url::Url;
 use utoipa::ToSchema;
 use uuid::Uuid;
@@ -23,11 +24,12 @@ use super::space_access::{READ_ROLES, check_space};
 use super::space_files::{FileVisibility, file_summary};
 use super::stored::wire_time;
 use super::task_marks::{add_agent_marks, file_slot};
+use super::turned_down::TurnedDown;
 use crate::entity::{space_agent_file, space_task};
 use crate::operation::OperationAccess;
 use crate::repository::{
-    AgentFileRepository, AgentFileVersionRepository, GoalRepository, TaskRepository,
-    file_text::FileTextRepository,
+    AgentFileRepository, AgentFileVersionRepository, GoalRepository, RESULT_BATCH, TaskRepository,
+    file_text::FileTextRepository, unique_uuids,
 };
 use crate::search_text::{fold, fold_letters, folded_words};
 use crate::{
@@ -44,7 +46,8 @@ pub enum FileSearchSort {
     Newest,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub struct FileSearchQuery {
     pub q: String,
     pub filters: SpaceFileFilters,
@@ -66,7 +69,8 @@ pub enum FileMatchPlace {
     Text,
 }
 
-#[derive(Clone, Debug, Serialize, ToSchema)]
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub struct FileMatch {
     pub place: FileMatchPlace,
     pub version: Option<u64>,
@@ -75,26 +79,30 @@ pub struct FileMatch {
     pub searched_bytes: Option<u64>,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub struct FileHit {
     pub file: SpaceFileSummary,
     pub found: FileMatch,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub struct FileHitGroup {
     pub task: FileTaskIdentity,
     pub files: Vec<FileHit>,
 }
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub struct FileMatchCount {
     pub task_id: String,
     pub key: String,
     pub count: usize,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub struct FileSearchPage {
     pub items: Vec<FileHitGroup>,
     pub matches: Vec<FileMatchCount>,
@@ -143,29 +151,37 @@ pub async fn search_space_files(
         .await
         .map_err(|_| SearchError::Busy)?
         .map_err(anyhow::Error::from)?;
-    let (scope, candidates, binding) = state
+    state
         .run_read(
             caller,
             "search_files",
             CallTarget::Space(space),
-            async |handle| read_candidates(state, handle, caller, space, (&query, &words)).await,
+            async move |handle| {
+                let (scope, candidates, binding) =
+                    read_candidates(state, handle, caller, space, (&query, &words)).await?;
+                let sort = query.sort;
+                let characters = state.settings().core.knowledge_snippet_characters.get();
+                let (slot, words, ranked) = spawn_blocking(move || {
+                    // A cancelled request still counts against the limit until ranking ends.
+                    let page = rank_page(candidates, &words, &binding, options, (sort, characters));
+                    (slot, words, page)
+                })
+                .await
+                .map_err(anyhow::Error::from)?;
+                let (mut page, texts) = ranked?;
+                fill_snippets(
+                    state,
+                    handle.transaction(),
+                    scope,
+                    (&words, &texts),
+                    &mut page,
+                )
+                .await?;
+                drop(slot);
+                Ok(page)
+            },
         )
-        .await?;
-    let sort = query.sort;
-    let snippet_size = state.settings().core.knowledge_snippet_characters.get();
-    let (slot, words, mut page, texts) = spawn_blocking(move || {
-        // A cancelled request must still count against the limit until its comparison ends.
-        let page = rank_page(candidates, &words, &binding, options, (sort, snippet_size));
-        (slot, words, page)
-    })
-    .await
-    .map(|(slot, words, ranked)| ranked.map(|(page, texts)| (slot, words, page, texts)))
-    .map_err(anyhow::Error::from)??;
-    if !texts.is_empty() {
-        fill_snippets(state, caller, scope, (&words, &texts), &mut page).await?;
-    }
-    drop(slot);
-    Ok(page)
+        .await
 }
 
 struct Words {
@@ -203,12 +219,13 @@ impl Words {
 
 struct Candidate {
     group: Uuid,
+    number: i64,
     task: FileTaskIdentity,
     file: SpaceFileSummary,
     fields: Vec<(FileMatchPlace, String)>,
     goal_key: Option<String>,
     latest: Option<Uuid>,
-    text: Vec<ContentMatch>,
+    text: Option<ContentMatch>,
 }
 
 struct ContentMatch {
@@ -300,12 +317,14 @@ async fn candidate_details(
     let mut contents = file_contents(state, handle, scope, &ids, words).await?;
     let names = agent_names_for_caller(tx, &[scope.1], caller).await?;
     let people = file_person_names(tx, &caller.tenant_id, &files, versions.rows()).await?;
+    let turned_down = TurnedDown::load(tx, &files).await?;
     let mut candidates = Vec::with_capacity(files.len());
     for file in files {
         let Some(owner) = file.task_id.and_then(|task| owners.get(&task)) else {
             continue;
         };
         let id = file.id;
+        let number = file.number;
         let mut summary = file_summary(
             file,
             versions.version(id),
@@ -314,17 +333,19 @@ async fn candidate_details(
             state.settings(),
         )?;
         summary.space = Some(identity.clone());
+        turned_down.mark(id, &mut summary.file);
         let task = FileTaskIdentity::from_model(owner.0.clone(), state.settings());
         let fields = name_fields(&summary, &task, owner.1.as_ref());
         let goal_key = owner.1.as_ref().map(|(key, _)| key.clone());
         candidates.push(Candidate {
             group: owner.0.id,
+            number,
             task,
             file: summary,
             fields,
             goal_key,
             latest: versions.version(id).map(|row| row.id),
-            text: contents.remove(&id).unwrap_or_default(),
+            text: contents.remove(&id),
         });
     }
     let slots = candidates
@@ -417,14 +438,14 @@ async fn search_owners(
         .iter()
         .filter_map(|task| task.goal_id)
         .collect::<Vec<_>>();
-    let goals = GoalRepository::builder()
-        .connection(tx)
-        .build()
-        .by_ids(&goals)
-        .await?;
+    let goal_repo = GoalRepository::builder().connection(tx).build();
+    let mut goal_rows = Vec::new();
+    for ids in unique_uuids(&goals).chunks(RESULT_BATCH) {
+        goal_rows.extend(goal_repo.by_ids(ids).await?);
+    }
     let allowed =
-        readable_live_goals(state.caller_policy(), tx, Some(caller), goals.iter()).await?;
-    let goals = goals
+        readable_live_goals(state.caller_policy(), tx, Some(caller), goal_rows.iter()).await?;
+    let goals = goal_rows
         .into_iter()
         .filter(|row| allowed.contains(&row.id))
         .map(|row| (row.id, (format_key(KeyKind::Goal, row.number), row.title)))
@@ -444,37 +465,54 @@ async fn file_contents(
     scope: Scope,
     ids: &[Uuid],
     words: &Words,
-) -> Result<HashMap<Uuid, Vec<ContentMatch>>, AgentFileError> {
+) -> Result<HashMap<Uuid, ContentMatch>, AgentFileError> {
     let tx = handle.transaction();
     let limit = i64::try_from(file_text_limit(state)).map_err(anyhow::Error::from)?;
-    let mut found = HashMap::<Uuid, Vec<_>>::new();
+    let mut found = HashMap::new();
     let matches = FileTextRepository(tx)
         .matching(scope, ids, &words.text, limit)
         .await?;
     for (version_id, file, version, at, cut) in matches {
-        found.entry(file).or_default().push(ContentMatch {
-            version_id,
-            version,
-            at: wire_time(at),
-            searched_bytes: cut.and_then(|bytes| u64::try_from(bytes).ok()),
-            rendition: None,
-        });
+        retain_content(
+            &mut found,
+            file,
+            ContentMatch {
+                version_id,
+                version,
+                at: wire_time(at),
+                searched_bytes: cut.and_then(|bytes| u64::try_from(bytes).ok()),
+                rendition: None,
+            },
+        );
     }
-    let renditions = AgentFileVersionRepository::builder()
+    let characters = state.settings().core.knowledge_snippet_characters.get();
+    AgentFileVersionRepository::builder()
         .connection(tx)
         .build()
-        .search_renditions(scope, ids)
+        .visit_search_renditions(scope, ids, |(version_id, file, version, at, rendition)| {
+            if found.get(&file).is_none_or(|old| old.version < version)
+                && contains_words(&rendition, &words.text)
+            {
+                found.insert(
+                    file,
+                    ContentMatch {
+                        version_id,
+                        version,
+                        at: wire_time(at),
+                        searched_bytes: None,
+                        rendition: Some(file_snippet(&rendition, &words.text[0], characters)),
+                    },
+                );
+            }
+        })
         .await?;
-    for (version_id, file, version, at, rendition) in renditions {
-        found.entry(file).or_default().push(ContentMatch {
-            version_id,
-            version,
-            at: wire_time(at),
-            searched_bytes: None,
-            rendition: Some(rendition),
-        });
-    }
     Ok(found)
+}
+
+fn retain_content(found: &mut HashMap<Uuid, ContentMatch>, file: Uuid, hit: ContentMatch) {
+    if found.get(&file).is_none_or(|old| old.version < hit.version) {
+        found.insert(file, hit);
+    }
 }
 
 fn name_fields(
@@ -520,6 +558,7 @@ struct Rank(u8, usize, Reverse<usize>, Reverse<i64>, Uuid);
 struct RankedHit {
     priority: u8,
     mistakes: usize,
+    number: i64,
     at: i64,
     hit: FileHit,
     text: Option<(Uuid, bool)>,
@@ -563,7 +602,7 @@ fn score(
                 file.agent_name.clone(),
             )
         } else {
-            return score_content(candidate, &words.text, characters);
+            return score_content(candidate);
         };
     let found = FileMatch {
         place,
@@ -575,6 +614,7 @@ fn score(
     Some(RankedHit {
         priority,
         mistakes,
+        number: candidate.number,
         at: file.completed_at,
         hit: FileHit {
             file: candidate.file,
@@ -584,27 +624,14 @@ fn score(
     })
 }
 
-fn score_content(candidate: Candidate, words: &[String], characters: usize) -> Option<RankedHit> {
-    let content = candidate
-        .text
-        .into_iter()
-        .filter(|content| {
-            content
-                .rendition
-                .as_ref()
-                .is_none_or(|value| contains_words(value, words))
-        })
-        .max_by_key(|content| (content.version, content.rendition.is_none()))?;
+fn score_content(candidate: Candidate) -> Option<RankedHit> {
+    let content = candidate.text?;
     let text = Some((content.version_id, content.rendition.is_none()));
-    let (place, snippet) =
-        content
-            .rendition
-            .map_or((FileMatchPlace::Text, String::new()), |value| {
-                (
-                    FileMatchPlace::Rendition,
-                    file_snippet(&value, &words[0], characters),
-                )
-            });
+    let (place, snippet) = content
+        .rendition
+        .map_or((FileMatchPlace::Text, String::new()), |snippet| {
+            (FileMatchPlace::Rendition, snippet)
+        });
     let found = FileMatch {
         place,
         snippet,
@@ -615,6 +642,7 @@ fn score_content(candidate: Candidate, words: &[String], characters: usize) -> O
     Some(RankedHit {
         priority: 3,
         mistakes: 0,
+        number: candidate.number,
         at: content.at,
         hit: FileHit {
             file: candidate.file,
@@ -636,7 +664,7 @@ fn name_match(
 ) -> Option<(u8, usize, FileMatchPlace, String)> {
     if let Some((kind, number)) = words.key {
         let key = format_key(kind, number);
-        return match kind {
+        let exact = match kind {
             KeyKind::File if key == candidate.file.file.key => {
                 Some((0, 0, FileMatchPlace::Key, key))
             }
@@ -646,13 +674,19 @@ fn name_match(
             }
             _ => None,
         };
+        if exact.is_some() {
+            return exact;
+        }
     }
     if words.names.is_empty() {
         return None;
     }
-    let fields = &candidate.fields;
-    let single = fields
+    let fields = candidate
+        .fields
         .iter()
+        .filter(|(place, _)| words.key.is_none() || !matches!(place, FileMatchPlace::Key));
+    let single = fields
+        .clone()
         .filter_map(|(place, value)| {
             typed
                 .mistakes(&fold(value))
@@ -662,9 +696,6 @@ fn name_match(
     if let Some((mistakes, place, value)) = single {
         return Some((1, mistakes, place, value.clone()));
     }
-    let fields = fields
-        .iter()
-        .filter(|(place, _)| !matches!(place, FileMatchPlace::Key));
     let combined = fields
         .map(|(_, text)| text.as_str())
         .collect::<Vec<_>>()
@@ -791,12 +822,12 @@ fn after_rank(
     Ok(Some(rank))
 }
 
-fn file_order(hit: &RankedHit, sort: FileSearchSort) -> (u8, usize, Reverse<i64>, &str) {
-    let (priority, mistakes) = match sort {
-        FileSearchSort::Best => (hit.priority, hit.mistakes),
-        FileSearchSort::Newest => (0, 0),
+fn file_order(hit: &RankedHit, sort: FileSearchSort) -> (u8, usize, Reverse<i64>, i64, &str) {
+    let (priority, mistakes, time, number) = match sort {
+        FileSearchSort::Best => (hit.priority, hit.mistakes, Reverse(0), hit.number),
+        FileSearchSort::Newest => (0, 0, Reverse(hit.at), 0),
     };
-    (priority, mistakes, Reverse(hit.at), &hit.hit.file.file.id)
+    (priority, mistakes, time, number, &hit.hit.file.file.id)
 }
 
 fn group_rank(group: Uuid, hits: &[RankedHit], sort: FileSearchSort) -> Rank {
@@ -815,12 +846,11 @@ fn group_rank(group: Uuid, hits: &[RankedHit], sort: FileSearchSort) -> Rank {
 
 async fn fill_snippets(
     state: &LibraryState,
-    caller: &Caller,
+    tx: &DatabaseTransaction,
     scope: Scope,
     (words, texts): (&Words, &PageTexts),
     page: &mut FileSearchPage,
 ) -> Result<(), AgentFileError> {
-    let space = scope.1.to_string();
     let ids = texts
         .iter()
         .filter_map(|(_, (id, snippet))| snippet.then_some(*id))
@@ -828,24 +858,13 @@ async fn fill_snippets(
     let versions = texts.iter().map(|(_, (id, _))| *id).collect::<Vec<_>>();
     let limit = i64::try_from(file_text_limit(state)).map_err(anyhow::Error::from)?;
     let characters = state.settings().core.knowledge_snippet_characters.get();
-    let (snippets, limits) = state
-        .run_read(
-            caller,
-            "search_files",
-            CallTarget::Space(&space),
-            async |handle| {
-                check_space(OperationAccess::Read(handle), caller, &space, READ_ROLES).await?;
-                let repo = FileTextRepository(handle.transaction());
-                Ok::<_, AgentFileError>((
-                    repo.snippets(scope, &ids, limit, |text| {
-                        file_snippet(text, &words.text[0], characters)
-                    })
-                    .await?,
-                    repo.cut_limits(scope, &versions, limit).await?,
-                ))
-            },
-        )
+    let repo = FileTextRepository(tx);
+    let snippets = repo
+        .snippets(scope, &ids, limit, |text| {
+            file_snippet(text, &words.text[0], characters)
+        })
         .await?;
+    let limits = repo.cut_limits(scope, &versions, limit).await?;
     let versions: HashMap<_, _> = texts
         .iter()
         .map(|(file, (version, _))| (file.as_str(), version))
