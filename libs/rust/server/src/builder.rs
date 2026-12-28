@@ -662,12 +662,11 @@ impl ServerBuilder {
         self.load_discovery(&surfaces)?;
         let (state, database, hub_stop) = self.open_parts(options, root).await?;
         let ready = Arc::new(AtomicBool::new(false));
-        let http = self.http_settings()?;
         let routers = Routers::new(
             state,
             take(&mut self.routes),
             ready.clone(),
-            (&self.config.http, &http),
+            (&self.config.http, &self.http_settings()?),
             &self.config.roles,
         );
         Ok((routers, ready, database, hub_stop))
