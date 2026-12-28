@@ -1668,7 +1668,9 @@ fn mark_proposal(body: &mut Value) {
     }
     for check in body["checks"].as_array_mut().into_iter().flatten() {
         for key in ["wording", "evidence_needed"] {
-            mark_field(&mut check[key]);
+            if let Some(value) = check.get_mut(key) {
+                mark_field(value);
+            }
         }
     }
     for gate in body["gates"].as_array_mut().into_iter().flatten() {

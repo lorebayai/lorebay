@@ -2047,7 +2047,8 @@ async fn task_finish_ignores_null_spend_and_refuses_non_object_spend() {
 async fn goal_change_proposal_waits_for_request_approval() {
     let server = Server::signed_in().await;
     let space = create(&server, "Launch proposals").await;
-    assert_success(&set(&server, &space, &["--check", "The export opens"]).await);
+    let flags = ["--check", "Ready", "--evidence", "Report"];
+    assert_success(&set(&server, &space, &flags).await);
     let tokens = server.agent("Harbor").await;
     let agent_id = find_agent_id(&server, "Harbor").await;
     let env = agent_shell(
@@ -2066,6 +2067,10 @@ async fn goal_change_proposal_waits_for_request_approval() {
             "G-1",
             "--space",
             &space,
+            "--edit-check",
+            "C-1",
+            "--kind",
+            "pass_fail",
             "--outcome",
             "Ship a smaller release",
             "--inferred",
@@ -2086,6 +2091,10 @@ async fn goal_change_proposal_waits_for_request_approval() {
     assert_success(&approved);
     let saved = body(&approved);
     assert_eq!(saved["terms"]["version"], 2);
+    assert_eq!(
+        saved["terms"]["checks"][0]["evidence_needed"]["parts"][0]["quoted"],
+        "Report"
+    );
     assert_eq!(
         saved["terms"]["outcome"]["parts"][0]["inferred"],
         "Ship a smaller release"
