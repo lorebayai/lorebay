@@ -973,12 +973,15 @@ pub async fn org_member(
     (c, id)
 }
 
+type SponsoredKey = (uuid::Uuid, uuid::Uuid);
+type SponsoredEntry = (Option<uuid::Uuid>, SponsoredAgent);
+
 #[derive(Default)]
 pub struct TestCallerResolver {
     relays: Mutex<HashMap<String, lorebay_core::RelaySignIn>>,
     access: Mutex<HashMap<String, PersonalContextAccess>>,
     agents: Mutex<HashMap<uuid::Uuid, PersonalContextAgentWriter>>,
-    sponsored: Mutex<HashMap<(uuid::Uuid, uuid::Uuid), Vec<(Option<uuid::Uuid>, SponsoredAgent)>>>,
+    sponsored: Mutex<HashMap<SponsoredKey, Vec<SponsoredEntry>>>,
     pub deleting: Vec<uuid::Uuid>,
 }
 
