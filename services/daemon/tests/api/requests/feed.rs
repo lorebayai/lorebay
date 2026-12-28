@@ -1,6 +1,9 @@
 use std::time::Duration;
 
+use chrono::DateTime;
 use reqwest::{Method, Response, StatusCode};
+use sea_orm::ConnectionTrait;
+use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
 use serde_json::{Value, json};
 use tokio::time::{sleep, timeout};
 use uuid::Uuid;
@@ -12,7 +15,7 @@ use crate::helpers::{
 };
 use crate::idempotency;
 
-use crate::tasks::helpers::create;
+use crate::tasks::helpers::{create, setup};
 
 #[tokio::test]
 async fn seen_state_is_internal_and_browser_only() {
@@ -152,6 +155,92 @@ async fn wait_for_mcp_feed(
     })
     .await
     .expect("timed out waiting for list_feed projection")
+}
+
+#[tokio::test]
+async fn list_feed_returns_folded_goal_task_changes_oldest_first() {
+    let (server, owner, agent) = setup().await;
+    let goal = request(
+        &server,
+        &owner,
+        Method::POST,
+        &namespace_path("/spaces/team/goals"),
+        json!({"title":"Release", "outcome":"Ship the release",
+            "checks":[{"wording":"Published"}], "due":"2099-12-31"}),
+    )
+    .await;
+    assert_eq!(goal.status(), StatusCode::CREATED);
+    let goal: Value = goal.json().await.unwrap();
+    let task = call(
+        &server,
+        &agent,
+        "start_task",
+        json!({"goal_id":goal["id"], "space_id":goal["space"]["id"], "title":"Publish"}),
+    )
+    .await;
+    let task_id = &task["task_id"];
+    let period = json!({"period":"2020-01-01"});
+    wait_for_mcp_feed(&server, &agent, period.clone(), |feed| {
+        goal_changes(feed, &goal["id"]).any(|change| &change["about"]["id"] == task_id)
+    })
+    .await;
+    date_goal_task_start(&server, goal["id"].as_str().unwrap()).await;
+
+    let headline = "Release published";
+    call(
+        &server,
+        &agent,
+        "finish_task",
+        json!({"task_id":task_id, "state":"done", "result":{"headline":headline}}),
+    )
+    .await;
+    let feed = wait_for_mcp_feed(&server, &agent, period, |feed| {
+        goal_changes(feed, &goal["id"]).any(|change| {
+            change["what"]
+                .as_str()
+                .unwrap_or_default()
+                .contains(headline)
+        })
+    })
+    .await;
+    let task_changes: Vec<_> = goal_changes(&feed, &goal["id"])
+        .filter(|change| &change["about"]["id"] == task_id)
+        .collect();
+    assert_eq!(task_changes.len(), 2, "{feed}");
+    let first_at = task_changes[0]["at"].as_str().unwrap();
+    assert!(first_at.starts_with("2020-01-01"), "{feed}");
+    assert_eq!(task_changes[1]["about"]["kind"], "task");
+    server.stop().await;
+}
+
+fn goal_changes<'a>(feed: &'a Value, goal: &'a Value) -> impl Iterator<Item = &'a Value> {
+    feed["spaces"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|space| space["items"].as_array().into_iter().flatten())
+        .filter(move |item| &item["id"] == goal)
+        .flat_map(|item| item["changes"].as_array().into_iter().flatten())
+}
+
+async fn date_goal_task_start(server: &Server, goal_id: &str) {
+    let database = server.open_database().await;
+    let goal_id = Uuid::parse_str(goal_id).unwrap();
+    let time = DateTime::parse_from_rfc3339("2020-01-01T12:00:00Z").unwrap();
+    // The API sets event times itself, so seed a start time that cannot tie with delivery.
+    let result = database
+        .execute(
+            &Query::update()
+                .table(Alias::new("indexed_change"))
+                .value(Alias::new("event_time"), time)
+                .and_where(Expr::col(Alias::new("goal_id")).eq(goal_id))
+                .and_where(Expr::col(Alias::new("subkind")).eq("task_started"))
+                .to_owned(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(result.rows_affected(), 1);
+    database.close().await.unwrap();
 }
 
 async fn setup_shared_run(server: &Server, owner: &Value) -> (Value, Value) {

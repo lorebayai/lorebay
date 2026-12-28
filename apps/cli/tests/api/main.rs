@@ -5,6 +5,7 @@
 )]
 mod helpers;
 
+mod account;
 mod agents;
 mod audit;
 mod cli_sign_in;
