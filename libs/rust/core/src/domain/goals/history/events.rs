@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use chrono::{DateTime, FixedOffset};
 use lorebay_messages::{Value as MessageValue, message};
@@ -56,7 +56,7 @@ impl Records {
         let items = GoalPlanItemRepository::builder()
             .connection(tx)
             .build()
-            .history_through((goal.tenant_id, goal.id), through)
+            .for_plans(goal.tenant_id, &history_plan_ids(&plans, chapters))
             .await?;
         let findings = GoalFindingRepository::builder()
             .connection(tx)
@@ -386,6 +386,32 @@ impl Records {
         }
         totals.into_values().collect()
     }
+}
+
+fn history_plan_ids(plans: &[space_goal_plan::Model], chapters: &[Chapter]) -> Vec<Uuid> {
+    let mut numbers = HashSet::new();
+    for plan in plans
+        .iter()
+        .filter(|p| chapters.iter().any(|c| c.contains(p.created_at)))
+    {
+        numbers.extend([plan.number, plan.base]);
+    }
+    for chapter in chapters {
+        for at in [chapter.after, chapter.end] {
+            if let Some(plan) = plans
+                .iter()
+                .filter(|p| at.is_none_or(|at| p.created_at <= at))
+                .max_by_key(|p| p.number)
+            {
+                numbers.insert(plan.number);
+            }
+        }
+    }
+    plans
+        .iter()
+        .filter(|p| numbers.contains(&p.number))
+        .map(|p| p.id)
+        .collect()
 }
 
 fn event(
