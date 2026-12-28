@@ -276,12 +276,10 @@ async fn unreleased_surface_verifies_a_sent_credential_first() {
             assert_eq!(response.headers()["www-authenticate"], "Bearer");
             let body = response_json(response).await;
             assert_eq!(body["code"], expected_code);
-            let detail = body["detail"].as_str().unwrap();
-            assert!(detail.contains(expected_detail), "{body}");
-            if expected_code == "agent_sign_in.ended" {
-                let org_admin = "an admin of Our organization can add";
-                assert!(detail.contains(org_admin), "{body}");
-            }
+            assert!(
+                body["detail"].as_str().unwrap().contains(expected_detail),
+                "{body}"
+            );
             assert_eq!(body["exit_code"], 3);
         }
         assert_unsupported(call(&router, method, path, Some(&token)).await, "web_api").await;

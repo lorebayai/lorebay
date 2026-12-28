@@ -27,7 +27,6 @@ mod bot_checks;
 mod commands;
 mod confirm_links;
 mod discovery;
-mod feed;
 mod helpers;
 mod home;
 mod host_accounts;

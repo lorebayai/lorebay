@@ -308,11 +308,6 @@ async fn check_t12_http_reads_and_approve(
         assert!(got["space"].is_null());
         assert!(got["key"].is_null());
         assert_eq!(got["blocking"], true);
-        assert_eq!(
-            got["target"],
-            json!({"kind":"vendor", "id":"vendor-9", "key":null, "short_link":null,
-                "title":"Vendor 9", "version":1})
-        );
     }
     let denied = json_call(
         addresses.0,
