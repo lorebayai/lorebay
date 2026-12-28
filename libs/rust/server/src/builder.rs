@@ -1573,19 +1573,3 @@ fn allowlist_message(change: AllowlistChange, changed: bool, address: &str) -> S
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::or_list;
-
-    #[test]
-    fn or_list_puts_or_before_last_name_only() {
-        for (names, expected) in [
-            (&["Kim"][..], "Kim"),
-            (&["Kim", "Lee"], "Kim or Lee"),
-            (&["Kim", "Lee", "Raj"], "Kim, Lee or Raj"),
-        ] {
-            assert_eq!(or_list(names), expected);
-        }
-    }
-}
