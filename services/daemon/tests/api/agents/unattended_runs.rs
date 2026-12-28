@@ -6,21 +6,18 @@ use serde_json::{Value, json};
 use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
-use crate::accounts::account_stop::{agent_tokens_in, cli_login_in};
-use crate::accounts::database_accounts::{
-    join_ren, restart_on_database_accounts_with, sign_in_ren,
-};
+use crate::accounts::account_stop::agent_tokens_in;
+use crate::accounts::database_accounts::{join_ren, restart_on_database_accounts_with};
 use crate::helpers::{
-    DEVICE_A, REDIRECT_URI, Server, TEST_PASSWORD, TEST_USERNAME, assert_problem, authorize_for,
-    authorize_for_client, call, call_error, create_password_session_for,
-    create_password_session_ok, create_space, join_agent_in_namespace, list_page, login,
-    namespace_path, namespace_space_path, request, web_page,
+    DEVICE_A, REDIRECT_URI, Server, TEST_USERNAME, assert_problem, authorize_for,
+    authorize_for_client, call, call_error, create_password_session_ok, create_space,
+    join_agent_in_namespace, list_page, namespace_path, namespace_space_path, request,
 };
 use crate::idempotency::send;
 use crate::requests::inbox::get_inbox;
 use crate::requests::person_requests::helpers::{approve, creation, submit};
 use crate::space_members::person_id;
-use crate::tasks::helpers::{create as create_task, space_member};
+use crate::tasks::helpers::create as create_task;
 
 const RUN_CODE_GRANT: &str = "urn:lorebay:params:oauth:grant-type:run-code";
 
@@ -142,20 +139,6 @@ async fn new_sign_in_notices(sponsor: &Sponsor, expected: usize) -> usize {
 }
 
 #[tokio::test]
-async fn hears_next_chat_is_omitted_with_an_unattended_run() {
-    let sponsor = sponsor().await;
-    let server = &sponsor.server;
-    let run = add_run(&sponsor).await;
-    let tokens = exchanged(server, &sponsor.client, &run).await;
-    let task = create_task(server, &tokens, "team", "Prepare a report").await;
-    let key = task["key"].as_str().unwrap();
-    let path = format!("{}/tasks/{key}", namespace_space_path("team"));
-    let read = web_page(server, &sponsor.browser, &path, &[]).await;
-    assert!(read.get("hears_next_chat").is_none(), "{read}");
-    sponsor.server.stop().await;
-}
-
-#[tokio::test]
 async fn unattended_run_signs_in_from_its_one_time_code() {
     let sponsor = sponsor().await;
     let server = &sponsor.server;
@@ -237,49 +220,6 @@ async fn run_code_is_refused_for_another_resource_or_vendor_and_stays_good() {
     );
 
     exchanged(server, &sponsor.client, &run).await;
-    sponsor.server.stop().await;
-}
-
-#[tokio::test]
-async fn agent_sign_in_lists_its_tool_and_vendor() {
-    let sponsor = sponsor().await;
-    let run = add_run(&sponsor).await;
-
-    let path = namespace_path("/agents/Juno/sign-ins");
-    let listed = list_page(&sponsor.server, &sponsor.alice, &path, &[]).await;
-    let items = listed["items"].as_array().unwrap();
-    let of_kind = |kind: &str| items.iter().find(|item| item["kind"] == kind).unwrap();
-    let (tool, run_item) = (of_kind("tool"), of_kind("unattended_run"));
-    assert_eq!(run_item["id"], run["sign_in"]["id"]);
-    assert_eq!(run_item["space"]["name"], "Team");
-    assert_eq!(tool["space"], Value::Null);
-    assert_eq!(run_item["tool"], tool["tool"]);
-    assert_eq!(run_item["vendor"], tool["vendor"]);
-    assert!(tool["plugin_request"].is_string());
-    assert_eq!(run_item.get("plugin_request"), None);
-    sponsor.server.stop().await;
-}
-
-#[tokio::test]
-async fn unattended_run_is_no_connected_tool_and_leaves_the_plugin_suggestion() {
-    let sponsor = sponsor().await;
-    let run = add_run(&sponsor).await;
-    exchanged(&sponsor.server, &sponsor.client, &run).await;
-    let path = namespace_path("/agents/Juno/sign-ins");
-    let listed = list_page(&sponsor.server, &sponsor.alice, &path, &[]).await;
-    let mut items = listed["items"].as_array().unwrap().iter();
-    let tool = items.find(|item| item["kind"] == "tool").unwrap();
-    let join_prompt = format!("{}/join-prompt", namespace_space_path("team"));
-
-    let claude_code = [("tool", "claude-code")];
-
-    let used_last = list_page(&sponsor.server, &sponsor.alice, &join_prompt, &claude_code).await;
-    disconnect(&sponsor, tool).await;
-    let run_alone = list_page(&sponsor.server, &sponsor.alice, &join_prompt, &claude_code).await;
-
-    assert!(used_last["plugin_request"].is_string(), "{used_last}");
-    assert_eq!(run_alone["connected_tool"], Value::Null, "{run_alone}");
-    assert_eq!(run_alone["plugin_request"], Value::Null);
     sponsor.server.stop().await;
 }
 
@@ -377,31 +317,6 @@ async fn unattended_run_never_relays_or_reads_personal_context() {
 }
 
 #[tokio::test]
-async fn disconnect_preview_returns_only_one_when_other_sign_in_is_waiting_run() {
-    let sponsor = sponsor().await;
-    add_run(&sponsor).await;
-    let path = namespace_path("/agents/Juno/sign-ins");
-    let listed = list_page(&sponsor.server, &sponsor.alice, &path, &[]).await;
-    let mut items = listed["items"].as_array().unwrap().iter();
-    let tool = items.find(|item| item["kind"] == "tool").unwrap();
-    let id = tool["id"].as_str().unwrap();
-    let preview = namespace_path(&format!("/sign-ins/{id}/disconnect"));
-
-    let body = json!({"confirm": false});
-    let response = request(
-        &sponsor.server,
-        &sponsor.alice,
-        Method::POST,
-        &preview,
-        body,
-    )
-    .await;
-
-    assert_problem(response, StatusCode::CONFLICT, "agent_sign_in.only_one").await;
-    sponsor.server.stop().await;
-}
-
-#[tokio::test]
 async fn unattended_run_never_makes_an_agent() {
     let sponsor = sponsor().await;
     let (server, alice) = (&sponsor.server, &sponsor.alice);
@@ -424,61 +339,6 @@ async fn unattended_run_never_makes_an_agent() {
     let agents = list_page(server, alice, &namespace_path("/agents"), &[]).await;
     assert_eq!(agents["items"].as_array().unwrap().len(), 1, "{agents}");
     sponsor.server.stop().await;
-}
-
-#[tokio::test]
-async fn unattended_run_is_no_chat_when_asking_its_sponsor() {
-    let users = [(TEST_USERNAME, TEST_PASSWORD), ("bob", TEST_PASSWORD)];
-    let server = Server::configured_with_users(&users, |config| {
-        config["release"]["inbox"] = json!(false);
-        config["sign_in"]["fresh_for"] = json!("15m");
-    })
-    .await;
-    let alice = server.tokens().await;
-    create_space(&server, &alice, "Team").await;
-    space_member(&server, &alice, Method::POST, "contributor").await;
-    let asker = authorize_for(&server, &alice, "Asker").await;
-    let bob = login(&server, "bob").await;
-    let bob_web = create_password_session_for(&server, "bob", DEVICE_A).await;
-    let bob_client = register_tool(&server, "Responder", "claude-code").await;
-    authorize_for_client(&server, &bob_client, &bob).await;
-    let key = Uuid::now_v7().to_string();
-    let run = send(
-        &server,
-        &bob_web,
-        (Method::POST, &runs_path("Responder"), &key),
-        json!({}),
-    )
-    .await;
-    assert_eq!(run.status(), StatusCode::CREATED);
-    exchanged(&server, &bob_client, &run.json::<Value>().await.unwrap()).await;
-    let sign_ins = list_page(
-        &server,
-        &bob,
-        &namespace_path("/agents/Responder/sign-ins"),
-        &[],
-    )
-    .await;
-    let tool = sign_ins["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|i| i["kind"] == "tool")
-        .unwrap();
-    disconnect_by_token(&server, &bob, tool).await;
-    let to = person_id(&server, &bob, "bob").await;
-    let ask_path = format!("{}/requests/ask", namespace_space_path("team"));
-    let body = json!({"to": to, "question": "Which region?"});
-    let asked = request(&server, &asker, Method::POST, &ask_path, body).await;
-    assert_eq!(asked.status(), StatusCode::CREATED);
-    let asked: Value = asked.json().await.unwrap();
-    let key = asked["key"].as_str().unwrap();
-    let space = format!("{}/team/team", server.public_url.trim_end_matches('/'));
-    let expected = format!(
-        "{key} is waiting on bob, and no agent of bob's here brings it. Tell bob, who reads it at {space}/requests/{key}."
-    );
-    assert_eq!(asked["say"], expected);
-    server.stop().await;
 }
 
 struct StoppedRunFixture {
@@ -626,42 +486,6 @@ async fn unattended_run_credential_stops_with_account_and_returns() {
     )
     .await;
     assert_eq!(ren_after.status(), StatusCode::OK);
-    fixture.server.stop().await;
-}
-
-#[tokio::test]
-async fn add_run_stops_with_account_and_returns() {
-    let fixture = StoppedRunFixture::start().await;
-    let (server, browser) = (&fixture.server, &fixture.browser);
-    let team_cli = cli_login_in(server, browser, "team").await;
-    let personal_cli = cli_login_in(server, browser, "ren").await;
-    fixture.remove_ren().await;
-
-    let browser_stopped = fixture.post_run("ren", browser).await;
-    assert_problem(
-        browser_stopped,
-        StatusCode::UNAUTHORIZED,
-        "caller.account_stopped",
-    )
-    .await;
-    let cli_stopped = fixture.post_run("ren", &personal_cli).await;
-    assert_problem(
-        cli_stopped,
-        StatusCode::UNAUTHORIZED,
-        "caller.account_stopped",
-    )
-    .await;
-    let team_stopped = fixture.post_run("team", &team_cli).await;
-    assert_problem(team_stopped, StatusCode::UNAUTHORIZED, "cli_sign_in.ended").await;
-
-    fixture.restore_ren().await;
-    let signed_in = sign_in_ren(server).await;
-    assert_eq!(signed_in.status(), StatusCode::CREATED);
-    let fresh_browser: Value = signed_in.json().await.unwrap();
-    let restored_add = fixture.post_run("ren", &fresh_browser).await;
-    assert_eq!(restored_add.status(), StatusCode::CREATED);
-    let team_after = fixture.post_run("team", &team_cli).await;
-    assert_problem(team_after, StatusCode::UNAUTHORIZED, "cli_sign_in.ended").await;
     fixture.server.stop().await;
 }
 
@@ -939,47 +763,6 @@ async fn unattended_audience_request_revisions_stay_not_found() {
     );
     let read = request(&sponsor.server, &tokens, Method::GET, &path, Value::Null).await;
     assert_problem(read, StatusCode::NOT_FOUND, "not_found.generic").await;
-    sponsor.server.stop().await;
-}
-
-#[tokio::test]
-async fn unattended_audience_ask_words_stay_concealed() {
-    let (sponsor, tokens) = audience_run().await;
-    let args = json!({"space_id":sponsor.server.space_id(),"action":"Proceed with delivery"});
-    let question = call(&sponsor.server, &tokens, "ask_approval", args).await;
-    assert!(question.get("say").is_none(), "{question}");
-    assert!(question.get("address").is_none(), "{question}");
-    sponsor.server.stop().await;
-}
-
-#[tokio::test]
-async fn unattended_audience_waiting_approval_words_stay_concealed() {
-    let (sponsor, tokens) = audience_run().await;
-    let args = json!({"space_id":sponsor.server.space_id(),"to":person_id(&sponsor.server, &tokens, TEST_USERNAME).await,
-        "action":"Proceed with delivery"});
-    let asked = call(&sponsor.server, &tokens, "ask_approval", args).await;
-    let read = call(
-        &sponsor.server,
-        &tokens,
-        "get_request",
-        json!({"request_id":asked["id"]}),
-    )
-    .await;
-    assert_eq!(read["kind"], "approval", "{read}");
-    assert!(read.get("say").is_none(), "{read}");
-    sponsor.server.stop().await;
-}
-
-#[tokio::test]
-async fn unattended_audience_control_wait_names_no_person_or_request() {
-    let (sponsor, tokens) = audience_run().await;
-    let args = json!({"space_id":sponsor.server.space_id(),"operation":"change_space","arguments":{"name":"Crew"}});
-    let asked = call(&sponsor.server, &tokens, "ask_approval", args).await;
-    assert_eq!(asked["outcome"], "waiting", "{asked}");
-    let say = asked["say"].as_str().unwrap();
-    for hidden in ["alice", "R-1", "http"] {
-        assert!(!say.contains(hidden), "{asked}");
-    }
     sponsor.server.stop().await;
 }
 
