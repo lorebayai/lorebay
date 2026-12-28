@@ -201,6 +201,7 @@
     "askForApproval": "Ask for approval",
     "publish": "Publish",
     "restoreTitle": "Restore this version?",
+    "publishing": "Publishing…",
     "restorePathTaken": "This folder already has an entry with this title. Choose another title.",
     "restoreAskDescription": "An owner or admin of <value>{space}</value> gets the restore in their Inbox. Readers keep the current version until it’s approved.",
     "restoreDescription": "This makes a new current version. The versions that followed it stay in History.",
