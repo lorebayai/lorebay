@@ -1051,7 +1051,8 @@ impl Records {
                     .get(&row.record_id)
                     .is_some_and(|r| r.kind == "knowledge"));
         let actor = self.actor(row, approval);
-        let relay = row.actor_agent_id
+        let relay = row
+            .actor_agent_id
             .filter(|_| approval && actor.is_some())
             .and_then(|id| self.agent_name(row.tenant_id, row.space_id, id));
         let text = match relay {
@@ -1060,7 +1061,8 @@ impl Records {
                 "core-feed-approval-relay",
                 approval = MessageValue::Text(text),
                 agent = MessageValue::Text(name)
-            ).english(),
+            )
+            .english(),
             None => text,
         };
         (actor, text)

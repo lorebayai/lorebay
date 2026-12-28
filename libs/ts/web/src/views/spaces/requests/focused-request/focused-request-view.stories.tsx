@@ -343,7 +343,7 @@ export const TakenBackPage: Story = {
       takenBackDecisions: [
         {
           id: focusedStandaloneQuestion.id,
-          words: `${focusedResolvedOutcome.answer ?? ""} · Taken back by ${focusedHarbor.sponsor} (Not me)`,
+          words: `${focusedResolvedOutcome.answer} · Taken back by ${focusedHarbor.sponsor} (Not me)`,
         },
       ],
     },
