@@ -112,7 +112,8 @@ pub(super) async fn build_plan(
     relay: relay::Model,
     parent: Option<(request::Model, Uuid)>,
 ) -> Result<TakeBackPlan, PersonRequestError> {
-    let (standing, _) = standing_verdicts_for_result(write.transaction(), result.id).await?;
+    let (standing, _) =
+        standing_verdicts_for_result(write.transaction(), result.tenant_id, result.id).await?;
     let removes_latest = standing.last().is_some_and(|item| item.id == relay.id);
     let remaining_verdict = standing.into_iter().rfind(|item| item.id != relay.id);
     let leaves_returned = relay.request_id.is_none()
@@ -242,8 +243,7 @@ fn request_line(
             messages,
             "request-take-back-stale-version",
             request = request,
-            task = task_key(plan),
-            version = Value::Count(plan.task.result_version)
+            task = task_key(plan)
         ),
         RequestAfter::Stale => message!(
             messages,

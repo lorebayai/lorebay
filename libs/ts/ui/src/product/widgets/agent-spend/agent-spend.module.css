@@ -22,6 +22,17 @@
   overflow-wrap: anywhere;
 }
 
+.otherUnits {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3xs) var(--space-md);
+  margin-block-start: var(--space-3xs);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
 .phone {
   display: flex;
   flex-wrap: wrap;

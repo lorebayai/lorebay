@@ -482,6 +482,120 @@ async fn refuses_asks(fixture: &Fixture) -> anyhow::Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn approve_request_withdraws_change_already_made() {
+    with_postgres(async |fixture| withdraws_made(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| withdraws_made(fixture).await.unwrap()).await;
+}
+
+async fn withdraws_made(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let id = ask_change(fixture, &fixture.agent, json!({"name": "Crew"})).await?;
+    let person = browser(&fixture.person);
+    let changes = SpaceChanges::new(Some("Crew".into()), None, None, None, None)?;
+    fixture
+        .state
+        .run_write(async |w| change_space(w, &person, SPACE, changes).await)
+        .await?;
+
+    let outcome = approve(&fixture.state, &person, &id).await?;
+    let ApproveRequestOutcome::Withdrawn(decided) = outcome else {
+        panic!("{outcome:?}");
+    };
+    let reason = decided.request.details.reason.as_deref();
+    let made_none = "No change was made. Crew already has these settings.";
+    assert_eq!(reason, Some(made_none));
+    let catalogs = &fixture.state.settings().catalogs;
+    let values = decided.request.details.reason_values.unwrap();
+    let locale = catalogs.negotiate(["qaa"].into_iter(), 1).unwrap();
+    let words = catalogs.stored("work_end.no_change", values.as_object().unwrap());
+    assert!(words.render(&locale).unwrap().contains("[qaa] Crew"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn read_request_shows_settings_as_they_are_and_would_be() {
+    with_postgres(async |fixture| shows_settings(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| shows_settings(fixture).await.unwrap()).await;
+}
+
+async fn shows_settings(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let private = (Some(SpaceVisibility::Private), None, None);
+    let changes = SpaceChanges::with_access(None, None, None, (None, None), private)?;
+    let person = browser(&fixture.person);
+    fixture
+        .state
+        .run_write(async |w| change_space(w, &person, SPACE, changes).await)
+        .await?;
+    let opened = json!({"visibility": "open", "joining_role": "admin"});
+    let id = ask_change(fixture, &fixture.agent, opened).await?;
+    let words = serde_json::to_value(request(fixture, &id).await?.details.words)?;
+    assert_eq!(
+        words["values"],
+        json!([
+            {"name": "Who can find the space", "value": "Private → Open"},
+            {"name": "People who join", "value": "Contributor → Admin"},
+            {"name": "Who can join", "value": "Anyone in the organization can find this space \
+                and join it. Those who join get the Admin role."}
+        ])
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn read_request_promises_no_joining_role_when_change_sets_none() {
+    with_postgres(async |fixture| promises_no_role(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| promises_no_role(fixture).await.unwrap()).await;
+}
+
+async fn promises_no_role(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let private = (Some(SpaceVisibility::Private), None, None);
+    let changes = SpaceChanges::with_access(None, None, None, (None, None), private)?;
+    let person = browser(&fixture.person);
+    fixture
+        .state
+        .run_write(async |w| change_space(w, &person, SPACE, changes).await)
+        .await?;
+    let id = ask_change(fixture, &fixture.agent, json!({"visibility": "open"})).await?;
+    let words = serde_json::to_value(request(fixture, &id).await?.details.words)?;
+    let line = words["values"][1]["value"].as_str().unwrap_or_default();
+    assert!(
+        line.ends_with("the role the space gives when they join, now Contributor."),
+        "{line}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn read_request_shows_every_asked_setting_when_it_already_holds() {
+    with_postgres(async |fixture| shows_every_setting(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| shows_every_setting(fixture).await.unwrap()).await;
+}
+
+async fn shows_every_setting(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let about = Some(Some("None".into()));
+    let changes = SpaceChanges::new(None, about, None, None, None)?;
+    let person = browser(&fixture.person);
+    fixture
+        .state
+        .run_write(async |w| change_space(w, &person, SPACE, changes).await)
+        .await?;
+    let asked = json!({"about": null, "visibility": "open"});
+    let id = ask_change(fixture, &fixture.agent, asked).await?;
+    let words = serde_json::to_value(request(fixture, &id).await?.details.words)?;
+    assert_eq!(
+        words["values"],
+        json!([
+            {"name": "About", "value": "“None” → None"},
+            {"name": "Who can find the space", "value": "Open → Open"}
+        ])
+    );
+    Ok(())
+}
+
 async fn ask(
     fixture: &Fixture,
     agent: &Caller,

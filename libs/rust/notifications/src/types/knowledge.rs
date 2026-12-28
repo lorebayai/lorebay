@@ -143,6 +143,15 @@ impl TypeHandler for Outcome {
             message!(messages, "notifications-someone-first"),
         );
         let words = match self {
+            Self::Approved if matches!(context.proposal, Some(ProposalFacts::TakenBack)) => {
+                message!(
+                    messages,
+                    "notifications-change-taken-back",
+                    actor = actor,
+                    title = entry,
+                    space = space,
+                )
+            }
             Self::Approved => approved(Whose::of(fields, context)?, [actor, entry, space]),
             Self::Declined => {
                 let why = match &context.proposal {

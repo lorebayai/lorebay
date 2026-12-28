@@ -1,7 +1,7 @@
 use super::*;
 
 use crate::DecisionFacts;
-use crate::types::tool_beside;
+use crate::types::{approval_voider, named_take_back, tool_beside};
 use crate::zone::zoned_time;
 
 #[derive(Default)]
@@ -144,12 +144,14 @@ fn entry_subject(decision: &DecisionFacts, context: &RenderContext, operation: &
             voided = MessageValue::Text(decision.voided.to_string())
         );
     }
-    message!(
+    let by = approval_voider(decision);
+    let subject = message!(
         messages,
         "notifications-relay-entry-decision",
         operation = MessageValue::Text(operation.into()),
-        voided = MessageValue::Text(decision.voided.to_string())
-    )
+        voided = MessageValue::Text((decision.voided && by.is_none()).to_string())
+    );
+    named_take_back(subject, by)
 }
 
 fn entry_target(decision: &DecisionFacts, context: &RenderContext) -> Message {

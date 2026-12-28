@@ -93,7 +93,6 @@ import { WithdrawnMeta, WithdrawnOutcome } from "./review-withdrawn";
 import { ChangeEvidence, type DiffLayout } from "./review-evidence";
 import {
   changeRevision,
-  changeStatus,
   changeStatusCode,
   decisionStatusCode,
   isRuleChange,
@@ -268,6 +267,7 @@ export function FocusedReview({
   onDeclineDraftChange?: (written: boolean) => void;
 }) {
   const t = useTranslations();
+  const notMeWords = useNotMeMessages();
   const format = useFormats();
   const revisionsOf = (of: Proposal) => of.changes.map(changeRevision).join();
   // An entry edit keeps the revision and can leave a move's words alone; only the hash moves.
@@ -499,12 +499,25 @@ export function FocusedReview({
     (change) => !change.stale && !change.withdrawn,
   );
   const declined = changes.filter(
-    ({ id }) => decisions[id]?.kind === "declined",
+    ({ id, takenBackBy }) => !takenBackBy && decisions[id]?.kind === "declined",
   ).length;
   const approved = changes.filter(
-    ({ id }) => decisions[id]?.kind === "approved",
+    ({ id, takenBackBy }) => !takenBackBy && decisions[id]?.kind === "approved",
   ).length;
   const isViewed = (id: string) => seen.has(id) || Boolean(decisions[id]);
+  const statusCodeFor = (change: Change) =>
+    change.takenBackBy
+      ? "takenBack"
+      : changeStatusCode(
+          decisions[change.id],
+          ownParty || !approveAll ? undefined : isViewed(change.id),
+          change.stale,
+          Boolean(change.withdrawn),
+        );
+  const statusFor = (change: Change) => {
+    const status = statusCodeFor(change);
+    return status ? t("web.knowledge.status", { status }) : undefined;
+  };
   const pendingIds = new Set(pending.map(({ id }) => id));
   const impactFor = (change: Change) =>
     ruleIds.has(change.id) && pendingIds.has(change.id) && !viewer
@@ -578,9 +591,9 @@ export function FocusedReview({
       reviewAfter(confirmationRule, confirmationDraft, context),
     );
   const settled = Object.fromEntries(
-    reviewable.flatMap(({ id }) => {
+    reviewable.flatMap(({ id, takenBackBy }) => {
       const decision = decisions[id];
-      return decision
+      return decision && !takenBackBy
         ? [
             [
               id,
@@ -601,6 +614,7 @@ export function FocusedReview({
     declined,
     withdrawn: withdrawnChanges.length,
     stale: stale.length,
+    takenBack: changes.filter(({ takenBackBy }) => takenBackBy).length,
   };
   const hasRecordedReviewer = reviewable.some(
     ({ id }) => decisions[id]?.recordedBy,
@@ -610,7 +624,7 @@ export function FocusedReview({
         viewed: format.number(viewedCount),
         total: format.number(reviewable.length),
       })
-    : (approved || declined) && !hasRecordedReviewer
+    : (approved || declined) && !counts.takenBack && !hasRecordedReviewer
       ? t.rich("web.knowledgeReview.focusedReview.receiptBy", {
           ...knowledgeReceiptValues(counts),
           actor: () => <ActorMark actor={reviewer} />,
@@ -1244,6 +1258,28 @@ export function FocusedReview({
   }
 
   function changeFoot(change: Change) {
+    const foot = changeActions(change);
+    const shownInRelay =
+      relay &&
+      proposal.approvalRelay?.changeId === change.id &&
+      proposal.approvalRelay.takenBackBy === change.takenBackBy;
+    return change.takenBackBy && !shownInRelay ? (
+      <div className={css.outcomes}>
+        <ProvenanceLine
+          segments={[
+            { kind: "text", text: notMeWords.takenBackBy(change.takenBackBy) },
+          ]}
+        />
+        {foot}
+      </div>
+    ) : (
+      foot
+    );
+  }
+
+  function changeActions(change: Change) {
+    if (change.takenBackBy && decisions[change.id])
+      return proposal.approvalRelay?.changeId === change.id ? relay : undefined;
     const textKey = changeKeys[change.id];
     if (relay && (single || proposal.approvalRelay?.changeId === change.id)) {
       return (
@@ -1753,13 +1789,7 @@ export function FocusedReview({
             aria-label={t("web.knowledgeReview.focusedReview.changesInBatch")}
           >
             {changes.map((change) => {
-              const status = changeStatus(
-                t,
-                decisions[change.id],
-                ownParty || !approveAll ? undefined : isViewed(change.id),
-                change.stale,
-                Boolean(change.withdrawn),
-              );
+              const status = statusFor(change);
               return (
                 <li key={change.id}>
                   <Button
@@ -1810,12 +1840,7 @@ export function FocusedReview({
               ),
       );
     }
-    const statusCode = changeStatusCode(
-      decisions[phoneChange.id],
-      ownParty || !approveAll ? undefined : isViewed(phoneChange.id),
-      phoneChange.stale,
-      Boolean(phoneChange.withdrawn),
-    );
+    const statusCode = statusCodeFor(phoneChange);
     const followingChange = changes[phoneIndex + 1];
     const reviewComplete = single && Boolean(decisions[phoneChange.id]);
     const title = single ? entryTitle : phoneChange.title;
@@ -2000,15 +2025,7 @@ export function FocusedReview({
                   >
                     <ChangeRowLabel
                       change={change}
-                      status={changeStatus(
-                        t,
-                        decisions[change.id],
-                        ownParty || !approveAll
-                          ? undefined
-                          : isViewed(change.id),
-                        change.stale,
-                        Boolean(change.withdrawn),
-                      )}
+                      status={statusFor(change)}
                     />
                   </AccordionTrigger>
                 </AccordionHeader>

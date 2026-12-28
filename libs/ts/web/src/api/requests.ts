@@ -258,6 +258,9 @@ const askerWith = <Sponsor extends z.ZodType>(sponsor: Sponsor) =>
   ]);
 // Lists drop the sponsor's flag, so they name a former member bare.
 export const asker = askerWith(named);
+const takenBackDecisions = z
+  .array(z.object({ id, outcome: z.string(), voided_by: named }))
+  .optional();
 const row = ref.extend({
   kind: z.string().min(1),
   verb,
@@ -286,6 +289,7 @@ const row = ref.extend({
   asked_at: time,
   due: time.nullable(),
   blocking: z.boolean(),
+  taken_back_decisions: takenBackDecisions,
   holds_up: z.array(z.object({ id: z.string().min(1), key: z.string() })),
   words: words.nullable(),
   already_holds: z.string().nullable(),
@@ -556,6 +560,7 @@ const requestStepUp = z.object({
 });
 
 const requestKnowledgeProposal = z.object({
+  taken_back_by: z.string().optional(),
   id: z.string(),
   action: z.enum(["create", "change", "delete"]),
   status: z.enum([
@@ -614,6 +619,7 @@ export type RequestKnowledgeProposal = z.output<
 export const inboxKnowledgeProposals = z.array(
   requestKnowledgeProposal.pick({
     id: true,
+    taken_back_by: true,
     action: true,
     status: true,
     target: true,
@@ -633,7 +639,9 @@ export function approvedRemovals(row: {
   if (!parsed.success) return [];
   return parsed.data.filter(
     (proposal) =>
-      proposal.action === "delete" && proposal.status === "approved",
+      proposal.action === "delete" &&
+      proposal.status === "approved" &&
+      !proposal.taken_back_by,
   );
 }
 
@@ -668,6 +676,7 @@ export const requestDetail = z.object({
     })
     .nullable(),
   resolution: requestDetailResolution.nullable(),
+  taken_back_decisions: takenBackDecisions,
   decisions: z.array(requestDecision),
   step_up: requestStepUp.optional(),
   space: z

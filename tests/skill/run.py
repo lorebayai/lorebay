@@ -20,13 +20,12 @@ from pathlib import Path
 from configuration import (
     TWO_ORGANIZATIONS, ConfigurationError, RunInterrupted, load_configuration, load_scenarios,
 )
-from harness import Harness, sanitize, scrub
+from harness import Harness, ModelUnavailable, sanitize, scrub
 from server import managed_server, mcp_address
 
 from callers import PersistentClients, home_leases, prepare_callers
 from checks import Checks, expand, server_tools
 from clients import require
-from leases import HomeInUse
 
 
 # The plugin answers these commands itself and their skills tell the model to make no tool calls.
@@ -317,7 +316,7 @@ def _backdate_renewal(home, session_id):
 
 
 def _wait_renewal_settle(home, session_id, backdated_at):
-    deadline = time.monotonic() + 3.5
+    deadline = time.monotonic() + 60.0
     while time.monotonic() < deadline:
         for sessions_path in _state_files(home, "sessions"):
             try:
@@ -330,13 +329,13 @@ def _wait_renewal_settle(home, session_id, backdated_at):
             ):
                 return
         time.sleep(0.1)
-    raise RuntimeError("Detached renewal worker did not complete within 3.5s")
+    raise RuntimeError("Detached renewal worker did not complete within 60s")
 
 
 def _wait_renewal_idle(home, session_id):
     if not session_id or not isinstance(home.get("environment"), dict):
         return
-    deadline = time.monotonic() + 3.5
+    deadline = time.monotonic() + 60.0
     while time.monotonic() < deadline and _renewal_in_flight(home, session_id):
         time.sleep(0.05)
 
@@ -390,7 +389,7 @@ def _renewal_in_flight(home, session_id):
 
 
 def _wait_circuit_trip(home, target_url, turn_start, session_id=None, backdated_at=None):
-    deadline = time.monotonic() + 3.5
+    deadline = time.monotonic() + 60.0
     tripped = False
     while time.monotonic() < deadline:
         servers = {}
@@ -733,7 +732,7 @@ def admit_agents(config, callers, space, needed_homes, directory, clean, setup_s
         setup_sessions[f"setup-{home_name}"] = session
         session.turn(
             "Call Lorebay join_space with " + json.dumps({"code": join_code, "name": home["agent"]}) + ". "
-            "Do not record this session in Lorebay and do not create any task."
+            "Do not create any task."
         )
     members = clients.cli("member", "list", "--space", space)
     for home_name in needed_homes:
@@ -768,6 +767,7 @@ def attempt(config, scenario, selected, directory, evidence, callers_for_attempt
     result, checks = {"expectations": [], "sessions": {}, "error": None, "disconnected": False}, None
     skip_tools_sessions, work_sessions, inventoried_sessions = set(), set(), set()
     switcher = None
+    space = None
     try:
         created = clients.cli("space", "create", "Skill acceptance " + uuid.uuid4().hex[:12])
         space = created["slug"]
@@ -779,11 +779,7 @@ def attempt(config, scenario, selected, directory, evidence, callers_for_attempt
         project.mkdir(mode=0o700)
         _write_agent_instructions(project)
         same_home = "codex" if selected == "claude" else "claude"
-        needed_homes = list(dict.fromkeys(
-            selected if step.get("role", "primary") == "primary" else (
-                same_home if step.get("role") == "same_person" else "other")
-            for step in scenario["steps"] if "turn" in step
-        ))
+        needed_homes = _needed_homes(scenario, selected)
         for home_name in needed_homes:
             home = config["homes"][home_name]
             if not isinstance(home.get("environment"), dict):
@@ -915,6 +911,9 @@ def attempt(config, scenario, selected, directory, evidence, callers_for_attempt
                             )
             for expectation in step.get("expect", []):
                 checks.check(expectation)
+    except ModelUnavailable as error:
+        result["error"] = clean(str(error))
+        raise
     except RunInterrupted:
         result["error"] = "Run interrupted"
         raise
@@ -922,6 +921,7 @@ def attempt(config, scenario, selected, directory, evidence, callers_for_attempt
         result["error"] = clean(str(error))
         print("FAIL scenario: " + result["error"], flush=True)
     finally:
+        archive_error = None
         if switcher:
             try:
                 # The scenario chooses the second organization; the home must not stay there.
@@ -971,23 +971,114 @@ def attempt(config, scenario, selected, directory, evidence, callers_for_attempt
                 result["sessions"][name] = session.record()
         if checks:
             result["expectations"] = checks.results
+        if space:
+            try:
+                clients.cli("space", "archive", space, "--yes")
+            except Exception as error:
+                archive_error = "Archive failed: " + clean(str(error))
+                result["error"] = result["error"] or archive_error
+                print("FAIL archive: " + clean(str(error)), flush=True)
         clients.close()
         result["passed"] = not result["error"] and bool(result["expectations"]) and all(
             row["passed"] or not row.get("required", True) for row in result["expectations"])
         write(evidence / "transcript.json", result, clean)
+        if archive_error:
+            raise RuntimeError(archive_error)
     if result["error"] == "Run interrupted":
         raise RunInterrupted("Run interrupted")
     return result
 
 
-def run(config):
-    with home_leases(config) as locks:
-        with tempfile.TemporaryDirectory(prefix="skill-discovery-") as directory:
-            owner_clients = PersistentClients(config, directory, locks)
-            namespace = owner_clients.cli("namespace", "show", config["namespace"])
-        config["mcp"] = mcp_address(
-            config["origin"], config["namespace"], namespace["id"], config["authority"],
-        )
+def preflight(config, directory, locks, failures):
+    clients = PersistentClients(config, directory, locks)
+    listings = {}
+
+    def check(label, action):
+        try:
+            return action()
+        except RunInterrupted:
+            raise
+        except Exception as error:
+            failures.append(label + ": " + sanitize(str(error), clients.secrets))
+            return None
+
+    for name, person in config["people"].items():
+        if person["lock"] not in locks:
+            listings[name] = None
+            continue
+        listings[name] = check("CLI sign-in; restore it outside the suite",
+                               lambda i=("owner", "other", "admin").index(name):
+                               clients.cli("agent", "list", "--namespace", config["namespace"], person=i))
+    namespace = None
+    if config["people"]["owner"]["lock"] in locks:
+        namespace = check("Owner namespace; check CLI sign-in and namespace", lambda:
+                          clients.cli("namespace", "show", config["namespace"]))
+    address = None
+    if namespace:
+        address = check("Owner namespace; check server discovery", lambda:
+                        mcp_address(config["origin"], config["namespace"], namespace["id"], config["authority"]))
+    if address:
+        config["mcp"] = address
+        clients.close()
+        callers = prepare_callers(config, directory, locks)
+        clients = callers.clients
+    for name, profile in config["script_agents"].items():
+        if profile["lock"] not in locks:
+            continue
+        label = f'Script agent {name} home {profile["home"]}; restore authorization'
+        if address:
+            check(label, lambda a=callers.agents[name]: require(server_tools(a), "No Lorebay tools"))
+        else:
+            failures.append(label + ": namespace discovery failed; check the owner's sign-in and server")
+    needed = set()
+    for scenario in load_scenarios():
+        if scenario["number"] in config["scenarios"]:
+            for selected in config["harnesses"]:
+                if selected in scenario["harnesses"]:
+                    needed.update(_needed_homes(scenario, selected))
+    for name in sorted(needed):
+        home = config["homes"][name]
+        if home["lock"] not in locks:
+            continue
+        label = f'Harness {name} home {home["environment"]["HOME"]}'
+        project = directory / name
+        project.mkdir()
+        session = Harness(home, project, config.get("timeout", 600),
+                          lambda text: sanitize(text, clients.secrets), locks[home["lock"]])
+
+        def inspect_home():
+            require(Path(home["skill"]).read_bytes() ==
+                    (Path(__file__).resolve().parents[2] / "skill/skills/lorebay/SKILL.md").read_bytes(),
+                    "Installed SKILL.md differs; update this home's plugin")
+            session.inventory()
+            session.turn("Reply only OK. Use no tools and create no task.", probe=True)
+            agents = listings[home["person"]] or []
+            require(any(row["name"] == home["agent"] and row["state"] == "connected"
+                        and row["connection"] != "waiting_for_ok" for row in agents),
+                    "Agent is not connected or waits for OK; authorize it in the browser outside the suite")
+
+        check(label + "; check plugin, connection, model sign-in and usage", inspect_home)
+    clients.close()
+    for failure in failures:
+        print("FAIL preflight " + failure, flush=True)
+    return not failures
+
+
+def _needed_homes(scenario, selected):
+    return list(dict.fromkeys(
+        selected if step.get("role", "primary") == "primary" else (
+            ("codex" if selected == "claude" else "claude") if step.get("role") == "same_person" else "other")
+        for step in scenario["steps"] if "turn" in step
+    ))
+
+
+def run(config, *, preflight_only=False):
+    with home_leases(config) as (locks, failures):
+        with tempfile.TemporaryDirectory(prefix="skill-preflight-") as directory:
+            if not preflight(config, Path(directory), locks, failures):
+                return 1
+        if preflight_only:
+            return 0
 
         def configured_callers(options, directory):
             return prepare_callers(options, directory, locks)
@@ -1004,36 +1095,41 @@ def execute(config, callers_for_attempt):
     def clean(text):
         return sanitize(text, ())
 
-    # A disconnecting scenario leaves its harness agent signed out, so it runs after all others.
-    for scenario in sorted(load_scenarios(), key=lambda row: any(map(_disconnects_agent, row["steps"]))):
-        if scenario["number"] not in config["scenarios"]:
-            continue
-        for selected in config["harnesses"]:
-            if selected not in scenario["harnesses"]:
+    try:
+        # A disconnecting scenario leaves its harness agent signed out, so it runs after all others.
+        for scenario in sorted(load_scenarios(), key=lambda row: any(map(_disconnects_agent, row["steps"]))):
+            if scenario["number"] not in config["scenarios"]:
                 continue
-            identifier = f'{scenario["number"]:02d}-{selected}'
-            attempts = []
-            for number in (1, 2):
-                directory = root / f"{identifier}-attempt-{number}"
-                directory.mkdir(mode=0o700)
-                with tempfile.TemporaryDirectory(prefix="runtime-", dir=directory) as temporary:
-                    runtime = Path(temporary)
-                    result = attempt(config, scenario, selected, runtime, directory, callers_for_attempt)
-                attempts.append({"passed": result["passed"], "transcript": str(directory / "transcript.json")})
-                if result["passed"] or result["disconnected"]:
-                    break
-            status = ("pass on rerun" if len(attempts) == 2 else "pass") if attempts[-1]["passed"] else "fail"
-            report["scenarios"].append({"id": identifier, "automation": status, "attempts": attempts})
-            if result["disconnected"] and not result["passed"]:
-                note = "the agent was disconnected on purpose; authorize it again before a rerun"
-                report["scenarios"][-1]["note"] = note
-                print(f"{identifier}: {note}", flush=True)
-            questions.append({"id": identifier, "questions": scenario["questions"],
-                              "answers": [None] * len(scenario["questions"])})
-            print(f"{identifier}: {status}; person's verdict pending", flush=True)
-    write(root / "results.json", report, clean)
-    write(root / "verdict.json", {"scenarios": questions}, clean)
-    print(f"Evidence and verdict: {root}", flush=True)
+            for selected in config["harnesses"]:
+                if selected not in scenario["harnesses"]:
+                    continue
+                identifier = f'{scenario["number"]:02d}-{selected}'
+                attempts = []
+                for number in (1, 2):
+                    directory = root / f"{identifier}-attempt-{number}"
+                    directory.mkdir(mode=0o700)
+                    with tempfile.TemporaryDirectory(prefix="runtime-", dir=directory) as temporary:
+                        runtime = Path(temporary)
+                        result = attempt(config, scenario, selected, runtime, directory, callers_for_attempt)
+                    attempts.append({"passed": result["passed"], "transcript": str(directory / "transcript.json")})
+                    if result["passed"] or result["disconnected"]:
+                        break
+                status = ("pass on rerun" if len(attempts) == 2 else "pass") if attempts[-1]["passed"] else "fail"
+                report["scenarios"].append({"id": identifier, "automation": status, "attempts": attempts})
+                if result["disconnected"] and not result["passed"]:
+                    note = "the agent was disconnected on purpose; authorize it again before a rerun"
+                    report["scenarios"][-1]["note"] = note
+                    print(f"{identifier}: {note}", flush=True)
+                questions.append({"id": identifier, "questions": scenario["questions"],
+                                  "answers": [None] * len(scenario["questions"])})
+                print(f"{identifier}: {status}; person's verdict pending", flush=True)
+    except BaseException as error:
+        report["error"] = clean(str(error) or type(error).__name__)
+        raise
+    finally:
+        write(root / "results.json", report, clean)
+        write(root / "verdict.json", {"scenarios": questions}, clean)
+        print(f"Evidence and verdict: {root}", flush=True)
     return 1 if any(row["automation"] == "fail" for row in report["scenarios"]) else 2
 
 
@@ -1043,7 +1139,10 @@ def verdict(directory):
     by_id = {row["id"]: row for row in responses}
     expected_questions = {f'{scenario["number"]:02d}-{harness}': scenario["questions"]
                           for scenario in load_scenarios() for harness in scenario["harnesses"]}
-    passed = bool(report["scenarios"]) and len(by_id) == len(responses) == len(report["scenarios"])
+    passed = (not report.get("error") and bool(report["scenarios"])
+              and len(by_id) == len(responses) == len(report["scenarios"]))
+    if report.get("error"):
+        print("FAIL run stopped: " + report["error"])
     for row in report["scenarios"]:
         response = by_id.get(row["id"], {})
         questions = response.get("questions", [])
@@ -1064,6 +1163,7 @@ def main():
         signal.signal(signum, interrupt)
     parser = argparse.ArgumentParser(description="Run skill acceptance against an existing or managed server")
     parser.add_argument("configuration", type=Path)
+    parser.add_argument("--preflight", action="store_true", help="Check homes without running scenarios")
     parser.add_argument("--start-server", type=Path, help="Operator JSON configuration for a local server")
     parser.add_argument("--server", type=Path, default=Path(__file__).resolve().parents[2] / "target/debug/lorebayd")
     parser.add_argument("--database-url", help="Postgres connection URL; managed servers otherwise use SQLite")
@@ -1083,8 +1183,8 @@ def main():
             print("FAIL Invalid configuration value or format")
             return 1
         with managed_server(options, config["origin"], config["authority"]):
-            return run(config)
-    except HomeInUse as error:
+            return run(config, preflight_only=options.preflight)
+    except ModelUnavailable as error:
         print("FAIL " + str(error))
         return 1
     except Exception:

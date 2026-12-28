@@ -851,10 +851,7 @@ async fn assert_solo_no_reviewer_and_idempotency(server: &Server, alice: &Value,
     .await;
     assert_eq!(replayed["review"], "unreviewed");
     assert_eq!(replayed["review_words"], "No reviewer yet");
-    assert_eq!(
-        replayed["review_reason"],
-        "No reviewer besides alice · ask an owner or admin of Solo"
-    );
+    assert_eq!(replayed["review_reason"], "No reviewer has been assigned.");
     assert!(replayed["review_request"].is_null());
     let readback = request(
         server,
@@ -907,10 +904,7 @@ async fn assert_named_reviewer_finds_no_reviewer(
     .await;
     assert_eq!(replayed["review"], "unreviewed");
     assert_eq!(replayed["review_words"], "No reviewer yet");
-    assert_eq!(
-        replayed["review_reason"],
-        "No reviewer besides alice · ask an owner or admin of Solo"
-    );
+    assert_eq!(replayed["review_reason"], "No reviewer has been assigned.");
     assert!(replayed["request"].is_null());
 }
 

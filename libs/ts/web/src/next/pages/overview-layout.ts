@@ -87,6 +87,70 @@ export function mergeLayout(
   ];
 }
 
+function operationsWidgets(released: ReadonlySet<string>): SpaceLayoutWidget[] {
+  const figures = released.has("figures");
+  const returned = figures && released.has("returned_failed");
+  const feed = released.has("feed");
+  const files = released.has("files_page");
+  const item = (kind: string, size: SpaceLayoutWidget["size"]) => ({
+    instance_id: null,
+    kind,
+    size,
+  });
+  const out = [item("at_work_now", "l")];
+  let feedUsed = false;
+  if (returned) out.push(item("goals", "m"), item("returned_and_failed", "s"));
+  else if (figures && feed) {
+    out.push(item("goals", "m"), item("feed", "s"));
+    feedUsed = true;
+  } else if (!figures && files) {
+    out.push(item("goals", "m"), item("latest_results", "s"));
+  } else out.push(item("goals", "l"));
+  if (figures) {
+    out.push(item("agent_spend", "m"));
+    if (files) out.push(item("latest_results", "s"));
+    else if (feed && !feedUsed) out.push(item("feed", "s"));
+    else out.push(item("deadlines", "s"));
+  }
+  return out;
+}
+
+function goalPushWidgets(released: ReadonlySet<string>): SpaceLayoutWidget[] {
+  const figures = released.has("figures");
+  const feed = released.has("feed");
+  const seen = released.has("seen_state");
+  const files = released.has("files_page");
+  const item = (kind: string, size: SpaceLayoutWidget["size"]) => ({
+    instance_id: null,
+    kind,
+    size,
+  });
+  const out = [item("goals", "l")];
+  if (seen)
+    out.push(item("waiting_on_people", "m"), item("since_you_looked", "s"));
+  else out.push(item("waiting_on_people", "l"));
+  out.push(
+    item("deadlines", "m"),
+    figures
+      ? item("agent_spend", "s")
+      : feed
+        ? item("feed", "s")
+        : item("at_work_now", "s"),
+  );
+  if (files) out.push(item("latest_results", "l"));
+  return out;
+}
+
+function templateWidgets(
+  code: string,
+  widgets: SpaceLayoutWidget[],
+  released: ReadonlySet<string>,
+): SpaceLayoutWidget[] {
+  if (code === "operations") return operationsWidgets(released);
+  if (code === "goal_push") return goalPushWidgets(released);
+  return widgets;
+}
+
 function template(
   id: string,
   nameKey: Parameters<Translate>[0],
@@ -101,7 +165,7 @@ function template(
   };
 }
 
-export const overviewTemplates = [
+const baseTemplates = [
   template(
     "balanced",
     "web.spaceOverview.layout.templateBalancedName",
@@ -121,7 +185,7 @@ export const overviewTemplates = [
     ["waiting_on_people", "m"],
     ["since_you_looked", "s"],
     ["deadlines", "m"],
-    ["feed", "s"],
+    ["agent_spend", "s"],
     ["latest_results", "l"],
   ),
   template(
@@ -130,6 +194,8 @@ export const overviewTemplates = [
     "web.spaceOverview.layout.templateOperationsDescription",
     ["at_work_now", "l"],
     ["goals", "m"],
+    ["returned_and_failed", "s"],
+    ["agent_spend", "m"],
     ["latest_results", "s"],
   ),
   template(
@@ -152,6 +218,13 @@ export const overviewTemplates = [
   ),
 ];
 
+export function overviewTemplates(released: ReadonlySet<string>) {
+  return baseTemplates.map((entry) => ({
+    ...entry,
+    widgets: templateWidgets(entry.id, entry.widgets, released),
+  }));
+}
+
 // By the view's kind, in the order the gallery lists them.
 const gallery = [
   [
@@ -171,6 +244,12 @@ const gallery = [
     "web.spaceOverview.client.atWorkNow",
     "agents",
     "web.spaceOverview.layout.galleryAgentsDescription",
+  ],
+  [
+    "spend",
+    "web.spaceOverview.client.agentSpend",
+    "agents",
+    "web.spaceOverview.layout.gallerySpendDescription",
   ],
   [
     "results",
@@ -262,7 +341,7 @@ export function overviewCatalog(t: Translate, released: ReadonlySet<string>) {
           : [],
       ),
     })),
-    templates: overviewTemplates.map(
+    templates: overviewTemplates(released).map(
       ({ id, nameKey, descriptionKey, widgets }) => ({
         id,
         name: t(nameKey),

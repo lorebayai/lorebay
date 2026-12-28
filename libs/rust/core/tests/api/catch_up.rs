@@ -243,7 +243,12 @@ fn version(event: &Event) -> Uuid {
         .unwrap()
 }
 
-async fn mark(fixture: &Fixture, event: &Event, scope: ErasureScope, cause: ErasureCause) {
+pub(super) async fn mark(
+    fixture: &Fixture,
+    event: &Event,
+    scope: ErasureScope,
+    cause: ErasureCause,
+) {
     let registry = lorebay_storage::ErasureRegistry::new(
         [purge_functions(), catch_up_purge_functions()].concat(),
         Vec::new(),
@@ -705,6 +710,68 @@ async fn check_feed_pages(
         "{}",
         remote_card.lines[0].text
     );
+}
+
+#[tokio::test]
+async fn feed_merges_acceptance_and_review_request_resolution() {
+    with_sqlite(async |fixture, _| assert_single_acceptance(fixture).await).await;
+    with_postgres(assert_single_acceptance).await;
+}
+
+async fn assert_single_acceptance(fixture: &Fixture) {
+    use lorebay_core::{AcceptTaskInput, ReviewTaskInput, ReviewerRef, accept_task, review_task};
+
+    fixture.space().await;
+    let task = fixture.task("Deliver the checklist").await;
+    fixture
+        .state
+        .run_write(async |write| {
+            finish_task(write, &fixture.agent, target(&task), super::ended()).await
+        })
+        .await
+        .unwrap();
+    fixture
+        .state
+        .run_write(async |write| {
+            review_task(
+                write,
+                &fixture.agent,
+                target(&task),
+                ReviewTaskInput {
+                    reviewer: Some(ReviewerRef::Id(fixture.person.person_id().to_owned())),
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    fixture
+        .state
+        .run_write(async |write| {
+            accept_task(
+                write,
+                &fixture.person,
+                target(&task),
+                AcceptTaskInput::builder().version(1).build(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+
+    let wanted =
+        |event: &Event| matches!(event.kind.as_str(), "task.accepted" | "request.resolved");
+    let events = wait_for_events(&fixture.database, 2, wanted).await.unwrap();
+    let indexed: Vec<_> = events.into_iter().filter(wanted).collect();
+    let consumer = change_index_consumer(Arc::new(Hints::default()), [], GROUPED_WITHIN);
+    apply_batch(&fixture.runtime, consumer.after_commit().unwrap(), &indexed)
+        .await
+        .unwrap();
+    let feed = read_feed(fixture, &fixture.state, FeedFilters::default()).await;
+    let lines: Vec<_> = feed.items.iter().flat_map(|card| &card.lines).collect();
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0].changes.len(), 2);
+    assert!(lines[0].text.starts_with("Accepted "));
 }
 
 async fn check_result_card(
@@ -2847,40 +2914,63 @@ async fn approve_date_change(fixture: &Fixture) {
 async fn check_removed_knowledge_title(fixture: &Fixture) {
     fixture.space().await;
     fixture.join_agent(&fixture.agent, SPACE).await;
-    create_and_remove_guide(fixture).await;
+    let id = create_and_remove_guide(fixture).await;
+    let entry = lorebay_core::read_knowledge_entry_by_id(&fixture.state, &fixture.agent, &id)
+        .await
+        .unwrap();
+    assert_eq!(entry.state, lorebay_core::KnowledgeEntryState::Removed);
+    assert!(entry.summary.is_none() && entry.content.is_none());
+    let removal = entry.removed.unwrap();
+    assert_eq!(removal.by.id, fixture.person.person_id());
+    assert!(removal.at > 0);
+    let other_org = other_tenant(fixture).await;
+    assert!(matches!(
+        lorebay_core::read_knowledge_entry_by_id(&fixture.state, &other_org, &id).await,
+        Err(lorebay_core::KnowledgeError::NotFound)
+    ));
     index_feed(fixture, 2, |record| record.kind == "knowledge").await;
+    let page = read_feed(fixture, &fixture.state, FeedFilters::default()).await;
+    assert!(
+        page.items
+            .iter()
+            .flat_map(|card| flat_lines(&card.lines))
+            .any(|line| { line.text == "Wrote Prices include VAT" })
+    );
     let person_line = removed_knowledge_line(&fixture.state, &fixture.person).await;
-    assert_eq!(person_line.text, "Removed Launch guide");
-    assert_eq!(person_line.records[0].path.as_deref(), Some("Launch guide"));
+    assert_eq!(person_line.text, "Removed Prices include VAT");
+    assert_eq!(
+        person_line.records[0].path.as_deref(),
+        Some("prices-include-vat")
+    );
     assert!(person_line.records[0].short_link.is_none());
-    assert_removed_knowledge_line(&fixture.state, &fixture.agent, "Removed Launch guide").await;
+    assert_removed_knowledge_line(&fixture.state, &fixture.agent, "Removed Prices include VAT")
+        .await;
     let shared = shared_channel_state(fixture);
     assert_removed_knowledge_line(&shared, &fixture.agent, "Removed a Knowledge entry").await;
 }
 
-async fn create_and_remove_guide(fixture: &Fixture) {
+async fn create_and_remove_guide(fixture: &Fixture) -> String {
     let outcome = fixture
         .state
         .run_write(async |write| {
             let entry = NewKnowledgeEntry::new(
-                "Launch guide".into(),
+                "prices-include-vat".into(),
                 None,
                 "Summary".into(),
-                "Details".into(),
+                "# Prices include VAT\nAll prices include tax.".into(),
             )?;
             create_knowledge_entry(write, &fixture.person, SPACE, entry).await
         })
         .await
         .unwrap();
-    assert!(
-        matches!(outcome, lorebay_core::KnowledgeWriteOutcome::Direct(_)),
-        "expected direct knowledge write"
-    );
-    let lorebay_core::KnowledgeWriteOutcome::Direct(entry) = outcome else {
-        return;
-    };
+    let entry = match outcome {
+        lorebay_core::KnowledgeWriteOutcome::Direct(entry) => Some(entry),
+        _ => None,
+    }
+    .unwrap();
+    let id = entry.entry.id;
     let target =
-        VersionedKnowledgeTarget::new(KnowledgeTarget::from_reference(entry.entry.id).unwrap(), 1)
+        VersionedKnowledgeTarget::new(KnowledgeTarget::from_reference(id.clone()).unwrap(), 1)
             .unwrap();
     fixture
         .state
@@ -2889,6 +2979,7 @@ async fn create_and_remove_guide(fixture: &Fixture) {
         })
         .await
         .unwrap();
+    id
 }
 
 async fn removed_knowledge_line(state: &LibraryState, caller: &Caller) -> lorebay_core::FeedLine {
@@ -3075,7 +3166,7 @@ async fn index_goal_events(f: &Fixture, last_kind: &str, minimum: usize) {
     .await;
 }
 
-fn flat_lines(lines: &[FeedLine]) -> Vec<&FeedLine> {
+pub(crate) fn flat_lines(lines: &[FeedLine]) -> Vec<&FeedLine> {
     lines
         .iter()
         .flat_map(|line| {

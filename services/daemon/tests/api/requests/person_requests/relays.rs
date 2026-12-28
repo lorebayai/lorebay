@@ -127,7 +127,7 @@ async fn get_request_gives_not_me_only_to_sam() {
     assert_eq!(after["resolution"]["relay"], current["resolution"]["relay"]);
     assert_eq!(
         after["resolution"]["channel"],
-        "in chat, relayed by Juno (Claude)"
+        "in chat, relayed by alice's Juno (Claude)"
     );
 }
 
@@ -193,7 +193,7 @@ async fn answer_request_records_sams_answer_when_juno_relays_his_words() {
     assert_eq!(
         item["words"],
         format!(
-            "{} answered by alice in chat, relayed by Juno (Claude) at {clock}: 'Coast'",
+            "{} answered by alice in chat, relayed by Juno (Claude) at {clock} UTC: 'Coast'",
             question["key"].as_str().unwrap()
         )
     );
