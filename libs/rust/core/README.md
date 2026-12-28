@@ -52,14 +52,14 @@ For `CreateSpace`, take `lock_tenant_for_person_change` (`FOR NO KEY UPDATE`) be
 For `ChangeSpace` with visibility, Core holds `lock_tenant_for_space_state` (`FOR UPDATE`) when it asks.
 Call `count_private_spaces` on that transaction. It counts archived Private spaces too. Check the target's current visibility before charging for a transition to Private.
 
-`run_write` forwards ordered records. Handed transactions call `finish_write`
-with records and reservation, or empty records and `None` without Core changes.
-Reservations release on drop unless committed. Register
-`record_deletion_purge_functions(entitlements)` to replay file and task
-deletions, including quota release and byte cleanup. Task file uploads scan UTF-8
-and PDF text in memory, seal extracted text and hidden runs under the version
-scope, and purge both on delete/erase; `read_agent_file` returns stripped text
-(`files.advanced.scanned_text` at most) or metadata. People compare stored text up to `files.advanced.largest_comparison` per version.
+`run_write` forwards records. Handed writes call `finish_write` with records
+and reservation (empty/`None` if unchanged); uncommitted ones release on drop.
+`record_deletion_purge_functions(entitlements)` replays file/task quota/bytes.
+Uploads scan UTF-8, PDF and Office (`office` offered) on a blocking thread:
+~200 MB JSON parsing, ~100 MB text per `capacity.previews_at_once` (~800 MB at
+4, ~12.8 GB at 64). Seal text/runs under version scope; purge on delete/erase.
+`read_agent_file`: visible text (`files.advanced.scanned_text` max) or metadata.
+People compare stored text: `files.advanced.largest_comparison` max per version.
 
 Removal keeps historical names; rejoining resets `created_at` and clears `left`.
 Active usernames are unique per tenant. Rejoining with the same ID and name

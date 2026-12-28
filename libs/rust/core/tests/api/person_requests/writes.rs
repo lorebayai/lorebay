@@ -393,13 +393,7 @@ async fn proposed_identity(fixture: &Fixture) -> anyhow::Result<()> {
     assert_eq!(entry.version, Some(1));
     let lookup = KnowledgeTarget::new(None, Some(entry.id.clone()))?;
     assert_proposed_visibility(fixture, &lookup).await?;
-    let taken = fixture
-        .state
-        .run_write(async |write| {
-            create_knowledge_entry(write, &fixture.person, SPACE, new_entry("GUIDE")?).await
-        })
-        .await;
-    assert_eq!(taken.unwrap_err().code(), "knowledge.name_taken");
+    assert_name_taken_by_proposal(fixture, parent).await?;
     fixture
         .state
         .run_write(async |write| {
@@ -430,6 +424,37 @@ async fn proposed_identity(fixture: &Fixture) -> anyhow::Result<()> {
     assert_declined_identity(fixture, &parent.person_request.details.id, entry, lookup).await?;
     retained_entry_paths(fixture, &replacement.entry).await?;
     resolve_batch_and_check_isolation(fixture, parent).await
+}
+
+async fn assert_name_taken_by_proposal(
+    fixture: &Fixture,
+    parent: &SubmittedPersonRequest,
+) -> anyhow::Result<()> {
+    let request_key = parent.person_request.details.key.as_deref().unwrap();
+    let request_id = parent.person_request.details.id.as_str();
+    let bob = person(fixture, "bob").await?;
+    member(fixture, "bob", SpaceRole::Contributor).await?;
+    for caller in [&fixture.person, &bob] {
+        let taken = fixture
+            .state
+            .run_write(async |write| {
+                create_knowledge_entry(write, caller, SPACE, new_entry("GUIDE")?).await
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(taken.code(), "knowledge.name_taken");
+        assert!(
+            matches!(
+                &taken,
+                lorebay_core::KnowledgeError::NameTakenByProposal {
+                    request_key: key,
+                    request_id: id,
+                } if key == request_key && id == request_id
+            ),
+            "{taken:?}"
+        );
+    }
+    Ok(())
 }
 
 async fn assert_declined_identity(

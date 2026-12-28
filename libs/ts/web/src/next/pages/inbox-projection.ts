@@ -16,7 +16,6 @@ import type { InboxAgent, InboxUpdate } from "../../api/notifications";
 import { routePath, type RouteId } from "../../routes";
 import {
   agentJoinName,
-  knowledgeChangeCount,
   knowledgeProposalName,
 } from "../../tables/request-name";
 import { hasReview } from "../../tables/review-decision";
@@ -261,8 +260,26 @@ function isAgentJoin(row: InboxRequest) {
 function shownTitle(t: Translate, row: InboxRequest, reader?: string) {
   if (row.target) return row.target.title;
   if (isAgentJoin(row)) return agentJoinName(t, row, reader);
-  if (row.kind === "proposal")
-    return knowledgeProposalName(t, { ...row, target: null }, reader);
+  if (row.kind === "proposal") {
+    const remaining = waitingProposals(row);
+    const single = remaining.length === 1 ? remaining[0] : undefined;
+    const singleTarget =
+      row.state === "open" &&
+      typeof single === "object" &&
+      single !== null &&
+      "target" in single &&
+      typeof single.target === "object" &&
+      single.target !== null &&
+      "path" in single.target &&
+      typeof single.target.path === "string"
+        ? { path: single.target.path }
+        : null;
+    return knowledgeProposalName(
+      t,
+      { ...row, target: singleTarget, proposals: remaining },
+      reader,
+    );
+  }
   return undefined;
 }
 
@@ -595,6 +612,31 @@ function receiptReversal(target: NotMe | null | undefined) {
   };
 }
 
+export function waitingProposals<
+  T extends Pick<InboxRequest, "state" | "proposals">,
+>(row: T): T["proposals"] {
+  if (row.state !== "open") return row.proposals;
+  const hasFields = row.proposals.some(
+    (item) =>
+      typeof item === "object" &&
+      item !== null &&
+      ("status" in item || "outdated" in item),
+  );
+  if (!hasFields) return row.proposals;
+  return row.proposals.filter((item) => {
+    if (typeof item !== "object" || item === null) return false;
+    if ("status" in item && item.status !== "pending") return false;
+    if ("outdated" in item && item.outdated === true) return false;
+    return true;
+  });
+}
+
+export function openProposalCount(
+  row: Pick<InboxRequest, "state" | "proposals">,
+): number {
+  return waitingProposals(row).length;
+}
+
 export function requestRowActivity(
   row: InboxRequest,
   request: Request,
@@ -611,13 +653,14 @@ export function requestRowActivity(
       : request.asker;
   item.spaceName = row.space?.name;
   if (row.task?.title) {
+    const openCount = openProposalCount(row);
     item.taskRequest = {
       title: row.task.title,
       asker,
       words:
-        row.kind === "proposal" && !row.target
+        row.kind === "proposal" && !row.target && openCount > 0
           ? t("web.catchUp.inbox.knowledgeChangeCount", {
-              count: knowledgeChangeCount(row.proposals),
+              count: openCount,
             })
           : request.question,
     };
