@@ -154,6 +154,9 @@ impl ControlOperation for AddPersonOperation {
     ) -> BoxFuture<'a, Result<Verdict, PersonRequestError>> {
         async move {
             let org = read_org(transaction, &row.tenant_id.to_string()).await?;
+            if let Err(error) = self.check_server(&org.name) {
+                return Ok(Verdict::Refused(add_error(error)));
+            }
             match stored(row)? {
                 StoredAddPerson::Existing { account_id, .. } => {
                     check_existing(transaction, &org, account_id).await
@@ -264,9 +267,6 @@ impl AddPersonOperation {
         org: &Tenant,
         (name, username): (&str, String),
     ) -> Result<Verdict, PersonRequestError> {
-        if let Err(error) = self.check_server(&org.name) {
-            return Ok(Verdict::Refused(add_error(error)));
-        }
         let username = stored_username(username)?;
         let org_id = require_stored_id(&org.id)?;
         match resolve_by_username((tx, self.new_name_tries), org_id, &username, name).await {

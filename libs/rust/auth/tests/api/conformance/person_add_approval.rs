@@ -614,6 +614,40 @@ async fn former_member(orgs: &TwoOrgs, bob: &Asker) -> Result<(Uuid, String)> {
 }
 
 #[tokio::test]
+async fn approve_add_person_refuses_existing_account_after_people_source_changes() -> Result<()> {
+    with_database(async |db| {
+        let orgs = TwoOrgs::setup(db).await?;
+        let state = orgs.state();
+        let bob = Asker::setup(state).await?;
+        let id = bob
+            .asked(state, json!({"name": "alice", "id": "alice"}))
+            .await?;
+        let before = listed_people(state, "studio", bob.bearer()?).await?;
+        let mut users_file = state.clone();
+        users_file.people_source = PeopleSource::UsersFile;
+        let allowing = Arc::new(DirectAddHost::stop_once(Uuid::nil()));
+        let users_file = orgs
+            .driver
+            .host_state_over(&users_file, allowing.clone(), allowing)?;
+
+        let answer = approve(
+            (&orgs, &users_file),
+            bob.bearer()?,
+            &id,
+            StatusCode::CONFLICT,
+        )
+        .await?;
+
+        assert_eq!(answer["code"], "person.users_file", "{answer}");
+        assert_still_waiting((&orgs, &users_file), bob.bearer()?, &id).await?;
+        let after = listed_people(state, "studio", bob.bearer()?).await?;
+        assert_eq!(after, before);
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
 async fn approve_add_person_restores_former_member_as_member() -> Result<()> {
     with_database(async |db| {
         let orgs = TwoOrgs::setup(db).await?;
