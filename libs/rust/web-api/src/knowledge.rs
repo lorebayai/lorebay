@@ -1473,7 +1473,12 @@ async fn execute_operation<S: WebApiState>(
                 .into_response())
         }
         (other, input) => {
-            execute_write_action((state_extract, caller), (path, other), (input, key)).await
+            Box::pin(execute_write_action(
+                (state_extract, caller),
+                (path, other),
+                (input, key),
+            ))
+            .await
         }
     }
 }
