@@ -71,8 +71,9 @@ accept, above its actions.
 - A Rule change the reader can't decide still shows its why and its text, and
   says who decides it, with no decision. Whoever wrote it can take it back.
   A Viewer reads any other change the same way.
-- One Knowledge change doesn't repeat the space, title, asker or why the pane
-  already gives. Several each fold under their title, with their own actions.
+- One Knowledge change doesn't repeat the title, asker or why the pane
+  already gives; its band names what it does and where. Several each fold
+  under their title, with their own actions.
   A long change keeps its actions in reach: at the foot of the pane, or of the
   screen on a phone.
 - A goal's terms are all in view. The owner's words are quoted with their

@@ -164,14 +164,6 @@
   font: var(--type-body-sm);
 }
 
-.actions,
-.footer {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-xs);
-}
-
 .changePanel.changePanel {
   max-inline-size: none;
   padding-inline: 0;
@@ -187,16 +179,12 @@
   min-inline-size: 0;
 }
 
-/* A change its reader can do nothing with draws no row and no foot. */
-.actions:empty,
-.cardFoot:has(> .footScroll > .actions:empty:only-child),
-.cardFoot:not(
-  :has(button, a, p, input, textarea, [role="status"], [data-capability-line])
-) {
+/* A change its reader can do nothing with draws no foot. */
+.cardFoot:not(:has(> .footScroll > *)) {
   display: none;
 }
 
-:is(.actions, .footer, .phoneStack) {
+:is(.cardFoot, .phoneStack, .article) {
   --duration-button-hover: 0ms;
 }
 
@@ -300,13 +288,6 @@
 
 .review[data-phone] .changeTrigger {
   min-block-size: var(--space-target-touch);
-}
-
-.review[data-phone] .footer > .outcome,
-.sheetFoot .footer > .outcome {
-  order: -1;
-  justify-content: center;
-  text-align: center;
 }
 
 .phonePane[data-presentation="dialog"] {

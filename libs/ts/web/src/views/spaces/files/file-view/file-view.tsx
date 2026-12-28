@@ -141,8 +141,8 @@ export interface FileViewProps extends SceneNavigation {
   showVersions?: boolean;
   canCompare?: boolean;
   viewer: string;
-  viewerId?: string;
-  namespaceId?: string;
+  viewerId: string;
+  namespaceId: string;
   allFilesHref?: string;
   tasksHref?: string;
   origin?: { label: string; onBack: () => void };
@@ -991,7 +991,7 @@ function FileRecordView({
               : [],
           }
         }
-        namespaceId={namespaceId ?? navigation.namespaceId}
+        namespaceId={namespaceId}
         viewer={viewer}
         viewerId={viewerId}
         phone={phone}

@@ -32,30 +32,23 @@ export interface LinkDestination {
 
 interface OpenLinkProps {
   link: LinkDestination;
-  compact?: boolean;
 }
 
-function OpenLink({ link, compact }: OpenLinkProps) {
+function OpenLink({ link }: OpenLinkProps) {
   const t = useTranslations();
   return (
     <Button
-      className={styles.open}
-      size={compact ? "sm" : "md"}
-      data-dialog-submit={compact ? undefined : ""}
+      size="sm"
       render={<a href={link.href} target="_blank" rel="noopener noreferrer" />}
     >
       <span className={styles.openLabel}>
-        {compact
-          ? t("ui.files.linkCard.open")
-          : t("ui.files.linkCard.openIn", { source: link.source })}
+        {t("ui.files.linkCard.open")}
         <Icon icon={ExternalLink} className={styles.externalIcon} />
         <VisuallyHidden>
-          {compact
-            ? ` ${t("ui.files.linkCard.openCompactSr", {
-                title: `\u2068${link.title}\u2069`,
-                source: link.source,
-              })}`
-            : ` ${t("ui.files.linkCard.openNewTab")}`}
+          {` ${t("ui.files.linkCard.openCompactSr", {
+            title: `\u2068${link.title}\u2069`,
+            source: link.source,
+          })}`}
         </VisuallyHidden>
       </span>
     </Button>
@@ -81,7 +74,7 @@ export function LinkLine({ link, className }: LinkLineProps) {
           </span>
           <span className={styles.lineHost}>{link.host}</span>
         </span>
-        <OpenLink link={link} compact />
+        <OpenLink link={link} />
       </div>
     </div>
   );
@@ -111,8 +104,6 @@ export type LinkCardProps = Omit<TrayProps, "children"> & {
   evidence?: LinkEvidence;
   reports?: LinkAccessReports;
   reportAction?: LinkReportAction;
-  /** Keep the desktop action layout in a narrow tray. */
-  presentation?: "auto" | "inline";
 };
 
 function EvidenceLine({ check, copy }: LinkEvidence) {
@@ -161,7 +152,6 @@ function LinkCardActions({
   const report = reportAction && (
     <Button
       key="report"
-      className={styles.report}
       variant="secondary"
       aria-pressed={reportAction.reported}
       pendingAnnouncement={
@@ -176,7 +166,21 @@ function LinkCardActions({
         : t("ui.files.linkCard.cantOpen")}
     </Button>
   );
-  const open = <OpenLink key="open" link={link} />;
+  // Render the Button directly so DialogFooter sees data-dialog-submit when ordering actions.
+  const open = (
+    <Button
+      key="open"
+      size="md"
+      data-dialog-submit=""
+      render={<a href={link.href} target="_blank" rel="noopener noreferrer" />}
+    >
+      <span className={styles.openLabel}>
+        {t("ui.files.linkCard.openIn", { source: link.source })}
+        <Icon icon={ExternalLink} className={styles.externalIcon} />
+        <VisuallyHidden> {t("ui.files.linkCard.openNewTab")}</VisuallyHidden>
+      </span>
+    </Button>
+  );
 
   return (
     <DialogFooter className={styles.actions} data-ends-as-dialog="">
@@ -197,7 +201,6 @@ export function LinkCard({
   evidence,
   reports,
   reportAction,
-  presentation = "auto",
   className,
   ...props
 }: LinkCardProps) {
@@ -209,7 +212,6 @@ export function LinkCard({
   return (
     <Tray
       className={partClassName(styles.root, className)}
-      data-presentation={presentation}
       aria-labelledby={titleId}
       {...props}
     >

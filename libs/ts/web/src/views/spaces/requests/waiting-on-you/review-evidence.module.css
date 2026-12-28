@@ -100,7 +100,10 @@
 .proposal [data-sticky] {
   position: sticky;
   inset-block-end: 0;
+  inline-size: auto;
+  margin-inline: calc(-1 * var(--sheet-pad, 0px));
   margin-block-end: var(--space-xs);
+  padding-inline: var(--sheet-pad, 0px);
   padding-block-start: var(--space-xs);
   border-block-start: var(--space-border) solid var(--color-outline-subtle);
   background: var(--color-surface-raised);
@@ -159,6 +162,7 @@
 .sheetBody {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-sm);
 }
 
 .items {

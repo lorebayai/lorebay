@@ -227,7 +227,6 @@ export function FocusedReview({
   onBack,
   backHref,
   focusOnOpen,
-  arrangeConfirmation = false,
   ruleSnapshot,
   completedAction,
   paneRef,
@@ -252,7 +251,6 @@ export function FocusedReview({
   onBack?: () => void;
   backHref?: string;
   focusOnOpen: boolean;
-  arrangeConfirmation?: boolean;
   ruleSnapshot?: Omit<RuleConfirmationSnapshot, "proposal" | "agent">;
   completedAction?: ReactNode;
   paneRef?: Ref<HTMLElement>;
@@ -463,12 +461,7 @@ export function FocusedReview({
       decisions[change.id] ?? ruleDrafts[change.id],
       context,
     );
-    return readFirstKey(
-      "review-change",
-      rev,
-      after,
-      impactFor(change)?.text ?? "",
-    );
+    return readFirstKey("review-change", rev, after);
   };
   const changeKeys = Object.fromEntries(
     changes.map((change) => [change.id, readKeyFor(change)]),
@@ -1264,7 +1257,6 @@ export function FocusedReview({
           kindLine={kindLineFor(first)}
           impact={impactFor(first)}
           pending={pendingIds.has(first.id)}
-          viewer={viewer}
           textKey={changeKeys[first.id]}
           markRule
           context={context}
@@ -1398,11 +1390,7 @@ export function FocusedReview({
         </ReadFirstButton>
       ));
     const cancel = (
-      <Button
-        size={actionSize}
-        variant={arrangeConfirmation ? "secondary" : "ghost"}
-        onClick={closeStepUp}
-      >
+      <Button size={actionSize} variant="secondary" onClick={closeStepUp}>
         {t("web.knowledgeReview.focusedReview.backToRuleChange")}
       </Button>
     );
@@ -1756,7 +1744,6 @@ export function FocusedReview({
           kindLine={kindLineFor(phoneChange)}
           impact={impactFor(phoneChange)}
           pending={pendingIds.has(phoneChange.id)}
-          viewer={viewer}
           textKey={changeKeys[phoneChange.id]}
           titleLevel={2}
           layout="inline"
@@ -1814,7 +1801,6 @@ export function FocusedReview({
               kindLine={kindLineFor(current)}
               impact={impactFor(current)}
               pending={pendingIds.has(current.id)}
-              viewer={viewer}
               textKey={changeKeys[current.id]}
               titleLevel={2}
               layout={layout}
@@ -1925,7 +1911,6 @@ export function FocusedReview({
                         kindLine={kindLineFor(change)}
                         impact={impactFor(change)}
                         pending={pendingIds.has(change.id)}
-                        viewer={viewer}
                         textKey={changeKeys[change.id]}
                         markRule
                         layout={phone ? "inline" : layout}

@@ -76,7 +76,6 @@ import { keepTogether } from "../../space-words";
 import { markedRevision, textChange } from "./marked-difference";
 import { proposalReadKey } from "../read-first-keys";
 import { usePressHold } from "../use-press-hold";
-import decisionCss from "./decision-view.module.css";
 import css from "./review-evidence.module.css";
 
 type ReviewNavigation = { navigation: RouteNavigation; spaceId: string };
@@ -926,7 +925,6 @@ export function KnowledgeProposal({
   const sub = around?.named ? headingLevel : headingLevel === 2 ? 3 : 4;
   const Sub = headingTags[sub];
   const section = { heading: sub === 4 ? "h4" : "h3" } as const;
-  const actionSize = phone ? "touch" : "sm";
   const tooLarge = Array.isArray(change.difference)
     ? undefined
     : change.difference.too_large;
@@ -1214,50 +1212,47 @@ export function KnowledgeProposal({
         />
       ) : (
         (approve || declines || takeBack) && (
-          <div className={sheet ? decisionCss.changeActions : undefined}>
-            <ActionRow sticky={Boolean(around && around.named !== false)}>
-              {approve && (
-                <ReadFirstButton
-                  textKey={readKey}
-                  variant={soleDecidable ? "primary" : "secondary"}
-                  data-dialog-submit=""
-                  onClick={(event) => {
-                    if (!isTextRead(readKey) || tooSoon(event.detail > 0))
-                      return;
-                    approve();
-                  }}
-                  disabled={suspended}
-                >
-                  {t("web.requestReview.evidence.approveChange")}
-                </ReadFirstButton>
-              )}
-              {takeBack && (
-                <TakeBack
-                  phone={phone}
-                  size={actionSize}
-                  disabled={suspended}
-                  onTakeBack={takeBack}
-                />
-              )}
-              {declines && (
-                <Button
-                  ref={declineButton}
-                  variant="secondary"
-                  disabled={suspended}
-                  onClick={(event) => {
-                    if (proposer.kind !== "lorebay") setDeclining(true);
-                    else if (!tooSoon(event.detail > 0)) declines("");
-                  }}
-                >
-                  {proposer.kind !== "lorebay"
-                    ? t("web.requestReview.evidence.declineEllipsis")
-                    : t("web.requestReview.evidence.dismiss", {
-                        outdated: outdated ? "yes" : "no",
-                      })}
-                </Button>
-              )}
-            </ActionRow>
-          </div>
+          <ActionRow sticky={Boolean(around && around.named !== false)}>
+            {approve && (
+              <ReadFirstButton
+                textKey={readKey}
+                variant={soleDecidable ? "primary" : "secondary"}
+                data-dialog-submit=""
+                onClick={(event) => {
+                  if (!isTextRead(readKey) || tooSoon(event.detail > 0)) return;
+                  approve();
+                }}
+                disabled={suspended}
+              >
+                {t("web.requestReview.evidence.approveChange")}
+              </ReadFirstButton>
+            )}
+            {takeBack && (
+              <TakeBack
+                phone={phone}
+                size={phone ? "touch" : "md"}
+                disabled={suspended}
+                onTakeBack={takeBack}
+              />
+            )}
+            {declines && (
+              <Button
+                ref={declineButton}
+                variant="secondary"
+                disabled={suspended}
+                onClick={(event) => {
+                  if (proposer.kind !== "lorebay") setDeclining(true);
+                  else if (!tooSoon(event.detail > 0)) declines("");
+                }}
+              >
+                {proposer.kind !== "lorebay"
+                  ? t("web.requestReview.evidence.declineEllipsis")
+                  : t("web.requestReview.evidence.dismiss", {
+                      outdated: outdated ? "yes" : "no",
+                    })}
+              </Button>
+            )}
+          </ActionRow>
         )
       )}
     </div>

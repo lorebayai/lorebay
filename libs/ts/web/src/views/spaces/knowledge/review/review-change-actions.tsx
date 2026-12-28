@@ -66,7 +66,7 @@ export function TakeBack({
   onTakeBack,
 }: {
   phone: boolean;
-  size: "touch" | "lg" | "sm";
+  size: "touch" | "lg" | "md" | "sm";
   disabled?: boolean;
   onTakeBack: () => Promise<GoalDecisionResult>;
 }) {

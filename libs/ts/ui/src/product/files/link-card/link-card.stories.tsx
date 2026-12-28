@@ -39,10 +39,8 @@ type Story = StoryObj;
 function InteractiveCard({
   card,
   initiallyReported = false,
-  presentation,
 }: {
   card: LinkCardProps;
-  presentation?: LinkCardProps["presentation"];
   initiallyReported?: boolean;
 }) {
   const [toaster] = useState(() => createToaster());
@@ -63,7 +61,6 @@ function InteractiveCard({
     <>
       <LinkCard
         {...card}
-        presentation={presentation}
         evidence={evidence}
         reportAction={{
           viewer: { id: world.me.personal, name: world.me.name },

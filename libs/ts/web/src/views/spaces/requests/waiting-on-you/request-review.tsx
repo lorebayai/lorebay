@@ -133,11 +133,6 @@ export function RequestReview({
                   <SelectedReview
                     request={request}
                     navigation={navigation}
-                    spaceName={
-                      navigation.spaces?.find(
-                        (item) => item.id === request.target.spaceId,
-                      )?.name
-                    }
                     phone={phone}
                     knowledge={!needsStepUp(request) ? decisions : undefined}
                     knowledgeSuspended={needsStepUp(request)}

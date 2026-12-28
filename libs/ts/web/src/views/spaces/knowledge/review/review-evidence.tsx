@@ -134,7 +134,6 @@ export function ChangeEvidence({
   kindLine,
   impact,
   pending = false,
-  viewer = false,
   why,
   tools,
   detailsOpen,
@@ -152,10 +151,9 @@ export function ChangeEvidence({
   textKey?: string;
   /** What the change does and where, drawn at the top of the sheet band. */
   kindLine?: ReactNode;
-  /** Computed Rules limit impact, shown as a row only while pending and not a viewer. */
+  /** Computed Rules limit impact, shown as a row when present on a pending Rule change. */
   impact?: ReturnType<typeof ruleImpact>;
   pending?: boolean;
-  viewer?: boolean;
   why?: string;
   /** Controls that stand right above the text. */
   tools?: ReactNode;
@@ -243,12 +241,9 @@ export function ChangeEvidence({
   const labels = ruleRowLabels(t);
   const showFutureRuleRows =
     rule && pending && !change.stale && !change.withdrawn;
-  const hasSessionStartEffect = change.effects.some((line) =>
-    /session start|start of every session/i.test(line),
-  );
   const rows: Fact[] = showFutureRuleRows
     ? [
-        ...(!stopsOrRemoves && !hasSessionStartEffect
+        ...(!stopsOrRemoves
           ? [
               {
                 id: "who-reads",
@@ -257,7 +252,7 @@ export function ChangeEvidence({
               },
             ]
           : []),
-        ...(!viewer && impact
+        ...(impact
           ? [
               {
                 id: "rules-limit",
@@ -279,7 +274,7 @@ export function ChangeEvidence({
       ]
     : [];
   const underRows =
-    showFutureRuleRows && !viewer && impact?.restriction ? (
+    showFutureRuleRows && impact?.restriction ? (
       <p className={css.outcome} role="status">
         {impact.restriction}
       </p>

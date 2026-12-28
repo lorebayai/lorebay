@@ -917,11 +917,7 @@ here.
   content-height card up to 620px wide, including on a phone. Put Back to
   goal with the brand and retain the checks, evidence and consequences
   above the actions.
-  A Knowledge change band reads what the change does and where, the entry
-  name where no header already names it, the text (larger for a Rule), the
-  summary, attachments and individual effect lines. In Knowledge review,
-  pending Rule changes add "Who reads it" and "Rules limit" rows with a
-  meter below the reason and before Details. Second step, authenticator recovery and Account deleted use the
+  Second step, authenticator recovery and Account deleted use the
   `outcome` appearance. Bring the desktop card up to the wordmark and leave
   24px between the phone card and its actions.
 - **Standalone form and card actions.** Use 40px on desktop and at least
@@ -1233,6 +1229,12 @@ here.
   in full. The icon, mark and chevron sit on the name's first line. A folder
   past 60 entries ends its column with the range and compact steps of
   ListPage, and each new page starts at its first entry.
+- **Knowledge change review.** The band opens with what the change does
+  and where, then the entry name where no header already names it, the
+  text (16px for a Rule), the summary, attachments and individual effect
+  lines. In Knowledge review, pending Rule changes add "Who reads it"
+  and, when a limit is known and the reader is not a viewer, "Rules limit"
+  with a meter below the reason and before Details.
 - **Knowledge Byline.** Under the summary, give the approver's face with
   a check, name and approval date on the left. Its action gives the
   entry's provenance in a popover, or a sheet on a phone. The reads and

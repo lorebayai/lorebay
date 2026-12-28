@@ -1120,9 +1120,7 @@ function KnowledgeRecordStory({
               savedDraft.body +
               "\n\nUse only the plan names shown on the approved plan sheet.",
             placement: `Stays in ${savedDraft.folder}.`,
-            effects: [
-              "Agents read the updated wording in full at the start of every session in this space.",
-            ],
+            effects: [],
           },
         ],
       }

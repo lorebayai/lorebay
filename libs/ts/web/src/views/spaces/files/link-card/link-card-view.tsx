@@ -122,9 +122,9 @@ export interface LinkCardViewProps extends SceneNavigation {
   };
   offline?: boolean;
   mayReport?: boolean;
-  namespaceId?: string;
+  namespaceId: string;
   viewer: string;
-  viewerId?: string;
+  viewerId: string;
   onReport: (
     reported: boolean,
     subject: FileActionSubject,
@@ -135,29 +135,19 @@ export interface LinkCardViewProps extends SceneNavigation {
 
 export function LinkCardView(props: LinkCardViewProps) {
   const frameBase = useContext(FrameWebBase);
-  const {
-    namespace,
-    namespaceId,
-    spaceId,
-    navigation,
-    record,
-    viewer,
-    viewerId,
-  } = props;
+  const { namespaceId, spaceId, navigation, record, viewerId } = props;
   const scope = { ...props, webBase: props.webBase ?? frameBase };
-  const orgId = namespaceId ?? navigation.namespaceId ?? namespace;
-  const personId = viewerId ?? viewer;
-  const reported = record.reporters.some(({ id }) => id === personId);
+  const reported = record.reporters.some(({ id }) => id === viewerId);
   const inheritedOperations = useContext(FileOperations);
   const operations = useFileOperations();
   const { observeReport, reportOperation } = inheritedOperations ?? operations;
   const reportKey = viewStateKey(
     "report-link",
-    orgId,
+    namespaceId,
     spaceId,
     record.id,
     record.version,
-    personId,
+    viewerId,
   );
   const routeAdmitted =
     isReleased("space_pages", navigation.released) &&
@@ -208,7 +198,6 @@ function LinkCard({
   offline,
   mayReport,
   namespaceId,
-  viewer,
   viewerId,
   onReport,
   onNavigate: navigate,
@@ -278,9 +267,7 @@ function LinkCard({
   const sampleText = record.sampleCopy.join("\n");
   const [reportStatus, setReportStatus] = useState<"reported" | "withdrew">();
   const [copyStatus, setCopyStatus] = useState(false);
-  const orgId = namespaceId ?? navigation.namespaceId ?? namespace;
-  const personId = viewerId ?? viewer;
-  const reported = record.reporters.some(({ id }) => id === personId);
+  const reported = record.reporters.some(({ id }) => id === viewerId);
   const size = phone ? "touch" : "lg";
   const actionSize = phone ? "page-action" : size;
   const pinMore = phone ? pin : undefined;
@@ -335,7 +322,7 @@ function LinkCard({
         submission.submit(async () => {
           const result = await onReport(!reported, {
             namespace,
-            namespaceId: orgId,
+            namespaceId,
             spaceId,
             recordId: record.id,
             version: record.version,

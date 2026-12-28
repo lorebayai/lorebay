@@ -97,10 +97,6 @@ function ScopedProposal({ view }: { view: TaskPanelContext }) {
           entries={subject.review.entries}
           navigation={view.navigation}
           spaceId={scene.spaceId}
-          spaceName={
-            view.navigation.spaces?.find((item) => item.id === scene.spaceId)
-              ?.name
-          }
           phone={view.phone}
           approve={
             approve
