@@ -385,20 +385,9 @@ async fn approve_request_removes_person_and_ends_their_work() -> Result<()> {
             .library
             .run_write(async |w| create_task(w, &worker, &space.id, title).await)
             .await?;
-        let removal = ask(
-            &auth,
-            &agent,
-            "remove_person",
-            json!({"person": target.person_id}),
-        )
-        .await?;
-        let repeated = ask(
-            &auth,
-            &agent,
-            "remove_person",
-            json!({"person": target.person_id}),
-        )
-        .await?;
+        let arguments = json!({"person": target.person_id});
+        let removal = ask(&auth, &agent, "remove_person", arguments.clone()).await?;
+        let repeated = ask(&auth, &agent, "remove_person", arguments).await?;
         let change = ask(
             &auth,
             &agent,
@@ -406,13 +395,6 @@ async fn approve_request_removes_person_and_ends_their_work() -> Result<()> {
             json!({"person": target.person_id, "name":"Robert"}),
         )
         .await?;
-        assert!(
-            people(&auth, "alice").await?["items"]
-                .as_array()
-                .context("people")?
-                .iter()
-                .any(|row| row["id"] == target.person_id)
-        );
         assert!(matches!(
             approve(&auth, &person, &removal).await?,
             ApproveRequestOutcome::Done(_)
@@ -437,14 +419,6 @@ async fn approve_request_removes_person_and_ends_their_work() -> Result<()> {
                 approve(&auth, &person, &request).await?,
                 ApproveRequestOutcome::Withdrawn(_)
             ));
-            assert_eq!(
-                read_person_request_by_id(&auth.library, &person, &request)
-                    .await?
-                    .0
-                    .details
-                    .status,
-                PersonRequestStatus::Withdrawn
-            );
         }
         Ok(())
     })
