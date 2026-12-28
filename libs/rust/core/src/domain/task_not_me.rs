@@ -281,7 +281,7 @@ fn record_take_back(
         ("agent".into(), json!(plan.relay.agent_id)),
     ]);
     if let Some((after, change)) = after.zip(plan.request.as_ref()) {
-        if matches!(change.after, RequestAfter::Reopen(_) | RequestAfter::Stale) {
+        if matches!(change.after, RequestAfter::Reopen | RequestAfter::Stale) {
             metadata.insert("request".into(), json!(after.id));
         }
         metadata.insert(
@@ -290,7 +290,7 @@ fn record_take_back(
                 [
                     Some(after.requested_by),
                     change.before.waits_on,
-                    after.waits_on.or(Some(change.holder)),
+                    Some(change.holder),
                 ]
                 .into_iter()
                 .flatten()

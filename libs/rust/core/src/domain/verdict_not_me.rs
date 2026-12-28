@@ -13,7 +13,6 @@ use super::request_not_me::{
     NotMeStep, apply_due_void, apply_offer_void_meta, close_void, finish_preview_not_me,
     not_me_result, prepare_preview_not_me, record_request_void, void_relay, working_agents,
 };
-use super::request_routing::reopened_result_waiter;
 use super::stored::{require_stored_id, stored_time};
 use super::task_verdicts::standing_verdicts_for_result;
 use super::{DecidedRequest, NotMeRequestInput, PersonRequestError};
@@ -26,7 +25,7 @@ use crate::{Caller, Write, messages};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum RequestAfter {
-    Reopen(Option<Uuid>),
+    Reopen,
     Stale,
     StayResolved,
     Withdraw,
@@ -129,7 +128,7 @@ pub(super) async fn build_plan(
             let after = if remaining_verdict.is_some() {
                 RequestAfter::StayResolved
             } else {
-                request_after(write, &task, &result, (&before, holder)).await?
+                request_after(write, &task, &result).await?
             };
             Some(VerdictRequestChange {
                 before,
@@ -153,7 +152,6 @@ async fn request_after(
     write: &Write<'_>,
     task: &space_task::Model,
     result: &result::Model,
-    (request, holder): (&request::Model, Uuid),
 ) -> Result<RequestAfter, PersonRequestError> {
     let agents = working_agents(write.transaction(), &[task.space_id]).await?;
     if !agents.contains(&(task.space_id, result.agent_id)) {
@@ -161,9 +159,7 @@ async fn request_after(
     } else if task.result_version > result.version || task.state != "done" {
         Ok(RequestAfter::Stale)
     } else {
-        Ok(RequestAfter::Reopen(
-            reopened_result_waiter(write, request, holder).await?,
-        ))
+        Ok(RequestAfter::Reopen)
     }
 }
 
@@ -175,10 +171,7 @@ pub(super) async fn preview_lines(
     let person_ids: Vec<_> = plan
         .request
         .iter()
-        .filter_map(|change| match change.after {
-            RequestAfter::Reopen(waiter) => waiter,
-            _ => None,
-        })
+        .map(|change| change.holder)
         .chain(
             plan.remaining_verdict
                 .iter()
@@ -239,16 +232,11 @@ fn request_line(
     let number = change.before.number.ok_or(PersonRequestError::NotFound)?;
     let request = Value::Text(format_key(KeyKind::Request, number));
     Ok(match change.after {
-        RequestAfter::Reopen(Some(waiter)) => message!(
+        RequestAfter::Reopen => message!(
             messages,
             "request-take-back-reopens",
             request = request,
-            person = name_of(names, waiter)
-        ),
-        RequestAfter::Reopen(None) => message!(
-            messages,
-            "request-take-back-reopens-unassigned",
-            request = request
+            person = name_of(names, change.holder)
         ),
         RequestAfter::Stale if plan.task.result_version > change.before.target_version => message!(
             messages,
@@ -362,8 +350,7 @@ async fn apply_request_change(
             .ok_or_else(|| anyhow::anyhow!("Not me actor name is missing"))?;
             apply_offer_void_meta(&mut row, at.to_utc(), Some(&name));
         }
-        RequestAfter::Reopen(waiter) => row.waits_on = waiter,
-        RequestAfter::StayResolved => {}
+        RequestAfter::Reopen | RequestAfter::StayResolved => {}
     }
     Ok(PersonRequestRepository::builder()
         .connection(write.transaction())

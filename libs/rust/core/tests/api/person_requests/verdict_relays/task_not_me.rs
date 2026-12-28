@@ -1,7 +1,8 @@
 use lorebay_core::{
-    DeclineTaskInput, LeaveRecipients, LibraryState, NotMeTaskInput, NotMeTaskOutcome,
-    RemovalConfirmation, TaskDeclineReason, TaskReviewState, TaskState, claim_task, decline_task,
-    leave_space, list_arrivals, not_me_task, remove_agent,
+    DeclineTaskInput, LeaveRecipients, LibraryState, NotMeTaskInput, NotMeTaskOutcome, OfferTask,
+    PersonDetails, RemovalConfirmation, TaskDeclineReason, TaskReviewState, TaskState,
+    change_person, claim_task, decline_task, leave_space, list_arrivals, not_me_task, offer_task,
+    remove_agent,
 };
 
 use super::super::super::helpers::wait_for_events;
@@ -215,7 +216,7 @@ async fn not_me_task_reopens_request_for_earlier_relayed_verdict() {
 }
 
 #[tokio::test]
-async fn not_me_task_reroutes_request_after_earlier_reviewer_leaves() {
+async fn not_me_task_keeps_earlier_reviewer_after_departure() {
     with_sqlite(async |fixture, _| reopen_after_reviewer_leaves(fixture).await).await;
     with_postgres(reopen_after_reviewer_leaves).await;
 }
@@ -225,6 +226,13 @@ async fn reopen_after_reviewer_leaves(fixture: &Fixture) {
     let relayer = moss(fixture, &maker).await;
     let sam = person(fixture, "sam").await.unwrap();
     member(fixture, "sam", SpaceRole::Owner).await.unwrap();
+    let details = PersonDetails::new("sam".into(), "alice".into()).unwrap();
+    state
+        .run_write(async |write| {
+            change_person(write, &sam.tenant_id, sam.person_id(), details).await
+        })
+        .await
+        .unwrap();
     let sam_agent = signed_reviewer(fixture, &sam, &maker).await;
     let delivered = finish_reviewed(&state, &maker, "Review before Sam leaves", true).await;
     let id = delivered.read.task.task_id.expose();
@@ -239,6 +247,8 @@ async fn reopen_after_reviewer_leaves(fixture: &Fixture) {
     )
     .await;
     void_decision(&state, &sam, request_id, &accepted.verdict.id).await;
+    let decision = &returned.verdict.id;
+    let offered = preview(&state, &fixture.person, id, decision).await;
     leave_space(
         &state,
         &sam,
@@ -249,14 +259,6 @@ async fn reopen_after_reviewer_leaves(fixture: &Fixture) {
     .await
     .unwrap();
 
-    let decision = &returned.verdict.id;
-    let offered = preview(&state, &fixture.person, id, decision).await;
-    assert!(
-        offered
-            .iter()
-            .any(|line| line.ends_with("waiting on alice")),
-        "{offered:?}"
-    );
     take_back(&state, &fixture.person, id, decision, Some(offered))
         .await
         .unwrap();
@@ -265,7 +267,7 @@ async fn reopen_after_reviewer_leaves(fixture: &Fixture) {
         .unwrap();
     let row = serde_json::to_value(row).unwrap();
     assert_eq!(row["state"], "open");
-    assert_eq!(row["waits_on"]["id"], fixture.person.person_id());
+    assert_eq!(row["waits_on"]["id"], sam.person_id());
 }
 
 #[tokio::test]
@@ -437,6 +439,38 @@ async fn claim_next(state: &LibraryState, maker: &Caller, id: &str) {
         .run_write(async |write| claim_task(write, maker, task_target(id)).await)
         .await
         .unwrap();
+}
+
+#[tokio::test]
+async fn not_me_task_notice_reaches_delivering_agent_while_task_is_offered() {
+    with_sqlite(async |fixture, _| notice_while_offered(fixture).await).await;
+    with_postgres(notice_while_offered).await;
+}
+
+async fn notice_while_offered(fixture: &Fixture) {
+    let (state, maker) = setup(fixture).await;
+    let relayer = moss(fixture, &maker).await;
+    let sam = person(fixture, "sam").await.unwrap();
+    member(fixture, "sam", SpaceRole::Contributor)
+        .await
+        .unwrap();
+    list_arrivals(&state, &maker, None).await.unwrap();
+    let delivered =
+        finish_reviewed(&state, &maker, "Delivery with an offered follow-up", false).await;
+    let id = delivered.read.task.task_id.expose();
+    let returned = relay_return(&state, &relayer, id, 0, Some(RETURN_WORDS)).await;
+    claim_next(&state, &relayer, id).await;
+    let offer = OfferTask::builder()
+        .task_id(delivered.read.task.task_id.clone())
+        .to(sam.person_id())
+        .build();
+    state
+        .run_write(async |write| offer_task(write, &relayer, SPACE, offer).await)
+        .await
+        .unwrap();
+
+    let receipt = void_task_verdict(&state, &fixture.person, id, &returned.verdict.id).await;
+    assert_notice(&state, &maker, &receipt.key, "request for changes on").await;
 }
 
 #[tokio::test]
