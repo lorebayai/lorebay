@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 from clients import Agent, Clients, require
 from configuration import RunInterrupted
-from leases import HomeLock
+from leases import HomeInUse, HomeLock
 
 
 @dataclass
@@ -20,7 +20,13 @@ class Callers:
 def home_leases(config):
     paths = [entry["lock"] for section in ("people", "script_agents", "homes") for entry in config[section].values()]
     with ExitStack() as stack:
-        yield {path: stack.enter_context(HomeLock(path)) for path in sorted(paths)}
+        locks, failures = {}, []
+        for path in sorted(paths):
+            try:
+                locks[path] = stack.enter_context(HomeLock(path))
+            except HomeInUse as error:
+                failures.append(str(error))
+        yield locks, failures
 
 
 class PersistentClients(Clients):
@@ -77,6 +83,6 @@ def prepare_callers(config, directory, locks):
     clients = PersistentClients(config, directory, locks)
     agents: dict[str, Agent] = {
         name: ScriptAgent(CommandAPI(config["origin"], config["mcp"], profile, locks[profile["lock"]]))
-        for name, profile in config["script_agents"].items()
+        for name, profile in config["script_agents"].items() if profile["lock"] in locks
     }
     return Callers(clients, agents, locks=locks)

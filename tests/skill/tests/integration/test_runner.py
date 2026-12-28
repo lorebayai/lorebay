@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from test_harness import _deployment, _run, HomeLock, HomeInUse
+from test_harness import _deployment, _run, HomeLock
 
 
 SCENARIO = {
@@ -128,6 +128,12 @@ class RunnerTest(unittest.TestCase):
 
     def test_busy_home_refusal_names_home(self):
         with tempfile.TemporaryDirectory() as tmp, _preflight_deployment(Path(tmp)) as config:
-            lock = config["homes"]["claude"]["lock"]
-            with HomeLock(lock), self.assertRaisesRegex(HomeInUse, "homes-claude.*close the session"):
-                _run.run(config)
+            Path(config["people"]["other"]["home"], "signed-out").touch()
+            output = io.StringIO()
+            with HomeLock(config["homes"]["claude"]["lock"]), \
+                    HomeLock(config["script_agents"]["owner"]["lock"]), \
+                    mock.patch.object(_run, "execute", side_effect=AssertionError("Scenario must not run")), \
+                    contextlib.redirect_stdout(output):
+                self.assertEqual(_run.run(config), 1)
+            for text in ("homes-claude", "script_agents-owner", "close the session", "CLI person other", "Sign-in expired"):
+                self.assertIn(text, output.getvalue())

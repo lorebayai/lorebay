@@ -26,7 +26,6 @@ from server import managed_server, mcp_address
 from callers import PersistentClients, home_leases, prepare_callers
 from checks import Checks, expand, server_tools
 from clients import require
-from leases import HomeInUse
 
 
 # The plugin answers these commands itself and their skills tell the model to make no tool calls.
@@ -990,9 +989,9 @@ def attempt(config, scenario, selected, directory, evidence, callers_for_attempt
     return result
 
 
-def preflight(config, directory, locks):
+def preflight(config, directory, locks, failures):
     clients = PersistentClients(config, directory, locks)
-    failures, listings = [], {}
+    listings = {}
 
     def check(label, action):
         try:
@@ -1004,11 +1003,16 @@ def preflight(config, directory, locks):
             return None
 
     for name, person in config["people"].items():
+        if person["lock"] not in locks:
+            listings[name] = None
+            continue
         listings[name] = check(f'CLI person {person["username"]} home {person["home"]}; check sign-in',
                                lambda i=("owner", "other", "admin").index(name):
                                clients.cli("agent", "list", "--namespace", config["namespace"], person=i))
-    namespace = check("Owner namespace; check CLI sign-in and namespace", lambda:
-                      clients.cli("namespace", "show", config["namespace"]))
+    namespace = None
+    if config["people"]["owner"]["lock"] in locks:
+        namespace = check("Owner namespace; check CLI sign-in and namespace", lambda:
+                          clients.cli("namespace", "show", config["namespace"]))
     address = None
     if namespace:
         address = check("Owner namespace; check server discovery", lambda:
@@ -1019,6 +1023,8 @@ def preflight(config, directory, locks):
         callers = prepare_callers(config, directory, locks)
         clients = callers.clients
     for name, profile in config["script_agents"].items():
+        if profile["lock"] not in locks:
+            continue
         label = f'Script agent {name} home {profile["home"]}; restore authorization'
         if address:
             check(label, lambda a=callers.agents[name]: require(server_tools(a), "No Lorebay tools"))
@@ -1032,6 +1038,8 @@ def preflight(config, directory, locks):
                     needed.update(_needed_homes(scenario, selected))
     for name in sorted(needed):
         home = config["homes"][name]
+        if home["lock"] not in locks:
+            continue
         label = f'Harness {name} home {home["environment"]["HOME"]}'
         project = directory / name
         project.mkdir()
@@ -1065,9 +1073,9 @@ def _needed_homes(scenario, selected):
 
 
 def run(config, *, preflight_only=False):
-    with home_leases(config) as locks:
+    with home_leases(config) as (locks, failures):
         with tempfile.TemporaryDirectory(prefix="skill-preflight-") as directory:
-            if not preflight(config, Path(directory), locks):
+            if not preflight(config, Path(directory), locks, failures):
                 return 1
         if preflight_only:
             return 0
@@ -1168,7 +1176,7 @@ def main():
             return 1
         with managed_server(options, config["origin"], config["authority"]):
             return run(config, preflight_only=options.preflight)
-    except (HomeInUse, ModelUnavailable) as error:
+    except ModelUnavailable as error:
         print("FAIL " + str(error))
         return 1
     except Exception:
