@@ -355,8 +355,7 @@
         ["rejected", "declined"],
       ]);
 
-      /** @typedef {{ request_id: string, agent_id?: string, session_id?: string }} RequestLookup */
-      /** @typedef {Partial<RequestLookup>} RequestInput */
+      /** @typedef {{ request_id: string }} RequestLookup */
       /** @typedef {NonNullable<ReturnType<typeof proposalSnapshot>>} ProposalSnapshot */
       /** @typedef {NonNullable<ReturnType<typeof requestSnapshot>>} RequestSnapshot */
       /** @typedef {(message: Record<string, unknown>) => void} Reply */
@@ -380,8 +379,6 @@
 
       /** @type {Map<number, Reply>} */
       const replies = new Map();
-      /** @type {RequestInput | undefined} */
-      let inputLookup;
       /** @type {RequestLookup | undefined} */
       let requestLookup;
       /** @type {RequestSnapshot | undefined} */
@@ -458,15 +455,10 @@
       }
 
       /** @param {unknown} value */
-      function requestData(value) {
+      function requestSnapshot(value) {
         const result = object(value);
         if (result?.isError) return;
-        return object(result?.structuredContent);
-      }
-
-      /** @param {unknown} value */
-      function requestSnapshot(value) {
-        const data = requestData(value);
+        const data = object(result?.structuredContent);
         if (!data) return;
 
         const requestId = text(data.id);
@@ -921,50 +913,30 @@
         if (originalToolFinished) return;
 
         switch (method) {
-          case "ui/notifications/tool-input": {
-            const args = object(object(params)?.arguments);
-            inputLookup = {
-              request_id: text(args?.request_id),
-              agent_id: text(args?.agent_id),
-              session_id: text(args?.session_id),
-            };
-            break;
-          }
           case "ui/notifications/tool-result": {
             originalToolFinished = true;
             snapshot = requestSnapshot(params);
-            requestLookup = lookupById(text(requestData(params)?.id));
+            requestLookup = snapshot?.lookup;
             showRequest();
             break;
           }
           case "ui/notifications/tool-cancelled":
             originalToolFinished = true;
-            requestLookup = lookupById();
-            showRequest(false);
+            settle();
             break;
         }
       }
 
-      /** @param {string} [requestId] */
-      function lookupById(requestId = inputLookup?.request_id) {
-        if (
-          requestId &&
-          /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(requestId)
-        )
-          return { ...inputLookup, request_id: requestId };
-      }
-
-      /** @param {boolean} showTransportError */
-      function showRequest(showTransportError = true) {
+      function showRequest() {
         if (requestLookup && object(hostCapabilities?.serverTools)) {
-          void refresh(requestLookup, showTransportError);
+          void refresh(requestLookup);
         } else {
           settle();
         }
       }
 
-      /** @param {RequestLookup} lookup @param {boolean} showTransportError */
-      async function refresh(lookup, showTransportError) {
+      /** @param {RequestLookup} lookup */
+      async function refresh(lookup) {
         const generation = ++refreshGeneration;
         let refreshed;
         try {
@@ -976,7 +948,7 @@
           );
         } catch {
           if (generation !== refreshGeneration) return;
-          settle(snapshot || showTransportError ? unreachableMessage : "");
+          settle(unreachableMessage);
           return;
         }
         if (generation !== refreshGeneration) return;
