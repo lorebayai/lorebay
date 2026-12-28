@@ -60,6 +60,46 @@ goal-spend-stop-task = [qaa] Finish { $task }, then stop.
 goal-spend-stop-current = [qaa] Finish your current work, then stop.
 goal-spend-passed-budget = [qaa] Spend passed the budget
 
+goal-change-agent-only = Only the pursuing agent or an agent of the goal's owner can propose a change.
+goal-gates-owner-only = Only { $owner } can edit or remove this goal's ask-first gates.
+goal-change-stale = Nothing was recorded. { $goal } is at terms v{ $version }. Read it and propose the change again.
+goal-change-step-up-wait = This change rewords a check. Review it in Lorebay before approving it. { $link }
+goal-change-version-changed = Nothing was recorded. The proposal is at version { $version }. Read it before deciding.
+
+goal-terms-taken-back = Version { $version } taken back by { $person } (Not me)
+goal-drop-taken-back = [qaa] Drop taken back by { $person } (Not me)
+goal-take-back-change-current = Restores the prior terms of { $goal } as a new version and reopens this proposal.
+goal-take-back-change-drop = Reopens { $goal } as Active. Its canceled tasks stay Canceled.
+goal-take-back-change-later = Keeps the later terms of { $goal } and opens a reversing change if anything remains to restore.
+goal-reversing-change = v{ $version }'s change was taken back by { $person } (Not me); review it.
+
+goal-change-difference = { $field }: { $before } → { $after }{ $tag }
+goal-change-add-remove = { $verb } { $field }: { $words }{ $tag }
+goal-change-easier = makes it easier
+goal-change-harder = makes it harder
+goal-change-reworded = reworded · review it as making it easier
+goal-change-add = Add
+goal-change-remove = Remove
+goal-change-field-title = Title
+goal-change-field-outcome = Outcome
+goal-change-field-constraints = Constraints
+goal-change-field-deadline = Deadline
+goal-change-field-cadence = Cadence
+goal-change-field-budget = Budget
+goal-change-field-budget-words = Budget words
+goal-change-field-evidence = evidence
+goal-change-field-kind = kind
+goal-change-field-decider = decider
+goal-change-field-target = target
+goal-change-field-gate = gate
+
+goal-changes-waiting = { $count } { $count ->
+    [one] change waiting
+   *[other] changes waiting
+    }
+
+goal-change-drop = Drop { $goal }: { $reason }
+
 core-validation-failed-goal-update-required = [qaa] A goal update needs a headline and a health.
 
 core-validation-failed-goal-update-fields = [qaa] Give on_track, at_risk or off_track health; done and stopped cannot be combined.

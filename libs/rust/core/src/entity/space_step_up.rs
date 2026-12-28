@@ -16,6 +16,7 @@ pub struct Model {
     pub proposal_id: Option<Uuid>,
     #[sea_orm(column_type = "Text", nullable)]
     pub proposal_hash: Option<String>,
+    pub goal_version: Option<i64>,
     pub expires_at: DateTimeWithTimeZone,
     pub spent_at: Option<DateTimeWithTimeZone>,
     pub created_at: DateTimeWithTimeZone,

@@ -171,7 +171,7 @@ impl NewArrival {
         (request_id, task_id): (Uuid, Option<Uuid>),
         source_id: Option<Uuid>,
         actor_person_id: Option<Uuid>,
-        created_at: DateTimeWithTimeZone,
+        (created_at, version): (DateTimeWithTimeZone, Option<i64>),
     ) -> Self {
         Self {
             space_id,
@@ -184,7 +184,7 @@ impl NewArrival {
             actor_person_id,
             not_yet_reason: None,
             captured_target: None,
-            version: None,
+            version,
             created_at,
         }
     }
@@ -517,7 +517,7 @@ pub(super) fn queue_taken_back(
     for (agent, task) in recipients {
         let target = (row.space_id, agent);
         let source = (row.id, task);
-        let answer = NewArrival::answer(target, source, Some(decision), Some(actor), at);
+        let answer = NewArrival::answer(target, source, Some(decision), Some(actor), (at, None));
         let item = NewArrival {
             kind: "not_me",
             ..answer
@@ -1468,7 +1468,10 @@ async fn load_relays(
                             || (proposal.id == id && proposal.status == "stale")
                     })
                 }),
-                kind => matches!(kind, "question" | "approval" | "goal_proposal"),
+                kind => matches!(
+                    kind,
+                    "question" | "approval" | "goal_proposal" | "goal_change"
+                ),
             };
             missed.then_some(id)
         })

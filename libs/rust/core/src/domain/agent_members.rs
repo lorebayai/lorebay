@@ -2750,7 +2750,7 @@ fn record_join_decision_arrival(
                     (parent.id, parent.from_task_id),
                     decision_id,
                     Some(decider),
-                    now,
+                    (now, None),
                 ),
             );
         }

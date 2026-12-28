@@ -33,6 +33,8 @@ request-already-withdrawn-reason-period = [qaa] Nothing was recorded. { $request
 work-end-task-ended = [qaa] { $task } ended
 request-already-withdrawn-reason = [qaa] Nothing was recorded. { $request } was withdrawn: { $reason }
 
+request-stale-goal-ended = { $goal } was { $state }
+request-stale-goal-terms-changed = { $goal } is at terms v{ $version }
 task-take-back-leaves-returned = [qaa] Takes { $task } out of Returned
 request-take-back-withdraws-result = [qaa] Withdraws { $request }, since nobody waits for it
 task-take-back-use-request = [qaa] Use not_me_request to take back a verdict that resolved a Result request.

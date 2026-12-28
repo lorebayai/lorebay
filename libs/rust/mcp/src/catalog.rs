@@ -76,6 +76,7 @@ pub(crate) enum ToolName {
     NotYetGoal,
     OfferTask,
     ProposeGoal,
+    ProposeGoalChange,
     ProposeKnowledge,
     ProposePersonalContext,
     PursueGoal,
@@ -116,6 +117,7 @@ impl ToolName {
             Self::ApproveGoal => "approve_goal",
             Self::DeclineGoal => "decline_goal",
             Self::ProposeGoal => "propose_goal",
+            Self::ProposeGoalChange => "propose_goal_change",
             Self::ConfirmGoal => "confirm_goal",
             Self::CreateTask => "create_task",
             Self::DeclineTask => "decline_task",
@@ -212,6 +214,7 @@ pub(crate) fn tool_target(
         | ToolName::GetGoal
         | ToolName::JoinGoal
         | ToolName::NotYetGoal
+        | ToolName::ProposeGoalChange
         | ToolName::PursueGoal
         | ToolName::ReleaseGoal
         | ToolName::RevisePlan => {

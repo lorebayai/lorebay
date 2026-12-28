@@ -3727,6 +3727,7 @@ pub enum WriteOperation {
     OkAgent,
     PassPersonRequest,
     ProposeGoal,
+    ProposeGoalChange,
     ProposePersonalContext,
     PursueGoal,
     RecordRequestPickup,

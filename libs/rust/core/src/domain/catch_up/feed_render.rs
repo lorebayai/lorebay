@@ -1630,7 +1630,7 @@ impl Records {
             .and_then(|id| self.goals.get(&id))
             .filter(|goal| self.words.cause([record_scope(goal.id)]).is_none())
             .map(|goal| goal.title.as_str());
-        if request.kind == "goal_proposal" {
+        if matches!(request.kind.as_str(), "goal_proposal" | "goal_change") {
             return format!(
                 "Proposed {}{suffix}",
                 goal_title.or(prompt).unwrap_or("a goal")
@@ -1868,7 +1868,7 @@ impl Records {
                 relay.tenant_id == request.tenant_id && relay.request_id == Some(request.id)
             })
             .map(|relay| relay.operation.as_str());
-        let noun = decision_noun(&request.kind, operation).english();
+        let noun = decision_noun((&request.kind, request.reverses_decision), operation).english();
         let knowledge_title = (request.kind == "knowledge")
             .then(|| self.proposal_title(row, request))
             .flatten();

@@ -1553,6 +1553,9 @@ async fn authorize_repeat_in(
     operation: WriteOperation,
     target: CallTarget<'_>,
 ) -> Result<(), SpaceError> {
+    if operation == WriteOperation::ProposeGoalChange {
+        return super::goals::authorize_change_proposal_repeat(handle, caller, target).await;
+    }
     let roles = match repeat_roles(caller, operation)? {
         RepeatAccess::Roles(roles) => roles,
         RepeatAccess::Reach => {
@@ -2231,7 +2234,7 @@ fn repeat_roles(
             caller.agent()?;
             Ok(RepeatAccess::Roles(WRITE_ROLES))
         }
-        WriteOperation::ProposeGoal => {
+        WriteOperation::ProposeGoal | WriteOperation::ProposeGoalChange => {
             if !caller.is_agent() {
                 return Err(SpaceAccessError::GoalDecisionOwnerRequired(message!(
                     messages,
@@ -2387,7 +2390,7 @@ fn require_goal_creator_role(
 ) -> Result<(), SpaceError> {
     if matches!(
         operation,
-        WriteOperation::SetGoal | WriteOperation::ProposeGoal
+        WriteOperation::SetGoal | WriteOperation::ProposeGoal | WriteOperation::ProposeGoalChange
     ) && authorized.role == SpaceRole::Viewer
     {
         return Err(SpaceAccessError::GoalRoleRequired {
