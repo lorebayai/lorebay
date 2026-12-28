@@ -569,7 +569,10 @@ function replaces(next: InboxIntent, earlier: InboxIntent) {
     !earlier.undo &&
     next.operation === earlier.operation &&
     next.targetId === earlier.targetId &&
-    samePayload(next.bound, earlier.bound)
+    samePayload(
+      { ...next.bound, mark: undefined },
+      { ...earlier.bound, mark: undefined },
+    )
   );
 }
 

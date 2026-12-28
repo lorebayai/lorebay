@@ -675,7 +675,12 @@ async function prepareDecision(
   } else if ((row.target?.id ?? row.id) !== targetId) changed();
   const authorized = row.decisions.find(
     (decision) =>
-      decision.operation === operation && sameBinding(decision.bound, bound),
+      decision.operation === operation &&
+      // The server judges a mark: a change that now does less than was read still goes through.
+      sameBinding(
+        { ...decision.bound, mark: undefined },
+        { ...bound, mark: undefined },
+      ),
   );
   if (knowledgeDecision) {
     if (authorized && requiresInboxHandoff(authorized)) changed();
@@ -805,6 +810,7 @@ async function prepareDecision(
         requestWrites.approve_request[path].input.parse({
           ...base,
           version: bound.version,
+          mark: bound.mark,
         }),
       );
     case "decline_request":

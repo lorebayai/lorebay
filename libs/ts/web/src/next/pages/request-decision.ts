@@ -20,6 +20,7 @@ export function requestUnavailable(t: Translate) {
 
 export const refreshErrorCodes = new Set([
   "request.version_changed",
+  "request.preview_changed",
   "request.already_decided",
   "request.already_withdrawn",
   "request.already_stale",
@@ -71,7 +72,7 @@ export type WriteIntent =
   | { kind: "undo"; version: number }
   | { kind: "option"; optionId: string; label: string; version: number }
   | { kind: "text"; text: string; version: number }
-  | { kind: "approve"; version: number }
+  | { kind: "approve"; version: number; mark?: string }
   | { kind: "decline"; reason?: string; version: number; dismiss?: true }
   | { kind: "approve_knowledge"; proposal: string; hash: string }
   | {
@@ -171,7 +172,10 @@ export function decisionIntent(
         ? model.decisionVersions.approve
         : model.decisionVersions.decline;
     if (version === undefined) return undefined;
-    if (verb === "Approved") return { kind: "approve", version };
+    if (verb === "Approved") {
+      const mark = model.decisionVersions.approveMark;
+      return { kind: "approve", version, mark };
+    }
     return {
       kind: "decline",
       reason: declineReason || undefined,
@@ -221,6 +225,7 @@ export async function sendDecision(
         ...writeTarget,
         operation: "approve_request",
         version: intent.version,
+        mark: intent.mark,
         idempotencyKey,
       });
     case "decline":
