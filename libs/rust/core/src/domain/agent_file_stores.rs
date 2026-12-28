@@ -1621,7 +1621,7 @@ pub async fn get_agent_file_download(
         .await
 }
 
-/// Reads a completed file version with extracted text and hidden-run count for scanned kinds, or metadata and download address otherwise.
+/// Reads a completed file version with its extracted text and hidden-run count (never for an SVG), or metadata and download address otherwise.
 pub async fn read_agent_file(
     state: &LibraryState,
     streams: &FileStreams,
