@@ -7,8 +7,8 @@ use futures_util::{StreamExt, stream};
 use lorebay_core::{
     ActorChannel, AgentFileError, AgentFileStore, Caller, Event, FILE_VERSION_PREVIEW_CHANGED,
     FileAt, FilePreview, FileRendition, LibraryState, Position, PreviewDispatchJob, PreviewError,
-    PreviewText, delete_agent_file, get_file_preview, get_file_preview_text, read_agent_file,
-    read_events, read_render_source,
+    PreviewText, delete_agent_file, get_file_preview, get_file_preview_text, migrations,
+    read_agent_file, read_events, read_render_source,
 };
 use lorebay_jobs::RunningJobs;
 use lorebay_renderer::{
@@ -17,8 +17,9 @@ use lorebay_renderer::{
     RenditionKind, write_pack,
 };
 use lorebay_storage::{Scope, ScopeKind};
-use sea_orm::ConnectionTrait;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
+use sea_orm::{ConnectionTrait, TransactionTrait};
+use sea_orm_migration::SchemaManager;
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::{sleep, timeout};
@@ -870,6 +871,46 @@ async fn search_files_requires_proof_from_the_pdf_renderer() {
         let task = fixture.task("Text search control").await;
         let plain = uploaded_named(store, &task, "reading.txt", "中文".as_bytes()).await;
         let state = indexed_search_state(store, 1).await;
+        let answer = search(&state, &fixture.person, "中文").await;
+        assert_eq!(answer.matches.len(), 1);
+        assert_eq!(answer.items[0].files[0].file.file.id, plain.file_id);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn search_files_migration_clears_earlier_pdf_visibility() {
+    with_blob_stores(async |store| {
+        let mut pages = cjk_pages("中文");
+        pages[3].unread = false;
+        pages[4].text = "Clean page".to_owned();
+        for page in &mut pages {
+            page.visibility_verified = true;
+        }
+        let (_, pdf) = run_pdf_pages_dispatch(store, pages).await;
+        let fixture = &store.fixture;
+        let task = fixture.task("Text search control").await;
+        let plain = uploaded_named(store, &task, "reading.txt", "中文".as_bytes()).await;
+        let state = indexed_search_state(store, 2).await;
+        assert_eq!(
+            search(&state, &fixture.person, "中文").await.matches.len(),
+            2
+        );
+
+        let tx = fixture.database.begin().await.unwrap();
+        let migration = migrations()
+            .into_iter()
+            .find(|entry| entry.name() == "m20261201_28_reset_pdf_visibility")
+            .unwrap();
+        migration.up(&SchemaManager::new(&tx)).await.unwrap();
+        let indexed_pdf = Query::select()
+            .column(Alias::new("version_id"))
+            .from(Alias::new("space_file_text"))
+            .and_where(Expr::col(Alias::new("version_id")).eq(version_scope(&pdf).id))
+            .to_owned();
+        assert!(tx.query_one(&indexed_pdf).await.unwrap().is_none());
+        tx.commit().await.unwrap();
+
         let answer = search(&state, &fixture.person, "中文").await;
         assert_eq!(answer.matches.len(), 1);
         assert_eq!(answer.items[0].files[0].file.file.id, plain.file_id);
