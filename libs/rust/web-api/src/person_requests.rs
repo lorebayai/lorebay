@@ -572,7 +572,6 @@ pub(crate) struct ReadRequestResponse {
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
 #[serde(untagged)]
-#[expect(dead_code, reason = "only names the two control-ask response schemas")]
 pub(crate) enum ControlWaitingResponse {
     Full(WaitingApprovalResponse),
     #[schema(max_properties = 3)]

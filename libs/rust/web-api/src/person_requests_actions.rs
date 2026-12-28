@@ -1010,7 +1010,9 @@ async fn finish_action(
         Err(ApproveExit::Waiting(wait)) => {
             return Ok((
                 StatusCode::ACCEPTED,
-                Json(WaitingApprovalResponse::from(*wait)),
+                Json(ControlWaitingResponse::Full(WaitingApprovalResponse::from(
+                    *wait,
+                ))),
             )
                 .into_response());
         }
@@ -1019,20 +1021,22 @@ async fn finish_action(
     let request = match request {
         RequestRead::Full(request) => request,
         RequestRead::Waiting { say, address } => {
-            let outcome = if status == StatusCode::ACCEPTED {
-                WriteOutcome::Waiting
-            } else {
-                WriteOutcome::Done
-            };
-            return Ok((
-                status,
-                Json(ActionResponse::Notice {
-                    outcome,
+            let notice = if status == StatusCode::ACCEPTED {
+                Json(ControlWaitingResponse::Notice {
+                    outcome: WriteOutcome::Waiting,
                     say,
                     address,
-                }),
-            )
-                .into_response());
+                })
+                .into_response()
+            } else {
+                Json(ActionResponse::Notice {
+                    outcome: WriteOutcome::Done,
+                    say,
+                    address,
+                })
+                .into_response()
+            };
+            return Ok((status, notice).into_response());
         }
     };
     finish_full_action(
