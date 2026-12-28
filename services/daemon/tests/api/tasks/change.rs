@@ -416,7 +416,9 @@ async fn assert_task_hidden(server: &Server, tokens: &Value, task: &Value) {
         )
         .await;
         if removed_agent {
-            assert!(refused["detail"].as_str().unwrap().contains("Team"));
+            let detail = refused["detail"].as_str().unwrap();
+            assert!(detail.contains("was removed from the space."), "{detail}");
+            assert!(!detail.contains("Team"), "{detail}");
         } else {
             assert_eq!(refused, missing);
         }

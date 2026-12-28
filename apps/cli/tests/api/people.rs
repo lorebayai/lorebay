@@ -2,8 +2,10 @@ use std::io::Write;
 use std::process::Output;
 use std::sync::atomic::Ordering;
 
+use anyhow::{Context, Result};
 use serde_json::{Value, json};
-use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::io::{AsyncBufReadExt, BufReader, Lines};
+use tokio::process::ChildStderr;
 use tokio::time::timeout;
 use uuid::Uuid;
 
@@ -146,6 +148,48 @@ async fn person_remove_removes_person_when_confirmed() {
 }
 
 #[tokio::test]
+async fn person_remove_asks_again_when_incoming_owner_changes() -> Result<()> {
+    let mut server = Server::signed_in().await;
+    server.add_users(&["anna", "bobby"]).await;
+    server.seed_cli_sign_in("anna").await;
+    server.enable_username_changes().await;
+    let anna = person_id(&server, "anna").await;
+    let bobby = person_id(&server, "bobby").await;
+    let admin = person_id(&server, &server.username).await;
+    assert_success(&server.run_as("anna", &["space", "create", "Launch"]).await);
+    let add = [
+        "member",
+        "add",
+        "bobby",
+        "--space",
+        "launch",
+        "--role",
+        "contributor",
+    ];
+    assert_success(&server.run_as("anna", &add).await);
+
+    let remove = ["person", "remove", "--id", &anna, "--json"];
+    let (mut child, mut keyboard) = terminal(&server, &remove);
+    let mut shown = BufReader::new(child.stderr.take().context("CLI stderr is missing")?).lines();
+    let first: Value = serde_json::from_str(&removal_prompt(&mut shown).await?[0])?;
+    assert_eq!(preview_owner(&first), Some(admin.as_str()));
+
+    let promote = [
+        "member", "change", "bobby", "--space", "launch", "--role", "admin",
+    ];
+    assert_success(&server.run_as("anna", &promote).await);
+    keyboard.write_all(b"y\n")?;
+    let current: Value = serde_json::from_str(&removal_prompt(&mut shown).await?[0])?;
+    assert_eq!(preview_owner(&current), Some(bobby.as_str()));
+    keyboard.write_all(b"y\n")?;
+
+    let confirmed = timeout(WAIT, child.wait_with_output()).await??;
+    assert_success(&confirmed);
+    assert_eq!(body(&confirmed)["preview"], current["preview"]);
+    Ok(())
+}
+
+#[tokio::test]
 async fn person_remove_returns_id_and_list_when_told_yes() {
     let server = removable_team().await;
     let anna = person_id(&server, "anna").await;
@@ -201,8 +245,7 @@ async fn person_remove_sends_nothing_when_another_run_confirmed_another_person()
     let remove = ["person", "remove", "anna"];
     let (mut first, mut keyboard) = terminal(&proxy.server, &remove);
     let mut shown = BufReader::new(first.stderr.take().unwrap()).lines();
-    let asked = async { while !shown.next_line().await.unwrap().unwrap().ends_with("[y/N]") {} };
-    timeout(WAIT, asked).await.unwrap();
+    removal_prompt(&mut shown).await.unwrap();
     for (id, name) in [(&anna, "zed"), (&bobby, "anna")] {
         let rename = ["person", "change", id, "--name", name];
         assert_success(&proxy.server.run(&rename).await);
@@ -223,6 +266,34 @@ async fn person_remove_sends_nothing_when_another_run_confirmed_another_person()
             .success()
     );
     assert_eq!(person_id(&proxy.server, "anna").await, anna);
+}
+
+async fn removal_prompt(shown: &mut Lines<BufReader<ChildStderr>>) -> Result<Vec<String>> {
+    timeout(WAIT, async {
+        let mut lines = Vec::new();
+        loop {
+            let line = shown
+                .next_line()
+                .await?
+                .context("CLI exited before the removal prompt")?;
+            if line.ends_with("[y/N]") {
+                return Ok(lines);
+            }
+            lines.push(line);
+        }
+    })
+    .await
+    .context("Timed out waiting for the removal prompt")?
+}
+
+fn preview_owner(response: &Value) -> Option<&str> {
+    let space = response["preview"]
+        .as_array()?
+        .iter()
+        .find(|item| item["kind"] == "space_owners")?;
+    let owners = space["owners"].as_array()?;
+    assert_eq!(owners.len(), 1);
+    owners[0]["id"].as_str()
 }
 
 fn assert_setup_link_lines(added: &Output, name: &str, username: &str) {
