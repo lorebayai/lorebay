@@ -38,7 +38,7 @@ async fn clears_references(f: &Fixture) {
         vec![PersonRequestContent::Create {
             entry: NewKnowledgeEntry::new("Other".into(), None, "Summary".into(), "Draft".into())
                 .unwrap(),
-            rationale: None,
+            rationale: Some("Add another guide".into()),
         }],
     )
     .await;
