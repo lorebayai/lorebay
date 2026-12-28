@@ -465,7 +465,12 @@ async function readAgents(context: HomeContext) {
   const tasks = await readAgentTasks(context.namespace, items);
   const agents = items.map((item) => homeAgent(item, context, tasks));
   return {
-    agents: agents.filter(({ space }) => space),
+    agents: agents.filter(({ space }, index) => {
+      const item = items[index];
+      return (
+        space || (item?.disconnected === null && item.private_spaces === 0)
+      );
+    }),
     tools: oneRowPerSignIn(
       items.flatMap((item, index) =>
         agentTools(item, agents[index] as HomeAgent, context),

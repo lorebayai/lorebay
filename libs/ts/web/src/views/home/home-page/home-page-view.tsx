@@ -836,7 +836,7 @@ function HomePageContent({
     allowedSpace(space),
   );
   const roster = projectedRoster.filter((agent) =>
-    agentInSpace(agent, allowedSpace),
+    agentInSpace(agent, allowedSpace, true),
   );
   const seen = isReleased("seen_state", navigation.released);
   const recentChanges = seen
@@ -1633,7 +1633,8 @@ function HomePageContent({
     const sortedAgents = roster
       .filter(
         (entry) =>
-          agentInSpace(entry, scoped) && matchesAgent(entry, preference),
+          agentInSpace(entry, scoped, !scopes.length) &&
+          matchesAgent(entry, preference),
       )
       .sort((a, b) => compareAgents(a, b, preference.order));
     const current =
@@ -2117,7 +2118,7 @@ function HomePageContent({
               items={roster
                 .filter(
                   (item) =>
-                    agentInSpace(item, scoped) &&
+                    agentInSpace(item, scoped, !scope?.length) &&
                     matchesAgent(item, preference),
                 )
                 .sort((a, b) => compareAgents(a, b, preference.order))}
