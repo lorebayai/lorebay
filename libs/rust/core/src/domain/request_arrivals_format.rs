@@ -192,8 +192,11 @@ pub(super) fn format_taken_back(
     row: &agent_arrival::Model,
     lookups: &ArrivalLookups<'_>,
 ) -> Option<ArrivalItem> {
-    let request = lookups.requests.get(&row.request_id?)?;
     let relay = lookups.relays.get(&row.source_id?)?;
+    let Some(request_id) = row.request_id else {
+        return format_verdict_taken_back(row, lookups, &relay.operation);
+    };
+    let request = lookups.requests.get(&request_id)?;
     let task = row
         .task_id
         .or(request.from_task_id)
@@ -438,6 +441,41 @@ pub(super) fn format_not_in_plan(
         ArrivalItem::builder()
             .id(row.id.to_string())
             .kind("not_in_plan")
+            .task_id(Some(encode_task_id(task.random_id)))
+            .key((!shared).then_some(key))
+            .address(Some(address))
+            .short_link(private_task_short_link(lookups, task))
+            .words(Some(words))
+            .at(ApiTime(row.created_at.with_timezone(&Utc)))
+            .build(),
+    )
+}
+
+fn format_verdict_taken_back(
+    row: &agent_arrival::Model,
+    lookups: &ArrivalLookups<'_>,
+    operation: &str,
+) -> Option<ArrivalItem> {
+    let task = lookups.tasks.get(&row.task_id?)?;
+    let key = format_key(KeyKind::Task, task.number);
+    let version = row.version?;
+    let address = task_web_address(lookups, task.space_id, &key);
+    let shared = lookups.audience == RequestAudience::SharedChannel;
+    let words = if shared {
+        format!("A decision was taken back · open in Lorebay: {address}")
+    } else {
+        let label = match operation {
+            "accept_task" => "acceptance of",
+            "return_task" => "request for changes on",
+            _ => "decline of",
+        };
+        let actor = person_name(lookups.names, row.actor_person_id);
+        format!("The {label} {key}'s v{version} was taken back by {actor} (Not me).")
+    };
+    Some(
+        ArrivalItem::builder()
+            .id(row.id.to_string())
+            .kind("not_me")
             .task_id(Some(encode_task_id(task.random_id)))
             .key((!shared).then_some(key))
             .address(Some(address))

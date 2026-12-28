@@ -1808,6 +1808,10 @@ pub(crate) fn route_arrival(task: Option<&space_task::Model>, item: &NewArrival)
     {
         return ArrivalRoute::Session(sign_in, session);
     }
+    // A take-back concerns the delivered result, even when the next attempt is unheld.
+    if item.kind == "not_me" && item.request_id.is_none() {
+        return ArrivalRoute::Agent;
+    }
     if task.holder.is_none() && matches!(task.state.as_str(), "planned" | "working" | "waiting") {
         return ArrivalRoute::Task;
     }
@@ -3639,6 +3643,7 @@ pub enum WriteOperation {
     MovePin,
     NotMeKnowledge,
     NotMeRequest,
+    NotMeTask,
     NotYetGoal,
     OkAgent,
     PassPersonRequest,

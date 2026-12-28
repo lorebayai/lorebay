@@ -1,14 +1,15 @@
 use lorebay_core::{
     AcceptTaskInput, CallTarget, Caller, DeclineTaskInput, FileStreams, LibraryState,
-    ListedDirectoryPerson, NewTask, Page, PersonGrants, ReturnTaskInput, SpaceNews, SpaceRoleCap,
-    SpaceRoleCaps, TaskError, TaskGroups, TaskPluginOfferHint, TaskRead, TaskState, TaskTarget,
-    TaskTitle, TaskVerdictOutcome, TaskWrite, Write, WriteOperation, accept_task, add_checkpoint,
-    cancel_task, change_task, claim_task, create_task, decline_task, decode_task_id,
-    encode_task_id, finish_task_transition, goals_to_file_under, list_arrivals_with_news,
-    list_directory_people, list_space_members, list_spaces_filtered, list_task_groups, plan_task,
-    read_checkpoint, read_review_outcome, read_space, read_task_by_id, read_task_history,
-    read_task_outline_text, read_task_verdict, read_verified_item, resolve_result_passages,
-    resolve_verified_item_id, return_task, review_task, take_over_task, verify_task,
+    ListedDirectoryPerson, NewTask, NotMeTaskInput, Page, PersonGrants, ReturnTaskInput, SpaceNews,
+    SpaceRoleCap, SpaceRoleCaps, TaskError, TaskGroups, TaskPluginOfferHint, TaskRead, TaskState,
+    TaskTarget, TaskTitle, TaskVerdictOutcome, TaskWrite, Write, WriteOperation, accept_task,
+    add_checkpoint, cancel_task, change_task, claim_task, create_task, decline_task,
+    decode_task_id, encode_task_id, finish_task_transition, goals_to_file_under,
+    list_arrivals_with_news, list_directory_people, list_space_members, list_spaces_filtered,
+    list_task_groups, not_me_task, plan_task, read_checkpoint, read_review_outcome, read_space,
+    read_task_by_id, read_task_history, read_task_outline_text, read_task_take_back,
+    read_task_verdict, read_verified_item, resolve_result_passages, resolve_verified_item_id,
+    return_task, review_task, take_over_task, verify_task,
 };
 use lorebay_http::WriteResult;
 use rmcp::model::{CallToolResult, ContentBlock};
@@ -122,6 +123,7 @@ pub(super) async fn call(
         ToolName::DeclineKnowledge => {
             return Box::pin(knowledge::decline(state, caller, &arguments)).await;
         }
+        ToolName::NotMeTask => Box::pin(take_back_task(state, caller, &arguments)).await,
         ToolName::NotMeRequest => {
             return Box::pin(knowledge::not_me(state, caller, &arguments)).await;
         }
@@ -701,6 +703,34 @@ async fn verdict(
         body["say"] = serde_json::json!(say);
     }
     Ok(body)
+}
+
+async fn take_back_task(
+    state: &LibraryState,
+    caller: &Caller,
+    arguments: &Arguments,
+) -> Result<Value, ToolError> {
+    let task_id = arguments.string("task_id")?;
+    let input = NotMeTaskInput::builder()
+        .decision(arguments.string("decision")?)
+        .quote(arguments.optional_string("quote"))
+        .confirm(arguments.optional_bool("confirm")?)
+        .preview(arguments.optional_string_list("preview")?)
+        .build();
+    let call = arguments.write_call(caller, WriteOperation::NotMeTask, target(&task_id));
+    let outcome = match write_once(state, call, async |write| {
+        let outcome = not_me_task(write, caller, target(&task_id), input).await?;
+        let id = record_id(&outcome.decision)?;
+        Ok::<_, ToolError>((outcome, recorded(id)))
+    })
+    .await?
+    {
+        Written::First(outcome) => outcome,
+        Written::Repeated(recorded) => {
+            read_task_take_back(state, caller, &task_id, first_id(&recorded)?).await?
+        }
+    };
+    value(outcome)
 }
 
 fn target(task_id: &str) -> TaskTarget<'_> {
