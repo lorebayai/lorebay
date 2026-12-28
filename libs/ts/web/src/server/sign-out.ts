@@ -2,6 +2,7 @@ import "server-only";
 
 import { host } from "@host";
 
+import { sessionRevisionCookie } from "../live/session-revision";
 import { clearDeletedNotice } from "./deleted-notice";
 import { clearFreshChallenge } from "./fresh-challenge";
 import { forgetRecovery } from "./held-recovery";
@@ -27,6 +28,7 @@ export async function signOutChanges(
     headers: changes.headers,
     cookies: [
       ...changes.cookies,
+      cookieChange(sessionRevisionCookie, "", 0),
       ...forgetRecovery(session),
       clearFreshChallenge(),
       clearDeletedNotice(),
