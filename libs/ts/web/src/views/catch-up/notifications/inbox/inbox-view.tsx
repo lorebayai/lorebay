@@ -70,6 +70,7 @@ import { FailedWrites } from "./failed-writes";
 import { InboxControls } from "./inbox-controls";
 import {
   countLabel,
+  isTakenBack,
   kindLabel,
   kindSelectKey,
   pagingStates,
@@ -1731,10 +1732,11 @@ function InboxContent(projection: InboxViewProps) {
                               readChange(item, true);
                             pick(item.id, "all", keyboard);
                           }}
+                          takenBack={view.takenBack}
                           undos={Object.fromEntries(
                             allRows.map((item) => [
                               item.id,
-                              item.id === view.takenBack
+                              isTakenBack(view.takenBack, item.id)
                                 ? takeBack(item, true)
                                 : item.request && undo(item.request),
                             ]),
