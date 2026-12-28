@@ -3440,6 +3440,7 @@ async fn assert_invitation_new(
     store: &identity_fixture::FakeHostedStore,
     mode: SignUpMode,
 ) -> Result<()> {
+    assert_invitation_refuses_long_name(auth, invitation).await;
     let before = store.request("list", json!({})).await?;
     let before_records = harness.snapshot_records().len();
     let result = invite_org_person(
@@ -3494,6 +3495,24 @@ async fn assert_invitation_new(
         );
     }
     assert_invitation_has_no_setup_link(auth, &invitation.email).await
+}
+
+async fn assert_invitation_refuses_long_name(auth: &AuthState, invitation: &OrgPersonInvitation) {
+    assert!(matches!(
+        invite_org_person(
+            auth,
+            OrgPersonInvitation {
+                name: "N".repeat(101),
+                ..invitation.clone()
+            },
+            || async { anyhow::bail!("overlong name must not call the provider") },
+            |_| async { anyhow::bail!("overlong name needs no provider cleanup") },
+        )
+        .await,
+        Err(InviteOrgPersonError::AddPerson(AddOrgPersonError::Person(
+            PersonError::NameTooLong(_)
+        )))
+    ));
 }
 
 async fn assert_invitation_has_no_setup_link(auth: &AuthState, email: &str) -> Result<()> {
