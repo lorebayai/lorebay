@@ -5,7 +5,7 @@ use futures_util::TryStreamExt;
 use sea_orm::sea_query::{Expr, ExprTrait, IntoColumnRef, OnConflict, SimpleExpr};
 use sea_orm::{
     ColumnTrait, Condition, ConnectionTrait, DbErr, EntityTrait, JoinType, QueryFilter,
-    QuerySelect, QueryTrait, RelationTrait, Select,
+    QuerySelect, QueryTrait, RelationTrait, Select, StreamTrait,
 };
 use uuid::Uuid;
 
@@ -101,7 +101,10 @@ impl<C: ConnectionTrait> FileTextRepository<'_, C> {
         ids: &[Uuid],
         limit: i64,
         excerpt: impl Fn(&str) -> String,
-    ) -> Result<HashMap<Uuid, String>, DbErr> {
+    ) -> Result<HashMap<Uuid, String>, DbErr>
+    where
+        C: StreamTrait + Send,
+    {
         let mut snippets = HashMap::new();
         for ids in unique_uuids(ids).chunks(RESULT_BATCH) {
             let mut rows = scoped_text(scope, limit)
