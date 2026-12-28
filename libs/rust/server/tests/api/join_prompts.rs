@@ -60,6 +60,35 @@ async fn get_account_join_prompt_asks_for_first_space_with_namespace_id() {
 }
 
 #[tokio::test]
+async fn get_account_join_prompt_asks_for_new_space_when_already_in_space() {
+    let mut fixture = Fixture::new().await;
+    configure(&mut fixture.config);
+    let users = write_users_file(fixture.directory.path(), "users.json", &["alice"]);
+    fixture.config.users_file = Some(users);
+    let (serving, (_, internal, _)) = serve(users_file_builder(fixture.config.clone())).await;
+    let alice = browser_session(internal, "alice").await;
+    let spaces = "/v1/namespaces/team/spaces";
+    json_call(
+        internal,
+        ("POST", spaces),
+        &alice,
+        json!({"name":"Team"}),
+        201,
+    )
+    .await;
+    let path = format!("{ACCOUNT_PROMPT}?tool=codex");
+    let answer = json_call(internal, ("GET", &path), &alice, Value::Null, 200).await;
+    assert_eq!(answer["in_space"], true);
+    for field in ["prompt", "connect_message"] {
+        let text = answer[field].as_str().unwrap();
+        assert!(!text.contains("first"), "{text}");
+    }
+    serving.abort();
+    let _ = serving.await;
+    fixture.close().await;
+}
+
+#[tokio::test]
 async fn get_account_join_prompt_refuses_agent() {
     let mut fixture = Fixture::new().await;
     configure(&mut fixture.config);

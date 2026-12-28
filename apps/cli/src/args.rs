@@ -2059,7 +2059,7 @@ pub(crate) struct Cli {
     #[arg(
         long,
         global = true,
-        help = "Slug or ID of the saved sign-in to use once"
+        help = "Slug or ID of the saved sign-in to use once, or of the org to preselect on login"
     )]
     pub namespace: Option<String>,
     #[command(subcommand)]
