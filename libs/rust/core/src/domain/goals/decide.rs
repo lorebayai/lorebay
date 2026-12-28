@@ -14,6 +14,7 @@ use super::confirm::{
     decided, goal_relay_error, lock_decided_goal, reject_person_quote, resolve,
     stale_request_error, withdrawn,
 };
+use super::confirmation::{self, Touched};
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::DeciderRefusal;
@@ -804,6 +805,7 @@ async fn apply_change(
             (super::finish::Ending::Dropped(reason), tasks),
         )
         .await?;
+        confirmation::sync(write, (caller, space), &saved, Touched::Nothing).await?;
         render(
             (write.transaction(), write.state(), caller),
             saved,

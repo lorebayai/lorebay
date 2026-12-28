@@ -522,6 +522,16 @@ async fn proposed_drop_says_what_approving_does() {
             .await
             .unwrap();
         let (planned, child) = planned_tree(f, &f.state, &f.agent).await;
+        f.state
+            .run_write(async |w| {
+                add_finding(w, &f.person, at("G-1"), "C-1", super::findings::pass()).await
+            })
+            .await
+            .unwrap();
+        let achievement = read(&f.state, &f.person).await.waiting[0]
+            .request
+            .key
+            .clone();
         let proposed = propose(
             &f.state,
             &f.agent,
@@ -546,6 +556,12 @@ async fn proposed_drop_says_what_approving_does() {
         let dropped = read(&f.state, &f.person).await;
         assert_eq!(dropped.state, GoalState::Dropped);
         assert!(dropped.pursuer.is_none());
+        let ended = read_person_request(&f.state, &f.person, SPACE, &achievement)
+            .await
+            .unwrap();
+        assert_eq!(ended.details.status, PersonRequestStatus::Stale);
+        assert!(dropped.confirmation.is_none());
+        assert!(dropped.waiting.is_empty());
         for task in [planned, child] {
             assert_eq!(
                 lorebay_core::read_task(&f.state, &f.person, SPACE, &task.key, None)
