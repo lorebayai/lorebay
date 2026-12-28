@@ -9,10 +9,12 @@ use uuid::Uuid;
 use super::id::encode_task_id;
 use super::live::readable_live_tasks_by_policy;
 use super::space_access::readable_space_roles;
-use super::{InboxScope, TaskState};
+use super::{InboxScope, TaskState, is_sent_back};
 use crate::entity::space_task;
 use crate::events::tombstone_read_error;
-use crate::repository::{KnowledgeRepository, PersonRequestRepository, TaskRepository};
+use crate::repository::{
+    KnowledgeRepository, PersonRequestRepository, TaskRepository, TaskResultRepository,
+};
 use crate::{Caller, CallerPolicy, LibraryState};
 
 /// What the Inbox reads of a task an update names.
@@ -22,7 +24,7 @@ pub struct InboxTask {
     /// The public task ID.
     pub id: String,
     pub title: String,
-    /// Done, and no review of its result waits on the reader.
+    /// Done, with a result neither sent back nor waiting on the reader's review.
     pub new_for_reader: bool,
     /// A review of its result waits on the reader.
     pub result_waits: bool,
@@ -134,12 +136,23 @@ async fn project_inbox_records(
         .filter(|request| request.waits_on == Some(person_id))
         .filter_map(|request| request.from_task_id)
         .collect();
+    let sent_back: HashSet<_> = TaskResultRepository::builder()
+        .connection(connection)
+        .build()
+        .latest_for_tasks(&ids)
+        .await?
+        .into_values()
+        .filter(|result| is_sent_back(&result.review_state))
+        .map(|result| result.task_id)
+        .collect();
     let tasks = tasks
         .into_iter()
         .filter(|task| !gone.contains(&task.id))
         .map(|task| {
             let result_waits = waiting.contains(&task.id);
-            let new_for_reader = task.state == TaskState::Done.as_str() && !result_waits;
+            let new_for_reader = task.state == TaskState::Done.as_str()
+                && !result_waits
+                && !sent_back.contains(&task.id);
             let read = InboxTask {
                 id: encode_task_id(task.random_id),
                 title: task.title,
