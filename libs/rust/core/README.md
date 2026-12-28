@@ -36,11 +36,11 @@ operation, erases the tenant's root scope key and re-erases deleted tenants unti
 slugs use the shared reserved list. A namespace keeps the slugs it has had, up to
 `spaces.advanced.old_names_kept` old ones, and each resolves to it; only
 `release_tenant_slug` frees one while the namespace lasts. Hosts pass the actual
-`TenantKind` to `change_tenant` and `tenant_slug_availability`. Names take
-<= 100 chars. Core's `migrations()` returns its create migrations. Hosts get
-`OssMigrator` from `lorebay-server` and register their migrator with
-`HostMigrations::of::<M>()` on `ServerBuilder::migrations`, or call
-`lorebay_database::migrate` with both. Runner owns locking, commit, rollback.
+`TenantKind` to `change_tenant` and `tenant_slug_availability`; also pass
+`settings.new_name_tries` to the latter. Names take <= 100 chars. Hosts get
+Core migrations via `migrations()` and `OssMigrator` from `lorebay-server`.
+Register theirs with `HostMigrations::of::<M>()` on `ServerBuilder::migrations`,
+or `lorebay_database::migrate` with both. Runner owns locking, commit, rollback.
 
 A person's `JoinSpace` preflight and write ask `CallerPolicy` with the requested target before resolving the space.
 Direct agent `CreateSpace` asks `CallerPolicy` as the sponsor and `Entitlements::allow` with the acting agent.

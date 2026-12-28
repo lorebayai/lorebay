@@ -986,6 +986,7 @@ fn load_refuses_wrong_paces_batches_and_tries_together() {
             "database_url": "sqlite::memory:",
             "identity": {"hash_key": TEST_HASH_KEY},
             "org": {"bootstrap": false},
+            "core": {"file_purge_step_rows": 250, "purge_batch_rows": 1000},
             "capacity": {"advanced": {
                 "batches": {"clean_up": 5000},
                 "tries": {"event": 20},
@@ -1002,6 +1003,8 @@ fn load_refuses_wrong_paces_batches_and_tries_together() {
     let message = ServerConfig::load(&sources).unwrap_err().to_string();
     for expected in [
         "capacity.advanced.batches.clean_up is 5000. Allowed: 10 to 1000.",
+        "core.file_purge_step_rows isn't a setting.",
+        "core.purge_batch_rows isn't a setting.",
         "capacity.advanced.tries.event is 20. Allowed: 1 to 6.",
         "capacity.advanced.paces.lease_round is \"1h\". Allowed: 1s to 1m.",
         "capacity.advanced.paces.unknown isn't a setting.",

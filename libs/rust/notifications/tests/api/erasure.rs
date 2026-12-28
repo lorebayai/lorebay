@@ -964,6 +964,7 @@ async fn purge_step(
     from: Option<&str>,
 ) -> Result<PurgeStep> {
     let request = PurgeRequest {
+        step_rows: 250,
         scope,
         from,
         to: None,
@@ -1290,4 +1291,49 @@ async fn assert_held_from_sweep(
         );
     }
     Ok(())
+}
+
+#[tokio::test]
+async fn space_purge_removes_thousand_updates_and_read_marks_in_one_step() -> Result<()> {
+    with_database(async |db| {
+        let (base, directory) = fan_out(1)?;
+        let tenant = base.tenant_id.context("missing tenant")?;
+        seed_directory(db, Some(tenant), &directory).await?;
+        let space = Uuid::now_v7();
+        let events: Vec<_> = (0..1_000).map(|_| in_space(&base, space)).collect();
+        for batch in events.chunks(100) {
+            project(db, &directory, batch).await?;
+        }
+        let account = Uuid::from_u128(1);
+        let ids: Vec<_> = events
+            .iter()
+            .map(|event| update_id(event, account, NOTICE))
+            .collect();
+        let bus = Arc::new(InProcessLiveBus::new(100));
+        mark_read(&db.database, &*bus, account, &ids).await?;
+        let query = inbox_query(account, tenant, 1_000);
+        assert_eq!(
+            list_inbox(db.database.connection(), &query).await?.len(),
+            1_000
+        );
+        let scope = Scope::builder().kind(ScopeKind::Space).id(space).build();
+        let function = purges(bus)
+            .into_iter()
+            .find(|f| f.name() == PURGE && f.scope_kind() == ScopeKind::Space)
+            .context("space purge")?;
+        let request = PurgeRequest {
+            scope: &scope,
+            step_rows: 1_000,
+            from: None,
+            to: None,
+            class: PurgeClass::Day,
+            part: None,
+        };
+        db.database
+            .write(async |tx| function.purge(tx, &request).await)
+            .await?;
+        assert_eq!(list_inbox(db.database.connection(), &query).await?.len(), 0);
+        Ok(())
+    })
+    .await
 }

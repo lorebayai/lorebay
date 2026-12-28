@@ -221,9 +221,14 @@ async fn assert_reserved_personal_conflict(fixture: &mut Fixture, other_id: &str
     let database = connect(fixture).await?;
     let tx = database.begin().await?;
     assert!(
-        !tenant_slug_availability(&tx, &"acme".to_owned().try_into()?, TenantKind::Org)
-            .await?
-            .available
+        !tenant_slug_availability(
+            &tx,
+            &"acme".to_owned().try_into()?,
+            TenantKind::Org,
+            lorebay_core::Settings::default().new_name_tries
+        )
+        .await?
+        .available
     );
     tx.commit().await?;
     database.close().await?;

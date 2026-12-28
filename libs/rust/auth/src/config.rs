@@ -58,6 +58,10 @@ pub struct Config {
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub struct Settings {
+    pub accounts_batch: u64,
+    pub device_code_tries: usize,
+    pub key_rotation_tries: u32,
+
     pub account_changes: Duration,
     pub sign_in_clean_up: Duration,
     /// From `sign_in`: `SignInConfig::check` sets these sixteen, to `clock`, over the defaults.
@@ -110,6 +114,10 @@ pub struct Settings {
 #[derive(Clone, Debug, Default, TypedBuilder)]
 #[builder(field_defaults(default = Default::default(), setter(into)))]
 pub struct CapacityConfig {
+    pub accounts_batch: Option<i64>,
+    pub device_code_tries: Option<i64>,
+    pub key_rotation_tries: Option<i64>,
+
     pub account_changes: Option<DurationText>,
     pub sign_in_clean_up: Option<DurationText>,
     /// Account changes one pass finishes side by side, 1 to 64; 8 by default.
@@ -226,6 +234,10 @@ impl Config {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            accounts_batch: 100,
+            device_code_tries: 5,
+            key_rotation_tries: 5,
+
             browser_idle: Duration::from_secs(400 * 86_400),
             cli_idle: Duration::from_secs(90 * 86_400),
             access_token_lifetime: Duration::from_secs(900),
@@ -279,6 +291,7 @@ impl CapacityConfig {
         );
         settings.account_changes_at_once = at_once.value;
         self.check_paces(group, settings);
+        self.check_batches(group, settings);
     }
 }
 
@@ -400,5 +413,29 @@ impl CapacityConfig {
                 Duration::from_secs(10)..=Duration::from_secs(3600),
             ),
         ]);
+    }
+}
+
+impl CapacityConfig {
+    fn check_batches(&self, group: &mut Group<'_>, settings: &mut Settings) {
+        let mut advanced = group.group("advanced");
+        advanced.group("batches").counts([(
+            "accounts",
+            self.accounts_batch,
+            &mut settings.accounts_batch,
+            1..=1000,
+        )]);
+        advanced.group("tries").counts([(
+            "key_rotation",
+            self.key_rotation_tries,
+            &mut settings.key_rotation_tries,
+            1..=20,
+        )]);
+        advanced.group("tries").counts([(
+            "device_code",
+            self.device_code_tries,
+            &mut settings.device_code_tries,
+            2..=20,
+        )]);
     }
 }

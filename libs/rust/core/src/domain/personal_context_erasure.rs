@@ -91,7 +91,6 @@ pub(crate) async fn erase_personal_context(
 
 const DELETE_CHUNK: usize = 1_000;
 const DOC_PREFIX: &str = "d/";
-const MAX_STEP_ROWS: u64 = 1_000;
 const PERSONAL_CONTEXT_FUNCTION: &str = "core.personal_context";
 const PROPOSAL_PREFIX: &str = "p/";
 
@@ -236,7 +235,7 @@ async fn run_purge(
                 .add(prop::Column::TenantId.eq(tenant_id))
                 .add(prop::Column::PersonId.eq(person_id))
                 .add(prop::Column::ContextOwner.eq(id));
-            purge_scoped_rows(tx, request.from, doc_filter, prop_filter).await
+            purge_scoped_rows(tx, request, doc_filter, prop_filter).await
         }
         PersonalContextScope::Revision {
             id,
@@ -254,37 +253,37 @@ async fn run_purge(
                 .add(prop::Column::SpaceId.eq(space_id))
                 .add(prop::Column::PersonId.eq(person_id))
                 .add(prop::Column::Revision.eq(id));
-            purge_scoped_rows(tx, request.from, doc_filter, prop_filter).await
+            purge_scoped_rows(tx, request, doc_filter, prop_filter).await
         }
     }
 }
 
 async fn purge_scoped_rows(
     tx: &DatabaseTransaction,
-    from: Option<&str>,
+    request: &PurgeRequest<'_>,
     doc_filter: Condition,
     prop_filter: Condition,
 ) -> Result<PurgeStep, StorageError> {
-    let (proposal_after, budget) = match parse_from(from)? {
+    let (proposal_after, budget) = match parse_from(request.from)? {
         PurgeFrom::Documents(after) => {
             let (deleted, last) = select_lock_delete::<doc::Entity>(
                 tx,
                 doc::Column::Id,
                 doc_filter,
                 after,
-                Some(MAX_STEP_ROWS),
+                Some(request.row_ceiling()),
             )
             .await
             .map_err(database_error)?;
-            if deleted == MAX_STEP_ROWS {
+            if deleted == request.row_ceiling() {
                 return Ok(PurgeStep {
                     done: false,
                     last_key: last.map(|id| format!("{DOC_PREFIX}{id}")),
                 });
             }
-            (None, MAX_STEP_ROWS - deleted)
+            (None, request.row_ceiling() - deleted)
         }
-        PurgeFrom::Proposals(after) => (after, MAX_STEP_ROWS),
+        PurgeFrom::Proposals(after) => (after, request.row_ceiling()),
     };
     let (deleted, last) = select_lock_delete::<prop::Entity>(
         tx,

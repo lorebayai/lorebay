@@ -69,7 +69,8 @@ where
         return Err(StorageError::Corrupt);
     }
     require_deletion(tx, request.scope).await?;
-    let last_key = remove_next_batch(request.from, step_count, remove).await?;
+    let last_key =
+        remove_next_batch(request.from, step_count, request.row_ceiling(), remove).await?;
     Ok(PurgeStep {
         done: last_key.is_none(),
         last_key,
@@ -120,6 +121,7 @@ pub fn delete_batch<E: EntityTrait>(
 pub(super) async fn remove_next_batch<F, Fut>(
     cursor: Option<&str>,
     step_count: usize,
+    limit: u64,
     mut remove: F,
 ) -> Result<Option<String>, StorageError>
 where
@@ -131,7 +133,7 @@ where
         return Err(StorageError::Corrupt);
     }
     for step in start..step_count {
-        let rows = remove(step, MAX_PURGE_ROWS).await?;
+        let rows = remove(step, limit).await?;
         if rows != 0 {
             let total = removed.checked_add(rows).ok_or(StorageError::Corrupt)?;
             return Ok(Some(format!("{step:02}:{total}")));
@@ -202,7 +204,6 @@ pub(super) async fn end_space_access(
     Ok(())
 }
 
-const MAX_PURGE_ROWS: u64 = 1_000;
 const PART: &str = "core.space_rows";
 pub(super) const PURGE_STEPS: usize = 48;
 

@@ -250,6 +250,33 @@ pub struct PacesCapacity {
 #[serde(default)]
 #[builder(field_defaults(default = Default::default(), setter(into)))]
 pub struct BatchesCapacity {
+    /// 1 to 500; 32 by default.
+    pub lapse: Option<i64>,
+    /// 1 to 1,000; 100 by default.
+    pub export: Option<i64>,
+    /// 1 to 1,000; 100 by default.
+    pub events: Option<i64>,
+    /// 25 to 1,000; 128 by default.
+    pub feed: Option<i64>,
+    /// 1 to 1,000; 100 by default.
+    pub accounts: Option<i64>,
+    /// Rows per deletion step, 10 to 1,000; 250 by default. Space rows take four times this, at most 1,000.
+    pub purge_step: Option<i64>,
+    /// 1 to 1,000; 100 by default.
+    pub deletion_journal: Option<i64>,
+    /// 100 to 10,000; 10,000 by default.
+    pub deletion_split: Option<i64>,
+    /// 10 to 10,000; 1,000 by default.
+    pub deletion_chunks: Option<i64>,
+    /// 1 to 1,000; 100 by default.
+    pub emails: Option<i64>,
+    /// 10 to 1,000; 500 by default.
+    pub fan_out: Option<i64>,
+    /// 10 to 1,000; 100 by default.
+    pub inbox_scan: Option<i64>,
+    /// 10 to 1,000; 100 by default.
+    pub audit_export: Option<i64>,
+
     /// Rows taken at a time by clean-up queries, 10 to 1,000; 1,000 by default.
     pub clean_up: Option<i64>,
 }
@@ -259,6 +286,19 @@ pub struct BatchesCapacity {
 #[serde(default)]
 #[builder(field_defaults(default = Default::default(), setter(into)))]
 pub struct TriesCapacity {
+    /// 1 to 10; 3 by default.
+    pub preview: Option<i64>,
+    /// Repeats after the first try, 1 to 10; 3 by default (four attempts).
+    pub write: Option<i64>,
+    /// Names checked per query until one is free, 4 to 100; 32 by default.
+    pub new_name: Option<i64>,
+    /// 2 to 20; 4 by default.
+    pub short_link: Option<i64>,
+    /// 2 to 20; 5 by default.
+    pub device_code: Option<i64>,
+    /// 1 to 20; 5 by default.
+    pub key_rotation: Option<i64>,
+
     /// 1 to 6 attempts, with doubling waits; 3 by default.
     pub event: Option<i64>,
     /// 1 to 10 attempts; 3 by default.
@@ -266,10 +306,13 @@ pub struct TriesCapacity {
 }
 
 impl Capacity {
-    /// The pace keys notifications reads.
+    /// The keys notifications reads.
     pub(crate) fn notifications(&self) -> lorebay_notifications::CapacityConfig {
         let paces = &self.advanced.paces;
         lorebay_notifications::CapacityConfig {
+            emails_batch: self.advanced.batches.emails,
+            fan_out: self.advanced.batches.fan_out,
+            inbox_scan: self.advanced.batches.inbox_scan,
             email_claim: paces.email_claim.clone(),
             digest_plan: paces.digest_plan.clone(),
             relay_copy: paces.relay_copy.clone(),
@@ -324,6 +367,9 @@ impl Capacity {
     /// The keys auth reads.
     pub(crate) fn auth(&self) -> lorebay_auth::CapacityConfig {
         lorebay_auth::CapacityConfig::builder()
+            .accounts_batch(self.advanced.batches.accounts)
+            .device_code_tries(self.advanced.tries.device_code)
+            .key_rotation_tries(self.advanced.tries.key_rotation)
             .account_changes(self.advanced.paces.account_changes.clone())
             .sign_in_clean_up(self.advanced.paces.sign_in_clean_up.clone())
             .account_changes_at_once(self.advanced.account_changes_at_once)
@@ -334,6 +380,10 @@ impl Capacity {
     pub(crate) fn storage(&self) -> lorebay_storage::CapacityConfig {
         let advanced = &self.advanced;
         lorebay_storage::CapacityConfig::builder()
+            .purge_step(self.advanced.batches.purge_step)
+            .deletion_journal(self.advanced.batches.deletion_journal)
+            .deletion_split(self.advanced.batches.deletion_split)
+            .deletion_chunks(self.advanced.batches.deletion_chunks)
             .journal_tries(self.advanced.tries.journal)
             .purge(self.advanced.paces.purge.clone())
             .journal_retry(self.advanced.paces.journal_retry.clone())
@@ -367,6 +417,14 @@ impl Capacity {
     /// The keys Core reads.
     pub(crate) fn core(&self) -> lorebay_core::CapacityConfig {
         lorebay_core::CapacityConfig::builder()
+            .lapse_batch(self.advanced.batches.lapse)
+            .export_batch(self.advanced.batches.export)
+            .events_batch(self.advanced.batches.events)
+            .feed_batch(self.advanced.batches.feed)
+            .preview_tries(self.advanced.tries.preview)
+            .write_tries(self.advanced.tries.write)
+            .new_name_tries(self.advanced.tries.new_name)
+            .short_link_tries(self.advanced.tries.short_link)
             .event_tries(self.advanced.tries.event)
             .task_times(self.advanced.paces.task_times.clone())
             .request_reminders(self.advanced.paces.request_reminders.clone())

@@ -30,8 +30,6 @@ use crate::entity::{render_job, space_agent_file as file, space_agent_file_versi
 use crate::repository::{AgentFileRepository, AgentFileVersionRepository, RenderJobRepository};
 use crate::{Write, WriteOperation};
 
-pub(super) const MAX_JOB_ATTEMPTS: i16 = 3;
-
 /// Which failure ends an attempt.
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Failing {
@@ -244,7 +242,7 @@ pub(super) async fn fail_job(
         } => (is_current(row, id), over_bound, reason),
         Failing::Lapsed => (
             row.state == RenditionState::Pending.as_str()
-                && row.attempts >= MAX_JOB_ATTEMPTS
+                && row.attempts >= write.state().settings().core.preview_tries
                 && row.claimed_until.is_some_and(|until| until < now),
             false,
             Reason::Failed,
@@ -255,7 +253,7 @@ pub(super) async fn fail_job(
         return Ok(false);
     }
     let jobs = RenderJobRepository::builder().connection(tx).build();
-    if over_bound || row.attempts >= MAX_JOB_ATTEMPTS {
+    if over_bound || row.attempts >= write.state().settings().core.preview_tries {
         jobs.fail(job.id, reason.code(), now).await?;
         record_change(write, &locked, RenditionState::Failed);
     } else {

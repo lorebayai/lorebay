@@ -888,6 +888,7 @@ async fn join_with_code(
 > {
     loop {
         let attempt = lorebay_core::retry_stale_plan(
+            state.library.settings().core.write_tries,
             || {
                 Box::pin(try_join_with_code(
                     state,
@@ -1640,14 +1641,7 @@ async fn run_named_create(
     {
         FirstAgent::Ready(agent, new_agent) => (agent, new_agent),
         FirstAgent::Waiting(existing) => {
-            return create_space_hand_off(
-                write,
-                connection,
-                (&existing, now),
-                state.settings.step,
-                run,
-            )
-            .await;
+            return create_space_hand_off(write, connection, (&existing, now), state, run).await;
         }
     };
     let fresh_caller = acting_as(current_caller, &agent);
@@ -1708,15 +1702,16 @@ async fn create_space_hand_off(
     write: &mut Write<'_>,
     connection: &AgentCaller,
     (existing, now): (&agent::Model, i64),
-    hand_off_lifetime: Duration,
+    state: &AuthState,
     run: Option<FreshRun>,
 ) -> Result<CreateSpaceAttempt, RoleRefreshStep> {
+    let tries = state.library.settings().core.short_link_tries;
     let token = insert_or_reuse_hand_off(
-        write.transaction(),
+        (write.transaction(), tries),
         connection,
         (Some(existing.id), &existing.name, "second_sign_in"),
         None,
-        (now, hand_off_lifetime),
+        (now, state.settings.step),
     )
     .await?;
     // Don't pin the key to a temporary link: repeats reuse/renew it, then record the real space.
@@ -2402,6 +2397,7 @@ async fn execute_hand_off(
         now,
         web_base: state.library.settings().web_base.clone(),
         hand_off_lifetime: state.settings.step,
+        short_link_tries: state.library.settings().core.short_link_tries,
         catalogs: state.library.settings().catalogs.clone(),
     });
     let attempt =
@@ -2878,6 +2874,7 @@ struct NamedJoinInput {
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct JoinIntent {
+    short_link_tries: usize,
     graph_changed: bool,
     input: NamedJoinInput,
     allowance: Allowance,
@@ -2979,6 +2976,7 @@ async fn run_join(
             now,
             web_base: state.library.settings().web_base.clone(),
             hand_off_lifetime: state.settings.step,
+            short_link_tries: state.library.settings().core.short_link_tries,
             catalogs: state.library.settings().catalogs.clone(),
         },
         &rows,
@@ -4168,6 +4166,7 @@ async fn hand_off(
         input,
         now,
         hand_off_lifetime,
+        short_link_tries: tries,
         ..
     } = intent;
     let library_caller = VerifiedCaller::Agent(caller.clone()).library_caller();
@@ -4180,7 +4179,7 @@ async fn hand_off(
     .await?;
     let space_id = require_stored_id(&space)?;
     let token = insert_or_reuse_hand_off(
-        write.transaction(),
+        (write.transaction(), tries),
         caller,
         (agent, &input.name, kind),
         Some((space_id, &input.join_code)),
@@ -4203,7 +4202,7 @@ async fn hand_off(
 }
 
 async fn insert_or_reuse_hand_off(
-    transaction: &DatabaseTransaction,
+    (transaction, tries): (&DatabaseTransaction, usize),
     caller: &AgentCaller,
     (agent, name, kind): (Option<Uuid>, &str, &str),
     space: Option<(Uuid, &str)>,
@@ -4219,7 +4218,7 @@ async fn insert_or_reuse_hand_off(
         return Ok(existing.token);
     }
     let id = Uuid::now_v7();
-    let token = reserve_link_token(transaction, LinkKind::ConsentHandOff).await?;
+    let token = reserve_link_token(transaction, LinkKind::ConsentHandOff, tries).await?;
     let model = hand_off::ActiveModel {
         id: Set(id),
         token: Set(token.clone()),

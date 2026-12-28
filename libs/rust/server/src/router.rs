@@ -517,7 +517,7 @@ fn web_api_routes(state: &AppState, listener: Listener) -> Router<AppState> {
             Some(WEB_API_SURFACE),
         ))
         .merge(gate(
-            lorebay_audit::routes(),
+            lorebay_audit::routes(state.audit_export),
             state,
             Surface("audit_log"),
             Some(WEB_API_SURFACE),
