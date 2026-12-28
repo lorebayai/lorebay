@@ -54,6 +54,7 @@ export function previewSignature(change: RoleChange): string {
     });
   return JSON.stringify({
     preview,
+    access: change.access,
     hostLines: [...change.hostLines],
   });
 }
