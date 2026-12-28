@@ -472,6 +472,7 @@ export default function FrameRoute({
     hold,
     resume,
     readGuard,
+    checkpoint,
   } = useDraftSession(hasDraft);
   const leaveSignedOut = useCallback(
     (destination: "sign_in" | "reload", keepDraft = true) => {
@@ -509,13 +510,9 @@ export default function FrameRoute({
   const askServer = useCallback(
     async (url: URL, signal?: AbortSignal) => {
       if (signal?.aborted || isSessionEnding()) return undefined;
-      const { generation, held } = draftSession.current;
+      const { isCurrent, held } = checkpoint();
       const response = await fetch(url, { signal }).catch(() => undefined);
-      if (
-        signal?.aborted ||
-        isSessionEnding() ||
-        generation !== draftSession.current.generation
-      )
+      if (signal?.aborted || isSessionEnding() || !isCurrent())
         return undefined;
       if (response?.status === 401) {
         leaveSignedOut(
@@ -543,7 +540,7 @@ export default function FrameRoute({
       }
       return answer;
     },
-    [draftSession, isSessionEnding, leaveSignedOut, resume],
+    [checkpoint, isSessionEnding, leaveSignedOut, resume],
   );
   // A refresh also drops the pages Next keeps for Back and Forward, so only a later hint ages one.
   const hinted = useRef(false);
@@ -583,6 +580,9 @@ export default function FrameRoute({
       flushSync(() => {
         setRestoring(true);
       });
+    },
+    onReplace: () => {
+      hold();
     },
     onLook: async (signal, fromRetry) => {
       const change = noteChange();

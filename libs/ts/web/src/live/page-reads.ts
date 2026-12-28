@@ -7,6 +7,7 @@ import {
   pageReaderHeader,
   readerChangedHeader,
 } from "./session-headers";
+import { shareSessionRevision } from "./session-revision";
 
 let signedInPage:
   | {
@@ -94,6 +95,7 @@ async function answersWithRedirect(
 
 /** Keeps a router's page read pending until the server answers it, sending it again as needed. */
 export function holdPageReads(): void {
+  shareSessionRevision();
   const send = window.fetch.bind(window);
   // Next turns a failed read into a full load, and offline that ends on the browser's error page.
   window.fetch = async (input, init) => {
@@ -101,10 +103,14 @@ export function holdPageReads(): void {
       init?.method ?? (input instanceof Request ? input.method : "GET");
     const headers = new Headers(init?.headers);
     const page = signedInPage;
-    if (page && headers.has("next-action")) {
-      headers.set(pageReaderHeader, page.reader);
-      if (page.hasDraft()) headers.set(pageDraftHeader, "1");
+    if (headers.has("next-action")) {
+      if (page) {
+        headers.set(pageReaderHeader, page.reader);
+        if (page.hasDraft()) headers.set(pageDraftHeader, "1");
+      }
       const response = await send(input, { ...init, headers });
+      shareSessionRevision();
+      if (!page) return response;
       const refusal = response.headers.get(actionSessionHeader);
       const redirect = response.headers.get("x-action-redirect")?.split(";")[0];
       const next = redirect ? URL.parse(redirect, page.base) : null;

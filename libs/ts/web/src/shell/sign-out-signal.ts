@@ -18,6 +18,7 @@ import {
   sessionAddress,
 } from "../live/page-reads";
 import { readerChangedHeader } from "../live/session-headers";
+import { sessionRevisionStorage } from "../live/session-revision";
 import { routePath } from "../routes";
 import { navigationTarget } from "../routes/web-address";
 import { isUnansweredStatus } from "./action-result";
@@ -95,6 +96,7 @@ export function useSessionWatch({
   checkOnMount,
   stopped,
   onHide,
+  onReplace,
   onLook,
 }: {
   enabled: boolean;
@@ -103,10 +105,12 @@ export function useSessionWatch({
   checkOnMount: boolean;
   stopped: () => boolean;
   onHide: () => void;
+  onReplace: () => void;
   onLook: (signal: AbortSignal, fromRetry: boolean) => Promise<boolean>;
 }): () => void {
   const lookEvent = useEffectEvent(onLook);
   const hideEvent = useEffectEvent(onHide);
+  const replaceEvent = useEffectEvent(onReplace);
   const stoppedEvent = useEffectEvent(stopped);
   const sessionCheckMs = useWebSettings().live.sessionCheckMs;
   const retryRef = useRef<() => void>(() => {});
@@ -164,6 +168,12 @@ export function useSessionWatch({
     const handleVisibility = () => {
       if (document.visibilityState === "visible") handleLook();
     };
+    const handleReplacement = (event: StorageEvent) => {
+      if (event.key !== sessionRevisionStorage || isStopped()) return;
+      replaceEvent();
+      cancel();
+      handleLook();
+    };
     const handlePageHide = (event: PageTransitionEvent) => {
       cancel();
       if (event.persisted) hideEvent();
@@ -177,6 +187,7 @@ export function useSessionWatch({
     if (checkOnMount && !shouldRetry) void probe(false);
     else schedule(shouldRetry ? delay : sessionCheckMs);
     window.addEventListener("focus", handleLook);
+    window.addEventListener("storage", handleReplacement);
     if (watchPopstate) window.addEventListener("popstate", handleLook);
     window.addEventListener("pagehide", handlePageHide);
     window.addEventListener("pageshow", handlePageShow);
@@ -186,6 +197,7 @@ export function useSessionWatch({
       cancel();
       retryRef.current = () => {};
       window.removeEventListener("focus", handleLook);
+      window.removeEventListener("storage", handleReplacement);
       if (watchPopstate) window.removeEventListener("popstate", handleLook);
       window.removeEventListener("pagehide", handlePageHide);
       window.removeEventListener("pageshow", handlePageShow);
@@ -223,6 +235,7 @@ export function useSignOutRedirect(
     hold,
     resume,
     readGuard,
+    checkpoint,
   } = useDraftSession(keepDraft ? hasDraftText : undefined);
   const signedOutRef = useRef(false);
   const [signedOut, setSignedOut] = useState(false);
@@ -286,18 +299,16 @@ export function useSignOutRedirect(
         setRestoring(true);
       });
     },
+    onReplace: () => {
+      hold();
+    },
     onLook: async (signal) => {
       if (reader === undefined) return true;
-      const { generation, held: wasHeld } = draftSession.current;
+      const { isCurrent, held: wasHeld } = checkpoint();
       const response = await fetch(sessionAddress(base, reader), {
         signal,
       }).catch(() => undefined);
-      if (
-        signal.aborted ||
-        signedOutRef.current ||
-        generation !== draftSession.current.generation
-      )
-        return false;
+      if (signal.aborted || signedOutRef.current || !isCurrent()) return false;
       if (response?.status === 401) {
         const deleted =
           response.headers.get("X-Lorebay-Account-Deleted") === "1";
