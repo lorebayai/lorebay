@@ -276,15 +276,16 @@ export function SpendHistory({
       : t("ui.agentWidgets.agentSpend.averagePerDay", {
           amount: fmtAvg(average),
         });
+  const latestTotal = roundAmount(latest.value * points.length);
   const takeaway =
     reference === undefined
       ? averageWords
       : latest.unallocated
         ? undefined
         : t(
-            latest.value > reference
+            latestTotal > windowSum
               ? "ui.agentWidgets.agentSpend.aboveAverage"
-              : latest.value < reference
+              : latestTotal < windowSum
                 ? "ui.agentWidgets.agentSpend.belowAverage"
                 : "ui.agentWidgets.agentSpend.atAverage",
             { amount: fmtAvg(reference) },
