@@ -998,9 +998,9 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
             .order_by_asc(collated(
                 self.connection.get_database_backend(),
                 Expr::case(
-                    Expr::col(Column::State)
+                    Expr::col((Entity, Column::State))
                         .eq("pending")
-                        .and(Expr::col(Column::AdmittedAt).is_not_null()),
+                        .and(Expr::col((Entity, Column::AdmittedAt)).is_not_null()),
                     "",
                 )
                 .finally(Expr::col((space::Entity, space::Column::NameFolded)))
