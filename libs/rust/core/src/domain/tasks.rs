@@ -119,11 +119,11 @@ pub enum TaskError {
     InvalidCursor,
     #[error(transparent)]
     InvalidPageSize(#[from] PageSizeError),
-    #[error(transparent)]
-    NoChanges(#[from] TaskChangeError),
     /// The person's own verdict over a channel that isn't their browser; nothing was recorded.
     #[error("{}", self.message().english())]
     NeedsClick(StepUpWait),
+    #[error(transparent)]
+    NoChanges(#[from] TaskChangeError),
     NotAbandoned(Message),
     NotFound,
     OtherSponsor(Message),

@@ -241,10 +241,7 @@ pub(super) async fn relay_gate_at(
         .relay_sign_in(tx, caller)
         .await?
         .ok_or(CallerError::AgentNotFound)?;
-    if sign_in.posts {
-        return Err(shared_relay_refusal((state, tx), caller, target.request()).await?);
-    }
-    if !sign_in.unattended {
+    if !sign_in.unattended && !sign_in.posts {
         if act != RelayAct::TakeBack
             && let Some(row) = target.request()
             && let Some(refusal) = taken_back_for_click((state, tx), caller, row).await?
@@ -252,6 +249,9 @@ pub(super) async fn relay_gate_at(
             return Err(refusal);
         }
         return Ok(Some(sign_in));
+    }
+    if !sign_in.unattended {
+        return Err(shared_relay_refusal((state, tx), caller, target.request()).await?);
     }
     let words = refusal_words_at((state, tx), caller, target, act).await?;
     Err(PersonRequestError::RelayNotAllowed(agent_only(format!(

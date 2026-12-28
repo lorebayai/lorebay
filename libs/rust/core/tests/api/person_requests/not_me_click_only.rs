@@ -11,10 +11,10 @@ use lorebay_core::{
     RequestDecline, ReturnTaskInput, SpaceRole, StepUpWait, TaskEnding, TaskError, TaskFinishInput,
     TaskReason, TaskResultDraft, TaskResultInput, TaskTarget, VersionedKnowledgeTarget,
     accept_task, add_finding, answer_request, approve_goal, approve_person_request,
-    approve_request, confirm_goal, create_knowledge_entry, decline_goal, decline_request,
-    finish_task, get_goal, not_me_knowledge, not_me_request, not_yet_goal, propose_goal,
-    read_person_request, reject_person_request, return_task, set_goal, submit_person_request,
-    withdraw_person_request,
+    approve_request, change_knowledge_entry, confirm_goal, create_knowledge_entry, decline_goal,
+    decline_request, dismiss_person_request, finish_task, get_goal, not_me_knowledge,
+    not_me_request, not_yet_goal, propose_goal, read_person_request, reject_person_request,
+    return_task, set_goal, submit_person_request, withdraw_person_request,
 };
 use lorebay_messages::Message;
 use serde_json::json;
@@ -476,6 +476,82 @@ async fn check_knowledge_approval_void(a: &Agents) {
     assert_wait(&wait, &rkey, &exp);
     a.state
         .run_write(async |w| reject_person_request(w, &web, SPACE, &pid, rej(&hash, None)).await)
+        .await
+        .unwrap();
+    check_knowledge_dismiss(a).await;
+}
+
+async fn open_reopened_reversal(a: &Agents) -> (String, String) {
+    let (_, _, pid, hash) = submit_change(a, 4, "S4").await;
+    a.state
+        .run_write(async |w| {
+            approve_person_request(w, &a.other, SPACE, &pid, (hash, Some(QUOTE.into()))).await
+        })
+        .await
+        .unwrap();
+    let t = KnowledgeTarget::from_reference("notes/k1".to_owned()).unwrap();
+    let vt = VersionedKnowledgeTarget::new(t.clone(), 5).unwrap();
+    let ch = KnowledgeChanges::new(
+        None,
+        DisplayNameChange::Keep,
+        None,
+        Some("Later content.".into()),
+        None,
+    )
+    .unwrap();
+    let web = with_channel(&a.person, ActorChannel::Web);
+    a.state
+        .run_write(async |w| change_knowledge_entry(w, &web, SPACE, vt, ch).await)
+        .await
+        .unwrap();
+    let rev = a
+        .state
+        .run_write(async |w| {
+            let input = NotMeKnowledgeInput::builder()
+                .version(5)
+                .confirm(true)
+                .build();
+            not_me_knowledge(w, &web, SPACE, t.clone(), input).await
+        })
+        .await
+        .unwrap();
+    let (rkey, rp) = (
+        rev.request.details.key.unwrap(),
+        rev.request.details.proposals[0].clone(),
+    );
+    a.state
+        .run_write(async |w| {
+            approve_person_request(w, &a.other, SPACE, &rp.id, (rp.hash, Some(QUOTE.into()))).await
+        })
+        .await
+        .unwrap();
+    let input = NotMeKnowledgeInput::builder()
+        .version(7)
+        .confirm(true)
+        .build();
+    a.state
+        .run_write(async |w| not_me_knowledge(w, &web, SPACE, t, input).await)
+        .await
+        .unwrap();
+    (rkey, rp.id)
+}
+
+async fn check_knowledge_dismiss(a: &Agents) {
+    let (rkey, rpid) = open_reopened_reversal(a).await;
+    let exp = expected_sentence(a, &rkey).await;
+    for caller in [&a.cli, &a.token] {
+        let res = a
+            .state
+            .run_write(async |w| dismiss_person_request(w, caller, SPACE, &rpid).await)
+            .await;
+        let Err(PersonRequestError::NeedsClick(wait)) = res else {
+            panic!("expected NeedsClick, got {res:?}");
+        };
+        assert_wait(&wait, &rkey, &exp);
+    }
+    let web = with_channel(&a.person, ActorChannel::Web);
+    a.state
+        .run_write(async |w| dismiss_person_request(w, &web, SPACE, &rpid).await)
         .await
         .unwrap();
 }

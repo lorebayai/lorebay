@@ -1589,6 +1589,9 @@ pub enum GoalError {
     File(#[from] crate::AgentFileError),
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
+    /// The person's own decision over a channel that isn't their browser; nothing was recorded.
+    #[error("{}", .0.detail.english())]
+    NeedsClick(StepUpWait),
     #[error("{}", self.message().english())]
     NotFound,
     #[error("{}", .0.english())]
@@ -1597,9 +1600,6 @@ pub enum GoalError {
     NotPursuer(Message),
     #[error("{}", .0.english())]
     NotReady(Message),
-    /// The person's own decision over a channel that isn't their browser; nothing was recorded.
-    #[error("{}", .0.detail.english())]
-    NeedsClick(StepUpWait),
     #[error("{}", self.message().english())]
     NotTargetCheck { check: i64 },
     #[error("{}", self.message().english())]
@@ -1669,6 +1669,12 @@ pub enum GoalError {
 impl GoalError {
     /// The refusal's words; none for a failure that answers as a server error.
     pub fn message(&self) -> Message {
+        if let Some(detail) = self.direct_detail() {
+            return detail.clone();
+        }
+        if let Some(detail) = self.version_or_unit_message() {
+            return detail;
+        }
         let text = |s: &String| MessageValue::Text(s.clone());
         match self {
             Self::Access(error) => error.message(),
@@ -1685,16 +1691,16 @@ impl GoalError {
                 goal = text(goal)
             ),
             Self::File(error) => error.message(),
-            Self::NotFound => message!(messages, "core-not-found-generic-record"),
             Self::NeedsClick(wait) => wait.detail.clone(),
+            Self::NotFound => message!(messages, "core-not-found-generic-record"),
             Self::NotTargetCheck { check } => not_target_msg(*check),
             Self::RoundFinding { source, .. } => source.message(),
             Self::Tenant(error) => error.message(),
-            other => other.detail_or_range_message(),
+            _ => Message::default(),
         }
     }
 
-    fn detail_or_range_message(&self) -> Message {
+    fn direct_detail(&self) -> Option<&Message> {
         match self {
             Self::CheckChanged(detail)
             | Self::NotJoined(detail)
@@ -1709,7 +1715,13 @@ impl GoalError {
             | Self::RoleHeld(detail)
             | Self::RoleNotAllowed(detail)
             | Self::StateInvalid(detail)
-            | Self::Validation { detail, .. } => detail.clone(),
+            | Self::Validation { detail, .. } => Some(detail),
+            _ => None,
+        }
+    }
+
+    fn version_or_unit_message(&self) -> Option<Message> {
+        Some(match self {
             Self::PlanChanged {
                 goal,
                 current,
@@ -1735,8 +1747,8 @@ impl GoalError {
                 current,
                 given,
             } => version_changed_msg(goal, *current, *given),
-            _ => unreachable!("handled in GoalError::message"),
-        }
+            _ => return None,
+        })
     }
 }
 
