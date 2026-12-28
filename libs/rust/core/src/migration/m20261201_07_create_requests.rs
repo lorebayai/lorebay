@@ -73,18 +73,7 @@ impl MigrationTrait for Migration {
         manager.create_table(agent_approval()).await?;
         manager.create_table(assignment()).await?;
         manager.create_table(rotation()).await?;
-        manager.create_table(knowledge_version()).await?;
-        manager
-            .create_index(index(
-                "space_knowledge_version_tenant_id_path_key_idx",
-                SpaceKnowledgeVersion::Table,
-                [
-                    SpaceKnowledgeVersion::TenantId,
-                    SpaceKnowledgeVersion::PathKey,
-                ],
-            ))
-            .await?;
-        create_knowledge_title_indexes(manager).await?;
+        create_knowledge_versions(manager).await?;
         manager.create_table(arrival_counter()).await?;
         manager.create_table(arrival()).await?;
         manager.create_table(arrival_ack()).await?;
@@ -1973,8 +1962,16 @@ async fn create_request_relay(manager: &SchemaManager<'_>) -> Result<(), DbErr> 
         .await
 }
 
-async fn create_knowledge_title_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+async fn create_knowledge_versions(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
     use SpaceKnowledgeVersion as V;
+    manager.create_table(knowledge_version()).await?;
+    manager
+        .create_index(index(
+            "space_knowledge_version_tenant_id_path_key_idx",
+            V::Table,
+            [V::TenantId, V::PathKey],
+        ))
+        .await?;
     manager
         .create_index(index(
             "space_knowledge_version_tenant_entry_time_idx",

@@ -311,8 +311,8 @@ struct VersionIdentity {
 #[derive(Clone, Copy, Eq, Hash, PartialEq)]
 enum TitleVersion {
     At(DateTimeWithTimeZone),
-    Exact(i64),
     BeforeDeletion(i64),
+    Exact(i64),
 }
 
 type TitlePick = (Uuid, TitleVersion);
