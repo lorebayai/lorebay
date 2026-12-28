@@ -5,10 +5,10 @@ use anyhow::Context;
 use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
 use lorebay_core::{
-    AgentMembershipError, ApprovalValue, CallTarget, Caller, CallerError, ControlOperation,
-    ControlRequest, PersonRequestEntry, PersonRequestError, Refusal, RefusalKind, ResolveAsk,
-    ResolvedAsk, ServerWordPlace, ServerWordsInput, StoredReason, TextSanitizer, Verdict, Write,
-    WriteOperation, agent_departure_approval_values, lock_agent_control_departure,
+    AgentMembershipError, ApprovalValue, CallTarget, Caller, CallerError, ChangeReading,
+    ControlOperation, ControlRequest, PersonRequestEntry, PersonRequestError, Refusal, RefusalKind,
+    ResolveAsk, ResolvedAsk, ServerWordPlace, ServerWordsInput, StoredReason, TextSanitizer,
+    Verdict, Write, WriteOperation, agent_departure_approval_values, lock_agent_control_departure,
     qualified_agent_name,
 };
 use lorebay_types::{Clock, Parts, unix_millis};
@@ -216,6 +216,32 @@ impl ControlOperation for AgentOperation {
                 .subject(None)
                 .removed(TextSanitizer::new())
                 .build())
+        }
+        .boxed()
+    }
+
+    fn reading<'a>(
+        &'a self,
+        write: &'a Write<'_>,
+        approver: &'a Caller,
+        request: &'a ControlRequest,
+    ) -> BoxFuture<'a, Result<Option<ChangeReading>, PersonRequestError>> {
+        async move {
+            let target = self.target(write.transaction(), Some(approver), request);
+            let Some(entry) = target.await? else {
+                return Ok(None);
+            };
+            let action = format!("Disconnect {}", entry.title);
+            let line = ApprovalValue::builder()
+                .name("Target")
+                .value(entry.title)
+                .build();
+            Ok(Some(
+                ChangeReading::builder()
+                    .action(action)
+                    .lines(vec![line])
+                    .build(),
+            ))
         }
         .boxed()
     }

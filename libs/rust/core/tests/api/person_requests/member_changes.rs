@@ -572,6 +572,10 @@ async fn follows_person(fixture: &Fixture) -> anyhow::Result<()> {
         .await?;
     contributors(fixture, &["lee"]).await?;
 
+    let read = request(fixture, &id).await?;
+    let words = serde_json::to_value(read.details.words)?;
+    assert_eq!(words["action"], "Make old-lee an Admin of Team");
+    assert_eq!(words["values"][0]["value"], "old-lee (@old-lee)");
     approve(&fixture.state, &browser(&fixture.person), &id).await?;
     assert_eq!(role_of(fixture, "old-lee").await?, Some(SpaceRole::Admin));
     assert_eq!(role_of(fixture, "lee").await?, Some(SpaceRole::Contributor));

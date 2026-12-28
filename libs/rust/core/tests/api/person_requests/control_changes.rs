@@ -715,6 +715,34 @@ async fn shows_settings(fixture: &Fixture) -> anyhow::Result<()> {
 }
 
 #[tokio::test]
+async fn read_request_shows_every_asked_setting_when_it_already_holds() {
+    with_postgres(async |fixture| shows_every_setting(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| shows_every_setting(fixture).await.unwrap()).await;
+}
+
+async fn shows_every_setting(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let about = Some(Some("None".into()));
+    let changes = SpaceChanges::new(None, about, None, None, None)?;
+    let person = browser(&fixture.person);
+    fixture
+        .state
+        .run_write(async |w| change_space(w, &person, SPACE, changes).await)
+        .await?;
+    let asked = json!({"about": null, "visibility": "open"});
+    let id = ask_change(fixture, &fixture.agent, asked).await?;
+    let words = serde_json::to_value(request(fixture, &id).await?.details.words)?;
+    assert_eq!(
+        words["values"],
+        json!([
+            {"name": "About", "value": "“None” → None"},
+            {"name": "Who can find the space", "value": "Open → Open"}
+        ])
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn control_approval_notice_offers_no_answer_in_chat() {
     with_postgres(async |fixture| offers_no_chat(fixture).await.unwrap()).await;
     with_sqlite(async |fixture, _| offers_no_chat(fixture).await.unwrap()).await;

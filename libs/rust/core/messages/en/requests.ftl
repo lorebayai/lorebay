@@ -256,6 +256,7 @@ core-validation-failed-kind-goal-proposal = Use goal approve or goal decline wit
 work-end-space-archived = { $space } was archived
 work-end-target-gone = The member is no longer in this space.
 work-end-agent-gone = The agent no longer exists.
+work-end-person-left = No change was made. { $name } has left the organization.
 work-end-no-change = No change was made. { $why }
 work-end-control-target-gone = The target no longer exists.
 

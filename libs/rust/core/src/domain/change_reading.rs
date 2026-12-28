@@ -18,31 +18,13 @@ use crate::{
     WriteOperation,
 };
 
-/// What approving a control Approval would do now, worded for its parties.
+/// A pending control Approval as approving it now would word it for its parties.
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct ChangeReading {
     pub action: String,
-    pub lines: Vec<ReadingLine>,
-}
-
-/// One line of a reading, with what it says the change does.
-#[derive(Clone, Debug, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
-pub struct ReadingLine {
-    pub value: ApprovalValue,
-    /// Each thing the line says the change does, and how much of it.
-    pub claims: Vec<(String, u64)>,
-}
-
-impl ReadingLine {
-    pub fn stated(name: impl Into<String>, value: impl Into<String>) -> Self {
-        let value = ApprovalValue::builder().name(name).value(value).build();
-        Self {
-            claims: vec![(value.value.clone(), 1)],
-            value,
-        }
-    }
+    /// Each replaces the line of its name stored at the ask, or follows those.
+    pub lines: Vec<ApprovalValue>,
 }
 
 /// Words a pending change as approving it now would make it, over the words stored at the ask.
@@ -75,7 +57,16 @@ pub(super) async fn read_change(
     };
     if let Some(reading) = control.reading(&write, &approver, &request).await? {
         words.action = reading.action;
-        words.values = reading.lines.into_iter().map(|line| line.value).collect();
+        for line in reading.lines {
+            match words
+                .values
+                .iter_mut()
+                .find(|value| value.name == line.name)
+            {
+                Some(value) => *value = line,
+                None => words.values.push(line),
+            }
+        }
     }
     Ok(None)
 }
@@ -168,6 +159,5 @@ async fn approver(
     Ok(write
         .state()
         .read_caller(write.transaction(), &person)
-        .await
-        .map_err(anyhow::Error::from)?)
+        .await?)
 }

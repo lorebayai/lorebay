@@ -4,8 +4,8 @@ use anyhow::{Context, Result};
 use lorebay_auth::{AuthState, delete_account, disconnect_sign_in};
 use lorebay_core::{
     ActorChannel, ApproveRequestOutcome, AskControlOperation, Caller, CallerError,
-    PersonRequestError, PersonRequestStatus, RequestApproval, SpaceRole, WriteOperation,
-    add_space_member, approve_request_in_namespace, ask_control_operation,
+    PersonRequestError, PersonRequestStatus, RequestApproval, SpaceRole, TaskTitle, WriteOperation,
+    add_space_member, approve_request_in_namespace, ask_control_operation, create_task,
     read_person_request_by_id,
 };
 use serde_json::{Value, json};
@@ -194,6 +194,36 @@ async fn disconnect_agent_needs_manage_agents_at_ask_and_approval() -> Result<()
         );
         let (read, _) = read_person_request_by_id(&auth.library, &person, &request).await?;
         assert_eq!(read.details.status, PersonRequestStatus::Pending);
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn read_request_keeps_disconnect_work_lines_from_asking_agent() -> Result<()> {
+    with_database(async |db| {
+        let (_harness, auth, parts) = agent_org(db, &["alice"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let prompt = team_prompt(&auth, &alice).await?;
+        let tool = connection(&auth, token(&alice)?, "Workbench").await?;
+        let id = seed_joined_agent(&auth, &prompt, &tool, "Worker").await?;
+        let worker = resolve_agent(&parts, token(&tool)?).await?;
+        let worker = worker.context("working agent")?;
+        let title: TaskTitle = "Ship it".to_owned().try_into()?;
+        auth.library
+            .run_write(async |w| create_task(w, &worker, &prompt.space.id, title).await)
+            .await?;
+        let asking = connection(&auth, token(&alice)?, "Scout").await?;
+        seed_joined_agent(&auth, &prompt, &asking, "Scout").await?;
+        let agent = resolve_agent(&parts, token(&asking)?).await?;
+        let agent = agent.context("asking agent")?;
+        let person = browser(token_caller(&auth, token(&alice)?, "org-a").await?);
+        let request = ask(&auth, &agent, "disconnect_agent", json!({"agent": id})).await?;
+        for (reader, told) in [(&person, true), (&agent, false)] {
+            let (read, _) = read_person_request_by_id(&auth.library, reader, &request).await?;
+            let words = serde_json::to_value(read.details.words)?;
+            assert_eq!(words.to_string().contains("Tasks canceled\""), told);
+        }
         Ok(())
     })
     .await

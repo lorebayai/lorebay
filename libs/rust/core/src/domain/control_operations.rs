@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 use super::agent_members::renew_join_code;
 use super::agent_only;
-use super::change_reading::{ChangeReading, ReadingLine, closing};
+use super::change_reading::{ChangeReading, closing};
 use super::control_agents::RemoveAgent;
 use super::control_members::{LeaveSpace, MemberChange};
 use super::key::{ItemRef, KeyKind};
@@ -719,12 +719,15 @@ async fn settings_reading(
     let (space, slug) = current_space(write.transaction(), row_space(row)?).await?;
     let asked = stored_settings(row)?;
     let held = held_settings(&asked, &space, slug)?;
+    // Every asked setting shows, so one that changes back before approval was still read.
     let mut lines: Vec<_> = space_preview(&held)
         .into_iter()
         .zip(space_preview(&asked))
-        .filter(|(held, asked)| held.value != asked.value)
         .map(|(held, asked)| {
-            ReadingLine::stated(asked.name, format!("{} → {}", held.value, asked.value))
+            ApprovalValue::builder()
+                .name(asked.name)
+                .value(format!("{} → {}", held.value, asked.value))
+                .build()
         })
         .collect();
     lines.extend(reach_line(&held, &asked, &space)?);
@@ -771,7 +774,7 @@ fn reach_line(
     held: &SpaceChangeArguments,
     asked: &SpaceChangeArguments,
     space: &space::Model,
-) -> Result<Option<ReadingLine>, PersonRequestError> {
+) -> Result<Option<ApprovalValue>, PersonRequestError> {
     let opens = asked.visibility.is_some() && held.visibility != asked.visibility;
     if !opens && held.joining_role == asked.joining_role {
         return Ok(None);
@@ -793,12 +796,16 @@ fn reach_line(
             role = MessageValue::Text(role.label().into())
         );
         let name = message!(messages, "request-change-label-joins").english();
-        return Ok(Some(ReadingLine::stated(name, line.english())));
+        return Ok(Some(reach_value(name, line.english())));
     }
     Ok(opens.then(|| {
         let name = message!(messages, "request-change-label-finds").english();
-        ReadingLine::stated(name, message!(messages, "request-change-private").english())
+        reach_value(name, message!(messages, "request-change-private").english())
     }))
+}
+
+fn reach_value(name: String, line: String) -> ApprovalValue {
+    ApprovalValue::builder().name(name).value(line).build()
 }
 
 pub(super) async fn current_space(
@@ -839,14 +846,15 @@ fn space_preview(change: &SpaceChangeArguments) -> Vec<ApprovalValue> {
             "Joins at once"
         }
     });
-    let about = change
-        .about
-        .as_ref()
-        .map(|about| about.as_deref().unwrap_or("None"));
+    // Quoted, so a description reading "None" differs from none at all.
+    let about = change.about.as_ref().map(|about| match about {
+        Some(about) => format!("“{about}”"),
+        None => "None".to_owned(),
+    });
     [
         ("Name", change.name.as_deref()),
         ("Address", change.slug.as_deref()),
-        ("About", about),
+        ("About", about.as_deref()),
         ("Who can find the space", visibility),
         ("People who join", change.joining_role.map(SpaceRole::label)),
         ("Who adds people", adders),

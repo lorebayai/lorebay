@@ -8,6 +8,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::agent_departure::{apply_agent_removal, removal_input};
+use super::change_reading::ChangeReading;
 use super::control_members::find_person;
 use super::control_operations::{current_space, lock_request_and_space, parse, row_space};
 use super::request_routing::lock_control_caller;
@@ -217,6 +218,28 @@ impl ControlOperation for RemoveAgent {
             .await?;
             lock_request_and_space(write, space, request.id).await?;
             Ok(())
+        }
+        .boxed()
+    }
+
+    fn reading<'a>(
+        &'a self,
+        write: &'a Write<'_>,
+        approver: &'a Caller,
+        row: &'a ControlRequest,
+    ) -> BoxFuture<'a, Result<Option<ChangeReading>, PersonRequestError>> {
+        async move {
+            let transaction = write.transaction();
+            let Some(target) = self.target(transaction, Some(approver), row).await? else {
+                return Ok(None);
+            };
+            let space = current_space(transaction, row_space(row)?).await?.0.name;
+            Ok(Some(
+                ChangeReading::builder()
+                    .action(format!("Remove {} from {space}", target.title))
+                    .lines(Vec::new())
+                    .build(),
+            ))
         }
         .boxed()
     }

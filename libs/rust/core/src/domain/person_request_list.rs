@@ -515,7 +515,7 @@ pub struct PersonRequestListItem {
     pub agent_join: Option<crate::AgentAdmission>,
     pub decisions: Vec<RequestDecision>,
     pub words: Option<RequestWords>,
-    /// Says nothing is left to change; only the decider's read of the one open request has it.
+    /// Says why nothing is left to change, to the parties of a request still open.
     #[builder(default = None)]
     pub already_holds: Option<String>,
     pub resolution: Option<RequestResolution>,
@@ -2360,6 +2360,10 @@ impl RequestProjection<'_> {
         let mut values = approval_values(Some(details)).map_err(anyhow::Error::from)?;
         if let Some(at) = values.iter().position(|value| value.name == "Change") {
             words.action = values.remove(at).value;
+        }
+        // Effect lines name spaces as the approver reads them, which an asking agent may not.
+        if row.space_id.is_none() && self.mode.reader(self.caller).is_some_and(Caller::is_agent) {
+            values.retain(|value| matches!(value.name.as_str(), "Effects" | "Target"));
         }
         words.values.append(&mut values);
         Ok(())
