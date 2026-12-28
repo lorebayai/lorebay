@@ -1613,7 +1613,10 @@ async fn end_agent_work_refuses_reason_over_task_reason_limit() {
         };
         assert!(matches!(
             cause.downcast_ref(),
-            Some(TaskTextError::TooLong(2_000))
+            Some(TaskTextError::TooLong(lorebay_core::OverLimit {
+                actual: 2_001,
+                limit: 2_000
+            }))
         ));
     })
     .await;

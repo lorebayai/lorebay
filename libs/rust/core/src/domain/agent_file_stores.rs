@@ -1006,7 +1006,7 @@ async fn check_open_report_store(
         check_file_report((state, handle), task, caller).await?;
         check_report_name(parent, row)?;
     } else if parent.goal_id.is_some() {
-        super::goals::preflight_goal_file_report(handle, caller, parent, row)
+        super::goals::preflight_goal_file_report((state, handle), caller, parent, row)
             .await
             .map_err(goal_preflight_error)?;
     }
@@ -2765,9 +2765,14 @@ async fn read_report_store(
                         check_file_report((state, handle), task, caller).await?;
                         check_report_name(&parent, &row)?;
                     } else if parent.goal_id.is_some() {
-                        super::goals::preflight_goal_file_report(handle, caller, &parent, &row)
-                            .await
-                            .map_err(goal_preflight_error)?;
+                        super::goals::preflight_goal_file_report(
+                            (state, handle),
+                            caller,
+                            &parent,
+                            &row,
+                        )
+                        .await
+                        .map_err(goal_preflight_error)?;
                     }
                 }
                 Ok::<_, AgentFileError>((parent, row))
