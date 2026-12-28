@@ -675,6 +675,7 @@ export function requestRowActivity(
   reader?: string,
 ): Activity {
   const item = requestActivity(request, outcome);
+  item.object = proposedEntryName(t, row, reader) ?? item.object;
   const asker =
     row.asker.kind === "agent" && row.asker.name
       ? agentName(t, row.asker.name, row.asker.sponsor, reader)

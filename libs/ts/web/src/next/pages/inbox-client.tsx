@@ -194,14 +194,35 @@ function itemId(item: InboxItem) {
   return "row" in item ? item.row.id : item.update.id;
 }
 
+// A resolved request's row already says who approved what, so it stands for its approval update.
+// A row holds one unread mark, so a request with several updates keeps them all.
+function approvalUpdates(items: readonly InboxItem[]) {
+  const updates = items.flatMap((item) =>
+    "update" in item ? [item.update] : [],
+  );
+  return new Map(
+    items.flatMap((item) => {
+      if (!("row" in item) || item.row.state !== "resolved") return [];
+      const [update, more] = updates.filter(
+        ({ request_id }) => request_id === item.row.id,
+      );
+      return update && !more ? [[item.row.id, update] as const] : [];
+    }),
+  );
+}
+
 function windowItems(data: InboxData, tab: InboxFilters["tab"]): InboxItem[] {
-  return tab === "all"
-    ? data.items
-    : [
-        ...(data.waiting?.items ?? []),
-        ...(data.waiting?.also_decide ?? []),
-        ...(data.waiting?.resolved ?? []),
-      ].map((row) => ({ row }));
+  if (tab !== "all")
+    return [
+      ...(data.waiting?.items ?? []),
+      ...(data.waiting?.also_decide ?? []),
+      ...(data.waiting?.resolved ?? []),
+    ].map((row) => ({ row }));
+  const approvals = approvalUpdates(data.items);
+  return data.items.filter(
+    (item) =>
+      !("update" in item && approvals.has(item.update.request_id ?? "")),
+  );
 }
 
 function addressedRecord(
@@ -712,8 +733,13 @@ export function InboxClient({
     [current, query.tab],
   );
   const currentWindow = windowState.matches && windowState.origin === data;
+  const approvals = approvalUpdates(allRows);
+  // An update its request's row now stands for hands the selection to that row.
+  const standIn = [...approvals].find(
+    ([, update]) => update.id === selection?.position.id,
+  )?.[0];
   const matched = currentWindow
-    ? rows.find((item) => itemId(item) === selection?.position.id)
+    ? rows.find((item) => itemId(item) === (standIn ?? selection?.position.id))
     : undefined;
   const selected =
     matched ??
@@ -2102,19 +2128,6 @@ export function InboxClient({
       .filter(({ id, read }) => !(readOverrides[id] ?? read))
       .map(({ id }) => id),
   );
-  const resolvedIds = new Set(
-    allRows.flatMap((item) =>
-      "row" in item && item.row.state === "resolved" ? [item.row.id] : [],
-    ),
-  );
-  // A resolved request's row already says who approved what, so it stands for its approval update.
-  const approvals = new Map(
-    updateRows.flatMap((update) =>
-      update.request_id && resolvedIds.has(update.request_id)
-        ? [[update.request_id, update]]
-        : [],
-    ),
-  );
   const takenBackSet = new Set<string>();
   function applyHold(
     act: ReturnType<typeof requestRowActivity>,
@@ -2192,11 +2205,9 @@ export function InboxClient({
     if (!(readOverrides[update.id] ?? update.read)) unread.add(activity.id);
     return { ...activity, updateId: update.id };
   }
-  const updates = allRows.flatMap((item) => {
-    if ("row" in item) return [showRequest(item.row)];
-    const request = item.update.request_id;
-    return request && approvals.has(request) ? [] : [showUpdate(item.update)];
-  });
+  const updates = windowItems(current, "all").map((item) =>
+    "update" in item ? showUpdate(item.update) : showRequest(item.row),
+  );
   const newWorkRows = newWork.map((update) => ({
     ...showUpdate(update),
     href:
