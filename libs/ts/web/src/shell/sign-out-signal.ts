@@ -26,6 +26,7 @@ import { routePath } from "../routes";
 import { navigationTarget } from "../routes/web-address";
 import { isUnansweredStatus } from "./action-result";
 import { useDraftSession } from "./draft-session";
+import { endKeptDrafts, forgetKeptDrafts } from "./kept-draft";
 import { forgetTypedText, hasDraftText } from "./typed-text";
 import { useWebSettings } from "./web-settings";
 
@@ -64,6 +65,7 @@ function openSignOutChannel(basePath: string): BroadcastChannel | undefined {
 }
 
 export function announceSignOut(basePath: string): void {
+  endKeptDrafts();
   const channel = openSignOutChannel(basePath);
   if (!channel) return;
   try {
@@ -82,7 +84,9 @@ export function useSignOutListener(
     const channel = openSignOutChannel(basePath);
     if (!channel) return;
     const onMessage = (event: MessageEvent<unknown>) => {
-      if (event.data !== ownSenderId()) handle();
+      if (event.data === ownSenderId()) return;
+      forgetKeptDrafts();
+      handle();
     };
     channel.addEventListener("message", onMessage);
     return () => {

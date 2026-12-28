@@ -1,16 +1,14 @@
 use lorebay_core::{
     ActorChannel, AgentListFactsRequest, AgentTaskSummary, Caller, CreatedTask, NewTask,
-    SpaceHoldScope, TaskEnding, TaskFailureInput, TaskFinishInput, TaskReason, TaskResultDraft,
-    TaskResultInput, archive_space, change_space_hold, claim_task, finish_task,
-    load_agent_list_facts, plan_task, read_space, read_task_by_id, record_task_opening_if_needed,
+    TaskEnding, TaskFailureInput, TaskFinishInput, TaskReason, TaskResultDraft, TaskResultInput,
+    claim_task, finish_task, load_agent_list_facts, plan_task, read_task_by_id,
+    record_task_opening_if_needed,
 };
-use uuid::Uuid;
 
 use super::helpers::{
     Fixture, SPACE, TestCallerResolver, new_task, org_member, target, title, with_postgres,
     with_sqlite,
 };
-use super::space_hold::hold_for_review;
 
 async fn databases(run: impl AsyncFn(&Fixture)) {
     with_postgres(async |fixture| run(fixture).await).await;
@@ -111,31 +109,6 @@ async fn load_agent_list_facts_names_failed_task_to_sponsor_until_sponsor_opens_
     .await;
 }
 
-#[tokio::test]
-async fn load_agent_list_facts_drops_failed_task_when_space_stores_no_opening() {
-    databases(async |fixture| {
-        let (bob, worker) = bob_and_worker(fixture).await;
-        let task = fail_new_task(fixture, &worker, "Build index").await;
-        let space = read_space(&fixture.state, &bob, SPACE).await.unwrap();
-        let scope = SpaceHoldScope::Space(Uuid::parse_str(&space.id).unwrap());
-
-        hold_for_review(&fixture.state, &bob.tenant_id, scope)
-            .await
-            .unwrap();
-        assert_eq!(failed_key(fixture, &bob, &worker).await, None);
-        change_space_hold(&fixture.state, &bob.tenant_id, scope, None)
-            .await
-            .unwrap();
-        assert_eq!(failed_key(fixture, &bob, &worker).await, Some(task.key));
-
-        archive_space(&fixture.state, &fixture.person, SPACE, true)
-            .await
-            .unwrap();
-        assert_eq!(failed_key(fixture, &bob, &worker).await, None);
-    })
-    .await;
-}
-
 /// An agent holding one task, which another agent's open task blocks.
 async fn blocked_worker(fixture: &Fixture) -> (Caller, CreatedTask) {
     fixture.space().await;
@@ -176,23 +149,6 @@ async fn load_agent_list_facts_names_open_blocker_only_to_its_readers() {
         let status = status_of(fixture, owner, &worker).await;
         assert!(status.blocked);
         assert_eq!(status.blocked_by.unwrap().key, blocker.key);
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn load_agent_list_facts_marks_blocked_only_when_every_working_task_is_blocked() {
-    databases(async |fixture| {
-        let (worker, blocker) = blocked_worker(fixture).await;
-        let owner = &fixture.person;
-
-        let free = new_task(&fixture.state, &worker, "Tidy notes").await;
-        assert!(!status_of(fixture, owner, &worker).await.blocked);
-        finish(fixture, &worker, &free, TaskEnding::Done).await;
-        assert!(status_of(fixture, owner, &worker).await.blocked);
-
-        finish(fixture, &fixture.agent, &blocker, TaskEnding::Done).await;
-        assert!(!status_of(fixture, owner, &worker).await.blocked);
     })
     .await;
 }

@@ -1,5 +1,6 @@
 //! HTTP serving, idempotency records and the rate limiter.
 
+pub use admission::*;
 pub use capacity::*;
 pub use config::*;
 pub use contract::*;
@@ -12,6 +13,7 @@ pub use readiness::*;
 pub use retention::*;
 pub use serve::*;
 
+mod admission;
 mod capacity;
 mod config;
 mod contract;

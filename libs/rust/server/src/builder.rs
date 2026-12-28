@@ -33,7 +33,8 @@ use lorebay_core::{
 };
 use lorebay_database::{Database, DatabaseOptions, HostMigrations, MigrateError, migrate};
 use lorebay_http::{
-    DatabaseRateLimitStore, MemoryRateLimitStore, RateLimitStore, default_rate_limit_store,
+    DatabaseRateLimitStore, HttpSettings, MemoryRateLimitStore, RateLimitStore,
+    default_rate_limit_store,
 };
 use lorebay_jobs::{
     InProcessLeases, Job, JobLeases, JobLimits, JobRunner, LeaseBackend, PostgresLeases,
@@ -528,11 +529,7 @@ impl ServerBuilder {
                 .parts
                 .get::<ServerLimits>()
                 .context("missing ServerLimits")?;
-            let accept_retry = self
-                .parts
-                .get::<lorebay_http::HttpLimits>()
-                .context("missing HttpLimits")?
-                .accept_retry;
+            let http = self.http_settings()?;
             let settings = RunnerSettings::builder()
                 .database(self.parts.get::<Database>().context("missing Database")?)
                 .leases(job_leases(
@@ -553,7 +550,7 @@ impl ServerBuilder {
                 routers,
                 ready,
                 jobs,
-                (shutdown, hub_stop.clone(), server, accept_retry),
+                (shutdown, hub_stop.clone(), server, http),
             )
             .await
         }
@@ -669,10 +666,16 @@ impl ServerBuilder {
             state,
             take(&mut self.routes),
             ready.clone(),
-            &self.config.http,
+            (&self.config.http, &self.http_settings()?),
             &self.config.roles,
         );
         Ok((routers, ready, database, hub_stop))
+    }
+
+    fn http_settings(&self) -> Result<HttpSettings> {
+        self.parts
+            .get::<HttpSettings>()
+            .context("missing HttpSettings")
     }
 
     fn register_notification_types(&mut self, released: &Released) -> Result<()> {
@@ -1427,13 +1430,13 @@ async fn serve_until_shutdown(
         impl Future<Output = ()> + Send,
         CancellationToken,
         ServerLimits,
-        Duration,
+        HttpSettings,
     ),
 ) -> Result<()> {
-    let (shutdown, hub_stop, limits, accept_retry) = shutdown;
+    let (shutdown, hub_stop, limits, http) = shutdown;
     let (stop, stopped) = watch::channel(false);
     addresses.log();
-    let server = listeners.serve(routers, stopped, accept_retry);
+    let server = listeners.serve(routers, stopped, http);
     tokio::pin!(server);
     ready.store(true, Ordering::Release);
     tracing::info!("ready");

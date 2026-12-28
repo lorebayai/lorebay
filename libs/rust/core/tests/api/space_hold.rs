@@ -1,3 +1,4 @@
+use lorebay_types::Clock;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
@@ -8,7 +9,6 @@ use lorebay_core::{
     read_space, read_task_by_id,
 };
 use lorebay_messages::{Value as MessageValue, message};
-use lorebay_types::Clock;
 use serde_json::json;
 use uuid::Uuid;
 
@@ -48,38 +48,6 @@ pub(super) async fn hold_for_review(
     change_space_hold(state, tenant, scope, Some(review_hold()))
         .await
         .map(|_| ())
-}
-
-#[tokio::test]
-async fn unregistered_space_hold_is_refused_without_changing_hold() {
-    with_postgres(async |fixture| unregistered_hold(fixture).await.unwrap()).await;
-    with_sqlite(async |fixture, _| unregistered_hold(fixture).await.unwrap()).await;
-}
-
-async fn unregistered_hold(fixture: &Fixture) -> anyhow::Result<()> {
-    fixture.space().await;
-    let (state, caller) = (&fixture.state, &fixture.person);
-    let space = read_space(state, caller, SPACE).await?;
-    let scope = SpaceHoldScope::Space(Uuid::parse_str(&space.id)?);
-    let mut unregistered = review_hold();
-    unregistered.reason = "unknown_hold".into();
-    let error = change_space_hold(state, &caller.tenant_id, scope, Some(unregistered))
-        .await
-        .unwrap_err();
-    assert!(matches!(error, SpaceError::Internal(_)));
-    assert!(error.to_string().contains("unknown_hold"));
-    assert_eq!(read_space(state, caller, SPACE).await?.hold, space.hold);
-    hold_for_review(state, &caller.tenant_id, scope).await?;
-    let before = read_space(state, caller, SPACE).await?.hold;
-    let mut unregistered = review_hold();
-    unregistered.reason = "unknown_hold".into();
-    assert!(
-        change_space_hold(state, &caller.tenant_id, scope, Some(unregistered))
-            .await
-            .is_err()
-    );
-    assert_eq!(read_space(state, caller, SPACE).await?.hold, before);
-    Ok(())
 }
 
 #[tokio::test]

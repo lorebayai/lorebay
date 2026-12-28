@@ -217,6 +217,7 @@ pub(crate) async fn serve(router: Router) -> (String, JoinHandle<()>) {
             router,
             stopped,
             HttpLimits::default().accept_retry,
+            lorebay_http::ConnectionLimits::default(),
         )
         .await
         .unwrap();

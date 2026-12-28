@@ -11,6 +11,7 @@ import {
 } from "@lorebay/ui/dialog";
 import { useState } from "react";
 import type { KnowledgeReview } from "../../../../api/decision-review";
+import { useKeptDraft } from "../../../../shell/kept-draft";
 import type { Settled } from "../request";
 import type { useHeldRequest } from "../use-held";
 import { emptyReason, ReasonForm } from "./decision-reason";
@@ -18,12 +19,14 @@ import css from "./decision-view.module.css";
 import { RevisedNotice, type KnowledgeReviewActions } from "./review-evidence";
 
 export function DeclineRemaining({
+  keptAs,
   proposals,
   knowledge,
   settled,
   revised,
   phone,
 }: {
+  keptAs: string;
   proposals: readonly {
     id: string;
     state: string;
@@ -38,7 +41,7 @@ export function DeclineRemaining({
 }) {
   const t = useTranslations();
   const [chosen, setChosen] = useState<string[]>([]);
-  const [draft, setDraft] = useState(emptyReason);
+  const [draft, setDraft] = useKeptDraft(keptAs, "remaining", emptyReason);
   const [sending, setSending] = useState(false);
   const choices = proposals.flatMap((proposal) => {
     const { id, state, change } = proposal;

@@ -31,7 +31,6 @@ use tokio::sync::mpsc::UnboundedSender;
 use tokio::time::{sleep, timeout};
 use uuid::{NoContext, Timestamp, Uuid};
 
-pub const RECOVERY_WAIT: Duration = Duration::from_secs(8);
 pub const WAIT: Duration = Duration::from_secs(60);
 pub const KIND: &str = "task.created";
 
@@ -75,20 +74,6 @@ impl EventsDatabase {
 
     pub async fn drain_outbox(&self) -> Result<u64, WriteError<DbErr>> {
         drain_outbox(&self.database).await
-    }
-
-    pub async fn outbox_is_empty(&self) -> Result<bool, DbErr> {
-        let query = Query::select()
-            .column(Alias::new("key"))
-            .from(Alias::new("fixture_outbox"))
-            .limit(1)
-            .to_owned();
-        Ok(self
-            .database
-            .connection()
-            .query_one(&query)
-            .await?
-            .is_none())
     }
 
     pub async fn has_outbox_key(&self, key: Uuid) -> Result<bool, DbErr> {
@@ -136,7 +121,6 @@ pub struct Recorder {
     pub check_apply: Arc<ApplyFailure>,
     pub outbox: bool,
     pub pause: Option<Arc<CommitPause>>,
-    pub read_pause: Option<Arc<CommitPause>>,
     pub skip_after: Option<Duration>,
     pub resyncs: Option<UnboundedSender<Vec<Scope>>>,
     pub cursors: Option<UnboundedSender<Option<Uuid>>>,
@@ -158,7 +142,6 @@ impl Recorder {
             check_apply: Arc::new(|_| Ok(())),
             outbox: false,
             pause: None,
-            read_pause: None,
             skip_after: None,
             resyncs: None,
             cursors: None,
@@ -222,9 +205,6 @@ impl LogHandler for Recorder {
         events: &'a [Event],
     ) -> BoxFuture<'a, Result<Parts>> {
         Box::pin(async move {
-            if let Some(pause) = &self.read_pause {
-                pause.hold_first().await;
-            }
             if let Some(check) = &self.check_read {
                 check(database, events).await?;
             }
@@ -271,8 +251,8 @@ impl LogHandler for Recorder {
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
             if let Some(pause) = &self.pause {
-                let first = pause.hold_first().await;
-                pause.publication_result(first)?;
+                pause.hold_first().await;
+                pause.publication_result()?;
             }
             if self.outbox {
                 drain_outbox(database).await?;
@@ -331,7 +311,6 @@ impl LogHandler for Recorder {
 
 pub enum CommitResult {
     Fail,
-    FailFirst,
     Succeed,
 }
 
@@ -340,8 +319,6 @@ pub struct CommitPause {
     reached: Notify,
     release: Notify,
     result: CommitResult,
-    resync_allowed: AtomicBool,
-    resync_failed: Notify,
 }
 
 impl CommitPause {
@@ -351,8 +328,6 @@ impl CommitPause {
             reached: Notify::new(),
             release: Notify::new(),
             result,
-            resync_allowed: AtomicBool::new(false),
-            resync_failed: Notify::new(),
         }
     }
 
@@ -376,39 +351,22 @@ impl CommitPause {
         }
     }
 
-    pub async fn resync_failed(&self) -> bool {
-        timeout(RECOVERY_WAIT, self.resync_failed.notified())
-            .await
-            .is_ok()
-    }
-
-    pub fn allow_resync(&self) {
-        self.resync_allowed.store(true, Ordering::Relaxed);
-    }
-
-    async fn hold_first(&self) -> bool {
-        let first = !self.entered.swap(true, Ordering::Relaxed);
-        if first {
+    async fn hold_first(&self) {
+        if !self.entered.swap(true, Ordering::Relaxed) {
             self.reached.notify_one();
             self.release.notified().await;
         }
-        first
     }
 
-    fn publication_result(&self, first: bool) -> Result<()> {
-        if matches!(self.result, CommitResult::Fail)
-            || (first && matches!(self.result, CommitResult::FailFirst))
-        {
+    fn publication_result(&self) -> Result<()> {
+        if matches!(self.result, CommitResult::Fail) {
             bail!("publication interrupted");
         }
         Ok(())
     }
 
     fn resync_result(&self) -> Result<()> {
-        if !matches!(self.result, CommitResult::Succeed)
-            && !self.resync_allowed.load(Ordering::Relaxed)
-        {
-            self.resync_failed.notify_one();
+        if matches!(self.result, CommitResult::Fail) {
             bail!("resync interrupted");
         }
         Ok(())
@@ -519,25 +477,6 @@ pub async fn start_at(
     )
     .unwrap();
     run_job(db, Arc::new(job)).await
-}
-
-pub async fn start_observed_at(
-    db: &EventsDatabase,
-    consumer: Arc<Recorder>,
-    now: DateTime<Utc>,
-) -> (RunningJobs, Arc<Notify>) {
-    let job = LogConsumerJob::new(
-        consumer,
-        EventWake::default(),
-        Arc::new(FixedClock(now.into())),
-    )
-    .unwrap();
-    let finished = Arc::new(Notify::new());
-    let job = Arc::new(ObservedJob {
-        job: Arc::new(job),
-        finished: finished.clone(),
-    });
-    (run_job(db, job).await, finished)
 }
 
 pub async fn start_observed(

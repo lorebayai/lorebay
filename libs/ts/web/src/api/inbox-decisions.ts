@@ -163,7 +163,10 @@ export const targetWrites = {
     goal.extend({ reason: text }).strict(),
   ),
   accept_goal: write(goalPath + "/accept", goal.strict()),
-  decline_goal: write(goalPath + "/decline", goal.extend({ reason }).strict()),
+  decline_goal: write(
+    goalPath + "/decline",
+    goal.extend({ version, reason }).strict(),
+  ),
   answer_goal: write(
     goalPath + "/answer",
     goal.extend({ answer: text }).strict(),
