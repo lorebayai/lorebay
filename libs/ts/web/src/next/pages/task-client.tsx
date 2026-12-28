@@ -17,13 +17,14 @@ import { isReleased } from "../../capabilities";
 import { newIdempotencyKey, refusalText } from "../../shell/action-result";
 import type { Translate } from "@lorebay/ui/messages";
 import { notMeRequestAction } from "../actions/request";
-import { markTaskOpenedAction } from "../actions/task";
+import { askTaskSponsorAction, markTaskOpenedAction } from "../actions/task";
 import {
   TakeBackDialog,
   useNotMeMessages,
 } from "../../views/spaces/requests/take-back-dialog";
 import { refreshErrorCodes } from "./request-decision";
 import { standingVerdict } from "./task-review";
+import { taskQuietFlag } from "./tasks-data";
 import { OpenedSignal, Opening } from "../../shell/opening";
 import {
   allowedRouteHref,
@@ -237,12 +238,12 @@ export function TaskClient({
       document.removeEventListener("visibilitychange", mark);
     };
   }, [finished, first, namespaceId, onScreen, refresh, task.task_id]);
-  const source = {
-    webBase,
+  const target = {
     namespace: namespaceId,
     space: scene.spaceId,
     task: task.task_id,
   };
+  const source = { ...target, webBase };
   const { checkpoints, historyPage } = useTaskOutline(source, task, setChapter);
   const {
     version,
@@ -492,6 +493,7 @@ export function TaskClient({
     waitingRequest: activeWaitingRequest,
     offerFact: taskOfferFact(t, task, clock, offerHref),
     taskHref: fullTaskHref,
+    shortLink,
     requestHref,
     linkHrefs: {
       task: (key) => sceneRouteHref(webBase, scene, "task", key),
@@ -847,6 +849,18 @@ export function TaskClient({
         onChapterChange={setChapter}
         historyPage={historyPage}
         canAct={canAct}
+        quietSponsor={
+          reader &&
+          !projected.isSponsor &&
+          task.agent_name &&
+          taskQuietFlag(task)
+            ? {
+                agent: task.agent_name,
+                send: (words, idempotencyKey) =>
+                  askTaskSponsorAction({ ...target, words, idempotencyKey }),
+              }
+            : undefined
+        }
         readOnly={Boolean(space.closed)}
         canCancelTask={canCancel}
         offer={{

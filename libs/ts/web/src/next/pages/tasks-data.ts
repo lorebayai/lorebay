@@ -59,8 +59,16 @@ export function viewGroup(group: ApiGroup | null): TaskGroup {
 export function quietWords(
   task: Pick<TaskSummary, "state" | "flags">,
 ): string | undefined {
-  if (task.state !== "working") return undefined;
-  return task.flags.find((flag) => flag.kind === "quiet")?.words || undefined;
+  return taskQuietFlag(task)?.words || undefined;
+}
+
+export function taskQuietFlag({
+  state,
+  flags,
+}: Pick<TaskSummary, "state" | "flags">) {
+  return state === "working"
+    ? flags.find(({ kind }) => kind === "quiet")
+    : undefined;
 }
 
 function ageAt(locale: string, at: string | undefined, now: number) {
@@ -131,10 +139,8 @@ function reviewRowFields(
       ? summary.waiting_request?.waits_on
       : summary.review_request?.waits_on;
   const latest = summary.latest_checkpoint;
-  const quiet =
-    summary.state === "working" &&
-    summary.flags.some(({ kind }) => kind === "quiet");
-  const quietFlag = quietWords(summary);
+  const quiet = taskQuietFlag(summary);
+  const quietFlag = quiet?.words || undefined;
   return {
     status: quiet ? "quiet" : summary.state,
     waiter: waiter?.name ?? undefined,
@@ -205,6 +211,8 @@ export function taskRow(
     personId: name ? undefined : summary.person_id,
     agentInfo: name ? { harness, bareName: name } : undefined,
     sponsor: summary.person,
+    sponsorId: summary.agent_name ? summary.person_id : undefined,
+    shortLink: summary.short_link ?? undefined,
     parentId: summary.parent?.task_id,
     goal: summary.goal?.id,
     goalId: summary.goal?.id,

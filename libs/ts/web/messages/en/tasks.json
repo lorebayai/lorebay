@@ -368,6 +368,8 @@
     "previousRequest": "Previous request",
     "questionDetails": "Question details",
     "questionSentTo": "Question sent to ⁨{sponsor}⁩",
+    "quietPrompt": "Continue {task} or end it with a reason: {link}",
+    "sponsorQuestionFailed": "Couldn’t send the question. Try again.",
     "questionWillWaitOn": "Your question will wait on <bdi>{sponsor}</bdi>.",
     "questionsYouSent": "Questions you sent",
     "readOnly": "Read-only",

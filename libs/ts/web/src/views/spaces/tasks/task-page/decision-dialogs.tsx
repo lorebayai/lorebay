@@ -1,5 +1,10 @@
 import { useTranslations } from "#translator";
 import type { OverlayLifecycle } from "../../../../shell/overlay-presence";
+import {
+  newIdempotencyKey,
+  refusalText,
+  type ActionResult,
+} from "../../../../shell/action-result";
 import { Button } from "@lorebay/ui/button";
 import type { ConfirmationPresence } from "../../../../shell/confirm-dialog-presence";
 import { ConfirmDialog } from "@lorebay/ui/confirm-dialog";
@@ -260,6 +265,94 @@ export function StopPromptDialog({
   );
 }
 
+export type SendSponsorQuestion = (
+  words: string,
+  key: string,
+) => Promise<ActionResult<string>>;
+
+export function AskQuietSponsor({
+  phone,
+  sponsor,
+  agent,
+  send,
+}: {
+  phone: boolean;
+  sponsor: string;
+  agent: string;
+  send: SendSponsorQuestion;
+}) {
+  const t = useTranslations();
+  const trigger = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
+  const [sentTo, setSentTo] = useState<string>();
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string>();
+  const submission = useRef<{ words: string; key: string }>(undefined);
+  const label = t("web.tasks.taskPage.askSponsorAboutAgent", {
+    sponsor: sponsor.split(" ")[0] ?? sponsor,
+    agent,
+  });
+  async function submit(words: string) {
+    const key =
+      submission.current?.words === words
+        ? submission.current.key
+        : newIdempotencyKey();
+    submission.current = { words, key };
+    setPending(true);
+    setError(undefined);
+    const fallback = t("web.tasks.taskPage.sponsorQuestionFailed");
+    try {
+      const answer = await send(words, key);
+      if (answer.ok) {
+        submission.current = undefined;
+        setSentTo(answer.value);
+        setOpen(false);
+      } else setError(refusalText(t, answer) ?? fallback);
+    } catch {
+      setError(fallback);
+    } finally {
+      setPending(false);
+    }
+  }
+  return (
+    <>
+      <Button
+        ref={trigger}
+        variant="ghost"
+        size={phone ? "touch" : "md"}
+        aria-haspopup="dialog"
+        onClick={() => {
+          setOpen(true);
+        }}
+      >
+        {label}…
+      </Button>
+      {sentTo && (
+        <small role="status">
+          {t("web.tasks.taskPage.questionSentTo", { sponsor: sentTo })}
+        </small>
+      )}
+      {open && (
+        <AskSponsorDialog
+          phone={phone}
+          sponsor={sponsor}
+          subject={label}
+          finalFocus={() => trigger.current}
+          pending={pending}
+          error={error}
+          onClose={() => {
+            setOpen(false);
+            setError(undefined);
+          }}
+          onSend={(words) => {
+            void submit(words);
+          }}
+        />
+      )}
+    </>
+  );
+}
+
 export function AskSponsorDialog({
   lifecycle,
   phone,
@@ -267,6 +360,8 @@ export function AskSponsorDialog({
   subject,
   onClose,
   onSend,
+  pending = false,
+  error,
   finalFocus,
 }: {
   lifecycle?: OverlayLifecycle;
@@ -275,6 +370,8 @@ export function AskSponsorDialog({
   subject: string;
   onClose: () => void;
   onSend: (words: string) => void;
+  pending?: boolean;
+  error?: string;
   finalFocus?: () => HTMLElement | null;
 }) {
   const t = useTranslations();
@@ -286,7 +383,7 @@ export function AskSponsorDialog({
       open={lifecycle?.open ?? true}
       onOpenChangeComplete={lifecycle?.onOpenChangeComplete}
       onOpenChange={(open) => {
-        if (!open) onClose();
+        if (!open && !pending) onClose();
       }}
     >
       <DialogBackdrop />
@@ -301,7 +398,7 @@ export function AskSponsorDialog({
           className={css.form}
           onSubmit={(event) => {
             event.preventDefault();
-            if (words.trim()) onSend(words.trim());
+            if (!pending && words.trim()) onSend(words.trim());
           }}
         >
           <div className={css.body}>
@@ -320,6 +417,7 @@ export function AskSponsorDialog({
                 id={input}
                 rows={3}
                 required
+                readOnly={pending}
                 value={words}
                 onChange={(event) => {
                   setWords(event.currentTarget.value);
@@ -327,17 +425,23 @@ export function AskSponsorDialog({
               />
             </div>
           </div>
+          {error && (
+            <Notice role="alert" tone="danger" variant="tinted">
+              {error}
+            </Notice>
+          )}
           <DialogFooter className={css.actions}>
             <Button
               type="submit"
               size={phone ? "touch" : "lg"}
-              disabled={!words.trim()}
+              loading={pending}
+              disabled={pending || !words.trim()}
             >
               {t("web.tasks.taskPage.sendQuestion")}
             </Button>
           </DialogFooter>
         </form>
-        <DialogClose className={css.close} />
+        <DialogClose className={css.close} disabled={pending} />
       </DialogContent>
     </Dialog>
   );

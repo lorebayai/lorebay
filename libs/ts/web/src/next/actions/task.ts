@@ -12,6 +12,7 @@ import {
 } from "../../api/files";
 import { markInboxRead } from "../../api/notifications";
 import {
+  askTaskSponsor,
   cancelTask,
   fileTask,
   taskId,
@@ -90,6 +91,31 @@ const cancelSchema = z.strictObject({
 });
 
 const openedSchema = z.strictObject({ namespaceId: z.uuidv7(), task: taskId });
+
+const sponsorSchema = askTaskSponsor.input.extend({
+  idempotencyKey: z.uuidv7(),
+});
+
+export async function askTaskSponsorAction(
+  input: z.input<typeof sponsorSchema>,
+): Promise<ActionResult<string>> {
+  const checked = sponsorSchema.safeParse(input);
+  if (!checked.success) return { ok: false, code: "rejected" };
+  const { idempotencyKey, ...question } = checked.data;
+  const result = await answerAction(
+    async () => {
+      await requireViewer(await requestAddress());
+      const answer = await call(askTaskSponsor, question, { idempotencyKey });
+      return answer.waits_on.name;
+    },
+    { messageKey: "web.tasks.taskPage.sponsorQuestionFailed" },
+  );
+  if (result.ok) return result;
+  return {
+    ...result,
+    detail: result.fieldErrors?.[0]?.detail ?? result.detail,
+  };
+}
 
 export async function cancelTaskAction(
   input: z.input<typeof cancelSchema>,

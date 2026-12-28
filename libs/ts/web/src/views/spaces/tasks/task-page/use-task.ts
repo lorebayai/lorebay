@@ -37,6 +37,7 @@ import type {
 } from "./history/history";
 import type { Ask, RequestPager, Scene, TaskActor, Tested } from "./model";
 import type { TaskRecord } from "./task-record";
+import type { SendSponsorQuestion } from "./decision-dialogs";
 import type { OfferControls } from "./offer-dialog";
 import type { WaitingAction } from "@lorebay/ui/waiting-card";
 import type { WriteOutcome } from "@lorebay/ui/outcome-line";
@@ -397,6 +398,7 @@ export interface TaskPageViewProps extends SceneNavigation {
   onSuggest?: (words: string) => void;
   onWithdrawSuggestion?: (id: string) => void;
   onAskSponsor?: (topic: SponsorQuestionTopic, words: string) => void;
+  quietSponsor?: { agent: string; send: SendSponsorQuestion };
 }
 
 const settled: Record<Verdict, Pick<Scene, "status" | "tone">> = {
@@ -1577,6 +1579,7 @@ export function useTask(
     isSponsor,
     isWorking,
     quietPrompt,
+    quietSponsor: canAct ? props.quietSponsor : undefined,
     sponsorQuestions: props.sponsorQuestions ?? [],
     askSponsor(topic: SponsorQuestionTopic, words: string) {
       if (canAct && !isSponsor && words.trim())

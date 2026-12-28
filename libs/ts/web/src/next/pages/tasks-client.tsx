@@ -30,6 +30,9 @@ import { useSpacePanelKept } from "../layouts/space-panel";
 import { peopleFind } from "../../views/spaces/tasks/tasks-list/people-find";
 import type { Translate } from "@lorebay/ui/messages";
 import { taskStatusLabel } from "../../views/spaces/tasks/tasks-list/task-appearance";
+import { AskQuietSponsor } from "../../views/spaces/tasks/task-page/decision-dialogs";
+import { PromptCopyAction } from "../../views/spaces/prompt-copy-action";
+import { askTaskSponsorAction } from "../actions/task";
 import type { TaskGroup } from "../../views/spaces/tasks/tasks-list/tasks-list-model";
 import {
   TasksListView,
@@ -411,6 +414,53 @@ export function TasksClient({
       onDecision={noop}
       prompt={prompt}
       tasks={tasks}
+      renderRowControls={(task) => {
+        const agent = task.agentInfo?.bareName;
+        const namespace = scene.navigation.namespaceId;
+        if (
+          task.status !== "quiet" ||
+          !canConnect ||
+          !agent ||
+          !readerId ||
+          !task.sponsorId ||
+          !namespace
+        )
+          return undefined;
+        if (task.sponsorId !== readerId) {
+          return (
+            <AskQuietSponsor
+              phone={phone}
+              sponsor={task.sponsor}
+              agent={agent}
+              send={(words, idempotencyKey) =>
+                askTaskSponsorAction({
+                  namespace,
+                  space: scene.spaceId,
+                  task: task.id,
+                  words,
+                  idempotencyKey,
+                })
+              }
+            />
+          );
+        }
+        const link = allowedRouteHref(
+          webBase,
+          scene.navigation,
+          task.shortLink,
+          "task_link",
+          { spaceId: scene.spaceId },
+        );
+        if (!link) return undefined;
+        return (
+          <PromptCopyAction
+            size={phone ? "touch" : "md"}
+            label={t("web.tasks.taskReview.copyPromptForAgent", { agent })}
+            text={t("web.tasks.taskPage.quietPrompt", { task: task.key, link })}
+            fallbackLabel={t("web.tasks.taskPage.continuePromptCopyFallback")}
+          />
+        );
+      }}
       served={{
         counts,
         moreUnopened: inbox || undefined,

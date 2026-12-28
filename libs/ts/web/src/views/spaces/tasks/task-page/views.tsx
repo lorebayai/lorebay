@@ -53,6 +53,7 @@ import {
 import { fileKindName } from "./files-model";
 import { HostText } from "./host-text";
 import { AskSponsor } from "./task-waiting";
+import { AskQuietSponsor } from "./decision-dialogs";
 import type { Scene } from "./model";
 import { QuestionDetails } from "./request-details";
 import { TaskFilesTab } from "./task-files-tab";
@@ -657,7 +658,16 @@ export function NowView({
   const { scene } = view;
   const canCopy = Boolean(view.quietPrompt) && !view.phone;
   const askQuiet =
-    Boolean(content.quietPrompt) && view.canAct && !view.isSponsor;
+    view.quietSponsor ??
+    (content.quietPrompt && view.canAct && !view.isSponsor && view.onAskSponsor
+      ? {
+          agent: scene.agent,
+          send(words: string) {
+            view.askSponsor("quiet", words);
+            return Promise.resolve({ ok: true as const, value: scene.sponsor });
+          },
+        }
+      : undefined);
   const historyChapter = outlineChapter(view);
   const hasOutline = historyChapter !== undefined || !!content.chapters?.length;
   const displayOutline = view.phone || compact || historyChapter !== undefined;
@@ -853,13 +863,10 @@ export function NowView({
                   ))
                 )}
                 {askQuiet && (
-                  <AskSponsor
-                    view={view}
-                    topic="quiet"
-                    label={t("web.tasks.taskPage.askSponsorAboutAgent", {
-                      sponsor: scene.sponsor.split(" ")[0] ?? scene.sponsor,
-                      agent: scene.agent,
-                    })}
+                  <AskQuietSponsor
+                    phone={view.phone}
+                    sponsor={scene.sponsor}
+                    {...askQuiet}
                   />
                 )}
                 {canCopy && view.quietPrompt && (
