@@ -420,6 +420,7 @@ struct SignInRequestResponse {
 #[builder(field_defaults(setter(into)))]
 struct ToolResponse {
     name: String,
+    /// The supplied name when the display name is replaced.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     reported_name: Option<String>,
@@ -716,7 +717,11 @@ async fn hand_off_agent(
             .await
             .map_err(|error| internal_problem(&*error, "consent agent tool"))?
             .get(&named.id)
-            .map(Into::into)
+            .map(|mark| {
+                let mut vendor = KnowledgeProposalVendor::from(mark);
+                vendor.name = oauth_tool_name(&vendor.name).to_owned();
+                vendor
+            })
     } else {
         None
     };

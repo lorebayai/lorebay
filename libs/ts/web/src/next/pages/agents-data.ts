@@ -185,7 +185,9 @@ function sentenceAge(
 }
 
 function harnessFor(item: ListedAgent): string {
-  const software = item.sign_ins[0]?.tool.software_id?.trim();
+  const tool = item.sign_ins[0]?.tool;
+  if (tool?.reported_name) return "";
+  const software = tool?.software_id?.trim();
   if (software) return software;
   return item.vendor.code?.trim() || item.vendor.name;
 }
@@ -1122,6 +1124,7 @@ function harnessForSignIn(
   signIn: AgentSignIn,
   fallback: string | undefined,
 ): string {
+  if (signIn.tool.reported_name) return "";
   return (
     signIn.tool.software_id?.trim() ||
     signIn.vendor.code?.trim() ||

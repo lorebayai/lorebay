@@ -498,6 +498,7 @@ pub(crate) struct AgentSignIn {
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct Tool {
     pub name: String,
+    /// The supplied name when the display name is replaced.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub reported_name: Option<String>,
