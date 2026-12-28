@@ -291,6 +291,10 @@ fn propose_goal_change(texts: &TextSettings) -> (ToolName, Tool) {
     properties["drop"] = json!({"type":"string","minLength":1,"maxLength":texts.reason});
     properties["remove"] = json!({"type":"array","items":{"type":"string"}});
     properties["checks"]["items"]["properties"]["check"] = json!({"type":"string"});
+    properties["budget"]["type"] = json!(["object", "null"]);
+    properties["constraints"]["type"] = json!(["object", "null"]);
+    properties["checks"]["items"]["properties"]["evidence_needed"]["type"] =
+        json!(["object", "null"]);
     properties["gate"] = properties["gates"]["items"].clone();
     if let Some(properties) = properties.as_object_mut() {
         properties.remove("gates");

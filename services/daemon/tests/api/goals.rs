@@ -2234,3 +2234,38 @@ async fn stale_goal_change_withdrawal_is_refused() {
     assert_eq!(saved["status"], "stale");
     server.stop().await;
 }
+
+#[tokio::test]
+async fn mcp_goal_change_clears_budget_constraints_and_evidence() {
+    let (server, person, agent) = setup().await;
+    let mut terms = input();
+    terms["budget"] = json!({"amount":400,"unit":"USD"});
+    terms["constraints"] = json!("Keep the launch small");
+    terms["checks"][0]["evidence_needed"] = json!("Attach a report");
+    request(&server, &person, Method::POST, GOALS, terms)
+        .await
+        .error_for_status()
+        .unwrap();
+    let path = format!("{GOALS}/G-1");
+    let goal = list_page(&server, &person, &path, &[]).await;
+    let proposed = call(&server, &agent, "propose_goal_change", json!({"goal_id":goal["id"],"version":1,"rationale":"Remove the optional limits", "budget":null,"constraints":null,"checks":[{"check":"C-1","evidence_needed":null}]})).await;
+    let key = &proposed["waiting"][0]["request"]["key"];
+    request(
+        &server,
+        &person,
+        Method::POST,
+        &format!("{path}/approve"),
+        json!({"request":key,"version":1}),
+    )
+    .await
+    .error_for_status()
+    .unwrap();
+    let saved = list_page(&server, &person, &path, &[]).await;
+    assert!(saved["terms"]["budget"].is_null(), "{saved}");
+    assert!(saved["terms"]["constraints"].is_null(), "{saved}");
+    assert!(
+        saved["terms"]["checks"][0]["evidence_needed"].is_null(),
+        "{saved}"
+    );
+    server.stop().await;
+}
