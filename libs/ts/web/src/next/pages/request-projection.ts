@@ -330,7 +330,7 @@ function buildResolvedState(
   const res = req.resolution;
   if (!res) return {};
 
-  const batch = knowledgeBatchOutcome(t, req, res.decision);
+  const batch = knowledgeBatchOutcome(t, req, res);
   const former = new Set(
     req.proposals.flatMap((proposal) =>
       proposal.decided_by_former ? [proposal.id] : [],
@@ -421,6 +421,7 @@ function buildResolvedState(
         ),
         target?.state === "voided" &&
           !res.outcome_names_take_back &&
+          !batch &&
           t("web.requests.notMe.takenBackBy", {
             name: `\u2068${target.voided_by.name}\u2069`,
           }),

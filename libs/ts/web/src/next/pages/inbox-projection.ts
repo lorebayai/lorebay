@@ -518,7 +518,7 @@ export function resolutionOutcome(
       reason: outcome,
       showChannelSeparately: Boolean(resolution.relay?.attribution),
     });
-  const batch = knowledgeBatchOutcome(t, row, decision);
+  const batch = knowledgeBatchOutcome(t, row, resolution);
   if (batch)
     return {
       verb: "Resolved",
@@ -651,7 +651,9 @@ export function requestRowActivity(
     attribution &&
     relayProvenance(item.receipt.channel, attribution);
   const taken =
-    target?.state === "voided" && !row.resolution.outcome_names_take_back
+    target?.state === "voided" &&
+    !row.resolution.outcome_names_take_back &&
+    !outcome?.closingKnowledgeDecision
       ? t("web.catchUp.inbox.takenBackBy", {
           name: `\u2068${target.voided_by.name}\u2069`,
         })

@@ -65,7 +65,10 @@ export function knowledgeBatchOutcome(
     proposals: readonly unknown[];
     words: InboxRequest["words"];
   },
-  decision: string,
+  resolution: Pick<
+    NonNullable<InboxRequest["resolution"]>,
+    "bound" | "decision" | "not_me" | "outcome_names_take_back"
+  >,
 ) {
   if (row.proposals.length < 2 || !isKnowledgeProposal(row)) return;
   const proposals = inboxKnowledgeProposals.safeParse(row.proposals);
@@ -74,22 +77,33 @@ export function knowledgeBatchOutcome(
   const approved = standing.filter(({ status }) => status === "approved");
   const rejected = standing.filter(({ status }) => status === "rejected");
   const dismissed = standing.filter(({ status }) => status === "dismissed");
-  const closing =
+  const { bound, decision, not_me, outcome_names_take_back } = resolution;
+  const closingStatus =
     decision === "approve_knowledge"
-      ? approved
+      ? "approved"
       : decision === "decline_knowledge"
-        ? rejected
+        ? "rejected"
         : decision === "dismiss_knowledge"
-          ? dismissed
-          : [];
-  const [last, previous] = closing.toSorted(
-    (first, second) =>
-      Date.parse(second.decided_at ?? "") - Date.parse(first.decided_at ?? ""),
-  );
-  const title =
+          ? "dismissed"
+          : undefined;
+  const [last, previous] =
+    typeof bound.proposal === "string"
+      ? [proposals.data.find(({ id }) => id === bound.proposal)]
+      : proposals.data
+          .filter(({ status }) => status === closingStatus)
+          .toSorted(
+            (first, second) =>
+              Date.parse(second.decided_at ?? "") -
+              Date.parse(first.decided_at ?? ""),
+          );
+  const closing =
     last && (!previous || last.decided_at !== previous.decided_at)
-      ? last.proposed_title
+      ? last
       : undefined;
+  const title = closing?.proposed_title;
+  const takenBackBy =
+    closing?.taken_back_by ??
+    (not_me?.state === "voided" ? not_me.voided_by.name : undefined);
   return {
     summary: knowledgeReceipt(t, {
       approved: approved.length,
@@ -102,6 +116,12 @@ export function knowledgeBatchOutcome(
       decision,
       named: title ? "yes" : "no",
       title: title ? `\u2068${title}\u2069` : "",
+      takeBack: takenBackBy
+        ? "named"
+        : outcome_names_take_back
+          ? "unnamed"
+          : "none",
+      name: takenBackBy ? `\u2068${takenBackBy}\u2069` : "",
     }),
     decisions: proposals.data.map((proposal) => {
       const difference = proposalDifference(row.words, proposal.id);
