@@ -439,7 +439,7 @@ pub struct RequestAssignment {
     reason = "each flag is an independent field of the answer"
 )]
 pub struct KnowledgeProposal {
-    #[builder(default)]
+    #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub taken_back_by: Option<String>,
     pub id: String,
@@ -527,7 +527,7 @@ pub struct TakenBackRequestDecision {
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct PersonRequestListItem {
-    #[builder(default)]
+    #[builder(default = Vec::new())]
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub taken_back_decisions: Vec<TakenBackRequestDecision>,
     pub cause: Option<String>,
@@ -1605,7 +1605,7 @@ impl RequestProjection<'_> {
             result_decision(
                 "decline_goal",
                 "Decline",
-                vec![DecisionRequiredParts::Name("reason".into())],
+                Vec::new(),
                 goal_version_bound(row),
             ),
         ]
@@ -2139,16 +2139,18 @@ impl RequestProjection<'_> {
         &self,
         row: &space_person_request::Model,
     ) -> Result<Vec<KnowledgeProposal>, PersonRequestError> {
-        self.children
-            .iter()
-            .filter(|(child, _)| child.request_id == row.id)
-            .map(|(child, entry)| {
-                let entry = entry
-                    .as_ref()
-                    .ok_or_else(|| anyhow::anyhow!("Proposal target is missing"))?;
-                self.child(child, entry, row.reverses_decision)
-            })
-            .collect::<Result<Vec<_>, PersonRequestError>>()
+        // Keep large proposal values out of nested fallible iterator frames.
+        let mut proposals = Vec::new();
+        for (child, entry) in self.children {
+            if child.request_id != row.id {
+                continue;
+            }
+            let entry = entry
+                .as_ref()
+                .ok_or_else(|| anyhow::anyhow!("Proposal target is missing"))?;
+            proposals.push(self.child(child, entry, row.reverses_decision)?);
+        }
+        Ok(proposals)
     }
 
     fn join_admission(&self, row: &space_person_request::Model) -> Option<crate::AgentAdmission> {

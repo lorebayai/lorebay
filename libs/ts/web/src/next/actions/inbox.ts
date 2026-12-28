@@ -925,6 +925,7 @@ async function prepareDecision(
         targetWrites.decline_goal,
         targetWrites.decline_goal.input.parse({
           ...goal,
+          version: bound.version,
           reason: reason || undefined,
         }),
       );

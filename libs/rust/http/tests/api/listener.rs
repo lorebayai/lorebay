@@ -148,6 +148,7 @@ async fn client_ip_matches_peer_when_served() {
         router,
         stopped,
         lorebay_http::HttpLimits::default().accept_retry,
+        lorebay_http::ConnectionLimits::default(),
     ));
 
     let response = Client::builder()
@@ -192,6 +193,7 @@ async fn open_connections_cost_little_memory() {
         router,
         stopped,
         lorebay_http::HttpLimits::default().accept_retry,
+        lorebay_http::ConnectionLimits::default(),
     ));
     let before = clones.load(Ordering::SeqCst);
 
@@ -540,6 +542,7 @@ async fn early_body_refusal_closes_http1_connection_for_next_request() {
         limited_router(),
         stopped,
         lorebay_http::HttpLimits::default().accept_retry,
+        lorebay_http::ConnectionLimits::default(),
     ));
     let client = Client::builder()
         .no_proxy()
