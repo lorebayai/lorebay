@@ -486,3 +486,43 @@ async fn changing_terms_clears_earlier_stated_health() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn removing_reset_check_keeps_earlier_stated_health_cleared() {
+    databases(async |f| {
+        let (state, clock) = setup(f, "weekly").await;
+        send(&state, &f.agent, report(GoalHealthValue::OnTrack))
+            .await
+            .unwrap();
+        clock.advance(10);
+        let edit = lorebay_core::GoalChanges {
+            version: 1,
+            checks: vec![lorebay_core::GoalCheckChange {
+                check: Some("C-2".into()),
+                wording: Some("The rollout docs are published".into()),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        state
+            .run_write(async |w| lorebay_core::change_goal(w, &f.person, SPACE, "G-1", edit).await)
+            .await
+            .unwrap();
+        clock.advance(10);
+        let remove = lorebay_core::GoalChanges {
+            version: 2,
+            remove: vec!["C-2".into()],
+            ..Default::default()
+        };
+        state
+            .run_write(async |w| {
+                lorebay_core::change_goal(w, &f.person, SPACE, "G-1", remove).await
+            })
+            .await
+            .unwrap();
+        let goal = read(&state, &f.person, "G-1").await;
+        assert!(goal.health.stated.is_none());
+        assert_eq!(goal.health.health, None);
+    })
+    .await;
+}

@@ -1581,11 +1581,34 @@ impl Records {
             .then_some(request.resolution_text.as_deref())
             .flatten()
             .filter(|text| !text.trim().is_empty());
-        let verb = if declined { "Declined" } else { answer };
-        match (title, reason) {
-            (Some(title), Some(reason)) => format!("Declined {title} · {reason}"),
-            (Some(title), None) => format!("{verb} {title}"),
-            (None, _) => format!("{verb} a request"),
+        match (title, declined, reason) {
+            (Some(title), true, Some(reason)) => message!(
+                messages,
+                "core-feed-goal-declined-reason",
+                title = MessageValue::Text(title.to_owned()),
+                reason = MessageValue::Text(reason.to_owned())
+            )
+            .english(),
+            (Some(title), true, None) => message!(
+                messages,
+                "core-feed-goal-declined",
+                title = MessageValue::Text(title.to_owned())
+            )
+            .english(),
+            (None, true, _) => message!(messages, "core-feed-goal-declined-plain").english(),
+            (Some(title), false, _) => message!(
+                messages,
+                "core-feed-request-answered",
+                verb = MessageValue::Text(answer.to_owned()),
+                title = MessageValue::Text(title.to_owned())
+            )
+            .english(),
+            (None, false, _) => message!(
+                messages,
+                "core-feed-request-answered-plain",
+                verb = MessageValue::Text(answer.to_owned())
+            )
+            .english(),
         }
     }
 

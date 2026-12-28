@@ -400,7 +400,7 @@ pub(super) async fn load_facts(
     })
 }
 
-/// Loads the latest `made_at` among terms versions that last set any current check's wording.
+/// Loads the latest `made_at` among terms versions that changed any check in the goal's history.
 pub(super) async fn check_reset_times(
     tx: &sea_orm::DatabaseTransaction,
     pairs: &[(Uuid, i64)],
@@ -408,19 +408,11 @@ pub(super) async fn check_reset_times(
     if pairs.is_empty() {
         return Ok(HashMap::new());
     }
-    let checks = GoalTermCheckRepository::builder()
+    let wording_pairs = GoalTermCheckRepository::builder()
         .connection(tx)
         .build()
-        .for_versions(pairs)
+        .latest_wording_versions(pairs)
         .await?;
-    let mut max_wording = HashMap::<Uuid, i64>::new();
-    for check in checks {
-        max_wording
-            .entry(check.goal_id)
-            .and_modify(|version| *version = (*version).max(check.wording_version))
-            .or_insert(check.wording_version);
-    }
-    let wording_pairs: Vec<_> = max_wording.into_iter().collect();
     if wording_pairs.is_empty() {
         return Ok(HashMap::new());
     }
