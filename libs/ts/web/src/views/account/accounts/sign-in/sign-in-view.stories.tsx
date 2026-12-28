@@ -230,6 +230,8 @@ function SignInMethodsStory({
   | "emailOnly"
   | "forExport"
   | "fresh"
+  | "step"
+  | "backHref"
   | "ended"
   | "entry"
   | "refusal"
@@ -268,7 +270,9 @@ export const ForExport: Story = {
     <SignInMethodsStory
       providers={[accountProviders.google]}
       methods={passwordOnly}
-      forExport="again"
+      fresh
+      step="export"
+      backHref={routePath("namespace", { namespace: world.org.slug })}
       newAccountNotice={
         <SlotPlaceholder name="newAccountNotice" layout="block" />
       }
@@ -288,6 +292,7 @@ export const FreshAction: Story = {
       providers={[accountProviders.google]}
       methods={passwordOnly}
       fresh
+      backHref={routePath("namespace", { namespace: world.org.slug })}
       newAccountNotice={
         <SlotPlaceholder name="newAccountNotice" layout="block" />
       }
@@ -305,6 +310,32 @@ export const FreshAction: Story = {
 export const FreshActionPhone: Story = {
   ...FreshAction,
   name: "Sign in again to do this on a phone",
+  globals: { viewport: phone },
+};
+
+export const DeleteAccount: Story = {
+  name: "Sign in again to delete your account",
+  render: () => (
+    <SignInMethodsStory
+      providers={[accountProviders.google]}
+      methods={passwordOnly}
+      fresh
+      step="delete-account"
+      backHref={routePath("settings_profile")}
+    />
+  ),
+  play: async ({ canvas }) => {
+    await expect(
+      canvas.getByRole("heading", {
+        name: "Sign in again to delete your account",
+      }),
+    ).toBeVisible();
+    await expect(canvas.getByRole("link", { name: "Go back" })).toBeVisible();
+  },
+};
+export const DeleteAccountPhone: Story = {
+  ...DeleteAccount,
+  name: "Sign in again to delete your account on a phone",
   globals: { viewport: phone },
 };
 
