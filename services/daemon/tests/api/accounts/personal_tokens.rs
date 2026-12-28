@@ -793,34 +793,36 @@ async fn expired_token_stays_expired_without_notice_when_member_is_removed() {
 
 #[tokio::test]
 async fn expired_token_stays_expired_when_removed_from_org() {
-    use helpers::{TEST_PASSWORD, TEST_USERNAME, create_password_session_for};
-    let server = Server::configured_with_users(
-        &[(TEST_USERNAME, TEST_PASSWORD), ("bob", TEST_PASSWORD)],
-        |c| c["sign_in"]["fresh_for"] = json!("15m"),
-    )
-    .await;
+    use crate::accounts::database_accounts::{join_ren, restart_on_database_accounts_with};
+    use helpers::TEST_USERNAME;
+    let server = Server::start().await;
     let owner = server.tokens().await;
-    let browser = create_password_session_for(&server, "bob", DEVICE_A).await;
+    let directory = server.stop().await;
+    let server = restart_on_database_accounts_with(directory, &[TEST_USERNAME], |c| {
+        c["sign_in"]["fresh_for"] = json!("15m");
+    })
+    .await;
+    let (browser, ren_id) = join_ren(&server).await;
     let created = token(&server, &browser, json!({"name":"stale-org"})).await;
     backdate_token(&server, &created).await;
-    let people = list_page(&server, &owner, &namespace_path("/people"), &[]).await;
-    let bob_id = people["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|p| p["username"] == "bob")
-        .unwrap()["id"]
-        .as_str()
-        .unwrap();
-    let removed = request(
-        &server,
-        &owner,
-        Method::DELETE,
-        &namespace_path(&format!("/people/{bob_id}")),
-        json!({"confirm":true}),
-    )
-    .await;
+    let removed = server
+        .json(
+            Method::DELETE,
+            &namespace_path(&format!("/people/{ren_id}")),
+            json!({"confirm":true}),
+            owner["access_token"].as_str(),
+        )
+        .await;
     assert_eq!(removed.status(), StatusCode::OK);
+    let added = server
+        .json(
+            Method::POST,
+            &namespace_path("/people"),
+            json!({"name":"Ren"}),
+            owner["access_token"].as_str(),
+        )
+        .await;
+    assert_eq!(added.status(), StatusCode::CREATED);
     let refused = server
         .json(
             Method::GET,
