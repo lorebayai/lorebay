@@ -350,7 +350,7 @@ pub async fn withdraw_person_request(
             let action = if proposal_id.is_some() {
                 HoldAction::Keep
             } else {
-                HoldAction::TakeBack
+                HoldAction::End
             };
             settle_or_take_back(write, &mut parent, now, action).await?;
             super::task_leases::reconcile_request(write, &parent).await?;

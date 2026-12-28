@@ -105,6 +105,7 @@ export function RequestDetail({
   written,
   onWrite,
   answerSent,
+  answerMayHaveArrived,
   sending,
   notice,
   management,
@@ -152,6 +153,8 @@ export function RequestDetail({
   onWrite?: (text: string) => void;
   /** Whether a send from this component was accepted. */
   answerSent?: boolean;
+  /** Its reply was lost, so the written words can't be called unsent. */
+  answerMayHaveArrived?: boolean;
   /** Whether a send for this request is currently in flight. */
   sending?: boolean;
   notice?: Receipt;
@@ -243,6 +246,7 @@ export function RequestDetail({
   const keptAnswer = Boolean(
     draft.trim() &&
     !answerSent &&
+    !answerMayHaveArrived &&
     !sending &&
     !stepUp &&
     request.kind === "Question" &&
@@ -251,6 +255,7 @@ export function RequestDetail({
     (writesClosed || !waiting || !isDecisionAllowed("Answered")),
   );
   const approval = request.kind === "Approval" && !stepUp;
+  const recovered = recovery && <div className={css.recovery}>{recovery}</div>;
   const keptDecline = Boolean(
     writesClosed && approval && declineDraft.text && !recovery,
   );
@@ -347,7 +352,7 @@ export function RequestDetail({
         back={back}
         afterActions={
           <>
-            {recovery}
+            {recovered}
             {afterActions}
             {!resolved && chatHint && (
               <div className={css.chat}>
@@ -569,7 +574,7 @@ export function RequestDetail({
       footer={
         recovery ? (
           <>
-            {recovery}
+            {recovered}
             {footer}
           </>
         ) : (

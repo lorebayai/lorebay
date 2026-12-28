@@ -21,8 +21,9 @@ the password and keeps the rest.
 A sign-in asked for again before an export is titled Sign in again to export,
 and a signed-out export download Sign in to download this export. Any other
 sign-in asked for again is titled Sign in again to do this., and after an
-ended sign-in the heading is Sign in to Lorebay. After signing in for a
-download, the standalone page at `/sign-in/download` stops loading, shows Your
+ended sign-in the heading is Sign in to Lorebay. A sign-in asked for again
+offers only signing in: no Sign up line and no `‹newAccountNotice›`. After
+signing in for a download, the standalone page at `/sign-in/download` stops loading, shows Your
 download has started, starts the file download, and offers Go to Lorebay and
 Download again.
 
