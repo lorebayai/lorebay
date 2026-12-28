@@ -7218,6 +7218,14 @@ async fn verify_refused_policy_connect_leaves_key_free(
         StatusCode::NOT_FOUND,
     )
     .await?;
+    auth_json(
+        refused_auth,
+        (Method::GET, &format!("/me/sign-in-requests/{req_refused}")),
+        Value::Null,
+        Some(token(browser)?),
+        StatusCode::NOT_FOUND,
+    )
+    .await?;
     post_keyed_json(
         refused_auth,
         "/namespaces/org-a/sign-ins",
@@ -9025,6 +9033,56 @@ async fn assert_stale_archive_consent(
     )
     .await?;
     Ok(())
+}
+
+#[tokio::test]
+async fn hand_off_reports_used_state_and_keeps_short_link_hidden() -> Result<()> {
+    with_database(async |db| {
+        let (_, auth, _) = agent_org(db, &["alice"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let owner = token_caller(&auth, token(&alice)?, "org-a").await?;
+        let browser = create_browser_session(&auth, "alice").await?;
+        let created =
+            create_space_as_owner(&auth.library, &owner, NewSpace::new("Team".into(), None)?)
+                .await?;
+        let prompt = get_space_join_prompt(&auth.library, &owner, &created.id).await?;
+        let first = connection(&auth, token(&alice)?, "Workbench").await?;
+        let second = connection(&auth, token(&alice)?, "Workbench").await?;
+        let space = (created.id.as_str(), prompt.join_code.as_str());
+        join(&auth, token(&first)?, space, "Alpha", StatusCode::OK).await?;
+        let waiting = join(&auth, token(&second)?, space, "Alpha", StatusCode::ACCEPTED).await?;
+        let (short_token, request, details) =
+            read_hand_off(&auth, token(&browser)?, &waiting).await?;
+        let body = json!({"request":request,"decision":"connect","agent":details["agent"]["id"],"name":details["name"],"posts":false});
+        auth_json(
+            &auth,
+            (Method::POST, "/namespaces/org-a/sign-ins"),
+            body,
+            Some(token(&browser)?),
+            StatusCode::CREATED,
+        )
+        .await?;
+        let used = auth_json(
+            &auth,
+            (Method::GET, &format!("/me/sign-in-requests/{request}")),
+            Value::Null,
+            Some(token(&browser)?),
+            StatusCode::CONFLICT,
+        )
+        .await?;
+        assert_eq!(used["code"], "sign_in.already_used");
+        let hidden = auth_request(
+            &auth,
+            Method::GET,
+            &format!("/namespaces/org-a/links/{short_token}"),
+            Value::Null,
+            Some(token(&browser)?),
+        )
+        .await?;
+        assert_eq!(hidden.status(), StatusCode::NOT_FOUND);
+        Ok(())
+    })
+    .await
 }
 
 async fn join_sponsor_agents(

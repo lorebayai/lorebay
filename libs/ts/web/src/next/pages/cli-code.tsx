@@ -26,7 +26,7 @@ import {
   withAuthPageRetry,
 } from "../auth/auth-page";
 import { withAreas } from "../messages";
-import { CliCodeClient, CliCodeLapsed } from "./cli-code-client";
+import { CliCodeClient, CliCodeLapsed, CliCodeUsed } from "./cli-code-client";
 
 export const generateMetadata = authPageMetadata("sign_in_code");
 
@@ -59,6 +59,8 @@ const Page = withAuthPageRetry(async function CliCodePage() {
     request = await call(getDeviceRequest, input.data);
   } catch (error) {
     endSessionOnRefusal(error, path);
+    if (error instanceof WebApiError && error.code === "sign_in.already_used")
+      return <CliCodeUsed />;
     if (error instanceof WebApiError && error.code === "not_found.generic")
       return <CliCodeLapsed />;
     if (error instanceof WebApiError && error.code === "sign_in.locked")

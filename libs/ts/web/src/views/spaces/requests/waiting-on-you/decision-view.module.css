@@ -88,6 +88,15 @@
   background: var(--color-surface-raised);
 }
 
+.confirmationActions:has(> .fullWidthDecision):not([data-measuring]) {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.confirmationActions > .fullWidthDecision {
+  inline-size: 100%;
+}
+
 :is(.confirmationActions, .overlayActions)[data-phone]:not([data-measuring]) {
   flex-direction: column;
   align-items: stretch;

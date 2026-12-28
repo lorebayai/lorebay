@@ -75,6 +75,7 @@ import {
   type SpaceSettingsConfirmation,
 } from "../../views/spaces/spaces/space-settings/space-settings-view";
 import { useExport } from "./use-export";
+import { ExportRowFrame } from "../../views/export/export-row";
 import {
   archiveSpaceAction,
   changeSpaceAction,
@@ -1371,22 +1372,29 @@ export function SpaceSettingsClient({
           if (details.returnValue === "confirm") requestDeletion({ id, name });
         },
         consequences: (
-          <ul>
-            <li>
-              {t("web.spaceManage.archive.goalsAndTasks", {
-                goals: counts.goals,
-                tasks: counts.tasks,
-              })}
-            </li>
-            <li>
-              {t("web.spaceManage.archive.knowledgeEntries", {
-                count: counts.knowledge_entries,
-              })}
-            </li>
-            <li>
-              {t("web.spaceManage.archive.files", { count: counts.files })}
-            </li>
-          </ul>
+          <>
+            <ul>
+              <li>
+                {t("web.spaceManage.archive.goalsAndTasks", {
+                  goals: counts.goals,
+                  tasks: counts.tasks,
+                })}
+              </li>
+              <li>
+                {t("web.spaceManage.archive.knowledgeEntries", {
+                  count: counts.knowledge_entries,
+                })}
+              </li>
+              <li>
+                {t("web.spaceManage.archive.files", { count: counts.files })}
+              </li>
+              <li>{t("web.spaceManage.settingsClient.deleteContext")}</li>
+              <li>{t("web.spaceManage.settingsClient.deleteExports")}</li>
+            </ul>
+            {spaceExport.row && (
+              <ExportRowFrame row={spaceExport.row} compact={phone} />
+            )}
+          </>
         ),
         children: error && (
           <Notice role="alert" tone="danger" variant="tinted">

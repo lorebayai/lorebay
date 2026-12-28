@@ -551,6 +551,7 @@ async fn publish_restore(
         .map(|location| location.as_str().to_owned()));
     row.text_size = Set(source.text_size);
     row.text_lines = Set(source.text_lines);
+    row.text_visibility_verified = Set(source.text_visibility_verified);
     row.hidden_runs = Set(source.hidden_runs);
     row.restored_agent_id = Set(source.agent_id.or(source.restored_agent_id));
     let row = AgentFileVersionRepository::builder()

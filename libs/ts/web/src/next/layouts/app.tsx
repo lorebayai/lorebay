@@ -107,6 +107,7 @@ async function AppLayout({
   const locale = await getLocale();
   return (
     <FrameRoute
+      key={reader}
       frame={frame}
       reader={reader}
       locale={locale}

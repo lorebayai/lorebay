@@ -1,4 +1,6 @@
 use std::fs;
+#[cfg(target_os = "linux")]
+use std::process::Stdio;
 use std::sync::atomic::Ordering;
 
 use reqwest::Method;
@@ -481,13 +483,210 @@ async fn person_request_show_marks_outdated() {
         .run(&["request", "show", &key, "--space", &space])
         .await;
     assert_person_request_fields(&human, &shown, r#"K-1 guides/a "quoted"\path ?#%+.md"#);
-    assert!(
-        String::from_utf8(human.stdout)
-            .unwrap()
-            .contains("Needs redoing · the entry changed since (written for version 1)")
-    );
+    let text = String::from_utf8(human.stdout).unwrap();
+    let title = shown["proposals"][0]["proposed_title"].as_str().unwrap();
+    assert_outdated_request_display(&text, title);
     assert_request_opened(&server, &space, &shown).await;
     assert_current_request_approval(&server, &space, &person_request).await;
+}
+
+fn assert_outdated_request_display(text: &str, title: &str) {
+    assert!(text.contains("Needs redoing · the entry changed since (written for version 1)"));
+    assert!(
+        text.contains(&format!("Decisions: {title}: Decline\n")),
+        "{text}"
+    );
+    assert!(
+        text.contains("\n  - Intervening\n  + # Proposed\n  + \tcontent\n"),
+        "{text}"
+    );
+}
+
+#[tokio::test]
+async fn request_approve_shows_revised_proposal_before_deciding() {
+    let (server, space) = knowledge_context().await;
+    let key = request_key(1);
+    create_person_request(&server, &space, "guide.md", "Summary", "First draft").await;
+    show_person_request(&server, &space, &key).await;
+    person_request_json(
+        &server,
+        &[
+            "revise",
+            &key,
+            "--space",
+            &space,
+            "--content",
+            "Revised draft",
+        ],
+    )
+    .await;
+
+    let output = server
+        .run(&["request", "approve", &key, "--space", &space])
+        .await;
+
+    assert_eq!(output.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("changed since you read it"));
+    assert!(String::from_utf8_lossy(&output.stdout).contains("Revised draft"));
+    assert_eq!(
+        show_person_request(&server, &space, &key).await["status"],
+        "pending"
+    );
+}
+
+#[tokio::test]
+async fn request_approve_refuses_approval_version_after_automatic_rebase() {
+    let (server, space) = knowledge_context().await;
+    let proposal = propose_guide_summary(&server, &space).await;
+    let key = proposal["key"].as_str().unwrap();
+    let shown = server
+        .run(&["request", "show", key, "--space", &space])
+        .await;
+    assert_success(&shown);
+    let text = String::from_utf8(shown.stdout).unwrap();
+    let mark = text
+        .lines()
+        .find_map(|line| line.strip_prefix("Approval version: "))
+        .unwrap();
+    assert_eq!(
+        person_request_json(&server, &["show", key, "--space", &space]).await["approval_version"],
+        mark
+    );
+    knowledge_json(
+        &server,
+        &[
+            "edit",
+            "K-1",
+            "--space",
+            &space,
+            "--content",
+            "Rebased body",
+            "--version",
+            "1",
+        ],
+    )
+    .await;
+
+    let refused = server
+        .run(&[
+            "request",
+            "approve",
+            key,
+            "--space",
+            &space,
+            "--version",
+            mark,
+            "--json",
+        ])
+        .await;
+
+    assert_eq!(refused.status.code(), Some(2));
+    let problem: Value = serde_json::from_slice(&refused.stderr).unwrap();
+    let original = &proposal["proposals"][0];
+    let updated = &problem["preview"]["proposals"][0];
+    assert_eq!(updated["revision"], original["revision"]);
+    assert_ne!(updated["hash"], original["hash"]);
+    assert_ne!(problem["preview"]["approval_version"], mark);
+    assert_eq!(updated["base_version"], 2);
+    assert_eq!(
+        show_person_request(&server, &space, key).await["status"],
+        "pending"
+    );
+}
+
+async fn propose_guide_summary(server: &Server, space: &str) -> Value {
+    create_entry(server, space, "guide.md", "Guide", "Original body").await;
+    person_request_json(
+        server,
+        &[
+            "change",
+            "K-1",
+            "--version",
+            "1",
+            "--space",
+            space,
+            "--summary",
+            "Revised summary",
+        ],
+    )
+    .await
+}
+
+#[tokio::test]
+async fn open_records_review_when_it_shows_the_proposal_and_entry() {
+    let (server, space) = knowledge_context().await;
+    let proposal = propose_guide_summary(&server, &space).await;
+    let key = proposal["key"].as_str().unwrap();
+    let opened = server
+        .run(&["open", key, "--space", &space, "--json"])
+        .await;
+    assert_success(&opened);
+    let records = list_items(&opened);
+    assert_eq!(records.len(), 2);
+    assert_eq!(records[0]["key"], key);
+    assert!(records[0]["approval_version"].is_string());
+    assert_eq!(records[1]["key"], "K-1");
+
+    let approved = server
+        .run(&["request", "approve", key, "--space", &space])
+        .await;
+    assert_success(&approved);
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn request_approve_requires_a_delivered_review() {
+    let (server, space) = knowledge_context().await;
+    let proposal = create_person_request(&server, &space, "guide.md", "Guide", "First draft").await;
+    let key = proposal["key"].as_str().unwrap();
+    let full = || {
+        fs::OpenOptions::new()
+            .write(true)
+            .open("/dev/full")
+            .map(Stdio::from)
+            .unwrap()
+    };
+    let failed_show = server
+        .cli(&["request", "show", key, "--space", &space])
+        .stdout(full())
+        .status()
+        .await
+        .unwrap();
+    assert!(!failed_show.success());
+    let failed_preview = server
+        .cli(&["request", "approve", key, "--space", &space, "--json"])
+        .stderr(full())
+        .status()
+        .await
+        .unwrap();
+    assert!(!failed_preview.success());
+
+    let refused = server
+        .run(&["request", "approve", key, "--space", &space, "--json"])
+        .await;
+
+    assert_eq!(refused.status.code(), Some(2));
+    let problem: Value = serde_json::from_slice(&refused.stderr).unwrap();
+    assert_eq!(problem["preview"]["status"], "pending");
+}
+
+#[tokio::test]
+async fn request_approve_reports_one_refusal_when_the_review_cannot_be_saved() {
+    let (server, space) = knowledge_context().await;
+    let proposal = create_person_request(&server, &space, "guide.md", "Guide", "Draft").await;
+    let key = proposal["key"].as_str().unwrap();
+    let lock = server.home().join("credentials.lock");
+    fs::remove_file(&lock).unwrap();
+    fs::create_dir(&lock).unwrap();
+
+    let refused = server
+        .run(&["request", "approve", key, "--space", &space, "--json"])
+        .await;
+
+    assert_eq!(refused.status.code(), Some(2));
+    let problem: Value = serde_json::from_slice(&refused.stderr).unwrap();
+    assert_eq!(problem["preview"]["status"], "pending");
+    assert!(problem["preview"]["approval_version"].is_string());
 }
 
 #[tokio::test]
@@ -520,8 +719,18 @@ async fn person_request_approve_makes_agent_person_request_readable_as_knowledge
             .unwrap()
             .contains("Proposed summary: Agent guide\\n\\t\\u{1b}[31m\n")
     );
-    let approved =
-        person_request_json(&server, &["approve", &request_key(1), "--space", &space]).await;
+    let output = server
+        .run(&[
+            "request",
+            "approve",
+            &request_key(1),
+            "--space",
+            &space,
+            "--json",
+        ])
+        .await;
+    assert_success(&output);
+    let approved = done_body(&output);
     assert_eq!(approved["proposals"][0]["status"], "approved");
     assert_eq!(approved["decided_by"], server.username);
     assert!(
@@ -638,7 +847,7 @@ async fn assert_rule_proposal_waiting_and_decline(server: &Server, space: &str) 
     let shown_text = String::from_utf8_lossy(&shown.stdout);
     assert!(shown_text.contains("Rule change: true\n"));
     assert!(shown_text.contains("Proposed rule: true\n"));
-    assert!(shown_text.contains("Decisions: Decline\n"));
+    assert!(shown_text.contains("Decisions: Rule.md: Decline\n"));
     assert_eq!(
         shown_text
             .matches(
@@ -718,7 +927,7 @@ async fn request_show_offers_a_rule_change_approval_on_a_default_server() {
     assert_success(&shown);
     let text = String::from_utf8_lossy(&shown.stdout);
     assert!(
-        text.contains("Decisions: Approve (requires step-up · step_up_page), Decline\n"),
+        text.contains("Decisions: Rule.md: Approve (requires step-up · step_up_page), Decline\n"),
         "{text}"
     );
     assert!(!text.contains("can't be approved here"), "{text}");
@@ -750,7 +959,7 @@ async fn declining_one_rule_change_offers_no_approval_for_the_other_without_a_st
         ),
         "{text}"
     );
-    assert!(text.contains("Decisions: Decline\n"), "{text}");
+    assert!(text.contains("Decisions: Second.md: Decline\n"), "{text}");
     assert!(!text.contains("Approve ("), "{text}");
 }
 
@@ -1386,8 +1595,18 @@ async fn request_decide_decides_single_knowledge_proposal_by_key() {
     let (server, space) = knowledge_context().await;
     let proposal = create_person_request(&server, &space, "guide.md", "Guide", "Published").await;
     let key = proposal["key"].as_str().unwrap();
+    let review = person_request_json(&server, &["show", key, "--space", &space]).await;
+    let mark = review["approval_version"].as_str().unwrap();
     let output = server
-        .run(&["request", "approve", key, "--space", &space])
+        .run(&[
+            "request",
+            "approve",
+            key,
+            "--space",
+            &space,
+            "--version",
+            mark,
+        ])
         .await;
     let shown = show_person_request(&server, &space, key).await;
     assert_decision_receipt(&output, &shown, "approved", "");
@@ -2227,7 +2446,7 @@ async fn waiting_on_you(server: &Server) -> Value {
     reason = "The scenarios require each request's row fields."
 )]
 fn waiting_table(waiting: &Value) -> String {
-    let mut table = "Key\tSpace\tTo do\tBlocking\tAsked by\n".to_owned();
+    let mut table = "Key\tSpace\tTo do\tAsk\tBlocking\tAsked by\n".to_owned();
     for item in waiting["items"].as_array().unwrap() {
         let blocking = if item["blocking"].as_bool().unwrap() {
             "yes"
@@ -2235,10 +2454,14 @@ fn waiting_table(waiting: &Value) -> String {
             "no"
         };
         table.push_str(&format!(
-            "{}\t{}\t{}\t{blocking}\t{}\n",
+            "{}\t{}\t{}\t{}\t{blocking}\t{}\n",
             item["key"].as_str().unwrap(),
             item["space"]["slug"].as_str().unwrap(),
             item["verb"].as_str().unwrap(),
+            item["words"]["question"]
+                .as_str()
+                .or_else(|| item["words"]["action"].as_str())
+                .unwrap(),
             item["asker"]["name"].as_str().unwrap(),
         ));
     }

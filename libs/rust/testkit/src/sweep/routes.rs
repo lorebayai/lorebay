@@ -91,6 +91,10 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
         "POST",
         "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/spend-reports",
     ),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/updates",
+    ),
     ("POST", "/v1/namespaces/{namespace}/spaces/{space}/goals"),
     ("GET", "/v1/namespaces/{namespace}/spaces/{space}/goals"),
     (
@@ -177,6 +181,10 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
     (
         "POST",
         "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/offer",
+    ),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/ask-sponsor",
     ),
     (
         "POST",
@@ -979,6 +987,8 @@ fn namespace_payload(
         request.json(&finding_body())
     } else if template.ends_with("/plan/revisions") {
         request.json(&plan_body())
+    } else if template.ends_with("/updates") {
+        request.json(&update_body())
     } else if template.ends_with("/spend-reports") {
         request.json(&spend_body())
     } else if template.ends_with("/rounds") {
@@ -998,6 +1008,8 @@ fn namespace_payload(
         request.json(&json!({"target":target.entry["key"]}))
     } else if *method == Method::POST && template.ends_with("/pins/{record}/move") {
         request.json(&json!({"place":1}))
+    } else if template.ends_with("/ask-sponsor") {
+        request.json(&json!({"words":"Is work continuing?"}))
     } else if template.ends_with("/comments/{comment}/text") {
         request.json(&json!({"confirm":true}))
     } else if template.contains("/comments") && matches!(*method, Method::POST | Method::PATCH) {
@@ -1362,6 +1374,10 @@ async fn provision_goal(server: &RunningServer, owner: &TokenHandle, base: &str)
             .await?,
     )
     .await
+}
+
+pub(super) fn update_body() -> Value {
+    json!({"headline":"Release ready","health":"on_track"})
 }
 
 pub(super) fn proposal_body() -> Value {

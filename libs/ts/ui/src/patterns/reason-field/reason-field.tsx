@@ -26,6 +26,7 @@ export interface ReasonFieldResolution {
 }
 
 export interface ReasonFieldProps {
+  "aria-describedby"?: string;
   className?: string;
   variant?: "optional" | "required";
   size?: "default" | "phone";
@@ -44,6 +45,7 @@ export interface ReasonFieldProps {
   onValueChange: (
     value: ReasonFieldValue,
     resolution: ReasonFieldResolution,
+    cancel?: () => void,
   ) => void;
 }
 
@@ -61,6 +63,7 @@ export function resolveReasonField(
 }
 
 export function ReasonField({
+  "aria-describedby": description,
   className,
   variant = "optional",
   size = "default",
@@ -81,8 +84,8 @@ export function ReasonField({
   const hintId = useId();
   const textarea = useRef<HTMLTextAreaElement>(null);
 
-  function change(next: ReasonFieldValue) {
-    onValueChange(next, resolveReasonField(next, options));
+  function change(next: ReasonFieldValue, cancel?: () => void) {
+    onValueChange(next, resolveReasonField(next, options), cancel);
   }
 
   return (
@@ -138,10 +141,18 @@ export function ReasonField({
           readOnly={readOnly}
           placeholder={placeholder}
           aria-labelledby={labelId}
-          aria-describedby={hint ? hintId : undefined}
+          aria-describedby={
+            hint && description
+              ? `${hintId} ${description}`
+              : hint
+                ? hintId
+                : description
+          }
           value={value.text}
-          onValueChange={(text) => {
-            change({ ...value, text });
+          onValueChange={(text, details) => {
+            change({ ...value, text }, () => {
+              details.cancel();
+            });
           }}
         />
       ) : null}

@@ -72,6 +72,7 @@ space_request_opener
 space_request_relay
 space_request_rotation
 space_search_name
+space_file_text
 space_setup_card_dismiss
 space_setup_card_hide
 space_slug
@@ -89,3 +90,6 @@ space_task_verified_outcome
 space_tenant
 space_tenant_slug
 space_view_choice
+space_goal_period
+space_goal_update
+space_goal_update_result

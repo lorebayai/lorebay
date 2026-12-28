@@ -561,6 +561,7 @@ pub struct Gates {
     pub request_kinds: lorebay_core::RequestKinds,
     pub decision_pages: lorebay_core::DecisionPages,
     pub clock: Option<Arc<dyn lorebay_types::Clock>>,
+    pub person_time_zones: Option<Arc<dyn lorebay_core::PersonTimeZones>>,
     pub task_timers: Option<lorebay_core::TaskSettings>,
     pub report_wait: Option<Duration>,
     pub paces: Option<lorebay_core::Paces>,
@@ -1632,6 +1633,7 @@ fn test_interfaces(database: DatabaseConnection, mut gates: Gates) -> LibraryInt
     let rate_limits = gates.rate_limits.take();
     let hash_key = gates.hash_key.take();
     let events = gates.events.take();
+    let person_time_zones = gates.person_time_zones.take();
     let database: Arc<dyn DatabaseTransactions> = Arc::new(Transactions {
         database,
         gates,
@@ -1658,6 +1660,7 @@ fn test_interfaces(database: DatabaseConnection, mut gates: Gates) -> LibraryInt
         (None, None) => interfaces!(),
     };
     interfaces.hash_key = hash_key;
+    interfaces.person_time_zones = person_time_zones;
     if let Some(events) = events {
         interfaces.events = events;
     }

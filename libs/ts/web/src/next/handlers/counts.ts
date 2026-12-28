@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { getNamespace, listNamespaces } from "../../api/namespaces";
+import { readerChangedHeader } from "../../live/session-headers";
 import { liveSlug } from "../../live/scope";
 import { accountDeletedHeader } from "../../server/address";
 import { call, WebApiError } from "../../server/caller";
@@ -29,7 +30,11 @@ export async function GET(request: Request): Promise<Response> {
     }
     const query = new URL(request.url).searchParams;
     const reader = query.get("reader");
-    if (reader !== null && reader !== viewer.userId) return emptyResponse(401);
+    if (reader !== null && reader !== viewer.userId) {
+      const response = emptyResponse(401);
+      response.headers.set(readerChangedHeader, "1");
+      return response;
+    }
     if (!query.has("namespace") && reader !== null) {
       await call(listNamespaces, { limit: 1 });
       return emptyResponse(204);
