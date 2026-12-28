@@ -156,6 +156,7 @@ pub enum AgentMembershipEffect {
 pub struct AgentRemoval {
     pub outcome: String,
     pub agent: AgentIdentity,
+    /// The name and slug are empty for a former member.
     pub space: super::SpaceIdentity,
     pub effects: AgentDeparture,
 }
@@ -2571,7 +2572,7 @@ async fn locked_sponsored_removal(
     }
     opened?;
     Ok((
-        super::spaces::space_identity(write.handle(), &space.id.to_string()).await?,
+        removal_space_identity(write.handle(), &fresh_caller, space.id).await?,
         member,
     ))
 }
@@ -2745,7 +2746,7 @@ async fn replay_agent_removal(
                         id: input.agent.clone(),
                         name: member.agent_name.ok_or(AgentMembershipError::NotFound)?,
                     },
-                    space: removal_replay_space(handle, caller, space.id).await?,
+                    space: removal_space_identity(handle, caller, space.id).await?,
                     effects,
                 })
             },
@@ -2753,17 +2754,26 @@ async fn replay_agent_removal(
         .await
 }
 
-async fn removal_replay_space(
+async fn removal_space_identity(
     handle: OperationHandle<'_>,
     caller: &Caller,
     space: Uuid,
 ) -> Result<super::SpaceIdentity, AgentMembershipError> {
-    let mut identity = super::spaces::space_identity(handle, &space.to_string()).await?;
-    if identity.hold.is_some()
-        && super::space_access::readable_space_roles(handle.transaction(), caller, &[space])
-            .await?
-            .is_empty()
+    let space = space.to_string();
+    let mut identity = super::spaces::space_identity(handle, &space).await?;
+    let membership = MemberRepository::builder()
+        .connection(handle.transaction())
+        .build()
+        .any_by_space_and_account(&space, caller.person_id())
+        .await?;
+    if membership
+        .as_ref()
+        .is_some_and(|row| row.state == "removed")
     {
+        identity.name.clear();
+        identity.slug.clear();
+    }
+    if membership.is_none_or(|row| row.state != "active") {
         identity.hold = None;
     }
     Ok(identity)

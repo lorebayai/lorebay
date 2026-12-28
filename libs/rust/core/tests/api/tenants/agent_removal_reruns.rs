@@ -1,4 +1,5 @@
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::SystemTime;
 
 use anyhow::{Context, Result};
 use futures_util::FutureExt;
@@ -6,9 +7,13 @@ use futures_util::future::BoxFuture;
 use lorebay_core::{
     AgentIdentity, AgentMembershipError, AgentRemoval, AllowAll, Allowance, CallContext,
     CallOperation, CallTarget, Caller, CallerPolicy, LibraryState, NewSpace, OrgRole,
-    PersonDetails, RemovalConfirmation, RemoveAgentInput, SpaceChanges, SpaceMemberFilters,
+    PersonDetails, RemovalConfirmation, RemoveAgentInput, Space, SpaceChanges, SpaceMemberFilters,
     TenantKind, WriteOperation, add_person, archive_space, change_space, create_space_as_owner,
-    leave_space, list_space_members, remove_agent_for_sponsor,
+    leave_space, list_space_members, read_space, remove_agent_for_sponsor,
+    remove_agent_for_sponsor_keyed,
+};
+use lorebay_http::{
+    DEFAULT_WRITE_REPLAY, IdempotencyCaller, IdempotencyKey, KeyedWrite, RequestDigest, RouteCall,
 };
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
 use sea_orm::{ConnectionTrait, DatabaseTransaction};
@@ -23,24 +28,8 @@ async fn sponsored_removal_omits_archived_space_name_after_admin_leaves() {
 }
 
 async fn assert_archived_refusal(fixture: &Fixture) -> Result<()> {
-    fixture.space().await;
     let (state, owner) = (&fixture.state, &fixture.person);
-    let (mut former, _) = org_member(state, &Default::default(), owner, "dana", &[SPACE]).await;
-    former.org_role = Some(OrgRole::Admin);
-    let space = lorebay_core::read_space(state, owner, SPACE).await?;
-    leave_space(
-        state,
-        &former,
-        &space.id,
-        &Default::default(),
-        RemovalConfirmation::Confirmed,
-    )
-    .await?;
-    let name = "Renamed after departure";
-    let changes = SpaceChanges::new(Some(name.into()), None, None, None, None)?;
-    state
-        .run_write(async |write| change_space(write, owner, &space.id, changes).await)
-        .await?;
+    let (former, space) = renamed_space_after_admin_left(fixture).await?;
     archive_space(state, owner, &space.id, true).await?;
 
     let input = RemoveAgentInput::builder()
@@ -52,7 +41,7 @@ async fn assert_archived_refusal(fixture: &Fixture) -> Result<()> {
         org_role: Some(OrgRole::Admin),
         ..owner.clone()
     };
-    for (caller, name) in [(&former, "The space"), (&current, name)] {
+    for (caller, name) in [(&former, "The space"), (&current, space.name.as_str())] {
         let refusal = remove_agent_for_sponsor(state, caller, &space.id, input.clone())
             .await
             .err()
@@ -66,6 +55,90 @@ async fn assert_archived_refusal(fixture: &Fixture) -> Result<()> {
         );
     }
     Ok(())
+}
+
+#[tokio::test]
+async fn sponsored_removal_receipts_omit_names_after_admin_leaves() {
+    with_postgres(async |fixture| assert_removal_receipts(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| assert_removal_receipts(fixture).await.unwrap()).await;
+}
+
+async fn assert_removal_receipts(fixture: &Fixture) -> Result<()> {
+    let (former, space) = renamed_space_after_admin_left(fixture).await?;
+    let state = &fixture.state;
+    let agent = fixture.agent.agent()?;
+    let mut input = RemoveAgentInput::builder()
+        .agent(agent)
+        .sponsor(Some("alice".into()))
+        .confirm(false)
+        .build();
+    let current = Caller {
+        org_role: Some(OrgRole::Admin),
+        ..fixture.person.clone()
+    };
+    let preview = remove_agent_for_sponsor(state, &current, &space.id, input.clone()).await?;
+    assert_eq!(
+        (preview.space.name, preview.space.slug),
+        (space.name, space.slug)
+    );
+    let preview = remove_agent_for_sponsor(state, &former, &space.id, input.clone()).await?;
+    assert_eq!(preview.outcome, "preview");
+    assert_eq!(preview.space.id, space.id);
+    assert!(preview.space.name.is_empty() && preview.space.slug.is_empty());
+
+    input.confirm = true;
+    let call = RouteCall::builder()
+        .method("DELETE")
+        .route("/v1/namespaces/{namespace}/spaces/{space}/agents/{agent}")
+        .tenant_id(Uuid::parse_str(&former.tenant_id)?)
+        .object_ids(vec![Uuid::parse_str(&space.id)?, Uuid::parse_str(agent)?])
+        .build();
+    let keyed = KeyedWrite {
+        caller: IdempotencyCaller::Account(Uuid::parse_str(former.person_id())?),
+        key: IdempotencyKey::parse(&Uuid::now_v7().to_string(), DEFAULT_WRITE_REPLAY)?,
+        digest: RequestDigest::of(
+            &call,
+            &serde_json::json!({"confirm":true,"sponsor":"alice"}),
+        )?,
+        call,
+        received_at: SystemTime::now(),
+    };
+    for _ in 0..2 {
+        let done =
+            remove_agent_for_sponsor_keyed(state, &former, &space.id, input.clone(), Some(&keyed))
+                .await?;
+        assert_eq!(done.outcome, "done");
+        assert_eq!(done.space.id, space.id);
+        assert!(done.space.name.is_empty() && done.space.slug.is_empty());
+    }
+    Ok(())
+}
+
+async fn renamed_space_after_admin_left(fixture: &Fixture) -> Result<(Caller, Space)> {
+    fixture.space().await;
+    let (state, owner) = (&fixture.state, &fixture.person);
+    let (mut former, _) = org_member(state, &Default::default(), owner, "dana", &[SPACE]).await;
+    former.org_role = Some(OrgRole::Admin);
+    let space = read_space(state, owner, SPACE).await?;
+    leave_space(
+        state,
+        &former,
+        &space.id,
+        &Default::default(),
+        RemovalConfirmation::Confirmed,
+    )
+    .await?;
+    let changes = SpaceChanges::new(
+        Some("Renamed after departure".into()),
+        None,
+        Some("renamed-team".into()),
+        None,
+        None,
+    )?;
+    let renamed = state
+        .run_write(async |write| change_space(write, owner, &space.id, changes).await)
+        .await?;
+    Ok((former, renamed))
 }
 
 #[tokio::test]
