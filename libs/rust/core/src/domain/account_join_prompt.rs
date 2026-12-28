@@ -3,7 +3,7 @@ use std::slice::from_ref;
 use typed_builder::TypedBuilder;
 
 use super::connect_tool::{last_named_tool, name_connect_tool};
-use super::join_prompt_connect::{self, ConnectGoal, ConnectMessage, FirstSpacePrompt};
+use super::join_prompt_connect::{self, ConnectGoal, ConnectMessage, SpaceOrder, SpacePrompt};
 use crate::domain::stored::require_stored_id;
 use crate::repository::{MemberRepository, SpaceRepository};
 use crate::{
@@ -18,7 +18,7 @@ use crate::{
 pub struct AccountJoinPrompt {
     pub namespace: NamespaceIdentity,
     pub mcp_address: String,
-    /// Asks a connected tool to make the first space; absent where the person may not make one.
+    /// Asks a connected tool to make a space; absent where the person may not make one.
     pub prompt: Option<String>,
     /// The same for Claude Code, Codex and Antigravity, from before they are connected.
     pub connect_message: Option<String>,
@@ -55,7 +55,7 @@ pub async fn get_account_join_prompt(
         .filter(|tool| JOIN_PROMPT_TOOLS.contains(tool));
     let live = shown.is_some_and(|tool| live_tools.iter().any(|live| live == tool));
     let (prompt, connect_message) = if may_create {
-        first_space_words(state, &namespace, &address, shown, in_space)
+        space_words(state, &namespace, &address, shown, in_space)
     } else {
         (None, None)
     };
@@ -84,20 +84,26 @@ pub async fn get_account_join_prompt(
     })
 }
 
-/// The prompt that asks for a first space and, for `tool`, the message that does.
-fn first_space_words(
+/// The prompt that asks for a space and, for `tool`, the message that does.
+fn space_words(
     state: &LibraryState,
     namespace: &NamespaceIdentity,
     address: &str,
     tool: Option<&str>,
     in_space: bool,
 ) -> (Option<String>, Option<String>) {
+    let order = if in_space {
+        SpaceOrder::Additional
+    } else {
+        SpaceOrder::First
+    };
     let prompt = join_prompt_connect::create_space_prompt(
         state,
-        &FirstSpacePrompt {
+        &SpacePrompt {
             namespace_id: &namespace.id,
             namespace_slug: &namespace.slug,
             address,
+            order,
         },
     );
     let message = tool.and_then(|tool| {
@@ -105,7 +111,7 @@ fn first_space_words(
             state,
             tool,
             &ConnectMessage {
-                goal: ConnectGoal::CreateFirstSpace,
+                goal: ConnectGoal::CreateSpace(order),
                 namespace_id: &namespace.id,
                 namespace_slug: &namespace.slug,
                 address,
