@@ -2,6 +2,7 @@
 
 import type { Translate } from "@lorebay/ui/messages";
 import { useTranslations } from "#translator";
+import { useFormats } from "@lorebay/ui/format";
 import { Button } from "@lorebay/ui/button";
 import {
   isTextRead,
@@ -75,7 +76,10 @@ export interface ReviewSheetBodyProps {
   readKey?: string;
   acceptBlocked?: boolean;
   onShowRest?: () => void;
+  /** The result being decided, where the sheet covers it. */
+  summary?: ReactNode;
   checks?: ReviewChecks;
+  checksOpen?: boolean;
   checkDrafts?: readonly {
     key: string;
     itemId: string;
@@ -132,7 +136,9 @@ export function ReviewSheetBody({
   readKey,
   acceptBlocked: acceptBlockedProp,
   onShowRest,
+  summary,
   checks,
+  checksOpen = false,
   checkDrafts,
   onDiscardCheckDraft,
   stale,
@@ -150,7 +156,7 @@ export function ReviewSheetBody({
     decline: declineValue,
     duplicateKey,
   } = draft;
-  const [testedOpen, setTestedOpen] = useState(false);
+  const [testedOpen, setTestedOpen] = useState(checksOpen);
   const duplicateId = useId();
   const blockedId = useId();
   const formId = useId();
@@ -390,6 +396,7 @@ export function ReviewSheetBody({
             onDismiss={onDiscardCheckDraft}
           />
         )}
+        {summary}
         {checksLine}
         {!mayAccept && (
           <p className={css.authority}>
@@ -596,6 +603,38 @@ function reviewStale(t: Translate, view: TaskView): ReviewStale | undefined {
   };
 }
 
+function ResultSummary({
+  parts,
+}: {
+  parts: NonNullable<TaskView["resultParts"]>;
+}) {
+  const t = useTranslations();
+  const format = useFormats();
+  const folded = [
+    [t("web.requestReview.evidence.deliverables"), parts.deliverables.length],
+    [t("web.requestReview.evidence.decisions"), parts.decisions.length],
+    [
+      t("web.requestReview.evidence.reviewerNotes"),
+      parts.open.filter(({ passage }) => !passage).length,
+    ],
+  ] as const;
+  const names = folded
+    .filter(([, count]) => count > 0)
+    .map(([label, count]) => `${label} ${format.number(count)}`);
+  return (
+    <>
+      {parts.headline && (
+        <p className={css.headline} dir="auto">
+          {parts.headline}
+        </p>
+      )}
+      {names.length > 0 && (
+        <p className={css.authority}>{format.list(names, "dot")}</p>
+      )}
+    </>
+  );
+}
+
 export function ReviewSheet({ view }: { view: TaskView }) {
   const t = useTranslations();
   const open = view.reviewOpen;
@@ -615,6 +654,15 @@ export function ReviewSheet({ view }: { view: TaskView }) {
     };
   }, [open, view.phone, version, view.verdictDialog, view.reviewChanged]);
   if (!open) return null;
+  // The phone sheet covers the result, so its failed checks lead.
+  const covering = view.phone
+    ? {
+        ...view,
+        tested: [...view.tested].sort(
+          (a, b) => Number(b.state === "failed") - Number(a.state === "failed"),
+        ),
+      }
+    : view;
   const checks =
     view.version === version
       ? {
@@ -625,7 +673,7 @@ export function ReviewSheet({ view }: { view: TaskView }) {
             : t("web.tasks.taskReview.noneStated"),
           content: (
             <TestedContent
-              view={view}
+              view={covering}
               onOpenEvidence={(file) => {
                 view.closeVerdictDialog();
                 view.openResultFile(file);
@@ -648,10 +696,16 @@ export function ReviewSheet({ view }: { view: TaskView }) {
         )
       : [];
   const reviewKey = `${String(version)}:${String(view.reviewRevision ?? "")}:${view.verdictDialog ?? ""}:${String(view.reviewKey)}`;
+  const parts = view.version === version ? view.resultParts : undefined;
+  // A failed check is read before its result can be called good, so a phone picks nothing.
+  const unpicked =
+    view.phone &&
+    view.verdictDialog === "accepted" &&
+    view.tested.some(({ state }) => state === "failed");
   const draft =
     view.reviewDraft?.key === reviewKey
       ? view.reviewDraft
-      : blankReviewDraft(reviewKey, view.verdictDialog);
+      : blankReviewDraft(reviewKey, unpicked ? null : view.verdictDialog);
   const partIds = resultReadPartIds(view);
   const unreadPart = partIds
     .map((partId) => ({
@@ -689,7 +743,9 @@ export function ReviewSheet({ view }: { view: TaskView }) {
         Boolean(unreadPart) || view.compareOpen || view.version !== version
       }
       onShowRest={revealUnread}
+      summary={view.phone && parts && <ResultSummary parts={parts} />}
       checks={checks}
+      checksOpen={view.phone && view.tested.length > 0}
       checkDrafts={boundDrafts}
       onDiscardCheckDraft={(key) => {
         view.discardCheckDraft(key);

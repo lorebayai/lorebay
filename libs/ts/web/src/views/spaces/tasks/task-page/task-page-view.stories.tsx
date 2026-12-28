@@ -309,6 +309,25 @@ export const PhoneReviewSheet: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
+export const PhoneReviewSheetFailedCheck: Story = {
+  name: "Phone · the review sheet with a failed check",
+  args: { state: "review-sheet-failed", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+  async play({ canvasElement }) {
+    const sheet = within(
+      await within(canvasElement.ownerDocument.body).findByRole("dialog"),
+    );
+    const [first] = sheet.getAllByRole("button", {
+      name: /^(Failed|Claimed pass|Not checked)/u,
+    });
+    await expect(first).toHaveAccessibleName(/^Failed.*V-2/u);
+    await expect(sheet.getByText(/Deliverables \d/u)).toBeInTheDocument();
+    await expect(
+      sheet.getByRole("radio", { name: "Accept version 2" }),
+    ).not.toBeChecked();
+  },
+};
+
 export const ReviewSheetCheckSendsNoVerdict: Story = {
   name: "Review sheet · recording a check sends no verdict",
   args: { state: "review-sheet" },
