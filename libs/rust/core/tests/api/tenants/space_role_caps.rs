@@ -406,24 +406,26 @@ async fn assert_cap_events(fixture: &Fixture) -> anyhow::Result<()> {
 }
 
 #[tokio::test]
-async fn capped_archived_owner_cannot_restore_space() {
-    with_postgres(async |fixture| assert_capped_archived_owner(fixture).await).await;
-    with_sqlite(async |fixture, _| assert_capped_archived_owner(fixture).await).await;
+async fn change_space_role_cap_updates_archived_memberships() {
+    with_postgres(async |fixture| assert_capped_archived_owner(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| assert_capped_archived_owner(fixture).await.unwrap()).await;
 }
 
-async fn assert_capped_archived_owner(fixture: &Fixture) {
-    space_with_admin(fixture).await.unwrap();
+async fn assert_capped_archived_owner(fixture: &Fixture) -> anyhow::Result<()> {
+    space_with_admin(fixture).await?;
     let state = &fixture.state;
     let owner = &fixture.person;
-    archive_space(state, owner, SPACE, true).await.unwrap();
-    set_cap(fixture, Some(SpaceRole::Viewer), true)
-        .await
-        .unwrap();
+    archive_space(state, owner, SPACE, true).await?;
+    set_cap(fixture, Some(SpaceRole::Viewer), true).await?;
     assert_eq!(
-        read_space(state, owner, SPACE).await.unwrap().role,
+        read_space(state, owner, SPACE).await?.role,
         SpaceRole::Viewer
     );
 
-    let denied = restore_space(state, owner, SPACE).await.unwrap_err();
+    let denied = restore_space(state, owner, SPACE)
+        .await
+        .err()
+        .context("expected a capped owner to be refused restoration")?;
     assert_eq!(denied.code(), "access.role_not_allowed");
+    Ok(())
 }

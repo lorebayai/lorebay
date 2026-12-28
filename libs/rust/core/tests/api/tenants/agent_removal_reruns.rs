@@ -139,23 +139,15 @@ async fn renamed_space_after_admin_left(fixture: &Fixture) -> Result<(Caller, Sp
 
 #[tokio::test]
 async fn agent_departure_hides_denied_work_key_but_counts_its_task() {
-    with_postgres(assert_denied_departure_work).await;
-    with_sqlite(async |fixture, _| assert_denied_departure_work(fixture).await).await;
+    with_postgres(async |fixture| assert_denied_departure_work(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| assert_denied_departure_work(fixture).await.unwrap()).await;
 }
 
-async fn assert_denied_departure_work(fixture: &Fixture) {
+async fn assert_denied_departure_work(fixture: &Fixture) -> Result<()> {
     fixture.space().await;
     let task = fixture.task("Working for the sponsor").await;
     let owner = &fixture.person;
-    let preview = remove_agent(
-        &fixture.state,
-        owner,
-        SPACE,
-        fixture.agent.agent().unwrap(),
-        false,
-    )
-    .await
-    .unwrap();
+    let preview = remove_agent(&fixture.state, owner, SPACE, fixture.agent.agent()?, false).await?;
     assert_eq!(preview.effects.canceled_task_keys[0].key, task.key);
     let denied = fixture.state_with(Gates {
         caller_policy: Some(Arc::new(RefuseRead {
@@ -165,10 +157,9 @@ async fn assert_denied_departure_work(fixture: &Fixture) {
         ..Gates::default()
     });
 
-    let visible = readable_agent_departure(&denied, owner, preview.effects)
-        .await
-        .unwrap();
+    let visible = readable_agent_departure(&denied, owner, preview.effects).await?;
 
     assert_eq!(visible.working_tasks, 1);
     assert!(visible.canceled_task_keys.is_empty());
+    Ok(())
 }

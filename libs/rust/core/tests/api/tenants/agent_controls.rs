@@ -865,14 +865,14 @@ async fn rename_after_removing_agent(
 
 #[tokio::test]
 async fn preview_sponsored_agent_departure_finds_sponsors_work() {
-    super::with_postgres(assert_sponsored_preview).await;
-    super::with_sqlite(async |fixture, _| assert_sponsored_preview(fixture).await).await;
+    super::with_postgres(async |fixture| assert_sponsored_preview(fixture).await.unwrap()).await;
+    super::with_sqlite(async |fixture, _| assert_sponsored_preview(fixture).await.unwrap()).await;
 }
 
-async fn assert_sponsored_preview(fixture: &Fixture) {
+async fn assert_sponsored_preview(fixture: &Fixture) -> Result<()> {
     fixture.space().await;
     fixture.task("Working for the sponsor").await;
-    let tx = fixture.database.begin().await.unwrap();
+    let tx = fixture.database.begin().await?;
 
     let preview = preview_sponsored_agent_departure(
         &tx,
@@ -880,9 +880,9 @@ async fn assert_sponsored_preview(fixture: &Fixture) {
         fixture.person.person_id(),
         (None, AgentMembershipEffect::Remove),
     )
-    .await
-    .unwrap();
+    .await?;
 
     assert_eq!(preview.working_tasks, 1);
-    tx.rollback().await.unwrap();
+    tx.rollback().await?;
+    Ok(())
 }

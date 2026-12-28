@@ -3313,7 +3313,7 @@ async fn resolve_viewer_scopes_omits_task_denied_by_host_policy() {
 
         assert_eq!(
             items.into_iter().map(|(id, _)| id).collect::<Vec<_>>(),
-            [visible.clone()]
+            from_ref(visible)
         );
     };
     with_postgres(scenario).await;

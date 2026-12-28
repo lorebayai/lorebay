@@ -242,8 +242,6 @@ async fn web_host(fixture: &Fixture, username: &str) -> anyhow::Result<Caller> {
     })
 }
 
-// The host waiter is no member of the held space, so a hold told to them reads as not found.
-
 #[tokio::test]
 async fn held_join_is_pending_until_its_request_is_approved() {
     with_postgres(async |fixture| pending_until_approved(fixture).await.unwrap()).await;

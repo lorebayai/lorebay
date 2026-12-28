@@ -25,6 +25,7 @@ use sea_orm::ConnectionTrait;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
 use serde_json::{Value, json};
 use tokio::sync::oneshot;
+use tokio::time::timeout;
 use uuid::Uuid;
 
 use super::support::{
@@ -35,6 +36,7 @@ use super::{
     indexed_search_state, job_parts, run_jobs, run_jobs_with, run_purges, search, uploaded_named,
     version_scope, wait_for_listing,
 };
+use crate::events::WAIT;
 use crate::helpers::{Fixture, Gates, SPACE, new_task, target, wait_for_events, with_blob_stores};
 use crate::task_claims::StepClock;
 
@@ -517,7 +519,10 @@ async fn render_source_refuses_live_grant_after_version_erasure() {
         let mut parts = job_parts(store, &state);
         parts.insert::<Arc<dyn PreviewRenderer>>(Arc::new(HeldRenderer(sender)));
         let runner = run_jobs_with(store, parts, vec![Arc::new(PreviewDispatchJob)]).await;
-        let (request, answer) = calls.recv().await.unwrap();
+        let (request, answer) = timeout(WAIT, calls.recv())
+            .await
+            .expect("preview dispatch did not request the archive")
+            .expect("renderer request channel closed before dispatch requested the archive");
         let source = async || {
             read_render_source(&state, &store.streams, request.attempt_id, &request.grant)
                 .await

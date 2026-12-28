@@ -201,7 +201,6 @@ async fn pursue_goal_refuses_each_documented_error() {
     .await;
 }
 
-// No operation declines a goal, so the row is written directly.
 pub(super) async fn drop_key(state: &LibraryState, person: &Caller, key: &str) {
     let input = GoalDrop {
         reason: "Partner pulled out".into(),
