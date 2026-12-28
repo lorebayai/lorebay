@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use lorebay_database::{WriteError, is_database_timeout};
 use sea_orm::sea_query::{Alias, Func, Query};
 use sea_orm::{
@@ -5,6 +7,7 @@ use sea_orm::{
     TransactionOptions, TransactionTrait,
 };
 use thiserror::Error;
+use tokio::time::timeout;
 use uuid::Uuid;
 
 use crate::helpers::{Backend, child, parent, test_database};
@@ -37,18 +40,19 @@ async fn write_past_bound_answers_timeout() {
                 .await
                 .expect("a second writer needs an existing write lock");
             let mut work_started = false;
-            let result = test
-                .database
-                .write(async |transaction| {
-                    work_started = true;
-                    parent::Entity::insert(parent::ActiveModel {
-                        id: Set(Uuid::now_v7()),
-                    })
-                    .exec(transaction)
-                    .await?;
-                    Ok::<_, QueryError>(())
+            let write = test.database.write(async |transaction| {
+                work_started = true;
+                parent::Entity::insert(parent::ActiveModel {
+                    id: Set(Uuid::now_v7()),
                 })
-                .await;
+                .exec(transaction)
+                .await?;
+                Ok::<_, QueryError>(())
+            });
+            // SQLite's own busy wait is 5s, so only the configured 1s bound answers in time.
+            let result = timeout(Duration::from_secs(4), write)
+                .await
+                .expect("the write answers while the lock is held");
             lock.rollback()
                 .await
                 .expect("the first writer can release the lock");
