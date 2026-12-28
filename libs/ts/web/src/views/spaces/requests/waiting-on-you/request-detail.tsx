@@ -42,7 +42,10 @@ import {
   type RefObject,
 } from "react";
 import { useTranslations } from "#translator";
-import { ChangeToDecide } from "../../knowledge/review/change-to-decide";
+import {
+  actInText,
+  ChangeToDecide,
+} from "../../knowledge/review/change-to-decide";
 import { OwnAgentApprovalView } from "../own-agent-approval/own-agent-approval-view";
 import { ChangeActions, KnowledgeReview } from "./knowledge-review";
 import { emptyReason } from "./decision-reason";
@@ -525,6 +528,8 @@ export function RequestDetail({
         </div>
       )
     ));
+  // An Approval's action is approved as written, so a long value in it wraps.
+  const wrapValues = Boolean(request.approval);
   const why = request.why && (
     <p className={css.subdued} dir="auto">
       {isolateValues(request.why)}
@@ -619,10 +624,10 @@ export function RequestDetail({
         dir="auto"
       >
         {request.person ? (
-          isolateValues(request.question)
+          isolateValues(request.question, "", wrapValues)
         ) : (
           <>
-            “<bdi>{isolateValues(request.question)}</bdi>”
+            “<bdi>{isolateValues(request.question, "", wrapValues)}</bdi>”
           </>
         )}
       </h2>
@@ -685,6 +690,7 @@ export function RequestDetail({
               <RemovedKnowledgeEvidence
                 request={request}
                 navigation={navigation}
+                spaceName={space?.label}
                 showHeading
               />
             )}
@@ -693,6 +699,7 @@ export function RequestDetail({
         <SelectedReview
           request={request}
           navigation={navigation}
+          spaceName={space?.label}
           phone={phone}
           knowledge={waiting && !actionOverride ? knowledgeReview : undefined}
           knowledgeSuspended={actionsSuspended}
@@ -704,6 +711,7 @@ export function RequestDetail({
         <RemovedKnowledgeEvidence
           request={request}
           navigation={navigation}
+          spaceName={space?.label}
           why={why}
           showHeading={!request.target.objectKey}
         />
@@ -759,20 +767,20 @@ export function RequestDetail({
               facts={request.approval.values.map(({ name, value }, index) => ({
                 id: String(index),
                 label: name,
-                value: <span dir="auto">{isolateValues(value)}</span>,
+                value: <span dir="auto">{isolateValues(value, "", true)}</span>,
               }))}
             />
           )}
           {request.approval.gate && (
             <p className={css.subdued} dir="auto">
-              {isolateValues(request.approval.gate)}
+              {isolateValues(request.approval.gate, "", true)}
             </p>
           )}
           {!!request.approval.preview?.length && (
             <ul>
               {request.approval.preview.map((line, index) => (
                 <li key={index}>
-                  <bdi>{isolateValues(line)}</bdi>
+                  <bdi>{isolateValues(line, "", true)}</bdi>
                 </li>
               ))}
             </ul>
@@ -868,11 +876,13 @@ export function RequestDetail({
 function RemovedKnowledgeEvidence({
   request,
   navigation,
+  spaceName,
   why,
   showHeading = false,
 }: {
   request: Request;
   navigation: RouteNavigation;
+  spaceName?: string;
   why?: ReactNode;
   showHeading?: boolean;
 }) {
@@ -903,6 +913,9 @@ function RemovedKnowledgeEvidence({
         return (
           <ChangeToDecide
             key={item.id}
+            kindLine={
+              spaceName ? actInText(t, "removal", spaceName) : undefined
+            }
             sheet={{
               heading: heading || undefined,
               why: index === removed.length - 1 ? why : undefined,

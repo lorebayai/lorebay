@@ -3,6 +3,7 @@ import { expect, within } from "storybook/test";
 import { InboxStory, type Scenario } from "../../../../sample/inbox-story";
 import {
   goalConfirmations,
+  refundGuideAddresses,
   reviewRequests,
 } from "../../../../sample/review-evidence";
 
@@ -65,12 +66,17 @@ export const SomeoneElsesRuleChange = {
   name: "Someone else’s Rule change",
 };
 
-export const KnowledgeChange = {
+export const KnowledgeChange: Story = {
   ...review("knowledge-review", "oneChange"),
   name: "One Knowledge change",
+  play: async ({ canvas }) => {
+    await expect(canvas.getByText(refundGuideAddresses.before)).toBeVisible();
+    await expect(canvas.getByText(refundGuideAddresses.after)).toBeVisible();
+  },
 };
 
 export const KnowledgeChangePhone = {
+  ...KnowledgeChange,
   ...review("knowledge-review", "oneChange", true),
   name: "One Knowledge change · phone",
 };

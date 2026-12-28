@@ -203,7 +203,8 @@ async fn not_me_restores_terms_while_version_is_current() {
             restored.terms.made.taken_back.as_ref().unwrap().words,
             "Version 2 taken back by sam (Not me)"
         );
-        approve(&r.state, &r.sam, &key, 2, None).await.unwrap();
+        let browser = Caller { channel: Some(ActorChannel::Web), ..r.sam.clone() };
+        approve(&r.state, &browser, &key, 2, None).await.unwrap();
         assert_eq!(read(&r.state, &r.sam).await.terms.checks.len(), 2);
     }).await;
 }

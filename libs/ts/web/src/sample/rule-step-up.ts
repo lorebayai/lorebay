@@ -137,6 +137,34 @@ const baseModel: RuleStepUpModel = {
 
 export const sampleRuleStepUp = {
   oneChange: baseModel,
+  handbookChange: {
+    ...baseModel,
+    changes: [
+      {
+        ...sampleRuleOpenChange,
+        proposal: {
+          ...baseReview,
+          before: {
+            name: baseReview.change.entry.name,
+            path: baseReview.change.entry.path,
+            summary: baseReview.change.entry.summary,
+            rule: true,
+          },
+          previousBody: `${baseReview.change.entry.body}\n\nUse [Refund handbook](https://partners.rowanfield.example/handbook/returns).`,
+          change: {
+            ...baseReview.change,
+            entry: {
+              ...baseReview.change.entry,
+              body: `${baseReview.change.entry.body}\n\nUse [Refund handbook](https://partners.rowanfield.example/handbook/refunds).`,
+            },
+            difference: [
+              "Use [-[Refund handbook](https://partners.rowanfield.example/handbook/returns)-]{+[Refund handbook](https://partners.rowanfield.example/handbook/refunds)+}.",
+            ],
+          },
+        },
+      },
+    ],
+  } satisfies RuleStepUpModel,
   longText: {
     ...baseModel,
     changes: [longChange],

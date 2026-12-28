@@ -5,8 +5,17 @@ import { Icon } from "../../icon";
 import { VisuallyHidden } from "../../primitives/visually-hidden";
 import { isolateValues } from "../../primitives/ltr-value";
 import styles from "./markdown-view.module.css";
-import { linkDestinationEnd } from "./link-destination";
+import { bareAddress, linkDestinationEnd } from "./link-destination";
 import { parseMarkdown, type MarkdownBlock } from "./parse-markdown";
+import {
+  drawsNothing,
+  hasFenceMetadata,
+  reviewAddress,
+  reviewProse,
+  reviewSource,
+  reviewText,
+  sourceSyntax,
+} from "./review-text";
 
 export interface MarkdownEntryLink {
   /** The Knowledge entry's site-relative path. */
@@ -16,6 +25,7 @@ export interface MarkdownEntryLink {
 }
 
 type Entries = Readonly<Record<string, MarkdownEntryLink>>;
+const maxReviewColumns = 8;
 
 export function resolveMarkdownEntryLink(
   entries: Entries | undefined,
@@ -53,8 +63,6 @@ function externalHref(href: string): string | undefined {
   }
 }
 
-/** A bare web address, without the punctuation that ends its sentence. */
-const address = /https?:\/\/(?:[^\s<>()]|\([^\s<>()]*\))+/.source;
 const punctuation = /[.,;:!?'"\]}。，、；：！？）」』】]/u;
 
 function BrokenLinkLabel() {
@@ -118,11 +126,21 @@ function link(text: string, target: string, entries: Entries | undefined) {
 export function renderMarkdownInline(
   text: string,
   entries: Entries | undefined,
+  options?: {
+    review?: boolean;
+    /** Shows every unseen character as its code, for a change that would not show otherwise. */
+    reveal?: boolean;
+    showAddress?: (address: string) => ReactNode;
+    labelOnly?: boolean;
+  },
 ): ReactNode[] {
+  const { review, reveal, showAddress, labelOnly } = options ?? {};
+  const words = (text: string) =>
+    !review ? text : reveal ? reviewText(text) : reviewProse(text);
   const nodes: ReactNode[] = [];
   const marks = new RegExp(
-    `${/`([^`]+)`|\*\*(.+?)\*\*|(!?)\[([^\[\]]+)\]\(|\*([^*\s](?:[^*]*[^*\s])?)\*|(?<!\w)_([^_\s](?:[^_]*[^_\s])?)_(?!\w)/.source}|(${address})`,
-    "g",
+    `${/`([^`]+)`|\*\*(.+?)\*\*|(!?)\[([^\[\]]*)\]\(|\*([^*\s](?:[^*]*[^*\s])?)\*|(?<!\w)_([^_\s](?:[^_]*[^_\s])?)_(?!\w)/.source}|(${bareAddress})`,
+    "gi",
   );
   const findLinkEnd = linkDestinationEnd(text);
   let offset = 0;
@@ -146,26 +164,35 @@ export function renderMarkdownInline(
     if (code !== undefined) {
       node = (
         <code key={index} dir="ltr">
-          {code}
+          {review ? reviewText(code) : code}
         </code>
       );
     } else if (strong !== undefined) {
       node = (
-        <strong key={index}>{renderMarkdownInline(strong, entries)}</strong>
+        <strong key={index}>
+          {renderMarkdownInline(strong, entries, options)}
+        </strong>
       );
     } else if (label !== undefined) {
       const delimiter = findLinkEnd(end, !image);
-      if (delimiter < 0) {
+      if (delimiter < 0 || (!label && !showAddress && !labelOnly)) {
         marks.lastIndex = index + 1;
         continue;
       }
       const href = text.slice(end, delimiter);
       end = delimiter + 1;
       marks.lastIndex = end;
-      node = image ? (
-        text.slice(index, end)
-      ) : (
-        <Fragment key={index}>{link(label, href, entries)}</Fragment>
+      node = (
+        <Fragment key={index}>
+          {labelOnly
+            ? words(label)
+            : image
+              ? showAddress
+                ? words(label)
+                : words(text.slice(index, end))
+              : link(words(label), href, entries)}
+          {showAddress?.(href)}
+        </Fragment>
       );
     } else if (bare !== undefined) {
       // Trimmed one by one: a `+$` pattern takes quadratic time on a long run.
@@ -174,52 +201,98 @@ export function renderMarkdownInline(
       const url = bare.slice(0, length);
       end = index + url.length;
       marks.lastIndex = end;
-      node = <Fragment key={index}>{link(url, url, entries)}</Fragment>;
+      node = (
+        <Fragment key={index}>
+          {showAddress
+            ? showAddress(url)
+            : labelOnly
+              ? words(url)
+              : link(words(url), url, entries)}
+        </Fragment>
+      );
     } else if (emphasis !== undefined) {
-      node = <em key={index}>{renderMarkdownInline(emphasis, entries)}</em>;
+      node = (
+        <em key={index}>{renderMarkdownInline(emphasis, entries, options)}</em>
+      );
     }
     nodes.push(
-      ...isolateValues(text.slice(offset, index), String(offset)),
+      ...isolateValues(
+        words(text.slice(offset, index)),
+        String(offset),
+        review,
+      ),
       node,
     );
     offset = end;
   }
 
-  nodes.push(...isolateValues(text.slice(offset), String(offset)));
+  nodes.push(
+    ...isolateValues(words(text.slice(offset)), String(offset), review),
+  );
   return nodes;
 }
 
-function Table({
+export function MarkdownTable({
   columns,
   rows,
   entries,
+  review,
+  renderCell = (text) => renderMarkdownInline(text, entries, { review }),
 }: Extract<MarkdownBlock, { kind: "table" }> & {
   entries: Entries | undefined;
+  review?: boolean;
+  renderCell?: (text: string, column: number, row?: number) => ReactNode;
 }) {
   const t = useTranslations();
   return (
     <div
       className={styles.tableScroll}
-      tabIndex={0}
-      role="region"
-      aria-label={t("ui.patterns.markdownView.tableScroll")}
+      data-review={
+        review
+          ? columns.length > maxReviewColumns ||
+            rows.some(({ cells }) => cells.length > maxReviewColumns)
+            ? "stacked"
+            : "columns"
+          : undefined
+      }
+      tabIndex={review ? undefined : 0}
+      role={review ? undefined : "region"}
+      aria-label={
+        review ? undefined : t("ui.patterns.markdownView.tableScroll")
+      }
     >
-      <table>
+      <table role={review ? "table" : undefined}>
         <thead>
-          <tr>
+          <tr role={review ? "row" : undefined}>
             {columns.map((column, index) => (
-              <th scope="col" key={`${String(index)}:${column}`}>
-                <bdi>{renderMarkdownInline(column, entries)}</bdi>
+              <th
+                scope="col"
+                role={review ? "columnheader" : undefined}
+                key={`${String(index)}:${column}`}
+              >
+                <bdi>{renderCell(column, index)}</bdi>
               </th>
             ))}
           </tr>
         </thead>
         <tbody>
-          {rows.map(({ line, cells }) => (
-            <tr key={line}>
+          {rows.map(({ line, cells }, row) => (
+            <tr key={line} role={review ? "row" : undefined}>
               {cells.map((cell, index) => (
-                <td key={`${String(index)}:${cell}`}>
-                  <bdi>{renderMarkdownInline(cell, entries)}</bdi>
+                <td
+                  role={review ? "cell" : undefined}
+                  key={`${String(index)}:${cell}`}
+                >
+                  {review && columns[index] && (
+                    <bdi className={styles.cellLabel} aria-hidden="true">
+                      {renderMarkdownInline(columns[index], entries, {
+                        review,
+                        labelOnly: true,
+                      })}
+                      {": "}
+                    </bdi>
+                  )}
+                  <bdi>{renderCell(cell, index, row)}</bdi>
                 </td>
               ))}
             </tr>
@@ -238,6 +311,8 @@ export type MarkdownBodyProps = {
   /** The Markdown depth that takes `headingLevel`, or `"first"` for the first heading's; shallower headings take it too. */
   topDepth?: number | "first";
   entries: Entries | undefined;
+  review?: boolean;
+  discloseAddresses?: boolean;
 };
 
 export function headingRank(level: number, depth: number, topDepth: number) {
@@ -249,14 +324,42 @@ export function MarkdownBody({
   headingLevel,
   topDepth = 0,
   entries,
+  review,
+  discloseAddresses,
 }: MarkdownBodyProps) {
   const t = useTranslations();
   const blocks = parseMarkdown(markdown);
+  const lines = discloseAddresses
+    ? markdown.replace(/\r\n?/gu, "\n").split("\n")
+    : undefined;
+  const render = (text: string) =>
+    discloseAddresses && drawsNothing(text)
+      ? reviewText(text)
+      : renderMarkdownInline(text, entries, {
+          review,
+          showAddress: discloseAddresses ? reviewAddress : undefined,
+        });
   const top =
     topDepth === "first"
       ? (blocks.find((block) => block.kind === "heading")?.depth ?? 0)
       : topDepth;
-  return blocks.map((block) => {
+  return blocks.map((block, index) => {
+    if (lines) {
+      const source = lines
+        .slice(block.line, blocks[index + 1]?.line)
+        .join("\n")
+        .trimEnd();
+      if (
+        sourceSyntax.test(source) ||
+        (block.kind === "code" && hasFenceMetadata(source))
+      ) {
+        return (
+          <pre className={styles.wrapCode} dir="ltr" key={block.line}>
+            <code>{reviewSource(source)}</code>
+          </pre>
+        );
+      }
+    }
     switch (block.kind) {
       case "heading": {
         const Heading =
@@ -268,32 +371,33 @@ export function MarkdownBody({
             dir="auto"
             key={block.line}
           >
-            {renderMarkdownInline(block.text, entries)}
+            {render(block.text)}
           </Heading>
         );
       }
       case "paragraph":
         return (
           <p key={block.line} dir="auto">
-            {renderMarkdownInline(block.text, entries)}
+            {render(block.text)}
           </p>
         );
       case "quote":
         return (
           <blockquote key={block.line} dir="auto">
-            <p>{renderMarkdownInline(block.text, entries)}</p>
+            <p>{render(block.text)}</p>
           </blockquote>
         );
       case "code":
         return (
           <pre
+            className={review ? styles.wrapCode : undefined}
             role="region"
             aria-label={t("ui.patterns.markdownView.codeBlock")}
-            tabIndex={0}
+            tabIndex={review ? undefined : 0}
             key={block.line}
             dir="ltr"
           >
-            <code>{block.text}</code>
+            <code>{review ? reviewText(block.text) : block.text}</code>
           </pre>
         );
       case "bullet-list":
@@ -307,13 +411,21 @@ export function MarkdownBody({
             start={block.kind === "ordered-list" ? block.start : undefined}
           >
             {block.items.map(({ line, text }) => (
-              <li key={line}>{renderMarkdownInline(text, entries)}</li>
+              <li key={line}>{render(text)}</li>
             ))}
           </List>
         );
       }
       case "table":
-        return <Table key={block.line} {...block} entries={entries} />;
+        return (
+          <MarkdownTable
+            key={block.line}
+            {...block}
+            entries={entries}
+            review={review}
+            renderCell={render}
+          />
+        );
     }
   });
 }

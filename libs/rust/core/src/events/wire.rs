@@ -269,6 +269,11 @@ pub const FILE_REMOVED: EventKind = EventKind {
     name: "file.removed",
     version: 1,
 };
+/// A space lead copied a stored version of a Done task's file.
+pub const FILE_RESTORED: EventKind = EventKind {
+    name: "file.restored",
+    version: 1,
+};
 /// `CompleteAgentFile`: a file committed.
 pub const FILE_UPLOADED: EventKind = EventKind {
     name: "file.uploaded",
@@ -589,6 +594,7 @@ const CORE_KINDS: &[EventKind] = &[
     FILE_BYTES_FREED,
     FILE_LINKED,
     FILE_REMOVED,
+    FILE_RESTORED,
     FILE_STORE_ENDED,
     FILE_VERSION_PREVIEW_CHANGED,
     FILE_UPLOADED,
@@ -736,6 +742,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::ClaimTask => "ClaimTask",
         WriteOperation::CompleteAgentFile => "CompleteAgentFile",
         WriteOperation::RemoveFile => "RemoveFile",
+        WriteOperation::RestoreFile => "RestoreFile",
         WriteOperation::CreateAccount => "CreateAccount",
         WriteOperation::AddRun => "AddRun",
         WriteOperation::CreateAgentSignIn => "CreateAgentSignIn",
@@ -890,6 +897,7 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::ClaimTask => Some(TASK_CLAIMED),
         WriteOperation::CompleteAgentFile => Some(FILE_UPLOADED),
         WriteOperation::RemoveFile => Some(FILE_REMOVED),
+        WriteOperation::RestoreFile => Some(FILE_RESTORED),
         WriteOperation::CreateAccount => Some(ACCOUNT_CREATED),
         WriteOperation::AddRun => None,
         WriteOperation::CreateAgentSignIn => None,
@@ -1156,6 +1164,7 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::ClaimTask
         | WriteOperation::CompleteAgentFile
         | WriteOperation::RemoveFile
+        | WriteOperation::RestoreFile
         | WriteOperation::CreateAccount
         | WriteOperation::AddRun
         | WriteOperation::CreateAgentSignIn
@@ -1312,6 +1321,7 @@ async fn complete(
         COMMENT_ADDED
         | COMMENT_EDITED
         | EXPORT_READY
+        | FILE_RESTORED
         | GOAL_HEALTH_CHANGED
         | KNOWLEDGE_APPROVED
         | KNOWLEDGE_DECLINED

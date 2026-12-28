@@ -33,9 +33,6 @@ pub fn moment_fact_purge_functions() -> Vec<Arc<dyn PurgeFunction>> {
         .collect()
 }
 
-const MAX_STEP_ROWS: u64 = 1_000;
-const STEP_ROWS: u64 = 250;
-
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct MomentFactPurge {
@@ -115,9 +112,9 @@ async fn purge(
     request: &PurgeRequest<'_>,
     query: Select<scope_row::Entity>,
 ) -> Result<PurgeStep, DbErr> {
-    let mut matched = query.limit(STEP_ROWS + 1).all(tx).await?;
-    let more = matched.len() as u64 > STEP_ROWS;
-    matched.truncate(STEP_ROWS as usize);
+    let mut matched = query.limit(request.step_rows + 1).all(tx).await?;
+    let more = matched.len() as u64 > request.step_rows;
+    matched.truncate(request.step_rows as usize);
     if matched.is_empty() {
         return Ok(PurgeStep {
             done: true,
@@ -151,7 +148,7 @@ async fn purge(
             } else {
                 2
             };
-            if changed + cost > MAX_STEP_ROWS && processed > 0 {
+            if changed + cost > request.row_ceiling() && processed > 0 {
                 break;
             }
             changed += cost;

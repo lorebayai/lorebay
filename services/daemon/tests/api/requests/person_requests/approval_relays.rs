@@ -2,8 +2,9 @@ use super::arrivals::connect_shared_agent;
 use super::helpers::*;
 use super::knowledge_proposals::authorize_claude_agent;
 use crate::helpers::{
-    Server, TEST_USERNAME, assert_problem, authorize_for, call, call_error, create_space,
-    list_page, login, namespace_path, request, two_people,
+    DEVICE_A, Server, TEST_USERNAME, assert_problem, authorize_for, call, call_error,
+    create_password_session_ok, create_space, list_page, login, namespace_path, request,
+    two_people,
 };
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
@@ -163,7 +164,23 @@ async fn not_me_knowledge_restores_previous_version_and_reopens_proposal() {
     assert_eq!(result["request"]["state"], "open");
     assert_eq!(result["request"]["waits_on"]["name"], "alice");
     assert_eq!(result["request"]["proposals"][0]["status"], "pending");
-    approve(&server, &sam, pending["id"].as_str().unwrap()).await;
+    let web = create_password_session_ok(&server, DEVICE_A).await;
+    let current = read(&server, &sam, pending["id"].as_str().unwrap()).await;
+    let path = format!(
+        "{}/approve",
+        proposal_path(&server, current["proposals"][0]["id"].as_str().unwrap()).await
+    );
+    body(
+        web_post(
+            &server,
+            &web,
+            &path,
+            json!({"hash":current["proposals"][0]["hash"]}),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
     assert_eq!(entry(&server, &sam, key).await["version"], 4);
     assert_relayed_move_restores_path(&server, &sam, &juno, &harbor, &pending).await;
 }
@@ -359,15 +376,9 @@ async fn not_me_knowledge_removes_entry_created_by_relayed_approval() {
         "{}/approve",
         proposal_path(&server, proposal["id"].as_str().unwrap()).await
     );
+    let web = create_password_session_ok(&server, DEVICE_A).await;
     body(
-        request(
-            &server,
-            &sam,
-            Method::POST,
-            &path,
-            json!({"hash":proposal["hash"]}),
-        )
-        .await,
+        web_post(&server, &web, &path, json!({"hash":proposal["hash"]})).await,
         StatusCode::OK,
     )
     .await;
@@ -388,16 +399,17 @@ async fn reopened_create(server: &Server, sam: &Value, juno: &Value) -> Value {
 
 #[tokio::test]
 async fn not_me_request_keeps_reopened_create_removed() {
-    let (server, sam, juno, _, _) = setup_approval().await;
+    let (server, sam, juno, harbor, _) = setup_approval().await;
+    let dana = login(&server, "bob").await;
     let pending = reopened_create(&server, &sam, &juno).await;
     let args = approval_arguments(&server, &pending);
-    call(&server, &juno, "decline_knowledge", args).await;
-    let declined = read(&server, &sam, pending["id"].as_str().unwrap()).await;
+    call(&server, &harbor, "decline_knowledge", args).await;
+    let declined = read(&server, &dana, pending["id"].as_str().unwrap()).await;
     let path = format!("{}/not-me", by_key(pending["id"].as_str().unwrap()));
     let reopened = body(
         request(
             &server,
-            &sam,
+            &dana,
             Method::POST,
             &path,
             json!({"decision":declined["resolution"]["not_me"]["decision"]}),
@@ -418,7 +430,23 @@ async fn not_me_request_keeps_reopened_create_removed() {
     )
     .await;
     assert_eq!(error["code"], "not_found.generic");
-    approve(&server, &sam, pending["id"].as_str().unwrap()).await;
+    let web = create_password_session_ok(&server, DEVICE_A).await;
+    let current = read(&server, &sam, pending["id"].as_str().unwrap()).await;
+    let path = format!(
+        "{}/approve",
+        proposal_path(&server, current["proposals"][0]["id"].as_str().unwrap()).await
+    );
+    body(
+        web_post(
+            &server,
+            &web,
+            &path,
+            json!({"hash":current["proposals"][0]["hash"]}),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
     assert_eq!(entry(&server, &sam, key).await["version"], 3);
 }
 
@@ -801,11 +829,11 @@ async fn historical_approval(server: &Server) -> (Value, Value, Value) {
         "{}/decline",
         proposal_path(server, pending["proposals"][0]["id"].as_str().unwrap()).await
     );
+    let web = create_password_session_ok(server, DEVICE_A).await;
     body(
-        request(
+        web_post(
             server,
-            &sam,
-            Method::POST,
+            &web,
             &path,
             json!({"hash":current["proposals"][0]["hash"]}),
         )
@@ -841,9 +869,14 @@ async fn asking_agent_hears_original_approval_after_not_me_knowledge() {
     assert!(answers[0].0 < taken_back, "{arrivals}");
     let taken_back = &items[taken_back];
     let key = pending["key"].as_str().unwrap();
+    let address = taken_back["address"].as_str().unwrap();
+    assert!(
+        address.ends_with(&format!("/requests/{key}")),
+        "{taken_back}"
+    );
     assert_eq!(
         taken_back["words"],
-        format!("{key}'s approval was taken back by alice (Not me).")
+        format!("{key}'s approval was taken back by alice (Not me) · open in Lorebay: {address}")
     );
     assert!(
         answers[0].1["words"]
@@ -887,7 +920,13 @@ async fn asking_agent_hears_that_a_followed_approval_was_taken_back() {
     assert!(answer < taken_back, "{arrivals}");
     let taken_back = &items[taken_back];
     let key = pending["key"].as_str().unwrap();
-    let words = format!("{key}'s approval was taken back by alice (Not me).");
+    let address = taken_back["address"].as_str().unwrap();
+    assert!(
+        address.ends_with(&format!("/requests/{key}")),
+        "{taken_back}"
+    );
+    let words =
+        format!("{key}'s approval was taken back by alice (Not me) · open in Lorebay: {address}");
     assert_eq!(taken_back["words"], words);
     assert_eq!(taken_back["request_id"], pending["id"]);
 }

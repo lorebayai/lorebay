@@ -113,6 +113,8 @@ pub(super) enum SpaceAgentFileVersion {
     Received,
     RefusedAt,
     RemovedBy,
+    RestoredAgentId,
+    RestoredFrom,
     Role,
     Scanned,
     Size,

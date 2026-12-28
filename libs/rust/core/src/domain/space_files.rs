@@ -185,6 +185,10 @@ pub enum FileVersion {
         hash: String,
         scanned: bool,
         state: FileVersionState,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        restored_from: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        restored_from_version: Option<u64>,
     },
 }
 
@@ -535,7 +539,7 @@ async fn load_check_attachment(
 }
 
 /// The file's versions, and the mark of the agent it is shown under, read with theirs.
-async fn file_history(
+pub(super) async fn file_history(
     state: &LibraryState,
     tx: &DatabaseTransaction,
     (file, shown): (&space_agent_file::Model, Option<Uuid>),
@@ -665,6 +669,9 @@ impl FileVersion {
             }));
         }
         let person = file_adder(row.person_id, people)?;
+        let restored_from_version = row.restored_from.map(|source| source as u64);
+        let restored_from = restored_from_version
+            .map(|source| super::agent_files::restored_line(&person.name, source));
         let author = match row.agent_id {
             Some(agent) => FileVersionAuthor::Agent {
                 id: agent.to_string(),
@@ -689,6 +696,8 @@ impl FileVersion {
             hash: row.content_hash.clone().ok_or_else(missing)?,
             scanned: row.scanned.ok_or_else(missing)?,
             state: FileVersionState::from_db(row.state.as_deref().ok_or_else(missing)?)?,
+            restored_from,
+            restored_from_version,
         })
     }
 }
@@ -996,7 +1005,7 @@ impl FileVisibility {
         self.visible(file)
             && self
                 .version(file.id)
-                .is_none_or(|row| row.agent_id.is_some())
+                .is_none_or(|row| row.agent_id.is_some() || row.restored_agent_id.is_some())
     }
 
     pub(super) fn tombstone(&self, file: &space_agent_file::Model) -> Option<&str> {

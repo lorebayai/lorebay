@@ -1,4 +1,4 @@
-import { expect, type Locator, type Page } from "@playwright/test";
+import { expect, type Locator, type Page, type Route } from "@playwright/test";
 
 import { at } from "../address";
 
@@ -114,6 +114,27 @@ export class KnowledgePage {
       .or(this.page.getByRole("dialog", { name, exact: true }));
     await confirm.getByRole("button", { name: label, exact: true }).click();
     return confirm;
+  }
+
+  async withHeldPublish(
+    entryName: string,
+    check: (confirmation: Locator) => Promise<void>,
+  ): Promise<void> {
+    const address = this.page.url();
+    const release = Promise.withResolvers<undefined>();
+    const hold = async (route: Route) => {
+      if (route.request().method() === "POST") await release.promise;
+      await route.continue();
+    };
+    await this.page.route(address, hold);
+    try {
+      await check(await this.submit("Publish"));
+      release.resolve(undefined);
+      await expect(this.entryMoreButton(entryName)).toBeVisible();
+    } finally {
+      release.resolve(undefined);
+      await this.page.unrouteAll({ behavior: "wait" });
+    }
   }
 
   async openHistory(entryName: string): Promise<void> {

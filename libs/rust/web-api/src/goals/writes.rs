@@ -671,6 +671,7 @@ async fn write_goal<S: WebApiState>(
                 target,
             };
             match write_once(state.library(), again, apply).await {
+                Err(GoalWriteExit::Waiting(wait)) => return Ok(waiting_response(wait)),
                 Err(error) => return Err(record_relay_opener(state, &caller, error).await),
                 Ok(Written::First(applied)) => applied,
                 Ok(Written::Repeated(_)) => Err(anyhow::anyhow!("An unkeyed write was repeated"))?,
@@ -725,6 +726,14 @@ struct GoalDecisionResponse {
     say: Option<String>,
 }
 
+fn waiting_response(wait: StepUpWait) -> Response {
+    (
+        StatusCode::ACCEPTED,
+        Json(WaitingApprovalResponse::from(wait)),
+    )
+        .into_response()
+}
+
 async fn applied_response<S: WebApiState>(
     state: &S,
     caller: &Caller,
@@ -733,13 +742,7 @@ async fn applied_response<S: WebApiState>(
 ) -> Result<Response, ApiProblem> {
     let goal = match applied {
         Applied::Done(goal) => goal,
-        Applied::Waiting(wait) => {
-            return Ok((
-                StatusCode::ACCEPTED,
-                Json(WaitingApprovalResponse::from(wait)),
-            )
-                .into_response());
-        }
+        Applied::Waiting(wait) => return Ok(waiting_response(wait)),
     };
     if !matches!(
         operation,
@@ -789,9 +792,7 @@ async fn record_relay_opener<S: WebApiState>(
     let error = match error {
         GoalWriteExit::Goal(error) => error,
         GoalWriteExit::Transport(error) => return error,
-        GoalWriteExit::Waiting(_) => {
-            return anyhow::anyhow!("A waiting goal has no refusal").into();
-        }
+        GoalWriteExit::Waiting(wait) => return GoalError::NeedsClick(wait).into(),
     };
     if let GoalError::StepUpRelay {
         request_id,
@@ -918,6 +919,7 @@ pub(crate) async fn approve<S: WebApiState>(
     params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("space" = String, Path, description = "Space slug or ID"), ("goal" = String, Path, description = "Goal key or ID"), ("Idempotency-Key" = Option<String>, Header, description = "A unique key for safe retries")),
     responses(
         (status = 200, body = WriteResult<GoalDecisionResponse>),
+        (status = 202, body = WaitingApprovalResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json", headers(("WWW-Authenticate" = String, description = "Bearer"))),
         (status = 402, description = "A refusal's own code for a limit", body = ProblemDocument, content_type = "application/problem+json"),
@@ -950,7 +952,10 @@ enum GoalWriteExit {
 }
 impl From<GoalError> for GoalWriteExit {
     fn from(error: GoalError) -> Self {
-        Self::Goal(error)
+        match error {
+            GoalError::NeedsClick(wait) => Self::Waiting(wait),
+            other => Self::Goal(other),
+        }
     }
 }
 

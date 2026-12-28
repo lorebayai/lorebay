@@ -771,6 +771,7 @@ impl crate::GoalError {
             Self::DeciderNotAllowed(_) => ("goal.decider_not_allowed", 409, "Decider not allowed"),
             Self::ChangeStale { .. } => ("goal.change_stale", 409, "Change stale"),
             Self::GatesOwnerOnly(_) => ("goal.gates_owner_only", 403, "Gates owner only"),
+            Self::NeedsClick(_) => ("caller.browser_only", 403, "Browser required"),
             Self::NotJoined(_) => ("goal.not_joined", 409, "Not joined"),
             Self::NotReady(_) => ("goal.not_ready", 409, "Goal not ready"),
             Self::RequestDecided(_) => ("request.already_decided", 409, "Already decided"),

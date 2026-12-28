@@ -44,12 +44,9 @@ pub struct Config {
     /// How long an export's record outlasts its file and contents index, `1s` to `3650d`; `30d` by default.
     #[builder(default = None)]
     pub export_record_kept: Option<DurationText>,
-    /// Rows one `core.files` purge step reads: 1 to `purge_batch_rows - 1`, 250 by default.
+    /// The characters of an entry's text a Knowledge search shows around a match: 40 to 1,000, 160 by default.
     #[builder(default = None)]
-    pub file_purge_step_rows: Option<u32>,
-    /// Rows one `core.home` space or record purge batch takes, and the row ceiling of one `core.files` step: 2 to 1000, 1000 by default.
-    #[builder(default = None)]
-    pub purge_batch_rows: Option<u32>,
+    pub knowledge_snippet_characters: Option<usize>,
     /// The sub-tasks an agent's read of a task names before it counts the rest: 1 to 100, 10 by default.
     #[builder(default = None)]
     pub subtasks_named: Option<usize>,
@@ -86,6 +83,14 @@ pub struct Config {
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub struct Settings {
+    pub lapse_batch: u64,
+    pub export_batch: u64,
+    pub events_batch: u64,
+    pub feed_batch: u64,
+    pub preview_tries: i16,
+    pub write_tries: u32,
+    pub new_name_tries: u64,
+    pub short_link_tries: usize,
     pub texts: TextSettings,
     pub paces: Paces,
     pub event_tries: u32,
@@ -94,15 +99,14 @@ pub struct Settings {
     pub agent_activity_saved_every: Duration,
     pub check_findings_shown: NonZeroU32,
     pub export_record_kept: Duration,
+    pub knowledge_snippet_characters: NonZeroUsize,
     /// From `capacity`, as are `previews_at_once`, `pages` and `filter_ids`.
     pub exports_at_once: NonZeroUsize,
     pub previews_at_once: NonZeroUsize,
     pub pages: PageSizes,
     pub filter_ids: usize,
-    pub file_purge_step_rows: NonZeroU32,
     /// From `files`: `FilesConfig::check` sets it.
     pub files: FileSettings,
-    pub purge_batch_rows: NonZeroU32,
     pub subtasks_named: NonZeroUsize,
     pub passage_lines_named: NonZeroUsize,
     pub removed_items_named: NonZeroUsize,
@@ -158,14 +162,11 @@ impl Config {
             DURATION_RANGE,
         );
         let (subtasks, passage_lines, named) = self.check_named_limits(group, &defaults);
-        let (file_purge_step_rows, purge_batch_rows) = self.check_purge_limits(group, &defaults);
         let mut settings = Settings {
             agent_activity_saved_every: every.value,
             check_findings_shown: NonZeroU32::new(findings.value)
                 .unwrap_or(defaults.check_findings_shown),
             export_record_kept: export_record_kept.value,
-            file_purge_step_rows,
-            purge_batch_rows,
             subtasks_named: subtasks,
             passage_lines_named: passage_lines,
             other_agent_tasks_named: named,
@@ -173,7 +174,19 @@ impl Config {
         };
         self.check_news(group, &mut settings);
         self.check_text_safety(group, &mut settings);
+        self.check_snippet(group, &mut settings);
         settings
+    }
+
+    fn check_snippet(&self, group: &mut Group<'_>, settings: &mut Settings) {
+        let value = &mut settings.knowledge_snippet_characters;
+        let checked = group.count(
+            "knowledge_snippet_characters",
+            self.knowledge_snippet_characters,
+            value.get(),
+            KNOWLEDGE_SNIPPET_CHARACTERS_RANGE,
+        );
+        *value = NonZeroUsize::new(checked.value).unwrap_or(*value);
     }
 
     fn check_text_safety(&self, group: &mut Group<'_>, settings: &mut Settings) {
@@ -268,41 +281,19 @@ impl Config {
             NonZeroUsize::new(named.value).unwrap_or(defaults.other_agent_tasks_named),
         )
     }
-
-    fn check_purge_limits(
-        &self,
-        group: &mut Group<'_>,
-        defaults: &Settings,
-    ) -> (NonZeroU32, NonZeroU32) {
-        let batch = group.count(
-            "purge_batch_rows",
-            self.purge_batch_rows,
-            defaults.purge_batch_rows.get(),
-            2..=PURGE_BATCH_ROWS_MAX,
-        );
-        let step = group.count(
-            "file_purge_step_rows",
-            self.file_purge_step_rows,
-            defaults.file_purge_step_rows.get(),
-            1..,
-        );
-        if step.value >= batch.value {
-            let allowed = match batch.value {
-                2 => "1".to_owned(),
-                max => format!("1 to {}", max - 1),
-            };
-            group.refuse_number(&step, allowed, &[&batch]);
-        }
-        (
-            NonZeroU32::new(step.value).unwrap_or(defaults.file_purge_step_rows),
-            NonZeroU32::new(batch.value).unwrap_or(defaults.purge_batch_rows),
-        )
-    }
 }
 
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            lapse_batch: 32,
+            export_batch: 100,
+            events_batch: 100,
+            feed_batch: 128,
+            preview_tries: 3,
+            write_tries: 3,
+            new_name_tries: 32,
+            short_link_tries: 4,
             texts: TextSettings::default(),
             paces: Paces::default(),
             event_tries: 3,
@@ -310,13 +301,12 @@ impl Default for Settings {
             agent_activity_saved_every: DEFAULT_AGENT_ACTIVITY_SAVED_EVERY,
             check_findings_shown: DEFAULT_CHECK_FINDINGS_SHOWN,
             export_record_kept: DEFAULT_EXPORT_RECORD_KEPT,
+            knowledge_snippet_characters: DEFAULT_KNOWLEDGE_SNIPPET_CHARACTERS,
             exports_at_once: DEFAULT_EXPORTS_AT_ONCE,
             previews_at_once: DEFAULT_PREVIEWS_AT_ONCE,
             pages: PageSizes::default(),
             filter_ids: DEFAULT_FILTER_IDS,
-            file_purge_step_rows: DEFAULT_FILE_PURGE_STEP_ROWS,
             files: FileSettings::default(),
-            purge_batch_rows: DEFAULT_PURGE_BATCH_ROWS,
             subtasks_named: DEFAULT_SUBTASKS_NAMED,
             passage_lines_named: DEFAULT_PASSAGE_LINES_NAMED,
             removed_items_named: DEFAULT_REMOVED_ITEMS_NAMED,
@@ -349,13 +339,11 @@ const AGENT_ACTIVITY_SAVED_EVERY_RANGE: RangeInclusive<Duration> =
 const DEFAULT_AGENT_ACTIVITY_SAVED_EVERY: Duration = Duration::from_secs(60);
 const DEFAULT_CHECK_FINDINGS_SHOWN: NonZeroU32 = NonZeroU32::MIN.saturating_add(19);
 const DEFAULT_EXPORT_RECORD_KEPT: Duration = Duration::from_secs(30 * 86_400);
-const DEFAULT_FILE_PURGE_STEP_ROWS: NonZeroU32 = NonZeroU32::MIN.saturating_add(249);
-const DEFAULT_PURGE_BATCH_ROWS: NonZeroU32 = NonZeroU32::MIN.saturating_add(999);
-// `PurgeFunction::purge` removes at most 1,000 rows per transaction.
-const PURGE_BATCH_ROWS_MAX: u32 = 1_000;
 const DEFAULT_SUBTASKS_NAMED: NonZeroUsize = NonZeroUsize::MIN.saturating_add(9);
 const DEFAULT_PASSAGE_LINES_NAMED: NonZeroUsize = NonZeroUsize::MIN.saturating_add(9);
 const PASSAGE_LINES_NAMED_MAX: usize = 100;
+const DEFAULT_KNOWLEDGE_SNIPPET_CHARACTERS: NonZeroUsize = NonZeroUsize::MIN.saturating_add(159);
+const KNOWLEDGE_SNIPPET_CHARACTERS_RANGE: RangeInclusive<usize> = 40..=1_000;
 pub(crate) const DEFAULT_REMOVED_ITEMS_NAMED: NonZeroUsize = NonZeroUsize::MIN.saturating_add(9);
 const REMOVED_ITEMS_NAMED_MAX: usize = 100;
 pub(crate) const DEFAULT_SCAN_BYTES_PER_CHARACTER: NonZeroUsize =

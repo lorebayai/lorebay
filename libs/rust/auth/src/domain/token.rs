@@ -374,7 +374,7 @@ pub async fn rotate_signing_key(
             .await
         {
             Ok(()) => return Ok(()),
-            Err(WriteError::Timeout(_)) if attempt < ROTATION_ATTEMPTS => attempt += 1,
+            Err(WriteError::Timeout(_)) if attempt < settings.key_rotation_tries => attempt += 1,
             Err(WriteError::Operation(DbErr::RecordNotUpdated)) => {
                 return Err(anyhow!("Another rotation finished first. Nothing changed."));
             }
@@ -387,7 +387,6 @@ pub async fn rotate_signing_key(
 // Every server loads a key before any server signs with it.
 const PUBLISH_BEFORE_SIGNING: Duration = Duration::from_secs(60);
 const KEY_CACHE: Duration = Duration::from_secs(10 * 60);
-const ROTATION_ATTEMPTS: u32 = 5;
 const ROTATION_RETRY_WAIT: Duration = Duration::from_millis(200);
 const SUCCESSOR_KEY_LEN: usize = 32;
 const SUCCESSOR_NONCE_LEN: usize = 12;
