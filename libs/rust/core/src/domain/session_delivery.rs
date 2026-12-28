@@ -569,6 +569,7 @@ async fn delivery_space(
                     | SpaceAccessError::AgentDeclined { .. }
                     | SpaceAccessError::AgentJoinWaiting { .. }
                     | SpaceAccessError::AgentJoinWithdrawn { .. }
+                    | SpaceAccessError::SponsorRemoved(_)
                     | SpaceAccessError::NotFound
             ) && super::reads_archive_target(handle, caller, target).await?
             {
