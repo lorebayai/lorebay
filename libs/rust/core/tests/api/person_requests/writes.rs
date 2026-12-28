@@ -1,5 +1,4 @@
 use chrono::{TimeDelta, Timelike, Utc};
-use lorebay_core::RemovalConfirmation;
 use lorebay_core::{
     ApprovePersonRequestOutcome, AskQuestion, Caller, CancelTaskInput, CreatedTask,
     DisplayNameChange, Event, KnowledgeChanges, KnowledgeEntryState, KnowledgeTarget,
@@ -22,6 +21,7 @@ use lorebay_core::{
     revise_person_request, roll_back_knowledge_entry, rule_knowledge, submit_person_request,
     submit_person_requests, withdraw_person_request,
 };
+use lorebay_core::{RemovalConfirmation, SpaceVisibility, preview_person_departure};
 use lorebay_http::PageSizes;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
 use sea_orm::{ConnectionTrait, TransactionTrait};
@@ -1107,6 +1107,106 @@ async fn assert_returned_person_has_no_grant(fixture: &Fixture) -> anyhow::Resul
 async fn ownerless_space_goes_to_first_then_fallback_takers() {
     with_postgres(async |fixture| takers_take_over(fixture).await.unwrap()).await;
     with_sqlite(async |fixture, _| takers_take_over(fixture).await.unwrap()).await;
+}
+
+#[tokio::test]
+async fn departure_preview_names_new_owners_and_counts_unseen_private_spaces() {
+    with_postgres(async |fixture| preview_owners(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| preview_owners(fixture).await.unwrap()).await;
+}
+
+async fn preview_owners(fixture: &Fixture) -> anyhow::Result<()> {
+    let state = &fixture.state;
+    let viewer = &fixture.person;
+    let bob = person(fixture, "bob").await?;
+    let carol = person(fixture, "carol").await?;
+    let dave = person(fixture, "dave").await?;
+    grants(fixture, viewer, Some("first")).await?;
+    let open = create_space_as_owner(state, &bob, NewSpace::new("Launch".into(), None)?).await?;
+    let private = create_space_as_owner(
+        state,
+        &bob,
+        NewSpace::new("Private notes".into(), None)?.with_visibility(SpaceVisibility::Private),
+    )
+    .await?;
+    for username in ["carol", "dave"] {
+        add_space_member(state, &bob, &open.id, username, SpaceRole::Admin).await?;
+    }
+    let closed = create_space_as_owner(state, &bob, NewSpace::new("Kitchen".into(), None)?).await?;
+    add_space_member(state, &bob, &closed.id, "carol", SpaceRole::Admin).await?;
+    let viewer_id = viewer.person_id();
+    add_space_member(state, &bob, &closed.id, viewer_id, SpaceRole::Viewer).await?;
+    remove_space_member(
+        state,
+        &bob,
+        &closed.id,
+        viewer_id,
+        RemovalConfirmation::Confirmed,
+    )
+    .await?;
+    let cap = SpaceRoleCapInput::new(Some(SpaceRole::Admin), "Team policy")?;
+    state
+        .run_write(async |write| {
+            change_space_role_cap(
+                write,
+                &dave.tenant_id,
+                TenantKind::Org,
+                &dave.person_id,
+                cap,
+                true,
+            )
+            .await
+        })
+        .await?;
+    assert_departure_owner_preview(fixture, &bob, (&open.id, &carol.person_id)).await?;
+    state
+        .run_write(async |write| remove_person(write, &bob.tenant_id, &bob.person_id).await)
+        .await?;
+    assert_departure_roles(
+        fixture,
+        &[
+            (carol.person_id(), &open.id, SpaceRole::Owner),
+            (carol.person_id(), &closed.id, SpaceRole::Owner),
+            (dave.person_id(), &open.id, SpaceRole::Admin),
+            (viewer_id, &private.id, SpaceRole::Owner),
+        ],
+    )
+    .await
+}
+
+async fn assert_departure_roles(
+    fixture: &Fixture,
+    expected: &[(&str, &str, SpaceRole)],
+) -> anyhow::Result<()> {
+    let tx = fixture.database.begin().await?;
+    for &(person, space, role) in expected {
+        assert_eq!(read_role(&tx, person, space).await?, Some(role));
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+async fn assert_departure_owner_preview(
+    fixture: &Fixture,
+    departing: &Caller,
+    (space_id, owner_id): (&str, &str),
+) -> anyhow::Result<()> {
+    let tx = fixture.database.begin().await?;
+    let preview =
+        preview_person_departure(&fixture.state, &tx, &fixture.person, &departing.person_id)
+            .await?;
+    tx.commit().await?;
+    assert_eq!(preview.space_owners.len(), 1);
+    let named = &preview.space_owners[0];
+    assert_eq!(
+        (named.space_id.as_str(), named.space_name.as_str()),
+        (space_id, "Launch")
+    );
+    assert_eq!(named.owners.len(), 1);
+    assert_eq!(named.owners[0].id, owner_id);
+    let hidden = preview.private_space_owners.unwrap();
+    assert_eq!((hidden.spaces, hidden.yours), (2, 1));
+    Ok(())
 }
 
 async fn takers_take_over(fixture: &Fixture) -> anyhow::Result<()> {

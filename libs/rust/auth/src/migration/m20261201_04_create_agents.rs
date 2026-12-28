@@ -714,34 +714,58 @@ fn hand_off() -> TableCreateStatement {
         .table(HandOff::Table)
         .col(uuid(HandOff::Id).primary_key())
         .col(text_uniq(HandOff::Token))
-        .col(uuid(HandOff::TenantId))
+        .col(uuid_null(HandOff::TenantId))
         .col(uuid(HandOff::AccountId))
-        .col(uuid(HandOff::AgentSignInId))
+        .col(uuid_null(HandOff::AgentSignInId))
         .col(uuid_null(HandOff::AgentId))
         .col(uuid_null(HandOff::SpaceId))
         .col(text_null(HandOff::JoinCode))
         .check(("hand_off_space_join_code_check", hand_off_space_join_code()))
-        .col(text(HandOff::Name))
+        .col(text_null(HandOff::Name))
         .check((
             "hand_off_name_check",
-            length(HandOff::Name).between(1, INDEXED_LINE_CEILING),
+            Expr::col(HandOff::Name)
+                .is_null()
+                .or(length(HandOff::Name).between(1, INDEXED_LINE_CEILING)),
         ))
         .col(text(HandOff::Kind))
-        .col(text_null(HandOff::Decision))
+        .col(text(HandOff::Decision))
+        .col(text_null(HandOff::Answer))
         .col(timestamp_with_time_zone(HandOff::CreatedAt))
         .col(timestamp_with_time_zone(HandOff::ExpiresAt))
         .col(timestamp_with_time_zone_null(HandOff::TakenAt))
         .col(timestamp_with_time_zone(HandOff::UpdatedAt))
+        .check(("hand_off_kind_check", hand_off_kind()))
         .check((
-            "hand_off_kind_check",
-            Expr::col(HandOff::Kind).is_in(["second_agent", "second_sign_in"]),
-        ))
-        .check((
-            "hand_off_decision_check",
-            Expr::col(HandOff::Decision).is_in(["connect", "cancel"]),
+            "hand_off_answer_check",
+            Expr::col(HandOff::Answer).is_in(["connect", "cancel"]),
         ));
     add_hand_off_foreign_keys(&mut table);
     table
+}
+
+fn hand_off_kind() -> Cond {
+    Cond::any()
+        .add(
+            Cond::all()
+                .add(Expr::col(HandOff::Kind).eq("consent"))
+                .add(Expr::col(HandOff::Decision).is_in(["second_agent", "second_sign_in"]))
+                .add(Expr::col(HandOff::TenantId).is_not_null())
+                .add(Expr::col(HandOff::AgentSignInId).is_not_null())
+                .add(Expr::col(HandOff::Name).is_not_null()),
+        )
+        .add(
+            Cond::all()
+                .add(Expr::col(HandOff::Kind).eq("step_up"))
+                .add(Expr::col(HandOff::Decision).is_in(["delete_account"]))
+                .add(Expr::col(HandOff::TenantId).is_null())
+                .add(Expr::col(HandOff::AgentSignInId).is_null())
+                .add(Expr::col(HandOff::AgentId).is_null())
+                .add(Expr::col(HandOff::SpaceId).is_null())
+                .add(Expr::col(HandOff::JoinCode).is_null())
+                .add(Expr::col(HandOff::Name).is_null())
+                .add(Expr::col(HandOff::Answer).is_null()),
+        )
 }
 
 fn add_hand_off_foreign_keys(table: &mut TableCreateStatement) {
