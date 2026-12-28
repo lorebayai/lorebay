@@ -465,7 +465,9 @@ export function Shelves({
                     </span>
                     {latest && (
                       <span className={shelves.checkpoint}>
-                        <span title={latest.headline}>{latest.headline}</span>
+                        <span dir="auto" title={latest.headline}>
+                          {latest.headline}
+                        </span>
                         <small
                           title={t("web.taskBoard.board.shelves.elapsedTitle", {
                             elapsed: latest.elapsed,
