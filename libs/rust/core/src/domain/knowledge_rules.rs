@@ -235,8 +235,7 @@ pub async fn read_knowledge_rule_change(
                 let version = latest(handle.transaction(), &entry).await?;
                 let (count, used) = repository.rules_usage(&space.space.id.to_string()).await?;
                 let entry = named_entry((state, caller), handle, entry, version).await?;
-                let rules_limit =
-                    u64::try_from(state.settings().core.texts.rules).unwrap_or(u64::MAX);
+                let rules_limit = state.settings().core.texts.rules as u64;
                 let current = usage(count, used, rules_limit);
                 Ok(change(entry, current.clone(), current))
             },
