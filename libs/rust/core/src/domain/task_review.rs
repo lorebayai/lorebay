@@ -495,7 +495,7 @@ fn apply_unreviewed_review(
         )?);
     } else if no_reviewer_yet {
         task.review_words = Some(delivered_review_words(&task.person, used_by));
-        task.review_reason = Some(NO_REVIEWER_REASON.to_owned());
+        task.review_reason = Some(no_reviewer_yet_reason());
         task.review_request = None;
     } else if let Some(planner) = task
         .planner_agent_name
@@ -522,8 +522,6 @@ pub(super) fn direct_delivery_say(key: &str, person: &str) -> String {
     )
 }
 
-const NO_REVIEWER_REASON: &str = "No one else can review here yet";
-
 pub(super) fn delivered_review_words(person: &str, used_by: Option<&str>) -> String {
     append_used_by(format!("Delivered to {person}"), used_by)
 }
@@ -534,8 +532,11 @@ pub(super) async fn no_reviewer_say(
     key: &str,
     person: &str,
 ) -> Result<Option<String>, TaskError> {
-    Ok((!review_answers_shared_channel(write, caller).await?)
-        .then(|| format!("{key} is delivered to {person}. {NO_REVIEWER_REASON}.")))
+    if review_answers_shared_channel(write, caller).await? {
+        return Ok(None);
+    }
+    let reason = no_reviewer_yet_reason();
+    Ok(Some(format!("{key} is delivered to {person}. {reason}.")))
 }
 
 async fn review_answers_shared_channel(
@@ -966,7 +967,7 @@ async fn delivered_review_result(
         task,
         (
             delivered_review_words(&person, used_by.as_deref()),
-            Some(NO_REVIEWER_REASON.to_owned()),
+            Some(no_reviewer_yet_reason()),
         ),
         reviewer_note,
         None,
@@ -992,6 +993,10 @@ async fn open_review_words(
         task.result_version,
         last_accepted,
     ))
+}
+
+fn no_reviewer_yet_reason() -> String {
+    message!(messages, "task-review-unassigned").english()
 }
 
 fn invalid_reviewer() -> TaskError {

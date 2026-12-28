@@ -1,26 +1,30 @@
+use chrono::DateTime;
+use futures_util::future::BoxFuture;
 use lorebay_http::PageSizes;
 use lorebay_types::Clock;
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use lorebay_core::{
-    Caller, CancelTaskInput, CreatedTask, NewCheckpoint, NewSpace, PersonDetails, RequestAnswer,
-    SpaceRole, TaskAccessError, TaskCancelCode, TaskCancelReason, TaskChanges, TaskEnding,
-    TaskError, TaskFailure, TaskFailureInput, TaskFailureSource, TaskFinishInput, TaskFlag,
-    TaskFlagKind, TaskReason, TaskResultDraft, TaskResultInput, TaskState, TenantKind,
+    Caller, CancelTaskInput, CreatedTask, NewCheckpoint, NewSpace, PersonDetails, PersonTimeZones,
+    RequestAnswer, SpaceRole, TaskAccessError, TaskCancelCode, TaskCancelReason, TaskChanges,
+    TaskEnding, TaskError, TaskFailure, TaskFailureInput, TaskFailureSource, TaskFinishInput,
+    TaskFlag, TaskFlagKind, TaskReason, TaskResultDraft, TaskResultInput, TaskState, TenantKind,
     add_checkpoint, add_person, add_space_member, answer_request, ask_question, cancel_task,
     change_task, claim_task, create_space_as_owner, delete_task, finish_task, plan_task,
     read_task_results, renew_task_claim,
 };
 use sea_orm::sea_query::{Alias, Asterisk, LockType, Query};
-use sea_orm::{ConnectionTrait, TransactionTrait};
+use sea_orm::{ConnectionTrait, DatabaseTransaction, TransactionTrait};
 use tokio::sync::mpsc;
+use uuid::Uuid;
 
 use super::add_space_admin;
 use super::declined_duplicates::refused_state;
 use super::helpers::{
     Fixture, Gates, Pause, SPACE, change_space_member_role, new_task, next_pid, target,
-    wait_for_database_lock_waiters, with_postgres,
+    wait_for_database_lock_waiters, with_postgres, with_sqlite,
 };
 
 #[tokio::test]
@@ -1671,15 +1675,35 @@ async fn lapse_beats_renewal(
 }
 
 #[tokio::test]
-async fn add_checkpoint_keeps_role_refusal_when_host_refuses_task_read() {
-    super::helpers::with_sqlite(async |fixture, _| assert_ending_hidden(fixture).await).await;
+async fn canceled_task_refusal_uses_the_agents_sponsor_zone() {
+    with_postgres(assert_canceled_time).await;
+    with_sqlite(async |fixture, _| assert_canceled_time(fixture).await).await;
+}
+
+struct BerlinSponsor(Uuid);
+
+impl PersonTimeZones for BerlinSponsor {
+    fn time_zones<'a>(
+        &'a self,
+        _: &'a DatabaseTransaction,
+        _: Uuid,
+        people: &'a [Uuid],
+    ) -> BoxFuture<'a, anyhow::Result<HashMap<Uuid, String>>> {
+        Box::pin(async {
+            Ok(people
+                .contains(&self.0)
+                .then(|| (self.0, "Europe/Berlin".into()))
+                .into_iter()
+                .collect())
+        })
+    }
 }
 
 #[expect(
     clippy::unwrap_used,
     reason = "a failed write fails the refusal scenario"
 )]
-async fn assert_ending_hidden(fixture: &Fixture) {
+async fn assert_canceled_time(fixture: &Fixture) {
     fixture.space().await;
     let bob = Caller {
         person_id: add_space_admin(fixture, "bob", "Bob").await,
@@ -1687,7 +1711,13 @@ async fn assert_ending_hidden(fixture: &Fixture) {
         ..fixture.person.clone()
     };
     let other = fixture.agent_named(&bob, "Bob worker").await;
-    let task = fixture.task("Canceled work").await;
+    let canceled_at = DateTime::parse_from_rfc3339("2026-12-04T23:30:00Z").unwrap();
+    let state = fixture.state_with(Gates {
+        clock: Some(Arc::new(StepClock::at(SystemTime::from(canceled_at)))),
+        person_time_zones: Some(Arc::new(BerlinSponsor(bob.person_id.parse().unwrap()))),
+        ..Gates::default()
+    });
+    let task = new_task(&state, &fixture.agent, "Canceled work").await;
     let input = CancelTaskInput::builder()
         .reason(TaskCancelReason::Agent {
             code: TaskCancelCode::NotNeeded,
@@ -1695,28 +1725,42 @@ async fn assert_ending_hidden(fixture: &Fixture) {
             of: None,
         })
         .build();
-    fixture
-        .state
+    state
         .run_write(async |w| cancel_task(w, &fixture.agent, target(&task), input).await)
         .await
         .unwrap();
-    let content = || NewCheckpoint {
-        spend: None,
-        headline: "Late".to_owned().try_into().unwrap(),
-        body: None,
-        steps: None,
-        result: None,
-    };
     let hidden = refused_state(fixture, task.task_id.expose().to_owned());
-    for (state, code) in [
-        (&hidden, "access.role_not_allowed"),
-        (&fixture.state, "task.canceled"),
+    for (state, agent, code, time) in [
+        (&hidden, &other, "access.role_not_allowed", None),
+        (
+            &state,
+            &other,
+            "task.canceled",
+            Some("Dec 5, 12:30 AM GMT+1"),
+        ),
+        (
+            &state,
+            &fixture.agent,
+            "task.canceled",
+            Some("Dec 4, 11:30 PM UTC"),
+        ),
     ] {
-        let refused = state
-            .run_write(async |w| add_checkpoint(w, &other, target(&task), content()).await)
+        let content = NewCheckpoint {
+            spend: None,
+            headline: "Late".to_owned().try_into().unwrap(),
+            body: None,
+            steps: None,
+            result: None,
+        };
+        let error = state
+            .run_write(async |w| add_checkpoint(w, agent, target(&task), content).await)
             .await
             .unwrap_err();
-        assert_eq!(refused.code(), code);
+        assert_eq!(error.code(), code);
+        if let Some(expected) = time {
+            let words = error.message().english();
+            assert!(words.contains(expected), "{words}");
+        }
     }
 }
 

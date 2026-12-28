@@ -43,6 +43,26 @@
   column-gap: var(--spend-figure-mark-gap);
 }
 
+.byline .agentLink {
+  max-inline-size: calc(100% + var(--spend-figure-name-indent));
+  margin-inline-start: calc(-1 * var(--spend-figure-name-indent));
+  color: var(--color-on-surface);
+  text-decoration: none;
+}
+
+.byline .agentLink .mark {
+  max-inline-size: 100%;
+  margin-inline-start: 0;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .byline .agentLink:hover {
+    color: var(--link-hover-text-color);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+}
+
 .row .stopped {
   margin-inline-start: var(--spend-figure-name-indent);
   font: var(--type-body-xs);

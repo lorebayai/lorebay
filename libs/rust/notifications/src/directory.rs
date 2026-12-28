@@ -414,6 +414,8 @@ pub struct DecisionFacts {
     #[builder(default = false)]
     pub voided: bool,
     #[builder(default = None)]
+    pub voided_by: Option<String>,
+    #[builder(default = None)]
     pub asker_id: Option<Uuid>,
     #[builder(default = false)]
     pub can_not_me: bool,

@@ -409,7 +409,7 @@ async fn record_terms(
         let relay = crate::repository::RequestRelayRepository::builder()
             .connection(write.transaction())
             .build()
-            .by_ids(&request.decision_id.into_iter().collect::<Vec<_>>())
+            .by_ids(request.tenant_id, request.decision_id.as_slice())
             .await?;
         if relay.first().is_some_and(|relay| relay.via_chat) {
             "chat"

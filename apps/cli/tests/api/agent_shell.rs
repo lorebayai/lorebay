@@ -818,6 +818,14 @@ async fn agent_shell_refuses_person_only_command() {
         "A person is required"
     );
 
+    let refused = run_shell(&server, &env, &["account", "delete", "--json"]).await;
+    assert_eq!(
+        assert_json_error(&refused, 1, "caller.person_only")["detail"],
+        format!(
+            "lorebay account delete runs only as a person. {} can do this in Lorebay: {}/settings/profile.",
+            server.username, server.url
+        )
+    );
     let before = body(&server.run(&["profile", "show", "--json"]).await);
     for args in [
         &["profile", "show", "--json"][..],

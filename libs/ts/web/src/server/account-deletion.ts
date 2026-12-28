@@ -1,0 +1,138 @@
+import "server-only";
+
+import {
+  accountDeletionPreviewItem,
+  deleteAccount,
+  deletionRefusalOrg,
+} from "../api/accounts";
+import { call, newIdempotencyKey, WebApiError } from "./caller";
+import type {
+  DeleteAccount,
+  DeletionRefusalOrg,
+} from "../views/account/accounts/profile/model";
+
+export type DeletionPreviewRead = {
+  deletion?: DeleteAccount;
+  deletionRefusal?: string;
+  deletionRefusalOrgs?: readonly DeletionRefusalOrg[];
+};
+
+function parseRefusalOrgs(
+  members: Record<string, unknown> | undefined,
+): DeletionRefusalOrg[] {
+  const rawOrgs = members?.orgs;
+  if (!Array.isArray(rawOrgs)) return [];
+  const orgs: DeletionRefusalOrg[] = [];
+  for (const org of rawOrgs) {
+    const parsed = deletionRefusalOrg.safeParse(org);
+    if (parsed.success) orgs.push(parsed.data);
+  }
+  return orgs;
+}
+
+export async function readDeletionPreview(profile: {
+  id: string;
+  username: string;
+  email: string | null;
+}): Promise<DeletionPreviewRead> {
+  try {
+    await call(deleteAccount, {}, { idempotencyKey: newIdempotencyKey() });
+    return {};
+  } catch (error) {
+    if (!(error instanceof WebApiError)) throw error;
+    if (error.status === 422 && Array.isArray(error.preview)) {
+      return parseDeletionPreview(profile, error.preview);
+    }
+    if (error.status === 402 || error.status === 403 || error.status === 409) {
+      return { deletionRefusal: error.detail ?? error.code };
+    }
+    throw error;
+  }
+}
+
+function parseDeletionPreview(
+  profile: { id: string; username: string; email: string | null },
+  raw: unknown[],
+): DeletionPreviewRead {
+  let personal: DeleteAccount["personal"];
+  const organizations: DeleteAccount["organizations"][number][] = [];
+  const lines: string[] = [];
+  let deletionRefusal: string | undefined;
+  let deletionRefusalOrgs: DeletionRefusalOrg[] = [];
+  for (const item of raw) {
+    const parsed = accountDeletionPreviewItem.safeParse(item);
+    if (!parsed.success) continue;
+    const entry = parsed.data;
+    if (entry.kind === "namespace") {
+      personal = {
+        spaces: entry.spaces,
+        goals: entry.goals,
+        files: entry.files,
+        agents: entry.agents,
+        tokens: entry.tokens,
+      };
+    } else if (entry.kind === "org") {
+      organizations.push({
+        id: entry.namespace_id,
+        name: entry.name,
+        signIns: entry.sign_ins,
+        cliSignIns: entry.cli_sign_ins,
+        tokens: entry.tokens,
+        staysAsFormerMember: entry.stays_as_former_member,
+        passingRequests: entry.passing_requests?.map((group) => ({
+          spaceId: group.space_id,
+          spaceName: group.space_name,
+          count: group.count,
+          recipient: group.recipient,
+        })),
+        withdrawnRequests: entry.withdrawn_requests?.map((group) => ({
+          spaceId: group.space_id,
+          spaceName: group.space_name,
+          count: group.count,
+        })),
+        agents: entry.agents.map((agent) => ({
+          id: agent.id,
+          name: agent.name,
+          harness: agent.harness,
+          tasksCanceled: agent.tasks_canceled,
+          plannedTasksReturned: agent.planned_tasks_returned,
+          goalsReleased: agent.goals_released,
+          requests: agent.requests,
+        })),
+        ...(entry.private_work
+          ? {
+              privateWork: {
+                tasksCanceled: entry.private_work.tasks_canceled,
+                plannedTasksReturned: entry.private_work.planned_tasks_returned,
+                requestsWithdrawn: entry.private_work.requests_withdrawn,
+                goalsReleased: entry.private_work.goals_released,
+                spaces: entry.private_work.spaces,
+              },
+            }
+          : {}),
+      });
+    } else if (entry.kind === "host_line") {
+      lines.push(entry.line);
+    } else {
+      deletionRefusal = entry.sentence;
+      deletionRefusalOrgs = parseRefusalOrgs(entry.members);
+    }
+  }
+  const by = profile.email ? "email" : "username";
+  const confirmation = profile.email ?? profile.username;
+  return {
+    deletion: {
+      accountId: profile.id,
+      confirmation,
+      by,
+      freshSignInRequired: false,
+      personal,
+      organizations,
+      ...(lines.length > 0 ? { lines } : {}),
+    },
+    ...(deletionRefusal ? { deletionRefusal } : {}),
+    ...(deletionRefusal && deletionRefusalOrgs.length > 0
+      ? { deletionRefusalOrgs }
+      : {}),
+  };
+}

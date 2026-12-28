@@ -211,6 +211,7 @@ task-result-section = { $section ->
 }
 task-review-open = { $task }'s result already waits on { $reviewer } ({ $request }).
     .title = Review already open
+task-review-unassigned = No one else can review here yet
 task-review-open-unassigned = { $task }'s result already waits on a reviewer ({ $request }).
 task-reviewer-swapped = { $named } can't review their own task's result, so { $reviewer } was asked.
 task-reviewer-swapped-none = { $named } can't review their own task's result, and no one else can yet.

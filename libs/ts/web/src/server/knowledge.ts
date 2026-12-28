@@ -325,7 +325,9 @@ function entryCredit(
       : undefined,
     putBack: put_back
       ? {
-          change: put_back.change,
+          ...(put_back.change === "taken_back"
+            ? { change: put_back.change, version: put_back.version }
+            : { change: put_back.change }),
           name: put_back.by.name,
           former: put_back.by.former,
           date: formats(locale, timeZone).date(put_back.at, Date.now()),

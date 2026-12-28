@@ -1655,6 +1655,7 @@ async fn assert_missing_surfaces(proxy: &Proxy, space: &str, full: &str) {
         assert_usage(&proxy.server.run(&output_args("json", &args)).await);
     }
     for args in [
+        vec!["account", "delete"],
         vec!["space", "list"],
         vec!["person", "list"],
         vec!["person", "change", "person-id", "--name", "Unchanged"],
