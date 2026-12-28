@@ -145,8 +145,8 @@ impl ControlOperation for DeleteFile {
                     Verdict::Gone {
                         cause: "file.version_deleted",
                         words: crate::StoredReason::coded(
-                            "work_end.target_gone",
-                            message!(messages, "work-end-target-gone"),
+                            "work_end.control_target_gone",
+                            message!(messages, "work-end-control-target-gone"),
                         ),
                     }
                 }

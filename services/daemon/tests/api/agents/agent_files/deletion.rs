@@ -230,6 +230,8 @@ async fn agent_delete_file_raises_approval() {
     let withdrawn = list_page(&server, &owner, &request_path, &[]).await;
     assert_eq!(withdrawn["status"], "withdrawn");
     assert_eq!(withdrawn["cause"], "file.version_deleted");
+    assert_eq!(withdrawn["reason"], "The target no longer exists.");
+    assert_eq!(withdrawn["reason_code"], "work_end.control_target_gone");
     server.stop().await;
 }
 
