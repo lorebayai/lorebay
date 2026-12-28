@@ -211,7 +211,7 @@ pub(super) fn format_taken_back(
     } else {
         let label = request_name(request);
         let label = label.as_deref().unwrap_or("The request");
-        let label = relay_change_label(label, relay, lookups);
+        let label = relay_change_label(label, relay);
         let noun = decision_noun(&request.kind, Some(&relay.operation)).english();
         let actor = person_name(lookups.names, row.actor_person_id);
         match address.as_deref() {
@@ -967,7 +967,7 @@ fn knowledge_answer_words(
                     )
             })
     {
-        let label = relay_change_label(label, relay, lookups);
+        let label = relay_change_label(label, relay);
         let decider = person_name(lookups.names, row.actor_person_id.or(Some(relay.person_id)));
         let time = english_clock(row.created_at.with_timezone(&Utc));
         let verb = if relay.operation == "approve_knowledge" {
@@ -1005,22 +1005,10 @@ fn knowledge_answer_words(
     }
 }
 
-fn relay_change_label(
-    label: &str,
-    relay: &space_request_relay::Model,
-    lookups: &ArrivalLookups<'_>,
-) -> String {
-    let Some(id) = relay.proposal_id else {
-        return label.to_owned();
-    };
+fn relay_change_label(label: &str, relay: &space_request_relay::Model) -> String {
     relay
-        .request_id
-        .and_then(|request| lookups.proposals.get(&request))
-        .and_then(|proposals| proposals.iter().find(|proposal| proposal.id == id))
-        .map_or_else(
-            || format!("{label} proposal {id}"),
-            |proposal| knowledge_change_label(label, proposal),
-        )
+        .proposal_id
+        .map_or_else(|| label.to_owned(), |id| format!("{label} proposal {id}"))
 }
 
 fn knowledge_change_label(label: &str, proposal: &space_knowledge_proposal::Model) -> String {

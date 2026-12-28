@@ -1664,7 +1664,7 @@ async fn load_proposals_by_request(
 ) -> Result<HashMap<Uuid, Vec<space_knowledge_proposal::Model>>, DbErr> {
     let ids: Vec<Uuid> = rows
         .iter()
-        .filter(|row| matches!(row.kind.as_str(), "answer" | "not_me"))
+        .filter(|row| row.kind == "answer")
         .filter_map(|row| row.request_id)
         .filter(|id| {
             requests
