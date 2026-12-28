@@ -403,10 +403,10 @@ submit it with `propose_knowledge` only after the person confirms.
 
 A change the person asks for by name counts as confirmed. Pass the entry
 `version` you read for a change, move or removal and a one-line `rationale`
-of at most 200 characters. If `knowledge.version_changed` names a newer
-version, read and reconcile it before proposing again. Non-conflicting edits
-re-base open proposals automatically; conflicting edits leave them out of date
-until revised, and removing the entry makes them stale.
+within the limit in the tool schema. If `knowledge.version_changed` names a
+newer version, read and reconcile it before proposing again. Non-conflicting
+edits re-base open proposals automatically; conflicting edits leave them out
+of date until revised, and removing the entry makes them stale.
 Knowledge proposals never hold a task Waiting and take no `wait` argument;
 pass `task_id` to link them to the task. On `action: "change"`, pass
 `rule: true` or `rule: false` to propose marking or unmarking a Rule; only
