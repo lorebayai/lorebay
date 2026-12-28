@@ -1,10 +1,12 @@
 use std::collections::BTreeMap;
 
+use anyhow::Context as _;
 use lorebay_core::{
     AskQuestion, Caller, Event, LeaveRecipients, MEMBER_LEFT, NewSpace, OrgRole,
     RemovalConfirmation, SpaceAccessError, SpaceError, SpaceHoldScope, SpaceMemberError, SpaceRole,
     TenantKind, add_space_member, archive_space, ask_question, change_space_hold,
-    create_space_as_owner, get_goal, leave_space, read_person_request, read_space, set_goal,
+    create_space_as_owner, get_goal, leave_space, read_departure_notice, read_person_request,
+    read_space, set_goal,
 };
 use uuid::Uuid;
 
@@ -197,6 +199,35 @@ async fn refusals(fixture: &Fixture) -> anyhow::Result<()> {
         archived,
         SpaceMemberError::Access(SpaceAccessError::Archived { .. })
     ));
+    Ok(())
+}
+
+#[tokio::test]
+async fn shut_space_is_not_promised_to_departed_sponsors_agent() {
+    with_postgres(async |fixture| shut_notice(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| shut_notice(fixture).await.unwrap()).await;
+}
+
+async fn shut_notice(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let bob = add_member(fixture, "bob", SpaceRole::Contributor).await;
+    let scout = fixture.agent_named(&bob, "scout").await;
+    let (state, owner, none) = (&fixture.state, &fixture.person, LeaveRecipients::default());
+    leave_space(state, &bob, SPACE, &none, RemovalConfirmation::Confirmed).await?;
+    let id = Uuid::parse_str(&read_space(state, owner, SPACE).await?.id)?;
+    let notice = async || {
+        let notice = read_departure_notice(state, &scout).await?;
+        anyhow::Ok(notice.context("notice")?.sentence)
+    };
+
+    let scope = SpaceHoldScope::Space(id);
+    hold_for_review(state, &owner.tenant_id, scope).await?;
+    let held = notice().await?;
+    assert!(!held.contains("join prompt"), "{held}");
+    change_space_hold(state, &owner.tenant_id, scope, None).await?;
+    archive_space(state, owner, SPACE, true).await?;
+    let archived = notice().await?;
+    assert!(!archived.contains("archived"), "{archived}");
     Ok(())
 }
 

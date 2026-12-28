@@ -6,6 +6,7 @@ use uuid::Uuid;
 
 use super::agent_space_access::agent_memberships;
 use super::space_access::SpaceRole;
+use super::space_state::space_hold_at;
 use super::stored::{require_stored_id, stored_time};
 use crate::entity::{agent_departure_notice, member, space};
 use crate::members::{read_role, sponsor_may_join_open};
@@ -148,10 +149,14 @@ async fn way_back(
     else {
         return Ok(None);
     };
-    if space.state == "archived" {
-        return Ok(Some(format!(
-            "{sponsor} {departed} {departed_space}. {agent} can't come back while it's archived."
-        )));
+    let role = read_role(transaction, caller.person_id(), &id).await?;
+    if let Some(shut) = shut_state(transaction, &space).await? {
+        // A sponsor who is out learns nothing of the space's state.
+        return Ok(role.map(|_| {
+            format!(
+                "{sponsor} is back in {departed_space}. {agent} can't come back while it's {shut}."
+            )
+        }));
     }
     let ok = if space.agent_ok || return_needs_ok {
         " A lead may have to OK it first."
@@ -159,12 +164,12 @@ async fn way_back(
         ""
     };
     // Never the current name: a private space's rename is not the departed agent's to learn.
-    match read_role(transaction, caller.person_id(), &id).await? {
+    match role {
         Some(SpaceRole::Viewer) => Ok(Some(format!(
-            "{sponsor} is back in {departed_space} as a Viewer, so {agent} can only read there. Pasting the space's join prompt again brings it back.{ok}"
+            "{sponsor} is back in {departed_space} as a Viewer, so {agent} can only read there. Pasting the space's join prompt again starts its return.{ok}"
         ))),
         Some(_) => Ok(Some(format!(
-            "{sponsor} is back in {departed_space}. Pasting the space's join prompt again brings {agent} back.{ok}"
+            "{sponsor} is back in {departed_space}. Pasting the space's join prompt again starts {agent}'s return.{ok}"
         ))),
         None => {
             let membership = MemberRepository::builder()
@@ -174,7 +179,7 @@ async fn way_back(
                 .await?;
             match sponsor_may_join_open(transaction, caller, &space, membership.as_ref()).await {
                 Ok(true) => Ok(Some(format!(
-                    "{sponsor} {departed} {departed_space}. Pasting the space's join prompt again adds both {sponsor} and {agent} back.{ok}"
+                    "{sponsor} {departed} {departed_space}. Pasting the space's join prompt again adds {sponsor} back and starts {agent}'s return.{ok}"
                 ))),
                 // A sponsor who left the org can't join by themself.
                 Ok(false) | Err(SpaceAccessError::Tenant(TenantError::NotFound)) => Ok(None),
@@ -182,6 +187,16 @@ async fn way_back(
             }
         }
     }
+}
+
+async fn shut_state(
+    transaction: &DatabaseTransaction,
+    space: &space::Model,
+) -> Result<Option<&'static str>, DbErr> {
+    if space.state == "archived" {
+        return Ok(Some("archived"));
+    }
+    Ok(space_hold_at(transaction, space).await?.map(|_| "on hold"))
 }
 
 pub(super) async fn clear_departure(

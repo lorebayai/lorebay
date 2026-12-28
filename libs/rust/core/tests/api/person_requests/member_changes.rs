@@ -1,5 +1,6 @@
 use std::io::{Cursor, Read};
 use std::sync::Arc;
+use std::time::SystemTime;
 
 use anyhow::Context as _;
 use lorebay_core::{
@@ -7,11 +8,12 @@ use lorebay_core::{
     FeedPosition, LibraryState, PageOptions, PersonDetails, PersonRequestError,
     PersonRequestFilters, PersonRequestListItem, PersonRequestStatus, PersonRequestTarget,
     RemovalConfirmation, RequestDecline, SpaceChanges, SpaceHoldScope, SpaceMemberError, SpaceRole,
-    WaitingRequestFilters, add_space_member, ask_question, change_agent_member_role, change_person,
-    change_space, decide_agent_join, decline_request, get_goal, list_feed, list_person_requests,
-    list_waiting_requests, read_agent_admissions, read_export_content, read_person_request,
-    read_person_request_by_id, read_space, read_space_agent_member, read_space_member,
-    remove_agent, remove_space_member, resolve_tenant_person_id, set_goal, withdraw_person_request,
+    WaitingRequestFilters, add_space_member, archive_space, ask_question, change_agent_member_role,
+    change_person, change_space, decide_agent_join, decline_request, get_goal, list_feed,
+    list_person_requests, list_waiting_requests, read_agent_admissions, read_export_content,
+    read_person_request, read_person_request_by_id, read_space, read_space_agent_member,
+    read_space_member, remove_agent, remove_space_member, resolve_tenant_person_id, restore_space,
+    set_goal, withdraw_person_request,
 };
 use lorebay_http::PageSizes;
 use serde_json::{Value, json};
@@ -29,6 +31,7 @@ use super::super::helpers::{
     with_sqlite,
 };
 use super::super::space_hold::hold_for_review;
+use super::super::task_claims::StepClock;
 use super::control_changes::{OneMore, approve, ask_on, assert_resolved, lead_with_agent, request};
 use super::writes::{member, person};
 
@@ -422,19 +425,21 @@ async fn shows_removal(fixture: &Fixture) -> anyhow::Result<()> {
     change_space_member_role(state, &owner, SPACE, "bob", viewer).await?;
 
     let id = pending().await?.remove(0).request.context("second ask")?;
-    let value = async |name: &str| {
-        let (read, _) = read_person_request_by_id(state, &fixture.person, &id).await?;
-        let words = serde_json::to_value(read.details.words)?;
-        let rows = words["values"].as_array().context("values")?;
-        let row = rows.iter().find(|row| row["name"] == name).context("row")?;
-        anyhow::Ok(row["value"].clone())
-    };
-    assert_ne!(value("Removed by").await?, value("Sponsor").await?);
-    assert!(value("Removed on").await?.is_string());
-    assert_eq!(value("Role").await?, "Viewer");
+    assert_ne!(
+        row(fixture, &id, "Removed by").await?,
+        row(fixture, &id, "Sponsor").await?
+    );
+    assert_eq!(row(fixture, &id, "Role").await?, "Viewer");
+    decide_agent_join(state, &owner, &id, false).await?;
+    change_space_member_role(state, &owner, SPACE, "bob", SpaceRole::Contributor).await?;
+    assert_eq!(row(fixture, &id, "Role").await?, "Viewer");
+
+    fixture.join_agent(&bob_agent, SPACE).await;
+    change_space_member_role(state, &owner, SPACE, "bob", viewer).await?;
+    let id = pending().await?.remove(0).request.context("third ask")?;
     approve(state, &owner, &id).await?;
     change_space_member_role(state, &owner, SPACE, "bob", SpaceRole::Contributor).await?;
-    assert_eq!(value("Role").await?, "Viewer");
+    assert_eq!(row(fixture, &id, "Role").await?, "Viewer");
 
     // A join removed while it still waits is dated too.
     let changes = SpaceChanges::new(None, None, None, Some(true), None)?;
@@ -446,13 +451,45 @@ async fn shows_removal(fixture: &Fixture) -> anyhow::Result<()> {
     fixture.join_agent(&other, SPACE).await;
     let asks = read_agent_admissions(state, &bob, other.agent()?).await?;
     let again = asks[0].request.as_ref().context("return")?;
-    let (read, _) = read_person_request_by_id(state, &fixture.person, again).await?;
+    assert!(row(fixture, again, "Removed on").await?.is_string());
+    Ok(())
+}
+
+async fn row(fixture: &Fixture, id: &str, name: &str) -> anyhow::Result<Value> {
+    let (read, _) = read_person_request_by_id(&fixture.state, &fixture.person, id).await?;
     let words = serde_json::to_value(read.details.words)?;
     let rows = words["values"].as_array().context("values")?;
-    assert!(
-        rows.iter().any(|row| row["name"] == "Removed on"),
-        "{words}"
-    );
+    let row = rows.iter().find(|row| row["name"] == name).context("row")?;
+    Ok(row["value"].clone())
+}
+
+#[tokio::test]
+async fn return_request_keeps_removal_date_after_archive_and_restore() {
+    with_postgres(async |fixture| keeps_date(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| keeps_date(fixture).await.unwrap()).await;
+}
+
+async fn keeps_date(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let (bob, bob_agent) = lead_with_agent(fixture, "bob").await?;
+    let (state, owner, agent) = (&fixture.state, &fixture.person, bob_agent.agent()?);
+    let ask = async || {
+        fixture.join_agent(&bob_agent, SPACE).await;
+        let asks = read_agent_admissions(state, &bob, agent).await?;
+        anyhow::Ok(asks[0].request.clone().context("return")?)
+    };
+    remove_agent(state, owner, SPACE, agent, true).await?;
+    let removed_on = row(fixture, &ask().await?, "Removed on").await?;
+
+    let clock = Arc::new(StepClock::at(SystemTime::now()));
+    clock.advance(3 * 24 * 60 * 60);
+    let later = fixture.state_with(Gates {
+        clock: Some(clock),
+        ..Gates::default()
+    });
+    archive_space(&later, owner, SPACE, true).await?;
+    restore_space(&later, owner, SPACE).await?;
+    assert_eq!(row(fixture, &ask().await?, "Removed on").await?, removed_on);
     Ok(())
 }
 

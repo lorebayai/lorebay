@@ -46,6 +46,7 @@ use crate::{
     require_live_tenant,
 };
 
+const REMOVED_BY: &str = "Removed by";
 const REMOVED_ON: &str = "Removed on";
 
 /// Longest agent name, in characters.
@@ -1955,12 +1956,12 @@ fn returning_terms(
     // Removing a waiting join sets no leave date, so its last update is when that happened.
     let removed_waiting =
         member.state == "removed" && member.removed_cause.as_deref() == Some("agent_removed");
-    let removed_at = member
-        .removed_at
-        .or_else(|| removed_waiting.then_some(member.updated_at));
     Ok((
         role.capped(Some(prior)),
-        removal.map(|actor| (actor, removed_at)),
+        removal.map(|actor| {
+            let waited = removed_waiting.then_some(member.updated_at);
+            (actor, member.removed_at, waited)
+        }),
     ))
 }
 
@@ -2310,16 +2311,21 @@ async fn open_join_request(
 }
 
 /// Who removed a returning agent, and when it left.
-type Removal = (String, Option<DateTimeWithTimeZone>);
+/// The actor, the leave date, and when a join that was still waiting got removed.
+type Removal = (
+    String,
+    Option<DateTimeWithTimeZone>,
+    Option<DateTimeWithTimeZone>,
+);
 
 async fn removal_values(
     transaction: &DatabaseTransaction,
     membership: &member::Model,
-    (actor, removed_at): Removal,
+    (actor, left, waited): Removal,
 ) -> Result<JsonValue, AgentMembershipError> {
     // A declined or withdrawn return leaves the member undated, so that request holds the date.
-    let removed_on = match removed_at {
-        Some(at) => Some(format_month_day(at)),
+    let (actor, removed_on) = match left {
+        Some(at) => (actor, Some(format_month_day(at))),
         None => {
             let asked = PersonRequestRepository::builder()
                 .connection(transaction)
@@ -2330,16 +2336,26 @@ async fn removal_values(
                     membership.agent_id,
                 )
                 .await?;
-            approval_values(asked.and_then(|row| row.values).as_ref())
-                .map_err(anyhow::Error::from)?
-                .into_iter()
-                .find(|value| value.name == REMOVED_ON)
-                .map(|value| value.value)
+            let archived = asked
+                .as_ref()
+                .is_some_and(|row| row.cause.as_deref() == Some("space_archived"));
+            let shown = approval_values(asked.and_then(|row| row.values).as_ref())
+                .map_err(anyhow::Error::from)?;
+            let shown = |name: &str| {
+                let value = shown.iter().find(|value| value.name == name);
+                value.map(|value| value.value.clone())
+            };
+            match (waited, shown(REMOVED_ON)) {
+                // An archive ends a waiting return without removing the agent again.
+                (_, Some(on)) if archived => (shown(REMOVED_BY).unwrap_or(actor), Some(on)),
+                (Some(at), _) => (actor, Some(format_month_day(at))),
+                (None, on) => (actor, on),
+            }
         }
     };
     let role = SpaceRole::try_from(membership.role.as_str()).map_err(anyhow::Error::from)?;
     let values: Vec<_> = [
-        ("Removed by", Some(actor)),
+        (REMOVED_BY, Some(actor)),
         (REMOVED_ON, removed_on),
         ("Role", Some(role.label().to_owned())),
     ]
@@ -2739,9 +2755,7 @@ async fn finish_terminal_join_parent(
     ),
     (approve, decision_id, decider, now): (bool, Option<Uuid>, Uuid, DateTimeWithTimeZone),
 ) -> Result<(), AgentMembershipError> {
-    if approve {
-        keep_given_role(write.transaction(), resolved_parent, updated_parent).await?;
-    }
+    keep_shown_role(write.transaction(), resolved_parent, updated_parent).await?;
     let (channel, device) = super::request_decide::decided_channel_and_device(caller);
     let decision = if approve { "ok_agent" } else { "decline_agent" }.to_owned();
     resolved_parent.status = "resolved".into();
@@ -2773,8 +2787,8 @@ async fn finish_terminal_join_parent(
     Ok(())
 }
 
-/// The record keeps the role the approval gave, not the one the request asked under.
-async fn keep_given_role(
+/// The record keeps the role its card showed when decided, not the one asked under.
+async fn keep_shown_role(
     transaction: &DatabaseTransaction,
     resolved: &mut space_person_request::Model,
     update: &mut space_person_request::ActiveModel,

@@ -62,9 +62,10 @@ use crate::operation::OperationAccess;
 use crate::repository::pending_attachments;
 use crate::repository::{
     AgentApprovalRepository, GoalPursuitRepository, GoalRepository, KnowledgeProposalRepository,
-    KnowledgeRepository, KnowledgeVersionRepository, PersonRequestAfter, PersonRequestListRequest,
-    PersonRequestRepository, RequestAssignmentRepository, RequestHoldRepository, SpaceRepository,
-    TaskRepository, TaskResultRepository, TaskVerdictRepository, WaitingRequestRepository,
+    KnowledgeRepository, KnowledgeVersionRepository, MemberRepository, PersonRequestAfter,
+    PersonRequestListRequest, PersonRequestRepository, RequestAssignmentRepository,
+    RequestHoldRepository, SpaceRepository, TaskRepository, TaskResultRepository,
+    TaskVerdictRepository, WaitingRequestRepository,
 };
 use crate::{
     ActorChannel, AgentVendorMark, CallTarget, Caller, GoalTextPart, HostTarget, LibrarySettings,
@@ -975,7 +976,7 @@ async fn load_request_extras(
     let vendor_marks = asker_vendor_marks(handle, state, tenant, rows, now).await?;
     let leave_projection =
         load_leave_projection(handle.transaction(), tenant, reader, rows).await?;
-    let viewer_joins = viewer_sponsored_joins(handle.transaction(), rows).await?;
+    let viewer_joins = viewer_sponsored_joins(handle.transaction(), tenant, rows).await?;
     Ok((
         agents,
         bare_agents,
@@ -988,19 +989,33 @@ async fn load_request_extras(
 
 async fn viewer_sponsored_joins(
     transaction: &DatabaseTransaction,
+    tenant: &str,
     rows: &[space_person_request::Model],
 ) -> Result<HashSet<Uuid>, PersonRequestError> {
-    let mut joins = HashSet::new();
-    let pending = rows
+    let joins: Vec<_> = rows
         .iter()
-        .filter(|row| row.kind == "agent_join" && row.status == "pending");
-    // Each row has its own sponsor and space, which no bulk role read covers; a page has few.
-    for row in pending {
-        if sponsor_only_views(transaction, row).await? {
-            joins.insert(row.id);
-        }
-    }
-    Ok(joins)
+        .filter(|row| row.kind == "agent_join" && row.status == "pending")
+        .filter_map(|row| Some((row.id, (row.space_id?, row.requested_by))))
+        .collect();
+    let spaces: BTreeSet<_> = joins.iter().map(|(_, (space, _))| *space).collect();
+    let sponsors: BTreeSet<_> = joins.iter().map(|(_, (_, sponsor))| *sponsor).collect();
+    let viewers: HashSet<_> = MemberRepository::builder()
+        .connection(transaction)
+        .build()
+        .people_in_spaces(
+            require_stored_id(tenant)?,
+            &spaces.into_iter().collect::<Vec<_>>(),
+            &sponsors.into_iter().collect::<Vec<_>>(),
+        )
+        .await?
+        .into_iter()
+        .filter(|member| member.state == "active" && member.role == SpaceRole::Viewer.as_str())
+        .map(|member| (member.space_id, member.account_id))
+        .collect();
+    Ok(joins
+        .into_iter()
+        .filter_map(|(id, held)| viewers.contains(&held).then_some(id))
+        .collect())
 }
 
 /// A Viewer's agent only reads, whatever role its join request carries.

@@ -1489,6 +1489,7 @@ async fn departure_notice_follows_a_sponsor_who_can_or_did_return() -> Result<()
         lorebay_core::archive_space(&auth.library, &owner, space, true).await?;
         let shut = start(&auth, token(&tool)?, "").await?;
         let shut = shut["notice"].as_str().context("departure notice")?;
+        assert!(shut.starts_with("eve is back in Team."), "{shut}");
         assert!(
             shut.ends_with("can't come back while it's archived."),
             "{shut}"

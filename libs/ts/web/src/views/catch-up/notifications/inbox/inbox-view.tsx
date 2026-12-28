@@ -1285,11 +1285,6 @@ function InboxContent(projection: InboxViewProps) {
           ? view.initialKnowledgeDecline
           : undefined,
         initialWriteAnswer: initialRecord ? view.initialWriteAnswer : undefined,
-        // A computer shows the empty list, which already says it, beside the pane.
-        joinWaitsOn:
-          !phone && tab === "waiting" && !rows.length
-            ? undefined
-            : view.joinWaitsOn,
       }}
       request={current}
       activity={activity}
