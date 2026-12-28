@@ -19,6 +19,10 @@ fileGroups:
     - "/rustfmt.toml"
   rust-tests:
     - "tests/**/*"
+  rust-notices:
+    - "/.moon/release.py"
+    - "/.moon/release_tools.py"
+    - "/deny.toml"
 
 tasks:
   format:

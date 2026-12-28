@@ -1003,6 +1003,15 @@ async fn assert_dismissal_events(fixture: &Fixture, state: &LibraryState, agent:
     let reversal = reversing_approval(fixture, state, agent).await;
     let reversal_request = reversal.request.as_ref().unwrap();
     let request_id = &reversal_request.details.id;
+    let outsider = writes::person(fixture, "outsider").await.unwrap();
+    let error = state
+        .run_write(async |write| {
+            withdraw_person_request(write, &outsider, PersonRequestTarget::Id(request_id), None)
+                .await
+        })
+        .await
+        .unwrap_err();
+    assert!(matches!(error, PersonRequestError::NotFound), "{error}");
     state
         .run_write(async |write| {
             lorebay_core::dismiss_person_request(

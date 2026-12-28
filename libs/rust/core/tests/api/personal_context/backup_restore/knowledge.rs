@@ -2,11 +2,11 @@ use std::env;
 
 use lorebay_core::{
     ActorChannel, Caller, DeclineReason, DisplayNameChange, EraseKnowledgeInput, KnowledgeChanges,
-    KnowledgeMarkTarget, KnowledgeTarget, NewKnowledgeEntry, PersonRequest, PersonRequestContent,
-    PersonRequestRejection, PersonRequestSource, PersonRequestStatus, PersonRequestTarget,
-    SubmittedPersonRequest, VersionedKnowledgeTarget, approve_person_request, erase_knowledge,
-    mark_knowledge_up_to_date, not_me_request, read_person_request, reject_person_request,
-    submit_person_requests,
+    KnowledgeMarkTarget, KnowledgeTarget, LibraryState, NewKnowledgeEntry, PersonRequest,
+    PersonRequestContent, PersonRequestRejection, PersonRequestSource, PersonRequestStatus,
+    PersonRequestTarget, SubmittedPersonRequest, VersionedKnowledgeTarget, approve_person_request,
+    erase_knowledge, mark_knowledge_up_to_date, not_me_request, read_person_request,
+    reject_person_request, submit_person_requests,
 };
 
 use chrono::{Duration, Utc};
@@ -34,22 +34,7 @@ async fn clears_references(f: &Fixture) {
     let pending = submit(f, vec![change(&entry.key)]).await;
     let (state, agent) = relay_state(f, Default::default());
     decline(&state, &agent, SPACE, &pending.person_request.details.id).await;
-    state
-        .run_write(async |write| {
-            mark_knowledge_up_to_date(
-                write,
-                &agent,
-                SPACE,
-                vec![KnowledgeMarkTarget::new(
-                    KnowledgeTarget::from_reference(entry.key.clone()).unwrap(),
-                    1,
-                )],
-                Some("Please mark guide up to date.".to_owned()),
-            )
-            .await
-        })
-        .await
-        .unwrap();
+    relay_mark(&state, &agent, &entry.key).await;
     let duplicate = submit(
         f,
         vec![PersonRequestContent::Create {
@@ -85,8 +70,30 @@ async fn clears_references(f: &Fixture) {
         PersonRequestStatus::Rejected
     );
     assert!(kept.details.proposals[0].decline_duplicate_of.is_none());
-    let mark_relays = f
-        .database
+    assert_no_mark_relays(&f.database).await;
+}
+
+async fn relay_mark(state: &LibraryState, agent: &Caller, key: &str) {
+    state
+        .run_write(async |write| {
+            mark_knowledge_up_to_date(
+                write,
+                agent,
+                SPACE,
+                vec![KnowledgeMarkTarget::new(
+                    KnowledgeTarget::from_reference(key.to_owned()).unwrap(),
+                    1,
+                )],
+                Some("Please mark guide up to date.".to_owned()),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+}
+
+async fn assert_no_mark_relays(db: &impl ConnectionTrait) {
+    let mark_relays = db
         .query_all(
             &Query::select()
                 .expr(Expr::val(1))
