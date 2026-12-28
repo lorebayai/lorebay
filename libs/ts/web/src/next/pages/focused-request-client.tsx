@@ -526,7 +526,7 @@ export function FocusedRequestClient({
   function handleUndo() {
     if (!activeHold || busy) return;
     const intent = undoIntent(currentModel);
-    if (intent) submitIntent(intent);
+    if (intent) void submitIntent(intent);
   }
 
   function handleDecision(
@@ -537,7 +537,7 @@ export function FocusedRequestClient({
   ) {
     if (busy) return;
     const intent = decisionIntent(currentModel, verb, answer, details);
-    if (intent) submitIntent(intent);
+    if (intent) void submitIntent(intent);
   }
 
   async function runNotMe(decisionId: string, phase: "hold" | "undo") {
@@ -716,7 +716,7 @@ export function FocusedRequestClient({
             return hash
               ? () => {
                   if (!busy)
-                    submitIntent({
+                    void submitIntent({
                       kind: "approve_knowledge",
                       proposal: id,
                       hash,
@@ -728,15 +728,17 @@ export function FocusedRequestClient({
             if (settled[id]) return undefined;
             const hash = currentModel.knowledge[id]?.decline;
             return hash
-              ? (_reason, details) => {
-                  if (!busy)
-                    return submitIntent({
+              ? async (_reason, details) => {
+                  if (busy) return false;
+                  return Boolean(
+                    await submitIntent({
                       kind: "decline_knowledge",
                       proposal: id,
                       hash,
                       selectedId: details?.reasonChoice ?? null,
                       text: details?.reasonText,
-                    });
+                    }),
+                  );
                 }
               : undefined;
           },

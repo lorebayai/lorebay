@@ -489,7 +489,7 @@ async fn person_request_show_marks_outdated() {
         "{text}"
     );
     assert!(
-        text.contains("\n  - Old\n  + # Proposed\n  + \tcontent\n"),
+        text.contains("\n  - Intervening\n  + # Proposed\n  + \tcontent\n"),
         "{text}"
     );
     assert_request_opened(&server, &space, &shown).await;
@@ -686,7 +686,7 @@ async fn assert_rule_proposal_waiting_and_decline(server: &Server, space: &str) 
     let shown_text = String::from_utf8_lossy(&shown.stdout);
     assert!(shown_text.contains("Rule change: true\n"));
     assert!(shown_text.contains("Proposed rule: true\n"));
-    assert!(shown_text.contains("Decisions: rule.md: Decline\n"));
+    assert!(shown_text.contains("Decisions: Rule.md: Decline\n"));
     assert_eq!(
         shown_text
             .matches(
@@ -766,7 +766,7 @@ async fn request_show_offers_a_rule_change_approval_on_a_default_server() {
     assert_success(&shown);
     let text = String::from_utf8_lossy(&shown.stdout);
     assert!(
-        text.contains("Decisions: rule.md: Approve (requires step-up · step_up_page), Decline\n"),
+        text.contains("Decisions: Rule.md: Approve (requires step-up · step_up_page), Decline\n"),
         "{text}"
     );
     assert!(!text.contains("can't be approved here"), "{text}");
@@ -798,7 +798,7 @@ async fn declining_one_rule_change_offers_no_approval_for_the_other_without_a_st
         ),
         "{text}"
     );
-    assert!(text.contains("Decisions: second.md: Decline\n"), "{text}");
+    assert!(text.contains("Decisions: Second.md: Decline\n"), "{text}");
     assert!(!text.contains("Approve ("), "{text}");
 }
 

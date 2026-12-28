@@ -45,6 +45,7 @@ export interface ReasonFieldProps {
   onValueChange: (
     value: ReasonFieldValue,
     resolution: ReasonFieldResolution,
+    cancel?: () => void,
   ) => void;
 }
 
@@ -83,8 +84,8 @@ export function ReasonField({
   const hintId = useId();
   const textarea = useRef<HTMLTextAreaElement>(null);
 
-  function change(next: ReasonFieldValue) {
-    onValueChange(next, resolveReasonField(next, options));
+  function change(next: ReasonFieldValue, cancel?: () => void) {
+    onValueChange(next, resolveReasonField(next, options), cancel);
   }
 
   return (
@@ -148,8 +149,10 @@ export function ReasonField({
                 : description
           }
           value={value.text}
-          onValueChange={(text) => {
-            change({ ...value, text });
+          onValueChange={(text, details) => {
+            change({ ...value, text }, () => {
+              details.cancel();
+            });
           }}
         />
       ) : null}

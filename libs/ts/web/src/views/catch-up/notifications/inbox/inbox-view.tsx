@@ -205,7 +205,7 @@ export function InboxView(view: InboxViewProps) {
 type AcceptedAction = {
   key: string;
   row: string;
-  run: () => void | Promise<boolean | void>;
+  run: (() => void | Promise<void>) | (() => Promise<boolean>);
   done?: (ok: boolean) => void;
 };
 
@@ -568,14 +568,13 @@ function InboxContent(projection: InboxViewProps) {
   }
 
   function accept(action: AcceptedAction) {
-    if (pending.current.has(action.key)) return Promise.resolve(false);
+    if (pending.current.has(action.key)) return false;
     pending.current.add(action.key);
-    return new Promise<boolean>((done) => {
-      accepted.current.push({ ...action, done });
-      setBusy((previous) => new Set(previous).add(action.key));
-      dropError(action.row);
-      queueMicrotask(flush);
-    });
+    accepted.current.push(action);
+    setBusy((previous) => new Set(previous).add(action.key));
+    dropError(action.row);
+    queueMicrotask(flush);
+    return true;
   }
 
   const requests = view.requests;
@@ -907,9 +906,11 @@ function InboxContent(projection: InboxViewProps) {
     const key = requestKey(request);
     const action = { ...binding };
     const send = view.onDecision;
-    return accept({
+    const { promise, resolve } = Promise.withResolvers<boolean>();
+    const queued = accept({
       key: `decision:${subject.id}`,
       row: subject.id,
+      done: resolve,
       run: async () => {
         const result = await send(subject, action, answer, details);
         if (!active.current || !result) return false;
@@ -945,8 +946,11 @@ function InboxContent(projection: InboxViewProps) {
               ),
           );
         }
+        return true;
       },
     });
+    if (!queued) resolve(false);
+    return promise;
   }
 
   function undo(request: Request) {

@@ -125,7 +125,7 @@ function FocusedReasonFields({
   phone: boolean;
   disabled?: boolean;
   value: ReasonFieldValue;
-  setValue: (value: ReasonFieldValue) => void;
+  setValue: (value: ReasonFieldValue) => boolean;
   duplicate: boolean;
   invalidDuplicate: boolean;
   duplicateError?: string;
@@ -154,8 +154,8 @@ function FocusedReasonFields({
         required={form.variant === "required"}
         disabled={disabled}
         value={value.text}
-        onValueChange={(text) => {
-          setValue({ ...value, text });
+        onValueChange={(text, details) => {
+          if (!setValue({ ...value, text })) details.cancel();
         }}
       />
     </Field>
@@ -327,10 +327,11 @@ export function ReasonForm({
   const updateValue = (next: ReasonFieldValue) => {
     const overLimit = Array.from(next.text).length > REASON_LIMIT;
     setTooLong(overLimit);
-    if (overLimit) return;
+    if (overLimit) return false;
     if (error) onClearError?.();
     if (invalidSubmit) setInvalidSubmit(false);
     setValue(next);
+    return true;
   };
   const body = useRef<HTMLFormElement>(null);
   const taskChangeHintId = useId();
@@ -545,8 +546,8 @@ export function ReasonForm({
               required
               disabled={formDisabled}
               value={value.text}
-              onValueChange={(text) => {
-                updateValue({ ...value, text });
+              onValueChange={(text, details) => {
+                if (!updateValue({ ...value, text })) details.cancel();
               }}
             />
           </Field>
@@ -585,7 +586,9 @@ export function ReasonForm({
           }
           hint={form.hint}
           value={value}
-          onValueChange={updateValue}
+          onValueChange={(next, _resolution, cancel) => {
+            if (!updateValue(next)) cancel?.();
+          }}
         />
       )}
       {!readOnly && !duplicate && (

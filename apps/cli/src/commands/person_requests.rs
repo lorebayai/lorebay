@@ -1241,9 +1241,6 @@ async fn verify_proposal_read(
             ))
         };
     };
-    if current["status"] != "pending" {
-        return Ok(());
-    }
     let seen = session
         .store
         .with_state(session.sign_in.id, StateAccess::ReadOnly, |state| {

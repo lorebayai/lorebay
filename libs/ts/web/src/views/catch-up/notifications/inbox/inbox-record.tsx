@@ -338,7 +338,7 @@ export function InboxRecord({
         return (
           binding &&
           (() => {
-            decide(current, binding, "");
+            void decide(current, binding, "");
           })
         );
       },
@@ -347,7 +347,7 @@ export function InboxRecord({
         return (
           binding &&
           ((reason: string) => {
-            decide(current, binding, "", false, { reason });
+            void decide(current, binding, "", false, { reason });
           })
         );
       },
@@ -355,7 +355,7 @@ export function InboxRecord({
         callbacks.approveRemaining &&
         (() => {
           const binding = callbacks.approveRemaining;
-          if (binding) decide(current, binding, "");
+          if (binding) void decide(current, binding, "");
         }),
     };
   const notice =
@@ -652,7 +652,7 @@ export function InboxRecord({
                   return (
                     binding &&
                     (() => {
-                      if (!suspended) decide(current, binding, "");
+                      if (!suspended) void decide(current, binding, "");
                     })
                   );
                 },
@@ -701,7 +701,7 @@ export function InboxRecord({
         onDecision={(verb, answer, pointer, details) => {
           const binding = callbacks?.inline?.[verb];
           if (binding && inlineAllowed(verb))
-            decide(current, binding, answer, pointer, details);
+            void decide(current, binding, answer, pointer, details);
         }}
         viewed={viewed[id] ?? []}
         onView={(changes) => {

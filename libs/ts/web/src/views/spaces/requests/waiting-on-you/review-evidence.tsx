@@ -98,10 +98,8 @@ export type KnowledgeReviewActions = {
   decline: (
     id: string,
   ) =>
-    | ((
-        reason: string,
-        fields?: DecisionDetails,
-      ) => void | Promise<boolean | void>)
+    | ((reason: string, fields?: DecisionDetails) => void)
+    | ((reason: string, fields?: DecisionDetails) => Promise<boolean>)
     | undefined;
   canBatchDecline?: (id: string) => boolean;
   /** Set where the reader may take the change back. */

@@ -15,11 +15,6 @@ import { emptyReason, ReasonForm } from "./decision-reason";
 import css from "./decision-view.module.css";
 import type { KnowledgeReviewActions } from "./review-evidence";
 
-type Choice = {
-  key: string;
-  send: NonNullable<ReturnType<KnowledgeReviewActions["decline"]>>;
-};
-
 export function DeclineRemaining({
   proposals,
   knowledge,
@@ -32,7 +27,7 @@ export function DeclineRemaining({
   phone: boolean;
 }) {
   const t = useTranslations();
-  const [chosen, setChosen] = useState<Choice[]>([]);
+  const [chosen, setChosen] = useState<string[]>([]);
   const [draft, setDraft] = useState(emptyReason);
   const [sending, setSending] = useState(false);
   const choices = proposals.flatMap(({ id, state, change }) => {
@@ -47,7 +42,7 @@ export function DeclineRemaining({
   });
   const sameChoices =
     chosen.length === choices.length &&
-    chosen.every(({ key }, index) => key === choices[index]?.key);
+    chosen.every((key, index) => key === choices[index]?.key);
 
   async function decline(reason: string) {
     if (!sameChoices || sending) return;
@@ -70,11 +65,11 @@ export function DeclineRemaining({
   });
   return (
     <Dialog
-      presentation="sheet"
+      presentation={phone ? "sheet" : "dialog"}
       open={chosen.length > 0 && (sameChoices || sending)}
       onOpenChange={(open, details) => {
         if (sending) details.cancel();
-        else setChosen(open ? choices : []);
+        else setChosen(open ? choices.map(({ key }) => key) : []);
       }}
     >
       <DialogTrigger
