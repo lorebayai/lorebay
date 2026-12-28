@@ -42,6 +42,7 @@ export type AgentStatusTask = {
 export interface AgentSignIn {
   id: string;
   tool: string;
+  reportedName?: string;
   used: string;
   sharedWith?: readonly string[];
   personalContext?: boolean;

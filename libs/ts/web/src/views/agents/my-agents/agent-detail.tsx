@@ -41,6 +41,7 @@ import { TrayHeader } from "@lorebay/ui/tray";
 import { useContext, useState, type ReactNode } from "react";
 import { isReleased } from "../../../capabilities";
 import { FrameWebBase } from "../../../shell/app-frame";
+import { reportedToolNameDetail } from "../../../shell/oauth-tool-words";
 import {
   allowedRouteHref,
   followRouteLink,
@@ -194,6 +195,7 @@ export type AgentViewRecord = {
   signIns: readonly {
     id: string;
     name: string;
+    reportedName?: string;
     harness?: string;
     summary: string;
     detail: string;
@@ -211,7 +213,12 @@ export type AgentViewRecord = {
     openLabel?: string;
   }[];
   signInCount: string;
-  signInHistory?: readonly { id: string; name: string; detail: string }[];
+  signInHistory?: readonly {
+    id: string;
+    name: string;
+    detail: string;
+    reportedName?: string;
+  }[];
   prompts?: readonly Command[];
   options?: readonly Command[];
   followUpPrompt?: string;
@@ -646,6 +653,12 @@ function AgentRecordCards({
                   detail={
                     <>
                       {signInDetail(t, tool.detail, tool.personalContext)}
+                      {tool.reportedName && (
+                        <span>
+                          <br />
+                          {reportedToolNameDetail(tool.reportedName, t)}
+                        </span>
+                      )}
                       {tool.pluginRequest && (
                         <span className={styles.signInPlugin}>
                           <PluginHint
@@ -662,6 +675,7 @@ function AgentRecordCards({
                       <span className={styles.signInTag}>
                         <InfoTip
                           label={t("web.agents.myAgents.unverified")}
+                          hideLabel={Boolean(tool.reportedName)}
                           triggerLabel={t(
                             "web.agents.myAgents.aboutUnverifiedFor",
                             { name: `\u2068${tool.name}\u2069` },
@@ -741,11 +755,19 @@ function AgentRecordCards({
                 <summary>
                   {t("web.agents.myAgents.disconnectedSignIns")}
                 </summary>
-                {record.signInHistory.map(({ id, name, detail }) => (
-                  <p key={id}>
-                    {name} · {detail}
-                  </p>
-                ))}
+                {record.signInHistory.map(
+                  ({ id, name, detail, reportedName }) => (
+                    <p key={id}>
+                      {name} · {detail}
+                      {reportedName && (
+                        <>
+                          {" · "}
+                          {reportedToolNameDetail(reportedName, t)}
+                        </>
+                      )}
+                    </p>
+                  ),
+                )}
               </details>
             ) : null}
             {record.unattended && (
@@ -1098,6 +1120,12 @@ function AgentRecordFacts({
                 <small>
                   {t("web.agents.myAgents.usedLabel", { used: item.used })}
                 </small>
+                {item.reportedName && (
+                  <small>
+                    {" · "}
+                    {reportedToolNameDetail(item.reportedName, t)}
+                  </small>
+                )}
                 {personalContextLabel(t, item.personalContext) && (
                   <small>
                     {" · "}

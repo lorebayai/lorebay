@@ -3471,6 +3471,7 @@ dependencies = [
  "futures-util",
  "getrandom 0.4.4",
  "http-body",
+ "icu_properties",
  "ipnet",
  "jiff 1.1.1",
  "jsonwebtoken",
