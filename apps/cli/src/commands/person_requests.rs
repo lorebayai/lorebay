@@ -26,7 +26,7 @@ use crate::credentials::{
 use crate::error::{Failure, Result};
 use crate::http::{Http, invalid_response, on_bases};
 use crate::login::launch_browser;
-use crate::output::{self, AfterOutput, Field, Fields, Outcome, Render};
+use crate::output::{self, AfterOutput, Field, Fields, Outcome, ProposalReviewDelivery, Render};
 use crate::writes::WriteKey;
 
 use super::goals;
@@ -514,11 +514,13 @@ fn reviewed_outcome(session: &Session, current: Value) -> Outcome {
             outcome =
                 outcome.with_human_footer(format!("Approval version: {}", proposal.mark(request)));
         }
-        outcome.ending = Some(AfterOutput::RememberProposal(
-            Box::new(session.clone()),
-            request,
-            proposal,
-        ));
+        outcome.ending = Some(AfterOutput::RememberProposal(Box::new(
+            ProposalReviewDelivery {
+                session: session.clone(),
+                request,
+                proposal,
+            },
+        )));
     }
     outcome
 }

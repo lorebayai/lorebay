@@ -24,14 +24,26 @@ pub(crate) trait Render: Debug {
 #[derive(Clone, Debug)]
 pub(crate) enum AfterOutput {
     EndSignIns(Ending),
-    RememberProposal(Box<Session>, Uuid, ReviewedProposal),
+    RememberProposal(Box<ProposalReviewDelivery>),
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct ProposalReviewDelivery {
+    pub session: Session,
+    pub request: Uuid,
+    pub proposal: ReviewedProposal,
 }
 
 impl AfterOutput {
     pub async fn run(self) -> Result<()> {
         match self {
             Self::EndSignIns(ending) => ending.run().await,
-            Self::RememberProposal(session, request, proposal) => {
+            Self::RememberProposal(delivery) => {
+                let ProposalReviewDelivery {
+                    session,
+                    request,
+                    proposal,
+                } = *delivery;
                 session.remember_proposal(request, proposal).await
             }
         }
