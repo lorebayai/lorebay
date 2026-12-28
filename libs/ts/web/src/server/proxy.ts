@@ -420,13 +420,17 @@ export function createProxy(
       ),
     );
     const namespace = namespaceCandidate(path, query, pages);
-    const search = query.toString();
-    const address = `${prefix}${path}${search ? `?${search}` : ""}`;
-
     const documentPath = path.replace(/\/$/, "");
-    const mounted =
-      prefix === configuredPrefix ? matchRoute(documentPath, pages) : null;
-    const mountedRoute = mounted?.id;
+    const matchedRoute = matchRoute(documentPath, pages);
+    const completeNamespace =
+      takesNamespaceQuery(matchedRoute, pages) &&
+      (namespace === null || namespaceId.safeParse(namespace).success);
+    const search = query.toString();
+    // A reverse proxy can strip the public base before forwarding the page.
+    const addressPrefix = completeNamespace ? configuredPrefix : prefix;
+    const address = `${addressPrefix}${path}${search ? `?${search}` : ""}`;
+    const mountedRoute =
+      prefix === configuredPrefix ? matchedRoute?.id : undefined;
     // Set before any API read and over a caller's own value, so pages and reads agree.
     const offered = offeredLocales(host.locales, getConfig().localeFixture);
     const langHint =
@@ -506,9 +510,6 @@ export function createProxy(
       }
     }
     const inbox = mountedRoute === "inbox";
-    const completeNamespace =
-      takesNamespaceQuery(mounted, pages) &&
-      (namespace === null || namespaceId.safeParse(namespace).success);
     // Next keeps the action's original URL when it follows a redirect for Flight data.
     const needsDocument =
       isPageRequest &&
