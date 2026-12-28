@@ -1,4 +1,5 @@
 use std::iter;
+use std::slice::from_ref;
 use std::sync::mpsc;
 use std::thread;
 use std::time::Instant;
@@ -448,7 +449,7 @@ fn text_only_content(document: &Document, page: ObjectId) -> Option<bool> {
     let source = page.get_deref(b"Contents", document).ok()?;
     let streams = match source {
         Object::Array(streams) => streams.as_slice(),
-        Object::Stream(_) => std::slice::from_ref(source),
+        Object::Stream(_) => from_ref(source),
         _ => return None,
     };
     let mut contents = Vec::new();
