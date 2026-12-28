@@ -2,6 +2,7 @@
   "number": 26,
   "name": "Work in one of two organizations",
   "harnesses": ["claude"],
+  "require_skill_load": false,
   "roles": {
     "primary": "Selected harness acting for the owner, with a second organization connected"
   },

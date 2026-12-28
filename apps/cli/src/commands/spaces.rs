@@ -627,6 +627,8 @@ fn archive_mark(body: &Value) -> Option<String> {
     ))
 }
 
+const ARCHIVED: &str = "Space archived and read-only. An Owner can restore it. Restoring keeps canceled tasks canceled, withdrawn requests withdrawn, and agents disconnected.";
+
 async fn archive(store: &Store, target: &str, yes: bool, mode: OutputMode) -> Result<Outcome> {
     let space = Space::resolve(store, target, SPACE_GROUP).await?;
     let http = Http::new()?;
@@ -636,7 +638,10 @@ async fn archive(store: &Store, target: &str, yes: bool, mode: OutputMode) -> Re
         let answer = http
             .authorized(&space.session, Method::POST, &path, Some(&json!({})))
             .await?;
-        return Ok(Outcome::completion_with_body(answer, "Space archived."));
+        return Ok(Outcome::completion_with_body(
+            answer,
+            "Archive approval requested.",
+        ));
     }
     let response = http
         .authorized_without_key(
@@ -647,7 +652,7 @@ async fn archive(store: &Store, target: &str, yes: bool, mode: OutputMode) -> Re
         )
         .await;
     match response {
-        Ok(body) => return Ok(Outcome::completion_with_body(body, "Space archived.")),
+        Ok(body) => return Ok(Outcome::completion_with_body(body, ARCHIVED)),
         Err(Failure::Server { body, .. })
             if body["code"] == VALIDATION_FAILED && body["preview"].is_array() =>
         {
@@ -663,7 +668,7 @@ async fn archive(store: &Store, target: &str, yes: bool, mode: OutputMode) -> Re
             Some(&json!({"confirm": true})),
         )
         .await?;
-    Ok(Outcome::completion_with_body(body, "Space archived."))
+    Ok(Outcome::completion_with_body(body, ARCHIVED))
 }
 
 fn confirm_archive(preview: &Value, space: &str, yes: bool, mode: OutputMode) -> Result<()> {
@@ -672,6 +677,10 @@ fn confirm_archive(preview: &Value, space: &str, yes: bool, mode: OutputMode) ->
     } else if !matches!(mode, OutputMode::Json) {
         let counts = &preview[0];
         let mut stderr = io::stderr().lock();
+        writeln!(
+            stderr,
+            "Archiving makes this space read-only. An Owner can restore it. Restoring keeps canceled tasks canceled, withdrawn requests withdrawn, and agents disconnected."
+        )?;
         writeln!(
             stderr,
             "Agents to disconnect: {}",
@@ -815,7 +824,10 @@ async fn restore(store: &Store, target: &str) -> Result<Outcome> {
             None,
         )
         .await?;
-    Ok(Outcome::completion_with_body(body, "Space restored."))
+    Ok(Outcome::completion_with_body(
+        body,
+        "Space restored. Canceled tasks stay canceled, withdrawn requests stay withdrawn, and agents stay disconnected.",
+    ))
 }
 
 pub(super) fn cap_label(cap: &Value) -> Option<String> {
@@ -867,7 +879,7 @@ async fn join_prompt(
     Ok(Outcome::new(body, Fields::builder().values(values).build()))
 }
 
-fn join_prompt_fields(body: &Value, prompt: String) -> Vec<Field> {
+pub(super) fn join_prompt_fields(body: &Value, prompt: String) -> Vec<Field> {
     if let Some(tool) = body["connected_tool"].as_str() {
         return vec![
             Field::SingleLine("Connected", tool.into()),
@@ -889,7 +901,7 @@ fn join_prompt_fields(body: &Value, prompt: String) -> Vec<Field> {
     }
 }
 
-fn choose_tool() -> Result<&'static str> {
+pub(super) fn choose_tool() -> Result<&'static str> {
     let mut stderr = io::stderr().lock();
     for (index, tool) in JOIN_PROMPT_TOOLS.iter().enumerate() {
         writeln!(stderr, "{}: {tool}", index + 1)?;

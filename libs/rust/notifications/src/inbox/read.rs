@@ -489,7 +489,6 @@ impl InboxDb<'_> {
 }
 
 const MAX_SQL_SPACES: usize = 400;
-const SCAN_BATCH: u64 = 100;
 
 /// An update's place in the list: its time, then its ID.
 type Place = (DateTime<Utc>, Uuid);
@@ -830,7 +829,7 @@ impl<'a> InboxReader<'a> {
                     account_id: self.account_id,
                     after: scan_after.map(|(at, id)| (at.fixed_offset(), id)),
                     agent_id: req.filter.agent,
-                    limit: SCAN_BATCH,
+                    limit: self.state.emails.inbox_scan,
                     newest_first: req.order == InboxOrder::Newest,
                     since: self.cutoff.fixed_offset(),
                     space_id: req.filter.space,
@@ -841,7 +840,7 @@ impl<'a> InboxReader<'a> {
                 })
                 .await
                 .map_err(anyhow::Error::from)?;
-            let done = (batch.len() as u64) < SCAN_BATCH;
+            let done = (batch.len() as u64) < self.state.emails.inbox_scan;
             scan_after = batch.last().map(|u| (u.row.occurred_at.to_utc(), u.row.id));
             if let Some(delivered) = req.filter.delivered {
                 batch.retain(|update| delivered.holds(update));

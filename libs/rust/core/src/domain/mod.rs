@@ -8,6 +8,8 @@ pub use agent_file_input::*;
 pub use agent_file_links::*;
 pub use agent_file_stores::*;
 pub use agent_files::*;
+pub use file_compare::*;
+pub use file_restore::*;
 mod file_gone;
 pub use agent_list::*;
 pub use agent_members::*;
@@ -439,6 +441,8 @@ mod agent_files;
 mod agent_list;
 mod agent_prompts;
 mod audit;
+mod file_compare;
+mod file_restore;
 pub(crate) mod file_scan;
 pub(crate) mod id;
 mod inbox_requests;
@@ -578,3 +582,6 @@ mod verdict_not_me;
 
 mod stored_reason;
 pub use stored_reason::StoredReason;
+
+mod agent_org_join;
+pub use agent_org_join::*;

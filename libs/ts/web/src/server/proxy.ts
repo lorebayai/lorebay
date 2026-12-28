@@ -2,6 +2,7 @@ import "server-only";
 
 import { randomBytes } from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
+import { z } from "zod";
 
 import { getAppearance } from "../api/accounts";
 import { getNamespace, listNamespaces } from "../api/namespaces";
@@ -13,8 +14,8 @@ import {
   pageReaderHeader,
 } from "../live/session-headers";
 import { createPageRoutes, matchRoute, isRouteId, routePath } from "../routes";
-import { namespaceCandidate } from "../routes/namespace";
-import { samePath } from "../routes/web-address";
+import { namespaceCandidate, takesNamespaceQuery } from "../routes/namespace";
+import { samePath, withPageQuery } from "../routes/web-address";
 import {
   accountDocumentHeaders,
   accountDocumentRoute,
@@ -73,6 +74,7 @@ import {
 
 const cspHeader = "Content-Security-Policy";
 const nonceHeader = "x-nonce";
+const namespaceId = z.uuid();
 const staticPaths = new Set([
   "/favicon.ico",
   "/email/lorebay-lockup-light.png",
@@ -267,7 +269,7 @@ async function authDocument(
   return { ...blocked, setup, challenge: setup.kind === "namespace" };
 }
 
-function fetchesAccountPage(headers: Headers): boolean {
+function fetchesPage(headers: Headers): boolean {
   // Next normalizes its Flight headers in the proxy, but keeps Fetch Metadata
   // and the Accept header, including the one forwarded by fetch actions.
   return (
@@ -276,23 +278,28 @@ function fetchesAccountPage(headers: Headers): boolean {
   );
 }
 
-type InboxPreflight =
+type PagePreflight =
   { kind: InboxDocumentRestriction } | { kind: "redirect"; address: URL };
 
-async function preflightInbox(
+async function preflightPage(
   host: Host,
   request: NextRequest,
   address: string,
-  requested: string | null,
+  {
+    requested,
+    inbox,
+    completeNamespace,
+  }: { requested: string | null; inbox: boolean; completeNamespace: boolean },
   token: string,
   discover: () => ReturnType<typeof readProxyDiscovery>,
-): Promise<InboxPreflight | undefined> {
+): Promise<PagePreflight | undefined> {
   const { bases } = host;
   let context: HostContext;
   try {
-    const discovery = await discover();
-    const surfaces = releasedSurfaces(discovery);
-    if (!isReleased("inbox", surfaces)) return;
+    const discovery = inbox ? await discover() : undefined;
+    const surfaces = discovery && releasedSurfaces(discovery);
+    if (!completeNamespace && (!surfaces || !isReleased("inbox", surfaces)))
+      return;
     const proxy = {
       headers: request.headers,
       device: request.cookies.get(deviceCookie)?.value,
@@ -311,9 +318,25 @@ async function preflightInbox(
           ),
         read: (namespace) =>
           readProxyWithSession(getNamespace, { namespace }, proxy, token),
-        surfaces: () => Promise.resolve(surfaces),
+        surfaces: async () => surfaces ?? releasedSurfaces(await discover()),
       },
     );
+    if (completeNamespace) {
+      const target = new URL(address, bases.web);
+      if (result.kind === "move")
+        return {
+          kind: "redirect",
+          address: new URL(
+            withPageQuery(bases.web, result.address, target.searchParams),
+          ),
+        };
+      if (result.kind === "unknown") return { kind: "scope-denied" };
+      if (requested === null) {
+        target.searchParams.set("namespace", result.namespace.slug);
+        return { kind: "redirect", address: target };
+      }
+    }
+    if (!discovery || !surfaces || !isReleased("inbox", surfaces)) return;
     if (result.kind === "unknown" && result.coreDenied)
       return { kind: "scope-denied" };
     if (result.kind !== "current") return;
@@ -331,7 +354,12 @@ async function preflightInbox(
     if (error.kind === "problem" && error.status === 401)
       return { kind: "redirect", address: signInAddress(bases, address) };
     if (isInboxScopeDenial(error)) return { kind: "scope-denied" };
-    if (error.kind !== "problem" || error.status >= 500 || error.status === 429)
+    if (
+      completeNamespace ||
+      error.kind !== "problem" ||
+      error.status >= 500 ||
+      error.status === 429
+    )
       return { kind: "unavailable" };
     return;
   }
@@ -397,14 +425,19 @@ export function createProxy(
       ),
     );
     const namespace = namespaceCandidate(path, query, pages);
-    const search = query.toString();
-    const address = `${prefix}${path}${search ? `?${search}` : ""}`;
-
     const documentPath = path.replace(/\/$/, "");
+    const matchedRoute = matchRoute(documentPath, pages);
+    const completeNamespace = takesNamespaceQuery(matchedRoute, pages)
+      ? namespace === null || namespaceId.safeParse(namespace).success
+      : matchedRoute !== null &&
+        pages[matchedRoute.id]?.frame === "shell" &&
+        namespaceId.safeParse(matchedRoute.params.namespace).success;
+    const search = query.toString();
+    // A reverse proxy can strip the public base before forwarding the page.
+    const addressPrefix = completeNamespace ? configuredPrefix : prefix;
+    const address = `${addressPrefix}${path}${search ? `?${search}` : ""}`;
     const mountedRoute =
-      prefix === configuredPrefix
-        ? matchRoute(documentPath, pages)?.id
-        : undefined;
+      prefix === configuredPrefix ? matchedRoute?.id : undefined;
     // Set before any API read and over a caller's own value, so pages and reads agree.
     const offered = offeredLocales(host.locales, getConfig().localeFixture);
     const langHint =
@@ -460,7 +493,7 @@ export function createProxy(
       !staticPaths.has(documentPath) &&
       !request.headers.has("rsc") &&
       !request.headers.has("next-action") &&
-      !(accountRoute && fetchesAccountPage(request.headers));
+      !(accountRoute && fetchesPage(request.headers));
 
     const nonce = isDocument ? randomBytes(16).toString("base64") : undefined;
     const { session, verified, changes, ended, accountDeleted } =
@@ -521,20 +554,25 @@ export function createProxy(
         );
       }
     }
+    const inbox = mountedRoute === "inbox";
+    // Next keeps the action's original URL when it follows a redirect for Flight data.
+    const needsDocument =
+      isPageRequest &&
+      verified &&
+      completeNamespace &&
+      fetchesPage(request.headers);
     const preflight =
-      (request.method === "GET" || request.method === "HEAD") &&
-      !request.headers.has("next-action") &&
-      mountedRoute === "inbox"
+      !needsDocument && isPageRequest && (inbox || completeNamespace)
         ? verified
-          ? await preflightInbox(
+          ? await preflightPage(
               host,
               request,
               address,
-              namespace,
+              { requested: namespace, inbox, completeNamespace },
               verified.accessToken,
               discover,
             )
-          : verified === null
+          : inbox && verified === null
             ? {
                 kind: "redirect" as const,
                 address: accountDeleted
@@ -606,8 +644,9 @@ export function createProxy(
       headers.set(cspHeader, policy);
     }
 
-    const response =
-      preflight?.kind === "redirect"
+    const response = needsDocument
+      ? new NextResponse(null, { status: 204 })
+      : preflight?.kind === "redirect"
         ? NextResponse.redirect(preflight.address)
         : malformed
           ? isPageRequest
@@ -632,7 +671,7 @@ export function createProxy(
         response.cookies.set(change);
       }
     }
-    if (preflight || changes)
+    if (needsDocument || preflight || changes)
       response.headers.set("Cache-Control", "private, no-store");
     response.headers.delete(inboxDocumentHeader);
     response.headers.delete(cspHeader);

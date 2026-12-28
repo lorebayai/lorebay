@@ -28,6 +28,7 @@ use super::pagination::{
     Page, PageOptions, PageSizeError, cursor_binding, decode_keyset, encode_keyset,
 };
 use super::people::{people_names, people_with_former, person_by_id, person_by_username};
+use super::person_request_apply::StepUpWait;
 use super::record_deletion::{DeletedRecord, RecordDeletion};
 use super::request_decide::{end_offers, live_database_now, replay_end_offers};
 use super::request_reads::{conceals_request_details, waiting_notice};
@@ -118,6 +119,9 @@ pub enum TaskError {
     InvalidCursor,
     #[error(transparent)]
     InvalidPageSize(#[from] PageSizeError),
+    /// The person's own verdict over a channel that isn't their browser; nothing was recorded.
+    #[error("{}", self.message().english())]
+    NeedsClick(StepUpWait),
     #[error(transparent)]
     NoChanges(#[from] TaskChangeError),
     NotAbandoned(Message),
@@ -803,6 +807,7 @@ impl TaskError {
             Self::Goal(super::GoalError::Validation { .. }) => "validation.failed",
             Self::Goal(_) => "server.internal",
             Self::GoalNotInForce(_) => "task.goal_not_in_force",
+            Self::NeedsClick(_) => "caller.browser_only",
             Self::NoChanges(_) => "request.invalid_body",
             Self::NotFound => "task.not_found",
             Self::OtherSponsor(_) => "task.other_sponsor",
@@ -854,6 +859,7 @@ impl TaskError {
             Self::Filter(error) => error.message(),
             Self::InvalidCursor => message!(messages, "request-invalid-query-invalid-cursor"),
             Self::InvalidPageSize(error) => error.message(),
+            Self::NeedsClick(wait) => wait.detail.clone(),
             Self::NoChanges(error) => error.message(),
             Self::NotFound => message!(messages, "task-not-found"),
             Self::Passage(error) => error.message(),
@@ -2179,7 +2185,14 @@ pub(in crate::domain) async fn create_goal_planned_tasks(
     // Reserve tokens before take_numbers locks space to keep short_link -> space lock order.
     let mut tokens = Vec::with_capacity(planned.len());
     for _ in 0..planned.len() {
-        tokens.push(reserve_link_token(write.transaction(), LinkKind::Task).await?);
+        tokens.push(
+            reserve_link_token(
+                write.transaction(),
+                LinkKind::Task,
+                write.state().settings().core.short_link_tries,
+            )
+            .await?,
+        );
     }
     let first = SpaceRepository::builder()
         .connection(write.transaction())
@@ -2248,14 +2261,16 @@ async fn create_new_task(
     let reader = (write.state(), caller);
     let links = (&content.blockers[..], &content.knowledge[..]);
     let (blockers, entries) = checked_links(reader, write.transaction(), space_id, links).await?;
-    let link_token = reserve_link_token(write.transaction(), LinkKind::Task).await?;
+    let core = &write.state().settings().core;
+    let link_token =
+        reserve_link_token(write.transaction(), LinkKind::Task, core.short_link_tries).await?;
     let number = take_task_number(write.transaction(), space_id).await?;
     let mut sanitizer = TextSanitizer::new();
     let (title, brief) = clean_text(
         (content.title, content.brief),
         number,
         &mut sanitizer,
-        &write.state().settings().core.texts,
+        &core.texts,
     )?;
     let now = write.now_millis()?;
     let mut model = creation.model(

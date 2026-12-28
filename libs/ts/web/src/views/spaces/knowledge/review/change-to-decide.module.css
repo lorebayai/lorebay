@@ -29,8 +29,18 @@
   font: var(--type-body-lg);
 }
 
-.ruleText.ruleText :is([data-variant="compact"], [data-variant="reading"]) {
+.ruleText.ruleText
+  :is(
+    [data-variant="compact"],
+    [data-variant="reading"],
+    [data-variant="review"]
+  ) {
   font: var(--type-body-lg);
+}
+
+/* A review's text takes the reading line height with the reading size. */
+.ruleText.ruleText [data-variant="review"] {
+  --prose-line: var(--markdown-view-line-height);
 }
 
 /* Struck and underlined text says which side is which without a key. */

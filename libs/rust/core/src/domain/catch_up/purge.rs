@@ -22,8 +22,6 @@ use crate::entity::{
 use super::grouping::{CardKey, card_key, lock_anchors, pair, remove_empty_cards};
 use super::mapping::anchor;
 
-const STEP_ROWS: u64 = 250;
-
 #[derive(Clone, Copy)]
 enum Table {
     Changes,
@@ -319,7 +317,7 @@ async fn remove_marks<E: EntityTrait>(
 ) -> Result<Option<String>, StorageError> {
     let rows = marks
         .ranged(request.from, request.to)?
-        .limit(STEP_ROWS)
+        .limit(request.step_rows)
         .into_tuple::<MarkKey>()
         .all(tx)
         .await
@@ -379,7 +377,7 @@ async fn remove_changes(
     request: &PurgeRequest<'_>,
 ) -> Result<Option<String>, StorageError> {
     let rows = changes_in_range(request.scope, request.from, request.to)?
-        .limit(STEP_ROWS)
+        .limit(request.step_rows)
         .all(tx)
         .await
         .map_err(anyhow::Error::from)?;

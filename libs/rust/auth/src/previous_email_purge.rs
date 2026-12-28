@@ -25,7 +25,6 @@ pub fn account_purge_functions(events: EventLog) -> Vec<Arc<dyn PurgeFunction>> 
 const PREVIOUS_EMAIL: &str = "auth.previous_email";
 // A distinct part makes older readers reject new account deletions transactionally.
 const DELETION_START: &str = "auth.account_deletion";
-const MAX_PURGE_ROWS: u64 = 1_000;
 
 pub(crate) fn erasure_parts(account: Uuid, change: Uuid) -> ErasureParts {
     ErasureParts::from([(DELETION_START.into(), json!((account, change)))])
@@ -81,11 +80,11 @@ impl PurgeFunction for AccountReplay {
                 .connection(tx)
                 .build();
             let page = rows
-                .account_page(request.scope.id, after, MAX_PURGE_ROWS)
+                .account_page(request.scope.id, after, request.row_ceiling())
                 .await
                 .map_err(database_error)?;
             let last_key = page.last().map(|row| row.event_id.to_string());
-            let done = (page.len() as u64) < MAX_PURGE_ROWS;
+            let done = (page.len() as u64) < request.row_ceiling();
             rows.delete_ids(page.into_iter().map(|row| row.event_id))
                 .await
                 .map_err(database_error)?;

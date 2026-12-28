@@ -1339,3 +1339,9 @@ mod keywords;
     reason = "integration assertions require successful public outcomes"
 )]
 mod join_offers;
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "integration assertions require successful public outcomes"
+)]
+mod not_me_click_only;

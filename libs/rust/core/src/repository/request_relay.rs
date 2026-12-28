@@ -55,6 +55,23 @@ impl<C: ConnectionTrait> RequestRelayRepository<'_, C> {
             .await
     }
 
+    pub async fn voided_by_person(
+        &self,
+        (tenant, request): (Uuid, Uuid),
+        person: Uuid,
+    ) -> Result<bool, DbErr> {
+        let row = Entity::find()
+            .select_only()
+            .column(Column::Id)
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::RequestId.eq(request))
+            .filter(Column::VoidedBy.eq(person))
+            .into_tuple::<Uuid>()
+            .one(self.connection)
+            .await?;
+        Ok(row.is_some())
+    }
+
     pub async fn locked(&self, request: Uuid, id: Uuid) -> Result<Option<Model>, DbErr> {
         let mut query = Entity::find_by_id(id).filter(Column::RequestId.eq(request));
         if self.connection.get_database_backend() == DbBackend::Postgres {

@@ -20,7 +20,6 @@ use crate::repository::{ExportRepository, contents_match};
 use crate::{LibraryState, Write, WriteOperation};
 
 pub const REVOKE_EXPORTS_LEASE: LeaseKey = LeaseKey::new(19);
-const BATCH: u64 = 100;
 
 /// Revokes affected exports and accounts for tombstones passed during their build.
 pub struct RevokeExportsJob;
@@ -125,7 +124,13 @@ async fn revoke_batch(write: &mut Write<'_>, tombstone: &StoredTombstone) -> Res
             ScopeKind::Space | ScopeKind::Record | ScopeKind::File | ScopeKind::Version
         )
     {
-        let rows = repo.matching_exports(tenant, tombstone, BATCH).await?;
+        let rows = repo
+            .matching_exports(
+                tenant,
+                tombstone,
+                write.state().settings().core.export_batch,
+            )
+            .await?;
         if !rows.is_empty() {
             revoke(write, tenant, &rows, tombstone, now).await?;
             return Ok(true);

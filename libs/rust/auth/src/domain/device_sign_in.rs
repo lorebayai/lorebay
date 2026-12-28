@@ -235,6 +235,7 @@ pub(crate) async fn request_device_code(
             fresh_challenge: Set(None),
             ..Default::default()
         },
+        state.settings.device_code_tries,
     )
     .await?;
     database.commit_write(transaction).await?;
@@ -244,8 +245,9 @@ pub(crate) async fn request_device_code(
 pub(super) async fn mint_device_codes(
     transaction: &DatabaseTransaction,
     row: ActiveModel,
+    tries: usize,
 ) -> Result<DeviceCodes, DeviceError> {
-    for _ in 0..CODE_ALLOCATION_ATTEMPTS {
+    for _ in 0..tries {
         let codes = DeviceCodes::builder()
             .device_code(new_refresh_token()?)
             .user_code(new_user_code()?)
@@ -672,7 +674,6 @@ pub(crate) async fn delete_approved_device_requests(
 }
 
 pub(super) const CLI_DEVICE_NAME: &str = "Command line on an unnamed computer";
-const CODE_ALLOCATION_ATTEMPTS: usize = 5;
 const DEVICE_NAME_MAX_CHARS: usize = 100;
 const MILLIS_PER_SECOND: i64 = 1000;
 const SLOW_DOWN_SECONDS: i64 = 5;

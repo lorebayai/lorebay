@@ -892,13 +892,13 @@ pub(super) async fn ensure_path_available(
 }
 
 pub(super) async fn insert_entry(
-    transaction: &DatabaseTransaction,
+    (transaction, tries): (&DatabaseTransaction, usize),
     (tenant_id, space_id): (Uuid, &str),
     path: &str,
     (display_name, derived_display_name): (Option<String>, Option<String>),
     latest_version: Option<i64>,
 ) -> Result<entry::Model, KnowledgeError> {
-    let link_token = reserve_link_token(transaction, LinkKind::Knowledge).await?;
+    let link_token = reserve_link_token(transaction, LinkKind::Knowledge, tries).await?;
     let number = SpaceRepository::builder()
         .connection(transaction)
         .build()
@@ -1099,7 +1099,10 @@ async fn create_direct_entry(
         Some(&input.content),
     );
     let entry = insert_entry(
-        write.transaction(),
+        (
+            write.transaction(),
+            write.state().settings().core.short_link_tries,
+        ),
         (require_stored_id(&caller.tenant_id)?, space_id),
         &input.path,
         (input.display_name, derived),
