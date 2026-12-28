@@ -77,6 +77,7 @@ fn goal() -> TableCreateStatement {
         .col(json_binary_null(ConfirmationChecks))
         .col(big_integer_null(ConfirmationVersion))
         .col(boolean(ConfirmationIndependent).default(false))
+        .col(uuid_null(ConfirmationSupersededRequestId))
         .col(text_null(NotYetReason))
         .col(timestamp_with_time_zone_null(NotYetAt))
         .col(uuid_null(NotYetBy))

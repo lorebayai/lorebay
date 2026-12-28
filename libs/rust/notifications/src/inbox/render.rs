@@ -18,8 +18,8 @@ use crate::email::action_url;
 use crate::repository::notification::StoredUpdate;
 use crate::types::{SPACES_ARCHIVED, open_label, task_activity};
 use crate::{
-    Channel, CommentNoticeFacts, DecisionFacts, Fields, NotificationsState, RenderContext,
-    RenderedText, UpdateKind, with_moment_facts,
+    Channel, CommentNoticeFacts, DecisionFacts, Fields, GoalNoticeFacts, NotificationsState,
+    RenderContext, RenderedText, UpdateKind, with_moment_facts,
 };
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -176,6 +176,7 @@ pub(crate) struct RenderCandidate<'a> {
     pub(crate) current: BTreeMap<Uuid, MessageValue>,
     pub(crate) decision: Option<Box<DecisionFacts>>,
     pub(crate) fields: &'a Fields,
+    pub(crate) goal: Option<Box<GoalNoticeFacts>>,
     pub(crate) kept: &'a HashMap<Uuid, BTreeMap<Uuid, MessageValue>>,
     pub(crate) proposal: Option<ProposalFacts>,
     pub(crate) update: &'a StoredUpdate,
@@ -249,6 +250,7 @@ pub(crate) fn render_text(
         names,
         comment: candidate.comment,
         decision: candidate.decision,
+        goal: candidate.goal,
         proposal: candidate.proposal,
         agent_person: candidate.agent_person,
         ..base.clone()
@@ -285,7 +287,14 @@ pub(crate) fn build_list_item(
         record_id: item.record_id.clone(),
         record_key: record_key(item.fields),
         record_title: item.record_title.clone(),
-        short_link: None,
+        short_link: (*item.kind == UpdateKind::Goal)
+            .then(|| {
+                item.context
+                    .goal
+                    .as_ref()
+                    .and_then(|goal| goal.short_link.clone())
+            })
+            .flatten(),
         space: actor_info.space,
         task_activity: activity.as_ref().map(|note| worded(note, locale)),
         text: body(item.rendered, locale),
@@ -313,7 +322,7 @@ pub(crate) fn build_update_detail(
             })
         })
     } else {
-        (*item.kind == UpdateKind::Security)
+        matches!(*item.kind, UpdateKind::Security | UpdateKind::Goal)
             .then_some(item.rendered.action.as_ref())
             .flatten()
             .and_then(|a| a.link.as_ref())
@@ -337,7 +346,14 @@ pub(crate) fn build_update_detail(
         record_id: item.record_id.clone(),
         record_key: record_key(item.fields),
         records,
-        short_link: None,
+        short_link: (*item.kind == UpdateKind::Goal)
+            .then(|| {
+                item.context
+                    .goal
+                    .as_ref()
+                    .and_then(|goal| goal.short_link.clone())
+            })
+            .flatten(),
         space: actor_info.space,
         text: body(item.rendered, locale),
     }

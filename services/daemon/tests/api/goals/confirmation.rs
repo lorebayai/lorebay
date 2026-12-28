@@ -1,5 +1,12 @@
+use lorebay_testkit::MailStub;
+use reqwest::header::HeaderMap;
+
 use super::*;
+use crate::helpers::server::{TestIssuer, link_org};
 use crate::helpers::{DEVICE_A, create_password_session_for, create_password_session_ok};
+use crate::requests::inbox::{
+    email_cfg, get_inbox, mail_contains, wait_for_inbox_update, wait_for_mail, without_bdi,
+};
 use crate::requests::person_requests::helpers::body;
 use crate::requests::person_requests::{create_session_with_link, link_token, web_post_with};
 
@@ -509,6 +516,348 @@ async fn goal_step_up_replays_after_confirmation() {
         "not_found.generic",
     )
     .await;
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn old_request_not_yet_stays_hidden_after_goal_wait_loses_pass_without_second_not_yet() {
+    let (server, person, agent) = setup().await;
+    let (findings, pass) = claim_pass(&server, &person, &agent).await;
+    let path = format!("{GOALS}/G-1");
+    let web = create_password_session_ok(&server, DEVICE_A).await;
+    answer_goal_not_yet(&server, &web, "First review").await;
+    let directory = server.stop().await;
+    let server = Server::restart_configured(directory, |config| {
+        config["release"]["achievement_requests"] = json!(false);
+    })
+    .await;
+    body(
+        request(&server, &person, Method::POST, &findings, pass).await,
+        StatusCode::CREATED,
+    )
+    .await;
+    let fail = json!({"verdict":"fail","wording_version":1,"note":"Review failed"});
+    body(
+        request(&server, &person, Method::POST, &findings, fail).await,
+        StatusCode::CREATED,
+    )
+    .await;
+    let goal = list_page(&server, &person, &path, &[]).await;
+    assert!(goal["confirmation"].is_null(), "{goal}");
+    server.stop().await;
+}
+
+async fn setup_hosted_goal_owner(
+    released_requests: bool,
+) -> (Server, TestIssuer, MailStub, Value, String, Value, Value) {
+    let (issuer, stub) = (
+        TestIssuer::start().await.unwrap(),
+        MailStub::start().await.unwrap(),
+    );
+    let (stub_url, iss) = (stub.base_url().unwrap(), issuer.settings());
+    let users = [(TEST_USERNAME, TEST_PASSWORD), ("bob", TEST_PASSWORD)];
+    let server = Server::configured_with_users(&users, |c| {
+        email_cfg(c, &iss, &stub_url, Some("2s"));
+        c["release"]["achievement_requests"] = json!(released_requests);
+    })
+    .await;
+    let alice = login(&server, TEST_USERNAME).await;
+    let bob = login(&server, "bob").await;
+    let jwt = issuer
+        .sign(&json!({"sub":"sam-ready-sub","email":"sam@example.com","email_verified":true}))
+        .unwrap();
+    let prof = server.hosted_profile(&jwt).await.unwrap();
+    let id = prof["id"].as_str().unwrap();
+    link_org(&server, id, "sam", "owner").await.unwrap();
+    let sam = json!({"access_token": jwt, "hosted": true});
+    let space = create_space(&server, &alice, "Annual plans").await;
+    let slug = space["slug"].as_str().unwrap().to_owned();
+    let members_path = format!("/v1/namespaces/team/spaces/{slug}/members");
+    for person in ["sam", "bob"] {
+        body(
+            request(
+                &server,
+                &alice,
+                Method::POST,
+                &members_path,
+                json!({"person": person, "role": "contributor"}),
+            )
+            .await,
+            StatusCode::CREATED,
+        )
+        .await;
+    }
+    let quill = authorize_for(&server, &alice, "Quill").await;
+    let scout = authorize_for(&server, &bob, "Scout").await;
+    (server, issuer, stub, sam, slug, quill, scout)
+}
+
+async fn post_as(server: &Server, caller: &Value, path: &str, body_json: Value) -> Response {
+    let token = caller["access_token"].as_str().unwrap();
+    if caller.get("hosted").is_some() {
+        server
+            .internal(Method::POST, path, "127.0.0.1")
+            .bearer_auth(token)
+            .json(&body_json)
+            .send()
+            .await
+            .unwrap()
+    } else {
+        request(server, caller, Method::POST, path, body_json).await
+    }
+}
+
+async fn create_goal_with_checks(
+    server: &Server,
+    owner: &Value,
+    slug: &str,
+    checks: usize,
+) -> Value {
+    let list: Vec<_> = (1..=checks)
+        .map(|n| json!({"wording": format!("Check {n} is verified")}))
+        .collect();
+    let path = format!("/v1/namespaces/team/spaces/{slug}/goals");
+    let body_json = json!({
+        "title": "Launch plan",
+        "outcome": "The team can use the release",
+        "checks": list,
+        "due": "2099-12-31",
+    });
+    body(
+        post_as(server, owner, &path, body_json).await,
+        StatusCode::CREATED,
+    )
+    .await
+}
+
+async fn record_pass(server: &Server, caller: &Value, slug: &str, check: &str) {
+    let path = format!("/v1/namespaces/team/spaces/{slug}/goals/G-1/checks/{check}/findings");
+    let pass =
+        json!({"verdict":"pass","wording_version":1,"evidence":"https://ci.example.com/runs/1"});
+    body(
+        post_as(server, caller, &path, pass).await,
+        StatusCode::CREATED,
+    )
+    .await;
+}
+
+async fn goal_ready_arrivals(server: &Server, agent: &Value, goal_id: &str) -> Vec<Value> {
+    let read = call(server, agent, "get_goal", json!({"goal_id": goal_id})).await;
+    read["arrived"]["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|item| item["kind"] == "goal_ready")
+        .cloned()
+        .collect()
+}
+
+async fn assert_ready_inbox_and_digest(
+    server: &Server,
+    stub: &MailStub,
+    before: usize,
+    (bearer, short_link, expected): (&str, &str, &str),
+) {
+    let page = wait_for_inbox_update(server, bearer, "/v1/namespaces/team/inbox", |item| {
+        item["text"] == expected
+    })
+    .await
+    .unwrap();
+    let item = page["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["text"] == expected)
+        .unwrap();
+    assert_eq!(item["kind"], "goal");
+    assert_eq!(item["short_link"], short_link);
+    let detail = get_inbox(
+        server,
+        bearer,
+        &format!("/v1/namespaces/team/inbox/{}", item["id"].as_str().unwrap()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(detail["action"]["url"], short_link);
+    assert_eq!(detail["records"][0]["key"], "G-1");
+    assert_eq!(detail["records"][0]["kind"], "goal");
+    assert_eq!(detail["records"][0]["title"], "Launch plan");
+    assert_eq!(detail["records"][0]["short_link"], short_link);
+    let mail_has = |m: &lorebay_testkit::RecordedMail, needle: &str| {
+        m.text.as_deref().is_some_and(|t| t.contains(needle))
+            && m.html
+                .as_deref()
+                .is_some_and(|h| without_bdi(h).replace("&#39;", "'").contains(needle))
+    };
+    let digest = wait_for_mail(stub, before, "act.example.com", "sam@example.com", |m| {
+        mail_has(m, expected)
+    })
+    .await
+    .unwrap();
+    assert!(mail_contains(&digest, short_link));
+    let non_digest: Vec<_> = stub
+        .messages()
+        .into_iter()
+        .skip(before)
+        .filter(|m| m.to.as_deref() == Some("sam@example.com") && !mail_has(m, "What's new"))
+        .collect();
+    assert!(non_digest.is_empty(), "{non_digest:?}");
+}
+
+#[tokio::test]
+async fn ready_update_and_sentence_once_on_independent_passes() {
+    let (server, _issuer, stub, sam, slug, quill, scout) = setup_hosted_goal_owner(false).await;
+    let goal = create_goal_with_checks(&server, &sam, &slug, 3).await;
+    let goal_id = goal["id"].as_str().unwrap();
+    let short_link = goal["short_link"].as_str().unwrap();
+    call(&server, &quill, "pursue_goal", json!({"goal_id": goal_id})).await;
+    call(&server, &scout, "join_goal", json!({"goal_id": goal_id})).await;
+    for check in ["C-1", "C-2"] {
+        record_pass(&server, &sam, &slug, check).await;
+    }
+    let before = stub.messages().len();
+    record_pass(&server, &scout, &slug, "C-3").await;
+    let expected = "G-1 Launch plan: All 3 checks pass · confirm it's achieved · Annual plans";
+    let bearer = sam["access_token"].as_str().unwrap();
+    assert_ready_inbox_and_digest(&server, &stub, before, (bearer, short_link, expected)).await;
+    let notices = goal_ready_arrivals(&server, &quill, goal_id).await;
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    assert_eq!(
+        notices[0]["words"],
+        format!(
+            "All 3 checks of G-1 pass independently. sam confirms it's achieved, or answers Not yet, at {short_link}."
+        )
+    );
+    record_pass(&server, &sam, &slug, "C-1").await;
+    let page_after = get_inbox(&server, bearer, "/v1/namespaces/team/inbox")
+        .await
+        .unwrap();
+    let updates: Vec<_> = page_after["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|i| i["text"] == expected)
+        .collect();
+    assert_eq!(updates.len(), 1, "{updates:?}");
+    assert!(
+        goal_ready_arrivals(&server, &quill, goal_id)
+            .await
+            .is_empty()
+    );
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn ready_update_flags_claimed_pass_without_sentence() {
+    let (server, _issuer, _stub, sam, slug, quill, _scout) = setup_hosted_goal_owner(false).await;
+    let goal = create_goal_with_checks(&server, &sam, &slug, 1).await;
+    let goal_id = goal["id"].as_str().unwrap();
+    call(&server, &quill, "pursue_goal", json!({"goal_id": goal_id})).await;
+    record_pass(&server, &quill, &slug, "C-1").await;
+    let expected =
+        "G-1 Launch plan: Quill says 1 check passes · review it to confirm · Annual plans";
+    let bearer = sam["access_token"].as_str().unwrap();
+    wait_for_inbox_update(&server, bearer, "/v1/namespaces/team/inbox", |item| {
+        item["text"] == expected
+    })
+    .await
+    .unwrap();
+    assert!(
+        goal_ready_arrivals(&server, &quill, goal_id)
+            .await
+            .is_empty()
+    );
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn not_yet_then_new_independent_pass_tells_again() {
+    let (server, _issuer, _stub, sam, slug, quill, scout) = setup_hosted_goal_owner(false).await;
+    let goal = create_goal_with_checks(&server, &sam, &slug, 1).await;
+    let goal_id = goal["id"].as_str().unwrap();
+    let short_link = goal["short_link"].as_str().unwrap();
+    call(&server, &quill, "pursue_goal", json!({"goal_id": goal_id})).await;
+    call(&server, &scout, "join_goal", json!({"goal_id": goal_id})).await;
+    record_pass(&server, &scout, &slug, "C-1").await;
+    let notices = goal_ready_arrivals(&server, &quill, goal_id).await;
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    assert_eq!(
+        notices[0]["words"],
+        format!(
+            "The check of G-1 passes independently. sam confirms it's achieved, or answers Not yet, at {short_link}."
+        )
+    );
+    let expected = "G-1 Launch plan: The check passes · confirm it's achieved · Annual plans";
+    let bearer = sam["access_token"].as_str().unwrap();
+    let first_page = wait_for_inbox_update(&server, bearer, "/v1/namespaces/team/inbox", |item| {
+        item["text"] == expected
+    })
+    .await
+    .unwrap();
+    let first_id = first_page["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["text"] == expected)
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let not_yet = format!("/v1/namespaces/team/spaces/{slug}/goals/G-1/not-yet");
+    let mut headers = HeaderMap::new();
+    headers.insert("Lorebay-Channel", "web".parse().unwrap());
+    let res = server
+        .internal(Method::POST, &not_yet, "127.0.0.1")
+        .bearer_auth(sam["access_token"].as_str().unwrap())
+        .headers(headers)
+        .json(&json!({"reason": "Need another check"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    record_pass(&server, &scout, &slug, "C-1").await;
+    let second_page = wait_for_inbox_update(&server, bearer, "/v1/namespaces/team/inbox", |item| {
+        item["text"] == expected && item["id"] != first_id
+    })
+    .await
+    .unwrap();
+    let count = second_page["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|i| i["text"] == expected)
+        .count();
+    assert_eq!(count, 2, "{second_page}");
+    let again = goal_ready_arrivals(&server, &quill, goal_id).await;
+    assert_eq!(again.len(), 1, "{again:?}");
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn released_gives_neither_update_nor_sentence() {
+    let (server, _issuer, _stub, sam, slug, quill, scout) = setup_hosted_goal_owner(true).await;
+    let goal = create_goal_with_checks(&server, &sam, &slug, 1).await;
+    let goal_id = goal["id"].as_str().unwrap();
+    call(&server, &quill, "pursue_goal", json!({"goal_id": goal_id})).await;
+    call(&server, &scout, "join_goal", json!({"goal_id": goal_id})).await;
+    record_pass(&server, &scout, &slug, "C-1").await;
+    let bearer = sam["access_token"].as_str().unwrap();
+    let page = get_inbox(&server, bearer, "/v1/namespaces/team/inbox")
+        .await
+        .unwrap();
+    assert!(
+        page["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|i| i["kind"] != "goal"),
+        "{page}"
+    );
+    assert!(
+        goal_ready_arrivals(&server, &quill, goal_id)
+            .await
+            .is_empty()
+    );
     server.stop().await;
 }
 

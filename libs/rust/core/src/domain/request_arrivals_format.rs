@@ -570,6 +570,13 @@ pub(super) fn format_goal_not_yet(
     format_goal_notice(row, lookups, "goal_not_yet")
 }
 
+pub(super) fn format_goal_ready(
+    row: &agent_arrival::Model,
+    lookups: &ArrivalLookups<'_>,
+) -> Option<ArrivalItem> {
+    format_goal_notice(row, lookups, "goal_ready")
+}
+
 pub(super) fn format_check_flipped(
     row: &agent_arrival::Model,
     lookups: &ArrivalLookups<'_>,
@@ -659,6 +666,12 @@ fn format_goal_notice(
         None => lookups.pursuits.get(&row.source_id?)?.goal_id,
     };
     let goal = lookups.goals.get(&goal_id)?;
+    if kind == "goal_ready"
+        && (goal.confirmation_state.as_deref() != Some("waiting")
+            || goal.confirmation_claimed != Some(0))
+    {
+        return None;
+    }
     let goal_key = format_key(KeyKind::Goal, goal.number);
     let task_key = task.map(|task| format_key(KeyKind::Task, task.number));
     let address = goal_web_address(lookups, goal.space_id, &goal_key);
@@ -668,34 +681,17 @@ fn format_goal_notice(
             "goal_achieved" => "A goal was achieved",
             "goal_changed" => "A goal changed",
             "goal_not_yet" => "A goal isn't achieved yet",
+            "goal_ready" => "A goal is ready to confirm",
             _ => "A goal was dropped",
         };
         format!("{what} · open in Lorebay: {address}")
     } else {
-        let actor = person_name(lookups.names, row.actor_person_id);
-        match kind {
-            "goal_returned" => {
-                let with_task = task_key
-                    .as_deref()
-                    .map_or_else(String::new, |key| format!(" ({key})"));
-                format!(
-                    "{goal_key} returned to Proposed: agents wait until {actor} approves it.{with_task}"
-                )
-            }
-            "goal_achieved" => achieved_words(&goal_key, task_key.as_deref(), &actor),
-            "goal_changed" => {
-                let version = row.version.unwrap_or(goal.terms_version);
-                changed_words(&goal_key, task_key.as_deref(), &actor, version)
-            }
-            "goal_not_yet" => {
-                let reason = match row.request_id {
-                    Some(id) => lookups.requests.get(&id)?.resolution_text.as_deref()?,
-                    None => row.not_yet_reason.as_deref()?,
-                };
-                not_yet_words(&goal_key, reason, &actor)
-            }
-            _ => dropped_words(goal, &goal_key, task_key.as_deref(), &actor),
-        }
+        private_goal_notice_words(
+            row,
+            lookups,
+            kind,
+            (goal, &goal_key, task_key.as_deref(), &address),
+        )?
     };
     let task_id = task.map(|task| encode_task_id(task.random_id));
     Some(goal_item(
@@ -704,6 +700,43 @@ fn format_goal_notice(
         (kind, task_id),
         (goal_key, address, words),
     ))
+}
+
+fn private_goal_notice_words(
+    row: &agent_arrival::Model,
+    lookups: &ArrivalLookups<'_>,
+    kind: &'static str,
+    (goal, goal_key, task_key, address): (&space_goal::Model, &str, Option<&str>, &str),
+) -> Option<String> {
+    let actor = person_name(lookups.names, row.actor_person_id);
+    let words = match kind {
+        "goal_returned" => {
+            let with_task = task_key.map_or_else(String::new, |key| format!(" ({key})"));
+            format!(
+                "{goal_key} returned to Proposed: agents wait until {actor} approves it.{with_task}"
+            )
+        }
+        "goal_achieved" => achieved_words(goal_key, task_key, &actor),
+        "goal_changed" => {
+            let version = row.version.unwrap_or(goal.terms_version);
+            changed_words(goal_key, task_key, &actor, version)
+        }
+        "goal_not_yet" => {
+            let reason = match row.request_id {
+                Some(id) => lookups.requests.get(&id)?.resolution_text.as_deref()?,
+                None => row.not_yet_reason.as_deref()?,
+            };
+            not_yet_words(goal_key, reason, &actor)
+        }
+        "goal_ready" => {
+            let owner = person_name(lookups.names, Some(goal.owner_person_id));
+            let link = short_link(lookups.settings, LinkKind::Goal, &goal.link_token)
+                .unwrap_or_else(|| address.to_owned());
+            ready_words(goal_key, row.version.unwrap_or(1), &owner, &link)
+        }
+        _ => dropped_words(goal, goal_key, task_key, &actor),
+    };
+    Some(words)
 }
 
 fn changed_words(goal_key: &str, task_key: Option<&str>, actor: &str, version: i64) -> String {
@@ -725,6 +758,15 @@ fn not_yet_words(goal_key: &str, reason: &str, actor: &str) -> String {
     format!(
         "{actor} said not yet on {goal_key}: '{reason}'. Keep working on it and record a finding when it's ready."
     )
+}
+
+fn ready_words(goal_key: &str, count: i64, owner: &str, link: &str) -> String {
+    let lead = if count == 1 {
+        format!("The check of {goal_key} passes independently.")
+    } else {
+        format!("All {count} checks of {goal_key} pass independently.")
+    };
+    format!("{lead} {owner} confirms it's achieved, or answers Not yet, at {link}.")
 }
 
 fn dropped_words(
@@ -1109,4 +1151,204 @@ fn decided_clock(
     fallback: DateTimeWithTimeZone,
 ) -> String {
     english_clock(decided_at.unwrap_or(fallback).with_timezone(&Utc))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+
+    use chrono::{DateTime, FixedOffset};
+    use sea_orm::prelude::DateTimeWithTimeZone;
+    use uuid::Uuid;
+
+    use super::{ArrivalLookups, format_goal_ready};
+    use crate::domain::request_arrivals::ArrivalItem;
+    use crate::entity::{agent_arrival, space_goal, space_goal_pursuit};
+    use crate::{LibrarySettings, RequestAudience, ServerWordsInput};
+
+    fn test_time() -> DateTimeWithTimeZone {
+        DateTime::parse_from_rfc3339("2026-12-01T12:00:00Z")
+            .unwrap()
+            .with_timezone(&FixedOffset::east_opt(0).unwrap())
+    }
+
+    fn test_goal(
+        (tenant_id, space_id, owner_id): (Uuid, Uuid, Uuid),
+        confirmation_state: Option<&str>,
+        confirmation_claimed: Option<i32>,
+    ) -> space_goal::Model {
+        let now = test_time();
+        space_goal::Model {
+            id: Uuid::from_u128(10),
+            tenant_id,
+            space_id,
+            number: 1,
+            link_token: "3vb8yt6c".into(),
+            title: "Launch plan".into(),
+            state: "active".into(),
+            kind: "finite".into(),
+            owner_person_id: owner_id,
+            terms_version: 1,
+            revision: 1,
+            next_check_number: 2,
+            confirmation_state: confirmation_state.map(str::to_owned),
+            confirmation_head: Some("The check passes".into()),
+            confirmation_claimed,
+            confirmation_checks: None,
+            confirmation_version: Some(1),
+            confirmation_independent: true,
+            confirmation_superseded_request_id: None,
+            not_yet_reason: None,
+            not_yet_at: None,
+            not_yet_by: None,
+            health: None,
+            health_rules: None,
+            health_due_at: None,
+            finished_at: None,
+            finished_by_person_id: None,
+            drop_reason: None,
+            active_since: now,
+            passed_from_person_id: None,
+            passed_cause: None,
+            passed_at: None,
+            created_at: now,
+            updated_at: now,
+        }
+    }
+
+    fn test_pursuit(
+        (tenant_id, space_id, goal_id): (Uuid, Uuid, Uuid),
+        (agent_id, owner_id): (Uuid, Uuid),
+    ) -> space_goal_pursuit::Model {
+        let now = test_time();
+        space_goal_pursuit::Model {
+            id: Uuid::from_u128(20),
+            tenant_id,
+            space_id,
+            goal_id,
+            agent_id,
+            sponsor_person_id: owner_id,
+            started_at: now,
+            ended_at: None,
+            end_reason: None,
+            end_reason_code: None,
+            end_reason_values: None,
+            goal_mode: None,
+            goal_mode_bound_at: None,
+            created_at: now,
+            updated_at: now,
+        }
+    }
+
+    fn test_settings() -> LibrarySettings {
+        LibrarySettings::builder()
+            .public_url("https://lorebay.example.com")
+            .web_base("https://lorebay.example.com")
+            .mcp_path("/mcp")
+            .server_name("lorebay")
+            .server_version("0.1.0")
+            .authorization_server("https://lorebay.example.com")
+            .build()
+    }
+
+    fn test_arrival(
+        (tenant_id, space_id, owner_id, agent_id): (Uuid, Uuid, Uuid, Uuid),
+        pursuit_id: Uuid,
+    ) -> agent_arrival::Model {
+        agent_arrival::Model {
+            id: Uuid::from_u128(30),
+            tenant_id,
+            seq: 1,
+            space_id: Some(space_id),
+            agent_id: Some(agent_id),
+            person_id: None,
+            kind: "goal_ready".into(),
+            route: "agent".into(),
+            request_id: None,
+            task_id: None,
+            source_id: Some(pursuit_id),
+            actor_person_id: Some(owner_id),
+            not_yet_reason: None,
+            version: Some(1),
+            target_sign_in_id: None,
+            target_session_key: None,
+            acknowledged: false,
+            created_at: test_time(),
+        }
+    }
+
+    fn test_words(tenant_id: Uuid) -> ServerWordsInput {
+        ServerWordsInput::builder()
+            .host("https://lorebay.example.com")
+            .namespace("team")
+            .namespace_id(tenant_id.to_string())
+            .build()
+    }
+
+    fn format_ready_for_state(
+        confirmation_state: Option<&str>,
+        confirmation_claimed: Option<i32>,
+    ) -> Option<ArrivalItem> {
+        let ids = (
+            Uuid::from_u128(1),
+            Uuid::from_u128(2),
+            Uuid::from_u128(3),
+            Uuid::from_u128(4),
+        );
+        let (tenant_id, space_id, owner_id, agent_id) = ids;
+        let goal = test_goal(
+            (tenant_id, space_id, owner_id),
+            confirmation_state,
+            confirmation_claimed,
+        );
+        let pursuit = test_pursuit((tenant_id, space_id, goal.id), (agent_id, owner_id));
+        let row = test_arrival(ids, pursuit.id);
+        let (settings, words_input) = (test_settings(), test_words(tenant_id));
+        let space_slugs = HashMap::from([(space_id, "annual-plans".into())]);
+        let pursuits = HashMap::from([(pursuit.id, pursuit)]);
+        let goals = HashMap::from([(goal.id, goal)]);
+        let (names, tasks, plans, flips, requests) = Default::default();
+        let (assignments, proposals, duplicates, relays, verdicts) = Default::default();
+        let (headlines, agents, plan_agents) = Default::default();
+        let lookups = ArrivalLookups {
+            settings: &settings,
+            names: &names,
+            space_slugs: &space_slugs,
+            tasks: &tasks,
+            goals: &goals,
+            plans: &plans,
+            pursuits: &pursuits,
+            flips: &flips,
+            requests: &requests,
+            assignments: &assignments,
+            proposals: &proposals,
+            duplicates: &duplicates,
+            relays: &relays,
+            verdicts: &verdicts,
+            result_headlines: &headlines,
+            agents: &agents,
+            plan_agents: &plan_agents,
+            words_input: &words_input,
+            audience: RequestAudience::SharedChannel,
+        };
+        format_goal_ready(&row, &lookups)
+    }
+
+    #[test]
+    fn goal_ready_shared_channel_words_and_drops_stale_notices() {
+        let item = format_ready_for_state(Some("waiting"), Some(0))
+            .expect("waiting independent goal_ready");
+        assert_eq!(
+            item.words.as_deref(),
+            Some(
+                "A goal is ready to confirm · open in Lorebay: https://lorebay.example.com/team/annual-plans/goals/G-1"
+            )
+        );
+        for (state, claimed) in [(Some("not_yet"), Some(0)), (Some("waiting"), Some(1))] {
+            assert!(
+                format_ready_for_state(state, claimed).is_none(),
+                "stale goal_ready must drop in shared channel for ({state:?}, {claimed:?})"
+            );
+        }
+    }
 }
