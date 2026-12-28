@@ -16,7 +16,7 @@ import styles from "./bar-series.module.css";
 export interface BarSeriesPoint {
   id: string;
   label: string;
-  /** Finite, nonnegative amount for a single period. */
+  /** Finite amount for a single period; negative corrections show as text with no bar. */
   value: number;
   tick?: string;
   incomplete?: boolean;
@@ -292,6 +292,7 @@ export function BarSeries({
       >
         {points.map((point, index) => {
           const isLast = index === last;
+          const isZero = point.value <= 0;
           const value = formatValue(point.value);
           const printed =
             !word &&
@@ -308,10 +309,10 @@ export function BarSeries({
               detail={value}
               style={
                 {
-                  "--bar-height": percentage(point.value, top),
+                  "--bar-height": percentage(Math.max(0, point.value), top),
                 } as CSSProperties
               }
-              data-zero={point.value === 0 || undefined}
+              data-zero={isZero || undefined}
               data-unallocated={point.unallocated || undefined}
               data-soft={(variant === "latest" && !isLast) || undefined}
               data-incomplete={
@@ -321,7 +322,7 @@ export function BarSeries({
               <span
                 className={styles.bar}
                 data-figure-anchor=""
-                data-zero={point.value === 0 || undefined}
+                data-zero={isZero || undefined}
                 aria-hidden="true"
               />
               {printed && (

@@ -3,10 +3,14 @@ import { useState } from "react";
 import { fn } from "storybook/test";
 import { world } from "../../story-data/world";
 import {
+  storyAgentSpendCorrection,
   storyAgentSpendInput,
   storyAgentSpendKnownIntervalOnly,
   storyAgentSpendKnownIntervals,
+  storyAgentSpendNoDollars,
   storyAgentSpendPartialInterval,
+  storyAgentSpendStoppedTwoUnits,
+  storyAgentSpendTwoUnits,
   storyAgentSpendWorstCase,
 } from "./agent-spend.fixtures";
 import styles from "./agent-spend.module.css";
@@ -130,4 +134,58 @@ export const ScopedKnownIntervals: Story = {
 
 export const MenuDisabled: Story = {
   args: { size: "S", menu: { disabled: true } },
+};
+
+export const TwoUnitsSmall: Story = {
+  args: { size: "S", records: storyAgentSpendTwoUnits, showLastReported: true },
+};
+export const TwoUnitsMedium: Story = {
+  args: { size: "M", records: storyAgentSpendTwoUnits, showLastReported: true },
+};
+export const TwoUnitsPhone: Story = {
+  args: {
+    size: "phone",
+    records: storyAgentSpendTwoUnits,
+    showLastReported: true,
+  },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const NoDollarsSmall: Story = {
+  args: {
+    size: "S",
+    records: storyAgentSpendNoDollars,
+    showLastReported: true,
+  },
+};
+export const NoDollarsMedium: Story = {
+  args: {
+    size: "M",
+    records: storyAgentSpendNoDollars,
+    showLastReported: true,
+  },
+};
+export const NoDollarsPhone: Story = {
+  args: {
+    size: "phone",
+    records: storyAgentSpendNoDollars,
+    showLastReported: true,
+  },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const CorrectionBelowZero: Story = {
+  args: {
+    size: "M",
+    records: storyAgentSpendCorrection,
+    showLastReported: true,
+  },
+};
+
+export const StoppedTwoUnits: Story = {
+  args: {
+    size: "M",
+    records: storyAgentSpendStoppedTwoUnits,
+    showLastReported: true,
+  },
 };

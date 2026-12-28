@@ -122,3 +122,148 @@ export const storyAgentSpendPartialInterval =
   }));
 
 export const storyAgentSpendWorstCase = worstSpendSamples;
+
+const scoutRecord = records.find(({ id }) => id === "scout");
+const quillRecord = records.find(({ id }) => id === "quill");
+const tideRecord = records.find(({ id }) => id === "tide");
+
+export const storyAgentSpendTwoUnits: AgentSpendRecord[] = [
+  ...records,
+  ...(scoutRecord && "reportAgeMinutes" in scoutRecord
+    ? [
+        {
+          ...scoutRecord,
+          id: "scout:EUR",
+          agentId: "scout",
+          unit: "EUR",
+          asOf: "2026-11-21T11:48:00Z",
+          report: {
+            kind: "reported" as const,
+            amountPeriod: "cumulative" as const,
+            amount: 42.5,
+            unit: "EUR",
+            age: "12 min",
+            basis: "mixed" as const,
+            goal: world.goals[0]?.name,
+          },
+          todayAmount: 12,
+          dailyAmounts: amounts([5, 6, 4, 8, 7.5]),
+        },
+      ]
+    : []),
+  ...(quillRecord
+    ? [
+        {
+          id: "quill:EUR",
+          agentId: "quill",
+          unit: "EUR",
+          asOf: "2026-11-18T10:00:00Z",
+          spaceId: quillRecord.spaceId,
+          agent: quillRecord.agent,
+          agentHref: quillRecord.agentHref,
+          report: {
+            kind: "stopped" as const,
+            lastReported: "Nov 18",
+            age: "3 d",
+          },
+          lastReportedDayId: "2026-11-18",
+          dailyAmounts: amounts([2, 3, 1.5]),
+        },
+      ]
+    : []),
+];
+
+const euroAmounts = [14, 18.5, 11, -6.5, 22, 19, 15, 12, 20, 17, 16, 13, 18];
+
+export const storyAgentSpendNoDollars: AgentSpendRecord[] = [
+  ...(scoutRecord && "reportAgeMinutes" in scoutRecord
+    ? [
+        {
+          ...scoutRecord,
+          id: "scout:EUR",
+          agentId: "scout",
+          unit: "EUR",
+          asOf: "2026-11-21T11:48:00Z",
+          report: {
+            kind: "reported" as const,
+            amountPeriod: "cumulative" as const,
+            amount: 198,
+            unit: "EUR",
+            age: "12 min",
+            basis: "subscription_share" as const,
+            goal: world.goals[0]?.name,
+          },
+          todayAmount: 14.5,
+          dailyAmounts: amounts(euroAmounts),
+          knownIntervals: [
+            {
+              id: "scout-eur-nov-10-12",
+              amount: 9.5,
+              from: { dayId: "2026-11-10", label: "Tue 2:00 PM" },
+              to: { dayId: "2026-11-12", label: "Thu 9:00 AM" },
+            },
+          ],
+        },
+      ]
+    : []),
+  ...(quillRecord && "reportAgeMinutes" in quillRecord
+    ? [
+        {
+          ...quillRecord,
+          id: "quill:credits",
+          agentId: "quill",
+          unit: "credits",
+          asOf: "2026-11-21T10:30:00Z",
+          report: {
+            kind: "reported" as const,
+            amountPeriod: "cumulative" as const,
+            amount: 120,
+            unit: "credits",
+            age: "1 h",
+            basis: "estimated" as const,
+          },
+          todayAmount: 8,
+          dailyAmounts: amounts([10, 12, 9, 11]),
+        },
+      ]
+    : []),
+];
+
+export const storyAgentSpendCorrection: AgentSpendRecord[] = records.map(
+  (record): AgentSpendRecord =>
+    record.id === "scout" && "reportAgeMinutes" in record
+      ? {
+          ...record,
+          dailyAmounts: amounts([...scout.slice(0, 10), -12.5, 18, 15]),
+        }
+      : record,
+);
+
+export const storyAgentSpendStoppedTwoUnits: AgentSpendRecord[] = tideRecord
+  ? [
+      {
+        id: "tide:usd",
+        agentId: "tide",
+        unit: "usd",
+        asOf: "2026-11-12T09:00:00Z",
+        spaceId: tideRecord.spaceId,
+        agent: tideRecord.agent,
+        agentHref: tideRecord.agentHref,
+        report: { kind: "stopped", lastReported: "Nov 12", age: "9 d" },
+        lastReportedDayId: "2026-11-12",
+        dailyAmounts: amounts([4, 5, 3, 6]),
+      },
+      {
+        id: "tide:EUR",
+        agentId: "tide",
+        unit: "EUR",
+        asOf: "2026-11-17T14:00:00Z",
+        spaceId: tideRecord.spaceId,
+        agent: tideRecord.agent,
+        agentHref: tideRecord.agentHref,
+        report: { kind: "stopped", lastReported: "Nov 17", age: "4 d" },
+        lastReportedDayId: "2026-11-17",
+        dailyAmounts: amounts([2, 3, 4]),
+      },
+    ]
+  : [];

@@ -2,7 +2,7 @@
 
 import { useTranslations } from "#translator";
 import { ChevronRight, Coins } from "lucide-react";
-import { useState } from "react";
+import { useState, type MouseEvent } from "react";
 import type { Translate } from "../../../../messages";
 import { useFormats, type Formats } from "../../../format";
 import { Icon } from "../../../icon";
@@ -21,6 +21,7 @@ import { Button } from "../../../primitives/button";
 import { MeterGauge } from "../../../primitives/meter";
 import {
   SpendFigure,
+  formatSpendAmount,
   type SpendFigureAgent,
   type SpendReport,
 } from "../../agents/spend-figure";
@@ -36,7 +37,7 @@ export interface AgentSpendDay {
 export interface AgentSpendInterval {
   /** Stable within its spend record. */
   id: string;
-  /** Vendor-reported USD that cannot be allocated to a single day. */
+  /** Vendor-reported amount in the record's unit that cannot be allocated to a single day. */
   amount: number;
   /** Endpoints already resolved to the reader's time zone, such as Mon 4:00 PM. */
   from: { dayId: AgentSpendDay["id"]; label: string };
@@ -48,14 +49,20 @@ type ReportedSpend = Extract<SpendReport, { kind: "reported" }>;
 
 export type AgentSpendRecord = {
   id: string;
+  /** Stable agent ID when one agent has series in more than one unit. */
+  agentId?: string;
+  /** Unit label on every series, including stopped ones; omitted or USD means US dollars. */
+  unit?: string;
+  /** Exact ISO timestamp of the latest report for ordering and tie-breaking. */
+  asOf?: string;
   spaceId: string;
   agent: SpendFigureAgent;
   agentHref?: string;
-  /** Vendor-reported USD by day ID, excluding today's report. */
+  /** Vendor-reported amounts in the record's unit by day ID, excluding today's report. */
   dailyAmounts?: Readonly<Record<string, number>>;
   /** Historical day IDs whose reported amounts cover only part of the day. */
   incompleteDayIds?: readonly AgentSpendDay["id"][];
-  /** Known USD intervals shown where they overlap the supplied reader-local day window. */
+  /** Known intervals in the record's unit overlapping the supplied reader-local day window. */
   knownIntervals?: readonly AgentSpendInterval[];
 } & (
   | ({
@@ -67,7 +74,7 @@ export type AgentSpendRecord = {
         }
       | {
           report: ReportedSpend & { amountPeriod: "cumulative" };
-          /** USD allocated to today, including a known zero. */
+          /** Amount in the record's unit allocated to today, including a known zero. */
           todayAmount: number;
         }
     ))
@@ -112,6 +119,12 @@ export type AgentSpendProps = Omit<
   menu?: Omit<NonNullable<WidgetFrameProps["menu"]>, "order">;
   seeAll?:
     { href: string; onClick?: never } | { onClick: () => void; href?: never };
+  /** Show "Last reported {date}" on stopped rows instead of "Reports stopped {age} ago". */
+  showLastReported?: boolean;
+  onNavigateAgent?: (
+    href: string,
+    event: MouseEvent<HTMLAnchorElement>,
+  ) => void;
   onHowToStop?: () => void;
   onHowToStopAgent?: (agentId: string) => void;
 };
@@ -123,23 +136,75 @@ const reportRank = { reported: 0, subscription: 1, stopped: 2 } as const;
 const isolate = (text: string) => `\u2068${text}\u2069`;
 const wholeMoney = (format: Formats, amount: number) =>
   format.money(amount, { maximumFractionDigits: 0 });
-const intervalMoney = (format: Formats, amount: number) =>
-  format.money(amount, { trailingZeroDisplay: "stripIfInteger" });
+const unitKey = (unit?: string) =>
+  unit?.trim() ? unit.trim().toLowerCase() : "usd";
+const agentKey = (record: AgentSpendRecord) => record.agentId ?? record.id;
+const recordTimestamp = (record: AgentSpendRecord) =>
+  record.asOf ? Date.parse(record.asOf) : Number.NaN;
+const recordToday = (record: AgentSpendRecord) =>
+  "reportAgeMinutes" in record
+    ? record.report.amountPeriod === "cumulative"
+      ? (record.todayAmount ?? 0)
+      : record.report.amount
+    : 0;
+const formatUnit = (
+  t: Translate,
+  format: Formats,
+  amount: number,
+  unit?: string,
+  strip = false,
+) =>
+  formatSpendAmount(
+    t,
+    format,
+    amount,
+    unit,
+    strip && unitKey(unit) === "usd"
+      ? { trailingZeroDisplay: "stripIfInteger" }
+      : undefined,
+  );
+
+function compareByRecency(a: AgentSpendRecord, b: AgentSpendRecord) {
+  const at = recordTimestamp(a);
+  const bt = recordTimestamp(b);
+  if (Number.isFinite(at) && Number.isFinite(bt) && at !== bt) return bt - at;
+  if ("reportAgeMinutes" in a && "reportAgeMinutes" in b) {
+    return a.reportAgeMinutes - b.reportAgeMinutes;
+  }
+  if ("lastReportedDayId" in a && "lastReportedDayId" in b) {
+    return b.lastReportedDayId < a.lastReportedDayId
+      ? -1
+      : b.lastReportedDayId > a.lastReportedDayId
+        ? 1
+        : 0;
+  }
+  return 0;
+}
 
 export function compareReports(
   a: AgentSpendRecord | undefined,
   b: AgentSpendRecord | undefined,
   order: AgentSpendOrder,
 ) {
-  if (a && b && "reportAgeMinutes" in a && "reportAgeMinutes" in b) {
-    return order === "largest-figure"
-      ? b.report.amount - a.report.amount
-      : a.reportAgeMinutes - b.reportAgeMinutes;
-  }
-  return (
+  const rank =
     reportRank[a?.report.kind ?? "stopped"] -
-    reportRank[b?.report.kind ?? "stopped"]
-  );
+    reportRank[b?.report.kind ?? "stopped"];
+  if (rank !== 0 || !a || !b) return rank;
+  if (
+    order === "largest-figure" &&
+    "reportAgeMinutes" in a &&
+    "reportAgeMinutes" in b
+  ) {
+    const au = unitKey(a.unit);
+    const bu = unitKey(b.unit);
+    if (au !== bu) {
+      if (au === "usd") return -1;
+      if (bu === "usd") return 1;
+      return au < bu ? -1 : au > bu ? 1 : 0;
+    }
+    return b.report.amount - a.report.amount;
+  }
+  return compareByRecency(a, b);
 }
 
 export function SpendIntervalCaption({
@@ -182,13 +247,19 @@ export function SpendHistory({
   points,
   chartStops,
   intervals,
-}: Omit<ReturnType<typeof spendHistory>, "todayTotal">) {
+  unit,
+  historyDescription,
+}: Omit<ReturnType<typeof spendHistory>, "todayTotal"> & {
+  unit?: string;
+  historyDescription?: string;
+}) {
   const t = useTranslations();
   const format = useFormats();
   const first = points[0];
   const latest = points.at(-1);
   if (!first || !latest) return null;
 
+  const fmt = (value: number) => formatUnit(t, format, value, unit);
   const name = t("ui.agentWidgets.agentSpend.historyName", {
     count: points.length,
   });
@@ -206,7 +277,7 @@ export function SpendHistory({
     average === undefined
       ? undefined
       : t("ui.agentWidgets.agentSpend.averagePerDay", {
-          amount: format.money(average),
+          amount: fmt(average),
         });
   const takeaway =
     reference === undefined
@@ -219,7 +290,7 @@ export function SpendHistory({
               : latest.value < reference
                 ? "ui.agentWidgets.agentSpend.belowAverage"
                 : "ui.agentWidgets.agentSpend.atAverage",
-            { amount: format.money(reference) },
+            { amount: fmt(reference) },
           );
   const stoppedList = chartStops.length
     ? format.list(
@@ -227,24 +298,27 @@ export function SpendHistory({
         "and",
       )
     : undefined;
+  const description =
+    historyDescription ??
+    (latest.unallocated && reference !== undefined ? averageWords : undefined);
 
   return (
     <Figure
       className={styles.figure}
       name={name}
-      aria-description={
-        latest.unallocated && reference !== undefined ? averageWords : undefined
-      }
+      aria-description={description}
       takeaway={takeaway}
       takeawayPosition="footnote"
       table={barSeriesTable(t, points, {
         caption: name,
+        unit: fmt,
         valueColumn: t("ui.agentWidgets.agentSpend.reportedColumn"),
       })}
     >
       <BarSeries
         name={t("ui.agentWidgets.agentSpend.historyChartName")}
         points={points}
+        unit={fmt}
         average={reference}
       />
       <SpendIntervalNotes intervals={intervals} />
@@ -384,40 +458,39 @@ export function spendHistory(
   records: readonly AgentSpendRecord[],
   t: Translate,
   format: Formats,
+  stoppedAgentIds?: ReadonlySet<string>,
 ) {
   const todayTotal = records.reduce(
-    (sum, record) =>
-      sum +
-      ("reportAgeMinutes" in record
-        ? record.report.amountPeriod === "cumulative"
-          ? (record.todayAmount ?? 0)
-          : record.report.amount
-        : 0),
+    (sum, record) => sum + recordToday(record),
     0,
   );
-  const intervals = records.flatMap(({ id: recordId, agent, knownIntervals }) =>
-    (knownIntervals ?? [])
-      .filter(
-        (interval) =>
-          Number.isFinite(interval.amount) &&
-          interval.amount !== 0 &&
-          days.some(({ id }) => coversDay(interval, id)),
-      )
-      .map((interval) => ({
-        interval,
-        agent,
-        key: `${String(recordId.length)}:${recordId}${interval.id}`,
-        label: interval.to
-          ? t("ui.agentWidgets.agentSpend.intervalRange", {
-              amount: intervalMoney(format, interval.amount),
-              from: interval.from.label,
-              to: interval.to.label,
-            })
-          : t("ui.agentWidgets.agentSpend.intervalSince", {
-              amount: intervalMoney(format, interval.amount),
-              from: interval.from.label,
-            }),
-      })),
+  const intervals = records.flatMap(
+    ({ id: recordId, unit, agent, knownIntervals }) =>
+      (knownIntervals ?? [])
+        .filter(
+          (interval) =>
+            Number.isFinite(interval.amount) &&
+            interval.amount !== 0 &&
+            days.some(({ id }) => coversDay(interval, id)),
+        )
+        .map((interval, index) => {
+          const amount = formatUnit(t, format, interval.amount, unit, true);
+          return {
+            interval,
+            agent,
+            key: `${String(recordId.length)}:${recordId}:${interval.id}:${String(index)}`,
+            label: interval.to
+              ? t("ui.agentWidgets.agentSpend.intervalRange", {
+                  amount,
+                  from: interval.from.label,
+                  to: interval.to.label,
+                })
+              : t("ui.agentWidgets.agentSpend.intervalSince", {
+                  amount,
+                  from: interval.from.label,
+                }),
+          };
+        }),
   );
   const stopped = records.filter(({ report }) => report.kind === "stopped");
   const points = days.map(({ id, label }, index): BarSeriesPoint => {
@@ -447,12 +520,50 @@ export function spendHistory(
         ),
     };
   });
-  const chartStops = stopped.filter(
-    (record) =>
+  const seenStopped = new Set<string>();
+  const chartStops = stopped.filter((record) => {
+    const key = agentKey(record);
+    if (stoppedAgentIds && !stoppedAgentIds.has(key)) return false;
+    if (seenStopped.has(key)) return false;
+    const beforeEnd =
       "lastReportedDayId" in record &&
-      days.slice(0, -1).some(({ id }) => record.lastReportedDayId < id),
-  );
+      days.slice(0, -1).some(({ id }) => record.lastReportedDayId < id);
+    if (beforeEnd) seenStopped.add(key);
+    return beforeEnd;
+  });
   return { points, chartStops, intervals, todayTotal };
+}
+
+function groupByUnit(records: readonly AgentSpendRecord[]) {
+  const groups = new Map<
+    string,
+    { key: string; unit?: string; today: number; records: AgentSpendRecord[] }
+  >();
+  for (const record of records) {
+    const key = unitKey(record.unit);
+    const group = groups.get(key) ?? {
+      key,
+      unit: record.unit,
+      today: 0,
+      records: [],
+    };
+    group.today += recordToday(record);
+    group.records.push(record);
+    groups.set(key, group);
+  }
+  const all = [...groups.values()];
+  const headline =
+    groups.get("usd") ??
+    all.reduce<(typeof all)[number] | undefined>((best, group) => {
+      if (!best) return group;
+      if (group.today !== best.today)
+        return group.today > best.today ? group : best;
+      return group.key < best.key ? group : best;
+    }, undefined);
+  const others = all
+    .filter((group) => group !== headline)
+    .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+  return { headline, others };
 }
 
 export function AgentSpend({
@@ -466,6 +577,8 @@ export function AgentSpend({
   size = "M",
   state,
   seeAll,
+  showLastReported = false,
+  onNavigateAgent,
   onHowToStop,
   onHowToStopAgent,
   ...frameProps
@@ -489,21 +602,55 @@ export function AgentSpend({
     !scopeIds?.length || scopeIds.includes(spaceId);
   const visibleRecords = records.filter(inScope);
   const visibleBudgets = budgets.filter(inScope);
-  const stopped = visibleRecords.filter(
-    ({ report }) => report.kind === "stopped",
+  const liveAgentIds = new Set(
+    visibleRecords
+      .filter(({ report }) => report.kind !== "stopped")
+      .map(agentKey),
   );
-  const subscriptions = visibleRecords.filter(
-    ({ report }) => report.kind === "subscription",
+  const stoppedAgentIds = new Set(
+    visibleRecords.map(agentKey).filter((id) => !liveAgentIds.has(id)),
   );
-  const history = spendHistory(days, visibleRecords, t, format);
+  const subscriptionAgentIds = new Set(
+    visibleRecords
+      .filter(({ report }) => report.kind === "subscription")
+      .map(agentKey),
+  );
+  const { headline, others } = groupByUnit(visibleRecords);
+  const headlineUnit = headline?.unit;
+  const fmtHeadline = (value: number) =>
+    formatUnit(t, format, value, headlineUnit);
+  const history = spendHistory(
+    days,
+    headline?.records ?? [],
+    t,
+    format,
+    stoppedAgentIds,
+  );
   const { points, intervals, todayTotal } = history;
-  const subscriptionText = subscriptions.length
+  const newestStopped = new Map<string, AgentSpendRecord>();
+  for (const record of visibleRecords) {
+    const key = agentKey(record);
+    if (!stoppedAgentIds.has(key)) continue;
+    const current = newestStopped.get(key);
+    if (!current || compareByRecency(record, current) < 0) {
+      newestStopped.set(key, record);
+    }
+  }
+  const rows = visibleRecords
+    .filter((record) => {
+      const key = agentKey(record);
+      return !stoppedAgentIds.has(key) || newestStopped.get(key) === record;
+    })
+    .sort((a, b) => compareReports(a, b, activeOrder));
+  const subscriptionText = subscriptionAgentIds.size
     ? t("ui.agentWidgets.agentSpend.onSubscription", {
-        count: subscriptions.length,
+        count: subscriptionAgentIds.size,
       })
     : "";
-  const stoppedText = stopped.length
-    ? t("ui.agentWidgets.agentSpend.notReporting", { count: stopped.length })
+  const stoppedText = stoppedAgentIds.size
+    ? t("ui.agentWidgets.agentSpend.notReporting", {
+        count: stoppedAgentIds.size,
+      })
     : "";
   const comparison =
     subscriptionText && stoppedText
@@ -512,7 +659,7 @@ export function AgentSpend({
           stopped: stoppedText,
         })
       : subscriptionText || stoppedText;
-  const amount = format.money(todayTotal);
+  const amount = fmtHeadline(todayTotal);
   const phone = size === "phone";
   const small = size === "S";
   const compact = phone || small;
@@ -531,6 +678,7 @@ export function AgentSpend({
       name={t("ui.agentWidgets.agentSpend.historyChartDaysName", {
         count: days.length,
       })}
+      unit={fmtHeadline}
       points={points}
       size="word"
     />
@@ -564,6 +712,17 @@ export function AgentSpend({
           label={t("ui.agentWidgets.agentSpend.todayLabel")}
           comparison={compact ? undefined : comparison}
         />
+        {!compact && others.length > 0 && (
+          <div className={styles.otherUnits}>
+            {others.map((group) => (
+              <span key={group.key}>
+                {t("ui.agentWidgets.agentSpend.amountToday", {
+                  amount: formatUnit(t, format, group.today, group.unit),
+                })}
+              </span>
+            ))}
+          </div>
+        )}
         {small && wordBars}
         {small && comparison && (
           <p className={styles.comparison}>{comparison}</p>
@@ -577,16 +736,27 @@ export function AgentSpend({
       </div>
       {!compact && (
         <div className={styles.detail}>
-          <SpendHistory {...history} />
+          <SpendHistory {...history} unit={headlineUnit} />
           <div className={styles.rows}>
-            {visibleRecords
-              .sort((a, b) => compareReports(a, b, activeOrder))
-              .map((record) => (
+            {rows.map((record) => {
+              const quietUnit =
+                record.report.kind === "stopped" &&
+                liveAgentIds.has(agentKey(record));
+              const href = record.agentHref;
+              return (
                 <SpendFigure
                   key={record.id}
                   agent={record.agent}
                   report={record.report}
-                  agentHref={record.agentHref}
+                  showLastReported={showLastReported || quietUnit}
+                  agentHref={href}
+                  onAgentClick={
+                    href && onNavigateAgent
+                      ? (event) => {
+                          onNavigateAgent(href, event);
+                        }
+                      : undefined
+                  }
                   onHowToStop={
                     onHowToStopAgent &&
                     (() => {
@@ -594,7 +764,8 @@ export function AgentSpend({
                     })
                   }
                 />
-              ))}
+              );
+            })}
           </div>
         </div>
       )}
