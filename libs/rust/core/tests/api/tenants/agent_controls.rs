@@ -2201,16 +2201,12 @@ async fn assert_pending_return(fixture: &Fixture) -> Result<()> {
     else {
         anyhow::bail!("expected a space choice");
     };
-    assert!(
-        choices
-            .iter()
-            .any(|choice| choice.id == space.id && choice.waiting && choice.name.is_empty())
-    );
-    assert!(
-        choices
-            .iter()
-            .any(|choice| choice.id == other.id && choice.name == other.name)
-    );
+    let [unnamed, active] = choices.as_slice() else {
+        anyhow::bail!("expected two space choices");
+    };
+    assert_eq!(unnamed.id, space.id);
+    assert!(unnamed.waiting && unnamed.name.is_empty());
+    assert_eq!((&active.id, &active.name), (&other.id, &other.name));
     Ok(())
 }
 

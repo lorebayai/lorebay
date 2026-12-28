@@ -997,7 +997,14 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
             .filter(addressable_space((Entity, Column::SpaceId)))
             .order_by_asc(collated(
                 self.connection.get_database_backend(),
-                Expr::col((space::Entity, space::Column::NameFolded)),
+                Expr::case(
+                    Expr::col(Column::State)
+                        .eq("pending")
+                        .and(Expr::col(Column::AdmittedAt).is_not_null()),
+                    "",
+                )
+                .finally(Expr::col((space::Entity, space::Column::NameFolded)))
+                .into(),
             ))
             .order_by_asc(space::Column::Id)
             .into_tuple()
