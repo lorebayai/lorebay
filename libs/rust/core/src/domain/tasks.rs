@@ -2708,7 +2708,7 @@ async fn read_full_task(
     )
     .await?;
     boxed(|| add_plan_flag((tx, caller), &mut task, filing)).await?;
-    let review = (open_result, space.name.as_str(), &names);
+    let review = (open_result, &names);
     boxed(|| populate_full_task_review(((state, caller), task_id), handle, &mut task, review))
         .await?;
     let mut read = task_record(task, &names, space, checkpoints, files)?;
@@ -2832,9 +2832,8 @@ async fn populate_full_task_review(
     ((state, caller), task_id): ((&LibraryState, &Caller), Uuid),
     handle: OperationHandle<'_>,
     task: &mut Task,
-    (open_result, space_name, names): (
+    (open_result, names): (
         Option<space_person_request::Model>,
-        &str,
         &HashMap<String, String>,
     ),
 ) -> Result<(), TaskError> {
@@ -2851,10 +2850,10 @@ async fn populate_full_task_review(
     };
     if task.state == TaskState::Done {
         populate_done_task_review(
-            ((state, caller), task_id),
+            (state, caller),
             handle,
             task,
-            (&result_row, open_result, space_name, names),
+            (&result_row, open_result, names),
         )
         .await?;
     } else if matches!(task.state, TaskState::Working | TaskState::Waiting)
@@ -2866,13 +2865,12 @@ async fn populate_full_task_review(
 }
 
 async fn populate_done_task_review(
-    ((state, caller), task_id): ((&LibraryState, &Caller), Uuid),
+    (state, caller): (&LibraryState, &Caller),
     handle: OperationHandle<'_>,
     task: &mut Task,
-    (result_row, open_result, space_name, names): (
+    (result_row, open_result, names): (
         &space_task_result::Model,
         Option<space_person_request::Model>,
-        &str,
         &HashMap<String, String>,
     ),
 ) -> Result<(), TaskError> {
@@ -2885,9 +2883,9 @@ async fn populate_done_task_review(
         TaskResultRepository::builder()
             .connection(handle.transaction())
             .build()
-            .last_accepted_versions(&[task_id])
+            .last_accepted_versions(&[result_row.task_id])
             .await?
-            .remove(&task_id)
+            .remove(&result_row.task_id)
     } else {
         None
     };
@@ -2895,6 +2893,7 @@ async fn populate_done_task_review(
         (state, Some(caller)),
         (handle.transaction(), &caller.tenant_id),
         VerdictResultMeta {
+            task_id: result_row.task_id,
             version: result_row.version,
             agent_id: result_row.agent_id,
             task_key: task.key.clone(),
@@ -2920,13 +2919,12 @@ async fn populate_done_task_review(
             latest_verdict,
             last_accepted_version: last_accepted,
             used_by,
-            space_name: Some(space_name),
             settings: state.settings(),
         },
         names,
         true,
-    )?;
-    Ok(())
+    )
+    .map_err(Into::into)
 }
 
 async fn populate_returned_task_reason(

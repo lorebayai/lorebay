@@ -296,7 +296,50 @@ async fn change(store: &Store, options: GoalChange, matches: &ArgMatches) -> Res
     } else {
         change_current(&space, &goal, request, (Method::PATCH, None)).await?
     };
-    Ok(terms_outcome(body, Some("changed")))
+    // The change is made: a failed read of the old version only leaves the line unsaid.
+    let before = terms_before(&space, &goal, &body).await.unwrap_or_default();
+    let mut lines = vec![record_line(&body), terms_line(&body, Some("changed"))];
+    lines.extend(cleared_lines(&before, &body));
+    Ok(Outcome::new(
+        body,
+        GoalLines::builder().lines(lines).build(),
+    ))
+}
+
+async fn terms_before(space: &Space, goal: &str, changed: &Value) -> Result<Value> {
+    let version = changed["terms"]["version"]
+        .as_i64()
+        .ok_or_else(invalid_response)?;
+    let path = space.path(&[GOALS, goal])?;
+    Http::new()?
+        .authorized(
+            &space.session,
+            Method::GET,
+            &format!("{path}?v={}", version - 1),
+            None,
+        )
+        .await
+}
+
+fn cleared_lines(before: &Value, after: &Value) -> Vec<String> {
+    let checks = |goal: &Value| goal["terms"]["checks"].as_array().cloned();
+    let earlier = checks(before).unwrap_or_default();
+    checks(after)
+        .unwrap_or_default()
+        .iter()
+        .filter(|check| check["state"] == "not_checked")
+        .filter_map(|check| {
+            let held = earlier.iter().find(|held| held["id"] == check["id"])?;
+            let result = match held["state"].as_str()? {
+                "claimed_pass" => "claimed pass",
+                "failed" => "failure",
+                "passed" => "pass",
+                _ => return None,
+            };
+            let key = display_value(&check["key"]);
+            Some(format!("{key} changed, so its {result} cleared."))
+        })
+        .collect()
 }
 
 fn change_body(options: &GoalChange) -> Result<Value> {
@@ -1519,10 +1562,11 @@ fn check_lines(terms: &Value) -> Vec<String> {
     let mut lines = Vec::new();
     for check in terms["checks"].as_array().into_iter().flatten() {
         lines.push(format!(
-            "{} · {} · {}",
+            "{} · {} · {} · wording version {}",
             display_value(&check["key"]),
             attributed_text(&check["wording"]),
-            display_value(&check["state_line"])
+            display_value(&check["state_line"]),
+            display_value(&check["wording_version"])
         ));
         for finding in check["findings"].as_array().into_iter().flatten() {
             let file = &finding["evidence"]["file"];

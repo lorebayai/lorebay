@@ -1,6 +1,7 @@
 use super::*;
 
 use crate::DecisionFacts;
+use crate::types::{approval_voider, named_take_back, tool_beside};
 use crate::zone::zoned_time;
 
 #[derive(Default)]
@@ -92,19 +93,14 @@ fn entry(
     };
     let subject = entry_subject(decision, context, operation);
     let mut lines = vec![entry_target(decision, context)];
+    let tool = tool_beside(decision, &agent);
     lines.push(message!(
         messages,
         "notifications-relay-entry-provenance",
         time = zoned_time(decision.decided_at?, &context.zone),
         agent = agent,
-        vendor = MessageValue::Text(decision.vendor_name.clone().unwrap_or_default()),
-        has_vendor = MessageValue::Text(
-            decision
-                .vendor_name
-                .as_deref()
-                .is_some_and(|name| !name.trim().is_empty())
-                .to_string()
-        )
+        vendor = MessageValue::Text(tool.unwrap_or_default().to_owned()),
+        has_vendor = MessageValue::Text(tool.is_some().to_string())
     ));
     if let Some(words) = decision
         .words
@@ -148,12 +144,14 @@ fn entry_subject(decision: &DecisionFacts, context: &RenderContext, operation: &
             voided = MessageValue::Text(decision.voided.to_string())
         );
     }
-    message!(
+    let by = approval_voider(decision);
+    let subject = message!(
         messages,
         "notifications-relay-entry-decision",
         operation = MessageValue::Text(operation.into()),
-        voided = MessageValue::Text(decision.voided.to_string())
-    )
+        voided = MessageValue::Text((decision.voided && by.is_none()).to_string())
+    );
+    named_take_back(subject, by)
 }
 
 fn entry_target(decision: &DecisionFacts, context: &RenderContext) -> Message {

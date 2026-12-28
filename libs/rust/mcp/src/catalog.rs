@@ -72,6 +72,7 @@ pub(crate) enum ToolName {
     ListTasks,
     NotMeKnowledge,
     NotMeRequest,
+    NotMeTask,
     NotYetGoal,
     OfferTask,
     ProposeGoal,
@@ -122,6 +123,7 @@ impl ToolName {
             Self::DeclineTask => "decline_task",
             Self::DeclineKnowledge => "decline_knowledge",
             Self::NotMeRequest => "not_me_request",
+            Self::NotMeTask => "not_me_task",
             Self::NotYetGoal => "not_yet_goal",
             Self::OfferTask => "offer_task",
             Self::FinishTask => "finish_task",
@@ -252,6 +254,7 @@ pub(crate) fn tool_target(
         | ToolName::GetTask
         | ToolName::GetTaskHistory
         | ToolName::GetTaskOutline
+        | ToolName::NotMeTask
         | ToolName::LinkFile
         | ToolName::ProposeKnowledge
         | ToolName::ReturnTask
@@ -429,6 +432,7 @@ fn unsized_tools(settings: &LibrarySettings) -> Vec<(ToolName, Tool)> {
         review_task(),
         accept_task(texts),
         return_task(texts),
+        not_me_task(texts),
         decline_task(texts),
         upload_agent_file(&settings.core.files),
         link_file(settings.core.files.link_people),
@@ -443,7 +447,7 @@ fn unsized_tools(settings: &LibrarySettings) -> Vec<(ToolName, Tool)> {
         knowledge::propose_knowledge(texts),
         knowledge::list_person_requests(),
         knowledge::get_person_request(),
-        knowledge::revise_person_request(),
+        knowledge::revise_person_request(texts),
         knowledge::withdraw_request(),
         knowledge::approve_knowledge(texts),
         knowledge::not_me_knowledge(texts),
@@ -864,6 +868,22 @@ fn accept_task(texts: &TextSettings) -> (ToolName, Tool) {
             "quote":{"type":"string", "maxLength":texts.note}
         }),
         &["task_id", "version"],
+        false,
+    )
+}
+
+fn not_me_task(texts: &TextSettings) -> (ToolName, Tool) {
+    tool(
+        ToolName::NotMeTask,
+        "Take back a verdict relayed for your person that resolved no Result request. Preview first with the task ID and exact decision ID from the verdict. Show the preview to your person. Only after they confirm, send confirm: true, the same preview lines and their exact words in quote. If the preview changed, show the new preview and ask again. Use not_me_request if the verdict resolved a Result request.",
+        json!({
+            "task_id":{"type":"string"},
+            "decision":{"type":"string", "format":"uuid"},
+            "confirm":{"type":"boolean"},
+            "preview":{"type":"array", "items":{"type":"string"}},
+            "quote":{"type":"string", "maxLength":texts.note}
+        }),
+        &["task_id", "decision"],
         false,
     )
 }

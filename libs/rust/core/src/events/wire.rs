@@ -403,6 +403,12 @@ pub const REQUEST_PASSED_ON: EventKind = EventKind {
     name: "request.passed_on",
     version: 1,
 };
+/// A relayed verdict that resolved no Result request was taken back.
+pub const TASK_VERDICT_VOIDED: EventKind = EventKind {
+    name: "task.verdict_voided",
+    version: 1,
+};
+
 /// A decision recorded in a person's name was taken back.
 pub const REQUEST_DECISION_VOIDED: EventKind = EventKind {
     name: "request.decision_voided",
@@ -667,6 +673,7 @@ const CORE_KINDS: &[EventKind] = &[
     TASK_CLAIMED,
     TASK_PLANNED,
     TASK_RETURNED,
+    TASK_VERDICT_VOIDED,
     TASK_REVIEW_ASKED,
     TASK_STARTED,
     TENANT_CHANGED,
@@ -835,6 +842,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::DismissKnowledge => "DismissKnowledge",
         WriteOperation::NotMeKnowledge => "NotMeKnowledge",
         WriteOperation::NotMeRequest => "NotMeRequest",
+        WriteOperation::NotMeTask => "NotMeTask",
         WriteOperation::RemoveAgent => "RemoveAgent",
         WriteOperation::RemoveMember => "RemoveMember",
         WriteOperation::RemovePerson => "RemovePerson",
@@ -997,6 +1005,7 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::DismissKnowledge => Some(KNOWLEDGE_DISMISSED),
         WriteOperation::NotMeKnowledge => Some(KNOWLEDGE_TAKEN_BACK),
         WriteOperation::NotMeRequest => Some(REQUEST_DECISION_VOIDED),
+        WriteOperation::NotMeTask => Some(TASK_VERDICT_VOIDED),
         WriteOperation::RemoveAgent => Some(AGENT_REMOVED),
         WriteOperation::RemoveMember => Some(MEMBER_REMOVED),
         WriteOperation::RemovePerson => Some(PERSON_REMOVED),
@@ -1269,6 +1278,7 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::DismissKnowledge
         | WriteOperation::NotMeKnowledge
         | WriteOperation::NotMeRequest
+        | WriteOperation::NotMeTask
         | WriteOperation::RemoveAgent
         | WriteOperation::RemoveMember
         | WriteOperation::RemovePerson

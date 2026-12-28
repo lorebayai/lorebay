@@ -349,6 +349,7 @@ fn not_me_command(
             "lorebay request not-me {} --decision {decision_id} --space {address}",
             not_me.request.as_ref()?.key
         ),
+        DecisionTarget::Task { .. } => return None,
     })
 }
 

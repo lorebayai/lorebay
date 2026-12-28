@@ -172,6 +172,18 @@ impl Arguments {
         self.string(name).map(id_only)
     }
 
+    pub fn task_id(&self) -> Result<String, ToolError> {
+        let id = self.string("task_id")?;
+        if id.starts_with("T-") {
+            return Err(ToolError::validation_field(
+                "task_id",
+                "invalid",
+                "Pass the task's task_id from list_tasks.",
+            ));
+        }
+        Ok(id)
+    }
+
     pub fn page(&self) -> Result<PageOptions, ToolError> {
         self.page_with_default(self.pages.list)
     }
@@ -349,7 +361,7 @@ impl Arguments {
     }
 
     pub fn accept_task(&self) -> Result<(String, AcceptTaskInput), ToolError> {
-        let task_id = self.string("task_id")?;
+        let task_id = self.task_id()?;
         let version = self
             .values
             .get("version")

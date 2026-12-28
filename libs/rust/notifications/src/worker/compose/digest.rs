@@ -851,7 +851,7 @@ fn digest_proposal(proposal: Option<&ProposalFacts>, limit: usize) -> Option<Pro
         ProposalFacts::Declined { why } => {
             email_quote(why, limit).map(|why| ProposalFacts::Declined { why })
         }
-        approved @ ProposalFacts::Approved { .. } => Some(approved.clone()),
+        facts @ (ProposalFacts::Approved { .. } | ProposalFacts::TakenBack) => Some(facts.clone()),
     }
 }
 

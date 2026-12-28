@@ -24,7 +24,7 @@ import {
   type InboxRequestDetail,
   type NotMe,
 } from "../../api/requests";
-import { withdrawKnowledgeProposal } from "../../api/knowledge";
+import { readKnowledge, withdrawKnowledgeProposal } from "../../api/knowledge";
 import { getKnowledge, getTask } from "../../api/objects";
 import { getNamespace } from "../../api/namespaces";
 import { isReleased } from "../../capabilities";
@@ -388,6 +388,36 @@ async function updateDestination(
   }
 }
 
+async function approvedKnowledgeText(
+  scope: InboxScope,
+  { not_me: target, space }: z.output<typeof getInboxUpdate.answer>,
+) {
+  if (
+    !space ||
+    target?.state !== "available" ||
+    target.operation !== "not_me_knowledge" ||
+    target.version === undefined
+  )
+    return;
+  try {
+    const entry = await call(readKnowledge, {
+      namespace: scope.namespaceId,
+      space: space.id,
+      entry: target.entry.id,
+      r: target.version,
+    });
+    if (entry.version === target.version) {
+      return { summary: entry.summary, content: entry.content };
+    }
+  } catch (error) {
+    if (!(
+      error instanceof WebApiError &&
+      [402, 403, 404, 410].includes(error.status)
+    ))
+      throw error;
+  }
+}
+
 const takeBackSchema = z.strictObject({
   space: z.uuidv7(),
   request: z.uuidv7(),
@@ -444,10 +474,19 @@ export async function focusInbox(scope: InboxScope, focus: InboxFocus) {
                 throw error;
               },
             );
-      const destination = navigation
-        ? await updateDestination(scope, update, access.namespace.slug)
-        : undefined;
-      return { kind: "update" as const, update, navigation, destination };
+      const [destination, approvedText] = navigation
+        ? await Promise.all([
+            updateDestination(scope, update, access.namespace.slug),
+            approvedKnowledgeText(scope, update),
+          ])
+        : [];
+      return {
+        kind: "update" as const,
+        update,
+        navigation,
+        destination,
+        approvedText,
+      };
     }
     const canRead =
       !input.request.space ||

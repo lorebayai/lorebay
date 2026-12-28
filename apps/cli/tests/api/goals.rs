@@ -767,6 +767,40 @@ async fn check_goal(server: &Server, space: &str, check: &str, flags: &[&str]) -
 }
 
 #[tokio::test]
+async fn goal_change_says_which_results_it_cleared() {
+    let server = Server::signed_in().await;
+    let space = create(&server, "Team").await;
+    let checks = ["--check", "Ready", "--check", "Legal agrees"];
+    assert_success(&set(&server, &space, &checks).await);
+    assert_success(&check_goal(&server, &space, "C-1", &["--pass"]).await);
+    assert_success(&check_goal(&server, &space, "C-2", &["--fail"]).await);
+    let first = ["--edit-check", "C-1", "--wording", "Ready to ship"];
+    let second = ["--edit-check", "C-2", "--wording", "Legal signed"];
+
+    let changed = goal_command(&server, &space, "change", &[first, second].concat()).await;
+
+    assert_success(&changed);
+    let text = String::from_utf8_lossy(&changed.stdout);
+    assert!(text.contains("C-1 changed, so its pass cleared."), "{text}");
+    assert!(
+        text.contains("C-2 changed, so its failure cleared."),
+        "{text}"
+    );
+}
+
+#[tokio::test]
+async fn goal_show_prints_wording_version_of_each_check() {
+    let (server, space) = knowledge_context().await;
+    assert_success(&set(&server, &space, &["--check", "Ready"]).await);
+
+    let shown = goal_command(&server, &space, "show", &[]).await;
+
+    assert_success(&shown);
+    let text = String::from_utf8_lossy(&shown.stdout);
+    assert!(text.contains(" · wording version 1\n"), "{text}");
+}
+
+#[tokio::test]
 async fn open_goal_version_names_later_version() {
     let (server, space) = knowledge_context().await;
     assert_success(&set(&server, &space, &["--check", "Ready"]).await);

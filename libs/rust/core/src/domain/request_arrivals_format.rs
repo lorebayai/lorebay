@@ -21,6 +21,7 @@ use super::id::encode_task_id;
 use super::key::{KeyKind, format_key};
 use super::notification_reads::format_month_day;
 use super::person_request_list::person as named_person;
+use super::person_requests::is_approved_archive;
 use super::request_arrivals::ArrivalItem;
 use super::request_ask::{inbox_destination, inbox_with_request};
 use super::request_decide::decision_outcome;
@@ -192,8 +193,11 @@ pub(super) fn format_taken_back(
     row: &agent_arrival::Model,
     lookups: &ArrivalLookups<'_>,
 ) -> Option<ArrivalItem> {
-    let request = lookups.requests.get(&row.request_id?)?;
     let relay = lookups.relays.get(&row.source_id?)?;
+    let Some(request_id) = row.request_id else {
+        return format_verdict_taken_back(row, lookups, &relay.operation);
+    };
+    let request = lookups.requests.get(&request_id)?;
     let task = row
         .task_id
         .or(request.from_task_id)
@@ -211,6 +215,7 @@ pub(super) fn format_taken_back(
     } else {
         let label = request_name(request);
         let label = label.as_deref().unwrap_or("The request");
+        let label = relay_change_label(label, relay);
         let noun = decision_noun(
             (&request.kind, request.reverses_decision),
             Some(&relay.operation),
@@ -282,6 +287,11 @@ pub(super) fn format_answer(
         .number
         .map(|number| format_key(KeyKind::Request, number));
     let address = request_web_address(lookups, request, key.as_deref());
+    let short_link = if is_approved_archive(request) && address.is_none() {
+        None
+    } else {
+        private_short_link(lookups, request)
+    };
     let shared = lookups.audience == RequestAudience::SharedChannel;
     let words = if shared && request.status == "stale" {
         address.as_deref().map_or_else(
@@ -304,7 +314,7 @@ pub(super) fn format_answer(
             .task_id(task.map(|task| encode_task_id(task.random_id)))
             .key((!shared).then_some(key).flatten())
             .address(address)
-            .short_link(private_short_link(lookups, request))
+            .short_link(short_link)
             .words(Some(words))
             .at(ApiTime(row.created_at.with_timezone(&Utc)))
             .build(),
@@ -447,6 +457,41 @@ pub(super) fn format_not_in_plan(
         ArrivalItem::builder()
             .id(row.id.to_string())
             .kind("not_in_plan")
+            .task_id(Some(encode_task_id(task.random_id)))
+            .key((!shared).then_some(key))
+            .address(Some(address))
+            .short_link(private_task_short_link(lookups, task))
+            .words(Some(words))
+            .at(ApiTime(row.created_at.with_timezone(&Utc)))
+            .build(),
+    )
+}
+
+fn format_verdict_taken_back(
+    row: &agent_arrival::Model,
+    lookups: &ArrivalLookups<'_>,
+    operation: &str,
+) -> Option<ArrivalItem> {
+    let task = lookups.tasks.get(&row.task_id?)?;
+    let key = format_key(KeyKind::Task, task.number);
+    let version = row.version?;
+    let address = task_web_address(lookups, task.space_id, &key);
+    let shared = lookups.audience == RequestAudience::SharedChannel;
+    let words = if shared {
+        format!("A decision was taken back · open in Lorebay: {address}")
+    } else {
+        let label = match operation {
+            "accept_task" => "acceptance of",
+            "return_task" => "request for changes on",
+            _ => "decline of",
+        };
+        let actor = person_name(lookups.names, row.actor_person_id);
+        format!("The {label} {key}'s v{version} was taken back by {actor} (Not me).")
+    };
+    Some(
+        ArrivalItem::builder()
+            .id(row.id.to_string())
+            .kind("not_me")
             .task_id(Some(encode_task_id(task.random_id)))
             .key((!shared).then_some(key))
             .address(Some(address))
@@ -1039,6 +1084,7 @@ fn relayed_knowledge_answer_words(
     } else {
         "declined"
     };
+    let label = relay_change_label(label, relay);
     Some(format!("{label} {verb} by {decider} at {time}"))
 }
 
@@ -1051,22 +1097,26 @@ fn knowledge_answer_words(
     if let Some(words) = stale_knowledge_words(row, request, label, lookups) {
         return words;
     }
+    let proposals = lookups
+        .proposals
+        .get(&request.id)
+        .map_or(&[][..], Vec::as_slice);
     let exact = row.source_id.and_then(|id| {
-        lookups.proposals.get(&request.id).and_then(|list| {
-            list.iter()
-                .find(|proposal| proposal.decision_id == Some(id))
-        })
+        proposals
+            .iter()
+            .find(|proposal| proposal.decision_id == Some(id))
     });
     if exact.is_none()
         && let Some(words) = relayed_knowledge_answer_words(row, request, label, lookups)
     {
         return words;
     }
+    let named_change = exact.map(|proposal| knowledge_change_label(label, proposal));
+    let label = named_change.as_deref().unwrap_or(label);
     let proposal = exact.or_else(|| {
-        lookups
-            .proposals
-            .get(&request.id)
-            .and_then(|list| list.iter().find(|proposal| proposal.status != "pending"))
+        proposals
+            .iter()
+            .find(|proposal| proposal.status != "pending")
     });
     let approved = proposal.is_none_or(|item| item.status == "approved");
     let decider_id = proposal
@@ -1091,6 +1141,24 @@ fn knowledge_answer_words(
     match proposal.and_then(|item| knowledge_decline_reason(item, lookups.duplicates)) {
         Some(reason) => format!("{label} declined by {decider} at {time}: '{reason}'"),
         None => format!("{label} declined by {decider} at {time}"),
+    }
+}
+
+fn relay_change_label(label: &str, relay: &space_request_relay::Model) -> String {
+    relay
+        .proposal_id
+        .map_or_else(|| label.to_owned(), |id| format!("{label} proposal {id}"))
+}
+
+fn knowledge_change_label(label: &str, proposal: &space_knowledge_proposal::Model) -> String {
+    let path = proposal
+        .new_path
+        .as_deref()
+        .or(proposal.base_path.as_deref());
+    let id = proposal.id;
+    match path {
+        Some(path) => format!("{label} change to {path} (proposal {id})"),
+        None => format!("{label} proposal {id}"),
     }
 }
 

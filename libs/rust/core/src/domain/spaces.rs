@@ -2158,7 +2158,7 @@ fn repeat_roles(
         DeleteUnusedClients, DisconnectAgent, DisconnectSignIn, DismissKnowledge, DismissSetupCard,
         EditComment, EndAbandonedStores, FinishTask, HideHomeSuggestion, HideSetupCard, JoinOrg,
         JoinSpace, JoinSpaceAsOwner, LeaveSpace, LinkFile, MarkInboxRead, MarkRequestOpened,
-        MarkSeen, MarkUnusedAgentSignIn, MovePin, NotMeKnowledge, NotMeRequest, OkAgent,
+        MarkSeen, MarkUnusedAgentSignIn, MovePin, NotMeKnowledge, NotMeRequest, NotMeTask, OkAgent,
         PassPersonRequest, ProposePersonalContext, PursueGoal, RecordRequestPickup,
         RecordSpaceContextDelivery, RecordStepUpOpener, RefuseAgentFile, RegisterAgentFile,
         RejectPersonRequest, ReleaseGoal, RemoveAgent, RemoveComment, RemoveFile, RemoveMember,
@@ -2344,6 +2344,7 @@ fn repeat_roles(
         | ApprovePersonRequest
         | NotMeKnowledge
         | NotMeRequest
+        | NotMeTask
         | ReturnTask
         | WithdrawPersonRequest => Ok(RepeatAccess::Roles(WRITE_ROLES)),
     }

@@ -4,7 +4,7 @@ use sea_orm::{Set, prelude::DateTimeWithTimeZone};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::input::{deciding_person, invalid, validate};
+use super::input::{deciding_person, invalid, is_target_sentence, validate};
 use super::propose::{ProposedGoal, ProposedGoalCheck};
 use super::read::render;
 use super::{GoalCheckKind, GoalError, GoalWrite, NewGoal};
@@ -303,12 +303,25 @@ fn check_wording(
         )
     })?;
     Ok(match proposed {
-        None => quoted(wording, caller),
-        Some(check) => check.wording.as_ref().map_or_else(
-            || json!({"parts":[{"inferred":wording}]}),
-            |text| text.marked(caller),
-        ),
+        None => check_words(check, wording, caller),
+        Some(check) => check
+            .wording
+            .as_ref()
+            .map_or_else(|| inferred(wording), |text| text.marked(caller)),
     })
+}
+
+/// Quotes a person's words; Lorebay's own target sentence is never theirs.
+pub(super) fn check_words(check: &NewGoalCheck, wording: &str, caller: &Caller) -> Value {
+    if is_target_sentence(check) {
+        inferred(wording)
+    } else {
+        quoted(wording, caller)
+    }
+}
+
+fn inferred(text: &str) -> Value {
+    json!({"parts": [{"inferred": text}]})
 }
 
 fn budget_words(
