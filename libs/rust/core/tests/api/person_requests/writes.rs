@@ -1507,16 +1507,13 @@ async fn preview_owners(fixture: &Fixture) -> anyhow::Result<()> {
     }
     let closed = create_space_as_owner(state, &bob, NewSpace::new("Kitchen".into(), None)?).await?;
     add_space_member(state, &bob, &closed.id, "carol", SpaceRole::Admin).await?;
-    let username = person_by_id(&fixture.database, &viewer.tenant_id, &viewer.person_id)
-        .await?
-        .unwrap()
-        .username;
-    add_space_member(state, &bob, &closed.id, &username, SpaceRole::Viewer).await?;
+    let viewer_id = viewer.person_id();
+    add_space_member(state, &bob, &closed.id, viewer_id, SpaceRole::Viewer).await?;
     remove_space_member(
         state,
         &bob,
         &closed.id,
-        &username,
+        viewer_id,
         RemovalConfirmation::Confirmed,
     )
     .await?;
