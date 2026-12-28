@@ -21,7 +21,9 @@ use super::agent_space_access::join_refusal_space_name;
 use super::connect_tool::{last_named_tool, name_connect_tool};
 use super::join_prompt_connect::{self, ConnectGoal, ConnectMessage};
 use super::key::{KeyKind, format_key};
+use super::notification_reads::format_month_day;
 use super::people::people_names;
+use super::person_request_list::{approval_values, show_viewer_role, sponsor_only_views};
 use super::request_arrivals::NewArrival;
 use super::short_links::{LinkKind, request_short_link, reserve_link_token};
 use super::space_access::{refusal_space, tenant_space};
@@ -37,8 +39,8 @@ use crate::repository::{
     SpaceRepository,
 };
 use crate::{
-    ActorChannel, AgentIdentity, CallContext, CallTarget, Caller, CallerError, HeldJoin,
-    HostTarget, LibrarySettings, LibraryState, MEMBER_JOINED, RequestForm, RouteAsk,
+    ActorChannel, AgentIdentity, ApprovalValue, CallContext, CallTarget, Caller, CallerError,
+    HeldJoin, HostTarget, LibrarySettings, LibraryState, MEMBER_JOINED, RequestForm, RouteAsk,
     SHORT_LINKS_SURFACE, SpaceAccessError, SpaceIdentity, SpaceInputError, SpaceRole, Write,
     WriteOperation, fold_letters, lock_tenant_for_write, messages, person_by_id, read_role,
     require_live_tenant,
@@ -2242,12 +2244,13 @@ async fn open_join_request(
         write.state().settings().core.short_link_tries,
     )
     .await?;
-    let row = join_request_model(
+    let mut row = join_request_model(
         (id, tenant_id, requester_id, lead_waiter),
         membership,
         (number, time),
         link_token,
     );
+    row.values = removal_values(membership)?;
     PersonRequestRepository::builder()
         .connection(transaction)
         .build()
@@ -2269,6 +2272,34 @@ async fn open_join_request(
         NewArrival::request(Some(membership.space_id), lead_waiter, id, None, time),
     );
     Ok(())
+}
+
+/// A returning agent's request says who removed it and when, and the role it comes back with.
+fn removal_values(membership: &member::Model) -> Result<Option<JsonValue>, AgentMembershipError> {
+    let actor = membership.removed_actor_name.clone();
+    let Some(actor) = actor.filter(|_| membership.return_needs_ok) else {
+        return Ok(None);
+    };
+    let role = SpaceRole::try_from(membership.role.as_str()).map_err(anyhow::Error::from)?;
+    let values: Vec<_> = [
+        ("Removed by", Some(actor)),
+        (
+            "Removed on",
+            membership.removed_actor_at.map(format_month_day),
+        ),
+        ("Role", Some(role.label().to_owned())),
+    ]
+    .into_iter()
+    .filter_map(|(name, value)| {
+        value.map(|value| ApprovalValue {
+            name: name.into(),
+            value,
+        })
+    })
+    .collect();
+    Ok(Some(
+        serde_json::to_value(values).map_err(anyhow::Error::from)?,
+    ))
 }
 
 fn join_request_model(
@@ -2656,6 +2687,7 @@ async fn finish_terminal_join_parent(
     ),
     (approve, decision_id, decider, now): (bool, Option<Uuid>, Uuid, DateTimeWithTimeZone),
 ) -> Result<(), AgentMembershipError> {
+    keep_shown_role(write.transaction(), resolved_parent, updated_parent).await?;
     let (channel, device) = super::request_decide::decided_channel_and_device(caller);
     let decision = if approve { "ok_agent" } else { "decline_agent" }.to_owned();
     resolved_parent.status = "resolved".into();
@@ -2684,6 +2716,22 @@ async fn finish_terminal_join_parent(
         update_member_join_outcome(write, &caller.tenant_id, member_id, (decider, approve, now))
             .await?;
     }
+    Ok(())
+}
+
+/// The record keeps the role its card showed when decided, not the one asked under.
+async fn keep_shown_role(
+    transaction: &DatabaseTransaction,
+    resolved: &mut space_person_request::Model,
+    update: &mut space_person_request::ActiveModel,
+) -> Result<(), AgentMembershipError> {
+    if !sponsor_only_views(transaction, resolved).await? {
+        return Ok(());
+    }
+    let mut values = approval_values(resolved.values.as_ref()).map_err(anyhow::Error::from)?;
+    show_viewer_role(&mut values);
+    resolved.values = Some(serde_json::to_value(values).map_err(anyhow::Error::from)?);
+    update.values = Set(resolved.values.clone());
     Ok(())
 }
 
@@ -2763,6 +2811,7 @@ pub(super) async fn apply_agent_join_outcome(
             active.return_needs_ok = Set(false);
             active.own_role = Set(member.role.clone());
             active.removed_actor_name = Set(None);
+            active.removed_actor_at = Set(None);
         }
         if was_pending {
             active.agent_admission = Set(Some(Uuid::now_v7()));
@@ -2898,6 +2947,7 @@ async fn save_agent_membership(
         updated_at: Set(now),
         removed_cause: Set(None),
         removed_actor_name: Set(returning.and_then(|member| member.removed_actor_name.clone())),
+        removed_actor_at: Set(returning.and_then(|member| member.removed_actor_at)),
         return_needs_ok: Set(returning.is_some()),
         removed_at: Set(None),
         admitted_at: Set((state == "active").then_some(now).or(admitted_at)),
@@ -3007,12 +3057,10 @@ async fn refuse_nonmember_sponsor<T>(
             Some(agent) => departure_space_name(transaction, agent).await?,
             None => None,
         };
-        return Err(AgentMembershipError::Space(removed_member_error(
-            member,
-            agent_name.to_owned(),
-            space,
-            sponsor,
-        )));
+        let names = (agent_name.to_owned(), space, sponsor);
+        return Err(AgentMembershipError::Space(
+            removed_member_error(transaction, caller, member, names).await,
+        ));
     }
     Err(AgentMembershipError::SponsorNotMember)
 }

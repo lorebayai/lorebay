@@ -530,9 +530,7 @@ pub async fn assert_pending_request_listing(server: &Server, space: &str) {
     assert!(text.starts_with("Key\tStatus\tWaits on\tAsk\tProposals\n"));
     assert!(text.contains(r#"K-1 guide "quoted"\path.md"#));
     assert!(text.contains("R-7\tpending\t"));
-    assert!(
-        text.contains("draft \"quoted\"\\new.md revision 1 pending create outdated false Draft")
-    );
+    assert!(text.contains("draft \"quoted\"\\new.md revision 1 pending create Draft"));
     assert!(text.contains("New \\t\\u{1b}[31m"));
 }
 
@@ -741,7 +739,7 @@ const REQUEST_FIELDS: [(&str, &str); 9] = [
     ("Decisions", "decisions"),
 ];
 
-const PROPOSAL_FIELDS: [(&str, &str); 26] = [
+const PROPOSAL_FIELDS: [(&str, &str); 25] = [
     ("Proposal", "id"),
     ("Action", "action"),
     ("Status", "status"),
@@ -761,7 +759,6 @@ const PROPOSAL_FIELDS: [(&str, &str); 26] = [
     ("Outdated", "outdated"),
     ("Submitting agent", "requester_agent_name"),
     ("Rationale", "rationale"),
-    ("Last revising agent", "reviser_agent_name"),
     ("Revised by", "revised_by"),
     ("Revised at", "revised_at"),
     ("Decided by", "decided_by"),
@@ -784,6 +781,9 @@ fn expected_field(record: &Value, field: &str) -> String {
             "Needs redoing · the entry changed since (written for version {})",
             record["base_version"]
         ),
+        ("revised_by", _) if record["reviser_agent_name"].is_string() => {
+            record["reviser_agent_name"].as_str().unwrap().to_owned()
+        }
         ("assignment", _) => format!(
             "{} -> {}: {} at {}",
             record["from"]["name"].as_str().unwrap_or("Unassigned"),
