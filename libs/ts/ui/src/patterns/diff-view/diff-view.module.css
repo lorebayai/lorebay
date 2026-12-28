@@ -155,6 +155,11 @@
   text-decoration: inherit;
 }
 
+/* A run of spaces in inline code is part of the change. */
+.prose code {
+  white-space: pre-wrap;
+}
+
 .prose :is(img, svg, figure, math) {
   max-inline-size: 100%;
 }
