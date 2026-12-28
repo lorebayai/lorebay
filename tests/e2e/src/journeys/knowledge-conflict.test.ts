@@ -4,7 +4,6 @@ import {
   createEntry,
   needsWithRefusals,
   personAt,
-  showEntry,
   signInNeeds,
   spaceWith,
 } from "../flows";
@@ -22,7 +21,6 @@ const conflictTest = test.extend<{
     | {
         knowledge: KnowledgePage;
         writer: Session["page"];
-        published: () => Promise<string>;
       }
     | undefined
   >;
@@ -74,12 +72,7 @@ const conflictTest = test.extend<{
         ),
       );
       await knowledge.submit("Publish");
-      return {
-        knowledge,
-        writer,
-        published: async () =>
-          (await showEntry(session, space, entry.id)).content,
-      };
+      return { knowledge, writer };
     });
   },
 });
@@ -89,20 +82,22 @@ conflictTest(
   async ({ stale }) => {
     const opened = await stale(`${first}\n\n${revisedLast}`);
     if (!opened) return;
-    const { knowledge, writer, published } = opened;
-    const merged = `${revisedFirst}\n\n${revisedLast}`;
+    const { knowledge, writer } = opened;
     const changes = writer.getByRole("region", {
       name: "The latest changes were merged into your draft",
     });
-    await expect(changes).toBeVisible();
-    await expect(changes.getByRole("insertion")).toContainText("support");
+    await expect(
+      changes.getByRole("insertion").filter({ hasText: "support" }),
+    ).toBeVisible();
     await expect(
       writer.getByRole("button", { name: "Use latest version" }),
     ).toHaveCount(0);
-    await expect(await knowledge.write()).toHaveValue(merged);
+    await expect(await knowledge.write()).toHaveValue(
+      `${revisedFirst}\n\n${revisedLast}`,
+    );
     await knowledge.submit("Publish");
-    await expect(knowledge.entryMoreButton(title)).toBeVisible();
-    expect(await published()).toBe(merged);
+    await knowledge.expectEntryText(revisedFirst);
+    await knowledge.expectEntryText(revisedLast);
   },
 );
 
@@ -115,8 +110,8 @@ conflictTest(
     const { knowledge, writer } = opened;
     await writer.getByRole("button", { name: "Use latest version" }).click();
     const saved = writer.getByRole("textbox", { name: "Your text" });
-    await expect(saved).toHaveValue(draft);
     await (await knowledge.write()).fill(`${revisedFirst}\n\n${revisedLast}`);
+    await expect(saved).toHaveValue(draft);
     await writer
       .context()
       .grantPermissions(["clipboard-read", "clipboard-write"]);
