@@ -946,7 +946,12 @@ async fn refresh_goals_health(
         if goal.health != derived.health() {
             health::record_change(write, operation, goal, &derived);
         }
-        updates.entry(derived).or_default().push(goal.id);
+        if goal.health != derived.health()
+            || goal.health_rules != derived.rules_json()
+            || goal.health_due_at.map(|at| at.to_utc()) != derived.due_at
+        {
+            updates.entry(derived).or_default().push(goal.id);
+        }
     }
     for (derived, ids) in updates {
         let mut changes = space_goal::ActiveModel {
