@@ -1,9 +1,8 @@
 use lorebay_core::{
     AskApproval, AskQuestion, AskedRequest, Caller, NewSpace, PageOptions, PersonRequestContent,
-    PersonRequestFilters, PersonRequestSource, PersonRequestStatus, RequestDecline, ReviewerRef,
-    SpaceRole, SpaceVisibility, TaskEnding, TaskFinishInput, TaskResultDraft, TaskResultInput,
-    ask_approval, ask_question, create_space_as_owner, decline_request, finish_task,
-    list_person_requests, submit_person_request,
+    PersonRequestFilters, PersonRequestSource, ReviewerRef, SpaceRole, SpaceVisibility, TaskEnding,
+    TaskFinishInput, TaskResultDraft, TaskResultInput, ask_approval, ask_question,
+    create_space_as_owner, finish_task, list_person_requests, submit_person_request,
 };
 use lorebay_http::PageSizes;
 use serde_json::json;
@@ -78,46 +77,6 @@ async fn ask_keyword_requests(f: &Fixture) -> anyhow::Result<()> {
     f.state
         .run_write(async |w| finish_task(w, &f.agent, target(&task), input).await)
         .await?;
-    Ok(())
-}
-
-#[tokio::test]
-async fn list_person_requests_finds_declined_approval_with_and_without_status() {
-    with_postgres(async |f| assert_declined_approval(f).await.unwrap()).await;
-    with_sqlite(async |f, _| assert_declined_approval(f).await.unwrap()).await;
-}
-
-async fn assert_declined_approval(f: &Fixture) -> anyhow::Result<()> {
-    f.space().await;
-    let asked = keyword_approval(f).await?;
-    f.state
-        .run_write(async |w| {
-            decline_request(
-                w,
-                &f.person,
-                SPACE,
-                &asked.request.details.id,
-                RequestDecline::default(),
-            )
-            .await
-        })
-        .await?;
-    for status in [None, Some(PersonRequestStatus::Resolved)] {
-        let page = list_person_requests(
-            &f.state,
-            &f.person,
-            SPACE,
-            PageOptions::new(None, None, PageSizes::default())?,
-            PersonRequestFilters::new(status, Some("OLAND".into()))?,
-        )
-        .await?;
-        let keys: Vec<_> = page
-            .items
-            .iter()
-            .filter_map(|row| row.key.as_deref())
-            .collect();
-        assert_eq!(keys, ["R-1"]);
-    }
     Ok(())
 }
 

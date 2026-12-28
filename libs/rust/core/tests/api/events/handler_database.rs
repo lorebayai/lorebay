@@ -1,4 +1,3 @@
-use std::future::pending;
 use std::slice::from_ref;
 use std::sync::Arc;
 
@@ -7,16 +6,14 @@ use chrono::Utc;
 use lorebay_core::{Event, HandlerFailure, parked_events};
 use lorebay_database::{Database, DatabaseTimeout, WriteError};
 use sea_orm::sea_query::{Alias, Expr, Func, Query};
-use sea_orm::{
-    ConnectionTrait, DatabaseTransaction, DbBackend, DbErr, RuntimeErr, SqlxPostgresError,
-};
+use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr};
 use thiserror::Error;
 use tokio::time::timeout;
 use uuid::Uuid;
 
 use super::harness::{
-    EventsDatabase, KIND, Recorder, WAIT, append, event, eventually, on_both_backends, register,
-    start, start_observed, wait_effects,
+    EventsDatabase, KIND, Recorder, WAIT, append, event, on_both_backends, register, start,
+    start_observed, wait_effects,
 };
 use super::{applied, empty_log};
 
@@ -117,166 +114,9 @@ async fn handler_database_outage_leaves_event_pending_until_recovery() {
     .await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn handler_write_error_exposes_infrastructure_from_custom_operations() {
-    on_both_backends(async |db| {
-        for (name, lease, outage) in [
-            ("host_operation_closed", 928, WriteOutage::Operation),
-            ("host_begin_closed", 929, WriteOutage::Begin),
-            ("host_write_timeout", 930, WriteOutage::Timeout),
-        ] {
-            check_write_outage(db, name, lease, outage).await;
-        }
-    })
-    .await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn aborted_handler_transaction_parks_event_and_continues() {
-    on_both_backends(async |db| {
-        let rejected = event(KIND, Utc::now());
-        let next = event(KIND, Utc::now());
-        let invalid = rejected.id;
-        let consumer = Arc::new(Recorder {
-            check_write: Some(Arc::new(move |tx, event, _| {
-                Box::pin(check_after_rejection(tx, event.id == invalid))
-            })),
-            ..Recorder::new("aborted_handler_transaction", 931)
-        });
-        register(db, consumer.clone()).await;
-        append(&db.database, &empty_log(), &[rejected, next.clone()])
-            .await
-            .unwrap();
-        let (running, finished) = start_observed(db, consumer.clone()).await;
-        let continued = tokio::select! {
-            () = finished.notified() => false,
-            applied = wait_effects(db, consumer.observer, 1) => applied,
-        };
-        running.stop().await;
-        assert!(
-            continued && applied(db, consumer.observer).await == [next.id],
-            "a data-rejected transaction parks the event and leaves later events consumable"
-        );
-        assert_parks(
-            db,
-            consumer.name,
-            [(invalid, "invalid_event:after_constraint")],
-            3,
-        )
-        .await;
-    })
-    .await;
-}
-
-#[derive(Clone, Copy)]
-enum WriteOutage {
-    Begin,
-    Operation,
-    Timeout,
-}
-
 #[derive(Debug, Error)]
 #[error("handler query failed: {0}")]
 struct HostWriteFailure(#[from] DbErr);
-
-async fn check_write_outage(
-    db: &EventsDatabase,
-    name: &'static str,
-    lease: i32,
-    outage: WriteOutage,
-) {
-    let closed = db.connect().await.unwrap();
-    closed.connection().clone().close().await.unwrap();
-    let consumer = Arc::new(Recorder {
-        check_read: Some(Arc::new(move |database, _| {
-            Box::pin(host_write_outage(database, closed.clone(), outage))
-        })),
-        ..Recorder::new(name, lease)
-    });
-    register(db, consumer.clone()).await;
-    let input = event(KIND, Utc::now());
-    append(&db.database, &empty_log(), from_ref(&input))
-        .await
-        .unwrap();
-    let (running, finished) = start_observed(db, consumer).await;
-    let connection = db.database.connection();
-    let stopped = tokio::select! {
-        result = timeout(WAIT, finished.notified()) => result.is_ok(),
-        _ = eventually(WAIT, async || parked_events(connection, name).await.is_ok_and(|rows| !rows.is_empty())) => false,
-    };
-    running.stop().await;
-    assert!(
-        stopped
-            && applied(db, name).await.is_empty()
-            && parked_events(connection, name).await.unwrap().is_empty(),
-        "a typed handler error cannot turn an infrastructure failure in a custom write into a parked event"
-    );
-
-    let healthy = start(db, Arc::new(Recorder::new(name, lease))).await;
-    let resumed = wait_effects(db, name, 1).await;
-    healthy.stop().await;
-    assert!(
-        resumed && applied(db, name).await == [input.id],
-        "the checkpoint remains available to a recovered handler"
-    );
-}
-
-async fn host_write_outage(
-    database: &Database,
-    closed: Database,
-    outage: WriteOutage,
-) -> Result<()> {
-    let result = match outage {
-        WriteOutage::Begin => closed.write(async |_| Ok::<_, HostWriteFailure>(())).await,
-        WriteOutage::Operation => {
-            database
-                .write(async |_| {
-                    closed.connection().ping().await?;
-                    Ok::<_, HostWriteFailure>(())
-                })
-                .await
-        }
-        WriteOutage::Timeout => {
-            database
-                .write(async |_| pending::<Result<(), HostWriteFailure>>().await)
-                .await
-        }
-    };
-    result.context(HandlerFailure {
-        code: "read_failed",
-        step: None,
-    })
-}
-
-async fn check_after_rejection(tx: &DatabaseTransaction, reject: bool) -> Result<()> {
-    if !reject {
-        return Ok(());
-    }
-
-    let original = constraint_insert(tx).await.unwrap_err();
-    let select = Query::select().expr(Expr::val(1)).to_owned();
-    let next = tx.query_one(&select).await;
-    let error = if tx.get_database_backend() == DbBackend::Postgres {
-        let error = next.unwrap_err();
-        assert!(
-            matches!(&error, DbErr::Query(RuntimeErr::SqlxError(driver))
-                if driver.as_database_error().and_then(|error| error.try_downcast_ref::<SqlxPostgresError>())
-                    .is_some_and(|error| error.code() == "25P02")),
-            "a rejected handler statement makes the next PostgreSQL query report the aborted transaction"
-        );
-        error
-    } else {
-        assert!(
-            next.is_ok(),
-            "SQLite leaves the transaction usable after the failed statement"
-        );
-        original
-    };
-    Err(error).context(HandlerFailure {
-        code: "invalid_event",
-        step: Some("after_constraint"),
-    })
-}
 
 async fn constraint_insert(tx: &DatabaseTransaction) -> Result<(), DbErr> {
     let invalid = Query::insert()

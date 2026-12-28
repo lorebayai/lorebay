@@ -239,7 +239,9 @@ impl ToolError {
             detail: problem.detail.english().into_boxed_str(),
             errors: problem.errors.iter().map(InvalidField::english).collect(),
             removed: Box::default(),
-            suggestion: None,
+            suggestion: problem
+                .suggestion
+                .map(|value| value.english().into_boxed_str()),
             notice: None,
             reason: problem.reason,
             context: Box::new(ToolErrorContext {
@@ -419,6 +421,7 @@ impl From<PersonRequestError> for ToolError {
             PersonRequestError::Access(error @ SpaceAccessError::Held { .. }) => {
                 Self::from_space_access(&error)
             }
+            PersonRequestError::Problem(problem) => Self::from_problem(*problem),
             PersonRequestError::StalePlan => Self::from_problem(server_timeout()),
             PersonRequestError::Task(TaskAccessError::Space(
                 error @ SpaceAccessError::Held { .. },

@@ -5,10 +5,10 @@ use anyhow::Result;
 use chrono::{DateTime, FixedOffset};
 use lorebay_core::{
     ACCOUNT_DELETED, ACCOUNT_DELETION_STARTED, AccountCall, ActorChannel, CallerError, EventLog,
-    FreshAction, FreshAsk, FreshNeed, OperationWriteRecord, SpaceAccessError, TenantError,
-    WriteOperation, check_person_goal_departure, check_person_goal_departure_read,
+    FreshAction, FreshAsk, FreshNeed, LinkKind, OperationWriteRecord, SpaceAccessError,
+    TenantError, WriteOperation, check_person_goal_departure, check_person_goal_departure_read,
     delete_personal_namespace, end_exports_started_by, lock_tenant_for_deletion,
-    lock_tenant_for_person_change,
+    lock_tenant_for_person_change, reserve_link_token,
 };
 use lorebay_http::{Claim, IdempotencyError, KeyedWrite, RecordedOutcome, claim_write};
 use lorebay_jobs::JobContext;
@@ -16,8 +16,8 @@ use lorebay_storage::{
     Erasure, ErasureCause, ErasureEntryParts, ErasureRecord, PurgeClass, Scope, ScopeKind, erase,
     journal_entry,
 };
-use lorebay_types::now_millis;
-use sea_orm::{ActiveEnum as _, ConnectionTrait, DatabaseTransaction, DbErr, IntoActiveModel};
+use lorebay_types::{now_millis, unix_millis};
+use sea_orm::{ActiveEnum as _, ConnectionTrait, DatabaseTransaction, DbErr, IntoActiveModel, Set};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -26,10 +26,10 @@ use super::access::AccessError;
 use super::account::account_scoped_record;
 use super::account_change::{next_candidate_for, read_personal_slug, write_tenant};
 use super::primary_key;
-use super::stored::stored_time;
+use super::stored::{millis, stored_time};
 use super::tenant_deletion::{CliTenantEnding, end_tenant_credentials, erase_person_sign_ins};
 use super::write::{PreparedWrite, finish_optional_write, finish_write};
-use crate::entity::{account, account_change, account_deletion};
+use crate::entity::{account, account_change, account_deletion, hand_off};
 use crate::fresh_sign_in::{FreshCaller, FreshSignIn, Freshness, freshness};
 use crate::previous_email_purge::erasure_parts;
 use crate::repository::account::AccountRepository;
@@ -42,7 +42,9 @@ use crate::repository::account_person::AccountPersonRepository;
 use crate::repository::account_previous_email::AccountPreviousEmailRepository;
 use crate::repository::appearance::AppearanceRepository;
 use crate::repository::device::DeviceRepository;
-use crate::repository::hand_off::HandOffRepository;
+use crate::repository::hand_off::{
+    DELETE_ACCOUNT_HAND_OFF_DECISION, HandOffRepository, STEP_UP_HAND_OFF_KIND,
+};
 use crate::repository::person_sign_in::PersonSignInRepository;
 use crate::repository::refresh_token_history::RefreshTokenHistoryRepository;
 use crate::repository::session::SessionRepository;
@@ -125,6 +127,78 @@ impl From<AccountDeletionError> for AccountDeletionCheckError {
             AccountDeletionError::Unavailable(error) => Self::Unavailable(error),
         }
     }
+}
+
+/// Issues a short-lived step-up hand-off token for a CLI account-deletion request.
+pub(crate) async fn give_deletion_hand_off(
+    state: &AuthState,
+    account_id: Uuid,
+) -> Result<String, AccountDeletionCheckError> {
+    let call = AccountCall {
+        account_id,
+        operation: WriteOperation::DeleteAccount.into(),
+        channel: ActorChannel::Cli,
+    };
+    allow_delete_policy(state, &call).await?;
+    let transaction = state.database.begin_write().await?;
+    match write_deletion_hand_off(state, &transaction, account_id).await {
+        Ok(token) => {
+            state.database.commit_write(transaction).await?;
+            Ok(token)
+        }
+        Err(error) => {
+            let _ = transaction.rollback().await;
+            Err(error)
+        }
+    }
+}
+
+async fn write_deletion_hand_off(
+    state: &AuthState,
+    transaction: &DatabaseTransaction,
+    account_id: Uuid,
+) -> Result<String, AccountDeletionCheckError> {
+    if AccountRepository::builder()
+        .connection(transaction)
+        .build()
+        .lock_key_share(account_id)
+        .await?
+        .is_none()
+    {
+        return Err(AccountDeletionCheckError::AccountAccess(
+            AccessError::AccountDeleted,
+        ));
+    }
+    refuse_inactive_account(transaction, account_id).await?;
+    let tries = state.library.settings().core.short_link_tries;
+    let token = reserve_link_token(transaction, LinkKind::StepUpHandOff, tries).await?;
+    let now = unix_millis(state.clock.now()).map_err(anyhow::Error::from)?;
+    let created_at = stored_time(now)?;
+    let expires_at = stored_time(now + millis(state.settings.step))?;
+    let model = hand_off::ActiveModel {
+        id: Set(Uuid::now_v7()),
+        token: Set(token.clone()),
+        tenant_id: Set(None),
+        account_id: Set(account_id),
+        agent_sign_in_id: Set(None),
+        agent_id: Set(None),
+        space_id: Set(None),
+        join_code: Set(None),
+        name: Set(None),
+        kind: Set(STEP_UP_HAND_OFF_KIND.into()),
+        decision: Set(DELETE_ACCOUNT_HAND_OFF_DECISION.into()),
+        answer: Set(None),
+        created_at: Set(created_at),
+        expires_at: Set(expires_at),
+        taken_at: Set(None),
+        updated_at: Set(created_at),
+    };
+    HandOffRepository::builder()
+        .connection(transaction)
+        .build()
+        .insert(model)
+        .await?;
+    Ok(token)
 }
 
 /// Starts a checked web-session account deletion: policy once before locks,
@@ -658,22 +732,8 @@ async fn record_deletion_start(
             .into_active_model(),
         )
         .await?;
-    SetupLinkRepository::builder()
-        .connection(transaction)
-        .build()
-        .end_for_account(account_id, now)
-        .await?;
+    clear_open_account_credentials(transaction, account_id, now).await?;
     copy_and_delete_identities(transaction, change_id, account_id, now).await?;
-    AccountPasswordRepository::builder()
-        .connection(transaction)
-        .build()
-        .delete_by_account(account_id)
-        .await?;
-    AccountEmailChangeRepository::builder()
-        .connection(transaction)
-        .build()
-        .delete_by_account(account_id)
-        .await?;
     for profile in changes
         .iter()
         .filter(|change| change.kind == AccountChangeKind::Profile.to_value())
@@ -686,6 +746,33 @@ async fn record_deletion_start(
         .end_open_for_account(account_id, now, ACCOUNT_DELETED_REASON)
         .await?;
     Ok(now)
+}
+
+async fn clear_open_account_credentials(
+    transaction: &DatabaseTransaction,
+    account_id: Uuid,
+    now: DateTime<FixedOffset>,
+) -> Result<(), DbErr> {
+    SetupLinkRepository::builder()
+        .connection(transaction)
+        .build()
+        .end_for_account(account_id, now)
+        .await?;
+    HandOffRepository::builder()
+        .connection(transaction)
+        .build()
+        .take_open_for_account(account_id, DELETE_ACCOUNT_HAND_OFF_DECISION, now)
+        .await?;
+    AccountPasswordRepository::builder()
+        .connection(transaction)
+        .build()
+        .delete_by_account(account_id)
+        .await?;
+    AccountEmailChangeRepository::builder()
+        .connection(transaction)
+        .build()
+        .delete_by_account(account_id)
+        .await
 }
 
 async fn copy_and_delete_identities(

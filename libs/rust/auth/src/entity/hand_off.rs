@@ -9,19 +9,21 @@ pub struct Model {
     pub id: Uuid,
     #[sea_orm(column_type = "Text", unique)]
     pub token: String,
-    pub tenant_id: Uuid,
+    pub tenant_id: Option<Uuid>,
     pub account_id: Uuid,
-    pub agent_sign_in_id: Uuid,
+    pub agent_sign_in_id: Option<Uuid>,
     pub agent_id: Option<Uuid>,
     pub space_id: Option<Uuid>,
     #[sea_orm(column_type = "Text", nullable)]
     pub join_code: Option<String>,
-    #[sea_orm(column_type = "Text")]
-    pub name: String,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub name: Option<String>,
     #[sea_orm(column_type = "Text")]
     pub kind: String,
+    #[sea_orm(column_type = "Text")]
+    pub decision: String,
     #[sea_orm(column_type = "Text", nullable)]
-    pub decision: Option<String>,
+    pub answer: Option<String>,
     pub created_at: DateTimeWithTimeZone,
     pub expires_at: DateTimeWithTimeZone,
     pub taken_at: Option<DateTimeWithTimeZone>,
