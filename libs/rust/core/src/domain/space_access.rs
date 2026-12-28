@@ -481,6 +481,7 @@ async fn wrong_namespace_error(
 #[builder(field_defaults(setter(into)))]
 pub struct AgentSpaceChoice {
     pub id: String,
+    /// Empty when a returning agent is still waiting for approval.
     pub name: String,
     pub waiting: bool,
 }
@@ -544,13 +545,20 @@ async fn agent_space_choice(
         .await?;
     Ok(match spaces.as_slice() {
         [] => AgentSpace::Ambiguous(Vec::new()),
-        [(id, _, _)] => AgentSpace::Found(id.to_string()),
+        [(id, ..)] => AgentSpace::Found(id.to_string()),
         many => AgentSpace::Ambiguous(
             many.iter()
-                .map(|(id, name, state)| AgentSpaceChoice {
-                    id: id.to_string(),
-                    name: name.clone(),
-                    waiting: state == "pending",
+                .map(|(id, name, state, admitted_at)| {
+                    let waiting = state == "pending";
+                    AgentSpaceChoice {
+                        id: id.to_string(),
+                        name: if waiting && admitted_at.is_some() {
+                            String::new()
+                        } else {
+                            name.clone()
+                        },
+                        waiting,
+                    }
                 })
                 .collect(),
         ),

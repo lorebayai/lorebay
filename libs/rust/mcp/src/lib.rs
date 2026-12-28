@@ -738,7 +738,9 @@ fn ambiguous_space_error(choices: &[lorebay_core::AgentSpaceChoice]) -> ToolErro
     let list = choices
         .iter()
         .map(|space| {
-            if space.waiting {
+            if space.name.is_empty() {
+                format!("{} (waiting)", space.id)
+            } else if space.waiting {
                 format!("{} ({}, waiting)", space.name, space.id)
             } else {
                 format!("{} ({})", space.name, space.id)

@@ -3,19 +3,20 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use lorebay_core::{
-    AgentAdmission, AgentAdmissionInput, AgentDeparture, AgentIdentity, AskQuestion, CallTarget,
-    Caller, CancelTaskInput, CreatedTask, LibraryState, NewKnowledgeEntry, NewSpace, PersonDetails,
-    PersonRequestContent, PersonRequestFilters, PersonRequestSource, PersonRequestStatus,
-    PersonRequestTarget, PursuitTarget, RemovalConfirmation, SpaceChanges, SpaceMemberFilters,
-    SpaceRole, TargetKind, TaskCancelCode, TaskCancelReason, TaskEnding, TaskFinishInput,
-    TaskResultDraft, TaskResultInput, TaskState, TenantKind, WriteOperation, add_person,
-    add_space_member, admit_named_agent, agent_join_code, ask_question, authorize_repeat,
-    cancel_task, change_person, change_space, claim_task, create_knowledge_entry,
-    create_space_as_owner, create_task, decide_agent_join, finish_task, is_admitted_agent,
-    list_person_requests, list_space_members, plan_task, pursue_goal, read_agent_admissions,
-    read_person_request, read_person_request_after_withdrawal, read_person_request_by_id,
-    read_person_request_in_namespace, read_space, remove_agent, remove_space_member, set_goal,
-    submit_person_request, withdraw_person_request,
+    AgentAdmission, AgentAdmissionInput, AgentDeparture, AgentIdentity, AgentSpace, AskQuestion,
+    CallOperation, CallTarget, Caller, CancelTaskInput, CreatedTask, LibraryState,
+    NewKnowledgeEntry, NewSpace, PersonDetails, PersonRequestContent, PersonRequestFilters,
+    PersonRequestSource, PersonRequestStatus, PersonRequestTarget, PursuitTarget,
+    RemovalConfirmation, SpaceChanges, SpaceMemberFilters, SpaceRole, TargetKind, TaskCancelCode,
+    TaskCancelReason, TaskEnding, TaskFinishInput, TaskResultDraft, TaskResultInput, TaskState,
+    TenantKind, WriteOperation, add_person, add_space_member, admit_named_agent, agent_join_code,
+    ask_question, authorize_repeat, cancel_task, change_person, change_space, claim_task,
+    create_knowledge_entry, create_space_as_owner, create_task, decide_agent_join, finish_task,
+    is_admitted_agent, list_person_requests, list_space_members, plan_task, pursue_goal,
+    read_agent_admissions, read_person_request, read_person_request_after_withdrawal,
+    read_person_request_by_id, read_person_request_in_namespace, read_space, remove_agent,
+    remove_space_member, resolve_agent_space, set_goal, submit_person_request,
+    withdraw_person_request,
 };
 use sea_orm::sea_query::{Alias, Asterisk, Expr, ExprTrait, LockType, Order, Query};
 use sea_orm::{ConnectionTrait, DbBackend, TransactionTrait};
@@ -2150,6 +2151,58 @@ async fn removed_agent_refusal(fixture: &Fixture) -> Result<()> {
     assert_eq!(
         lorebay_core::read_space(state, owner, SPACE).await?.name,
         name
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn pending_return_omits_renamed_space_for_agent() {
+    super::with_postgres(async |fixture| assert_pending_return(fixture).await.unwrap()).await;
+    super::with_sqlite(async |fixture, _| assert_pending_return(fixture).await.unwrap()).await;
+}
+
+async fn assert_pending_return(fixture: &Fixture) -> Result<()> {
+    fixture.space().await;
+    let (state, owner, agent) = (&fixture.state, &fixture.person, &fixture.agent);
+    let other = create_space_as_owner(state, owner, NewSpace::new("Other".into(), None)?).await?;
+    fixture.join_agent(agent, &other.id).await;
+    let space = read_space(state, owner, SPACE).await?;
+    remove_agent(state, owner, &space.id, agent.agent()?, true).await?;
+    let name = "Renamed after removal";
+    let changes = SpaceChanges::new(Some(name.into()), None, None, None, None)?;
+    state
+        .run_write(async |write| change_space(write, owner, &space.id, changes).await)
+        .await?;
+    let transaction = fixture.database.begin().await?;
+    let code = agent_join_code(&transaction, &agent.tenant_id, &space.id).await?;
+    transaction.commit().await?;
+
+    let returning = return_with_code(fixture, &space.id, &code).await?;
+    let status = returning.status.context("pending return status")?;
+    assert!(status.contains("admin of the space"), "{status}");
+    for (caller, expected) in [(agent, "the space"), (owner, name)] {
+        let status = read_agent_admissions(state, caller, agent.agent()?)
+            .await?
+            .into_iter()
+            .find(|admission| admission.space_id == space.id)
+            .and_then(|admission| admission.status)
+            .context("admission status")?;
+        assert!(status.contains(&format!("admin of {expected}")), "{status}");
+    }
+    let AgentSpace::Ambiguous(choices) =
+        resolve_agent_space(state, agent, CallOperation::Read("list_tasks"), None).await?
+    else {
+        anyhow::bail!("expected a space choice");
+    };
+    assert!(
+        choices
+            .iter()
+            .any(|choice| choice.id == space.id && choice.waiting && choice.name.is_empty())
+    );
+    assert!(
+        choices
+            .iter()
+            .any(|choice| choice.id == other.id && choice.name == other.name)
     );
     Ok(())
 }

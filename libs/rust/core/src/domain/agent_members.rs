@@ -15,6 +15,7 @@ use super::agent_names::{
     agent_name, agent_names_for, agent_names_for_caller, matches_agent_query,
 };
 use super::agent_only;
+use super::agent_space_access::join_refusal_space_name;
 use super::connect_tool::{last_named_tool, name_connect_tool};
 use super::join_prompt_connect::{self, ConnectGoal, ConnectMessage};
 use super::key::{KeyKind, format_key};
@@ -625,6 +626,7 @@ async fn finish_existing_admission(
         write.transaction(),
         Some(write.state().settings()),
         existing,
+        AdmissionAudience::Agent,
     )
     .await?;
     let agent = require_stored_id(&input.agent.id)?;
@@ -786,7 +788,13 @@ pub async fn rename_agent_memberships(
     .await?
     .filter(|row| row.state == "active" && row.account_id.to_string() == caller.person_id())
     .ok_or(AgentMembershipError::NotJoined)?;
-    let answer = admission_for_member(transaction, Some(write.state().settings()), &member).await?;
+    let answer = admission_for_member(
+        transaction,
+        Some(write.state().settings()),
+        &member,
+        AdmissionAudience::Agent,
+    )
+    .await?;
     if input.graph_changed {
         members
             .rename_agent(&ids, &input.agent.name, input.now)
@@ -955,6 +963,7 @@ pub(super) async fn finish_join_decision(
             write.transaction(),
             Some(write.state().settings()),
             &membership,
+            AdmissionAudience::Person,
         )
         .await;
     }
@@ -983,6 +992,7 @@ pub(super) async fn finish_join_decision(
         write.transaction(),
         Some(write.state().settings()),
         &updated,
+        AdmissionAudience::Person,
     )
     .await
 }
@@ -1157,8 +1167,7 @@ pub async fn agent_join_code(
     Ok(space.join_code)
 }
 
-/// Reads one named agent's admission; `settings` also gives it its status line and its request's
-/// short link.
+/// Reads one named agent's admission, with the agent-facing status and short link if given settings.
 pub async fn read_agent_admission(
     transaction: &DatabaseTransaction,
     settings: Option<&LibrarySettings>,
@@ -1179,7 +1188,7 @@ pub async fn read_agent_admission(
         .by_agent(found.id, require_stored_id(agent)?)
         .await?
         .ok_or(AgentMembershipError::NotFound)?;
-    admission_for_member(transaction, settings, &member).await
+    admission_for_member(transaction, settings, &member, AdmissionAudience::Agent).await
 }
 
 pub async fn read_agent_admissions(
@@ -1264,19 +1273,21 @@ async fn read_agent_admissions_unlocked(
         .await?;
     let mut results = Vec::new();
     for row in rows {
+        if !can_read_admission(caller, &row, (&approvals, &roles)) {
+            continue;
+        }
         let space = spaces
             .iter()
             .find(|space| space.id == row.space_id)
             .ok_or(AgentMembershipError::NotFound)?;
-        let admission = admission_from_rows(
+        let can_name_space = (!caller.is_agent() || row.admitted_at.is_none())
+            && roles.iter().any(|role| role.space_id == row.space_id);
+        results.push(admission_from_rows(
             Some(&settings.catalogs),
             &row,
             (&approvals, &names),
-            &space.name,
-        )?;
-        if can_read_admission(caller, &row, &admission, (&approvals, &roles)) {
-            results.push(admission);
-        }
+            if can_name_space { &space.name } else { "" },
+        )?);
     }
     link_admissions(handle.transaction(), settings, &mut results).await?;
     Ok::<_, AgentMembershipError>(results)
@@ -1894,7 +1905,13 @@ async fn admit_membership(
         vec![object_refs("agent", agent, Some(space.id))],
         identity,
     );
-    admission_for_member(write.transaction(), Some(write.state().settings()), &member).await
+    admission_for_member(
+        write.transaction(),
+        Some(write.state().settings()),
+        &member,
+        AdmissionAudience::Agent,
+    )
+    .await
 }
 
 async fn open_pending_join_requests(
@@ -2406,10 +2423,16 @@ async fn link_admissions(
     Ok(())
 }
 
+enum AdmissionAudience {
+    Agent,
+    Person,
+}
+
 async fn admission_for_member(
     transaction: &DatabaseTransaction,
     settings: Option<&LibrarySettings>,
     membership: &member::Model,
+    audience: AdmissionAudience,
 ) -> Result<AgentAdmission, AgentMembershipError> {
     let rows = AgentApprovalRepository::builder()
         .connection(transaction)
@@ -2428,7 +2451,13 @@ async fn admission_for_member(
         HashMap::new()
     };
     let catalogs = settings.map(|settings| settings.catalogs.as_ref());
-    let mut admission = admission_from_rows(catalogs, membership, (&rows, &names), &space.name)?;
+    let space_name =
+        if membership.state == "pending" && matches!(audience, AdmissionAudience::Agent) {
+            join_refusal_space_name(transaction, membership, space.name).await?
+        } else {
+            space.name
+        };
+    let mut admission = admission_from_rows(catalogs, membership, (&rows, &names), &space_name)?;
     if let Some(settings) = settings {
         link_admissions(transaction, settings, from_mut(&mut admission)).await?;
     }
@@ -2766,7 +2795,6 @@ async fn save_join_decision(
 fn can_read_admission(
     caller: &Caller,
     row: &member::Model,
-    _admission: &AgentAdmission,
     (approvals, roles): (&[space_agent_approval::Model], &[member::Model]),
 ) -> bool {
     let selected =
