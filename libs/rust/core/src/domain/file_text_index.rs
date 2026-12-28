@@ -41,31 +41,33 @@ impl Job for IndexFileTextsJob {
     }
 
     fn run<'a>(&'a self, context: &'a JobContext) -> BoxFuture<'a, Result<()>> {
-        Box::pin(async move {
-            let state = context
-                .parts()
-                .get::<LibraryState>()
-                .context("Core state is missing")?;
-            every(
-                context,
-                state.settings().core.files.text_index_every,
-                async || {
-                    if !state.settings().released.contains(FILE_SEARCH_SURFACE) {
-                        return Ok(());
-                    }
-                    let streams = context
-                        .parts()
-                        .get::<FileStreams>()
-                        .context("File streams are missing")?;
-                    let limit = file_text_limit(&state);
-                    let applied = i64::try_from(limit)?;
-                    index_pass(context, &state, &streams, (limit, applied), None).await?;
-                    index_pass(context, &state, &streams, (limit, applied), Some(applied)).await
-                },
-            )
-            .await
-        })
+        let Some(state) = context.parts().get::<LibraryState>() else {
+            return Box::pin(async { Err(anyhow::anyhow!("Core state is missing")) });
+        };
+        let interval = state.settings().core.files.text_index_every;
+        let tick = context.clone();
+        Box::pin(every(context, interval, async move || {
+            index_tick(&tick).await
+        }))
     }
+}
+
+async fn index_tick(context: &JobContext) -> Result<()> {
+    let state = context
+        .parts()
+        .get::<LibraryState>()
+        .context("Core state is missing")?;
+    if !state.settings().released.contains(FILE_SEARCH_SURFACE) {
+        return Ok(());
+    }
+    let streams = context
+        .parts()
+        .get::<FileStreams>()
+        .context("File streams are missing")?;
+    let limit = file_text_limit(&state);
+    let applied = i64::try_from(limit)?;
+    index_pass(context, &state, &streams, (limit, applied), None).await?;
+    index_pass(context, &state, &streams, (limit, applied), Some(applied)).await
 }
 
 async fn index_pass(
