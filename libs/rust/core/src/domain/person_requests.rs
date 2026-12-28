@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::slice::from_ref;
 
 use chrono::{DateTime, Utc};
@@ -16,6 +16,7 @@ use super::knowledge::{
     check_version, clean_changes, clean_new_entry, ensure_path_available, insert_entry,
 };
 use super::knowledge_input::stored_derived_display_name;
+use super::knowledge_rebase::EntrySnapshot;
 use super::person_request_events::request_event_metadata;
 use super::person_request_input::{PersonRequestStatus, clean_rationale};
 use super::person_request_list::{
@@ -39,7 +40,8 @@ use crate::events::{KNOWLEDGE_PROPOSED, REQUEST_CREATED};
 use crate::operation::{OperationAccess, object_refs};
 use crate::repository::{
     AgentApprovalRepository, KnowledgeProposalRepository, KnowledgeRepository,
-    PersonRequestRepository, RequestHoldRepository, SpaceRepository, TaskRepository,
+    KnowledgeVersionRepository, PersonRequestRepository, RequestHoldRepository, SpaceRepository,
+    TaskRepository,
 };
 use crate::{
     CallTarget, Caller, KindReadAsk, LibrarySettings, LibraryState, OperationHandle, TargetKind,
@@ -690,12 +692,12 @@ fn knowledge_error(error: PersonRequestError) -> KnowledgeError {
     }
 }
 
-async fn clean_proposal(
+fn clean_proposal(
     write: &Write<'_>,
     operation: WriteOperation,
     content: PersonRequestContent,
     (caller, sanitizer, location): (&Caller, &mut TextSanitizer, &str),
-    entries: &[entry::Model],
+    (entries, snapshots): (&[entry::Model], &BTreeMap<Uuid, EntrySnapshot>),
 ) -> Result<PersonRequestContent, PersonRequestError> {
     let texts = &write.state().settings().core.texts;
     Ok(match content {
@@ -713,8 +715,9 @@ async fn clean_proposal(
             } else {
                 let entry = target_entry(&target.target, entries)?;
                 Some(
-                    super::knowledge_rebase::EntrySnapshot::read(write.transaction(), &entry)
-                        .await?,
+                    snapshots
+                        .get(&entry.id)
+                        .ok_or_else(|| anyhow::anyhow!("Knowledge change snapshot is missing"))?,
                 )
             };
             PersonRequestContent::Change {
@@ -723,7 +726,7 @@ async fn clean_proposal(
                     changes,
                     sanitizer,
                     location,
-                    measure.as_ref().map(|snapshot| (Some(snapshot), texts)),
+                    measure.map(|snapshot| (Some(snapshot), texts)),
                 )?,
                 rationale: clean_rationale(caller, rationale, sanitizer, location, texts.title)?,
             }
@@ -735,6 +738,57 @@ async fn clean_proposal(
     })
 }
 
+async fn proposal_snapshots(
+    write: &Write<'_>,
+    operation: WriteOperation,
+    contents: &[PersonRequestContent],
+    entries: &[entry::Model],
+) -> Result<BTreeMap<Uuid, EntrySnapshot>, PersonRequestError> {
+    if operation == WriteOperation::RollBackKnowledgeEntry {
+        return Ok(BTreeMap::new());
+    }
+    let mut targets = BTreeMap::new();
+    for content in contents {
+        if let PersonRequestContent::Change { target, .. } = content {
+            let entry = target_entry(&target.target, entries)?;
+            targets.insert(entry.id, entry);
+        }
+    }
+    let pairs: Vec<_> = targets
+        .values()
+        .filter_map(|entry| Some((entry.id, entry.latest_version?)))
+        .collect();
+    let versions: BTreeMap<_, _> = KnowledgeVersionRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .by_pairs(&pairs)
+        .await?
+        .into_iter()
+        .filter(|version| version.kind == "content")
+        .map(|version| (version.knowledge_id, version))
+        .collect();
+    targets
+        .into_iter()
+        .map(|(id, entry)| {
+            let content = versions.get(&id);
+            if entry.latest_version.is_some() && content.is_none() {
+                return Err(anyhow::anyhow!("Knowledge content version is missing").into());
+            }
+            Ok((
+                id,
+                EntrySnapshot {
+                    version: entry.latest_version,
+                    path: entry.path,
+                    display_name: entry.display_name,
+                    summary: content.and_then(|version| version.summary.clone()),
+                    content: content.and_then(|version| version.content.clone()),
+                    rule: entry.rule,
+                },
+            ))
+        })
+        .collect()
+}
+
 async fn prepare_batches(
     write: &mut Write<'_>,
     caller: &Caller,
@@ -744,13 +798,23 @@ async fn prepare_batches(
 ) -> Result<Vec<PreparedBatch>, PersonRequestError> {
     let settled = held_void_entries(write, caller, task_id).await?;
     let entries = lock_targets(write.transaction(), space, &contents, &settled).await?;
+    let snapshots = proposal_snapshots(write, operation, &contents, &entries).await?;
     let parents = submission_parents(write, caller, space, task_id, contents.len()).await?;
     let mut contents = contents.into_iter();
     let mut batches = Vec::new();
     for parent in parents {
         let count = if caller.is_agent() { contents.len() } else { 1 };
         let batch = contents.by_ref().take(count).collect();
-        batches.push(prepare_batch(write, caller, (operation, parent), batch, &entries).await?);
+        batches.push(
+            prepare_batch(
+                write,
+                caller,
+                (operation, parent),
+                batch,
+                (&entries, &snapshots),
+            )
+            .await?,
+        );
     }
     Ok(batches)
 }
@@ -958,7 +1022,7 @@ async fn prepare_batch(
     caller: &Caller,
     (operation, mut parent): (WriteOperation, person_request::Model),
     contents: Vec<PersonRequestContent>,
-    entries: &[entry::Model],
+    (entries, snapshots): (&[entry::Model], &BTreeMap<Uuid, EntrySnapshot>),
 ) -> Result<PreparedBatch, PersonRequestError> {
     let parent_space_id = parent
         .space_id
@@ -988,9 +1052,8 @@ async fn prepare_batch(
             operation,
             content,
             (caller, &mut sanitizer, &location),
-            entries,
-        )
-        .await?;
+            (entries, snapshots),
+        )?;
         cleaned.push(next);
     }
     let (models, rule_change) =
