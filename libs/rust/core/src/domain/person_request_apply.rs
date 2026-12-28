@@ -1445,6 +1445,15 @@ async fn prepare_bound_target(
             written_for: stored.base_version,
         });
     }
+    if edit.is_some() && stored.action == "change" && entry.deleted_at.is_some() {
+        return Err(PersonRequestError::Validation {
+            field: "edit",
+            detail: message!(
+                messages,
+                "core-validation-failed-edit-restores-deleted-entry"
+            ),
+        });
+    }
     let base = if stored.action == "create" {
         None
     } else {

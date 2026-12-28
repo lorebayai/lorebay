@@ -1551,21 +1551,32 @@ fn assert_restored_diff(diff: &[Value], entry_summary: &str, body: &str, label: 
             .any(|row| row.as_str().unwrap() == format!("Summary: {entry_summary}")),
         "expected Summary row on {label} in {diff:?}"
     );
-    assert!(
-        diff.last()
-            .unwrap()
-            .as_str()
-            .unwrap()
-            .contains(&format!("{{+{body}+}}")),
+    assert_eq!(
+        diff.last().unwrap().as_str().unwrap(),
+        format!("{{+{body}+}}"),
         "expected full restored body on {label} in {diff:?}"
     );
 }
 
-async fn propose_deleted_rule_restore(team: &RuleTeam, title: &str) -> (String, Value) {
-    let entry = seed(&team.server, &team.sam, title).await;
+async fn propose_deleted_rule_restore(team: &RuleTeam, title: &str) -> (String, String, Value) {
+    let mut input = creation(title);
+    input.as_object_mut().unwrap().remove("action");
+    input["summary"] = json!(">= 100 units qualify for bulk orders");
+    let entry = body(
+        request(
+            &team.server,
+            &team.sam,
+            Method::POST,
+            &knowledge_path(),
+            input,
+        )
+        .await,
+        StatusCode::CREATED,
+    )
+    .await;
     let entry_key = entry["key"].as_str().unwrap();
     let entry_summary = entry["summary"].as_str().unwrap().to_owned();
-    assert!(!entry_summary.is_empty());
+    let entry_content = entry["content"].as_str().unwrap().to_owned();
     delete_entry(&team.server, &team.sam, entry_key).await;
     let task = tasks::create(&team.server, &team.harbor, "team", "Restore").await;
     let req = call(
@@ -1582,42 +1593,47 @@ async fn propose_deleted_rule_restore(team: &RuleTeam, title: &str) -> (String, 
         }),
     )
     .await;
-    (entry_summary, req)
+    (entry_summary, entry_content, req)
 }
 
 #[tokio::test]
 async fn approve_knowledge_restoring_deleted_entry_shows_full_body_as_added() {
     let team = RuleTeam::start(RuleMode::StepUp).await;
-    let (entry_summary, req) = propose_deleted_rule_restore(&team, "Deleted rule").await;
+    let (entry_summary, entry_content, req) =
+        propose_deleted_rule_restore(&team, "Deleted rule").await;
     let req_id = req["id"].as_str().unwrap();
     let prop_id = req["proposals"][0]["id"].as_str().unwrap();
     let hash = req["proposals"][0]["hash"].as_str().unwrap();
     let sam_web = create_password_session_ok(&team.server, DEVICE_A).await;
-    let wait = web_post_with(
-        &team.server,
-        &sam_web,
-        &approve_path(prop_id),
-        ("127.0.0.1", None, Some("step-up")),
-        json!({"hash": hash, "edit": {"content": "Restored rule body"}}),
+    assert_problem(
+        web_post_with(
+            &team.server,
+            &sam_web,
+            &approve_path(prop_id),
+            ("127.0.0.1", None, Some("step-up")),
+            json!({"hash": hash, "edit": {"content": "Must not edit restore"}}),
+        )
+        .await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
     )
     .await;
-    assert_eq!(wait.status(), StatusCode::ACCEPTED);
     let proposal = batch_proposal_item(&team, req_id, "&include_held_edits=true").await;
+    assert!(proposal["edited"].is_null());
     assert_eq!(proposal["before"]["summary"], "");
     assert_eq!(proposal["change"]["entry"]["summary"], entry_summary);
     assert_eq!(proposal["change"]["text_changed"], true);
     let diff = proposal["change"]["difference"].as_array().unwrap();
-    assert_restored_diff(diff, &entry_summary, "Restored rule body", "pending review");
+    assert_restored_diff(diff, &entry_summary, &entry_content, "pending review");
 
     let sam_view = read(&team.server, &team.sam, req_id).await;
-    let edited_hash = sam_view["proposals"][0]["hash"].as_str().unwrap();
     create_step_up_ok(&team.server, &sam_web, &sam_view, 0).await;
     let applied = web_post_with(
         &team.server,
         &sam_web,
         &approve_path(prop_id),
         ("127.0.0.1", None, Some("step-up")),
-        json!({"hash": edited_hash}),
+        json!({"hash": hash}),
     )
     .await;
     let applied = body(applied, StatusCode::OK).await;
@@ -1629,7 +1645,7 @@ async fn approve_knowledge_restoring_deleted_entry_shows_full_body_as_added() {
     assert_restored_diff(
         decided_diff,
         &entry_summary,
-        "Restored rule body",
+        &entry_content,
         "decided request",
     );
     team.server.stop().await;

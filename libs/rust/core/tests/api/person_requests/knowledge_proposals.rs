@@ -961,6 +961,10 @@ async fn assert_approved_proposal_title(fixture: &Fixture) -> anyhow::Result<()>
 
 #[tokio::test]
 async fn approve_knowledge_puts_edited_text_in_force_when_decider_edits() {
+    with_postgres(async |fixture| {
+        assert_edited_approval(fixture).await.unwrap();
+    })
+    .await;
     with_sqlite(async |fixture, _| {
         assert_edited_approval(fixture).await.unwrap();
     })
@@ -1027,6 +1031,10 @@ async fn assert_edited_approval(fixture: &Fixture) -> anyhow::Result<()> {
 
 #[tokio::test]
 async fn approve_knowledge_refuses_edit_when_agent_relays() {
+    with_postgres(async |fixture| {
+        assert_agent_edit_refused(fixture).await.unwrap();
+    })
+    .await;
     with_sqlite(async |fixture, _| {
         assert_agent_edit_refused(fixture).await.unwrap();
     })
@@ -1071,6 +1079,10 @@ async fn assert_agent_edit_refused(fixture: &Fixture) -> anyhow::Result<()> {
 
 #[tokio::test]
 async fn approve_knowledge_refuses_edit_when_proposal_is_outdated() {
+    with_postgres(async |fixture| {
+        assert_outdated_edit_refused(fixture).await.unwrap();
+    })
+    .await;
     with_sqlite(async |fixture, _| {
         assert_outdated_edit_refused(fixture).await.unwrap();
     })
@@ -1201,6 +1213,10 @@ async fn advance_entry_body(
 
 #[tokio::test]
 async fn held_edit_is_gone_when_its_holder_loses_admin() {
+    with_postgres(async |fixture| {
+        assert_held_edit_cleared_on_demotion(fixture).await.unwrap();
+    })
+    .await;
     with_sqlite(async |fixture, _| {
         assert_held_edit_cleared_on_demotion(fixture).await.unwrap();
     })
