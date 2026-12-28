@@ -466,27 +466,27 @@ export function AskSponsorDialog({
                 }}
               />
             </div>
-          </div>
-          <OutcomeLine
-            outcome={outcome}
-            onRetry={checkAgain}
-            action={
-              outcome?.kind === "pending" && !unavailable
-                ? {
-                    label: t("web.tasks.taskPage.sponsorQuestionCheck"),
-                    onClick: () => void submit(),
-                  }
-                : undefined
-            }
-          />
-          {unavailable && (
             <OutcomeLine
-              outcome={{
-                kind: "refused",
-                message: t("web.tasks.taskPage.sponsorQuestionUnavailable"),
-              }}
+              outcome={outcome}
+              onRetry={checkAgain}
+              action={
+                outcome?.kind === "pending" && !unavailable
+                  ? {
+                      label: t("web.tasks.taskPage.sponsorQuestionCheck"),
+                      onClick: () => void submit(),
+                    }
+                  : undefined
+              }
             />
-          )}
+            {unavailable && (
+              <OutcomeLine
+                outcome={{
+                  kind: "refused",
+                  message: t("web.tasks.taskPage.sponsorQuestionUnavailable"),
+                }}
+              />
+            )}
+          </div>
           <DialogFooter className={css.actions}>
             {unavailable ? (
               <CopyButton
