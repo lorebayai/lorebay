@@ -118,7 +118,9 @@ export function useSessionWatch({
   const sessionCheckMs = useWebSettings().live.sessionCheckMs;
   const observedRevision = useRef<string | undefined | null>(null);
   const retryRef = useRef<() => void>(() => {});
-  const retry = useCallback(() => retryRef.current(), []);
+  const retry = useCallback(() => {
+    retryRef.current();
+  }, []);
 
   useEffect(() => {
     if (!enabled) return;
