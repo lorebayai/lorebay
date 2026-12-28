@@ -9,7 +9,8 @@ use uuid::Uuid;
 
 use lorebay_types::Secret;
 
-use super::control_operations::{self, ControlRequest, Verdict};
+use super::change_reading::close_unneeded;
+use super::control_operations::{self, ControlRequest};
 use super::id::{encode_task_id, primary_key};
 use super::key::{ItemRef, KeyKind, format_key};
 use super::knowledge::{
@@ -21,7 +22,7 @@ use super::knowledge_rebase::check_edit_version;
 use super::person_request_events::request_event_metadata;
 use super::person_request_input::{PersonRequestStatus, clean_rationale};
 use super::person_request_list::{
-    PersonRequestListItem, RequestProjectionMode, RequestWords, approval_values, project_requests,
+    PersonRequestListItem, RequestProjectionMode, RequestWords, project_requests,
     project_requests_at, proposal_outdated,
 };
 use super::person_request_revisions::revision_of;
@@ -168,6 +169,19 @@ pub async fn read_person_request(
     space: &str,
     key: &str,
 ) -> Result<PersonRequest, PersonRequestError> {
+    let request = read_in_space(state, caller, space, key).await?;
+    if close_unneeded(state, caller, &request).await? {
+        return read_in_space(state, caller, space, key).await;
+    }
+    Ok(request)
+}
+
+async fn read_in_space(
+    state: &LibraryState,
+    caller: &Caller,
+    space: &str,
+    key: &str,
+) -> Result<PersonRequest, PersonRequestError> {
     state
         .run_read(
             caller,
@@ -195,6 +209,19 @@ pub async fn read_person_request_by_id(
 }
 
 async fn read_person_request_by_id_mode(
+    state: &LibraryState,
+    caller: &Caller,
+    request_id: &str,
+    archive_receipt: bool,
+) -> Result<(PersonRequest, Option<SpaceIdentity>), PersonRequestError> {
+    let read = read_by_id(state, caller, request_id, archive_receipt).await?;
+    if close_unneeded(state, caller, &read.0).await? {
+        return read_by_id(state, caller, request_id, archive_receipt).await;
+    }
+    Ok(read)
+}
+
+async fn read_by_id(
     state: &LibraryState,
     caller: &Caller,
     request_id: &str,
@@ -425,15 +452,8 @@ async fn add_approval_details(
     if !is_party(caller, &row) {
         return Ok(());
     }
-    if let Some(control) = control_operations::of(state.settings(), &row)? {
-        if decider
-            && let Verdict::AlreadyHolds(words) = control
-                .check(handle.transaction(), &ControlRequest::from(&row))
-                .await?
-        {
-            details.already_holds = Some(words);
-        }
-        add_control_details((handle.transaction(), state), caller, &row, request).await?;
+    if row.operation.is_some() {
+        add_control_target((handle.transaction(), state), caller, &row, request).await?;
         return Ok(());
     }
     let kinds = &state.settings().request_kinds;
@@ -454,22 +474,15 @@ async fn add_approval_details(
 }
 
 /// Call only for the asking agent's initial answer or a party's open-request read.
-pub(super) async fn add_control_details(
+pub(super) async fn add_control_target(
     (transaction, state): (&DatabaseTransaction, &LibraryState),
     caller: &Caller,
     row: &person_request::Model,
     request: &mut PersonRequest,
 ) -> Result<(), PersonRequestError> {
-    let Some(values) = row.details.as_ref() else {
-        return Ok(());
-    };
-    let Some(RequestWords::Approval(words)) = request.details.words.as_mut() else {
-        return Ok(());
-    };
-    words
-        .values
-        .extend(approval_values(Some(values)).map_err(anyhow::Error::from)?);
-    if let Some(control) = control_operations::of(state.settings(), row)? {
+    if row.details.is_some()
+        && let Some(control) = control_operations::of(state.settings(), row)?
+    {
         request.details.target = control
             .target(transaction, Some(caller), &ControlRequest::from(row))
             .await?;

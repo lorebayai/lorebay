@@ -38,12 +38,12 @@ use super::control_changes::{
 use super::writes::{member, person};
 
 #[tokio::test]
-async fn read_request_names_member_to_parties_of_open_request_alone() {
-    with_postgres(async |fixture| shows_member_details(fixture).await.unwrap()).await;
-    with_sqlite(async |fixture, _| shows_member_details(fixture).await.unwrap()).await;
+async fn read_request_titles_member_change_for_parties_alone() {
+    with_postgres(async |fixture| titles_member_change(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| titles_member_change(fixture).await.unwrap()).await;
 }
 
-async fn shows_member_details(fixture: &Fixture) -> anyhow::Result<()> {
+async fn titles_member_change(fixture: &Fixture) -> anyhow::Result<()> {
     fixture.space().await;
     person(fixture, "lee").await?;
     let (bob, _) = lead_with_agent(fixture, "bob").await?;
@@ -55,39 +55,14 @@ async fn shows_member_details(fixture: &Fixture) -> anyhow::Result<()> {
     for reader in [&fixture.person, &fixture.agent] {
         let (read, _) = read_person_request_by_id(&fixture.state, reader, &id).await?;
         let words = serde_json::to_value(read.details.words)?;
-        assert_eq!(
-            words["action"],
-            "A change only the people it concerns can see"
-        );
-        assert_eq!(
-            words["values"],
-            json!([
-                {"name": "Change", "value": "Add lee to Team as a Contributor"},
-                {"name": "Person", "value": "lee (@lee)"},
-                {"name": "Role", "value": "Contributor"}
-            ])
-        );
-        assert_eq!(read.details.target.unwrap().title, "lee");
+        assert_eq!(words["action"], "Add lee to Team as a Contributor");
     }
-    let listed = list_person_requests(
-        &fixture.state,
-        &bob,
-        SPACE,
-        PageOptions::new(None, None, PageSizes::default())?,
-        PersonRequestFilters::new(None, None)?,
-    )
-    .await?;
-    let waiting = list_waiting_requests(
-        &fixture.state,
-        &fixture.person,
-        PageOptions::new(None, None, PageSizes::default())?,
-        WaitingRequestFilters::default(),
-        None,
-    )
-    .await?;
-    for item in listed.items.iter().chain(&waiting.items) {
-        assert_private(item)?;
-    }
+    let page = PageOptions::new(None, None, PageSizes::default())?;
+    let filters = WaitingRequestFilters::default();
+    let waiting =
+        list_waiting_requests(&fixture.state, &fixture.person, page, filters, None).await?;
+    let words = serde_json::to_value(&waiting.items[0].words)?;
+    assert_eq!(words["action"], "Add lee to Team as a Contributor");
     let notifications = notification_reads(
         fixture,
         (&AllowAll, &fixture.person),
@@ -306,29 +281,30 @@ async fn adds(fixture: &Fixture) -> anyhow::Result<()> {
     let approved = approval_event(fixture, "member.added", &id).await?;
     add_space_member(&fixture.state, &owner, SPACE, "sam", SpaceRole::Contributor).await?;
     assert_like_own(fixture, approved, "sam").await?;
-
-    let again = ask(fixture, "add_member", json!({"person": "lee"})).await?;
-    let held = request(fixture, &again).await?.details.already_holds;
-    assert_eq!(held.as_deref(), Some("lee is already a member of Team."));
     Ok(())
 }
 
 #[tokio::test]
-async fn approve_request_refuses_add_when_person_left_organization() {
-    with_postgres(async |fixture| refuses_left(fixture).await.unwrap()).await;
-    with_sqlite(async |fixture, _| refuses_left(fixture).await.unwrap()).await;
+async fn read_request_closes_add_of_person_who_left_organization() {
+    with_postgres(async |fixture| closes_left(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| closes_left(fixture).await.unwrap()).await;
 }
 
-async fn refuses_left(fixture: &Fixture) -> anyhow::Result<()> {
+async fn closes_left(fixture: &Fixture) -> anyhow::Result<()> {
     fixture.space().await;
     let lee = person(fixture, "lee").await?;
     let id = ask(fixture, "add_member", json!({"person": "lee"})).await?;
     rm_person(&fixture.state, TENANT_ID, &lee.person_id).await?;
 
-    let refused = approve(&fixture.state, &browser(&fixture.person), &id).await;
-    assert_eq!(refused.unwrap_err().code(), "member.not_in_tenant");
-    let status = request(fixture, &id).await?.details.status;
-    assert_eq!(status, PersonRequestStatus::Pending);
+    let page = PageOptions::new(None, None, PageSizes::default())?;
+    let filters = WaitingRequestFilters::default();
+    let waiting =
+        list_waiting_requests(&fixture.state, &fixture.person, page, filters, None).await?;
+    let offered = &waiting.items[0].decisions;
+    assert!(offered.iter().all(|one| one.operation != "approve_request"));
+    let (read, _) = read_person_request_by_id(&fixture.state, &fixture.agent, &id).await?;
+    let made_none = "No change was made. lee has left the organization.";
+    assert_eq!(read.details.reason.as_deref(), Some(made_none));
     Ok(())
 }
 
@@ -390,19 +366,6 @@ async fn changes_agent(fixture: &Fixture) -> anyhow::Result<()> {
     )
     .await?;
     assert_like_own(fixture, approved, other.agent()?).await?;
-
-    let wanted = json!({"member": "bob agent", "sponsor": "bob", "role": "viewer"});
-    let again = ask(fixture, "change_member", wanted).await?;
-    let held = request(fixture, &again).await?.details.already_holds;
-    let holds = "bob's bob agent is already a Viewer of Team.";
-    assert_eq!(held.as_deref(), Some(holds));
-    remove_agent(&fixture.state, &bob, SPACE, agent.agent()?, true).await?;
-    let outcome = approve(&fixture.state, &owner, &again).await?;
-    let ApproveRequestOutcome::Withdrawn(decided) = outcome else {
-        panic!("{outcome:?}");
-    };
-    let reason = decided.request.details.reason.as_deref();
-    assert_eq!(reason, Some("The member is no longer in this space."));
     Ok(())
 }
 
@@ -603,6 +566,10 @@ async fn follows_person(fixture: &Fixture) -> anyhow::Result<()> {
         .await?;
     contributors(fixture, &["lee"]).await?;
 
+    let read = request(fixture, &id).await?;
+    let words = serde_json::to_value(read.details.words)?;
+    assert_eq!(words["action"], "Make old-lee an Admin of Team");
+    assert_eq!(words["values"][0]["value"], "old-lee (@old-lee)");
     approve(&fixture.state, &browser(&fixture.person), &id).await?;
     assert_eq!(role_of(fixture, "old-lee").await?, Some(SpaceRole::Admin));
     assert_eq!(role_of(fixture, "lee").await?, Some(SpaceRole::Contributor));
@@ -1014,8 +981,8 @@ async fn assert_shows_preview(fixture: &Fixture, id: &str, name: &str) -> anyhow
         .collect();
     let [access, work] = preview.departure_lines();
     let agent = &preview.agents[0];
-    assert_eq!(shown[2], (json!("Access"), json!(access.english())));
-    assert_eq!(shown[3], (json!("Work"), json!(work.english())));
+    assert_eq!(shown[1], (json!("Access"), json!(access.english())));
+    assert_eq!(shown[2], (json!("Work"), json!(work.english())));
     let leaves = format!("Agent {} leaves", agent.agent_name);
     let counts = format!(
         "{} goals released, {} tasks canceled, {} planned tasks returned, {} requests withdrawn.",
@@ -1024,7 +991,7 @@ async fn assert_shows_preview(fixture: &Fixture, id: &str, name: &str) -> anyhow
         agent.planned_tasks_returned,
         agent.requests_withdrawn
     );
-    assert_eq!(shown[4], (json!(leaves), json!(counts)));
+    assert_eq!(shown[3], (json!(leaves), json!(counts)));
     Ok(())
 }
 

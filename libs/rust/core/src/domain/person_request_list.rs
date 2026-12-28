@@ -18,6 +18,7 @@ use super::agent_names::{
     agent_names_by_space, agent_names_for_reader, qualified_agent_name, qualifies_for_caller,
 };
 use super::agent_waiting_list::audience_refusal;
+use super::change_reading::{drop_work_lines, read_change};
 use super::control_members::{LeaveProjectionData, load_leave_projection, pending_leave_words};
 use super::decision_channel::DecisionChannel;
 use super::goals::AchievementValues;
@@ -62,7 +63,7 @@ use crate::entity::{
     space_task, space_task_result, space_task_verdict,
 };
 use crate::messages;
-use crate::operation::OperationAccess;
+use crate::operation::{OperationAccess, boxed};
 use crate::repository::pending_attachments;
 use crate::repository::{
     AgentApprovalRepository, GoalPursuitRepository, GoalRepository, KnowledgeProposalRepository,
@@ -207,6 +208,10 @@ pub struct ApprovalWords {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub leave_handoffs: Option<LeaveHandoffs>,
+    /// The server worded `action` and `values` for a change it makes itself, not the asker.
+    #[builder(default = false)]
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub server_worded: bool,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -569,7 +574,7 @@ pub struct PersonRequestListItem {
     pub agent_join: Option<crate::AgentAdmission>,
     pub decisions: Vec<RequestDecision>,
     pub words: Option<RequestWords>,
-    /// Says nothing is left to change; only the decider's read of the one open request has it.
+    /// Says why nothing is left to change, to the parties of a request still open.
     #[builder(default = None)]
     pub already_holds: Option<String>,
     pub resolution: Option<RequestResolution>,
@@ -805,14 +810,9 @@ pub(super) async fn project_requests(
     rows: &[space_person_request::Model],
     mode: RequestProjectionMode<'_>,
 ) -> Result<Vec<PersonRequestListItem>, PersonRequestError> {
-    project_requests_at(
-        (handle, state),
-        tenant,
-        caller,
-        rows,
-        (mode, live_database_now(handle.transaction()).await?),
-    )
-    .await
+    let now = live_database_now(handle.transaction()).await?;
+    // Boxed, or a knowledge write served over HTTP overflows a debug build's 2 MiB stack.
+    boxed(|| project_requests_at((handle, state), tenant, caller, rows, (mode, now))).await
 }
 
 pub(super) async fn project_requests_at(
@@ -876,7 +876,33 @@ pub(super) async fn project_requests_at(
         mode,
     };
     let projection = data.into_projection();
-    Box::pin(project_parents((handle, state), reader, &projection, rows)).await
+    project_and_read_changes((handle, state), reader, &projection, rows).await
+}
+
+async fn project_and_read_changes(
+    (handle, state): (OperationHandle<'_>, &LibraryState),
+    reader: Option<&Caller>,
+    projection: &RequestProjection<'_>,
+    rows: &[space_person_request::Model],
+) -> Result<Vec<PersonRequestListItem>, PersonRequestError> {
+    // Boxed for the same stack: this layer is on that write's path.
+    let parents = boxed(|| project_parents((handle, state), reader, projection, rows));
+    let mut items = parents.await?;
+    // Per row: each change reads its own effects, and few are pending at once.
+    for row in rows.iter().filter(|row| projection.reads_change(row)) {
+        let Some(item) = items.iter_mut().find(|item| item.id == row.id.to_string()) else {
+            continue;
+        };
+        if let Some(reader) = reader
+            && let Some(RequestWords::Approval(words)) = &mut item.words
+            && let Some(why) = boxed(|| read_change((handle, state), reader, row, words)).await?
+        {
+            item.already_holds = Some(why);
+            item.decisions
+                .retain(|decision| decision.operation != "approve_request");
+        }
+    }
+    Ok(items)
 }
 
 struct ProjectionData<'a> {
@@ -974,6 +1000,7 @@ fn project_parent_row(
     let as_reader = projection.mode.reader(projection.caller);
     withhold_change_words(&mut read, as_reader.is_some_and(|r| is_party(r, row)));
     let mut item = projection.parent(&read)?;
+    projection.word_change(&mut item, row)?;
     let title = projection.source_task_title(row, readable);
     if let (Some(task), Some(target)) = (&item.task, &mut item.target)
         && target.kind == "task"
@@ -2549,6 +2576,45 @@ impl RequestProjection<'_> {
         decisions
     }
 
+    /// Whether this reader reads a pending change in full.
+    fn reads_change(&self, row: &space_person_request::Model) -> bool {
+        row.operation.is_some()
+            && row.status == "pending"
+            && self
+                .mode
+                .reader(self.caller)
+                .is_some_and(|reader| is_party(reader, row))
+            && row.space_id.is_none_or(|id| self.can_read_space(id))
+    }
+
+    /// Names a pending change in full to its parties; everyone else keeps the general words.
+    fn word_change(
+        &self,
+        item: &mut PersonRequestListItem,
+        row: &space_person_request::Model,
+    ) -> Result<(), PersonRequestError> {
+        if row.operation.is_none() {
+            return Ok(());
+        }
+        let Some(RequestWords::Approval(words)) = &mut item.words else {
+            return Ok(());
+        };
+        words.server_worded = true;
+        let Some(details) = row.details.as_ref().filter(|_| self.reads_change(row)) else {
+            return Ok(());
+        };
+        let mut values = approval_values(Some(details)).map_err(anyhow::Error::from)?;
+        if let Some(at) = values.iter().position(|value| value.name == "Change") {
+            words.action = values.remove(at).value;
+        }
+        // Stored work lines name what the approver could read at the ask; the reading names it anew.
+        if row.space_id.is_none() {
+            drop_work_lines(&mut values);
+        }
+        words.values.append(&mut values);
+        Ok(())
+    }
+
     fn request_words(
         &self,
         row: &space_person_request::Model,
@@ -2646,6 +2712,7 @@ impl RequestProjection<'_> {
             values,
             meanwhile: None,
             leave_handoffs: None,
+            server_worded: false,
         }))
     }
 
@@ -3182,6 +3249,7 @@ fn request_words(
             values: approval_values(row.values.as_ref()).map_err(anyhow::Error::from)?,
             meanwhile: row.meanwhile.clone(),
             leave_handoffs: super::control_members::leave_handoffs(row),
+            server_worded: false,
         }),
         "result" => RequestWords::Result(ResultWords {
             version: row.target_version,

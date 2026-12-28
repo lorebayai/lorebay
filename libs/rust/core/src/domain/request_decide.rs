@@ -116,7 +116,7 @@ pub struct RequestDecline {
 pub enum ApproveRequestOutcome {
     Done(Box<DecidedRequest>),
     Waiting(StepUpWait),
-    /// The change asked for can never be made, so the approval only withdrew the request.
+    /// The change asked for cannot or need not be made, so the approval only withdrew the request.
     Withdrawn(Box<DecidedRequest>),
 }
 
