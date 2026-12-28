@@ -87,6 +87,28 @@ export function mergeLayout(
   ];
 }
 
+function templateWidgets(
+  code: string,
+  widgets: SpaceLayoutWidget[],
+  released: ReadonlySet<string>,
+): SpaceLayoutWidget[] {
+  const figures = released.has("figures");
+  const returned = figures && released.has("returned_failed");
+  return widgets.flatMap((widget) => {
+    if (code === "goal_push" && widget.kind === "agent_spend" && !figures)
+      return [{ ...widget, kind: "feed" }];
+    if (code !== "operations") return [widget];
+    if (
+      !figures &&
+      (widget.kind === "returned_and_failed" || widget.kind === "agent_spend")
+    )
+      return [];
+    if (!returned && widget.kind === "returned_and_failed")
+      return [{ ...widget, kind: "feed" }];
+    return [widget];
+  });
+}
+
 function template(
   id: string,
   nameKey: Parameters<Translate>[0],
@@ -101,7 +123,7 @@ function template(
   };
 }
 
-export const overviewTemplates = [
+const baseTemplates = [
   template(
     "balanced",
     "web.spaceOverview.layout.templateBalancedName",
@@ -121,7 +143,7 @@ export const overviewTemplates = [
     ["waiting_on_people", "m"],
     ["since_you_looked", "s"],
     ["deadlines", "m"],
-    ["feed", "s"],
+    ["agent_spend", "s"],
     ["latest_results", "l"],
   ),
   template(
@@ -130,6 +152,8 @@ export const overviewTemplates = [
     "web.spaceOverview.layout.templateOperationsDescription",
     ["at_work_now", "l"],
     ["goals", "m"],
+    ["returned_and_failed", "s"],
+    ["agent_spend", "m"],
     ["latest_results", "s"],
   ),
   template(
@@ -152,6 +176,13 @@ export const overviewTemplates = [
   ),
 ];
 
+export function overviewTemplates(released: ReadonlySet<string>) {
+  return baseTemplates.map((entry) => ({
+    ...entry,
+    widgets: templateWidgets(entry.id, entry.widgets, released),
+  }));
+}
+
 // By the view's kind, in the order the gallery lists them.
 const gallery = [
   [
@@ -171,6 +202,12 @@ const gallery = [
     "web.spaceOverview.client.atWorkNow",
     "agents",
     "web.spaceOverview.layout.galleryAgentsDescription",
+  ],
+  [
+    "spend",
+    "web.spaceOverview.client.agentSpend",
+    "agents",
+    "web.spaceOverview.layout.gallerySpendDescription",
   ],
   [
     "results",
@@ -262,7 +299,7 @@ export function overviewCatalog(t: Translate, released: ReadonlySet<string>) {
           : [],
       ),
     })),
-    templates: overviewTemplates.map(
+    templates: overviewTemplates(released).map(
       ({ id, nameKey, descriptionKey, widgets }) => ({
         id,
         name: t(nameKey),

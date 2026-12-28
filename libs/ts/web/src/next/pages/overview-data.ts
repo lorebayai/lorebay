@@ -47,6 +47,7 @@ import { agePast, requestPage } from "./home-data";
 import { requestView } from "./inbox-projection";
 import { taskAgent } from "./task-projection";
 import { isQuietTask } from "./tasks-data";
+import { readSpend } from "./overview-spend";
 
 export type OverviewContext = {
   namespace: string;
@@ -569,6 +570,7 @@ const sources = {
   results: readResults,
   returned: readReturned,
   seen: readSeen,
+  spend: readSpend,
   tasks: readTasks,
   waiting: readWaiting,
 } satisfies Record<
