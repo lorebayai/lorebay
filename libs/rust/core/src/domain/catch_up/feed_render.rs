@@ -1124,7 +1124,10 @@ impl Records {
         if !self.web || removed || kind != "request_opened" {
             return None;
         }
-        let request = self.requests.get(&row.record_id)?;
+        let request = self
+            .requests
+            .get(&row.record_id)
+            .filter(|request| request.status == "pending")?;
         Some(FeedAsk {
             kind: request_wire_kind(request).into(),
             blocking: request_blocking(request),

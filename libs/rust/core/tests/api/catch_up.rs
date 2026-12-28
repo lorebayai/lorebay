@@ -1785,6 +1785,34 @@ async fn read_feed(
     .unwrap()
 }
 
+#[tokio::test]
+async fn list_feed_offers_no_review_when_request_is_answered() {
+    with_sqlite(async |fixture, _| {
+        fixture.space().await;
+        let task = fixture.task("Route planning").await;
+        let events = ask_and_answer(fixture, &task).await;
+        let request = events[0].refs.record.as_ref().unwrap().id;
+        index_feed(fixture, 2, |record| record.id == request).await;
+
+        let web = browser_caller(&fixture.person);
+        let filters = FeedFilters::default();
+        let page = list_feed(
+            &fixture.state,
+            &web,
+            "team",
+            filters,
+            FeedPosition::default(),
+        )
+        .await
+        .unwrap();
+
+        let lines: Vec<_> = page.items.iter().flat_map(|card| &card.lines).collect();
+        assert!(lines.iter().any(|line| line.kind == "request_opened"));
+        assert!(lines.iter().all(|line| line.request.is_none()));
+    })
+    .await;
+}
+
 async fn ask_and_answer(fixture: &Fixture, task: &lorebay_core::CreatedTask) -> Vec<Event> {
     use lorebay_core::{
         AskQuestion, AskQuestionOption, RequestAnswer, answer_request, ask_question,
