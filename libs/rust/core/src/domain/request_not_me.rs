@@ -23,7 +23,7 @@ use super::request_relays::{RelayAct, RelayTarget, relay_context, relay_gate, re
 use super::short_links::request_short_link;
 use super::task_leases::{DueVoids, reconcile_request_at, reopened_wait_start};
 use super::task_offers::taker;
-use super::{PersonRequestError, PersonRequestPerson, RequestHold};
+use super::{PersonRequestError, PersonRequestPerson, PersonRequestTarget, RequestHold};
 use crate::domain::stored::{require_stored_id, stored_id, stored_time};
 use crate::entity::{
     space_knowledge as entry, space_knowledge_proposal as proposal, space_person,
@@ -38,7 +38,7 @@ use crate::repository::{
     TaskResultRepository, TaskVerdictRepository, TenantRepository,
 };
 use crate::repository::{KnowledgeRepository, RESULT_BATCH, SpaceRepository};
-use crate::{LibrarySettings, RelaySignIn, WriteOperation};
+use crate::{CallTarget, LibrarySettings, RelaySignIn, TargetKind, WriteOperation};
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum DecisionTarget {
@@ -843,8 +843,6 @@ pub async fn not_me_request(
     target: super::PersonRequestTarget<'_>,
     input: NotMeRequestInput,
 ) -> Result<super::DecidedRequest, PersonRequestError> {
-    use super::PersonRequestTarget;
-    use crate::{CallTarget, TargetKind, WriteOperation};
     let call = match target {
         PersonRequestTarget::Id(id) => CallTarget::Object(TargetKind::Request, id),
         PersonRequestTarget::Space { space, .. } => CallTarget::Space(space),
