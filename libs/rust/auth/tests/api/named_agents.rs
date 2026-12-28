@@ -9137,27 +9137,8 @@ async fn hand_off_hides_archived_private_space_after_removal() -> Result<()> {
         join(&auth, token(&first)?, space, "Beta", StatusCode::OK).await?;
         let waiting = join(&auth, token(&second)?, space, "Beta", StatusCode::ACCEPTED).await?;
         let (_, request, details) = read_hand_off(&auth, token(&bob_browser)?, &waiting).await?;
-        lorebay_core::remove_space_member(
-            &auth.library,
-            &owner,
-            &created.id,
-            "bob",
-            RemovalConfirmation::Confirmed,
-        )
-        .await?;
-        let rename = lorebay_core::SpaceChanges::new(
-            Some("Renamed Secret".into()),
-            None,
-            None,
-            None,
-            None,
-        )?;
-        auth.library
-            .run_write(async |write| {
-                lorebay_core::change_space(write, &owner, &created.id, rename).await
-            })
+        remove_rename_and_archive_space(&auth, &owner, &created.id, "bob", "Renamed Secret")
             .await?;
-        lorebay_core::archive_space(&auth.library, &owner, &created.id, true).await?;
         let refused = auth_json(
             &auth,
             (Method::GET, &format!("/me/sign-in-requests/{request}")),
@@ -9180,6 +9161,29 @@ async fn hand_off_hides_archived_private_space_after_removal() -> Result<()> {
         Ok(())
     })
     .await
+}
+
+async fn remove_rename_and_archive_space(
+    auth: &lorebay_auth::AuthState,
+    owner: &Caller,
+    space_id: &str,
+    member: &str,
+    new_name: &str,
+) -> Result<()> {
+    lorebay_core::remove_space_member(
+        &auth.library,
+        owner,
+        space_id,
+        member,
+        RemovalConfirmation::Confirmed,
+    )
+    .await?;
+    let rename = lorebay_core::SpaceChanges::new(Some(new_name.into()), None, None, None, None)?;
+    auth.library
+        .run_write(async |write| lorebay_core::change_space(write, owner, space_id, rename).await)
+        .await?;
+    lorebay_core::archive_space(&auth.library, owner, space_id, true).await?;
+    Ok(())
 }
 
 async fn join_sponsor_agents(

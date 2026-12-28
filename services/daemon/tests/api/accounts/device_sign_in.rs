@@ -520,6 +520,23 @@ async fn assert_decided_and_lapsed_codes_count(server: &Server, person: &Value, 
     server
         .expire_oauth_credential("device_sign_in_request", "expires_at")
         .await;
+    assert_decided_code_statuses(server, person, address).await;
+    assert_problem(
+        decide_from(
+            server,
+            address,
+            (&lapsed, person),
+            ("confirm", Some("team")),
+        )
+        .await,
+        StatusCode::NOT_FOUND,
+        "not_found.generic",
+    )
+    .await;
+    assert_rate_limited_code(read_from(server, address, "AAAA-AAAA", person).await).await;
+}
+
+async fn assert_decided_code_statuses(server: &Server, person: &Value, address: &str) {
     let decided = codes(server).await;
     assert_decision(
         decide_from(
@@ -562,19 +579,6 @@ async fn assert_decided_and_lapsed_codes_count(server: &Server, person: &Value, 
         "not_found.generic",
     )
     .await;
-    assert_problem(
-        decide_from(
-            server,
-            address,
-            (&lapsed, person),
-            ("confirm", Some("team")),
-        )
-        .await,
-        StatusCode::NOT_FOUND,
-        "not_found.generic",
-    )
-    .await;
-    assert_rate_limited_code(read_from(server, address, "AAAA-AAAA", person).await).await;
 }
 
 async fn assert_rate_limited_code(response: Response) {
