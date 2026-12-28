@@ -140,7 +140,8 @@ pub mod messages {
          test-decline = Decline\n\
          test-invite = Invite\n\
          test-join-limit = This Host limits joining.\n\
-         plan-ended = Acme stopped asking for this OK.\n",
+         plan-ended = Acme stopped asking for this OK.\n\
+         review-required = This space is under review.\n",
     )];
     pub static MESSAGES: Catalog = Catalog::new(FILES);
 }

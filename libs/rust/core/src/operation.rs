@@ -3685,6 +3685,7 @@ pub enum WriteOperation {
     DropGoal,
     EditComment,
     EndAbandonedStores,
+    EraseKnowledge,
     FinishTask,
     HideHomeSuggestion,
     HideSetupCard,

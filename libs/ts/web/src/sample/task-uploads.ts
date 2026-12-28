@@ -46,6 +46,20 @@ export const taskUploadSecretRefusal: TaskFileAdding = {
   ],
 };
 
+export const taskUploadRenamed: TaskFileAdding = {
+  ...taskUploadAddOnly,
+  rows: [
+    {
+      key: "row-renamed",
+      name: "signed-catering-quote-final-revision-from-vendor.pdf",
+      assignedName: "signed-catering-quote-final-revision-from-vendor-2.pdf",
+      size: 2_400_000,
+      phase: "sent",
+      received: 2_400_000,
+    },
+  ],
+};
+
 export const taskUploadFailed: TaskFileAdding = {
   ...taskUploadAddOnly,
   onRetry: noop,

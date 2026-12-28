@@ -711,3 +711,34 @@ async fn cli_reversing_proposal(
         .await;
     Some(reversal)
 }
+
+#[tokio::test]
+async fn knowledge_erase_previews_confirms_name_and_removes_entry() {
+    let server = Server::signed_in().await;
+    let space = create(&server, "Team").await;
+    let entry = create_entry(&server, &space, "Discounts", "Summary", "Pricing").await;
+    let key = entry["key"].as_str().unwrap();
+    let preview = server
+        .run(&["knowledge", "erase", key, "--space", &space])
+        .await;
+    assert_eq!(preview.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&preview.stderr).contains("can't be recalled"));
+    let erased = server
+        .run(&[
+            "--json",
+            "knowledge",
+            "erase",
+            key,
+            "--space",
+            &space,
+            "--name",
+            "Discounts",
+            "--yes",
+        ])
+        .await;
+    assert_success(&erased);
+    let missing = server
+        .run(&["--json", "knowledge", "show", key, "--space", &space])
+        .await;
+    assert_json_error(&missing, 4, "not_found.generic");
+}

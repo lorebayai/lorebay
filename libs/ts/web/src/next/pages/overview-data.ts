@@ -34,6 +34,7 @@ import { basedRouteHref } from "../../shell/route-navigation";
 import {
   fileKindName,
   fileNameKind,
+  previewsAsImage,
 } from "../../views/spaces/tasks/task-page/files-model";
 import { changeIds, type OverviewSource } from "../../widgets";
 import {
@@ -332,7 +333,7 @@ async function readResults(context: OverviewContext) {
             ? ""
             : formats(context.locale).size(file.size),
         preview:
-          file.kind === "image"
+          file.kind === "image" && previewsAsImage(file.name)
             ? {
                 kind: "image",
                 src: spaceFileDownloadHref(

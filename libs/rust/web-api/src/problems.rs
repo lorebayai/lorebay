@@ -34,6 +34,12 @@ pub(crate) const FIGURES_SUBJECT_NOT_OFFERED: ErrorCode = ErrorCode {
     title: "Not offered",
     exit_code: 2,
 };
+pub(crate) const KNOWLEDGE_CONFIRM_MISMATCH: ErrorCode = ErrorCode {
+    code: "knowledge.confirm_mismatch",
+    status: 422,
+    title: "Name does not match",
+    exit_code: 2,
+};
 pub(crate) const KNOWLEDGE_PATH_TAKEN: ErrorCode = ErrorCode {
     code: "knowledge.path_taken",
     status: 409,
@@ -735,6 +741,13 @@ impl From<KnowledgeError> for ApiProblem {
             KnowledgeError::Access(error) => error.into(),
             KnowledgeError::Caller(error) => error.into(),
             KnowledgeError::Input(error) => error.into(),
+            KnowledgeError::ConfirmMismatch => {
+                Self::new(KNOWLEDGE_CONFIRM_MISMATCH, error.message())
+            }
+            KnowledgeError::EraseConfirm(ref preview) => confirm_member_change(
+                error.message(),
+                preview.words().into_iter().map(PreviewItem::Line).collect(),
+            ),
             KnowledgeError::InvalidCursor => invalid_cursor().into(),
             KnowledgeError::InvalidFilter => Self::invalid("keyword", "invalid", detail),
             KnowledgeError::InvalidHealthFlag => Self::invalid("flag", "invalid", detail),

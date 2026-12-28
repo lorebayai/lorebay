@@ -1621,7 +1621,7 @@ pub async fn get_agent_file_download(
         .await
 }
 
-/// Reads a completed file version with extracted text and hidden-run count for scanned kinds, or metadata and download address otherwise.
+/// Reads a completed file version with its extracted text and hidden-run count (never for an SVG), or metadata and download address otherwise.
 pub async fn read_agent_file(
     state: &LibraryState,
     streams: &FileStreams,
@@ -1722,7 +1722,13 @@ pub(super) async fn read_file_detail(
     if let Some(erased) = erased_version(tx, row.as_ref()).await? {
         return Ok((FileDetailBody::Erased(erased), None));
     }
-    let text_ref = row.as_ref().map(scanned_text_ref).transpose()?.flatten();
+    let kind = parent
+        .file_name
+        .as_deref()
+        .map(file_scan::classify_file_kind);
+    // An SVG's extract is empty, so a read keeps the text its author gave.
+    let text_row = row.as_ref().filter(|_| kind != Some("svg"));
+    let text_ref = text_row.map(scanned_text_ref).transpose()?.flatten();
     let detail = file_detail(state, tx, caller, parent.clone(), row.as_ref()).await?;
     Ok((FileDetailBody::Live(Box::new(detail)), text_ref))
 }
