@@ -892,6 +892,38 @@ async fn not_yet_then_new_independent_pass_tells_again() {
 }
 
 #[tokio::test]
+async fn unread_ready_notice_is_replaced_after_not_yet_and_new_pass() {
+    let (server, person, agent) = setup_on(without_achievement_requests().await).await;
+    let goal = create_goal_with_checks(&server, &person, "team", 1).await;
+    let goal_id = goal["id"].as_str().unwrap();
+    call(&server, &agent, "pursue_goal", json!({"goal_id": goal_id})).await;
+    record_pass(&server, &person, "team", "C-1").await;
+    let web = create_password_session_ok(&server, DEVICE_A).await;
+    answer_goal_not_yet(&server, &web, "Need another check").await;
+    record_pass(&server, &person, "team", "C-1").await;
+    let read = call(&server, &agent, "get_goal", json!({"goal_id": goal_id})).await;
+    let items = read["arrived"]["items"].as_array().unwrap();
+    let ready: Vec<_> = items
+        .iter()
+        .filter(|item| item["kind"] == "goal_ready")
+        .collect();
+    assert_eq!(ready.len(), 1, "{read}");
+    assert!(
+        items.iter().any(|item| item["kind"] == "goal_not_yet"
+            && item["words"]
+                .as_str()
+                .is_some_and(|words| words.contains("Need another check"))),
+        "{read}"
+    );
+    assert!(
+        goal_ready_arrivals(&server, &agent, goal_id)
+            .await
+            .is_empty()
+    );
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn released_gives_neither_update_nor_sentence() {
     let (server, _issuer, _stub, sam, slug, quill, scout) = setup_hosted_goal_owner(true).await;
     let goal = create_goal_with_checks(&server, &sam, &slug, 1).await;

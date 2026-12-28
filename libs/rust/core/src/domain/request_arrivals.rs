@@ -1788,9 +1788,13 @@ fn filter_rows(
         }
     }
     let mut latest_not_yet = HashMap::new();
+    let mut latest_goal_ready = HashMap::new();
     for row in &rows {
         if row.kind == "goal_not_yet" && row.request_id.is_none() {
             latest_not_yet.insert(row.source_id, row.seq);
+        }
+        if row.kind == "goal_ready" {
+            latest_goal_ready.insert(row.source_id, row.seq);
         }
     }
     rows.into_iter()
@@ -1798,6 +1802,9 @@ fn filter_rows(
             row.kind != "goal_not_yet"
                 || row.request_id.is_some()
                 || latest_not_yet.get(&row.source_id) == Some(&row.seq)
+        })
+        .filter(|row| {
+            row.kind != "goal_ready" || latest_goal_ready.get(&row.source_id) == Some(&row.seq)
         })
         .filter(|row| row_reaches_caller(context, lookups, row, &latest_request_seq))
         .collect()
