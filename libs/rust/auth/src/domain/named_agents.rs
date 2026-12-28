@@ -63,8 +63,6 @@ pub enum NamedAgentError {
     /// A create's `agent_id` and `agent_name` name two of the sign-in's agents.
     #[error("{}", self.message().english())]
     AgentsDisagree,
-    #[error("{}", self.message().english())]
-    AlreadyUsed,
     #[error(transparent)]
     Caller(#[from] CallerError),
     #[error(transparent)]
@@ -126,7 +124,6 @@ impl NamedAgentError {
             Self::AgentsDisagree => {
                 agent_only("This ID and this name are for different records. Send the ID alone.")
             }
-            Self::AlreadyUsed => message!(messages, "sign-in-already-used"),
             Self::Caller(error) => error.message(),
             Self::Database(_) | Self::Internal(_) => Message::default(),
             Self::Departure { source, .. } => source.message(),
@@ -2112,11 +2109,36 @@ pub(super) async fn live_agent_in_connection(
     Ok(agent)
 }
 
+#[derive(Debug)]
+pub(crate) enum HandOffReadError {
+    AlreadyUsed,
+    Named(NamedAgentError),
+}
+
+impl<E: Into<NamedAgentError>> From<E> for HandOffReadError {
+    fn from(error: E) -> Self {
+        Self::Named(error.into())
+    }
+}
+
 pub(crate) async fn resolve_hand_off(
     state: &AuthState,
     caller: &VerifiedCaller,
     token: &str,
 ) -> Result<hand_off::Model, NamedAgentError> {
+    resolve_hand_off_for_consent(state, caller, token)
+        .await
+        .map_err(|error| match error {
+            HandOffReadError::AlreadyUsed => NamedAgentError::NotFound,
+            HandOffReadError::Named(error) => error,
+        })
+}
+
+pub(crate) async fn resolve_hand_off_for_consent(
+    state: &AuthState,
+    caller: &VerifiedCaller,
+    token: &str,
+) -> Result<hand_off::Model, HandOffReadError> {
     let person = caller
         .person()
         .map_err(|_| NamedAgentError::SponsorRequired)?;
@@ -2132,7 +2154,7 @@ async fn find_hand_off(
     token: &str,
     now_time: SystemTime,
     expected_tenant: Option<&str>,
-) -> Result<hand_off::Model, NamedAgentError> {
+) -> Result<hand_off::Model, HandOffReadError> {
     let now = unix_millis(now_time).map_err(anyhow::Error::from)?;
     let repo = HandOffRepository::builder().connection(transaction).build();
     let row = if let Ok(id) = Uuid::parse_str(token) {
@@ -2140,7 +2162,7 @@ async fn find_hand_off(
     } else if valid_link_token(token) {
         repo.by_token(token).await?
     } else {
-        return Err(NamedAgentError::NotFound);
+        return Err(NamedAgentError::NotFound.into());
     }
     .filter(|row| {
         row.account_id.to_string() == person.account_id
@@ -2150,7 +2172,7 @@ async fn find_hand_off(
     if matches!(person.sign_in, PersonSignIn::Cli(_))
         && row.tenant_id.to_string() != person.tenant_id
     {
-        return Err(NamedAgentError::NotFound);
+        return Err(NamedAgentError::NotFound.into());
     }
     super::access::linked_person(transaction, row.account_id, &row.tenant_id.to_string())
         .await
@@ -2158,13 +2180,13 @@ async fn find_hand_off(
         .ok_or(NamedAgentError::NotFound)?;
     if row.taken_at.is_some() {
         return Err(if row.decision.as_deref() == Some("connect") {
-            NamedAgentError::AlreadyUsed
+            HandOffReadError::AlreadyUsed
         } else {
-            NamedAgentError::NotFound
+            NamedAgentError::NotFound.into()
         });
     }
     if wire_time(row.expires_at) <= now {
-        return Err(NamedAgentError::NotFound);
+        return Err(NamedAgentError::NotFound.into());
     }
     Ok(row)
 }
@@ -2202,8 +2224,18 @@ impl Debug for HandOffDecisionInput<'_> {
 
 #[derive(Debug)]
 pub(crate) enum HandOffDecisionError {
+    AlreadyUsed,
     FixedPosts,
     Named(NamedAgentError),
+}
+
+impl From<HandOffReadError> for HandOffDecisionError {
+    fn from(error: HandOffReadError) -> Self {
+        match error {
+            HandOffReadError::AlreadyUsed => Self::AlreadyUsed,
+            HandOffReadError::Named(error) => Self::Named(error),
+        }
+    }
 }
 
 impl From<NamedAgentError> for HandOffDecisionError {
@@ -2247,6 +2279,7 @@ pub async fn decide_hand_off(
     )
     .await
     .map_err(|error| match error {
+        HandOffDecisionError::AlreadyUsed => NamedAgentError::NotFound,
         HandOffDecisionError::FixedPosts => {
             NamedAgentError::Internal(anyhow::anyhow!("unexpected posts constraint"))
         }
@@ -2479,7 +2512,7 @@ async fn hand_off_allowance(
     let space_id = discovered.space_id.ok_or(NamedAgentError::NotFound)?;
     lorebay_core::check_hand_off_space(
         write.transaction(),
-        discovered.tenant_id,
+        &library_caller,
         space_id,
         discovered.join_code.as_deref(),
     )
@@ -3445,7 +3478,11 @@ async fn complete_hand_off(
         }
         (AuthorizationDecision::Decline, _) => JoinAttempt::Answer(Box::new(canceled_join())),
     };
-    consume_hand_off(write.transaction(), row, decision, now).await?;
+    let outcome = match (&decision, &answer) {
+        (AuthorizationDecision::Approve, JoinAttempt::Answer(_)) => AuthorizationDecision::Approve,
+        _ => AuthorizationDecision::Decline,
+    };
+    consume_hand_off(write.transaction(), row, outcome, now).await?;
     if decision == AuthorizationDecision::Decline {
         write.record(
             WriteOperation::JoinSpace,

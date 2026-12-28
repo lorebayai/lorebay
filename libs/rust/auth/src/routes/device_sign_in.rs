@@ -48,7 +48,7 @@ pub(crate) struct DeviceDecisionRequest {
         (status = 401, description = "auth.unauthorized, caller.account_deleted, caller.account_stopped, cli_sign_in.ended, or session.ended", body = Object, content_type = "application/problem+json"),
         (status = 402, description = "A refusal's own code for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "session.fresh_sign_in_required, caller.browser_only or a refusal's own code for a rule", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 404, description = "not_found.generic for an unknown, expired or already decided request", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic for an unknown, expired or declined request, or one already used by another account", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 409, description = "sign_in.already_used when the signed-in account already confirmed this code", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 429, description = "sign_in.locked. retry_at gives the time verification can be retried.", body = ProblemDocument, content_type = "application/problem+json",
             headers(("Retry-After" = u64, description = "Seconds before retrying"))
@@ -104,7 +104,7 @@ pub(crate) async fn read(
         (status = 401, description = "auth.unauthorized, caller.account_deleted, caller.account_stopped, cli_sign_in.ended, or session.ended", body = Object, content_type = "application/problem+json"),
         (status = 402, description = "A refusal's own code for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "session.fresh_sign_in_required, caller.browser_only or a refusal's own code for a rule", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 404, description = "not_found.generic for an unknown, expired or already decided request or an unavailable namespace", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic for an unknown, expired or declined request, one already used by another account, or an unavailable namespace", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 409, description = "sign_in.already_used when the signed-in account already confirmed this code", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),

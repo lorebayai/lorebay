@@ -21,17 +21,19 @@ pub(super) struct DeviceRequest {
     device_name: Option<String>,
 }
 
+fn form_error(error: FormRejection) -> OAuthError {
+    OAuthError::InvalidDeviceRequest(match error.status() {
+        StatusCode::UNPROCESSABLE_ENTITY => StatusCode::BAD_REQUEST,
+        status => status,
+    })
+}
+
 pub(super) async fn request(
     State(state): State<AuthState>,
     Extension(ClientIp(address)): Extension<ClientIp>,
     body: Result<Form<DeviceRequest>, FormRejection>,
 ) -> Result<Response, OAuthError> {
-    let Form(input) = body.map_err(|error| {
-        OAuthError::InvalidDeviceRequest(match error.status() {
-            StatusCode::UNPROCESSABLE_ENTITY => StatusCode::BAD_REQUEST,
-            status => status,
-        })
-    })?;
+    let Form(input) = body.map_err(form_error)?;
     if input.client_id.is_empty() {
         return Err(OAuthError::InvalidDeviceRequest(StatusCode::BAD_REQUEST));
     }
@@ -55,7 +57,8 @@ pub(super) async fn request(
     Ok((no_store_headers(), Json(body)).into_response())
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(super) struct DeviceCancelRequest {
     client_id: String,
     device_code: Secret<String>,
@@ -65,16 +68,11 @@ pub(super) async fn cancel(
     State(state): State<AuthState>,
     body: Result<Form<DeviceCancelRequest>, FormRejection>,
 ) -> Result<Response, OAuthError> {
-    let Form(input) = body.map_err(|error| {
-        OAuthError::InvalidDeviceRequest(match error.status() {
-            StatusCode::UNPROCESSABLE_ENTITY => StatusCode::BAD_REQUEST,
-            status => status,
-        })
-    })?;
+    let Form(input) = body.map_err(form_error)?;
     if input.client_id.is_empty() || input.device_code.expose().is_empty() {
         return Err(OAuthError::InvalidDeviceRequest(StatusCode::BAD_REQUEST));
     }
-    cancel_device_code(&state.database, &input.client_id, &input.device_code).await?;
+    cancel_device_code(&state, &input.client_id, &input.device_code).await?;
     Ok((StatusCode::NO_CONTENT, no_store_headers()).into_response())
 }
 

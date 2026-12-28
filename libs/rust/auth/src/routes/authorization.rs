@@ -35,7 +35,9 @@ use crate::domain::authorization::{
 };
 use crate::domain::caller::VerifiedCaller;
 use crate::domain::client_document::document_host;
-use crate::domain::named_agents::{self, HandOffDecisionError, HandOffDecisionInput};
+use crate::domain::named_agents::{
+    self, HandOffDecisionError, HandOffDecisionInput, HandOffReadError,
+};
 use crate::domain::stored::wire_time;
 use crate::entity::hand_off;
 use crate::entity::{agent, agent_sign_in, oauth_client};
@@ -158,6 +160,7 @@ pub(crate) async fn get_sign_in_request(
         (status = 402, description = "agent_sign_in.too_many; a refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "caller.browser_only; sign_in.wrong_account; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "sign_in.already_used; space.archived; space.join_code_invalid", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; sign_in.app_refused; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
@@ -311,6 +314,7 @@ async fn decide_link_request(
     )
     .await
     .map_err(|error| match error {
+        HandOffDecisionError::AlreadyUsed => AuthProblem::already_used(),
         HandOffDecisionError::FixedPosts => {
             let detail = message!(messages, "auth-validation-failed-posts-connection");
             field_problem("posts", "fixed", detail).into()
@@ -526,9 +530,12 @@ pub(crate) async fn get_hand_off_request(
     caller: VerifiedCaller,
     Path(request): Path<String>,
 ) -> Result<Response, AuthProblem> {
-    let row = named_agents::resolve_hand_off(&state, &caller, &request)
+    let row = named_agents::resolve_hand_off_for_consent(&state, &caller, &request)
         .await
-        .map_err(super::agents::named_problem)?;
+        .map_err(|error| match error {
+            HandOffReadError::AlreadyUsed => AuthProblem::already_used(),
+            HandOffReadError::Named(error) => super::agents::named_problem(error),
+        })?;
     let response = hand_off_response(&state, &row).await?;
     Ok((no_store_headers(), Json(response)).into_response())
 }
@@ -544,16 +551,6 @@ async fn hand_off_response(
         .await
         .map_err(|error| internal_problem(&error, "consent read"))?;
     let (sign_in, client) = hand_off_sign_in(&transaction, row).await?;
-    if let Some(space_id) = row.space_id {
-        lorebay_core::check_hand_off_space(
-            &transaction,
-            row.tenant_id,
-            space_id,
-            row.join_code.as_deref(),
-        )
-        .await
-        .map_err(|error| super::agents::named_problem(error.into()))?;
-    }
     let tenant_id = row.tenant_id.to_string();
     let tenant = lorebay_core::tenants_by_id(&transaction, from_ref(&tenant_id))
         .await?
@@ -562,13 +559,32 @@ async fn hand_off_response(
     let person = linked_person(&transaction, row.account_id, &tenant_id)
         .await?
         .ok_or_else(not_found_problem)?;
+    let kind = tenant_kind(&transaction, &tenant_id)
+        .await
+        .map_err(|error| internal_problem(&error, "consent namespace"))?;
+    if let Some(space_id) = row.space_id {
+        let reader = Caller::builder()
+            .account_id(Some(row.account_id.to_string()))
+            .tenant_id(tenant_id.clone())
+            .person_id(person.id.clone())
+            .tenant_kind(kind)
+            .org_role(None)
+            .agent(None)
+            .agent_sign_in_id(None)
+            .build();
+        lorebay_core::check_hand_off_space(
+            &transaction,
+            &reader,
+            space_id,
+            row.join_code.as_deref(),
+        )
+        .await
+        .map_err(|error| super::agents::named_problem(error.into()))?;
+    }
     let named = hand_off_named_agent(&transaction, row, sign_in.id).await?;
     let existing_tool =
         hand_off_existing_tool(state, &transaction, row, &named, sign_in.id).await?;
     let agent = hand_off_agent(state, &transaction, row, named).await?;
-    let kind = tenant_kind(&transaction, &tenant_id)
-        .await
-        .map_err(|error| internal_problem(&error, "consent namespace"))?;
     transaction
         .commit()
         .await

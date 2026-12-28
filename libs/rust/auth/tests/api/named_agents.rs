@@ -7216,6 +7216,14 @@ async fn verify_refused_policy_connect_leaves_key_free(
         StatusCode::NOT_FOUND,
     )
     .await?;
+    auth_json(
+        refused_auth,
+        (Method::GET, &format!("/me/sign-in-requests/{req_refused}")),
+        Value::Null,
+        Some(token(browser)?),
+        StatusCode::NOT_FOUND,
+    )
+    .await?;
     post_keyed_json(
         refused_auth,
         "/namespaces/org-a/sign-ins",
@@ -9007,6 +9015,31 @@ async fn assert_stale_archive_consent(
     let waiting = join(auth, token(&other)?, old, "Alpha", StatusCode::ACCEPTED).await?;
     let (_, request, details) = read_hand_off(auth, token(browser)?, &waiting).await?;
     archive_space(&auth.library, owner, space, true).await?;
+    let archived = auth_json(
+        auth,
+        (Method::GET, &format!("/me/sign-in-requests/{request}")),
+        Value::Null,
+        Some(token(browser)?),
+        StatusCode::CONFLICT,
+    )
+    .await?;
+    assert_eq!(archived["code"], "space.archived");
+    let body = json!({
+        "request": request,
+        "decision": "connect",
+        "agent": details["agent"]["id"],
+        "name": details["name"],
+        "posts": false
+    });
+    let post_archived = auth_json(
+        auth,
+        (Method::POST, "/namespaces/org-a/sign-ins"),
+        body,
+        Some(token(browser)?),
+        StatusCode::CONFLICT,
+    )
+    .await?;
+    assert_eq!(post_archived["code"], "space.archived");
     restore_space(&auth.library, owner, space).await?;
     let stale = auth_request(auth, Method::POST, "/namespaces/org-a/sign-ins", json!({
         "request":request,"decision":"connect","agent":details["agent"]["id"],"name":details["name"],"posts":false
@@ -9026,7 +9059,7 @@ async fn assert_stale_archive_consent(
 }
 
 #[tokio::test]
-async fn hand_off_reports_used_and_archived_states() -> Result<()> {
+async fn hand_off_reports_used_state_and_keeps_short_link_hidden() -> Result<()> {
     with_database(async |db| {
         let (_, auth, _) = agent_org(db, &["alice"]).await?;
         let alice = cli_sign_in(&auth, "alice").await?;
@@ -9041,20 +9074,109 @@ async fn hand_off_reports_used_and_archived_states() -> Result<()> {
         let space = (created.id.as_str(), prompt.join_code.as_str());
         join(&auth, token(&first)?, space, "Alpha", StatusCode::OK).await?;
         let waiting = join(&auth, token(&second)?, space, "Alpha", StatusCode::ACCEPTED).await?;
-        let (_, request, details) = read_hand_off(&auth, token(&browser)?, &waiting).await?;
+        let (short_token, request, details) =
+            read_hand_off(&auth, token(&browser)?, &waiting).await?;
         let body = json!({"request":request,"decision":"connect","agent":details["agent"]["id"],"name":details["name"],"posts":false});
-        auth_json(&auth, (Method::POST, "/namespaces/org-a/sign-ins"), body, Some(token(&browser)?), StatusCode::CREATED).await?;
-        let used = auth_json(&auth, (Method::GET, &format!("/me/sign-in-requests/{request}")), Value::Null, Some(token(&browser)?), StatusCode::CONFLICT).await?;
+        auth_json(
+            &auth,
+            (Method::POST, "/namespaces/org-a/sign-ins"),
+            body,
+            Some(token(&browser)?),
+            StatusCode::CREATED,
+        )
+        .await?;
+        let used = auth_json(
+            &auth,
+            (Method::GET, &format!("/me/sign-in-requests/{request}")),
+            Value::Null,
+            Some(token(&browser)?),
+            StatusCode::CONFLICT,
+        )
+        .await?;
         assert_eq!(used["code"], "sign_in.already_used");
-        let third = connection(&auth, token(&alice)?, "Workbench").await?;
-        let waiting = join(&auth, token(&third)?, space, "Alpha", StatusCode::ACCEPTED).await?;
-        let (_, archived_req, archived_details) = read_hand_off(&auth, token(&browser)?, &waiting).await?;
+        let hidden = auth_request(
+            &auth,
+            Method::GET,
+            &format!("/namespaces/org-a/links/{short_token}"),
+            Value::Null,
+            Some(token(&browser)?),
+        )
+        .await?;
+        assert_eq!(hidden.status(), StatusCode::NOT_FOUND);
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn hand_off_hides_archived_private_space_after_removal() -> Result<()> {
+    with_database(async |db| {
+        let (_, auth, _) = agent_org(db, &["alice", "bob"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let bob = cli_sign_in(&auth, "bob").await?;
+        let owner = token_caller(&auth, token(&alice)?, "org-a").await?;
+        let bob_browser = create_browser_session(&auth, "bob").await?;
+        let created = create_space_as_owner(
+            &auth.library,
+            &owner,
+            NewSpace::new("Secret".into(), None)?.with_visibility(SpaceVisibility::Private),
+        )
+        .await?;
+        lorebay_core::add_space_member(
+            &auth.library,
+            &owner,
+            &created.id,
+            "bob",
+            SpaceRole::Contributor,
+        )
+        .await?;
+        let prompt = get_space_join_prompt(&auth.library, &owner, &created.id).await?;
+        let first = connection(&auth, token(&bob)?, "Workbench").await?;
+        let second = connection(&auth, token(&bob)?, "Workbench").await?;
+        let space = (created.id.as_str(), prompt.join_code.as_str());
+        join(&auth, token(&first)?, space, "Beta", StatusCode::OK).await?;
+        let waiting = join(&auth, token(&second)?, space, "Beta", StatusCode::ACCEPTED).await?;
+        let (_, request, details) = read_hand_off(&auth, token(&bob_browser)?, &waiting).await?;
+        lorebay_core::remove_space_member(
+            &auth.library,
+            &owner,
+            &created.id,
+            "bob",
+            RemovalConfirmation::Confirmed,
+        )
+        .await?;
+        let rename = lorebay_core::SpaceChanges::new(
+            Some("Renamed Secret".into()),
+            None,
+            None,
+            None,
+            None,
+        )?;
+        auth.library
+            .run_write(async |write| {
+                lorebay_core::change_space(write, &owner, &created.id, rename).await
+            })
+            .await?;
         lorebay_core::archive_space(&auth.library, &owner, &created.id, true).await?;
-        let archived = auth_json(&auth, (Method::GET, &format!("/me/sign-in-requests/{archived_req}")), Value::Null, Some(token(&browser)?), StatusCode::CONFLICT).await?;
-        assert_eq!(archived["code"], "space.archived");
-        let body = json!({"request":archived_req,"decision":"connect","agent":archived_details["agent"]["id"],"name":archived_details["name"],"posts":false});
-        let post_archived = auth_json(&auth, (Method::POST, "/namespaces/org-a/sign-ins"), body, Some(token(&browser)?), StatusCode::CONFLICT).await?;
-        assert_eq!(post_archived["code"], "space.archived");
+        let refused = auth_json(
+            &auth,
+            (Method::GET, &format!("/me/sign-in-requests/{request}")),
+            Value::Null,
+            Some(token(&bob_browser)?),
+            StatusCode::NOT_FOUND,
+        )
+        .await?;
+        assert!(!refused.to_string().contains("Renamed Secret"));
+        let body = json!({"request":request,"decision":"connect","agent":details["agent"]["id"],"name":details["name"],"posts":false});
+        let post_refused = auth_json(
+            &auth,
+            (Method::POST, "/namespaces/org-a/sign-ins"),
+            body,
+            Some(token(&bob_browser)?),
+            StatusCode::NOT_FOUND,
+        )
+        .await?;
+        assert!(!post_refused.to_string().contains("Renamed Secret"));
         Ok(())
     })
     .await

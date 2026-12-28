@@ -314,8 +314,8 @@ async fn approve_device_request_issues_cli_tokens_on_internal_route() {
     .await;
     assert_problem(
         decide(&server, &codes, &person, "decline", None).await,
-        StatusCode::NOT_FOUND,
-        "not_found.generic",
+        StatusCode::CONFLICT,
+        "sign_in.already_used",
     )
     .await;
     assert_eq!(
@@ -532,11 +532,29 @@ async fn assert_decided_and_lapsed_codes_count(server: &Server, person: &Value, 
         "confirm",
     )
     .await;
+    let declined = codes(server).await;
+    assert_decision(
+        decide_from(server, address, (&declined, person), ("decline", None)).await,
+        "decline",
+    )
+    .await;
     assert_problem(
         read_from(
             server,
             address,
             decided["user_code"].as_str().unwrap(),
+            person,
+        )
+        .await,
+        StatusCode::CONFLICT,
+        "sign_in.already_used",
+    )
+    .await;
+    assert_problem(
+        read_from(
+            server,
+            address,
+            declined["user_code"].as_str().unwrap(),
             person,
         )
         .await,
@@ -869,8 +887,8 @@ async fn assert_keyed_device_decision(server: &Server, person: &Value) {
     let free = uuid::Uuid::now_v7().to_string();
     assert_problem(
         idempotency::send(server, person, (Method::POST, &path, &free), body.clone()).await,
-        StatusCode::NOT_FOUND,
-        "not_found.generic",
+        StatusCode::CONFLICT,
+        "sign_in.already_used",
     )
     .await;
     assert_decision(

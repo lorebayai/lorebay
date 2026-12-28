@@ -180,6 +180,55 @@ async fn cancelled_device_code_cannot_be_confirmed() -> Result<()> {
 }
 
 #[tokio::test]
+async fn cancelled_approved_device_code_cannot_exchange() -> Result<()> {
+    with_database(async |db| {
+        let (_harness, auth) = profile_account(db).await?;
+        let browser = browser_device(&auth, 2).await?;
+        let codes = auth_json(
+            &auth,
+            (Method::POST, "/oauth/device"),
+            json!({"client_id":"lorebay-cli"}),
+            None,
+            StatusCode::OK,
+        )
+        .await?;
+        let device_code = codes["device_code"].as_str().context("device")?;
+        let user_code = codes["user_code"].as_str().context("user_code")?;
+        let path = format!("/me/device-requests/{user_code}");
+        auth_json(
+            &auth,
+            (Method::POST, &path),
+            json!({"decision":"confirm", "namespace":"org-a"}),
+            Some(token(&browser)?),
+            StatusCode::OK,
+        )
+        .await?;
+        let cancelled = auth_request(
+            &auth,
+            Method::DELETE,
+            "/oauth/device",
+            json!({"client_id":"lorebay-cli", "device_code":device_code}),
+            None,
+        )
+        .await?;
+        assert_eq!(cancelled.status(), StatusCode::NO_CONTENT);
+        let refused = poll_device(&auth, device_code, StatusCode::BAD_REQUEST).await?;
+        assert_eq!(refused["error"], "access_denied");
+        let gone = auth_json(
+            &auth,
+            (Method::GET, &path),
+            Value::Null,
+            Some(token(&browser)?),
+            StatusCode::NOT_FOUND,
+        )
+        .await?;
+        assert_eq!(gone["code"], "not_found.generic");
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
 async fn end_others_refuses_first_use_of_hosted_session_before_cutoff() -> Result<()> {
     with_database(async |db| {
         let account = org_free_account(db).await?;

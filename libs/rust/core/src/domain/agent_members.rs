@@ -265,7 +265,7 @@ pub async fn space_for_join(
 /// Checks whether a space named by a hand-off link is still active with the same join code.
 pub async fn check_hand_off_space(
     transaction: &DatabaseTransaction,
-    tenant_id: Uuid,
+    caller: &Caller,
     space_id: Uuid,
     join_code: Option<&str>,
 ) -> Result<(), AgentMembershipError> {
@@ -274,8 +274,20 @@ pub async fn check_hand_off_space(
         .build()
         .live_by_id(&space_id.to_string())
         .await?
-        .filter(|space| space.tenant_id == tenant_id)
+        .filter(|space| space.tenant_id.to_string() == caller.tenant_id)
         .ok_or(AgentMembershipError::NotFound)?;
+    let id = space.id.to_string();
+    let membership = MemberRepository::builder()
+        .connection(transaction)
+        .build()
+        .any_by_space_and_account(&id, caller.person_id())
+        .await?;
+    let member = membership.as_ref().is_some_and(|row| {
+        row.removed_at.is_none() || row.removed_cause.as_deref() == Some("space_archived")
+    });
+    if !member && !sponsor_may_join_open(transaction, caller, &space, membership.as_ref()).await? {
+        return Err(AgentMembershipError::NotFound);
+    }
     if space.state == "archived" {
         return Err(SpaceAccessError::Archived { space: space.name }.into());
     }

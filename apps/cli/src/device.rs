@@ -74,8 +74,12 @@ pub(crate) async fn login(
         result = timeout_at(deadline, poll(&http, &metadata, &request, &bases)) =>
             result.map_err(|_| expired(&bases.web))??,
         _ = ctrl_c() => {
-            cancel(&http, &metadata, &request, end_limit).await;
-            return Err(Failure::local(CLI_CANCELLED, "Sign-in cancelled."));
+            let detail = if cancel(&http, &metadata, &request, end_limit).await {
+                "Sign-in cancelled."
+            } else {
+                "Sign-in cancelled, but the server wasn't told; don't confirm the link in your browser."
+            };
+            return Err(Failure::local(CLI_CANCELLED, detail));
         }
     };
     let mut sign_in = sign_in_from_tokens(bases, surfaces, metadata.token_endpoint, tokens)?;
@@ -137,15 +141,23 @@ struct DeviceRequest {
     interval: u64,
 }
 
-async fn cancel(http: &Http, metadata: &Metadata, request: &DeviceRequest, limit: Duration) {
+async fn cancel(
+    http: &Http,
+    metadata: &Metadata,
+    request: &DeviceRequest,
+    limit: Duration,
+) -> bool {
     let Some(endpoint) = metadata.device_authorization_endpoint.as_ref() else {
-        return;
+        return false;
     };
     let form = [
         (CLIENT_ID_FIELD, CLIENT_ID),
         (DEVICE_CODE, request.device_code.expose().as_str()),
     ];
-    let _ = timeout(limit, http.client.delete(endpoint).form(&form).send()).await;
+    matches!(
+        timeout(limit, http.client.delete(endpoint).form(&form).send()).await,
+        Ok(Ok(response)) if response.status().is_success()
+    )
 }
 
 async fn start(http: &Http, metadata: &Metadata, name: Option<&str>) -> Result<DeviceRequest> {

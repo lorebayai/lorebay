@@ -55,10 +55,10 @@ pub(crate) enum DeviceError {
     AccessDenied,
     #[error("This account was deleted.")]
     AccountDeleted,
-    #[error("This sign-in link was already used.")]
-    AlreadyUsed,
     #[error("{}", self.message().english())]
     AccountStopped,
+    #[error("This sign-in link was already used.")]
+    AlreadyUsed,
     #[error("Authorization is pending")]
     AuthorizationPending,
     #[error(transparent)]
@@ -485,13 +485,9 @@ async fn device_decision_claim(
             .build()
             .read_by_user_hash(&sha256_hex(normalize_user_code(&input.user_code).expose()))
             .await?;
-        match row.filter(|row| row.fresh_challenge.is_none()) {
-            Some(row) if row.account_id == Some(account_id) && is_approved_or_used(&row.status) => {
-                read.rollback().await?;
-                return Err(DeviceError::AlreadyUsed);
-            }
-            Some(row) if wire_time(row.expires_at) > now => row.id,
-            _ => {
+        match row.filter(|row| row.fresh_challenge.is_none() && wire_time(row.expires_at) > now) {
+            Some(row) => row.id,
+            None => {
                 read.rollback().await?;
                 check_rate_limit(
                     state.identity.rate_limits.as_ref(),
@@ -678,25 +674,34 @@ pub(crate) async fn exchange_device_code(
 }
 
 pub(crate) async fn cancel_device_code(
-    database: &Database,
+    state: &AuthState,
     client_id: &str,
     device_code: &Secret<String>,
 ) -> Result<(), DeviceError> {
     require_cli(client_id)?;
-    let transaction = database.begin_write().await?;
-    let repository = DeviceSignInRequestRepository::builder()
-        .connection(&transaction)
-        .build();
-    if let Some(row) = repository
-        .by_device_hash(&sha256_hex(device_code.expose()))
-        .await?
-        .filter(|row| row.fresh_challenge.is_none() && row.status == DeviceStatus::Pending.as_str())
-    {
-        let mut model: ActiveModel = row.into();
-        model.status = Set(DeviceStatus::Declined.as_str().to_owned());
-        repository.update(model).await?;
+    let transaction = state.database.begin_write().await?;
+    let hash = sha256_hex(device_code.expose());
+    match lock_device_request(state, &transaction, &hash).await {
+        Ok(row)
+            if row.fresh_challenge.is_none()
+                && matches!(row.status.as_str(), "pending" | "approved") =>
+        {
+            let mut model: ActiveModel = row.into();
+            model.status = Set(DeviceStatus::Declined.as_str().to_owned());
+            model.account_id = Set(None);
+            model.tenant_id = Set(None);
+            DeviceSignInRequestRepository::builder()
+                .connection(&transaction)
+                .build()
+                .update(model)
+                .await?;
+            state.database.commit_write(transaction).await?;
+        }
+        Ok(_) | Err(DeviceError::InvalidGrant) => {
+            let _ = transaction.rollback().await;
+        }
+        Err(error) => return Err(error),
     }
-    database.commit_write(transaction).await?;
     Ok(())
 }
 
