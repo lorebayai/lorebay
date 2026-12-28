@@ -556,6 +556,7 @@ export function RequestDetail({
         proposals={request.review.proposals}
         knowledge={canAct ? knowledgeReview : undefined}
         settled={settled}
+        revised={revised}
         phone={phone}
       />
     );
