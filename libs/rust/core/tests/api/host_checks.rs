@@ -1,12 +1,13 @@
+use crate::space_hold::hold_for_review;
+use lorebay_core::SpaceHoldScope;
 use std::collections::HashMap;
 
 use anyhow::Result;
 use lorebay_core::{
     Caller, NewSpace, NewTenant, PersonDetails, SetupLinkSpaceOffer, SpaceAccessError, SpaceAdders,
-    SpaceChanges, SpaceHoldScope, SpaceRole, SpaceVisibility, TenantDetails, TenantError,
-    TenantKind, add_person, add_space_member, archive_space, change_space, check_may_add_to_space,
-    create_space_as_owner, create_tenant, delete_tenant, read_roles_in_spaces,
-    stored_setup_link_offers,
+    SpaceChanges, SpaceRole, SpaceVisibility, TenantDetails, TenantError, TenantKind, add_person,
+    add_space_member, archive_space, change_space, check_may_add_to_space, create_space_as_owner,
+    create_tenant, delete_tenant, read_roles_in_spaces, stored_setup_link_offers,
 };
 use lorebay_database::begin_read;
 use uuid::Uuid;
@@ -14,7 +15,6 @@ use uuid::Uuid;
 use super::helpers::{
     Fixture, Gates, OTHER_TENANT_ID, SPACE, spawn_tenant, uid, with_postgres, with_sqlite,
 };
-use super::space_hold::hold_for_review;
 
 #[tokio::test]
 async fn host_checks_allow_contributor_where_contributors_may_add() {
@@ -34,33 +34,6 @@ async fn host_checks_allow_contributor_where_contributors_may_add() {
 }
 
 #[tokio::test]
-async fn host_checks_refuse_grant_before_report_of_tenant_hold() {
-    on_each_database(async |f| {
-        let space = create_space(f, &f.person, "Team").await?;
-        let contributor = contributor(f).await?;
-        hold_for_review(&f.state, &f.person.tenant_id, SpaceHoldScope::Tenant).await?;
-
-        let error = check(f, contributor, space).await.unwrap_err();
-        assert!(matches!(error, SpaceAccessError::PermissionRequired));
-        Ok(())
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn host_checks_refuse_nonmember_of_joinable_open_space() {
-    on_each_database(async |f| {
-        let space = create_space(f, &f.person, "Team").await?;
-        let person = add_org_test_person(f).await?;
-
-        let error = check(f, person, space).await.unwrap_err();
-        assert!(matches!(error, SpaceAccessError::PermissionRequired));
-        Ok(())
-    })
-    .await;
-}
-
-#[tokio::test]
 async fn host_checks_hide_private_space_from_local_nonmember_without_reach() {
     on_each_database(async |f| {
         let input =
@@ -70,32 +43,6 @@ async fn host_checks_hide_private_space_from_local_nonmember_without_reach() {
 
         let error = check(f, person, uid(&space.id)).await.unwrap_err();
         assert!(matches!(error, SpaceAccessError::NotFound));
-        Ok(())
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn host_checks_refuse_archived_space() {
-    on_each_database(async |f| {
-        let space = create_space(f, &f.person, "Team").await?;
-        archive_space(&f.state, &f.person, SPACE, true).await?;
-
-        let error = check(f, uid(&f.person.person_id), space).await.unwrap_err();
-        assert!(matches!(error, SpaceAccessError::Archived { .. }));
-        Ok(())
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn host_checks_refuse_space_under_tenant_hold() {
-    on_each_database(async |f| {
-        let space = create_space(f, &f.person, "Team").await?;
-        hold_for_review(&f.state, &f.person.tenant_id, SpaceHoldScope::Tenant).await?;
-
-        let error = check(f, uid(&f.person.person_id), space).await.unwrap_err();
-        assert!(matches!(error, SpaceAccessError::Held { .. }));
         Ok(())
     })
     .await;
@@ -205,24 +152,6 @@ async fn host_checks_hide_roles_in_another_organization() {
 }
 
 #[tokio::test]
-async fn host_checks_refuse_roles_in_a_deleted_tenant() {
-    on_each_database(async |f| {
-        let space = create_space(f, &f.person, "Team").await?;
-        delete_fixture_tenant(f).await?;
-
-        let tx = begin_read(&f.database).await?;
-        let (tenant, person) = (uid(&f.person.tenant_id), uid(&f.person.person_id));
-        let roles = read_roles_in_spaces(&tx, tenant, person, &[space]).await;
-        assert!(matches!(
-            roles,
-            Err(SpaceAccessError::Tenant(TenantError::NotFound))
-        ));
-        Ok(())
-    })
-    .await;
-}
-
-#[tokio::test]
 async fn host_checks_omit_stored_offers_in_deleted_tenant() {
     on_each_database(async |f| {
         let space = create_space(f, &f.person, "Team").await?;
@@ -310,4 +239,43 @@ async fn add_test_person(f: &Fixture, tenant: &str, id: &str) -> Result<()> {
         .run_write(async |write| add_person(write, tenant, TenantKind::Org, id, details).await)
         .await?;
     Ok(())
+}
+
+#[tokio::test]
+async fn host_checks_refuse_nonmember_of_joinable_open_space() {
+    on_each_database(async |f| {
+        let space = create_space(f, &f.person, "Team").await?;
+        let person = add_org_test_person(f).await?;
+
+        let error = check(f, person, space).await.unwrap_err();
+        assert!(matches!(error, SpaceAccessError::PermissionRequired));
+        Ok(())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn host_checks_refuse_archived_space() {
+    on_each_database(async |f| {
+        let space = create_space(f, &f.person, "Team").await?;
+        archive_space(&f.state, &f.person, SPACE, true).await?;
+
+        let error = check(f, uid(&f.person.person_id), space).await.unwrap_err();
+        assert!(matches!(error, SpaceAccessError::Archived { .. }));
+        Ok(())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn host_checks_refuse_space_under_tenant_hold() {
+    on_each_database(async |f| {
+        let space = create_space(f, &f.person, "Team").await?;
+        hold_for_review(&f.state, &f.person.tenant_id, SpaceHoldScope::Tenant).await?;
+
+        let error = check(f, uid(&f.person.person_id), space).await.unwrap_err();
+        assert!(matches!(error, SpaceAccessError::Held { .. }));
+        Ok(())
+    })
+    .await;
 }

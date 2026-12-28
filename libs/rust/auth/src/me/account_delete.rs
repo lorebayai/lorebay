@@ -8,13 +8,14 @@ use axum::http::header::CACHE_CONTROL;
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use lorebay_core::{
-    AccountCall, ActorChannel, Caller, CallerError, OrgRole, PersonDeparturePreview, Preview,
-    SpaceAccessError, TenantKind, WriteAsk, WriteOperation, WriteSubject, preview_person_departure,
-    tenant_content_counts_in, tenants_by_id,
+    AccountCall, ActorChannel, Caller, CallerError, LinkKind, OrgRole, PersonDeparturePreview,
+    Preview, SpaceAccessError, TenantKind, WriteAsk, WriteOperation, WriteSubject,
+    preview_person_departure, short_link_address, tenant_content_counts_in, tenants_by_id,
 };
 use lorebay_http::{
     HttpLimits, IdempotencyCaller, IdempotencyKey, KeyedWrite, ProblemResponse, RouteCall,
-    WriteResult, check_idempotency_headers, malformed, payload_too_large,
+    SERVER_FEATURE_UNSUPPORTED, WriteOutcome, WriteResult, check_idempotency_headers, malformed,
+    payload_too_large,
 };
 use lorebay_messages::{Value as MessageValue, message};
 use lorebay_problem::{PreviewItem, PreviewWords, Problem, ProblemDocument, ProblemMembers};
@@ -26,25 +27,25 @@ use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use crate::caller::SignedInAccount;
+use crate::caller::PersonAccount;
 use crate::domain::access::AccessError;
 use crate::domain::account_deletion::{
     AccountDeletionCheckError, AccountDeletionError, DeleteAccountChecked,
-    check_account_goal_departures_read, delete_account_checked, refuse_inactive_account,
+    check_account_goal_departures_read, delete_account_checked, give_deletion_hand_off,
+    refuse_inactive_account,
 };
 use crate::domain::named_agents::build_keyed_write;
 use crate::domain::people_admin::merge_sponsored_agents;
 use crate::oauth::no_store_headers;
 use crate::problem::{
-    ACCOUNT_CONFIRM_MISMATCH, AuthProblem, field_not_accepted_message, field_problem,
-    idempotency_problem, internal_problem, read_json, string_field_message,
+    ACCOUNT_CONFIRM_MISMATCH, AuthProblem, PERSON_USERS_FILE, field_not_accepted_message,
+    field_problem, idempotency_problem, internal_problem, read_json, string_field_message,
 };
 use crate::repository::account::AccountRepository;
 use crate::repository::account_person::{AccountPersonRepository, AccountPersonRow};
 use crate::repository::agent::AgentRepository;
 use crate::repository::agent_sign_in::{AgentSignInRepository, SignInKind};
 use crate::repository::person_sign_in::PersonSignInRepository;
-use crate::routes::people::PERSON_USERS_FILE;
 use crate::{AuthState, PeopleSource, messages};
 
 const DELETE_ACCOUNT_ROUTE: &str = "/v1/me/account";
@@ -74,6 +75,13 @@ pub(crate) struct AccountDeletionStarted {
     deletion_started_at: String,
 }
 
+/// Answer for a CLI `DELETE /v1/me/account` hand-off.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct DeletionHandOff {
+    short_link: String,
+}
+
 #[utoipa::path(
     delete, path = "/v1/me/account", operation_id = "delete_account",
     params(
@@ -82,27 +90,30 @@ pub(crate) struct AccountDeletionStarted {
     request_body(content = Option<DeleteAccountRequest>, description = "Omit body or `confirm` to preview without changing anything"),
     responses(
         (status = 200, body = WriteResult<AccountDeletionStarted>, headers(("Cache-Control" = String, description = "private, no-store"))),
+        (status = 202, description = "From a CLI sign-in: the step-up page's link; nothing is deleted", body = WriteResult<DeletionHandOff>, headers(("Cache-Control" = String, description = "private, no-store"))),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; session.ended; caller.account_deleted; caller.account_stopped", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 402, description = "Host Entitlements refusal", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 403, description = "caller.browser_only; session.fresh_sign_in_required; session.second_step_required; Host caller policy refusal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "caller.person_only; session.fresh_sign_in_required; session.second_step_required; Host caller policy refusal", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 409, description = "server.configured_admin; person.users_file; goal.owner_required", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed with preview; account.confirm_mismatch; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json", headers(("Cache-Control" = String, description = "private, no-store"))),
         (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported (including when the step-up page is not served for a CLI sign-in)", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying"))),
     ),
-    extensions(("x-internal" = json!(true))),
 )]
 pub(crate) async fn delete(
     State(state): State<AuthState>,
-    caller: Result<SignedInAccount, AuthProblem>,
+    caller: Result<PersonAccount, AuthProblem>,
     headers: HeaderMap,
     request: Request,
 ) -> Result<Response, AuthProblem> {
     let caller = caller?;
+    if caller.cli_tenant_id.is_some() {
+        return cli_delete_hand_off(&state, caller.account_id).await;
+    }
     let confirm = read_confirm(request, &state).await?;
     let kept = state.library.settings().core.write_replay;
     let Some(confirm) = confirm else {
@@ -131,6 +142,29 @@ pub(crate) async fn delete(
         .deletion_started_at(started_at.to_rfc3339())
         .build();
     Ok((no_store_headers(), Json(WriteResult::done(body))).into_response())
+}
+
+async fn cli_delete_hand_off(state: &AuthState, account_id: Uuid) -> Result<Response, AuthProblem> {
+    let settings = state.library.settings();
+    if !settings.decision_pages.step_up {
+        return Err(Problem::builder()
+            .code(SERVER_FEATURE_UNSUPPORTED)
+            .detail(message!(
+                messages,
+                "account-delete-step-up-page-unsupported"
+            ))
+            .build()
+            .into());
+    }
+    let token = give_deletion_hand_off(state, account_id)
+        .await
+        .map_err(deletion_problem)?;
+    let short_link = short_link_address(&settings.web_base, LinkKind::StepUpHandOff, &token);
+    let body: WriteResult<DeletionHandOff> = WriteResult::builder()
+        .outcome(WriteOutcome::Waiting)
+        .result(DeletionHandOff::builder().short_link(short_link).build())
+        .build();
+    Ok((StatusCode::ACCEPTED, no_store_headers(), Json(body)).into_response())
 }
 
 async fn read_confirm(

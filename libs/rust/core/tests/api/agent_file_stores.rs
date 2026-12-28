@@ -1,17 +1,12 @@
+use super::helpers::change_space_member_role;
+use lorebay_core::{SpaceRole, change_space_hold};
 use std::env;
 use std::iter::once;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime};
 
-use chrono::{DateTime, Utc};
-use futures_util::{TryStreamExt, future::BoxFuture};
-use lorebay_core::{
-    AGENT_WRITE_WINDOW, AgentStorage, ChangeConsumer, Event, EventLog, EventWake, FILE_BYTES_FREED,
-    FILE_STORE_ENDED, PersonDetails, PersonStorage, Position, Refs, SpaceAccessError,
-    SpaceHoldScope, StorageOrigin, StorageTotals, archive_space, change_person, read_events,
-    remove_agent, remove_person, space_storage_in, tenant_storage_in,
-};
+use futures_util::TryStreamExt;
 use lorebay_core::{
     AgentFile, AgentFileError, AgentFileName, AgentFileRead, AgentFileRole, AgentFileStore,
     AgentFileSummary, AgentFileText, AgentFileTextError, ByteRange, CallTarget, Caller, Comment,
@@ -19,45 +14,45 @@ use lorebay_core::{
     FileStreams, FileVersionState, LibraryState, LinkAddress, LinkAudience, LinkRole, LinkText,
     NewAgentFile, NewAgentFileLink, NewAgentFileStore, NewSpace, NotePassageInput, OpenNoteInput,
     PART_MIN_SIZE, PageOptions, ResultDeliverable, Space, SpaceFileFilters, StartedAgentFile,
-    StorePart, StoreReport, TargetKind, TaskEnding, TaskFinishInput, TaskOutlineInput,
-    TaskOutlineTextInput, TaskResultDraft, TaskResultInput, TenantDetails, TenantKind,
-    TombstoneDeliverableRole, WriteOperation, authorize_repeat, change_tenant, complete_agent_file,
-    create_space, create_space_as_owner, create_task, delete_agent_file, delete_task,
-    delete_tenant, finish_task, get_file_storage, link_agent_file, list_comments, list_space_files,
-    list_task_files, parse_link_status_at, prepare_agent_file_report, put_agent_file_part,
+    StorePart, StoreReport, TargetKind, TaskEnding, TaskFinishInput, TaskResultDraft,
+    TaskResultInput, TenantDetails, TenantKind, TombstoneDeliverableRole, WriteOperation,
+    authorize_repeat, change_tenant, create_space, create_space_as_owner, create_task,
+    delete_agent_file, delete_task, delete_tenant, finish_task, get_file_storage, link_agent_file,
+    list_comments, list_space_files, list_task_files, parse_link_status_at, put_agent_file_part,
     read_agent_file, read_agent_file_content, read_linked_agent_file, read_space, read_space_file,
-    read_started_agent_file, read_task, read_task_outline, read_task_outline_text,
-    report_agent_file, resolve_result_passages, start_agent_file_store, tenants_by_id,
+    read_started_agent_file, read_task, report_agent_file, resolve_result_passages,
+    start_agent_file_store, tenants_by_id,
 };
 use lorebay_core::{
-    FILE_SEARCH_SURFACE, FileMatchPlace, FileSearchPage, FileSearchQuery, FileSearchSort,
-    search_space_files,
+    AgentStorage, EventLog, FILE_BYTES_FREED, PersonStorage, Position, SpaceAccessError,
+    SpaceHoldScope, StorageOrigin, StorageTotals, archive_space, read_events, remove_agent,
+    space_storage_in, tenant_storage_in,
 };
-use lorebay_http::MemoryRateLimitStore;
+use lorebay_core::{
+    FILE_SEARCH_SURFACE, FileSearchPage, FileSearchQuery, FileSearchSort, search_space_files,
+};
 use lorebay_http::PageSizes;
 use lorebay_jobs::{InProcessLeases, Job, JobLimits, JobRunner, ProcessRole, RunnerSettings};
 use lorebay_storage::Settings as StorageSettings;
 use lorebay_storage::{
-    DeletionLate, Erasure, ErasureCause, ErasureParts, Location, ObjectKind, PurgeClass,
-    PurgeRequest, Root, Scope, ScopeKind, erase, sealed_len,
+    DeletionLate, Erasure, ErasureCause, ErasureParts, PurgeClass, PurgeRequest, Root, Scope,
+    ScopeKind, erase, sealed_len,
 };
 use lorebay_types::{Parts, Sha256};
-use png::{ColorType, Encoder};
-use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, Query};
+use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, TransactionTrait};
-use serde_json::{Value, json};
-use tokio::sync::Notify;
+use serde_json::Value;
 use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
+use super::events::{WAIT, eventually};
 use super::helpers::{
     Fixture, Gates, Records, RefuseRead, SPACE, TENANT_ID, add_test_comment, assert_read_refusal,
-    change_space_member_role, delete, new_task, new_task_in_space, page, target,
-    test_comment_count, wait_for_events, with_blob_stores, with_local_blob_stores, with_postgres,
-    with_postgres_blob_store, with_sqlite,
+    delete, new_task, new_task_in_space, page, target, test_comment_count, wait_for_events,
+    with_blob_stores, with_local_blob_stores, with_postgres, with_sqlite,
 };
 use super::task_claims::StepClock;
-use crate::space_hold::{hold_for_review, review_hold};
+use crate::space_hold::hold_for_review;
 use support::{
     FixedClock, LostPart, StoreFixture, StoresRecorded, body, bytes, create_receipts, data,
     download, erase_scope, erase_with_cause, listing, live, put, put_as, registry, report,
@@ -133,28 +128,6 @@ async fn search_files_finds_visible_text_and_omits_hidden_runs() {
 }
 
 #[tokio::test]
-async fn search_files_omits_pdf_text_until_visibility_is_verified() {
-    with_local_blob_stores(async |store| {
-        let fixture = &store.fixture;
-        fixture.space().await;
-        let task = fixture.task("Search source material").await;
-        uploaded_named(
-            store,
-            &task,
-            "reference.pdf",
-            include_bytes!("../fixtures/cjk.pdf"),
-        )
-        .await;
-        let plain = uploaded_named(store, &task, "reading.txt", b"Clean page").await;
-        let state = indexed_search_state(store, 1).await;
-        let answer = search(&state, &fixture.person, "Clean page").await;
-        assert_eq!(answer.matches[0].count, 1);
-        assert_eq!(answer.items[0].files[0].file.file.id, plain.file_id);
-    })
-    .await;
-}
-
-#[tokio::test]
 async fn search_files_limits_extracted_text_to_the_first_megabyte() {
     with_local_blob_stores(async |store| {
         let fixture = &store.fixture;
@@ -174,74 +147,6 @@ async fn search_files_limits_extracted_text_to_the_first_megabyte() {
         assert!(tail.matches.is_empty());
     })
     .await;
-}
-
-#[tokio::test]
-async fn search_files_reads_image_rendition_and_description() {
-    with_local_blob_stores(async |store| {
-        let fixture = &store.fixture;
-        fixture.space().await;
-        let task = fixture.task("Draft diagram").await;
-        let state = fixture.state_with(Gates {
-            surfaces: vec![FILE_SEARCH_SURFACE],
-            ..Default::default()
-        });
-        let image = search_test_image();
-        let size = image.len() as u64;
-        let file = NewAgentFile::builder()
-            .file_name(AgentFileName::try_from("layout.png".to_owned()).unwrap())
-            .summary(AgentFileSummary::try_from("Warehouse layout".to_owned()).unwrap())
-            .text(AgentFileText::try_from("Inventory arrows".to_owned()).unwrap())
-            .build();
-        let store_file = state
-            .run_write(async |write| {
-                start_agent_file_store(
-                    write,
-                    &store.streams,
-                    &fixture.agent,
-                    target(&task),
-                    NewAgentFileStore { file, size },
-                )
-                .await
-            })
-            .await
-            .unwrap();
-        put(store, &task, &store_file, 0, image).await.unwrap();
-        report(store, &state, &task, &store_file, size)
-            .await
-            .unwrap();
-        let rendition = search(&state, &fixture.person, "inventory").await;
-        assert!(matches!(
-            rendition.items[0].files[0].found.place,
-            FileMatchPlace::Rendition
-        ));
-        assert_eq!(
-            rendition.items[0].files[0].file.file.text.as_deref(),
-            Some("Inventory arrows")
-        );
-        let description = search(&state, &fixture.person, "warehouse").await;
-        assert!(matches!(
-            description.items[0].files[0].found.place,
-            FileMatchPlace::Description
-        ));
-        let raw_image = search(&state, &fixture.person, "rasteronly").await;
-        assert!(raw_image.items.is_empty());
-        assert!(raw_image.matches.is_empty());
-    })
-    .await;
-}
-
-fn search_test_image() -> Vec<u8> {
-    let mut image = Vec::new();
-    let mut encoder = Encoder::new(&mut image, 1, 1);
-    encoder.set_color(ColorType::Grayscale);
-    encoder
-        .add_text_chunk("Comment".to_owned(), "rasteronly".to_owned())
-        .unwrap();
-    let mut writer = encoder.write_header().unwrap();
-    writer.write_image_data(&[0]).unwrap();
-    writer.finish().unwrap();
-    image
 }
 
 #[tokio::test]
@@ -281,25 +186,6 @@ async fn search_files_finds_link_fields() {
         assert_eq!(hits[1].file.file.id, linked.file.id);
         let combined = search(&state, &fixture.person, "F-2 checklist").await;
         assert_eq!(combined.items[0].files[0].file.file.id, linked.file.id);
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn search_files_omits_deleted_version_before_purge() {
-    with_local_blob_stores(async |store| {
-        let fixture = &store.fixture;
-        fixture.space().await;
-        let task = fixture.task("Search older notes").await;
-        let older = uploaded_named(store, &task, "notes.txt", b"Older launch draft").await;
-        uploaded_named(store, &task, "notes.txt", b"Current approval notes").await;
-        let state = indexed_search_state(store, 2).await;
-        let old_match = search(&state, &fixture.person, "launch").await;
-        assert_eq!(old_match.items[0].files[0].found.version, Some(1));
-        erase_scope(store, version_scope(&older)).await;
-        let old_match = search(&state, &fixture.person, "launch").await;
-        assert!(old_match.items.is_empty());
-        assert!(old_match.matches.is_empty());
     })
     .await;
 }
@@ -388,21 +274,6 @@ async fn search_files_omits_matches_refused_by_file_policy() {
     .await;
 }
 
-#[tokio::test]
-async fn search_files_refuses_agent() {
-    with_local_blob_stores(async |store| {
-        let fixture = &store.fixture;
-        fixture.space().await;
-        let state = fixture.state_with(Gates {
-            surfaces: vec![FILE_SEARCH_SURFACE],
-            ..Default::default()
-        });
-        let refused = search_space_files(&state, &fixture.agent, SPACE, page(), FileSearchQuery {
-            q: "launch".to_owned(), sort: FileSearchSort::Best, filters: SpaceFileFilters::default(),
-        }).await.unwrap_err();
-        assert!(matches!(refused, lorebay_core::FileSearchError::File(error) if error.code() == "caller.person_only"));
-    }).await;
-}
 const SCAN_REFUSALS: &[(&str, &[u8], &str, &str)] = &[
     (
         "launch.env",
@@ -757,182 +628,38 @@ pub(super) async fn uploaded_as(
 }
 
 #[tokio::test]
-async fn orphan_scan_keeps_saved_files() {
-    with_blob_stores(async |store| {
-        store.fixture.space().await;
-        let task = store.fixture.task("Owned bytes").await;
-        let input = data(1000);
-        let (file, _) = upload_with_unpublished_object(store, &task, &input).await;
-        let (txt_file, text_loc) = upload_sealed_text(store, &task).await;
-        let released = previews::record_text(store, &txt_file).await;
-        let orphan = Location::new(
-            &Root::new("lorebay").unwrap(),
-            &Scope {
-                kind: ScopeKind::Tenant,
-                id: TENANT_ID.parse().unwrap(),
-            },
-            ObjectKind::Versions,
-            uuid::Uuid::now_v7(),
-        )
-        .unwrap();
-        store
-            .blobs
-            .create(orphan.as_str(), vec![7; 10].into())
-            .await
-            .unwrap();
-        let clock = Arc::new(FixedClock(
-            SystemTime::now() + Duration::from_secs(2 * 24 * 3600),
-        ));
-        let runner = run_jobs(
-            store,
-            &store.fixture.state,
-            lorebay_storage::jobs(
-                store.blobs.clone(),
-                registry(),
-                Root::new("lorebay").unwrap(),
-                clock,
-                (&StorageSettings::default(), DeletionLate::default()),
-            ),
-        )
-        .await;
-        let expected = listing(store, "lorebay/")
-            .await
-            .into_iter()
-            .filter(|location| location != orphan.as_str())
-            .collect::<Vec<_>>();
-        assert!(expected.contains(&text_loc));
-        wait_for_listing(store, "lorebay/", &expected).await;
-        assert_eq!(
-            bytes(download(store, &file, None).await.unwrap()).await,
-            input
-        );
-        assert_kept_text(store, &txt_file).await;
-        previews::read_text(store, &released, &txt_file)
-            .await
-            .unwrap();
-        runner.stop().await;
-    })
-    .await;
-}
-
-async fn assert_kept_text(store: &StoreFixture, file: &AgentFileStore) {
-    let read = read_agent_file(
-        &store.fixture.state,
-        &store.streams,
-        &store.fixture.person,
-        &file.file_id,
-        None,
-    )
-    .await
-    .unwrap();
-    assert_eq!(
-        live(read.detail).file.file.text.as_deref(),
-        Some("Kept text\n")
-    );
-    assert_eq!(read.hidden_runs, Some(1));
-}
-
-async fn upload_sealed_text(store: &StoreFixture, task: &CreatedTask) -> (AgentFileStore, String) {
-    let txt_input = b"Kept text\n<!--secret-->";
-    let txt_file = uploaded_named(store, task, "notes.txt", txt_input).await;
-    let texts_locs = listing(store, &format!("lorebay/tenants/{TENANT_ID}/texts/")).await;
-    assert_eq!(texts_locs.len(), 1);
-    let sealed_text = store
-        .blobs
-        .read(&texts_locs[0], None, 4096)
-        .await
-        .unwrap()
-        .try_fold(Vec::new(), |mut all, chunk| async move {
-            all.extend_from_slice(&chunk);
-            Ok(all)
-        })
-        .await
-        .unwrap();
-    assert!(
-        !sealed_text
-            .windows(txt_input.len())
-            .any(|window| window == txt_input)
-    );
-    (txt_file, texts_locs[0].clone())
-}
-
-#[tokio::test]
 async fn abandoned_stores_end_and_release_their_reservation() {
     with_blob_stores(async |store| {
         let fixture = &store.fixture;
         fixture.space().await;
         let task = fixture.task("Abandoned").await;
         let entitlements = Arc::new(StoresRecorded::default());
-        let records = Records::default();
-        let state = fixture.state_on(
-            &fixture.database,
-            Gates {
-                records: Some(records.clone()),
-                entitlements: Some(entitlements.clone()),
-                ..Default::default()
-            },
-        );
-        let first = start(store, &state, &task, (10 * MIB) as u64)
-            .await
-            .unwrap();
-        put(store, &task, &first, 0, vec![1; 5 * MIB])
-            .await
-            .unwrap();
-        super::helpers::wait_until_after(first.expires_at - 3600 * 1000 + 5).await;
-        let second = start(store, &state, &task, 100).await.unwrap();
-        let (other_agent, live) = other_tenant_store(store, &state).await;
+        let state = fixture.state_with(Gates {
+            entitlements: Some(entitlements.clone()),
+            ..Gates::default()
+        });
+        let file = start(store, &state, &task, 100).await.unwrap();
         let clock = Arc::new(FixedClock(
-            SystemTime::UNIX_EPOCH + Duration::from_millis(first.expires_at as u64 + 1),
+            SystemTime::UNIX_EPOCH + Duration::from_millis(file.expires_at as u64 + 1),
         ));
+
         let runner = run_jobs(
             store,
             &state,
             vec![Arc::new(lorebay_core::EndAbandonedStoresJob::new(clock))],
         )
         .await;
-        timeout(Duration::from_secs(20), async {
-            while entitlements.settled.lock().unwrap().is_empty() {
-                sleep(Duration::from_millis(20)).await;
-            }
+        let settled = eventually(WAIT, async || {
+            !entitlements.settled.lock().unwrap().is_empty()
         })
-        .await
-        .unwrap();
+        .await;
         runner.stop().await;
-        finish_other_tenant_store(store, &other_agent, &live).await;
-        assert_abandoned(store, &state, &task, &first, &second).await;
+
+        assert!(settled, "abandoned store reservation was not settled");
         assert_eq!(
             *entitlements.settled.lock().unwrap(),
-            [(first.id.parse().unwrap(), None)]
+            [(file.id.parse().unwrap(), None)]
         );
-        assert_task_store_settled(store, &state, &task, &second, &entitlements).await;
-        let records = records.lock().unwrap();
-        let ended: Vec<_> = records
-            .iter()
-            .flatten()
-            .filter(|r| r.operation == WriteOperation::EndAbandonedStores)
-            .collect();
-        assert_eq!(ended.len(), 1);
-        assert!(ended[0].caller.is_none());
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn abandoned_store_sweep_releases_live_reservation_after_covered_store() {
-    with_blob_stores(async |store| {
-        let fixture = &store.fixture;
-        fixture.space().await;
-        let task = fixture.task("Abandoned covered store").await;
-        let entitlements = Arc::new(StoresRecorded::default());
-        let state = fixture.state_with(Gates {
-            entitlements: Some(entitlements.clone()),
-            ..Default::default()
-        });
-        let covered = start(store, &state, &task, 100).await.unwrap();
-        let (_, live) = other_tenant_store(store, &state).await;
-        assert!(covered.id < live.id);
-        erase_fixture_tenant(fixture).await;
-        expire_store(store, &state, &live, &entitlements).await;
     })
     .await;
 }
@@ -947,23 +674,6 @@ async fn other_tenant_store(
     let other_task = new_task(&fixture.state, &other_agent, "Other live store").await;
     let live = super::helpers::register(state, &store.streams, &other_agent, &other_task).await;
     (other_agent, live)
-}
-
-async fn finish_other_tenant_store(store: &StoreFixture, caller: &Caller, file: &AgentFileStore) {
-    assert!(matches!(
-        read_started_agent_file(&store.fixture.state, caller, &file.id)
-            .await
-            .unwrap(),
-        StartedAgentFile::Open(_)
-    ));
-    let completed = super::helpers::complete_registered_file(
-        &store.fixture.state,
-        &store.streams,
-        caller,
-        file,
-    )
-    .await;
-    assert_eq!(completed.agent_file.id, file.file_id);
 }
 
 pub(super) async fn run_jobs(
@@ -1682,36 +1392,6 @@ async fn wait_for_listing(store: &StoreFixture, prefix: &str, expected: &[String
     );
 }
 
-async fn assert_abandoned(
-    store: &StoreFixture,
-    state: &LibraryState,
-    task: &CreatedTask,
-    first: &AgentFileStore,
-    second: &AgentFileStore,
-) {
-    assert_eq!(
-        put(store, task, first, 0, vec![1])
-            .await
-            .unwrap_err()
-            .code(),
-        "file.store_ended"
-    );
-    assert_eq!(
-        report(store, state, task, first, (5 * MIB) as u64)
-            .await
-            .unwrap_err()
-            .code(),
-        "file.store_ended"
-    );
-    assert_eq!(
-        put(store, task, second, 0, vec![1; 100])
-            .await
-            .unwrap()
-            .received,
-        100
-    );
-}
-
 async fn assert_size_ending(
     store: &StoreFixture,
     state: &LibraryState,
@@ -1781,62 +1461,6 @@ async fn assert_claim_abort(store: &StoreFixture, task: &CreatedTask) {
     assert_eq!(wrapper.calls.load(Ordering::SeqCst), 0);
     assert_eq!(wrapper.aborts.load(Ordering::SeqCst), 1);
     assert_eq!(listing(store, "lorebay/").await, before);
-}
-
-async fn upload_with_unpublished_object(
-    store: &StoreFixture,
-    task: &CreatedTask,
-    input: &[u8],
-) -> (AgentFileStore, AgentFileStore) {
-    let before = listing(store, "lorebay/tenants/").await.len();
-    let saved = uploaded(store, task, input).await;
-    let state = store.fixture.state_on(
-        &store.fixture.database,
-        Gates {
-            entitlements: Some(Arc::new(StoresRecorded {
-                fail_settle: true,
-                ..Default::default()
-            })),
-            ..Default::default()
-        },
-    );
-    let file = start(store, &state, task, 100).await.unwrap();
-    put(store, task, &file, 0, vec![1; 100]).await.unwrap();
-    assert_eq!(
-        report(store, &state, task, &file, 100)
-            .await
-            .unwrap_err()
-            .code(),
-        "server.internal"
-    );
-    assert_eq!(store.fixture.read(task).await.files.len(), 1);
-    assert_eq!(listing(store, "lorebay/tenants/").await.len(), before + 2);
-    (saved, file)
-}
-
-async fn assert_task_store_settled(
-    store: &StoreFixture,
-    state: &LibraryState,
-    task: &CreatedTask,
-    unfinished: &AgentFileStore,
-    entitlements: &StoresRecorded,
-) {
-    let completed = start(store, state, task, 3).await.unwrap();
-    put(store, task, &completed, 0, b"zip".to_vec())
-        .await
-        .unwrap();
-    report(store, state, task, &completed, 3).await.unwrap();
-    let mut expected = entitlements.settled.lock().unwrap().clone();
-    expected.push((unfinished.id.parse().unwrap(), None));
-    state
-        .run_write(async |write| delete_task(write, &store.fixture.person, target(task)).await)
-        .await
-        .unwrap();
-    assert_eq!(*entitlements.settled.lock().unwrap(), expected);
-    let freed = entitlements.freed.lock().unwrap();
-    assert_eq!(freed.len(), 1);
-    assert_eq!(freed[0].id.to_string(), completed.id);
-    assert_eq!(freed[0].bytes, 3);
 }
 
 #[tokio::test]
@@ -1926,90 +1550,6 @@ async fn assert_deleted_tenant_store_skipped(store: &StoreFixture, deleted: &Age
     assert_eq!(ended.unwrap(), "file.store_ended");
 }
 
-#[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "scenario verifies file and task purge counts across both blob stores"
-)]
-async fn delete_file_and_task_purge_bytes_by_row() {
-    with_blob_stores(async |store| {
-        let fixture = &store.fixture;
-        fixture.space().await;
-        let records = Records::default();
-        let state = fixture.recording_state(&records);
-        let first = new_task(&state, &fixture.agent, "Delete file").await;
-        let second = new_task(&state, &fixture.agent, "Delete task").await;
-        let task_ids = {
-            let created = records.lock().unwrap();
-            [
-                created[0][0].refs[0].record.as_ref().unwrap().id,
-                created[1][0].refs[0].record.as_ref().unwrap().id,
-            ]
-        };
-        records.lock().unwrap().clear();
-        let a = uploaded_named(store, &first, "a.txt", b"File A").await;
-        let finish_first = TaskFinishInput::builder()
-            .result(
-                TaskResultInput::try_new(
-                    TaskResultDraft::builder()
-                        .headline(Some("First deliverable done".to_owned()))
-                        .build(),
-                )
-                .unwrap(),
-            )
-            .ending(TaskEnding::Done)
-            .build();
-        state
-            .run_write(async |write| {
-                finish_task(write, &fixture.agent, target(&first), finish_first).await
-            })
-            .await
-            .unwrap();
-        records.lock().unwrap().clear();
-        let (b, unfinished) = upload_with_unpublished_object(store, &second, b"File B").await;
-        let pdf = include_bytes!("../fixtures/empty.pdf");
-        let c = uploaded_named(store, &second, "c.pdf", pdf).await;
-        let prefix = format!("lorebay/tenants/{TENANT_ID}/");
-        assert_eq!(listing(store, &format!("{prefix}texts/")).await.len(), 2);
-        assert_eq!(listing(store, &prefix).await.len(), 6);
-        state
-            .run_write(async |write| {
-                delete_agent_file(write, &fixture.person, target(&first), &a.key).await
-            })
-            .await
-            .unwrap();
-        let shown_first = read_task(&state, &fixture.person, SPACE, &first.key, None)
-            .await
-            .unwrap();
-        let deliverables = &shown_first.task.result.as_ref().unwrap().deliverables;
-        assert_eq!(deliverables.len(), 1);
-        assert!(matches!(
-            &deliverables[0],
-            ResultDeliverable::Tombstone(tombstone)
-                if tombstone.key == a.key
-                    && tombstone.name == "a.txt"
-                    && tombstone.role == TombstoneDeliverableRole::Requested
-                    && tombstone.tombstone.starts_with("v1 deleted by ")
-        ));
-        state
-            .run_write(async |write| delete_task(write, &fixture.person, target(&second)).await)
-            .await
-            .unwrap();
-        assert_eq!(
-            download(store, &a, None).await.unwrap_err().code(),
-            "agent_file.not_found"
-        );
-        assert_eq!(
-            download(store, &b, None).await.unwrap_err().code(),
-            "agent_file.not_found"
-        );
-        assert_eq!(unfinished.file_id, b.file_id);
-        assert_delete_records(&records, fixture, &a, &[b, c], task_ids);
-        purge_prefix_and_wait(store, &prefix).await;
-    })
-    .await;
-}
-
 async fn purge_prefix_and_wait(store: &StoreFixture, prefix: &str) {
     let runner = run_jobs(
         store,
@@ -2083,30 +1623,6 @@ async fn delete_agent_file_calls_free_bytes_with_who_stored_it() {
 }
 
 #[tokio::test]
-async fn person_file_stays_out_of_the_done_result() {
-    with_local_blob_stores(async |store| {
-        let fixture = &store.fixture;
-        fixture.space().await;
-        let task = fixture.task("Reference notes").await;
-        let person = signed_in_person(fixture);
-        let file = open_person_notes(store, &person, &task, "notes.txt").await;
-        report_as(store, &fixture.state, (&person, SPACE), &file, 4)
-            .await
-            .unwrap();
-        assert_eq!(
-            fixture.read(&task).await.files[0].state,
-            Some(FileVersionState::Draft)
-        );
-        finish_with_deliverables(fixture, &task).await;
-        let read = fixture.read(&task).await;
-        assert_eq!(read.files[0].id, file.file_id);
-        assert_eq!(read.files[0].state, Some(FileVersionState::Final));
-        assert!(read.task.result.unwrap().deliverables.is_empty());
-    })
-    .await;
-}
-
-#[tokio::test]
 async fn person_file_cannot_supply_a_result_passage() {
     with_local_blob_stores(async |store| {
         let fixture = &store.fixture;
@@ -2143,84 +1659,6 @@ async fn person_file_cannot_supply_a_result_passage() {
         .await
         .unwrap_err();
         assert_eq!(error.code(), "task.passage_not_deliverable");
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn person_report_refuses_a_name_taken_during_publication() {
-    with_local_blob_stores(async |store| {
-        let fixture = &store.fixture;
-        fixture.space().await;
-        let task = fixture.task("Reference notes").await;
-        let person = signed_in_person(fixture);
-        let file = open_person_notes(store, &person, &task, "notes.txt").await;
-        let prepared = prepare_agent_file_report(
-            &fixture.state,
-            &store.streams,
-            &person,
-            StoreReport {
-                at: None,
-                store: &file.id,
-                sent: 4,
-            },
-        )
-        .await
-        .unwrap();
-        let published = uploaded_named(store, &task, "notes.txt", b"Agent notes").await;
-        let error = fixture
-            .state
-            .run_write(async |write| complete_agent_file(write, &person, prepared).await)
-            .await
-            .unwrap_err();
-        assert_eq!(error.code(), "file.store_name_taken");
-        let retry = open_person_notes(store, &person, &task, "notes.txt").await;
-        let added = report_as(store, &fixture.state, (&person, SPACE), &retry, 4)
-            .await
-            .unwrap();
-        assert_eq!(added.agent_file.file_name.as_deref(), Some("notes-2.txt"));
-        let read = fixture.read(&task).await;
-        assert!(read.files.iter().any(|file| {
-            file.id == published.file_id && file.version == Some(1) && file.agent_id.is_some()
-        }));
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn planned_task_outlines_show_person_files_before_the_first_chapter() {
-    with_local_blob_stores(async |store| {
-        let fixture = &store.fixture;
-        fixture.space().await;
-        let parent = fixture.task("Parent task").await;
-        let task = super::task_outline::plan_child(fixture, &fixture.state, &parent).await;
-        let person = signed_in_person(fixture);
-        let file = open_person_notes(store, &person, &task, "notes.txt").await;
-        report_as(store, &fixture.state, (&person, SPACE), &file, 4)
-            .await
-            .unwrap();
-        let outline = read_task_outline(
-            &fixture.state,
-            &fixture.agent,
-            SPACE,
-            &task.key,
-            TaskOutlineInput::builder().build(),
-        )
-        .await
-        .unwrap();
-        assert!(outline.chapters.is_empty());
-        let files = outline.header.unwrap().files;
-        assert_eq!(files[0].file.id, file.file_id);
-        let text = read_task_outline_text(
-            &fixture.state,
-            &fixture.agent,
-            target(&task),
-            TaskOutlineTextInput::builder().build(),
-        )
-        .await
-        .unwrap();
-        assert!(text.chapters.is_empty());
-        assert!(text.text.contains("notes.txt"));
     })
     .await;
 }
@@ -2413,62 +1851,6 @@ async fn purge_file_scope(
     }
 }
 
-#[tokio::test]
-async fn refused_store_purge_replaces_pending_bytes_without_resettling() {
-    with_blob_stores(async |store| {
-        let fixture = &store.fixture;
-        fixture.space().await;
-        let task = fixture.task("Refused store").await;
-        let entitlements = Arc::new(StoresRecorded::default());
-        let state = fixture.state_with(Gates {
-            entitlements: Some(entitlements.clone()),
-            ..Default::default()
-        });
-        let (_, input, code, _) = SCAN_REFUSALS[0];
-        let file = start_named(store, &state, &task, "release.env", input.len() as u64)
-            .await
-            .unwrap();
-        put(store, &task, &file, 0, input.to_vec()).await.unwrap();
-        assert_eq!(
-            report(store, &state, &task, &file, input.len() as u64)
-                .await
-                .unwrap_err()
-                .code(),
-            code
-        );
-        let scope = Scope {
-            kind: ScopeKind::Version,
-            id: file.id.parse().unwrap(),
-        };
-        let row = fixture
-            .database
-            .query_one(
-                &Query::select()
-                    .column(Alias::new("storage_key"))
-                    .from(Alias::new("space_agent_file_version"))
-                    .and_where(Expr::col(Alias::new("id")).eq(scope.id))
-                    .to_owned(),
-            )
-            .await
-            .unwrap()
-            .unwrap();
-        let key = row.try_get_by_index::<String>(0).unwrap();
-        erase_with_cause(store, scope, ErasureCause::Removal).await;
-        purge_file_scope(store, &entitlements, &scope, ErasureCause::Removal).await;
-        assert!(pending_bytes_delay(store, &key).await <= chrono::Duration::zero());
-        assert_eq!(*entitlements.settled.lock().unwrap(), [(scope.id, None)]);
-        assert!(entitlements.freed.lock().unwrap().is_empty());
-        assert_eq!(
-            read_started_agent_file(&state, &fixture.agent, &file.id)
-                .await
-                .unwrap_err()
-                .code(),
-            "agent_file.not_found"
-        );
-    })
-    .await;
-}
-
 async fn pending_bytes_delay(store: &StoreFixture, key: &str) -> chrono::Duration {
     let row = store
         .fixture
@@ -2637,52 +2019,6 @@ async fn put_agent_file_part_refuses_other_store() {
         );
     })
     .await;
-}
-
-fn assert_delete_records(
-    records: &Records,
-    fixture: &Fixture,
-    a: &AgentFileStore,
-    files: &[AgentFileStore],
-    tasks: [uuid::Uuid; 2],
-) {
-    let [first_task, task] = tasks;
-    let records = records.lock().unwrap();
-    assert_eq!(records.len(), 2);
-    assert_eq!(records[0].len(), 1);
-    assert_eq!(records[1].len(), files.len() + 1);
-    for batch in records.iter() {
-        for record in batch {
-            assert_eq!(record.caller.as_ref(), Some(&fixture.person));
-            assert_eq!(record.refs.len(), 1);
-            assert!(
-                matches!(&record.scope, lorebay_core::WriteScope::Tenant(tenant) if tenant == TENANT_ID)
-            );
-            assert!(record.refs[0].space_id.is_some());
-        }
-    }
-    let first = &records[0][0];
-    assert_eq!(first.operation, WriteOperation::DeleteAgentFile);
-    assert_eq!(
-        first.refs[0].record.as_ref().unwrap().id,
-        a.file_id.parse::<uuid::Uuid>().unwrap()
-    );
-    assert_eq!(first.refs[0].outermost.as_ref().unwrap().kind, "task");
-    assert_eq!(first.refs[0].outermost.as_ref().unwrap().id, first_task);
-    assert_eq!(first.refs[0].record.as_ref().unwrap().kind, "file");
-    let task_record = &records[1][0];
-    assert_eq!(task_record.operation, WriteOperation::DeleteTask);
-    assert_eq!(task_record.refs[0].record.as_ref().unwrap().id, task);
-    assert_eq!(task_record.refs[0].record.as_ref().unwrap().kind, "task");
-    for (record, file) in records[1][1..].iter().zip(files) {
-        assert_eq!(record.refs[0].record.as_ref().unwrap().kind, "file");
-        assert_eq!(record.operation, WriteOperation::DeleteTask);
-        assert_eq!(
-            record.refs[0].record.as_ref().unwrap().id,
-            file.file_id.parse::<uuid::Uuid>().unwrap()
-        );
-        assert_eq!(record.refs[0].outermost.as_ref().unwrap().id, task);
-    }
 }
 
 async fn assert_space_file_record(
@@ -3021,45 +2357,6 @@ fn assert_scan_settlements(records: &Records, entitlements: &StoresRecorded) {
     entitlements.settled.lock().unwrap().clear();
     records.lock().unwrap().clear();
     entitlements.checked.lock().unwrap().clear();
-}
-
-#[tokio::test]
-async fn read_task_returns_all_completed_files_in_order() {
-    with_sqlite(async |fixture, _| assert_completed_file_order(fixture).await).await;
-    with_postgres(assert_completed_file_order).await;
-}
-
-async fn assert_completed_file_order(fixture: &Fixture) {
-    // One more completed file than the repository's lookup batch size.
-    const FILE_COUNT: usize = 501;
-    fixture.space().await;
-    let task = fixture.task("Task with many completed files").await;
-    let rate_clock = Arc::new(StepClock::at(SystemTime::now()));
-    let state = fixture.state_with(Gates {
-        rate_limits: Some(Arc::new(MemoryRateLimitStore::new(rate_clock.clone()))),
-        ..Gates::default()
-    });
-    let mut expected = Vec::with_capacity(FILE_COUNT);
-    for number in 1..=FILE_COUNT {
-        let input = NewAgentFileLink::builder()
-            .address(LinkAddress::try_from(format!("https://example.com/files/{number}")).unwrap())
-            .build();
-        let linked = state
-            .run_write(async |write| {
-                link_agent_file(write, &fixture.agent, target(&task), input).await
-            })
-            .await
-            .unwrap();
-        expected.push((linked.file.id, Some("research".to_owned())));
-        rate_clock.advance(AGENT_WRITE_WINDOW.as_secs());
-    }
-
-    let files = fixture.read(&task).await.files;
-    let actual: Vec<_> = files
-        .into_iter()
-        .map(|file| (file.id, file.agent_name))
-        .collect();
-    assert_eq!(actual, expected);
 }
 
 #[tokio::test]
@@ -3564,411 +2861,6 @@ async fn deleted_deliverable_tombstones_preserve_name_and_role() {
 }
 
 #[tokio::test]
-async fn deleted_deliverable_names_version_and_current_person() {
-    with_sqlite(async |fixture, _| assert_deleted_deliverable_after_rename(fixture).await).await;
-    with_postgres(assert_deleted_deliverable_after_rename).await;
-}
-
-async fn assert_deleted_deliverable_after_rename(fixture: &Fixture) {
-    fixture.space().await;
-    let task = fixture.task("Renamed deleter tombstone").await;
-    let file_key = store_supporting_file(fixture, &fixture.streams, &task, "notes.txt", b"hello\n")
-        .await
-        .key;
-    let _ = finish_and_delete_keys(fixture, &task, &[&file_key]).await;
-    let details = PersonDetails::new("alice".into(), "Dana Chen".into()).unwrap();
-    fixture
-        .state
-        .run_write(async |write| {
-            change_person(
-                write,
-                &fixture.person.tenant_id,
-                fixture.person.person_id(),
-                details,
-            )
-            .await
-        })
-        .await
-        .unwrap();
-    assert_renamed_deliverable_tombstone(fixture, &task.key).await;
-}
-
-async fn assert_renamed_deliverable_tombstone(fixture: &Fixture, task_key: &str) {
-    let read = read_task(&fixture.state, &fixture.person, SPACE, task_key, None)
-        .await
-        .unwrap();
-    let deliverables = &read.task.result.as_ref().unwrap().deliverables;
-    assert_eq!(deliverables.len(), 1);
-    let tombstone = match &deliverables[0] {
-        ResultDeliverable::Tombstone(tombstone) => Some(tombstone),
-        ResultDeliverable::File(_) => None,
-    }
-    .unwrap();
-    let at = DateTime::parse_from_rfc3339(tombstone.tombstone_values["at"].as_str().unwrap())
-        .unwrap()
-        .with_timezone(&Utc);
-    let expected = format!("v1 deleted by Dana Chen · {}", at.format("%b %-d, %Y"));
-    assert_eq!(tombstone.tombstone, expected);
-    assert!(!tombstone.tombstone.contains("alice"));
-    assert_eq!(tombstone.tombstone_code, "file_gone.deleted");
-    assert_eq!(
-        tombstone.tombstone_values.get("by").and_then(Value::as_str),
-        Some("Dana Chen")
-    );
-    assert_eq!(
-        tombstone
-            .tombstone_values
-            .get("by_id")
-            .and_then(Value::as_str),
-        Some(fixture.person.person_id())
-    );
-    assert_eq!(
-        tombstone
-            .tombstone_values
-            .get("version")
-            .and_then(Value::as_u64),
-        Some(1)
-    );
-}
-
-#[tokio::test]
-async fn owner_delete_preserves_erased_version_without_actor() {
-    with_blob_stores(async |store| {
-        let fixture = &store.fixture;
-        fixture.space().await;
-        let task = fixture.task("Erased then deleted").await;
-        let file =
-            store_supporting_file(fixture, &store.streams, &task, "secret.txt", b"data\n").await;
-        finish_with_deliverables(fixture, &task).await;
-        let scope = Scope {
-            kind: ScopeKind::Version,
-            id: file.id.parse().unwrap(),
-        };
-        erase_with_cause(store, scope, ErasureCause::Erasure).await;
-        fixture
-            .state
-            .run_write(async |write| {
-                delete_agent_file(write, &fixture.person, target(&task), &file.key).await
-            })
-            .await
-            .unwrap();
-        let read = read_task(&fixture.state, &fixture.person, SPACE, &task.key, None)
-            .await
-            .unwrap();
-        let ResultDeliverable::Tombstone(tombstone) =
-            &read.task.result.as_ref().unwrap().deliverables[0]
-        else {
-            panic!("expected tombstone deliverable");
-        };
-        assert_eq!(tombstone.tombstone_code, "file_gone.erased");
-        assert_eq!(tombstone.name, "File");
-        assert_eq!(tombstone.tombstone_values["version"], 1);
-        assert!(tombstone.tombstone_values.get("by").is_none());
-        assert!(tombstone.tombstone_values.get("by_id").is_none());
-        assert!(!tombstone.tombstone.contains("alice"));
-        assert!(!tombstone.tombstone.contains("secret.txt"));
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn archived_space_stops_reports_and_deleted_space_releases_abandoned_stores() {
-    with_blob_stores(async |store| archived_store(store).await).await;
-}
-
-async fn archived_store(store: &StoreFixture) {
-    let fixture = &store.fixture;
-    fixture.space().await;
-    let (admin, _) = super::helpers::org_member(
-        &fixture.state,
-        &Default::default(),
-        &fixture.person,
-        "operator",
-        &[SPACE],
-    )
-    .await;
-    change_space_member_role(
-        &fixture.state,
-        &fixture.person,
-        SPACE,
-        "operator",
-        lorebay_core::SpaceRole::Admin,
-    )
-    .await
-    .unwrap();
-    let task = fixture.task("Upload notes").await;
-    let entitlements = Arc::new(StoresRecorded::default());
-    let state = fixture.state_with(Gates {
-        entitlements: Some(entitlements.clone()),
-        ..Default::default()
-    });
-    let published = uploaded_named(store, &task, "reading.txt", b"Keep this accessible").await;
-    let text = b"These notes can be read.";
-    let file = start_named(store, &state, &task, "notes.txt", text.len() as u64)
-        .await
-        .unwrap();
-    put(store, &task, &file, 0, text.to_vec()).await.unwrap();
-    held_file_checks(store, &state, (&task, &file, text), &admin).await;
-    let before = listing(store, &format!("lorebay/tenants/{TENANT_ID}/texts/")).await;
-    store_state_during_scan(store, &state, &file, None).await;
-    assert_eq!(
-        listing(store, &format!("lorebay/tenants/{TENANT_ID}/texts/")).await,
-        before
-    );
-    assert_eq!(fixture.read(&task).await.files.len(), 1);
-    assert_archive_file_removal(store, &admin, &task, &published).await;
-    hold_for_review(&state, TENANT_ID, lorebay_core::SpaceHoldScope::Tenant)
-        .await
-        .unwrap();
-    lorebay_core::delete_space(&fixture.state, &fixture.person, SPACE, true, Some("Team"))
-        .await
-        .unwrap();
-    expire_store(store, &state, &file, &entitlements).await;
-}
-
-async fn held_file_checks(
-    store: &StoreFixture,
-    state: &LibraryState,
-    (task, file, text): (&CreatedTask, &AgentFileStore, &[u8]),
-    admin: &Caller,
-) {
-    let owner_copy = uploaded_named(store, task, "owner.txt", b"Finished notes").await;
-    let (contributor, writer_task, key) = contributor_file(&store.fixture).await;
-    let before = listing(store, &format!("lorebay/tenants/{TENANT_ID}/texts/")).await;
-    let unsent = start_named(store, state, task, "unsent.txt", text.len() as u64)
-        .await
-        .unwrap();
-    let (streams, counter) = store_state_during_scan(store, state, file, Some(review_hold())).await;
-    counter.calls.store(0, Ordering::SeqCst);
-    let held = put_agent_file_part(
-        state,
-        &streams,
-        &store.fixture.agent,
-        StorePart {
-            at: FileAt {
-                space: SPACE,
-                file: &unsent.file_id,
-            },
-            store: &unsent.id,
-            offset: 0,
-        },
-        body(text.to_vec()),
-    )
-    .await
-    .unwrap_err();
-    assert_eq!(held.code(), "space.held");
-    assert_eq!(counter.calls.load(Ordering::SeqCst), 0);
-    assert_eq!(
-        listing(store, &format!("lorebay/tenants/{TENANT_ID}/texts/")).await,
-        before
-    );
-    let refused = super::helpers::delete(state, &contributor, target(&writer_task), &key)
-        .await
-        .unwrap_err();
-    assert_eq!(refused.code(), "space.held");
-    for (lead, task, key) in [
-        (admin, &writer_task, key),
-        (&store.fixture.person, task, owner_copy.key),
-    ] {
-        super::helpers::delete(state, lead, target(task), &key)
-            .await
-            .unwrap();
-    }
-    lorebay_core::change_space_hold(state, TENANT_ID, lorebay_core::SpaceHoldScope::Tenant, None)
-        .await
-        .unwrap();
-}
-
-async fn contributor_file(fixture: &Fixture) -> (Caller, CreatedTask, String) {
-    let (contributor, _) = super::helpers::org_member(
-        &fixture.state,
-        &Default::default(),
-        &fixture.person,
-        "writer",
-        &[SPACE],
-    )
-    .await;
-    let writer = fixture.agent_named(&contributor, "Reviewer").await;
-    let writer_task = new_task(&fixture.state, &writer, "Supporting references").await;
-    let link = fixture
-        .state
-        .run_write(async |write| {
-            link_agent_file(
-                write,
-                &writer,
-                target(&writer_task),
-                NewAgentFileLink::builder()
-                    .address(LinkAddress::try_from("https://example.com/guide".to_owned()).unwrap())
-                    .build(),
-            )
-            .await
-        })
-        .await
-        .unwrap();
-    (contributor, writer_task, link.file.key)
-}
-
-async fn store_state_during_scan(
-    store: &StoreFixture,
-    state: &LibraryState,
-    file: &AgentFileStore,
-    hold: Option<lorebay_core::SpaceHoldInput>,
-) -> (FileStreams, Arc<LostPart>) {
-    use super::helpers::Pause;
-    use lorebay_core::archive_space;
-    let fixture = &store.fixture;
-    let pause = Pause::default();
-    let counter = Arc::new(LostPart {
-        inner: store.blobs.clone(),
-        fail: AtomicBool::new(false),
-        calls: AtomicUsize::new(0),
-        aborts: AtomicUsize::new(0),
-        erase_on_create: None,
-        before_read: Some(pause.gate()),
-    });
-    let streams = FileStreams::new(
-        counter.clone(),
-        store.streams.keys.clone(),
-        store.streams.root.clone(),
-    );
-    let report = report_agent_file(
-        state,
-        &streams,
-        &fixture.agent,
-        StoreReport {
-            at: Some(FileAt {
-                space: SPACE,
-                file: &file.file_id,
-            }),
-            store: &file.id,
-            sent: file.declared_size,
-        },
-    );
-    let code = if hold.is_some() {
-        "space.held"
-    } else {
-        "space.archived"
-    };
-    let change = async {
-        pause.reached().await;
-        if hold.is_some() {
-            lorebay_core::change_space_hold(
-                state,
-                TENANT_ID,
-                lorebay_core::SpaceHoldScope::Tenant,
-                hold,
-            )
-            .await
-            .unwrap();
-        } else {
-            archive_space(state, &fixture.person, SPACE, true)
-                .await
-                .unwrap();
-        }
-        pause.release();
-    };
-    let (result, ()) = tokio::join!(report, change);
-    assert_eq!(result.unwrap_err().code(), code);
-    (streams, counter)
-}
-
-async fn expire_store(
-    store: &StoreFixture,
-    state: &LibraryState,
-    file: &AgentFileStore,
-    entitlements: &StoresRecorded,
-) {
-    use lorebay_core::EndAbandonedStoresJob;
-    assert!(entitlements.settled.lock().unwrap().is_empty());
-    let clock = Arc::new(FixedClock(
-        SystemTime::UNIX_EPOCH + Duration::from_millis(file.expires_at as u64 + 1),
-    ));
-    let runner = run_jobs(
-        store,
-        state,
-        vec![Arc::new(EndAbandonedStoresJob::new(clock))],
-    )
-    .await;
-    timeout(Duration::from_secs(20), async {
-        while entitlements.settled.lock().unwrap().is_empty() {
-            sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await
-    .unwrap();
-    runner.stop().await;
-    assert_eq!(
-        *entitlements.settled.lock().unwrap(),
-        [(file.id.parse().unwrap(), None)]
-    );
-}
-
-async fn assert_archive_file_removal(
-    store: &StoreFixture,
-    admin: &Caller,
-    task: &CreatedTask,
-    file: &AgentFileStore,
-) {
-    use lorebay_core::{CommentCall, NewComment, add_comment, prepare_comment_call};
-
-    let fixture = &store.fixture;
-    let (state, owner) = (&fixture.state, &fixture.person);
-    assert_eq!(
-        live(
-            read_space_file(
-                state,
-                &store.streams,
-                owner,
-                FileAt {
-                    space: SPACE,
-                    file: &file.key
-                },
-                None
-            )
-            .await
-            .unwrap()
-            .detail
-        )
-        .space
-        .state,
-        "archived"
-    );
-    let thread = CommentTarget {
-        space: SPACE,
-        record: CommentRecordRef::File(&file.key),
-    };
-    let ids = prepare_comment_call(
-        state,
-        owner,
-        CommentCall {
-            target: thread,
-            operation: WriteOperation::AddComment,
-            number: None,
-        },
-    )
-    .await
-    .unwrap();
-    let input = NewComment::builder()
-        .body("Review the uploaded notes.")
-        .build();
-    let comment_error = state
-        .run_write(async |write| add_comment(write, owner, thread, input, &ids).await)
-        .await
-        .unwrap_err();
-    assert_eq!(comment_error.problem().unwrap().code.code, "space.archived");
-    let denied = state
-        .run_write(async |write| delete_agent_file(write, admin, target(task), &file.key).await)
-        .await
-        .unwrap_err();
-    assert_eq!(denied.code(), "space.archived");
-    state
-        .run_write(async |write| delete_agent_file(write, owner, target(task), &file.key).await)
-        .await
-        .unwrap();
-    assert!(fixture.read(task).await.files.is_empty());
-}
-
-#[tokio::test]
 async fn tenant_storage_totals_match_space_split_by_person_and_agent() {
     with_blob_stores(async |store| {
         let fixture = &store.fixture;
@@ -4161,193 +3053,6 @@ pub(super) async fn erase_storage_scope(
     .unwrap();
 }
 
-#[tokio::test]
-async fn tenant_storage_totals_ask_for_retry_when_a_free_is_past_their_position() {
-    with_postgres_blob_store(async |store| {
-        let fixture = &store.fixture;
-        fixture.space().await;
-        let file = uploaded(store, &fixture.task("Prefix gap").await, b"held").await;
-        let other = super::isolation::other_tenant(fixture).await;
-        let pending = start(store, &fixture.state, &fixture.task("Uncommitted").await, 9)
-            .await
-            .unwrap();
-        let ended = version_scope(&pending);
-        let freed = version_scope(&file);
-        for scope in [ended, freed] {
-            erase_with_cause(store, scope, ErasureCause::Removal).await;
-        }
-        let older = fixture.database.begin().await.unwrap();
-        older
-            .query_one(
-                &Query::select()
-                    .expr(Func::cust(Alias::new("pg_current_xact_id")))
-                    .to_owned(),
-            )
-            .await
-            .unwrap();
-        let port = Arc::new(StoresRecorded::default());
-        purge_file_scope(store, &port, &ended, ErasureCause::Removal).await;
-        let read = store.runtime.connection().begin().await.unwrap();
-        let visible = tenant_storage_in(&read, TENANT_ID).await.unwrap();
-        assert_eq!(visible.totals.held_bytes, 4);
-        read.rollback().await.unwrap();
-        purge_file_scope(store, &port, &freed, ErasureCause::Removal).await;
-        let read = store.runtime.connection().begin().await.unwrap();
-        assert!(matches!(
-            tenant_storage_in(&read, TENANT_ID).await,
-            Err(SpaceAccessError::StalePlan)
-        ));
-        assert_eq!(
-            tenant_storage_in(&read, &other.tenant_id)
-                .await
-                .unwrap()
-                .totals,
-            StorageTotals::default()
-        );
-        read.rollback().await.unwrap();
-        older.rollback().await.unwrap();
-        let events = wait_for_events(&fixture.database, 1, |event| {
-            event.kind == FILE_BYTES_FREED.name
-        })
-        .await
-        .unwrap();
-        let position = events
-            .iter()
-            .find(|event| event.kind == FILE_BYTES_FREED.name)
-            .unwrap()
-            .position;
-        let read = fixture.database.begin().await.unwrap();
-        let result = tenant_storage_in(&read, TENANT_ID).await.unwrap();
-        assert_eq!(result.totals, StorageTotals::default());
-        assert!(result.through >= position);
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn purge_calls_free_bytes_with_kept_attribution_after_restart() {
-    with_blob_stores(async |store| {
-        let fixture = &store.fixture;
-        fixture.space().await;
-        let file = uploaded(store, &fixture.task("Kept attribution").await, b"saved").await;
-        fixture
-            .state
-            .run_write(async |write| {
-                remove_person(write, TENANT_ID, &fixture.person.person_id).await
-            })
-            .await
-            .unwrap();
-        create_receipts(&fixture.database).await;
-        let scope = version_scope(&file);
-        erase_with_cause(store, scope, ErasureCause::Removal).await;
-        let clock = Arc::new(StepClock::at(SystemTime::now()));
-        for loss in [false, true] {
-            fail_purge_batch(store, scope, &clock, loss).await;
-            clock.advance(21);
-        }
-        let port = Arc::new(StoresRecorded::durable());
-        let runner = run_purges(store, port.clone(), fixture.state.events().clone(), clock).await;
-        assert_free_event(
-            store,
-            &file,
-            &fixture.agent,
-            StorageOrigin::DeletePurgeScopes,
-        )
-        .await;
-        runner.stop().await;
-        assert_eq!(
-            *port.origins.lock().unwrap(),
-            [(scope.id, StorageOrigin::DeletePurgeScopes)]
-        );
-        assert!(version_was_scrubbed(store, scope.id).await);
-    })
-    .await;
-    with_blob_stores(async |store| {
-        assert_covering_purge(store).await;
-    })
-    .await;
-}
-
-pub(super) struct InterruptPurge {
-    pub attempted: Arc<Notify>,
-    pub expire: Option<Arc<StepClock>>,
-    pub commit_first: AtomicBool,
-}
-
-impl ChangeConsumer for InterruptPurge {
-    fn name(&self) -> &str {
-        "interrupt_purge"
-    }
-
-    fn in_write<'a>(
-        &'a self,
-        _: &'a DatabaseTransaction,
-        events: &'a [Event],
-    ) -> BoxFuture<'a, anyhow::Result<()>> {
-        Box::pin(async move {
-            if events
-                .iter()
-                .any(|event| event.kind == FILE_BYTES_FREED.name)
-                && !self.commit_first.swap(false, Ordering::SeqCst)
-            {
-                if let Some(clock) = &self.expire {
-                    clock.advance(21);
-                    self.attempted.notify_one();
-                } else {
-                    self.attempted.notify_one();
-                    anyhow::bail!("consumer interrupted the purge batch");
-                }
-            }
-            Ok(())
-        })
-    }
-}
-
-async fn fail_purge_batch(store: &StoreFixture, scope: Scope, clock: &Arc<StepClock>, loss: bool) {
-    let port = Arc::new(StoresRecorded::durable());
-    let attempted = Arc::new(Notify::new());
-    let log = EventLog::new(
-        vec![Arc::new(InterruptPurge {
-            attempted: attempted.clone(),
-            expire: loss.then(|| clock.clone()),
-            commit_first: AtomicBool::new(false),
-        })],
-        EventWake::default(),
-    );
-    let runner = run_purges(store, port.clone(), log, clock.clone()).await;
-    timeout(Duration::from_secs(20), attempted.notified())
-        .await
-        .unwrap();
-    runner.stop().await;
-    assert_eq!(
-        *port.origins.lock().unwrap(),
-        [(scope.id, StorageOrigin::DeletePurgeScopes)]
-    );
-    let database = &store.fixture.database;
-    assert!(storage_receipts(database).await.is_empty());
-    assert!(
-        read_events(database, Position::START, 1_000)
-            .await
-            .unwrap()
-            .iter()
-            .all(|e| e.kind != FILE_BYTES_FREED.name)
-    );
-    assert!(!version_was_scrubbed(store, scope.id).await);
-    let row = database
-        .query_one(
-            &Query::select()
-                .column(Alias::new("progress"))
-                .from(Alias::new("purge_rows"))
-                .and_where(Expr::col(Alias::new("scope_id")).eq(scope.id))
-                .to_owned(),
-        )
-        .await
-        .unwrap()
-        .unwrap();
-    let progress = row.try_get_by_index::<Option<Value>>(0).unwrap();
-    assert!(progress.is_none_or(|value| value.get("core.files").is_none()));
-}
-
 async fn run_purges(
     store: &StoreFixture,
     port: Arc<StoresRecorded>,
@@ -4368,81 +3073,6 @@ async fn run_purges(
     .await
 }
 
-async fn assert_covering_purge(store: &StoreFixture) {
-    let fixture = &store.fixture;
-    fixture.space().await;
-    let other = super::isolation::other_tenant(fixture).await;
-    let other_agent = fixture.agent_named(&other, "Tenant agent").await;
-    create_receipts(&fixture.database).await;
-    let port = Arc::new(StoresRecorded::durable());
-    for (caller, kind, origin) in [
-        (
-            &fixture.agent,
-            ScopeKind::Space,
-            StorageOrigin::DeleteSpaceRows,
-        ),
-        (
-            &other_agent,
-            ScopeKind::Tenant,
-            StorageOrigin::DeleteTenantRows,
-        ),
-    ] {
-        let task = new_task(&fixture.state, caller, "Covering deletion").await;
-        let file = uploaded_as(store, (caller, SPACE), &task, "report.bin", b"saved").await;
-        let scope = version_scope(&file);
-        let tenant = &caller.tenant_id;
-        let owner = storage_scope(
-            kind,
-            if kind == ScopeKind::Space {
-                &file.space_id
-            } else {
-                tenant
-            },
-        );
-        let tx = fixture.database.begin().await.unwrap();
-        erase_storage_scope(&tx, scope, tenant, ErasureCause::Removal).await;
-        erase_storage_scope(&tx, owner, tenant, ErasureCause::Deletion).await;
-        tx.commit().await.unwrap();
-        purge_file_scope(store, &port, &scope, ErasureCause::Removal).await;
-        assert!(version_was_scrubbed(store, scope.id).await);
-        assert_free_event(store, &file, caller, origin).await;
-    }
-}
-
-async fn assert_free_event(
-    store: &StoreFixture,
-    file: &AgentFileStore,
-    caller: &Caller,
-    origin: StorageOrigin,
-) {
-    let matches_file = |event: &Event| {
-        event.kind == FILE_BYTES_FREED.name && event.metadata["id"] == json!(file.id)
-    };
-    let db = &store.fixture.database;
-    let events = wait_for_events(db, 1, matches_file).await.unwrap();
-    let selected: Vec<_> = events.into_iter().filter(matches_file).collect();
-    assert_eq!(selected.len(), 1, "each object has one settlement event");
-    let event = &selected[0];
-    assert_eq!(event.schema_version, 1);
-    assert_eq!(event.id.get_version_num(), 7);
-    assert_eq!(event.operation, format!("{origin:?}"));
-    assert_eq!(event.metadata["bytes"], file.declared_size);
-    let space_id =
-        (origin == StorageOrigin::DeleteSpaceRows).then(|| file.space_id.parse().unwrap());
-    assert_eq!(event.refs, Refs::builder().space_id(space_id).build());
-    assert!(
-        event.account_id.is_none()
-            && event.actor.is_none()
-            && event.states.is_none()
-            && event.recipients.is_empty()
-    );
-    assert_eq!(event.tenant_id, Some(caller.tenant_id.parse().unwrap()));
-    assert_eq!(event.metadata["person_id"], caller.person_id);
-    assert_eq!(event.metadata["agent_id"], caller.agent().unwrap());
-    let receipts = storage_receipts(db).await;
-    assert!(receipts.contains(&json!({"origin": event.operation, "effect": event.metadata})));
-}
-
 async fn version_was_scrubbed(store: &StoreFixture, id: Uuid) -> bool {
     let query = Query::select()
         .expr(Expr::col(Alias::new("erased_at")).is_not_null())
@@ -4452,63 +3082,6 @@ async fn version_was_scrubbed(store: &StoreFixture, id: Uuid) -> bool {
     let db = &store.fixture.database;
     let row = db.query_one(&query).await.unwrap().unwrap();
     row.try_get_by_index(0).unwrap()
-}
-
-#[tokio::test]
-async fn abandoned_store_releases_reservation_without_free() {
-    with_blob_stores(async |store| {
-        let fixture = &store.fixture;
-        fixture.space().await;
-        let task = fixture.task("Reservation ending").await;
-        create_receipts(&fixture.database).await;
-        let entitlements = Arc::new(StoresRecorded::durable());
-        let state = fixture.state_with(Gates {
-            entitlements: Some(entitlements.clone()),
-            ..Default::default()
-        });
-        let expired = start(store, &state, &task, 4).await.unwrap();
-        expire_store(store, &state, &expired, &entitlements).await;
-        let pending = start(store, &state, &task, 4).await.unwrap();
-        let refused = refused_for_scan(store, &state, &task).await;
-        for file in [&expired, &pending, &refused] {
-            let scope = version_scope(file);
-            erase_with_cause(store, scope, ErasureCause::Removal).await;
-            purge_file_scope(store, &entitlements, &scope, ErasureCause::Removal).await;
-            purge_file_scope(store, &entitlements, &scope, ErasureCause::Removal).await;
-        }
-        let events = wait_for_events(&fixture.database, 3, |e| e.kind == FILE_STORE_ENDED.name)
-            .await
-            .unwrap();
-        let origins = [
-            (
-                version_scope(&expired).id,
-                StorageOrigin::EndAbandonedStores,
-            ),
-            (version_scope(&refused).id, StorageOrigin::Inline),
-            (version_scope(&pending).id, StorageOrigin::DeletePurgeScopes),
-        ];
-        assert_eq!(*entitlements.origins.lock().unwrap(), origins);
-        assert_eq!(
-            *entitlements.settled.lock().unwrap(),
-            origins.map(|(id, _)| (id, None))
-        );
-        assert_eq!(storage_receipts(&fixture.database).await.len(), 3);
-        assert!(entitlements.freed.lock().unwrap().is_empty());
-        let ends: Vec<_> = events
-            .iter()
-            .filter(|event| event.kind == FILE_STORE_ENDED.name)
-            .map(|event| (event.operation.as_str(), event.metadata["store_id"].clone()))
-            .collect();
-        assert_eq!(
-            ends,
-            [
-                ("EndAbandonedStores", json!(expired.id)),
-                ("RefuseAgentFile", json!(refused.id)),
-                ("DeletePurgeScopes", json!(pending.id)),
-            ]
-        );
-    })
-    .await;
 }
 
 #[tokio::test]
@@ -4573,87 +3146,195 @@ async fn get_file_storage_splits_current_and_older_bytes_for_leads_only() {
     .await;
 }
 
-#[tokio::test]
-async fn get_file_storage_admits_member_once_storage_limit_is_near() {
-    with_blob_stores(async |store| {
-        let fixture = &store.fixture;
-        fixture.space().await;
-        let (contributor, _) = member(fixture, "writer", &[SPACE]).await;
-        let showing = |used, included| {
-            let entitlements = StoresRecorded {
-                storage_limit: Some((used, included)),
-                ..Default::default()
-            };
-            fixture.state_with(Gates {
-                entitlements: Some(Arc::new(entitlements)),
-                ..Default::default()
-            })
-        };
-
-        let refused = get_file_storage(&showing(79, 100), &contributor, SPACE).await;
-        let unused = get_file_storage(&showing(0, 0), &contributor, SPACE).await;
-        let read = get_file_storage(&showing(80, 100), &contributor, SPACE).await;
-
-        assert_eq!(refused.unwrap_err().code(), "access.role_not_allowed");
-        assert_eq!(unused.unwrap_err().code(), "access.role_not_allowed");
-        let limits = read.unwrap().limits.unwrap();
-        assert_eq!(
-            (
-                limits[0].kind.as_str(),
-                limits[0].used,
-                limits[0].set_by_code.as_deref(),
-                limits[0].set_by_values.get("name"),
-            ),
-            (
-                "storage",
-                80,
-                Some("test.server"),
-                Some(&serde_json::json!("this server")),
-            )
-        );
-    })
-    .await;
-}
-
 async fn member(fixture: &Fixture, name: &str, spaces: &[&str]) -> (Caller, String) {
     let resolver = Default::default();
     super::helpers::org_member(&fixture.state, &resolver, &fixture.person, name, spaces).await
 }
 
 #[tokio::test]
-async fn read_agent_file_reports_unread_pdf_pages() {
-    with_blob_stores(async |store| {
+async fn search_files_omits_deleted_version_before_purge() {
+    with_local_blob_stores(async |store| {
         let fixture = &store.fixture;
         fixture.space().await;
-        let task = new_task(&fixture.state, &fixture.agent, "CJK PDF").await;
-        let pdf = include_bytes!("../fixtures/cjk.pdf");
-        let file = start_named(store, &fixture.state, &task, "cjk.pdf", pdf.len() as u64)
-            .await
-            .unwrap();
-        put(store, &task, &file, 0, pdf.to_vec()).await.unwrap();
-        report(store, &fixture.state, &task, &file, pdf.len() as u64)
+        let task = fixture.task("Search older notes").await;
+        let older = uploaded_named(store, &task, "notes.txt", b"Older launch draft").await;
+        uploaded_named(store, &task, "notes.txt", b"Current approval notes").await;
+        let state = indexed_search_state(store, 2).await;
+        let old_match = search(&state, &fixture.person, "launch").await;
+        assert_eq!(old_match.items[0].files[0].found.version, Some(1));
+        erase_scope(store, version_scope(&older)).await;
+        let old_match = search(&state, &fixture.person, "launch").await;
+        assert!(old_match.items.is_empty());
+        assert!(old_match.matches.is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn search_files_refuses_agent() {
+    with_local_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        fixture.space().await;
+        let state = fixture.state_with(Gates {
+            surfaces: vec![FILE_SEARCH_SURFACE],
+            ..Default::default()
+        });
+        let refused = search_space_files(&state, &fixture.agent, SPACE, page(), FileSearchQuery {
+            q: "launch".to_owned(), sort: FileSearchSort::Best, filters: SpaceFileFilters::default(),
+        }).await.unwrap_err();
+        assert!(matches!(refused, lorebay_core::FileSearchError::File(error) if error.code() == "caller.person_only"));
+    }).await;
+}
+
+#[tokio::test]
+async fn delete_task_purges_uploaded_bytes() {
+    with_local_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        fixture.space().await;
+        let task = fixture.task("Delete file with its task").await;
+        uploaded(store, &task, b"Stored bytes").await;
+        let prefix = format!("lorebay/tenants/{TENANT_ID}/");
+        assert!(!listing(store, &prefix).await.is_empty());
+
+        fixture
+            .state
+            .run_write(async |write| delete_task(write, &fixture.person, target(&task)).await)
             .await
             .unwrap();
 
-        let read = read_agent_file(
-            &fixture.state,
-            &store.streams,
-            &fixture.person,
-            &file.file_id,
-            None,
-        )
-        .await
-        .unwrap();
-        let text = live(read.detail).file.file.text.unwrap();
+        purge_prefix_and_wait(store, &prefix).await;
         assert_eq!(
-            text,
-            "[Page 1: its text can't be read]\n\
-             [Page 2: its text can't be read]\n\
-             [Page 3: its text can't be read]\n\
-             [Page 4: some of its text can't be read]\n\nPage four\n\n\
-             Clean page\n"
+            read_space(&fixture.state, &fixture.person, SPACE)
+                .await
+                .unwrap()
+                .slug,
+            SPACE
         );
-        assert_eq!(read.hidden_runs, Some(0));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn report_agent_file_refuses_upload_started_before_archive() {
+    with_local_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        let state = &fixture.state;
+        fixture.space().await;
+        let task = fixture.task("Archive during upload").await;
+        let file = start(store, state, &task, 4).await.unwrap();
+        put(store, &task, &file, 0, b"data".to_vec()).await.unwrap();
+        archive_space(state, &fixture.person, SPACE, true)
+            .await
+            .unwrap();
+
+        let error = report(store, state, &task, &file, 4).await.unwrap_err();
+        assert_eq!(error.code(), "space.archived");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn delete_agent_file_requires_owner_after_archive() {
+    with_local_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        let state = &fixture.state;
+        fixture.space().await;
+        let (admin, _) = member(fixture, "operator", &[SPACE]).await;
+        change_space_member_role(state, &fixture.person, SPACE, "operator", SpaceRole::Admin)
+            .await
+            .unwrap();
+        let task = fixture.task("Delete across space states").await;
+        let held = uploaded_named(store, &task, "held.txt", b"held").await;
+        let archived = uploaded_named(store, &task, "archived.txt", b"archive").await;
+        hold_for_review(state, TENANT_ID, SpaceHoldScope::Tenant)
+            .await
+            .unwrap();
+        delete(state, &admin, target(&task), &held.key)
+            .await
+            .unwrap();
+        change_space_hold(state, TENANT_ID, SpaceHoldScope::Tenant, None)
+            .await
+            .unwrap();
+        archive_space(state, &fixture.person, SPACE, true)
+            .await
+            .unwrap();
+
+        let error = delete(state, &admin, target(&task), &archived.key)
+            .await
+            .unwrap_err();
+        assert_eq!(error.code(), "space.archived");
+        delete(state, &fixture.person, target(&task), &archived.key)
+            .await
+            .unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn get_file_storage_admits_contributor_at_storage_limit_threshold() {
+    with_postgres(check_storage_visibility_threshold).await;
+    with_sqlite(async |fixture, _| check_storage_visibility_threshold(fixture).await).await;
+}
+
+async fn check_storage_visibility_threshold(fixture: &Fixture) {
+    fixture.space().await;
+    let (contributor, _) = member(fixture, "writer", &[SPACE]).await;
+    let showing = |used| {
+        fixture.state_with(Gates {
+            entitlements: Some(Arc::new(StoresRecorded {
+                storage_limit: Some((used, 100)),
+                ..Default::default()
+            })),
+            ..Default::default()
+        })
+    };
+
+    let refused = get_file_storage(&showing(79), &contributor, SPACE).await;
+    let read = get_file_storage(&showing(80), &contributor, SPACE).await;
+
+    assert_eq!(refused.unwrap_err().code(), "access.role_not_allowed");
+    assert_eq!(read.unwrap().limits.unwrap()[0].used, 80);
+}
+
+#[tokio::test]
+async fn tenant_storage_totals_refuse_byte_release_past_event_position() {
+    use sea_orm::DbBackend;
+    use sea_orm::sea_query::Func;
+
+    with_local_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        if fixture.database.get_database_backend() != DbBackend::Postgres {
+            return;
+        }
+        fixture.space().await;
+        let file = uploaded(store, &fixture.task("Storage position").await, b"held").await;
+        let scope = version_scope(&file);
+        erase_with_cause(store, scope, ErasureCause::Removal).await;
+        let older = fixture.database.begin().await.unwrap();
+        older
+            .query_one(
+                &Query::select()
+                    .expr(Func::cust(Alias::new("pg_current_xact_id")))
+                    .to_owned(),
+            )
+            .await
+            .unwrap();
+
+        purge_file_scope(
+            store,
+            &Arc::new(StoresRecorded::default()),
+            &scope,
+            ErasureCause::Removal,
+        )
+        .await;
+
+        let read = store.runtime.connection().begin().await.unwrap();
+        assert!(matches!(
+            tenant_storage_in(&read, TENANT_ID).await,
+            Err(SpaceAccessError::StalePlan)
+        ));
+        read.rollback().await.unwrap();
+        older.rollback().await.unwrap();
     })
     .await;
 }

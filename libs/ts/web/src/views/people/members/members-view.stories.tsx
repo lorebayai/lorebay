@@ -159,6 +159,11 @@ export const RemoveAMemberOnAPhone: Story = {
     ).toBeVisible();
     await expect(dialog.getByText("What stops")).toBeVisible();
     await expect(dialog.getByText("Who takes over")).toBeVisible();
+    await expect(
+      dialog.getByText("You become the owner of 1 private space", {
+        normalizer: visibleText,
+      }),
+    ).toBeVisible();
   },
 };
 
@@ -208,6 +213,8 @@ export const RemoveMember: Story = {
       "1 task request withdrawn",
       "1 goal · Launch FAQ",
       "1 request · Crew copy review",
+      "You become the owner of Crew launch and Ops & support",
+      "Elena Ortiz becomes the owner of Customer research",
     ]) {
       await expect(
         dialog.getByText(effect, { normalizer: visibleText }),

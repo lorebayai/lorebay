@@ -13,8 +13,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 TLS = Path("/etc/nginx/lorebay-tls")
-# Every active request counts, including uploads, downloads and MCP calls; size well above one office.
-CONNECTION_LIMIT = 200
+# Stay above the server default client share of 512 open answers.
+CONNECTION_LIMIT = 640
 
 
 def run(*args, **kwargs):
