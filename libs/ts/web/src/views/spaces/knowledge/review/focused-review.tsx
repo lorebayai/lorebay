@@ -1599,7 +1599,7 @@ export function FocusedReview({
                     <MarkdownView
                       markdown={change.after}
                       entries={links}
-                      variant="compact"
+                      variant="review"
                       headingLevel={3}
                     />
                   ) : change.kind === "remove" ? (

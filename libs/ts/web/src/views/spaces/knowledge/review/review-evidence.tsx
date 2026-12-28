@@ -105,7 +105,7 @@ function ResultPreview({
               markdown={entry.body}
               entries={links}
               headingLevel={4}
-              variant="compact"
+              variant="review"
             />
           </>
         ) : (
@@ -342,7 +342,7 @@ export function ChangeEvidence({
             entries={links}
             headingLevel={titleLevel === 2 ? 3 : 4}
             topDepth="first"
-            variant={rule ? undefined : "compact"}
+            variant="review"
           />
         ) : (
           !change.textUnchanged &&
