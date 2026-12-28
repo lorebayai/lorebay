@@ -770,6 +770,7 @@ macro_rules! __archived_write_cases {
             RevisePlan => Refused(Case("archived_RevisePlan")); held,
             AddMember => Refused(Case("archived_AddMember")),
             AddPerson => Unscoped("operates outside a single space"),
+            AddFileTexts => Allowed(Library("file search scenario")),
             AddRenditions => Allowed(Library("previews dispatch scenario")),
             AddPin => Refused(Case("archived_AddPin")); held,
             ChangeGoal => Refused(Case("archived_ChangeGoal")); held,

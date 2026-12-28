@@ -31,6 +31,8 @@ pub struct SpacesAdvanced {
     pub changes_grouped_within: Option<DurationText>,
     /// The lines of a space's Knowledge map, 20 to 2,000; 200 by default.
     pub knowledge_map_lines: Option<i64>,
+    /// The characters in a search result snippet, 40 to 1,000; 160 by default.
+    pub knowledge_snippet_characters: Option<i64>,
     /// The changed words a merge or comparison of an entry follows, 100 to 10,000; 2,000 by
     /// default. Its memory grows with their square.
     pub merge_words: Option<i64>,
@@ -66,6 +68,7 @@ pub struct SpaceLimits {
     pub home_filter_values: usize,
     pub changes_grouped_within: Duration,
     pub knowledge_map_lines: usize,
+    pub knowledge_snippet_characters: usize,
     pub merge_words: usize,
     pub old_names_kept: NonZeroU32,
     pub neighbors_shown: usize,
@@ -143,6 +146,12 @@ impl SpacesAdvanced {
                 KNOWLEDGE_MAP_LINES_RANGE,
             ),
             (
+                "knowledge_snippet_characters",
+                self.knowledge_snippet_characters,
+                &mut spaces.knowledge_snippet_characters,
+                40..=1_000,
+            ),
+            (
                 "merge_words",
                 self.merge_words,
                 &mut spaces.merge_words,
@@ -196,6 +205,7 @@ impl Default for SpaceLimits {
             home_filter_values: 50,
             changes_grouped_within: Duration::from_secs(30 * 60),
             knowledge_map_lines: 200,
+            knowledge_snippet_characters: 160,
             merge_words: 2_000,
             old_names_kept: DEFAULT_OLD_NAMES_KEPT,
             neighbors_shown: 60,

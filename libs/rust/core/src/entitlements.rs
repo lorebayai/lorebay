@@ -511,6 +511,7 @@ fn creates_space(operation: WriteOperation) -> bool {
         | WriteOperation::AddPin
         | WriteOperation::ChangeGoal
         | WriteOperation::ChangeGoalGates
+        | WriteOperation::AddFileTexts
         | WriteOperation::AddRenditions
         | WriteOperation::ChangeGoalHealth
         | WriteOperation::DropGoal

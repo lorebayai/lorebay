@@ -31,6 +31,8 @@ pub struct FilesConfig {
     pub prepared_text: Option<DurationText>,
     /// The most text of a file an agent reads, `64KB` to `16MB`; `1MB` by default.
     pub scanned_text: Option<SizeText>,
+    /// How often committed file text is added to search, `1s` to `1h`; `5s` by default.
+    pub text_index_every: Option<DurationText>,
     pub scanned_pdf: ScannedPdfConfig,
     /// How long one preview may take, `10s` to `50s`; `50s` by default.
     pub preview_time: Option<DurationText>,
@@ -95,6 +97,7 @@ pub struct FileSettings {
     pub unfinished_upload: Duration,
     pub prepared_text: Duration,
     pub scanned_text: usize,
+    pub text_index_every: Duration,
     pub scanned_pdf_size: usize,
     pub scanned_pdf_pages: usize,
     pub preview_time: Duration,
@@ -181,6 +184,12 @@ impl FilesConfig {
                 &self.unfinished_upload,
                 &mut files.unfinished_upload,
                 UPLOAD_LIFETIME_RANGE,
+            ),
+            (
+                "text_index_every",
+                &self.text_index_every,
+                &mut files.text_index_every,
+                TEXT_INDEX_RANGE,
             ),
             (
                 "prepared_text",
@@ -357,6 +366,7 @@ impl Default for FileSettings {
             unfinished_upload: Duration::from_secs(HOUR),
             prepared_text: Duration::from_secs(30 * 60),
             scanned_text: 1_000_000,
+            text_index_every: Duration::from_secs(5),
             scanned_pdf_size: 16 << 20,
             scanned_pdf_pages: 1_024,
             preview_time: Duration::from_secs(50),
@@ -403,6 +413,8 @@ const INLINE_UPLOAD_RANGE: RangeInclusive<u64> = 64 << 10..=8 << 20;
 const UPLOAD_LIFETIME_RANGE: RangeInclusive<Duration> =
     Duration::from_secs(60)..=Duration::from_secs(DAY);
 const SCANNED_TEXT_RANGE: RangeInclusive<u64> = 64_000..=16_000_000;
+const TEXT_INDEX_RANGE: RangeInclusive<Duration> =
+    Duration::from_secs(1)..=Duration::from_secs(HOUR);
 const SCANNED_PDF_SIZE_RANGE: RangeInclusive<u64> = 1 << 20..=100 << 20;
 const SCANNED_PDF_PAGES_RANGE: RangeInclusive<usize> = 1..=10_000;
 const LINK_PEOPLE_RANGE: RangeInclusive<usize> = 1..=500;

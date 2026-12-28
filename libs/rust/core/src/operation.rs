@@ -3381,6 +3381,7 @@ pub enum WriteOperation {
     AddCheckpoint,
     AddComment,
     AddExportContents,
+    AddFileTexts,
     AddFinding,
     AddHomeOpen,
     AddMember,
