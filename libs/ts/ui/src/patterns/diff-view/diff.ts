@@ -1,6 +1,6 @@
 import {
+  bareAddress,
   linkDestinationEnd,
-  reviewedAddress,
   wholeLink,
 } from "../markdown-view/link-destination";
 import { parseMarkdown } from "../markdown-view/parse-markdown";
@@ -227,7 +227,7 @@ const sourceWord = new RegExp(
   `[${sourceMarks}]|\\s+|[^\\s${sourceMarks}]+`,
   "gu",
 );
-const proseWord = `(!?)\\[[^\\[\\]]*\\]\\(|${reviewedAddress}|${word.source}`;
+const proseWord = `(!?)\\[[^\\[\\]]*\\]\\(|${bareAddress}|${word.source}`;
 
 // A link is one token, ending where the reader ends it.
 function markdownWords(text: string) {

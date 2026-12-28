@@ -5,11 +5,7 @@ import { Icon } from "../../icon";
 import { VisuallyHidden } from "../../primitives/visually-hidden";
 import { isolateValues } from "../../primitives/ltr-value";
 import styles from "./markdown-view.module.css";
-import {
-  bareAddress,
-  linkDestinationEnd,
-  reviewedAddress,
-} from "./link-destination";
+import { bareAddress, linkDestinationEnd } from "./link-destination";
 import { parseMarkdown, type MarkdownBlock } from "./parse-markdown";
 import {
   drawsNothing,
@@ -143,8 +139,8 @@ export function renderMarkdownInline(
     !review ? text : reveal ? reviewText(text) : reviewProse(text);
   const nodes: ReactNode[] = [];
   const marks = new RegExp(
-    `${/`([^`]+)`|\*\*(.+?)\*\*|(!?)\[([^\[\]]*)\]\(|\*([^*\s](?:[^*]*[^*\s])?)\*|(?<!\w)_([^_\s](?:[^_]*[^_\s])?)_(?!\w)/.source}|(${showAddress ? reviewedAddress : bareAddress})`,
-    showAddress ? "gi" : "g",
+    `${/`([^`]+)`|\*\*(.+?)\*\*|(!?)\[([^\[\]]*)\]\(|\*([^*\s](?:[^*]*[^*\s])?)\*|(?<!\w)_([^_\s](?:[^_]*[^_\s])?)_(?!\w)/.source}|(${bareAddress})`,
+    "gi",
   );
   const findLinkEnd = linkDestinationEnd(text);
   let offset = 0;
