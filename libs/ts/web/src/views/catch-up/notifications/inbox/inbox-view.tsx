@@ -207,6 +207,8 @@ export function InboxView(view: InboxViewProps) {
 type AcceptedAction = {
   key: string;
   row: string;
+  /** The decline reason this send carries. */
+  reason?: string;
   run: () => void | Promise<void>;
 };
 
@@ -492,9 +494,14 @@ function InboxContent(projection: InboxViewProps) {
     (id) => written[id]?.text && sentHere(id) && !heldPicks[id],
   );
   if (spent.length) dropWritten(...spent);
-  const sendOpen = (requestId: string) =>
-    busy.has(`decision:${requestId}`) ||
-    Boolean(projection.writeRetries?.some(({ id }) => id === requestId));
+  // Another change's send or retry says nothing of this one's words.
+  const sendOpen = (requestId: string, proposalId: string) =>
+    busy.has(viewStateKey(requestId, proposalId)) ||
+    Boolean(
+      projection.writeRetries?.some(
+        ({ id, declines }) => id === requestId && declines === proposalId,
+      ),
+    );
   const declineReasons = (requestId: string): DeclineReasons => ({
     entries: Object.entries(written).flatMap(
       ([key, { proposalId, selectedId, text, sent, ...entry }]) =>
@@ -504,7 +511,7 @@ function InboxContent(projection: InboxViewProps) {
                 proposalId,
                 title: writtenTitles[key] ?? "",
                 value: { selectedId, text },
-                pending: sent && sendOpen(requestId),
+                pending: sent && sendOpen(requestId, proposalId),
               },
             ]
           : [],
@@ -583,7 +590,11 @@ function InboxContent(projection: InboxViewProps) {
           if (active.current)
             setBusy(
               (previous) =>
-                new Set([...previous].filter((key) => key !== action.key)),
+                new Set(
+                  [...previous].filter(
+                    (key) => key !== action.key && key !== action.reason,
+                  ),
+                ),
             );
           flushAccepted();
         }
@@ -616,7 +627,10 @@ function InboxContent(projection: InboxViewProps) {
     if (pending.current.has(action.key)) return;
     pending.current.add(action.key);
     accepted.current.push(action);
-    setBusy((previous) => new Set(previous).add(action.key));
+    setBusy(
+      (previous) =>
+        new Set([...previous, action.key, action.reason ?? action.key]),
+    );
     dropError(action.row);
     queueMicrotask(flush);
   }
@@ -952,11 +966,18 @@ function InboxContent(projection: InboxViewProps) {
       action.operation === "decline_knowledge" && action.targetId
         ? viewStateKey(request.id, action.targetId)
         : undefined;
+    const words = reason ? written[reason] : undefined;
     const sent = reason
       ? {
           ...details,
+          // Words changed since a send that got no answer were never sent.
           onRecorded: () => {
-            dropWritten(reason);
+            setWritten((prior) =>
+              prior[reason]?.text.trim() === words?.text.trim() &&
+              prior[reason]?.selectedId === words?.selectedId
+                ? without(prior, [reason])
+                : prior,
+            );
           },
         }
       : details;
@@ -968,6 +989,7 @@ function InboxContent(projection: InboxViewProps) {
     accept({
       key: `decision:${subject.id}`,
       row: subject.id,
+      reason,
       run: async () => {
         const result = await send(subject, action, answer, sent);
         if (!active.current || !result) return;
@@ -1431,7 +1453,7 @@ function InboxContent(projection: InboxViewProps) {
       paneRequestId !== requestId &&
       !view.lostReplies?.has(requestId) &&
       !(proposalId
-        ? sent && sendOpen(requestId)
+        ? sent && sendOpen(requestId, proposalId)
         : busy.has(`decision:${requestId}`))
         ? [{ id: key, text, title: writtenTitles[key] }]
         : [],

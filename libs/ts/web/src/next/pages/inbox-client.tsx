@@ -749,7 +749,7 @@ export function InboxClient({
             row: id,
             message: {
               kind: "key",
-              key: "web.requests.ownAgent.noLongerOpen",
+              key: "web.catchUp.inbox.requestClosed",
             },
             refused: false,
             closed: true,
@@ -2463,6 +2463,11 @@ export function InboxClient({
       detail: showText(t, detail),
       disabled: sendingPreview,
       sending: accepted.pending,
+      declines:
+        accepted.intent.kind === "decision" &&
+        accepted.intent.operation === "decline_knowledge"
+          ? String(accepted.intent.bound.proposal)
+          : undefined,
       run: () => {
         retryWrite(accepted);
       },

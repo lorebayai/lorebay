@@ -407,7 +407,7 @@ export async function readFocusedRequest(
       "problem",
       "This request is no longer open.",
     );
-    closed.messageKey = "web.requests.ownAgent.noLongerOpen";
+    closed.messageKey = "web.catchUp.inbox.requestClosed";
     throw closed;
   }
   if (row.id !== request || (row.space?.id ?? null) !== (space?.id ?? null))
