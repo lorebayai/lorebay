@@ -2655,7 +2655,7 @@ async fn check_person_join_state(
         ));
         assert_eq!(
             error.to_string(),
-            format!("{name} is archived. You can't do that here.")
+            format!("{name} is archived. Ask an Owner to restore it in the space's Settings.")
         );
     }
     Ok(())

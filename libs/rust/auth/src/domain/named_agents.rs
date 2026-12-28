@@ -42,7 +42,9 @@ use super::agent_ending::{AgentEnding, agent_disconnected_sentence, person_name}
 use super::agent_names::{check_new_agent_name, choose_default_agent_name, refused_name_text};
 use super::agent_session_start::discover_agent_caller;
 use super::agents::{holds_current_refresh, is_unattended_run, is_waiting_run, tool_base_name};
-use super::authorization::{AuthorizationDecision, validate_agent_name};
+use super::authorization::{
+    AuthorizationDecision, AuthorizationError, validate_agent_name, wrong_account,
+};
 use super::caller::VerifiedCaller;
 use super::personal_context::is_personal_tool;
 use super::plugin_offer;
@@ -2186,44 +2188,63 @@ pub(crate) async fn resolve_hand_off(
     Ok(row)
 }
 
-pub(crate) async fn hand_off_used(
+async fn read_hand_off_row(
+    transaction: &DatabaseTransaction,
+    token: &str,
+) -> Result<Option<hand_off::Model>, DbErr> {
+    let repo = HandOffRepository::builder().connection(transaction).build();
+    if let Ok(id) = Uuid::parse_str(token) {
+        repo.by_id(id).await
+    } else if valid_link_token(token) {
+        repo.by_token(token).await
+    } else {
+        Ok(None)
+    }
+}
+
+pub(crate) enum HandOffRefusal {
+    AlreadyUsed,
+    WrongAccount(AuthorizationError),
+}
+
+/// Distinguishes another account's consent hand-off or a confirmed one from an unknown token.
+pub(crate) async fn hand_off_refusal(
     state: &AuthState,
     caller: &VerifiedCaller,
     token: &str,
     expected_tenant: Option<&str>,
-) -> bool {
+) -> Result<Option<HandOffRefusal>, AuthorizationError> {
     let Ok(person) = caller.person() else {
-        return false;
+        return Ok(None);
     };
-    let Ok(tx) = state.database.connection().begin().await else {
-        return false;
+    let tx = state.database.connection().begin().await?;
+    let Some(row) = read_hand_off_row(&tx, token).await? else {
+        return Ok(None);
     };
-    let repo = HandOffRepository::builder().connection(&tx).build();
-    let row = match Uuid::parse_str(token) {
-        Ok(id) => repo.by_id(id).await,
-        Err(_) if valid_link_token(token) => repo.by_token(token).await,
-        Err(_) => return false,
+    if row.kind != CONSENT_HAND_OFF_KIND {
+        return Ok(None);
+    }
+    if row.account_id.to_string() != person.account_id {
+        let account_id = Uuid::parse_str(&person.account_id).map_err(anyhow::Error::from)?;
+        let error = wrong_account(&tx, account_id).await?;
+        tx.commit().await?;
+        return Ok(Some(HandOffRefusal::WrongAccount(error)));
+    }
+    let used = expected_tenant.is_none_or(|t| row.tenant_id.is_some_and(|id| id.to_string() == t))
+        && (!matches!(person.sign_in, PersonSignIn::Cli(_))
+            || row
+                .tenant_id
+                .is_some_and(|id| id.to_string() == person.tenant_id))
+        && row.taken_at.is_some()
+        && row.answer.as_deref() == Some("connect");
+    let Some(tenant_id) = row.tenant_id.filter(|_| used) else {
+        return Ok(None);
     };
-    let Some(row) = row.ok().flatten().filter(|r| {
-        r.kind == CONSENT_HAND_OFF_KIND
-            && r.account_id.to_string() == person.account_id
-            && expected_tenant.is_none_or(|t| r.tenant_id.is_some_and(|id| id.to_string() == t))
-            && (!matches!(person.sign_in, PersonSignIn::Cli(_))
-                || r.tenant_id
-                    .is_some_and(|id| id.to_string() == person.tenant_id))
-            && r.taken_at.is_some()
-            && r.answer.as_deref() == Some("connect")
-    }) else {
-        return false;
-    };
-    let Some(tenant_id) = row.tenant_id else {
-        return false;
-    };
-    super::access::linked_person(&tx, row.account_id, &tenant_id.to_string())
-        .await
-        .ok()
-        .flatten()
-        .is_some()
+    let linked = super::access::linked_person(&tx, row.account_id, &tenant_id.to_string())
+        .await?
+        .is_some();
+    tx.commit().await?;
+    Ok(linked.then_some(HandOffRefusal::AlreadyUsed))
 }
 
 async fn find_hand_off(
@@ -2234,23 +2255,17 @@ async fn find_hand_off(
     expected_tenant: Option<&str>,
 ) -> Result<hand_off::Model, NamedAgentError> {
     let now = unix_millis(now_time).map_err(anyhow::Error::from)?;
-    let repo = HandOffRepository::builder().connection(transaction).build();
-    let row = if let Ok(id) = Uuid::parse_str(token) {
-        repo.by_id(id).await?
-    } else if valid_link_token(token) {
-        repo.by_token(token).await?
-    } else {
-        return Err(NamedAgentError::NotFound);
-    }
-    .filter(|row| {
-        row.kind == CONSENT_HAND_OFF_KIND
-            && row.account_id.to_string() == person.account_id
-            && row.taken_at.is_none()
-            && wire_time(row.expires_at) > now
-            && expected_tenant
-                .is_none_or(|tenant| row.tenant_id.is_some_and(|id| id.to_string() == tenant))
-    })
-    .ok_or(NamedAgentError::NotFound)?;
+    let row = read_hand_off_row(transaction, token)
+        .await?
+        .filter(|row| {
+            row.kind == CONSENT_HAND_OFF_KIND
+                && row.account_id.to_string() == person.account_id
+                && row.taken_at.is_none()
+                && wire_time(row.expires_at) > now
+                && expected_tenant
+                    .is_none_or(|tenant| row.tenant_id.is_some_and(|id| id.to_string() == tenant))
+        })
+        .ok_or(NamedAgentError::NotFound)?;
     let tenant_id = row.tenant_id.ok_or(NamedAgentError::NotFound)?;
     if matches!(person.sign_in, PersonSignIn::Cli(_)) && tenant_id.to_string() != person.tenant_id {
         return Err(NamedAgentError::NotFound);

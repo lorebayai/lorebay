@@ -9,9 +9,9 @@ use chrono::{DateTime, Utc};
 use futures_util::future::BoxFuture;
 use lorebay_core::{
     ActorChannel, AgentIdentity, AgentVendorMark, Caller, CallerError, CallerResolver,
-    DeliveryAgentCheck, FreshAsk, FreshNeed, PersonIdentities, PersonalContextAccess,
-    PersonalContextAgentWriter, PersonalContextVendor, RequestAudience, ServerWords,
-    TaskPluginOfferHint, VendorStrength, VerifiedDeliveryCaller,
+    DeliveryAgentCheck, FreshAsk, FreshNeed, PersonIdentities, PersonSignInLookup,
+    PersonalContextAccess, PersonalContextAgentWriter, PersonalContextVendor, RequestAudience,
+    ServerWords, TaskPluginOfferHint, VendorStrength, VerifiedDeliveryCaller,
 };
 use lorebay_database::Database;
 use lorebay_http::{ListenerKind, TargetNamespace};
@@ -24,8 +24,9 @@ use uuid::Uuid;
 
 use crate::caller::{agent_headers, bearer};
 use crate::domain::access::{
-    AccessError, PersonSignIn, read_caller_in_transaction, refresh_caller_in_transaction,
-    request_audience_in_transaction, signed_in_agent, verified_agent_sign_in,
+    AccessError, PersonSignIn, lock_person_authority, lock_person_sign_in,
+    read_caller_in_transaction, refresh_caller_in_transaction, request_audience_in_transaction,
+    signed_in_agent, signed_in_person, verified_agent_sign_in,
 };
 use crate::domain::agents::{holds_current_refresh, is_unattended_run};
 use crate::domain::caller::load_verified_caller;
@@ -699,6 +700,54 @@ impl CallerResolver for SignInResolver {
                     Ok(error) => map_verification_refusal(error),
                     Err(error) => Err(error),
                 },
+            }
+        })
+    }
+
+    fn signed_in_person_in_transaction<'a>(
+        &'a self,
+        transaction: &'a DatabaseTransaction,
+        lookup: PersonSignInLookup,
+    ) -> BoxFuture<'a, Result<Option<Caller>>> {
+        Box::pin(async move {
+            match signed_in_person(transaction, lookup, self.clock.as_ref(), &self.limits).await {
+                Ok(caller) => Ok(caller),
+                Err(error) => map_verification_refusal(error),
+            }
+        })
+    }
+
+    fn lock_person_authority_in_transaction<'a>(
+        &'a self,
+        transaction: &'a DatabaseTransaction,
+        lookup: PersonSignInLookup,
+    ) -> BoxFuture<'a, Result<Option<Caller>>> {
+        Box::pin(async move {
+            match lock_person_authority(transaction, lookup).await {
+                Ok(caller) => Ok(caller),
+                Err(error) => map_verification_refusal(error),
+            }
+        })
+    }
+
+    fn lock_person_sign_in_in_transaction<'a>(
+        &'a self,
+        transaction: &'a DatabaseTransaction,
+        account_id: Uuid,
+        lookup: PersonSignInLookup,
+    ) -> BoxFuture<'a, Result<Option<Option<String>>>> {
+        Box::pin(async move {
+            match lock_person_sign_in(
+                transaction,
+                account_id,
+                lookup,
+                self.clock.as_ref(),
+                &self.limits,
+            )
+            .await
+            {
+                Ok(device) => Ok(device),
+                Err(error) => map_verification_refusal(error),
             }
         })
     }

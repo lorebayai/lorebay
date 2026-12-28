@@ -72,6 +72,7 @@ pub(crate) enum ToolName {
     ListTasks,
     NotMeKnowledge,
     NotMeRequest,
+    NotMeTask,
     NotYetGoal,
     OfferTask,
     ProposeGoal,
@@ -120,6 +121,7 @@ impl ToolName {
             Self::DeclineTask => "decline_task",
             Self::DeclineKnowledge => "decline_knowledge",
             Self::NotMeRequest => "not_me_request",
+            Self::NotMeTask => "not_me_task",
             Self::NotYetGoal => "not_yet_goal",
             Self::OfferTask => "offer_task",
             Self::FinishTask => "finish_task",
@@ -249,6 +251,7 @@ pub(crate) fn tool_target(
         | ToolName::GetTask
         | ToolName::GetTaskHistory
         | ToolName::GetTaskOutline
+        | ToolName::NotMeTask
         | ToolName::LinkFile
         | ToolName::ProposeKnowledge
         | ToolName::ReturnTask
@@ -426,6 +429,7 @@ fn unsized_tools(settings: &LibrarySettings) -> Vec<(ToolName, Tool)> {
         review_task(),
         accept_task(texts),
         return_task(texts),
+        not_me_task(texts),
         decline_task(texts),
         upload_agent_file(&settings.core.files),
         link_file(settings.core.files.link_people),
@@ -680,7 +684,7 @@ fn upload_agent_file(files: &FileSettings) -> (ToolName, Tool) {
     tool(
         ToolName::UploadAgentFile,
         format!(
-            "Save a file on a task you hold. At most {inline}: pass task_id, name, description, content and encoding (utf-8 or base64), and it is saved. Bigger, up to {largest}: pass task_id, name, description and size, the file's exact bytes, and no content. The answer has an id and upload, an address that needs no token and works until expires_at, for this file alone. Send the bytes there: curl -H 'Content-Type: application/octet-stream' --data-binary @FILE 'UPLOAD&offset=0'. Over {part}, run split -b {split} and send the parts in order, offset being the bytes already sent. A part before the last is at least 5 MiB and whole 64 KiB blocks. Then call upload_file with only store_id and a new idempotency_key; repeating that changes nothing. Text, plain-text uploads under any name, and PDF are scanned for secrets: file.secret_found names the line or page, file.scan_unfinished says what could not be read, and a refusal removes the bytes. Binary files of other kinds stay unscanned."
+            "Save a file on a task you hold. At most {inline}: pass task_id, name, description, content and encoding (utf-8 or base64), and it is saved. Bigger, up to {largest}: pass task_id, name, description and size, the file's exact bytes, and no content. The answer has an id and upload, an address that needs no token and works until expires_at, for this file alone. Send the bytes there: curl -H 'Content-Type: application/octet-stream' --data-binary @FILE 'UPLOAD&offset=0'. Over {part}, run split -b {split} and send the parts in order, offset being the bytes already sent. A part before the last is at least 5 MiB and whole 64 KiB blocks. Then call upload_file with only store_id and a new idempotency_key; repeating that changes nothing. Text, plain-text uploads under any name, and PDF are scanned for secrets: file.secret_found names the line or page, file.scan_unfinished says what could not be read, and a refusal removes the bytes. Where the server offers office previews, Word, slides and spreadsheet files are scanned too: on idempotency.in_progress, send the same call again with the same idempotency_key. Other binary files stay unscanned."
         ),
         json!({
             "task_id":{"type":"string"},
@@ -861,6 +865,22 @@ fn accept_task(texts: &TextSettings) -> (ToolName, Tool) {
             "quote":{"type":"string", "maxLength":texts.note}
         }),
         &["task_id", "version"],
+        false,
+    )
+}
+
+fn not_me_task(texts: &TextSettings) -> (ToolName, Tool) {
+    tool(
+        ToolName::NotMeTask,
+        "Take back a verdict relayed for your person that resolved no Result request. Preview first with the task ID and exact decision ID from the verdict. Show the preview to your person. Only after they confirm, send confirm: true, the same preview lines and their exact words in quote. If the preview changed, show the new preview and ask again. Use not_me_request if the verdict resolved a Result request.",
+        json!({
+            "task_id":{"type":"string"},
+            "decision":{"type":"string", "format":"uuid"},
+            "confirm":{"type":"boolean"},
+            "preview":{"type":"array", "items":{"type":"string"}},
+            "quote":{"type":"string", "maxLength":texts.note}
+        }),
+        &["task_id", "decision"],
         false,
     )
 }

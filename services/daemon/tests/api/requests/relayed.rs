@@ -34,6 +34,15 @@ async fn relayed_answer_gives_person_one_relayed_update_and_asker_one_reply() ->
     );
     assert_eq!(items[0]["agent"]["name"], "Juno");
     assert_eq!(items[0]["agent"]["sponsor"]["name"], "alice");
+    let code = items[0]["id"].as_str().context("update code")?;
+    let path = format!("/v1/namespaces/team/inbox/{code}");
+    let shown = get_inbox(&server, token, &path).await?;
+    ensure!(
+        shown["records"][0]["short_link"]
+            .as_str()
+            .is_some_and(|link| link.contains("/r/")),
+        "{shown}"
+    );
     let ana_token = ana["access_token"].as_str().context("Ana token")?;
     let reply = wait_for_inbox_update(&server, ana_token, INBOX, |item| item["kind"] == "answer")
         .await

@@ -541,6 +541,14 @@ export function InboxRecord({
         receipt={receipt}
         notice={notice}
         chatHint={view.chatHints?.[id]}
+        readOnlyHint={
+          view.joinWaitsOn?.id === id
+            ? t.rich("web.catchUp.inbox.waitingOnName", {
+                name: view.joinWaitsOn.name,
+                v: (chunks) => <bdi>{chunks}</bdi>,
+              })
+            : undefined
+        }
         details={view.inboxPaneDetails?.[id]}
         back={
           foldChild && (
