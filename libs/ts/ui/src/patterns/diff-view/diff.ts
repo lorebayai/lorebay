@@ -371,51 +371,6 @@ export function diffLines(
   return rows;
 }
 
-/** Combines disjoint edits and returns undefined when their line ranges overlap. */
-export function mergeLines(base: string, latest: string, draft: string) {
-  if (draft === base) return latest;
-  if (latest === base || latest === draft) return draft;
-  const lines = base.split("\n");
-  const edits = (text: string) => {
-    const next = text.split("\n");
-    const matches = matchingItems(lines, next, {
-      remaining: maxAlignmentCells,
-    });
-    matches.push({ before: lines.length, after: next.length });
-    let start = 0;
-    let offset = 0;
-    return matches.flatMap(({ before, after }) => {
-      const edit = { start, end: before, lines: next.slice(offset, after) };
-      start = before + 1;
-      offset = after + 1;
-      return edit.start === before && !edit.lines.length ? [] : [edit];
-    });
-  };
-  const changes = [...edits(latest), ...edits(draft)].sort(
-    (a, b) => a.start - b.start || a.end - b.end,
-  );
-  const result: string[][] = [];
-  let position = 0;
-  let previous: (typeof changes)[number] | undefined;
-  for (const change of changes) {
-    const { start, end, lines: added } = change;
-    if (previous?.start === start && previous.end === end) {
-      if (
-        previous.lines.length === added.length &&
-        previous.lines.every((line, index) => line === added[index])
-      )
-        continue;
-      return undefined;
-    }
-    if (start < position) return undefined;
-    result.push(lines.slice(position, start), added);
-    position = end;
-    previous = change;
-  }
-  result.push(lines.slice(position));
-  return result.flat().join("\n");
-}
-
 export type DiffRow =
   | { kind: "unchanged"; blocks: Block[] }
   | { kind: "changed"; before: Block; after: Block; spans: Span[] }

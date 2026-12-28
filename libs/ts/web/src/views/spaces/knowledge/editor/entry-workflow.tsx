@@ -69,7 +69,7 @@ import {
   hasDraftChanges,
   ruleImpact,
   type Draft,
-  type EntryConflict,
+  type EntryParts,
 } from "./entry-draft";
 import { EntryEditor } from "./entry-editor";
 import css from "./entry-workflow.module.css";
@@ -549,10 +549,9 @@ export type EntryEditorPageProps = SceneNavigation & {
   blocked?: string;
   today: string;
   removedSecrets?: number;
-  conflict?: EntryConflict;
+  conflict?: { latest: EntryParts; who?: string; date: string };
   onResolveConflict?: (keep: boolean) => void;
   onUndoUseLatest?: () => void;
-  recovery?: { text: string; dismiss: () => void };
   removed?: { who?: string; date?: string };
   onKeepAsNew?: () => void;
   onUpdate: (draft: Draft) => void;
@@ -588,7 +587,6 @@ export function EntryEditorPage({
   conflict,
   onResolveConflict,
   onUndoUseLatest,
-  recovery,
   removed,
   onKeepAsNew,
   onUpdate,
@@ -636,7 +634,6 @@ export function EntryEditorPage({
       conflict={conflict}
       onResolveConflict={onResolveConflict}
       onUndoUseLatest={onUndoUseLatest}
-      recovery={recovery}
       removed={removed}
       onKeepAsNew={onKeepAsNew}
       today={today}

@@ -1,5 +1,4 @@
 import type { DatePickerProps } from "@lorebay/ui/date-picker";
-import { mergeLines } from "@lorebay/ui/diff-view";
 import type { Formats } from "@lorebay/ui/format";
 import type { Translate } from "@lorebay/ui/messages";
 import { viewStateKey } from "../../../../shell/route-navigation";
@@ -163,12 +162,6 @@ export type EntryParts = {
   folderPath?: readonly string[];
 };
 
-export type EntryConflict = {
-  latest: EntryParts;
-  who?: string;
-  mergedFrom?: Draft;
-};
-
 export function draftChanges(draft: Draft, base: Draft) {
   return {
     name: draft.name.trim() !== base.name.trim(),
@@ -250,40 +243,19 @@ export function rebaseDraft(
   base: Draft,
   latest: EntryParts,
   keep: boolean,
-): {
-  base: Draft;
-  draft: Draft;
-  lost: ("name" | "summary" | "folder" | "body")[];
-} {
+): { base: Draft; draft: Draft } {
   const next: Draft = { ...base, ...latest };
-  if (!keep) return { base: next, draft: next, lost: [] };
+  if (!keep) return { base: next, draft: next };
   const mine = draftChanges(draft, base);
   const folder = mine.folder && draftChanges(draft, next).folder ? draft : next;
-  const body = mergeLines(base.body, latest.body, draft.body);
-  const theirs = draftChanges(next, base);
-  const sameFolder = (a: Draft, b: Draft) =>
-    a.folderPath && b.folderPath
-      ? sameFolderPaths(a.folderPath, b.folderPath, true)
-      : a.folder.toLowerCase() === b.folder.toLowerCase();
-  const lost = (["name", "summary", "folder", "body"] as const).filter(
-    (part) =>
-      part === "body"
-        ? body === undefined
-        : theirs[part] &&
-          mine[part] &&
-          (part === "folder"
-            ? !sameFolder(base, next) && !sameFolder(folder, next)
-            : draft[part].trim() !== next[part].trim()),
-  );
   return {
     base: next,
-    lost,
     draft: {
       ...draft,
       path: latest.path,
       name: mine.name ? draft.name : latest.name,
       summary: mine.summary ? draft.summary : latest.summary,
-      body: body ?? draft.body,
+      body: mine.body ? draft.body : latest.body,
       rule: mine.rule ? draft.rule : latest.rule,
       folder: folder.folder,
       folderPath: folder.folderPath,

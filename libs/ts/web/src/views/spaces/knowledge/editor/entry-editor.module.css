@@ -134,6 +134,7 @@
   font: var(--type-headline-md);
 }
 
+.identity,
 .editorExtras,
 .decisionActions {
   display: flex;
@@ -151,6 +152,10 @@
 
 .decisionActions[data-phone] {
   display: grid;
+}
+
+.unbroken {
+  white-space: nowrap;
 }
 
 .flushGhost {
