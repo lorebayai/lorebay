@@ -7,7 +7,7 @@ use reqwest::StatusCode;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::signal::ctrl_c;
-use tokio::time::{Instant, sleep, timeout_at};
+use tokio::time::{Instant, sleep, timeout, timeout_at};
 use typed_builder::TypedBuilder;
 use url::{Url, form_urlencoded};
 
@@ -73,7 +73,10 @@ pub(crate) async fn login(
     let tokens = tokio::select! {
         result = timeout_at(deadline, poll(&http, &metadata, &request, &bases)) =>
             result.map_err(|_| expired(&bases.web))??,
-        _ = ctrl_c() => return Err(Failure::local(CLI_CANCELLED, "Sign-in cancelled.")),
+        _ = ctrl_c() => {
+            cancel(&http, &metadata, &request, end_limit).await;
+            return Err(Failure::local(CLI_CANCELLED, "Sign-in cancelled."));
+        }
     };
     let mut sign_in = sign_in_from_tokens(bases, surfaces, metadata.token_endpoint, tokens)?;
     sign_in.commands = commands;
@@ -132,6 +135,17 @@ struct DeviceRequest {
     expires_in: u64,
     #[serde(default = "default_interval")]
     interval: u64,
+}
+
+async fn cancel(http: &Http, metadata: &Metadata, request: &DeviceRequest, limit: Duration) {
+    let Some(endpoint) = metadata.device_authorization_endpoint.as_ref() else {
+        return;
+    };
+    let form = [
+        (CLIENT_ID_FIELD, CLIENT_ID),
+        (DEVICE_CODE, request.device_code.expose().as_str()),
+    ];
+    let _ = timeout(limit, http.client.delete(endpoint).form(&form).send()).await;
 }
 
 async fn start(http: &Http, metadata: &Metadata, name: Option<&str>) -> Result<DeviceRequest> {

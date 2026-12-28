@@ -516,6 +516,7 @@ impl From<SignInRequestDetails> for SignInRequestResponse {
     responses(
         (status = 200, body = SignInRequestResponse),
         (status = 403, description = "caller.browser_only", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "sign_in.already_used; space.archived; space.join_code_invalid", body = ProblemDocument, content_type = "application/problem+json"),
     ),
     extensions(("x-internal" = json!(true))),
 )]
@@ -543,6 +544,16 @@ async fn hand_off_response(
         .await
         .map_err(|error| internal_problem(&error, "consent read"))?;
     let (sign_in, client) = hand_off_sign_in(&transaction, row).await?;
+    if let Some(space_id) = row.space_id {
+        lorebay_core::check_hand_off_space(
+            &transaction,
+            row.tenant_id,
+            space_id,
+            row.join_code.as_deref(),
+        )
+        .await
+        .map_err(|error| super::agents::named_problem(error.into()))?;
+    }
     let tenant_id = row.tenant_id.to_string();
     let tenant = lorebay_core::tenants_by_id(&transaction, from_ref(&tenant_id))
         .await?

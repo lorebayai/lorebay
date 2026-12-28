@@ -1414,6 +1414,7 @@ pub(super) fn named_problem(error: NamedAgentError) -> AuthProblem {
         NamedAgentError::AgentsDisagree => {
             return field_problem("agent_name", "disagree", error.message()).into();
         }
+        NamedAgentError::AlreadyUsed => return AuthProblem::already_used(),
         NamedAgentError::InvalidName(_) => {
             return field_problem("name", "invalid", error.message()).into();
         }

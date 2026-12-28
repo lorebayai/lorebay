@@ -63,6 +63,8 @@ pub enum NamedAgentError {
     /// A create's `agent_id` and `agent_name` name two of the sign-in's agents.
     #[error("{}", self.message().english())]
     AgentsDisagree,
+    #[error("{}", self.message().english())]
+    AlreadyUsed,
     #[error(transparent)]
     Caller(#[from] CallerError),
     #[error(transparent)]
@@ -124,6 +126,7 @@ impl NamedAgentError {
             Self::AgentsDisagree => {
                 agent_only("This ID and this name are for different records. Send the ID alone.")
             }
+            Self::AlreadyUsed => message!(messages, "sign-in-already-used"),
             Self::Caller(error) => error.message(),
             Self::Database(_) | Self::Internal(_) => Message::default(),
             Self::Departure { source, .. } => source.message(),
@@ -2141,8 +2144,6 @@ async fn find_hand_off(
     }
     .filter(|row| {
         row.account_id.to_string() == person.account_id
-            && row.taken_at.is_none()
-            && wire_time(row.expires_at) > now
             && expected_tenant.is_none_or(|tenant| row.tenant_id.to_string() == tenant)
     })
     .ok_or(NamedAgentError::NotFound)?;
@@ -2155,6 +2156,16 @@ async fn find_hand_off(
         .await
         .map_err(anyhow::Error::from)?
         .ok_or(NamedAgentError::NotFound)?;
+    if row.taken_at.is_some() {
+        return Err(if row.decision.as_deref() == Some("connect") {
+            NamedAgentError::AlreadyUsed
+        } else {
+            NamedAgentError::NotFound
+        });
+    }
+    if wire_time(row.expires_at) <= now {
+        return Err(NamedAgentError::NotFound);
+    }
     Ok(row)
 }
 
@@ -2465,10 +2476,16 @@ async fn hand_off_allowance(
     };
     lock_join_link(write, agent_caller).await?;
     let library_caller = VerifiedCaller::Agent(agent_caller.clone()).library_caller();
-    let space = discovered
-        .space_id
-        .ok_or(NamedAgentError::NotFound)?
-        .to_string();
+    let space_id = discovered.space_id.ok_or(NamedAgentError::NotFound)?;
+    lorebay_core::check_hand_off_space(
+        write.transaction(),
+        discovered.tenant_id,
+        space_id,
+        discovered.join_code.as_deref(),
+    )
+    .await
+    .map_err(NamedAgentError::from)?;
+    let space = space_id.to_string();
     confirm_join_space(
         state,
         write,

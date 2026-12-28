@@ -262,6 +262,29 @@ pub async fn space_for_join(
     Ok(found.id.to_string())
 }
 
+/// Checks whether a space named by a hand-off link is still active with the same join code.
+pub async fn check_hand_off_space(
+    transaction: &DatabaseTransaction,
+    tenant_id: Uuid,
+    space_id: Uuid,
+    join_code: Option<&str>,
+) -> Result<(), AgentMembershipError> {
+    let space = SpaceRepository::builder()
+        .connection(transaction)
+        .build()
+        .live_by_id(&space_id.to_string())
+        .await?
+        .filter(|space| space.tenant_id == tenant_id)
+        .ok_or(AgentMembershipError::NotFound)?;
+    if space.state == "archived" {
+        return Err(SpaceAccessError::Archived { space: space.name }.into());
+    }
+    if join_code.is_some_and(|code| space.join_code != code) {
+        return Err(AgentMembershipError::InvalidCode);
+    }
+    Ok(())
+}
+
 /// Checks the original code and authorized target after taking the tenant lock.
 pub async fn check_join_target(
     write: &Write<'_>,

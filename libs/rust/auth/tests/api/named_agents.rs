@@ -9025,6 +9025,41 @@ async fn assert_stale_archive_consent(
     Ok(())
 }
 
+#[tokio::test]
+async fn hand_off_reports_used_and_archived_states() -> Result<()> {
+    with_database(async |db| {
+        let (_, auth, _) = agent_org(db, &["alice"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let owner = token_caller(&auth, token(&alice)?, "org-a").await?;
+        let browser = create_browser_session(&auth, "alice").await?;
+        let created =
+            create_space_as_owner(&auth.library, &owner, NewSpace::new("Team".into(), None)?)
+                .await?;
+        let prompt = get_space_join_prompt(&auth.library, &owner, &created.id).await?;
+        let first = connection(&auth, token(&alice)?, "Workbench").await?;
+        let second = connection(&auth, token(&alice)?, "Workbench").await?;
+        let space = (created.id.as_str(), prompt.join_code.as_str());
+        join(&auth, token(&first)?, space, "Alpha", StatusCode::OK).await?;
+        let waiting = join(&auth, token(&second)?, space, "Alpha", StatusCode::ACCEPTED).await?;
+        let (_, request, details) = read_hand_off(&auth, token(&browser)?, &waiting).await?;
+        let body = json!({"request":request,"decision":"connect","agent":details["agent"]["id"],"name":details["name"],"posts":false});
+        auth_json(&auth, (Method::POST, "/namespaces/org-a/sign-ins"), body, Some(token(&browser)?), StatusCode::CREATED).await?;
+        let used = auth_json(&auth, (Method::GET, &format!("/me/sign-in-requests/{request}")), Value::Null, Some(token(&browser)?), StatusCode::CONFLICT).await?;
+        assert_eq!(used["code"], "sign_in.already_used");
+        let third = connection(&auth, token(&alice)?, "Workbench").await?;
+        let waiting = join(&auth, token(&third)?, space, "Alpha", StatusCode::ACCEPTED).await?;
+        let (_, archived_req, archived_details) = read_hand_off(&auth, token(&browser)?, &waiting).await?;
+        lorebay_core::archive_space(&auth.library, &owner, &created.id, true).await?;
+        let archived = auth_json(&auth, (Method::GET, &format!("/me/sign-in-requests/{archived_req}")), Value::Null, Some(token(&browser)?), StatusCode::CONFLICT).await?;
+        assert_eq!(archived["code"], "space.archived");
+        let body = json!({"request":archived_req,"decision":"connect","agent":archived_details["agent"]["id"],"name":archived_details["name"],"posts":false});
+        let post_archived = auth_json(&auth, (Method::POST, "/namespaces/org-a/sign-ins"), body, Some(token(&browser)?), StatusCode::CONFLICT).await?;
+        assert_eq!(post_archived["code"], "space.archived");
+        Ok(())
+    })
+    .await
+}
+
 async fn join_sponsor_agents(
     auth: &lorebay_auth::AuthState,
     lead: &Caller,
