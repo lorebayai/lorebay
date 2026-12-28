@@ -33,7 +33,7 @@ const AUTH_REQUESTS_PER_WINDOW: u32 = 100;
 pub struct Process {
     pub internal: String,
     pub public: String,
-    address: watch::Sender<SocketAddr>,
+    _address: watch::Sender<SocketAddr>,
     child: Child,
     forwarding: JoinHandle<Result<()>>,
     logs: JoinHandle<()>,
@@ -67,12 +67,12 @@ impl Process {
                     "wrong_codes_per_minute":AUTH_REQUESTS_PER_WINDOW}}}}))?,
         )?;
         let (child, logs, address, internal) = spawn_child(&executable, &config).await?;
-        let (address, receiver) = watch::channel(address);
+        let (_address, receiver) = watch::channel(address);
         let forwarding = tokio::spawn(forward(listener, receiver));
         let process = Self {
             internal,
             public,
-            address,
+            _address,
             child,
             forwarding,
             logs,
@@ -112,29 +112,6 @@ impl Process {
             database.remove().await?;
         }
         Ok(())
-    }
-
-    pub async fn restart_with_sign_up(&mut self, mode: Option<&str>) -> Result<()> {
-        self.stop().await?;
-        self.logs.abort();
-        let config = self.directory.path().join("server.json");
-        let mut settings: Value = serde_json::from_slice(&fs::read(&config)?)?;
-        if let Some(mode) = mode {
-            settings["identity"]["sign_up"] = json!(mode);
-        } else {
-            settings["identity"]
-                .as_object_mut()
-                .context("identity config")?
-                .remove("sign_up");
-        }
-        fs::write(&config, serde_json::to_vec(&settings)?)?;
-        let (child, logs, address, internal) =
-            spawn_child(&ensure_example_built()?, &config).await?;
-        self.address.send_replace(address);
-        self.child = child;
-        self.logs = logs;
-        self.internal = internal;
-        self.ready().await
     }
 
     async fn stop(&mut self) -> Result<()> {

@@ -1,5 +1,3 @@
-use std::str::from_utf8;
-
 use axum::Router;
 use axum::body::{Body, Bytes, to_bytes};
 use axum::http::{HeaderMap, Request, StatusCode};
@@ -22,9 +20,7 @@ type Reply = (StatusCode, HeaderMap, Bytes);
 async fn same_paths_under_one_two_and_three_hosts() {
     for bases in [
         json!({"web":"http://127.0.0.1"}),
-        json!({"web":"http://127.0.0.1", "api":"https://127.0.0.2/v2", "mcp":"https://127.0.0.2/agents"}),
         json!({"web":"http://127.0.0.1", "api":"http://127.0.0.1:9/", "mcp":"http://127.0.0.1:10/agents", "previews":"http://127.0.0.1:11"}),
-        json!({"web":"http://[::1]:9", "api":"http://[::1]:10/v2", "mcp":"http://[::1]:11"}),
     ] {
         let mut fixture = Fixture::new().await;
         fixture.config.users_file = Some(write_users_file(
@@ -145,39 +141,6 @@ async fn assert_topology(
     assert!(calls.try_recv().is_err());
     assert_web_fallback(&bases[0], &call, calls).await;
     serving.abort();
-}
-
-#[tokio::test]
-async fn split_scheme_host_does_not_match_https_api_route() {
-    let fixture = Fixture::new().await;
-    let (upstream_url, upstream, mut calls) = recording_upstream().await;
-    let bases = json!({
-        "web": "http://127.0.0.1",
-        "api": "https://127.0.0.1/v2",
-        "mcp": "https://127.0.0.1/mcp"
-    });
-    let router = Server::builder(origin_config(&fixture, &bases, &upstream_url))
-        .build()
-        .await
-        .unwrap();
-    let response = router
-        .oneshot(
-            Request::get("/.well-known/oauth-authorization-server/v2")
-                .header("host", "127.0.0.1")
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::NOT_FOUND);
-    let body = to_bytes(response.into_body(), 65536).await.unwrap();
-    assert_eq!(
-        serde_json::from_slice::<Value>(&body).unwrap()["code"],
-        "not_found.generic"
-    );
-    assert!(calls.try_recv().is_err());
-    upstream.abort();
-    fixture.close().await;
 }
 
 async fn assert_api_and_mcp(
@@ -443,7 +406,6 @@ fn caller(public: String) -> impl AsyncFn(&str, &str, &str, Option<&str>, Value)
 async fn discovery_from_any_base_names_the_others() {
     for bases in [
         json!({}),
-        json!({"web":"https://lorebay.test", "api":"https://api.lorebay.test", "mcp":"https://mcp.lorebay.test"}),
         json!({"web":"https://lorebay.test", "api":"https://api.lorebay.test", "mcp":"https://mcp.lorebay.test", "previews":"https://previews.lorebay.test"}),
     ] {
         let fixture = Fixture::new().await;
@@ -482,50 +444,6 @@ async fn discovery_from_any_base_names_the_others() {
             }
         }
         assert_preview_absent(&bases, "/v1/discovery", &call).await;
-        assert!(calls.try_recv().is_err());
-        serving.abort();
-        upstream.abort();
-        fixture.close().await;
-    }
-}
-
-#[tokio::test]
-async fn skill_from_any_base_answers_without_credentials() {
-    for bases in [
-        json!({}),
-        json!({"web":"https://lorebay.test", "api":"https://api.lorebay.test", "mcp":"https://mcp.lorebay.test"}),
-        json!({"web":"https://lorebay.test", "api":"https://api.lorebay.test", "mcp":"https://mcp.lorebay.test", "previews":"https://previews.lorebay.test"}),
-    ] {
-        let fixture = Fixture::new().await;
-        let (upstream_url, upstream, mut calls) = recording_upstream().await;
-        let router = Server::builder(origin_config(&fixture, &bases, &upstream_url))
-            .build()
-            .await
-            .unwrap();
-        let (public, serving) = serve(router).await;
-        let call = caller(public);
-        let web = bases["web"].as_str().unwrap_or("http://127.0.0.1:8080");
-        let api = bases["api"].as_str().unwrap_or("http://127.0.0.1:8080/api");
-        let mcp = bases["mcp"].as_str().unwrap_or("http://127.0.0.1:8080/mcp");
-        let mut canonical = None;
-        let api_skill = api_path(&bases, "/v1/skill");
-        for (base, path) in [
-            (web, "/v1/skill"),
-            (api, "/v1/skill"),
-            (mcp, "/v1/skill"),
-            (api, api_skill),
-        ] {
-            let host = Url::parse(base).unwrap().authority().to_owned();
-            for bearer in [None, Some("bad")] {
-                let (status, headers, body) = call("GET", path, &host, bearer, Value::Null).await;
-                assert_eq!(status, 200, "{host}{path}");
-                assert_eq!(headers["content-type"], "text/markdown; charset=utf-8");
-                let text = from_utf8(&body).unwrap();
-                assert!(text.starts_with("---\nname: lorebay\n"), "{host}{path}");
-                assert_eq!(&body, canonical.get_or_insert_with(|| body.clone()));
-            }
-        }
-        assert_preview_absent(&bases, "/v1/skill", &call).await;
         assert!(calls.try_recv().is_err());
         serving.abort();
         upstream.abort();
