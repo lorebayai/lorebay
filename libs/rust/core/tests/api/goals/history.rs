@@ -45,6 +45,7 @@ async fn history_groups_events_in_newest_first_chapters() {
             &t.quill,
             vec![NewPlanItem {
                 title: Some("Draft email".into()),
+                brief: Some("Draft the launch email".into()),
                 ..NewPlanItem::default()
             }],
         )
