@@ -1189,6 +1189,49 @@ async fn propose_reworded_change(team: &RuleTeam, goal_id: &Value) -> Value {
 }
 
 #[tokio::test]
+async fn cli_goal_decision_after_not_me_records_no_step_up_opener() {
+    let team = RuleTeam::start(RuleMode::StepUp).await;
+    let web = create_password_session_ok(&team.server, DEVICE_A).await;
+    let req = claimed_goal(&team, "Taken back goal").await;
+    let req_id = req["id"].as_str().unwrap();
+    call(&team.server, &team.juno, "not_yet_goal", json!({"goal_id":req["target"]["id"],"request":req_id,"reason":"Not yet","quote":"Not yet"})).await;
+    let decided = read(&team.server, &team.sam, req_id).await;
+    let decision = &decided["resolution"]["not_me"]["decision"];
+    let path = format!("{}/not-me", by_key(req_id));
+    body(
+        browser_request(&team.server, &web, Method::POST, &path)
+            .json(&json!({"decision":decision}))
+            .send()
+            .await
+            .unwrap(),
+        StatusCode::OK,
+    )
+    .await;
+    let path = confirm_goal_path(&req);
+    let response = request(
+        &team.server,
+        &team.sam,
+        Method::POST,
+        &path,
+        json!({"request":req_id}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::ACCEPTED);
+    let waiting: Value = response.json().await.unwrap();
+    assert_eq!(waiting["outcome"], "waiting");
+    assert!(waiting["destination"].is_string(), "{waiting}");
+    let response = browser_request(&team.server, &web, Method::GET, &by_key(req_id))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let current: Value = response.json().await.unwrap();
+    assert!(current["step_up"].is_object(), "{current}");
+    assert_eq!(current["step_up"]["opener"], Value::Null, "{current}");
+    team.server.stop().await;
+}
+
+#[tokio::test]
 async fn goal_change_wait_keeps_its_key_for_the_stepped_up_approval() {
     let team = RuleTeam::start(RuleMode::StepUp).await;
     let req = reworded_change(&team).await;

@@ -653,6 +653,7 @@ async fn write_goal<S: WebApiState>(
         apply_goal_action(write, &caller, (&space, &goal), action).await
     };
     let written = match write_once(state.library(), call, apply.clone()).await {
+        Err(GoalWriteExit::NeedsClick(wait)) => return Ok(waiting_response(wait)),
         Err(GoalWriteExit::Waiting(wait)) => {
             record_cli_opener(state, &caller, &wait).await?;
             return applied_response(state, &caller, operation, Applied::Waiting(wait)).await;
@@ -671,7 +672,9 @@ async fn write_goal<S: WebApiState>(
                 target,
             };
             match write_once(state.library(), again, apply).await {
-                Err(GoalWriteExit::Waiting(wait)) => return Ok(waiting_response(wait)),
+                Err(GoalWriteExit::NeedsClick(wait) | GoalWriteExit::Waiting(wait)) => {
+                    return Ok(waiting_response(wait));
+                }
                 Err(error) => return Err(record_relay_opener(state, &caller, error).await),
                 Ok(Written::First(applied)) => applied,
                 Ok(Written::Repeated(_)) => Err(anyhow::anyhow!("An unkeyed write was repeated"))?,
@@ -792,7 +795,9 @@ async fn record_relay_opener<S: WebApiState>(
     let error = match error {
         GoalWriteExit::Goal(error) => error,
         GoalWriteExit::Transport(error) => return error,
-        GoalWriteExit::Waiting(wait) => return GoalError::NeedsClick(wait).into(),
+        GoalWriteExit::NeedsClick(wait) | GoalWriteExit::Waiting(wait) => {
+            return GoalError::NeedsClick(wait).into();
+        }
     };
     if let GoalError::StepUpRelay {
         request_id,
@@ -947,13 +952,14 @@ pub(crate) async fn decline<S: WebApiState>(
 
 enum GoalWriteExit {
     Goal(GoalError),
+    NeedsClick(StepUpWait),
     Transport(ApiProblem),
     Waiting(StepUpWait),
 }
 impl From<GoalError> for GoalWriteExit {
     fn from(error: GoalError) -> Self {
         match error {
-            GoalError::NeedsClick(wait) => Self::Waiting(wait),
+            GoalError::NeedsClick(wait) => Self::NeedsClick(wait),
             other => Self::Goal(other),
         }
     }
