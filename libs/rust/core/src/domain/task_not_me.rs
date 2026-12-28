@@ -125,7 +125,7 @@ pub async fn read_task_take_back(
                 let owns_void = RequestRelayRepository::builder()
                     .connection(handle.transaction())
                     .build()
-                    .by_ids(&[decision])
+                    .by_ids(task.tenant_id, &[decision])
                     .await?
                     .into_iter()
                     .any(|row| {

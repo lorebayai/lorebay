@@ -646,6 +646,20 @@ impl<C: ConnectionTrait> KnowledgeRepository<'_, C> {
         id: &str,
         published: bool,
     ) -> Result<Option<Uuid>, DbErr> {
+        self.entry_space(tenant, id, published.then_some(false))
+            .await
+    }
+
+    pub async fn space_of_published(&self, tenant: &str, id: &str) -> Result<Option<Uuid>, DbErr> {
+        self.entry_space(tenant, id, Some(true)).await
+    }
+
+    async fn entry_space(
+        &self,
+        tenant: &str,
+        id: &str,
+        include_removed: Option<bool>,
+    ) -> Result<Option<Uuid>, DbErr> {
         let (Some(tenant), Some(id)) = (stored_id(tenant), stored_id(id)) else {
             return Ok(None);
         };
@@ -654,10 +668,11 @@ impl<C: ConnectionTrait> KnowledgeRepository<'_, C> {
             .column(Column::SpaceId)
             .join(JoinType::InnerJoin, Relation::Space.def())
             .filter(space::Column::TenantId.eq(tenant));
-        if published {
-            query = query
-                .filter(Column::DeletedAt.is_null())
-                .filter(Column::LatestVersion.is_not_null());
+        if let Some(include_removed) = include_removed {
+            query = query.filter(Column::LatestVersion.is_not_null());
+            if !include_removed {
+                query = query.filter(Column::DeletedAt.is_null());
+            }
         }
         query.into_tuple::<Uuid>().one(self.connection).await
     }

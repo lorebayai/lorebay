@@ -1646,6 +1646,7 @@ export const reviewOptions = {
   "review-others-rule": "Review · another’s Rule change",
   "review-decided": "Review · decided elsewhere",
   "review-mixed": "Review · partly stale, one declined",
+  "review-taken-back": "Review · one approval taken back",
   "review-empty": "Review · nothing waiting",
   "review-end": "R-34 · end of batch",
   "can-also-decide": "Review · can also decide",
@@ -1679,6 +1680,12 @@ const reviewExamples: Readonly<Record<string, ReviewProposal>> = {
   "review-others-rule": othersRule,
   "review-decided": decided,
   "review-mixed": mixed,
+  "review-taken-back": {
+    ...crew,
+    changes: crew.changes.map((change, index) =>
+      index === 0 ? { ...change, takenBackBy: approvers.elena.name } : change,
+    ),
+  },
 };
 
 const elenaReviewer = { kind: "person" as const, ...approvers.elena };
@@ -1693,6 +1700,10 @@ export function initialDecisions(state: string): Record<string, Decision> {
     };
   if (state === "review-mixed")
     return { "r34-name": { kind: "declined", reason: "Not needed" } };
+  if (state === "review-taken-back")
+    return Object.fromEntries(
+      crew.changes.map(({ id }) => [id, { kind: "approved" }]),
+    );
   if (state === "proposal-comments-decided-viewer")
     return {
       "r55-users": {

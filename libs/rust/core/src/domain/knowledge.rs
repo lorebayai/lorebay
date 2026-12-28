@@ -339,12 +339,19 @@ async fn read_by_id_mode(
                     .check_live_tenant(&caller.tenant_id)
                     .await
                     .map_err(SpaceAccessError::from)?;
-                let space = KnowledgeRepository::builder()
+                let repository = KnowledgeRepository::builder()
                     .connection(handle.transaction())
-                    .build()
-                    .space_of(&caller.tenant_id, entry_id, caller.is_agent())
-                    .await?
-                    .ok_or(KnowledgeError::NotFound)?;
+                    .build();
+                let space = if caller.is_agent() {
+                    repository
+                        .space_of_published(&caller.tenant_id, entry_id)
+                        .await?
+                } else {
+                    repository
+                        .space_of(&caller.tenant_id, entry_id, false)
+                        .await?
+                }
+                .ok_or(KnowledgeError::NotFound)?;
                 let target = KnowledgeTarget {
                     path: None,
                     key: Some(entry_id.to_owned()),
@@ -1533,16 +1540,16 @@ async fn entry_in_space_mode(
     let repository = KnowledgeRepository::builder()
         .connection(handle.transaction())
         .build();
-    let entry = readable_entry(
+    let entry = find_readable_entry(
         &repository,
         &caller.tenant_id,
         &space.space.id.to_string(),
         target,
-        caller,
+        |entry| entry.latest_version.is_some() || entry_visible_to(entry, caller),
     )
     .await?
     .ok_or(KnowledgeError::NotFound)?;
-    let entry = readable_entries(state, handle.transaction(), Some(caller), vec![entry])
+    let entry = policy_readable_entries(state, handle.transaction(), Some(caller), vec![entry])
         .await?
         .into_iter()
         .next()
@@ -1556,6 +1563,11 @@ async fn entry_in_space_mode(
     let entry_snapshot = entry.clone();
     let version_snapshot = version.clone();
     let mut named = named_entry((state, caller), handle, entry, version).await?;
+    if !is_live && caller.is_agent() {
+        named.summary = None;
+        named.content = None;
+        named.provenance = None;
+    }
     if enrich && is_live {
         enrich_live_entry(
             (state, caller),
@@ -1804,6 +1816,15 @@ pub(super) async fn readable_entries(
     mut entries: Vec<entry::Model>,
 ) -> anyhow::Result<Vec<entry::Model>> {
     entries.retain(|entry| caller.is_none_or(|caller| entry_visible_to(entry, caller)));
+    policy_readable_entries(state, tx, caller, entries).await
+}
+
+pub(super) async fn policy_readable_entries(
+    state: &LibraryState,
+    tx: &DatabaseTransaction,
+    caller: Option<&Caller>,
+    mut entries: Vec<entry::Model>,
+) -> anyhow::Result<Vec<entry::Model>> {
     let records = entries
         .iter()
         .map(|entry| ReadRecord {
@@ -1839,8 +1860,21 @@ pub(super) async fn readable_entry<C: sea_orm::ConnectionTrait>(
     target: &KnowledgeTarget,
     caller: &Caller,
 ) -> Result<Option<entry::Model>, KnowledgeError> {
+    find_readable_entry(repository, tenant_id, space_id, target, |entry| {
+        entry_visible_to(entry, caller)
+    })
+    .await
+}
+
+async fn find_readable_entry<C: sea_orm::ConnectionTrait>(
+    repository: &KnowledgeRepository<'_, C>,
+    tenant_id: &str,
+    space_id: &str,
+    target: &KnowledgeTarget,
+    visible: impl Fn(&entry::Model) -> bool,
+) -> Result<Option<entry::Model>, KnowledgeError> {
     if let Some(entry) = repository.target(space_id, target, false).await? {
-        if entry_visible_to(&entry, caller) {
+        if visible(&entry) {
             return Ok(Some(entry));
         }
         if entry.latest_version.is_some() {
@@ -1853,7 +1887,7 @@ pub(super) async fn readable_entry<C: sea_orm::ConnectionTrait>(
     Ok(repository
         .left_path(tenant_id, space_id, path)
         .await?
-        .filter(|entry| entry_visible_to(entry, caller)))
+        .filter(visible))
 }
 
 pub(super) fn clean_new_entry(

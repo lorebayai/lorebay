@@ -27,6 +27,8 @@ pub use file_search::*;
 pub use file_text_index::FILE_SEARCH_SURFACE;
 pub(crate) use file_text_index::IndexFileTextsJob;
 mod comment_notification_reads;
+pub use change_reading::{ChangeReading, change_holds};
+mod change_reading;
 mod control_members;
 mod control_operations;
 pub use control_operations::{

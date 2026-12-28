@@ -80,7 +80,7 @@ pub(super) fn list_knowledge() -> (ToolName, Tool) {
 pub(super) fn get_knowledge() -> (ToolName, Tool) {
     tool(
         ToolName::GetKnowledge,
-        "Read the latest version of one Knowledge entry, including its content and summary. Provide entry_id, or path (with space_id when you have more than one space, active or waiting). state says change_waiting while a change waits for review. provenance says who wrote the text and for whom, and who approved it and how; put_back says who restored it or took a change back. Deleted entries are not found. A path an entry left opens the entry; moved_notice names its current path.",
+        "Read the latest version of one Knowledge entry. Provide entry_id, or path (with space_id when you have more than one space, active or waiting). state says change_waiting while a change waits for review. provenance says who wrote the text and for whom, and who approved it and how; put_back says who restored it or took a change back. Entries you can read that were removed have state removed and say who removed them and when. Their content and summary are omitted. Entries you cannot read are not found. A path an entry left opens the entry; moved_notice names its current path.",
         json!({"entry_id":entry_id(), "space_id":space_id(), "path":path()}),
         &[],
         true,

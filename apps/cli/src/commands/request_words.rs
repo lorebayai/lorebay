@@ -174,9 +174,12 @@ fn question_fields(words: &Value) -> Vec<Field> {
 }
 
 fn approval_fields(words: &Value) -> Vec<Field> {
-    let mut fields: Vec<_> = text_field("Asks to do, in its own words", &words["action"])
-        .into_iter()
-        .collect();
+    let label = if words["server_worded"] == true {
+        "Asks to"
+    } else {
+        "Asks to do, in its own words"
+    };
+    let mut fields: Vec<_> = text_field(label, &words["action"]).into_iter().collect();
     let values = words["values"]
         .as_array()
         .into_iter()

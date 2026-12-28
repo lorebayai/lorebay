@@ -2144,8 +2144,22 @@ function KnowledgeWorkspace({
           : p,
       ),
       ...Object.values(settledProposals).filter((p) => !live.has(p.id)),
-    ].map((p) => withTakenBack(p, takenBack, viewer.name));
-  }, [review, revisedProposals, settledProposals, takenBack, viewer.name]);
+    ].map((p) => {
+      const changes = p.changes.map((change) =>
+        localDecisions[change.id]
+          ? { ...change, takenBackBy: undefined }
+          : change,
+      );
+      return withTakenBack({ ...p, changes }, takenBack, viewer.name);
+    });
+  }, [
+    review,
+    revisedProposals,
+    settledProposals,
+    takenBack,
+    viewer.name,
+    localDecisions,
+  ]);
 
   // Sticky: typing the text back must not drop the page.
   const keepDraft = editor !== undefined && (kept || unsaved || replaced);

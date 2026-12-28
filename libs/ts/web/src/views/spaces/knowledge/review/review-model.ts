@@ -67,6 +67,7 @@ export interface ReviewChange {
   folderPath?: readonly string[];
   /** Populated when an individual change inside an active batch was withdrawn. */
   withdrawn?: ProposalWithdrawal;
+  takenBackBy?: string;
   revision?: string;
   /** The approval hash, which covers the entry's text where the change leaves it alone. */
   hash?: string;

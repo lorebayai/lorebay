@@ -15,6 +15,7 @@ use lorebay_http::PageSizes;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use super::super::catch_up::{flat_lines, index_feed};
 use super::super::helpers::{
     Fixture, SPACE, change_space_member_role, wait_for_events, with_postgres, with_sqlite,
 };
@@ -173,11 +174,38 @@ async fn counts_down(fixture: &Fixture) {
     assert!(recorded[0].recipients.is_empty());
     let deadline = questions::backdate(fixture, id).await.unwrap();
     assert_reopened_for_sam(fixture, &relayed).await;
+    assert_expired_answer_in_feed(fixture, &relayed, &dana).await;
     settle(fixture, state, 1).await;
     let voided = events(fixture, "request.decision_voided", 1).await;
     assert_eq!(voided[0].occurred_at, deadline);
     let actor = voided[0].actor.as_ref().unwrap();
     assert_eq!(actor.person_id.to_string(), web.person_id);
+}
+
+async fn assert_expired_answer_in_feed(fixture: &Fixture, relayed: &Relayed, reader: &Caller) {
+    use lorebay_core::{FeedFilters, FeedPosition, list_feed};
+    let request = relayed.id.parse::<Uuid>().unwrap();
+    index_feed(fixture, 2, |record| record.id == request).await;
+    let feed = list_feed(
+        &relayed.state,
+        reader,
+        "team",
+        FeedFilters::default(),
+        FeedPosition::default(),
+    )
+    .await
+    .unwrap();
+    assert!(
+        feed.items
+            .iter()
+            .flat_map(|card| flat_lines(&card.lines))
+            .any(|line| {
+                line.kind == "answer"
+                    && line
+                        .text
+                        .contains("Relayed words “Go East.” · taken back by")
+            })
+    );
 }
 
 async fn assert_reopened_for_sam(fixture: &Fixture, relayed: &Relayed) {
@@ -187,6 +215,14 @@ async fn assert_reopened_for_sam(fixture: &Fixture, relayed: &Relayed) {
     assert_eq!(current["waits_on"]["id"], json!(web.person_id));
     assert_eq!(current["decided_by"], Value::Null);
     assert_eq!(current["decided_at"], Value::Null);
+    assert_eq!(
+        current["taken_back_decisions"][0]["id"],
+        relayed.decision.to_string()
+    );
+    assert_eq!(
+        current["taken_back_decisions"][0]["outcome"],
+        "Relayed words “Go East.”"
+    );
     let counts = count_waiting_requests(state, web).await.unwrap();
     assert_eq!(counts.values().sum::<u64>(), 1);
     let options = PageOptions::new(None, None, PageSizes::default()).unwrap();

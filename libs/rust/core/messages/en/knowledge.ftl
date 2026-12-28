@@ -129,3 +129,5 @@ knowledge-erase-proposals = Proposals: { $count }
 knowledge-erase-comments = Comments and replies: { $count }
 knowledge-erase-pins = Pins: { $count }
 knowledge-erase-copies = The entry, History, search, map, Rules and outlines lose this Knowledge. What agents already hold in their own tools can't be recalled.
+
+core-feed-approval-relay = { $approval }, relayed by { $agent }

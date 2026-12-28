@@ -1,12 +1,13 @@
 use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
+use tempfile::TempDir;
 use uuid::Uuid;
 
 use crate::exports::browser_request;
 use crate::helpers::{
-    DEVICE_A, Server, assert_problem, authorize_for, call, call_error, create_password_session_for,
-    create_password_session_ok, create_space, list_page, named_agent_id, namespace_space_path,
-    request, two_people, two_people_with_personal_spaces,
+    DEVICE_A, Server, TEST_PASSWORD, TEST_USERNAME, assert_problem, authorize_for, call,
+    call_error, create_password_session_for, create_password_session_ok, create_space, list_page,
+    named_agent_id, namespace_space_path, request, two_people, two_people_with_personal_spaces,
 };
 use crate::idempotency::send;
 use crate::knowledge::helpers as knowledge;
@@ -15,7 +16,9 @@ use super::helpers::*;
 
 #[tokio::test]
 async fn change_space_raises_approval_when_agent_calls_it() {
-    let (server, owner, agent) = setup_member(two_people().await).await;
+    let users = [TEST_USERNAME, "bob", "carol"].map(|name| (name, TEST_PASSWORD));
+    let server = Server::restart_with_users(TempDir::new().unwrap(), &users).await;
+    let (server, owner, agent) = setup_member(server).await;
     let space = namespace_space_path("team");
     let rotate = format!("{space}/rotate-join-code");
     let leave = format!("{space}/leave");
@@ -37,8 +40,8 @@ async fn change_space_raises_approval_when_agent_calls_it() {
         ),
         (
             "add_member",
-            (Method::POST, &members, json!({"person":"bob"})),
-            json!({"person":"bob"}),
+            (Method::POST, &members, json!({"person":"carol"})),
+            json!({"person":"carol"}),
         ),
         (
             "change_member",
