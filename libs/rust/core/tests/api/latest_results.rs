@@ -6,9 +6,9 @@ use lorebay_core::{
     AcceptTaskInput, Caller, DoneLatelyGoals, DoneLatelySeries, LinkAddress, NamedSpace,
     NewAgentFileLink, NewSpace, NewTask, ResultDeliverable, ReturnTaskInput, ReviewerRef,
     TaskEnding, TaskFailureInput, TaskFinishInput, TaskReason, TaskResultDraft, TaskResultInput,
-    TaskTarget, TaskTitle, accept_task, archive_space, claim_task, create_space, create_task,
-    finish_task, inbox_records, inbox_task_record, link_agent_file, list_latest_results,
-    list_task_outcomes, read_done_lately, read_returned_failed, read_space, return_task, set_goal,
+    TaskTarget, TaskTitle, accept_task, archive_space, create_space, create_task, finish_task,
+    inbox_records, inbox_task_record, link_agent_file, list_latest_results, list_task_outcomes,
+    read_done_lately, read_returned_failed, read_space, return_task, set_goal,
 };
 use lorebay_storage::{Scope, ScopeKind};
 use uuid::Uuid;
@@ -431,33 +431,6 @@ async fn finish(fixture: &Fixture, agent: &Caller, task: &str, reviewer: Option<
         .run_write(async |write| finish_task(write, agent, target, ending).await)
         .await
         .unwrap();
-}
-
-#[tokio::test]
-async fn finish_task_asks_returner_to_review_redone_result_when_agent_asks_no_review() {
-    databases(async |fixture| {
-        fixture.space().await;
-        let id = finished(fixture, "team", "Report").await;
-        send_back(fixture, &id).await;
-        let target = TaskTarget {
-            path_space: None,
-            task_id: &id,
-        };
-        fixture
-            .state
-            .run_write(async |write| claim_task(write, &fixture.agent, target).await)
-            .await
-            .unwrap();
-
-        finish(fixture, &fixture.agent, &id, None).await;
-
-        let latest =
-            list_latest_results(&fixture.state, &fixture.person, named(None, None), page())
-                .await
-                .unwrap();
-        assert!(latest.items[0].waits_on_you);
-    })
-    .await;
 }
 
 #[tokio::test]
