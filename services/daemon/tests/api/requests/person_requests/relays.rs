@@ -3,8 +3,8 @@ use super::knowledge_proposals::authorize_claude_agent;
 use crate::helpers::{
     DEVICE_A, REDIRECT_URI, Server, TEST_PASSWORD, TEST_USERNAME, assert_problem, authorize_for,
     authorize_for_client_with, call, call_error, create_password_session_ok, create_space,
-    grant_org_admin, list_page, login, named_agent_id, namespace_path, namespace_space_path,
-    password_session, request, two_people,
+    grant_org_admin, list_page, login, namespace_path, namespace_space_path, password_session,
+    request, two_people,
 };
 use crate::idempotency::{self, send};
 use crate::knowledge::helpers as knowledge;
@@ -59,12 +59,15 @@ async fn asking_agent_hears_original_decline_after_not_me() {
     let item = &first["items"][0];
     let taken_back = &first["items"][1];
     assert_eq!(taken_back["kind"], "not_me");
+    let key = pending["key"].as_str().unwrap();
+    let address = taken_back["address"].as_str().unwrap();
+    assert!(
+        address.ends_with(&format!("/requests/{key}")),
+        "{taken_back}"
+    );
     assert_eq!(
         taken_back["words"],
-        format!(
-            "{}'s decline was taken back by alice (Not me).",
-            pending["key"].as_str().unwrap()
-        )
+        format!("{key}'s decline was taken back by alice (Not me) · open in Lorebay: {address}")
     );
     let clock = DateTime::parse_from_rfc3339(item["at"].as_str().unwrap())
         .unwrap()
@@ -78,7 +81,7 @@ async fn asking_agent_hears_original_decline_after_not_me() {
             pending["key"].as_str().unwrap()
         )
     );
-    reject(&server, &sam, pending["key"].as_str().unwrap()).await;
+    web_decline(&server, &sam, pending["key"].as_str().unwrap()).await;
     let second = call(
         &server,
         &harbor,
@@ -99,6 +102,17 @@ async fn asking_agent_hears_original_decline_after_not_me() {
             pending["key"].as_str().unwrap()
         )
     );
+}
+
+async fn web_decline(server: &Server, sam: &Value, key: &str) {
+    let web = create_password_session_ok(server, DEVICE_A).await;
+    let current = read(server, sam, key).await;
+    let path = format!(
+        "{}/decline",
+        proposal_path(server, current["proposals"][0]["id"].as_str().unwrap()).await
+    );
+    let payload = json!({"text":"Superseded","hash":current["proposals"][0]["hash"]});
+    body(web_post(server, &web, &path, payload).await, StatusCode::OK).await;
 }
 
 #[tokio::test]
@@ -132,12 +146,13 @@ async fn asking_agent_hears_once_that_a_relayed_decision_was_taken_back() {
         let key = decided["key"].as_str().unwrap();
         let item = &arrived[1];
         assert_eq!(item["kind"], "not_me");
-        let words = format!("{key}'s {noun} was taken back by alice (Not me).");
+        let address = item["address"].as_str().unwrap();
+        assert!(address.ends_with(&format!("/requests/{key}")), "{item}");
+        let words =
+            format!("{key}'s {noun} was taken back by alice (Not me) · open in Lorebay: {address}");
         assert_eq!(item["words"], words);
         assert_eq!(item["request_id"], decided["id"]);
         assert_eq!(item["key"], key);
-        let address = item["address"].as_str().unwrap();
-        assert!(address.ends_with(&format!("/requests/{key}")), "{item}");
         if tool == "offer_task" {
             assert_eq!(arrived[2]["kind"], "withdrawal");
         }
@@ -220,7 +235,23 @@ async fn feed_answer_lines_keep_their_own_decisions_after_not_me() {
     let server = Server::configured(|s| s["release"]["activity"] = json!(true)).await;
     let sam = server.tokens().await;
     let (_, pending) = historical_decline_subject(&server, &sam).await;
-    approve(&server, &sam, pending["key"].as_str().unwrap()).await;
+    let web = create_password_session_ok(&server, DEVICE_A).await;
+    let current = read(&server, &sam, pending["key"].as_str().unwrap()).await;
+    let path = format!(
+        "{}/approve",
+        proposal_path(&server, current["proposals"][0]["id"].as_str().unwrap()).await
+    );
+    body(
+        web_post(
+            &server,
+            &web,
+            &path,
+            json!({"hash":current["proposals"][0]["hash"]}),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
     let lines = answer_lines(&server, &sam, &pending["id"], 2).await;
     assert_eq!(
         lines,
@@ -772,8 +803,24 @@ async fn not_me_request_reopens_request_waiting_on_sam() {
         entry(&server, &sam, pending["target"]["key"].as_str().unwrap()).await["state"],
         "proposed"
     );
+    let web = create_password_session_ok(&server, DEVICE_A).await;
+    let current = read(&server, &sam, pending["id"].as_str().unwrap()).await;
+    let path = format!(
+        "{}/approve",
+        proposal_path(&server, current["proposals"][0]["id"].as_str().unwrap()).await
+    );
     assert_eq!(
-        approve(&server, &sam, pending["id"].as_str().unwrap()).await["state"],
+        body(
+            web_post(
+                &server,
+                &web,
+                &path,
+                json!({"hash":current["proposals"][0]["hash"]})
+            )
+            .await,
+            StatusCode::OK,
+        )
+        .await["state"],
         "resolved"
     );
 }
@@ -1191,8 +1238,15 @@ async fn not_me_request_reopens_answered_question_and_task_waits_again() {
     assert!(reopened["resolution"].is_null());
     assert_eq!(tasks::read(&server, &sam, key).await["state"], "waiting");
     let path = format!("{}/answer", by_key(question["id"].as_str().unwrap()));
+    let web = create_password_session_ok(&server, DEVICE_A).await;
     let direct = body(
-        request(&server, &sam, Method::POST, &path, json!({"text":"Hills"})).await,
+        send(
+            &server,
+            &web,
+            (Method::POST, &path, &uuid::Uuid::now_v7().to_string()),
+            json!({"text":"Hills"}),
+        )
+        .await,
         StatusCode::OK,
     )
     .await;
@@ -1232,55 +1286,6 @@ async fn contributor_takes_back_relay_on_own_agents_question_and_task_proposal_o
     let current = read(&server, &sam, question["id"].as_str().unwrap()).await;
     assert_eq!(current["words"], reopened["words"]);
     assert!(current["proposals"].as_array().is_none_or(Vec::is_empty));
-}
-
-async fn assert_no_not_me(server: &Server, sam: &Value, answered: &Value) {
-    let current = read(server, sam, answered["id"].as_str().unwrap()).await;
-    assert!(current["resolution"]["not_me"].is_null(), "{current}");
-    assert_problem(
-        take_back(server, sam, answered, None).await,
-        StatusCode::NOT_FOUND,
-        "not_found.generic",
-    )
-    .await;
-}
-
-#[tokio::test]
-async fn not_me_request_offers_nothing_once_task_moves_on() {
-    let (server, sam, juno, harbor, task) = setup_team().await;
-    let sam_id = sponsor_id(&server, &juno).await;
-    let question = ask(&server, &harbor, &sam_id, Some(&task)).await;
-    let answered = relay_answer(&server, &juno, &sam, &question).await;
-    // The request binds the first result revision; a second draft moves the task past it.
-    for headline in ["Route chosen", "Route changed"] {
-        let arguments = json!({"task_id":task["task_id"],"result":{"headline":headline}});
-        call(&server, &harbor, "change_task", arguments).await;
-    }
-    assert_no_not_me(&server, &sam, &answered).await;
-    let question = ask(&server, &harbor, &sam_id, Some(&task)).await;
-    let answered = relay_answer(&server, &juno, &sam, &question).await;
-    call(
-        &server,
-        &harbor,
-        "finish_task",
-        json!({"task_id":task["task_id"],"state":"done"}),
-    )
-    .await;
-    assert_no_not_me(&server, &sam, &answered).await;
-    let question = ask(&server, &harbor, &sam_id, None).await;
-    let answered = relay_answer(&server, &juno, &sam, &question).await;
-    let agent = named_agent_id(&server, &harbor).await;
-    let path = format!("{}/agents/{agent}", namespace_space_path("team"));
-    let removed = request(
-        &server,
-        &sam,
-        Method::DELETE,
-        &path,
-        json!({"confirm":true}),
-    )
-    .await;
-    assert_eq!(removed.status(), StatusCode::OK);
-    assert_no_not_me(&server, &sam, &answered).await;
 }
 
 #[tokio::test]

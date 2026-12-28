@@ -181,6 +181,23 @@ function firstLetter(value: string) {
   return Array.from(value)[0]?.toUpperCase();
 }
 
+/** The words of a column's pager, for any list paged the same way. */
+export function useColumnPageLabels(): PaginationLabels {
+  const t = useTranslations();
+  return {
+    previous: t("ui.knowledge.column.previous"),
+    previousPage: t("ui.knowledge.column.previousPage"),
+    next: t("ui.knowledge.column.next"),
+    nextPage: t("ui.knowledge.column.nextPage"),
+    page: (page) => t("ui.knowledge.column.page", { page }),
+    range: (range, total) =>
+      t.rich("ui.knowledge.column.range", {
+        range: () => range,
+        total: () => total,
+      }),
+  };
+}
+
 export function Column({
   id,
   name,
@@ -201,18 +218,7 @@ export function Column({
   afterRows,
 }: ColumnProps) {
   const t = useTranslations();
-  const pageLabels: PaginationLabels = {
-    previous: t("ui.knowledge.column.previous"),
-    previousPage: t("ui.knowledge.column.previousPage"),
-    next: t("ui.knowledge.column.next"),
-    nextPage: t("ui.knowledge.column.nextPage"),
-    page: (page) => t("ui.knowledge.column.page", { page }),
-    range: (range, total) =>
-      t.rich("ui.knowledge.column.range", {
-        range: () => range,
-        total: () => total,
-      }),
-  };
+  const pageLabels = useColumnPageLabels();
   const firstEntry = useRef<HTMLLIElement>(null);
   const paged = useRef(false);
   const entries = items.filter(({ kind }) => kind === "entry");

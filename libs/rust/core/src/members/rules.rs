@@ -532,6 +532,7 @@ pub async fn add_space_member(
 ) -> Result<MemberAddition, SpaceMemberError> {
     let role = role.into();
     retry_stale_plan(
+        state.settings().core.write_tries,
         || {
             state.run_write(async |write| {
                 add_space_member_in(write, caller, slug, (username, None), role)
@@ -1214,7 +1215,11 @@ pub(crate) async fn change_agent_role(
             agent_id: agent_id.to_string(),
             space_id: Some(space_id.to_string()),
             cause: "agent_role_changed".into(),
-            reason: agent_work_reason(agent_name, Some(&space.name)),
+            reason: agent_work_reason(
+                agent_name,
+                Some(&space.name),
+                write.state().settings().core.texts.reason,
+            ),
             actor_id: Some(caller.person_id.clone()),
             now,
             membership: AgentMembershipEffect::Keep,

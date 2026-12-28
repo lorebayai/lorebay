@@ -58,17 +58,17 @@
 }
 
 .rows {
-  --row-columns: var(--space-control-lg) minmax(0, 1fr) minmax(0, 6.75rem)
-    minmax(0, 108px) var(--space-icon-md);
+  --row-face-width: var(--space-control-lg);
   --row-column-gap: var(--space-sm);
-  --loading-row-columns: var(--row-columns);
 }
 
 :is(.row, .loadingRow) {
   display: grid;
-  grid-template-columns: var(--row-columns);
+  grid-template-columns: var(--row-face-width) minmax(0, 1fr) var(
+      --space-icon-md
+    );
   align-items: center;
-  gap: var(--space-xs) var(--row-column-gap);
+  gap: var(--space-3xs) var(--row-column-gap);
   min-block-size: 68px;
   padding: var(--space-sm);
 }
@@ -111,8 +111,10 @@ a.row:active:not([aria-current]) {
   background: var(--color-surface-hover);
 }
 
-.rowFace {
+.rowFace,
+.loadingFace {
   display: grid;
+  grid-area: 1 / 1 / span 2;
   justify-items: start;
 }
 
@@ -122,6 +124,19 @@ a.row:active:not([aria-current]) {
   gap: var(--space-3xs);
   min-inline-size: 0;
   overflow-wrap: anywhere;
+}
+
+.rowMeta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  grid-area: 2 / 2;
+  gap: var(--space-3xs) var(--space-xs);
+  min-inline-size: 0;
+}
+
+.rowMeta > * {
+  min-inline-size: 0;
 }
 
 .rowWords > span,
@@ -134,6 +149,8 @@ a.row:active:not([aria-current]) {
 }
 
 .rowChevron {
+  grid-area: 1 / 3 / span 2;
+  justify-self: end;
   color: var(--color-on-surface-muted);
 }
 
@@ -175,7 +192,8 @@ a.row:active:not([aria-current]) {
   inline-size: min(100%, 12rem);
 }
 
-.loadingRole {
+.loadingRole,
+.loadingAgents {
   inline-size: min(100%, 5rem);
 }
 
@@ -363,38 +381,20 @@ a.row:active:not([aria-current]) {
 }
 
 .rows[data-phone] {
-  --row-columns: var(--space-control-md) minmax(0, 1fr) fit-content(32%)
-    var(--space-icon-md);
+  --row-face-width: var(--space-control-md);
   --row-column-gap: var(--space-2xs);
-  --loading-row-columns: var(--space-control-md) minmax(0, 1fr) min(32%, 5rem)
-    var(--space-icon-md);
-}
-
-.loadingRow {
-  grid-template-columns: var(--loading-row-columns);
-}
-
-.rows[data-phone] .roleMark {
-  text-align: end;
 }
 
 /* A narrow list takes the phone row even where the host reports no phone. */
 @container member-rows (width < 30rem) {
   .rows {
-    --row-columns: var(--space-control-md) minmax(0, 1fr) fit-content(32%)
-      var(--space-icon-md);
+    --row-face-width: var(--space-control-md);
     --row-column-gap: var(--space-2xs);
-    --loading-row-columns: var(--space-control-md) minmax(0, 1fr) min(32%, 5rem)
-      var(--space-icon-md);
   }
 
-  .rowFigure,
-  .loadingRow > :nth-child(4) {
+  .agentTiles,
+  .loadingAgents {
     display: none;
-  }
-
-  .roleMark {
-    text-align: end;
   }
 }
 

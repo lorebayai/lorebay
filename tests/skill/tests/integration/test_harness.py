@@ -15,6 +15,7 @@ import time
 import types
 import unittest
 from unittest import mock
+import urllib.parse
 
 TESTS_SKILL_DIR = Path(__file__).resolve().parents[2]
 REPO_ROOT = TESTS_SKILL_DIR.parent.parent
@@ -323,6 +324,30 @@ class TwoOrganizationsTest(unittest.TestCase):
             (Path(tmp) / ".claude.json").write_text(json.dumps({"mcpServers": servers}), encoding="utf-8")
             home = {"harness": "claude", "environment": {"HOME": tmp, "CLAUDE_CONFIG_DIR": tmp}}
             self.assertEqual(_run._configured_mcp_url(home, f"http://127.0.0.1:1{ACME_MCP}"), own)
+
+
+def _run_seeded_attempt(scenario, directory, ev, home, data_dir, mcp_url, cli_fn, harness_cls):
+    class _Clients:
+        secrets, redact, close = (), staticmethod(lambda t: t), staticmethod(lambda: None)
+        cli = staticmethod(cli_fn)
+
+    def fake_admit(_c, _ca, _sp, _h, rt, _cl, _ss):
+        (data_dir / "choices.json").write_text(json.dumps({
+            "version": 1, "repositories": {},
+            "folders": {str((rt / "setup-claude").resolve()): {
+                "agent_id": "ag-1", "agent_name": "A", "tenant": "acme", "server": mcp_url}},
+        }), encoding="utf-8")
+
+    cfg = {
+        "people": {k: {"username": k} for k in ("owner", "other", "admin")},
+        "homes": {"claude": home, "codex": {"agent": "C"}, "other": {"agent": "O"}},
+        "mcp": mcp_url, "namespace": "acme",
+    }
+    with mock.patch.multiple(_run, Harness=harness_cls, admit_agents=fake_admit,
+                             server_tools=lambda _a: {"start_task"}), \
+            contextlib.redirect_stdout(io.StringIO()):
+        return _run.attempt(cfg, scenario, "claude", directory, ev, lambda *_a: types.SimpleNamespace(
+            clients=_Clients(), agents={"owner": None}, locks={}))
 
 
 class SkillHarnessIntegrationTest(unittest.TestCase):
@@ -1041,10 +1066,6 @@ print(json.dumps({{"type": "thread.started", "thread_id": {session_id!r}}}))
             self.assertTrue(res["passed"], res)
 
     def test_attempt_seeds_choices_without_space_in_agent_instructions(self):
-        class _Clients:
-            secrets, redact, close = (), staticmethod(lambda t: t), staticmethod(lambda: None)
-            cli = staticmethod(lambda *a, **_k: {"id": "s1", "slug": "sp"} if a[:2] == ("space", "create") else [])
-
         class _Harness:
             def __init__(self, home, *_a):
                 self.home, self.skill, self.digest, self.session, self.tools, self.loaded = (
@@ -1053,10 +1074,14 @@ print(json.dumps({{"type": "thread.started", "thread_id": {session_id!r}}}))
             def record(self):
                 return {"session": self.session, "loaded": self.loaded, "skill": self.skill}
 
+        def cli_fn(*args, **_kw):
+            return {"id": "s1", "slug": "sp"} if args[:2] == ("space", "create") else []
+
+        mcp_url = f"http://127.0.0.1:1{ACME_MCP}"
         for kind, scenario in (
             ("plain", {"starting_state": [], "steps": [{"turn": "go", "expect": []}]}),
             ("git", {"repos": ["repo-a"], "worktrees": ["wt-a"], "folders": ["wt-a/sub"], "starting_state": [],
-                     "steps": [{"folder_setup": {"folder": "{wt-a/sub}", "space": "sub-sp"},
+                     "steps": [{"folder_setup": {"folder": "{wt-a/sub}", "space": "sub-sp", "space_id": "sub-id"},
                                 "workdir": "{wt-a/sub}", "turn": "go", "expect": []}]}),
         ):
             with self.subTest(kind=kind), tempfile.TemporaryDirectory() as tmp:
@@ -1064,41 +1089,36 @@ print(json.dumps({{"type": "thread.started", "thread_id": {session_id!r}}}))
                 data_dir, cfg_dir, ev = root / "data", root / "cfg", root / "ev"
                 for d in (data_dir, cfg_dir, ev):
                     d.mkdir()
-                choices_file, seen = data_dir / "choices.json", {}
-
-                def fake_admit(_c, _ca, _sp, _h, runtime, _cl, _ss):
-                    seen["proj"] = runtime / "project"
-                    choices_file.write_text(json.dumps({
-                        "version": 1, "repositories": {},
-                        "folders": {str((runtime / "setup-claude").resolve()): {
-                            "agent_id": "ag-1", "agent_name": "A", "tenant": "acme",
-                            "server": f"http://127.0.0.1:1{ACME_MCP}"}},
-                    }), encoding="utf-8")
-
-                cfg = {
-                    "people": {k: {"username": k} for k in ("owner", "other", "admin")},
-                    "homes": {"claude": {"harness": "claude", "agent": "A", "lock": "l", "skill": "SKILL.md",
-                                         "environment": {"HOME": str(root), "CLAUDE_CONFIG_DIR": str(cfg_dir),
-                                                         "CLAUDE_PLUGIN_DATA": str(data_dir)}},
-                              "codex": {"agent": "C"}, "other": {"agent": "O"}},
-                    "mcp": f"http://127.0.0.1:1{ACME_MCP}", "namespace": "acme",
-                }
-                with mock.patch.multiple(_run, Harness=_Harness, admit_agents=fake_admit,
-                                         server_tools=lambda _a: {"start_task"}), \
-                        contextlib.redirect_stdout(io.StringIO()):
-                    _run.attempt(cfg, scenario, "claude", root, ev, lambda *_a: types.SimpleNamespace(
-                        clients=_Clients(), agents={"owner": None}, locks={}))
-                doc = json.loads(choices_file.read_text(encoding="utf-8"))
-                proj_key = str(seen["proj"].resolve())
+                home = {"harness": "claude", "agent": "A", "lock": "l", "skill": "SKILL.md",
+                        "environment": {"HOME": str(root), "CLAUDE_CONFIG_DIR": str(cfg_dir),
+                                        "CLAUDE_PLUGIN_DATA": str(data_dir)}}
+                _run_seeded_attempt(scenario, root, ev, home, data_dir, mcp_url, cli_fn, _Harness)
+                doc = json.loads((data_dir / "choices.json").read_text(encoding="utf-8"))
+                proj = root / "project"
+                proj_key = str(proj.resolve())
                 if kind == "plain":
-                    self.assertEqual((doc["folders"][proj_key]["space_slug"], doc["folders"][proj_key]["agent_id"]),
-                                     ("sp", "ag-1"))
-                    dirs = [seen["proj"]]
+                    self.assertEqual(
+                        (doc["folders"][proj_key]["space_id"], doc["folders"][proj_key]["space_slug"],
+                         doc["folders"][proj_key]["agent_id"]),
+                        ("s1", "sp", "ag-1"),
+                    )
+                    dirs = [proj]
                 else:
-                    dirs = [seen["proj"], seen["proj"].parent / "repo-a", seen["proj"].parent / "wt-a" / "sub"]
-                    self.assertEqual(doc["repositories"][proj_key]["space_slug"], "sp")
-                    self.assertEqual(doc["repositories"][str(dirs[1].resolve())]["space_slug"], "sp")
-                    self.assertEqual(doc["folders"][str(dirs[2].resolve())]["space_slug"], "sub-sp")
+                    dirs = [proj, root / "repo-a", root / "wt-a" / "sub"]
+                    self.assertEqual(
+                        (doc["repositories"][proj_key]["space_id"], doc["repositories"][proj_key]["space_slug"]),
+                        ("s1", "sp"),
+                    )
+                    self.assertEqual(
+                        (doc["repositories"][str(dirs[1].resolve())]["space_id"],
+                         doc["repositories"][str(dirs[1].resolve())]["space_slug"]),
+                        ("s1", "sp"),
+                    )
+                    self.assertEqual(
+                        (doc["folders"][str(dirs[2].resolve())]["space_id"],
+                         doc["folders"][str(dirs[2].resolve())]["space_slug"]),
+                        ("sub-id", "sub-sp"),
+                    )
                 for folder in dirs:
                     self.assertNotIn("Lorebay space:", (folder / "AGENTS.md").read_text(encoding="utf-8"))
                     self.assertEqual(os.readlink(folder / "CLAUDE.md"), "AGENTS.md")
@@ -1438,6 +1458,34 @@ def _attempt(root, scenario, selected, *, flags=()):
 
 
 class WorktreeScenarioTest(unittest.TestCase):
+    def test_loaded_scenarios_require_skill_load_except_25_to_27(self):
+        optional = {row["number"] for row in load_scenarios() if not row.get("require_skill_load", True)}
+        self.assertEqual(optional, {25, 26, 27})
+
+    def test_attempt_skips_unloaded_skill_only_when_scenario_opts_out(self):
+        for required, loaded in ((False, False), (False, True), (None, False)):
+            with self.subTest(required=required, loaded=loaded), tempfile.TemporaryDirectory() as tmp:
+                scenario = {"starting_state": [], "steps": [{"turn": "go", "expect": []}]}
+                if required is not None:
+                    scenario["require_skill_load"] = required
+                root = Path(tmp)
+                runtime, evidence = root / "runtime", root / "evidence"
+                runtime.mkdir()
+                evidence.mkdir()
+                output = io.StringIO()
+                with _deployment(root, "claude", flags=[] if loaded else ["--no-skill"]) as (config, callers), \
+                        contextlib.redirect_stdout(output):
+                    result = _run.attempt(config, scenario, "claude", runtime, evidence, callers)
+                self.assertEqual(result["passed"], loaded or required is False, result)
+                row = {"label": "loaded SKILL.md primary-0", "passed": loaded}
+                if required is False:
+                    row["required"] = False
+                self.assertIn(row, result["expectations"])
+                self.assertEqual(result["sessions"]["primary-0"]["loaded"], loaded)
+                status = "PASS" if loaded else ("SKIP" if required is False else "FAIL")
+                self.assertIn(f"{status} loaded SKILL.md primary-0", output.getvalue())
+                self.assertIn(f"loaded={loaded}", output.getvalue())
+
     def _run_scenario_15(self):
         """Return the result and, for each turn after the unreachable one, the seconds waited before it."""
         scenario = next(row for row in load_scenarios() if row["number"] == 15)
@@ -1569,6 +1617,94 @@ class DisconnectScenarioTest(unittest.TestCase):
                  "steps": [{"turn": "go", "expect": []}], "questions": ["q"]}
         report, _output = self._execute([self.scenario, later])
         self.assertEqual(list(report), ["20-claude", "20-codex", "19-claude", "19-codex"])
+
+
+class _MultiSpaceHandler(_DummyHandler):
+    SPACES = (
+        {"id": "sp-1", "slug": "sp-main", "name": "Main space"},
+        {"id": "sp-2", "slug": "sp-sub", "name": "Sub space"},
+    )
+
+    def do_GET(self):
+        if "/session-start" not in self.path:
+            super().do_GET()
+            return
+        self.server.state["requests"].append(self.path)
+        requested = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("space", [None])[0]
+        matched = next((space for space in self.SPACES if space["id"] == requested), None)
+        payload = {"agent": {"id": "ag-1", "name": "A"}, "spaces": list(self.SPACES)}
+        if matched is not None:
+            payload["space"] = matched
+        body = json.dumps(payload).encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+class MultiSpaceChoiceSeedingTest(unittest.TestCase):
+    def test_setup_folder_override_writes_space_id_and_hook_resolves_multi_space_session(self):
+        server = ThreadingHTTPServer(("127.0.0.1", 0), _MultiSpaceHandler)
+        server.state = {"requests": [], "post_requests": []}
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        mcp_url = f"http://127.0.0.1:{server.server_address[1]}{ACME_MCP}"
+        sc15 = next(row for row in load_scenarios() if row["number"] == 15)
+        folder_setup = next(step["folder_setup"] for step in sc15["steps"] if "folder_setup" in step)
+        scenario = {
+            "worktrees": ["wt-b"], "folders": ["wt-b/sub"], "starting_state": [],
+            "steps": [
+                {"action": {"cli": ["space", "create", "Subfolder space {space}"],
+                            "save": {"sub_space": ["slug"], "sub_space_id": ["id"]}}, "expect": []},
+                {"folder_setup": folder_setup, "workdir": "{wt-b/sub}", "turn": "go", "expect": []},
+            ],
+        }
+
+        def cli_fn(*args, **_kw):
+            if args[:2] == ("space", "create"):
+                if str(args[2]).startswith("Subfolder space"):
+                    return {"id": "sp-2", "slug": "sp-sub"}
+                return {"id": "sp-1", "slug": "sp-main"}
+            return []
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            home, circuit = _setup_circuit_home(root, "claude", "A", mcp_url, root / "unused")
+            circuit.unlink()
+            env, data_dir = home["environment"], Path(home["environment"]["CLAUDE_PLUGIN_DATA"])
+            ev, runtime, contexts = root / "ev", root / "runtime", []
+            ev.mkdir()
+            runtime.mkdir()
+
+            class _Harness:
+                def __init__(self, h, project, *_a):
+                    self.home, self.project, self.skill, self.digest = h, project, h["skill"], "sha"
+                    self.session, self.tools, self.loaded = "s-0", {"start_task"}, True
+
+                def turn(self, _t):
+                    payload = json.dumps({"session_id": self.session, "cwd": str(self.project), "source": "startup"})
+                    hook = subprocess.run(
+                        [str(RUN_SH), "session-start"],
+                        input=payload, env=env, capture_output=True, text=True, timeout=10, check=True,
+                    )
+                    contexts.append(json.loads(hook.stdout)["hookSpecificOutput"]["additionalContext"])
+
+                def record(self):
+                    return {"session": self.session, "loaded": self.loaded, "skill": self.skill}
+
+            _run_seeded_attempt(scenario, runtime, ev, home, data_dir, mcp_url, cli_fn, _Harness)
+            choices = json.loads((data_dir / "choices.json").read_text(encoding="utf-8"))
+            sessions = json.loads((data_dir / "sessions.json").read_text(encoding="utf-8"))["sessions"]
+            sub_key = str((runtime / "wt-b" / "sub").resolve())
+        self.assertIn("You are A in Sub space.", contexts[0])
+        self.assertNotIn("which one this session is for", contexts[0])
+        self.assertIn("space_id: sp-2", contexts[0])
+        session_starts = [req for req in server.state["requests"] if "/session-start" in req]
+        self.assertIn("space=sp-2", session_starts[-1])
+        self.assertEqual(sessions["s-0"].get("space_id"), "sp-2")
+        self.assertEqual(choices["folders"][sub_key].get("space_id"), "sp-2")
 
 
 if __name__ == "__main__":

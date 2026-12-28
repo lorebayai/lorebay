@@ -20,16 +20,15 @@ use crate::entity::agent_sign_in;
 use crate::repository::agent_sign_in::AgentSignInRepository;
 use crate::repository::agent_sign_in_agent::AgentSignInAgentRepository;
 
-const BATCH: u64 = 100;
-
 pub(super) async fn clean_agent_connections(
     database: &Database,
     library: &LibraryState,
     clock: &dyn Clock,
     timers: &AgentSignInTimers,
+    limit: u64,
 ) -> Result<u64, CredentialCleanupError> {
     let mut after = None;
-    let mut ended = remove_lapsed_runs(database, library, clock).await?;
+    let mut ended = remove_lapsed_runs(database, library, clock, limit).await?;
     loop {
         let now = unix_millis(clock.now()).map_err(anyhow::Error::from)?;
         let unused = now
@@ -40,9 +39,9 @@ pub(super) async fn clean_agent_connections(
         let rows = AgentSignInRepository::builder()
             .connection(database.connection())
             .build()
-            .lifecycle_page(unused, disconnect, after, BATCH)
+            .lifecycle_page(unused, disconnect, after, limit)
             .await?;
-        let full = rows.len() as u64 == BATCH;
+        let full = rows.len() as u64 == limit;
         after = rows.last().map(|row| row.id);
         for (owner, ids) in by_owner(rows) {
             // Every owner starts a fresh transaction before the account-to-parent lock chain.
@@ -70,6 +69,7 @@ async fn remove_lapsed_runs(
     database: &Database,
     library: &LibraryState,
     clock: &dyn Clock,
+    limit: u64,
 ) -> Result<u64, CredentialCleanupError> {
     let mut after = None;
     let mut removed = 0;
@@ -78,9 +78,9 @@ async fn remove_lapsed_runs(
         let rows = AgentSignInRepository::builder()
             .connection(database.connection())
             .build()
-            .lapsed_code_page(now, after, BATCH)
+            .lapsed_code_page(now, after, limit)
             .await?;
-        let full = rows.len() as u64 == BATCH;
+        let full = rows.len() as u64 == limit;
         after = rows.last().map(|row| row.id);
         for (owner, ids) in by_owner(rows) {
             removed += remove_lapsed_owner(database, library, clock, (owner, &ids)).await?;

@@ -61,7 +61,7 @@ impl RuleTeam {
     }
 }
 
-fn link_token(short_link: &Value) -> &str {
+pub(crate) fn link_token(short_link: &Value) -> &str {
     short_link.as_str().unwrap().rsplit_once('/').unwrap().1
 }
 
@@ -179,7 +179,7 @@ async fn propose_two_rules(team: &RuleTeam) -> Value {
     requests.remove(0)
 }
 
-async fn web_post_with(
+pub(crate) async fn web_post_with(
     server: &Server,
     web: &Value,
     path: &str,
@@ -464,7 +464,7 @@ async fn sign_in_from_request_link_replaces_the_password_once() {
     team.server.stop().await;
 }
 
-async fn create_session_with_link(server: &Server, token: Option<&str>) -> Value {
+pub(crate) async fn create_session_with_link(server: &Server, token: Option<&str>) -> Value {
     let mut payload = password_session(TEST_USERNAME, TEST_PASSWORD);
     if let Some(token) = token {
         payload["request_link"] = json!(token);

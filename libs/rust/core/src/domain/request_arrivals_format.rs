@@ -212,7 +212,12 @@ pub(super) fn format_taken_back(
         let label = label.as_deref().unwrap_or("The request");
         let noun = decision_noun(&request.kind, Some(&relay.operation)).english();
         let actor = person_name(lookups.names, row.actor_person_id);
-        format!("{label}'s {noun} was taken back by {actor} (Not me).")
+        match address.as_deref() {
+            Some(address) => format!(
+                "{label}'s {noun} was taken back by {actor} (Not me) · open in Lorebay: {address}"
+            ),
+            None => format!("{label}'s {noun} was taken back by {actor} (Not me)."),
+        }
     };
     Some(
         ArrivalItem::builder()
@@ -688,8 +693,11 @@ fn format_goal_notice(
                 changed_words(&goal_key, task_key.as_deref(), &actor, version)
             }
             "goal_not_yet" => {
-                let request = lookups.requests.get(&row.request_id?)?;
-                not_yet_words(&goal_key, request.resolution_text.as_deref()?, &actor)
+                let reason = match row.request_id {
+                    Some(id) => lookups.requests.get(&id)?.resolution_text.as_deref()?,
+                    None => row.not_yet_reason.as_deref()?,
+                };
+                not_yet_words(&goal_key, reason, &actor)
             }
             _ => dropped_words(goal, &goal_key, task_key.as_deref(), &actor),
         }

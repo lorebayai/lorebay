@@ -17,6 +17,7 @@ export function LanguageForm({
   pending,
   offline,
   refusal,
+  header = false,
   children,
 }: {
   options: readonly LanguageOption[];
@@ -25,20 +26,26 @@ export function LanguageForm({
   pending?: boolean;
   offline?: boolean;
   refusal?: string;
+  header?: boolean;
   children?: ReactNode;
 }) {
   const t = useTranslations();
   const id = useId();
+  if (header && options.length < 2) return null;
+
   const label = t("web.account.appearance.language");
   return (
     <form action={action} noValidate className={styles.language}>
-      <h2>
-        <label htmlFor={id}>{label}</label>
-      </h2>
+      {!header && (
+        <h2>
+          <label htmlFor={id}>{label}</label>
+        </h2>
+      )}
       {children}
       <div className={styles.languageControls}>
         <NativeSelect
           id={id}
+          aria-label={header ? label : undefined}
           key={selected}
           name="language"
           disabled={offline}

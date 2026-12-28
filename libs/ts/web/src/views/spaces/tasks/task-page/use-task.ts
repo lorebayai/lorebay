@@ -39,6 +39,7 @@ import type { Ask, RequestPager, Scene, TaskActor, Tested } from "./model";
 import type { TaskRecord } from "./task-record";
 import type { OfferControls } from "./offer-dialog";
 import type { WaitingAction } from "@lorebay/ui/waiting-card";
+import type { WriteOutcome } from "@lorebay/ui/outcome-line";
 import type { ReasonFieldValue } from "@lorebay/ui/reason-field";
 import type { SceneNavigation } from "../../../../shell/route-navigation";
 import { isReleased } from "../../../../capabilities";
@@ -339,6 +340,10 @@ export interface TaskPageViewProps extends SceneNavigation {
   filing?: TaskFiling;
   sponsorQuestions?: readonly SponsorQuestion[];
   answerRecord?: AnswerRecord | null;
+  /** Why the answer or its Undo is cut off; "unknown" holds the options back. */
+  answerNote?: WriteOutcome;
+  /** Requests where a reply was lost: their written words may be recorded. */
+  lostReplies?: ReadonlySet<string>;
   undoable?: boolean;
   /** Open Question IDs that can still be answered from this task page. */
   openRequestIds?: readonly string[];
@@ -941,7 +946,9 @@ export function useTask(
     ([id, draft]) =>
       draft.text.trim() &&
       (draft.kind === "answer" || draft.wasReadOnly) &&
-      !(draft.kind === "answer" ? openAnswerIds.includes(id) : ask?.id === id)
+      !(draft.kind === "answer"
+        ? openAnswerIds.includes(id) || props.lostReplies?.has(id)
+        : ask?.id === id)
         ? [{ id, ...draft }]
         : [],
   );
@@ -1279,10 +1286,11 @@ export function useTask(
           setMode("ask");
           return;
         }
-        if (
-          answer.conflict === "already_decided" ||
-          answer.conflict === "version_changed"
-        ) {
+        if (answer.conflict === "already_decided") {
+          closeReview();
+          return;
+        }
+        if (answer.conflict === "version_changed") {
           setMode("ask");
           setReviewConflict(answer.error);
           setDecisionErrorState({
@@ -1484,6 +1492,7 @@ export function useTask(
     ask,
     decisionAsk,
     answerRecord,
+    answerNote: props.answerNote,
     stepUp: stepUp && !!approvalStepUp && focusKey === focusIdentity,
     approvalStepUp,
     canAcceptFocusedPayment,

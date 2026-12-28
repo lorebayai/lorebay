@@ -3,6 +3,7 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::time::Duration;
 
+use lorebay_audit::AuditExportBatch;
 use lorebay_auth::{AgentSignInTimers, normalized_address};
 use lorebay_config::{
     Checked, Checks, Group, Loaded, SectionSources, SectionsError, comma_list, load_sections,
@@ -74,6 +75,7 @@ pub struct ServerConfig {
     pub sign_in: lorebay_auth::SignInConfig,
     pub bot_check: lorebay_auth::BotCheckConfig,
     pub core: lorebay_core::Config,
+    pub texts: lorebay_core::TextsConfig,
     /// How much the server takes on at once, and how long it gives each thing.
     pub capacity: Capacity,
     pub http: lorebay_http::Config,
@@ -233,6 +235,7 @@ impl ServerConfig {
         let mut limits = http.limits;
         limits.write_replay = history.write_replay;
         Built {
+            audit_export: self.check_audit_export(group),
             agent_timers,
             core,
             database,
@@ -300,6 +303,7 @@ impl ServerConfig {
         http: &HttpSettings,
     ) -> (lorebay_core::Settings, Checked<Duration>) {
         let mut core = self.core.check(&mut group.group("core"));
+        core.texts = self.texts.check(&mut group.group("texts"));
         core.tasks = self.tasks.check(&mut group.group("tasks"));
         core.requests = self.requests.check(&mut group.group("requests"));
         core.write_time = write_time;
@@ -310,6 +314,13 @@ impl ServerConfig {
             .core()
             .check(&mut group.group("capacity"), &mut core);
         (core, event_poll)
+    }
+
+    fn check_audit_export(&self, group: &mut Group<'_>) -> AuditExportBatch {
+        AuditExportBatch::check(
+            self.capacity.advanced.batches.audit_export,
+            &mut group.group("capacity").group("advanced").group("batches"),
+        )
     }
 
     /// Auth's section, with the capacity numbers other sections give it.
@@ -513,6 +524,7 @@ impl ServerConfig {
 /// What each crate built from its settings in one check.
 #[derive(Debug)]
 pub(crate) struct Built {
+    audit_export: AuditExportBatch,
     agent_timers: AgentSignInTimers,
     core: lorebay_core::Settings,
     database: Option<DatabaseOptions>,
@@ -531,6 +543,7 @@ pub(crate) struct Built {
 
 impl Built {
     pub(crate) fn insert_into(self, parts: &mut Parts) {
+        parts.insert(self.audit_export);
         parts.insert(self.agent_timers);
         parts.insert(self.core);
         // Unset only when the check refused `database_url`, which ends startup.
@@ -601,4 +614,33 @@ fn release_overrides<'de, D: Deserializer<'de>>(
             .map(|(name, on)| (name, on.0))
             .collect()
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn text_defaults_match_explicit_configuration() {
+        let empty: ServerConfig =
+            serde_json::from_value(serde_json::json!({"database_url":"sqlite://lorebay.db?mode=rwc", "identity":{"hash_key":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}})).unwrap();
+        let explicit: ServerConfig = serde_json::from_value(serde_json::json!({
+            "database_url":"sqlite://lorebay.db?mode=rwc",
+            "identity":{"hash_key":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"},
+            "texts":{"title":200,"note":20000,"advanced":{"reason":2000,"brief":4000,"passage":300,"unit":32}}
+        })).unwrap();
+        let mut checks = Checks::new(Vec::new());
+        let catalogs = catalogs(None);
+        let a = empty.check_parts(&mut checks.root(), &catalogs).core.texts;
+        let b = explicit
+            .check_parts(&mut checks.root(), &catalogs)
+            .core
+            .texts;
+        checks.finish().unwrap();
+        assert_eq!(format!("{a:?}"), format!("{b:?}"));
+        assert_eq!(
+            format!("{a:?}"),
+            format!("{:?}", lorebay_core::TextSettings::default())
+        );
+    }
 }

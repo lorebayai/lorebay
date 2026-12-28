@@ -2,6 +2,7 @@
 
 import { AnswerOptions } from "@lorebay/ui/answer-options";
 import { Button } from "@lorebay/ui/button";
+import { isTextRead, TextEnd } from "@lorebay/ui/read-first";
 import { CapabilityLine } from "@lorebay/ui/capability-line";
 import { DiffView } from "@lorebay/ui/diff-view";
 import type { KindActor } from "@lorebay/ui/kind-mark";
@@ -41,7 +42,10 @@ import {
   type RefObject,
 } from "react";
 import { useTranslations } from "#translator";
-import { ChangeToDecide } from "../../knowledge/review/change-to-decide";
+import {
+  actInText,
+  ChangeToDecide,
+} from "../../knowledge/review/change-to-decide";
 import { OwnAgentApprovalView } from "../own-agent-approval/own-agent-approval-view";
 import { ChangeActions, KnowledgeReview } from "./knowledge-review";
 import { emptyReason } from "./decision-reason";
@@ -67,6 +71,7 @@ import {
   type KnowledgeDeclineDrafts,
   type KnowledgeReviewActions,
 } from "./review-evidence";
+import { knowledgeChangeReadKey, requestReadKey } from "../read-first-keys";
 import { usePressHold } from "../use-press-hold";
 import css from "./request-detail.module.css";
 
@@ -103,6 +108,7 @@ export function RequestDetail({
   written,
   onWrite,
   answerSent,
+  answerMayHaveArrived,
   sending,
   notice,
   management,
@@ -150,6 +156,8 @@ export function RequestDetail({
   onWrite?: (text: string) => void;
   /** Whether a send from this component was accepted. */
   answerSent?: boolean;
+  /** Its reply was lost, so the written words can't be called unsent. */
+  answerMayHaveArrived?: boolean;
   /** Whether a send for this request is currently in flight. */
   sending?: boolean;
   notice?: Receipt;
@@ -241,6 +249,7 @@ export function RequestDetail({
   const keptAnswer = Boolean(
     draft.trim() &&
     !answerSent &&
+    !answerMayHaveArrived &&
     !sending &&
     !stepUp &&
     request.kind === "Question" &&
@@ -249,6 +258,7 @@ export function RequestDetail({
     (writesClosed || !waiting || !isDecisionAllowed("Answered")),
   );
   const approval = request.kind === "Approval" && !stepUp;
+  const recovered = recovery && <div className={css.recovery}>{recovery}</div>;
   const keptDecline = Boolean(
     writesClosed && approval && declineDraft.text && !recovery,
   );
@@ -274,6 +284,15 @@ export function RequestDetail({
   const blocked =
     waiting && !actionOverride && confirmBlocked(request, navigation, base);
   const changes = request.changes;
+  const readKey = requestReadKey(request);
+  const changeKeys = changes
+    ? Object.fromEntries(
+        changes.map((change) => [
+          change.id,
+          knowledgeChangeReadKey(request.recordId ?? request.id, change),
+        ]),
+      )
+    : undefined;
   const evidence = useRef<HTMLDivElement>(null);
   const resolved = currentReceipt ? (
     <OutcomeLine
@@ -336,7 +355,7 @@ export function RequestDetail({
         back={back}
         afterActions={
           <>
-            {recovery}
+            {recovered}
             {afterActions}
             {!resolved && chatHint && (
               <div className={css.chat}>
@@ -362,9 +381,10 @@ export function RequestDetail({
       />
     );
   function nextChange() {
-    const next = changes?.find(
-      ({ id }) => !settled[id] && !viewed.includes(id),
-    );
+    const next =
+      changes?.find(
+        ({ id }) => !settled[id] && !isTextRead(changeKeys?.[id]),
+      ) ?? changes?.find(({ id }) => !settled[id] && !viewed.includes(id));
     if (!next) return;
     setOpenChange(next.id);
     requestAnimationFrame(() => {
@@ -464,6 +484,8 @@ export function RequestDetail({
         changes={changes}
         viewed={viewed}
         settled={settled}
+        textKeys={changeKeys}
+        openKey={changeKeys?.[openChange]}
         nextChange={nextChange}
         onReviewReady={focusChange}
         approveRemaining={
@@ -483,6 +505,7 @@ export function RequestDetail({
         <div inert={actionsSuspended && !keptDecline}>
           <DecisionActions
             request={request}
+            textKey={readKey}
             phone={phone}
             initialForm={initialDecisionForm}
             decide={actionsSuspended ? () => undefined : onDecision}
@@ -554,7 +577,7 @@ export function RequestDetail({
       footer={
         recovery ? (
           <>
-            {recovery}
+            {recovered}
             {footer}
           </>
         ) : (
@@ -665,6 +688,7 @@ export function RequestDetail({
               <RemovedKnowledgeEvidence
                 request={request}
                 navigation={navigation}
+                spaceName={space?.label}
                 showHeading
               />
             )}
@@ -673,6 +697,7 @@ export function RequestDetail({
         <SelectedReview
           request={request}
           navigation={navigation}
+          spaceName={space?.label}
           phone={phone}
           knowledge={waiting && !actionOverride ? knowledgeReview : undefined}
           knowledgeSuspended={actionsSuspended}
@@ -684,6 +709,7 @@ export function RequestDetail({
         <RemovedKnowledgeEvidence
           request={request}
           navigation={navigation}
+          spaceName={space?.label}
           why={why}
           showHeading={!request.target.objectKey}
         />
@@ -704,6 +730,7 @@ export function RequestDetail({
                 onView([id]);
               }}
               settled={settled}
+              textKeys={changeKeys}
               approve={changesDecisions?.approve ?? (() => undefined)}
               decline={changesDecisions?.decline ?? (() => undefined)}
               declining={declining}
@@ -824,6 +851,21 @@ export function RequestDetail({
       {waiting && request.alreadyHolds && (
         <Notice>{isolateValues(request.alreadyHolds)}</Notice>
       )}
+      {!changes &&
+        waiting &&
+        canAct &&
+        !stepUp &&
+        request.kind !== "Question" &&
+        !request.reviewError &&
+        (request.kind !== "Review" || Boolean(request.review)) &&
+        hasDecisionActions({
+          t,
+          request,
+          navigation,
+          isDecisionAllowed,
+          presentation: proposal ? "proposal" : undefined,
+          base,
+        }) && <TextEnd textKey={readKey} />}
       {!footer && !declining && chat}
     </RequestPane>
   );
@@ -832,11 +874,13 @@ export function RequestDetail({
 function RemovedKnowledgeEvidence({
   request,
   navigation,
+  spaceName,
   why,
   showHeading = false,
 }: {
   request: Request;
   navigation: RouteNavigation;
+  spaceName?: string;
   why?: ReactNode;
   showHeading?: boolean;
 }) {
@@ -867,6 +911,9 @@ function RemovedKnowledgeEvidence({
         return (
           <ChangeToDecide
             key={item.id}
+            kindLine={
+              spaceName ? actInText(t, "removal", spaceName) : undefined
+            }
             sheet={{
               heading: heading || undefined,
               why: index === removed.length - 1 ? why : undefined,

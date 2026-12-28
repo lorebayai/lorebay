@@ -105,6 +105,11 @@
   align-items: baseline;
 }
 
+.page[data-empty] .title {
+  justify-content: center;
+  text-align: center;
+}
+
 .groupHeader {
   justify-content: space-between;
   align-items: center;

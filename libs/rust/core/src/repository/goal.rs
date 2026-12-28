@@ -34,7 +34,7 @@ pub(crate) struct GoalPageQuery<'a> {
     pub pursuers: Option<&'a [Uuid]>,
     pub health: Option<&'a str>,
     pub standing: bool,
-    /// Only goals whose Achievement request is open.
+    /// Only goals waiting for their owner's confirmation.
     pub waiting: bool,
     pub deadline: bool,
     pub after: Option<(String, i64, Uuid)>,
@@ -346,7 +346,7 @@ impl<C: ConnectionTrait> GoalRepository<'_, C> {
             query = query.filter(Column::Kind.eq("standing"));
         }
         if input.waiting {
-            query = query.filter(Expr::exists(open_achievement()));
+            query = query.filter(waiting_confirmation());
         }
         if let Some((value, after_number, after_id)) = input.after {
             let value = if input.deadline {
@@ -385,6 +385,10 @@ impl<C: ConnectionTrait> GoalRepository<'_, C> {
 }
 
 /// The open Achievement request of the goal in the outer query.
+fn waiting_confirmation() -> Expr {
+    Expr::exists(open_achievement()).or(Column::ConfirmationState.eq("waiting"))
+}
+
 fn open_achievement() -> SelectStatement {
     Query::select()
         .expr(Expr::val(1))

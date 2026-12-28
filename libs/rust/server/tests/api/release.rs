@@ -308,6 +308,7 @@ pub(super) const CORE_SURFACES: &[&str] = &[
     "focused_view",
     "home",
     "inbox",
+    "knowledge_search",
     "live",
     "live_view",
     "mcp",
@@ -364,7 +365,6 @@ const ABSENT_SURFACES: &[&str] = &[
     "goal_page",
     "goals_timeline",
     "host_surface",
-    "knowledge_search",
     "knowledge_view",
     "layout_versions",
     "lenses",
@@ -558,14 +558,18 @@ async fn returned_failed_off_refuses_the_matched_route_on_both_listeners() {
         .release
         .insert("returned_failed".into(), false);
     let (serving, (public, internal, _)) = serve(Server::builder(fixture.config.clone())).await;
-    let path = "/v1/namespaces/team/figures/returned-failed?limit=invalid";
-    for (address, path) in [
-        (public.unwrap(), format!("/api{path}")),
-        (internal, path.to_owned()),
+    for path in [
+        "/v1/namespaces/team/figures/returned-failed?limit=invalid",
+        "/v1/namespaces/team/spaces/operations/tasks/outcomes?limit=invalid",
     ] {
-        let response = mounted_request(address, ("POST", &path, None, "", "")).await;
-        assert!(response.starts_with("HTTP/1.1 501"), "{response}");
-        assert_preview_problem(&response, "returned_failed", Some(7));
+        for (address, path) in [
+            (public.unwrap(), format!("/api{path}")),
+            (internal, path.to_owned()),
+        ] {
+            let response = mounted_request(address, ("POST", &path, None, "", "")).await;
+            assert!(response.starts_with("HTTP/1.1 501"), "{response}");
+            assert_preview_problem(&response, "returned_failed", Some(7));
+        }
     }
     serving.abort();
     let _ = serving.await;

@@ -480,6 +480,11 @@
   text-align: end;
 }
 
+.facts[data-variant="sheet"] .fact[data-figure] dd {
+  flex-wrap: wrap;
+  align-items: center;
+}
+
 .facts[data-variant="sheet"] .value {
   justify-content: flex-end;
 }

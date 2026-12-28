@@ -35,7 +35,6 @@ use uuid::Uuid;
 
 use crate::AGENT_WRITE_WINDOW;
 use crate::FactName;
-use crate::STALE_PLAN_RERUNS;
 use crate::TenantSlug;
 use crate::caller_policy::{space_of_target, target_space_row, visible_target_space};
 use crate::domain::agent_departure_notice::read_departure_notice;
@@ -532,6 +531,7 @@ pub const INBOX_SURFACE: Surface = Surface("inbox");
 pub const SHORT_LINKS_SURFACE: Surface = Surface("short_links");
 pub const STEP_UP_SURFACE: Surface = Surface("step_up");
 pub const COMMENTS_SURFACE: Surface = Surface("comments");
+pub const KNOWLEDGE_SEARCH_SURFACE: Surface = Surface("knowledge_search");
 pub const PINS_SURFACE: Surface = Surface("pins");
 pub const SEARCH_BY_KEY_SURFACE: Surface = Surface("search_by_key");
 pub const SEARCH_BY_NAME_SURFACE: Surface = Surface("search_by_name");
@@ -576,6 +576,9 @@ impl Default for DecisionPages {
 pub struct LibrarySettings {
     #[builder(default = Vec::new())]
     pub preview_kinds: Vec<PreviewKind>,
+    /// Whether the Host's notifier offers Transactional email for relay copies.
+    #[builder(default = false)]
+    pub relay_copy_email: bool,
     /// The origin the renderer sidecar reads files from.
     #[builder(default = None)]
     pub render_source_url: Option<Url>,
@@ -1102,7 +1105,7 @@ impl LibraryState {
         &self,
         write: impl AsyncFnOnce(&mut Write<'_>) -> Result<T, E> + Clone,
     ) -> Result<T, E> {
-        for _ in 0..STALE_PLAN_RERUNS {
+        for _ in 0..self.settings().core.write_tries {
             let attempt = write.clone();
             let mut stale = false;
             let result = self
@@ -3536,6 +3539,7 @@ pub enum WriteOperation {
     RemovePerson,
     RemovePin,
     ReopenGoal,
+    RestoreFile,
     RestoreHomeLayout,
     RestoreSpace,
     RestoreSpaceLayout,

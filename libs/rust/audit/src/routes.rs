@@ -7,7 +7,7 @@ use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue, Method};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodFilter, on};
-use axum::{Json, Router};
+use axum::{Extension, Json, Router};
 use chrono::{DateTime, SecondsFormat, Utc};
 use lorebay_auth::{AuthProblem, AuthState, VerifiedCaller};
 use lorebay_core::{
@@ -35,20 +35,22 @@ use crate::present::{
     AuditTarget, HiddenAuditEvents, add_agent_marks, hydrate_audit_items,
 };
 use crate::{
-    AuditCursor, AuditQuery, AuditUpperBound, count_hidden_audit_entries, list_audit_entries,
-    messages,
+    AuditCursor, AuditExportBatch, AuditQuery, AuditUpperBound, count_hidden_audit_entries,
+    list_audit_entries, messages,
 };
 
 /// Audit log HTTP routes relative to `/v1`.
-pub fn routes<S>() -> Router<S>
+pub fn routes<S>(batch: AuditExportBatch) -> Router<S>
 where
     AuthState: FromRef<S>,
     S: Clone + Send + Sync + 'static,
 {
-    Router::new().route(
-        "/namespaces/{namespace}/audit-events",
-        on(MethodFilter::GET, list_audit_events),
-    )
+    Router::new()
+        .route(
+            "/namespaces/{namespace}/audit-events",
+            on(MethodFilter::GET, list_audit_events),
+        )
+        .layer(Extension(batch))
 }
 
 /// Returns the audit-log OpenAPI document with bearer auth configured.
@@ -176,6 +178,7 @@ enum AuditRepresentation {
 async fn list_audit_events(
     State(auth): State<AuthState>,
     caller: VerifiedCaller,
+    Extension(batch): Extension<AuditExportBatch>,
     path: Result<Path<String>, PathRejection>,
     mut parts: Parts,
 ) -> Result<Response, Response> {
@@ -205,7 +208,7 @@ async fn list_audit_events(
             from: filters.from,
             to: filters.to,
         };
-        return csv_export_response(&auth, &caller, &namespace, filter)
+        return csv_export_response(&auth, &caller, &namespace, filter, batch)
             .await
             .map_err(IntoResponse::into_response);
     }

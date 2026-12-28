@@ -3,6 +3,16 @@
   container-type: inline-size;
 }
 
+.root {
+  border-radius: 0;
+  padding: 0;
+  background: transparent;
+}
+
+.header {
+  padding-inline: 0;
+}
+
 .header > :last-child {
   flex: 0 1 auto;
   min-width: 0;
@@ -132,9 +142,8 @@
   display: flex;
   align-items: flex-start;
   gap: var(--space-xs);
-  border-radius: var(--radius-md);
-  padding: var(--space-xs) 10px;
-  background: var(--color-surface-sunken);
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+  padding: var(--space-xs) 0 0;
   color: var(--color-on-surface);
   font: var(--link-card-notice-typography);
 }
@@ -154,7 +163,7 @@
 .avatar + .avatar {
   position: relative;
   margin-inline-start: -5px;
-  box-shadow: 0 0 0 var(--space-3xs) var(--color-surface-sunken);
+  box-shadow: 0 0 0 var(--space-3xs) var(--color-surface-raised);
 }
 
 .location {
@@ -166,18 +175,16 @@
 
 .actions {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
+  flex-direction: row;
+  flex-wrap: nowrap;
+  align-items: stretch;
   gap: var(--space-xs);
 }
 
-.actions:not(:has(.report)) {
-  justify-content: flex-end;
-}
-
-.report {
-  margin-inline-start: -10px;
+.actions > :is(button, a) {
+  flex: 1 1 0;
+  min-inline-size: 0;
+  --button-label-wrap: anywhere;
 }
 
 .openLabel {
@@ -274,20 +281,19 @@
   }
 }
 
-@container (max-width: 380px) {
-  .root[data-presentation="auto"] > .card {
+@container (width < 30rem) {
+  .root > .card {
     padding: var(--space-md);
   }
 
-  .root[data-presentation="auto"] .actions {
-    --link-card-open-first: 1;
-
+  .actions:not([data-measuring]) {
     flex-direction: column;
-    align-items: stretch;
   }
 
-  .root[data-presentation="auto"] .actions > .open,
-  .root[data-presentation="auto"] .actions > .report {
+  .actions > :is(button, a) {
+    flex: none;
+    inline-size: 100%;
+    min-block-size: var(--space-target-touch);
     --button-height: var(--space-target-touch);
     --button-typography: var(--type-label-button-touch);
 

@@ -568,7 +568,13 @@ pub async fn admit_named_agent(
 pub(super) fn check_agent_name(name: &str) -> Result<(), SpaceInputError> {
     if name.chars().count() > AGENT_NAME_MAX_CHARS {
         let field = "agent_name";
-        return Err(SpaceInputError::TooManyChars(field, AGENT_NAME_MAX_CHARS));
+        return Err(SpaceInputError::TooManyChars(
+            field,
+            crate::OverLimit {
+                actual: name.chars().count(),
+                limit: AGENT_NAME_MAX_CHARS,
+            },
+        ));
     }
     Ok(())
 }
@@ -1978,7 +1984,12 @@ async fn open_host_request(
         title: identity.name.clone(),
     })
     .map_err(anyhow::Error::from)?;
-    let link_token = reserve_link_token(write.transaction(), LinkKind::Request).await?;
+    let link_token = reserve_link_token(
+        write.transaction(),
+        LinkKind::Request,
+        write.state().settings().core.short_link_tries,
+    )
+    .await?;
     let r = build_host_request_model(
         caller,
         identity,
@@ -2176,7 +2187,12 @@ async fn open_join_request(
     let time = stored_time(now)?;
     let tenant_id = require_stored_id(&caller.tenant_id)?;
     let requester_id = require_stored_id(caller.person_id())?;
-    let link_token = reserve_link_token(transaction, LinkKind::Request).await?;
+    let link_token = reserve_link_token(
+        transaction,
+        LinkKind::Request,
+        write.state().settings().core.short_link_tries,
+    )
+    .await?;
     let row = join_request_model(
         (id, tenant_id, requester_id, lead_waiter),
         membership,

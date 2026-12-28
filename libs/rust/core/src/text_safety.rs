@@ -629,6 +629,10 @@ fn merged_secret_ranges(text: &str) -> Vec<(Range<usize>, usize)> {
     ranges
 }
 
+pub(crate) fn strip_hidden_text(text: &mut String) {
+    strip_hidden_chars(text, &mut RemovalCounts::default());
+}
+
 fn strip_hidden_chars(text: &mut String, counts: &mut RemovalCounts) {
     strip_hidden_chars_with(text, None, |_, kind| match kind {
         HiddenTextKind::BidiControl => counts.bidi += 1,
@@ -1256,6 +1260,24 @@ mod tests {
                 "Hidden text removed from record: 2 bidirectional controls, 2 zero-width characters, 2 HTML comments.",
             ],
         ),
+        (
+            &["Ship<!-->\u{FE00}<!-->\u{FE01}<!-->\u{FE02}"],
+            "Ship",
+            &["Hidden text removed from record: 3 zero-width characters, 3 HTML comments."],
+        ),
+        (
+            &["<!<!-->\u{FE00}-- text -->"],
+            "",
+            &["Hidden text removed from record: 1 zero-width character, 2 HTML comments."],
+        ),
+        (
+            &["sk-proj-123456<!-->\u{FE00}7890abcdefghijkl"],
+            PLACEHOLDER,
+            &[
+                "1 secret removed from record; rotate it.",
+                "Hidden text removed from record: 1 zero-width character, 1 HTML comment.",
+            ],
+        ),
     ];
 
     #[test]
@@ -1422,5 +1444,8 @@ mod tests {
             assert_eq!(err, expected_err);
             assert_eq!(err.message().english(), expected_msg);
         }
+        let cleaned =
+            sanitize_personal_context("Ship<!-->\u{FE00}<!-->\u{FE01}<!-->\u{FE02}").unwrap();
+        assert_eq!(cleaned.text, "Ship");
     }
 }

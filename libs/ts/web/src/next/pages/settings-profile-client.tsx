@@ -42,6 +42,7 @@ import {
   consumeDeletedAccountOrgs,
   saveDeletedAccountOrgs,
 } from "../../shell/deleted-account-notice";
+import { useFrameSessionLeave } from "../../shell/frame-context";
 import { useAppRefresh } from "../../shell/navigation";
 import {
   clearResumesWhere,
@@ -246,6 +247,7 @@ export function SettingsProfileClient({
   const resumeParam = searchParams.get("resume");
   const downloadRefusal = downloadNotices.get(notice);
   const refresh = useAppRefresh();
+  const leaveFrameSession = useFrameSessionLeave();
   const [account, setAccount] = useState(initialAccount);
   const [prevInitial, setPrevInitial] = useState(initialAccount);
   const [emailChange, setEmailChange] = useState(initialEmailChange);
@@ -378,6 +380,8 @@ export function SettingsProfileClient({
           name,
         })),
       });
+      // Hold the frame's sign-out reload so a 401 from the revoked session can't cancel navigation to Account deleted.
+      const restoreSession = leaveFrameSession();
       void networkResult(() =>
         deleteAccountAction({
           viewerId,
@@ -387,6 +391,7 @@ export function SettingsProfileClient({
         }),
       )
         .then((result) => {
+          restoreSession();
           if (result.ok) {
             clearHeldDeletion();
             return;
@@ -448,9 +453,11 @@ export function SettingsProfileClient({
               window.location.replace(`${base}${routePath("account_deleted")}`);
               return;
             }
+            restoreSession();
             consumeDeletedAccountOrgs(viewerId);
             throw error;
           }
+          restoreSession();
           consumeDeletedAccountOrgs(viewerId);
           pendingDeleteRetry.current = {
             confirm,
@@ -465,7 +472,7 @@ export function SettingsProfileClient({
           setDeleting(false);
         });
     },
-    [clearHeldDeletion, returnPath, t, viewerId],
+    [clearHeldDeletion, leaveFrameSession, returnPath, t, viewerId],
   );
 
   useEffect(() => {

@@ -60,8 +60,9 @@ file-page-unread =
 file-scan-unfinished =
     { $why ->
         [encrypted] { $file } is encrypted, so Lorebay can't check it for secrets; store it unencrypted or record a link.
+        [not_pdf] Lorebay couldn't read { $file } as a PDF to check it for secrets; store a valid PDF or record a link.
         [not_utf8] { $file } isn't valid UTF-8, so Lorebay can't check it for secrets; store it as UTF-8 or record a link.
-       *[text_layer] Lorebay couldn't read { $file }'s text layer to check it for secrets; store it again or record a link.
+       *[text_layer] Lorebay couldn't read { $file }'s text layer to check it for secrets; record a link instead.
     }
     .title = Scan unfinished
 file-secret-found =
@@ -87,3 +88,8 @@ step-create-export = Confirm starting an export of { $target } from the Lorebay 
 step-save-export = Confirm saving the export of { $target } from the Lorebay CLI on { $device }? Code { $code }
 storage-keys-unavailable = Couldn't open this file. Try again in a moment.
     .title = Keys unavailable
+file-restored-from = restored by { $name } from v{ $version }
+file-restore-leads = Only an owner or admin of { $space } restores a version. Who can: { $names }.
+file-restore-task-not-done = { $task } isn't Done, so its files can't be restored.
+file-restore-task-file = Choose a stored file on a task.
+file-version-invalid = Choose a version of this file.

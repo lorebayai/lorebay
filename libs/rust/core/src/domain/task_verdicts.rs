@@ -842,6 +842,7 @@ fn task_relay_error(error: PersonRequestError) -> TaskError {
         PersonRequestError::Caller(error) => TaskError::Caller(error),
         PersonRequestError::Database(error) => TaskError::Database(error),
         PersonRequestError::NotFound => TaskError::NotFound,
+        PersonRequestError::NeedsClick(wait) => TaskError::NeedsClick(wait),
         PersonRequestError::RelayNotAllowed(detail) => TaskError::RelayNotAllowed(detail),
         PersonRequestError::TooManyCharacters { field, .. } => TaskError::Validation {
             field,
@@ -881,6 +882,7 @@ async fn prepare_verdict_payload(
                 &format!("{key}'s return reason"),
                 "reason",
                 &mut sanitizer,
+                write.state().settings().core.texts.reason,
             )?;
             Ok(PreparedVerdict {
                 verdict: TaskReviewState::ChangesRequested,

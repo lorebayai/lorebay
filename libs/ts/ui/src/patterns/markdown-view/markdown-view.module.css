@@ -111,24 +111,13 @@
 }
 
 .body ol {
-  counter-reset: item var(--markdown-list-offset, 0);
+  list-style: decimal;
 }
 
-.body ol > li {
-  position: relative;
-  counter-increment: item;
-}
-
-.body ol > li::before {
-  position: absolute;
-  inset-inline-start: calc(-1 * var(--space-lg));
-  inline-size: var(--markdown-view-list-number-width);
+.body ol > li::marker {
   color: var(--color-on-surface-muted);
   font: var(--type-mono-md);
   font-weight: 500;
-  line-height: var(--prose-line);
-  text-align: end;
-  content: counter(item) ".";
 }
 
 .body blockquote {
@@ -237,6 +226,7 @@
 
 .entry > span {
   min-inline-size: 0;
+  unicode-bidi: plaintext;
 }
 
 .view:is([data-variant="compact"], [data-variant="card"]) .entry {

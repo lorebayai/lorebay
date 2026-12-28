@@ -198,11 +198,11 @@ export function TaskPanel(props: PanelProps) {
               actor={view.actor(child.actor, child.harness)}
             >
               {" "}
-              · {childStatusLabel(t, child.status)}
+              · {childStatusLabel(t, child)}
             </PersonLine>
           }
         >
-          <p>{child.headline}</p>
+          <p dir="auto">{child.headline}</p>
           {child.waitingOn && (
             <span>
               {t.rich("web.outlines.panel.personAnswers", {

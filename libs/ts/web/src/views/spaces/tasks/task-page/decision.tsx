@@ -1,4 +1,5 @@
 import { useTranslations } from "#translator";
+import { resultReadKey } from "../../requests/read-first-keys";
 import { TaskResultReview, TaskReviewActions } from "./task-result-review";
 export { ReviewEvidence } from "./task-result-review";
 import { Button } from "@lorebay/ui/button";
@@ -150,6 +151,7 @@ export function Verdict({
             {view.canDecideResult && (
               <TaskReviewActions
                 key={view.resultEditorKey}
+                textKey={resultReadKey(view.spaceId, scene.id, version)}
                 editorKeys={{
                   changes: view.resultEditorKey,
                   decline: view.resultEditorKey,

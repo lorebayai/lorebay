@@ -4,7 +4,7 @@ use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use jiff::tz::TimeZone;
 use lorebay_auth::EMAIL_HAD_PREVIOUS_ADDRESS;
-use lorebay_core::{ActorKind, Event, FAN_OUT_PART, HandlerFailure};
+use lorebay_core::{ActorKind, Event, HandlerFailure};
 use lorebay_database::Database;
 use serde_json::Value;
 use uuid::Uuid;
@@ -13,7 +13,10 @@ use crate::erasure::{RowScopes, deleted_scopes};
 use crate::preferences::preferences_for_accounts;
 use crate::repository::digest_setting::DigestSettingRows;
 use crate::repository::notification_delivery::DeliveryRows;
-use crate::types::{DECISIONS_RECORDED_TYPE_KEY, WAITING_KEY, is_question, is_waiting_question};
+use crate::types::{
+    DECISIONS_ANSWERED_TYPE_KEY, DECISIONS_RECORDED_TYPE_KEY, WAITING_KEY, is_question,
+    is_waiting_question,
+};
 use crate::zone::read_time_zones;
 use crate::{
     EmailPace, EmailSettings, IdenticalAsk, NotificationPreferences, NotificationType,
@@ -38,7 +41,13 @@ pub(super) async fn prepare(
     let accounts_by_tenant = tenant_accounts(directory, &updates, events).await?;
     let profiles = profile_accounts(events, &accounts_by_tenant);
     let mut lookups = RecipientLookups::new(database, profiles.values().copied()).await?;
-    let mut by_event = prepare_updates(updates, registry, &mut lookups, &accounts_by_tenant)?;
+    let mut by_event = prepare_updates(
+        updates,
+        registry,
+        &mut lookups,
+        &accounts_by_tenant,
+        settings.emails.fan_out,
+    )?;
 
     let deleting = read_deleting(database, directory, lookups.accounts).await?;
     apply_namespaces(directory, &lookups.personal, &mut by_event, &deleting).await?;
@@ -75,10 +84,11 @@ fn prepare_updates(
     registry: &TypeRegistry,
     lookups: &mut RecipientLookups,
     accounts: &HashMap<Uuid, HashMap<Uuid, Uuid>>,
+    fan_out: usize,
 ) -> Result<HashMap<Uuid, PreparedUpdate>> {
     let mut by_event = HashMap::new();
     // Core reads continuations and parked replays on their own, with a fresh allowance.
-    let mut budget = FAN_OUT_PART;
+    let mut budget = fan_out;
     for (event, mut update) in updates {
         let recipients = event_recipients(event, registry, &update, accounts)?;
         // Core only stops the write on Part, which needs an advancing recipient cursor.
@@ -168,7 +178,15 @@ fn prepare_projection<'a>(
         .types_for(&event.kind, event.schema_version)
         .and_then(|notice| prepare_view(notice, settings, event));
     let relayed = recorded_for(event).and_then(|person| {
-        let notice = registry.get(DECISIONS_RECORDED_TYPE_KEY)?;
+        let key = if event.kind == "request.resolved"
+            && event.operation == "AnswerRequest"
+            && event.metadata.get("kind").and_then(Value::as_str) == Some("question")
+        {
+            DECISIONS_ANSWERED_TYPE_KEY
+        } else {
+            DECISIONS_RECORDED_TYPE_KEY
+        };
+        let notice = registry.get(key)?;
         Some((prepare_view(notice, settings, event)?, person))
     });
     if primary.is_none() && relayed.is_none() {
@@ -283,15 +301,14 @@ fn event_recipients(
     } else {
         Vec::new()
     };
-    if let Some((_, person)) = &update.relayed {
+    if let Some((view, person)) = &update.relayed {
         recipients.retain(|recipient| recipient.person_id != Some(*person));
         if let Some(account) = event
             .tenant_id
             .and_then(|tenant| by_tenant.get(&tenant))
             .and_then(|accounts| accounts.get(person))
         {
-            let mut relayed =
-                recipient(event, DECISIONS_RECORDED_TYPE_KEY, *account, Some(*person));
+            let mut relayed = recipient(event, &view.projection.type_key, *account, Some(*person));
             relayed.view = View::Relayed;
             recipients.push(relayed);
         }

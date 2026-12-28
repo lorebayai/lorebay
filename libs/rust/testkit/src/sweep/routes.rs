@@ -250,6 +250,7 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
     ),
     ("GET", "/v1/namespaces/{namespace}/figures/{figure}"),
     ("GET", RETURNED_FAILED),
+    ("GET", TASK_OUTCOMES),
     ("GET", AGENT_SPEND),
     ("GET", "/v1/namespaces/{namespace}/files"),
     ("GET", "/v1/namespaces/{namespace}/people"),
@@ -274,6 +275,14 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
     (
         "GET",
         "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/content",
+    ),
+    (
+        "GET",
+        "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/compare",
+    ),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/restore",
     ),
     ("GET", "/v1/namespaces/{namespace}/spaces/{space}/knowledge"),
     (
@@ -581,6 +590,7 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
 ];
 
 const RETURNED_FAILED: &str = "/v1/namespaces/{namespace}/figures/returned-failed";
+const TASK_OUTCOMES: &str = "/v1/namespaces/{namespace}/spaces/{space}/tasks/outcomes";
 const AGENT_SPEND: &str = "/v1/namespaces/{namespace}/figures/agent-spend";
 const MISSING_NAMESPACE_ID: &str = "019b0200-0000-7000-8000-000000000098";
 
@@ -809,6 +819,9 @@ pub async fn namespace_routes(
         if template.ends_with("/search") {
             path.push_str("?q=Private");
         }
+        if template.ends_with("/files/{file}/compare") {
+            path.push_str("?from=1&to=1");
+        }
         if template.ends_with("/since-you-looked") {
             path.push_str("?read=changed_spaces");
         }
@@ -971,7 +984,10 @@ fn namespace_payload(
         request.json(&round_body())
     } else if *method == Method::POST && template.ends_with("/goals/propose") {
         request.json(&proposal_body())
-    } else if *method == Method::POST && template.ends_with("/goals/{goal}/approve") {
+    } else if *method == Method::POST
+        && (template.ends_with("/goals/{goal}/approve")
+            || template.ends_with("/files/{file}/restore"))
+    {
         request.json(&json!({"version":1}))
     } else if *method == Method::POST && template.ends_with("/goals/{goal}/decline") {
         request.json(&json!({"version":1,"reason":"Not needed"}))
@@ -1255,8 +1271,10 @@ fn display_state_released(template: &str, config: SweepSurfaces<'_>) -> Option<b
 fn switched_off(template: &str, config: SweepSurfaces<'_>) -> bool {
     !config.has("feed") && template.ends_with("/feed")
         || !config.has("figures")
-            && (template.ends_with("/figures/{figure}") || template == AGENT_SPEND)
-        || !config.has("returned_failed") && template == RETURNED_FAILED
+            && (template.ends_with("/figures/{figure}")
+                || template == AGENT_SPEND
+                || template == TASK_OUTCOMES)
+        || !config.has("returned_failed") && matches!(template, RETURNED_FAILED | TASK_OUTCOMES)
         || !config.has("inbox") && template.starts_with("/v1/namespaces/{namespace}/inbox")
         || !config.has("step_up") && template.ends_with("/step-ups")
 }

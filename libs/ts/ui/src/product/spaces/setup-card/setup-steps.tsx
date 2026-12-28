@@ -104,7 +104,6 @@ function OptionalSteps({
 }: {
   goalHref: string;
   defaultOpen?: boolean;
-  /** Makes the whole row the button, with this at its end while closed. */
   note?: string;
   children: ReactNode;
 }) {
@@ -115,8 +114,14 @@ function OptionalSteps({
         <Collapsible defaultOpen={defaultOpen}>
           <CollapsibleTrigger className={cx(styles.go, note && styles.quiet)}>
             <span>{t("ui.spaces.setup.bringYourOwn")}</span>
-            {note && <span className={styles.quietNote}>{note}</span>}
-            <Icon icon={ChevronRight} className={styles.chevron} />
+            {note ? (
+              <span className={styles.quietEnd}>
+                <span className={styles.quietNote}>{note}</span>
+                <Icon icon={ChevronRight} className={styles.chevron} />
+              </span>
+            ) : (
+              <Icon icon={ChevronRight} className={styles.chevron} />
+            )}
           </CollapsibleTrigger>
           <CollapsiblePanel>{children}</CollapsiblePanel>
         </Collapsible>

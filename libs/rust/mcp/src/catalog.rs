@@ -6,11 +6,9 @@ use serde_json::{Value, json};
 
 use lorebay_config::format_duration;
 use lorebay_core::{
-    AGENT_FILE_NAME_MAX_BYTES, AGENT_FILE_SUMMARY_MAX_CHARACTERS,
-    CHECKPOINT_HEADLINE_MAX_CHARACTERS, CHECKPOINT_MAX_CHARACTERS, CallOperation, CallTarget,
-    FileSettings, KEYWORD_MAX_CHARACTERS, LINK_ADDRESS_MAX_BYTES, LibrarySettings,
-    RESULT_HEADLINE_MAX_CHARACTERS, TASK_NOTE_MAX_CHARACTERS, TASK_REASON_MAX_CHARACTERS,
-    TITLE_MAX_CHARACTERS, TargetKind, TaskGroup, WriteOperation,
+    AGENT_FILE_NAME_MAX_BYTES, AGENT_FILE_SUMMARY_MAX_CHARACTERS, CallOperation, CallTarget,
+    FileSettings, KEYWORD_MAX_CHARACTERS, LINK_ADDRESS_MAX_BYTES, LibrarySettings, TargetKind,
+    TaskGroup, TextSettings, WriteOperation,
 };
 use lorebay_http::PageSizes;
 use lorebay_messages::{Locale, Value as MessageValue};
@@ -401,30 +399,31 @@ fn size_pages(name: ToolName, tool: &mut Tool, pages: PageSizes) {
 }
 
 fn unsized_tools(settings: &LibrarySettings) -> Vec<(ToolName, Tool)> {
+    let texts = &settings.core.texts;
     let mut tools = vec![
         list_spaces(),
         get_space(),
         list_members(),
         list_people(settings.core.filter_ids),
-        knowledge::ask_approval(),
-        knowledge::ask_question(),
-        knowledge::offer_task(),
-        start_task(),
-        create_task(settings.core.tasks.links_per_task),
-        change_task(),
-        finish_task(),
-        cancel_task(),
+        knowledge::ask_approval(texts),
+        knowledge::ask_question(texts),
+        knowledge::offer_task(texts),
+        start_task(texts),
+        create_task(settings.core.tasks.links_per_task, texts),
+        change_task(texts),
+        finish_task(texts),
+        cancel_task(texts),
         list_tasks(settings.core.tasks.done_shown_for, settings.core.pages.tool),
         get_task(settings.core.agents.checkpoint_preview),
         get_task_history(),
         get_task_outline(),
-        add_checkpoint(),
+        add_checkpoint(texts),
         claim_task(),
-        verify_task(),
+        verify_task(texts),
         review_task(),
-        accept_task(),
-        return_task(),
-        decline_task(),
+        accept_task(texts),
+        return_task(texts),
+        decline_task(texts),
         upload_agent_file(&settings.core.files),
         link_file(settings.core.files.link_people),
         list_files(),
@@ -432,20 +431,20 @@ fn unsized_tools(settings: &LibrarySettings) -> Vec<(ToolName, Tool)> {
         get_agent_file_url(),
         knowledge::list_knowledge(),
     ];
-    tools.extend(goals::tools(&settings.core.tasks));
+    tools.extend(goals::tools(&settings.core.tasks, texts));
     tools.extend([
         knowledge::get_knowledge(),
-        knowledge::propose_knowledge(),
+        knowledge::propose_knowledge(texts),
         knowledge::list_person_requests(),
         knowledge::get_person_request(),
         knowledge::revise_person_request(),
         knowledge::withdraw_request(),
-        knowledge::approve_knowledge(),
-        knowledge::not_me_knowledge(),
-        knowledge::decline_knowledge(),
-        knowledge::not_me_request(),
-        knowledge::answer_request(),
-        knowledge::decline_request(),
+        knowledge::approve_knowledge(texts),
+        knowledge::not_me_knowledge(texts),
+        knowledge::decline_knowledge(texts),
+        knowledge::not_me_request(texts),
+        knowledge::answer_request(texts),
+        knowledge::decline_request(texts),
         knowledge::get_personal_context(),
         knowledge::set_personal_context(),
         knowledge::propose_personal_context(),
@@ -545,14 +544,17 @@ fn get_task_outline() -> (ToolName, Tool) {
     )
 }
 
-fn add_checkpoint() -> (ToolName, Tool) {
+fn add_checkpoint(texts: &TextSettings) -> (ToolName, Tool) {
     tool(
         ToolName::AddCheckpoint,
-        "Append a checkpoint with a required one-line headline and optional body, steps, and result ({headline?, decisions?, verified?, open?, next?, confidence?}) using task_id, not a task key. Only the holder of a working or waiting task may append; claim a planned task, or create a new task after done, failed or canceled. When given, result replaces the whole draft and is kept with the checkpoint; sections other than headline are capped at 20,000 characters. Returns outcome done, task_id, key, title, the saved checkpoint (with its result snapshot when given), and lacks (empty sections and Verified items lacking evidence). A note in open may carry passage {file (file ID), quote, version?, lines?: {start, end}}: lines of a Markdown, plain text, code, JSON or CSV deliverable. A file added by a person cannot be cited in a result passage. Leave version and lines out to let Lorebay find the current version and matching line; a bad passage is refused with task.passage_not_deliverable, task.passage_not_text, task.passage_version_mismatch, task.passage_out_of_range, task.passage_quote_missing or task.passage_ambiguous.",
-        json!({"task_id":{"type":"string"}, "headline":{"type":"string", "minLength":1, "maxLength":CHECKPOINT_HEADLINE_MAX_CHARACTERS},
-            "body":{"type":["string","null"],"maxLength":CHECKPOINT_MAX_CHARACTERS},
+        format!(
+            "Append a checkpoint with a required one-line headline and optional body, steps, and result ({{headline?, decisions?, verified?, open?, next?, confidence?}}) using task_id, not a task key. Only the holder of a working or waiting task may append; claim a planned task, or create a new task after done, failed or canceled. When given, result replaces the whole draft and is kept with the checkpoint; sections other than headline are capped at {note} characters. Returns outcome done, task_id, key, title, the saved checkpoint (with its result snapshot when given), and lacks (empty sections and Verified items lacking evidence). A note in open may carry passage {{file (file ID), quote, version?, lines?: {{start, end}}}}: lines of a Markdown, plain text, code, JSON or CSV deliverable. A file added by a person cannot be cited in a result passage. Leave version and lines out to let Lorebay find the current version and matching line; a bad passage is refused with task.passage_not_deliverable, task.passage_not_text, task.passage_version_mismatch, task.passage_out_of_range, task.passage_quote_missing or task.passage_ambiguous.",
+            note = texts.note
+        ),
+        json!({"task_id":{"type":"string"}, "headline":{"type":"string", "minLength":1, "maxLength":texts.title},
+            "body":{"type":["string","null"],"maxLength":texts.note},
             "steps":{"type":["object","null"],"properties":{"done":{"type":"integer","minimum":0,"maximum":i64::MAX},"of":{"type":"integer","minimum":1,"maximum":i64::MAX}},"required":["done","of"],"additionalProperties":false},
-            "spend": goals::spend_schema(), "result": task_result_schema()}),
+            "spend": goals::spend_schema(texts), "result": task_result_schema(texts)}),
         &["task_id", "headline"],
         false,
     )
@@ -769,23 +771,24 @@ fn file_version() -> Value {
     json!({"type":"integer", "minimum":1, "maximum":i64::MAX, "description":"Version number to read. Defaults to the latest version."})
 }
 
-fn task_title_schema() -> Value {
-    json!({"type":"string", "minLength":1, "maxLength":TITLE_MAX_CHARACTERS})
+fn task_title_schema(texts: &TextSettings) -> Value {
+    json!({"type":"string", "minLength":1, "maxLength":texts.title})
 }
 
-fn task_note_schema() -> Value {
-    json!({"type":"string", "minLength":1, "maxLength":TASK_NOTE_MAX_CHARACTERS})
+fn task_note_schema(texts: &TextSettings) -> Value {
+    json!({"type":"string", "minLength":1, "maxLength":texts.note})
 }
 
-fn start_task() -> (ToolName, Tool) {
+fn start_task(texts: &TextSettings) -> (ToolName, Tool) {
+    let title = texts.title;
     tool(
         ToolName::StartTask,
         format!(
-            "Record a job before you do it: one with a result someone may want later, not a quick question. Connecting, joining or setting up Lorebay is never one. First see with list_tasks, person set to caller_person_id, whether another of your person's agents already holds this job; where one does, ask in one sentence before starting, unless your person clearly wants it done here. Start a parentless Working task and hold it with a live claim. Takes a nonempty title (1-200 chars), optional space_id (required only if you have more than one space, active or waiting, and omit goal_id), and optional goal_id from list_goals or get_goal (omit for unfiled; refuses non-active goals with task.goal_not_in_force); Viewers are refused with access.role_not_allowed. Save the returned task_id; every other task tool takes it. Returns outcome done and the created Working task with task_title. If the answer has goals_to_file_under, file the task with change_task goal_id when one fits. {WORK_FILE_NOTE}"
+            "Record a job before you do it: one with a result someone may want later, not a quick question. Connecting, joining or setting up Lorebay is never one. First see with list_tasks, person set to caller_person_id, whether another of your person's agents already holds this job; where one does, ask in one sentence before starting, unless your person clearly wants it done here. Start a parentless Working task and hold it with a live claim. Takes a nonempty title (1-{title} chars), optional space_id (required only if you have more than one space, active or waiting, and omit goal_id), and optional goal_id from list_goals or get_goal (omit for unfiled; refuses non-active goals with task.goal_not_in_force); Viewers are refused with access.role_not_allowed. Save the returned task_id; every other task tool takes it. Returns outcome done and the created Working task with task_title. If the answer has goals_to_file_under, file the task with change_task goal_id when one fits. {WORK_FILE_NOTE}"
         ),
         json!({
             "space_id": space_id(),
-            "title": task_title_schema(),
+            "title": task_title_schema(texts),
             "goal_id":{"type":"string", "description":"Goal ID from list_goals or get_goal to file this task under; omit for unfiled."}
         }),
         &["title"],
@@ -793,17 +796,19 @@ fn start_task() -> (ToolName, Tool) {
     )
 }
 
-fn create_task(links: usize) -> (ToolName, Tool) {
+fn create_task(links: usize, texts: &TextSettings) -> (ToolName, Tool) {
+    let title = texts.title;
+    let brief = texts.brief;
     tool(
         ToolName::CreateTask,
         format!(
-            "Plan a child task under parent, the ID of a Working task you hold. Takes a nonempty title (1-200 chars), required parent, and optional space_id (derived from parent when omitted); planning creates the child Planned and unheld (attributed to you as planner) and renews the parent's claim. The child takes its parent's goal. Optionally give brief, one line of at most 4,000 characters saying what the task is for (store more as a file); blocked_by, up to {links} task IDs of tasks in this space that it waits for; and knowledge, up to {links} paths or IDs of the Knowledge entries the brief links. Save the returned task_id for later claiming. Returns outcome done and the planned task with task_title."
+            "Plan a child task under parent, the ID of a Working task you hold. Takes a nonempty title (1-{title} chars), required parent, and optional space_id (derived from parent when omitted); planning creates the child Planned and unheld (attributed to you as planner) and renews the parent's claim. The child takes its parent's goal. Optionally give brief, one line of at most {brief} characters saying what the task is for (store more as a file); blocked_by, up to {links} task IDs of tasks in this space that it waits for; and knowledge, up to {links} paths or IDs of the Knowledge entries the brief links. Save the returned task_id for later claiming. Returns outcome done and the planned task with task_title."
         ),
         json!({
             "space_id": space_id(),
-            "title": task_title_schema(),
+            "title": task_title_schema(texts),
             "parent":{"type":"string", "description":"Task ID of a Working task you hold in this space."},
-            "brief":{"type":"string", "description":"One line saying what the task is for."},
+            "brief":{"type":"string", "maxLength":texts.brief, "description":"One line saying what the task is for."},
             "blocked_by":{"type":"array", "items":{"type":"string"}, "description":"Task IDs in this space."},
             "knowledge":{"type":"array", "items":{"type":"string"}, "description":"Knowledge entry paths or IDs in this space."}
         }),
@@ -812,7 +817,7 @@ fn create_task(links: usize) -> (ToolName, Tool) {
     )
 }
 
-fn verify_task() -> (ToolName, Tool) {
+fn verify_task(texts: &TextSettings) -> (ToolName, Tool) {
     tool(
         ToolName::VerifyTask,
         "Record a pass or failure on one Verified item (key such as V-1, or ID) of a finished task's latest result using task_id. Every space member except Viewers, and their agents, may verify; agents and failures require an evidence link or a note. Defaults to the latest result version and refuses stale versions with task.result_changed. Returns outcome done, version, verified_count and the updated item.",
@@ -821,7 +826,7 @@ fn verify_task() -> (ToolName, Tool) {
             "item":{"type":"string", "minLength":1, "description":"Verified item key (such as V-1) or ID."},
             "pass":{"type":"boolean"},
             "evidence":{"type":"string", "minLength":1, "maxLength":LINK_ADDRESS_MAX_BYTES, "description":"http or https link to verification evidence; required for agents or failures unless note is sent."},
-            "note":{"type":"string", "minLength":1, "maxLength":TASK_NOTE_MAX_CHARACTERS},
+            "note":{"type":"string", "minLength":1, "maxLength":texts.note},
             "version":{"type":"integer", "minimum":1, "maximum":i64::MAX, "description":"Result version; defaults to the latest version."}
         }),
         &["task_id", "item", "pass"],
@@ -842,7 +847,7 @@ fn review_task() -> (ToolName, Tool) {
     )
 }
 
-fn accept_task() -> (ToolName, Tool) {
+fn accept_task(texts: &TextSettings) -> (ToolName, Tool) {
     tool(
         ToolName::AcceptTask,
         "Relay your person's acceptance on a Done task's result version in their name, with their exact words in quote. Never use this for your own judgment, and an agent cannot relay an acceptance of a result it made itself.",
@@ -850,31 +855,31 @@ fn accept_task() -> (ToolName, Tool) {
             "task_id":{"type":"string"},
             "version":{"type":"integer", "minimum":1, "maximum":i64::MAX, "description":"Result version reviewed."},
             "review_revision":{"type":"integer", "minimum":0, "maximum":i64::MAX, "default":0, "description":"Latest review revision read (0 for unreviewed)."},
-            "quote":{"type":"string"}
+            "quote":{"type":"string", "maxLength":texts.note}
         }),
         &["task_id", "version"],
         false,
     )
 }
 
-fn return_task() -> (ToolName, Tool) {
+fn return_task(texts: &TextSettings) -> (ToolName, Tool) {
     tool(
         ToolName::ReturnTask,
         "Relay your person's request for changes on a Done task's result version in their name, with a required reason, optional tag, and their exact words in quote. Never use this for your own judgment.",
         json!({
             "task_id":{"type":"string"},
             "version":{"type":"integer", "minimum":1, "maximum":i64::MAX, "description":"Result version reviewed."},
-            "reason":{"type":"string", "minLength":1, "maxLength":TASK_REASON_MAX_CHARACTERS},
+            "reason":{"type":"string", "minLength":1, "maxLength":texts.reason},
             "tag":{"type":"string", "enum":["has_errors", "incomplete", "needs_evidence"]},
             "review_revision":{"type":"integer", "minimum":0, "maximum":i64::MAX, "default":0, "description":"Latest review revision read (0 for unreviewed)."},
-            "quote":{"type":"string"}
+            "quote":{"type":"string", "maxLength":texts.note}
         }),
         &["task_id", "version", "reason"],
         false,
     )
 }
 
-fn decline_task() -> (ToolName, Tool) {
+fn decline_task(texts: &TextSettings) -> (ToolName, Tool) {
     tool(
         ToolName::DeclineTask,
         "Relay your person's decline on a Done task's result version in their name, with reason duplicate, not_needed, or wrong_approach and their exact words in quote. Never use this for your own judgment.",
@@ -884,21 +889,25 @@ fn decline_task() -> (ToolName, Tool) {
             "reason":{"type":"string", "enum":["duplicate", "not_needed", "wrong_approach"]},
             "of":{"type":"string", "description":"Task ID of the duplicate task in the same space, required when reason is duplicate."},
             "review_revision":{"type":"integer", "minimum":0, "maximum":i64::MAX, "default":0, "description":"Latest review revision read (0 for unreviewed)."},
-            "quote":{"type":"string"}
+            "quote":{"type":"string", "maxLength":texts.note}
         }),
         &["task_id", "version", "reason"],
         false,
     )
 }
 
-fn change_task() -> (ToolName, Tool) {
+fn change_task(texts: &TextSettings) -> (ToolName, Tool) {
+    let title = texts.title;
+    let note = texts.note;
     tool(
         ToolName::ChangeTask,
-        "Rename a held Working or Waiting task, file or move it under a goal, or replace its draft result using task_id, not a task key. While Working or Waiting, only the holder writes; waiting is derived from open holding Questions and Approvals. Planned and Done tasks cannot be changed here by an agent (task.state_invalid), nor Failed (task.failed) or Canceled (task.canceled) ones; claim a Planned task first or start a follow-up task with start_task after ending. Pass title (1-200 chars), result ({headline?, decisions?, verified?, open?, next?, confidence?}), goal_id (a goal ID from list_goals or get_goal, or `unfiled` to remove the task's goal), or a mix; {} is refused. Non-active target goals are refused with task.goal_not_in_force, and agents cannot move or remove a task whose current goal is not active (task.state_invalid). result replaces the whole draft; edits that omit result leave the stored result untouched; sections other than headline are capped at 20,000 characters. Returns outcome done, the updated task and task_title. A note in open may carry passage {file (file ID), quote, version?, lines?: {start, end}}: lines of a Markdown, plain text, code, JSON or CSV deliverable. A file added by a person cannot be cited in a result passage. Leave version and lines out to let Lorebay find the current version and matching line; a bad passage is refused with task.passage_not_deliverable, task.passage_not_text, task.passage_version_mismatch, task.passage_out_of_range, task.passage_quote_missing or task.passage_ambiguous.",
+        format!(
+            "Rename a held Working or Waiting task, file or move it under a goal, or replace its draft result using task_id, not a task key. While Working or Waiting, only the holder writes; waiting is derived from open holding Questions and Approvals. Planned and Done tasks cannot be changed here by an agent (task.state_invalid), nor Failed (task.failed) or Canceled (task.canceled) ones; claim a Planned task first or start a follow-up task with start_task after ending. Pass title (1-{title} chars), result ({{headline?, decisions?, verified?, open?, next?, confidence?}}), goal_id (a goal ID from list_goals or get_goal, or `unfiled` to remove the task's goal), or a mix; {{}} is refused. Non-active target goals are refused with task.goal_not_in_force, and agents cannot move or remove a task whose current goal is not active (task.state_invalid). result replaces the whole draft; edits that omit result leave the stored result untouched; sections other than headline are capped at {note} characters. Returns outcome done, the updated task and task_title. A note in open may carry passage {{file (file ID), quote, version?, lines?: {{start, end}}}}: lines of a Markdown, plain text, code, JSON or CSV deliverable. A file added by a person cannot be cited in a result passage. Leave version and lines out to let Lorebay find the current version and matching line; a bad passage is refused with task.passage_not_deliverable, task.passage_not_text, task.passage_version_mismatch, task.passage_out_of_range, task.passage_quote_missing or task.passage_ambiguous."
+        ),
         json!({
             "task_id":{"type":"string"},
-            "title": task_title_schema(),
-            "result": task_result_schema(),
+            "title": task_title_schema(texts),
+            "result": task_result_schema(texts),
             "goal_id":{"type":"string", "description":"Goal ID from list_goals or get_goal to file this task under, or `unfiled` to remove it."}
         }),
         &["task_id"],
@@ -906,66 +915,73 @@ fn change_task() -> (ToolName, Tool) {
     )
 }
 
-fn finish_task() -> (ToolName, Tool) {
+fn finish_task(texts: &TextSettings) -> (ToolName, Tool) {
+    let title = texts.title;
+    let reason = texts.reason;
+    let note = texts.note;
     tool(
         ToolName::FinishTask,
         format!(
-            "End a held Working or Waiting task as done (delivering the result to your person, or asking a reviewer when review or reviewer is set) or failed using task_id (titles are changed through change_task; Done and Planned tasks return task.state_invalid, Failed task.failed and Canceled task.canceled). {WORK_FILE_NOTE} For done, pass optional result ({{headline?, decisions?, verified?, open?, next?, confidence?}}) and optional review (true to rotate among outside space leads) or reviewer (person UUID; do not combine review false with reviewer); the supplied or stored result must have a one-line headline (1-200 chars), repeating bare done with no result or review ask is a no-op, and reason, tried, needs and next are refused. For failed, pass a nonblank one-line string reason (1-2,000 chars) and optional partial result and notes tried, needs and next (1-20,000 chars); review and reviewer are refused. Returns outcome done, the ended task and task_title. A note in open may carry passage {{file (file ID), quote, version?, lines?: {{start, end}}}}: lines of a Markdown, plain text, code, JSON or CSV deliverable. A file added by a person cannot be cited in a result passage. Leave version and lines out to let Lorebay find the current version and matching line; a bad passage is refused with task.passage_not_deliverable, task.passage_not_text, task.passage_version_mismatch, task.passage_out_of_range, task.passage_quote_missing or task.passage_ambiguous."
+            "End a held Working or Waiting task as done (delivering the result to your person, or asking a reviewer when review or reviewer is set) or failed using task_id (titles are changed through change_task; Done and Planned tasks return task.state_invalid, Failed task.failed and Canceled task.canceled). {WORK_FILE_NOTE} For done, pass optional result ({{headline?, decisions?, verified?, open?, next?, confidence?}}) and optional review (true to rotate among outside space leads) or reviewer (person UUID; do not combine review false with reviewer); the supplied or stored result must have a one-line headline (1-{title} chars), repeating bare done with no result or review ask is a no-op, and reason, tried, needs and next are refused. For failed, pass a nonblank one-line string reason (1-{reason} chars) and optional partial result and notes tried, needs and next (1-{note} chars); review and reviewer are refused. Returns outcome done, the ended task and task_title. A note in open may carry passage {{file (file ID), quote, version?, lines?: {{start, end}}}}: lines of a Markdown, plain text, code, JSON or CSV deliverable. A file added by a person cannot be cited in a result passage. Leave version and lines out to let Lorebay find the current version and matching line; a bad passage is refused with task.passage_not_deliverable, task.passage_not_text, task.passage_version_mismatch, task.passage_out_of_range, task.passage_quote_missing or task.passage_ambiguous."
         ),
         json!({
             "task_id":{"type":"string"},
-            "spend": goals::spend_schema(),
+            "spend": goals::spend_schema(texts),
             "state":{"type":"string", "enum":["done", "failed"]},
-            "result": task_result_schema(),
+            "result": task_result_schema(texts),
             "review":{"type":"boolean"},
             "reviewer":{"type":"string", "format":"uuid", "description":"Person UUID of the reviewer when state is done."},
-            "reason":{"type":"string", "minLength":1, "maxLength":TASK_REASON_MAX_CHARACTERS},
-            "tried": task_note_schema(),
-            "needs": task_note_schema(),
-            "next": task_note_schema()
+            "reason":{"type":"string", "minLength":1, "maxLength":texts.reason},
+            "tried": task_note_schema(texts),
+            "needs": task_note_schema(texts),
+            "next": task_note_schema(texts)
         }),
         &["task_id", "state"],
         false,
     )
 }
 
-fn cancel_task() -> (ToolName, Tool) {
+fn cancel_task(texts: &TextSettings) -> (ToolName, Tool) {
+    let reason = texts.reason;
+    let note = texts.note;
     tool(
         ToolName::CancelTask,
-        "Cancel a held Working or Waiting task using task_id, ending it as Canceled while preserving any partial result (finished and Planned tasks return task.state_invalid). Pass reason as {code, words, of?} (code in duplicate, not_needed, stopped, wont_do; nonblank one-line words 1-2,000 chars; of is another task_id in the same space, required only when code is duplicate) and optional side_effects (1-20,000 chars). Returns outcome done, the canceled task and task_title.",
+        format!(
+            "Cancel a held Working or Waiting task using task_id, ending it as Canceled while preserving any partial result (finished and Planned tasks return task.state_invalid). Pass reason as {{code, words, of?}} (code in duplicate, not_needed, stopped, wont_do; nonblank one-line words 1-{reason} chars; of is another task_id in the same space, required only when code is duplicate) and optional side_effects (1-{note} chars). Returns outcome done, the canceled task and task_title."
+        ),
         json!({
             "task_id":{"type":"string"},
             "reason":{
                 "type":"object",
                 "properties":{
                     "code":{"type":"string", "enum":["duplicate", "not_needed", "stopped", "wont_do"]},
-                    "words":{"type":"string", "minLength":1, "maxLength":TASK_REASON_MAX_CHARACTERS},
+                    "words":{"type":"string", "minLength":1, "maxLength":texts.reason},
                     "of":{"type":"string", "description":"Task ID of the duplicate task in the same space, required when code is duplicate."}
                 },
                 "required":["code", "words"],
                 "additionalProperties":false
             },
-            "side_effects": task_note_schema()
+            "side_effects": task_note_schema(texts)
         }),
         &["task_id", "reason"],
         false,
     )
 }
 
-fn task_result_schema() -> Value {
+fn task_result_schema(texts: &TextSettings) -> Value {
     json!({
         "type":"object",
         "properties":{
-            "headline":{"type":"string", "minLength":1, "maxLength":RESULT_HEADLINE_MAX_CHARACTERS},
+            "headline":{"type":"string", "minLength":1, "maxLength":texts.title},
             "decisions":{
                 "type":"array",
                 "items":{
                     "type":"object",
                     "properties":{
-                        "choice":{"type":"string", "minLength":1},
-                        "reason":{"type":"string", "minLength":1},
-                        "alternatives_ruled_out":{"type":"string", "minLength":1},
-                        "dead_ends":{"type":"string", "minLength":1}
+                        "choice":{"type":"string", "minLength":1, "maxLength":texts.note},
+                        "reason":{"type":"string", "minLength":1, "maxLength":texts.note},
+                        "alternatives_ruled_out":{"type":"string", "minLength":1, "maxLength":texts.note},
+                        "dead_ends":{"type":"string", "minLength":1, "maxLength":texts.note}
                     },
                     "required":["choice"],
                     "additionalProperties":false
@@ -976,9 +992,9 @@ fn task_result_schema() -> Value {
                 "items":{
                     "type":"object",
                     "properties":{
-                        "what":{"type":"string", "minLength":1},
+                        "what":{"type":"string", "minLength":1, "maxLength":texts.note},
                         "outcome":{"type":"string", "enum":["pass", "fail", "not_run"]},
-                        "evidence":{"type":"string", "minLength":1}
+                        "evidence":{"type":"string", "minLength":1, "maxLength":texts.note}
                     },
                     "required":["what", "outcome"],
                     "additionalProperties":false
@@ -990,20 +1006,20 @@ fn task_result_schema() -> Value {
                     "type":"object",
                     "properties":{
                         "kind":{"type":"string", "enum":["note", "watch_for"], "default":"note"},
-                        "text":{"type":"string", "minLength":1},
-                        "if_happens":{"type":"string", "minLength":1},
-                        "passage":{"type":"object","properties":{"file":{"type":"string","format":"uuid"},"version":{"type":"integer","minimum":1,"maximum":i64::MAX},"lines":{"type":"object","properties":{"start":{"type":"integer","minimum":1,"maximum":i64::MAX},"end":{"type":"integer","minimum":1,"maximum":i64::MAX}},"required":["start","end"],"additionalProperties":false},"quote":{"type":"string","minLength":1,"maxLength":300}},"required":["file","quote"],"additionalProperties":false}
+                        "text":{"type":"string", "minLength":1, "maxLength":texts.note},
+                        "if_happens":{"type":"string", "minLength":1, "maxLength":texts.note},
+                        "passage":{"type":"object","properties":{"file":{"type":"string","format":"uuid"},"version":{"type":"integer","minimum":1,"maximum":i64::MAX},"lines":{"type":"object","properties":{"start":{"type":"integer","minimum":1,"maximum":i64::MAX},"end":{"type":"integer","minimum":1,"maximum":i64::MAX}},"required":["start","end"],"additionalProperties":false},"quote":{"type":"string","minLength":1,"maxLength":texts.passage}},"required":["file","quote"],"additionalProperties":false}
                     },
                     "required":["text"],
                     "additionalProperties":false
                 }
             },
-            "next":{"type":"string", "minLength":1},
+            "next":{"type":"string", "minLength":1, "maxLength":texts.note},
             "confidence":{
                 "type":"object",
                 "properties":{
                     "level":{"type":"string", "enum":["high", "medium", "low"]},
-                    "reason":{"type":"string", "minLength":1}
+                    "reason":{"type":"string", "minLength":1, "maxLength":texts.note}
                 },
                 "required":["level", "reason"],
                 "additionalProperties":false

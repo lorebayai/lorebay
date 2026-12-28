@@ -64,7 +64,7 @@ pub enum ApprovePersonRequestOutcome {
 #[builder(field_defaults(setter(into)))]
 pub struct StepUpWait {
     pub waiting_on: String,
-    pub request_id: String,
+    pub request_id: Option<String>,
     pub short_link: Option<String>,
     pub detail: Message,
     /// Where the person approves, when only their click in a browser is missing.
@@ -283,7 +283,11 @@ async fn prepare_rejection(
     )?;
     model.decline_duplicate_of = duplicate;
     model.decline_reason = rejection.reason.map(|reason| reason.as_str().into());
-    let (rejection, removed) = clean_rejection(rejection, &format_key(KeyKind::Request, number))?;
+    let (rejection, removed) = clean_rejection(
+        rejection,
+        &format_key(KeyKind::Request, number),
+        write.state().settings().core.texts.reason,
+    )?;
     if model.action == "create" {
         KnowledgeRepository::builder()
             .connection(write.transaction())
@@ -1305,7 +1309,8 @@ async fn try_spend_rule_step_up(
             write.transaction(),
             caller,
             super::step_ups::StepUpFor {
-                request: parent.id,
+                request: Some(parent.id),
+                goal: None,
                 target: super::step_ups::StepUpTarget::Proposal {
                     proposal: model.id,
                     hash,
@@ -1345,7 +1350,7 @@ async fn try_spend_rule_step_up(
     write.finish_without_record();
     Ok(Some(StepUpWait {
         waiting_on,
-        request_id: parent.id.to_string(),
+        request_id: Some(parent.id.to_string()),
         short_link,
         detail,
         destination,
@@ -1486,10 +1491,15 @@ async fn lock_proposal_parent(
 fn clean_rejection(
     mut rejection: PersonRequestRejection,
     key: &str,
+    limit: usize,
 ) -> Result<(PersonRequestRejection, Vec<String>), PersonRequestError> {
     let from_step_up_page = rejection.from_step_up_page;
     let mut sanitizer = TextSanitizer::new();
     sanitizer.clean_optional(&mut rejection.text, &format!("{key}'s decline reason"));
+    if let Some(text) = &rejection.text {
+        crate::check_length(text, limit)
+            .map_err(|length| PersonRequestError::InvalidReason(Some(length)))?;
+    }
     let mut rejection = PersonRequestRejection::new(
         rejection.hash,
         rejection.reason,
@@ -1624,7 +1634,9 @@ async fn decision_relay(
     let target = RelayTarget::Entry(&locked.parent, &locked.entry);
     let sign_in = if matches!(
         operation,
-        WriteOperation::RejectPersonRequest | WriteOperation::ApprovePersonRequest
+        WriteOperation::RejectPersonRequest
+            | WriteOperation::ApprovePersonRequest
+            | WriteOperation::DismissKnowledge
     ) {
         super::request_relays::relay_gate(write, caller, target, (quote.is_some(), act)).await?
     } else {
