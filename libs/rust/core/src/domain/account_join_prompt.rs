@@ -8,7 +8,8 @@ use crate::domain::stored::require_stored_id;
 use crate::repository::{MemberRepository, SpaceRepository};
 use crate::{
     ActorChannel, AgentMembershipError, CallTarget, Caller, ConnectStep, JOIN_PROMPT_TOOLS,
-    JoinPromptRequest, LibraryState, NamespaceIdentity, SpaceAccessError, ToolNaming,
+    JoinPromptRequest, LibraryState, NamespaceIdentity, ServerWordPlace, ServerWordsInput,
+    SpaceAccessError, ToolNaming,
 };
 
 /// What connects a person's tool where no space is named, with no join code.
@@ -54,7 +55,7 @@ pub async fn get_account_join_prompt(
         .filter(|tool| JOIN_PROMPT_TOOLS.contains(tool));
     let live = shown.is_some_and(|tool| live_tools.iter().any(|live| live == tool));
     let (prompt, connect_message) = if may_create {
-        first_space_words(state, &namespace, &address, shown)
+        first_space_words(state, &namespace, &address, shown, in_space)
     } else {
         (None, None)
     };
@@ -89,6 +90,7 @@ fn first_space_words(
     namespace: &NamespaceIdentity,
     address: &str,
     tool: Option<&str>,
+    in_space: bool,
 ) -> (Option<String>, Option<String>) {
     let prompt = join_prompt_connect::create_space_prompt(
         state,
@@ -110,7 +112,24 @@ fn first_space_words(
             },
         )
     });
-    (Some(prompt), message)
+    let input = ServerWordsInput::builder()
+        .namespace(namespace.slug.clone())
+        .namespace_id(namespace.id.clone())
+        .mcp_address(address)
+        .in_space(in_space)
+        .sponsor_can_create_spaces(true)
+        .build();
+    let prompt = state
+        .settings()
+        .server_words
+        .entry_words(
+            ServerWordPlace::AccountJoinPrompt,
+            &input,
+            &state.settings().released,
+        )
+        .unwrap_or(Some(prompt))
+        .filter(|words| !words.is_empty());
+    (prompt, message)
 }
 
 /// The namespace, whether the person may create a space there, whether they are in one, and the
