@@ -1437,6 +1437,7 @@ async fn assert_taken_back_answer(fixture: &Fixture) {
     let mark = &open.details.taken_back_decisions[0];
     assert_eq!(mark.id, first);
     assert_eq!(mark.voided_by.id, fixture.person.person_id());
+    let browser = super::super::helpers::browser(&fixture.person);
     let answer = RequestAnswer {
         text: Some("West".into()),
         ..RequestAnswer::default()

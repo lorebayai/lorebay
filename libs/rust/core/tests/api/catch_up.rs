@@ -3965,10 +3965,7 @@ async fn check_removed_knowledge_title(fixture: &Fixture) {
     let removal = entry.removed.unwrap();
     assert_eq!(removal.by.id, fixture.person.person_id());
     assert!(removal.at > 0);
-    let other_org = Caller {
-        tenant_id: Uuid::now_v7().to_string(),
-        ..fixture.agent.clone()
-    };
+    let other_org = other_tenant(fixture).await;
     assert!(matches!(
         lorebay_core::read_knowledge_entry_by_id(&fixture.state, &other_org, &id).await,
         Err(lorebay_core::KnowledgeError::NotFound)

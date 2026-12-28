@@ -54,6 +54,7 @@ export type Activity = {
   taskActivity?: string;
   /** One fact about the object, shown in the pane. */
   fact?: string;
+  approvedText?: string;
   result?: ResultEvidence;
   kind?: ActivityKind;
   group?: UpdateKind;

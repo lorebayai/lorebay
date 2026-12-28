@@ -1009,8 +1009,8 @@ impl Records {
         })
     }
 
-    fn actor(&self, row: &change::Model) -> Option<FeedActor> {
-        if let Some(id) = row.actor_agent_id {
+    fn actor(&self, row: &change::Model, credit_person: bool) -> Option<FeedActor> {
+        if let Some(id) = row.actor_agent_id.filter(|_| !credit_person) {
             return Some(FeedActor {
                 kind: "agent",
                 id,
@@ -1050,35 +1050,20 @@ impl Records {
                     .requests
                     .get(&row.record_id)
                     .is_some_and(|r| r.kind == "knowledge"));
-        if approval
-            && let (Some(agent), Some(person)) = (
-                row.actor_agent_id,
-                row.actor_person_id.and_then(|id| self.person(id)),
-            )
-        {
-            let text = match self.agent_name(row.tenant_id, row.space_id, agent) {
-                Some(name) => message!(
-                    messages,
-                    "core-feed-approval-relay",
-                    approval = MessageValue::Text(text),
-                    agent = MessageValue::Text(name)
-                )
-                .english(),
-                None => text,
-            };
-            return (
-                Some(FeedActor {
-                    kind: "person",
-                    id: person.id,
-                    name: person.name,
-                    former: person.former,
-                    sponsor: None,
-                    vendor: None,
-                }),
-                text,
-            );
-        }
-        (self.actor(row), text)
+        let actor = self.actor(row, approval);
+        let relay = row.actor_agent_id
+            .filter(|_| approval && actor.is_some())
+            .and_then(|id| self.agent_name(row.tenant_id, row.space_id, id));
+        let text = match relay {
+            Some(name) => message!(
+                messages,
+                "core-feed-approval-relay",
+                approval = MessageValue::Text(text),
+                agent = MessageValue::Text(name)
+            ).english(),
+            None => text,
+        };
+        (actor, text)
     }
 
     fn agent_name(&self, tenant: Uuid, space: Uuid, id: Uuid) -> Option<String> {

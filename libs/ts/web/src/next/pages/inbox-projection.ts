@@ -720,6 +720,8 @@ export function updateActivity(
   return {
     ...baseActivity,
     text: show?.text ?? baseActivity.text,
+    approvedText:
+      target?.state === "available" ? detail?.approvedText : undefined,
     href:
       link(detail?.destination, ["task", "file", "knowledge", "request"]) ??
       link(show?.short_link, [

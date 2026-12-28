@@ -1205,6 +1205,22 @@ export function FocusedReview({
   }
 
   function changeFoot(change: Change) {
+    const foot = changeActions(change);
+    return change.takenBackBy && !decisions[change.id] ? (
+      <div className={css.outcomes}>
+        <ProvenanceLine
+          segments={[
+            { kind: "text", text: notMeWords.takenBackBy(change.takenBackBy) },
+          ]}
+        />
+        {foot}
+      </div>
+    ) : (
+      foot
+    );
+  }
+
+  function changeActions(change: Change) {
     const textKey = changeKeys[change.id];
     if (relay && (single || proposal.approvalRelay?.changeId === change.id)) {
       return (
@@ -1225,41 +1241,25 @@ export function FocusedReview({
         </div>
       );
     }
-    const actionsForChange =
-      viewer &&
+    return viewer &&
       !decisions[change.id] &&
       !change.stale &&
       !change.withdrawn &&
       !readOnlyDecline ? (
-        viewerFoot
-      ) : (
-        <ReviewChangeActions
-          change={change}
-          textKey={textKey}
-          onShowRest={
-            commentsOpen
-              ? () => {
-                  showRestFromComments(change.id);
-                }
-              : undefined
-          }
-          {...actions}
-        />
-      );
-    return change.takenBackBy && !decisions[change.id] ? (
-      <div className={css.outcomes}>
-        <ProvenanceLine
-          segments={[
-            {
-              kind: "text",
-              text: notMeWords.takenBackBy(change.takenBackBy),
-            },
-          ]}
-        />
-        {actionsForChange}
-      </div>
+      viewerFoot
     ) : (
-      actionsForChange
+      <ReviewChangeActions
+        change={change}
+        textKey={textKey}
+        onShowRest={
+          commentsOpen
+            ? () => {
+                showRestFromComments(change.id);
+              }
+            : undefined
+        }
+        {...actions}
+      />
     );
   }
 
