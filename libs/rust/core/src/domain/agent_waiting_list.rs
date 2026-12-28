@@ -40,7 +40,7 @@ pub async fn list_agent_waiting_requests(
     filters: WaitingRequestFilters,
 ) -> Result<AgentWaitingRequestsPage, PersonRequestError> {
     options.validate(state.settings().core.pages.largest)?;
-    filters.validate()?;
+    filters.validate(state.settings().core.texts.name)?;
     state
         .run_read(caller, "list_requests", CallTarget::None, async |handle| {
             check_active_person(handle, caller).await?;

@@ -9,8 +9,6 @@ use super::key::{KeyKind, is_key_shaped};
 use crate::messages;
 
 pub const AGENT_FILE_NAME_MAX_BYTES: usize = 255;
-pub const AGENT_FILE_SUMMARY_MAX_CHARACTERS: usize = 500;
-pub const LINK_ADDRESS_MAX_BYTES: usize = 2048;
 
 #[derive(Debug, Error)]
 #[non_exhaustive]
@@ -24,7 +22,7 @@ pub enum AgentFileTextError {
     KeyShapedName,
     NotHttpAddress,
     NulByte,
-    TooManyBytes(usize),
+    TooManyBytes(crate::OverLimit),
     TooManyCharacters(crate::OverLimit),
     TooManyPeople(usize),
 }
@@ -58,10 +56,11 @@ impl AgentFileTextError {
                 message!(messages, "core-validation-failed-file-text-not-http")
             }
             Self::NulByte => message!(messages, "core-validation-failed-nul-byte"),
-            Self::TooManyBytes(max) => message!(
+            Self::TooManyBytes(length) => message!(
                 messages,
                 "core-validation-failed-file-text-too-many-bytes",
-                max = count(*max),
+                max = count(length.limit),
+                actual = count(length.actual),
             ),
             Self::TooManyCharacters(length) => message!(
                 messages,
@@ -128,7 +127,10 @@ impl TryFrom<String> for AgentFileName {
             return Err(AgentFileTextError::Empty);
         }
         if value.len() > AGENT_FILE_NAME_MAX_BYTES {
-            return Err(AgentFileTextError::TooManyBytes(AGENT_FILE_NAME_MAX_BYTES));
+            return Err(AgentFileTextError::TooManyBytes(crate::OverLimit {
+                actual: value.len(),
+                limit: AGENT_FILE_NAME_MAX_BYTES,
+            }));
         }
         let bare = value.trim().replace(['\u{FE0E}', '\u{FE0F}'], "");
         if matches!(bare.as_str(), "." | "..") {
@@ -162,12 +164,6 @@ impl TryFrom<String> for AgentFileSummary {
         super::reject_nul(&value, || AgentFileTextError::NulByte)?;
         if value.trim().is_empty() {
             return Err(AgentFileTextError::Empty);
-        }
-        if value.chars().count() > AGENT_FILE_SUMMARY_MAX_CHARACTERS {
-            return Err(AgentFileTextError::TooManyCharacters(crate::OverLimit {
-                actual: value.chars().count(),
-                limit: AGENT_FILE_SUMMARY_MAX_CHARACTERS,
-            }));
         }
         Ok(Self { value })
     }

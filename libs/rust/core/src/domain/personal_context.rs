@@ -16,7 +16,9 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::SpaceError;
-use super::knowledge_input::{derive_knowledge_title, validate_new_knowledge_path};
+use super::knowledge_input::{
+    check_knowledge_length, derive_knowledge_title, validate_new_knowledge_path,
+};
 use super::personal_context_erasure::{
     PersonalContextScope, delete_proposal_row, erase_personal_context,
 };
@@ -41,9 +43,9 @@ use crate::repository::{
     SpaceRepository,
 };
 use crate::text_safety::{
-    append_warnings, capped_removed, check_personal_context_selection, normalize_line_endings,
-    sanitize_personal_context_summary, sanitize_personal_context_with, split_lines_lf,
-    summary_range_message, summary_removal_warnings,
+    PersonalContextTextError, append_warnings, capped_removed, check_personal_context_selection,
+    clean_personal_context_with, normalize_line_endings, sanitize_personal_context_summary,
+    split_lines_lf, summary_range_message, summary_removal_warnings,
 };
 use crate::{
     CallTarget, Caller, IneligibleReason, LibraryState, OperationHandle, PersonalContextAccess,
@@ -530,14 +532,6 @@ pub async fn set_personal_context(
     }
     let revision = require_revision(input.revision.as_deref())?;
     check_personal_context_space_state(&authorized.space, caller, PersonalContextAction::Set)?;
-    let limits = &write.state().settings().core;
-    let sanitized = parse_sanitized_text(
-        &input.text,
-        (
-            limits.scan_bytes_per_character.get(),
-            limits.removed_items_named.get(),
-        ),
-    )?;
     let raw_normalized = normalize_line_endings(&input.text);
     let locked = lock_personal_context_state(
         write,
@@ -550,7 +544,7 @@ pub async fn set_personal_context(
         write,
         caller,
         locked,
-        (&revision, input.proposal_id, raw_normalized, sanitized),
+        (&revision, input.proposal_id, raw_normalized, input.text),
     )
     .await
 }
@@ -573,14 +567,6 @@ pub async fn propose_personal_context(
         (&input.selectors, input.revision.as_deref()),
     )
     .await?;
-    let limits = &write.state().settings().core;
-    let sanitized = parse_sanitized_text(
-        &input.text,
-        (
-            limits.scan_bytes_per_character.get(),
-            limits.removed_items_named.get(),
-        ),
-    )?;
     let locked = lock_personal_context_state(
         write,
         caller,
@@ -588,7 +574,7 @@ pub async fn propose_personal_context(
         PersonalContextAction::Propose,
     )
     .await?;
-    apply_propose_personal_context(write, caller, locked, (&revision, sanitized)).await
+    apply_propose_personal_context(write, caller, locked, (&revision, input.text)).await
 }
 
 /// Approves a pending private proposal, replaces the saved document, and retires the prior revision.
@@ -768,18 +754,25 @@ async fn prepare_personal_context_write(
     Ok((authorized, revision))
 }
 
-fn parse_sanitized_text(
+fn clean_personal_context_text(
     text: &str,
+    (scan_char_limit, limit): (usize, usize),
     (scan_bytes_per_char, removed_items_named): (usize, usize),
 ) -> Result<SanitizedPersonalContext, PersonalContextError> {
-    sanitize_personal_context_with(text, scan_bytes_per_char).map_err(|error| {
-        PersonalContextError::Validation {
-            code: error.field_code(),
-            detail: error.message_with_limit(removed_items_named),
-            field: "text",
-            removed: capped_removed(error.removed(), removed_items_named),
-        }
-    })
+    clean_personal_context_with(text, scan_char_limit, limit, scan_bytes_per_char)
+        .map_err(|error| personal_context_text_error(error, removed_items_named))
+}
+
+fn personal_context_text_error(
+    error: PersonalContextTextError,
+    removed_items_named: usize,
+) -> PersonalContextError {
+    PersonalContextError::Validation {
+        code: error.field_code(),
+        detail: error.message_with_limit(removed_items_named),
+        field: "text",
+        removed: capped_removed(error.removed(), removed_items_named),
+    }
 }
 
 const ROLE_NOT_ALLOWED_CODE: &str = "access.role_not_allowed";
@@ -1048,12 +1041,7 @@ async fn apply_set_personal_context(
     write: &mut Write<'_>,
     caller: &Caller,
     locked: LockedPersonalContext,
-    (revision_input, proposal_id, raw_normalized, sanitized): (
-        &str,
-        Option<String>,
-        String,
-        SanitizedPersonalContext,
-    ),
+    (revision_input, proposal_id, raw_normalized, raw_text): (&str, Option<String>, String, String),
 ) -> Result<SetPersonalContextResult, PersonalContextError> {
     let current_revision = locked
         .human_member
@@ -1062,6 +1050,11 @@ async fn apply_set_personal_context(
     if stored_id(revision_input) != Some(current_revision) {
         return Err(PersonalContextError::RevisionChanged);
     }
+    let limits = &write.state().settings().core;
+    let limit = limits.texts.personal_context;
+    let removed_items_named = limits.removed_items_named.get();
+    let sanitized = clean_set_personal_context(write, &locked, current_revision, &raw_text)?;
+    let mut matched_proposal = false;
     if caller.is_agent()
         && let Some(proposal_id_input) = proposal_id
     {
@@ -1070,42 +1063,78 @@ async fn apply_set_personal_context(
             caller,
             current_revision,
             (&proposal_id_input, &raw_normalized, &sanitized),
-            write.state().settings().core.removed_items_named.get(),
+            removed_items_named,
         )?;
+        matched_proposal = true;
     }
-    let active_doc = locked.doc.as_ref().filter(|row| {
-        row.context_owner == locked.person.context_owner && row.revision == current_revision
-    });
+    let active_doc = active_doc_row(&locked, current_revision);
     if let Some(existing) = active_doc
         && existing.text == sanitized.text
     {
-        write.rollback_agent_write_charge().await?;
-        write.finish_without_record();
-        let writer = resolve_saved_writer(
-            write.state(),
-            write.transaction(),
-            (&locked.person, existing),
+        return unchanged_personal_context_result(
+            write,
+            &locked,
+            existing,
+            (current_revision, sanitized.removed),
         )
-        .await?;
-        let approved_by = resolve_approver(
-            write.transaction(),
-            locked.space.tenant_id,
-            existing.approved_by_person_id,
-        )
-        .await?;
-        return Ok(SetPersonalContextResult {
-            approved_by,
-            changed: false,
-            erasure_entry_id: None,
-            outcome: "done",
-            removed: sanitized.removed,
-            revision: current_revision.to_string(),
-            space_name: locked.space.name,
-            updated_at: ApiTime(existing.updated_at.with_timezone(&Utc)),
-            writer,
-        });
+        .await;
+    }
+    if !matched_proposal {
+        check_personal_context_limit(&sanitized, limit, removed_items_named)?;
     }
     persist_changed_personal_context(write, caller, locked, current_revision, sanitized).await
+}
+
+fn check_personal_context_limit(
+    sanitized: &SanitizedPersonalContext,
+    limit: usize,
+    removed_items_named: usize,
+) -> Result<(), PersonalContextError> {
+    let actual = sanitized.text.chars().count();
+    if actual > limit {
+        return Err(personal_context_text_error(
+            PersonalContextTextError::TooManyCharacters {
+                actual,
+                limit,
+                removed: sanitized.removed.clone(),
+            },
+            removed_items_named,
+        ));
+    }
+    Ok(())
+}
+
+async fn unchanged_personal_context_result(
+    write: &mut Write<'_>,
+    locked: &LockedPersonalContext,
+    existing: &doc::Model,
+    (current_revision, removed): (Uuid, Vec<RemovedTextItem>),
+) -> Result<SetPersonalContextResult, PersonalContextError> {
+    write.rollback_agent_write_charge().await?;
+    write.finish_without_record();
+    let writer = resolve_saved_writer(
+        write.state(),
+        write.transaction(),
+        (&locked.person, existing),
+    )
+    .await?;
+    let approved_by = resolve_approver(
+        write.transaction(),
+        locked.space.tenant_id,
+        existing.approved_by_person_id,
+    )
+    .await?;
+    Ok(SetPersonalContextResult {
+        approved_by,
+        changed: false,
+        erasure_entry_id: None,
+        outcome: "done",
+        removed,
+        revision: current_revision.to_string(),
+        space_name: locked.space.name.clone(),
+        updated_at: ApiTime(existing.updated_at.with_timezone(&Utc)),
+        writer,
+    })
 }
 
 async fn persist_changed_personal_context(
@@ -1262,7 +1291,7 @@ async fn apply_propose_personal_context(
     write: &mut Write<'_>,
     caller: &Caller,
     locked: LockedPersonalContext,
-    (revision_input, sanitized): (&str, SanitizedPersonalContext),
+    (revision_input, raw_text): (&str, String),
 ) -> Result<ProposePersonalContextResult, PersonalContextError> {
     let current_revision = locked
         .human_member
@@ -1280,20 +1309,7 @@ async fn apply_propose_personal_context(
         });
     }
     let current_text = active_doc_row(&locked, current_revision).map(|row| row.text.clone());
-    if current_text.as_deref() == Some(sanitized.text.as_str()) {
-        return Err(validation_error_with_removed(
-            "text",
-            "invalid",
-            message!(
-                messages,
-                "core-validation-failed-personal-context-no-change"
-            ),
-            (
-                sanitized.removed,
-                write.state().settings().core.removed_items_named.get(),
-            ),
-        ));
-    }
+    let sanitized = clean_propose_personal_context(write, &raw_text, current_text.as_deref())?;
     let proposal = insert_personal_context_proposal(
         write,
         caller,
@@ -1311,6 +1327,68 @@ async fn apply_propose_personal_context(
         revision: current_revision.to_string(),
         space_name: locked.space.name,
     })
+}
+
+fn clean_propose_personal_context(
+    write: &Write<'_>,
+    raw_text: &str,
+    current_text: Option<&str>,
+) -> Result<SanitizedPersonalContext, PersonalContextError> {
+    let limits = &write.state().settings().core;
+    let limit = limits.texts.personal_context;
+    let removed_items_named = limits.removed_items_named.get();
+    let scan_bytes = limits.scan_bytes_per_character.get();
+    let stored_chars = current_text.map_or(0, |text| text.chars().count());
+    let sanitized = clean_personal_context_text(
+        raw_text,
+        (limit.max(stored_chars), limit),
+        (scan_bytes, removed_items_named),
+    )?;
+    if current_text == Some(sanitized.text.as_str()) {
+        return Err(validation_error_with_removed(
+            "text",
+            "invalid",
+            message!(
+                messages,
+                "core-validation-failed-personal-context-no-change"
+            ),
+            (sanitized.removed, removed_items_named),
+        ));
+    }
+    check_personal_context_limit(&sanitized, limit, removed_items_named)?;
+    Ok(sanitized)
+}
+
+fn clean_set_personal_context(
+    write: &Write<'_>,
+    locked: &LockedPersonalContext,
+    current_revision: Uuid,
+    raw_text: &str,
+) -> Result<SanitizedPersonalContext, PersonalContextError> {
+    let limits = &write.state().settings().core;
+    let limit = limits.texts.personal_context;
+    let stored_chars = active_doc_row(locked, current_revision)
+        .map_or(0, |row| row.text.chars().count())
+        .max(
+            locked
+                .proposals
+                .iter()
+                .filter(|row| {
+                    row.context_owner == locked.person.context_owner
+                        && row.revision == current_revision
+                })
+                .map(|row| row.text.chars().count())
+                .max()
+                .unwrap_or(0),
+        );
+    clean_personal_context_text(
+        raw_text,
+        (limit.max(stored_chars), limit),
+        (
+            limits.scan_bytes_per_character.get(),
+            limits.removed_items_named.get(),
+        ),
+    )
 }
 
 async fn insert_personal_context_proposal(
@@ -2202,9 +2280,10 @@ async fn apply_propose_knowledge_from_personal_context(
             removed: capped_removed(error.removed(), cap),
         });
     }
-    let path = validate_share_path(input.path)?;
+    let path = validate_share_path(input.path, limits.texts.knowledge_path)?;
     let (summary, summary_removed) = validate_share_summary(
         input.summary,
+        limits.texts.about,
         limits.scan_bytes_per_character.get(),
         limits.removed_items_named.get(),
     )?;
@@ -2312,7 +2391,7 @@ fn select_personal_context_lines(
     Ok((selected, first as usize))
 }
 
-fn validate_share_path(path: Option<String>) -> Result<String, PersonalContextError> {
+fn validate_share_path(path: Option<String>, limit: usize) -> Result<String, PersonalContextError> {
     let msg = || {
         message!(
             messages,
@@ -2325,11 +2404,13 @@ fn validate_share_path(path: Option<String>) -> Result<String, PersonalContextEr
     if validate_new_knowledge_path(&path).is_err() {
         return Err(validation_error("path", "invalid", msg()));
     }
+    check_knowledge_length("path", &path, None, limit).map_err(KnowledgeError::from)?;
     Ok(path)
 }
 
 fn validate_share_summary(
     summary: Option<String>,
+    limit: usize,
     scan_bytes_per_char: usize,
     removed_items_named: usize,
 ) -> Result<(String, Vec<RemovedTextItem>), PersonalContextError> {
@@ -2337,10 +2418,10 @@ fn validate_share_summary(
         return Err(validation_error(
             "summary",
             "required",
-            summary_range_message(),
+            summary_range_message(limit),
         ));
     };
-    sanitize_personal_context_summary(&raw, scan_bytes_per_char).map_err(|error| {
+    sanitize_personal_context_summary(&raw, limit, scan_bytes_per_char).map_err(|error| {
         PersonalContextError::Validation {
             code: error.field_code(),
             detail: error.message_with_limit(removed_items_named),

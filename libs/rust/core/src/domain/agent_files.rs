@@ -757,9 +757,10 @@ pub(super) async fn insert_registration(
     };
     let mut sanitizer = TextSanitizer::new();
     let key = format_key(KeyKind::File, file.number);
+    let summary_limit = write.state().settings().core.texts.summary;
     let summary = input
         .summary
-        .map(|summary| clean_file_summary(summary, &key, &mut sanitizer))
+        .map(|summary| clean_file_summary(summary, &key, &mut sanitizer, summary_limit))
         .transpose()?;
     let mut text = input.text.map(String::from);
     sanitizer.clean_optional(&mut text, &format!("{key}'s image text"));
@@ -1146,15 +1147,21 @@ fn clean_file_summary(
     summary: AgentFileSummary,
     key: &str,
     sanitizer: &mut TextSanitizer,
+    limit: usize,
 ) -> Result<String, AgentFileError> {
     let mut summary = String::from(summary);
     sanitizer.clean(&mut summary, &format!("{key}'s description"));
-    AgentFileSummary::try_from(summary)
-        .map(String::from)
-        .map_err(|error| AgentFileError::Text {
+    let summary = String::from(AgentFileSummary::try_from(summary).map_err(|error| {
+        AgentFileError::Text {
             field: "description",
             error,
-        })
+        }
+    })?);
+    crate::check_length(&summary, limit).map_err(|over| AgentFileError::Text {
+        field: "description",
+        error: AgentFileTextError::TooManyCharacters(over),
+    })?;
+    Ok(summary)
 }
 
 fn deleted_file_names(file: &agent_file::Model, task: &task::Model) -> BTreeMap<Uuid, FactName> {

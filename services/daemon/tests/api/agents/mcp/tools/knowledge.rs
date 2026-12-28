@@ -183,13 +183,22 @@ async fn assert_get_knowledge_validation(server: &Server, agent: &Value, latest:
         json!({"space_id":server.space_id(), "path":"Team/Guide", "entry_id":latest["id"]}),
         json!({"space_id":server.space_id(), "path":false}),
         json!({"entry_id":latest["id"], "unknown":"refused"}),
-        json!({"space_id":server.space_id(), "path":"x".repeat(201)}),
     ] {
         assert_eq!(
             call_error(server, agent, "get_knowledge", arguments).await["code"],
             "validation.failed"
         );
     }
+    assert_eq!(
+        call_error(
+            server,
+            agent,
+            "get_knowledge",
+            json!({"space_id":server.space_id(), "path":"x".repeat(201)}),
+        )
+        .await["code"],
+        "not_found.generic"
+    );
 }
 
 #[tokio::test]

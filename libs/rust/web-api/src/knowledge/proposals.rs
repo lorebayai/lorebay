@@ -1,12 +1,11 @@
 use axum::Json;
 use axum::extract::State;
 use lorebay_core::{
-    KnowledgeProposalActor, KnowledgeProposalBefore, KnowledgeProposalBody,
-    KnowledgeProposalChange, KnowledgeProposalDifference, KnowledgeProposalEntryAfter,
-    KnowledgeProposalEntryFile, KnowledgeProposalEntryRef, KnowledgeProposalFilters,
-    KnowledgeProposalGroup, KnowledgeProposalGroupKind, KnowledgeProposalLink,
-    KnowledgeProposalProposer, KnowledgeProposalReview, KnowledgeProposalSection,
-    KnowledgeProposalTooLarge, KnowledgeProposalVendor, KnowledgeProposalWaitBucket,
+    KnowledgeProposalActor, KnowledgeProposalBefore, KnowledgeProposalChange,
+    KnowledgeProposalEntryAfter, KnowledgeProposalEntryFile, KnowledgeProposalEntryRef,
+    KnowledgeProposalFilters, KnowledgeProposalGroup, KnowledgeProposalGroupKind,
+    KnowledgeProposalLink, KnowledgeProposalProposer, KnowledgeProposalReview,
+    KnowledgeProposalSection, KnowledgeProposalVendor, KnowledgeProposalWaitBucket,
     KnowledgeProposalWaits, KnowledgeProposalsPage, RequestDecision, VendorStrength,
     list_knowledge_proposals,
 };
@@ -139,31 +138,6 @@ pub(crate) enum KnowledgeProposalProposerResponse {
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-pub(crate) struct KnowledgeProposalTooLargeResponse {
-    size: usize,
-    budget: usize,
-}
-
-#[derive(Clone, Debug, Serialize, ToSchema)]
-#[serde(untagged)]
-pub(crate) enum KnowledgeProposalBodyResponse {
-    Text(String),
-    TooLarge {
-        too_large: KnowledgeProposalTooLargeResponse,
-    },
-}
-
-#[derive(Clone, Debug, Serialize, ToSchema)]
-#[serde(untagged)]
-pub(crate) enum KnowledgeProposalDifferenceResponse {
-    Lines(Vec<String>),
-    TooLarge {
-        too_large: KnowledgeProposalTooLargeResponse,
-    },
-}
-
-#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
 pub(crate) struct KnowledgeProposalEntryFileResponse {
     id: String,
     key: String,
@@ -178,7 +152,7 @@ pub(crate) struct KnowledgeProposalEntryAfterResponse {
     path: String,
     name: String,
     summary: String,
-    body: KnowledgeProposalBodyResponse,
+    body: String,
     rule: bool,
     files: Vec<KnowledgeProposalEntryFileResponse>,
 }
@@ -189,7 +163,7 @@ pub(crate) struct KnowledgeProposalChangeResponse {
     hash: String,
     #[schema(required = true)]
     entry: Option<KnowledgeProposalEntryAfterResponse>,
-    difference: KnowledgeProposalDifferenceResponse,
+    difference: Vec<String>,
     folder: Vec<String>,
     text_changed: bool,
 }
@@ -442,37 +416,6 @@ impl From<KnowledgeProposalProposer> for KnowledgeProposalProposerResponse {
     }
 }
 
-impl From<KnowledgeProposalTooLarge> for KnowledgeProposalTooLargeResponse {
-    fn from(value: KnowledgeProposalTooLarge) -> Self {
-        Self {
-            size: value.size,
-            budget: value.budget,
-        }
-    }
-}
-
-impl From<KnowledgeProposalBody> for KnowledgeProposalBodyResponse {
-    fn from(body: KnowledgeProposalBody) -> Self {
-        match body {
-            KnowledgeProposalBody::Text(text) => Self::Text(text),
-            KnowledgeProposalBody::TooLarge { too_large } => Self::TooLarge {
-                too_large: too_large.into(),
-            },
-        }
-    }
-}
-
-impl From<KnowledgeProposalDifference> for KnowledgeProposalDifferenceResponse {
-    fn from(difference: KnowledgeProposalDifference) -> Self {
-        match difference {
-            KnowledgeProposalDifference::Lines(lines) => Self::Lines(lines),
-            KnowledgeProposalDifference::TooLarge { too_large } => Self::TooLarge {
-                too_large: too_large.into(),
-            },
-        }
-    }
-}
-
 impl From<KnowledgeProposalEntryFile> for KnowledgeProposalEntryFileResponse {
     fn from(file: KnowledgeProposalEntryFile) -> Self {
         Self {
@@ -490,7 +433,7 @@ impl From<KnowledgeProposalEntryAfter> for KnowledgeProposalEntryAfterResponse {
             path: entry.path,
             name: entry.name,
             summary: entry.summary,
-            body: entry.body.into(),
+            body: entry.body,
             rule: entry.rule,
             files: entry.files.into_iter().map(Into::into).collect(),
         }
@@ -502,7 +445,7 @@ impl From<KnowledgeProposalChange> for KnowledgeProposalChangeResponse {
         Self {
             hash: change.hash,
             entry: change.entry.map(Into::into),
-            difference: change.difference.into(),
+            difference: change.difference,
             folder: change.folder,
             text_changed: change.text_changed,
         }

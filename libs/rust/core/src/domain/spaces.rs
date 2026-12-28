@@ -14,7 +14,6 @@ use uuid::Uuid;
 
 use super::CallerError;
 use super::TaskKeyword;
-use super::agent_members::check_agent_name;
 use super::agent_space_access::ended_host_join;
 use super::agent_waiting::{SESSION_START_OPERATION, session_start_space_allowed};
 use super::id::primary_key;
@@ -45,15 +44,13 @@ use crate::repository::{
 use crate::{
     CallContext, CallTarget, Caller, LibrarySettings, LibraryState, Membership, MembershipPage,
     MembershipPosition, OperationHandle, PERSONAL_SPACES_SURFACE, SpaceRoleCap, TargetSpace,
-    TenantKind, Write, WriteOperation, WriteSubject, fold_letters, folded_words,
-    lock_tenant_for_space_state, messages, read_memberships, slug_from_name, space_of_target,
+    TenantKind, Write, WriteOperation, WriteSubject, check_changed, check_length, fold_letters,
+    folded_words, lock_tenant_for_space_state, messages, read_memberships, slug_from_name,
+    space_of_target,
 };
 
 mod discovery;
 pub use discovery::*;
-
-pub const SPACE_NAME_MAX_CHARS: usize = 100;
-pub const SPACE_ABOUT_MAX_CHARS: usize = 120;
 
 #[derive(Debug, Error)]
 #[error("{}", self.message().english())]
@@ -386,7 +383,7 @@ pub struct NewSpace {
 impl NewSpace {
     /// A new space has no About line; `change_space` sets one.
     pub fn new(name: String, slug: Option<String>) -> Result<Self, SpaceInputError> {
-        validate_chars("name", &name, SPACE_NAME_MAX_CHARS)?;
+        validate_required("name", &name)?;
         let slug = match slug.or_else(|| slug_from_name(&name)) {
             Some(slug) => NewSlug::Given(checked_slug(slug)?),
             None => NewSlug::Ask,
@@ -396,7 +393,7 @@ impl NewSpace {
 
     /// As `new`, but never refuses a name that sets no slug: the space takes `space` or the next free one.
     pub fn for_agent(name: String, slug: Option<String>) -> Result<Self, SpaceInputError> {
-        validate_chars("name", &name, SPACE_NAME_MAX_CHARS)?;
+        validate_required("name", &name)?;
         let slug = match slug {
             Some(slug) => NewSlug::Given(checked_slug(slug)?),
             None => slug_from_name(&name)
@@ -852,10 +849,10 @@ impl SpaceChanges {
             return Err(SpaceInputError::NoChanges);
         }
         if let Some(name) = &name {
-            validate_chars("name", name, SPACE_NAME_MAX_CHARS)?;
+            validate_required("name", name)?;
         }
         if let Some(Some(about)) = &about {
-            validate_chars("about", about, SPACE_ABOUT_MAX_CHARS)?;
+            validate_required("about", about)?;
         }
         if agent_role
             .is_some_and(|role| !matches!(role, SpaceRole::Contributor | SpaceRole::Viewer))
@@ -952,6 +949,8 @@ pub(crate) async fn create_begun_space(
     input: NewSpace,
     space_id: Uuid,
 ) -> Result<(AuthorizedSpace, space_person::Model, SpaceReference), SpaceError> {
+    check_length(&input.name, write.state().settings().core.texts.name)
+        .map_err(|over| SpaceInputError::TooManyChars("name", over))?;
     let caller_person = PersonRepository::builder()
         .connection(write.transaction())
         .build()
@@ -1306,6 +1305,15 @@ pub async fn change_space(
         .begin_operation(caller, WriteOperation::ChangeSpace, CallTarget::Space(slug))
         .await??;
     let locked = lock_space_for_change(write, caller, slug, &changes).await?;
+    let texts = &write.state().settings().core.texts;
+    if let Some(name) = changes.name.as_deref() {
+        check_changed(name, Some(&locked.space.name), texts.name)
+            .map_err(|over| SpaceInputError::TooManyChars("name", over))?;
+    }
+    if let Some(Some(about)) = &changes.about {
+        check_changed(about, locked.space.about.as_deref(), texts.about)
+            .map_err(|over| SpaceInputError::TooManyChars("about", over))?;
+    }
     let caller_person = person_for(write.handle(), caller).await?;
     let updated = apply_space_changes(write, caller, locked, changes).await?;
     build_space(
@@ -1875,24 +1883,6 @@ fn validate_required(field: &'static str, value: &str) -> Result<(), SpaceInputE
     Ok(())
 }
 
-fn validate_chars(
-    field: &'static str,
-    value: &str,
-    max_chars: usize,
-) -> Result<(), SpaceInputError> {
-    validate_required(field, value)?;
-    if value.chars().count() > max_chars {
-        return Err(SpaceInputError::TooManyChars(
-            field,
-            crate::OverLimit {
-                actual: value.chars().count(),
-                limit: max_chars,
-            },
-        ));
-    }
-    Ok(())
-}
-
 /// An agent's create that has passed the Entitlements and locked its person.
 #[derive(Clone, Debug)]
 pub struct BegunAgentSpace(NewSpace);
@@ -2017,6 +2007,8 @@ pub async fn begin_agent_space(
     write
         .begin_space_for_agent(caller, input.visibility)
         .await?;
+    check_length(&input.name, write.state().settings().core.texts.name)
+        .map_err(|over| SpaceInputError::TooManyChars("name", over))?;
     PersonRepository::builder()
         .connection(write.transaction())
         .build()
@@ -2034,7 +2026,8 @@ pub async fn create_begun_agent_space(
     new_agent: bool,
 ) -> Result<CreatedAgentSpace, SpaceError> {
     let agent = caller.agent.as_ref().ok_or(CallerError::AgentNotNamed)?;
-    check_agent_name(&agent.name)?;
+    check_length(&agent.name, write.state().settings().core.texts.name)
+        .map_err(|over| SpaceInputError::TooManyChars("agent_name", over))?;
     // Creating a space joins it, and the write above is authorized as the sponsor alone.
     if let Some(error @ SpaceAccessError::AgentJoinWithdrawn { .. }) = Box::pin(ended_host_join(
         (write.transaction(), write.handle().catalogs()),

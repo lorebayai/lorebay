@@ -388,7 +388,7 @@ fn offered(widget: &LayoutWidget, most_values: usize) -> Result<(), SpaceLayoutE
     }
     let host = WidgetKinds::default();
     let shape = (widget.kind.as_str(), widget.size.as_str(), true);
-    offers(&host, shape, (&widget.filters, most_values)).map_err(|field| {
+    offers(&host, shape, (&widget.filters, most_values, 0)).map_err(|field| {
         invalid(
             field,
             message!(messages, "core-validation-failed-layout-widget-offered"),

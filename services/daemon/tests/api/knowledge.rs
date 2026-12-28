@@ -11,9 +11,10 @@ use uuid::Uuid;
 
 use crate::exports::browser_request;
 use api_helpers::{
-    DEVICE_A, Server, TEST_TIMEOUT, assert_problem, authorize_for, call_error,
-    create_password_session_for, create_space, grant_org_admin, knowledge_key, list, list_page,
-    list_response, login, namespace_path, namespace_space_path, request, two_people, walk,
+    DEVICE_A, Server, TEST_PASSWORD, TEST_TIMEOUT, TEST_USERNAME, assert_problem, authorize_for,
+    call_error, create_password_session_for, create_space, grant_org_admin, knowledge_key, list,
+    list_page, list_response, login, namespace_path, namespace_space_path, request, two_people,
+    walk,
 };
 use task_helpers::space_member;
 
@@ -2866,5 +2867,91 @@ async fn title_only_edit_records_version_and_refuses_stale_change() {
     )
     .await;
     assert!(conflict["detail"].as_str().unwrap().contains("version 2"));
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn lowering_knowledge_entry_applies_waiting_proposal_and_allows_rollbacks() {
+    let server = two_people().await;
+    let owner = server.tokens().await;
+    create_space(&server, &owner, "Team").await;
+    space_member(&server, &owner, Method::POST, "contributor").await;
+    let bob = login(&server, "bob").await;
+    let long = "a".repeat(20_000);
+    create(&server, &owner, "Guide", "Guide", &long).await;
+    let guide = resource(&knowledge_path(), "Guide");
+    change(&server, &owner, &guide, json!({"content": "v2 short"})).await;
+    let waiting = request_helpers::submit(
+        &server,
+        &bob,
+        json!({"action": "create", "path": "Large", "summary": "Long", "content": "L".repeat(20_000)}),
+    )
+    .await;
+    let waiting_key = waiting["key"].as_str().unwrap().to_owned();
+    let directory = server.stop().await;
+    let server = Server::restart_with_users_configured(
+        directory,
+        &[(TEST_USERNAME, TEST_PASSWORD), ("bob", TEST_PASSWORD)],
+        |config| {
+            config["texts"]["knowledge_entry"] = json!(1_000);
+        },
+    )
+    .await;
+    request_helpers::approve(&server, &owner, &waiting_key).await;
+    assert_eq!(
+        read(&server, &owner, &resource(&knowledge_path(), "Large")).await["content"],
+        "L".repeat(20_000)
+    );
+    assert_eq!(roll_back(&server, &owner, &guide, 1).await["content"], long);
+    change(&server, &owner, &guide, json!({"content": "v4 short"})).await;
+    let restore = request(
+        &server,
+        &bob,
+        Method::POST,
+        &resource(&guide, "restore"),
+        json!({"from": 1, "version": 4}),
+    )
+    .await;
+    let restore_key = assert_contributor_proposal(&server, &owner, restore, "change").await["key"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    request_helpers::approve(&server, &owner, &restore_key).await;
+    assert_eq!(read(&server, &owner, &guide).await["content"], long);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn lowering_knowledge_entry_keeps_merged_proposal_over_limit() {
+    let (server, owner) = setup().await;
+    let mid = "middle\n".repeat(12);
+    let initial = format!("{}\n{mid}{}", "a".repeat(600), "z".repeat(600));
+    create(&server, &owner, "Doc", "Doc", &initial).await;
+    let doc = resource(&knowledge_path(), "Doc");
+    let proposed = format!("{}\n{mid}{}", "a".repeat(600), "Z".repeat(600));
+    let waiting = request_helpers::submit(
+        &server,
+        &owner,
+        json!({"action": "change", "version": 1, "target_path": "Doc", "content": proposed}),
+    )
+    .await;
+    let key = waiting["key"].as_str().unwrap().to_owned();
+    let edited = format!("{}\n{mid}{}", "A".repeat(600), "z".repeat(600));
+    change(&server, &owner, &doc, json!({"content": edited})).await;
+    let directory = server.stop().await;
+    let server = Server::restart_with_users_configured(
+        directory,
+        &[(TEST_USERNAME, TEST_PASSWORD), ("bob", TEST_PASSWORD)],
+        |config| {
+            config["texts"]["knowledge_entry"] = json!(1_000);
+        },
+    )
+    .await;
+    let merged = format!("{}\n{mid}{}", "A".repeat(600), "Z".repeat(600));
+    let review = request_helpers::read(&server, &owner, &key).await;
+    assert_eq!(review["proposals"][0]["outdated"], false);
+    assert_eq!(review["proposals"][0]["new_content"], merged);
+    request_helpers::approve(&server, &owner, &key).await;
+    assert_eq!(read(&server, &owner, &doc).await["content"], merged);
     server.stop().await;
 }

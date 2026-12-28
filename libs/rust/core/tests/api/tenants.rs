@@ -338,14 +338,14 @@ async fn tenant_name_takes_100_characters() {
         assert_eq!(error.field_code(), "invalid");
     }
     assert!(matches!(
-        TenantDetails::new("界".repeat(101), "acme".to_owned().try_into().unwrap()),
-        Err(TenantInputError::NameTooLong(_))
-    ));
-    assert!(matches!(
         TenantDetails::new(" \t\n".to_owned(), "acme".to_owned().try_into().unwrap()),
         Err(TenantInputError::EmptyName)
     ));
     let scenario = async |fixture: &Fixture| {
+        assert!(matches!(
+            create(fixture, FIRST_TENANT_ID, &"\u{754c}".repeat(101), "acme").await,
+            Err(TenantError::Input(TenantInputError::NameTooLong(_)))
+        ));
         let name = "界".repeat(100);
         let created = create(fixture, FIRST_TENANT_ID, &name, "acme")
             .await

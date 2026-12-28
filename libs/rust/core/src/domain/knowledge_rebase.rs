@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use lorebay_types::TEXT_CEILING;
 use sea_orm::{ActiveModelTrait, DatabaseTransaction, IntoActiveModel, Set};
 use serde_json::json;
 use tokio::task::spawn_blocking;
@@ -7,7 +8,6 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::key::{KeyKind, format_key};
-use super::knowledge_input::KNOWLEDGE_CONTENT_MAX_CHARACTERS;
 use super::person_request_apply::{keep_channel, told};
 use super::person_request_events::request_event_metadata;
 use super::request_decide::{HoldAction, settle_held_voids};
@@ -519,13 +519,14 @@ pub(super) fn rebased(
     if after.content != before.content
         && let Some(body) = &proposal.new_content
     {
+        let ceiling = usize::try_from(TEXT_CEILING).unwrap_or(usize::MAX);
         let merged = merge_body_passages(
             before.content.as_deref().unwrap_or_default(),
             after.content.as_deref().unwrap_or_default(),
             body,
             merge_words,
         )
-        .filter(|merged| merged.chars().count() <= KNOWLEDGE_CONTENT_MAX_CHARACTERS)?;
+        .filter(|merged| merged.chars().count() <= ceiling)?;
         proposal.new_content = Some(merged);
     }
     proposal.base_version = after.version;

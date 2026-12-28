@@ -11,12 +11,10 @@ use thiserror::Error;
 use typed_builder::TypedBuilder;
 
 use crate::LibraryState;
-use crate::config::{DEFAULT_REMOVED_ITEMS_NAMED, DEFAULT_SCAN_BYTES_PER_CHARACTER};
-use crate::domain::{KNOWLEDGE_SUMMARY_MAX_CHARACTERS, encode_personal_context_json_string};
+use crate::config::{DEFAULT_REMOVED_ITEMS_NAMED, DEFAULT_SCAN_BYTES_PER_CHARACTER, TextSettings};
+use crate::domain::encode_personal_context_json_string;
 use crate::messages;
 use lorebay_types::{HiddenTextKind, hidden_chars, html_comment_length, shown_characters};
-
-pub const PERSONAL_CONTEXT_MAX_CHARACTERS: usize = 2_000;
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -34,6 +32,7 @@ pub enum PersonalContextTextError {
     #[error("{}", self.message().english())]
     TooManyCharacters {
         actual: usize,
+        limit: usize,
         removed: Vec<RemovedTextItem>,
     },
 }
@@ -138,12 +137,16 @@ impl PersonalContextTextError {
                 removed_items_named,
             ),
             Self::NulByte => message!(messages, "core-validation-failed-personal-context-nul-byte"),
-            Self::TooManyCharacters { actual, removed } => append_warnings(
+            Self::TooManyCharacters {
+                actual,
+                limit,
+                removed,
+            } => append_warnings(
                 message!(
                     messages,
                     "core-validation-failed-personal-context-too-many-chars",
                     actual = number(*actual),
-                    limit = number(PERSONAL_CONTEXT_MAX_CHARACTERS),
+                    limit = number(*limit),
                 ),
                 removed,
                 removed_items_named,
@@ -229,28 +232,41 @@ impl TextSanitizer {
 pub fn sanitize_personal_context(
     text: &str,
 ) -> Result<SanitizedPersonalContext, PersonalContextTextError> {
-    sanitize_personal_context_with(text, DEFAULT_SCAN_BYTES_PER_CHARACTER.get())
+    sanitize_personal_context_with(
+        text,
+        TextSettings::default().personal_context,
+        DEFAULT_SCAN_BYTES_PER_CHARACTER.get(),
+    )
 }
 
 /// Returns line-scoped removal warnings for a valid Knowledge proposal summary, or empty when clean or invalid.
 pub fn personal_context_summary_warnings(summary: &str) -> Vec<String> {
-    sanitize_personal_context_summary(summary, DEFAULT_SCAN_BYTES_PER_CHARACTER.get())
-        .map(|(_, items)| summary_removal_warnings(&items))
-        .unwrap_or_default()
+    sanitize_personal_context_summary(
+        summary,
+        TextSettings::default().about,
+        DEFAULT_SCAN_BYTES_PER_CHARACTER.get(),
+    )
+    .map(|(_, items)| summary_removal_warnings(&items))
+    .unwrap_or_default()
 }
 
 /// Returns line-scoped removal warnings for a valid Knowledge proposal summary using `state`'s scan bound.
 pub fn personal_context_summary_warnings_in(state: &LibraryState, summary: &str) -> Vec<String> {
-    let scan_bytes = state.settings().core.scan_bytes_per_character.get();
-    sanitize_personal_context_summary(summary, scan_bytes)
-        .map(|(_, items)| summary_removal_warnings(&items))
-        .unwrap_or_default()
+    let settings = &state.settings().core;
+    sanitize_personal_context_summary(
+        summary,
+        settings.texts.about,
+        settings.scan_bytes_per_character.get(),
+    )
+    .map(|(_, items)| summary_removal_warnings(&items))
+    .unwrap_or_default()
 }
 
-pub(crate) fn summary_range_message() -> Message {
+pub(crate) fn summary_range_message(limit: usize) -> Message {
     message!(
         messages,
-        "core-validation-failed-personal-context-summary-range"
+        "core-validation-failed-personal-context-summary-range",
+        limit = Value::Number(i64::try_from(limit).unwrap_or(i64::MAX)),
     )
 }
 
@@ -263,13 +279,23 @@ pub(crate) enum PersonalContextSelectionError {
 #[derive(Clone, Debug, Eq, Error, PartialEq)]
 pub(crate) enum SummarySanitizeError {
     #[error("{}", self.message().english())]
-    Blank { removed: Vec<RemovedTextItem> },
+    Blank {
+        limit: usize,
+        removed: Vec<RemovedTextItem>,
+    },
     #[error("{}", self.message().english())]
-    MultiLine { removed: Vec<RemovedTextItem> },
+    MultiLine {
+        limit: usize,
+        removed: Vec<RemovedTextItem>,
+    },
     #[error("{}", self.message().english())]
     NulByte,
     #[error("{}", self.message().english())]
-    TooLong { removed: Vec<RemovedTextItem> },
+    TooLong {
+        actual: usize,
+        limit: usize,
+        removed: Vec<RemovedTextItem>,
+    },
 }
 
 impl PersonalContextSelectionError {
@@ -303,11 +329,26 @@ impl SummarySanitizeError {
     }
 
     pub(crate) fn message_with_limit(&self, removed_items_named: usize) -> Message {
+        let number = |value: usize| Value::Number(i64::try_from(value).unwrap_or(i64::MAX));
         match self {
-            Self::Blank { removed } | Self::MultiLine { removed } | Self::TooLong { removed } => {
-                append_warnings(summary_range_message(), removed, removed_items_named)
+            Self::Blank { limit, removed } | Self::MultiLine { limit, removed } => {
+                append_warnings(summary_range_message(*limit), removed, removed_items_named)
             }
             Self::NulByte => message!(messages, "core-validation-failed-personal-context-nul-byte"),
+            Self::TooLong {
+                actual,
+                limit,
+                removed,
+            } => append_warnings(
+                message!(
+                    messages,
+                    "core-validation-failed-personal-context-summary-too-long",
+                    actual = number(*actual),
+                    limit = number(*limit),
+                ),
+                removed,
+                removed_items_named,
+            ),
         }
     }
 
@@ -321,9 +362,9 @@ impl SummarySanitizeError {
 
     pub(crate) fn removed(&self) -> &[RemovedTextItem] {
         match self {
-            Self::Blank { removed } | Self::MultiLine { removed } | Self::TooLong { removed } => {
-                removed
-            }
+            Self::Blank { removed, .. }
+            | Self::MultiLine { removed, .. }
+            | Self::TooLong { removed, .. } => removed,
             Self::NulByte => &[],
         }
     }
@@ -336,13 +377,16 @@ pub(crate) fn split_lines_lf(text: &str) -> Vec<&str> {
         .collect()
 }
 
-pub(crate) fn sanitize_personal_context_with(
+pub(crate) fn clean_personal_context_with(
     text: &str,
+    scan_char_limit: usize,
+    limit: usize,
     scan_bytes_per_char: usize,
 ) -> Result<SanitizedPersonalContext, PersonalContextTextError> {
-    if text.len() > scan_byte_limit(PERSONAL_CONTEXT_MAX_CHARACTERS, scan_bytes_per_char) {
+    if text.len() > scan_byte_limit(scan_char_limit, scan_bytes_per_char) {
         return Err(PersonalContextTextError::TooManyCharacters {
             actual: text.chars().count(),
+            limit,
             removed: Vec::new(),
         });
     }
@@ -354,14 +398,27 @@ pub(crate) fn sanitize_personal_context_with(
     if cleaned.trim().is_empty() {
         return Err(PersonalContextTextError::Blank { removed });
     }
-    let actual = cleaned.chars().count();
-    if actual > PERSONAL_CONTEXT_MAX_CHARACTERS {
-        return Err(PersonalContextTextError::TooManyCharacters { actual, removed });
-    }
     Ok(SanitizedPersonalContext {
         removed,
         text: cleaned,
     })
+}
+
+pub(crate) fn sanitize_personal_context_with(
+    text: &str,
+    limit: usize,
+    scan_bytes_per_char: usize,
+) -> Result<SanitizedPersonalContext, PersonalContextTextError> {
+    let sanitized = clean_personal_context_with(text, limit, limit, scan_bytes_per_char)?;
+    let actual = sanitized.text.chars().count();
+    if actual > limit {
+        return Err(PersonalContextTextError::TooManyCharacters {
+            actual,
+            limit,
+            removed: sanitized.removed,
+        });
+    }
+    Ok(sanitized)
 }
 
 pub(crate) fn check_personal_context_selection(
@@ -378,10 +435,13 @@ pub(crate) fn check_personal_context_selection(
 
 pub(crate) fn sanitize_personal_context_summary(
     raw: &str,
+    limit: usize,
     scan_bytes_per_char: usize,
 ) -> Result<(String, Vec<RemovedTextItem>), SummarySanitizeError> {
-    if raw.len() > scan_byte_limit(KNOWLEDGE_SUMMARY_MAX_CHARACTERS, scan_bytes_per_char) {
+    if raw.len() > scan_byte_limit(limit, scan_bytes_per_char) {
         return Err(SummarySanitizeError::TooLong {
+            actual: raw.chars().count(),
+            limit,
             removed: Vec::new(),
         });
     }
@@ -391,14 +451,18 @@ pub(crate) fn sanitize_personal_context_summary(
     let norm = normalize_line_endings(raw);
     let (cleaned, removed) = scan_text_removals(norm, "summary", Some(1), 0);
     let chars = cleaned.chars().count();
-    if !cleaned.contains('\n') && chars > KNOWLEDGE_SUMMARY_MAX_CHARACTERS {
-        return Err(SummarySanitizeError::TooLong { removed });
+    if !cleaned.contains('\n') && chars > limit {
+        return Err(SummarySanitizeError::TooLong {
+            actual: chars,
+            limit,
+            removed,
+        });
     }
     if cleaned.trim().is_empty() {
-        return Err(SummarySanitizeError::Blank { removed });
+        return Err(SummarySanitizeError::Blank { limit, removed });
     }
     if cleaned.contains('\n') {
-        return Err(SummarySanitizeError::MultiLine { removed });
+        return Err(SummarySanitizeError::MultiLine { limit, removed });
     }
     Ok((cleaned, removed))
 }
@@ -1399,6 +1463,7 @@ mod tests {
                 "\u{200b}\n".repeat(4_000),
                 PersonalContextTextError::TooManyCharacters {
                     actual: 8_000,
+                    limit: 2_000,
                     removed: Vec::new(),
                 },
                 "Personal context is 8,000 characters. The limit is 2,000.".to_owned(),

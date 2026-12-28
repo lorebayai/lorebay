@@ -1,4 +1,4 @@
-use sea_orm::{ActiveModelTrait, IntoActiveModel, Set};
+use sea_orm::{ActiveModelTrait, DatabaseTransaction, IntoActiveModel, Set};
 use serde::Serialize;
 use typed_builder::TypedBuilder;
 
@@ -124,14 +124,11 @@ async fn revise_in_space(
     check_revision_target(caller, &parent, (&proposal, &entry), changes.as_ref())?;
     let (parent_space_id, number) = parent_space_and_number(&parent)?;
     let mut sanitizer = TextSanitizer::new();
-    let location = format!("{}'s proposal", format_key(KeyKind::Request, number));
-    let changes = changes
-        .map(|changes| clean_changes(changes, &mut sanitizer, &location))
-        .transpose()?;
+    let changes =
+        clean_revise_changes(write, (&proposal, &entry), changes, number, &mut sanitizer).await?;
     let (proposal, was_outdated) =
         refresh_proposal(write, caller, proposal, changes, &entry).await?;
-    let mut refs = object_refs("request", parent.id, Some(parent_space_id));
-    refs.version = Some(proposal.revision);
+    let version = Some(proposal.revision);
     persist_revised_proposal(
         write,
         caller,
@@ -147,6 +144,8 @@ async fn revise_in_space(
         ItemRef::Id(&parent.id.to_string()),
     )
     .await?;
+    let mut refs = object_refs("request", parent.id, Some(parent_space_id));
+    refs.version = version;
     write.record(
         WriteOperation::RevisePersonRequest,
         &caller.tenant_id,
@@ -196,6 +195,50 @@ fn parent_space_and_number(
         .number
         .ok_or_else(|| anyhow::anyhow!("Proposal request has no key number"))?;
     Ok((space_id, number))
+}
+
+async fn clean_revise_changes(
+    write: &Write<'_>,
+    (proposal, entry): (&space_knowledge_proposal::Model, &space_knowledge::Model),
+    changes: Option<KnowledgeChanges>,
+    number: i64,
+    sanitizer: &mut TextSanitizer,
+) -> Result<Option<KnowledgeChanges>, PersonRequestError> {
+    let Some(changes) = changes else {
+        return Ok(None);
+    };
+    let location = format!("{}'s proposal", format_key(KeyKind::Request, number));
+    let baseline = revise_baseline_snapshot(write.transaction(), proposal, entry).await?;
+    let texts = &write.state().settings().core.texts;
+    Ok(Some(clean_changes(
+        changes,
+        sanitizer,
+        &location,
+        Some((Some(&baseline), texts)),
+    )?))
+}
+
+async fn revise_baseline_snapshot(
+    tx: &DatabaseTransaction,
+    proposal: &space_knowledge_proposal::Model,
+    entry: &space_knowledge::Model,
+) -> Result<super::knowledge_rebase::EntrySnapshot, PersonRequestError> {
+    let entry_snapshot = super::knowledge_rebase::EntrySnapshot::read(tx, entry).await?;
+    Ok(super::knowledge_rebase::EntrySnapshot {
+        version: proposal.base_version,
+        path: proposal.new_path.clone().unwrap_or(entry_snapshot.path),
+        display_name: if proposal.clear_display_name {
+            None
+        } else {
+            proposal
+                .new_display_name
+                .clone()
+                .or(entry_snapshot.display_name)
+        },
+        summary: proposal.new_summary.clone().or(entry_snapshot.summary),
+        content: proposal.new_content.clone().or(entry_snapshot.content),
+        rule: proposal.new_rule.unwrap_or(entry_snapshot.rule),
+    })
 }
 
 fn check_revision_target(
@@ -272,6 +315,7 @@ async fn refresh_proposal(
             entry,
             proposal.new_rule,
             proposal.new_content.as_deref(),
+            write.state().settings().core.texts.rules as u64,
         )
         .await?;
     }

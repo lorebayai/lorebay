@@ -655,6 +655,28 @@ async fn assert_people_find_and_ids(
             );
         }
     }
+    refuse_long_person_name(server, &admin, &ids["user-03"]).await;
+}
+
+async fn refuse_long_person_name(server: &Server, admin: &Value, person_id: &str) {
+    let problem = assert_problem(
+        request(
+            server,
+            admin,
+            Method::PATCH,
+            &namespace_path(&format!("/people/{person_id}")),
+            json!({"name": "n".repeat(101)}),
+        )
+        .await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    let detail = problem["errors"][0]["detail"].as_str().unwrap();
+    assert!(
+        detail.contains("101") && detail.contains("100"),
+        "{problem}"
+    );
 }
 
 async fn assert_people_id_subsets(server: &Server, owner: &Value, ids: &BTreeMap<String, String>) {

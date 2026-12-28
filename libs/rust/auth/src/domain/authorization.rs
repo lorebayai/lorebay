@@ -7,7 +7,7 @@ use tokio::task::spawn;
 use uuid::Uuid;
 
 use lorebay_core::{
-    AGENT_NAME_MAX_CHARS, CallerError, NamespaceIdentity, Person, TenantError, VendorMark,
+    CallerError, NamespaceIdentity, OverLimit, Person, TenantError, VendorMark, check_length,
     namespace_name, tenants_by_id, tenants_by_slug,
 };
 use lorebay_http::{
@@ -58,7 +58,7 @@ pub(crate) enum AuthorizationError {
     #[error("{}", CallerError::AccountStopped)]
     AccountStopped,
     #[error("{}", self.message().english())]
-    AgentNameTooLong,
+    AgentNameTooLong(OverLimit),
     #[error("This app can't connect.")]
     AppRefused {
         refusal: AppRefusal,
@@ -108,10 +108,11 @@ impl AuthorizationError {
     /// The refusal's words for a sentence this type owns; empty for one worded elsewhere.
     pub(crate) fn message(&self) -> Message {
         match self {
-            Self::AgentNameTooLong => message!(
+            Self::AgentNameTooLong(over) => message!(
                 messages,
                 "auth-validation-failed-agent-name-too-long",
-                max = MessageValue::Count(i64::try_from(AGENT_NAME_MAX_CHARS).unwrap_or(i64::MAX))
+                actual = MessageValue::Count(i64::try_from(over.actual).unwrap_or(i64::MAX)),
+                max = MessageValue::Count(i64::try_from(over.limit).unwrap_or(i64::MAX))
             ),
             Self::InvalidParameter(_) => {
                 message!(messages, "auth-validation-failed-authorization-parameter")
@@ -624,13 +625,16 @@ pub(crate) async fn check_resource_account(
     Ok(())
 }
 
-pub(crate) fn validate_agent_name(name: &str) -> Result<(), AuthorizationError> {
+pub(crate) fn validate_agent_name_form(name: &str) -> Result<(), AuthorizationError> {
     if name.trim().is_empty() || matches!(name, "." | "..") {
         return Err(AuthorizationError::InvalidParameter("agent_name"));
     }
-    if name.chars().count() > AGENT_NAME_MAX_CHARS {
-        return Err(AuthorizationError::AgentNameTooLong);
-    }
+    Ok(())
+}
+
+pub(crate) fn validate_agent_name(name: &str, limit: usize) -> Result<(), AuthorizationError> {
+    validate_agent_name_form(name)?;
+    check_length(name, limit).map_err(AuthorizationError::AgentNameTooLong)?;
     Ok(())
 }
 

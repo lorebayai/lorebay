@@ -800,7 +800,7 @@ async fn write_oversized_proposal_content(fixture: &Fixture, proposal_id: Uuid, 
     }
 }
 
-async fn assert_too_large_budgets(fixture: &Fixture) {
+async fn assert_oversized_proposal_read_whole(fixture: &Fixture) {
     fixture.space().await;
     let submitted = fixture
         .state
@@ -824,7 +824,8 @@ async fn assert_too_large_budgets(fixture: &Fixture) {
         .await
         .unwrap();
     let proposal_id = Uuid::parse_str(&submitted.proposal_ids[0]).unwrap();
-    write_oversized_proposal_content(fixture, proposal_id, "a".repeat(100_001)).await;
+    let oversized = "a".repeat(100_001);
+    write_oversized_proposal_content(fixture, proposal_id, oversized.clone()).await;
     let page = list_knowledge_proposals(
         &fixture.state,
         &fixture.person,
@@ -835,18 +836,18 @@ async fn assert_too_large_budgets(fixture: &Fixture) {
     .await
     .unwrap();
     let review = serde_json::to_value(&page.page.items[0].proposals[0]).unwrap();
-    assert_eq!(
-        review["change"]["entry"]["body"],
-        json!({"too_large": {"size": 100_001, "budget": 50_000}})
+    assert_eq!(review["change"]["entry"]["body"], oversized);
+    let diff = review["change"]["difference"].as_array().unwrap();
+    assert!(
+        diff.last()
+            .and_then(|line| line.as_str())
+            .is_some_and(|line| line.contains(&oversized)),
+        "expected whole oversized diff line"
     );
-    assert_eq!(
-        review["change"]["difference"],
-        json!({"too_large": {"size": 100_001, "budget": 100_000}})
-    );
-    assert_eq!(review["viewed"], false);
+    assert_eq!(review["viewed"], true);
     assert_eq!(
         page.page.items[0].viewed_count.as_deref(),
-        Some("0 of 1 viewed")
+        Some("1 of 1 viewed")
     );
 }
 
@@ -861,13 +862,13 @@ async fn list_knowledge_proposals_refuses_erased_tenant_postgres() {
 }
 
 #[tokio::test]
-async fn list_knowledge_proposals_enforces_too_large_budgets_sqlite() {
-    with_sqlite(async |fixture, _| assert_too_large_budgets(fixture).await).await;
+async fn list_knowledge_proposals_reads_oversized_proposal_whole_sqlite() {
+    with_sqlite(async |fixture, _| assert_oversized_proposal_read_whole(fixture).await).await;
 }
 
 #[tokio::test]
-async fn list_knowledge_proposals_enforces_too_large_budgets_postgres() {
-    with_postgres(async |fixture| assert_too_large_budgets(fixture).await).await;
+async fn list_knowledge_proposals_reads_oversized_proposal_whole_postgres() {
+    with_postgres(async |fixture| assert_oversized_proposal_read_whole(fixture).await).await;
 }
 
 #[tokio::test]

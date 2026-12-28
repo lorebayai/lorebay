@@ -296,6 +296,11 @@ impl Group<'_> {
 }
 
 impl<T> Checked<T> {
+    /// Whether this setting failed its own check.
+    pub const fn failed(&self) -> bool {
+        self.failed
+    }
+
     pub(crate) fn map<U>(self, value: impl FnOnce(T) -> U) -> Checked<U> {
         Checked {
             value: value(self.value),

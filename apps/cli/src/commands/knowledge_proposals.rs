@@ -239,21 +239,9 @@ fn format_proposer(proposer: &Value) -> String {
 }
 
 fn render_change(lines: &mut Vec<String>, change: &Value) {
-    let difference = &change["difference"];
-    if let Some(rows) = difference.as_array() {
+    if let Some(rows) = change["difference"].as_array() {
         for row in rows.iter().filter_map(Value::as_str) {
             lines.push(format!("    {}", output::multiline(row)));
         }
-    } else if let Some(too_large) = difference.get("too_large") {
-        lines.push(format!(
-            "    Difference too large ({} > {} chars)",
-            too_large["size"], too_large["budget"]
-        ));
-    }
-    if let Some(too_large) = change["entry"]["body"].get("too_large") {
-        lines.push(format!(
-            "    Body too large ({} > {} chars)",
-            too_large["size"], too_large["budget"]
-        ));
     }
 }

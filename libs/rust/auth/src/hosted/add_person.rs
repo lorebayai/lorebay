@@ -17,6 +17,7 @@ use crate::domain::access::{AccessError, tenant_kind};
 use crate::domain::account::{OrgJoin, add_linked_person};
 use crate::domain::account_deletion::{refuse_deleted_account, refuse_inactive_account};
 use crate::domain::primary_key;
+use crate::domain::profile::validate_name;
 use crate::domain::sign_up;
 use crate::domain::write::{PreparedWrite, finish_write};
 use crate::entity::{account, account_person};
@@ -138,6 +139,7 @@ pub(super) async fn add_in(
     write
         .ask_caller_policy(&join.caller, WriteOperation::AddPerson)
         .await??;
+    validate_name(&join.name, write.state().settings().core.texts.name)?;
     authorize_org_admin(write.transaction(), join, Some(join.target_account_id)).await?;
     add_target(write, join).await
 }

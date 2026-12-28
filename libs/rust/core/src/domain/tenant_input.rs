@@ -4,7 +4,6 @@ use thiserror::Error;
 
 use crate::messages;
 
-pub const TENANT_NAME_MAX_CHARS: usize = 100;
 pub const TENANT_SLUG_MAX_BYTES: usize = 63;
 
 #[derive(Debug, Error)]
@@ -54,12 +53,6 @@ impl TenantDetails {
         super::reject_nul(&name, || TenantInputError::NulByte)?;
         if name.trim().is_empty() {
             return Err(TenantInputError::EmptyName);
-        }
-        if name.chars().count() > TENANT_NAME_MAX_CHARS {
-            return Err(TenantInputError::NameTooLong(crate::OverLimit {
-                actual: name.chars().count(),
-                limit: TENANT_NAME_MAX_CHARS,
-            }));
         }
         Ok(Self { name, slug })
     }

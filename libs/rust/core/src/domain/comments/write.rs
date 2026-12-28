@@ -50,7 +50,8 @@ pub async fn add_comment(
     let version = open.version_for_add(input.version)?;
     let thread = reply_thread(tx, &mut open, input.reply_to).await?;
     let (body, removed) = clean_body(input.body)?;
-    let resolved = resolve_mentions(tx, &open, body, &[]).await?;
+    let limit = write.state().settings().core.texts.comment;
+    let resolved = resolve_mentions(tx, &open, body, &[], limit).await?;
     let recipients = recipient_ids(
         write,
         caller,
@@ -97,7 +98,8 @@ pub async fn edit_comment(
     open.require_editable(&row)?;
     let (body, removed) = clean_body(edit.body)?;
     let prior = decode_mentions(row.mentions.as_ref())?;
-    let Some(resolved) = resolve_edit(tx, &open, &row, body, &prior).await? else {
+    let limit = write.state().settings().core.texts.comment;
+    let Some(resolved) = resolve_edit(tx, &open, (&row, &prior), (body, limit)).await? else {
         let comment = render_one(tx, caller, &open, row).await?;
         write.finish_without_record();
         return Ok(CommentWrite { comment, removed });
@@ -367,14 +369,13 @@ fn clean_body(mut body: String) -> Result<(String, Vec<String>), CommentError> {
 async fn resolve_edit(
     tx: &DatabaseTransaction,
     open: &OpenRecord,
-    row: &space_comment::Model,
-    body: String,
-    prior: &[Uuid],
+    (row, prior): (&space_comment::Model, &[Uuid]),
+    (body, limit): (String, usize),
 ) -> Result<Option<ResolvedMentions>, CommentError> {
     if row.body.as_deref() == Some(body.as_str()) {
         return Ok(None);
     }
-    let resolved = resolve_mentions(tx, open, body, prior).await?;
+    let resolved = resolve_mentions(tx, open, body, prior, limit).await?;
     Ok(
         (row.body.as_deref() != Some(resolved.body.as_str()) || prior != resolved.ids)
             .then_some(resolved),

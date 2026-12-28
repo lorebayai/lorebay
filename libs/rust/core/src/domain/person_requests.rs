@@ -569,7 +569,7 @@ async fn submit_batches(
     contents: Vec<PersonRequestContent>,
 ) -> Result<Vec<SubmittedPersonRequest>, PersonRequestError> {
     let task_id = task.map(|task| task.id);
-    let batches = prepare_batches(write, caller, space, task_id, contents).await?;
+    let batches = prepare_batches(write, caller, operation, (space, task_id), contents).await?;
     persist_batches(write, &batches).await?;
     let mut rows = Vec::new();
     let mut selected = Vec::new();
@@ -690,30 +690,47 @@ fn knowledge_error(error: PersonRequestError) -> KnowledgeError {
     }
 }
 
-fn clean_proposal(
+async fn clean_proposal(
+    write: &Write<'_>,
+    operation: WriteOperation,
     content: PersonRequestContent,
-    caller: &Caller,
-    sanitizer: &mut TextSanitizer,
-    location: &str,
-    title_limit: usize,
+    (caller, sanitizer, location): (&Caller, &mut TextSanitizer, &str),
+    entries: &[entry::Model],
 ) -> Result<PersonRequestContent, PersonRequestError> {
+    let texts = &write.state().settings().core.texts;
     Ok(match content {
         PersonRequestContent::Create { entry, rationale } => PersonRequestContent::Create {
-            entry: clean_new_entry(entry, sanitizer, location)?,
-            rationale: clean_rationale(caller, rationale, sanitizer, location, title_limit)?,
+            entry: clean_new_entry(entry, sanitizer, location, texts)?,
+            rationale: clean_rationale(caller, rationale, sanitizer, location, texts.title)?,
         },
         PersonRequestContent::Change {
             target,
             changes,
             rationale,
-        } => PersonRequestContent::Change {
-            target,
-            changes: clean_changes(changes, sanitizer, location)?,
-            rationale: clean_rationale(caller, rationale, sanitizer, location, title_limit)?,
-        },
+        } => {
+            let measure = if operation == WriteOperation::RollBackKnowledgeEntry {
+                None
+            } else {
+                let entry = target_entry(&target.target, entries)?;
+                Some(
+                    super::knowledge_rebase::EntrySnapshot::read(write.transaction(), &entry)
+                        .await?,
+                )
+            };
+            PersonRequestContent::Change {
+                target,
+                changes: clean_changes(
+                    changes,
+                    sanitizer,
+                    location,
+                    measure.as_ref().map(|snapshot| (Some(snapshot), texts)),
+                )?,
+                rationale: clean_rationale(caller, rationale, sanitizer, location, texts.title)?,
+            }
+        }
         PersonRequestContent::Delete { target, rationale } => PersonRequestContent::Delete {
             target,
-            rationale: clean_rationale(caller, rationale, sanitizer, location, title_limit)?,
+            rationale: clean_rationale(caller, rationale, sanitizer, location, texts.title)?,
         },
     })
 }
@@ -721,8 +738,8 @@ fn clean_proposal(
 async fn prepare_batches(
     write: &mut Write<'_>,
     caller: &Caller,
-    space: &str,
-    task_id: Option<Uuid>,
+    operation: WriteOperation,
+    (space, task_id): (&str, Option<Uuid>),
     contents: Vec<PersonRequestContent>,
 ) -> Result<Vec<PreparedBatch>, PersonRequestError> {
     let settled = held_void_entries(write, caller, task_id).await?;
@@ -733,7 +750,7 @@ async fn prepare_batches(
     for parent in parents {
         let count = if caller.is_agent() { contents.len() } else { 1 };
         let batch = contents.by_ref().take(count).collect();
-        batches.push(prepare_batch(write, caller, parent, batch, &entries).await?);
+        batches.push(prepare_batch(write, caller, (operation, parent), batch, &entries).await?);
     }
     Ok(batches)
 }
@@ -939,7 +956,7 @@ async fn open_batch(
 async fn prepare_batch(
     write: &Write<'_>,
     caller: &Caller,
-    mut parent: person_request::Model,
+    (operation, mut parent): (WriteOperation, person_request::Model),
     contents: Vec<PersonRequestContent>,
     entries: &[entry::Model],
 ) -> Result<PreparedBatch, PersonRequestError> {
@@ -949,46 +966,35 @@ async fn prepare_batch(
     let opened = parent.number == Some(0);
     // The existing counter allocator reserves each parent number before its child identities.
     if opened {
-        parent.number = Some(
-            SpaceRepository::builder()
-                .connection(write.transaction())
-                .build()
-                .take_number(
-                    &parent_space_id.to_string(),
-                    space::Column::NextPersonRequestNumber,
-                )
-                .await?,
-        );
+        let next = SpaceRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .take_number(
+                &parent_space_id.to_string(),
+                space::Column::NextPersonRequestNumber,
+            )
+            .await?;
+        parent.number = Some(next);
     }
-    let mut models = Vec::new();
     let mut sanitizer = TextSanitizer::new();
     let number = parent
         .number
         .ok_or_else(|| anyhow::anyhow!("Proposal parent request has no number"))?;
     let location = format!("{}'s proposal", format_key(KeyKind::Request, number));
-    let contents = contents
-        .into_iter()
-        .map(|content| {
-            clean_proposal(
-                content,
-                caller,
-                &mut sanitizer,
-                &location,
-                write.state().settings().core.texts.title,
-            )
-        })
-        .collect::<Result<Vec<_>, PersonRequestError>>()?;
-    let mut rule_change = false;
-    // Creates reserve their K-key and expose each reserved path to the next item.
+    let mut cleaned = Vec::with_capacity(contents.len());
     for content in contents {
-        let proposal =
-            proposed_model(write.transaction(), caller, &parent, content, entries).await?;
-        rule_change |= proposal.new_rule.is_some()
-            || entries
-                .iter()
-                .any(|entry| entry.id == proposal.knowledge_id && entry.rule);
-        models.push(proposal);
+        let next = clean_proposal(
+            write,
+            operation,
+            content,
+            (caller, &mut sanitizer, &location),
+            entries,
+        )
+        .await?;
+        cleaned.push(next);
     }
+    let (models, rule_change) =
+        build_batch_models(write, caller, &parent, cleaned, entries).await?;
     Ok(PreparedBatch {
         parent,
         proposals: models,
@@ -996,6 +1002,34 @@ async fn prepare_batch(
         opened,
         rule_change,
     })
+}
+
+async fn build_batch_models(
+    write: &Write<'_>,
+    caller: &Caller,
+    parent: &person_request::Model,
+    cleaned: Vec<PersonRequestContent>,
+    entries: &[entry::Model],
+) -> Result<(Vec<proposal::Model>, bool), PersonRequestError> {
+    let rules_limit = write.state().settings().core.texts.rules as u64;
+    let mut models = Vec::with_capacity(cleaned.len());
+    let mut rule_change = false;
+    // Creates reserve their K-key and expose each reserved path to the next item.
+    for content in cleaned {
+        let proposal = proposed_model(
+            (write.transaction(), caller, parent),
+            content,
+            entries,
+            rules_limit,
+        )
+        .await?;
+        rule_change |= proposal.new_rule.is_some()
+            || entries
+                .iter()
+                .any(|entry| entry.id == proposal.knowledge_id && entry.rule);
+        models.push(proposal);
+    }
+    Ok((models, rule_change))
 }
 
 pub(super) async fn person_request_result(
@@ -1227,11 +1261,10 @@ fn proposal_basis(
 }
 
 async fn proposed_model(
-    transaction: &DatabaseTransaction,
-    caller: &Caller,
-    parent: &person_request::Model,
+    (transaction, caller, parent): (&DatabaseTransaction, &Caller, &person_request::Model),
     content: PersonRequestContent,
     entries: &[entry::Model],
+    rules_limit: u64,
 ) -> Result<proposal::Model, PersonRequestError> {
     let (version, rationale) = proposal_basis(&content, entries)?;
     let (action, entry, changes) = proposal_content(transaction, parent, content, entries).await?;
@@ -1241,6 +1274,7 @@ async fn proposed_model(
             &entry,
             changes.rule,
             changes.content.as_deref(),
+            rules_limit,
         )
         .await?;
     }

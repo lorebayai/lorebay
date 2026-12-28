@@ -1012,7 +1012,7 @@ async fn apply_person_request(
     caller: &Caller,
     person_request: &proposal::Model,
     entry: entry::Model,
-    before: &EntrySnapshot,
+    (before, rules_limit): (&EntrySnapshot, u64),
 ) -> Result<entry::Model, PersonRequestError> {
     if person_request.action == "create" {
         return apply_create(transaction, caller, person_request).await;
@@ -1048,6 +1048,7 @@ async fn apply_person_request(
             Some(&person_request.request_id.to_string()),
             None,
             before.content.as_deref(),
+            rules_limit,
         ),
     )
     .await?)
@@ -1260,12 +1261,42 @@ async fn apply_bound_proposal(
     }
     let before_rule = entry.rule;
     let before = EntrySnapshot::read(write.transaction(), &entry).await?;
-    let entry = apply_person_request(write.transaction(), caller, model, entry, &before).await?;
+    let rules_limit = write.state().settings().core.texts.rules as u64;
+    let entry = apply_person_request(
+        write.transaction(),
+        caller,
+        model,
+        entry,
+        (&before, rules_limit),
+    )
+    .await?;
+    propagate_applied_proposal(
+        write,
+        caller,
+        (parent, model),
+        (&entry, &before),
+        before_rule,
+    )
+    .await?;
+    Ok(BoundProposalApply::Applied {
+        entry: Box::new(entry),
+        spent_step_up,
+        before_rule,
+    })
+}
+
+async fn propagate_applied_proposal(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    (parent, model): (&person_request::Model, &proposal::Model),
+    (entry, before): (&entry::Model, &EntrySnapshot),
+    before_rule: bool,
+) -> Result<(), PersonRequestError> {
     if !before_rule && entry.rule {
         super::knowledge_rules::pass_pending_rule_parents(
             write,
             &caller.tenant_id,
-            &entry,
+            entry,
             Some(parent.id),
         )
         .await?;
@@ -1275,7 +1306,7 @@ async fn apply_bound_proposal(
             write,
             caller,
             WriteOperation::ApprovePersonRequest,
-            &entry,
+            entry,
             Some((model.id, parent.id)),
         )
         .await?;
@@ -1284,16 +1315,12 @@ async fn apply_bound_proposal(
             write,
             caller,
             WriteOperation::ApprovePersonRequest,
-            (&entry, &before),
+            (entry, before),
             Some(model.id),
         )
         .await?;
     }
-    Ok(BoundProposalApply::Applied {
-        entry: Box::new(entry),
-        spent_step_up,
-        before_rule,
-    })
+    Ok(())
 }
 
 async fn try_spend_rule_step_up(

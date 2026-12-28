@@ -597,18 +597,35 @@ async fn path_and_summary_refusals(fixture: &Fixture) {
             "knowledge.path_taken"
         );
     }
+    assert_summary_refusals(&h, &rev).await;
+}
+
+async fn assert_summary_refusals(h: &super::Harness, rev: &str) {
     let over = "x".repeat(121);
-    for bad_sum in ["one\ntwo", &over, "\u{200b}"] {
+    for (bad_sum, expected) in [
+        (
+            "one\ntwo",
+            "Give a one-line summary of 1 to 120 characters.",
+        ),
+        (
+            over.as_str(),
+            "The summary is 121 characters; the limit is 120.",
+        ),
+        (
+            "\u{200b}",
+            "Give a one-line summary of 1 to 120 characters.",
+        ),
+    ] {
         assert!(
             share(
-                &h,
+                h,
                 &h.person,
-                share_input(&rev, (1, 1), ("docs/new", bad_sum), false)
+                share_input(rev, (1, 1), ("docs/new", bad_sum), false)
             )
             .await
             .unwrap_err()
             .to_string()
-            .starts_with("Give a one-line summary of 1 to 120 characters.")
+            .starts_with(expected)
         );
     }
 }

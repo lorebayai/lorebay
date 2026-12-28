@@ -59,11 +59,12 @@ pub struct InboxRequestsPage {
 }
 
 impl InboxRequestFilters {
-    fn validate(&self) -> Result<(), PersonRequestError> {
+    fn validate(&self, name_limit: usize) -> Result<(), PersonRequestError> {
         validate_request_filters(
             self.space.as_deref(),
             self.kind.as_deref(),
             self.agent.as_deref(),
+            name_limit,
         )
     }
 }
@@ -106,7 +107,7 @@ pub async fn list_inbox_requests(
         return Err(PersonRequestError::BrowserOnly);
     }
     options.validate(state.settings().core.pages.largest)?;
-    filters.validate()?;
+    filters.validate(state.settings().core.texts.name)?;
     if options.cursor.is_some() && place.after.is_some() {
         return Err(super::request_ask::invalid(
             "after",

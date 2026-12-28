@@ -8,7 +8,7 @@ use uuid::Uuid;
 use super::super::knowledge_proposals::proposal_visible;
 use super::super::stored::require_stored_id;
 use super::record::OpenRecord;
-use super::{COMMENT_BODY_LIMIT, COMMENT_STORED_BODY_LIMIT, CommentError, CommentRecordKind};
+use super::{CommentError, CommentRecordKind};
 use crate::repository::{MemberRepository, PersonRepository};
 use crate::{Allowance, CallContext, CallOperation, CallTarget, Caller, SpaceRole, Write};
 
@@ -45,13 +45,15 @@ pub(super) async fn resolve_mentions(
     open: &OpenRecord,
     body: String,
     prior: &[Uuid],
+    comment_limit: usize,
 ) -> Result<ResolvedMentions, CommentError> {
     let count = body.chars().count();
-    check_length(count, COMMENT_STORED_BODY_LIMIT)?;
+    let stored_limit = comment_limit.saturating_mul(24);
+    check_length(count, stored_limit, comment_limit)?;
     let tokens = scan(&body);
     let token_ids: HashSet<_> = tokens.iter().filter_map(|token| token.person).collect();
     if token_ids.is_empty() {
-        check_length(count, COMMENT_BODY_LIMIT)?;
+        check_length(count, comment_limit, comment_limit)?;
     }
     let tenant = open.key.tenant_id;
     let space = open.space.space.id;
@@ -72,7 +74,7 @@ pub(super) async fn resolve_mentions(
             .and_then(|id| names.get(&id))
             .map_or(written, |size| written - token.text.len() + 1 + size)
     });
-    check_length(written, COMMENT_BODY_LIMIT)?;
+    check_length(written, comment_limit, comment_limit)?;
 
     let handles: HashSet<_> = tokens
         .iter()
@@ -92,7 +94,13 @@ pub(super) async fn resolve_mentions(
         .into_iter()
         .filter_map(|(id, role)| proposal_recipient(open, role).then_some(id))
         .collect();
-    let (body, ids) = rewrite(&body, tokens, &matching, (&names, &prior))?;
+    let (body, ids) = rewrite(
+        &body,
+        tokens,
+        &matching,
+        (&names, &prior),
+        (stored_limit, comment_limit),
+    )?;
     Ok(ResolvedMentions {
         body,
         ids,
@@ -219,9 +227,9 @@ async fn include_former_names(
     Ok(())
 }
 
-fn check_length(actual: usize, limit: usize) -> Result<(), CommentError> {
-    if actual > limit {
-        return Err(CommentError::TooLong { actual });
+fn check_length(actual: usize, ceiling: usize, limit: usize) -> Result<(), CommentError> {
+    if actual > ceiling {
+        return Err(CommentError::TooLong { actual, limit });
     }
     Ok(())
 }
@@ -296,6 +304,7 @@ fn rewrite(
     tokens: Vec<Mention<'_>>,
     handles: &[(Uuid, String, String)],
     (names, prior): (&HashMap<Uuid, usize>, &HashSet<Uuid>),
+    (stored_limit, comment_limit): (usize, usize),
 ) -> Result<(String, Vec<Uuid>), CommentError> {
     let mut by_handle: HashMap<_, Vec<_>> = HashMap::new();
     for (id, name, _) in handles {
@@ -332,6 +341,6 @@ fn rewrite(
         }
     }
     stored.push_str(&body[end..]);
-    check_length(stored.chars().count(), COMMENT_STORED_BODY_LIMIT)?;
+    check_length(stored.chars().count(), stored_limit, comment_limit)?;
     Ok((stored, ids))
 }

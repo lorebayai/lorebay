@@ -1067,6 +1067,50 @@ async fn load_refuses_wrong_capacity_numbers() {
     fixture.close().await;
 }
 
+#[test]
+fn load_refuses_wrong_text_lengths_and_skips_org_name_when_name_limit_fails() {
+    let directory = tempfile::tempdir().unwrap();
+    let file = directory.path().join("texts.json");
+    fs::write(
+        &file,
+        json!({
+            "database_url": "sqlite::memory:",
+            "identity": {"hash_key": TEST_HASH_KEY},
+            "org": {"bootstrap": false},
+            "texts": {"knowledge_entry": 600_000, "advanced": {"reason": 10}}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let sources = SectionSources::builder()
+        .env_prefix("LOREBAY")
+        .json_file(Some(file.clone()))
+        .build();
+    let message = ServerConfig::load(&sources).unwrap_err().to_string();
+    assert!(
+        message.contains("texts.knowledge_entry is 600000. Allowed: 20 to 100000.")
+            && message.contains("texts.advanced.reason is 10. Allowed: 200 to 100000."),
+        "{message}"
+    );
+    fs::write(
+        &file,
+        json!({
+            "database_url": "sqlite::memory:",
+            "identity": {"hash_key": TEST_HASH_KEY},
+            "org": {"name": "Long org name", "bootstrap": false},
+            "texts": {"advanced": {"name": 5}}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let message = ServerConfig::load(&sources).unwrap_err().to_string();
+    assert!(
+        message.contains("texts.advanced.name is 5. Allowed: 20 to 500.")
+            && !message.contains("org.name"),
+        "{message}"
+    );
+}
+
 #[tokio::test]
 async fn load_refuses_wrong_agent_limits() {
     let fixture = Fixture::new().await;
