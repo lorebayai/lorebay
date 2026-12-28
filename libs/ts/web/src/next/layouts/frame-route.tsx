@@ -1201,6 +1201,7 @@ export default function FrameRoute({
     spacePageHrefs,
     pageRoutes: pages,
     pageKey: `${namespaceId}:${path}`,
+    hostPage: match !== null && !isRouteId(match.id),
     filteredPageSearch: targets !== undefined && targets.length > 0,
     searchGroups: targets
       ? [{ id: "pages", label: t("web.shell.frame.pages"), items: targets }]
