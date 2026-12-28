@@ -703,7 +703,7 @@ async fn assert_held_from_sweep(
     updates: &[Uuid],
 ) -> Result<()> {
     let swept_at = AT.parse::<DateTime<Utc>>()? + TimeDelta::days(100);
-    sweep(db, bus, swept_at, None).await?;
+    sweep(db, bus, swept_at).await?;
     let held_until = swept_at + TimeDelta::days(90);
     let holds = code_holds(db, updates).await?;
     assert_eq!(

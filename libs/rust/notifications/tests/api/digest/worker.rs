@@ -1,15 +1,18 @@
-use std::collections::HashMap;
-use std::sync::Arc;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{Arc, PoisonError};
 
 use anyhow::{Context, Result};
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use jiff::tz::TimeZone;
-use lorebay_core::{Event, LogHandler, Position, RecordRef, inbox_records, read_events};
+use lorebay_core::{
+    Actor, ActorChannel, ActorKind, Event, LogHandler, Position, RecordRef, inbox_records,
+    read_events,
+};
 use lorebay_live::InProcessLiveBus;
 use lorebay_notifications::{
-    CurrentNotification, DEFAULT_DIGEST_TIMER, DIGEST_TYPE_KEY, DeliveryIntent, DeliveryState,
-    DigestFrequency, DigestSetting, EmailSettings, NotificationFacts, QuietDays, TypeRegistry,
-    core_types, set_digest_setting,
+    AccountStop, CurrentNotification, DEFAULT_DIGEST_TIMER, DIGEST_TYPE_KEY, DeliveryIntent,
+    DeliveryState, DigestFrequency, DigestSetting, EmailClass, EmailSettings, NotificationFacts,
+    QuietDays, RenderedEmail, TypeRegistry, core_types, list_inbox, set_digest_setting,
 };
 use uuid::Uuid;
 
@@ -19,8 +22,9 @@ use crate::helpers::{
     CapturingNotifier, InboxHarness, TestClock, TestDatabase, named, run_worker, seed_directory,
     until, with_database, worker_settings,
 };
+use crate::inbox::inbox_query;
 use crate::new_work::finished_task;
-use crate::pipeline::{Directory, commit_part, consumer, fan_out};
+use crate::pipeline::{Directory, account_event, commit_part, consumer, fan_out};
 use crate::unsubscribe::keys;
 
 const ACCOUNT: Uuid = Uuid::from_u128(1);
@@ -93,6 +97,143 @@ async fn digest_is_not_sent_when_its_only_news_is_erased() -> Result<()> {
         Ok(())
     })
     .await
+}
+
+#[tokio::test]
+async fn digest_holds_only_updates_of_its_organization() -> Result<()> {
+    with_database(async |db| {
+        let (template, mut directory, tenant) = acme_reader_of_additions()?;
+        let other = Uuid::from_u128(1_000);
+        let mut elsewhere = template.clone();
+        elsewhere.tenant_id = Some(other);
+        let person_elsewhere = Uuid::from_u128(23);
+        elsewhere.recipients = vec![person_elsewhere];
+        directory.accounts.insert(person_elsewhere, ACCOUNT);
+        add_member(
+            &mut directory,
+            ACCOUNT,
+            other,
+            person_elsewhere,
+            "Europe/Berlin",
+        );
+        let account = inbox_event(&account_event(1)?, FLOOR.parse()?);
+        let facts = CurrentNotification::Ready(NotificationFacts::default());
+        directory
+            .current
+            .insert((ACCOUNT, account.id), facts.clone());
+        directory
+            .current_digest
+            .insert((ACCOUNT, account.id), facts);
+        let events = [
+            addition_by(&mut directory, &template, "Nils", 10)?,
+            addition_by(&mut directory, &elsewhere, "Olga", 20)?,
+            account.clone(),
+        ];
+
+        let (digest, mailed) = send_digest(db, directory, &events, tenant).await?;
+
+        assert_eq!(digest.state, DeliveryState::Sent);
+        let text = &mailed
+            .iter()
+            .find(|email| email.class == EmailClass::Activity)
+            .context("no digest")?
+            .text;
+        assert!(text.contains("by Nils"), "{text}");
+        assert!(!text.contains("by Olga"), "{text}");
+        assert!(!text.contains("password changed"), "{text}");
+        let query = inbox_query(ACCOUNT, other, 10);
+        let inbox = list_inbox(db.database.connection(), &query).await?;
+        for event in &events[1..] {
+            assert!(inbox.iter().any(|row| row.event_id == event.id));
+        }
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn digest_after_restart_covers_only_newer_updates() -> Result<()> {
+    with_database(async |db| {
+        let (template, mut directory, tenant) = acme_reader_of_additions()?;
+        let events = [
+            addition_by(&mut directory, &template, "Olga", 10)?,
+            addition_by(&mut directory, &template, "Nils", 40)?,
+        ];
+        let at = FLOOR.parse::<DateTime<Utc>>()? + TimeDelta::minutes(30);
+        directory
+            .stops
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(ACCOUNT, AccountStop::Restarted { at });
+
+        let (digest, mailed) = send_digest(db, directory, &events, tenant).await?;
+
+        assert_eq!(digest.state, DeliveryState::Sent);
+        let [email] = mailed.as_slice() else {
+            anyhow::bail!("expected one digest")
+        };
+        assert!(email.text.contains("by Nils"), "{}", email.text);
+        assert!(!email.text.contains("by Olga"), "{}", email.text);
+        Ok(())
+    })
+    .await
+}
+
+/// A reader in Acme, and the template of an addition there.
+fn acme_reader_of_additions() -> Result<(Event, Directory, Uuid)> {
+    let (template, mut directory) = fan_out(1)?;
+    let tenant = template.tenant_id.context("missing tenant")?;
+    let person = template.recipients[0];
+    add_member(&mut directory, ACCOUNT, tenant, person, "Europe/Berlin");
+    directory.addresses.insert(ACCOUNT, TEST_ADDRESS.into());
+    directory
+        .digest_scopes
+        .insert((ACCOUNT, tenant), current_org(tenant, "Acme"));
+    Ok((template, directory, tenant))
+}
+
+/// An addition by `name`, this many minutes after the floor.
+fn addition_by(
+    directory: &mut Directory,
+    template: &Event,
+    name: &str,
+    minutes: i64,
+) -> Result<Event> {
+    let tenant = template.tenant_id.context("missing tenant")?;
+    let at = FLOOR.parse::<DateTime<Utc>>()? + TimeDelta::minutes(minutes);
+    let mut event = inbox_event(template, at);
+    let actor = Uuid::now_v7();
+    let author = Actor::builder()
+        .kind(ActorKind::Person)
+        .person_id(actor)
+        .channel(ActorChannel::Web);
+    event.actor = Some(author.build());
+    let names = BTreeMap::from([(tenant, named("Acme")), (actor, named(name))]);
+    let facts = CurrentNotification::Ready(NotificationFacts::builder().names(names).build());
+    directory.current_digest.insert((ACCOUNT, event.id), facts);
+    Ok(event)
+}
+
+/// Queues the events' mail, then composes and settles the organization's daily digest.
+async fn send_digest(
+    db: &TestDatabase,
+    directory: Directory,
+    events: &[Event],
+    tenant: Uuid,
+) -> Result<(DeliveryIntent, Vec<RenderedEmail>)> {
+    let at = FLOOR.parse::<DateTime<Utc>>()?;
+    let clock = Arc::new(TestClock::new(at + TimeDelta::minutes(40)));
+    seed_directory(db, None, &directory).await?;
+    seed_daily_digest(db, &TestClock::new(at)).await?;
+    queue_mail(db, core_types(), &directory, &clock, events).await?;
+    clock.set(FIRST.parse()?);
+    run_digest(db, &directory, &clock, DEFAULT_DIGEST_TIMER, (ACCOUNT, 1)).await?;
+    let notifier = Arc::new(CapturingNotifier::default());
+    let settings = worker_settings(directory, clock, notifier.clone(), Some(keys()?))?;
+    let jobs = run_worker(db, TypeRegistry::new(core_types())?, settings).await?;
+    let digest = namespace_digest(db, tenant).await;
+    jobs.stop().await;
+    Ok((digest?, notifier.emails()))
 }
 
 /// Composes and sends the reader's digest holding the finished task, returning its text.

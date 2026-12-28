@@ -137,6 +137,19 @@ async fn login_ends_only_replaced_sign_in() {
 }
 
 #[tokio::test]
+async fn login_ends_replaced_sign_in_when_org_address_changed() {
+    let server = Server::start().await;
+    server.login().await;
+    let mut renamed = server.credentials();
+    renamed["namespace"] = json!("old-address");
+    server.save_credentials(&renamed);
+
+    server.login().await;
+
+    assert_eq!(whoami(&renamed).await, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
 async fn login_ends_new_sign_in_when_it_cannot_be_saved() {
     let server = Server::start().await;
     server.login().await;

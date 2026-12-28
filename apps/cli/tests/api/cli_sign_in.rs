@@ -7,12 +7,36 @@ use tokio::time::timeout;
 
 use crate::helpers::CREDENTIALS_FILE;
 use crate::helpers::{
-    Server, WAIT, add_namespace, api, assert_ended_sign_in, assert_refresh_resource,
-    assert_server_sign_in_ended, assert_signed_out, assert_success, body, expected_device_name,
-    list_items, output_args,
+    Server, WAIT, add_namespace, api, assert_ended_sign_in, assert_json_error,
+    assert_refresh_resource, assert_server_sign_in_ended, assert_signed_out, assert_success, body,
+    expected_device_name, list_items, output_args,
 };
 
 const SEEDED_DEVICE: &str = "Command line on an unnamed computer";
+
+#[tokio::test]
+async fn cli_keeps_its_sign_in_while_account_is_stopped() {
+    let mut server = Server::signed_in().await;
+    server.add_users(&["anna"]).await;
+    let login = server.device_signing_in_as("anna").await;
+    server
+        .decide_device_in(&login.code, "confirm", "anna", "anna")
+        .await;
+    assert_success(&login.finish().await);
+    server.enable_username_changes().await;
+    assert_success(&server.run(&["person", "remove", "anna", "--yes"]).await);
+    let path = server.directory.path().join("anna").join(CREDENTIALS_FILE);
+    let mut saved: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    saved["sign_ins"][0]["expires_at"] = json!(0);
+    fs::write(&path, saved.to_string()).unwrap();
+
+    let refused = server.run_as("anna", &["agent", "list", "--json"]).await;
+
+    assert_json_error(&refused, 3, "access_denied");
+    let kept: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let token = "refresh_token";
+    assert_eq!(kept["sign_ins"][0][token], saved["sign_ins"][0][token]);
+}
 
 #[tokio::test]
 async fn agent_list_fails_with_login_hint_when_not_logged_in() {

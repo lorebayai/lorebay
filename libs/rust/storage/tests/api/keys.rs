@@ -1,4 +1,5 @@
-use std::fs::{self};
+use std::fs::{self, Permissions};
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -389,6 +390,21 @@ impl KeyProvider for CountingProvider {
     ) -> BoxFuture<'a, Result<WrappedKey, KeyProviderError>> {
         self.local.wrap(context, key)
     }
+}
+
+#[tokio::test]
+async fn unwrap_refuses_key_file_others_can_read() {
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("keys");
+    let provider = LocalKeyFile::new(Some(path.clone()));
+    let generated = provider.generate("tenant:a").await.unwrap();
+    fs::set_permissions(&path, Permissions::from_mode(0o644)).unwrap();
+
+    let loaded = LocalKeyFile::new(Some(path.clone()))
+        .unwrap("tenant:a", &generated.wrapped)
+        .await;
+
+    assert_key_file(loaded, &path);
 }
 
 #[expect(

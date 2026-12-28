@@ -7,10 +7,10 @@ use lorebay_core::{Event, LogHandler};
 use lorebay_jobs::{JobRunner, RunningJobs};
 use lorebay_live::InProcessLiveBus;
 use lorebay_notifications::{
-    Channel, CurrentNotification, DecisionFacts, DeliveryIntent, DeliveryState, EmailClass,
-    EmailRule, EmailSettings, NotificationClass, NotificationConsumer, NotificationFacts,
-    NotifierCapabilities, RELAY_COPY_TYPE_KEY, RelayCopy, RelayCopyJob, RenderedEmail,
-    TypeRegistry, list_deliveries,
+    AccountStop, Channel, CurrentNotification, DecisionFacts, DeliveryIntent, DeliveryState,
+    EmailClass, EmailRule, EmailSettings, NotificationClass, NotificationConsumer,
+    NotificationFacts, NotifierCapabilities, RELAY_COPY_TYPE_KEY, RelayCopy, RelayCopyJob,
+    RenderedEmail, TypeRegistry, list_deliveries,
 };
 use url::Url;
 use uuid::Uuid;
@@ -144,6 +144,47 @@ impl RelayScenario {
         jobs.stop().await;
         reached.context("A relay tick must enqueue the eligible copy")
     }
+}
+
+#[tokio::test]
+async fn relay_copy_leaves_out_decisions_from_before_restart() -> Result<()> {
+    with_database(async |db| {
+        let at = super::helpers::AT.parse::<DateTime<Utc>>()?;
+        let mut relay = RelayScenario::new(at, "UTC")?;
+        let mut events = Vec::new();
+        for (seconds, decision) in [(2, "Approved annual plans"), (0, "Answered budget review")] {
+            let event = relay.event(PROMPT, at - TimeDelta::seconds(seconds), ACCOUNT);
+            let facts = relay_facts("Orion", decision)?;
+            relay.directory.current.insert((ACCOUNT, event.id), facts);
+            events.push(event);
+        }
+        let addresses = &mut relay.directory.addresses;
+        addresses.insert(ACCOUNT, TEST_ADDRESS.into());
+        relay
+            .directory
+            .stops
+            .write()
+            .map_err(|error| anyhow::anyhow!("{error}"))?
+            .insert(ACCOUNT, AccountStop::Restarted { at });
+        relay.apply(db, &events).await?;
+        relay.tick(db, at, ACCOUNT, 1).await?;
+        let notifier = Arc::new(CapturingNotifier::default());
+        let settings = worker_settings(relay.directory, relay.clock, notifier.clone(), None)?;
+        let jobs = run_worker(db, TypeRegistry::new(Vec::new())?, settings).await?;
+        let sent = delivery_when(db, ACCOUNT, |row| row.state == DeliveryState::Sent).await;
+        jobs.stop().await;
+        sent?;
+
+        let emails = notifier.emails();
+        let [email] = emails.as_slice() else {
+            anyhow::bail!("expected one copy")
+        };
+        let text = &email.text;
+        assert!(text.contains("Answered budget review"), "{text}");
+        assert!(!text.contains("Approved annual plans"), "{text}");
+        Ok(())
+    })
+    .await
 }
 
 #[tokio::test]

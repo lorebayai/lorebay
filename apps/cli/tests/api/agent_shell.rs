@@ -899,6 +899,45 @@ async fn agent_shell_refuses_broken_pointer() {
 }
 
 #[tokio::test]
+async fn agent_shell_refuses_pointer_file_others_can_read() {
+    let server = Server::signed_in().await;
+    let space = create(&server, "Ops").await;
+    let tokens = server.agent("Quill").await;
+    let agent_id = find_agent_id(&server, "Quill").await;
+    let token = tokens["access_token"].as_str().unwrap();
+    let env = start_codex_session(&server, token, (&agent_id, &space)).await;
+    let file = codex_pointer_file(&server, &env[0].1);
+    fs::set_permissions(file, fs::Permissions::from_mode(0o644)).unwrap();
+
+    let refused = run_shell(&server, &env, &["status", "--json"]).await;
+
+    assert_json_error(&refused, 3, "cli.login_required");
+}
+
+#[tokio::test]
+async fn agent_shell_refuses_answer_for_another_session() {
+    let server = Server::signed_in().await;
+    let space = create(&server, "Ops").await;
+    let tokens = server.agent("Harbor").await;
+    let token = tokens["access_token"].as_str().unwrap();
+    let agent_id = find_agent_id(&server, "Harbor").await;
+    let code = format!(
+        "import json; print(json.dumps({{'session':'wrong','access_token':{token:?},\
+'agent_id':{agent_id:?},'space':None}}))"
+    );
+    let mcp_url = mcp_team_url(&server).await;
+    let env = pointer_with_script(&server, &mcp_url, "other", &code);
+    let cmd = ["request", "create", "p.md", "--space", &space];
+    let cmd = [&cmd[..], &["--summary", "S", "--content", "C", "--json"]].concat();
+
+    let refused = run_shell(&server, &env, &cmd).await;
+
+    assert_json_error(&refused, 3, "cli.login_required");
+    let list = ["request", "list", "--space", &space, "--json"];
+    assert!(list_items(&server.run(&list).await).is_empty());
+}
+
+#[tokio::test]
 async fn agent_shell_ignores_person_credentials() {
     let server = Server::signed_in().await;
     let space = create(&server, "Ops").await;

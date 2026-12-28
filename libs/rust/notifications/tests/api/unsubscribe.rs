@@ -58,6 +58,37 @@ async fn unsubscribe_rejects_link_without_authority() -> Result<()> {
     .await
 }
 
+#[tokio::test]
+async fn unsubscribe_writes_nothing_for_deleted_account() -> Result<()> {
+    with_database(async |db| {
+        let account = Uuid::now_v7();
+        let keys = keys()?;
+        let token = unsubscribe_token(&keys, account, Category::WaitingOnYou)?;
+
+        let result = unsubscribe(
+            &db.database,
+            &keys,
+            &token,
+            &[Category::WaitingOnYou],
+            async |_, _| Ok(UnsubscribeAccountStatus::Gone),
+        )
+        .await?;
+
+        assert_eq!(
+            result,
+            (account, Category::WaitingOnYou),
+            "the response keeps account lifecycle private"
+        );
+        assert_eq!(
+            notification_preferences(db.database.connection(), account).await?,
+            NotificationPreferences::default(),
+            "a signed link cannot recreate choices after account deletion"
+        );
+        Ok(())
+    })
+    .await
+}
+
 pub(super) fn keys() -> Result<UnsubscribeKeys> {
     keys_with(0x83)
 }

@@ -113,6 +113,18 @@ async fn credentials_of_an_earlier_build_ask_for_one_sign_in() {
     assert_success(&server.run(&["space", "list"]).await);
 }
 
+#[tokio::test]
+async fn sign_in_ended_by_server_switches_nothing() {
+    let (server, personal) = two_namespaces().await;
+    end_sign_in(&server, "team").await;
+
+    let met = refusal(&server, 3, "cli_sign_in.ended").await;
+
+    let others = how_to_choose(&personal);
+    assert!(met.ends_with(&others), "{met}");
+    assert_eq!(refusal(&server, 2, "cli.usage").await, others);
+}
+
 /// Signed in to the personal namespace, then to the org, which is current.
 async fn two_namespaces() -> (Server, String) {
     let release = json!({"comments": true, "personal_spaces": true, "short_links": true});
@@ -172,4 +184,16 @@ async fn refusal(server: &Server, exit: i32, code: &str) -> String {
     let refused = server.run(&["space", "list", "--json"]).await;
     let error = assert_json_error(&refused, exit, code);
     error["detail"].as_str().unwrap().to_owned()
+}
+
+/// Ends the saved sign-in of `namespace` on the server, as another device would.
+async fn end_sign_in(server: &Server, namespace: &str) {
+    let path = server.home().join(CREDENTIALS_FILE);
+    let saved: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let entries = saved["sign_ins"].as_array().unwrap();
+    let entry = entries.iter().find(|entry| entry["namespace"] == namespace);
+    let token = entry.unwrap()["access_token"].as_str();
+    server
+        .json(Method::DELETE, &api("/sign-in"), Value::Null, token)
+        .await;
 }

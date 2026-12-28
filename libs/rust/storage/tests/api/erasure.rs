@@ -3,27 +3,31 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
+use chrono::{DateTime, TimeDelta, Utc};
 use futures_util::{FutureExt, future::BoxFuture};
+use lorebay_jobs::RetentionJob;
 use lorebay_storage::Settings as StorageSettings;
 use lorebay_storage::{
     BlobStore, Erasure, ErasureCause, ErasureParts, ErasureRegistry, Location, LocationOwner,
-    ObjectKind, OrphanScan, PurgeClass, Root, Scope, ScopeKeys, ScopeKind, StorageError, erase,
-    lock_scope_for_publish, open, purge_functions, seal, take_bytes, write,
+    ObjectKind, OrphanScan, PurgeClass, Root, Scope, ScopeKeys, ScopeKind, StorageError,
+    covering_tombstones, erase, lock_scope_for_publish, open, purge_functions, retention_rules,
+    seal, take_bytes, write,
 };
 use lorebay_testkit::object_store::object_store;
-use lorebay_types::Clock;
+use lorebay_types::{Clock, SystemClock};
 use opentelemetry::metrics::{Meter, MeterProvider};
 use opentelemetry_sdk::metrics::SdkMeterProvider;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, Query};
 use sea_orm::{
-    ConnectionTrait, DatabaseTransaction, IsolationLevel, TransactionOptions, TransactionTrait,
+    ConnectionTrait, DatabaseConnection, DatabaseTransaction, IsolationLevel, TransactionOptions,
+    TransactionTrait,
 };
 use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
 use crate::helpers::{TIMEOUT, chain, chunks, read_all, store, version_scopes};
 use support::{
-    Fixture, ObservedStore, Owned, bytes, count, drain, pending, postgres, until, write_tx,
+    Fixture, ObservedStore, Owned, bytes, count, drain, pending, postgres, scope, until, write_tx,
 };
 
 mod registry;
@@ -144,6 +148,44 @@ struct SnapshotOwner {
 
 fn provider_meter() -> Meter {
     SdkMeterProvider::default().meter("storage-tests")
+}
+
+#[tokio::test]
+async fn retention_removes_done_purge_rows_only() {
+    let fixture = Fixture::new(ScopeKind::Version, None).await;
+    let scope = scope();
+    fixture.erase(scope, PurgeClass::Hour).await;
+    let location = Location::ext("ext/retention/done").unwrap();
+    let now = fixture.clock.now();
+    bytes(&fixture.db.database, &location, PurgeClass::Hour, now).await;
+    finish_purge(
+        &fixture.db.database,
+        &location,
+        Utc::now() - TimeDelta::hours(1),
+    )
+    .await;
+
+    let job = RetentionJob::new(retention_rules(), Arc::new(SystemClock));
+    let runner = fixture.start(vec![Arc::new(job)]).await;
+    until(async || count(&fixture.db.database, "purge_rows", None).await == 1).await;
+    runner.stop().await;
+
+    assert_eq!(pending(&fixture.db.database).await, 1);
+    let tombstones = covering_tombstones(&fixture.db.database, &[scope]).await;
+    assert_eq!(tombstones.unwrap().len(), 1);
+    fixture.db.close().await;
+}
+
+/// Marks a purge row done, as the purge job does once the bytes are gone.
+async fn finish_purge(database: &DatabaseConnection, location: &Location, at: DateTime<Utc>) {
+    let done = Query::update()
+        .table(Alias::new("purge_rows"))
+        .value(Alias::new("done_at"), at.fixed_offset())
+        .and_where(Expr::col(Alias::new("location")).eq(location.as_str()))
+        .to_owned();
+    let tx = write_tx(database).await;
+    tx.execute(&done).await.unwrap();
+    tx.commit().await.unwrap();
 }
 
 async fn stored_objects(

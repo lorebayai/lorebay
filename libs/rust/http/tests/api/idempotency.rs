@@ -9,9 +9,9 @@ use http::header::CONTENT_TYPE;
 use http::{HeaderMap, Request, StatusCode};
 use lorebay_database::{Database, WriteError};
 use lorebay_http::{
-    AttemptLimit, Claim, DEFAULT_WRITE_REPLAY, DatabaseRateLimitStore, IdempotencyCaller,
-    IdempotencyError, IdempotencyKey, KeyedWrite, RateLimitStore, RecordedOutcome, RequestDigest,
-    RouteCall, claim_write, find_outcome, retention_rules,
+    AttemptLimit, Claim, DEFAULT_WRITE_REPLAY, DatabaseRateLimitStore, HttpLimits,
+    IdempotencyCaller, IdempotencyError, IdempotencyKey, KeyedWrite, RateLimitStore,
+    RecordedOutcome, RequestDigest, RouteCall, claim_write, find_outcome, retention_rules,
 };
 use lorebay_jobs::{InProcessLeases, JobLeases, JobRunner, ProcessRole, RunnerSettings, jobs};
 use lorebay_types::{Clock, SystemClock};
@@ -22,7 +22,8 @@ use tokio::time::{sleep, timeout};
 use uuid::{Uuid, uuid};
 
 use crate::helpers::{
-    EXAMPLE_ACCOUNT, PASSWORDS, call, notes_database, notes_database_at, notes_router, request,
+    EXAMPLE_ACCOUNT, PASSWORDS, call, notes_database, notes_database_at, notes_router,
+    notes_router_under, request,
 };
 
 #[tokio::test]
@@ -154,6 +155,7 @@ async fn retention_deletes_expired_records_and_counters() -> Result<()> {
     Ok(())
 }
 
+const KEY_AGE: Duration = Duration::from_secs(2 * 86_400);
 const KEY: &str = "019afab0-c42b-7000-8000-000000000000";
 const ACCOUNT: &str = "019afab0-c42b-7000-8000-00000000001a";
 const OTHER_ACCOUNT: &str = "019afab0-c42b-7000-8000-00000000001b";
@@ -325,4 +327,46 @@ async fn secret_write_replays_status_and_erasure_entry() -> Result<()> {
         Err(WriteError::Operation(IdempotencyError::KeyReused))
     ));
     Ok(())
+}
+
+#[tokio::test]
+async fn key_past_lifetime_answers_key_expired() {
+    let fixture = notes_database().await;
+    let limits = HttpLimits::builder().write_replay(KEY_AGE).build();
+    let router = notes_router_under(fixture.state.clone(), limits);
+    let first = created(call(router.clone(), note_request(NOTES, ACCOUNT, ONE)).await);
+
+    fixture
+        .state
+        .clock
+        .advance(KEY_AGE - Duration::from_secs(1));
+    let repeat = call(router.clone(), note_request(NOTES, ACCOUNT, ONE)).await;
+    assert_eq!(
+        repeat.0,
+        StatusCode::CREATED,
+        "the first receipt starts the lifetime"
+    );
+
+    fixture.state.clock.advance(Duration::from_secs(1));
+    let (status, headers, body) = call(router.clone(), note_request(NOTES, ACCOUNT, ONE)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(headers[CONTENT_TYPE], "application/problem+json");
+    assert_eq!(
+        body,
+        json!({
+            "type": "about:blank",
+            "title": "Idempotency key expired",
+            "status": 422,
+            "code": "idempotency.key_expired",
+            "detail": "This Idempotency-Key is more than 2 days old. Send the request with a new key.",
+            "exit_code": 2
+        }),
+        "the boundary is measured from the first receipt"
+    );
+    assert_eq!(
+        created(repeat),
+        first,
+        "the key stays valid until the boundary"
+    );
+    assert_count(&router, 1).await;
 }

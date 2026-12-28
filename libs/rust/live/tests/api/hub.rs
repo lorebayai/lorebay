@@ -1,5 +1,5 @@
 use std::collections::BTreeSet;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow};
@@ -7,14 +7,17 @@ use chrono::{DateTime, TimeDelta, Utc};
 use futures_util::future::{BoxFuture, ready};
 use futures_util::stream::{self, BoxStream};
 use futures_util::{FutureExt, StreamExt, poll};
-use lorebay_core::{EventWake, Hint, LiveBus, LiveBusCapabilities, LiveMessage, Presence, Scope};
+use lorebay_core::{
+    EventWake, Hint, LiveBus, LiveBusCapabilities, LiveMessage, Presence, PresenceState, Scope,
+};
 use lorebay_database::Database;
 use lorebay_live::{
     EndReason, Frame, Hub, InProcessLiveBus, LiveStream, LiveViewScope, PageScope, ScopeCheck,
-    Settings, StreamScopes,
+    Settings, StreamPresence, StreamScopes,
 };
 use sea_orm::DatabaseTransaction;
 use tokio::sync::{broadcast, mpsc, oneshot};
+use tokio::task::yield_now;
 use tokio::time::{advance, sleep, timeout};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
@@ -168,22 +171,14 @@ async fn hub_viewers_deduplicates_people_until_last_stream_leaves_or_expires() -
     Ok(())
 }
 
-type AnnounceCall = (Presence, oneshot::Sender<()>);
-
 struct SignalBus {
-    announcements: Mutex<Option<mpsc::UnboundedSender<AnnounceCall>>>,
-    on_announce: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     sender: broadcast::Sender<LiveMessage>,
-    subscribe_ready: Mutex<Option<oneshot::Receiver<()>>>,
 }
 
 impl SignalBus {
     fn new() -> Self {
         Self {
-            announcements: Mutex::default(),
-            on_announce: Mutex::default(),
             sender: broadcast::channel(16).0,
-            subscribe_ready: Mutex::default(),
         }
     }
 
@@ -195,27 +190,7 @@ impl SignalBus {
 
 impl LiveBus for SignalBus {
     fn announce(&self, presence: Presence) -> BoxFuture<'_, Result<()>> {
-        let on_announce = self
-            .on_announce
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take();
-        if let Some(on_announce) = on_announce {
-            on_announce();
-        }
-        Box::pin(async move {
-            let handler = self
-                .announcements
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .clone();
-            if let Some(handler) = handler {
-                let (send, ready) = oneshot::channel();
-                handler.send((presence.clone(), send))?;
-                ready.await?;
-            }
-            self.send(LiveMessage::Presence(presence))
-        })
+        Box::pin(async move { self.send(LiveMessage::Presence(presence)) })
     }
 
     fn capabilities(&self) -> LiveBusCapabilities {
@@ -241,22 +216,12 @@ impl LiveBus for SignalBus {
     }
 
     fn subscribe(&self) -> BoxFuture<'_, Result<BoxStream<'static, LiveMessage>>> {
-        let readiness = self
-            .subscribe_ready
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take();
         let subscription = stream::unfold(self.sender.subscribe(), |mut receiver| async move {
             let next = receiver.recv().await.ok()?;
             Some((next, receiver))
         })
         .boxed();
-        Box::pin(async move {
-            if let Some(readiness) = readiness {
-                readiness.await?;
-            }
-            Ok(subscription)
-        })
+        Box::pin(ready(Ok(subscription)))
     }
 
     fn wake(&self) -> BoxFuture<'_, Result<()>> {
@@ -410,4 +375,40 @@ fn view_scopes(tenant: Uuid, view: Uuid, person: Uuid) -> StreamScopes {
             person_id: person,
         })
         .build()
+}
+
+#[tokio::test(start_paused = true)]
+async fn stream_suppresses_presence_when_disabled() -> Result<()> {
+    let (bus, hub, _stop) = start().await?;
+    let mut heard = bus.subscribe().await?;
+    let tenant = Uuid::now_v7();
+    let view = Uuid::now_v7();
+    let mut scopes = view_scopes(tenant, view, Uuid::now_v7());
+    scopes.presence = StreamPresence::Withheld;
+    let mut page = hub.open(scopes, Arc::new(AllowAll), expiry());
+    for _ in 0..10 {
+        yield_now().await;
+    }
+    assert!(
+        heard.next().now_or_never().is_none(),
+        "withheld streams announce no presence"
+    );
+    bus.send(LiveMessage::Presence(Presence {
+        stream_id: Uuid::now_v7(),
+        live_view: view,
+        person_id: Uuid::now_v7(),
+        state: PresenceState::Here,
+    }))?;
+    bus.send(LiveMessage::Hints(vec![hint(
+        Scope::LiveView {
+            tenant_id: tenant,
+            object_id: view,
+        },
+        "tasks",
+    )]))?;
+    assert_eq!(
+        next_frame(&mut page).await,
+        Frame::Hints(vec![named(PageScope::LiveView, "tasks")])
+    );
+    Ok(())
 }

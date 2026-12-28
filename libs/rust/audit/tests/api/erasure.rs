@@ -354,3 +354,34 @@ fn version_deleted(tenant: Uuid, space: Uuid, owner_authorized: Option<bool>) ->
     }
     event
 }
+
+#[tokio::test]
+async fn version_deletion_records_no_entry_when_owner_fact_missing() -> Result<()> {
+    let tenant = Uuid::now_v7();
+    let scenario = Scenario::new(&[tenant]).await?;
+    let (space, version) = (Uuid::now_v7(), Uuid::now_v7());
+    let deletions = [
+        version_deleted(tenant, space, None),
+        version_deleted(tenant, space, Some(false)),
+    ];
+    scenario
+        .erase_and_append(
+            &[erasure(
+                ScopeKind::Version,
+                version,
+                tenant,
+                ErasureCause::Deletion,
+            )],
+            &deletions,
+        )
+        .await?;
+    let witness = in_space(task(TASK_CREATED, "CreateTask", tenant), Uuid::now_v7());
+    scenario.append_and_run(&[], &witness).await?;
+
+    assert_eq!(
+        entry_ids(&scenario.entries(tenant).await?),
+        [witness.id],
+        "a version deletion Core did not authorize as the Owner's keeps no entry"
+    );
+    Ok(())
+}

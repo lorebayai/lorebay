@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 use std::slice::from_ref;
-use std::sync::{Arc, PoisonError, RwLock};
-use std::time::{Duration, SystemTime};
+use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::{Context, Result};
 use chrono::{DateTime, TimeDelta, Utc};
@@ -12,17 +12,16 @@ use lorebay_core::{
     Position, Presence, read_events,
 };
 use lorebay_database::{Database, RetentionRule};
-use lorebay_jobs::{
-    Job, JobContext, JobRunner, ProcessRole, RetentionJob, RunMode, RunnerSettings,
-};
+use lorebay_jobs::{Job, JobContext, JobRunner, ProcessRole, RetentionJob, RunMode};
 use lorebay_live::InProcessLiveBus;
 use lorebay_notifications::{
-    EmailClass, EmailPace, EmailRule, NotificationClass, NotificationConsumer, NotificationHistory,
-    NotificationRetentionJob, TypeRegistry, core_types, list_deliveries, retention_rules,
+    EmailClass, EmailPace, EmailRule, InboxQuery, NotificationClass, NotificationConsumer,
+    NotificationHistory, NotificationRetentionJob, TypeRegistry, core_types, list_deliveries,
+    list_inbox, retention_rules,
 };
-use lorebay_types::{Clock, SystemClock};
-use sea_orm::DatabaseTransaction;
-use thiserror::Error;
+use lorebay_types::SystemClock;
+use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
+use sea_orm::{ConnectionTrait, DatabaseTransaction};
 use tokio::sync::{Notify, mpsc};
 use tokio::time::timeout;
 use uuid::Uuid;
@@ -31,7 +30,7 @@ use super::delivery::{declaration, email_pipeline};
 use super::helpers::{
     AT, TestClock, TestDatabase, WAIT, append, append_positioned, until, with_database,
 };
-use super::pipeline::{Directory, account_event, commit_part, hints_for, run};
+use super::pipeline::{Directory, account_event, commit_part, consumer, hints_for, run};
 
 #[tokio::test]
 async fn retention_keeps_event_intent_until_core_source_disappears() -> Result<()> {
@@ -51,7 +50,7 @@ async fn retention_keeps_event_intent_until_core_source_disappears() -> Result<(
             source_exists(db, source.id).await?,
             "The Core consumer floor still protects this old event"
         );
-        sweep(db, bus.clone(), now, None).await?;
+        sweep(db, bus.clone(), now).await?;
         assert_eq!(
             list_deliveries(db.database.connection(), account).await?,
             owed,
@@ -60,12 +59,51 @@ async fn retention_keeps_event_intent_until_core_source_disappears() -> Result<(
 
         advance_floor(db, producer, &bus).await?;
         trim_through(db, now, source.id).await?;
-        sweep(db, bus, now, None).await?;
+        sweep(db, bus, now).await?;
         assert!(
             list_deliveries(db.database.connection(), account)
                 .await?
                 .is_empty(),
             "Actual source disappearance releases the delivery intent"
+        );
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn retention_removes_aged_update_and_ended_code_hold() -> Result<()> {
+    with_database(async |db| {
+        let database = &db.database;
+        let bus = Arc::new(InProcessLiveBus::new(100));
+        let producer = consumer(core_types(), Directory::default(), bus.clone(), 0)?;
+        db.register(producer.clone()).await?;
+        let now = AT.parse::<DateTime<Utc>>()?;
+        let mut late = account_event(1)?;
+        late.occurred_at = now - TimeDelta::days(200);
+        let (early_account, recent_account) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        let mut stream = bus.subscribe().await?;
+        append_positioned(database, &[late, account_event(2)?]).await?;
+        let jobs = run(db, producer).await?;
+        let created = hints_for(&mut stream, "inbox", 2).await;
+        jobs.stop().await;
+        assert_eq!(created?, BTreeSet::from([early_account, recent_account]));
+        sweep(db, bus.clone(), now).await?;
+        assert_eq!(reserved_codes(db, early_account).await?, 1);
+
+        sweep(db, bus, now + TimeDelta::days(91)).await?;
+
+        let recent = inbox_query(recent_account, 1);
+        assert!(list_inbox(database.connection(), &recent).await?.is_empty());
+        assert_eq!(
+            reserved_codes(db, early_account).await?,
+            0,
+            "an ended hold goes"
+        );
+        assert_eq!(
+            reserved_codes(db, recent_account).await?,
+            1,
+            "a new hold stays"
         );
         Ok(())
     })
@@ -88,7 +126,7 @@ pub(super) async fn sweep_ages(db: &TestDatabase) -> Result<()> {
             .build(),
     );
     let (errors, mut failed) = mpsc::unbounded_channel();
-    let job = ObservedAgeSweep {
+    let job = ObservedSweep {
         job: RetentionJob::new(rules, Arc::new(SystemClock)),
         errors,
     };
@@ -178,19 +216,8 @@ async fn advance_floor(
     advanced
 }
 
-#[derive(Clone, Copy, Debug, Eq, Error, PartialEq)]
-pub(super) enum BusFailure {
-    #[error("drain failed after the write committed")]
-    Drain,
-    #[error("publication failed after queuing the hint")]
-    Publish,
-}
-
 struct SweepBus {
     bus: Arc<InProcessLiveBus>,
-    clock: Arc<SweepClock>,
-    during_publish: Option<SystemTime>,
-    failure: Option<BusFailure>,
     finished: Notify,
 }
 
@@ -204,16 +231,7 @@ impl LiveBus for SweepBus {
         transaction: &'a DatabaseTransaction,
         hints: &'a [Hint],
     ) -> BoxFuture<'a, Result<()>> {
-        Box::pin(async move {
-            self.bus.publish(transaction, hints).await?;
-            if self.failure == Some(BusFailure::Publish) {
-                return Err(BusFailure::Publish.into());
-            }
-            if let Some(now) = self.during_publish {
-                *self.clock.0.write().unwrap_or_else(PoisonError::into_inner) = now;
-            }
-            Ok(())
-        })
+        self.bus.publish(transaction, hints)
     }
 
     fn drain<'a>(&'a self, database: &'a Database, age: Duration) -> BoxFuture<'a, Result<()>> {
@@ -223,9 +241,6 @@ impl LiveBus for SweepBus {
                 Duration::ZERO,
                 "retention hands off committed hints immediately"
             );
-            if self.failure == Some(BusFailure::Drain) {
-                return Err(BusFailure::Drain.into());
-            }
             self.bus.drain(database, age).await?;
             self.finished.notify_one();
             Ok(())
@@ -245,20 +260,12 @@ impl LiveBus for SweepBus {
     }
 }
 
-struct SweepClock(RwLock<SystemTime>);
-
-impl Clock for SweepClock {
-    fn now(&self) -> SystemTime {
-        *self.0.read().unwrap_or_else(PoisonError::into_inner)
-    }
-}
-
-struct ObservedAgeSweep {
-    job: RetentionJob,
+struct ObservedSweep<J> {
+    job: J,
     errors: mpsc::UnboundedSender<anyhow::Error>,
 }
 
-impl Job for ObservedAgeSweep {
+impl<J: Job> Job for ObservedSweep<J> {
     fn key(&self) -> &str {
         self.job.key()
     }
@@ -281,78 +288,31 @@ impl Job for ObservedAgeSweep {
     }
 }
 
-struct ObservedRetention {
-    job: NotificationRetentionJob,
-    errors: mpsc::UnboundedSender<Option<BusFailure>>,
-}
-
-impl Job for ObservedRetention {
-    fn key(&self) -> &str {
-        self.job.key()
-    }
-
-    fn role(&self) -> ProcessRole {
-        self.job.role()
-    }
-
-    fn mode(&self) -> RunMode {
-        self.job.mode()
-    }
-
-    fn run<'a>(&'a self, context: &'a JobContext) -> BoxFuture<'a, Result<()>> {
-        Box::pin(async move {
-            let outcome = self.job.run(context).await;
-            if let Err(error) = &outcome {
-                let cause = error
-                    .chain()
-                    .find_map(|cause| cause.downcast_ref::<BusFailure>().copied());
-                let _ = self.errors.send(cause);
-            }
-            outcome
-        })
-    }
-}
-
 pub(super) async fn sweep(
     db: &TestDatabase,
     bus: Arc<InProcessLiveBus>,
     now: DateTime<Utc>,
-    failure: Option<BusFailure>,
 ) -> Result<()> {
-    sweep_with_clock(db.runner_settings(), bus, now, None, failure).await
-}
-
-async fn sweep_with_clock(
-    settings: RunnerSettings,
-    bus: Arc<InProcessLiveBus>,
-    now: DateTime<Utc>,
-    during_publish: Option<DateTime<Utc>>,
-    failure: Option<BusFailure>,
-) -> Result<()> {
-    let clock = Arc::new(SweepClock(RwLock::new(now.into())));
     let bus = Arc::new(SweepBus {
         bus,
-        clock: clock.clone(),
-        during_publish: during_publish.map(Into::into),
-        failure,
         finished: Notify::new(),
     });
-    let job = NotificationRetentionJob::new(bus.clone(), clock);
+    let job = NotificationRetentionJob::new(bus.clone(), Arc::new(TestClock::new(now)));
     let (errors, mut failed) = mpsc::unbounded_channel();
-    let jobs =
-        JobRunner::start(settings, vec![Arc::new(ObservedRetention { job, errors })]).await?;
+    let jobs = JobRunner::start(
+        db.runner_settings(),
+        vec![Arc::new(ObservedSweep { job, errors })],
+    )
+    .await?;
     let finished = timeout(WAIT, async {
         tokio::select! {
-            () = bus.finished.notified() => Ok(None),
-            cause = failed.recv() => cause.flatten().map(Some).context("the failing job must preserve the bus error in its cause chain"),
+            () = bus.finished.notified() => Ok(()),
+            error = failed.recv() => Err(error.context("the sweep stopped reporting")?),
         }
-    }).await;
+    })
+    .await;
     jobs.stop().await;
-    assert_eq!(
-        finished.context("retention must complete its first publication or drain")??,
-        failure
-    );
-    Ok(())
+    finished.context("retention must drain its hints")?
 }
 
 async fn replay(database: &Database, producer: &NotificationConsumer, event: &Event) -> Result<()> {
@@ -362,4 +322,21 @@ async fn replay(database: &Database, producer: &NotificationConsumer, event: &Ev
         Applied::Done
     );
     Ok(())
+}
+
+fn inbox_query(account: Uuid, limit: u64) -> InboxQuery {
+    InboxQuery::builder()
+        .account_id(account)
+        .tenant_id(Uuid::from_u128(42))
+        .limit(limit)
+        .build()
+}
+
+async fn reserved_codes(db: &TestDatabase, account: Uuid) -> Result<usize> {
+    let codes = Query::select()
+        .column(Alias::new("code"))
+        .from(Alias::new("notification_code"))
+        .and_where(Expr::col(Alias::new("account_id")).eq(account))
+        .to_owned();
+    Ok(db.database.connection().query_all(&codes).await?.len())
 }

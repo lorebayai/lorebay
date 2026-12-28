@@ -111,6 +111,20 @@ fn assert_setup_link_lines(added: &Output, name: &str, username: &str) {
     assert_eq!(lines[3], format!("Pass it to {name} yourself."));
 }
 
+#[tokio::test]
+async fn setup_link_selectors_report_different_visible_people() {
+    let server = removable_team().await;
+    let bobby = person_id(&server, "bobby").await;
+
+    let refused = server
+        .run(&["server", "setup-link", "anna", "--id", &bobby, "--json"])
+        .await;
+
+    let error = assert_json_error(&refused, 2, "validation.failed");
+    assert_eq!(error["errors"][0]["field"], "id");
+    assert_eq!(error["errors"][0]["code"], "disagree");
+}
+
 async fn removable_team() -> Server {
     let mut server = Server::signed_in().await;
     server.add_users(&["anna", "bobby"]).await;
