@@ -130,6 +130,7 @@ pub(super) enum SpaceAgentFileVersion {
     TextLines,
     TextSize,
     TextStorageKey,
+    TextVisibilityVerified,
     TombstoneCode,
     VersionNumber,
 }

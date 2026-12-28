@@ -29,6 +29,11 @@ impl MigrationTrait for Migration {
             .await?;
         for entry in [
             index(
+                "space_file_text_limit_bytes_idx",
+                Text::Table,
+                [Text::LimitBytes, Text::VersionId],
+            ),
+            index(
                 "space_search_name_tenant_id_kind_space_id_idx",
                 Name::Table,
                 [Name::TenantId, Name::Kind, Name::SpaceId],

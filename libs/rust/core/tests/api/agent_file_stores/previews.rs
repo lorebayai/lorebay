@@ -31,7 +31,8 @@ use super::support::{
     make_render_jobs_for, names_file, put, report, start_named,
 };
 use super::{
-    job_parts, run_jobs, run_jobs_with, run_purges, uploaded_named, version_scope, wait_for_listing,
+    indexed_search_state, job_parts, run_jobs, run_jobs_with, run_purges, search, uploaded_named,
+    version_scope, wait_for_listing,
 };
 use crate::events::eventually;
 use crate::helpers::{
@@ -816,6 +817,35 @@ async fn dispatch_replaces_unread_pdf_pages_with_renderer_text() {
              Clean page\n"
         );
         assert_eq!(read.hidden_runs, Some(1));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn search_files_uses_verified_pdf_visibility_on_decoded_pages() {
+    with_blob_stores(async |store| {
+        let mut pages = cjk_pages("中文");
+        pages[3].unread = false;
+        pages[4] = PageText::builder()
+            .text("Clean page")
+            .unread(false)
+            .hidden_runs(vec![
+                ExtractedRun::builder()
+                    .start(0_u64)
+                    .end(6_u64)
+                    .kind(HiddenKind::HiddenStyle)
+                    .build(),
+            ])
+            .build();
+        let (state, file) = run_pdf_pages_dispatch(store, pages).await;
+        let person = &store.fixture.person;
+        let read = read_agent_file(&state, &store.streams, person, &file.file_id, None)
+            .await
+            .unwrap();
+        assert!(!live(read.detail).file.file.text.unwrap().contains("Clean"));
+        let state = indexed_search_state(store, 1).await;
+        assert_eq!(search(&state, person, "中文").await.matches[0].count, 1);
+        assert!(search(&state, person, "Clean").await.matches.is_empty());
     })
     .await;
 }

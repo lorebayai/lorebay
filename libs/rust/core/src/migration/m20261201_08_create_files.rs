@@ -82,6 +82,11 @@ async fn create_version_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr
                 .and_where(Expr::col(Version::TextStorageKey).is_not_null())
                 .and_where(Expr::col(Version::TextIndexedAt).is_null())
                 .and_where(Expr::col(Version::TaskId).is_not_null())
+                .and_where(
+                    Expr::col(Version::TextLines)
+                        .is_not_null()
+                        .or(Expr::col(Version::TextVisibilityVerified).eq(true)),
+                )
                 .to_owned(),
         )
         .await
@@ -679,6 +684,7 @@ fn erased_version_check() -> Condition {
         State,
         TextStorageKey,
         TextIndexedAt,
+        TextVisibilityVerified,
         TextSize,
         TextLines,
         HiddenRuns,
@@ -735,6 +741,7 @@ fn store_columns(table: &mut TableCreateStatement) {
         .col(boolean_null(Version::Scanned))
         .col(text_storage_key)
         .col(timestamp_with_time_zone_null(Version::TextIndexedAt))
+        .col(boolean_null(Version::TextVisibilityVerified))
         .col(big_integer_null(Version::TextSize))
         .col(big_integer_null(Version::TextLines))
         .col(big_integer_null(Version::HiddenRuns))

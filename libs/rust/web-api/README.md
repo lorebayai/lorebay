@@ -28,6 +28,7 @@ Where file search is released, `GET /v1/namespaces/{namespace}/spaces/{space}/fi
 lets people search a space's task files and links. Matches are grouped by task
 and include their counts, locations, snippets and matched versions. Use `sort=best`
 or `sort=newest` and `task` or `name` to narrow the search.
+Extracted PDF text becomes searchable after the renderer verifies page visibility.
 
 Personal context routes live under `.../spaces/{space}/personal-context`, with proposals under `/proposals` and their `/approve` and `/decline` decisions. They are caller-relative: owner selectors are refused, responses carry `Cache-Control: private, no-store`, and a keyed repeat answers `{outcome, replayed}` without reading the stored text.
 

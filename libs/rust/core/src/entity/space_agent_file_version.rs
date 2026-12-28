@@ -49,6 +49,7 @@ pub struct Model {
     #[sea_orm(column_type = "Text", nullable, unique)]
     pub text_storage_key: Option<String>,
     pub text_indexed_at: Option<DateTimeWithTimeZone>,
+    pub text_visibility_verified: Option<bool>,
     pub text_size: Option<i64>,
     pub text_lines: Option<i64>,
     pub hidden_runs: Option<i64>,

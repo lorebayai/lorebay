@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use chrono::{DateTime, FixedOffset};
 use futures_util::TryStreamExt;
-use sea_orm::sea_query::{Expr, ExprTrait, IntoColumnRef, OnConflict, SimpleExpr};
+use sea_orm::sea_query::{Expr, ExprTrait, IntoColumnRef, OnConflict, SimpleExpr, UnionType};
 use sea_orm::{
     ColumnTrait, Condition, ConnectionTrait, DbErr, EntityTrait, JoinType, QueryFilter,
     QuerySelect, QueryTrait, RelationTrait, Select, StreamTrait,
@@ -147,14 +147,24 @@ impl<C: ConnectionTrait> FileTextRepository<'_, C> {
 pub(super) fn stale_text(limit: i64) -> SimpleExpr {
     let versions = text::Entity::find()
         .select_only()
-        .column(text::Column::VersionId)
-        .filter(
-            text::Column::LimitBytes
-                .lt(limit)
-                .or(text::Column::LimitBytes.gt(limit)),
-        )
+        .column(text::Column::VersionId);
+    let mut smaller = versions
+        .clone()
+        .filter(text::Column::LimitBytes.lt(limit))
         .into_query();
-    version::Column::Id.in_subquery(versions)
+    let larger = versions
+        .filter(text::Column::LimitBytes.gt(limit))
+        .into_query();
+    // Separate ranges let the planner seek both sides without walking equal keys.
+    smaller.union(UnionType::All, larger);
+    version::Column::Id.in_subquery(smaller)
+}
+
+pub(super) fn searchable_text() -> SimpleExpr {
+    // Only extracted byte-for-byte text has a line count without renderer verification.
+    version::Column::TextLines
+        .is_not_null()
+        .or(version::Column::TextVisibilityVerified.eq(true))
 }
 
 fn scoped_text((tenant, space): (Uuid, Uuid), limit: i64) -> Select<text::Entity> {
@@ -180,6 +190,7 @@ fn scoped_text((tenant, space): (Uuid, Uuid), limit: i64) -> Select<text::Entity
         .filter(text::Column::TenantId.eq(tenant))
         .filter(text::Column::SpaceId.eq(space))
         .filter(text::Column::LimitBytes.eq(limit))
+        .filter(searchable_text())
         .filter(version::Column::TextIndexedAt.is_not_null())
         .filter(live_version_condition())
         .filter(listed_file_condition())

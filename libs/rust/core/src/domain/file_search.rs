@@ -306,7 +306,7 @@ async fn candidate_details(
     mut files: Vec<space_agent_file::Model>,
 ) -> Result<Vec<Candidate>, AgentFileError> {
     let tx = handle.transaction();
-    let versions = FileVisibility::load(tx, &files).await?;
+    let versions = FileVisibility::load_for_search(tx, &files).await?;
     files.retain(|file| versions.visible(file));
     let tasks = files
         .iter()
@@ -561,7 +561,13 @@ struct RankedHit {
     number: i64,
     at: i64,
     hit: FileHit,
-    text: Option<(Uuid, bool)>,
+    text: HitText,
+}
+
+struct HitText {
+    latest: Option<Uuid>,
+    matched: Option<Uuid>,
+    snippet: bool,
 }
 
 fn score(
@@ -620,13 +626,21 @@ fn score(
             file: candidate.file,
             found,
         },
-        text: candidate.latest.map(|version| (version, false)),
+        text: HitText {
+            latest: candidate.latest,
+            matched: candidate.latest,
+            snippet: false,
+        },
     })
 }
 
 fn score_content(candidate: Candidate) -> Option<RankedHit> {
     let content = candidate.text?;
-    let text = Some((content.version_id, content.rendition.is_none()));
+    let text = HitText {
+        latest: candidate.latest,
+        matched: Some(content.version_id),
+        snippet: content.rendition.is_none(),
+    };
     let (place, snippet) = content
         .rendition
         .map_or((FileMatchPlace::Text, String::new()), |snippet| {
@@ -705,7 +719,7 @@ fn name_match(
         .map(|mistakes| (1, mistakes, FileMatchPlace::Names, combined))
 }
 
-type PageTexts = Vec<(String, (Uuid, bool))>;
+type PageTexts = HashMap<String, HitText>;
 
 fn rank_page(
     candidates: Vec<Candidate>,
@@ -779,7 +793,7 @@ fn collect_page(
         })
         .transpose()
         .map_err(anyhow::Error::from)?;
-    let mut texts = Vec::new();
+    let mut texts = HashMap::new();
     let items = rows
         .into_iter()
         .map(|(_, task, hits)| FileHitGroup {
@@ -787,8 +801,8 @@ fn collect_page(
             files: hits
                 .into_iter()
                 .map(|hit| {
-                    if let Some(text) = hit.text {
-                        texts.push((hit.hit.file.file.id.clone(), text));
+                    if hit.text.latest.is_some() || hit.text.matched.is_some() {
+                        texts.insert(hit.hit.file.file.id.clone(), hit.text);
                     }
                     hit.hit
                 })
@@ -852,10 +866,18 @@ async fn fill_snippets(
     page: &mut FileSearchPage,
 ) -> Result<(), AgentFileError> {
     let ids = texts
-        .iter()
-        .filter_map(|(_, (id, snippet))| snippet.then_some(*id))
+        .values()
+        .filter(|text| text.snippet)
+        .filter_map(|text| text.matched)
         .collect::<Vec<_>>();
-    let versions = texts.iter().map(|(_, (id, _))| *id).collect::<Vec<_>>();
+    let versions = texts
+        .values()
+        .filter_map(|text| text.matched)
+        .collect::<Vec<_>>();
+    let latest = texts
+        .values()
+        .filter_map(|text| text.latest)
+        .collect::<Vec<_>>();
     let limit = i64::try_from(file_text_limit(state)).map_err(anyhow::Error::from)?;
     let characters = state.settings().core.knowledge_snippet_characters.get();
     let repo = FileTextRepository(tx);
@@ -865,20 +887,26 @@ async fn fill_snippets(
         })
         .await?;
     let limits = repo.cut_limits(scope, &versions, limit).await?;
-    let versions: HashMap<_, _> = texts
-        .iter()
-        .map(|(file, (version, _))| (file.as_str(), version))
-        .collect();
+    let mut renditions = AgentFileVersionRepository::builder()
+        .connection(tx)
+        .build()
+        .rendition_texts(scope, &latest)
+        .await?;
     for hit in page.items.iter_mut().flat_map(|group| &mut group.files) {
-        if let Some(id) = versions.get(hit.file.file.id.as_str()) {
-            if let Some(snippet) = snippets.get(*id) {
-                hit.found.snippet.clone_from(snippet);
-            }
-            hit.found.searched_bytes = limits
-                .get(*id)
-                .and_then(|limit| u64::try_from(*limit).ok())
-                .or(hit.found.searched_bytes);
+        let Some(text) = texts.get(&hit.file.file.id) else {
+            continue;
+        };
+        if let Some(id) = text.latest {
+            hit.file.file.text = renditions.remove(&id);
         }
+        if let Some(snippet) = text.matched.and_then(|id| snippets.get(&id)) {
+            hit.found.snippet.clone_from(snippet);
+        }
+        hit.found.searched_bytes = text
+            .matched
+            .and_then(|id| limits.get(&id))
+            .and_then(|limit| u64::try_from(*limit).ok())
+            .or(hit.found.searched_bytes);
     }
     Ok(())
 }

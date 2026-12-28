@@ -216,6 +216,7 @@ async fn swap_version_text(
     FileTextRepository(tx).delete(&[version.id]).await?;
     active.text_storage_key = Set(Some(prepared.location.as_str().to_owned()));
     active.text_indexed_at = Set(None);
+    active.text_visibility_verified = Set(prepared.visibility_verified.then_some(true));
     active.text_size = Set(Some(i64::try_from(prepared.plain_size)?));
     active.hidden_runs = Set(Some(i64::try_from(prepared.hidden_runs)?));
     AgentFileVersionRepository::builder()

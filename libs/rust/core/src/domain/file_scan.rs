@@ -468,30 +468,54 @@ fn push_visible_span(needed: &mut Vec<Range<u64>>, remaining: &mut u64, span: Ra
     *remaining -= take;
 }
 
-/// Re-reads `bytes` and substitutes `rendered` text only on pages with gaps that it safely recovers.
+/// Recovers readable text and applies the renderer's visibility where the page texts align.
 pub(crate) fn reread_pdf(
     bytes: &[u8],
     rendered: &[PageText],
     files: &FileSettings,
-) -> Option<Result<ExtractedText, usize>> {
+) -> Option<Result<(ExtractedText, bool), usize>> {
     let mut pages = pdf_pages(bytes, files).ok()?;
     if pages.len() != rendered.len() {
         return None;
     }
     let mut changed = false;
+    let mut verified = true;
     for (page, candidate) in pages.iter_mut().zip(rendered) {
-        if apply_rendered_page(page, candidate) {
-            changed = true;
-        }
+        let (page_changed, page_verified) = reread_page(page, candidate);
+        changed |= page_changed;
+        verified &= page_verified;
     }
-    if !changed {
+    if !changed && !verified {
         return None;
     }
     match compose(&pages, files.scanned_pdf_size) {
-        Ok(extracted) => Some(Ok(extracted)),
+        Ok(extracted) => Some(Ok((extracted, verified))),
         Err(ComposeError::Secret(page)) => Some(Err(page)),
         Err(ComposeError::TooLarge) => None,
     }
+}
+
+fn reread_page(page: &mut PdfPage, candidate: &PageText) -> (bool, bool) {
+    if page.gap != Gap::None {
+        let recovered = apply_rendered_page(page, candidate);
+        return (recovered, recovered && !candidate.unread);
+    }
+    let prefix = page.text.trim_end();
+    if !valid_page_text(candidate) || prefix != candidate.text.trim_end() {
+        return (false, false);
+    }
+    let end = prefix.len() as u64;
+    let count = page.hidden_runs.len();
+    page.hidden_runs.extend(
+        map_renderer_runs(&candidate.hidden_runs)
+            .into_iter()
+            .filter(|run| run.start < end)
+            .map(|run| TextHiddenRun {
+                end: run.end.min(end),
+                ..run
+            }),
+    );
+    (page.hidden_runs.len() != count, !candidate.unread)
 }
 
 fn scan_pdf(bytes: &[u8], files: &FileSettings) -> ScanOutcome {

@@ -3004,6 +3004,7 @@ pub(super) struct PreparedText {
     pub(super) plain_size: u64,
     pub(super) hidden_runs: u64,
     pub(super) lines: Option<u64>,
+    pub(super) visibility_verified: bool,
 }
 
 pub(super) struct EncodedText {
@@ -3057,6 +3058,7 @@ pub(super) async fn write_sealed_text(
     )
     .await?;
     Ok(PreparedText {
+        visibility_verified: false,
         location,
         plain_size: encoded.plain_size,
         hidden_runs: encoded.hidden_runs,

@@ -6,14 +6,14 @@ use lorebay_storage::{Scope, ScopeKind, scope_has_tombstone};
 use sea_orm::sea_query::{Expr, ExprTrait, Func, IntoCondition, JoinType, LockBehavior, LockType};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
-    FromQueryResult, IntoActiveModel, QueryFilter, QueryOrder, QuerySelect, QueryTrait,
+    FromQueryResult, IntoActiveModel, Iterable, QueryFilter, QueryOrder, QuerySelect, QueryTrait,
     RelationTrait, Select, StreamTrait,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::agent_file::{listed_file_condition, live_version_condition};
-use super::file_text::{FileTextRepository, stale_text};
+use super::file_text::{FileTextRepository, searchable_text, stale_text};
 use super::{RESULT_BATCH, unique_uuids};
 use crate::FileVersionState;
 use crate::entity::{
@@ -83,6 +83,7 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
         let mut query = Entity::find()
             .filter(live_version_condition())
             .filter(Column::TextStorageKey.is_not_null())
+            .filter(searchable_text())
             .filter(Column::TaskId.is_not_null())
             .filter(stale.map_or_else(|| Column::TextIndexedAt.is_null(), stale_text));
         for (kind, column) in [
@@ -106,6 +107,7 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
     pub(crate) async fn lock_for_text_index(&self, id: Uuid) -> Result<Option<Model>, DbErr> {
         let mut query = Entity::find_by_id(id)
             .filter(live_version_condition())
+            .filter(searchable_text())
             .filter(Column::TextStorageKey.is_not_null());
         if self.connection.get_database_backend() == DbBackend::Postgres {
             query = query.lock(LockType::NoKeyUpdate);
@@ -266,12 +268,31 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
         &self,
         files: &[file::Model],
     ) -> Result<HashMap<Uuid, Model>, DbErr> {
+        self.latest_matching(files, Entity::find()).await
+    }
+
+    pub(crate) async fn latest_without_renditions(
+        &self,
+        files: &[file::Model],
+    ) -> Result<HashMap<Uuid, Model>, DbErr> {
+        let query = Entity::find()
+            .select_only()
+            .columns(Column::iter().filter(|column| !matches!(column, Column::Text)))
+            .expr_as(Expr::val(None::<String>), Column::Text);
+        self.latest_matching(files, query).await
+    }
+
+    async fn latest_matching(
+        &self,
+        files: &[file::Model],
+        query: Select<Entity>,
+    ) -> Result<HashMap<Uuid, Model>, DbErr> {
         let latest: HashMap<_, _> = files
             .iter()
             .filter_map(|file| Some((file.id, file.latest_version?)))
             .collect();
         Ok(self
-            .by_file_and_numbers(&latest.into_iter().collect::<Vec<_>>())
+            .file_number_rows(&latest.into_iter().collect::<Vec<_>>(), query)
             .await?
             .into_values()
             .map(|row| (row.file_id, row))
@@ -281,6 +302,14 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
     pub async fn by_file_and_numbers(
         &self,
         versions: &[(Uuid, i64)],
+    ) -> Result<HashMap<(Uuid, i64), Model>, DbErr> {
+        self.file_number_rows(versions, Entity::find()).await
+    }
+
+    async fn file_number_rows(
+        &self,
+        versions: &[(Uuid, i64)],
+        query: Select<Entity>,
     ) -> Result<HashMap<(Uuid, i64), Model>, DbErr> {
         let mut result = HashMap::new();
         for chunk in versions.chunks(super::RESULT_BATCH) {
@@ -293,7 +322,8 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
                             .and(Column::VersionNumber.eq(*number)),
                     )
                 });
-            for row in Entity::find()
+            for row in query
+                .clone()
                 .filter(conditions)
                 .all(self.connection)
                 .await?
@@ -304,6 +334,30 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
             }
         }
         Ok(result)
+    }
+
+    pub(crate) async fn rendition_texts(
+        &self,
+        (tenant, space): (Uuid, Uuid),
+        versions: &[Uuid],
+    ) -> Result<HashMap<Uuid, String>, DbErr> {
+        let mut texts = HashMap::new();
+        for ids in unique_uuids(versions).chunks(RESULT_BATCH) {
+            texts.extend(
+                Entity::find()
+                    .select_only()
+                    .columns([Column::Id, Column::Text])
+                    .filter(Column::TenantId.eq(tenant))
+                    .filter(Column::SpaceId.eq(space))
+                    .filter(Column::Id.is_in(ids.iter().copied()))
+                    .filter(Column::Text.is_not_null())
+                    .filter(live_version_condition())
+                    .into_tuple::<(Uuid, String)>()
+                    .all(self.connection)
+                    .await?,
+            );
+        }
+        Ok(texts)
     }
 
     pub async fn lock_for_completion(
@@ -535,6 +589,7 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
         row.scanned = sea_orm::Set(None);
         row.text_storage_key = sea_orm::Set(None);
         row.text_indexed_at = sea_orm::Set(None);
+        row.text_visibility_verified = sea_orm::Set(None);
         row.text_size = sea_orm::Set(None);
         row.text_lines = sea_orm::Set(None);
         row.hidden_runs = sea_orm::Set(None);

@@ -133,6 +133,28 @@ async fn search_files_finds_visible_text_and_omits_hidden_runs() {
 }
 
 #[tokio::test]
+async fn search_files_omits_pdf_text_until_visibility_is_verified() {
+    with_local_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        fixture.space().await;
+        let task = fixture.task("Search source material").await;
+        uploaded_named(
+            store,
+            &task,
+            "reference.pdf",
+            include_bytes!("../fixtures/cjk.pdf"),
+        )
+        .await;
+        let plain = uploaded_named(store, &task, "reading.txt", b"Clean page").await;
+        let state = indexed_search_state(store, 1).await;
+        let answer = search(&state, &fixture.person, "Clean page").await;
+        assert_eq!(answer.matches[0].count, 1);
+        assert_eq!(answer.items[0].files[0].file.file.id, plain.file_id);
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn search_files_limits_extracted_text_to_the_first_megabyte() {
     with_local_blob_stores(async |store| {
         let fixture = &store.fixture;
@@ -193,6 +215,10 @@ async fn search_files_reads_image_rendition_and_description() {
             rendition.items[0].files[0].found.place,
             FileMatchPlace::Rendition
         ));
+        assert_eq!(
+            rendition.items[0].files[0].file.file.text.as_deref(),
+            Some("Inventory arrows")
+        );
         let description = search(&state, &fixture.person, "warehouse").await;
         assert!(matches!(
             description.items[0].files[0].found.place,
@@ -224,6 +250,7 @@ async fn search_files_finds_link_fields() {
         let fixture = &store.fixture;
         fixture.space().await;
         let task = fixture.task("Reference material").await;
+        let file = uploaded_named(store, &task, "manifest.txt", b"Shipping schedule").await;
         let state = fixture.state_with(Gates {
             surfaces: vec![FILE_SEARCH_SURFACE],
             ..Default::default()
@@ -234,7 +261,7 @@ async fn search_files_finds_link_fields() {
             )
             .title(LinkText::try_from("Delivery checklist".to_owned()).unwrap())
             .summary(AgentFileSummary::try_from("Packing instructions".to_owned()).unwrap())
-            .version(LinkText::try_from("draft8".to_owned()).unwrap())
+            .version(LinkText::try_from("F1".to_owned()).unwrap())
             .build();
         let linked = state
             .run_write(async |write| {
@@ -242,12 +269,18 @@ async fn search_files_finds_link_fields() {
             })
             .await
             .unwrap();
-        for word in ["delivery", "packing", "blueprint.example.test", "draft8"] {
+        for word in ["delivery", "packing", "blueprint.example.test"] {
             let answer = search(&state, &fixture.person, word).await;
             assert_eq!(answer.matches[0].count, 1);
             assert_eq!(answer.items[0].files[0].file.file.id, linked.file.id);
             assert_eq!(answer.items[0].files[0].found.version, None);
         }
+        let key = search(&state, &fixture.person, "F1").await;
+        let hits = &key.items[0].files;
+        assert_eq!(hits[0].file.file.id, file.file_id);
+        assert_eq!(hits[1].file.file.id, linked.file.id);
+        let combined = search(&state, &fixture.person, "F-1 manifest").await;
+        assert_eq!(combined.items[0].files[0].file.file.id, file.file_id);
     })
     .await;
 }
