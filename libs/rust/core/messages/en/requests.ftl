@@ -114,7 +114,7 @@ person-request-not-found = Request not found
 request-already-decided = Request is already decided
     .title = Already decided
 request-already-decided-at = Nothing new was recorded. { $request } was already { $decision ->
-    [answer_goal] answer
+    [answer_goal] answered
     [answer_request] answered
     [approve_request] approved
     [accept_task] accepted
