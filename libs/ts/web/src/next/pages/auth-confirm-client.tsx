@@ -71,7 +71,8 @@ export function AuthConfirmClient({
   const value = result?.ok ? result.value : undefined;
   const refusal = result?.ok === false ? result : undefined;
   const errors = useFieldWords(refusal?.fields, newAccount?.rule);
-  if (value?.kind === "email_confirmed") return <EmailChangeConfirmedView />;
+  if (value?.kind === "email_confirmed")
+    return <EmailChangeConfirmedView confirmBoth={value.otherAddressPending} />;
   if (refusal?.code === "link.invalid") return <InvalidAuthLink />;
   if (refusal && deadLink.has(refusal.code))
     return (
