@@ -76,6 +76,41 @@ async fn change_goal_makes_next_terms_version_and_keeps_earlier_readable() {
 }
 
 #[tokio::test]
+async fn change_goal_rewrites_only_generated_words_when_target_changes() {
+    databases(async |f| {
+        f.space().await;
+        let mut initial = input();
+        initial.checks = vec![target_check(None), target_check(None)];
+        initial.checks[0].wording = Some("Search feels instant".into());
+        set(f, &f.person, SPACE, initial).await.unwrap();
+        let checks = ["C-1", "C-2"].map(|key| GoalCheckChange {
+            check: Some(key.into()),
+            target: target_check(None).target.map(|target| NewGoalTarget {
+                target: 100.0,
+                ..target
+            }),
+            ..GoalCheckChange::default()
+        });
+
+        let changes = GoalChanges {
+            version: 1,
+            checks: checks.into(),
+            ..GoalChanges::default()
+        };
+        let changed = change(f, &f.person, changes).await.unwrap();
+
+        let words = serde_json::to_value(&changed.terms.checks).unwrap();
+        let own = &words[0]["wording"]["parts"][0];
+        assert_eq!(own["quoted"], "Search feels instant");
+        assert_eq!(
+            words[1]["wording"]["parts"],
+            json!([{"inferred": "Latency at most 100 ms"}])
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn change_goal_refuses_each_documented_error() {
     databases(assert_change_errors).await;
 }
