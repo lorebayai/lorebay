@@ -432,6 +432,7 @@ pub(crate) const fn archive_rule(operation: WriteOperation) -> ArchiveRule {
         | DeleteTask
         | EditComment
         | FinishTask
+        | JoinOrg
         | JoinSpace
         | JoinSpaceAsOwner
         | LeaveSpace
@@ -611,6 +612,7 @@ pub(crate) const fn hold_rule(operation: WriteOperation) -> HoldRule {
         | DeleteTask
         | EditComment
         | FinishTask
+        | JoinOrg
         | JoinSpace
         | JoinSpaceAsOwner
         | LeaveSpace

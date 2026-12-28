@@ -89,3 +89,67 @@ async fn read(server: &Server, path: &str) -> Value {
 fn stdout(output: &Output) -> String {
     String::from_utf8_lossy(&output.stdout).into_owned()
 }
+
+#[tokio::test]
+async fn namespace_join_prompt_prints_connect_steps_and_prompt_only() {
+    let server = Server::start().await;
+    server.login().await;
+    let message = server
+        .run(&["namespace", "join-prompt", "team", "--tool", "codex"])
+        .await;
+    assert_success(&message);
+    let text = stdout(&message);
+    assert!(text.contains("Message:"), "{text}");
+    assert!(text.contains("Connect:"), "{text}");
+    assert!(!text.contains("Prompt:"), "{text}");
+    let prompt = server
+        .run(&[
+            "namespace",
+            "join-prompt",
+            "team",
+            "--tool",
+            "codex",
+            "--prompt-only",
+        ])
+        .await;
+    assert_success(&prompt);
+    let text = stdout(&prompt);
+    assert!(text.contains("create_space"), "{text}");
+    assert!(!text.contains("Message:"), "{text}");
+    assert!(!text.contains("join code"), "{text}");
+}
+
+#[tokio::test]
+async fn namespace_join_prompt_requires_a_tool_in_a_script() {
+    let server = Server::start().await;
+    server.login().await;
+    let refused = server.run(&["namespace", "join-prompt", "team"]).await;
+    assert_eq!(refused.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("Name your tool with --tool:"));
+}
+
+#[tokio::test]
+async fn namespace_join_prompt_explains_when_spaces_are_not_available() {
+    let server = Server::configured(serde_json::json!({"release":{"personal_spaces":false}})).await;
+    server.login().await;
+    let namespaces = read(&server, "/namespaces").await;
+    let personal = namespaces["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["kind"] == "personal")
+        .unwrap();
+    let slug = personal["slug"].as_str().unwrap();
+    server.login_in(slug).await;
+    for options in [
+        vec!["namespace", "join-prompt", slug, "--tool", "codex"],
+        vec!["namespace", "join-prompt", slug, "--prompt-only"],
+    ] {
+        let answer = server.run(&options).await;
+        assert_success(&answer);
+        assert_eq!(
+            stdout(&answer).trim(),
+            format!("There is no prompt to paste: you can't create a space in {slug}.")
+        );
+    }
+}

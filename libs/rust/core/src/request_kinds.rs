@@ -81,7 +81,8 @@ pub struct RouteAsk {
     pub tenant_id: Uuid,
     pub agent: Uuid,
     pub sponsor: Uuid,
-    pub space: Uuid,
+    /// None for an organization join.
+    pub space: Option<Uuid>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

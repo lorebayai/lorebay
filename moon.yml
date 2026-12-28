@@ -240,6 +240,18 @@ tasks:
       # The servers it starts and the installed browser sit outside moon's hash, so a cached pass proves nothing.
       cache: false
       runInCI: false
+  journeys-reference-host:
+    toolchains: ["javascript", "node", "typescript"]
+    command: "pnpm --dir tests/e2e exec playwright test --config reference-host.config.ts"
+    deps:
+      [
+        "lorebay-server:build-reference-host",
+        "lorebay-cli:build",
+        "@lorebay/app:build",
+      ]
+    options:
+      cache: false
+      runInCI: false
   previews-seal:
     toolchains: ["javascript", "node", "typescript"]
     command: "pnpm --dir tests/e2e exec playwright test --config previews.config.ts"

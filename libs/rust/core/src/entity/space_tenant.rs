@@ -26,6 +26,8 @@ pub enum Relation {
     AgentArrivalAck,
     #[sea_orm(has_one = "super::agent_arrival_counter::Entity")]
     AgentArrivalCounter,
+    #[sea_orm(has_many = "super::agent_org_join::Entity")]
+    AgentOrgJoin,
     #[sea_orm(has_many = "super::export::Entity")]
     Export,
     #[sea_orm(has_many = "super::home_state::Entity")]
@@ -71,6 +73,12 @@ impl Related<super::agent_arrival_ack::Entity> for Entity {
 impl Related<super::agent_arrival_counter::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::AgentArrivalCounter.def()
+    }
+}
+
+impl Related<super::agent_org_join::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::AgentOrgJoin.def()
     }
 }
 

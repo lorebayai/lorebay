@@ -477,6 +477,9 @@ const detailRow = z.discriminatedUnion("state", [
   resolved.extend({ words: detailWords }),
 ]);
 const details = z.object({ deciders: z.array(named).optional() });
+const inboxDetail = z.intersection(detailRow, details);
+/** A withdrawn or stale request answers its state and no record. */
+const closedRequest = z.object({ state: z.enum(["stale", "withdrawn"]) });
 export const getInboxRequest = {
   ...listRequests,
   path: "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}",
@@ -486,7 +489,7 @@ export const getInboxRequest = {
     request: id,
     inbox: z.literal(true).optional(),
   }),
-  answer: z.intersection(detailRow, details),
+  answer: z.union([inboxDetail, closedRequest]),
   surface: "inbox",
 } as const;
 
@@ -499,15 +502,10 @@ export const getInboxNamespaceRequest = {
 /** A link's read: a withdrawn or stale request answers as nothing, so the Inbox opens without it. */
 export const getLinkedInboxRequest = {
   ...getInboxNamespaceRequest,
-  answer: z.union([
-    getInboxNamespaceRequest.answer,
-    z
-      .object({ state: z.enum(["stale", "withdrawn"]) })
-      .transform(() => undefined),
-  ]),
+  answer: z.union([inboxDetail, closedRequest.transform(() => undefined)]),
 } as const;
 
-export type InboxRequestDetail = z.output<typeof getInboxRequest.answer>;
+export type InboxRequestDetail = z.output<typeof inboxDetail>;
 
 export type InboxRequest = InboxRequestDetail;
 

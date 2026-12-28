@@ -881,6 +881,7 @@ macro_rules! __archived_write_cases {
             EditComment => Refused(Case("archived_EditComment")),
             EndAbandonedStores => Allowed(Library("agent_file_stores archive scenario")),
             FinishTask => Refused(Case("archived_finish_task")),
+            JoinOrg => Unscoped("org joins name no space"),
             JoinSpace => Refused(Library("named_agents archive scenario")); held,
             JoinSpaceAsOwner => Refused(Case("archived_JoinSpaceAsOwner")),
             LeaveSpace => Refused(Library("members leave scenario")),
