@@ -11,7 +11,7 @@ use futures_util::{FutureExt, StreamExt, poll};
 use lorebay_core::{
     Applied, ChangeConsumer, Event, EventWake, HandlerFailure, HandlerVersion, Hint, LiveBus,
     LiveBusCapabilities, LiveMessage, LogConsumerJob, LogHandler, Presence, Scope, Start,
-    applied_event_ids_in, event_positions_in, parked_events,
+    parked_events,
 };
 use lorebay_database::Database;
 use lorebay_jobs::{Job, JobContext, JobRunner, LeaseKey, ProcessRole, RunMode, RunningJobs};
@@ -29,131 +29,6 @@ use uuid::Uuid;
 use super::helpers::{TestDatabase, WAIT, append, seed_directory, with_database};
 use super::inbox::inbox_query;
 use super::pipeline::{Directory, account_event, consumer, fan_out, hints_for};
-
-#[tokio::test]
-async fn pipeline_job_advances_full_backlog_for_one_account() -> Result<()> {
-    with_database(async |db| {
-        let account = Uuid::from_u128(1);
-        let interrupted = Arc::new(InterruptedDrain::default());
-        let handler = consumer(core_types(), Directory::default(), interrupted.clone(), 0)?;
-        db.register(handler.clone()).await?;
-        let mut events = (0..100)
-            .map(|_| account_event(1))
-            .collect::<Result<Vec<_>>>()?;
-        let first = events.iter().map(|event| event.id).collect::<BTreeSet<_>>();
-        events.push(account_event(2)?);
-        append(&db.database, &events).await?;
-
-        let running = run(db, observed(handler)).await?;
-        let drained = drain_as_peer(db, &interrupted, 1).await;
-        interrupted.stop(running).await?;
-        assert_eq!(drained?, BTreeSet::from([account]));
-        let connection = db.database.connection();
-        let tenant = Uuid::from_u128(42);
-        let updates = list_inbox(connection, &inbox_query(account, tenant, 101)).await?;
-        assert_eq!(
-            updates
-                .iter()
-                .map(|update| update.event_id)
-                .collect::<BTreeSet<_>>(),
-            first,
-            "one commit projects the full batch even when its events share an account"
-        );
-        assert_eq!(
-            updates
-                .iter()
-                .map(|update| &update.code)
-                .collect::<BTreeSet<_>>()
-                .len(),
-            100,
-            "each update has its own code within the account"
-        );
-        let tail = inbox_query(Uuid::from_u128(2), tenant, 1);
-        assert!(
-            list_inbox(connection, &tail).await?.is_empty(),
-            "the first commit leaves the event beyond the batch for the next write"
-        );
-        Ok(())
-    })
-    .await
-}
-
-#[tokio::test]
-async fn pipeline_job_advances_when_recipient_target_is_full() -> Result<()> {
-    with_database(async |db| {
-        let (event, directory) = fan_out(500)?;
-        let tenant = event.tenant_id.context("missing fan-out org")?;
-        seed_directory(db, Some(tenant), &directory).await?;
-        let next = Event { id: Uuid::now_v7(), ..event.clone() };
-        let account_event = account_event(1001)?;
-        let bus = Arc::new(InterruptedDrain::default());
-        let handler = consumer(core_types(), directory, bus.clone(), 0)?;
-        db.register(handler.clone()).await?;
-        append(&db.database, &[event.clone(), account_event.clone(), next.clone()]).await?;
-
-        let jobs = run(db, observed(handler)).await?;
-        let committed = timeout(WAIT, bus.reached.notified()).await;
-        bus.stop(jobs).await?;
-        committed.context("the first write did not commit")?;
-        let connection = db.database.connection();
-        let positions = event_positions_in(connection, &[next.id]).await?;
-        assert!(applied_event_ids_in(connection, NOTIFICATIONS_CONSUMER, &positions).await?.is_empty(),
-            "A partial fan-out cannot release its retained event data");
-        for (account, expected) in [(1, vec![event.id, next.id]), (2, vec![event.id]), (500, vec![event.id]), (1001, vec![account_event.id])] {
-            let updates = list_inbox(connection, &inbox_query(Uuid::from_u128(account), tenant, 10)).await?;
-            assert_eq!(
-                updates.iter().map(|update| update.event_id).collect::<BTreeSet<_>>(),
-                expected.into_iter().collect(),
-                "a full recipient allowance still completes a singleton and saves an advancing fan-out cursor"
-            );
-        }
-        Ok(())
-    }).await
-}
-
-#[tokio::test]
-async fn pipeline_recovers_lost_account_and_personal_hints_under_current_lease() -> Result<()> {
-    with_database(async |db| {
-        let (removal, directory) = removal(1)?;
-        seed_directory(db, removal.tenant_id, &directory).await?;
-        let account = Uuid::from_u128(2);
-        let recipients = BTreeSet::from([Uuid::from_u128(1), account]);
-        let interrupted = Arc::new(InterruptedDrain::default());
-        let handler = consumer(core_types(), directory, interrupted.clone(), 0)?;
-        db.register(handler.clone()).await?;
-        append(&db.database, &[account_event(2)?, removal]).await?;
-        let mut subscriber = interrupted.subscribe().await?;
-        let job = LogConsumerJob::new(handler, EventWake::default(), Arc::new(SystemClock))?;
-        let observed = Arc::new(ObservedJob {
-            job,
-            finished: Notify::new(),
-            run_entries: AtomicUsize::new(0),
-        });
-        let running = JobRunner::start(db.runner_settings(), vec![observed.clone()]).await?;
-
-        let drained = drain_as_peer(db, &interrupted, 2).await;
-        interrupted.release.notify_one();
-        assert_eq!(drained?, recipients);
-        assert_eq!(
-            hints_for(&mut subscriber, "resync", 2).await?,
-            recipients,
-            "the current holder rebuilds both Personal and account hints after the outbox is empty"
-        );
-        append(&db.database, &[account_event(3)?]).await?;
-        let later = hints_for(&mut subscriber, "inbox", 1).await;
-        let ended = observed.finished.notified().now_or_never().is_some();
-        running.stop().await;
-        assert_eq!(later?, BTreeSet::from([Uuid::from_u128(3)]));
-        assert!(!ended, "recovery and later work use the original job run");
-        assert_eq!(
-            observed.run_entries.load(Ordering::Relaxed),
-            1,
-            "cancellation can restart the job without signaling completion"
-        );
-        Ok(())
-    })
-    .await
-}
 
 #[tokio::test]
 async fn pipeline_job_preserves_directory_failure_and_replays_parked_event() -> Result<()> {

@@ -190,10 +190,10 @@ function ChangeWords({ before, after }: { before: string; after: string }) {
   );
 }
 
-function proofSource(
+export function proofSource(
   base: string,
   navigation: RouteNavigation,
-  spaceId: string,
+  spaceId: string | undefined,
   address: string | null,
 ) {
   const local = allowedRouteHref(
@@ -274,8 +274,6 @@ export function ProofCheck({
         <div className={css.checkDetails}>
           <div className={css.checkSource}>
             <bdi>{keepTogether(check.state_line)}</bdi>
-            {"\u00a0·\u00a0"}
-            <bdi>{keepTogether(check.source)}</bdi>
           </div>
           {"corroboration" in check && check.corroboration && (
             <p dir="auto">{check.corroboration}</p>

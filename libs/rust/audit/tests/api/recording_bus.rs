@@ -37,22 +37,6 @@ impl RecordingBus {
         Ok(delivered.clone())
     }
 
-    pub fn fail_next_drain(&self, peer_database: Database) -> Result<()> {
-        *self
-            .failed_drain_peer
-            .lock()
-            .map_err(|error| anyhow!("{error}"))? = Some(peer_database);
-        Ok(())
-    }
-
-    pub fn fail_next_publish(&self, error: anyhow::Error) -> Result<()> {
-        *self
-            .publish_error
-            .lock()
-            .map_err(|lock| anyhow!("{lock}"))? = Some(error);
-        Ok(())
-    }
-
     pub async fn pending(&self, database: &Database) -> Result<Vec<Hint>> {
         to_hints(pending(database.connection()).await?)
     }

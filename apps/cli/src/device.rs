@@ -59,16 +59,20 @@ pub(crate) async fn login(
     let request = start(&http, &metadata, device_name.as_deref()).await?;
     on_bases(&bases, &request.verification_uri)?;
     on_bases(&bases, request.verification_uri_complete.expose())?;
+    let complete = complete_with_namespace(
+        request.verification_uri_complete.expose(),
+        store.namespace.as_deref(),
+    )?;
     let deadline = started
         .checked_add(Duration::from_secs(request.expires_in))
         .ok_or_else(invalid_request)?;
     show_code(
         &request.verification_uri,
-        request.verification_uri_complete.expose(),
+        &complete,
         request.user_code.expose(),
     )?;
     if !no_browser {
-        open_browser(request.verification_uri_complete.expose().clone());
+        open_browser(complete);
     }
     let tokens = tokio::select! {
         result = timeout_at(deadline, poll(&http, &metadata, &request, &bases)) =>
@@ -374,6 +378,15 @@ impl Ending {
         }
         Ok(())
     }
+}
+
+fn complete_with_namespace(complete: &str, namespace: Option<&str>) -> Result<String> {
+    let Some(namespace) = namespace.filter(|value| !value.is_empty()) else {
+        return Ok(complete.to_owned());
+    };
+    let mut url = Url::parse(complete).map_err(|_| invalid_request())?;
+    url.query_pairs_mut().append_pair("namespace", namespace);
+    Ok(url.into())
 }
 
 fn default_interval() -> u64 {

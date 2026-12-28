@@ -76,7 +76,7 @@ async fn approve_knowledge_records_sams_approval_when_juno_relays_his_words() {
     assert_eq!(current["resolution"]["by"]["name"], "alice");
     assert_eq!(
         current["resolution"]["channel"],
-        "in chat, relayed by Juno (Claude)"
+        "in chat, relayed by alice's Juno (Claude)"
     );
     let relay = &current["resolution"]["relay"];
     assert!(relay["agent"]["id"].is_string());
@@ -108,11 +108,11 @@ async fn approve_knowledge_records_sams_approval_when_juno_relays_his_words() {
     assert_eq!(applied["version"], 2);
     assert_eq!(
         applied["provenance"]["channel"],
-        "in chat, relayed by Juno (Claude)"
+        "in chat, relayed by alice's Juno (Claude)"
     );
     for shown in [&current["resolution"], &applied["provenance"]] {
         assert_eq!(shown["channel_code"], "chat_relay");
-        let values = json!({"agent":"Juno","vendor":"Claude"});
+        let values = json!({"agent":"alice's Juno","vendor":"Claude"});
         assert_eq!(shown["channel_values"], values);
     }
 }

@@ -494,7 +494,7 @@ export const storyGoalConfirmation = {
         key: check.key,
         wording: quotedWords(check.text, storyGoal.owner),
         state: "passed",
-        state_line: check.when,
+        state_line: `${check.by} checked this · ${check.when}`,
         source: check.by,
         evidence: [{ label: check.proof, url: check.href, attached: null }],
       })),

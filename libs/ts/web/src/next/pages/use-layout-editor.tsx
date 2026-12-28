@@ -95,7 +95,7 @@ export function useLayoutEditor({
     if (readOnly || !editing || inFlight.current) return;
     const { base } = editing;
     const picked = replaced
-      ? overviewTemplates.find(({ id }) => id === template)
+      ? overviewTemplates(released).find(({ id }) => id === template)
       : undefined;
     const over = picked ?? conflict?.theirs ?? base;
     const save = {

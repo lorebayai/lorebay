@@ -748,6 +748,7 @@ export function TaskClient({
       ) {
         setTakenBackDecision(activeVerdictNotMe.decisionId);
         setNotMePreview(undefined);
+        onSelectChoice("current");
         refresh();
       }
     } catch {

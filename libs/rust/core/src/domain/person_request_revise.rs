@@ -6,6 +6,7 @@ use super::key::{ItemRef, KeyKind, format_key};
 use super::knowledge::{clean_changes, ensure_path_available};
 use super::knowledge_input::stored_derived_display_name;
 use super::person_request_apply::{LockedProposalChild, lock_parent_child};
+use super::person_request_input::clean_rationale;
 use super::person_request_list::proposal_outdated;
 use super::person_request_revisions::revision_of;
 use super::person_requests::{person_request_result, unknown_request};
@@ -106,6 +107,7 @@ async fn revise_in_space(
     let PersonRequestRevision {
         proposal_id,
         changes,
+        rationale,
     } = revision;
     let LockedProposalChild {
         mut parent,
@@ -125,11 +127,9 @@ async fn revise_in_space(
     let (parent_space_id, number) = parent_space_and_number(&parent)?;
     let mut sanitizer = TextSanitizer::new();
     let location = format!("{}'s proposal", format_key(KeyKind::Request, number));
-    let changes = changes
-        .map(|changes| clean_changes(changes, &mut sanitizer, &location))
-        .transpose()?;
-    let (proposal, was_outdated) =
-        refresh_proposal(write, caller, proposal, changes, &entry).await?;
+    let texts = (changes, rationale);
+    let texts = clean_revision(write, caller, texts, &mut sanitizer, &location)?;
+    let (proposal, was_outdated) = refresh_proposal(write, caller, proposal, texts, &entry).await?;
     let mut refs = object_refs("request", parent.id, Some(parent_space_id));
     refs.version = Some(proposal.revision);
     persist_revised_proposal(
@@ -161,6 +161,26 @@ async fn revise_in_space(
         },
         identity,
     ))
+}
+
+type RevisionTexts = (Option<KnowledgeChanges>, Option<String>);
+
+fn clean_revision(
+    write: &Write<'_>,
+    caller: &Caller,
+    (changes, rationale): RevisionTexts,
+    sanitizer: &mut TextSanitizer,
+    location: &str,
+) -> Result<RevisionTexts, PersonRequestError> {
+    let limit = write.state().settings().core.texts.title;
+    let changes = changes
+        .map(|changes| clean_changes(changes, sanitizer, location))
+        .transpose()?;
+    let rationale = rationale
+        .map(|text| clean_rationale(caller, Some(text), sanitizer, location, limit))
+        .transpose()?
+        .flatten();
+    Ok((changes, rationale))
 }
 
 async fn persist_revised_proposal(
@@ -235,13 +255,13 @@ async fn refresh_proposal(
     write: &Write<'_>,
     caller: &Caller,
     mut proposal: space_knowledge_proposal::Model,
-    changes: Option<KnowledgeChanges>,
+    (changes, rationale): RevisionTexts,
     entry: &space_knowledge::Model,
 ) -> Result<(space_knowledge_proposal::Model, bool), PersonRequestError> {
     KnowledgeProposalRevisionRepository::builder()
         .connection(write.transaction())
         .build()
-        .insert(revision_of(&proposal))
+        .insert_many(vec![revision_of(&proposal)])
         .await?;
     let was_outdated = proposal_outdated(&proposal, entry);
     if proposal.action != "create" {
@@ -249,9 +269,14 @@ async fn refresh_proposal(
         proposal.base_path = Some(entry.path.clone());
         proposal.base_display_name = entry.display_name.clone();
     }
+    let refreshed = proposal.clone();
     if let Some(changes) = changes {
         apply_text_changes(&mut proposal, &changes);
         proposal.new_rule = changes.rule.or(proposal.new_rule);
+    }
+    // A reason belongs to the values it was written for.
+    if rationale.is_some() || proposal != refreshed {
+        proposal.rationale = rationale;
     }
     if proposal.action == "change" {
         super::knowledge_rules::check_proposal_rules_limit(

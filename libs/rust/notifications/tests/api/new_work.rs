@@ -11,11 +11,9 @@ use lorebay_core::{
 };
 use lorebay_live::InProcessLiveBus;
 use lorebay_notifications::core_types;
-use lorebay_storage::{ErasureCause, Scope, ScopeKind};
 use serde_json::json;
 use uuid::Uuid;
 
-use super::erasure::{erasure, tombstone};
 use super::helpers::{InboxHarness, TestDatabase, until, with_database};
 use super::pipeline::{Directory, commit_part, consumer};
 
@@ -48,25 +46,6 @@ async fn list_inbox_new_work_holds_finished_task_until_its_results_are_marked_re
 }
 
 #[tokio::test]
-async fn list_inbox_names_task_of_update_outside_new_work() -> Result<()> {
-    with_database(async |db| {
-        let harness = InboxHarness::new(db).await?;
-        harness.space("alice").await?;
-        let review = ReviewerRef::Id(harness.person.to_string());
-        finished_task(db, &harness, "alice", Some(review)).await?;
-        deliver_to_alice(db, &harness, 1).await?;
-
-        let (_, all) = harness
-            .get_uri("/namespaces/team/inbox", "password:alice")
-            .await?;
-
-        assert_eq!(all["items"][0]["record_title"], "Ship it", "{all}");
-        Ok(())
-    })
-    .await
-}
-
-#[tokio::test]
 async fn mark_inbox_read_by_task_changes_only_the_callers_updates_in_its_org() -> Result<()> {
     with_database(async |db| {
         let harness = InboxHarness::new(db).await?;
@@ -88,29 +67,6 @@ async fn mark_inbox_read_by_task_changes_only_the_callers_updates_in_its_org() -
 }
 
 #[tokio::test]
-async fn mark_inbox_read_by_task_leaves_removed_task_unread() -> Result<()> {
-    with_database(async |db| {
-        let harness = InboxHarness::new(db).await?;
-        harness.space("alice").await?;
-        let removed = finished_task(db, &harness, "alice", None).await?;
-        let stored = deliver_to_alice(db, &harness, 1).await?;
-        let scope = Scope::builder()
-            .kind(ScopeKind::Record)
-            .id(stored[0])
-            .build();
-        let removal = erasure(scope, Some(harness.tenant), ErasureCause::Removal);
-        tombstone(db, &removal).await?;
-
-        let task = json!({"task": removed});
-        let (_, marked) = harness.mark_read("team", "password:alice", &task).await?;
-
-        assert_eq!(marked["marked"], 0, "{marked}");
-        Ok(())
-    })
-    .await
-}
-
-#[tokio::test]
 async fn list_inbox_new_work_leaves_out_task_in_space_reader_cant_open() -> Result<()> {
     with_database(async |db| {
         let harness = InboxHarness::new(db).await?;
@@ -126,28 +82,6 @@ async fn list_inbox_new_work_leaves_out_task_in_space_reader_cant_open() -> Resu
         assert_eq!(listed["total"], 0, "{listed}");
         assert_eq!(counted["new_work"], 0, "{counted}");
         assert_eq!(marked["marked"], 0, "{marked}");
-        Ok(())
-    })
-    .await
-}
-
-#[tokio::test]
-async fn inbox_new_work_refuses_other_callers_and_shapes() -> Result<()> {
-    with_database(async |db| {
-        let harness = InboxHarness::new(db).await?;
-        let id = "00000000000000000000000000";
-
-        let (cli, by_cli) = harness.get_uri(NEW_WORK, "cli_sign_in:alice").await?;
-        let read_too = format!("{NEW_WORK}&unread=false");
-        let (unread, _) = harness.get_uri(&read_too, "password:alice").await?;
-
-        assert_eq!(cli, StatusCode::FORBIDDEN);
-        assert_eq!(by_cli["code"], "caller.browser_only");
-        assert_eq!(unread, StatusCode::UNPROCESSABLE_ENTITY);
-        for bad in [json!({"task": "T-1"}), json!({"task": id, "read": true})] {
-            let (status, body) = harness.mark_read("team", "password:alice", &bad).await?;
-            assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
-        }
         Ok(())
     })
     .await

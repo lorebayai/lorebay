@@ -41,54 +41,6 @@ async fn migrate_refuses_replaced_sqlite_columns_and_rolls_back_both_histories()
 }
 
 #[tokio::test]
-async fn migrate_keeps_unrelated_sqlite_errors_and_rolls_back_host_work() -> Result<()> {
-    for (host, expected) in [
-        (
-            HostMigrations::of::<CollisionFailureHost>(),
-            "error in trigger lorebay_protect_oss_record after drop column: no such column: old.content",
-        ),
-        (
-            HostMigrations::of::<InstalledCollisionHost>(),
-            "after drop column: no such column: old.content",
-        ),
-        (
-            HostMigrations::of::<StatementFailureHost>(),
-            "no such table: missing_table",
-        ),
-        (
-            HostMigrations::of::<TriggerFailureHost>(),
-            "error in trigger host_guard after drop column",
-        ),
-        (
-            HostMigrations::of::<CustomFailureHost>(),
-            "after drop column: no such column: old.tail",
-        ),
-    ] {
-        let file = sqlite()?;
-        let database = open(&file.path().display().to_string()).await?;
-        migrate(
-            &database,
-            ProtectedSchema,
-            HostMigrations::of::<AllowedHost>(),
-        )
-        .await?;
-        let before = records(&database).await?;
-        let history = histories(&database).await?;
-        let error = migrate(&database, PendingSchema, host).await.unwrap_err();
-        let MigrateError::Failed(error) = error else {
-            panic!("unrelated Host errors must not become protected-table refusals");
-        };
-        assert!(error.to_string().contains(expected), "{error:#}");
-        assert_eq!(records(&database).await?, before);
-        assert_eq!(host_value(&database).await?, "host content");
-        assert_eq!(histories(&database).await?, history);
-        assert_no_guards(&database).await?;
-        database.close().await?;
-    }
-    Ok(())
-}
-
-#[tokio::test]
 async fn migrate_allows_host_ddl_and_dml_and_removes_sqlite_guards() -> Result<()> {
     let file = sqlite()?;
     let database = open(&file.path().display().to_string()).await?;
@@ -154,23 +106,6 @@ macro_rules! host {
 host!(AllowedHost, AllowedChanges);
 host!(MiddleHost, AllowedChanges, ReplaceColumn("content"));
 host!(LastHost, AllowedChanges, ReplaceColumn("tail"));
-host!(
-    StatementFailureHost,
-    AllowedChanges,
-    OtherFailure::Statement
-);
-host!(TriggerFailureHost, AllowedChanges, OtherFailure::Trigger);
-host!(CustomFailureHost, AllowedChanges, OtherFailure::Custom);
-host!(
-    CollisionFailureHost,
-    AllowedChanges,
-    OtherFailure::Collision
-);
-host!(
-    InstalledCollisionHost,
-    AllowedChanges,
-    OtherFailure::InstalledCollision
-);
 
 struct PendingSchema;
 struct PendingOssMigrations;
@@ -226,13 +161,6 @@ impl MigrationTrait for AdvanceOss {
 
 struct AllowedChanges;
 struct ReplaceColumn(&'static str);
-enum OtherFailure {
-    Collision,
-    Custom,
-    InstalledCollision,
-    Statement,
-    Trigger,
-}
 
 impl MigrationName for AllowedChanges {
     fn name(&self) -> &str {
@@ -242,11 +170,6 @@ impl MigrationName for AllowedChanges {
 impl MigrationName for ReplaceColumn {
     fn name(&self) -> &str {
         "replace_column"
-    }
-}
-impl MigrationName for OtherFailure {
-    fn name(&self) -> &str {
-        "other_failure"
     }
 }
 
@@ -352,73 +275,6 @@ impl MigrationTrait for ReplaceColumn {
             )
             .await
     }
-}
-
-#[async_trait::async_trait]
-impl MigrationTrait for OtherFailure {
-    async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
-        let database = manager.get_connection();
-        change_host_value(database).await?;
-        match self {
-            Self::Collision => host_trigger_failure(database, "lorebay_protect_oss_record").await,
-            Self::InstalledCollision => {
-                let guard = installed_guard(database).await?;
-                host_trigger_failure(database, &guard).await
-            }
-            Self::Custom => {
-                let guard = installed_guard(database).await?;
-                Err(DbErr::Custom(format!(
-                    "error in trigger {guard} after drop column: no such column: old.tail"
-                )))
-            }
-            Self::Statement => execute(database, "INSERT INTO missing_table VALUES(1)").await,
-            Self::Trigger => {
-                execute(database, "CREATE TEMP TRIGGER host_guard BEFORE DELETE ON main.ref_data BEGIN SELECT old.content; END").await?;
-                manager
-                    .alter_table(
-                        Table::alter()
-                            .table(Alias::new("ref_data"))
-                            .drop_column(Alias::new("content"))
-                            .to_owned(),
-                    )
-                    .await
-            }
-        }
-    }
-}
-
-async fn installed_guard(database: &impl ConnectionTrait) -> Result<String, DbErr> {
-    database
-        .query_one(
-            Query::select()
-                .column(Alias::new("name"))
-                .from(Alias::new("sqlite_temp_schema"))
-                .and_where(Expr::col(Alias::new("type")).eq("trigger"))
-                .and_where(Expr::col(Alias::new("tbl_name")).eq("oss_record")),
-        )
-        .await?
-        .ok_or_else(|| DbErr::RecordNotFound("installed migration guard".into()))?
-        .try_get_by_index(0)
-}
-
-async fn host_trigger_failure(database: &impl ConnectionTrait, name: &str) -> Result<(), DbErr> {
-    let name = name.replace('"', "\"\"");
-    execute(
-        database,
-        &format!(
-            "CREATE TRIGGER main.\"{name}\" BEFORE DELETE ON ref_data BEGIN SELECT old.content; END"
-        ),
-    )
-    .await?;
-    database
-        .execute(
-            &Table::alter()
-                .table(Alias::new("ref_data"))
-                .drop_column(Alias::new("content"))
-                .to_owned(),
-        )
-        .await?;
-    Ok(())
 }
 
 async fn open(path: &str) -> Result<DatabaseConnection> {

@@ -6,6 +6,7 @@ import { Button } from "@lorebay/ui/button";
 import { Icon } from "@lorebay/ui/icon";
 import { IconButton } from "@lorebay/ui/icon-button";
 import { Link } from "@lorebay/ui/link";
+import { MarkdownView } from "@lorebay/ui/markdown-view";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { BellRing, CircleAlert, MailOpen } from "lucide-react";
 import { useContext, type RefObject, type ReactNode } from "react";
@@ -348,9 +349,12 @@ export function ActivityRow({
           })
         : verbLabel(t, item.outcomeState.verb)
       : item.state;
+  // A phone row holds no button, so a held answer's line says where Undo is.
+  const held = phone && choose && !href && !takenBack && undo;
+  const context = held ? [t("web.catchUp.inbox.openToUndo")] : subline;
   const rowState = takenBack
     ? t("web.catchUp.inbox.takenBack")
-    : (taskRequest && item.receipt) || verdict
+    : held || (taskRequest && item.receipt) || verdict
       ? undefined
       : shownState;
   const heading =
@@ -359,7 +363,7 @@ export function ActivityRow({
       : taskTitle ||
         (item.title ?? item.text ?? capital(requestObject(t, item)));
   const undoName = item.request?.question.trim() || heading.trim();
-  const hasContext = Boolean(subline.length || rowState);
+  const hasContext = Boolean(context.length || rowState);
   const words = (
     <VisuallyHidden>
       {item.kind && `${kindLabel(t, item.kind)} · `}
@@ -378,8 +382,8 @@ export function ActivityRow({
       ) : (
         item.title && item.text && `${item.title} · `
       )}
-      {taskRequest || verdict ? (
-        <DotValues values={subline} leads />
+      {held || taskRequest || verdict ? (
+        <DotValues values={context} leads />
       ) : (
         <>
           {taskActivity || <Sentence item={item} />}
@@ -425,9 +429,12 @@ export function ActivityRow({
       ) : (
         hasContext && (
           <span className={css.activityContext} aria-hidden="true">
-            {subline.length > 0 && (
-              <span className={css.activitySpace}>
-                <DotValues values={subline} leads />
+            {context.length > 0 && (
+              <span
+                className={css.activitySpace}
+                data-wraps={held ? true : undefined}
+              >
+                <DotValues values={context} leads />
               </span>
             )}
             {rowState && (
@@ -743,6 +750,14 @@ export function ActivityDetail({
               {!phone && open}
             </div>
           )}
+      {item.approvedText?.summary && <p>{item.approvedText.summary}</p>}
+      {item.approvedText?.content && (
+        <MarkdownView
+          markdown={item.approvedText.content}
+          headingLevel={3}
+          variant="review"
+        />
+      )}
       {!!item.records?.length && (
         <ul>
           {item.records.map((record, index) => {

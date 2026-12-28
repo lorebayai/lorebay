@@ -1,7 +1,9 @@
 pub(crate) use backfill::PreviewBackfillJob;
+pub(in crate::domain) use consumer::pending_job;
 pub use consumer::previews_consumer;
 pub use dispatch::PreviewDispatchJob;
 pub use image_process::run_image_child;
+pub(in crate::domain) use kinds::rendition_name;
 pub use lorebay_renderer::{
     ArchiveListing, Block, BlockKind, Cut, CutUnit, EntryKind, LinesText, ListedEntry, Mark,
     MarkdownText, PreviewText, Span, TableSheet, TableText, Token,
@@ -9,7 +11,7 @@ pub use lorebay_renderer::{
 pub(crate) use purge::queue_rendition_bytes;
 pub use purge::{render_job_location_owners, render_job_purge_functions};
 pub use read::*;
-pub use render_source::read_render_source;
+pub use render_source::{read_render_source, read_store_render_source};
 pub use versions::*;
 
 mod backfill;
@@ -17,6 +19,7 @@ mod code;
 mod consumer;
 mod csv_table;
 mod dispatch;
+mod extract;
 mod image;
 mod image_process;
 mod kinds;

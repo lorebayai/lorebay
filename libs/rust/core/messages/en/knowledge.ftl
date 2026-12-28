@@ -22,6 +22,7 @@ core-validation-failed-knowledge-version = Provide a positive version.
 knowledge-moved-notice = This entry moved to { $path }.
 knowledge-name-taken = Knowledge name is already in use
 knowledge-name-taken-deleted = Knowledge name is already in use by a deleted entry; roll it back instead
+knowledge-name-taken-proposal = A proposal for this name is waiting for review ({ $request }).
 knowledge-not-found = Knowledge entry not found
 knowledge-rules-limit-reached = This Rule needs { $needed }% of the Rules limit; { $left }% is left.
     .title = Rules limit reached
@@ -117,3 +118,5 @@ knowledge-removed-summary-secret =
 knowledge-sentences = { $first } { $rest }
 token-personal-context-not-allowed = Personal tokens can't use Personal context. Use your own CLI sign-in.
     .title = Not allowed
+
+core-feed-approval-relay = { $approval }, relayed by { $agent }

@@ -504,7 +504,7 @@ function project(
         <StateChip>
           {Object.hasOwn(feedStateKeys, card.record.state)
             ? t(feedStateKeys[card.record.state as keyof typeof feedStateKeys])
-            : `${card.record.state[0]?.toUpperCase() ?? ""}${card.record.state.slice(1).replaceAll("_", " ")}`}
+            : card.record.state}
         </StateChip>
         {!(
           card.lines.length === 1 &&

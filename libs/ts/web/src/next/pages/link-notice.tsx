@@ -42,7 +42,8 @@ import {
 import { isPageRead, requestAddress, webAddress } from "../../server/address";
 import { call, WebApiError } from "../../server/caller";
 import { readReleasedSurfaces } from "../../server/discovery";
-import { readFrameTimeZone } from "../../server/frame";
+import { readDeletionPreview } from "../../server/account-deletion";
+import { readFrameTimeZone, readProfile } from "../../server/frame";
 import { actedBy } from "../../server/knowledge";
 import { gate } from "../../server/gate";
 import { pageNamespace } from "../../server/namespace";
@@ -92,6 +93,7 @@ import {
   RequestStepUpClient,
   RequestStepUpLost,
 } from "./request-step-up-client";
+import { AccountDeletionStepUpClient } from "./account-deletion-step-up-client";
 import { StandaloneNoticeClient } from "./standalone-notice-client";
 import { noteMovedSpace } from "./space-page";
 import { guardedRead } from "./read-guard";
@@ -360,7 +362,6 @@ function shortChange(
 const shortLinks = {
   request_link: "request",
   goal_link: "goal",
-  step_up_link: "step_up_hand_off",
   consent_link: "consent_hand_off",
   task_link: "task",
   space_link: "space",
@@ -433,8 +434,7 @@ async function shortNotice(
     };
   }
   if (link.kind !== shortLinks[id]) notFound();
-  if (link.kind === "step_up_hand_off" || link.kind === "consent_hand_off")
-    return {};
+  if (link.kind === "consent_hand_off") return {};
 
   const scope = link.space && {
     namespace: link.namespace.id,
@@ -715,6 +715,35 @@ export default async function LinkNoticePage() {
   const page = await guardedRead(address, async () => {
     const viewer = await requireViewer(address);
     const access = await gate(match.id);
+    if (match.id === "step_up_link" && match.params.token) {
+      const released = await readReleasedSurfaces();
+      if (
+        access.kind === "open" &&
+        isReleased("short_links", released) &&
+        isReleased("account_deletion", released) &&
+        isReleased("profile", released)
+      ) {
+        const namespace = await pageNamespace();
+        const link = await call(getLink, {
+          namespace: namespace.id,
+          token: match.params.token,
+          expect: "u",
+        });
+        if (
+          link.kind !== "step_up_hand_off" ||
+          link.decision !== "delete_account"
+        )
+          notFound();
+        const profile = await readProfile();
+        const preview = await readDeletionPreview(profile);
+        return {
+          kind: "account_deletion" as const,
+          viewerId: viewer.userId,
+          preview,
+          exportHref: webAddress(host.bases, routePath("settings_export")).href,
+        };
+      }
+    }
     if (match.id === "request_link" && match.params.token) {
       const released = await readReleasedSurfaces();
       if (
@@ -821,6 +850,25 @@ export default async function LinkNoticePage() {
         retryHref={full.href}
       />,
     );
+  if (page.value.kind === "account_deletion") {
+    return (
+      <StandaloneNoticeClient
+        webBase={host.bases.web}
+        reader={page.value.viewerId}
+        returnPath={address}
+      >
+        <Messages areas={["web.account", "web.stepUp"]}>
+          <AccountDeletionStepUpClient
+            viewerId={page.value.viewerId}
+            webBase={host.bases.web}
+            returnPath={routePath("step_up_link", match.params)}
+            exportHref={page.value.exportHref}
+            {...page.value.preview}
+          />
+        </Messages>
+      </StandaloneNoticeClient>
+    );
+  }
   if (page.value.kind === "rule_step_up_lost") {
     return (
       <StandaloneNoticeClient
