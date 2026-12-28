@@ -95,7 +95,8 @@ async fn assert_removal_receipts(fixture: &Fixture) -> Result<()> {
         .build();
     let keyed = KeyedWrite {
         caller: IdempotencyCaller::Account(Uuid::parse_str(former.person_id())?),
-        key: IdempotencyKey::parse(&Uuid::now_v7().to_string(), DEFAULT_WRITE_REPLAY)?,
+        key: IdempotencyKey::parse(&Uuid::now_v7().to_string(), DEFAULT_WRITE_REPLAY)
+            .context("expected a valid removal replay key")?,
         digest: RequestDigest::of(
             &call,
             &serde_json::json!({"confirm":true,"sponsor":"alice"}),
