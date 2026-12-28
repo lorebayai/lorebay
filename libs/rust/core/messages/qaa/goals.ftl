@@ -108,8 +108,24 @@ goal-history-no-round = No round yet
 goal-history-round = Round { $number } · { $headline }
 goal-history-plan = Plan rev { $number } · { $reason } · { $diff }
 goal-history-plan-change = Plan changed: { $diff }
-goal-history-check = C-{ $number } { $before } → { $after } · { $actor } checked this
-goal-history-terms = Terms v{ $number } · set by { $actor } on { $channel }
+goal-history-check = C-{ $number } { $before ->
+    [claimed_pass] claimed pass
+    [failed] failed
+    [passed] passed
+   *[not_checked] not checked
+} → { $after ->
+    [claimed_pass] claimed pass
+    [failed] failed
+    [passed] passed
+   *[not_checked] not checked
+} · { $actor } checked this
+goal-history-terms = Terms v{ $number } · set by { $actor } { $channel ->
+    [chat] in chat
+    [cli] via { request-channel-cli }
+    [mcp] via MCP
+    [step_up] { request-channel-step-up }
+   *[web] { request-channel-web }
+}
 goal-history-reopened = Reopened by { $actor }
 goal-history-approved-again = Approved again by { $actor }
 goal-history-pursuit-started = { $actor } started pursuing
@@ -118,7 +134,11 @@ goal-history-pursuit-ended = { $actor } stopped: { $reason }{ $state ->
     [active] { " · " }{ $goal } still active
    *[ended] { "" }
     }
-goal-history-update = { $headline } · { $health }{ $done ->
+goal-history-update = { $headline } · { $health ->
+    [at_risk] At risk
+    [off_track] Off track
+   *[on_track] On track
+}{ $done ->
     [done] { " · " }done report
    *[open] { "" }
     }{ $late ->
