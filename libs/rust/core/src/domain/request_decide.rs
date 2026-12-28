@@ -1,5 +1,4 @@
-use crate::TextSettings;
-use lorebay_http::ApiTime;
+use lorebay_http::{ApiTime, KeyedWrite, find_outcome};
 use lorebay_messages::{Message, TimeStyle, Value, message};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::slice::from_ref;
@@ -16,7 +15,9 @@ use uuid::Uuid;
 
 use super::agent_members::AgentMembershipError;
 use super::agent_names::{agent_name, agent_names};
-use super::control_operations::{self, Prepared};
+use super::control_operations::{
+    self, ControlOperation, ControlRequest, OwnSubject, Prepared, Verdict,
+};
 use super::decision_channel::DecisionChannel;
 use super::key::{ItemRef, KeyKind, format_key};
 use super::people::people_names;
@@ -48,6 +49,7 @@ use super::{
     PersonRequest, PersonRequestError, PersonRequestStatus, agent_only, lock_tenant_for_write,
 };
 use crate::StoredReason;
+use crate::TextSettings;
 use crate::entity::{agent_org_join, space_person_request, space_request_hold, space_task};
 use crate::events::{
     MEMBER_CHANGED, REQUEST_ASKER, REQUEST_ASKER_AGENT, REQUEST_STALE, REQUEST_WAITS_ON_AFTER,
@@ -63,8 +65,8 @@ use crate::repository::{
 };
 use crate::{
     ActorChannel, CallContext, CallTarget, Caller, CallerError, HostRequestKind, HostTarget,
-    KindDecider, KindDecisionAsk, KindOperation, LibraryState, Refs, Refusal, SpaceEntry,
-    TargetKind, TextSanitizer, Write, WriteOperation, space_of_target,
+    KindDecider, KindDecisionAsk, KindOperation, LibraryState, OperationHandle, Refs, Refusal,
+    SpaceEntry, TargetKind, TextSanitizer, Write, WriteAsk, WriteOperation, space_of_target,
 };
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, TypedBuilder)]
@@ -271,6 +273,158 @@ pub async fn approve_request_in_namespace(
     )
     .await
     .map(approved)
+}
+
+/// Makes the write an approval needs ahead of its decision's write, such as a new person's account.
+///
+/// First judges, without locks, what the decision's write judges, and refuses as it would. It makes
+/// nothing for a recorded key, or for a request that write answers without the change.
+pub async fn prepare_control_approval(
+    state: &LibraryState,
+    caller: &Caller,
+    target: PersonRequestTarget<'_>,
+    keyed: Option<&KeyedWrite>,
+    input: &RequestApproval,
+) -> Result<(), PersonRequestError> {
+    if caller.is_agent() || caller.channel != Some(ActorChannel::Web) {
+        return Ok(());
+    }
+    let due = state
+        .run_server_read(async |handle| {
+            read_first_write(state, handle, caller, (target, keyed, input)).await
+        })
+        .await?;
+    match due {
+        Some((control, approver, row)) => control.before_write(state, &approver, &row).await,
+        None => Ok(()),
+    }
+}
+
+type FirstWrite = (Arc<dyn ControlOperation>, Caller, ControlRequest);
+
+/// `None` leaves the whole answer to the decision's write, with nothing made first.
+async fn read_first_write(
+    state: &LibraryState,
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    (target, keyed, input): (
+        PersonRequestTarget<'_>,
+        Option<&KeyedWrite>,
+        &RequestApproval,
+    ),
+) -> Result<Option<FirstWrite>, PersonRequestError> {
+    let tx = handle.transaction();
+    if let Some(keyed) = keyed
+        && !matches!(find_outcome(tx, keyed).await, Ok(None))
+    {
+        return Ok(None);
+    }
+    let Some(row) = control_operations::observe(tx, caller, target).await? else {
+        return Ok(None);
+    };
+    let request = ControlRequest::from(&row);
+    let Some(control) = control_operations::of(state.settings(), &row)?
+        .filter(|control| control.needs_before_write(&request))
+    else {
+        return Ok(None);
+    };
+    if !may_approve(state, handle, caller, target).await?
+        || !awaits(tx, caller, &row, input).await?
+    {
+        return Ok(None);
+    }
+    let approver = judge_first_write(state, tx, caller, (control.as_ref(), &request)).await?;
+    Ok(approver.map(|approver| (control, approver, request)))
+}
+
+/// Whether the caller may approve this request at all; the decision's write words a refusal.
+async fn may_approve(
+    state: &LibraryState,
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    target: PersonRequestTarget<'_>,
+) -> Result<bool, PersonRequestError> {
+    let call_target = decision_target(target);
+    let named = space_of_target(handle.transaction(), caller, call_target).await?;
+    let call = CallContext::builder()
+        .caller(caller)
+        .operation(WriteOperation::ApproveRequest)
+        .target(call_target)
+        .space(named.as_ref())
+        .build();
+    let allowed = state
+        .allow_caller_policy(handle.transaction(), &call)
+        .await?;
+    Ok(allowed.is_ok() && check_active_person(handle, caller).await.is_ok())
+}
+
+/// Whether this click would decide the request now: no due Not me, pending, theirs and current.
+async fn awaits(
+    tx: &DatabaseTransaction,
+    caller: &Caller,
+    row: &space_person_request::Model,
+    input: &RequestApproval,
+) -> Result<bool, PersonRequestError> {
+    let holds = RequestHoldRepository::builder().connection(tx).build();
+    if let Some(hold) = holds.active(row.id).await?
+        && hold.kind == "not_me"
+    {
+        let now = live_database_now(tx).await?;
+        let picks = holds.resolve(vec![hold], now).await?;
+        if picks
+            .iter()
+            .any(|pick| pick.effective.expired_at().is_some())
+        {
+            return Ok(false);
+        }
+    }
+    Ok(row.status == "pending"
+        && row.waits_on == stored_id(caller.person_id())
+        && input.quote.is_none()
+        && input
+            .version
+            .is_none_or(|version| version == row.target_version))
+}
+
+/// The approver as read now, if the change still has something to make; refuses as `prepare_change`.
+async fn judge_first_write(
+    state: &LibraryState,
+    tx: &DatabaseTransaction,
+    caller: &Caller,
+    (control, request): (&dyn ControlOperation, &ControlRequest),
+) -> Result<Option<Caller>, PersonRequestError> {
+    let approver = state
+        .read_caller(tx, caller)
+        .await
+        .map_err(caller_error)?
+        .ok_or(PersonRequestError::NotFound)?;
+    control.check_rights_read(tx, &approver, request).await?;
+    let space = request.space_id.map(|id| id.to_string());
+    let call_target = space.as_deref().map_or(CallTarget::None, CallTarget::Space);
+    let named = space_of_target(tx, &approver, call_target).await?;
+    let call = CallContext::builder()
+        .caller(&approver)
+        .operation(control.operation())
+        .target(call_target)
+        .space(named.as_ref())
+        .person_add(control_operations::person_add_via(control))
+        .build();
+    state.allow_caller_policy(tx, &call).await??;
+    let subject = match control.check(tx, request).await? {
+        Verdict::Ready(subject) => subject,
+        Verdict::AlreadyHolds(_) | Verdict::Gone { .. } => return Ok(None),
+        Verdict::Refused(refusal) => return Err(refusal),
+    };
+    let ask = WriteAsk {
+        operation: control.operation(),
+        caller: Some(&approver),
+        space_id: space.as_deref(),
+        subject: subject.as_ref().map(OwnSubject::subject),
+    };
+    if let Some(refusal) = state.preview_entitlements(tx, &ask).await?.refusal {
+        return Err(CallerError::Refused(refusal).into());
+    }
+    Ok(Some(approver))
 }
 
 pub async fn decline_request(
@@ -1796,6 +1950,13 @@ async fn lock_outside_space(
     Ok(())
 }
 
+fn decision_target(target: PersonRequestTarget<'_>) -> CallTarget<'_> {
+    match target {
+        PersonRequestTarget::Id(id) => CallTarget::Object(TargetKind::Request, id),
+        PersonRequestTarget::Space { space, .. } => CallTarget::Space(space),
+    }
+}
+
 async fn decide(
     write: &mut Write<'_>,
     caller: &Caller,
@@ -1803,10 +1964,7 @@ async fn decide(
     operation: WriteOperation,
     mut input: RequestAnswer,
 ) -> Result<DecidedRequest, PersonRequestError> {
-    let call_target = match target {
-        PersonRequestTarget::Id(id) => CallTarget::Object(TargetKind::Request, id),
-        PersonRequestTarget::Space { space, .. } => CallTarget::Space(space),
-    };
+    let call_target = decision_target(target);
     write
         .begin_operation(caller, operation, call_target)
         .await??;

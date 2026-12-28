@@ -1679,7 +1679,7 @@ impl RequestProjection<'_> {
             result_decision(
                 "decline_goal",
                 "Decline",
-                vec![DecisionRequiredParts::Name("reason".into())],
+                Vec::new(),
                 goal_version_bound(row),
             ),
         ]

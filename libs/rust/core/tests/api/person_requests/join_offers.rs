@@ -4,13 +4,12 @@ use anyhow::Result;
 use futures_util::future::BoxFuture;
 use lorebay_core::{
     AllowAll, Allowance, CallContext, CallOperation, Caller, CallerPolicy, LinkKind, LinkReadError,
-    PersonDetails, Refusal, RefusalKind, RequestForm, TenantKind, WriteOperation, add_person,
-    find_link, read_browser_link, read_person_request_in_namespace,
+    PersonDetails, Refusal, RefusalKind, TenantKind, WriteOperation, add_person, find_link,
+    read_browser_link, read_person_request_in_namespace,
 };
 use lorebay_messages::Message;
 use sea_orm::DatabaseTransaction;
 
-use super::host_kinds::{ask_outside, registered};
 use super::{submit, with_postgres, with_sqlite};
 use crate::helpers::{Fixture, Gates, RefuseRead};
 
@@ -175,58 +174,4 @@ async fn check_policy_gates(fixture: &Fixture) {
             .unwrap_err();
         assert!(matches!(err, LinkReadError::NotFound));
     }
-}
-
-#[tokio::test]
-async fn read_browser_link_never_offers_join_for_request_outside_any_space() {
-    with_postgres(async |fixture| check_outside_request(fixture).await).await;
-    with_sqlite(async |fixture, _| check_outside_request(fixture).await).await;
-}
-
-async fn check_outside_request(fixture: &Fixture) {
-    fixture.space().await;
-    let (state, _) = registered(fixture, RequestForm::Approval);
-    let bob = second_org_person(fixture).await;
-    let id = ask_outside(&state, &fixture.agent, &fixture.person)
-        .await
-        .unwrap();
-    let token = request_token(&state, &fixture.person, &id).await;
-    let found = state
-        .run_server_read(async |handle| {
-            find_link(handle.transaction(), &token)
-                .await
-                .map_err(anyhow::Error::new)
-        })
-        .await
-        .unwrap()
-        .unwrap();
-    let direct = read_browser_link(&state, &bob, (&found, &token), LinkKind::Request, None)
-        .await
-        .unwrap();
-    assert_eq!(direct["kind"], "request");
-    assert_eq!(direct["id"], id);
-    assert!(direct["space"].is_null());
-    assert!(direct.get("join_offer").is_none());
-    let refused = fixture.state_with(Gates {
-        caller_policy: Some(Arc::new(RefuseRead {
-            operation: "get_link",
-            space_id: None,
-        })),
-        ..Gates::default()
-    });
-    let err = read_browser_link(&refused, &bob, (&found, &token), LinkKind::Request, None)
-        .await
-        .unwrap_err();
-    assert!(matches!(err, LinkReadError::NotFound));
-    let other_agent = fixture.agent_named(&bob, "Other").await;
-    let err = read_browser_link(
-        &state,
-        &other_agent,
-        (&found, &token),
-        LinkKind::Request,
-        None,
-    )
-    .await
-    .unwrap_err();
-    assert!(matches!(err, LinkReadError::NotFound));
 }

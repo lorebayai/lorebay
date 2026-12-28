@@ -6,6 +6,12 @@ import type {
 
 type RemovalItem = PersonRemovalPreview["items"][number];
 
+function visibleOwners(owners: { id: string; name: string }[]) {
+  return owners
+    .map(({ id, name }) => ({ id, name }))
+    .sort((a, b) => compareStrings(a.id, b.id));
+}
+
 function compareStrings(a: string, b: string) {
   return a < b ? -1 : a > b ? 1 : 0;
 }
@@ -18,6 +24,8 @@ function itemOrderKey(item: RemovalItem): string {
       return `withdrawn_requests:${item.space_id ?? ""}`;
     case "requests":
       return `requests:${item.space_id}:${item.recipient?.id ?? ""}`;
+    case "space_owners":
+      return `space_owners:${item.space_id}`;
     case "refusal":
       return `refusal:${item.code}`;
     default:
@@ -70,6 +78,10 @@ function projectedItem(item: RemovalItem) {
         unassigned: item.unassigned,
         spaces: item.spaces,
       };
+    case "space_owners":
+      return { ...item, owners: visibleOwners(item.owners) };
+    case "private_space_owners":
+      return item;
     case "credentials":
       return {
         kind: item.kind,
@@ -111,11 +123,13 @@ export function removalImpactFromPreview(
     RemovalImpact["withdrawnRequests"]
   >[number][] = [];
   const requests: NonNullable<RemovalImpact["requests"]>[number][] = [];
+  const spaceOwners: NonNullable<RemovalImpact["spaceOwners"]>[number][] = [];
   let cliSignIns: number | undefined;
   let tokens: number | undefined;
   let webhooks: number | undefined;
   let privateTasks: RemovalImpact["privateTasks"];
   let privateRequests: RemovalImpact["privateRequests"];
+  let privateSpaceOwners: RemovalImpact["privateSpaceOwners"];
   let refusal: string | undefined;
 
   for (const item of preview.items) {
@@ -176,6 +190,14 @@ export function removalImpactFromPreview(
           spaces: item.spaces,
         };
       }
+    } else if (item.kind === "space_owners" && item.owners.length > 0) {
+      spaceOwners.push({
+        id: item.space_id,
+        name: item.space_name,
+        owners: visibleOwners(item.owners),
+      });
+    } else if (item.kind === "private_space_owners") {
+      privateSpaceOwners = { spaces: item.spaces, yours: item.yours };
     } else if (item.kind === "credentials") {
       if (item.cli_sign_ins > 0) cliSignIns = item.cli_sign_ins;
       if (item.tokens) tokens = item.tokens;
@@ -195,6 +217,8 @@ export function removalImpactFromPreview(
     ...(withdrawnRequests.length > 0 && { withdrawnRequests }),
     ...(requests.length > 0 && { requests }),
     ...(privateRequests && { privateRequests }),
+    ...(spaceOwners.length > 0 && { spaceOwners }),
+    ...(privateSpaceOwners && { privateSpaceOwners }),
     ...(preview.hostLines.length > 0 && { hostLines: preview.hostLines }),
     ...(refusal !== undefined && { refusal }),
   };

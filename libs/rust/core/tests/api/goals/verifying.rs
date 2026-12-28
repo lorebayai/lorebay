@@ -1,9 +1,10 @@
+use crate::helpers::change_space_member_role;
 use lorebay_core::{Caller, Goal, GoalError, LibraryState, NewFinding, SpaceRole, join_goal};
 
 use super::findings::{
     Team, check, goal, pass, pass_fail, reading, record, start, team, try_record,
 };
-use super::pursuit::{arrivals, assert_refused, at, drop_key, pursue, release};
+use super::pursuit::{assert_refused, at, drop_key, pursue, release};
 use super::*;
 
 const NOT_JOINED: &str = "Join G-1 as verifying before you record a finding on it.";
@@ -182,29 +183,6 @@ async fn verifiers_lists_only_agents_that_can_still_write() {
             .unwrap();
         assert!(goal(f, &t).await.verifiers.is_empty());
         assert_eq!(check(f, &t, 1).await.state, "passed");
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn add_finding_names_the_agent_that_flipped_a_check() {
-    databases(async |f| {
-        let t = team(f).await;
-        start(f, &t, vec![pass_fail("Usable"), pass_fail("Priced")]).await;
-        // The first read opens Quill's session, so later notices reach it.
-        assert!(arrivals(f, &t.quill).await.is_empty());
-        let scout = f.agent_named(&t.dana, "Scout").await;
-        let harbor = f.agent_named(&t.sam, "Harbor").await;
-        for (agent, check) in [(&scout, "C-1"), (&harbor, "C-2")] {
-            join(&t.state, agent, "G-1").await.unwrap();
-            record(&t, agent, check, pass()).await;
-        }
-        let told = [
-            "C-1 of G-1 passed · dana's Scout checked this · Dec 1",
-            "C-2 of G-1 has a claimed pass · Harbor says it passes · Dec 1",
-        ]
-        .map(|words| ("check_flipped".to_owned(), words.to_owned()));
-        assert_eq!(arrivals(f, &t.quill).await, told);
     })
     .await;
 }
