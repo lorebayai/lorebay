@@ -39,6 +39,7 @@ import type { Ask, RequestPager, Scene, TaskActor, Tested } from "./model";
 import type { TaskRecord } from "./task-record";
 import type { OfferControls } from "./offer-dialog";
 import type { WaitingAction } from "@lorebay/ui/waiting-card";
+import type { WriteOutcome } from "@lorebay/ui/outcome-line";
 import type { ReasonFieldValue } from "@lorebay/ui/reason-field";
 import type { SceneNavigation } from "../../../../shell/route-navigation";
 import { isReleased } from "../../../../capabilities";
@@ -339,6 +340,10 @@ export interface TaskPageViewProps extends SceneNavigation {
   filing?: TaskFiling;
   sponsorQuestions?: readonly SponsorQuestion[];
   answerRecord?: AnswerRecord | null;
+  /** Why the answer or its Undo is cut off; "unknown" holds the options back. */
+  answerNote?: WriteOutcome;
+  /** Requests where a reply was lost: their written words may be recorded. */
+  lostReplies?: ReadonlySet<string>;
   undoable?: boolean;
   /** Open Question IDs that can still be answered from this task page. */
   openRequestIds?: readonly string[];
@@ -521,6 +526,18 @@ export function useTask(
       }
     >
   >({});
+  const [checkDrafts, setCheckDrafts] = useState<
+    Record<
+      string,
+      {
+        itemId: string;
+        itemTitle: string;
+        version: number;
+        outcome: "passed" | "failed";
+        words: string;
+      }
+    >
+  >({});
   const [requestError, setRequestError] = useState<{
     requestId: string;
     taskId: string;
@@ -659,16 +676,21 @@ export function useTask(
   ) {
     setAuthority({ canAct, canCancelTask, canDecideResult });
     if (
-      (authority.canAct && !canAct) ||
-      (authority.canCancelTask && !canCancelTask) ||
-      (authority.canDecideResult && !canDecideResult)
+      ((authority.canAct && !canAct) ||
+        (authority.canCancelTask && !canCancelTask) ||
+        (authority.canDecideResult && !canDecideResult)) &&
+      draftMode !== "cancel"
     )
       setDraftMode("ask");
   }
   const chosenMode = props.mode ?? draftMode;
+  const [cancelKept, setCancelKept] = useState(false);
+  if (chosenMode === "cancel" && canCancelTask && !cancelKept)
+    setCancelKept(true);
+  if (chosenMode !== "cancel" && cancelKept) setCancelKept(false);
   const allowed =
     chosenMode === "cancel"
-      ? canCancelTask || props.readOnly
+      ? canCancelTask || props.readOnly || cancelKept
       : chosenMode === "changes"
         ? canDecideResult && canRequestChanges
         : chosenMode === "decline"
@@ -918,12 +940,15 @@ export function useTask(
   if (draftScope !== currentDraftScope) {
     setDraftScope(currentDraftScope);
     setRequestDrafts({});
+    setCheckDrafts({});
   }
   const readOnlyRequestDrafts = Object.entries(requestDrafts).flatMap(
     ([id, draft]) =>
       draft.text.trim() &&
       (draft.kind === "answer" || draft.wasReadOnly) &&
-      !(draft.kind === "answer" ? openAnswerIds.includes(id) : ask?.id === id)
+      !(draft.kind === "answer"
+        ? openAnswerIds.includes(id) || props.lostReplies?.has(id)
+        : ask?.id === id)
         ? [{ id, ...draft }]
         : [],
   );
@@ -937,8 +962,18 @@ export function useTask(
     );
   }
   const holdMove = useContext(HoldMove);
+  const { tested } = props;
+  const canCheck =
+    canAct && Boolean(props.onTest) && version === latestVersion && !stale;
+  const readOnlyCheckDrafts = Object.entries(checkDrafts).flatMap(
+    ([key, draft]) =>
+      draft.words.trim() && (!canCheck || draft.version !== version)
+        ? [{ key, ...draft }]
+        : [],
+  );
   const hasDraft =
     readOnlyRequestDrafts.length > 0 ||
+    Object.values(checkDrafts).some((draft) => Boolean(draft.words.trim())) ||
     (ask?.kind === "approval" && Boolean(requestDrafts[ask.id]?.text)) ||
     openAnswerIds.some((id) => Boolean(requestDrafts[id]?.text));
   useEffect(() => (hasDraft ? holdMove() : undefined), [hasDraft, holdMove]);
@@ -958,6 +993,15 @@ export function useTask(
     !props.embedded;
   if (reviewFromLink && !reviewOpen) setReviewOpen(true);
   const reviewRequested = reviewOpen || verdictDialog !== null;
+  const [reviewKept, setReviewKept] = useState(false);
+  const [reviewConflict, setReviewConflict] = useState<string>();
+  if (reviewRequested && canDecideResult && !reviewKept) setReviewKept(true);
+  if (!reviewRequested && reviewKept) setReviewKept(false);
+  if (!reviewRequested && reviewConflict) setReviewConflict(undefined);
+  const reviewReadOnly =
+    Boolean(props.readOnly) ||
+    Boolean(reviewConflict) ||
+    (reviewKept && !canDecideResult);
   const liveRevision =
     props.liveResult &&
     matchesLiveTaskResult(
@@ -984,9 +1028,6 @@ export function useTask(
     !props.pendingVerdict &&
     (reviewBinding.version !== version ||
       reviewBinding.revision !== liveRevision);
-  const { tested } = props;
-  const canCheck =
-    canAct && Boolean(props.onTest) && version === latestVersion && !stale;
   const hasOtherWaiting =
     (props.requestPager !== undefined && props.requestPager.total > 1) ||
     base.facts.some(
@@ -1058,6 +1099,7 @@ export function useTask(
 
   function rebindReview() {
     setReviewBinding(undefined);
+    setReviewConflict(undefined);
     setReviewKey((key) => key + 1);
   }
 
@@ -1145,7 +1187,12 @@ export function useTask(
       !canDecideResult ||
       (verdictDialog === "accepted" && !canAccept) ||
       (verdictDialog === "changes" && !canRequestChanges);
-    if (!props.readOnly && verdictDialog !== null && dialogBlocked) {
+    if (
+      !props.readOnly &&
+      !reviewKept &&
+      verdictDialog !== null &&
+      dialogBlocked
+    ) {
       onDialogChange(null);
     }
     const modeBlocked =
@@ -1163,6 +1210,7 @@ export function useTask(
     canRequestChanges,
     verdictDialog,
     reviewOpen,
+    reviewKept,
     props.mode,
     props.readOnly,
     onClearDecisionError,
@@ -1191,6 +1239,7 @@ export function useTask(
       props.pendingVerdict ||
       !canDecideResult ||
       stale ||
+      reviewConflict ||
       reviewChanged ||
       (reviewRequested && !reviewBinding) ||
       version !== latestVersion ||
@@ -1238,15 +1287,16 @@ export function useTask(
           return;
         }
         if (answer.conflict === "already_decided") {
-          setMode("ask");
-          openDecision(false);
-          props.onDialogChange(null);
-          setReviewOpen(false);
+          closeReview();
           return;
         }
         if (answer.conflict === "version_changed") {
           setMode("ask");
-          props.onDialogChange(null);
+          setReviewConflict(answer.error);
+          setDecisionErrorState({
+            key: resultEditorKey,
+            message: answer.error,
+          });
           return;
         }
         setDecisionErrorState({
@@ -1368,7 +1418,7 @@ export function useTask(
     ...props,
     result,
     resultEditorKey,
-    decisionError: decisionError ?? props.decisionError,
+    decisionError: decisionError ?? reviewConflict ?? props.decisionError,
     clearDecisionError: clearVerdictError,
     requestError: requestFailure,
     requestOutcomeKind: requestError?.outcomeKind,
@@ -1442,6 +1492,7 @@ export function useTask(
     ask,
     decisionAsk,
     answerRecord,
+    answerNote: props.answerNote,
     stepUp: stepUp && !!approvalStepUp && focusKey === focusIdentity,
     approvalStepUp,
     canAcceptFocusedPayment,
@@ -1592,7 +1643,10 @@ export function useTask(
     detailsOpen,
     setDetailsOpen,
     reviewOpen:
-      reviewRequested && (canDecideResult || reviewChanged || props.readOnly),
+      reviewRequested &&
+      (canDecideResult || reviewChanged || props.readOnly || reviewKept),
+    reviewReadOnly,
+    reviewConflict,
     readOnly: props.readOnly,
     reviewKey,
     reviewVersion: reviewBinding?.version ?? version,
@@ -1618,6 +1672,42 @@ export function useTask(
     verifiedCount: props.verifiedCount,
     canCheck,
     checkRecovery: props.checkRecovery,
+    checkDrafts,
+    readOnlyCheckDrafts,
+    setCheckDraft(item: Tested, outcome: "passed" | "failed", words: string) {
+      const key = `${String(version)}:${item.id}`;
+      setCheckDrafts((current) =>
+        current[key]?.outcome === outcome && current[key].words === words
+          ? current
+          : {
+              ...current,
+              [key]: {
+                itemId: item.id,
+                itemTitle: item.title,
+                version,
+                outcome,
+                words,
+              },
+            },
+      );
+    },
+    discardCheckDraft(
+      key: string,
+      only?: { outcome: "passed" | "failed"; words: string },
+    ) {
+      setCheckDrafts((current) => {
+        const entry = current[key];
+        if (
+          !entry ||
+          (only &&
+            (entry.outcome !== only.outcome || entry.words !== only.words))
+        )
+          return current;
+        return Object.fromEntries(
+          Object.entries(current).filter(([id]) => id !== key),
+        );
+      });
+    },
     record(id: string, result: "passed" | "failed", words: string) {
       const item = tested.find((entry) => entry.id === id);
       if (!canCheck || !item) return;

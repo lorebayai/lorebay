@@ -154,7 +154,7 @@ def _find_path_entry(mapping, target_key):
     )
 
 
-def _seed_choices(home, directory, home_name, project, repo_paths, space, namespace, mcp_url):
+def _seed_choices(home, directory, home_name, project, repo_paths, space, space_id, namespace, mcp_url):
     choice_files = _choice_files_for_seed(home)
     if not choice_files:
         return
@@ -184,6 +184,7 @@ def _seed_choices(home, directory, home_name, project, repo_paths, space, namesp
                 "agent_name": setup_entry.get("agent_name") or home.get("agent"),
                 "tenant": setup_entry.get("tenant") or namespace,
                 "server": setup_entry.get("server") or resolved_mcp,
+                "space_id": space_id,
                 "space_slug": space,
                 "confirmed": True,
             }.items() if v is not None and v != ""
@@ -201,6 +202,7 @@ def _seed_choices(home, directory, home_name, project, repo_paths, space, namesp
 def _setup_folder_override(setup, home, project, namespace, mcp_url, variables):
     folder = Path(expand(setup["folder"], variables)).resolve()
     space = expand(setup["space"], variables)
+    space_id = expand(setup["space_id"], variables)
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     _write_agent_instructions(folder)
     choice_files = _state_files(home, "choices")
@@ -216,6 +218,7 @@ def _setup_folder_override(setup, home, project, namespace, mcp_url, variables):
             "agent_name": repo_entry.get("agent_name") or home.get("agent"),
             "tenant": repo_entry.get("tenant") or namespace,
             "server": repo_entry.get("server") or mcp_url,
+            "space_id": space_id,
             "space_slug": space,
         }
         folders[str(folder)] = {k: v for k, v in entry.items() if v}
@@ -807,7 +810,7 @@ def attempt(config, scenario, selected, directory, evidence, callers_for_attempt
         for home_name in needed_homes:
             _seed_choices(
                 config["homes"][home_name], directory, home_name, project, repo_paths,
-                space, config["namespace"], config["mcp"],
+                space, created["id"], config["namespace"], config["mcp"],
             )
         checks = Checks(clients, space, variables, agents, project, config.get("timeout", 600))
         expected_tools = server_tools(agents["owner"])

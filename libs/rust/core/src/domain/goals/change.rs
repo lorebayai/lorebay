@@ -9,7 +9,9 @@ use uuid::Uuid;
 
 use super::confirmation::{self, Touched};
 use super::health;
-use super::input::{clean, deciding_person, invalid, validate_check, validate_terms};
+use super::input::{
+    clean, clean_changed, deciding_person, invalid, validate_check, validate_terms,
+};
 use super::pursuit::{latest_row, queue_pursuer_notice};
 use super::read::render;
 use super::write::{enum_text, quoted};
@@ -63,7 +65,12 @@ pub async fn change_goal(
         });
     }
     let mut draft = draft(write, &row).await?;
-    validate_terms(&mut changes, health::now(write)?.date_naive())?;
+    validate_terms(
+        &mut changes,
+        health::now(write)?.date_naive(),
+        &write.state().settings().core.texts,
+        &draft.terms,
+    )?;
     change_terms(&mut draft.terms, caller, &changes);
     change_checks(write, (caller, &authorized), &row, &mut draft, changes).await?;
     next_version(write, caller, &row, &mut draft).await?;
@@ -595,10 +602,13 @@ async fn merged_check(
         });
     let decider_changed =
         change.decider.is_some() || change.kind.is_some_and(|kind| Some(kind) != input.kind);
+    let prior = current.map(stored_check).transpose()?;
     merge_input(&mut input, change);
     validate_check(
         &mut input,
         usize::try_from(number).map_err(anyhow::Error::from)?,
+        &write.state().settings().core.texts,
+        prior.as_ref(),
     )?;
     let decider = if input.kind == Some(GoalCheckKind::Judgment) {
         if decider_changed || current.is_none() {
@@ -742,13 +752,15 @@ async fn save_version(
         .build()
         .lock_open_under_goal(row.id)
         .await?;
-    sync_confirmation(write, (caller, space), (&row, &draft)).await?;
-    let mut facts = row.clone();
+    let synced = sync_confirmation(write, (caller, space), (&row, &draft)).await?;
+    let (mut facts, mut active) = synced.columns.map_or_else(
+        || (row.clone(), row.clone().into_active_model()),
+        |columns| columns.apply(&row),
+    );
     facts.terms_version = draft.terms.version;
     let loaded = health::load_facts(write, from_ref(&facts)).await?;
     let at = (now, write.task_settings().stalled_after);
     let derived = loaded.derive(&facts, latest.as_ref(), at)?;
-    let mut active = row.clone().into_active_model();
     active.title = Set(draft.terms.title);
     active.terms_version = Set(draft.terms.version);
     active.next_check_number = Set(draft.next_number);
@@ -781,13 +793,8 @@ async fn save_version(
         ]
         .into(),
     );
-    render(
-        (write.transaction(), write.state(), caller),
-        updated,
-        space,
-        None,
-    )
-    .await
+    let at = (write.transaction(), write.state(), caller);
+    render(at, updated, space, None).await
 }
 
 /// Brings the confirmation request up to date with a new terms version.
@@ -795,7 +802,7 @@ async fn sync_confirmation(
     write: &mut Write<'_>,
     actor: (&Caller, &AuthorizedSpace),
     (row, draft): (&space_goal::Model, &Draft),
-) -> Result<bool, GoalError> {
+) -> Result<confirmation::Synced, GoalError> {
     let before = GoalTermCheckRepository::builder()
         .connection(write.transaction())
         .build()
@@ -827,6 +834,7 @@ async fn change_gates(
     gates: &mut Vec<Value>,
     changes: GoalGateChanges,
 ) -> Result<(), GoalError> {
+    let limit = write.state().settings().core.texts.reason;
     let edit = changes
         .edit
         .as_ref()
@@ -862,7 +870,12 @@ async fn change_gates(
             ));
         }
         if let Some(mut wording) = edit.wording {
-            clean(&mut wording, "edit.wording", 2_000)?;
+            clean_changed(
+                &mut wording,
+                "edit.wording",
+                limit,
+                Some(&text_words(&gates[index]["wording"])?),
+            )?;
             gates[index]["wording"] = quoted(&wording, caller);
         }
         if let Some(person) = edit.person {
@@ -874,7 +887,7 @@ async fn change_gates(
         gates.remove(index);
     }
     if let Some(mut add) = changes.add {
-        clean(&mut add.wording, "add.wording", 2_000)?;
+        clean(&mut add.wording, "add.wording", limit)?;
         gates.push(json!({"id":primary_key(),"wording":quoted(&add.wording, caller),"person_id":gate_person(write, caller, space, &add.person, "add.person").await?}));
     }
     Ok(())

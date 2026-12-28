@@ -5,20 +5,20 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{any, get};
 use axum::{Json, Router};
 use lorebay_core::{
-    CallOperation, Caller, CallerError, KNOWLEDGE_FIELDS_MAX_JSON_BYTES,
-    KNOWLEDGE_NAME_MAX_CHARACTERS, KnowledgeChanges, KnowledgeEntry, KnowledgeEntryWrite,
+    CallOperation, Caller, CallerError, KnowledgeChanges, KnowledgeEntry, KnowledgeEntryWrite,
     KnowledgeError, KnowledgeFilters, KnowledgeListItem, KnowledgeMarkSummary,
     KnowledgeProposalVendor, KnowledgeProvenance, KnowledgePutBack, KnowledgePutBackChange,
     KnowledgeRemoval, KnowledgeTarget, KnowledgeVersion, KnowledgeVersionKind,
     KnowledgeWriteOutcome, KnowledgeWriter, KnowledgeWriterAgent, LibraryState, NewKnowledgeEntry,
-    PROPOSAL_RATIONALE_MAX_CHARACTERS, PersonRequestPerson, SubmittedPersonRequest,
-    VersionedKnowledgeTarget, change_knowledge_entry, create_knowledge_entry,
-    delete_knowledge_entry, entry_comment_address, list_knowledge, list_knowledge_versions,
-    move_knowledge_entry, read_knowledge_entry, read_knowledge_entry_plain_by_id,
-    read_knowledge_version, read_space, read_submitted_person_requests,
-    resolve_knowledge_target_id, resolve_readable_knowledge_target_id, roll_back_knowledge_entry,
+    PersonRequestPerson, SubmittedPersonRequest, VersionedKnowledgeTarget, change_knowledge_entry,
+    create_knowledge_entry, delete_knowledge_entry, entry_comment_address, list_knowledge,
+    list_knowledge_versions, move_knowledge_entry, read_knowledge_entry,
+    read_knowledge_entry_plain_by_id, read_knowledge_version, read_space,
+    read_submitted_person_requests, resolve_knowledge_target_id,
+    resolve_readable_knowledge_target_id, roll_back_knowledge_entry, search_knowledge,
 };
 use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, write_once};
+use lorebay_core::{Page as CorePage, PageOptions};
 use lorebay_http::WriteOutcome;
 use lorebay_http::WriteResult;
 use lorebay_http::{ApiTime, Page, PageQuery, RequestLanguage, present};
@@ -49,11 +49,6 @@ pub(crate) use not_me::{__path_not_me, not_me};
 
 pub(crate) use proposals::{__path_list_proposals, list_proposals};
 pub(crate) use rules::{__path_list_rules, __path_rule, list_rules, rule};
-
-// Requests also name a target entry; the envelope allowance covers field names and metadata.
-pub(crate) const KNOWLEDGE_BODY_MAX_BYTES: usize = KNOWLEDGE_FIELDS_MAX_JSON_BYTES
-    + (KNOWLEDGE_NAME_MAX_CHARACTERS + PROPOSAL_RATIONALE_MAX_CHARACTERS) * 12
-    + 1024;
 
 #[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder, Serialize)]
 #[builder(field_defaults(setter(into)))]
@@ -110,6 +105,10 @@ pub(crate) struct EntryPath {
 pub(crate) struct KnowledgeListQuery {
     prefix: Option<String>,
     keyword: Option<String>,
+    /// A person's search words, answered where Knowledge search is released; not with `prefix` or `keyword`.
+    q: Option<String>,
+    /// The folder `q` searches; the whole space by default.
+    folder: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, IntoParams, TypedBuilder)]
@@ -152,6 +151,10 @@ pub(crate) struct KnowledgeListItemResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     summary: Option<String>,
+    /// The matching passage of the text, when a search word is in neither the name nor the summary.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    snippet: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -326,6 +329,7 @@ impl From<KnowledgeListItem> for KnowledgeListItemResponse {
             .key(item.key)
             .short_link(item.short_link)
             .summary(item.summary)
+            .snippet(item.snippet)
             .build()
     }
 }
@@ -531,15 +535,8 @@ pub(crate) async fn list<S: WebApiState>(
     page: PageQuery,
     ApiQuery(query): ApiQuery<KnowledgeListQuery>,
 ) -> Result<Json<Page<KnowledgeListItemResponse>>, ApiProblem> {
-    let filters = KnowledgeFilters::new(query.prefix, query.keyword)?;
-    let page = list_knowledge(
-        state.library(),
-        &caller,
-        &path.space,
-        page_options(&page),
-        filters,
-    )
-    .await?;
+    let target = (&caller, path.space.as_str());
+    let page = listed(state.library(), target, page_options(&page), query).await?;
     Ok(Json(
         Page::builder()
             .items(
@@ -551,6 +548,26 @@ pub(crate) async fn list<S: WebApiState>(
             .next_cursor(page.next_cursor)
             .build(),
     ))
+}
+
+async fn listed(
+    library: &LibraryState,
+    (caller, space): (&Caller, &str),
+    options: PageOptions,
+    query: KnowledgeListQuery,
+) -> Result<CorePage<KnowledgeListItem>, KnowledgeError> {
+    let by_folder_or_keyword = query.prefix.is_some() || query.keyword.is_some();
+    match (query.q, query.folder) {
+        (None, None) => {
+            let filters = KnowledgeFilters::new(query.prefix, query.keyword)?;
+            list_knowledge(library, caller, space, options, filters).await
+        }
+        (Some(words), folder) if !by_folder_or_keyword => {
+            let filters = KnowledgeFilters::search(words, folder)?;
+            search_knowledge(library, caller, space, options, filters).await
+        }
+        _ => Err(KnowledgeError::InvalidFilter),
+    }
 }
 
 #[utoipa::path(
@@ -585,7 +602,7 @@ pub(crate) async fn create<S: WebApiState>(
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<SpacePath>,
     key: Option<IdempotencyKey>,
-    ApiJson(request): ApiJson<CreateRequest, KNOWLEDGE_BODY_MAX_BYTES>,
+    ApiJson(request): ApiJson<CreateRequest>,
 ) -> Result<(StatusCode, Json<KnowledgeCreateResponse>), ApiProblem> {
     let input = NewKnowledgeEntry::try_from(request.clone())?;
     let space = if key.is_some() {
@@ -731,7 +748,7 @@ pub(crate) async fn change<S: WebApiState>(
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<EntryPath>,
     key: Option<IdempotencyKey>,
-    ApiJson(request): ApiJson<ChangeRequest, KNOWLEDGE_BODY_MAX_BYTES>,
+    ApiJson(request): ApiJson<ChangeRequest>,
 ) -> Result<Response, ApiProblem> {
     let target = VersionedKnowledgeTarget::new(path.target()?, request.version)?;
     let changes = KnowledgeChanges::try_from(request.clone())?;
@@ -1180,7 +1197,7 @@ impl EntryAction {
 }
 
 enum PreparedInput {
-    Change(ApiJson<ChangeRequest, KNOWLEDGE_BODY_MAX_BYTES>),
+    Change(ApiJson<ChangeRequest>),
     HistoryOrRead {
         parts: Parts,
         read_query: Result<ApiQuery<ReadQuery>, ApiProblem>,

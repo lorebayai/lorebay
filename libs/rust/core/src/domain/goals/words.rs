@@ -10,7 +10,6 @@ use uuid::Uuid;
 use super::check_state::Board;
 use super::*;
 use crate::StoredReason;
-use crate::domain::TASK_REASON_MAX_CHARACTERS;
 use crate::domain::agent_departure::bounded_reason_name;
 use crate::domain::key::{KeyKind, format_key};
 use crate::domain::notification_reads::format_month_day;
@@ -36,6 +35,7 @@ pub(super) async fn names<'a, C: ConnectionTrait>(
         .collect();
     for row in rows {
         ids.insert(row.owner_person_id.to_string());
+        ids.extend(row.not_yet_by.map(|id| id.to_string()));
         ids.extend(row.passed_from_person_id.map(|id| id.to_string()));
         ids.extend(row.finished_by_person_id.map(|id| id.to_string()));
     }
@@ -384,12 +384,13 @@ pub(super) fn passed_on(
 pub(in crate::domain) fn goal_dropped_reason(
     goal_key: &str,
     dropper: Option<&str>,
+    reason_limit: usize,
 ) -> StoredReason {
     let goal = MessageValue::Text(goal_key.to_owned());
     match dropper {
         Some(name) => {
             let prefix = format!("not needed: {goal_key} was dropped by ");
-            let limit = TASK_REASON_MAX_CHARACTERS.saturating_sub(prefix.chars().count());
+            let limit = reason_limit.saturating_sub(prefix.chars().count());
             StoredReason::coded(
                 "work_end.goal_dropped",
                 message!(

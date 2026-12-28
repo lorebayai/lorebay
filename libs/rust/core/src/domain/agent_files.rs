@@ -6,7 +6,7 @@ use chrono::{DateTime, FixedOffset};
 use lorebay_http::ApiTime;
 use lorebay_messages::{Message, Value as MessageValue, message};
 use lorebay_storage::{PurgeClass, Scope, ScopeKind, StorageError};
-use lorebay_types::Secret;
+use lorebay_types::{Secret, shown_characters};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr, IntoActiveModel, Set};
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -749,13 +749,13 @@ pub(super) async fn insert_registration(
         });
     }
     let transaction = write.transaction();
-    let name = input.file_name.into();
+    let mut sanitizer = TextSanitizer::new();
+    let name = clean_file_name(input.file_name, &mut sanitizer)?;
     let file = if agent.is_some() {
         open_store_admission(transaction, &task, name).await?
     } else {
         open_person_store(transaction, &task, name).await?
     };
-    let mut sanitizer = TextSanitizer::new();
     let key = format_key(KeyKind::File, file.number);
     let summary = input
         .summary
@@ -854,14 +854,15 @@ fn available_file_name(names: &HashSet<String>, name: String) -> Result<String, 
                 (stem, extension)
             };
         let limit = AGENT_FILE_NAME_MAX_BYTES - suffix.len() - extension.len();
-        let trimmed = &stem[..stem.floor_char_boundary(limit)];
+        let trimmed = shown_characters(stem[..stem.floor_char_boundary(limit)].chars());
         let mut candidate = format!("{trimmed}{suffix}{extension}");
         if candidate
             .split('/')
             .next()
             .is_some_and(|level| is_key_shaped(KeyKind::File, level))
         {
-            let trimmed = &stem[..stem.floor_char_boundary(limit - "file-".len())];
+            let trimmed =
+                shown_characters(stem[..stem.floor_char_boundary(limit - "file-".len())].chars());
             candidate = format!("file-{trimmed}{suffix}{extension}");
         }
         if !names.contains(&candidate) {
@@ -1141,6 +1142,20 @@ pub(super) async fn path_file(
         .ok_or(AgentFileError::NotFound)
 }
 
+fn clean_file_name(
+    name: AgentFileName,
+    sanitizer: &mut TextSanitizer,
+) -> Result<String, AgentFileError> {
+    let mut name = String::from(name);
+    sanitizer.clean(&mut name, "the file's name");
+    AgentFileName::try_from(name)
+        .map(String::from)
+        .map_err(|error| AgentFileError::Text {
+            field: "name",
+            error,
+        })
+}
+
 fn clean_file_summary(
     summary: AgentFileSummary,
     key: &str,
@@ -1188,4 +1203,19 @@ fn deleted_file_names(file: &agent_file::Model, task: &task::Model) -> BTreeMap<
             },
         ),
     ])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn available_file_name_cleans_truncated_joiner() {
+        let name = format!("{}👩‍💻", "a".repeat(244));
+        let taken = HashSet::from([name.clone()]);
+        assert_eq!(
+            available_file_name(&taken, name).unwrap(),
+            format!("{}👩-2", "a".repeat(244))
+        );
+    }
 }

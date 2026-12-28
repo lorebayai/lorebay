@@ -202,7 +202,7 @@ export function TaskPanel(props: PanelProps) {
             </PersonLine>
           }
         >
-          <p>{child.headline}</p>
+          <p dir="auto">{child.headline}</p>
           {child.waitingOn && (
             <span>
               {t.rich("web.outlines.panel.personAnswers", {

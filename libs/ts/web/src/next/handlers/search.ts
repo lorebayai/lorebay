@@ -8,6 +8,10 @@ import { readDiscovery } from "../../server/discovery";
 import { frameAvailability } from "../../server/frame-counts";
 import { requestLocale } from "../../server/request-locale";
 import { browserRead } from "./browser-read";
+import {
+  knowledgeSearchQuery,
+  searchKnowledgeEntries,
+} from "./knowledge-search";
 import { busyResponse, emptyResponse } from "./response";
 
 const querySchema = z.object({
@@ -43,6 +47,14 @@ async function search(
 }
 
 export function GET(request: Request): Promise<Response> {
+  // One route serves both searches, so a Host mounts nothing new.
+  if (new URL(request.url).searchParams.get("in") === "knowledge")
+    return browserRead(
+      request,
+      knowledgeSearchQuery,
+      (query) => searchKnowledgeEntries(request, query),
+      "knowledge_search",
+    );
   return browserRead(request, querySchema, (query) => search(request, query), [
     "search_by_key",
     "search_by_name",

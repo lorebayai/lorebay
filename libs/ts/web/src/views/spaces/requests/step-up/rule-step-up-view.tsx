@@ -2,6 +2,12 @@
 
 import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
+import {
+  isTextRead,
+  ReadFirstButton,
+  showRest,
+  TextEnd,
+} from "@lorebay/ui/read-first";
 import { isolateValues } from "@lorebay/ui/ltr-value";
 import type { ReasonFieldValue } from "@lorebay/ui/reason-field";
 import { useId } from "react";
@@ -23,6 +29,7 @@ import {
   type RuleStepUpOpenChange,
   type RuleStepUpSignInNotice,
 } from "./rule-step-up-model";
+import { ruleStepUpReadKey } from "../read-first-keys";
 import { SheetDetails } from "./evidence";
 import { Receipt } from "./step-up-view";
 import {
@@ -244,6 +251,11 @@ export function RuleStepUpView({
           (change.canApprove || change.canDecline);
         const canConfirm = change.canApprove && !change.outdated;
         const disabled = !online || card.pending;
+        const readKey = ruleStepUpReadKey(
+          model.spaceId,
+          model.requestId,
+          change,
+        );
 
         return (
           <section
@@ -262,6 +274,7 @@ export function RuleStepUpView({
                 <KnowledgeProposal
                   proposal={change.proposal}
                   entries={model.knowledgeEntries}
+                  spaceName={model.target.space}
                   phone={phone}
                   headingLevel={single ? 2 : 3}
                   canDecline={change.canDecline && !change.isReversal}
@@ -288,6 +301,7 @@ export function RuleStepUpView({
                   spaceId={model.spaceId}
                 />
               </FrameWebBase.Provider>
+              <TextEnd textKey={readKey} />
             </div>
             <StepUpRefusal refusal={refusal} onReload={onReload} />
             {refreshFailed ? null : !mayAct ? (
@@ -332,6 +346,10 @@ export function RuleStepUpView({
                 onSubmit={(event) => {
                   event.preventDefault();
                   if (disabled) return;
+                  if (!isTextRead(readKey)) {
+                    showRest(readKey);
+                    return;
+                  }
                   pendingFocusRef.current = {
                     changeId: change.id,
                     target: "settled",
@@ -348,7 +366,8 @@ export function RuleStepUpView({
                   />
                 )}
                 <SheetActions>
-                  <Button
+                  <ReadFirstButton
+                    textKey={readKey}
                     type="submit"
                     variant="primary"
                     size="page-action"
@@ -356,7 +375,7 @@ export function RuleStepUpView({
                     focusableWhenDisabled
                   >
                     {t("web.requestStepUp.dialog.approveRule")}
-                  </Button>
+                  </ReadFirstButton>
                   <Button
                     type="button"
                     variant="secondary"
@@ -377,7 +396,8 @@ export function RuleStepUpView({
             ) : (
               <SheetActions>
                 {canConfirm && (
-                  <Button
+                  <ReadFirstButton
+                    textKey={readKey}
                     type="button"
                     variant="primary"
                     size="page-action"
@@ -385,6 +405,7 @@ export function RuleStepUpView({
                     focusableWhenDisabled
                     data-continue-action=""
                     onClick={() => {
+                      if (!isTextRead(readKey)) return;
                       pendingFocusRef.current = {
                         changeId: change.id,
                         target: "confirm",
@@ -393,7 +414,7 @@ export function RuleStepUpView({
                     }}
                   >
                     {t("web.requestStepUp.dialog.continueToApproval")}
-                  </Button>
+                  </ReadFirstButton>
                 )}
                 {change.canDecline && (
                   <Button

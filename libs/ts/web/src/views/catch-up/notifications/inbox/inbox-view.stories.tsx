@@ -18,6 +18,7 @@ import {
   taskRequestActivities,
 } from "../../../../sample/inbox-served";
 import { InboxStory, OwnAgentInboxStory } from "../../../../sample/inbox-story";
+import { readToEnd } from "../../../../sample/story-read-first";
 
 const meta = {
   title: "Catch-up/Notifications/Inbox",
@@ -821,7 +822,8 @@ export const ProductRequestRefused: Story = {
   }),
   name: "Your agent's product request refused",
   play: async ({ canvas, userEvent }) => {
-    const approve = canvas.getByRole("button", { name: /approve.*3/i });
+    await readToEnd(canvas);
+    const approve = await canvas.findByRole("button", { name: /approve.*3/i });
     await userEvent.click(approve);
     const errors = await canvas.findAllByText(/This request is still open/);
     await expect(errors.some((error) => error.closest('[role="alert"]'))).toBe(
@@ -1038,8 +1040,11 @@ export const CreatesLaunchSpace: Story = {
   ...ProductRequestCreate,
   name: "Approve a space for launch notes",
   play: async ({ canvas, userEvent }) => {
+    await readToEnd(canvas);
     await userEvent.click(
-      canvas.getByRole("button", { name: /Approve: Create Launch notes/ }),
+      await canvas.findByRole("button", {
+        name: /Approve: Create Launch notes/,
+      }),
     );
     await expect(
       await canvas.findByRole("heading", { name: "Launch notes" }),

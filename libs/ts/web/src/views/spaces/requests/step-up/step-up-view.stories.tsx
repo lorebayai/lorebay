@@ -4,6 +4,7 @@ import { Button } from "@lorebay/ui/button";
 import { useContext, useEffect, useState } from "react";
 import { expect, fn } from "storybook/test";
 import { requiredFixture } from "../../../../sample/required-fixture";
+import { readToEnd } from "../../../../sample/story-read-first";
 import { world } from "@lorebay/ui/story-data";
 import { sampleNavigation, sharedFrame } from "../../../../sample/frame";
 import {
@@ -45,6 +46,17 @@ function start(variant: string): StoryState {
   switch (variant) {
     case "gate":
       return pending("gate");
+    case "long-text":
+      return {
+        state: "pending",
+        request: {
+          ...stepUpRecords.gate,
+          claim: Array.from(
+            { length: 24 },
+            () => stepUpRecords.rule.claim,
+          ).join("\n\n"),
+        },
+      };
     case "removal":
       return pending("removal");
     case "result":
@@ -364,6 +376,14 @@ export const AGateApprovalOnTheStepUpPagePhone: Story = {
   ...story("gate", true),
   name: "Gate approval on a phone",
 };
+export const LongText: Story = {
+  ...story("long-text"),
+  name: "Long text",
+};
+export const LongTextPhone: Story = {
+  ...story("long-text", true),
+  name: "Long text · phone",
+};
 export const ApproveAMemberRemoval: Story = {
   ...story("removal"),
   name: "Approve a member removal",
@@ -529,7 +549,8 @@ export const GateApprovalRecorded: Story = {
     await expect(
       canvas.getByText("Tide can send the October print order."),
     ).toBeVisible();
-    const approve = canvas.getByRole("button", {
+    await readToEnd(canvas);
+    const approve = await canvas.findByRole("button", {
       name: /Approve .*Tidewater Print/,
     });
     flushSync(() => {

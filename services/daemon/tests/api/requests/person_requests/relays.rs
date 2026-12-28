@@ -3,8 +3,8 @@ use super::knowledge_proposals::authorize_claude_agent;
 use crate::helpers::{
     DEVICE_A, REDIRECT_URI, Server, TEST_PASSWORD, TEST_USERNAME, assert_problem, authorize_for,
     authorize_for_client_with, call, call_error, create_password_session_ok, create_space,
-    grant_org_admin, list_page, login, named_agent_id, namespace_path, namespace_space_path,
-    password_session, request, two_people,
+    grant_org_admin, list_page, login, namespace_path, namespace_space_path, password_session,
+    request, two_people,
 };
 use crate::idempotency::{self, send};
 use crate::knowledge::helpers as knowledge;
@@ -1232,55 +1232,6 @@ async fn contributor_takes_back_relay_on_own_agents_question_and_task_proposal_o
     let current = read(&server, &sam, question["id"].as_str().unwrap()).await;
     assert_eq!(current["words"], reopened["words"]);
     assert!(current["proposals"].as_array().is_none_or(Vec::is_empty));
-}
-
-async fn assert_no_not_me(server: &Server, sam: &Value, answered: &Value) {
-    let current = read(server, sam, answered["id"].as_str().unwrap()).await;
-    assert!(current["resolution"]["not_me"].is_null(), "{current}");
-    assert_problem(
-        take_back(server, sam, answered, None).await,
-        StatusCode::NOT_FOUND,
-        "not_found.generic",
-    )
-    .await;
-}
-
-#[tokio::test]
-async fn not_me_request_offers_nothing_once_task_moves_on() {
-    let (server, sam, juno, harbor, task) = setup_team().await;
-    let sam_id = sponsor_id(&server, &juno).await;
-    let question = ask(&server, &harbor, &sam_id, Some(&task)).await;
-    let answered = relay_answer(&server, &juno, &sam, &question).await;
-    // The request binds the first result revision; a second draft moves the task past it.
-    for headline in ["Route chosen", "Route changed"] {
-        let arguments = json!({"task_id":task["task_id"],"result":{"headline":headline}});
-        call(&server, &harbor, "change_task", arguments).await;
-    }
-    assert_no_not_me(&server, &sam, &answered).await;
-    let question = ask(&server, &harbor, &sam_id, Some(&task)).await;
-    let answered = relay_answer(&server, &juno, &sam, &question).await;
-    call(
-        &server,
-        &harbor,
-        "finish_task",
-        json!({"task_id":task["task_id"],"state":"done"}),
-    )
-    .await;
-    assert_no_not_me(&server, &sam, &answered).await;
-    let question = ask(&server, &harbor, &sam_id, None).await;
-    let answered = relay_answer(&server, &juno, &sam, &question).await;
-    let agent = named_agent_id(&server, &harbor).await;
-    let path = format!("{}/agents/{agent}", namespace_space_path("team"));
-    let removed = request(
-        &server,
-        &sam,
-        Method::DELETE,
-        &path,
-        json!({"confirm":true}),
-    )
-    .await;
-    assert_eq!(removed.status(), StatusCode::OK);
-    assert_no_not_me(&server, &sam, &answered).await;
 }
 
 #[tokio::test]

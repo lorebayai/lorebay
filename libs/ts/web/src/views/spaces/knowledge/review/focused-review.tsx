@@ -13,6 +13,14 @@ import { ActorMark } from "@lorebay/ui/actor-mark";
 import { AgentMark } from "@lorebay/ui/agent-mark";
 import { Avatar, AvatarFallback } from "@lorebay/ui/avatar";
 import { Button } from "@lorebay/ui/button";
+import {
+  isTextRead,
+  ReadFirstButton,
+  readFirstKey,
+  showRest,
+  TextEnd,
+  useTextRead,
+} from "@lorebay/ui/read-first";
 import { CapabilityLine } from "@lorebay/ui/capability-line";
 import {
   Dialog,
@@ -59,12 +67,14 @@ import {
   type RecordComments,
 } from "../../comments/comments-panel";
 import { ChangeActions } from "../../requests/waiting-on-you/knowledge-review";
+import { ActionRow } from "../../requests/waiting-on-you/action-row";
 import { useNotMeMessages } from "../../requests/take-back-dialog";
 import { knowledgeLinks } from "../library/model";
 import {
   knowledgeReceipt,
   knowledgeReceiptValues,
 } from "../../requests/knowledge-batch-receipt";
+import { actInText } from "./change-to-decide";
 import css from "./focused-review.module.css";
 import {
   ReviewChangeActions,
@@ -217,7 +227,6 @@ export function FocusedReview({
   onBack,
   backHref,
   focusOnOpen,
-  arrangeConfirmation = false,
   ruleSnapshot,
   completedAction,
   paneRef,
@@ -242,7 +251,6 @@ export function FocusedReview({
   onBack?: () => void;
   backHref?: string;
   focusOnOpen: boolean;
-  arrangeConfirmation?: boolean;
   ruleSnapshot?: Omit<RuleConfirmationSnapshot, "proposal" | "agent">;
   completedAction?: ReactNode;
   paneRef?: Ref<HTMLElement>;
@@ -430,6 +438,43 @@ export function FocusedReview({
     ({ id }) => decisions[id]?.kind === "approved",
   ).length;
   const isViewed = (id: string) => seen.has(id) || Boolean(decisions[id]);
+  const pendingIds = new Set(pending.map(({ id }) => id));
+  const impactFor = (change: Change) =>
+    ruleIds.has(change.id) && pendingIds.has(change.id) && !viewer
+      ? ruleImpact(
+          t,
+          format,
+          context,
+          change,
+          reviewAfter(
+            change,
+            decisions[change.id] ?? ruleDrafts[change.id],
+            context,
+          ),
+        )
+      : undefined;
+  const readKeyFor = (change: Change) => {
+    const rev =
+      revisions.get(change.id) ?? reviewChangeKey(proposal.id, change);
+    const after = reviewAfter(
+      change,
+      decisions[change.id] ?? ruleDrafts[change.id],
+      context,
+    );
+    return readFirstKey("review-change", rev, after);
+  };
+  const changeKeys = Object.fromEntries(
+    changes.map((change) => [change.id, readKeyFor(change)]),
+  );
+  const activeReadKey = current
+    ? changeKeys[current.id]
+    : phone && phoneChange
+      ? changeKeys[phoneChange.id]
+      : changeKeys[open];
+  useTextRead(activeReadKey);
+  const firstUnread = pending.find(
+    (change) => !isTextRead(changeKeys[change.id]),
+  );
   const viewedCount = reviewable.filter(({ id }) => isViewed(id)).length;
   const hasPendingRule = pending.some(({ id }) => ruleIds.has(id));
   const hasPendingUnapprovable = pending.some((change) => change.unapprovable);
@@ -440,6 +485,7 @@ export function FocusedReview({
     !reversalBlocked &&
     pending.length > 0 &&
     viewedCount === reviewable.length &&
+    !firstUnread &&
     !hasPendingRule;
   const confirmationRule =
     !ownParty && !viewer && !reversalBlocked
@@ -660,6 +706,7 @@ export function FocusedReview({
 
   function nextChange() {
     const next =
+      pending.find((change) => !isTextRead(changeKeys[change.id])) ??
       pending.find(({ id }) => !isViewed(id)) ??
       pending.find(({ id }) => ruleIds.has(id)) ??
       pending.find(({ id }) => id !== open) ??
@@ -682,20 +729,6 @@ export function FocusedReview({
     setConfirmation(null);
   }
 
-  function evidenceChange(change: Change): Change {
-    if (!ruleIds.has(change.id)) return change;
-    const after = reviewAfter(
-      change,
-      decisions[change.id] ?? ruleDrafts[change.id],
-      context,
-    );
-    const limit = ruleImpact(t, format, context, change, after);
-    return {
-      ...change,
-      effects: limit ? [...change.effects, limit.text] : change.effects,
-    };
-  }
-
   function submitBatch() {
     const active = latest.current;
     if (
@@ -705,7 +738,8 @@ export function FocusedReview({
       pending.some(
         (change) =>
           active.revisions.get(change.id) !==
-          reviewChangeKey(proposal.id, change),
+            reviewChangeKey(proposal.id, change) ||
+          !isTextRead(changeKeys[change.id]),
       ) ||
       active.pending.some(
         (change) => !pending.some(({ id }) => id === change.id),
@@ -1040,26 +1074,33 @@ export function FocusedReview({
       )}
     </span>
   );
-  /** Who asks, for whom and when; one change also says what it does and where. */
-  const secondLine = (change?: Change) => (
+  const kindLineFor = (change: Change) => {
+    const isRule = ruleIds.has(change.id);
+    const isNewRule = change.kind === "new" && isRule;
+    const act =
+      change.kind === "new"
+        ? "new"
+        : change.kind === "remove"
+          ? "removal"
+          : isRule
+            ? "rule"
+            : change.kind === "move"
+              ? "move"
+              : "change";
+    return actInText(t, act, crew.name, {
+      newRule: isNewRule,
+      link: (name) => spaceLink(<bdi>{name}</bdi>),
+    });
+  };
+  /** Who asks, for whom and when; a view without a band line also links the space. */
+  const secondLine = (showSpace = false) => (
     <p className={css.second}>
-      {change
-        ? t.rich("web.knowledge.actIn", {
-            act:
-              change.kind === "new"
-                ? "new"
-                : change.kind === "remove"
-                  ? "removal"
-                  : ruleIds.has(change.id)
-                    ? "rule"
-                    : change.kind === "move"
-                      ? "move"
-                      : "change",
-            space: crew.name,
-            link: (name) => spaceLink(<bdi>{name}</bdi>),
-          })
-        : spaceLink(<bdi>{crew.name}</bdi>)}
-      {keepTogether(" · ")}
+      {showSpace && (
+        <>
+          {spaceLink(<bdi>{crew.name}</bdi>)}
+          {keepTogether(" · ")}
+        </>
+      )}
       {byline}
       {keepTogether(" · ")}
       <LtrValue>{proposal.age}</LtrValue>
@@ -1099,11 +1140,28 @@ export function FocusedReview({
         : t("web.knowledgeReview.focusedReview.viewerCanRead")}
     </CapabilityLine>
   );
+  function showRestFromComments(id: string) {
+    leaveComments();
+    revealChange(id);
+  }
+
   function changeFoot(change: Change) {
+    const textKey = changeKeys[change.id];
     if (relay && (single || proposal.approvalRelay?.changeId === change.id)) {
       return (
         <div className={css.outcomes}>
-          <ReviewChangeActions change={change} {...actions} />
+          <ReviewChangeActions
+            change={change}
+            textKey={textKey}
+            onShowRest={
+              commentsOpen
+                ? () => {
+                    showRestFromComments(change.id);
+                  }
+                : undefined
+            }
+            {...actions}
+          />
           {relay}
         </div>
       );
@@ -1115,7 +1173,18 @@ export function FocusedReview({
       !readOnlyDecline ? (
       viewerFoot
     ) : (
-      <ReviewChangeActions change={change} {...actions} />
+      <ReviewChangeActions
+        change={change}
+        textKey={textKey}
+        onShowRest={
+          commentsOpen
+            ? () => {
+                showRestFromComments(change.id);
+              }
+            : undefined
+        }
+        {...actions}
+      />
     );
   }
 
@@ -1175,7 +1244,7 @@ export function FocusedReview({
       <>
         <header className={css.requestHead}>
           <Heading {...headingProps}>{proposal.title}</Heading>
-          {secondLine(first)}
+          {secondLine()}
           {!clean && (
             <p className={css.outcome}>
               {t("web.knowledgeReview.focusedReview.reversalBlocked")}
@@ -1184,7 +1253,11 @@ export function FocusedReview({
         </header>
         <ChangeEvidence
           proposal={proposal}
-          change={evidenceChange(first)}
+          change={first}
+          kindLine={kindLineFor(first)}
+          impact={impactFor(first)}
+          pending={pendingIds.has(first.id)}
+          textKey={changeKeys[first.id]}
           markRule
           context={context}
           layout={layout}
@@ -1204,49 +1277,54 @@ export function FocusedReview({
           </section>
         )}
       </>,
-      <div className={css.actions}>
+      <div className={css.outcomes}>
         {first.unapprovable && <UnapprovableRule />}
-        {clean && !first.unapprovable && (
+        <ActionRow>
+          {clean && !first.unapprovable && (
+            <ReadFirstButton
+              textKey={changeKeys[first.id]}
+              size={actionSize}
+              variant="primary"
+              data-dialog-submit=""
+              onClick={() => {
+                if (!isTextRead(changeKeys[first.id])) return;
+                if (rule) openStepUp(first);
+                else finish(first, { kind: "approved" });
+              }}
+            >
+              {rule
+                ? t("web.knowledgeReview.focusedReview.continueToApproval")
+                : t("web.knowledgeReview.focusedReview.approve")}
+            </ReadFirstButton>
+          )}
+          {entry && !entry.removed && entryHref && onEntry && (
+            <Button
+              size={actionSize}
+              render={<a href={entryHref} />}
+              onClick={(event) => {
+                if (!isPlainLinkClick(event)) return;
+                event.preventDefault();
+                onEntry(first.entryId, {
+                  kind: "edit-reversal",
+                  proposalId: proposal.id,
+                  changeId: first.id,
+                });
+              }}
+            >
+              {t("web.knowledgeReview.focusedReview.editEntry")}
+            </Button>
+          )}
           <Button
             size={actionSize}
-            variant="primary"
             onClick={() => {
-              if (rule) openStepUp(first);
-              else finish(first, { kind: "approved" });
+              finish(first, { kind: "declined" });
             }}
           >
-            {rule
-              ? t("web.knowledgeReview.focusedReview.continueToApproval")
-              : t("web.knowledgeReview.focusedReview.approve")}
+            {clean
+              ? t("web.knowledgeReview.focusedReview.dismissProposal")
+              : t("web.knowledgeReview.focusedReview.dismiss")}
           </Button>
-        )}
-        {entry && !entry.removed && entryHref && onEntry && (
-          <Button
-            size={actionSize}
-            render={<a href={entryHref} />}
-            onClick={(event) => {
-              if (!isPlainLinkClick(event)) return;
-              event.preventDefault();
-              onEntry(first.entryId, {
-                kind: "edit-reversal",
-                proposalId: proposal.id,
-                changeId: first.id,
-              });
-            }}
-          >
-            {t("web.knowledgeReview.focusedReview.editEntry")}
-          </Button>
-        )}
-        <Button
-          size={actionSize}
-          onClick={() => {
-            finish(first, { kind: "declined" });
-          }}
-        >
-          {clean
-            ? t("web.knowledgeReview.focusedReview.dismissProposal")
-            : t("web.knowledgeReview.focusedReview.dismiss")}
-        </Button>
+        </ActionRow>
       </div>,
     );
   }
@@ -1254,6 +1332,19 @@ export function FocusedReview({
   if (confirmationRule) {
     const stepUp = confirmationRule.stepUp;
     const operation = ruleOperation(confirmationRule, context);
+    const confirmationAfter = reviewAfter(
+      confirmationRule,
+      confirmationDraft,
+      context,
+    );
+    const confirmKey = readFirstKey(
+      "rule-confirm",
+      revisions.get(confirmationRule.id) ??
+        reviewChangeKey(proposal.id, confirmationRule),
+      confirmationAfter,
+      impact?.text ?? "",
+      JSON.stringify(confirmationRule.effects),
+    );
     const handoff =
       stepUp &&
       isReleased("step_up", navigation.released) &&
@@ -1262,32 +1353,44 @@ export function FocusedReview({
         "goal_link",
         "step_up_link",
       ]);
-    const confirm = (!stepUp || handoff) && (
-      <Button
-        size={actionSize}
-        variant="primary"
-        disabled={!impact || Boolean(impact.restriction)}
-        data-agent-confirm={`${operation}-rule`}
-        render={handoff ? <a href={handoff} /> : undefined}
-        onClick={(event) => {
-          if (!impact || impact.restriction) return;
-          if (handoff) {
+    const confirm =
+      (!stepUp || handoff) &&
+      (handoff ? (
+        <Button
+          size={actionSize}
+          variant="primary"
+          disabled={!impact || Boolean(impact.restriction)}
+          data-agent-confirm={`${operation}-rule`}
+          render={<a href={handoff} />}
+          onClick={(event) => {
+            if (!impact || impact.restriction) return;
             followRouteLink(event, handoff, navigation.onNavigate);
-            return;
-          }
-          closeStepUp();
-          finish(confirmationRule, { kind: "approved", ...confirmationDraft });
-        }}
-      >
-        {t("web.knowledgeReview.focusedReview.approveRule")}
-      </Button>
-    );
+          }}
+        >
+          {t("web.knowledgeReview.focusedReview.approveRule")}
+        </Button>
+      ) : (
+        <ReadFirstButton
+          textKey={confirmKey}
+          size={actionSize}
+          variant="primary"
+          disabled={!impact || Boolean(impact.restriction)}
+          data-agent-confirm={`${operation}-rule`}
+          onClick={() => {
+            if (!impact || impact.restriction || !isTextRead(confirmKey))
+              return;
+            closeStepUp();
+            finish(confirmationRule, {
+              kind: "approved",
+              ...confirmationDraft,
+            });
+          }}
+        >
+          {t("web.knowledgeReview.focusedReview.approveRule")}
+        </ReadFirstButton>
+      ));
     const cancel = (
-      <Button
-        size={actionSize}
-        variant={arrangeConfirmation ? "secondary" : "ghost"}
-        onClick={closeStepUp}
-      >
+      <Button size={actionSize} variant="secondary" onClick={closeStepUp}>
         {t("web.knowledgeReview.focusedReview.backToRuleChange")}
       </Button>
     );
@@ -1303,7 +1406,7 @@ export function FocusedReview({
         </header>
         <RuleConfirmation
           rule={confirmationRule}
-          after={reviewAfter(confirmationRule, confirmationDraft, context)}
+          after={confirmationAfter}
           entries={links}
           impact={impact}
           context={context}
@@ -1315,23 +1418,12 @@ export function FocusedReview({
             }
           }
         />
+        <TextEnd textKey={confirmKey} />
       </>,
-      <div
-        className={css.actions}
-        data-confirmation={arrangeConfirmation || undefined}
-      >
-        {arrangeConfirmation && !phone ? (
-          <>
-            {cancel}
-            {confirm}
-          </>
-        ) : (
-          <>
-            {confirm}
-            {cancel}
-          </>
-        )}
-      </div>,
+      <ActionRow>
+        {cancel}
+        {confirm}
+      </ActionRow>,
     );
   }
 
@@ -1383,7 +1475,7 @@ export function FocusedReview({
             : proposal.title}
       </Heading>
       {pending.length === 0 && <p>{single ? entryTitle : proposal.title}</p>}
-      {secondLine(single ? first : undefined)}
+      {secondLine(!single || Boolean(commentsPanel))}
       {closingApproval && relay}
       {notices}
       {outcome && <OutcomeLine outcome={outcome} />}
@@ -1583,14 +1675,21 @@ export function FocusedReview({
               approveAll &&
               pending.length > 0 && (
                 <div className={css.phoneStack}>
-                  <Button
+                  <ReadFirstButton
+                    textKey={
+                      firstUnread ? changeKeys[firstUnread.id] : undefined
+                    }
+                    needsRest={Boolean(firstUnread)}
                     variant="primary"
                     size="touch"
-                    disabled={!batchReady}
+                    disabled={!firstUnread && !batchReady}
+                    onShowRest={() => {
+                      if (firstUnread) revealChange(firstUnread.id);
+                    }}
                     onClick={submitBatch}
                   >
                     {approvalLabel}
-                  </Button>
+                  </ReadFirstButton>
                   {!batchReady && (
                     <p className={css.outcome}>
                       {t("web.knowledgeReview.focusedReview.viewEveryChange")}
@@ -1632,7 +1731,7 @@ export function FocusedReview({
               : title}
           </Heading>
           {reviewComplete && <p>{title}</p>}
-          {secondLine(phoneChange)}
+          {secondLine()}
           {notices}
           {outcome && <OutcomeLine outcome={outcome} />}
           {reviewComplete && commentsLauncher}
@@ -1641,7 +1740,11 @@ export function FocusedReview({
           context={context}
           key={phoneChange.id}
           proposal={proposal}
-          change={evidenceChange(phoneChange)}
+          change={phoneChange}
+          kindLine={kindLineFor(phoneChange)}
+          impact={impactFor(phoneChange)}
+          pending={pendingIds.has(phoneChange.id)}
+          textKey={changeKeys[phoneChange.id]}
           titleLevel={2}
           layout="inline"
           why={why}
@@ -1694,7 +1797,11 @@ export function FocusedReview({
               context={context}
               key={current.id}
               proposal={proposal}
-              change={evidenceChange(current)}
+              change={current}
+              kindLine={kindLineFor(current)}
+              impact={impactFor(current)}
+              pending={pendingIds.has(current.id)}
+              textKey={changeKeys[current.id]}
               titleLevel={2}
               layout={layout}
               why={why}
@@ -1726,11 +1833,26 @@ export function FocusedReview({
     ) : (
       approveAll && (
         <ChangeActions
-          className={css.actions}
           progressClassName={css.outcome}
           changes={reviewable}
           viewed={[...seen.keys()]}
           settled={settled}
+          textKeys={changeKeys}
+          openKey={changeKeys[open]}
+          onShowRest={
+            commentsPanel
+              ? () => {
+                  const target =
+                    (open && !isTextRead(changeKeys[open]) && open) ||
+                    firstUnread?.id;
+                  leaveComments();
+                  if (target) revealChange(target);
+                }
+              : () => {
+                  const key = changeKeys[open];
+                  if (key) showRest(key);
+                }
+          }
           nextChange={nextChange}
           onReviewReady={() => focusReady.current?.focus()}
           approveRemaining={submitBatch}
@@ -1779,13 +1901,17 @@ export function FocusedReview({
                     />
                   </AccordionTrigger>
                 </AccordionHeader>
-                <AccordionPanel>
+                <AccordionPanel className={css.changePanel}>
                   {open === change.id && (
                     <div className={css.article}>
                       <ChangeEvidence
                         context={context}
                         proposal={proposal}
-                        change={evidenceChange(change)}
+                        change={change}
+                        kindLine={kindLineFor(change)}
+                        impact={impactFor(change)}
+                        pending={pendingIds.has(change.id)}
+                        textKey={changeKeys[change.id]}
                         markRule
                         layout={phone ? "inline" : layout}
                         detailsOpen={opening.preview}
@@ -1808,6 +1934,8 @@ export function FocusedReview({
       ? commentsPanel && openChange && (
           <ReviewChangeActions change={openChange} {...actions} />
         )
-      : !ownParty && batchFoot && <div className={css.footer}>{batchFoot}</div>,
+      : !ownParty && batchFoot && (
+          <div className={css.batchFooter}>{batchFoot}</div>
+        ),
   );
 }

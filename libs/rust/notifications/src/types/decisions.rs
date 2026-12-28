@@ -7,7 +7,7 @@ use serde_json::json;
 
 use super::moments::{SPACE_ID, TENANT_ID};
 use super::{
-    Action, EmailRule, Fields, Link, NotificationClass, NotificationType, RenderContext,
+    Action, EmailRule, Fields, Link, NotificationClass, NotificationType, RelayCopy, RenderContext,
     RenderedText, TypeHandler, UpdateKind,
 };
 use crate::{DecisionFacts, messages};
@@ -15,20 +15,30 @@ use crate::{DecisionFacts, messages};
 /// The Inbox view for the person an agent recorded a decision for.
 pub const DECISIONS_RECORDED_TYPE_KEY: &str = "decisions.recorded";
 
+/// The relayed Question answer view, whose later copies may wait until day end.
+pub const DECISIONS_ANSWERED_TYPE_KEY: &str = "decisions.answered";
+
 const REQUEST_ID: &str = "not_me_request_id";
 const DECISION_ID: &str = "not_me_decision_id";
 const ENTRY_ID: &str = "not_me_entry_id";
 const VERSION: &str = "not_me_version";
 
-pub(super) fn types() -> [NotificationType; 1] {
-    [NotificationType::builder()
-        .key(DECISIONS_RECORDED_TYPE_KEY)
-        .class(NotificationClass::Transactional)
-        .update_kind(Some(UpdateKind::Relayed))
-        .email(EmailRule::Never)
-        .moments(BTreeMap::new())
-        .handler(Arc::new(Recorded))
-        .build()]
+pub(super) fn types() -> [NotificationType; 2] {
+    [
+        (DECISIONS_RECORDED_TYPE_KEY, RelayCopy::On),
+        (DECISIONS_ANSWERED_TYPE_KEY, RelayCopy::QuestionAnswer),
+    ]
+    .map(|(key, relay)| {
+        NotificationType::builder()
+            .key(key)
+            .class(NotificationClass::Transactional)
+            .update_kind(Some(UpdateKind::Relayed))
+            .email(EmailRule::Never)
+            .relay_copy(relay)
+            .moments(BTreeMap::new())
+            .handler(Arc::new(Recorded))
+            .build()
+    })
 }
 
 pub(crate) fn decision_target(fields: &Fields) -> Option<DecisionTarget> {
@@ -140,7 +150,10 @@ fn recorded_headline(
     context: &RenderContext,
     limit: usize,
 ) -> Option<Message> {
-    let agent = context.names.get(&decision.agent_id?)?.clone();
+    let agent = context.name_or(
+        decision.agent_id,
+        message!(messages, "notifications-someone-first"),
+    );
     let vendor = decision
         .vendor_name
         .as_deref()
