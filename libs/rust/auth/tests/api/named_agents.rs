@@ -3967,6 +3967,26 @@ async fn setup_multi_space_selection(
 }
 
 #[tokio::test]
+async fn session_start_names_archived_space() -> Result<()> {
+    with_database(async |db| {
+        let (_, auth, _) = agent_org(db, &["alice"]).await?;
+        let person = cli_sign_in(&auth, "alice").await?;
+        let owner = token_caller(&auth, token(&person)?, "org-a").await?;
+        let prompt = team_prompt(&auth, &person).await?;
+        let tool = connection(&auth, token(&person)?, "Workbench").await?;
+        let agent = join_agent_id(&auth, &prompt, &tool, "Alpha").await?;
+        lorebay_core::archive_space(&auth.library, &owner, &prompt.space.id, true).await?;
+
+        let caller = token_caller(&auth, token(&tool)?, "org-a").await?;
+        let start = lorebay_auth::get_session_start(&auth, &caller, Some(&agent), None, None).await?;
+        assert_eq!(start["notice"], "Team is archived and only an Owner can restore it.");
+        assert!(!start["next_step"].as_str().unwrap_or_default().contains("create_space"));
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
 async fn session_start_after_space_restore_tells_why_agent_was_disconnected() -> Result<()> {
     with_database(async |db| {
         let harness = AuthHarness::new(db).await?;

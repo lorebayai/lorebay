@@ -163,3 +163,4 @@ auth-validation-failed-step-up-target = Send a request, or a goal with its space
 sign-in-email-unconfirmed = Confirm your email first.
 
 step-change-email = Confirm changing your email address from the Lorebay CLI on { $device }? Code { $code }
+session-start-lost-space = To work in another space, ask your person for its join prompt.

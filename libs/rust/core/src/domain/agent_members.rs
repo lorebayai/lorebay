@@ -253,6 +253,15 @@ pub async fn space_for_join(
         .by_join_code(require_stored_id(&caller.tenant_id)?, code)
         .await?
         .ok_or(AgentMembershipError::InvalidCode)?;
+    if found.state == "archived" {
+        if read_role(transaction, caller.person_id(), &found.id.to_string())
+            .await?
+            .is_some()
+        {
+            return Err(SpaceAccessError::Archived { space: found.name }.into());
+        }
+        return Err(AgentMembershipError::InvalidCode);
+    }
     let existing = if let Some(agent) = &caller.agent {
         MemberRepository::builder()
             .connection(transaction)

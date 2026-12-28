@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use lorebay_messages::{Value, message};
 use sea_orm::{DatabaseTransaction, DbErr, Set};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -10,6 +11,7 @@ use super::space_state::space_hold_at;
 use super::stored::{require_stored_id, stored_time};
 use crate::entity::{agent_departure_notice, member, space};
 use crate::members::{read_role, sponsor_may_join_open};
+use crate::messages;
 use crate::repository::{
     AgentDepartureNoticeRepository, MemberRepository, PersonRepository, SpaceRepository,
     TenantRepository,
@@ -90,10 +92,8 @@ pub async fn read_departure_notice_in(
     if memberships.iter().any(|member| member.state == "active") {
         return Ok(None);
     }
-    // Telling of a restore must not show a shut space's state, or any state to a sponsor who is out.
-    let archive_restored = row.cause == "space_archived";
-    if archive_restored && !may_join_again(transaction, caller, row.space_id).await? {
-        return Ok(None);
+    if row.cause == "space_archived" {
+        return archive_notice(transaction, caller, &row).await;
     }
     let space = departed_space_name(&row, &memberships);
     let departed = match row.cause.as_str() {
@@ -121,21 +121,21 @@ pub async fn read_departure_notice_in(
         },
         sentence: way_back.unwrap_or_else(|| departure_sentence(&row, space)),
         space_id: row.space_id.to_string(),
-        archive_restored,
+        archive_restored: false,
     }))
 }
 
-async fn may_join_again(
+async fn archive_notice(
     transaction: &DatabaseTransaction,
     caller: &Caller,
-    space_id: Uuid,
-) -> Result<bool, SpaceAccessError> {
-    let id = space_id.to_string();
+    row: &agent_departure_notice::Model,
+) -> anyhow::Result<Option<ConsumedDeparture>> {
+    let id = row.space_id.to_string();
     if read_role(transaction, caller.person_id(), &id)
         .await?
         .is_none()
     {
-        return Ok(false);
+        return Ok(None);
     }
     let Some(space) = SpaceRepository::builder()
         .connection(transaction)
@@ -143,9 +143,24 @@ async fn may_join_again(
         .live_by_id(&id)
         .await?
     else {
-        return Ok(false);
+        return Ok(None);
     };
-    Ok(shut_state(transaction, &space).await?.is_none())
+    let (code, sentence, archive_restored) = match shut_state(transaction, &space).await? {
+        Some("archived") => (
+            "space.archived",
+            message!(messages, "space-archived-session-start", space = Value::Text(space.name))
+                .english(),
+            false,
+        ),
+        None => ("agent.disconnected", departure_sentence(row, &space.name), true),
+        Some(_) => return Ok(None),
+    };
+    Ok(Some(ConsumedDeparture {
+        code,
+        sentence,
+        space_id: id,
+        archive_restored,
+    }))
 }
 
 fn departed_space_name<'a>(

@@ -92,6 +92,7 @@ core-validation-failed-session-key-too-long = A session key must be at most 256 
 space-archived = { $space } is archived. Ask an Owner to restore it in the space's Settings.
     .title = Space archived
 space-archived-unnamed = The space is archived. Ask an Owner to restore it in the space's Settings.
+space-archived-session-start = { $space } is archived and only an Owner can restore it.
     .title = Space archived
 space-not-found = Space not found
 task-agent-only = An agent is required
