@@ -57,6 +57,10 @@ import {
 } from "../../../../shell/back-step";
 import { useDraftMoveHold } from "../../../../shell/hold-move";
 import {
+  useForgetKeptDraft,
+  useKeptEntries,
+} from "../../../../shell/kept-draft";
+import {
   ConfirmDialogPresence,
   fadesConfirmation,
 } from "../../../../shell/confirm-dialog-presence";
@@ -406,6 +410,7 @@ function InboxContent(projection: InboxViewProps) {
   const [writtenTitles, setWrittenTitles] = useState<
     Readonly<Record<string, string>>
   >({});
+  const forgetDraft = useForgetKeptDraft();
   const [sentDrafts, setSentDrafts] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
@@ -785,6 +790,7 @@ function InboxContent(projection: InboxViewProps) {
   if (foldSelection && !activeFold) setFoldSelection(undefined);
   const foldChild = current?.fold?.find(({ id }) => id === activeFold?.id);
   const paneRequest = foldChild ?? current;
+  useKeptEntries("written", written, setWritten, paneRequest?.id);
   const paneRecordId =
     recordVisible && !paneRequest?.fold
       ? (paneRequest?.id ?? activity?.id)
@@ -1007,6 +1013,7 @@ function InboxContent(projection: InboxViewProps) {
           action.operation === "dismiss_knowledge"
         )
           return true;
+        if (!willHold) forgetDraft(request.recordId ?? request.id);
         if (!willHold && action.operation === "answer_request") {
           dropWritten(subject.id);
           setSentDrafts((prior) => new Set(prior).add(subject.id));
@@ -1652,6 +1659,7 @@ function InboxContent(projection: InboxViewProps) {
                 words={text}
                 phone={phone}
                 onDismiss={() => {
+                  forgetDraft(written[id]?.requestId ?? id);
                   dropWritten(id);
                 }}
               />

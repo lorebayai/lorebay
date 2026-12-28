@@ -35,6 +35,7 @@ import {
   type ReactNode,
   type SyntheticEvent,
 } from "react";
+import { useKeptDraft } from "../../../../shell/kept-draft";
 import { resultPartReadKey } from "../../requests/read-first-keys";
 import { isResultSummaryPart, resultReadPartIds } from "./result-page";
 import {
@@ -652,6 +653,14 @@ export function ReviewSheet({ view }: { view: TaskView }) {
       cancelAnimationFrame(frame);
     };
   }, [open, view.phone, version, view.verdictDialog, view.reviewChanged]);
+  // Read as the sheet opens, to show what the task page's own form last wrote.
+  const keptAs = open ? `${view.scene.id}:${String(version)}` : undefined;
+  const [changes, setChanges] = useKeptDraft(keptAs, "changes", blankReason);
+  const [decline, setDecline] = useKeptDraft(
+    keptAs,
+    "result-decline",
+    blankReason,
+  );
   if (!open) return null;
   // The phone sheet covers the result, so its failed checks lead.
   const covering = view.phone
@@ -701,10 +710,19 @@ export function ReviewSheet({ view }: { view: TaskView }) {
     view.phone &&
     view.verdictDialog === "accepted" &&
     view.tested.some(({ state }) => state === "failed");
+  const written = changes.text || changes.selectedId ? "changes" : null;
+  const kept = written ?? (decline.selectedId ? "declined" : null);
   const draft =
     view.reviewDraft?.key === reviewKey
       ? view.reviewDraft
-      : blankReviewDraft(reviewKey, unpicked ? null : view.verdictDialog);
+      : {
+          ...blankReviewDraft(
+            reviewKey,
+            unpicked ? null : (view.verdictDialog ?? kept),
+          ),
+          changes,
+          decline,
+        };
   const partIds = resultReadPartIds(view);
   const unreadPart = partIds
     .map((partId) => ({
@@ -731,7 +749,11 @@ export function ReviewSheet({ view }: { view: TaskView }) {
       agent={view.scene.agent}
       hearsNextChat={view.hearsNextChat}
       draft={draft}
-      onDraftChange={view.setReviewDraft}
+      onDraftChange={(next) => {
+        setChanges(next.changes);
+        setDecline(next.decline);
+        view.setReviewDraft(next);
+      }}
       mayAccept={view.canAccept}
       mayRequestChanges={view.canRequestChanges}
       authority={view.acceptanceAuthority}
@@ -763,7 +785,11 @@ export function ReviewSheet({ view }: { view: TaskView }) {
       error={view.decisionError}
       phone={view.phone}
       onSubmit={view.decide}
-      onCancel={view.closeVerdictDialog}
+      onCancel={() => {
+        setChanges(blankReason);
+        setDecline(blankReason);
+        view.closeVerdictDialog();
+      }}
     />
   );
   if (view.phone)

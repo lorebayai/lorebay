@@ -80,6 +80,7 @@ export type WriteIntent =
       hash: string;
       selectedId: string | null;
       text?: string;
+      onRecorded?: () => void;
     };
 
 export function holdFromResult(result: unknown): ClientHold | undefined {

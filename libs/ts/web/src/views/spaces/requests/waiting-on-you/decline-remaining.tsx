@@ -10,17 +10,20 @@ import {
   DialogTrigger,
 } from "@lorebay/ui/dialog";
 import { useState } from "react";
+import { useKeptDraft } from "../../../../shell/kept-draft";
 import type { Settled } from "../request";
 import { emptyReason, ReasonForm } from "./decision-reason";
 import css from "./decision-view.module.css";
 import type { KnowledgeReviewActions } from "./review-evidence";
 
 export function DeclineRemaining({
+  keptAs,
   proposals,
   knowledge,
   settled,
   phone,
 }: {
+  keptAs: string;
   proposals: readonly { id: string; state: string; change: { hash: string } }[];
   knowledge?: KnowledgeReviewActions;
   settled: Settled;
@@ -28,7 +31,7 @@ export function DeclineRemaining({
 }) {
   const t = useTranslations();
   const [chosen, setChosen] = useState<string[]>([]);
-  const [draft, setDraft] = useState(emptyReason);
+  const [draft, setDraft] = useKeptDraft(keptAs, "remaining", emptyReason);
   const [sending, setSending] = useState(false);
   const choices = proposals.flatMap(({ id, state, change }) => {
     if (

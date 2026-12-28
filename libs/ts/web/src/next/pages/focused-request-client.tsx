@@ -3,7 +3,6 @@
 import type { WritesClosed } from "../../api/space-settings";
 import { useTranslations } from "#translator";
 import type { Translate } from "@lorebay/ui/messages";
-import { UnsentWords } from "@lorebay/ui/unsent-words";
 import { OutcomeLine, type WriteOutcome } from "@lorebay/ui/outcome-line";
 import { usePathname, useRouter } from "next/navigation";
 import {
@@ -13,6 +12,7 @@ import {
   useState,
   useTransition,
 } from "react";
+import { useForgetKeptDraft } from "../../shell/kept-draft";
 import { newIdempotencyKey, refusalText } from "../../shell/action-result";
 import { useAppNavigate, useAppRefresh } from "../../shell/navigation";
 import { OpenedSignal, Opening } from "../../shell/opening";
@@ -211,6 +211,7 @@ export function FocusedRequestClient({
 }) {
   const t = useTranslations();
   const notMeMessages = useNotMeMessages();
+  const forgetDraft = useForgetKeptDraft();
   const router = useRouter();
   const refresh = useAppRefresh();
   const pathname = usePathname();
@@ -241,10 +242,6 @@ export function FocusedRequestClient({
   >();
   const [acceptedSend, setAcceptedSend] = useState<string>();
   const [failedWrite, setFailedWrite] = useState<FailedWrite>();
-  const [refusedDecline, setRefusedDecline] = useState<{
-    requestId: string;
-    words: string;
-  }>();
   const failedDecline =
     failedWrite?.intent.kind === "decline" && failedWrite.intent.reason;
   const [error, setError] = useState<ClientError>();
@@ -261,7 +258,6 @@ export function FocusedRequestClient({
       setErrorCode(undefined);
       setAcceptedSend(undefined);
       setFailedWrite(undefined);
-      setRefusedDecline(undefined);
       setNotMePreview(undefined);
       setNotMeDialogOutcome(undefined);
       setSettled({});
@@ -286,7 +282,6 @@ export function FocusedRequestClient({
   const keepingWork =
     (model?.status === "pending" && hold !== undefined) ||
     notMeHold?.until !== undefined ||
-    (refusedDecline !== undefined && refusedDecline.requestId === model?.id) ||
     (failedWrite !== undefined &&
       (model?.status === "pending" || Boolean(closed && failedDecline)));
   useEffect(
@@ -371,11 +366,9 @@ export function FocusedRequestClient({
 
   async function runWrite(intent: WriteIntent, idempotencyKey: string) {
     if (closed) return;
-    const sentId = currentModel.id;
     setBusy(true);
     setError(undefined);
     setErrorCode(undefined);
-    if (intent.kind === "decline_knowledge") setRefusedDecline(undefined);
     const send = () =>
       sendDecision(currentModel.writeTarget, intent, idempotencyKey);
     try {
@@ -427,6 +420,9 @@ export function FocusedRequestClient({
       }
 
       setFailedWrite(undefined);
+      // A pick can still be undone, so its words stay until the request closes.
+      if (intent.kind !== "undo" && intent.kind !== "option")
+        forgetDraft(currentModel.request.recordId ?? currentModel.request.id);
       switch (intent.kind) {
         case "undo":
           setHold(undefined);
@@ -472,6 +468,7 @@ export function FocusedRequestClient({
         }
         case "approve_knowledge":
         case "decline_knowledge": {
+          if (intent.kind === "decline_knowledge") intent.onRecorded?.();
           const value = result.value;
           if ("kind" in value && value.kind === "waiting") {
             const messageKey =
@@ -737,6 +734,7 @@ export function FocusedRequestClient({
                       hash,
                       selectedId: details?.reasonChoice ?? null,
                       text: details?.reasonText,
+                      onRecorded: details?.onRecorded,
                     }),
                   );
                 }
@@ -782,14 +780,6 @@ export function FocusedRequestClient({
                 void runWrite(failedWrite.intent, failedWrite.idempotencyKey);
               }
         }
-      />
-    ) : refusedDecline?.requestId === currentModel.id ? (
-      <UnsentWords
-        words={refusedDecline.words}
-        phone={phone}
-        onDismiss={() => {
-          setRefusedDecline(undefined);
-        }}
       />
     ) : undefined;
 

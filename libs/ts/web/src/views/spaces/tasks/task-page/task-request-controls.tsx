@@ -194,6 +194,7 @@ export function TaskQuestionControls({
           <AnswerOptions
             key={viewStateKey(
               ask.id,
+              String(view.draftRestored),
               ...(ask.options?.map(({ id, label }) =>
                 viewStateKey(id, label),
               ) ?? []),
@@ -351,8 +352,10 @@ function ScopedApproval({ view, ask }: { view: TaskView; ask: Ask }) {
   const tooSoon = usePressHold(ask.id);
   const t = useTranslations();
   const format = useFormats();
-  const [declining, setDeclining] = useState(false);
+  const [picked, setDeclining] = useState<boolean>();
   const reason = view.approvalDraft ?? "";
+  // A reason kept from before a reload opens the form again, without taking focus.
+  const declining = picked ?? Boolean(reason);
   const declineTrigger = useRef<HTMLButtonElement>(null);
   const approval = ask.approval;
   if (!approval) return null;
@@ -445,7 +448,7 @@ function ScopedApproval({ view, ask }: { view: TaskView; ask: Ask }) {
           <Field>
             <FieldLabel>{t("web.tasks.taskReview.whyDecline")}</FieldLabel>
             <Textarea
-              autoFocus
+              autoFocus={picked}
               disabled={busy}
               value={reason}
               onChange={(event) => {

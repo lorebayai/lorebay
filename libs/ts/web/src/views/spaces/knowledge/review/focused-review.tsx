@@ -45,6 +45,7 @@ import {
   Fragment,
   useCallback,
   useContext,
+  useEffect,
   useId,
   useLayoutEffect,
   useRef,
@@ -62,6 +63,7 @@ import {
   isPlainLinkClick,
   viewStateKey,
 } from "../../../../shell/route-navigation";
+import { useForgetKeptDraft, useKeptDraft } from "../../../../shell/kept-draft";
 import { OverlayPresence } from "../../../../shell/overlay-presence";
 import { keepTogether } from "../../space-words";
 import {
@@ -78,6 +80,7 @@ import {
   knowledgeReceiptValues,
 } from "../../requests/knowledge-batch-receipt";
 import { actInText } from "./change-to-decide";
+import { emptyReason } from "../../requests/waiting-on-you/decision-reason";
 import css from "./focused-review.module.css";
 import {
   ReviewChangeActions,
@@ -430,9 +433,38 @@ export function FocusedReview({
       (formChange.stale
         ? reviewChangeKey(proposal.id, formChange)
         : undefined));
-  const typedDecline = Boolean(
-    formState?.mode === "decline" && formDraft.decline?.text,
+  // A reason stays with its change until a decision on it is recorded.
+  const [reason, setReason, reasonRestored] = useKeptDraft(
+    formChange?.id,
+    "review",
+    emptyReason,
   );
+  const typedDecline = Boolean(formState?.mode === "decline" && reason.text);
+  const forgetReason = useForgetKeptDraft();
+  useEffect(() => {
+    for (const [id, decision] of Object.entries(decisions))
+      if (decision) forgetReason(id);
+  }, [decisions, forgetReason]);
+  const [reopened, setReopened] = useState<string>();
+  // A reason kept from before a reload opens its form again, without taking focus.
+  if (
+    reasonRestored &&
+    (reason.text || reason.selectedId) &&
+    formChange &&
+    formRevision !== undefined &&
+    reopened !== formRevision &&
+    !decisions[formChange.id] &&
+    proposal.condition !== "decided" &&
+    !writesClosed
+  ) {
+    setReopened(formRevision);
+    setForm({ mode: "decline", revision: formRevision });
+    setFormDraft({ focus: false });
+  }
+  if (formState?.mode === "decline" && formChange && decisions[formChange.id]) {
+    setForm(null);
+    setReason(emptyReason);
+  }
   if (writesClosed && typedDecline && !keptDecline) setKeptDecline(true);
   if (!typedDecline && keptDecline) setKeptDecline(false);
   const readOnlyDecline =
@@ -627,7 +659,7 @@ export function FocusedReview({
       restoreForm.current = null;
       (target.current ?? activeHeading.current)?.focus();
     }
-    if (lastFocus.current === null) return;
+    if (lastFocus.current === null || form === "decline") return;
     const id = lastFocus.current;
     lastFocus.current = null;
     if (focusReady.current && batchReady) {
@@ -728,7 +760,8 @@ export function FocusedReview({
     if (!currentAllows()) return;
     markViewed(change.id, revision);
     if (!currentAllows()) return;
-    setForm(null);
+    // A decline's form holds its reason until the decision is recorded.
+    if (decision.kind !== "declined") setForm(null);
     const following =
       !phone && !single && pending.find(({ id }) => id !== change.id);
     if (commentsSheet) settleFocus.current = "sheet";
@@ -816,7 +849,7 @@ export function FocusedReview({
     decidedElsewhere,
     form,
     readOnlyDecline,
-    draft: formDraft,
+    draft: { ...formDraft, decline: reason },
     reviewer,
     agent: proposal.agent,
     revised: proposal.condition === "revised",
@@ -829,8 +862,12 @@ export function FocusedReview({
     declineTrigger,
     isViewed,
     onOpenForm: openForm,
-    onDraftChange: setFormDraft,
+    onDraftChange: ({ decline = emptyReason, ...next }: FormDraft) => {
+      setFormDraft(next);
+      setReason(decline);
+    },
     onCancelForm: () => {
+      if (form === "decline") setReason(emptyReason);
       restoreForm.current = form;
       setForm(null);
     },
