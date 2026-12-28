@@ -3893,8 +3893,28 @@ async fn agent_reads_removed_knowledge_title_unless_shared_channel() {
 async fn check_removed_knowledge_title(fixture: &Fixture) {
     fixture.space().await;
     fixture.join_agent(&fixture.agent, SPACE).await;
-    create_and_remove_guide(fixture).await;
+    let id = create_and_remove_guide(fixture).await;
+    let entry = lorebay_core::read_knowledge_entry_by_id(&fixture.state, &fixture.agent, &id)
+        .await
+        .unwrap();
+    assert_eq!(entry.state, lorebay_core::KnowledgeEntryState::Removed);
+    assert!(entry.summary.is_none() && entry.content.is_none());
+    let removal = entry.removed.unwrap();
+    assert_eq!(removal.by.id, fixture.person.person_id());
+    assert!(removal.at > 0);
+    let other_org = Caller {
+        tenant_id: Uuid::new_v4().to_string(),
+        ..fixture.agent.clone()
+    };
+    assert!(matches!(
+        lorebay_core::read_knowledge_entry_by_id(&fixture.state, &other_org, &id).await,
+        Err(lorebay_core::KnowledgeError::NotFound)
+    ));
     index_feed(fixture, 2, |record| record.kind == "knowledge").await;
+    let page = read_feed(fixture, &fixture.state, FeedFilters::default()).await;
+    assert!(page.items.iter().flat_map(|card| flat_lines(&card.lines)).any(|line| {
+        line.text == "Wrote Launch guide"
+    }));
     let person_line = removed_knowledge_line(&fixture.state, &fixture.person).await;
     assert_eq!(person_line.text, "Removed Launch guide");
     assert_eq!(person_line.records[0].path.as_deref(), Some("Launch guide"));
@@ -3904,7 +3924,7 @@ async fn check_removed_knowledge_title(fixture: &Fixture) {
     assert_removed_knowledge_line(&shared, &fixture.agent, "Removed a Knowledge entry").await;
 }
 
-async fn create_and_remove_guide(fixture: &Fixture) {
+async fn create_and_remove_guide(fixture: &Fixture) -> String {
     let outcome = fixture
         .state
         .run_write(async |write| {
@@ -3923,10 +3943,11 @@ async fn create_and_remove_guide(fixture: &Fixture) {
         "expected direct knowledge write"
     );
     let lorebay_core::KnowledgeWriteOutcome::Direct(entry) = outcome else {
-        return;
+        panic!("expected direct write");
     };
+    let id = entry.entry.id;
     let target =
-        VersionedKnowledgeTarget::new(KnowledgeTarget::from_reference(entry.entry.id).unwrap(), 1)
+        VersionedKnowledgeTarget::new(KnowledgeTarget::from_reference(id.clone()).unwrap(), 1)
             .unwrap();
     fixture
         .state
@@ -3935,6 +3956,7 @@ async fn create_and_remove_guide(fixture: &Fixture) {
         })
         .await
         .unwrap();
+    id
 }
 
 async fn removed_knowledge_line(state: &LibraryState, caller: &Caller) -> lorebay_core::FeedLine {

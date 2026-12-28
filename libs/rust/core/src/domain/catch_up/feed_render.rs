@@ -21,6 +21,7 @@ use crate::domain::goals::{
 };
 use crate::domain::key::{KeyKind, format_key};
 use crate::domain::knowledge::{readable_entries, resolved_display_name};
+use crate::domain::knowledge_input::derive_knowledge_title;
 use crate::domain::live_database_now;
 use crate::domain::notification_reads::format_month_day;
 use crate::domain::person_request_input::DeclineReason;
@@ -288,6 +289,9 @@ struct ProposalDecision {
 struct VersionIdentity {
     id: Uuid,
     kind: String,
+    path: String,
+    display_name: Option<String>,
+    content: Option<String>,
 }
 
 macro_rules! load {
@@ -1286,10 +1290,13 @@ impl Records {
         if names_removal {
             return Some(format!("Removed {}", resolved_display_name(entry)));
         }
-        if removed {
+        if tombstoned || (removed && self.reader_kind == ReaderKind::SharedAgent) {
             return Some(removed_knowledge_sentence(&row.subkind).into());
         }
-        let title = resolved_display_name(entry);
+        let title = version
+            .display_name
+            .clone()
+            .unwrap_or_else(|| derive_knowledge_title(&version.path, version.content.as_deref()));
         Some(match row.subkind.as_str() {
             "knowledge_written" => format!("Wrote {title}"),
             "knowledge_edited" => format!("Edited {title}"),
@@ -1649,7 +1656,10 @@ fn version_identities(
     query: sea_orm::Select<version::Entity>,
 ) -> sea_orm::Selector<sea_orm::SelectModel<VersionIdentity>> {
     use version::Column as V;
-    query.select_only().columns([V::Id, V::Kind]).into_model()
+    query
+        .select_only()
+        .columns([V::Id, V::Kind, V::Path, V::DisplayName, V::Content])
+        .into_model()
 }
 
 async fn load_requests(
