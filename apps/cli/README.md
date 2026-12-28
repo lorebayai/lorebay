@@ -96,5 +96,5 @@ Move and restore read the current revision. Edit, remove and Rule use `--version
 | `LOREBAY_RUN_CREDENTIAL`, `LOREBAY_SERVER` | Unset | A run's secret `<client_id>.<credential>`, which puts its agent ahead of any other sign-in and is never saved, and its server's host name or API base, refused before any call if it isn't one or could hold a secret: an empty host label, a last host label of 43 or more characters, or a path part of 43 or more base64url characters |
 | `HOME` | Operating environment | Home directory when `LOREBAY_HOME` is unset; always holds Codex's and Antigravity's `.lorebay/agent-shells/` |
 | `SSL_CERT_FILE` | System trust store | PEM certificate authorities; replaces system trust |
-| `LOREBAY_END_SIGN_IN_TIMEOUT_SECONDS` | `5` | Whole seconds from 1 to 60 that `login` spends ending the replaced sign-in, after its result |
+| `LOREBAY_END_SIGN_IN_TIMEOUT_SECONDS` | `5` | Whole seconds from 1 to 60 that `login` spends ending the replaced sign-in after its result, or cancelling a pending device sign-in on Ctrl-C |
 | `BROWSER` | System browser | Browser opener preference on Linux |

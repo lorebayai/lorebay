@@ -1,5 +1,6 @@
 import { host } from "@host";
 import { headers } from "next/headers";
+import { redirect } from "next/navigation";
 import { getLocale } from "next-intl/server";
 
 import { releasedSurfaces, signUpOffered } from "../../capabilities";
@@ -83,6 +84,20 @@ const Page = withAuthPageRetry(async function SignInPage() {
   const supplied = singleQuery(url.searchParams, "next");
   const next = supplied === undefined ? undefined : returnPath(supplied);
   const fresh = singleQuery(url.searchParams, "fresh") === "1";
+  const notice = singleQuery(url.searchParams, "notice");
+  if (
+    !fresh &&
+    (!notice || notice === "session.ended") &&
+    access.viewer &&
+    (await getAcceptedViewer())
+  ) {
+    const target = returnAddress(next);
+    redirect(
+      target.pathname === url.pathname
+        ? returnAddress(undefined).href
+        : target.href,
+    );
+  }
   const { methods, providers } = entryMethods(discovery);
   const released = releasedSurfaces(discovery);
   const { bot_check: config } = discovery.capabilities;
@@ -109,7 +124,7 @@ const Page = withAuthPageRetry(async function SignInPage() {
               )
             : undefined
         }
-        notice={singleQuery(url.searchParams, "notice")}
+        notice={notice}
         botCheck={botCheck}
         delivery={botCheck ? await challengeDelivery() : undefined}
         signUpHref={

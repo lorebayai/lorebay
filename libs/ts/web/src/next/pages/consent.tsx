@@ -10,6 +10,7 @@ import { readReleasedSurfaces } from "../../server/discovery";
 import { gate, withEndedNotice } from "../../server/gate";
 import { endSessionOnRefusal } from "../../server/session";
 import { namespaceName } from "../../shell/namespace-name";
+import { consentStopState } from "../../tables/consent";
 import {
   ConsentView,
   type ConsentRequest,
@@ -146,11 +147,11 @@ async function consentPageContent({ token }: { token?: string }) {
   } catch (error) {
     endSessionOnRefusal(error, path);
     if (!(error instanceof WebApiError)) throw error;
-    if (
-      error.code === "not_found.generic" ||
+    const stopped =
       error.code === "validation.failed"
-    )
-      return <ConsentView state="lapsed" />;
+        ? "lapsed"
+        : consentStopState(error.code);
+    if (stopped) return <ConsentView state={stopped} />;
     if (error.code === "sign_in.wrong_account" && error.detail)
       return (
         <ConsentWrongAccount
