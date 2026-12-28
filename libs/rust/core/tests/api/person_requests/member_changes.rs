@@ -144,8 +144,9 @@ async fn reads_reason(store: &StoreFixture) -> anyhow::Result<()> {
                 .all(|read| read.contains(DECLINE_REASON))
         );
     }
-    let export = export_text(store, &state, &fixture.person, &id).await?;
-    assert!(export.iter().all(|file| file.contains(DECLINE_REASON)));
+    let [data, markdown] = export_text(store, &state, &fixture.person, &id).await?;
+    assert!(data.contains(DECLINE_REASON));
+    assert!(markdown.contains(&format!("Decision: Declined — {DECLINE_REASON}\n")));
 
     for other in [&viewer, &owner] {
         for read in read_texts(fixture, other, &id).await? {
@@ -158,7 +159,9 @@ async fn reads_reason(store: &StoreFixture) -> anyhow::Result<()> {
         !format!("{repeated:?}").contains(DECLINE_REASON),
         "{repeated:?}"
     );
-    for file in export_text(store, &state, &owner, &id).await? {
+    let [data, markdown] = export_text(store, &state, &owner, &id).await?;
+    assert!(markdown.contains("Decision: Declined\n"));
+    for file in [data, markdown] {
         assert!(!file.contains(DECLINE_REASON), "{file}");
     }
     Ok(())

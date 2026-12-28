@@ -1123,13 +1123,13 @@ type RelayedRequests = (
 
 #[derive(Clone, Debug, Default, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-struct RequestAgentNames {
+pub(super) struct RequestAgentNames {
     by_space: HashMap<(Uuid, Uuid), String>,
     any_space: HashMap<Uuid, String>,
 }
 
 impl RequestAgentNames {
-    fn get(&self, space: Option<Uuid>, agent: Uuid) -> Option<&String> {
+    pub(super) fn get(&self, space: Option<Uuid>, agent: Uuid) -> Option<&String> {
         space
             .and_then(|space| self.by_space.get(&(space, agent)))
             .or_else(|| self.any_space.get(&agent))
@@ -1393,7 +1393,7 @@ async fn bare_request_agents(
     }
 }
 
-async fn request_agents(
+pub(super) async fn request_agents(
     handle: OperationHandle<'_>,
     tenant: &str,
     reader: Option<&Caller>,

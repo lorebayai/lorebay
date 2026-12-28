@@ -2496,15 +2496,19 @@ fn relay_act(operation: WriteOperation) -> RelayAct {
 }
 
 pub(super) fn decision_outcome(row: &space_person_request::Model) -> String {
-    own_words(row).unwrap_or_else(|| match row.resolution_decision.as_deref() {
-        Some("approve_goal" | "approve_request" | "ok_agent") => "Approved".into(),
-        Some("accept_task") => "Accepted".into(),
-        Some("confirm_goal") => "Confirmed".into(),
-        Some("not_yet_goal") => "Not yet".into(),
-        Some("return_task") => "Returned".into(),
-        Some("decline_request") if row.kind == "question" => "Dismissed".into(),
-        _ => "Declined".into(),
-    })
+    own_words(row).unwrap_or_else(|| decision_label(row).to_owned())
+}
+
+pub(super) fn decision_label(row: &space_person_request::Model) -> &'static str {
+    match row.resolution_decision.as_deref() {
+        Some("approve_goal" | "approve_request" | "ok_agent") => "Approved",
+        Some("accept_task") => "Accepted",
+        Some("confirm_goal") => "Confirmed",
+        Some("not_yet_goal") => "Not yet",
+        Some("return_task") => "Returned",
+        Some("decline_request") if row.kind == "question" => "Dismissed",
+        _ => "Declined",
+    }
 }
 
 /// Words a relayed decision from its relay, which outlives the request's own outcome.
