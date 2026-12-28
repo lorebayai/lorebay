@@ -402,6 +402,8 @@ export interface TaskPageViewProps extends SceneNavigation {
   onSuggest?: (words: string) => void;
   onWithdrawSuggestion?: (id: string) => void;
   onAskSponsor?: (topic: SponsorQuestionTopic, words: string) => void;
+  quietPrompt?: string;
+  quietSponsor?: ReactNode;
 }
 
 const settled: Record<Verdict, Pick<Scene, "status" | "tone">> = {
@@ -666,7 +668,9 @@ export function useTask(
   const canRequestChanges = currentVerdict !== "changes";
   const isWorking = base.kind === "now" && base.status === "working";
   const quietPrompt =
-    canAct && isSponsor ? props.content.now?.quietPrompt : undefined;
+    canAct && isSponsor
+      ? (props.quietPrompt ?? props.content.now?.quietPrompt)
+      : undefined;
   const waiting = verdict ? props.nextAsk : base.ask;
   const request =
     waiting?.spaceId === props.spaceId &&
@@ -1596,6 +1600,7 @@ export function useTask(
     isSponsor,
     isWorking,
     quietPrompt,
+    quietSponsor: canAct ? props.quietSponsor : undefined,
     sponsorQuestions: props.sponsorQuestions ?? [],
     askSponsor(topic: SponsorQuestionTopic, words: string) {
       if (canAct && !isSponsor && words.trim())

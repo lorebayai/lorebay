@@ -3461,6 +3461,7 @@ pub enum WriteOperation {
     ArchiveSpace,
     AskApproval,
     AskQuestion,
+    AskSponsor,
     BindAgentSession,
     BindGoal,
     CancelTask,

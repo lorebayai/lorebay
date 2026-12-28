@@ -680,6 +680,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::ApproveRequest => "ApproveRequest",
         WriteOperation::AskApproval => "AskApproval",
         WriteOperation::AskQuestion => "AskQuestion",
+        WriteOperation::AskSponsor => "AskSponsor",
         WriteOperation::DeclineRequest => "DeclineRequest",
         WriteOperation::RecordRequestPickup => "RecordRequestPickup",
         WriteOperation::MarkRequestOpened => "MarkRequestOpened",
@@ -844,7 +845,9 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
 const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
     match operation {
         WriteOperation::AcceptTask => Some(TASK_ACCEPTED),
-        WriteOperation::AskQuestion | WriteOperation::AskApproval => Some(REQUEST_CREATED),
+        WriteOperation::AskQuestion | WriteOperation::AskApproval | WriteOperation::AskSponsor => {
+            Some(REQUEST_CREATED)
+        }
         WriteOperation::AnswerRequest
         | WriteOperation::ApproveRequest
         | WriteOperation::DeclineRequest => Some(REQUEST_RESOLVED),
@@ -1150,6 +1153,7 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::ApproveRequest
         | WriteOperation::AskApproval
         | WriteOperation::AskQuestion
+        | WriteOperation::AskSponsor
         | WriteOperation::BindAgentSession
         | WriteOperation::CancelTask
         | WriteOperation::ChangeAccountStop
