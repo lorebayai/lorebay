@@ -18,6 +18,7 @@ pub use history::*;
 pub use requests::*;
 pub use spaces::*;
 pub use tasks::*;
+pub use texts::*;
 
 mod agents;
 mod capacity;
@@ -26,6 +27,7 @@ mod history;
 mod requests;
 mod spaces;
 mod tasks;
+mod texts;
 
 /// The server config's `core` section, as written; `check` builds the numbers.
 #[derive(Clone, Debug, Default, Deserialize, TypedBuilder)]
@@ -84,6 +86,7 @@ pub struct Config {
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub struct Settings {
+    pub texts: TextSettings,
     pub paces: Paces,
     pub event_tries: u32,
     /// From `agents`: `AgentsConfig::check` sets it.
@@ -300,6 +303,7 @@ impl Config {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            texts: TextSettings::default(),
             paces: Paces::default(),
             event_tries: 3,
             agents: AgentSettings::default(),

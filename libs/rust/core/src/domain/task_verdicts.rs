@@ -881,6 +881,7 @@ async fn prepare_verdict_payload(
                 &format!("{key}'s return reason"),
                 "reason",
                 &mut sanitizer,
+                write.state().settings().core.texts.reason,
             )?;
             Ok(PreparedVerdict {
                 verdict: TaskReviewState::ChangesRequested,

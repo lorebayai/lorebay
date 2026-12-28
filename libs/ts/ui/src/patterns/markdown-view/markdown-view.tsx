@@ -106,7 +106,6 @@ export function MarkdownView({
       headingLevel={headingLevel}
       topDepth={topDepth}
       entries={entries}
-      preserveListStart
       review={variant === "review"}
       discloseAddresses={variant === "review"}
     />

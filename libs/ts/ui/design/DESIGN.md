@@ -2456,7 +2456,6 @@ components:
   markdown-view-heading-1: {size: 1.27em}
   markdown-view-heading-2: {size: 1.07em}
   markdown-view-bullet: {size: 5px}
-  markdown-view-list-number: {width: 18px}
   markdown-view-entry-icon: {size: 13px}
   markdown-view-fade: {height: 56px}
   markdown-view-rule: {typography: "400 0.8125rem/1.125rem var(--font-instrument-sans)"}

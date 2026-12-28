@@ -46,7 +46,7 @@ use uuid::Uuid;
 
 use crate::extract::{ApiJson, ApiPath, ApiQuery, NamespaceCaller, RecoveryCaller, opening_id};
 use crate::idempotency::{keyed_write, resolve_write_space};
-use crate::knowledge::{KNOWLEDGE_BODY_MAX_BYTES, method_refusal};
+use crate::knowledge::method_refusal;
 use crate::messages;
 use crate::pagination::{api_page, page_options};
 use crate::problems::{ApiProblem, REQUEST_RELAY_NOT_ALLOWED};
@@ -526,7 +526,8 @@ pub(crate) struct ReadRequestResponse {
 pub(crate) struct WaitingApprovalResponse {
     outcome: WriteOutcome,
     waiting_on: String,
-    request_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    request_id: Option<String>,
     #[schema(required = true)]
     short_link: Option<String>,
     detail: String,
@@ -1408,7 +1409,7 @@ pub(crate) async fn submit<S: WebApiState>(
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<SpacePath>,
     key: Option<IdempotencyKey>,
-    ApiJson(request): ApiJson<SubmitRequest, KNOWLEDGE_BODY_MAX_BYTES>,
+    ApiJson(request): ApiJson<SubmitRequest>,
 ) -> Result<(StatusCode, Json<SubmittedBatchResponse>), ApiProblem> {
     let mut request = request;
     let (space, ids, contents) =
@@ -1542,7 +1543,7 @@ pub(crate) async fn revise<S: WebApiState>(
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<RequestPath>,
     key: Option<IdempotencyKey>,
-    ApiJson(request): ApiJson<ReviseRequest, KNOWLEDGE_BODY_MAX_BYTES>,
+    ApiJson(request): ApiJson<ReviseRequest>,
 ) -> Result<(StatusCode, Json<RevisedResponse>), ApiProblem> {
     let revision = request.clone().try_into()?;
     let operation = WriteOperation::RevisePersonRequest;
@@ -1733,7 +1734,8 @@ async fn finish_approve<S: WebApiState>(
         Err(ProposalApproveExit::Waiting(wait)) => {
             if caller.channel == Some(ActorChannel::Cli)
                 && wait.destination.is_some()
-                && let Ok(request_id) = Uuid::parse_str(&wait.request_id)
+                && let Some(reference) = &wait.request_id
+                && let Ok(request_id) = Uuid::parse_str(reference)
             {
                 record_step_up_opener(state.library(), caller, request_id, None).await?;
             }
