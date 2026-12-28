@@ -58,7 +58,7 @@ use crate::entity::{
     space_task, space_task_result, space_task_verdict,
 };
 use crate::messages;
-use crate::operation::OperationAccess;
+use crate::operation::{OperationAccess, boxed};
 use crate::repository::pending_attachments;
 use crate::repository::{
     AgentApprovalRepository, GoalPursuitRepository, GoalRepository, KnowledgeProposalRepository,
@@ -745,14 +745,9 @@ pub(super) async fn project_requests(
     rows: &[space_person_request::Model],
     mode: RequestProjectionMode<'_>,
 ) -> Result<Vec<PersonRequestListItem>, PersonRequestError> {
-    project_requests_at(
-        (handle, state),
-        tenant,
-        caller,
-        rows,
-        (mode, live_database_now(handle.transaction()).await?),
-    )
-    .await
+    let now = live_database_now(handle.transaction()).await?;
+    // Boxed, or a knowledge write served over HTTP overflows a debug build's 2 MiB stack.
+    boxed(|| project_requests_at((handle, state), tenant, caller, rows, (mode, now))).await
 }
 
 pub(super) async fn project_requests_at(
@@ -828,7 +823,9 @@ async fn project_and_read_changes(
     projection: &RequestProjection<'_>,
     rows: &[space_person_request::Model],
 ) -> Result<Vec<PersonRequestListItem>, PersonRequestError> {
-    let mut items = project_parents((handle, state), reader, projection, rows).await?;
+    // Boxed for the same stack: this layer is on that write's path.
+    let parents = boxed(|| project_parents((handle, state), reader, projection, rows));
+    let mut items = parents.await?;
     // Per row: each change reads its own effects, and few are pending at once.
     for row in rows.iter().filter(|row| projection.reads_change(row)) {
         let Some(item) = items.iter_mut().find(|item| item.id == row.id.to_string()) else {
@@ -836,7 +833,7 @@ async fn project_and_read_changes(
         };
         if let Some(reader) = reader
             && let Some(RequestWords::Approval(words)) = &mut item.words
-            && let Some(why) = read_change((handle, state), reader, row, words).await?
+            && let Some(why) = boxed(|| read_change((handle, state), reader, row, words)).await?
         {
             item.already_holds = Some(why);
             item.decisions
