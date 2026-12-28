@@ -115,7 +115,7 @@ fn assert_saved_namespaces(server: &Server, username: &str, expected: &[&str]) -
 }
 
 #[tokio::test]
-async fn agent_list_names_server_after_sign_in_ends() {
+async fn commands_name_server_after_sign_in_ends() {
     let server = Server::signed_in().await;
     server
         .json(
@@ -132,6 +132,11 @@ async fn agent_list_names_server_after_sign_in_ends() {
     let error = assert_json_error(&output, 3, "cli.login_required");
     let detail = error["detail"].as_str().unwrap();
     assert!(detail.contains(&format!("lorebay login --server {}", server.url)));
+
+    let link = format!("{}/team/drafts/tasks/T-1", server.url);
+    let output = server.run(&["open", &link, "--json"]).await;
+    let error = assert_json_error(&output, 3, "cli.login_required");
+    assert_eq!(error["detail"], detail);
 }
 
 #[tokio::test]
