@@ -20,6 +20,18 @@ export function requestAskerName(
   return name ? agentName(t, name, bare, reader) : request.requested_by;
 }
 
+/** Counts the Knowledge changes left to decide, or every change once none is. */
+export function knowledgeChangeCount(proposals: readonly unknown[]) {
+  const open = proposals.filter(
+    (proposal) =>
+      typeof proposal === "object" &&
+      proposal !== null &&
+      "status" in proposal &&
+      proposal.status === "pending",
+  );
+  return open.length || proposals.length;
+}
+
 /** Names a Knowledge Proposal request by its readable target's path, or a batch by its source task or, with none, its asker. */
 export function knowledgeProposalName(
   t: Translate,
@@ -41,7 +53,7 @@ export function knowledgeProposalName(
     return t("web.requests.name.knowledgeTarget", {
       path: request.target.path,
     });
-  const count = request.proposals.length;
+  const count = knowledgeChangeCount(request.proposals);
   if (request.task)
     return t("web.requests.name.knowledgeChangesFrom", {
       count,

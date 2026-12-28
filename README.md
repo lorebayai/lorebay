@@ -28,8 +28,8 @@ On each person's machine, get `lorebay` from the same release on Linux, using
 unpack it, and install it with the first command below; elsewhere, use the
 second, which needs Rust. A server
 whose certificate comes from a private authority needs `SSL_CERT_FILE`, as
-[skill/README.md](skill/README.md#usage) describes. Then sign in with `--device`
-and create a space:
+[skill/README.md](skill/README.md#configuration) describes. Then sign in with
+`--device` and create a space:
 
 ```bash
 install -m 0755 lorebay /usr/local/bin/
@@ -64,9 +64,6 @@ Every pull request must pass these jobs, then pass them again in the merge queue
 - `ci` runs `python3 -B ci/check-ci.py` to require every job to pass, reject cancelled runs, and check
   `needs`, job timeouts, matrices and `.moon/ci-jobs.toml`. Its summary lists each job's minutes, and
   it warns, without failing, about a job over 12 minutes and a test over 60 seconds.
-
-After a merge to `main` that changes the plugin or the workspace version,
-`stamp-skill-plugin.yml` writes the plugin version and pushes it to `main`.
 
 Run a job's checks locally with the command its step runs, such as `moon run root:integration-batch -- libs`
 or `cargo test --workspace --exclude lorebay-cli --lib --bins --locked --features lorebay-server/entity-generation`.

@@ -155,8 +155,8 @@
   },
   "name": {
     "knowledgeTarget": "The change to {path}",
-    "knowledgeChangesFrom": "{count, plural, other {# Knowledge changes from {key}}}",
-    "proposes": "{count, plural, other {{name} proposes # Knowledge changes}}",
+    "knowledgeChangesFrom": "{count, plural, one {# Knowledge change from {key}} other {# Knowledge changes from {key}}}",
+    "proposes": "{count, plural, one {{name} proposes # Knowledge change} other {{name} proposes # Knowledge changes}}",
     "asked": "{kind, select, question {{name}'s question} other {{name}'s approval}}",
     "joinSpace": "{name}'s request to work in {space}",
     "join": "{name}'s request to join",
@@ -166,11 +166,11 @@
     "erased": "Erased · {date, date, ::MMMd}"
   },
   "channel": {
-    "words": "{channel, select, none {} cli {via CLI} cliDevice {via CLI ({device})} web {on the web} stepUp {on the step-up page} stepUpTool {on the step-up page, opened from {tool}} chatRelay {in chat, relayed by {agent} ({vendor})} cliRelay {relayed by {agent} ({vendor})} other {{custom}}}"
+    "words": "{channel, select, none {} cli {via CLI} cliDevice {via CLI ({device})} web {on the web} stepUp {on the step-up page} stepUpTool {on the step-up page, opened from {tool}} chatRelay {in chat, relayed by {agent}} cliRelay {relayed by {agent}} other {{custom}}}"
   },
   "resolved": {
-    "goalConfirmed": "{actor, select, you {You} someone {A person} other {<bdi>{name}</bdi>}} confirmed it achieved{channel, select, none {} cli { · via CLI} cliDevice { · via CLI ({device})} web { · on the web} stepUp { · on the step-up page} stepUpTool { · on the step-up page, opened from {tool}} chatRelay { · in chat, relayed by {agent} ({vendor})} cliRelay { · relayed by {agent} ({vendor})} other { · {custom}}}",
-    "goalNotYet": "{actor, select, you {You} someone {A person} other {<bdi>{name}</bdi>}} said not yet: “<bdi>{reason}</bdi>”{channel, select, none {} cli { · via CLI} cliDevice { · via CLI ({device})} web { · on the web} stepUp { · on the step-up page} stepUpTool { · on the step-up page, opened from {tool}} chatRelay { · in chat, relayed by {agent} ({vendor})} cliRelay { · relayed by {agent} ({vendor})} other { · {custom}}}",
+    "goalConfirmed": "{actor, select, you {You} someone {A person} other {<bdi>{name}</bdi>}} confirmed it achieved{channel, select, none {} cli { · via CLI} cliDevice { · via CLI ({device})} web { · on the web} stepUp { · on the step-up page} stepUpTool { · on the step-up page, opened from {tool}} chatRelay { · in chat, relayed by {agent}} cliRelay { · relayed by {agent}} other { · {custom}}}",
+    "goalNotYet": "{actor, select, you {You} someone {A person} other {<bdi>{name}</bdi>}} said not yet: “<bdi>{reason}</bdi>”{channel, select, none {} cli { · via CLI} cliDevice { · via CLI ({device})} web { · on the web} stepUp { · on the step-up page} stepUpTool { · on the step-up page, opened from {tool}} chatRelay { · in chat, relayed by {agent}} cliRelay { · relayed by {agent}} other { · {custom}}}",
     "answered": "{actor, select, you {You} someone {A person} other {{name}}} answered “{outcome}”",
     "closingKnowledgeDecision": "{decision, select, approve_knowledge {Closing approval} decline_knowledge {Closing decline} other {Closing decision}}{named, select, yes { · {title}} other {}}",
     "knowledgeChangeOutcome": "{title} · {status, select, approved {Approved} rejected {Declined} dismissed {Dismissed} stale {Needs redoing} withdrawn {Withdrawn} pending {Pending} other {Resolved}}",

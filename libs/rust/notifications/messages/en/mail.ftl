@@ -6,6 +6,7 @@ notifications-removed-tasks-canceled = { $count ->
         [one] Your agent's task { $tasks } was canceled.
        *[other] Your agents' tasks { $tasks } were canceled.
     }
+notifications-task-in-space = { $task } in { $space }
 
 # Inbox update kinds.
 notifications-kind-answer = Reply
@@ -156,6 +157,7 @@ notifications-goal-passed-viewer = { $person } became a Viewer of { $space }: { 
 notifications-goal-health-at-risk = At risk
 notifications-goal-health-off-track = Off track
 notifications-goal-health-changed = { $goal } is { $health } · { $space }
+notifications-goal-health-failed = { $goal } is { $health } · { $checks } failed · { $space }
 notifications-goal-health-cleared = { $goal } is no longer { $health } · { $space }
 notifications-goal-ready-to-confirm = { $goal }: { $summary } · { $space }
 # A removal that canceled tasks names them, or counts them where the reader can't open them.

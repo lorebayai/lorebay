@@ -1146,6 +1146,12 @@ pub(super) async fn departed_sponsor(
     let subject = carried_agent_subject(transaction, sign_in).await?;
     let kind = tenant_kind(transaction, &sign_in.tenant_id.to_string()).await?;
     let namespace = namespace_name(kind, tenant.name).name;
+    if account_has_active_person(transaction, sign_in.account_id, sign_in.tenant_id).await? {
+        let sponsor = sponsor.name;
+        return Ok(AccessError::AgentSponsorDeparted(format!(
+            "{sponsor} is back in {namespace}. To come back, {sponsor} reconnects Lorebay in this tool, then pastes a join prompt."
+        )));
+    }
     let action = if reason == "left" || sponsor.left {
         "left"
     } else {

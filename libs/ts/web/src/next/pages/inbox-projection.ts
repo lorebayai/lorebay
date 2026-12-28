@@ -358,7 +358,7 @@ export function requestView(
       decide: "Goal decision",
     } as const
   )[row.verb];
-  const question =
+  const asked =
     "question" in words
       ? words.question
       : "action" in words
@@ -369,7 +369,7 @@ export function requestView(
             ? words.ask
             : "needs" in words
               ? words.needs
-              : (shownTitle(t, row, reader) ?? "");
+              : undefined;
   const minutes = (now - Date.parse(row.asked_at)) / minute;
   const focusTarget = focus?.target;
   const space = row.space;
@@ -434,7 +434,8 @@ export function requestView(
     assignedTo: row.waits_on?.name ?? "",
     age: formats(locale).age(minutes),
     minutes,
-    question,
+    question: asked ?? shownTitle(t, row, reader) ?? "",
+    composed: asked === undefined || undefined,
     target,
     targetRequestId: row.key ?? undefined,
     blocking: row.blocking,

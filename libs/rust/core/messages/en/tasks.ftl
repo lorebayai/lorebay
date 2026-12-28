@@ -225,6 +225,9 @@ task-goal-proposed-refusal = { $action ->
 } { $reason }
 
 work-end-became-viewer = { $name } became a Viewer of { $space }
+work-end-member-left = { $name } left { $place }
+work-end-member-removed = { $name } was removed from { $place }
+work-end-member-removed-by = { $name } was removed from { $place } by { $actor }
 work-end-nothing-recorded = Ended without a result: nothing recorded for { $count } { $unit }
 work-end-disconnected = disconnected by { $name }
 work-end-dropped-from-plan = dropped from { $agent }'s plan

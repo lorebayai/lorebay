@@ -33,10 +33,8 @@ Follow these playbook fragments:
   has no `hooks`, `mcpServers`, `userConfig` or `version`, and that every
   command in `hooks.json`, which Antigravity reads, names an executable `./`
   file and ends in `antigravity`.
-- Never edit that `version` line in a pull request, and if a merge conflicts
-  on it, take `main`'s. After a merge,
-  `.github/workflows/stamp-skill-plugin.yml` runs
-  `bash .moon/check-skill-plugin.sh --stamp` on `main` and pushes the result.
+- Never edit that `version` line in a pull request other than a release's, and
+  if a merge conflicts on it, take `main`'s.
 - Every skill sits under `skills/`: `agy` names one by its path from there, so
   a skill outside it gets `..` in its command.
 - Plugin files stay out of `skills/lorebay/`.

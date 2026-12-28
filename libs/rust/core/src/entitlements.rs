@@ -598,6 +598,7 @@ fn creates_space(operation: WriteOperation) -> bool {
         | WriteOperation::DismissKnowledge
         | WriteOperation::NotMeKnowledge
         | WriteOperation::NotMeRequest
+        | WriteOperation::NotMeTask
         | WriteOperation::RemoveMember
         | WriteOperation::RemovePerson
         | WriteOperation::AcceptTask

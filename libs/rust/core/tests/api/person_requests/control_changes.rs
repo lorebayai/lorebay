@@ -363,14 +363,14 @@ async fn refuses_past_limit(fixture: &Fixture) -> anyhow::Result<()> {
     Ok(())
 }
 
-async fn disconnect(fixture: &Fixture, agent: &Caller) -> anyhow::Result<()> {
+pub(super) async fn disconnect(fixture: &Fixture, agent: &Caller, now: i64) -> anyhow::Result<()> {
     let departure = AgentDepartureInput {
         agent_id: agent.agent()?.into(),
         space_id: None,
         cause: "agent_disconnected".into(),
         reason: StoredReason::Words("Disconnected".into()),
         actor_id: None,
-        now: lorebay_types::now_millis()?,
+        now,
         membership: AgentMembershipEffect::Remove,
     };
     fixture
@@ -380,7 +380,9 @@ async fn disconnect(fixture: &Fixture, agent: &Caller) -> anyhow::Result<()> {
             write
                 .begin_operation(&fixture.person, operation, lorebay_core::CallTarget::None)
                 .await??;
-            end_agent_work(write, TENANT_ID, &departure).await?;
+            let effects = end_agent_work(write, TENANT_ID, &departure).await?;
+            write.record(operation, TENANT_ID, Vec::new());
+            write.record_departure(&effects)?;
             Ok::<_, anyhow::Error>(())
         })
         .await
@@ -410,7 +412,8 @@ async fn assert_child_holder_notified(fixture: &Fixture) {
         .unwrap();
     list_arrivals(state, &worker, None).await.unwrap();
 
-    disconnect(fixture, &fixture.agent).await.unwrap();
+    let now = lorebay_types::now_millis().unwrap();
+    disconnect(fixture, &fixture.agent, now).await.unwrap();
 
     let arrived = list_arrivals(state, &worker, None).await.unwrap();
     let notices: Vec<_> = arrived

@@ -82,6 +82,7 @@ const IGNORED: &[&str] = &[
     "task.item_verified",
     "task.planned",
     "task.review_asked",
+    "task.verdict_voided",
     "tenant.changed",
     "tenant.created",
     "tenant.deleted",

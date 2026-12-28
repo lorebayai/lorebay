@@ -112,6 +112,7 @@ export function requestActivity(
         : kind === "Goal decision"
           ? "asks you to decide"
           : "asks you to review";
+  const words = request.composed ? request.question : `“${request.question}”`;
   return {
     id: request.id,
     actor,
@@ -130,8 +131,8 @@ export function requestActivity(
       ? request.question
       : kind === "Question"
         ? outcome
-          ? (shownTarget(target)?.title ?? `“${request.question}”`)
-          : `“${request.question}”`
+          ? (shownTarget(target)?.title ?? words)
+          : words
         : request.amount
           ? [request.amount, request.payee && `to ${request.payee}`]
               .filter(Boolean)
@@ -141,7 +142,7 @@ export function requestActivity(
             : // An Approval's words say what is done; its target only says to what.
               (request.result?.name ??
               (kind === "Approval" ? undefined : shownTarget(target)?.title) ??
-              `“${request.question}”`),
+              words),
     kind: kind,
     group: "Requests",
     space: target.spaceId,

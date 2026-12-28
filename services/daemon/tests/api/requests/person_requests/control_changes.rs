@@ -99,6 +99,7 @@ async fn assert_refuses_delete_ask(server: &Server, owner: &Value, agent: &Value
     let delete = json!({"space_id":server.space_id(), "operation":"delete_space"});
     let refused = call_error(server, agent, "ask_approval", delete).await;
     assert_eq!(refused["code"], "caller.person_only", "{refused}");
+    assert!(refused["detail"].as_str().unwrap().contains("Settings"));
 }
 
 async fn assert_leave_goal_ask(server: &Server, owner: &Value, agent: &Value, space: &str) {

@@ -240,6 +240,16 @@ pub(crate) const PREVIEWS_NOT_READY: ErrorCode = ErrorCode {
 pub(crate) struct ApiProblem(ProblemResponse, bool, Option<String>);
 
 impl ApiProblem {
+    pub(crate) fn hide_not_found(self) -> Self {
+        let Self(response, stale_plan, departure) = self;
+        let problem = response.into_problem();
+        if problem.code.status == 404 {
+            Self::not_found()
+        } else {
+            Self(problem.into(), stale_plan, departure)
+        }
+    }
+
     pub(crate) fn is_stale_plan(&self) -> bool {
         self.1
     }

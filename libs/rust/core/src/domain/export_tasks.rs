@@ -444,6 +444,7 @@ async fn load_export_verdicts(
             Some((
                 row.id,
                 VerdictResultMeta {
+                    task_id: row.task_id,
                     version: row.version,
                     agent_id: row.agent_id,
                     task_key: format_key(KeyKind::Task, *task_number),
