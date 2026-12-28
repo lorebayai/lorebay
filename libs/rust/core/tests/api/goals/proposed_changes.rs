@@ -13,7 +13,10 @@ use uuid::Uuid;
 
 use super::pursuit::at;
 use super::{databases, input, member, set};
-use crate::helpers::{Fixture, Gates, SPACE, TestCallerResolver, change_space_member_role, target};
+use crate::helpers::{
+    Fixture, Gates, SPACE, TestCallerResolver, change_space_member_role, target, wait_for_events,
+};
+use crate::person_requests::{backdate, settlement_job_with};
 
 fn change(version: i64, fields: Value) -> ProposedGoalChange {
     let mut value = json!({"version":version,"rationale":"The release needs a clearer scope"});
@@ -563,11 +566,9 @@ async fn declined_change_waits_again_when_taken_back() {
             })
             .await
             .unwrap();
-        crate::person_requests::backdate(f, &id).await.unwrap();
-        let jobs = crate::person_requests::settlement_job_with(f, r.state.clone())
-            .await
-            .unwrap();
-        crate::helpers::wait_for_events(&f.database, 1, |event| {
+        backdate(f, &id).await.unwrap();
+        let jobs = settlement_job_with(f, r.state.clone()).await.unwrap();
+        wait_for_events(&f.database, 1, |event| {
             event.kind == "request.decision_voided"
         })
         .await

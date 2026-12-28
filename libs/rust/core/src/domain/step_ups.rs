@@ -161,11 +161,9 @@ pub fn check_step_up_target(
                 _ => None,
             })
             .ok_or(PersonRequestError::NotFound)?;
-        return if current == version {
-            Ok(())
-        } else {
-            Err(PersonRequestError::GoalVersionChanged { current })
-        };
+        return (current == version)
+            .then_some(())
+            .ok_or(PersonRequestError::GoalVersionChanged { current });
     }
     let StepUpTarget::Proposal { proposal, hash } = target else {
         return request

@@ -1241,14 +1241,8 @@ async fn changes_waiting(
     }))
 }
 
-async fn draft_health(
-    (tx, state, caller): (&DatabaseTransaction, &LibraryState, &Caller),
-    row: &space_goal::Model,
-    (draft, goal): (&super::change::Draft, &Goal),
-) -> Result<super::GoalHealth, GoalError> {
-    let standings = draft_standings(tx, row, draft).await?;
-    let latest = latest_pursuit((tx, state), caller, row.id).await?;
-    let spend = draft
+fn draft_spend(draft: &super::change::Draft, goal: &Goal) -> Option<(f64, f64)> {
+    draft
         .terms
         .budget_amount
         .zip(draft.terms.budget_unit.as_deref())
@@ -1262,7 +1256,17 @@ async fn draft_health(
                     .sum(),
                 budget,
             )
-        });
+        })
+}
+
+async fn draft_health(
+    (tx, state, caller): (&DatabaseTransaction, &LibraryState, &Caller),
+    row: &space_goal::Model,
+    (draft, goal): (&super::change::Draft, &Goal),
+) -> Result<super::GoalHealth, GoalError> {
+    let standings = draft_standings(tx, row, draft).await?;
+    let latest = latest_pursuit((tx, state), caller, row.id).await?;
+    let spend = draft_spend(draft, goal);
     let mut derived = super::health::for_goal(
         row,
         &draft.terms,

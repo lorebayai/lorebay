@@ -653,10 +653,10 @@ async fn write_goal<S: WebApiState>(
         apply_goal_action(write, &caller, (&space, &goal), action).await
     };
     let written = match write_once(state.library(), call, apply.clone()).await {
-        Err(GoalWriteExit::NeedsClick(wait)) => return Ok(waiting_response(wait)),
+        Err(GoalWriteExit::NeedsClick(wait)) => return Ok(waiting_response(*wait)),
         Err(GoalWriteExit::Waiting(wait)) => {
             record_cli_opener(state, &caller, &wait).await?;
-            return applied_response(state, &caller, operation, Applied::Waiting(wait)).await;
+            return applied_response(state, &caller, operation, Applied::Waiting(*wait)).await;
         }
         Ok(value) => value,
         Err(error) => return Err(record_relay_opener(state, &caller, error).await),
@@ -673,7 +673,7 @@ async fn write_goal<S: WebApiState>(
             };
             match write_once(state.library(), again, apply).await {
                 Err(GoalWriteExit::NeedsClick(wait) | GoalWriteExit::Waiting(wait)) => {
-                    return Ok(waiting_response(wait));
+                    return Ok(waiting_response(*wait));
                 }
                 Err(error) => return Err(record_relay_opener(state, &caller, error).await),
                 Ok(Written::First(applied)) => applied,
@@ -699,7 +699,7 @@ async fn apply_goal_action(
     if operation == WriteOperation::ApproveGoal
         && let Applied::Waiting(wait) = applied
     {
-        return Err(GoalWriteExit::Waiting(wait));
+        return Err(GoalWriteExit::Waiting(Box::new(wait)));
     }
     let (status, result_ids) = match &applied {
         Applied::Done(goal) => (
@@ -796,7 +796,7 @@ async fn record_relay_opener<S: WebApiState>(
         GoalWriteExit::Goal(error) => error,
         GoalWriteExit::Transport(error) => return error,
         GoalWriteExit::NeedsClick(wait) | GoalWriteExit::Waiting(wait) => {
-            return GoalError::NeedsClick(Box::new(wait)).into();
+            return GoalError::NeedsClick(wait).into();
         }
     };
     if let GoalError::StepUpRelay {
@@ -952,14 +952,14 @@ pub(crate) async fn decline<S: WebApiState>(
 
 enum GoalWriteExit {
     Goal(GoalError),
-    NeedsClick(StepUpWait),
+    NeedsClick(Box<StepUpWait>),
     Transport(ApiProblem),
-    Waiting(StepUpWait),
+    Waiting(Box<StepUpWait>),
 }
 impl From<GoalError> for GoalWriteExit {
     fn from(error: GoalError) -> Self {
         match error {
-            GoalError::NeedsClick(wait) => Self::NeedsClick(*wait),
+            GoalError::NeedsClick(wait) => Self::NeedsClick(wait),
             other => Self::Goal(other),
         }
     }
