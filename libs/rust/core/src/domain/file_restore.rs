@@ -87,42 +87,7 @@ pub async fn prepare_file_restore(
     target: FileRestoreTarget,
     number: i64,
 ) -> Result<PreparedFileRestore, AgentFileError> {
-    let space = target.space_id.to_string();
-    let file = target.file_id.to_string();
-    let source = state
-        .run_read(
-            caller,
-            WriteOperation::RestoreFile,
-            CallTarget::Space(&space),
-            async |handle| {
-                let parent = authorized_file(
-                    handle,
-                    caller,
-                    FileAt {
-                        space: &space,
-                        file: &file,
-                    },
-                )
-                .await?;
-                if (parent.tenant_id, parent.space_id, parent.id)
-                    != (target.tenant_id, target.space_id, target.file_id)
-                {
-                    return Err(AgentFileError::NotFound);
-                }
-                let source = restore_source(handle.transaction(), &parent, number).await?;
-                let size = source_size(&source)?;
-                let limit = state.settings().core.files.largest_file;
-                if size > limit {
-                    return Err(AgentFileError::FileTooLarge {
-                        name: file_display_name(&parent),
-                        size,
-                        limit,
-                    });
-                }
-                Ok(source)
-            },
-        )
-        .await?;
+    let source = read_restore_source(state, caller, target, number).await?;
     let tenant = Scope {
         kind: ScopeKind::Tenant,
         id: target.tenant_id,
@@ -265,6 +230,50 @@ pub async fn repeat_file_restore(
                     (encode_task_id(task.random_id), task.title),
                 )
                 .await
+            },
+        )
+        .await
+}
+
+async fn read_restore_source(
+    state: &LibraryState,
+    caller: &Caller,
+    target: FileRestoreTarget,
+    number: i64,
+) -> Result<version::Model, AgentFileError> {
+    let space = target.space_id.to_string();
+    let file = target.file_id.to_string();
+    state
+        .run_read(
+            caller,
+            WriteOperation::RestoreFile,
+            CallTarget::Space(&space),
+            async |handle| {
+                let parent = authorized_file(
+                    handle,
+                    caller,
+                    FileAt {
+                        space: &space,
+                        file: &file,
+                    },
+                )
+                .await?;
+                if (parent.tenant_id, parent.space_id, parent.id)
+                    != (target.tenant_id, target.space_id, target.file_id)
+                {
+                    return Err(AgentFileError::NotFound);
+                }
+                let source = restore_source(handle.transaction(), &parent, number).await?;
+                let size = source_size(&source)?;
+                let limit = state.settings().core.files.largest_file;
+                if size > limit {
+                    return Err(AgentFileError::FileTooLarge {
+                        name: file_display_name(&parent),
+                        size,
+                        limit,
+                    });
+                }
+                Ok(source)
             },
         )
         .await

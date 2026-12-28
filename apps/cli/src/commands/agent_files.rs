@@ -741,6 +741,11 @@ fn file_output(body: Value) -> Outcome {
     if let Some(line) = body["restored_from"].as_str() {
         values.push(Field::SingleLine("Restored", line.to_owned()));
     }
+    push_file_text(&body, &mut values);
+    Outcome::new(body, Fields::builder().values(values).build())
+}
+
+fn push_file_text(body: &Value, values: &mut Vec<Field>) {
     if let Some(count) = body["hidden_runs"].as_u64().filter(|count| *count > 0) {
         values.push(Field::SingleLine(
             "Hidden text",
@@ -750,8 +755,7 @@ fn file_output(body: Value) -> Outcome {
     if let Some(cut) = body["text_cut"].as_str() {
         values.push(Field::SingleLine("Text preview", cut.to_owned()));
     }
-    values.push(Field::Multiline("Text", display_field(&body, "text")));
-    Outcome::new(body, Fields::builder().values(values).build())
+    values.push(Field::Multiline("Text", display_field(body, "text")));
 }
 
 fn insert_short_link(body: &Value, values: &mut Vec<Field>) {

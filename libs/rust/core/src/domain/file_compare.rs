@@ -4,6 +4,7 @@ use imara_diff::{Algorithm, Diff, InternedInput, Token};
 use lorebay_storage::StorageError;
 use lorebay_types::character_hidden_runs;
 use serde::Serialize;
+use tokio::task::spawn_blocking;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
@@ -78,7 +79,7 @@ pub async fn compare_file(
         comparison_bytes(streams, &from),
         comparison_bytes(streams, &to)
     ) {
-        Ok((before, after)) => tokio::task::spawn_blocking(move || {
+        Ok((before, after)) => spawn_blocking(move || {
             comparison_text(&before, kind)
                 .zip(comparison_text(&after, kind))
                 .map(|(before, after)| {
