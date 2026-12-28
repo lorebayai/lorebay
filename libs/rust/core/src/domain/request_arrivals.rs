@@ -1052,18 +1052,12 @@ async fn readable_links(
 ) -> Result<HashSet<Uuid>, PersonRequestError> {
     let linked: Vec<_> = rows
         .iter()
-        .filter(|row| {
-            matches!(
-                row.kind.as_str(),
-                "acceptance"
-                    | "cancellation"
-                    | "not_in_plan"
-                    | "plan_result"
-                    | "return"
-                    | "upstream_canceled"
-            )
+        .flat_map(|row| match row.kind.as_str() {
+            "acceptance" | "cancellation" | "not_in_plan" | "plan_result" | "return"
+            | "upstream_canceled" => [row.task_id, row.source_id],
+            "not_me" if row.request_id.is_none() => [row.task_id, None],
+            _ => [None, None],
         })
-        .flat_map(|row| [row.task_id, row.source_id])
         .flatten()
         .filter_map(|id| tasks.get(&id).cloned())
         .collect();

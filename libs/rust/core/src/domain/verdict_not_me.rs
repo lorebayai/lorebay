@@ -212,7 +212,8 @@ fn review_line(plan: &TakeBackPlan, names: &HashMap<String, String>) -> Message 
             task = task_key(plan),
             version = version,
             verdict = Value::Text(remaining.verdict.clone()),
-            who = name_of(names, remaining.decided_by)
+            who = name_of(names, remaining.decided_by),
+            revision = Value::Text(remaining.sequence.to_string())
         ),
         None => message!(
             messages,
@@ -292,14 +293,25 @@ pub(super) async fn apply_plan(
         .as_ref()
         .map_or("unreviewed", |item| item.verdict.as_str());
     let next_review_at = plan.remaining_verdict.as_ref().map(|item| item.created_at);
-    TaskResultRepository::builder()
+    let results = TaskResultRepository::builder()
         .connection(write.transaction())
-        .build()
+        .build();
+    results
         .set_review(plan.result.id, next_review, next_review_at, at)
         .await?;
     plan.result.review_state = next_review.into();
     plan.result.review_changed_at = next_review_at;
     plan.result.updated_at = at;
+    if plan.result.no_reviewer_yet
+        && plan.relay.request_id.is_none()
+        && plan.remaining_verdict.is_none()
+        && plan.request.is_none()
+    {
+        results
+            .set_no_reviewer_yet(plan.task.id, plan.result.version, false, at)
+            .await?;
+        plan.result.no_reviewer_yet = false;
+    }
     let after = match &plan.request {
         Some(change) if change.after != RequestAfter::StayResolved => {
             Some(apply_request_change(write, change, actor, at).await?)

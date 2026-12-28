@@ -211,7 +211,7 @@ request-take-back-leaves = Leaves { $task }'s v{ $version } { $verdict ->
     [accepted] accepted
     [changes_requested] returned
    *[declined] declined
-} by { $who }
+} by { $who } (review revision { $revision })
 request-take-back-removed = { $name } was removed since; takes back v{ $version }'s approval and changes nothing else
 request-take-back-removes = Removes { $name } and reopens { $asker }'s change
 request-take-back-reopens = Reopens { $request } waiting on { $person }

@@ -99,6 +99,76 @@ async fn changed_preview(fixture: &Fixture) {
 }
 
 #[tokio::test]
+async fn not_me_task_refuses_preview_when_remaining_verdict_changes() {
+    with_sqlite(async |fixture, _| replaced_return(fixture).await).await;
+    with_postgres(replaced_return).await;
+}
+
+async fn replaced_return(fixture: &Fixture) {
+    let (state, maker) = setup(fixture).await;
+    let relayer = moss(fixture, &maker).await;
+    let sam = person(fixture, "sam").await.unwrap();
+    member(fixture, "sam", SpaceRole::Owner).await.unwrap();
+    let sam_agent = signed_reviewer(fixture, &sam, &maker).await;
+    let delivered = finish_reviewed(&state, &maker, "Budget review", false).await;
+    let id = delivered.read.task.task_id.expose();
+    let (acceptance, second_return) =
+        return_accept_return(&state, (&sam, &relayer, &sam_agent), id).await;
+    let decision = &acceptance.verdict.id;
+    let offered = preview(&state, &fixture.person, id, decision).await;
+    void_task_verdict(&state, &sam, id, &second_return.verdict.id).await;
+
+    let refusal = take_back(&state, &fixture.person, id, decision, Some(offered))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(refusal, PersonRequestError::PreviewChanged { .. }),
+        "{refusal:?}"
+    );
+    let read = read_task(&state, &fixture.person, SPACE, id, None)
+        .await
+        .unwrap();
+    assert_eq!(read.task.review, Some(TaskReviewState::Accepted));
+    assert!(read.task.verdicts[1].voided_by.is_none());
+}
+
+async fn return_accept_return(
+    state: &LibraryState,
+    (reviewer, accept_agent, return_agent): (&Caller, &Caller, &Caller),
+    id: &str,
+) -> (TaskVerdictOutcome, TaskVerdictOutcome) {
+    let first = relay_return(state, reviewer, id, 0, None).await;
+    let accept = AcceptTaskInput::builder()
+        .version(1)
+        .review_revision(first.review_revision)
+        .quote(Some(ACCEPT_WORDS.to_owned()))
+        .build();
+    let accepted = state
+        .run_write(async |write| accept_task(write, accept_agent, task_target(id), accept).await)
+        .await
+        .unwrap();
+    let send_back = ReturnTaskInput::builder()
+        .version(1)
+        .review_revision(accepted.review_revision)
+        .reason(TaskReason::try_from("Check the revised totals.".to_owned()).unwrap())
+        .quote(Some(RETURN_WORDS.to_owned()))
+        .build();
+    let returned = state
+        .run_write(async |write| return_task(write, return_agent, task_target(id), send_back).await)
+        .await
+        .unwrap();
+    (accepted, returned)
+}
+
+async fn signed_reviewer(fixture: &Fixture, reviewer: &Caller, maker: &Caller) -> Caller {
+    Caller {
+        agent_sign_in_id: maker.agent_sign_in_id.clone(),
+        channel: Some(ActorChannel::Mcp),
+        ..fixture.agent_named(reviewer, "Review agent").await
+    }
+}
+
+#[tokio::test]
 async fn not_me_task_restores_previous_verdict_and_leaves_returned() {
     with_sqlite(async |fixture, _| restores_verdict(fixture).await).await;
     with_postgres(restores_verdict).await;
@@ -310,6 +380,86 @@ async fn claim_next(state: &LibraryState, maker: &Caller, id: &str) {
         .run_write(async |write| claim_task(write, maker, task_target(id)).await)
         .await
         .unwrap();
+}
+
+#[tokio::test]
+async fn not_me_task_notice_survives_new_claimant() {
+    with_sqlite(async |fixture, _| notice_after_claim(fixture).await).await;
+    with_postgres(notice_after_claim).await;
+}
+
+async fn notice_after_claim(fixture: &Fixture) {
+    let (state, maker) = setup(fixture).await;
+    let relayer = moss(fixture, &maker).await;
+    let next = fixture
+        .agent_named(&fixture.person, "Follow-up agent")
+        .await;
+    list_arrivals(&state, &maker, None).await.unwrap();
+    let delivered = finish_reviewed(&state, &maker, "Delivery with follow-up", false).await;
+    let id = delivered.read.task.task_id.expose();
+    let accepted = relay_accept(&state, &relayer, id, Some(ACCEPT_WORDS)).await;
+    relay_return(
+        &state,
+        &relayer,
+        id,
+        accepted.review_revision,
+        Some(RETURN_WORDS),
+    )
+    .await;
+    let before = list_arrivals(&state, &maker, None).await.unwrap();
+    let seen = &before.items.last().unwrap().id;
+    void_task_verdict(&state, &fixture.person, id, &accepted.verdict.id).await;
+    claim_next(&state, &next, id).await;
+    read_task(&state, &maker, SPACE, id, None).await.unwrap();
+
+    let after = list_arrivals(&state, &maker, Some(seen)).await.unwrap();
+    assert!(
+        after
+            .items
+            .iter()
+            .any(|item| item.kind == "not_me" && item.task_id.as_deref() == Some(id)),
+        "{after:?}"
+    );
+}
+
+#[tokio::test]
+async fn not_me_task_restores_delivery_without_obsolete_reviewer_warning() {
+    with_sqlite(async |fixture, _| restores_delivery(fixture).await).await;
+    with_postgres(restores_delivery).await;
+}
+
+async fn restores_delivery(fixture: &Fixture) {
+    let (state, maker) = setup(fixture).await;
+    let delivered = finish_reviewed(
+        &state,
+        &maker,
+        "Delivery before another reviewer joins",
+        true,
+    )
+    .await;
+    let id = delivered.read.task.task_id.expose();
+    assert!(delivered.read.task.review_request.is_none());
+    assert_eq!(
+        delivered.read.task.review_words.as_deref(),
+        Some("No reviewer yet")
+    );
+    let bob = person(fixture, "bob").await.unwrap();
+    member(fixture, "bob", SpaceRole::Owner).await.unwrap();
+    let bob_agent = signed_reviewer(fixture, &bob, &maker).await;
+    let accepted = relay_accept(&state, &bob_agent, id, Some(ACCEPT_WORDS)).await;
+    let receipt = void_task_verdict(&state, &bob, id, &accepted.verdict.id).await;
+
+    assert!(
+        receipt.review_words.starts_with("Delivered to "),
+        "{receipt:?}"
+    );
+    let read = read_task(&state, &bob, SPACE, id, None).await.unwrap();
+    assert_eq!(
+        read.task.review_words.as_deref(),
+        Some(receipt.review_words.as_str())
+    );
+    assert!(read.task.review_reason.is_none());
+    assert!(read.task.review_request.is_none());
 }
 
 #[tokio::test]
