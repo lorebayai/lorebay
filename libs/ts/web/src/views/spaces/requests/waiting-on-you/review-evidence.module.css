@@ -86,9 +86,8 @@
   margin-inline: calc(-1 * var(--space-2xs));
 }
 
-/* `hidden` would make the fold the scroller its sticky actions hold to. */
-.proposal > .panel {
-  overflow: clip;
+.proposal > .panel[data-open]:not([data-starting-style], [data-ending-style]) {
+  overflow: visible;
 }
 
 .proposal > .panel:has(.sheetBody) {

@@ -32,6 +32,8 @@ export function markedRevision(text: string) {
 
 const oneSpace = (text: string) => text.replace(/\s+/gu, " ").trim();
 
+export const foldedDifference = /\(\d+ words unchanged\)/u;
+
 /** The body's marked rows as one comparison, and a change of spacing alone as the server's marks. */
 export function textChange(difference: readonly string[]) {
   const spacing: string[] = [];

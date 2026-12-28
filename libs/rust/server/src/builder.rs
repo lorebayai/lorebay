@@ -620,6 +620,9 @@ impl ServerBuilder {
             &released,
             &self.routes,
             self.openapi.as_ref(),
+            self.parts.get::<ServerWords>().is_some_and(|words| {
+                words.offers(lorebay_core::ServerWordPlace::AccountJoinPrompt, &released)
+            }),
         )));
         self.parts.insert(released);
         let catalogs = catalogs(self.host_catalogs).with_default(&self.config.default_language);
