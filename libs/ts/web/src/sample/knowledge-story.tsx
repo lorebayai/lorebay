@@ -50,6 +50,7 @@ import {
 import { useCommentsStory } from "./comments";
 import { SampleAppFrame, useSampleCopy } from "./frame-search";
 import { sharedFrame } from "./frame";
+import { searchSample } from "./knowledge-search";
 import { samplePersonalContext } from "./personal-context";
 import { personalSettingsLinks } from "./settings";
 import {
@@ -699,6 +700,11 @@ function KnowledgeScenario({
             root={root}
             location={location}
             query={query}
+            search={{
+              state: "ready",
+              page: 1,
+              hits: searchSample(folder, levels, query),
+            }}
             phone={phone}
             spacePageLayout
 

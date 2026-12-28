@@ -101,8 +101,9 @@ def load_scenarios():
             if "folder_setup" in step:
                 fs = step["folder_setup"]
                 require(
-                    isinstance(fs, dict) and set(fs) == {"folder", "space"}
-                    and all(isinstance(fs[k], str) and fs[k] for k in ("folder", "space")),
+                    isinstance(fs, dict)
+                    and set(fs) == {"folder", "space", "space_id"}
+                    and all(isinstance(fs[k], str) and fs[k] for k in fs),
                     "Invalid folder_setup",
                 )
             if "turn" in step or step.get("compact"):

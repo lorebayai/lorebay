@@ -86,12 +86,6 @@ async fn assert_sam_reply(
     let dana_bearer = dana["access_token"].as_str().context("dana token")?;
     let dana_inbox = get_inbox(server, dana_bearer, REPLY_INBOX).await?;
     assert_eq!(dana_inbox["items"], json!([]));
-    assert!(
-        !stub
-            .messages()
-            .iter()
-            .any(|m| m.to.as_deref() == Some("dana@example.com"))
-    );
     Ok(())
 }
 

@@ -574,5 +574,18 @@
     "empty": "No matching goals",
     "saveFailed": "Lorebay couldn’t save the goal. Try again.",
     "taskUnavailable": "This task is unavailable."
+  },
+  "outcomes": {
+    "title": "Returned and failed",
+    "allTasks": "All tasks",
+    "emptyTitle": "Nothing returned or failed",
+    "emptyLine": "Results sent back or declined and failed tasks appear here.",
+    "kindReturned": "Returned",
+    "kindDeclined": "Declined",
+    "kindFailed": "Failed",
+    "noReason": "No reason given",
+    "loadMore": "Load older outcomes",
+    "loadingMore": "Loading older outcomes",
+    "loadFailed": "Couldn’t load older outcomes."
   }
 }

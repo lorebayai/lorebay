@@ -2,8 +2,9 @@ use axum::routing::get;
 use axum::{Json, Router, extract::State};
 use lorebay_core::{
     AgentFileError, AgentSpendItem, DoneLately, DoneLatelyGoals, NamedSpace,
-    RETURNED_FAILED_SURFACE, ReturnedFailed, ReturnedFailedCounts, SpaceIdentity, read_agent_spend,
-    read_done_lately, read_returned_failed,
+    RETURNED_FAILED_SURFACE, ReturnedFailed, ReturnedFailedCounts, SpaceIdentity, TaskOutcome,
+    TaskOutcomeKind, TaskOutcomes, list_task_outcomes, read_agent_spend, read_done_lately,
+    read_returned_failed,
 };
 use lorebay_http::{ApiTime, PageQuery, feature_unsupported};
 use lorebay_messages::{Value, message};
@@ -129,6 +130,10 @@ pub fn figure_routes<S: WebApiState>() -> Router<S> {
         .route(
             "/namespaces/{namespace}/figures/returned-failed",
             get(read_returned::<S>),
+        )
+        .route(
+            "/namespaces/{namespace}/spaces/{space}/tasks/outcomes",
+            get(list_outcomes::<S>),
         )
 }
 
@@ -605,4 +610,161 @@ fn outcome_words(counts: &ReturnedFailedCounts) -> String {
         "{} checks failed, {} results returned, {} results declined, {} tasks failed",
         counts.checks_failed, counts.results_returned, counts.results_declined, counts.tasks_failed,
     )
+}
+
+#[derive(Clone, Debug, Deserialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct OutcomesPath {
+    space: String,
+}
+
+#[derive(Clone, Debug, Deserialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
+pub(crate) struct OutcomesQuery {
+    // `PageQuery` reads these two; naming them lets every other parameter be refused.
+    #[serde(rename = "limit")]
+    _limit: Option<String>,
+    #[serde(rename = "cursor")]
+    _cursor: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct TaskOutcomesResponse {
+    space: TaskOutcomeSpace,
+    items: Vec<TaskOutcomeItem>,
+    #[schema(required = true)]
+    next_cursor: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct TaskOutcomeSpace {
+    id: String,
+    slug: String,
+    name: String,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct TaskOutcomeItem {
+    id: String,
+    kind: &'static str,
+    at: ApiTime,
+    task: TaskOutcomeTask,
+    #[schema(required = true)]
+    result: Option<TaskOutcomeResult>,
+    #[schema(required = true)]
+    agent: Option<FigureRef>,
+    #[schema(required = true)]
+    reason_code: Option<String>,
+    #[schema(required = true)]
+    reason: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct TaskOutcomeTask {
+    id: String,
+    key: String,
+    title: String,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct TaskOutcomeResult {
+    id: String,
+    version: i64,
+}
+
+#[utoipa::path(
+    get,
+    path = "/v1/namespaces/{namespace}/spaces/{space}/tasks/outcomes",
+    operation_id = "list_task_outcomes",
+    params(
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
+        ("space" = String, Path, description = "The space's slug or ID"),
+        PageQuery,
+    ),
+    responses(
+        (status = 200, body = TaskOutcomesResponse),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized", body = ProblemDocument, content_type = "application/problem+json",
+            headers(("WWW-Authenticate" = String, description = "Bearer"))),
+        (status = 403, description = "caller.person_only", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout", body = ProblemDocument, content_type = "application/problem+json"),
+    )
+)]
+pub(crate) async fn list_outcomes<S: WebApiState>(
+    State(state): State<S>,
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiPath(path): ApiPath<OutcomesPath>,
+    page: PageQuery,
+    ApiQuery(_query): ApiQuery<OutcomesQuery>,
+) -> Result<Json<TaskOutcomesResponse>, ApiProblem> {
+    let library = state.library();
+    if !library
+        .settings()
+        .released
+        .contains(RETURNED_FAILED_SURFACE)
+    {
+        return Err(feature_unsupported(RETURNED_FAILED_SURFACE.0).into());
+    }
+    let named = NamedSpace {
+        slug_or_id: Some(&path.space),
+        id: None,
+    };
+    let outcomes = list_task_outcomes(library, &caller, named, page_options(&page)).await?;
+    Ok(Json(task_outcomes(outcomes)?))
+}
+
+fn task_outcomes(outcomes: TaskOutcomes) -> Result<TaskOutcomesResponse, ApiProblem> {
+    let items = outcomes
+        .page
+        .items
+        .into_iter()
+        .map(task_outcome_item)
+        .collect::<Result<_, ApiProblem>>()?;
+    Ok(TaskOutcomesResponse {
+        space: TaskOutcomeSpace {
+            id: outcomes.space.id,
+            slug: outcomes.space.slug,
+            name: outcomes.space.name,
+        },
+        items,
+        next_cursor: outcomes.page.next_cursor,
+    })
+}
+
+fn task_outcome_item(item: TaskOutcome) -> Result<TaskOutcomeItem, ApiProblem> {
+    let kind = match item.kind {
+        TaskOutcomeKind::Declined => "declined",
+        TaskOutcomeKind::Failed => "failed",
+        TaskOutcomeKind::Returned => "returned",
+    };
+    Ok(TaskOutcomeItem {
+        id: item.id.to_string(),
+        kind,
+        at: api_time(item.at)?,
+        task: TaskOutcomeTask {
+            id: item.task_id,
+            key: item.task_key,
+            title: item.title,
+        },
+        result: item.result.map(|(id, version)| TaskOutcomeResult {
+            id: id.to_string(),
+            version,
+        }),
+        agent: item.agent.map(|(id, name)| FigureRef {
+            id: id.to_string(),
+            name,
+        }),
+        reason_code: item.reason_code,
+        reason: item.reason,
+    })
 }

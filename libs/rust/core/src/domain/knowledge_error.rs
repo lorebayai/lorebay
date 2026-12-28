@@ -43,6 +43,8 @@ pub enum KnowledgeError {
     #[error("{}", self.message().english())]
     RulesLimitReached { needed: u64, left: u64 },
     #[error("{}", self.message().english())]
+    Unsupported,
+    #[error("{}", self.message().english())]
     VersionChanged { current_version: i64 },
 }
 
@@ -85,6 +87,9 @@ impl KnowledgeError {
                 needed = count(*needed),
                 left = count(*left),
             ),
+            Self::Unsupported => {
+                message!(messages, "core-server-feature-unsupported-knowledge-search")
+            }
             Self::VersionChanged { current_version } => message!(
                 messages,
                 "knowledge-version-changed",
@@ -111,6 +116,7 @@ impl KnowledgeError {
             Self::NotFound => "knowledge.not_found",
             Self::OwnVersionMark => "access.role_not_allowed",
             Self::RulesLimitReached { .. } => "knowledge.rules_limit_reached",
+            Self::Unsupported => "server.feature_unsupported",
             Self::VersionChanged { .. } => "knowledge.version_changed",
         }
     }
