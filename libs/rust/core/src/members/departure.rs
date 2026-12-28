@@ -1,9 +1,10 @@
 use crate::domain::request_routing::{PlannedRoster, apply_planned_roster};
 use crate::domain::{goal_successor, pass_ineligible_goals};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use chrono::{DateTime, Utc};
 use sea_orm::{DatabaseTransaction, Set, prelude::DateTimeWithTimeZone};
+use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use crate::domain::agent_approval_departure::{plan_host_join_withdrawals, withdraw_host_joins};
@@ -14,9 +15,10 @@ use crate::domain::request_routing::{
 use crate::domain::space_state::open_spaces;
 use crate::domain::stored::require_stored_id;
 use crate::domain::{
-    SponsoredDeparturePreview, live_database_now, preview_org_sponsored_agent_departures,
+    SponsoredDeparturePreview, live_database_now, load_findable_ids,
+    preview_org_sponsored_agent_departures,
 };
-use crate::entity::{member, space_person, space_person_request};
+use crate::entity::{member, space, space_person, space_person_request};
 use crate::operation::object_refs;
 use crate::repository::{
     DepartureSpaces, GoalRepository, MemberRepository, OutsideAsker, PersonRepository,
@@ -24,8 +26,9 @@ use crate::repository::{
 };
 use crate::{
     AgentRemovalPreview, Caller, LibraryState, MEMBER_LEFT, MEMBER_REMOVED, PreviewPerson,
-    SpaceAccessError, SpaceEntry, SpaceRole, Write, WriteOperation, end_org_sponsored_agent_work,
-    lock_tenant_for_person_change, pending_outside_requests, withdraw_outside_requests,
+    SpaceAccessError, SpaceEntry, SpaceRole, SpaceVisibility, Write, WriteOperation,
+    end_org_sponsored_agent_work, lock_tenant_for_person_change, pending_outside_requests,
+    withdraw_outside_requests,
 };
 
 use super::PersonMemberRoles;
@@ -286,6 +289,25 @@ pub struct PersonDeparturePreview {
     pub withdrawn_requests: Vec<SpaceWithdrawnRequestsPreview>,
     pub passing_requests: Vec<SpacePassingRequestsPreview>,
     pub private_requests: Option<PrivateRequestsPreview>,
+    pub space_owners: Vec<SpaceOwnersPreview>,
+    pub private_space_owners: Option<PrivateSpaceOwnersPreview>,
+}
+
+/// Owner promotions in a space the reader can see.
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct SpaceOwnersPreview {
+    pub space_id: String,
+    pub space_name: String,
+    pub owners: Vec<PreviewPerson>,
+}
+
+/// Counts ownership changes in spaces the reader cannot see.
+#[derive(Clone, Debug, Default, Eq, PartialEq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct PrivateSpaceOwnersPreview {
+    pub spaces: u64,
+    pub yours: u64,
 }
 
 #[derive(Debug, Default)]
@@ -319,7 +341,7 @@ pub struct PrivateRequestsPreview {
     pub spaces: u64,
 }
 
-/// Projects org departure in an authorized read snapshot without exposing work from spaces outside the caller's memberships.
+/// Projects org departure in an authorized read snapshot, with ownership limited to findable space names.
 pub async fn preview_person_departure(
     state: &LibraryState,
     transaction: &DatabaseTransaction,
@@ -368,6 +390,8 @@ pub async fn preview_person_departure(
     let withdrawn_requests = render_withdrawals(&mut sponsored, &listed, &visible);
     let (passing_requests, private_requests) =
         render_handoffs(transaction, tenant, handoffs, &visible).await?;
+    let (space_owners, private_space_owners) =
+        preview_space_owners(state, transaction, caller, person).await?;
     sponsored.private_work.spaces = sponsored.private_spaces.len() as u64;
     Ok(PersonDeparturePreview {
         agents: sponsored.agents,
@@ -375,7 +399,106 @@ pub async fn preview_person_departure(
         withdrawn_requests,
         passing_requests,
         private_requests,
+        space_owners,
+        private_space_owners,
     })
+}
+
+async fn preview_space_owners(
+    state: &LibraryState,
+    tx: &DatabaseTransaction,
+    caller: &Caller,
+    person: &str,
+) -> anyhow::Result<(Vec<SpaceOwnersPreview>, Option<PrivateSpaceOwnersPreview>)> {
+    let tenant = &caller.tenant_id;
+    let tenant_id = require_stored_id(tenant)?;
+    let viewer = require_stored_id(caller.person_id())?;
+    let members = MemberRepository::builder().connection(tx).build();
+    let mut memberships = members.memberships(person).await?;
+    memberships.retain(|row| row.tenant_id == tenant_id && row.role == "owner");
+    if memberships.is_empty() {
+        return Ok((Vec::new(), None));
+    }
+    let spaces = SpaceRepository::builder()
+        .connection(tx)
+        .build()
+        .live_by_ids_in_tenant(
+            tenant_id,
+            memberships.iter().map(|row| row.space_id).collect(),
+        )
+        .await?;
+    let ids: BTreeSet<_> = spaces.iter().map(|space| space.id).collect();
+    memberships.retain(|row| ids.contains(&row.space_id));
+    let ids: Vec<_> = ids.into_iter().collect();
+    let roster = members.active_in_spaces(tenant, &ids).await?;
+    let (promotions, people) =
+        planned_owner_promotions(tx, tenant, &memberships, &roster, &[]).await?;
+    let people = people.iter().map(|row| (row.id, row)).collect();
+    let mut owners = BTreeMap::<_, Vec<_>>::new();
+    for (space, id) in promotions {
+        if owner_roles(&people, id)?.authorized() == SpaceRole::Owner {
+            owners.entry(space).or_default().push(people[&id]);
+        }
+    }
+    if owners.is_empty() {
+        return Ok((Vec::new(), None));
+    }
+    let joined = roster
+        .iter()
+        .filter(|row| row.account_id == viewer)
+        .map(|row| row.space_id)
+        .collect();
+    let open = spaces
+        .iter()
+        .filter(|space| {
+            space.state == "active"
+                && space.visibility.as_deref() == Some(SpaceVisibility::Open.as_str())
+        })
+        .map(|space| space.id)
+        .collect();
+    let visible = load_findable_ids(
+        tx,
+        tenant,
+        (viewer, &joined),
+        open,
+        state.sees_open_spaces(tx, caller).await?,
+    )
+    .await?;
+    Ok(render_space_owners(spaces, &visible, owners, viewer))
+}
+
+fn render_space_owners(
+    mut spaces: Vec<space::Model>,
+    visible: &HashSet<Uuid>,
+    mut owners: BTreeMap<Uuid, Vec<&space_person::Model>>,
+    viewer: Uuid,
+) -> (Vec<SpaceOwnersPreview>, Option<PrivateSpaceOwnersPreview>) {
+    spaces.sort_by(|a, b| a.name.cmp(&b.name).then(a.id.cmp(&b.id)));
+    let mut named = Vec::new();
+    let mut private = PrivateSpaceOwnersPreview::default();
+    for space in spaces {
+        let Some(successors) = owners.remove(&space.id) else {
+            continue;
+        };
+        if visible.contains(&space.id) {
+            named.push(SpaceOwnersPreview {
+                space_id: space.id.to_string(),
+                space_name: space.name,
+                owners: successors
+                    .into_iter()
+                    .map(|person| PreviewPerson {
+                        id: person.id.to_string(),
+                        username: person.username.clone(),
+                        name: person.name.clone(),
+                    })
+                    .collect(),
+            });
+        } else {
+            private.spaces += 1;
+            private.yours += u64::from(successors.iter().any(|person| person.id == viewer));
+        }
+    }
+    (named, (private.spaces > 0).then_some(private))
 }
 
 async fn departure_space_names(

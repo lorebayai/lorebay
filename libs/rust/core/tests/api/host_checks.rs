@@ -229,6 +229,7 @@ async fn host_checks_omit_stored_offers_in_deleted_tenant() {
         let offer = SetupLinkSpaceOffer::builder()
             .space_id(space)
             .role(SpaceRole::Viewer)
+            .given_at(None)
             .build();
         delete_fixture_tenant(f).await?;
 

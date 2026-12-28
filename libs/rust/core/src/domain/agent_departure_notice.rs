@@ -15,6 +15,8 @@ use crate::{
     AgentDepartureInput, Caller, CallerError, LibraryState, Refusal, RefusalKind, SpaceAccessError,
 };
 
+pub(super) const UNNAMED_SPACE: &str = "the space";
+
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct ConsumedDeparture {
@@ -75,20 +77,29 @@ pub async fn read_departure_notice_in(
         .by_id(&caller.tenant_id)
         .await?
         .is_none()
-        || agent_memberships(transaction, caller)
-            .await?
-            .iter()
-            .any(|row| row.state == "active")
     {
         return Ok(None);
     }
+    let memberships = agent_memberships(transaction, caller).await?;
+    if memberships.iter().any(|row| row.state == "active") {
+        return Ok(None);
+    }
+    let space = if memberships.iter().any(|member| {
+        member.space_id == row.space_id
+            && member.updated_at == row.occurred_at
+            && removed_during_return(member)
+    }) {
+        UNNAMED_SPACE
+    } else {
+        &row.space_name
+    };
     Ok(Some(ConsumedDeparture {
         code: if row.cause == "agent_removed" {
             "agent.disconnected"
         } else {
             "space.sponsor_removed"
         },
-        sentence: departure_sentence(&row),
+        sentence: departure_sentence(&row, space),
         space_id: row.space_id.to_string(),
     }))
 }
@@ -185,14 +196,19 @@ fn departure_notices(
             let sponsor = names
                 .get(&member.account_id)
                 .ok_or_else(|| anyhow::anyhow!("Missing departure sponsor"))?;
-            let space = spaces
-                .get(&member.space_id)
-                .ok_or_else(|| anyhow::anyhow!("Missing departure space"))?;
+            let space = if member.state == "pending" && member.admitted_at.is_some() {
+                UNNAMED_SPACE
+            } else {
+                spaces
+                    .get(&member.space_id)
+                    .ok_or_else(|| anyhow::anyhow!("Missing departure space"))?
+                    .as_str()
+            };
             Ok(agent_departure_notice::ActiveModel {
                 agent_id: Set(agent),
                 tenant_id: Set(tenant),
                 space_id: Set(member.space_id),
-                space_name: Set((*space).clone()),
+                space_name: Set(space.to_owned()),
                 agent_name: Set(member.agent_name.clone().unwrap_or_default()),
                 sponsor_name: Set(sponsor.clone()),
                 cause: Set(input.cause.clone()),
@@ -203,10 +219,34 @@ fn departure_notices(
         .collect()
 }
 
-pub(crate) fn removed_member_error(
+pub(super) async fn departure_space_name(
+    transaction: &DatabaseTransaction,
+    member: &member::Model,
+) -> Result<Option<String>, DbErr> {
+    let Some(agent) = member.agent_id else {
+        return Ok(None);
+    };
+    if removed_during_return(member) {
+        return Ok(None);
+    }
+    let notices = AgentDepartureNoticeRepository::builder()
+        .connection(transaction)
+        .build();
+    let notice = notices.by_agent(agent, member.tenant_id).await?;
+    let departed_at = member.removed_at.unwrap_or(member.updated_at);
+    Ok(notice
+        .filter(|row| row.space_id == member.space_id && row.occurred_at == departed_at)
+        .map(|row| row.space_name))
+}
+
+fn removed_during_return(member: &member::Model) -> bool {
+    member.state == "removed" && member.admitted_at.is_some() && member.removed_at.is_none()
+}
+
+pub(super) fn removed_member_error(
     member: &member::Model,
     agent: String,
-    space: String,
+    space: Option<String>,
     sponsor: String,
 ) -> SpaceAccessError {
     if matches!(
@@ -218,13 +258,14 @@ pub(crate) fn removed_member_error(
         } else {
             "was removed from"
         };
+        let space = space.as_deref().unwrap_or(UNNAMED_SPACE);
         SpaceAccessError::SponsorRemoved(format!(
             "{sponsor} {action} {space}. {agent} can't work there now; an owner or admin of {space} can add {sponsor} back."
         ))
     } else {
         SpaceAccessError::AgentDisconnected {
             agent,
-            space,
+            space: space.unwrap_or_default(),
             removed_by: member
                 .removed_actor_name
                 .clone()
@@ -233,8 +274,8 @@ pub(crate) fn removed_member_error(
     }
 }
 
-fn departure_sentence(row: &agent_departure_notice::Model) -> String {
-    let (agent, sponsor, space) = (&row.agent_name, &row.sponsor_name, &row.space_name);
+fn departure_sentence(row: &agent_departure_notice::Model, space: &str) -> String {
+    let (agent, sponsor) = (&row.agent_name, &row.sponsor_name);
     match row.cause.as_str() {
         "sponsor_left" => format!(
             "{sponsor} left {space}. {agent} can't work there now; an owner or admin of {space} can add {sponsor} back."
@@ -244,7 +285,7 @@ fn departure_sentence(row: &agent_departure_notice::Model) -> String {
         ),
         "agent_removed" if row.actor_name.is_some() => SpaceAccessError::AgentDisconnected {
             agent: agent.clone(),
-            space: space.clone(),
+            space: space.to_owned(),
             removed_by: row.actor_name.clone(),
         }
         .message()
