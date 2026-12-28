@@ -409,7 +409,7 @@ async fn non_web_join_approve(
         write.finish_without_record();
         return Ok(ApproveRequestOutcome::Waiting(StepUpWait {
             waiting_on,
-            request_id: parent.id.to_string(),
+            request_id: Some(parent.id.to_string()),
             short_link: request_short_link(write.state().settings(), &parent.link_token),
             detail: message!(messages, "core-caller-browser-only-join-ok"),
             destination: None,

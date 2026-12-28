@@ -8,7 +8,8 @@ pub struct Model {
     #[sea_orm(primary_key, auto_increment = false)]
     pub id: Uuid,
     pub tenant_id: Uuid,
-    pub request_id: Uuid,
+    pub request_id: Option<Uuid>,
+    pub goal_id: Option<Uuid>,
     pub session_id: Uuid,
     #[sea_orm(column_type = "Text")]
     pub decision: String,
@@ -23,6 +24,14 @@ pub struct Model {
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
 pub enum Relation {
+    #[sea_orm(
+        belongs_to = "super::space_goal::Entity",
+        from = "(Column::TenantId, Column::GoalId)",
+        to = "(super::space_goal::Column::TenantId, super::space_goal::Column::Id)",
+        on_update = "NoAction",
+        on_delete = "NoAction"
+    )]
+    SpaceGoal,
     #[sea_orm(
         belongs_to = "super::space_knowledge_proposal::Entity",
         from = "(Column::TenantId, Column::ProposalId)",
@@ -47,6 +56,12 @@ pub enum Relation {
         on_delete = "NoAction"
     )]
     SpaceTenant,
+}
+
+impl Related<super::space_goal::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceGoal.def()
+    }
 }
 
 impl Related<super::space_knowledge_proposal::Entity> for Entity {

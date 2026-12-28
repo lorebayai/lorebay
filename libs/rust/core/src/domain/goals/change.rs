@@ -773,13 +773,15 @@ pub(super) async fn save_version(
         .lock_open_under_goal(row.id)
         .await?;
     super::change_proposal::lock_requests(write, row.id, None).await?;
-    sync_confirmation(write, (caller, space), (&row, &draft)).await?;
-    let mut facts = row.clone();
+    let synced = sync_confirmation(write, (caller, space), (&row, &draft)).await?;
+    let (mut facts, mut active) = synced.columns.map_or_else(
+        || (row.clone(), row.clone().into_active_model()),
+        |columns| columns.apply(&row),
+    );
     facts.terms_version = draft.terms.version;
     let loaded = health::load_facts(write, from_ref(&facts)).await?;
     let at = (now, write.task_settings().stalled_after);
     let derived = loaded.derive(&facts, latest.as_ref(), at)?;
-    let mut active = row.clone().into_active_model();
     active.title = Set(draft.terms.title);
     active.terms_version = Set(draft.terms.version);
     active.next_check_number = Set(draft.next_number);
@@ -816,13 +818,8 @@ pub(super) async fn save_version(
             .into(),
         ),
     );
-    render(
-        (write.transaction(), write.state(), caller),
-        updated,
-        space,
-        None,
-    )
-    .await
+    let at = (write.transaction(), write.state(), caller);
+    render(at, updated, space, None).await
 }
 
 /// Brings the confirmation request up to date with a new terms version.
@@ -830,7 +827,7 @@ async fn sync_confirmation(
     write: &mut Write<'_>,
     actor: (&Caller, &AuthorizedSpace),
     (row, draft): (&space_goal::Model, &Draft),
-) -> Result<bool, GoalError> {
+) -> Result<confirmation::Synced, GoalError> {
     let before = GoalTermCheckRepository::builder()
         .connection(write.transaction())
         .build()

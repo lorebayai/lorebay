@@ -1846,6 +1846,33 @@ async fn goal_context_and_binding_from_the_terminal() {
     );
 }
 
+#[tokio::test]
+async fn goal_decisions_without_requests_print_the_link_and_exit_five() {
+    let server = Server::signed_in_with(json!({"release":{"achievement_requests":false}})).await;
+    let space = create(&server, "Team").await;
+    assert_success(&set(&server, &space, &["--check", "Ready"]).await);
+    let pass = [
+        "C-1",
+        "--pass",
+        "--evidence",
+        "https://ci.example.com/runs/1",
+        "--wording-version",
+        "1",
+    ];
+    assert_success(&goal_command(&server, &space, "check", &pass).await);
+    for (verb, flags) in [
+        ("confirm", vec!["--yes"]),
+        ("not-yet", vec!["--reason", "Review pending"]),
+    ] {
+        let output = goal_command(&server, &space, verb, &flags).await;
+        assert_eq!(output.status.code(), Some(5), "{output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stdout).contains("/g/"),
+            "{output:?}"
+        );
+    }
+}
+
 #[expect(
     clippy::unwrap_used,
     reason = "scenario command must complete successfully"

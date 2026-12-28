@@ -175,9 +175,9 @@ async fn reworded_check_needs_a_step_up() {
         assert_eq!(approve(&state, &relay, &key, 1, Some("Approved")).await.unwrap_err().problem().unwrap().code.code, "request.relay_not_allowed");
         let browser = Caller { channel: Some(ActorChannel::Web), person_sign_in_id: Some(Uuid::now_v7().to_string()), ..f.person.clone() };
         let id = proposed.waiting[0].request.id;
-        let stale = state.run_write(async |w| create_step_up(w, &browser, CreateStepUpInput { request_id:id, target: StepUpTarget::GoalChange { version:2 } }).await).await.unwrap_err();
+        let stale = state.run_write(async |w| create_step_up(w, &browser, CreateStepUpInput::builder().request_id(id).goal_id(None).target(StepUpTarget::GoalChange { version:2 }).build()).await).await.unwrap_err();
         assert_eq!(stale.problem().unwrap().code.code, "goal.version_changed");
-        state.run_write(async |w| create_step_up(w, &browser, CreateStepUpInput { request_id:id, target: StepUpTarget::GoalChange { version:1 } }).await).await.unwrap();
+        state.run_write(async |w| create_step_up(w, &browser, CreateStepUpInput::builder().request_id(id).goal_id(None).target(StepUpTarget::GoalChange { version:1 }).build()).await).await.unwrap();
         let approval = GoalApproval { from_step_up_page:true, request:Some(key), version:1, quote:None };
         let saved = state.run_write(async |w| approve_goal(w, &browser, at("G-1"), approval).await).await.unwrap();
         assert!(matches!(saved, ConfirmGoalOutcome::Done(_)));

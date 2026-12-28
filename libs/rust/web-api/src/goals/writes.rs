@@ -3,10 +3,10 @@ use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use lorebay_core::{
-    CallTarget, Caller, ConfirmGoalOutcome, Goal, GoalApproval, GoalChanges, GoalCheckChange,
-    GoalCheckKind, GoalConfirm, GoalDecline, GoalDrop, GoalError, GoalGateChanges, GoalGateEdit,
-    GoalNotYetAnswer, PursuedGoal, PursuitTarget, StepUpWait, TargetKind, Write, WriteCall,
-    WriteOperation, Written, write_once,
+    ACHIEVEMENT_REQUESTS_SURFACE, CallTarget, Caller, CallerError, ConfirmGoalOutcome, Goal,
+    GoalApproval, GoalChanges, GoalCheckChange, GoalCheckKind, GoalConfirm, GoalDecline, GoalDrop,
+    GoalError, GoalGateChanges, GoalGateEdit, GoalNotYetAnswer, PursuedGoal, PursuitTarget,
+    StepUpWait, TargetKind, Write, WriteCall, WriteOperation, Written, write_once,
 };
 use lorebay_http::{IdempotencyKey, RecordedOutcome, WriteResult, present};
 use lorebay_problem::ProblemDocument;
@@ -512,7 +512,7 @@ pub(crate) async fn release<S: WebApiState>(
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json", headers(("WWW-Authenticate" = String, description = "Bearer"))),
         (status = 402, description = "A refusal's own code for a limit", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 403, description = "access.role_not_allowed; request.relay_not_allowed; a refusal's own code for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "caller.person_only; access.role_not_allowed; request.relay_not_allowed; a refusal's own code for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 409, description = "goal.state_invalid; goal.not_ready; goal.check_changed; request.already_decided; request.already_stale; request.already_withdrawn; space.held; space.archived", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
@@ -544,10 +544,11 @@ pub(crate) async fn confirm<S: WebApiState>(
     params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("space" = String, Path, description = "Space slug or ID"), ("goal" = String, Path, description = "Goal key or ID"), ("Idempotency-Key" = Option<String>, Header, description = "A unique key for safe retries")),
     responses(
         (status = 200, body = WriteResult<GoalDecisionResponse>),
+        (status = 202, body = WaitingApprovalResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json", headers(("WWW-Authenticate" = String, description = "Bearer"))),
         (status = 402, description = "A refusal's own code for a limit", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 403, description = "access.role_not_allowed; request.relay_not_allowed; a refusal's own code for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "caller.person_only; access.role_not_allowed; request.relay_not_allowed; a refusal's own code for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 409, description = "goal.state_invalid; goal.not_ready; request.already_decided; request.already_stale; request.already_withdrawn; space.held; space.archived", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
@@ -603,6 +604,24 @@ pub(super) async fn goal_write_target<S: WebApiState>(
     ))
 }
 
+fn require_decision_caller<S: WebApiState>(
+    state: &S,
+    caller: &Caller,
+    action: &GoalAction,
+) -> Result<(), CallerError> {
+    if matches!(action, GoalAction::Confirm(_) | GoalAction::NotYet(_))
+        && caller.is_agent()
+        && !state
+            .library()
+            .settings()
+            .released
+            .contains(ACHIEVEMENT_REQUESTS_SURFACE)
+    {
+        return Err(CallerError::PersonRequired);
+    }
+    Ok(())
+}
+
 async fn write_goal<S: WebApiState>(
     state: &S,
     caller: Caller,
@@ -610,6 +629,7 @@ async fn write_goal<S: WebApiState>(
     key: Option<IdempotencyKey>,
     action: GoalAction,
 ) -> Result<Response, ApiProblem> {
+    require_decision_caller(state, &caller, &action)?;
     let (space, goal, ids) = goal_write_target(state, &caller, &path, key).await?;
     let (method, route) = action.route();
     let body = action.body()?;
@@ -632,8 +652,7 @@ async fn write_goal<S: WebApiState>(
     let apply = async |write: &mut Write<'_>| {
         apply_goal_action(write, &caller, (&space, &goal), action).await
     };
-    let written = write_once(state.library(), call, apply.clone()).await;
-    let written = match written {
+    let written = match write_once(state.library(), call, apply.clone()).await {
         Err(GoalWriteExit::Waiting(wait)) => {
             record_cli_opener(state, &caller, &wait).await?;
             return applied_response(state, &caller, operation, Applied::Waiting(wait)).await;
@@ -747,11 +766,14 @@ async fn record_cli_opener<S: WebApiState>(
     caller: &Caller,
     wait: &StepUpWait,
 ) -> Result<(), ApiProblem> {
-    if caller.channel == Some(lorebay_core::ActorChannel::Cli) && wait.destination.is_some() {
+    if caller.channel == Some(lorebay_core::ActorChannel::Cli)
+        && wait.destination.is_some()
+        && let Some(request_id) = &wait.request_id
+    {
         lorebay_core::record_step_up_opener(
             state.library(),
             caller,
-            Uuid::parse_str(&wait.request_id).map_err(anyhow::Error::from)?,
+            Uuid::parse_str(request_id).map_err(anyhow::Error::from)?,
             None,
         )
         .await?;
@@ -836,7 +858,12 @@ async fn apply_action(
             );
         }
         GoalAction::NotYet(input) => {
-            lorebay_core::not_yet_goal(write, caller, pursuit, input).await
+            return Ok(
+                match lorebay_core::not_yet_goal(write, caller, pursuit, input).await? {
+                    ConfirmGoalOutcome::Done(goal) => Applied::Done(goal),
+                    ConfirmGoalOutcome::Waiting(wait) => Applied::Waiting(wait),
+                },
+            );
         }
         GoalAction::Change(input) => {
             lorebay_core::change_goal(write, caller, space, goal, input).await

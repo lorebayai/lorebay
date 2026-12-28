@@ -735,7 +735,8 @@ async fn change_step_up(
                 write.transaction(),
                 caller,
                 crate::domain::step_ups::StepUpFor {
-                    request: request.id,
+                    request: Some(request.id),
+                    goal: None,
                     target: crate::StepUpTarget::GoalChange {
                         version: input.version,
                     },

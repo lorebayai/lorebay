@@ -26,12 +26,20 @@ use crate::problem::{
     read_json, require_non_empty,
 };
 
+type StepUpReferences = (Option<String>, Option<String>, Option<String>);
+
 #[derive(Clone, Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 struct CreateStepUpRequest {
     #[serde(default, deserialize_with = "present")]
-    #[schema(value_type = String)]
+    #[schema(value_type = Option<String>, nullable = false)]
     request: Option<Value>,
+    #[serde(default, deserialize_with = "present")]
+    #[schema(value_type = Option<String>, nullable = false)]
+    goal: Option<Value>,
+    #[serde(default, deserialize_with = "present")]
+    #[schema(value_type = Option<String>, nullable = false)]
+    space: Option<Value>,
     #[serde(default, deserialize_with = "present")]
     #[schema(value_type = String)]
     decision: Option<Value>,
@@ -55,7 +63,10 @@ struct StepUpResponse {
     outcome: WriteOutcome,
     id: String,
     decision: String,
-    request: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    request: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    goal: Option<String>,
     expires_at: ApiTime,
 }
 
@@ -89,7 +100,7 @@ struct StepUpResponse {
     extensions(("x-internal" = json!(true))),
 )]
 /// Records a step-up for approving a Rule change or confirming a goal achieved.
-/// Send `approve` with `proposal` and `hash`, or `confirm` without either field.
+/// Send `approve` with `request`, `proposal` and `hash`, or `confirm` with `request` or `goal` and `space`.
 ///
 /// Accounts without a password must send an `Idempotency-Key` on the first call, or receive
 /// `422 validation.failed` before any challenge. On `403 session.fresh_sign_in_required`, a Host
@@ -118,6 +129,7 @@ pub(crate) async fn create(
         .id(step_up.id)
         .decision(step_up.decision)
         .request(step_up.request)
+        .goal(step_up.goal)
         .expires_at(step_up.expires_at)
         .build();
     Ok((StatusCode::CREATED, no_store_headers(), Json(response)).into_response())
@@ -129,7 +141,7 @@ fn parse_input(
     key: Option<IdempotencyKey>,
     body: &CreateStepUpRequest,
 ) -> Result<StepUpInput, AuthProblem> {
-    let request = required_text_field("request", body.request.as_ref())?;
+    let (request, goal, space) = parse_references(body)?;
     let decision = required_text_field("decision", body.decision.as_ref())?;
     let version = body
         .version
@@ -144,7 +156,7 @@ fn parse_input(
             })
         })
         .transpose()?;
-    let (proposal, hash) = proposal_fields(&decision, body, version)?;
+    let (proposal, hash) = proposal_fields(&decision, request.is_some(), body, version)?;
     let password = match body.password.as_ref().map(Secret::expose) {
         None | Some(Value::Null) => None,
         Some(Value::String(value)) => {
@@ -157,6 +169,8 @@ fn parse_input(
         .address(address)
         .tenant_id(tenant_id)
         .request(request)
+        .goal(goal)
+        .space(space)
         .decision(decision)
         .proposal(proposal)
         .hash(hash)
@@ -168,11 +182,12 @@ fn parse_input(
 
 fn proposal_fields(
     decision: &str,
+    has_request: bool,
     body: &CreateStepUpRequest,
     version: Option<i64>,
 ) -> Result<(Option<String>, Option<String>), AuthProblem> {
     Ok(match decision {
-        "approve" if version.is_some() => {
+        "approve" if has_request && version.is_some() => {
             if body.proposal.is_some() || body.hash.is_some() {
                 return Err(field_problem(
                     "version",
@@ -183,7 +198,7 @@ fn proposal_fields(
             }
             (None, None)
         }
-        "approve" => (
+        "approve" if has_request => (
             Some(required_text_field("proposal", body.proposal.as_ref())?),
             Some(required_text_field("hash", body.hash.as_ref())?),
         ),
@@ -217,6 +232,31 @@ fn proposal_fields(
             .into());
         }
     })
+}
+
+fn parse_references(body: &CreateStepUpRequest) -> Result<StepUpReferences, AuthProblem> {
+    let (request, goal, space) = match (&body.request, &body.goal, &body.space) {
+        (Some(request), None, None) => (
+            Some(required_text_field("request", Some(request))?),
+            None,
+            None,
+        ),
+        (None, Some(goal), space) => (
+            None,
+            Some(required_text_field("goal", Some(goal))?),
+            Some(required_text_field("space", space.as_ref())?),
+        ),
+        (None, None, _) => (Some(required_text_field("request", None)?), None, None),
+        _ => {
+            return Err(field_problem(
+                "request",
+                "invalid",
+                message!(messages, "auth-validation-failed-step-up-target"),
+            )
+            .into());
+        }
+    };
+    Ok((request, goal, space))
 }
 
 fn required_text_field(field: &str, value: Option<&Value>) -> Result<String, AuthProblem> {
