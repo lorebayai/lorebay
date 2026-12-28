@@ -6,8 +6,7 @@ use bollard::container::LogOutput;
 use bollard::errors::Error as DockerError;
 use bollard::models::{ContainerCreateBody, HostConfig};
 use bollard::query_parameters::{
-    AttachContainerOptionsBuilder, CreateContainerOptionsBuilder, LogsOptionsBuilder,
-    RemoveContainerOptionsBuilder,
+    AttachContainerOptionsBuilder, CreateContainerOptionsBuilder, RemoveContainerOptionsBuilder,
 };
 use bollard::{API_DEFAULT_VERSION, Docker};
 use bytes::BytesMut;
@@ -49,12 +48,6 @@ pub struct Target {
     pub kind: PreviewKind,
     pub file_kind: FileKind,
     pub rendition_kind: RenditionKind,
-}
-
-/// A fixture script left running in the renderer image until `remove`.
-pub struct RunningFixture {
-    docker: Docker,
-    id: String,
 }
 
 impl TestSidecar {
@@ -116,42 +109,6 @@ impl TestSidecar {
     pub async fn stop(self) -> Result<()> {
         self.stopped.send_replace(true);
         self.server.await?
-    }
-}
-
-impl RunningFixture {
-    pub async fn start(network: &str, script: &str) -> Result<Self> {
-        let docker = docker_engine()?;
-        let id = create_fixture(&docker, network, script).await?;
-        let fixture = Self { docker, id };
-        if let Err(error) = fixture.docker.start_container(&fixture.id, None).await {
-            fixture.remove().await?;
-            return Err(error.into());
-        }
-        Ok(fixture)
-    }
-
-    /// The fixture's IP address on `network`.
-    pub async fn address(&self, network: &str) -> Result<String> {
-        self.docker
-            .inspect_container(&self.id, None)
-            .await?
-            .network_settings
-            .and_then(|settings| settings.networks)
-            .and_then(|mut networks| networks.remove(network))
-            .and_then(|endpoint| endpoint.ip_address)
-            .filter(|address| !address.is_empty())
-            .with_context(|| format!("the fixture has an address on {network}"))
-    }
-
-    /// What the script has written so far: its stdout, then its stderr.
-    pub async fn output(&self) -> Result<(Vec<u8>, Vec<u8>)> {
-        let options = LogsOptionsBuilder::new().stdout(true).stderr(true).build();
-        split_output(self.docker.logs(&self.id, Some(options))).await
-    }
-
-    pub async fn remove(self) -> Result<()> {
-        remove_fixture(&self.docker, &self.id).await
     }
 }
 

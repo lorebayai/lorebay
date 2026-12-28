@@ -1,11 +1,13 @@
-use std::process::Output;
+use std::process::{Output, Stdio};
 
-use reqwest::{Method, StatusCode};
+use reqwest::Method;
 use serde_json::{Value, json};
+use tokio::process::Command;
+use tokio::time::timeout;
 
 use super::{
-    PostgresDatabase, Server, assert_success, body, create, human_time, mcp_path_for, output_args,
-    space_path, token_tenant_id,
+    PostgresDatabase, Server, WAIT, assert_success, body, create, human_time, output_args,
+    space_path,
 };
 
 pub const AGENT_FILE_BYTES: &str = "Scenario file\n";
@@ -120,6 +122,32 @@ pub async fn task_pages(server: &Server, command: &[&str], mode: &str) -> (Outpu
     (first, last)
 }
 
+pub async fn run_list_hint(server: &Server, hint: &str) -> Output {
+    let arguments = hint
+        .trim_end()
+        .strip_prefix("Next page: ")
+        .unwrap_or(hint.trim_end())
+        .strip_prefix("lorebay ")
+        .unwrap();
+    timeout(
+        WAIT,
+        Command::new("/bin/sh")
+            .arg("-c")
+            .arg(format!("exec \"$TASK_CLI\" {arguments}"))
+            .env_clear()
+            .env("TASK_CLI", env!("CARGO_BIN_EXE_lorebay"))
+            .env("HOME", server.directory.path().join("home"))
+            .env("LOREBAY_HOME", server.home())
+            .current_dir(server.directory.path())
+            .stdin(Stdio::null())
+            .kill_on_drop(true)
+            .output(),
+    )
+    .await
+    .unwrap()
+    .unwrap()
+}
+
 pub fn assert_task_error(output: &Output, mode: &str, code: &str) {
     let exit = if code == "validation.failed" { 2 } else { 4 };
     assert_eq!(
@@ -182,29 +210,6 @@ pub async fn assert_task_opened(server: &Server, space: &str, expected: &Value, 
     assert!(opened.stderr.is_empty());
     assert_eq!(opened.stdout, human);
     assert_file_opened(server, space, &expected["files"][0]).await;
-}
-
-pub async fn assert_unknown_links(server: &Server, space: &str, mode: &str) {
-    for link in [
-        format!("{}/team/{space}/tasks/T-99", server.url),
-        format!("{}/t/9kd3mx2q", server.url),
-        format!("{}/team/{space}/unknown", server.url),
-    ] {
-        let output = server.run(&output_args(mode, &["open", &link])).await;
-        if mode == "json" {
-            assert_task_error(&output, mode, "not_found.generic");
-        } else {
-            let json = server.run(&["open", &link, "--json"]).await;
-            assert_task_error(&json, "json", "not_found.generic");
-            assert_eq!(output.status.code(), Some(4));
-            assert!(output.stdout.is_empty());
-            let problem: Value = serde_json::from_slice(&json.stderr).unwrap();
-            assert_eq!(
-                String::from_utf8_lossy(&output.stderr),
-                format!("{}\n", problem["detail"].as_str().unwrap())
-            );
-        }
-    }
 }
 
 pub async fn read_task(server: &Server, space: &str, key: &str) -> Value {
@@ -311,27 +316,6 @@ pub async fn task_waiting_for_review(
     read_task(server, space, task["key"].as_str().unwrap()).await
 }
 
-pub async fn change_task(server: &Server, task: &Value, agent: &Value, changes: Value) {
-    call_task_tool(server, task, agent, "change_task", changes).await;
-}
-
-pub async fn task_id_from_show(server: &Server, space: &str, key: &str, mode: &str) -> String {
-    let output = server
-        .run(&output_args(mode, &["task", "show", key, "--space", space]))
-        .await;
-    super::assert_success(&output);
-    assert!(output.stderr.is_empty());
-    if mode == "json" {
-        return super::body(&output)["task_id"].as_str().unwrap().to_owned();
-    }
-    String::from_utf8(output.stdout)
-        .unwrap()
-        .lines()
-        .find_map(|line| line.strip_prefix("Task ID: "))
-        .unwrap()
-        .to_owned()
-}
-
 pub async fn assert_waiting_task_listed(server: &Server, space: &str) {
     let agent = server.agent("Waiting agent").await;
     let task = create_task(server, space, &agent, "Awaiting a person").await;
@@ -409,45 +393,6 @@ async fn assert_file_opened(server: &Server, space: &str, file: &Value) {
             human_time(&record["completed_at"]),
             field("text"),
         )
-    );
-}
-
-async fn call_task_tool(
-    server: &Server,
-    task: &Value,
-    agent: &Value,
-    tool: &str,
-    mut arguments: Value,
-) {
-    arguments["task_id"] = task["task_id"].clone();
-    let tenant_id = token_tenant_id(agent["access_token"].as_str().unwrap());
-    let response = server
-        .client
-        .post(format!("{}{}", server.url, mcp_path_for(&tenant_id)))
-        .bearer_auth(agent["access_token"].as_str().unwrap())
-        .header("accept", "application/json, text/event-stream")
-        .header("mcp-protocol-version", "2026-07-28")
-        .header("mcp-method", "tools/call")
-        .header("mcp-name", tool)
-        .json(
-            &json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{
-                "_meta": {
-                    "io.modelcontextprotocol/protocolVersion":"2026-07-28",
-                    "io.modelcontextprotocol/clientInfo":{"name":"integration","version":"1"},
-                    "io.modelcontextprotocol/clientCapabilities":{}
-                },
-                "name":tool,"arguments":arguments
-            }}),
-        )
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-    let body: Value = response.json().await.unwrap();
-    assert_eq!(body["result"]["isError"], false, "{body}");
-    assert_eq!(
-        body["result"]["structuredContent"]["task_id"],
-        task["task_id"]
     );
 }
 

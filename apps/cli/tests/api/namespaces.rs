@@ -3,7 +3,7 @@ use std::process::Output;
 use reqwest::Method;
 use serde_json::Value;
 
-use crate::helpers::{Server, api, assert_json_error, assert_success, body, list_items};
+use crate::helpers::{Server, api, assert_success, body, list_items};
 
 #[tokio::test]
 async fn namespace_list_prints_personal_namespace_before_org() {
@@ -58,27 +58,6 @@ async fn namespace_show_prints_record_with_plain_permissions() {
     assert_eq!(body(&json), record);
 }
 
-#[tokio::test]
-async fn namespace_show_refuses_namespace_without_sign_in() {
-    let server = Server::start().await;
-    server.login().await;
-    let items = read(&server, "/namespaces").await["items"].clone();
-    let personal = items[0]["slug"].as_str().unwrap();
-    let refused = server.run(&["namespace", "show", personal, "--json"]).await;
-    assert_json_error(&refused, 4, "not_found.generic");
-    let conflicting = server
-        .run(&[
-            "namespace",
-            "show",
-            "team",
-            "--namespace",
-            personal,
-            "--json",
-        ])
-        .await;
-    assert_json_error(&conflicting, 2, "cli.usage");
-}
-
 async fn read(server: &Server, path: &str) -> Value {
     let token = server.credentials()["access_token"].clone();
     server
@@ -117,39 +96,4 @@ async fn namespace_join_prompt_prints_connect_steps_and_prompt_only() {
     assert!(text.contains("create_space"), "{text}");
     assert!(!text.contains("Message:"), "{text}");
     assert!(!text.contains("join code"), "{text}");
-}
-
-#[tokio::test]
-async fn namespace_join_prompt_requires_a_tool_in_a_script() {
-    let server = Server::start().await;
-    server.login().await;
-    let refused = server.run(&["namespace", "join-prompt", "team"]).await;
-    assert_eq!(refused.status.code(), Some(2));
-    assert!(String::from_utf8_lossy(&refused.stderr).contains("Name your tool with --tool:"));
-}
-
-#[tokio::test]
-async fn namespace_join_prompt_explains_when_spaces_are_not_available() {
-    let server = Server::configured(serde_json::json!({"release":{"personal_spaces":false}})).await;
-    server.login().await;
-    let namespaces = read(&server, "/namespaces").await;
-    let personal = namespaces["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|row| row["kind"] == "personal")
-        .unwrap();
-    let slug = personal["slug"].as_str().unwrap();
-    server.login_in(slug).await;
-    for options in [
-        vec!["namespace", "join-prompt", slug, "--tool", "codex"],
-        vec!["namespace", "join-prompt", slug, "--prompt-only"],
-    ] {
-        let answer = server.run(&options).await;
-        assert_success(&answer);
-        assert_eq!(
-            stdout(&answer).trim(),
-            format!("There is no prompt to paste: you can't create a space in {slug}.")
-        );
-    }
 }

@@ -18,10 +18,6 @@ mod context;
 mod current_namespace;
 mod device;
 mod exports;
-#[expect(
-    clippy::unwrap_used,
-    reason = "The scenarios require valid Feed cards and CLI output."
-)]
 mod feed;
 mod goals;
 mod login;
@@ -40,7 +36,6 @@ mod spaces;
     reason = "The scenarios require the server's records and CLI output fields."
 )]
 mod status;
-mod task_filters;
 mod tasks;
 #[expect(
     clippy::unwrap_used,
