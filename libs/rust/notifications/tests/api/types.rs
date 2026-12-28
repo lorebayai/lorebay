@@ -1217,7 +1217,7 @@ fn erased_agent_keeps_relayed_update_with_reply_fallback_name() -> Result<()> {
         .subject
         .english();
     assert!(
-        subject.ends_with(" (taken back by Sam, Not me)"),
+        subject.ends_with(" · taken back by Sam (Not me)"),
         "{subject}"
     );
     Ok(())

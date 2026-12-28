@@ -199,7 +199,10 @@ async fn assert_expired_answer_in_feed(fixture: &Fixture, relayed: &Relayed, rea
         feed.items
             .iter()
             .flat_map(|card| flat_lines(&card.lines))
-            .any(|line| { line.kind == "answer" && line.text.contains("East · taken back by") })
+            .any(|line| {
+                line.kind == "answer"
+                    && line.text.contains("Relayed words “Go East.” · taken back by")
+            })
     );
 }
 
@@ -214,7 +217,10 @@ async fn assert_reopened_for_sam(fixture: &Fixture, relayed: &Relayed) {
         current["taken_back_decisions"][0]["id"],
         relayed.decision.to_string()
     );
-    assert_eq!(current["taken_back_decisions"][0]["outcome"], "East");
+    assert_eq!(
+        current["taken_back_decisions"][0]["outcome"],
+        "Relayed words “Go East.”"
+    );
     let counts = count_waiting_requests(state, web).await.unwrap();
     assert_eq!(counts.values().sum::<u64>(), 1);
     let options = PageOptions::new(None, None, PageSizes::default()).unwrap();
