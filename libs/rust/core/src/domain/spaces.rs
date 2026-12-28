@@ -2159,8 +2159,7 @@ fn repeat_roles(
         RemoveAgent, RemoveComment, RemoveFile, RemoveMember, RemovePerson, RemovePin,
         RestoreHomeLayout, RestoreSpace, RestoreSpaceLayout, ReturnTask, ReviewDateKnowledge,
         ReviewTask, RevisePersonRequest, RevokeExports, RevokeToken, RollBackKnowledgeEntry,
-        RotateJoinCode,
-        RuleKnowledge, SetGoal, SetPersonalContext, StartTask, SubmitPersonRequest,
+        RotateJoinCode, RuleKnowledge, SetGoal, SetPersonalContext, StartTask, SubmitPersonRequest,
         UpToDateKnowledge, VerifyTask, WithdrawPersonRequest, WithdrawRequest,
     };
     match operation {

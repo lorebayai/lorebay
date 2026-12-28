@@ -386,7 +386,8 @@ pub(super) async fn end_locked_tenant_credentials(
         }
         CliTenantEnding::Retain { now, reason } => {
             end_person_sign_ins(transaction, &person_ids, now, reason).await?;
-            stop_live_tenant_tokens(library, transaction, tenant_id, locked.token_rows, now).await?;
+            stop_live_tenant_tokens(library, transaction, tenant_id, locked.token_rows, now)
+                .await?;
         }
     }
     DeviceSignInRequestRepository::builder()

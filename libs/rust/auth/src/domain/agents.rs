@@ -1356,7 +1356,12 @@ pub(crate) async fn read_written_agent(
                 .ok_or(AgentError::NotFound)?;
             let auth_facts = facts_for_agents(
                 tx,
-                (tenant, reader, sees_open, caller.library_caller().token_space()),
+                (
+                    tenant,
+                    reader,
+                    sees_open,
+                    caller.library_caller().token_space(),
+                ),
                 from_ref(&row),
                 sign_in_cutoff,
             )

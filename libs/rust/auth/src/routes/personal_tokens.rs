@@ -28,7 +28,9 @@ use crate::domain::stored::stored_time;
 use crate::entity::personal_token::Model;
 use crate::messages;
 use crate::oauth::no_store_headers;
-use crate::problem::{AuthProblem, field_problem, idempotency_problem, internal_problem, read_json};
+use crate::problem::{
+    AuthProblem, field_problem, idempotency_problem, internal_problem, read_json,
+};
 use crate::repository::personal_token::PersonalTokenRepository;
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]

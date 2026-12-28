@@ -251,8 +251,7 @@ pub(super) fn claimants(checks: &[StandingCheck]) -> Vec<String> {
 
 pub(super) fn claimant_kind(checks: &[StandingCheck]) -> &'static str {
     if checks.iter().any(|c| {
-        c.check.state == CLAIMED_PASS
-            && c.setter.as_ref().is_some_and(|f| f.source.token.is_some())
+        c.check.state == CLAIMED_PASS && c.setter.as_ref().is_some_and(|f| f.source.token.is_some())
     }) {
         "sources"
     } else {
@@ -1057,7 +1056,10 @@ mod tests {
             standing(FAILED, Some("ci-bot")),
         ];
         assert_eq!(claimant_kind(&checks), "agents");
-        let with_token_claim = vec![standing(CLAIMED_PASS, None), standing(CLAIMED_PASS, Some("ci-bot"))];
+        let with_token_claim = vec![
+            standing(CLAIMED_PASS, None),
+            standing(CLAIMED_PASS, Some("ci-bot")),
+        ];
         assert_eq!(claimant_kind(&with_token_claim), "sources");
     }
 }

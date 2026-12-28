@@ -302,14 +302,8 @@ pub async fn findable_space_names(
     if ids.is_empty() {
         return Ok(HashMap::new());
     }
-    let mut catalog = load_space_catalog(
-        transaction,
-        tenant,
-        (person, token_space),
-        sees_open,
-        None,
-    )
-    .await?;
+    let mut catalog =
+        load_space_catalog(transaction, tenant, (person, token_space), sees_open, None).await?;
     catalog
         .meta
         .retain(|id, _| ids.contains(id) && catalog.findable_ids.contains(id));
@@ -444,9 +438,14 @@ async fn load_space_catalog(
         .by_spaces_and_account(&ids, &reader_id.to_string())
         .await?;
     let reader_ids: HashSet<Uuid> = reader_members.into_iter().map(|row| row.space_id).collect();
-    let findable_ids =
-        load_findable_ids(tx, tenant, (reader_id, &reader_ids, token_space), open_ids, sees_open)
-            .await?;
+    let findable_ids = load_findable_ids(
+        tx,
+        tenant,
+        (reader_id, &reader_ids, token_space),
+        open_ids,
+        sees_open,
+    )
+    .await?;
     Ok(SpaceCatalog {
         ids,
         active_ids,
