@@ -235,6 +235,7 @@ pub(crate) async fn pass_ineligible_requests(
 ) -> anyhow::Result<()> {
     let (mut handoffs, mut arrivals) = (Vec::new(), Vec::new());
     let (mut changes, mut assignments, mut returned_offers) = (Vec::new(), Vec::new(), Vec::new());
+    clear_lost_held_edits(write.transaction(), tenant, spaces, person).await?;
     let (mut pending, waiting, rosters, rule_requests) =
         pending_rosters(write.transaction(), tenant, spaces, person).await?;
     // Holds end before the handoffs below, whose task reconciles would settle a sibling still
@@ -289,6 +290,48 @@ pub(crate) async fn pass_ineligible_requests(
     withdraw_returned_offers(write, tenant, returned_offers, now).await?;
     commit_handoffs(write, tenant, &changes, assignments, (handoffs, arrivals)).await?;
     end_lost_keeping(write, tenant, spaces, person).await
+}
+
+async fn clear_lost_held_edits(
+    tx: &DatabaseTransaction,
+    tenant: &str,
+    spaces: &[Uuid],
+    person: Uuid,
+) -> anyhow::Result<()> {
+    if spaces.is_empty() {
+        return Ok(());
+    }
+    let tenant_id = require_stored_id(tenant)?;
+    let cap = PersonRepository::builder()
+        .connection(tx)
+        .build()
+        .by_id(tenant, &person.to_string())
+        .await?
+        .and_then(|row| row.space_role_cap);
+    let lost: Vec<Uuid> = if matches!(cap.as_deref(), Some("contributor" | "viewer")) {
+        spaces.to_vec()
+    } else {
+        let kept: HashSet<Uuid> = MemberRepository::builder()
+            .connection(tx)
+            .build()
+            .person_roles_in_spaces(person, spaces)
+            .await?
+            .into_iter()
+            .filter(|(_, role)| matches!(role.as_str(), "owner" | "admin"))
+            .map(|(space, _)| space)
+            .collect();
+        spaces
+            .iter()
+            .copied()
+            .filter(|space| !kept.contains(space))
+            .collect()
+    };
+    KnowledgeProposalRepository::builder()
+        .connection(tx)
+        .build()
+        .clear_held_edits_in_spaces(tenant_id, person, &lost)
+        .await?;
+    Ok(())
 }
 
 async fn settle_passing_request(

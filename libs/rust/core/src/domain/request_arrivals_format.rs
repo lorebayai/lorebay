@@ -1028,6 +1028,11 @@ fn knowledge_answer_words(
         row.created_at,
     );
     if approved {
+        if proposal.is_some_and(|item| item.edited) {
+            return format!(
+                "{label} approved by {decider} at {time}. {decider} changed its text before approving, so read the entry for what is in force."
+            );
+        }
         return format!("{label} approved by {decider} at {time}");
     }
     match proposal.and_then(|item| knowledge_decline_reason(item, lookups.duplicates)) {

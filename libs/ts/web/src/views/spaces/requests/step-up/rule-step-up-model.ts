@@ -30,6 +30,7 @@ export type RuleStepUpOpenChange = {
   isReversal: boolean;
   canApprove: boolean;
   canDecline: boolean;
+  edited?: boolean;
   proposal: KnowledgeReview & { complete: boolean; previousBody?: string };
 };
 
