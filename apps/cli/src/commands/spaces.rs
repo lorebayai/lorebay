@@ -879,7 +879,7 @@ async fn join_prompt(
     Ok(Outcome::new(body, Fields::builder().values(values).build()))
 }
 
-fn join_prompt_fields(body: &Value, prompt: String) -> Vec<Field> {
+pub(super) fn join_prompt_fields(body: &Value, prompt: String) -> Vec<Field> {
     if let Some(tool) = body["connected_tool"].as_str() {
         return vec![
             Field::SingleLine("Connected", tool.into()),
@@ -901,7 +901,7 @@ fn join_prompt_fields(body: &Value, prompt: String) -> Vec<Field> {
     }
 }
 
-fn choose_tool() -> Result<&'static str> {
+pub(super) fn choose_tool() -> Result<&'static str> {
     let mut stderr = io::stderr().lock();
     for (index, tool) in JOIN_PROMPT_TOOLS.iter().enumerate() {
         writeln!(stderr, "{}: {tool}", index + 1)?;

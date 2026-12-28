@@ -17,8 +17,9 @@ use super::account_deletion::{refuse_deleted_account, refuse_inactive_account};
 use super::agents::is_unattended_run;
 use super::caller::VerifiedCaller;
 use super::named_agents::{
-    JoinSpaceInput, NamedAgentError, NamedJoin, bind_agent_session_for_space, carried_agents,
-    departure_error, disconnected_refusal, identity, join_and_start, join_space, selected_agent,
+    JoinOrgInput, JoinSpaceInput, NamedAgentError, NamedJoin, bind_agent_session_for_space,
+    carried_agents, departure_error, disconnected_refusal, identity, join_and_start, join_space,
+    selected_agent,
 };
 use super::personal_context::is_personal_tool;
 use super::stored::require_stored_id;
@@ -27,6 +28,16 @@ use crate::entity::agent_sign_in;
 use crate::repository::agent::AgentRepository;
 use crate::repository::agent_sign_in::AgentSignInRepository;
 use crate::repository::agent_sign_in_agent::AgentSignInAgentRepository;
+
+pub async fn join_org_as_caller(
+    state: &AuthState,
+    caller: &Caller,
+    input: JoinOrgInput,
+    keyed: Option<lorebay_http::KeyedWrite>,
+) -> Result<NamedJoin, NamedAgentError> {
+    let (_, connection) = connection_caller(state, caller).await?;
+    super::named_agents::join_org(state, &connection, input, keyed).await
+}
 
 pub async fn join_space_as_caller(
     state: &AuthState,
@@ -827,4 +838,68 @@ async fn selection_start_response(
         ),
         "agents": agents,
     }))
+}
+
+pub(super) async fn attach_org_start(
+    state: &AuthState,
+    caller: &AgentCaller,
+    org_role: Option<lorebay_core::OrgRole>,
+    session: Option<&str>,
+    answer: &mut NamedJoin,
+) -> Result<(), NamedAgentError> {
+    let agent = answer.agent.clone().ok_or(NamedAgentError::NotFound)?;
+    let mut connection = caller.clone();
+    connection.org_role = org_role;
+    connection.agent = Some(agent.clone());
+    let mut caller = VerifiedCaller::Agent(connection).library_caller();
+    caller.agent_session_key = session.map(str::to_owned);
+    lorebay_core::record_agent_call(&state.library, &caller).await?;
+    let (sponsor, namespace, _) = read_sponsor_and_target(state, &caller, None).await?;
+    let waiting = read_agent_waiting(&state.library, &caller, true).await?;
+    attach_org_space_state(state, &caller, answer).await?;
+    answer.waiting_count = Some(waiting.elsewhere);
+    answer.namespace = Some(namespace);
+    answer.sponsor = Some(lorebay_core::SessionSponsor {
+        id: sponsor.id,
+        name: sponsor.name,
+    });
+    let connection = caller
+        .agent_sign_in_id
+        .clone()
+        .ok_or(NamedAgentError::NotFound)?;
+    answer.binding = Some(lorebay_core::SessionBinding {
+        session: session.unwrap_or(&connection).to_owned(),
+        connection,
+        agent: agent.id,
+    });
+    Ok(())
+}
+
+async fn attach_org_space_state(
+    state: &AuthState,
+    caller: &Caller,
+    answer: &mut NamedJoin,
+) -> Result<(), NamedAgentError> {
+    let spaces = read_agent_session_start_spaces(&state.library, caller, page(state)).await?;
+    if spaces.items.is_empty() {
+        let words = lorebay_core::agent_space_words(&state.library, caller).await?;
+        answer.next_step = Some(
+            state
+                .library
+                .settings()
+                .server_words
+                .render(lorebay_core::ServerWordPlace::FirstSpaceNextStep, &words),
+        );
+    } else {
+        let agent = caller.agent.as_ref().ok_or(NamedAgentError::NotFound)?;
+        answer.pending = Some(
+            lorebay_core::read_agent_admissions(&state.library, caller, &agent.id)
+                .await?
+                .into_iter()
+                .filter(|row| row.state == "pending")
+                .collect(),
+        );
+        answer.spaces = Some(spaces.items);
+    }
+    Ok(())
 }

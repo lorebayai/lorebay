@@ -3245,7 +3245,7 @@ def _extract_fields(
     session_rec: dict[str, Any] | None,
 ) -> dict[str, str] | None:
     agent_id = agent_name = space_id = space_slug = space_name = None
-    if bare_name == "join_space":
+    if bare_name in ("join_space", "join_org"):
         if result.get("join") != "joined":
             return None
         agent = result.get("agent") if isinstance(result.get("agent"), dict) else {}
