@@ -73,10 +73,10 @@ Fresh sign-in opens the browser; signing in again ends that device's prior
 sign-in. In Claude Code, Codex, and Antigravity outside its sandbox, commands
 act as the agent (`--rationale` on `request create`/`change`/`delete`).
 `--json` prints JSON lines, including counts for `task history` and `pin list`, and `next` when more results are available.
-`member list` nests agents in Agents and JSON. `--space` takes a slug or
-`<namespace>/<space>` (namespace slug or ID). `request approve` takes Knowledge
-proposals and joins (browser; `--no-wait` exits 5); Approvals need the browser
-(exit 5 with link). `decline` takes all three. `answer` uses `--proposal-id`.
+`member list` nests agents. `--space` takes a slug or `<namespace>/<space>`.
+`request approve` uses the last review or the `approval_version` from `request show --json` passed as `--version`.
+Approving a join opens the browser (`--no-wait` exits 5). Approvals return a
+browser link (exit 5). `request decline` accepts Knowledge proposals, joins and Approvals.
 Use refs (`acme/team#T-1`) or URLs for records. People default to `space use`;
 agents use session keys. `request list`, `agent ok`, `goal list` and `feed list`
 cover the namespace. Request IDs need no space; `open` checks requests first.
@@ -96,5 +96,5 @@ Move and restore read the current revision. Edit, remove and Rule use `--version
 | `LOREBAY_RUN_CREDENTIAL`, `LOREBAY_SERVER` | Unset | A run's secret `<client_id>.<credential>`, which puts its agent ahead of any other sign-in and is never saved, and its server's host name or API base, refused before any call if it isn't one or could hold a secret: an empty host label, a last host label of 43 or more characters, or a path part of 43 or more base64url characters |
 | `HOME` | Operating environment | Home directory when `LOREBAY_HOME` is unset; always holds Codex's and Antigravity's `.lorebay/agent-shells/` |
 | `SSL_CERT_FILE` | System trust store | PEM certificate authorities; replaces system trust |
-| `LOREBAY_END_SIGN_IN_TIMEOUT_SECONDS` | `5` | Whole seconds from 1 to 60 that `login` spends ending the replaced sign-in, after its result |
+| `LOREBAY_END_SIGN_IN_TIMEOUT_SECONDS` | `5` | Whole seconds from 1 to 60 that `login` spends ending the replaced sign-in after its result, or cancelling a pending device sign-in on Ctrl-C |
 | `BROWSER` | System browser | Browser opener preference on Linux |

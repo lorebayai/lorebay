@@ -6,7 +6,7 @@ Follow these playbook fragments:
 ## Skill suite conventions
 
 A skill acceptance scenario verifies the shipped skill's practices through
-real Claude Code and Codex sessions. The Python suite lives in
+real Claude Code, Codex and Antigravity sessions. The Python suite lives in
 `tests/skill/`; its [README](README.md) describes the
 configuration, evidence and person's verdict.
 
@@ -16,7 +16,8 @@ configuration, evidence and person's verdict.
 - One command, `moon run tests/skill:skill -- CONFIG.json`, must run the
   configured scenarios against a running origin. The external configuration
   must select people, authority and three homes: Claude Code and Codex for
-  one person, and Codex for another. It must contain no credential values.
+  one person, and Codex for another, plus an optional Antigravity home for the
+  owner. It must contain no credential values.
   People must use persistent CLI homes; script agents must use external
   commands that own their authorizations. Passwords must not enter the
   suite's environment. Runtime artifacts must stay outside the checkout.

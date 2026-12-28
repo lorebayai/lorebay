@@ -136,6 +136,16 @@ type TaskReaderFrame = Pick<
     >
   >;
 
+const failedCheckId = "V-2";
+
+function failOneTested(tested: TaskPageViewProps["tested"]) {
+  return tested.map((check) =>
+    check.id === failedCheckId
+      ? { ...check, state: "failed" as const, stateLine: undefined }
+      : check,
+  );
+}
+
 export function compactTaskPrompt(task: Task, reader: string) {
   if (task.status === "canceled" && task.key === "T-33") {
     const content = taskSample("canceled", false, false, false, []).content
@@ -1117,6 +1127,13 @@ function TaskState({
           review: review.subject.result,
         }
       : undefined;
+  // One check fails, so a story can show that it is read first.
+  const failedCheck = state === "review-sheet-failed";
+  const boundTested =
+    record?.resultVersions?.[activeVersion]?.tested ??
+    outcomes[activeVersion] ??
+    servedSnapshot?.tested ??
+    (served || activeVersion !== 1 ? sample.tested : sample.earlierTested);
   const duplicateTaskKeys =
     served && !record
       ? undefined
@@ -1205,6 +1222,7 @@ function TaskState({
       spaceSlug={scene.space}
       navigation={navigation}
       result={boundResult}
+      resultParts={boundResult?.review.task.result}
       duplicateTaskKeys={duplicateTaskKeys}
       documents={sample.documents.filter(({ id }) => !deletedDocs.has(id))}
       scene={scene}
@@ -1424,12 +1442,7 @@ function TaskState({
       answerRecord={answerRecord}
       voidedVerdict={voidedVerdict}
       undoable={answerRecord?.due !== undefined}
-      tested={
-        record?.resultVersions?.[activeVersion]?.tested ??
-        outcomes[activeVersion] ??
-        servedSnapshot?.tested ??
-        (served || activeVersion !== 1 ? sample.tested : sample.earlierTested)
-      }
+      tested={failedCheck ? failOneTested(boundTested) : boundTested}
       verifiedCount={
         outcomes[activeVersion]
           ? `${String(outcomes[activeVersion].filter(({ state }) => state === "passed").length)} of ${String(outcomes[activeVersion].length)} checked`

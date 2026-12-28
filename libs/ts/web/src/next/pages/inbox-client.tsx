@@ -1761,6 +1761,7 @@ export function InboxClient({
           intent.operation === "decline_knowledge" ||
           intent.operation === "dismiss_knowledge"
         ) {
+          applied = terminal;
           const state =
             intent.operation === "approve_knowledge"
               ? "approved"
@@ -2274,7 +2275,10 @@ export function InboxClient({
         editorRow.id,
         editorRow.target?.kind ?? "",
         editorRow.target?.id ?? "",
-        String(editorRow.target?.version ?? ""),
+        // An entry edit moves this version; a new pane would drop the text being read.
+        editorRow.target?.kind === "entry"
+          ? ""
+          : String(editorRow.target?.version ?? ""),
         editorRow.waits_on?.id ?? "",
       ]
         .map((value) => `${String(value.length)}:${value}`)

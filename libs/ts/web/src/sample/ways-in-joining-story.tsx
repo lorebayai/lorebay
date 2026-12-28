@@ -219,6 +219,8 @@ function ConsentFlow({ state, outcome }: ConsentStoryProps) {
       };
       break;
     case "lapsed":
+    case "used":
+    case "dead":
     case "loading":
       view = { state: screen };
       break;

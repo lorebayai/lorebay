@@ -214,6 +214,12 @@ export interface TaskPageViewProps extends SceneNavigation {
   taskId: string;
   taskKey: string;
   result?: BoundTaskResult;
+  /** The selected result version, for a sheet that covers it. */
+  resultParts?: {
+    headline?: string | null;
+    deliverables: readonly unknown[];
+    decisions: readonly unknown[];
+  };
   liveResult?: LiveTaskResultBinding;
   duplicateTaskKeys?: ReadonlySet<string>;
   layout: "page" | "panel" | "sheet";
@@ -1730,6 +1736,7 @@ export function useTask(
         ? (base.headline ?? null)
         : null,
     reviewer: props.reviewer ?? null,
+    resultParts: props.resultParts,
     askForReview: (name: string) => {
       if (!canRequestReview || !props.reviewers.includes(name)) return;
       setMode("ask");

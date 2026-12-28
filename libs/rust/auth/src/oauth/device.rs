@@ -10,7 +10,7 @@ use typed_builder::TypedBuilder;
 
 use super::error::{OAuthError, no_store_headers};
 use crate::AuthState;
-use crate::domain::device_sign_in::{request_device_code, verification_uris};
+use crate::domain::device_sign_in::{cancel_device_code, request_device_code, verification_uris};
 
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -53,6 +53,29 @@ pub(super) async fn request(
         .interval(state.settings.device.poll.as_secs())
         .build();
     Ok((no_store_headers(), Json(body)).into_response())
+}
+
+#[derive(Deserialize)]
+pub(super) struct DeviceCancelRequest {
+    client_id: String,
+    device_code: Secret<String>,
+}
+
+pub(super) async fn cancel(
+    State(state): State<AuthState>,
+    body: Result<Form<DeviceCancelRequest>, FormRejection>,
+) -> Result<Response, OAuthError> {
+    let Form(input) = body.map_err(|error| {
+        OAuthError::InvalidDeviceRequest(match error.status() {
+            StatusCode::UNPROCESSABLE_ENTITY => StatusCode::BAD_REQUEST,
+            status => status,
+        })
+    })?;
+    if input.client_id.is_empty() || input.device_code.expose().is_empty() {
+        return Err(OAuthError::InvalidDeviceRequest(StatusCode::BAD_REQUEST));
+    }
+    cancel_device_code(&state, &input.client_id, &input.device_code).await?;
+    Ok((StatusCode::NO_CONTENT, no_store_headers()).into_response())
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]

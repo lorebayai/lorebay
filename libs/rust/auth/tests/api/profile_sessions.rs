@@ -19,9 +19,10 @@ use uuid::Uuid;
 
 use super::helpers::{
     AuthHarness, RecordingAccountStore, TestDatabase, aligned_now, answer_after,
-    approved_device_code, assert_verifies_without_waiting, auth_json, auth_request_with_headers,
-    before_next_hour, past_org_id, pending_device_code, response_json, token, token_sid, token_sub,
-    verify_token, wait_for_events, with_database,
+    approved_device_code, assert_verifies_without_waiting, auth_json, auth_request,
+    auth_request_with_headers, before_next_hour, create_browser_session, past_org_id,
+    pending_device_code, response_json, token, token_sid, token_sub, verify_token, wait_for_events,
+    with_database,
 };
 
 lorebay_testkit::identity_fixture!();
@@ -80,6 +81,151 @@ async fn change_profile_without_org_from_cli() -> Result<()> {
         assert_profile_change(auth, token(&cli)?).await?;
         account.guard.finish().await
     }).await
+}
+
+#[tokio::test]
+async fn reopened_confirmed_device_code_reports_already_used() -> Result<()> {
+    with_database(async |db| {
+        let harness = AuthHarness::new(db).await?;
+        let org = past_org_id(1);
+        harness.create_org(org, "org-a").await?;
+        let (auth, _) = harness.apply_org(org, "org-a", &["alice", "bob"]).await?;
+        let browser = browser_device(&auth, 2).await?;
+        let other = create_browser_session(&auth, "bob").await?;
+        let codes = auth_json(
+            &auth,
+            (Method::POST, "/oauth/device"),
+            json!({"client_id":"lorebay-cli"}),
+            None,
+            StatusCode::OK,
+        )
+        .await?;
+        let path = format!(
+            "/me/device-requests/{}",
+            codes["user_code"].as_str().context("code")?
+        );
+        auth_json(
+            &auth,
+            (Method::POST, &path),
+            json!({"decision":"confirm", "namespace":"org-a"}),
+            Some(token(&browser)?),
+            StatusCode::OK,
+        )
+        .await?;
+        poll_device(
+            &auth,
+            codes["device_code"].as_str().context("device")?,
+            StatusCode::OK,
+        )
+        .await?;
+        let reused = auth_json(
+            &auth,
+            (Method::GET, &path),
+            Value::Null,
+            Some(token(&browser)?),
+            StatusCode::CONFLICT,
+        )
+        .await?;
+        assert_eq!(reused["code"], "sign_in.already_used");
+        let hidden = auth_json(
+            &auth,
+            (Method::GET, &path),
+            Value::Null,
+            Some(token(&other)?),
+            StatusCode::NOT_FOUND,
+        )
+        .await?;
+        assert_eq!(hidden["code"], "not_found.generic");
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn cancelled_device_code_cannot_be_confirmed() -> Result<()> {
+    with_database(async |db| {
+        let (_harness, auth) = profile_account(db).await?;
+        let browser = browser_device(&auth, 2).await?;
+        let codes = auth_json(
+            &auth,
+            (Method::POST, "/oauth/device"),
+            json!({"client_id":"lorebay-cli"}),
+            None,
+            StatusCode::OK,
+        )
+        .await?;
+        let device_code = codes["device_code"].as_str().context("device")?;
+        let user_code = codes["user_code"].as_str().context("user_code")?;
+        let cancelled = auth_request(
+            &auth,
+            Method::DELETE,
+            "/oauth/device",
+            json!({"client_id":"lorebay-cli", "device_code":device_code}),
+            None,
+        )
+        .await?;
+        assert_eq!(cancelled.status(), StatusCode::NO_CONTENT);
+        let gone = auth_json(
+            &auth,
+            (Method::GET, &format!("/me/device-requests/{user_code}")),
+            Value::Null,
+            Some(token(&browser)?),
+            StatusCode::NOT_FOUND,
+        )
+        .await?;
+        assert_eq!(gone["code"], "not_found.generic");
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn cancelled_approved_device_code_cannot_exchange() -> Result<()> {
+    with_database(async |db| {
+        let (_harness, auth) = profile_account(db).await?;
+        let browser = browser_device(&auth, 2).await?;
+        let codes = auth_json(
+            &auth,
+            (Method::POST, "/oauth/device"),
+            json!({"client_id":"lorebay-cli"}),
+            None,
+            StatusCode::OK,
+        )
+        .await?;
+        let device_code = codes["device_code"].as_str().context("device")?;
+        let user_code = codes["user_code"].as_str().context("user_code")?;
+        let path = format!("/me/device-requests/{user_code}");
+        auth_json(
+            &auth,
+            (Method::POST, &path),
+            json!({"decision":"confirm", "namespace":"org-a"}),
+            Some(token(&browser)?),
+            StatusCode::OK,
+        )
+        .await?;
+        let cancelled = auth_request(
+            &auth,
+            Method::DELETE,
+            "/oauth/device",
+            json!({"client_id":"lorebay-cli", "device_code":device_code}),
+            None,
+        )
+        .await?;
+        assert_eq!(cancelled.status(), StatusCode::NO_CONTENT);
+        let refused = poll_device(&auth, device_code, StatusCode::BAD_REQUEST).await?;
+        assert_eq!(refused["error"], "access_denied");
+        let gone = auth_json(
+            &auth,
+            (Method::GET, &path),
+            Value::Null,
+            Some(token(&browser)?),
+            StatusCode::NOT_FOUND,
+        )
+        .await?;
+        assert_eq!(gone["code"], "not_found.generic");
+        Ok(())
+    })
+    .await
 }
 
 #[tokio::test]
