@@ -891,6 +891,8 @@ async fn assert_named_reviewer_finds_no_reviewer(
     )
     .await;
     assert_eq!(finished.status(), StatusCode::OK);
+    let delivery = finished.json::<Value>().await.unwrap();
+    let sponsor_id = delivery["person_id"].as_str().unwrap();
     demote_space_owners(server, solo["id"].as_str().unwrap()).await;
     let (replayed, _) = idempotency::replay(
         server,
@@ -901,7 +903,7 @@ async fn assert_named_reviewer_finds_no_reviewer(
     )
     .await;
     assert_eq!(replayed["review"], "unreviewed");
-    assert_eq!(replayed["person_id"], task["person_id"]);
+    assert_eq!(replayed["person_id"], sponsor_id);
     assert!(replayed["request"].is_null());
 }
 
