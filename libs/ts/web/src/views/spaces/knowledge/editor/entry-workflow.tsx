@@ -878,7 +878,10 @@ export function EntryConfirmation({
   const formId = useId();
   const collisionId = useId();
   const [renaming, setPath] = useState<{ key: string; path: string }>();
+  const [sendingPublish, setSendingPublish] = useState(false);
   const path = renaming?.key === key ? renaming.path : "";
+  const publishing = dialog === "publish";
+  const publishesDirectly = publishing && !contributor;
   const erasing =
     dialog === "erase" ||
     dialog === "erase-version" ||
@@ -891,7 +894,11 @@ export function EntryConfirmation({
     (!versionAction || version?.kind !== "erased") &&
     (dialog !== "erase-version" || !!version);
   const cannotSubmit =
-    !allowed || disabled || submission.pending || presence?.open === false;
+    !allowed ||
+    disabled ||
+    sendingPublish ||
+    submission.pending ||
+    presence?.open === false;
   if (!allowed || !recordId || !knowledgeAddress({ ...scope, webBase }))
     return null;
   function confirm(nextPath?: string) {
@@ -909,6 +916,7 @@ export function EntryConfirmation({
       return;
     }
     submission.submit(async () => {
+      if (publishesDirectly) setSendingPublish(true);
       try {
         return (
           (await onConfirm(nextPath, {
@@ -931,6 +939,8 @@ export function EntryConfirmation({
               message: refusalText(t, answer) ?? answer.message,
             }
           : answer;
+      } finally {
+        if (publishesDirectly) setSendingPublish(false);
       }
     });
   }
@@ -1064,9 +1074,6 @@ export function EntryConfirmation({
     );
   }
 
-  const publishing = dialog === "publish";
-  const sendingPublish =
-    publishing && !contributor && outcome?.kind === "pending";
   const restoring = dialog === "restore";
   const target = restoring ? (version?.draft ?? draft) : draft;
   const impact = ruleImpact(
@@ -1133,9 +1140,7 @@ export function EntryConfirmation({
       size={size}
       loading={sendingPublish}
       loadingLabel={
-        publishing && !contributor
-          ? t("web.library.confirm.publishing")
-          : undefined
+        publishesDirectly ? t("web.library.confirm.publishing") : undefined
       }
       disabled={
         cannotSubmit ||

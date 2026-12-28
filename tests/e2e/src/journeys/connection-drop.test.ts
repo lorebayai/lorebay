@@ -111,7 +111,7 @@ for (const [size, viewport] of Object.entries(sizes)) {
       ).toBeVisible();
       await expect(body).toHaveValue(written);
       const publishRoute = writer.url();
-      const releasePublish = Promise.withResolvers<void>();
+      const releasePublish = Promise.withResolvers<undefined>();
       const holdPublish = async (route: Route) => {
         if (route.request().method() === "POST") await releasePublish.promise;
         await route.continue();
@@ -128,7 +128,7 @@ for (const [size, viewport] of Object.entries(sizes)) {
         await writer.keyboard.press("Escape");
         await expect(publishing).toBeVisible();
       } finally {
-        releasePublish.resolve();
+        releasePublish.resolve(undefined);
         await writer.unroute(publishRoute, holdPublish);
       }
       // The confirmation's diff shows the text too; only the entry's own page has its menu.
