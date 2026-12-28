@@ -986,6 +986,7 @@ async fn add_spaces_twice(fixture: &Fixture) -> anyhow::Result<()> {
         let offer = SetupLinkSpaceOffer::builder()
             .space_id(Uuid::parse_str(&space.id)?)
             .role(SpaceRole::Contributor)
+            .given_at(None)
             .given_by(Uuid::parse_str(owner.person_id())?);
         offers.push(offer.build());
     }
