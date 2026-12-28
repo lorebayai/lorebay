@@ -465,7 +465,7 @@ pub(super) fn date_in_zone(at: DateTime<FixedOffset>, zone: &str) -> Result<Stri
         .to_zoned_datetime(TimeZone::get(zone).map_err(anyhow::Error::from)?);
     let offset = FixedOffset::east_opt(zoned.offset().seconds())
         .ok_or_else(|| anyhow::anyhow!("Invalid stored goal zone offset"))?;
-    Ok(format_month_day(at.with_timezone(&offset)))
+    Ok(at.with_timezone(&offset).format("%b %-d").to_string())
 }
 
 impl UpdateReads {
