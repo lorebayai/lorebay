@@ -85,13 +85,13 @@ use crate::refusals::{
 };
 use crate::release_gates::released;
 use crate::router::Routers;
-use crate::{messages, server_admins};
 use crate::{
     AllowlistAction, AppState, HostExtension, HostRoute, MigrationRefusal, OrgDirectory,
     OssMigrator, ServerCommand, ServerConfig, ServerError, ServerListeners, catalogs,
     default_org_directory,
 };
 use crate::{discovery, server_setting};
+use crate::{messages, server_admins};
 
 /// Where every host builds its server.
 pub struct Server;
@@ -1376,32 +1376,21 @@ fn decision_pages(serves_pages: bool, released: &Released) -> DecisionPages {
         .build()
 }
 
-/// Names the Server admins provisioned from a users file.
+/// Uses the server role when the server provisions admins from a users file.
 fn default_server_words(config: &ServerConfig) -> ServerWords {
     if config.users_file.is_none() || config.server_admins.is_empty() {
         return ServerWords::default();
     }
-    let names: Vec<_> = config
-        .server_admins
-        .iter()
-        .map(|admin| admin.name.as_str())
-        .collect();
-    let names = or_list(&names);
-    ServerWords::default().entry(ServerWordPlace::DepartedSponsorBringBack, move |input| {
-        Some(message!(
-            messages,
-            "server-departed-sponsor-bring-back",
-            admins = Value::Text(names.clone()),
-            sponsor = Value::Text(input.sponsor.clone()),
-        ).english())
+    ServerWords::default().entry(ServerWordPlace::DepartedSponsorBringBack, |input| {
+        Some(
+            message!(
+                messages,
+                "server-departed-sponsor-bring-back",
+                sponsor = Value::Text(input.sponsor.clone()),
+            )
+            .english(),
+        )
     })
-}
-
-fn or_list(names: &[&str]) -> String {
-    match names {
-        [init @ .., last] if !init.is_empty() => format!("{} or {last}", init.join(", ")),
-        _ => names.concat(),
-    }
 }
 
 fn insert_sections(parts: &mut Parts, config: &ServerConfig) {

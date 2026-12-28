@@ -148,11 +148,19 @@ async fn archive_notice(
     let (code, sentence, archive_restored) = match shut_state(transaction, &space).await? {
         Some("archived") => (
             "space.archived",
-            message!(messages, "space-archived-session-start", space = Value::Text(space.name))
-                .english(),
+            message!(
+                messages,
+                "space-archived-session-start",
+                space = Value::Text(space.name)
+            )
+            .english(),
             false,
         ),
-        None => ("agent.disconnected", departure_sentence(row, &space.name), true),
+        None => (
+            "agent.disconnected",
+            departure_sentence(row, &space.name),
+            true,
+        ),
         Some(_) => return Ok(None),
     };
     Ok(Some(ConsumedDeparture {

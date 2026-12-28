@@ -1,4 +1,5 @@
 import { host } from "@host";
+import type { Translate } from "@lorebay/ui/messages";
 import { getLocale, getTranslations } from "next-intl/server";
 import { pageTitleMetadata } from "../page-metadata";
 
@@ -44,10 +45,7 @@ import { guardedRead } from "./read-guard";
 
 export const generateMetadata = pageTitleMetadata("my_agents");
 
-async function readUnjoinedTools(
-  namespace: string,
-  t: Awaited<ReturnType<typeof getTranslations>>,
-) {
+async function readUnjoinedTools(namespace: string, t: Translate) {
   const tools: { id: string; name: string }[] = [];
   let cursor: string | undefined;
   do {

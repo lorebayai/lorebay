@@ -1,6 +1,5 @@
 use std::slice::from_ref;
 
-use lorebay_messages::message;
 use lorebay_core::{
     ActorChannel, AgentAdmission, AgentIdentity, ArrivalsList, CallTarget, Caller, CallerError,
     ConsumedDeparture, DeliveryAgentSource, DeliveryMode, DeliveryRequest, Page, PageOptions,
@@ -8,6 +7,7 @@ use lorebay_core::{
     deliver_session, person_by_id, read_agent_session_start_spaces, read_agent_session_start_tasks,
     read_agent_waiting, resolve_space, session_namespace,
 };
+use lorebay_messages::message;
 use lorebay_types::{Reference, is_id_shaped};
 use sea_orm::TransactionTrait;
 use serde_json::{Value, json};

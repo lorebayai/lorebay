@@ -695,6 +695,7 @@ const PERSON: &str = "person";
 const ROLE: &str = "role";
 /// On a role change of a person who read as a Viewer before it, so they aren't told again.
 pub(crate) const ALREADY_VIEWER: &str = "already_viewer";
+pub(crate) const ALREADY_OWNER: &str = "already_owner";
 
 /// The operation's name on its events and the kind it records; `None` where no contract names a kind.
 const fn wire(operation: WriteOperation) -> (&'static str, Option<EventKind>) {
@@ -1545,10 +1546,10 @@ fn role_moment(roles: &Roles, event: &mut Event, operation: WriteOperation) {
     let Some(changed) = changed_person(event) else {
         return;
     };
-    // Read only to pick the recipient, and no part of the event.
     let already_viewer = event.metadata.remove(ALREADY_VIEWER).is_some();
+    let already_owner = event.metadata.remove(ALREADY_OWNER).is_some();
     match roles.get(&changed) {
-        Some(SpaceRole::Owner) => {
+        Some(SpaceRole::Owner) if !already_owner => {
             event.metadata.insert(ROLE.into(), Value::from("owner"));
             member_moment(event, operation);
         }

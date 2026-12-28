@@ -28,7 +28,7 @@ use crate::domain::{
     pass_ineligible_goals, pass_ineligible_goals_with_targets, preview_passing_goals_with_targets,
 };
 use crate::entity::{member, space, space_person};
-use crate::events::ALREADY_VIEWER;
+use crate::events::{ALREADY_OWNER, ALREADY_VIEWER};
 use crate::messages;
 use crate::operation::object_refs;
 use crate::repository::{
@@ -1076,7 +1076,7 @@ pub(crate) async fn change_member_role(
         return Err(SpaceMemberError::ConfirmViewerPreview(Box::new(preview)));
     }
     let changed = (target.space_id, target.account_id);
-    let was_viewer = parse_role(&target.role)? == SpaceRole::Viewer;
+    let previous = parse_role(&target.role)?;
     let mut model = target.into_active_model();
     roles.set_on(&mut model);
     model.updated_at = Set(stored_time(now_millis().map_err(anyhow::Error::from)?)?);
@@ -1085,7 +1085,7 @@ pub(crate) async fn change_member_role(
         .build()
         .update(model)
         .await?;
-    let authorized = (roles.authorized(), was_viewer);
+    let authorized = (roles.authorized(), previous);
     apply_role_effects(write, &caller.tenant_id, changed, authorized).await?;
     Ok(person_member(account, role, roles.through_reach()))
 }
@@ -1094,7 +1094,7 @@ async fn apply_role_effects(
     write: &mut Write<'_>,
     tenant: &str,
     (affected_space, changed_person): (Uuid, Uuid),
-    (authorized, was_viewer): (SpaceRole, bool),
+    (authorized, previous): (SpaceRole, SpaceRole),
 ) -> Result<(), SpaceMemberError> {
     let refs = object_refs("person", changed_person, Some(affected_space));
     if authorized != SpaceRole::Owner {
@@ -1127,7 +1127,11 @@ async fn apply_role_effects(
         ("role_changed", None),
     )
     .await?;
-    let metadata = was_viewer.then(|| (ALREADY_VIEWER.into(), json!(true)));
+    let metadata = match previous {
+        SpaceRole::Viewer => Some((ALREADY_VIEWER.into(), json!(true))),
+        SpaceRole::Owner => Some((ALREADY_OWNER.into(), json!(true))),
+        _ => None,
+    };
     let metadata = metadata.into_iter().collect();
     write.record_metadata(WriteOperation::ChangeMember, tenant, vec![refs], metadata);
     write.record_departure(&effects)?;

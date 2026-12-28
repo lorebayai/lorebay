@@ -59,7 +59,12 @@ async fn first_join_requires_name_and_reuses_identity_across_case() -> Result<()
         let tool = connection(&auth, token(&alice)?, "Workbench").await?;
         let bearer = token(&tool)?;
         let start = start_query(&auth, bearer, "", StatusCode::OK).await?;
-        assert!(start["next_step"].as_str().unwrap_or_default().contains("join prompt"));
+        assert!(
+            start["next_step"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("join prompt")
+        );
         let refused = join_body(
             &auth,
             bearer,
@@ -3985,9 +3990,18 @@ async fn session_start_names_archived_space() -> Result<()> {
         lorebay_core::archive_space(&auth.library, &owner, &prompt.space.id, true).await?;
 
         let caller = token_caller(&auth, token(&tool)?, "org-a").await?;
-        let start = lorebay_auth::get_session_start(&auth, &caller, Some(&agent), None, None).await?;
-        assert_eq!(start["notice"], "Team is archived and only an Owner can restore it.");
-        assert!(!start["next_step"].as_str().unwrap_or_default().contains("create_space"));
+        let start =
+            lorebay_auth::get_session_start(&auth, &caller, Some(&agent), None, None).await?;
+        assert_eq!(
+            start["notice"],
+            "Team is archived and only an Owner can restore it."
+        );
+        assert!(
+            !start["next_step"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("create_space")
+        );
         Ok(())
     })
     .await

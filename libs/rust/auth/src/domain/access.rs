@@ -1166,7 +1166,14 @@ pub(super) async fn departed_sponsor(
     let departure = message!(
         messages,
         "departed-sponsor-no-access",
-        left = Value::Text(if reason == "left" || sponsor.left { "yes" } else { "no" }.into()),
+        left = Value::Text(
+            if reason == "left" || sponsor.left {
+                "yes"
+            } else {
+                "no"
+            }
+            .into()
+        ),
         sponsor = Value::Text(sponsor.name),
         agent = Value::Text(subject),
     )
