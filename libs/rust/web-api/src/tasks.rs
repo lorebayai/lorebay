@@ -123,6 +123,10 @@ pub(crate) struct TaskLinkResponse {
     short_link: Option<String>,
     title: String,
     state: ApiTaskState,
+    /// Present when the linked task is working without recent writes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    quiet: Option<bool>,
     /// A blocker's holder or else planner; a sub-task's current or last holder, null while Planned.
     #[schema(required = true)]
     agent_name: Option<String>,
@@ -2436,6 +2440,7 @@ fn link_responses(links: Vec<TaskLink>) -> Vec<TaskLinkResponse> {
                 short_link: link.short_link,
                 title: link.title,
                 state: link.state.into(),
+                quiet: link.quiet.then_some(true),
                 agent_name: link.agent_name,
                 agent_vendor,
                 agent_sponsor,

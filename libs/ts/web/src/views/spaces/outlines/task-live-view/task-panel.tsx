@@ -198,7 +198,7 @@ export function TaskPanel(props: PanelProps) {
               actor={view.actor(child.actor, child.harness)}
             >
               {" "}
-              · {childStatusLabel(t, child.status)}
+              · {childStatusLabel(t, child)}
             </PersonLine>
           }
         >
