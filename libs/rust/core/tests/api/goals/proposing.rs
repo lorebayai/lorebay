@@ -1,7 +1,7 @@
 use lorebay_core::{
-    Caller, Goal, GoalApproval, GoalDecline, GoalError, GoalState, LibraryState, ProposedGoal,
-    TaskFlagKind, TaskState, approve_goal, decline_goal, deliver_ordinary_arrivals, get_goal,
-    list_arrivals, propose_goal, pursue_goal, read_person_request, read_task,
+    ActorChannel, Caller, Goal, GoalApproval, GoalDecline, GoalError, GoalState, LibraryState,
+    ProposedGoal, TaskFlagKind, TaskState, approve_goal, decline_goal, deliver_ordinary_arrivals,
+    get_goal, list_arrivals, propose_goal, pursue_goal, read_person_request, read_task,
 };
 use serde_json::json;
 
@@ -416,6 +416,10 @@ async fn open_achievement(r: &super::confirming::RelayTeam, goal: &Goal) -> Stri
 }
 
 async fn assert_returned_history(r: &RelayTeam, goal: &Goal) {
+    let owner = Caller {
+        channel: Some(ActorChannel::Web),
+        ..r.sam.clone()
+    };
     let before = lorebay_core::get_goal_history(
         &r.state,
         &r.sam,
@@ -430,7 +434,15 @@ async fn assert_returned_history(r: &RelayTeam, goal: &Goal) {
             .iter()
             .any(|e| e.kind == "returned_to_proposed")
     );
-    approve(&r.state, &r.sam, goal, None, 1).await.unwrap();
+    approve(
+        &r.state,
+        &owner,
+        goal,
+        None,
+        goal.proposed.as_ref().unwrap().version,
+    )
+    .await
+    .unwrap();
     let after = lorebay_core::get_goal_history(
         &r.state,
         &r.sam,
