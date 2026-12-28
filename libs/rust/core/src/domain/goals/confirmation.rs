@@ -1151,7 +1151,7 @@ pub(super) async fn new_request(
     (checks, revision): (&[StandingCheck], i64),
 ) -> Result<space_person_request::Model, GoalError> {
     let space = goal.space_id.to_string();
-    let (number, link_token) = next_identifiers(write.transaction(), &space).await?;
+    let (number, link_token) = next_identifiers(write, &space).await?;
     let values = values(checks);
     let now = stored_time(write.now_millis()?)?;
     let opening = AchievementRequestOpening::builder()

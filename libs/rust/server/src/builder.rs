@@ -623,6 +623,9 @@ impl ServerBuilder {
             &released,
             &self.routes,
             self.openapi.as_ref(),
+            self.parts.get::<ServerWords>().is_some_and(|words| {
+                words.offers(lorebay_core::ServerWordPlace::AccountJoinPrompt, &released)
+            }),
         )));
         self.parts.insert(released);
         let catalogs = catalogs(self.host_catalogs).with_default(&self.config.default_language);
@@ -838,12 +841,12 @@ impl ServerBuilder {
                 space_purge_functions(),
                 comment_purge_functions(),
                 pin_purge_functions(),
-                home_purge_functions(core.purge_batch_rows),
+                home_purge_functions(),
                 view_choice_purge_functions(),
                 space_layout_purge_functions(),
                 render_job_purge_functions(),
                 preview_grant_purge_functions(),
-                file_purge_functions(entitlements.clone(), events, &core),
+                file_purge_functions(entitlements.clone(), events),
                 record_deletion_purge_functions(entitlements),
                 lorebay_core::space_rows_purge_functions(),
                 lorebay_auth::tenant_purge_functions(),

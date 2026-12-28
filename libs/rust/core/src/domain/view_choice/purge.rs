@@ -66,7 +66,8 @@ impl PurgeFunction for ViewChoicePurge {
                 let deleted = tx.execute(&delete).await.map_err(anyhow::Error::from)?;
                 Ok(deleted.rows_affected())
             };
-            let last_key = remove_next_batch(request.from, 2, remove).await?;
+            let last_key =
+                remove_next_batch(request.from, 2, request.row_ceiling(), remove).await?;
             Ok(PurgeStep {
                 done: last_key.is_none(),
                 last_key,

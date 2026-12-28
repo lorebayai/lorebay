@@ -314,12 +314,9 @@ export const ReviewSheetCheckSendsNoVerdict: Story = {
   args: { state: "review-sheet" },
   async play({ canvasElement }) {
     const page = within(canvasElement.ownerDocument.body);
-    const submit = await page.findByRole("button", {
-      name: /^(Looks good|Accept version \d+)$/u,
-    });
-    const popup = submit.closest<HTMLElement>("[role='dialog']");
-    if (!popup) throw new Error("The review sheet is not a dialog");
-    const sheet = within(popup);
+    const sheet = within(
+      await page.findByRole("dialog", { name: /^Review version/u }),
+    );
     await userEvent.click(sheet.getByRole("button", { name: /^Tested/u }));
     await userEvent.click(
       await sheet.findByRole("button", {
@@ -342,7 +339,12 @@ export const ReviewSheetCheckSendsNoVerdict: Story = {
         sheet.queryByRole("button", { name: "Record failure" }),
       ).not.toBeInTheDocument();
     });
-    await expect(submit).toBeVisible();
+    await expect(
+      sheet.getByText("Too much jargon for a dispatcher."),
+    ).toBeVisible();
+    await expect(
+      sheet.getByRole("radio", { name: /^(Looks good|Accept version \d+)$/u }),
+    ).toBeChecked();
   },
 };
 
@@ -3384,6 +3386,9 @@ export const SomeoneElseDecided: Story = {
     );
     await waitFor(async () => {
       await expect(
+        page.queryByRole("dialog", { name: /^Review version/u }),
+      ).not.toBeInTheDocument();
+      await expect(
         view.getByText(
           "Nothing new was recorded. R-77 was already returned by Miles Carter.",
         ),
@@ -3408,7 +3413,10 @@ export const SomeoneElseDecidedPhone: Story = {
     );
     await waitFor(async () => {
       await expect(
-        page.getByText(
+        page.queryByRole("dialog", { name: /^Review version/u }),
+      ).not.toBeInTheDocument();
+      await expect(
+        within(canvasElement).getByText(
           "Nothing new was recorded. R-77 was already returned by Miles Carter.",
         ),
       ).toBeVisible();

@@ -196,18 +196,29 @@
 }
 
 .quiet {
-  width: 100%;
+  inline-size: 100%;
+  overflow-wrap: anywhere;
 }
 
-.quiet > span:first-child {
-  flex: 1 1 auto;
-  min-width: 0;
+.contents:not([data-size="S"]) .quiet:not([data-open]) {
+  flex-wrap: wrap;
+  column-gap: var(--space-xs);
+}
+
+.quietEnd {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  min-inline-size: 0;
+}
+
+.quietEnd > svg {
+  flex: none;
 }
 
 .quietNote {
   color: var(--color-on-surface-muted);
   font: var(--type-body-sm);
-  text-align: end;
 }
 
 .quiet[data-open] .quietNote,

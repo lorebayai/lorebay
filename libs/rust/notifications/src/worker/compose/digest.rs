@@ -166,7 +166,7 @@ impl DeliveryWorker {
         };
         loop {
             let page = rows
-                .unread_in_window(&query, PAGE_SIZE)
+                .unread_in_window(&query, self.settings.emails.emails_batch)
                 .await
                 .map_err(|_| Resolution::unavailable())?;
             let Some(last) = page.last() else {
@@ -446,8 +446,6 @@ impl Gathering<'_> {
         }
     }
 }
-
-const PAGE_SIZE: u64 = 100;
 
 #[derive(Clone, Copy)]
 enum Cadence {

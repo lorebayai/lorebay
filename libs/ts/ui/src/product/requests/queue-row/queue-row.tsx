@@ -16,7 +16,8 @@ import { partClassName } from "../../../styles/part-class-name";
 import { KindMark, type ActivityKind, type KindActor } from "../kind-mark";
 import { personInitials } from "../../shared/person-initials";
 import { CircleAlert } from "lucide-react";
-import type { ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
+import { useQueuePreview } from "./queue-preview";
 import css from "./queue-row.module.css";
 
 export type QueueRowProps = Omit<PartProps<"div">, "children" | "id"> & {
@@ -24,6 +25,7 @@ export type QueueRowProps = Omit<PartProps<"div">, "children" | "id"> & {
   kind: ActivityKind;
   when: string;
   words: string;
+  waitingWords?: readonly string[];
   detail: ReactNode;
   detailError?: boolean;
   detailSuffix?: string;
@@ -58,6 +60,7 @@ export function QueueRow({
   kind,
   when,
   words,
+  waitingWords,
   detail,
   detailError,
   detailSuffix,
@@ -74,6 +77,12 @@ export function QueueRow({
   ...props
 }: QueueRowProps) {
   const t = useTranslations();
+  const original = useRef<HTMLSpanElement>(null);
+  const preview = useQueuePreview(
+    original,
+    words,
+    phone || variant ? undefined : waitingWords,
+  );
   const content =
     variant === "compact" ? (
       <>
@@ -111,12 +120,26 @@ export function QueueRow({
               </span>
             </span>
           )}
-          <strong className={css.indexWords} dir="auto">
+          <span
+            className={css.wordPreview}
+            data-shortened={preview ? "" : undefined}
+          >
             {phone && (
               <VisuallyHidden>{t(activityKindKeys[kind])} · </VisuallyHidden>
             )}
-            {isolateValues(words)}
-          </strong>
+            <strong className={css.indexWords} dir="auto" ref={original}>
+              {isolateValues(words)}
+            </strong>
+            {preview && (
+              <strong
+                className={css.shortenedWords}
+                dir="auto"
+                aria-hidden="true"
+              >
+                {isolateValues(preview)}
+              </strong>
+            )}
+          </span>
           <span
             className={css.indexTarget}
             data-has-suffix={detailSuffix ? "" : undefined}

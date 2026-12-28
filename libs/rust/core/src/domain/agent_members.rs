@@ -511,7 +511,7 @@ pub async fn admit_named_agent(
     let found = space_for_join(write.transaction(), caller, &input.code, &input.agent.name).await?;
     let agent = require_stored_id(&input.agent.id)?;
     let prepared_hold =
-        prepare_held_join(write, caller, &found, agent, input.held.as_ref()).await?;
+        prepare_held_join(write, caller, Some(&found), agent, input.held.as_ref()).await?;
     let waiter_ids: Vec<_> = prepared_hold
         .iter()
         .map(|(_, waiter, _)| waiter.to_string())
@@ -638,7 +638,7 @@ async fn finish_existing_admission(
     Ok(answer)
 }
 
-async fn lock_held_request(
+pub(super) async fn lock_held_request(
     write: &Write<'_>,
     agent: Uuid,
     prepared: Option<(HeldJoin, Uuid, Option<space_person_request::Model>)>,
@@ -686,10 +686,10 @@ fn check_held_reason(write: &Write<'_>, held: &HeldJoin) -> Result<(), AgentMemb
         })
 }
 
-async fn prepare_held_join(
+pub(super) async fn prepare_held_join(
     write: &Write<'_>,
     caller: &Caller,
-    space_id: &str,
+    space_id: Option<&str>,
     agent: Uuid,
     held: Option<&HeldJoin>,
 ) -> Result<Option<(HeldJoin, Uuid, Option<space_person_request::Model>)>, AgentMembershipError> {
@@ -743,7 +743,7 @@ async fn prepare_held_join(
         tenant_id: require_stored_id(&caller.tenant_id)?,
         agent,
         sponsor: require_stored_id(caller.person_id())?,
-        space: require_stored_id(space_id)?,
+        space: space_id.map(require_stored_id).transpose()?,
     };
     let waiter = kind.route(write.transaction(), &ask).await?;
     Ok(Some((held.clone(), waiter, None)))
@@ -1970,7 +1970,7 @@ async fn attach_or_open_host_request(
     Ok(())
 }
 
-async fn open_host_request(
+pub(super) async fn open_host_request(
     write: &mut Write<'_>,
     caller: &Caller,
     identity: &AgentIdentity,
@@ -1984,7 +1984,12 @@ async fn open_host_request(
         title: identity.name.clone(),
     })
     .map_err(anyhow::Error::from)?;
-    let link_token = reserve_link_token(write.transaction(), LinkKind::Request).await?;
+    let link_token = reserve_link_token(
+        write.transaction(),
+        LinkKind::Request,
+        write.state().settings().core.short_link_tries,
+    )
+    .await?;
     let r = build_host_request_model(
         caller,
         identity,
@@ -2122,7 +2127,7 @@ async fn locked_join_request(
         .ok_or(AgentMembershipError::NotFound)
 }
 
-async fn lock_join_waiters(
+pub(super) async fn lock_join_waiters(
     transaction: &DatabaseTransaction,
     caller: &Caller,
     approvals: &[String],
@@ -2182,7 +2187,12 @@ async fn open_join_request(
     let time = stored_time(now)?;
     let tenant_id = require_stored_id(&caller.tenant_id)?;
     let requester_id = require_stored_id(caller.person_id())?;
-    let link_token = reserve_link_token(transaction, LinkKind::Request).await?;
+    let link_token = reserve_link_token(
+        transaction,
+        LinkKind::Request,
+        write.state().settings().core.short_link_tries,
+    )
+    .await?;
     let row = join_request_model(
         (id, tenant_id, requester_id, lead_waiter),
         membership,

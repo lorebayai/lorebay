@@ -24,8 +24,6 @@ use crate::repository::notification_delivery::{DeliveryRows, DigestSlotRead};
 use crate::zone::{TIME_ZONE_UNAVAILABLE, require_time_zone};
 use crate::{DIGEST_TYPE_KEY, EmailClass, EmailSettings, NotifierCapabilities, RecipientDirectory};
 
-/// The maximum number of intents in one digest scheduling write.
-pub const DIGEST_INTENTS_PER_WRITE: usize = 100;
 /// The library lease for digest scheduling.
 pub const DIGEST_LEASE: LeaseKey = LeaseKey::new(7);
 /// The maximum number of accounts in one scheduling page.
@@ -102,7 +100,7 @@ impl DigestJob {
             if context.is_stopping() {
                 break;
             }
-            let count = whole_accounts(remaining);
+            let count = whole_accounts(remaining, self.emails.emails_batch as usize);
             if count == 0 {
                 self.write_large_account(context, first).await?;
                 remaining = rest;
@@ -247,7 +245,7 @@ impl DigestJob {
         let bookmark = to_value(window).map_err(invalid_bookmark)?;
         let mut expected = account.setting.fanout.as_ref();
         let tenants: Vec<_> = account.tenants.iter().collect();
-        let mut chunks = tenants.chunks(DIGEST_INTENTS_PER_WRITE).peekable();
+        let mut chunks = tenants.chunks(self.emails.emails_batch as usize).peekable();
         while let Some(chunk) = chunks.next() {
             if context.is_stopping() {
                 break;
@@ -535,11 +533,11 @@ fn same_schedule(current: &Model, prepared: &Model) -> bool {
         && current.updated_at == prepared.updated_at
 }
 
-fn whole_accounts(accounts: &[DigestAccount]) -> usize {
-    let mut budget = DIGEST_INTENTS_PER_WRITE;
+fn whole_accounts(accounts: &[DigestAccount], limit: usize) -> usize {
+    let mut budget = limit;
     accounts
         .iter()
-        .take(DIGEST_INTENTS_PER_WRITE)
+        .take(limit)
         .take_while(|account| {
             if let Some(left) = budget.checked_sub(account.tenants.len()) {
                 budget = left;

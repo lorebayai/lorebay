@@ -61,8 +61,6 @@ pub(crate) async fn queue_rendition_bytes(
     Ok(())
 }
 
-const STEP_ROWS: usize = 250;
-
 struct RenditionLocations;
 
 impl LocationOwner for RenditionLocations {
@@ -133,11 +131,11 @@ impl PurgeFunction for RenderJobPurge {
                 tx,
                 request.scope,
                 (request.from, request.to),
-                STEP_ROWS as u64 + 1,
+                request.step_rows + 1,
             )
             .await?;
             let count = rows.len();
-            rows.truncate(STEP_ROWS);
+            rows.truncate(request.step_rows as usize);
             let jobs = RenderJobRepository::builder().connection(tx).build();
             let recorded = jobs
                 .recorded_locations_for_ids(&rows)

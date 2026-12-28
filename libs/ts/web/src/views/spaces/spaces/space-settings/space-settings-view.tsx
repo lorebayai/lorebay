@@ -1,6 +1,7 @@
 "use client";
 
 import { useTranslations } from "#translator";
+import { archiveEffect } from "../space-archive-words";
 import type { Translate } from "@lorebay/ui/messages";
 import { ActionDialog } from "../../../../shell/dialog-parts";
 import { AddressStateView } from "../../../../shell/not-found/address-state-view";
@@ -1152,7 +1153,8 @@ export function SpaceSettingsView(props: SpaceSettingsViewProps) {
             tone="neutral"
             title={props.archive.byline}
             titleElement="span"
-            detail={props.archive.detail}
+            layout="stacked"
+            detail={props.archive.detail ?? archiveEffect(t)}
             actions={
               mayChangeArchive &&
               props.archive.restore && (

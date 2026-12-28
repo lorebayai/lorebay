@@ -27,6 +27,7 @@ use super::helpers::{
 };
 
 mod rules_limit;
+mod search;
 
 #[tokio::test]
 async fn erased_proposal_refuses_new_and_replayed_comments_but_keeps_its_sibling() {
@@ -435,6 +436,7 @@ async fn purge_comments(
             None => break,
         };
         let request = PurgeRequest {
+            step_rows: 250,
             scope,
             from: range.from.as_deref(),
             to: range.to.as_deref(),

@@ -1,7 +1,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use sea_orm::sea_query::{
-    Alias, ColumnRef, Expr, ExprTrait, Func, IntoColumnRef, JoinType, LikeExpr, LockType,
+    Alias, BinOper, ColumnRef, Expr, ExprTrait, Func, IntoColumnRef, JoinType, LikeExpr, LockType,
     OnConflict, Order, Query, SelectStatement, SimpleExpr,
 };
 use sea_orm::{
@@ -36,12 +36,15 @@ pub(crate) struct KnowledgeListRow {
     pub display_name: Option<String>,
     pub derived_display_name: Option<String>,
     pub summary: String,
+    /// The text in force, read for a keyword's matches alone.
+    pub content: Option<String>,
     pub position: String,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct KnowledgeListRequest<'a> {
+    pub tenant: &'a str,
     pub space: &'a str,
     pub prefix: Option<&'a str>,
     pub keyword: Option<&'a str>,
@@ -595,10 +598,9 @@ impl<C: ConnectionTrait> KnowledgeRepository<'_, C> {
     ) -> Result<Vec<KnowledgeListRow>, DbErr> {
         let backend = self.connection.get_database_backend();
         let mut query = latest_rows(request.space);
+        query.and_where(Expr::col((Entity, Column::TenantId)).eq(stored_id(request.tenant)));
         let position = if let Some(keyword) = request.keyword {
-            filter_page(&mut query, backend, &request);
-            query.cond_where(keyword_match(backend, keyword));
-            Expr::col((Entity, Column::PathKey))
+            search_page(&mut query, backend, &request, keyword)
         } else {
             query.join_subquery(
                 JoinType::InnerJoin,
@@ -607,6 +609,7 @@ impl<C: ConnectionTrait> KnowledgeRepository<'_, C> {
                 Expr::col((Entity, Column::Number))
                     .eq(Expr::col((KnowledgePage::Table, KnowledgePage::Number))),
             );
+            query.expr_as(Expr::value(None::<String>), KnowledgePage::Content);
             Expr::col((KnowledgePage::Table, KnowledgePage::Position))
         };
         query
@@ -765,6 +768,7 @@ fn folder_match(backend: DbBackend, folder: &str) -> Condition {
 
 #[derive(DeriveIden)]
 enum KnowledgePage {
+    Content,
     Number,
     Position,
     Table,
@@ -852,11 +856,7 @@ fn level_position(backend: DbBackend, prefix: Option<&str>) -> Expr {
     let rest: Expr = Func::cust(Alias::new("substr"))
         .args([path.clone(), Expr::value(leading + 1)])
         .into();
-    let function = if backend == DbBackend::Postgres {
-        "strpos"
-    } else {
-        "instr"
-    };
+    let function = string_position(backend);
     let slash: Expr = Func::cust(Alias::new(function))
         .args([rest, Expr::value("/")])
         .into();
@@ -868,15 +868,81 @@ fn level_position(backend: DbBackend, prefix: Option<&str>) -> Expr {
     Expr::case(slash.gt(0), directory).finally(path).into()
 }
 
-fn keyword_match(backend: DbBackend, keyword: &str) -> Condition {
-    folded_condition(
+/// Keeps the entries holding every word of `keyword` and returns their ranked position.
+fn search_page(
+    query: &mut SelectStatement,
+    backend: DbBackend,
+    request: &KnowledgeListRequest<'_>,
+    keyword: &str,
+) -> Expr {
+    let mut words = folded_words(keyword);
+    words.sort_unstable();
+    words.dedup();
+    let position = ranked_position(backend, &words);
+    filter_page(
+        query,
         backend,
-        keyword,
-        [
+        &KnowledgeListRequest {
+            after: None,
+            ..request.clone()
+        },
+    );
+    query
+        .cond_where(words_match(backend, &words))
+        .column((VersionEntity, VersionColumn::Content));
+    if let Some(after) = request.after {
+        query.and_where(collated(backend, position.clone()).gt(after));
+    }
+    position
+}
+
+fn words_match(backend: DbBackend, words: &[String]) -> Condition {
+    if words.is_empty() {
+        return Condition::all().add(Expr::val(false));
+    }
+    words.iter().fold(Condition::all(), |condition, word| {
+        let columns = [
             (Entity, Column::NameFolded).into_column_ref(),
             (Entity, Column::TextFolded).into_column_ref(),
-        ],
-    )
+        ];
+        condition.add(folded_condition(backend, word, columns))
+    })
+}
+
+/// A word in the path, title or first summary line puts an entry above one matching in its body.
+fn ranked_position(backend: DbBackend, words: &[String]) -> Expr {
+    let text = Expr::col((Entity, Column::TextFolded));
+    let function = string_position(backend);
+    let ended = text
+        .clone()
+        .binary(BinOper::Custom("||"), Expr::value("\n"));
+    let line_end: Expr = Func::cust(Alias::new(function))
+        .args([ended, Expr::value("\n")])
+        .into();
+    let first_line: Expr = Func::cust(Alias::new("substr"))
+        .args([text, Expr::value(1), line_end.sub(1)])
+        .into();
+    let near = words
+        .iter()
+        .fold(Condition::any().add(Expr::val(false)), |condition, word| {
+            let line = collated(backend, first_line.clone()).like(contains_pattern(word));
+            let name = folded_condition(
+                backend,
+                word,
+                [(Entity, Column::NameFolded).into_column_ref()],
+            );
+            condition.add(name).add(line)
+        });
+    let rank: Expr = Expr::case(near, "0").finally("1").into();
+    rank.binary(BinOper::Custom("||"), Expr::col((Entity, Column::PathKey)))
+}
+
+fn string_position(backend: DbBackend) -> &'static str {
+    if backend == DbBackend::Postgres {
+        "strpos"
+    } else {
+        "instr"
+    }
 }
 
 #[expect(

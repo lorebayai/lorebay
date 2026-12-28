@@ -101,6 +101,17 @@ pub(crate) enum AgentCommand {
 
 #[derive(Clone, Debug, Subcommand)]
 pub(crate) enum AgentFileCommand {
+    /// Compare two versions of a text file.
+    Compare {
+        #[arg(long, help = "Space containing the file")]
+        space: Option<String>,
+        #[arg(help = "File key, ID, text reference, address or short link")]
+        file: String,
+        #[arg(value_parser = parse_file_version_selector, help = "First version")]
+        from: i64,
+        #[arg(value_parser = parse_file_version_selector, help = "Second version")]
+        to: i64,
+    },
     /// Download a file into a directory.
     Download {
         #[arg(long, help = "Space containing the file")]
@@ -136,6 +147,15 @@ pub(crate) enum AgentFileCommand {
         file: String,
         #[arg(long, help = "Skip the confirmation prompt")]
         yes: bool,
+    },
+    /// Copy a version of a Done task's file as its new latest version.
+    Restore {
+        #[arg(long, help = "Space containing the file")]
+        space: Option<String>,
+        #[arg(help = "File key, ID, text reference, address or short link")]
+        file: String,
+        #[arg(long, value_name = "N", value_parser = parse_file_version_selector)]
+        version: i64,
     },
     /// Show a file's record and versions.
     Show {
@@ -1590,6 +1610,15 @@ pub(crate) enum CommentCommand {
 
 #[derive(Clone, Debug, Subcommand)]
 pub(crate) enum NamespaceCommand {
+    /// Copy the account join prompt and the tool's connect steps.
+    JoinPrompt {
+        #[arg(value_name = "NAMESPACE", help = "Namespace slug or ID")]
+        name: String,
+        #[arg(long, value_parser = JOIN_PROMPT_TOOLS)]
+        tool: Option<String>,
+        #[arg(long)]
+        prompt_only: bool,
+    },
     /// List one page of your namespaces, Personal first.
     List(Page),
     /// Show a namespace's address, your role and what it allows.
@@ -1706,6 +1735,10 @@ pub(crate) enum PinKind {
 fn parse_positive_version(text: &str) -> Result<i64, String> {
     parse_file_version(text)
         .ok_or_else(|| "Choose a positive file version up to 9223372036854775807.".to_owned())
+}
+
+fn parse_file_version_selector(text: &str) -> Result<i64, String> {
+    parse_positive_version(text.strip_prefix('v').unwrap_or(text))
 }
 
 #[derive(Clone, Debug, Subcommand)]

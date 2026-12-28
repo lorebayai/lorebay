@@ -79,11 +79,15 @@ pub enum AgentFileError {
     #[error(transparent)]
     InvalidPageSize(#[from] super::PageSizeError),
     #[error("{}", self.message().english())]
+    InvalidVersion(&'static str),
+    #[error("{}", self.message().english())]
     LargerThanDeclared,
     #[error("{}", self.message().english())]
     NotCheckFile,
     #[error("{}", self.message().english())]
     NotFound,
+    #[error("{}", self.message().english())]
+    NotTaskFile,
     #[error("{}", self.message().english())]
     NotUploaded,
     #[error("{}", self.message().english())]
@@ -196,6 +200,12 @@ pub struct AgentFile {
     pub link: Option<AgentFileLink>,
     pub created_at: i64,
     pub completed_at: i64,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub restored_from: Option<String>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub restored_from_version: Option<u64>,
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder, utoipa::ToSchema)]
@@ -332,6 +342,10 @@ impl AgentFile {
         } else {
             None
         };
+        let restored_from_version = stored.restored_from.map(|number| number as u64);
+        let restored_from = restored_from_version
+            .zip(added_by.as_ref())
+            .map(|(number, by)| restored_line(&by.name, number));
         Ok(Self::builder()
             .id(model.id.to_string())
             .key(format_key(KeyKind::File, model.number))
@@ -339,6 +353,8 @@ impl AgentFile {
             .agent_id(stored.agent_id.map(|id| id.to_string()))
             .agent_name(name)
             .added_by(added_by)
+            .restored_from(restored_from)
+            .restored_from_version(restored_from_version)
             .agent_mark(None)
             .file_name(Some(file_name))
             .summary(stored.summary.clone())
@@ -401,7 +417,10 @@ impl AgentFileError {
             Self::FileTooLarge { .. } => "file.too_large",
             Self::GoalRefused { .. } => "validation.failed",
             Self::LargerThanDeclared => "file.larger_than_declared",
-            Self::NotCheckFile | Self::RemovePreview { .. } => "validation.failed",
+            Self::InvalidVersion(_)
+            | Self::NotCheckFile
+            | Self::NotTaskFile
+            | Self::RemovePreview { .. } => "validation.failed",
             Self::PartChanged { .. } => "file.part_changed",
             Self::PartMisaligned => "file.part_misaligned",
             Self::PartTooLarge { .. } => "validation.payload_too_large",
@@ -447,12 +466,14 @@ impl AgentFileError {
                 _ => message!(messages, "core-validation-failed-file-filter-default"),
             },
             Self::InvalidPageSize(error) => error.message(),
+            Self::InvalidVersion(_) => message!(messages, "file-version-invalid"),
             Self::LargerThanDeclared => message!(messages, "file-larger-than-declared"),
             Self::NotCheckFile => message!(messages, "core-validation-failed-file-not-check"),
             Self::RemovePreview { .. } => {
                 message!(messages, "core-validation-failed-file-remove-preview")
             }
             Self::NotFound => message!(messages, "agent-file-not-found"),
+            Self::NotTaskFile => message!(messages, "file-restore-task-file"),
             Self::NotUploaded => message!(messages, "agent-file-not-uploaded"),
             Self::PartChanged { .. } => message!(messages, "file-part-changed"),
             Self::PartMisaligned => message!(messages, "file-part-misaligned"),
@@ -494,6 +515,16 @@ impl AgentFileError {
                 )
         )
     }
+}
+
+pub(super) fn restored_line(name: &str, number: u64) -> String {
+    message!(
+        messages,
+        "file-restored-from",
+        name = MessageValue::Text(name.to_owned()),
+        version = MessageValue::Text(number.to_string()),
+    )
+    .english()
 }
 
 pub async fn delete_agent_file(
@@ -748,14 +779,15 @@ pub(super) async fn insert_registration(
             error: AgentFileTextError::Empty,
         });
     }
+    let tries = write.state().settings().core.short_link_tries;
     let transaction = write.transaction();
-    let name = input.file_name.into();
-    let file = if agent.is_some() {
-        open_store_admission(transaction, &task, name).await?
-    } else {
-        open_person_store(transaction, &task, name).await?
-    };
     let mut sanitizer = TextSanitizer::new();
+    let name = clean_file_name(input.file_name, &mut sanitizer)?;
+    let file = if agent.is_some() {
+        open_store_admission((transaction, tries), &task, name).await?
+    } else {
+        open_person_store((transaction, tries), &task, name).await?
+    };
     let key = format_key(KeyKind::File, file.number);
     let summary = input
         .summary
@@ -821,7 +853,7 @@ async fn registration_task(
 }
 
 async fn open_person_store(
-    transaction: &DatabaseTransaction,
+    (transaction, tries): (&DatabaseTransaction, usize),
     task: &task::Model,
     requested: String,
 ) -> Result<agent_file::Model, AgentFileError> {
@@ -833,7 +865,7 @@ async fn open_person_store(
         .into_iter()
         .collect::<HashSet<_>>();
     let name = available_file_name(&names, requested)?;
-    create_file_parent(transaction, task, name).await
+    create_file_parent((transaction, tries), task, name).await
 }
 
 fn available_file_name(names: &HashSet<String>, name: String) -> Result<String, AgentFileError> {
@@ -878,7 +910,7 @@ fn available_file_name(names: &HashSet<String>, name: String) -> Result<String, 
 }
 
 async fn open_store_admission(
-    transaction: &DatabaseTransaction,
+    (transaction, tries): (&DatabaseTransaction, usize),
     task: &task::Model,
     name: String,
 ) -> Result<agent_file::Model, AgentFileError> {
@@ -888,15 +920,15 @@ async fn open_store_admission(
     if let Some(file) = files.by_task_and_name(task.id, &name, true).await? {
         return Ok(file);
     }
-    create_file_parent(transaction, task, name).await
+    create_file_parent((transaction, tries), task, name).await
 }
 
 async fn create_file_parent(
-    transaction: &DatabaseTransaction,
+    (transaction, tries): (&DatabaseTransaction, usize),
     task: &task::Model,
     name: String,
 ) -> Result<agent_file::Model, AgentFileError> {
-    let link_token = reserve_link_token(transaction, LinkKind::File).await?;
+    let link_token = reserve_link_token(transaction, LinkKind::File, tries).await?;
     let number = SpaceRepository::builder()
         .connection(transaction)
         .build()
@@ -1045,8 +1077,9 @@ pub(in crate::domain) async fn insert_goal_file_registration(
     caller: &Caller,
     registration: GoalFileRegistration,
 ) -> Result<(agent_file::Model, version::Model), AgentFileError> {
+    let tries = write.state().settings().core.short_link_tries;
     let transaction = write.transaction();
-    let link_token = reserve_link_token(transaction, LinkKind::File).await?;
+    let link_token = reserve_link_token(transaction, LinkKind::File, tries).await?;
     let number = SpaceRepository::builder()
         .connection(transaction)
         .build()
@@ -1140,6 +1173,20 @@ pub(super) async fn path_file(
         .in_space(&space.space.id.to_string(), item)
         .await?
         .ok_or(AgentFileError::NotFound)
+}
+
+fn clean_file_name(
+    name: AgentFileName,
+    sanitizer: &mut TextSanitizer,
+) -> Result<String, AgentFileError> {
+    let mut name = String::from(name);
+    sanitizer.clean(&mut name, "the file's name");
+    AgentFileName::try_from(name)
+        .map(String::from)
+        .map_err(|error| AgentFileError::Text {
+            field: "name",
+            error,
+        })
 }
 
 fn clean_file_summary(

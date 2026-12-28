@@ -76,9 +76,13 @@ export function ruleImpact(
           });
     const needed = Math.ceil(additional / step);
     const leftKind = share > 100 ? "zero" : share === 100 ? "underOne" : "some";
+    const beforeLabel = format.percent(share / 100);
     return {
+      beforeLabel,
+      afterLabel,
+      share: maxAfter / 100,
       text: t("web.knowledgeReview.ruleConfirmation.impactTextFormatted", {
-        before: format.percent(share / 100),
+        before: beforeLabel,
         after: afterLabel,
       }),
       restriction:
@@ -96,10 +100,15 @@ export function ruleImpact(
 
   const { used } = ruleLimit;
   const next = Math.max(0, used + additional);
+  const beforeLabel = formatExactPercent(format, used, max);
+  const afterLabel = formatExactPercent(format, next, max);
   return {
+    beforeLabel,
+    afterLabel,
+    share: next / max,
     text: t("web.knowledgeReview.ruleConfirmation.impactTextFormatted", {
-      before: formatExactPercent(format, used, max),
-      after: formatExactPercent(format, next, max),
+      before: beforeLabel,
+      after: afterLabel,
     }),
     restriction:
       next > max && additional > 0
@@ -179,7 +188,7 @@ export function RuleConfirmation({
               <dd>
                 <MarkdownView
                   markdown={rule.before}
-                  variant="compact"
+                  variant="review"
                   entries={entries}
                 />
               </dd>
@@ -189,7 +198,7 @@ export function RuleConfirmation({
               <dd>
                 <MarkdownView
                   markdown={after}
-                  variant="compact"
+                  variant="review"
                   entries={entries}
                 />
               </dd>
