@@ -22,7 +22,9 @@ use serde_json::json;
 use uuid::Uuid;
 
 use super::records::{self, RecordKind};
-use super::{Listing, display_field, display_time, display_value, page_outcome, read_page};
+use super::{
+    Listing, display_field, display_time, display_value, page_outcome, person_name, read_page,
+};
 
 pub(super) async fn run(
     command: AgentFileCommand,
@@ -715,7 +717,11 @@ fn file_output(body: Value) -> Outcome {
         .into_iter()
         .map(
             |(label, field)| match (field, body["added_by"]["name"].as_str()) {
-                ("agent_name", Some(name)) => Field::SingleLine("Added by", name.to_owned()),
+                ("agent_name", Some(_)) => {
+                    let adder = &body["added_by"];
+                    let name = person_name(&adder["name"], adder["former"] == true);
+                    Field::SingleLine("Added by", name)
+                }
                 _ => Field::SingleLine(label, display_field(&body, field)),
             },
         )
@@ -727,7 +733,10 @@ fn file_output(body: Value) -> Outcome {
             "{} · {} by {} · {}",
             display_value(&attached["goal"]["key"]),
             display_value(&attached["check"]["key"]),
-            display_value(&attached["attached_by"]["name"]),
+            person_name(
+                &attached["attached_by"]["name"],
+                attached["attached_by"]["former"] == true
+            ),
             display_time(&attached["attached_at"])
         );
         values.push(Field::SingleLine("Attached to", line));
@@ -863,7 +872,10 @@ fn push_link_metadata(link: &Value, values: &mut Vec<Field>) {
     }
     values.push(Field::SingleLine(
         "Recorded for",
-        display_value(&link["recorded_for_name"]),
+        person_name(
+            &link["recorded_for_name"],
+            link["recorded_for_former"] == true,
+        ),
     ));
 }
 

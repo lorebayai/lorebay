@@ -4,9 +4,9 @@ use serde_json::Value;
 
 use crate::output::{self, Field};
 
-use super::display_value;
 use super::goals::attributed_text;
 use super::tasks::multiline_indent;
+use super::{display_value, person_name};
 
 /// What a request asks, in its asker's words; a Knowledge request says it in its proposals.
 pub(super) fn words_fields(request: &Value) -> Vec<Field> {
@@ -76,7 +76,8 @@ fn check_fields(words: &Value) -> Vec<Field> {
 
 fn asker_field(request: &Value) -> Field {
     if request["asker"]["kind"] != "agent" {
-        return Field::SingleLine("Asked by", display_value(&request["requested_by"]));
+        let left = request["asker"]["former"] == true;
+        return Field::SingleLine("Asked by", person_name(&request["requested_by"], left));
     }
     let agent = request["asker"]["name"]
         .as_str()

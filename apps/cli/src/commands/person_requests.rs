@@ -34,7 +34,7 @@ use super::request_words::{change_field, words_fields};
 use super::tasks::multiline_indent;
 use super::{
     Listing, api_path, content, display_field, display_time, display_value, format_age, list_page,
-    namespaces, next_page, page_outcome, read_page,
+    namespaces, next_page, page_outcome, person_name, read_page,
 };
 
 // The server's words for this channel are a place, so they follow the name with no separator.
@@ -785,6 +785,16 @@ fn person_request_field(request: &Value, field: &str) -> String {
         ),
         "waits_on" if request["waits_on"].is_null() => "Unassigned".to_owned(),
         "waits_on" => display_value(&request["waits_on"]["name"]),
+        "requested_by" => {
+            // An agent's ask names its sponsor here.
+            let asker = &request["asker"];
+            let left = asker["former"] == true || asker["sponsor"]["former"] == true;
+            person_name(&request[field], left)
+        }
+        "decided_by" => person_name(
+            &request[field],
+            request["resolution"]["by"]["former"] == true || request["decided_by_former"] == true,
+        ),
         "target" => format!(
             "{} {}",
             display_value(&request["target"]["key"]),
