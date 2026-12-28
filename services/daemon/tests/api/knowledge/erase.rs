@@ -158,12 +158,57 @@ async fn erase_knowledge_refuses_nonowners_and_wrong_name_without_changes() {
 }
 
 #[tokio::test]
+async fn erase_knowledge_replays_by_id_key_and_path_without_erasing_replacement() {
+    let (server, owner) = setup().await;
+    for selector in ["id", "key", "path"] {
+        let name = format!("Guide/{selector}");
+        let entry = seed(&server, &owner, &name).await;
+        let path = format!("{}/history", by_key(entry[selector].as_str().unwrap()));
+        let key = Uuid::now_v7().to_string();
+        let body = confirmed(entry["name"].as_str().unwrap());
+        let first = send(&server, &owner, (Method::DELETE, &path, &key), body.clone()).await;
+        assert_eq!(first.status(), StatusCode::OK);
+        let replacement = seed(&server, &owner, &name).await;
+        let replay = send(&server, &owner, (Method::DELETE, &path, &key), body.clone()).await;
+        assert_eq!(
+            replay.status(),
+            StatusCode::OK,
+            "{selector}: {}",
+            replay.text().await.unwrap()
+        );
+        assert_eq!(
+            read(
+                &server,
+                &owner,
+                &by_key(replacement["key"].as_str().unwrap())
+            )
+            .await["id"],
+            replacement["id"],
+        );
+        let changed = send(
+            &server,
+            &owner,
+            (Method::DELETE, &path, &key),
+            confirmed("Other name"),
+        )
+        .await;
+        assert_problem(
+            changed,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "idempotency.key_reused",
+        )
+        .await;
+    }
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn erase_knowledge_repeat_rechecks_owner_after_demotion() {
     let server = two_people().await;
     let owner = server.tokens().await;
     create_space(&server, &owner, "Team").await;
     let entry = seed(&server, &owner, "Discounts").await;
-    let path = format!("{}/history", by_key(entry["id"].as_str().unwrap()));
+    let path = format!("{}/history", by_key(entry["key"].as_str().unwrap()));
     space_member(&server, &owner, Method::POST, "owner").await;
     let bob = login(&server, "bob").await;
     let key = Uuid::now_v7().to_string();

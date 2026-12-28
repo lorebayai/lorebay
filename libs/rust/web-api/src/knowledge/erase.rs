@@ -73,7 +73,12 @@ pub(crate) async fn erase<S: WebApiState>(
         .await
         .map_err(Into::into);
     }
-    let keyed = keyed_write(&caller, key, ("DELETE", ROUTE, ids), Some(&request))?;
+    let keyed = keyed_write(
+        &caller,
+        key,
+        ("DELETE", ROUTE, ids),
+        Some(&(&path.entry, &request)),
+    )?;
     let call = WriteCall {
         caller: &caller,
         keyed: keyed.as_ref(),
@@ -115,17 +120,17 @@ async fn target_ids<S: WebApiState>(
 ) -> Result<(String, Vec<Uuid>), ApiProblem> {
     let target = path.target()?;
     let space = read_space(state.library(), caller, &path.space).await?.id;
+    if !caller.is_agent() {
+        let id = Uuid::parse_str(&space).map_err(anyhow::Error::from)?;
+        return Ok((space, vec![id]));
+    }
     let entry_id = match Uuid::parse_str(&path.entry) {
         Ok(id) => id,
         Err(_) => resolve_readable_knowledge_target_id(
             state.library(),
             caller,
             &space,
-            CallOperation::Write(if caller.is_agent() {
-                WriteOperation::AskApproval
-            } else {
-                WriteOperation::EraseKnowledge
-            }),
+            CallOperation::Write(WriteOperation::AskApproval),
             &target,
         )
         .await?

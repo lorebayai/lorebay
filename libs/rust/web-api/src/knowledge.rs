@@ -1576,7 +1576,7 @@ async fn resolve_operation<S: WebApiState>(
     if keyed
         && matches!(secondary_action, Some(EntryAction::EraseEntry))
         && let Some((prefix, operation)) = suffix
-        && Uuid::parse_str(&prefix).is_ok()
+        && secondary.is_some()
     {
         path.entry = prefix;
         return Ok((path, operation));
@@ -1639,7 +1639,7 @@ async fn resolve_live_operation<S: WebApiState>(
         )
         .await?
     {
-        path.entry = if keyed {
+        path.entry = if keyed && !matches!(action, EntryAction::EraseEntry) {
             id.to_string()
         } else {
             prefix.clone()
@@ -1692,7 +1692,11 @@ async fn resolve_left_operation<S: WebApiState>(
         )
         .await?
     {
-        path.entry = if is_read { prefix } else { id.to_string() };
+        path.entry = if is_read || matches!(action, EntryAction::EraseEntry) {
+            prefix
+        } else {
+            id.to_string()
+        };
         return Ok(Some((path.clone(), operation)));
     }
     Ok(None)
