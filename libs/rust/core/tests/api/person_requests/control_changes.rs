@@ -685,6 +685,36 @@ async fn resolves_held(fixture: &Fixture) -> anyhow::Result<()> {
 }
 
 #[tokio::test]
+async fn read_request_shows_settings_as_they_are_and_would_be() {
+    with_postgres(async |fixture| shows_settings(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| shows_settings(fixture).await.unwrap()).await;
+}
+
+async fn shows_settings(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let private = (Some(SpaceVisibility::Private), None, None);
+    let changes = SpaceChanges::with_access(None, None, None, (None, None), private)?;
+    let person = browser(&fixture.person);
+    fixture
+        .state
+        .run_write(async |w| change_space(w, &person, SPACE, changes).await)
+        .await?;
+    let opened = json!({"visibility": "open", "joining_role": "admin"});
+    let id = ask_change(fixture, &fixture.agent, opened).await?;
+    let words = serde_json::to_value(request(fixture, &id).await?.details.words)?;
+    assert_eq!(
+        words["values"],
+        json!([
+            {"name": "Who can find the space", "value": "Private → Open"},
+            {"name": "People who join", "value": "Contributor → Admin"},
+            {"name": "Who can join", "value": "Anyone in the organization can find this space \
+                and join it. Those who join get the Admin role."}
+        ])
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn control_approval_notice_offers_no_answer_in_chat() {
     with_postgres(async |fixture| offers_no_chat(fixture).await.unwrap()).await;
     with_sqlite(async |fixture, _| offers_no_chat(fixture).await.unwrap()).await;

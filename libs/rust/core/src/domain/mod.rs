@@ -20,6 +20,8 @@ pub use agent_waiting_list::*;
 pub use audit::*;
 pub use comment_notification_reads::*;
 mod comment_notification_reads;
+pub use change_reading::{ChangeReading, ReadingLine};
+mod change_reading;
 mod control_members;
 mod control_operations;
 pub use control_operations::{

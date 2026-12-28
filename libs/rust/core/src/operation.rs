@@ -1826,6 +1826,11 @@ enum JoinPass {
 }
 
 impl<'a> Write<'a> {
+    /// Lets a read run the previews a write runs; nothing is recorded or committed.
+    pub(crate) fn preview(state: &'a LibraryState, transaction: &'a DatabaseTransaction) -> Self {
+        Self::new(state, transaction)
+    }
+
     fn new(state: &'a LibraryState, transaction: &'a DatabaseTransaction) -> Self {
         Self {
             state,

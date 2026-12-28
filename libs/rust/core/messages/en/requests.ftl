@@ -167,6 +167,11 @@ request-not-decider-waits = This request waits on { $decider }; { $decider } dec
 request-not-decider-waits-unnamed = This request waits on its decider; its decider decides it from the request in Lorebay.
 request-preview-changed = What taking back the { $noun } does changed; read the new preview, then confirm.
     .title = Preview changed
+request-change-label-finds = Who can find it
+request-change-label-joins = Who can join
+request-change-open-to-organization = Anyone in the organization can find this space and join it. Those who join get the { $role } role.
+request-change-private = Only its members and anyone with reach into every space can find this space.
+
 request-archive-prompt = Archive this space
 request-archive-label-agents = Agents to disconnect
 request-archive-label-tasks = Tasks to cancel

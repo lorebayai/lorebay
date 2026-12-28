@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use futures_util::FutureExt;
 use futures_util::future::{BoxFuture, ready};
-use lorebay_messages::message;
+use lorebay_messages::{Value as MessageValue, message};
 use sea_orm::DatabaseTransaction;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -14,6 +14,7 @@ use uuid::Uuid;
 
 use super::agent_members::renew_join_code;
 use super::agent_only;
+use super::change_reading::{ChangeReading, ReadingLine};
 use super::control_agents::RemoveAgent;
 use super::control_members::{LeaveSpace, MemberChange};
 use super::key::{ItemRef, KeyKind};
@@ -123,6 +124,17 @@ pub trait ControlOperation: Send + Sync {
         _arguments: &'a Value,
     ) -> BoxFuture<'a, Result<(), PersonRequestError>> {
         ready(Ok(())).boxed()
+    }
+
+    /// What approving would do now, as `approver` would make it; none keeps the words stored at the
+    /// ask. Asked only of a change `check` finds ready, and takes no locks.
+    fn reading<'a>(
+        &'a self,
+        _write: &'a Write<'_>,
+        _approver: &'a Caller,
+        _row: &'a ControlRequest,
+    ) -> BoxFuture<'a, Result<Option<ChangeReading>, PersonRequestError>> {
+        ready(Ok(None)).boxed()
     }
 
     /// Whether anything is left to change; takes no locks.
@@ -238,6 +250,15 @@ impl ControlOperation for ChangeSpace {
         ask: ResolveAsk<'a>,
     ) -> BoxFuture<'a, Result<ResolvedAsk, PersonRequestError>> {
         ready(resolve_space_change(ask)).boxed()
+    }
+
+    fn reading<'a>(
+        &'a self,
+        write: &'a Write<'_>,
+        _approver: &'a Caller,
+        row: &'a ControlRequest,
+    ) -> BoxFuture<'a, Result<Option<ChangeReading>, PersonRequestError>> {
+        settings_reading(write, row).boxed()
     }
 
     fn check<'a>(
@@ -679,10 +700,102 @@ pub(super) fn row_space(row: &ControlRequest) -> Result<Uuid, PersonRequestError
 }
 
 fn stored_changes(row: &ControlRequest) -> Result<SpaceChanges, PersonRequestError> {
-    let arguments: SpaceChangeArguments =
-        serde_json::from_value(row.arguments.clone().unwrap_or_default())
-            .map_err(anyhow::Error::from)?;
-    Ok(SpaceChanges::try_from(arguments).map_err(SpaceError::from)?)
+    Ok(SpaceChanges::try_from(stored_settings(row)?).map_err(SpaceError::from)?)
+}
+
+fn stored_settings(row: &ControlRequest) -> Result<SpaceChangeArguments, PersonRequestError> {
+    let stored = row.arguments.clone().unwrap_or_default();
+    Ok(serde_json::from_value(stored).map_err(anyhow::Error::from)?)
+}
+
+/// Each setting the change would alter, as it is and as it would be, and whom that lets in.
+async fn settings_reading(
+    write: &Write<'_>,
+    row: &ControlRequest,
+) -> Result<Option<ChangeReading>, PersonRequestError> {
+    let (space, slug) = current_space(write.transaction(), row_space(row)?).await?;
+    let asked = stored_settings(row)?;
+    let held = held_settings(&asked, &space, slug)?;
+    let mut lines: Vec<_> = space_preview(&held)
+        .into_iter()
+        .zip(space_preview(&asked))
+        .filter(|(held, asked)| held.value != asked.value)
+        .map(|(held, asked)| {
+            ReadingLine::stated(asked.name, format!("{} → {}", held.value, asked.value))
+        })
+        .collect();
+    lines.extend(reach_line(&held, &asked, &space)?);
+    Ok(Some(
+        ChangeReading::builder()
+            .action(format!("Change {}", space.name))
+            .lines(lines)
+            .build(),
+    ))
+}
+
+/// The space's own values of just the settings asked.
+fn held_settings(
+    asked: &SpaceChangeArguments,
+    space: &space::Model,
+    slug: String,
+) -> Result<SpaceChangeArguments, PersonRequestError> {
+    let role = |held: &str| SpaceRole::try_from(held).map_err(anyhow::Error::from);
+    let visibility = space.visibility.as_deref().map(SpaceVisibility::try_from);
+    let visibility = visibility.transpose().map_err(anyhow::Error::from)?;
+    let adders = SpaceAdders::try_from(space.adders.as_str()).map_err(anyhow::Error::from)?;
+    Ok(SpaceChangeArguments {
+        name: asked.name.as_ref().map(|_| space.name.clone()),
+        about: asked.about.as_ref().map(|_| space.about.clone()),
+        slug: asked.slug.as_ref().map(|_| slug),
+        agent_ok: asked.agent_ok.map(|_| space.agent_ok),
+        agent_role: asked
+            .agent_role
+            .map(|_| role(&space.agent_role))
+            .transpose()?,
+        visibility: asked
+            .visibility
+            .map(|_| visibility.unwrap_or(SpaceVisibility::Private)),
+        joining_role: asked
+            .joining_role
+            .map(|_| role(&space.joining_role))
+            .transpose()?,
+        adders: asked.adders.map(|_| adders),
+    })
+}
+
+/// Who may join after the change, or can no longer find the space, where that differs.
+fn reach_line(
+    held: &SpaceChangeArguments,
+    asked: &SpaceChangeArguments,
+    space: &space::Model,
+) -> Result<Option<ReadingLine>, PersonRequestError> {
+    let opens = asked.visibility.is_some() && held.visibility != asked.visibility;
+    if !opens && held.joining_role == asked.joining_role {
+        return Ok(None);
+    }
+    let open = asked.visibility.map_or_else(
+        || space.visibility.as_deref() == Some(SpaceVisibility::Open.as_str()),
+        |visibility| visibility == SpaceVisibility::Open,
+    );
+    if open {
+        let role = match asked.joining_role {
+            Some(role) => role,
+            None => {
+                SpaceRole::try_from(space.joining_role.as_str()).map_err(anyhow::Error::from)?
+            }
+        };
+        let line = message!(
+            messages,
+            "request-change-open-to-organization",
+            role = MessageValue::Text(role.label().into())
+        );
+        let name = message!(messages, "request-change-label-joins").english();
+        return Ok(Some(ReadingLine::stated(name, line.english())));
+    }
+    Ok(opens.then(|| {
+        let name = message!(messages, "request-change-label-finds").english();
+        ReadingLine::stated(name, message!(messages, "request-change-private").english())
+    }))
 }
 
 pub(super) async fn current_space(
@@ -726,7 +839,7 @@ fn space_preview(change: &SpaceChangeArguments) -> Vec<ApprovalValue> {
     let about = change
         .about
         .as_ref()
-        .map(|about| about.as_deref().unwrap_or("Cleared"));
+        .map(|about| about.as_deref().unwrap_or("None"));
     [
         ("Name", change.name.as_deref()),
         ("Address", change.slug.as_deref()),
