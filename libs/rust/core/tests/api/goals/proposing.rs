@@ -163,6 +163,34 @@ async fn proposal_is_refused_to_viewers_and_its_proposer_cant_relay() {
 }
 
 #[tokio::test]
+async fn decline_goal_declines_proposal_when_owner_gives_no_reason() {
+    databases(async |f| {
+        f.space().await;
+        deliver_ordinary_arrivals(&f.state, &f.agent).await.unwrap();
+        let goal = propose(&f.state, &f.agent).await;
+        let key = &goal.proposed.as_ref().unwrap().request.key;
+        let read = read_person_request(&f.state, &f.person, SPACE, key)
+            .await
+            .unwrap();
+        let read = serde_json::to_value(read).unwrap();
+        assert_eq!(read["decisions"][1]["required_parts"], json!([]));
+        let input: GoalDecline = serde_json::from_value(json!({"version": 1})).unwrap();
+        let declined = f
+            .state
+            .run_write(async |w| decline_goal(w, &f.person, at(&goal.key), input).await)
+            .await
+            .unwrap();
+        assert_eq!(declined.state, GoalState::Declined);
+        let arrivals = deliver_ordinary_arrivals(&f.state, &f.agent).await.unwrap();
+        let told = format!("declined {}.", goal.key);
+        assert!(arrivals.items.iter().any(|arrival| {
+            arrival.kind == "answer" && arrival.words.as_deref().is_some_and(|w| w.contains(&told))
+        }));
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn declined_goal_returns_to_proposed_when_taken_back() {
     databases(async |f| {
         let r = super::confirming::relay_setup(

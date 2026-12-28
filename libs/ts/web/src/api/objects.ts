@@ -114,6 +114,7 @@ export const getGoal = {
       .optional(),
     owner: z.object({ id: z.uuidv7(), name: z.string() }).optional(),
     terms: goalTerms.optional(),
+    proposed: z.object({ version: z.number().int().positive() }).nullish(),
   }),
   surface: "web_api",
   caller: "web_session",
