@@ -815,11 +815,6 @@ export function TaskClient({
         />
       )}
       {onScreen && sponsorQuestion.dialog}
-      {onScreen && sponsorQuestion.receipt && (
-        <Notice tone="success" role="status">
-          {sponsorQuestion.receipt}
-        </Notice>
-      )}
       <TaskPageView
         {...scene}
         {...projected}
@@ -832,6 +827,14 @@ export function TaskClient({
         layout={layout}
         device={phone ? "phone" : "desktop"}
         availability={ready ? "ready" : "loading"}
+        spaceBanner={
+          onScreen &&
+          sponsorQuestion.receipt && (
+            <Notice tone="success" role="status">
+              {sponsorQuestion.receipt}
+            </Notice>
+          )
+        }
         version={version}
         latestVersion={latestVersion}
         resultVersions={

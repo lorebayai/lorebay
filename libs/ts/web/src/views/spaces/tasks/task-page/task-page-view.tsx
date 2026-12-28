@@ -740,6 +740,7 @@ function TaskPage({
       <article ref={page} className={css.panelBody} data-task-panel="">
         <PhoneHeaderRow view={view} />
         <Header view={view} level={2} />
+        {props.spaceBanner}
         <ReadOnlyRequestDrafts view={view} />
         <ReadOnlyCheckDrafts view={view} />
         {!view.historyRequest &&
