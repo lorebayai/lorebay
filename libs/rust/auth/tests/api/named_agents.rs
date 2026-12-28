@@ -3785,6 +3785,32 @@ async fn setup_multi_space_selection(
 }
 
 #[tokio::test]
+async fn session_start_after_space_restore_tells_why_agent_was_disconnected() -> Result<()> {
+    with_database(async |db| {
+        let harness = AuthHarness::new(db).await?;
+        let org = past_org_id(1);
+        harness.create_org(org, "org-a").await?;
+        let (auth, _) = harness.apply_org(org, "org-a", &["alice"]).await?;
+        let person = cli_sign_in(&auth, "alice").await?;
+        let owner = token_caller(&auth, token(&person)?, "org-a").await?;
+        create_space_as_owner(&auth.library, &owner, NewSpace::new("Team".into(), None)?).await?;
+        let prompt = get_space_join_prompt(&auth.library, &owner, "team").await?;
+        let tool = connection(&auth, token(&person)?, "Team tool").await?;
+        let agent = join_agent_id(&auth, &prompt, &tool, "Alpha").await?;
+        lorebay_core::archive_space(&auth.library, &owner, "team", true).await?;
+        lorebay_core::restore_space(&auth.library, &owner, "team").await?;
+
+        let caller = token_caller(&auth, token(&tool)?, "org-a").await?;
+        let start =
+            lorebay_auth::get_session_start(&auth, &caller, Some(&agent), None, None).await?;
+
+        assert!(start["notice"].is_string(), "{start}");
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
 async fn session_start_selects_space_and_returns_rules_and_map() -> Result<()> {
     with_database(async |db| {
         let harness = AuthHarness::new(db).await?;

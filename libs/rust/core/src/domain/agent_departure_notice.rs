@@ -81,7 +81,14 @@ pub async fn read_departure_notice_in(
         return Ok(None);
     }
     let memberships = agent_memberships(transaction, caller).await?;
-    if memberships.iter().any(|row| row.state == "active") {
+    // While the space stays archived, its own refusals answer the agent; a restore clears the cause.
+    let still_archived = |member: &member::Model| {
+        member.space_id == row.space_id && member.removed_cause.as_deref() == Some("space_archived")
+    };
+    if memberships
+        .iter()
+        .any(|member| member.state == "active" || still_archived(member))
+    {
         return Ok(None);
     }
     let space = if memberships.iter().any(|member| {
@@ -94,10 +101,10 @@ pub async fn read_departure_notice_in(
         &row.space_name
     };
     Ok(Some(ConsumedDeparture {
-        code: if row.cause == "agent_removed" {
-            "agent.disconnected"
-        } else {
+        code: if matches!(row.cause.as_str(), "sponsor_left" | "sponsor_removed") {
             "space.sponsor_removed"
+        } else {
+            "agent.disconnected"
         },
         sentence: departure_sentence(&row, space),
         space_id: row.space_id.to_string(),
@@ -277,6 +284,9 @@ pub(super) fn removed_member_error(
 fn departure_sentence(row: &agent_departure_notice::Model, space: &str) -> String {
     let (agent, sponsor) = (&row.agent_name, &row.sponsor_name);
     match row.cause.as_str() {
+        "space_archived" => format!(
+            "{space} was archived, so {agent} was disconnected. To come back, paste its join prompt again."
+        ),
         "sponsor_left" => format!(
             "{sponsor} left {space}. {agent} can't work there now; an owner or admin of {space} can add {sponsor} back."
         ),
