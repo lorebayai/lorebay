@@ -1085,11 +1085,11 @@ fn deletion_preview_output(preview: Value, mode: OutputMode) -> Value {
             .as_array()
             .into_iter()
             .flatten()
-            .map(|item| {
+            .flat_map(|item| {
                 if !item.is_object() {
-                    return item.clone();
+                    return vec![item.clone()];
                 }
-                json!(format!(
+                format!(
                     "Version v{} · {} bytes · {}\nChecks: {}\nResults: {}\nPins: {}",
                     item["number"],
                     item["size"],
@@ -1106,7 +1106,10 @@ fn deletion_preview_output(preview: Value, mode: OutputMode) -> Value {
                         item["pins"].as_array().map_or(&[][..], Vec::as_slice),
                         &["place"]
                     )
-                ))
+                )
+                .lines()
+                .map(|line| json!(line))
+                .collect()
             })
             .collect(),
     )

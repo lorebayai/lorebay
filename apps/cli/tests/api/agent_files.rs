@@ -765,6 +765,38 @@ async fn open_file_version_names_later_version() {
 }
 
 #[tokio::test]
+async fn file_delete_preview_uses_separate_lines() {
+    let server = Server::signed_in().await;
+    let space = create(&server, "Team").await;
+    let agent = server.agent("File agent").await;
+    let task = task_with_agent_files(&server, &space, &agent, "Delete file", "Report ready").await;
+    let output = server
+        .run(&[
+            "file",
+            "delete",
+            task["files"][0]["key"].as_str().unwrap(),
+            "--space",
+            &space,
+            "--version",
+            "1",
+            "--reason",
+            "Outdated",
+        ])
+        .await;
+    assert_eq!(output.status.code(), Some(2));
+    let preview = String::from_utf8_lossy(&output.stderr);
+    for label in ["Version v1", "Checks:", "Results:", "Pins:"] {
+        assert!(
+            preview
+                .lines()
+                .any(|line| line.trim_start().starts_with(label)),
+            "{preview}"
+        );
+    }
+    assert!(!preview.contains("\\n"), "{preview}");
+}
+
+#[tokio::test]
 async fn file_delete_prints_preview_and_tombstone() {
     let proxy = Proxy::start().await;
     proxy.login().await;
