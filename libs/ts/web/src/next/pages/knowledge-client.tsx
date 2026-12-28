@@ -1465,8 +1465,6 @@ function KnowledgeWorkspace({
             focusConfirmTrigger("publish");
           }
           if (dialog === "restore") {
-            restoreAttemptRef.current = undefined;
-            setRestoreAttempt(undefined);
             focusConfirmTrigger("restore");
           }
         }}
