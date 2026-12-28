@@ -25,6 +25,7 @@ import {
   RequestDetail,
   RequestReference,
 } from "../../../spaces/requests/waiting-on-you/request-detail";
+import type { DeclineReasons } from "../../../spaces/requests/waiting-on-you/review-evidence";
 import { ActivityDetail } from "./all";
 import { isOpenRequest, type Activity } from "./activity";
 import { FailedWrites } from "./failed-writes";
@@ -135,6 +136,7 @@ export function InboxRecord({
   focusPane,
   written,
   onWrite,
+  declineReasons,
   answerSent,
   viewed,
   onView,
@@ -154,8 +156,9 @@ export function InboxRecord({
   onFoldChildChange: (id?: string) => void;
   answerScope: RefObject<HTMLElement | null>;
   focusPane: () => void;
-  written: Readonly<Record<string, string>>;
+  written: Readonly<Record<string, { text: string } | undefined>>;
   onWrite: (id: string, text: string) => void;
+  declineReasons: (requestId: string) => DeclineReasons;
   answerSent?: boolean;
   viewed: Readonly<Record<string, readonly string[]>>;
   onView: (id: string, changes: readonly string[]) => void;
@@ -692,7 +695,8 @@ export function InboxRecord({
         initialDecisionForm={view.initialDecisionForm}
         initialKnowledgeDecline={view.initialKnowledgeDecline}
         initialWriteAnswer={view.initialWriteAnswer}
-        written={written[id]}
+        written={written[id]?.text}
+        declineReasons={declineReasons(id)}
         answerSent={answerSent}
         sending={busy.has(`decision:${id}`)}
         onWrite={(text) => {

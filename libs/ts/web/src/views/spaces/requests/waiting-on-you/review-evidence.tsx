@@ -95,6 +95,23 @@ export type KnowledgeDeclineDrafts = {
     title: string,
   ) => void;
   clear: (id: string, hash: string) => void;
+  /** Sent words stay until recorded, so the form shows them again if they weren't. */
+  keeps?: boolean;
+  /** Sent words that may still be recorded can't be called unsent. */
+  pending?: (id: string) => boolean;
+};
+
+/** One request's decline reasons, by proposal, as a host keeps them past the detail. */
+export type DeclineReasons = {
+  entries: readonly {
+    proposalId: string;
+    title: string;
+    value: ReasonFieldValue;
+    /** Sent, with its send or retry still open. */
+    pending?: boolean;
+  }[];
+  set: (proposalId: string, value: ReasonFieldValue, title: string) => void;
+  clear: (proposalId: string) => void;
 };
 
 export type KnowledgeReviewActions = {
@@ -878,7 +895,8 @@ export function KnowledgeProposal({
 }) {
   const t = useTranslations();
   const format = useFormats();
-  const [declining, setDeclining] = useState(false);
+  // A form that reopens on kept words must not take focus.
+  const [declining, setDeclining] = useState<false | "asked" | "kept">(false);
   const [localDraft, setLocalDraft] = useState<ReasonFieldValue>(emptyReason);
   const declineDraft =
     declineDrafts?.get(proposal.id, proposal.change.hash) ?? localDraft;
@@ -913,6 +931,13 @@ export function KnowledgeProposal({
     byHand && open && (outdated || proposal.leftToAdmin)
       ? false
       : Boolean(declines || canDecline);
+  if (
+    !declining &&
+    declines &&
+    declineDrafts?.keeps &&
+    declineDraft.text.trim()
+  )
+    setDeclining("kept");
   const line = !open
     ? undefined
     : proposal.unfit
@@ -1204,11 +1229,11 @@ export function KnowledgeProposal({
             size="compact"
             draft={{
               value: declineDraft,
-              focus: true,
+              focus: declining === "asked",
               onValueChange: setDeclineDraft,
             }}
             send={(reason, choice) => {
-              clearDeclineDraft();
+              if (!declineDrafts?.keeps) clearDeclineDraft();
               declines(reason, {
                 reasonChoice: choice.selectedId,
                 reasonText: choice.text,
@@ -1221,8 +1246,11 @@ export function KnowledgeProposal({
             }}
           />
         </div>
-      ) : !declines && declineDraft.text.trim() ? (
+      ) : !declines &&
+        declineDraft.text.trim() &&
+        !declineDrafts?.pending?.(proposal.id) ? (
         <UnsentWords
+          title={proposal.title}
           words={declineDraft.text}
           phone={phone}
           onDismiss={() => {
@@ -1261,7 +1289,7 @@ export function KnowledgeProposal({
                 variant="secondary"
                 disabled={suspended}
                 onClick={(event) => {
-                  if (proposer.kind !== "lorebay") setDeclining(true);
+                  if (proposer.kind !== "lorebay") setDeclining("asked");
                   else if (!tooSoon(event.detail > 0)) declines("");
                 }}
               >

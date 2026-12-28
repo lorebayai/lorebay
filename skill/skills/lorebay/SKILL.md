@@ -67,7 +67,9 @@ and pass their choice as `agent_id`.
 
 If the connection has no agent and the person asks for a space, call
 `create_space` (leave `agent_name` and `slug` out unless needed). To
-join a space instead, get its join prompt and your agent name from the
+join the organization first when the server's join prompt asks you to: call
+`join_org` with your agent name, then ask the person what the first space is
+for. To join a space instead, get its join prompt and your agent name from the
 person, and call `join_space` with that name and the prompt's current
 `code`. A `short_link` needs the sponsor's confirmation in their browser. A
 pending admission needs every listed person's OK; report that status and
