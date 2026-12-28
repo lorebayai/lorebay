@@ -38,6 +38,7 @@ pub struct Model {
     pub confirmation_checks: Option<Json>,
     pub confirmation_version: Option<i64>,
     pub confirmation_independent: bool,
+    pub confirmation_superseded_request_id: Option<Uuid>,
     #[sea_orm(column_type = "Text", nullable)]
     pub not_yet_reason: Option<String>,
     pub not_yet_at: Option<DateTimeWithTimeZone>,

@@ -44,9 +44,10 @@ use super::person_request_list::{RequestProjectionMode, project_requests_at};
 use super::request_arrivals_format::{
     ArrivalLookups, FlippedCheck, format_acceptance, format_answer, format_cancellation,
     format_check_flipped, format_goal_achieved, format_goal_changed, format_goal_dropped,
-    format_goal_not_yet, format_goal_returned, format_handoff, format_not_in_plan,
-    format_plan_result, format_pursuit_released, format_readable_request, format_sent_back,
-    format_taken_back, format_unreadable_request, format_upstream_canceled, format_withdrawal,
+    format_goal_not_yet, format_goal_ready, format_goal_returned, format_handoff,
+    format_not_in_plan, format_plan_result, format_pursuit_released, format_readable_request,
+    format_sent_back, format_taken_back, format_unreadable_request, format_upstream_canceled,
+    format_withdrawal,
 };
 use super::request_decide::live_database_now;
 use super::request_not_me::{apply_due_void, apply_offer_void_meta};
@@ -350,6 +351,22 @@ impl NewArrival {
             not_yet_reason: request_id.is_none().then_some(reason),
             ..Self::pursuit_notice("goal_not_yet", pursuit, source, actor_person_id, created_at)
         }
+    }
+
+    /// Tells the pursuing agent that every check passes independently and the goal is ready to confirm.
+    pub(super) fn goal_ready(
+        pursuit: (Uuid, Uuid),
+        pursuit_id: Uuid,
+        actor_person_id: Uuid,
+        created_at: DateTimeWithTimeZone,
+    ) -> Self {
+        Self::pursuit_notice(
+            "goal_ready",
+            pursuit,
+            (pursuit_id, None),
+            actor_person_id,
+            created_at,
+        )
     }
 
     /// Tells a goal's pursuing agent a check changed state, naming the finding in place of a task.
@@ -1336,6 +1353,7 @@ fn is_goal_notice(kind: &str) -> bool {
             | "goal_changed"
             | "goal_dropped"
             | "goal_not_yet"
+            | "goal_ready"
             | "pursuit_released"
     )
 }
@@ -1781,9 +1799,13 @@ fn filter_rows(
         }
     }
     let mut latest_not_yet = HashMap::new();
+    let mut latest_goal_ready = HashMap::new();
     for row in &rows {
         if row.kind == "goal_not_yet" && row.request_id.is_none() {
             latest_not_yet.insert(row.source_id, row.seq);
+        }
+        if row.kind == "goal_ready" {
+            latest_goal_ready.insert(row.source_id, row.seq);
         }
     }
     rows.into_iter()
@@ -1791,6 +1813,9 @@ fn filter_rows(
             row.kind != "goal_not_yet"
                 || row.request_id.is_some()
                 || latest_not_yet.get(&row.source_id) == Some(&row.seq)
+        })
+        .filter(|row| {
+            row.kind != "goal_ready" || latest_goal_ready.get(&row.source_id) == Some(&row.seq)
         })
         .filter(|row| row_reaches_caller(context, lookups, row, &latest_request_seq))
         .collect()
@@ -2078,6 +2103,7 @@ fn render_agent_row(
         "goal_changed" => Ok(format_goal_changed(row, lookups)),
         "goal_dropped" => Ok(format_goal_dropped(row, lookups)),
         "goal_not_yet" => Ok(format_goal_not_yet(row, lookups)),
+        "goal_ready" => Ok(format_goal_ready(row, lookups)),
         "pursuit_released" => Ok(format_pursuit_released(row, lookups)),
         "return" | "decline" => Ok(format_sent_back(row, lookups)),
         _ => Ok(None),
