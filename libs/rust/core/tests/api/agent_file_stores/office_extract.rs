@@ -32,7 +32,9 @@ use uuid::Uuid;
 
 use super::finish_with_deliverables;
 use super::previews::{dispatch_with, lapse_claim};
-use super::support::{StoreFixture, erase_scope, put_as, report_as, start_named_as};
+use super::support::{
+    StoreFixture, erase_scope, make_render_jobs_for, put_as, report_as, start_named_as,
+};
 use super::{signed_in_person, uploaded_named, version_scope};
 use crate::events::eventually;
 use crate::goals;
@@ -430,6 +432,7 @@ async fn report_answers_in_progress_when_wait_is_over() {
             agent.agent_sign_in_id
         );
         assert_eq!(actor.channel, ActorChannel::WebApi);
+        make_render_jobs_for(store, &file, &[PreviewKind::Office]).await;
         let mut held = Vec::new();
         loop {
             let (request, reply) = timeout(TIMEOUT, rx.recv()).await.unwrap().unwrap();
