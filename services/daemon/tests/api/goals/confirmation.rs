@@ -704,6 +704,66 @@ async fn assert_ready_inbox_and_digest(
     assert!(non_digest.is_empty(), "{non_digest:?}");
 }
 
+async fn wait_for_later_goal_ready(
+    server: &Server,
+    sam: &Value,
+    scout: &Value,
+    slug: &str,
+) -> Value {
+    let later = create_goal_with_checks(server, sam, slug, 1).await;
+    call(server, scout, "join_goal", json!({"goal_id": later["id"]})).await;
+    let path = format!("/v1/namespaces/team/spaces/{slug}/goals/G-2/checks/C-1/findings");
+    body(
+        post_as(
+            server,
+            scout,
+            &path,
+            json!({"verdict":"pass", "wording_version":1,
+            "evidence":"https://ci.example.com/runs/2"}),
+        )
+        .await,
+        StatusCode::CREATED,
+    )
+    .await;
+    wait_for_inbox_update(
+        server,
+        sam["access_token"].as_str().unwrap(),
+        "/v1/namespaces/team/inbox",
+        |item| item["kind"] == "goal" && item["record_key"] == "G-2",
+    )
+    .await
+    .unwrap()
+}
+
+async fn wait_for_later_space_update(server: &Server, sam: &Value) -> Value {
+    let alice = login(server, TEST_USERNAME).await;
+    let space = create_space(server, &alice, "Release review").await;
+    let path = format!(
+        "/v1/namespaces/team/spaces/{}/members",
+        space["slug"].as_str().unwrap()
+    );
+    body(
+        request(
+            server,
+            &alice,
+            Method::POST,
+            &path,
+            json!({"person":"sam", "role":"contributor"}),
+        )
+        .await,
+        StatusCode::CREATED,
+    )
+    .await;
+    wait_for_inbox_update(
+        server,
+        sam["access_token"].as_str().unwrap(),
+        "/v1/namespaces/team/inbox",
+        |item| item["kind"] == "space" && item["space"]["id"] == space["id"],
+    )
+    .await
+    .unwrap()
+}
+
 #[tokio::test]
 async fn ready_update_and_sentence_once_on_independent_passes() {
     let (server, _issuer, stub, sam, slug, quill, scout) = setup_hosted_goal_owner(false).await;
@@ -728,10 +788,8 @@ async fn ready_update_and_sentence_once_on_independent_passes() {
             "All 3 checks of G-1 pass independently. sam confirms it's achieved, or answers Not yet, at {short_link}."
         )
     );
-    record_pass(&server, &sam, &slug, "C-1").await;
-    let page_after = get_inbox(&server, bearer, "/v1/namespaces/team/inbox")
-        .await
-        .unwrap();
+    record_pass(&server, &scout, &slug, "C-1").await;
+    let page_after = wait_for_later_goal_ready(&server, &sam, &scout, &slug).await;
     let updates: Vec<_> = page_after["items"]
         .as_array()
         .unwrap()
@@ -841,10 +899,7 @@ async fn released_gives_neither_update_nor_sentence() {
     call(&server, &quill, "pursue_goal", json!({"goal_id": goal_id})).await;
     call(&server, &scout, "join_goal", json!({"goal_id": goal_id})).await;
     record_pass(&server, &scout, &slug, "C-1").await;
-    let bearer = sam["access_token"].as_str().unwrap();
-    let page = get_inbox(&server, bearer, "/v1/namespaces/team/inbox")
-        .await
-        .unwrap();
+    let page = wait_for_later_space_update(&server, &sam).await;
     assert!(
         page["items"]
             .as_array()
