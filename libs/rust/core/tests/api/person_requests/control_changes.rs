@@ -26,6 +26,7 @@ use super::super::helpers::{
     Fixture, Gates, SPACE, TENANT_ID, browser, change_space_member_role, target, title,
     wait_for_events, with_postgres, with_sqlite,
 };
+use super::super::knowledge::create as create_entry;
 use super::super::space_hold::hold_for_review;
 use super::writes::{member, person};
 
@@ -449,6 +450,7 @@ async fn refuses_asks(fixture: &Fixture) -> anyhow::Result<()> {
     .await
     .unwrap_err();
     assert_eq!(error.code(), "access.role_not_allowed");
+    refuses_erasure_ask(fixture, &contributor).await?;
     for role in [SpaceRole::Contributor, SpaceRole::Viewer] {
         change_space_member_role(&fixture.state, &fixture.person, SPACE, "bob", role).await?;
         let error = ask(fixture, &contributor, "archive_space", json!({})).await;
@@ -479,6 +481,35 @@ async fn refuses_asks(fixture: &Fixture) -> anyhow::Result<()> {
         assert_eq!(error.code(), "caller.person_only", "{operation}");
     }
     assert!(open_requests(fixture).await?.is_empty());
+    Ok(())
+}
+
+async fn refuses_erasure_ask(fixture: &Fixture, contributor: &Caller) -> anyhow::Result<()> {
+    let entry = create_entry(
+        &fixture.state,
+        &fixture.person,
+        "Guide",
+        "Summary",
+        "Private text",
+    )
+    .await?;
+    change_space_member_role(
+        &fixture.state,
+        &fixture.person,
+        SPACE,
+        "bob",
+        SpaceRole::Admin,
+    )
+    .await?;
+    let error = ask(
+        fixture,
+        contributor,
+        "erase_knowledge",
+        json!({"entry":entry.id,"name":"Guide"}),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(error.code(), "access.role_not_allowed");
     Ok(())
 }
 

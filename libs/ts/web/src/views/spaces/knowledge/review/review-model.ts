@@ -132,6 +132,7 @@ export interface ReviewProposal {
     date: string;
     isoDate: string;
   };
+  erasedAt?: string;
   /** Who erased the proposal's text, rationale and difference, and when; its decision record stays. */
   erasure?: {
     name: string;
