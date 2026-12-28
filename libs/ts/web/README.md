@@ -18,6 +18,12 @@ moon run libs/ts/web:build-storybook  # static build in storybook-static/
 
 A host re-exports the account pages and their `generateMetadata` from `@lorebay/web/next/pages/*`. These pages draw outside the app shell and do not subscribe to its live stream.
 
+A host's own signed-out page can pass
+`<SignedOutLanguagePicker {...await readSignedOutLanguage()} />` to
+`SiteHeader` as `actions`. Import both from `@lorebay/web/server`. The picker
+appears when the server offers at least two languages and shares the
+browser's language choice with sign-in.
+
 Standalone account and consent pages use `strict-origin` to keep codes out of referrers and preserve native Server Action origin validation. Fresh sign-in refusals redirect with `fresh=1`. The BFF carries a zero-window challenge in the 10-minute HttpOnly `__Host-lorebay-fresh` cookie and clears it after sign-in or sign-out. Each waiting Settings password change also binds its return key to the outgoing account and start time in a 10-minute HttpOnly `__Host-lorebay-password-resume.<key>` cookie. Host adapters forward the challenge cookie and use `reauthenticate` to ask the issuer for the credential again.
 
 | Address | Page export |
