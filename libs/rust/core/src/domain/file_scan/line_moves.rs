@@ -10,12 +10,24 @@ pub(super) struct LineMoves {
     /// The text line matrix `[a b c d e f]`.
     line: [f32; 6],
     shown: bool,
+    /// The font size and leading each open `q` restores.
+    saved: Vec<(f32, f32)>,
 }
 
 impl LineMoves {
     pub(super) fn starts_line(&mut self, op: &Operation) -> bool {
         let number = |index: usize| op.operands.get(index).and_then(|v| v.as_float().ok());
         let across = match op.operator.as_str() {
+            "q" => {
+                self.saved.push((self.font_size, self.leading));
+                None
+            }
+            "Q" => {
+                if let Some(saved) = self.saved.pop() {
+                    (self.font_size, self.leading) = saved;
+                }
+                None
+            }
             "BT" => {
                 (self.line, self.shown) = ([1.0, 0.0, 0.0, 1.0, 0.0, 0.0], false);
                 None

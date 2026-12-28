@@ -1406,6 +1406,10 @@ mod tests {
                 "/F2 12 Tf 0 1 -1 0 300 100 Tm (Turned) Tj 0 -14 Td (text) Tj",
                 "Turned\ntext\n",
             ),
+            (
+                "/F2 12 Tf 14 TL 1 0 0 1 72 700 Tm (One) Tj q /F2 40 Tf 100 TL Q T* (tw) Tj 1 0 0 1 84 686 Tm (o) Tj 0 -14 Td (three) Tj",
+                "One\ntwo\nthree\n",
+            ),
         ];
         for (show, expected) in cases {
             let pdf = legacy_pdf("GBK-EUC-H", &[&format!("BT {show} ET")]);
