@@ -27,7 +27,10 @@ use super::dispatch::AttemptFailure;
 use super::kinds::Reason;
 use super::{RenditionState, TEXT_PART};
 use crate::entity::{render_job, space_agent_file as file, space_agent_file_version as version};
-use crate::repository::{AgentFileRepository, AgentFileVersionRepository, RenderJobRepository};
+use crate::repository::{
+    AgentFileRepository, AgentFileVersionRepository, RenderJobRepository,
+    file_text::FileTextRepository,
+};
 use crate::{Write, WriteOperation};
 
 pub(super) const MAX_JOB_ATTEMPTS: i16 = 3;
@@ -212,7 +215,9 @@ async fn swap_version_text(
         record_bytes(tx, &old_location, PurgeClass::Hour, due).await?;
     }
     let mut active = version.clone().into_active_model();
+    FileTextRepository(tx).delete(&[version.id]).await?;
     active.text_storage_key = Set(Some(prepared.location.as_str().to_owned()));
+    active.text_indexed_at = Set(None);
     active.text_size = Set(Some(i64::try_from(prepared.plain_size)?));
     active.hidden_runs = Set(Some(i64::try_from(prepared.hidden_runs)?));
     AgentFileVersionRepository::builder()

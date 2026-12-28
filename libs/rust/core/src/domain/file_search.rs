@@ -1,0 +1,860 @@
+use std::cmp::Reverse;
+use std::collections::HashMap;
+
+use lorebay_types::{CursorBinding, SortKey, sha256_hex};
+use sea_orm::DatabaseTransaction;
+use serde::{Deserialize, Serialize};
+use thiserror::Error;
+use tokio::{task::spawn_blocking, time::timeout};
+use url::Url;
+use utoipa::ToSchema;
+use uuid::Uuid;
+
+use super::agent_files::file_person_names;
+use super::agent_names::agent_names_for_caller;
+use super::decode_task_id;
+use super::file_text_index::{FILE_SEARCH_SURFACE, file_text_limit};
+use super::key::{ItemRef, KeyKind, format_key, parse_key};
+use super::knowledge_snippet::matching_snippet;
+use super::live::{ReadRecord, readable_live_goals, readable_records};
+use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
+use super::search::{QUERY_MAX_CHARS, QUERY_MAX_WORDS, SLOT_WAIT, typos::Typed};
+use super::space_access::{READ_ROLES, check_space};
+use super::space_files::{FileVisibility, file_summary};
+use super::stored::wire_time;
+use super::task_marks::{add_agent_marks, file_slot};
+use crate::entity::{space_agent_file, space_task};
+use crate::operation::OperationAccess;
+use crate::repository::{
+    AgentFileRepository, AgentFileVersionRepository, GoalRepository, TaskRepository,
+    file_text::FileTextRepository,
+};
+use crate::search_text::{fold, fold_letters, folded_words};
+use crate::{
+    AgentFileError, CallTarget, Caller, CallerError, FileTaskIdentity, LibraryState,
+    OperationHandle, PageOptions, SearchError, SpaceFileFilters, SpaceFileSummary, SpaceIdentity,
+    TargetKind,
+};
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum FileSearchSort {
+    #[default]
+    Best,
+    Newest,
+}
+
+#[derive(Clone, Debug)]
+pub struct FileSearchQuery {
+    pub q: String,
+    pub filters: SpaceFileFilters,
+    pub sort: FileSearchSort,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum FileMatchPlace {
+    Agent,
+    Description,
+    Key,
+    Link,
+    LinkTitle,
+    Name,
+    Names,
+    Rendition,
+    Task,
+    Text,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema)]
+pub struct FileMatch {
+    pub place: FileMatchPlace,
+    pub version: Option<u64>,
+    pub by: Option<String>,
+    pub snippet: String,
+    pub searched_bytes: Option<u64>,
+}
+
+#[derive(Debug)]
+pub struct FileHit {
+    pub file: SpaceFileSummary,
+    pub found: FileMatch,
+}
+
+#[derive(Debug)]
+pub struct FileHitGroup {
+    pub task: FileTaskIdentity,
+    pub files: Vec<FileHit>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct FileMatchCount {
+    pub task_id: String,
+    pub key: String,
+    pub count: usize,
+}
+
+#[derive(Debug)]
+pub struct FileSearchPage {
+    pub items: Vec<FileHitGroup>,
+    pub matches: Vec<FileMatchCount>,
+    pub next_cursor: Option<String>,
+}
+
+#[derive(Debug, Error)]
+pub enum FileSearchError {
+    #[error(transparent)]
+    File(#[from] AgentFileError),
+    #[error(transparent)]
+    Search(#[from] SearchError),
+    #[error("{}", SearchError::Unsupported.message().english())]
+    Unsupported,
+}
+
+impl From<anyhow::Error> for FileSearchError {
+    fn from(error: anyhow::Error) -> Self {
+        SearchError::from(error).into()
+    }
+}
+
+impl From<CallerError> for FileSearchError {
+    fn from(error: CallerError) -> Self {
+        AgentFileError::from(error).into()
+    }
+}
+
+/// Searches readable task files and links in one space, with counts over the full match set.
+pub async fn search_space_files(
+    state: &LibraryState,
+    caller: &Caller,
+    space: &str,
+    options: PageOptions,
+    query: FileSearchQuery,
+) -> Result<FileSearchPage, FileSearchError> {
+    if !state.settings().released.contains(FILE_SEARCH_SURFACE) {
+        return Err(FileSearchError::Unsupported);
+    }
+    caller.person()?;
+    options
+        .validate(state.settings().core.pages.largest)
+        .map_err(AgentFileError::from)?;
+    let words = Words::new(&query.q)?;
+    let slot = timeout(SLOT_WAIT, state.search_slots.clone().acquire_owned())
+        .await
+        .map_err(|_| SearchError::Busy)?
+        .map_err(anyhow::Error::from)?;
+    let (scope, candidates, binding) = state
+        .run_read(
+            caller,
+            "search_files",
+            CallTarget::Space(space),
+            async |handle| read_candidates(state, handle, caller, space, (&query, &words)).await,
+        )
+        .await?;
+    let sort = query.sort;
+    let snippet_size = state.settings().core.spaces.knowledge_snippet_characters;
+    let (slot, words, mut page, texts) = spawn_blocking(move || {
+        // A cancelled request must still count against the limit until its comparison ends.
+        let page = rank_page(candidates, &words, &binding, options, (sort, snippet_size));
+        (slot, words, page)
+    })
+    .await
+    .map(|(slot, words, ranked)| ranked.map(|(page, texts)| (slot, words, page, texts)))
+    .map_err(anyhow::Error::from)??;
+    if !texts.is_empty() {
+        fill_snippets(state, caller, scope, (&words, &texts), &mut page).await?;
+    }
+    drop(slot);
+    Ok(page)
+}
+
+struct Words {
+    names: Vec<String>,
+    text: Vec<String>,
+    key: Option<(KeyKind, i64)>,
+}
+
+impl Words {
+    fn new(query: &str) -> Result<Self, SearchError> {
+        let query = query.trim();
+        if query.is_empty() || query.chars().count() > QUERY_MAX_CHARS || query.contains('\0') {
+            return Err(SearchError::InvalidQuery);
+        }
+        let folded = fold(query);
+        let names = folded
+            .split_whitespace()
+            .take(QUERY_MAX_WORDS)
+            .map(str::to_owned)
+            .collect();
+        let mut text = folded_words(query);
+        text.truncate(QUERY_MAX_WORDS);
+        if text.is_empty() {
+            return Err(SearchError::InvalidQuery);
+        }
+        let key = folded.split_at_checked(1).and_then(|(kind, number)| {
+            let canonical = format!("{}-{}", kind.to_ascii_uppercase(), number.trim_start());
+            [KeyKind::File, KeyKind::Task, KeyKind::Goal]
+                .into_iter()
+                .find_map(|kind| parse_key(kind, &canonical).map(|number| (kind, number)))
+        });
+        Ok(Self { names, text, key })
+    }
+}
+
+struct Candidate {
+    group: Uuid,
+    task: FileTaskIdentity,
+    file: SpaceFileSummary,
+    fields: Vec<(FileMatchPlace, String)>,
+    goal_key: Option<String>,
+    latest: Option<Uuid>,
+    text: Vec<ContentMatch>,
+}
+
+struct ContentMatch {
+    version_id: Uuid,
+    version: i64,
+    at: i64,
+    searched_bytes: Option<u64>,
+    rendition: Option<String>,
+}
+
+type Scope = (Uuid, Uuid);
+type Candidates = (Scope, Vec<Candidate>, CursorBinding);
+
+async fn read_candidates(
+    state: &LibraryState,
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    space: &str,
+    (query, words): (&FileSearchQuery, &Words),
+) -> Result<Candidates, AgentFileError> {
+    let authorized = check_space(OperationAccess::Read(handle), caller, space, READ_ROLES).await?;
+    let identity = authorized.identity(handle).await?;
+    let scope = (authorized.space.tenant_id, authorized.space.id);
+    let tx = handle.transaction();
+    let filters = resolve_filters(state, tx, caller, scope, &query.filters).await?;
+    let binding_input = serde_json::to_string(&(scope, &filters, query.q.trim(), query.sort))
+        .map_err(anyhow::Error::from)?;
+    let binding = cursor_binding(
+        format!("file-search:{}", sha256_hex(&binding_input)),
+        1,
+        caller,
+    );
+    let Some(filters) = filters else {
+        return Ok((scope, Vec::new(), binding));
+    };
+    let files =
+        readable_candidates(state, tx, caller, scope, (filters.0, filters.1.as_deref())).await?;
+    let candidates =
+        candidate_details(state, handle, caller, (scope, identity, words), files).await?;
+    Ok((scope, candidates, binding))
+}
+
+async fn readable_candidates(
+    state: &LibraryState,
+    tx: &DatabaseTransaction,
+    caller: &Caller,
+    scope: Scope,
+    filters: (Option<Uuid>, Option<&[Uuid]>),
+) -> Result<Vec<space_agent_file::Model>, AgentFileError> {
+    let repo = AgentFileRepository::builder().connection(tx).build();
+    let mut files = repo.search_candidates(scope, filters).await?;
+    let records = files
+        .iter()
+        .map(|file| ReadRecord {
+            tenant_id: scope.0,
+            space_id: scope.1,
+            id: file.id,
+            target_id: file.id.to_string(),
+        })
+        .collect();
+    let allowed = readable_records(
+        state,
+        tx,
+        Some(caller),
+        ("get_file", TargetKind::File),
+        records,
+    )
+    .await?;
+    files.retain(|file| allowed.contains(&file.id));
+    Ok(files)
+}
+
+async fn candidate_details(
+    state: &LibraryState,
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    (scope, identity, words): (Scope, SpaceIdentity, &Words),
+    mut files: Vec<space_agent_file::Model>,
+) -> Result<Vec<Candidate>, AgentFileError> {
+    let tx = handle.transaction();
+    let versions = FileVisibility::load(tx, &files).await?;
+    files.retain(|file| versions.visible(file));
+    let tasks = files
+        .iter()
+        .filter_map(|file| file.task_id)
+        .collect::<Vec<_>>();
+    let owners = search_owners(state, tx, caller, &tasks).await?;
+    let ids = files.iter().map(|file| file.id).collect::<Vec<_>>();
+    let mut contents = file_contents(state, handle, scope, &ids, words).await?;
+    let names = agent_names_for_caller(tx, &[scope.1], caller).await?;
+    let people = file_person_names(tx, &caller.tenant_id, &files, versions.rows()).await?;
+    let mut candidates = Vec::with_capacity(files.len());
+    for file in files {
+        let Some(owner) = file.task_id.and_then(|task| owners.get(&task)) else {
+            continue;
+        };
+        let id = file.id;
+        let mut summary = file_summary(
+            file,
+            versions.version(id),
+            owner.0.number,
+            (&names, &people),
+            state.settings(),
+        )?;
+        summary.space = Some(identity.clone());
+        let task = FileTaskIdentity::from_model(owner.0.clone(), state.settings());
+        let fields = name_fields(&summary, &task, owner.1.as_ref());
+        let goal_key = owner.1.as_ref().map(|(key, _)| key.clone());
+        candidates.push(Candidate {
+            group: owner.0.id,
+            task,
+            file: summary,
+            fields,
+            goal_key,
+            latest: versions.version(id).map(|row| row.id),
+            text: contents.remove(&id).unwrap_or_default(),
+        });
+    }
+    let slots = candidates
+        .iter_mut()
+        .filter_map(|row| file_slot(&mut row.file.file))
+        .collect();
+    add_agent_marks(state, tx, &caller.tenant_id, slots).await?;
+    Ok(candidates)
+}
+
+type FilterIds = (Option<Uuid>, Option<Vec<Uuid>>);
+
+async fn resolve_filters(
+    state: &LibraryState,
+    tx: &DatabaseTransaction,
+    caller: &Caller,
+    scope: Scope,
+    filters: &SpaceFileFilters,
+) -> Result<Option<FilterIds>, AgentFileError> {
+    let space = scope.1.to_string();
+    let tasks = TaskRepository::builder().connection(tx).build();
+    let resolve_task = async |selector: &str, field| {
+        let found = match ItemRef::parse(KeyKind::Task, selector) {
+            ItemRef::Key(number) => tasks.by_number(&space, number).await?,
+            ItemRef::Id(id) if decode_task_id(id).is_some() => tasks.by_random_id(id).await?,
+            _ => return Err(AgentFileError::InvalidFilter(field)),
+        };
+        Ok(found
+            .filter(|row| row.tenant_id == scope.0 && row.space_id == scope.1)
+            .map(|row| row.id))
+    };
+    let mut task = None;
+    if let Some(selector) = &filters.task {
+        task = resolve_task(selector, "task").await?;
+        if task.is_none() {
+            return Ok(None);
+        }
+    }
+    let Some(selector) = &filters.name else {
+        return Ok(Some((task, None)));
+    };
+    let repo = AgentFileRepository::builder().connection(tx).build();
+    let files = if let Some((owner, name)) = selector.split_once('/') {
+        if name.is_empty() || name.contains('\0') {
+            return Err(AgentFileError::InvalidFilter("name"));
+        }
+        let Some(owner) = resolve_task(owner, "name").await? else {
+            return Ok(None);
+        };
+        repo.search_files_named(scope, owner, name).await?
+    } else if Uuid::try_parse(selector).is_ok() || parse_key(KeyKind::File, selector).is_some() {
+        repo.in_space(&space, ItemRef::parse(KeyKind::File, selector))
+            .await?
+            .into_iter()
+            .collect()
+    } else {
+        return Err(AgentFileError::InvalidFilter("name"));
+    };
+    let scoped = files
+        .iter()
+        .filter(|row| row.tenant_id == scope.0 && row.task_id.is_some());
+    let Some(owner) = scoped.clone().next().and_then(|file| file.task_id) else {
+        return Ok(None);
+    };
+    let ids = scoped.map(|file| file.id).collect::<Vec<_>>();
+    if task.is_some_and(|task| task != owner) {
+        let readable = readable_candidates(state, tx, caller, scope, (None, Some(&ids))).await?;
+        if readable.is_empty() {
+            return Ok(None);
+        }
+        return Err(AgentFileError::InvalidFilter("name"));
+    }
+    Ok(Some((Some(owner), Some(ids))))
+}
+
+type Owner = (space_task::Model, Option<(String, String)>);
+
+async fn search_owners(
+    state: &LibraryState,
+    tx: &DatabaseTransaction,
+    caller: &Caller,
+    ids: &[Uuid],
+) -> Result<HashMap<Uuid, Owner>, AgentFileError> {
+    let tasks = TaskRepository::builder()
+        .connection(tx)
+        .build()
+        .by_ids(ids)
+        .await?;
+    let goals = tasks
+        .iter()
+        .filter_map(|task| task.goal_id)
+        .collect::<Vec<_>>();
+    let goals = GoalRepository::builder()
+        .connection(tx)
+        .build()
+        .by_ids(&goals)
+        .await?;
+    let allowed =
+        readable_live_goals(state.caller_policy(), tx, Some(caller), goals.iter()).await?;
+    let goals = goals
+        .into_iter()
+        .filter(|row| allowed.contains(&row.id))
+        .map(|row| (row.id, (format_key(KeyKind::Goal, row.number), row.title)))
+        .collect::<HashMap<_, _>>();
+    Ok(tasks
+        .into_iter()
+        .map(|task| {
+            let goal = task.goal_id.and_then(|id| goals.get(&id)).cloned();
+            (task.id, (task, goal))
+        })
+        .collect())
+}
+
+async fn file_contents(
+    state: &LibraryState,
+    handle: OperationHandle<'_>,
+    scope: Scope,
+    ids: &[Uuid],
+    words: &Words,
+) -> Result<HashMap<Uuid, Vec<ContentMatch>>, AgentFileError> {
+    let tx = handle.transaction();
+    let limit = i64::try_from(file_text_limit(state)).map_err(anyhow::Error::from)?;
+    let mut found = HashMap::<Uuid, Vec<_>>::new();
+    let matches = FileTextRepository(tx)
+        .matching(scope, ids, &words.text, limit)
+        .await?;
+    for (version_id, file, version, at, cut) in matches {
+        found.entry(file).or_default().push(ContentMatch {
+            version_id,
+            version,
+            at: wire_time(at),
+            searched_bytes: cut.and_then(|bytes| u64::try_from(bytes).ok()),
+            rendition: None,
+        });
+    }
+    let renditions = AgentFileVersionRepository::builder()
+        .connection(tx)
+        .build()
+        .search_renditions(scope, ids)
+        .await?;
+    for (version_id, file, version, at, rendition) in renditions {
+        found.entry(file).or_default().push(ContentMatch {
+            version_id,
+            version,
+            at: wire_time(at),
+            searched_bytes: None,
+            rendition: Some(rendition),
+        });
+    }
+    Ok(found)
+}
+
+fn name_fields(
+    file: &SpaceFileSummary,
+    task: &FileTaskIdentity,
+    goal: Option<&(String, String)>,
+) -> Vec<(FileMatchPlace, String)> {
+    use FileMatchPlace::*;
+    let mut fields = vec![
+        (Key, file.file.key.clone()),
+        (Task, task.key.clone()),
+        (Task, task.title.clone()),
+    ];
+    if let Some((key, title)) = goal {
+        fields.extend([(Task, key.clone()), (Task, title.clone())]);
+    }
+    if let Some(link) = &file.file.link {
+        if let Some(title) = &link.title {
+            fields.push((LinkTitle, title.clone()));
+        }
+        if let Ok(address) = Url::parse(&link.address)
+            && let Some(host) = address.host_str()
+        {
+            fields.push((Link, host.to_owned()));
+        }
+        if let Some(version) = &link.version {
+            fields.push((Link, version.clone()));
+        }
+    } else {
+        fields.push((Name, file.title.clone()));
+    }
+    fields
+}
+
+fn contains_words(haystack: &str, words: &[String]) -> bool {
+    let folded = fold_letters(haystack);
+    !words.is_empty() && words.iter().all(|word| folded.contains(word))
+}
+
+#[derive(Clone, Copy, Eq, Ord, PartialOrd, PartialEq, Deserialize, Serialize)]
+struct Rank(u8, usize, Reverse<usize>, Reverse<i64>, Uuid);
+
+struct RankedHit {
+    priority: u8,
+    mistakes: usize,
+    at: i64,
+    hit: FileHit,
+    text: Option<(Uuid, bool)>,
+}
+
+fn score(
+    mut candidate: Candidate,
+    words: &Words,
+    typed: &mut Typed<'_>,
+    characters: usize,
+) -> Option<RankedHit> {
+    use FileMatchPlace::*;
+    let file = &candidate.file.file;
+    if let Some(name) = &file.agent_name {
+        candidate.fields.push((Agent, name.clone()));
+    }
+    if let Some(mark) = &file.agent_mark {
+        candidate.fields.extend([
+            (Agent, mark.vendor.name.clone()),
+            (Agent, mark.sponsor.name.clone()),
+        ]);
+    }
+    let name = name_match(&candidate, words, typed);
+    let (priority, mistakes, place, snippet, by) =
+        if let Some((priority, mistakes, place, text)) = name {
+            (
+                priority,
+                mistakes,
+                place,
+                matching_snippet(&text, &words.text[0], characters),
+                None,
+            )
+        } else if let Some(summary) = &file.summary
+            && contains_words(summary, &words.text)
+        {
+            (
+                2,
+                0,
+                Description,
+                matching_snippet(summary, &words.text[0], characters),
+                file.agent_name.clone(),
+            )
+        } else {
+            return score_content(candidate, &words.text, characters);
+        };
+    let found = FileMatch {
+        place,
+        version: file.version,
+        by,
+        snippet,
+        searched_bytes: None,
+    };
+    Some(RankedHit {
+        priority,
+        mistakes,
+        at: file.completed_at,
+        hit: FileHit {
+            file: candidate.file,
+            found,
+        },
+        text: candidate.latest.map(|version| (version, false)),
+    })
+}
+
+fn score_content(candidate: Candidate, words: &[String], characters: usize) -> Option<RankedHit> {
+    let content = candidate
+        .text
+        .into_iter()
+        .filter(|content| {
+            content
+                .rendition
+                .as_ref()
+                .is_none_or(|value| contains_words(value, words))
+        })
+        .max_by_key(|content| (content.version, content.rendition.is_none()))?;
+    let text = Some((content.version_id, content.rendition.is_none()));
+    let (place, snippet) =
+        content
+            .rendition
+            .map_or((FileMatchPlace::Text, String::new()), |value| {
+                (
+                    FileMatchPlace::Rendition,
+                    matching_snippet(&value, &words[0], characters),
+                )
+            });
+    let found = FileMatch {
+        place,
+        snippet,
+        by: None,
+        version: u64::try_from(content.version).ok(),
+        searched_bytes: content.searched_bytes,
+    };
+    Some(RankedHit {
+        priority: 3,
+        mistakes: 0,
+        at: content.at,
+        hit: FileHit {
+            file: candidate.file,
+            found,
+        },
+        text,
+    })
+}
+
+fn name_match(
+    candidate: &Candidate,
+    words: &Words,
+    typed: &mut Typed<'_>,
+) -> Option<(u8, usize, FileMatchPlace, String)> {
+    if let Some((kind, number)) = words.key {
+        let key = format_key(kind, number);
+        return match kind {
+            KeyKind::File if key == candidate.file.file.key => {
+                Some((0, 0, FileMatchPlace::Key, key))
+            }
+            KeyKind::Task if key == candidate.task.key => Some((0, 0, FileMatchPlace::Task, key)),
+            KeyKind::Goal if candidate.goal_key.as_ref() == Some(&key) => {
+                Some((0, 0, FileMatchPlace::Task, key))
+            }
+            _ => None,
+        };
+    }
+    if words.names.is_empty() {
+        return None;
+    }
+    let fields = &candidate.fields;
+    let single = fields
+        .iter()
+        .filter_map(|(place, value)| {
+            typed
+                .mistakes(&fold(value))
+                .map(|mistakes| (mistakes, *place, value))
+        })
+        .min_by_key(|(mistakes, _, _)| *mistakes);
+    if let Some((mistakes, place, value)) = single {
+        return Some((1, mistakes, place, value.clone()));
+    }
+    let fields = fields
+        .iter()
+        .filter(|(place, _)| !matches!(place, FileMatchPlace::Key));
+    let combined = fields
+        .map(|(_, text)| text.as_str())
+        .collect::<Vec<_>>()
+        .join(" · ");
+    typed
+        .mistakes(&fold(&combined))
+        .map(|mistakes| (1, mistakes, FileMatchPlace::Names, combined))
+}
+
+type PageTexts = Vec<(String, (Uuid, bool))>;
+
+fn rank_page(
+    candidates: Vec<Candidate>,
+    words: &Words,
+    binding: &CursorBinding,
+    options: PageOptions,
+    (sort, characters): (FileSearchSort, usize),
+) -> Result<(FileSearchPage, PageTexts), AgentFileError> {
+    let after = after_rank(binding, options.cursor.as_deref())?;
+    let groups = rank_groups(candidates, words, sort, characters);
+    collect_page(groups, binding, after, options.page_size)
+}
+
+type RankedGroup = (Rank, FileTaskIdentity, Vec<RankedHit>);
+
+fn rank_groups(
+    candidates: Vec<Candidate>,
+    words: &Words,
+    sort: FileSearchSort,
+    characters: usize,
+) -> Vec<RankedGroup> {
+    let mut typed = Typed::new(&words.names);
+    let mut groups = HashMap::<Uuid, (FileTaskIdentity, Vec<RankedHit>)>::new();
+    for candidate in candidates {
+        let group = candidate.group;
+        let task = candidate.task.clone();
+        if let Some(hit) = score(candidate, words, &mut typed, characters) {
+            groups
+                .entry(group)
+                .or_insert_with(|| (task, Vec::new()))
+                .1
+                .push(hit);
+        }
+    }
+    let mut groups = groups
+        .into_iter()
+        .map(|(id, (task, mut hits))| {
+            hits.sort_by(|left, right| file_order(left, sort).cmp(&file_order(right, sort)));
+            let rank = group_rank(id, &hits, sort);
+            (rank, task, hits)
+        })
+        .collect::<Vec<_>>();
+    groups.sort_by_key(|(rank, _, _)| *rank);
+    groups
+}
+
+fn collect_page(
+    groups: Vec<RankedGroup>,
+    binding: &CursorBinding,
+    after: Option<Rank>,
+    page_size: u64,
+) -> Result<(FileSearchPage, PageTexts), AgentFileError> {
+    let matches = groups
+        .iter()
+        .map(|(_, task, hits)| FileMatchCount {
+            task_id: task.task_id.clone(),
+            key: task.key.clone(),
+            count: hits.len(),
+        })
+        .collect();
+    let mut groups = groups
+        .into_iter()
+        .filter(|(rank, _, _)| after.is_none_or(|after| *rank > after));
+    let rows = groups.by_ref().take(page_size as usize).collect::<Vec<_>>();
+    let next_cursor = rows
+        .last()
+        .filter(|_| groups.next().is_some())
+        .map(|(rank, _, _)| {
+            serde_json::to_string(rank)
+                .map(|key| encode_keyset(binding, SortKey::Text(key), rank.4))
+        })
+        .transpose()
+        .map_err(anyhow::Error::from)?;
+    let mut texts = Vec::new();
+    let items = rows
+        .into_iter()
+        .map(|(_, task, hits)| FileHitGroup {
+            task,
+            files: hits
+                .into_iter()
+                .map(|hit| {
+                    if let Some(text) = hit.text {
+                        texts.push((hit.hit.file.file.id.clone(), text));
+                    }
+                    hit.hit
+                })
+                .collect(),
+        })
+        .collect();
+    Ok((
+        FileSearchPage {
+            items,
+            matches,
+            next_cursor,
+        },
+        texts,
+    ))
+}
+
+fn after_rank(
+    binding: &CursorBinding,
+    cursor: Option<&str>,
+) -> Result<Option<Rank>, AgentFileError> {
+    let Some(position) = decode_keyset(binding, cursor, AgentFileError::InvalidCursor)? else {
+        return Ok(None);
+    };
+    let SortKey::Text(key) = position.sort_key else {
+        return Err(AgentFileError::InvalidCursor);
+    };
+    let rank: Rank = serde_json::from_str(&key).map_err(|_| AgentFileError::InvalidCursor)?;
+    if rank.4 != position.id || rank.0 > 3 {
+        return Err(AgentFileError::InvalidCursor);
+    }
+    Ok(Some(rank))
+}
+
+fn file_order(hit: &RankedHit, sort: FileSearchSort) -> (u8, usize, Reverse<i64>, &str) {
+    let (priority, mistakes) = match sort {
+        FileSearchSort::Best => (hit.priority, hit.mistakes),
+        FileSearchSort::Newest => (0, 0),
+    };
+    (priority, mistakes, Reverse(hit.at), &hit.hit.file.file.id)
+}
+
+fn group_rank(group: Uuid, hits: &[RankedHit], sort: FileSearchSort) -> Rank {
+    let newest = hits.iter().map(|hit| hit.at).max().unwrap_or_default();
+    match sort {
+        FileSearchSort::Best => Rank(
+            hits[0].priority,
+            hits[0].mistakes,
+            Reverse(hits.len()),
+            Reverse(newest),
+            group,
+        ),
+        FileSearchSort::Newest => Rank(0, 0, Reverse(0), Reverse(newest), group),
+    }
+}
+
+async fn fill_snippets(
+    state: &LibraryState,
+    caller: &Caller,
+    scope: Scope,
+    (words, texts): (&Words, &PageTexts),
+    page: &mut FileSearchPage,
+) -> Result<(), AgentFileError> {
+    let space = scope.1.to_string();
+    let ids = texts
+        .iter()
+        .filter_map(|(_, (id, snippet))| snippet.then_some(*id))
+        .collect::<Vec<_>>();
+    let versions = texts.iter().map(|(_, (id, _))| *id).collect::<Vec<_>>();
+    let limit = i64::try_from(file_text_limit(state)).map_err(anyhow::Error::from)?;
+    let characters = state.settings().core.spaces.knowledge_snippet_characters;
+    let (snippets, limits) = state
+        .run_read(
+            caller,
+            "search_files",
+            CallTarget::Space(&space),
+            async |handle| {
+                check_space(OperationAccess::Read(handle), caller, &space, READ_ROLES).await?;
+                let repo = FileTextRepository(handle.transaction());
+                Ok::<_, AgentFileError>((
+                    repo.snippets(scope, &ids, limit, |text| {
+                        matching_snippet(text, &words.text[0], characters)
+                    })
+                    .await?,
+                    repo.cut_limits(scope, &versions, limit).await?,
+                ))
+            },
+        )
+        .await?;
+    let versions: HashMap<_, _> = texts
+        .iter()
+        .map(|(file, (version, _))| (file.as_str(), version))
+        .collect();
+    for hit in page.items.iter_mut().flat_map(|group| &mut group.files) {
+        if let Some(id) = versions.get(hit.file.file.id.as_str()) {
+            if let Some(snippet) = snippets.get(*id) {
+                hit.found.snippet.clone_from(snippet);
+            }
+            hit.found.searched_bytes = limits
+                .get(*id)
+                .and_then(|limit| u64::try_from(*limit).ok())
+                .or(hit.found.searched_bytes);
+        }
+    }
+    Ok(())
+}

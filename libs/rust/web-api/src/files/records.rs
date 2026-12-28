@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use crate::tasks::mark_fields;
 use axum::{Json, extract::State};
 use lorebay_core::{
@@ -14,6 +16,7 @@ use typed_builder::TypedBuilder;
 use utoipa::{IntoParams, ToSchema};
 
 use super::link::LinkRecordResponse;
+use super::search::{FileSearchResponse, search};
 use super::upload::FilePath;
 use crate::WebApiState;
 use crate::extract::{ApiPath, ApiQuery, NamespaceCaller};
@@ -27,8 +30,17 @@ use crate::times::api_time;
 #[into_params(parameter_in = Query)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct FileFilters {
-    name: Option<String>,
-    task: Option<String>,
+    pub(super) name: Option<String>,
+    pub(super) task: Option<String>,
+    /// Search the task files and links the reader can open.
+    pub(super) q: Option<String>,
+    /// For search, `best` (the default) or `newest`.
+    pub(super) sort: Option<String>,
+    /// Search groups by task.
+    pub(super) group: Option<String>,
+    #[param(ignore)]
+    #[serde(flatten)]
+    pub(super) extra: BTreeMap<String, String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -150,6 +162,13 @@ impl TryFrom<SpaceFileSummary> for SpaceFileResponse {
 pub(crate) struct FileGroupResponse {
     task: FileTaskResponse,
     files: Vec<SpaceFileResponse>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(untagged)]
+pub(crate) enum FileListResponse {
+    List(Page<FileGroupResponse>),
+    Search(FileSearchResponse),
 }
 
 impl TryFrom<TaskFileGroup> for FileGroupResponse {
@@ -400,12 +419,12 @@ impl From<Limit> for LimitResponse {
         FileFilters,
     ),
     responses(
-        (status = 200, body = Page<FileGroupResponse>),
+        (status = 200, body = FileListResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 403, description = "A refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "caller.person_only for search, or a refusal's own code", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
@@ -419,7 +438,18 @@ pub(crate) async fn list<S: WebApiState>(
     ApiPath(path): ApiPath<SpacePath>,
     page: PageQuery,
     ApiQuery(filters): ApiQuery<FileFilters>,
-) -> Result<Json<Page<FileGroupResponse>>, ApiProblem> {
+) -> Result<Json<FileListResponse>, ApiProblem> {
+    if filters.q.is_some() {
+        let found = search(
+            state.library(),
+            &caller,
+            &path.space,
+            page_options(&page),
+            filters,
+        )
+        .await?;
+        return Ok(Json(FileListResponse::Search(found)));
+    }
     let page = list_space_files(
         state.library(),
         &caller,
@@ -431,7 +461,7 @@ pub(crate) async fn list<S: WebApiState>(
         },
     )
     .await?;
-    Ok(Json(api_page(page)?))
+    Ok(Json(FileListResponse::List(api_page(page)?)))
 }
 
 #[utoipa::path(

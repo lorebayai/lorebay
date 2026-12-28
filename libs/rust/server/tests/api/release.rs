@@ -349,7 +349,7 @@ pub(super) const CORE_SURFACES: &[&str] = &[
     "web_api",
     "web_uploads",
 ];
-pub(super) const DEFAULT_OFF_SURFACES: &str = "comments personal_spaces";
+pub(super) const DEFAULT_OFF_SURFACES: &str = "comments file_search personal_spaces";
 const REMOVED_FROM_ORG: &str = "was removed from Our organization";
 const ABSENT_SURFACES: &[&str] = &[
     "admin_links",
@@ -357,7 +357,6 @@ const ABSENT_SURFACES: &[&str] = &[
     "board",
     "canvas",
     "copy_done_condition",
-    "file_search",
     "goal_check_forms",
     "goal_map",
     "goal_page",

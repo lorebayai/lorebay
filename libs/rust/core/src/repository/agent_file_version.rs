@@ -5,15 +5,19 @@ use lorebay_storage::{Scope, ScopeKind, scope_has_tombstone};
 use sea_orm::sea_query::{Expr, ExprTrait, Func, IntoCondition, JoinType, LockBehavior, LockType};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
-    FromQueryResult, IntoActiveModel, QueryFilter, QueryOrder, QuerySelect, QueryTrait, Select,
+    FromQueryResult, IntoActiveModel, QueryFilter, QueryOrder, QuerySelect, QueryTrait,
+    RelationTrait, Select,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use super::agent_file::{listed_file_condition, live_version_condition};
+use super::file_text::{FileTextRepository, stale_text};
+use super::{RESULT_BATCH, unique_uuids};
 use crate::FileVersionState;
 use crate::entity::{
     space_agent_file as file,
-    space_agent_file_version::{ActiveModel, Column, Entity, Model},
+    space_agent_file_version::{ActiveModel, Column, Entity, Model, Relation},
 };
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -50,6 +54,8 @@ pub(crate) struct NamedVersion {
     pub file_name: String,
 }
 
+type SearchRendition = (Uuid, Uuid, i64, DateTime<FixedOffset>, String);
+
 impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
     pub async fn insert(&self, model: ActiveModel) -> Result<Model, DbErr> {
         model.insert(self.connection).await
@@ -65,6 +71,76 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
             query = query.lock_exclusive();
         }
         query.one(self.connection).await
+    }
+
+    pub(crate) async fn text_index_page(
+        &self,
+        after: Option<Uuid>,
+        stale: Option<i64>,
+    ) -> Result<Vec<Model>, DbErr> {
+        let mut query = Entity::find()
+            .filter(live_version_condition())
+            .filter(Column::TextStorageKey.is_not_null())
+            .filter(Column::TaskId.is_not_null())
+            .filter(stale.map_or_else(|| Column::TextIndexedAt.is_null(), stale_text));
+        for (kind, column) in [
+            (ScopeKind::Tenant, Column::TenantId),
+            (ScopeKind::Space, Column::SpaceId),
+            (ScopeKind::Record, Column::TaskId),
+            (ScopeKind::File, Column::FileId),
+        ] {
+            query = query.filter(scope_has_tombstone(kind, column.into_expr()).not());
+        }
+        if let Some(after) = after {
+            query = query.filter(Column::Id.gt(after));
+        }
+        query
+            .order_by_asc(Column::Id)
+            .limit(RESULT_BATCH as u64)
+            .all(self.connection)
+            .await
+    }
+
+    pub(crate) async fn lock_for_text_index(&self, id: Uuid) -> Result<Option<Model>, DbErr> {
+        let mut query = Entity::find_by_id(id)
+            .filter(live_version_condition())
+            .filter(Column::TextStorageKey.is_not_null());
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            query = query.lock(LockType::NoKeyUpdate);
+        }
+        query.one(self.connection).await
+    }
+
+    pub(crate) async fn search_renditions(
+        &self,
+        (tenant, space): (Uuid, Uuid),
+        ids: &[Uuid],
+    ) -> Result<Vec<SearchRendition>, DbErr> {
+        let mut rows = Vec::new();
+        for ids in unique_uuids(ids).chunks(RESULT_BATCH) {
+            rows.extend(
+                Entity::find()
+                    .select_only()
+                    .columns([
+                        Column::Id,
+                        Column::FileId,
+                        Column::VersionNumber,
+                        Column::CompletedAt,
+                        Column::Text,
+                    ])
+                    .join(JoinType::InnerJoin, Relation::SpaceAgentFile1.def())
+                    .filter(Column::TenantId.eq(tenant))
+                    .filter(Column::SpaceId.eq(space))
+                    .filter(Column::FileId.is_in(ids.iter().copied()))
+                    .filter(Column::Text.is_not_null())
+                    .filter(live_version_condition())
+                    .filter(listed_file_condition())
+                    .into_tuple::<SearchRendition>()
+                    .all(self.connection)
+                    .await?,
+            );
+        }
+        Ok(rows)
     }
 
     /// Up to `limit` versions of named files outside erased scopes, newest completed first,
@@ -320,17 +396,7 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
     }
 
     async fn delete_matching(&self, condition: Expr) -> Result<Vec<Model>, DbErr> {
-        if self.connection.get_database_backend() == DbBackend::Postgres {
-            Entity::find()
-                .select_only()
-                .column(Column::Id)
-                .filter(condition.clone())
-                .order_by_asc(Column::Id)
-                .lock_exclusive()
-                .into_tuple::<Uuid>()
-                .all(self.connection)
-                .await?;
-        }
+        self.delete_indexed_text(condition.clone()).await?;
         Entity::delete_many()
             .filter(condition)
             .exec_with_returning(self.connection)
@@ -338,11 +404,26 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
     }
 
     pub async fn delete_ids(&self, ids: Vec<Uuid>) -> Result<(), DbErr> {
+        let condition = Column::Id.is_in(ids);
+        self.delete_indexed_text(condition.clone()).await?;
         Entity::delete_many()
-            .filter(Column::Id.is_in(ids))
+            .filter(condition)
             .exec(self.connection)
             .await?;
         Ok(())
+    }
+
+    async fn delete_indexed_text(&self, condition: Expr) -> Result<(), DbErr> {
+        let mut query = Entity::find()
+            .select_only()
+            .column(Column::Id)
+            .filter(condition)
+            .order_by_asc(Column::Id);
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            query = query.lock_exclusive();
+        }
+        let ids = query.into_tuple::<Uuid>().all(self.connection).await?;
+        FileTextRepository(self.connection).delete(&ids).await
     }
 
     pub async fn lock_ids(&self, ids: Vec<Uuid>) -> Result<Vec<Model>, DbErr> {
@@ -426,6 +507,9 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
         tombstone_code: String,
         removed_by: Option<Uuid>,
     ) -> Result<(), DbErr> {
+        FileTextRepository(self.connection)
+            .delete(&[row.id])
+            .await?;
         let mut row = row.into_active_model();
         row.erased_at = sea_orm::Set(Some(at));
         row.tombstone_code = sea_orm::Set(Some(tombstone_code));
@@ -443,6 +527,7 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
         row.state = sea_orm::Set(None);
         row.scanned = sea_orm::Set(None);
         row.text_storage_key = sea_orm::Set(None);
+        row.text_indexed_at = sea_orm::Set(None);
         row.text_size = sea_orm::Set(None);
         row.text_lines = sea_orm::Set(None);
         row.hidden_runs = sea_orm::Set(None);

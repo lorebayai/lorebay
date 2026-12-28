@@ -579,6 +579,23 @@ async fn assert_link_show(server: &Server, space: &str, titled: &Value) {
 }
 
 #[tokio::test]
+async fn file_search_prints_task_match_by_key() {
+    let server = Server::signed_in_with(json!({"release": {"file_search": true}})).await;
+    let space = create(&server, "Team").await;
+    let agent = server.agent("File agent").await;
+    let task =
+        task_with_agent_files(&server, &space, &agent, "Launch materials", "Report ready").await;
+    let key = task["files"][0]["key"].as_str().unwrap();
+    let found = server
+        .run(&["file", "search", key, "--space", &space])
+        .await;
+    assert_success(&found);
+    let text = String::from_utf8_lossy(&found.stdout);
+    assert!(text.contains("Tasks with matches: T-1 · 1"));
+    assert!(text.contains(&format!("{key} report.txt v1 · in the file key")));
+}
+
+#[tokio::test]
 async fn file_list_prints_files_of_each_task() {
     let (server, space) = two_tasks_with_files().await;
     let files = listed_files(&server, &space).await;

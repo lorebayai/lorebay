@@ -137,6 +137,15 @@ pub(crate) enum AgentFileCommand {
         #[arg(long, help = "Skip the confirmation prompt")]
         yes: bool,
     },
+    /// Find a task's files by name, description or text in a space.
+    Search {
+        #[arg(required = true, num_args = 1.., help = "Words to find")]
+        words: Vec<String>,
+        #[arg(long, help = SPACE_HELP)]
+        space: Option<String>,
+        #[command(flatten)]
+        options: FileSearchOptions,
+    },
     /// Show a file's record and versions.
     Show {
         #[arg(long, help = "Space containing the file")]
@@ -149,6 +158,20 @@ pub(crate) enum AgentFileCommand {
         #[arg(long, help = SPACE_HELP)]
         space: Option<String>,
     },
+}
+
+#[derive(Args, Clone, Debug)]
+pub(crate) struct FileSearchOptions {
+    #[arg(long, help = "Search one task, by key or ID")]
+    pub task: Option<String>,
+    #[arg(long, help = "Search one file, by ID or task and name")]
+    pub name: Option<String>,
+    #[arg(long, value_parser = ["best", "newest"], default_value = "best")]
+    pub sort: String,
+    #[arg(long, help = "Maximum task groups per page")]
+    pub limit: Option<u64>,
+    #[command(flatten)]
+    pub page: Page,
 }
 
 #[derive(Clone, Debug, ValueEnum)]

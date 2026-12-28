@@ -24,6 +24,7 @@ mod link;
 mod problems;
 mod records;
 mod remove;
+mod search;
 mod slots;
 pub(crate) mod start;
 mod upload;

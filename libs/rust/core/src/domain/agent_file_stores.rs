@@ -3294,7 +3294,7 @@ pub(super) fn scanned_text_ref(
     Ok(Some((location, size, scope_chain(row)?)))
 }
 
-async fn read_texts_object(
+pub(super) async fn read_texts_object(
     streams: &FileStreams,
     key: &ScopeKey,
     location: &Location,
