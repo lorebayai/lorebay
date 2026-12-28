@@ -268,10 +268,14 @@ pub(crate) fn scan_and_extract(file_name: &str, bytes: &[u8], files: &FileSettin
             extracted: None,
         };
     }
+    // A stored extract records the check; an SVG's is empty, so agents and search get none of it.
+    let kept = match kind {
+        "svg" => Some(""),
+        _ => is_own_text(kind).then_some(text),
+    };
     ScanOutcome {
         verdict: Verdict::Clean,
-        // An SVG is text too, and only a file whose text is kept reads as scanned.
-        extracted: (is_own_text(kind) || kind == "svg").then(|| ExtractedText {
+        extracted: kept.map(|text| ExtractedText {
             text: text.to_owned(),
             hidden_runs: character_hidden_runs(text),
         }),
