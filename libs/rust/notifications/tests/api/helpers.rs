@@ -24,12 +24,12 @@ use lorebay_auth::{
 use lorebay_config::Checks;
 use lorebay_core::{
     AllowAll, Caller, CallerResolver, ChangeConsumer, DatabaseTransactions, Event, EventLog,
-    EventWake, FactName, FactsReader, Hint, LibraryInterfaces, LibrarySettings, LibraryState,
-    LiveBus, LiveMessage, NewSpace, NewTenant, NotificationObjectKind, NotificationReadCandidate,
+    EventWake, FactsReader, Hint, LibraryInterfaces, LibrarySettings, LibraryState, LiveBus,
+    LiveMessage, NewSpace, NewTenant, NotificationObjectKind, NotificationReadCandidate,
     NotificationReadDecision, PersonDetails, TenantDetails, TenantKind, TenantSlug, WriteOperation,
-    WriteRecord, WriteScope, add_person, create_space, create_tenant, keep_moment_facts,
-    moment_facts, notification_names_in, people_in_tenant, read_notifications_in,
-    register_positions, tenants_by_id,
+    WriteRecord, WriteScope, add_person, create_space, create_tenant, moment_facts,
+    notification_names_in, people_in_tenant, read_notifications_in, register_positions,
+    tenants_by_id,
 };
 use lorebay_database::{Database, DatabaseOptions, HostMigrations, begin_read, migrate};
 use lorebay_http::{ListenerKind, default_rate_limit_store};
@@ -40,16 +40,15 @@ use lorebay_live::InProcessLiveBus;
 use lorebay_messages::{AccountLanguage, Catalogs, Value as MessageValue};
 use lorebay_notifications::{
     AccountEmailRead, AccountEmailState, AccountStop, Action, Channel, CurrentNotification,
-    Delivery, DeliverySettings, DeliveryWorker, EmailClass, EmailRule, IdenticalAsk, Link,
-    NoDigestSections, NoNotifier, NotificationCandidate, NotificationFacts, NotificationHistory,
+    Delivery, DeliverySettings, DeliveryWorker, EmailClass, IdenticalAsk, Link, NoDigestSections,
+    NoNotifier, NotificationCandidate, NotificationFacts, NotificationHistory,
     NotificationReadKind, NotificationReader, NotificationSource, NotificationsState, Notifier,
     NotifierCapabilities, RecipientDirectory, RenderContext, RenderedEmail, RenderedText,
-    RequestFacts, TypeRegistry, UnsubscribeKeys, core_types, inbox_routes, routes, settings_routes,
+    RequestFacts, TypeRegistry, UnsubscribeKeys, core_types, inbox_routes, routes,
 };
 use lorebay_storage::Settings as StorageSettings;
 use lorebay_storage::{
-    Config as StorageConfig, ErasureRegistry, KeyProvider, LocalKeyFile, Scope, ScopeKind,
-    default_blob_store,
+    Config as StorageConfig, ErasureRegistry, KeyProvider, LocalKeyFile, default_blob_store,
 };
 use lorebay_testkit::database::{PostgresDatabase, postgres, sqlite};
 use lorebay_types::{Bases, Clock, Parts, Released, Secret, Surface, SystemClock};
@@ -107,7 +106,6 @@ impl Clock for TestClock {
 pub(super) struct TestDatabase {
     pub database: Database,
     pub library: LibraryState,
-    pub library_commits: Arc<AtomicUsize>,
     leases: Arc<dyn JobLeases>,
 }
 
@@ -132,10 +130,6 @@ impl TestDatabase {
             .roles(vec![ProcessRole::Work])
             .build()
     }
-}
-
-pub(super) async fn seed_tenant(db: &TestDatabase, tenant: Uuid) -> Result<()> {
-    seed_tenant_people(db, tenant, &[]).await
 }
 
 pub(super) async fn seed_tenant_people(
@@ -266,7 +260,6 @@ pub(super) struct InboxHarness {
     pub tenant: Uuid,
     pub account: Uuid,
     pub person: Uuid,
-    host: Arc<InboxHost>,
     _directory: Arc<tempfile::TempDir>,
 }
 
@@ -330,21 +323,8 @@ impl InboxHarness {
             tenant,
             account,
             person,
-            host,
             _directory: directory,
         })
-    }
-
-    pub async fn remove_sponsor(&self) -> Result<()> {
-        let path = self._directory.path().join("removed-users.json");
-        let mut users: Vec<Value> =
-            serde_json::from_slice(&fs::read(self._directory.path().join("users.json"))?)?;
-        users.retain(|user| user["username"] == "bob");
-        fs::write(&path, serde_json::to_string(&users)?)?;
-        UsersFileAccounts::load(&path, "team", self.host.clone())
-            .await?
-            .apply(&self.auth, &self.tenant.to_string())
-            .await
     }
 
     pub async fn space(&self, username: &str) -> Result<Uuid> {
@@ -416,29 +396,6 @@ impl InboxHarness {
         let status = response.status();
         let body = to_bytes(response.into_body(), 64 * 1024).await?;
         Ok((status, serde_json::from_slice(&body)?))
-    }
-
-    pub async fn patch_settings(&self, bearer: &str, body: Value) -> Result<(StatusCode, Value)> {
-        let request = Request::builder()
-            .method("PATCH")
-            .uri("/me/notification-settings")
-            .extension(ListenerKind::Internal)
-            .header("authorization", format!("Bearer {bearer}"))
-            .header("content-type", "application/json")
-            .body(Body::from(body.to_string()))?;
-        let app = self.app(Arc::new(CapturingNotifier::default()))?;
-        let response = settings_routes().with_state(app).oneshot(request).await?;
-        let status = response.status();
-        let body = to_bytes(response.into_body(), 64 * 1024).await?;
-        Ok((status, serde_json::from_slice(&body)?))
-    }
-
-    pub fn writes(&self) -> RecordedWrites {
-        self.host
-            .records
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
     }
 
     fn app(&self, notifier: Arc<dyn Notifier>) -> Result<InboxApp> {
@@ -573,112 +530,12 @@ pub(super) async fn append_positioned(database: &Database, events: &[Event]) -> 
     capture.take()
 }
 
-/// Keeps the moment's names in the write that appends it, before the append, as Core requires.
-pub(super) async fn append_with_facts(
-    database: &Database,
-    event: &Event,
-    names: &BTreeMap<Uuid, String>,
-) -> Result<Vec<Event>> {
-    let names = names
-        .iter()
-        .map(|(id, name)| {
-            let mut scopes = Vec::new();
-            if Some(*id) != event.tenant_id && Some(*id) != event.account_id {
-                if Some(*id) == event.refs.space_id {
-                    scopes.push(Scope {
-                        kind: ScopeKind::Space,
-                        id: *id,
-                    });
-                } else {
-                    if let Some(space_id) = event.refs.space_id
-                        && !event
-                            .refs
-                            .record
-                            .as_ref()
-                            .is_some_and(|record| record.kind == "person" && record.id == *id)
-                        && !event
-                            .actor
-                            .as_ref()
-                            .is_some_and(|actor| actor.person_id == *id)
-                    {
-                        scopes.push(Scope {
-                            kind: ScopeKind::Space,
-                            id: space_id,
-                        });
-                    }
-                    scopes.push(Scope {
-                        kind: ScopeKind::Record,
-                        id: *id,
-                    });
-                }
-            }
-            (
-                *id,
-                FactName {
-                    name: name.clone(),
-                    scopes,
-                },
-            )
-        })
-        .collect();
-    let capture = Arc::new(AppendedEvents::default());
-    let log = EventLog::new(vec![capture.clone()], EventWake::default());
-    database
-        .write(async |tx| {
-            keep_moment_facts(tx, event, &names).await?;
-            log.append(tx, from_ref(event)).await
-        })
-        .await?;
-    capture.take()
-}
-
 pub(super) async fn append(database: &Database, events: &[Event]) -> Result<()> {
     let log = EventLog::new(Vec::new(), EventWake::default());
     database
         .write(async |tx| log.append(tx, events).await)
         .await?;
     Ok(())
-}
-
-/// The rule with its messages worded in English, so a test compares them as text.
-pub(super) fn worded(rule: &EmailRule) -> EmailRule {
-    match rule {
-        EmailRule::Always {
-            footer,
-            listed,
-            pace,
-        } => EmailRule::Always {
-            footer: footer.english().into(),
-            listed: listed.as_ref().map(|words| words.english().into()),
-            pace: *pace,
-        },
-        other => other.clone(),
-    }
-}
-
-/// The text with its messages worded in English, so a test compares them as text.
-pub(super) fn in_english(text: RenderedText) -> RenderedText {
-    RenderedText {
-        subject: text.subject.english().into(),
-        preheader: text.preheader.map(|words| words.english().into()),
-        lines: text
-            .lines
-            .iter()
-            .map(|line| line.english().into())
-            .collect(),
-        action: text.action.map(|action| Action {
-            sentence: action.sentence.map(|words| words.english().into()),
-            link: action.link.map(|link| Link {
-                label: link.label.english().into(),
-                url: link.url,
-            }),
-        }),
-    }
-}
-
-/// The mail's HTML without the isolation around names, so a sentence reads in one piece.
-pub(super) fn without_bdi(html: &str) -> String {
-    html.replace("<bdi>", "").replace("</bdi>", "")
 }
 
 pub(super) fn released(
@@ -704,6 +561,26 @@ pub(super) fn take_hints(message: LiveMessage) -> Result<Vec<Hint>> {
     match message {
         LiveMessage::Hints(hints) => Ok(hints),
         other => anyhow::bail!("expected scoped hints, got {other:?}"),
+    }
+}
+
+/// The text with its messages worded in English, so a test compares them as text.
+pub(super) fn in_english(text: RenderedText) -> RenderedText {
+    RenderedText {
+        subject: text.subject.english().into(),
+        preheader: text.preheader.map(|words| words.english().into()),
+        lines: text
+            .lines
+            .iter()
+            .map(|line| line.english().into())
+            .collect(),
+        action: text.action.map(|action| Action {
+            sentence: action.sentence.map(|words| words.english().into()),
+            link: action.link.map(|link| Link {
+                label: link.label.english().into(),
+                url: link.url,
+            }),
+        }),
     }
 }
 
@@ -826,13 +703,12 @@ async fn open(url: Secret<String>, leases: Arc<dyn JobLeases>) -> Result<TestDat
     migrate(&admin, Migrator, HostMigrations::default()).await?;
     admin.close().await?;
     let database = Database::connect(&options).await?;
-    let library_commits = Arc::new(AtomicUsize::default());
     let library = inbox_library(
         Arc::new(InboxHost {
             tenant: Uuid::nil(),
             database: database.clone(),
             accounts: Arc::default(),
-            commits: library_commits.clone(),
+            commits: Arc::default(),
             records: Arc::default(),
         }),
         Arc::new(lorebay_core::AllowAll),
@@ -841,7 +717,6 @@ async fn open(url: Secret<String>, leases: Arc<dyn JobLeases>) -> Result<TestDat
     Ok(TestDatabase {
         database,
         library,
-        library_commits,
         leases,
     })
 }
