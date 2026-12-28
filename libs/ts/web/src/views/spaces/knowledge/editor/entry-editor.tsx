@@ -4,6 +4,7 @@ import { useTranslations } from "#translator";
 import { foldLetters, useFormats } from "@lorebay/ui/format";
 import type { Translate } from "@lorebay/ui/messages";
 import { Button } from "@lorebay/ui/button";
+import { CopyButton } from "@lorebay/ui/copy-button";
 import { Notice } from "@lorebay/ui/notice";
 import { Textarea } from "@lorebay/ui/textarea";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
@@ -33,7 +34,6 @@ import { useWebSettings } from "../../../../shell/web-settings";
 import {
   cleanPaste,
   customFolderPathSegments,
-  draftChanges,
   hasDraftChanges,
   sameEntryPath,
   sameFolderPaths,
@@ -41,6 +41,7 @@ import {
   ruleImpact,
   rebaseDraft,
   type Draft,
+  type EntryConflict,
   type EntryParts,
 } from "./entry-draft";
 import { knowledgeRootName } from "../review/review-model";
@@ -77,15 +78,6 @@ function deadLinks(
 }
 
 type ConflictPart = "path" | "name" | "summary" | "rule";
-type EditablePart = "name" | "summary" | "rule" | "folder" | "body";
-
-const editableParts: readonly EditablePart[] = [
-  "name",
-  "summary",
-  "rule",
-  "folder",
-  "body",
-];
 
 function conflictFields(t: Translate, initial: Draft, latest: EntryParts) {
   const kind = (rule?: boolean) =>
@@ -136,14 +128,14 @@ function conflictFields(t: Translate, initial: Draft, latest: EntryParts) {
 }
 
 function ConflictSection({
-  conflict: { latest, who, date },
+  conflict: { latest, who, mergedFrom },
   initial,
   draft,
   phone,
   entryLinks,
   onResolve,
 }: {
-  conflict: { latest: EntryParts; who?: string; date: string };
+  conflict: EntryConflict;
   initial: Draft;
   draft: Draft;
   phone: boolean;
@@ -154,33 +146,26 @@ function ConflictSection({
   const format = useFormats();
   const diffCells = useWebSettings().forms.diffCells;
   const size = phone ? "page-action" : "lg";
-  const fields = conflictFields(t, initial, latest);
+  const previous = mergedFrom ?? initial;
+  const fields = conflictFields(t, previous, latest);
   const marked = (before: string, after: string) =>
     diffMarkdown(before, after, diffCells).some(
       ({ kind }) => kind !== "unchanged",
     );
-  const bodyChanged = marked(initial.body, latest.body);
+  const bodyChanged = marked(previous.body, latest.body);
   const kept = rebaseDraft(draft, initial, latest, true);
-  const theirs = draftChanges(kept.base, initial);
-  const mine = draftChanges(kept.draft, kept.base);
-  // The server takes a folder written in another case for the same folder.
-  const moved = (from: Draft, to: Draft) =>
-    from.folder.toLowerCase() !== to.folder.toLowerCase();
-  const lost = editableParts.filter(
-    (part) =>
-      theirs[part] &&
-      mine[part] &&
-      (part !== "folder" ||
-        (moved(initial, kept.base) && moved(kept.base, kept.draft))) &&
-      (part !== "body" || marked(latest.body, kept.draft.body)),
-  );
+  const { lost } = kept;
   const lostWords = lost.map((part) =>
     t("web.library.editor.partName", { part }),
   );
-  const heading = t("web.library.editor.conflictHeading");
+  const heading = mergedFrom
+    ? t("web.library.editor.mergedHeading")
+    : t("web.library.editor.conflictHeading");
   return (
     <section className={css.conflict} aria-label={heading}>
-      <h2>{heading}</h2>
+      <h2>
+        <span role={mergedFrom ? "status" : undefined}>{heading}</span>
+      </h2>
       {fields.length > 0 || bodyChanged ? (
         <DiffView
           path={draft.folder}
@@ -191,21 +176,10 @@ function ConflictSection({
           className={css.conflictDiff}
           changes={[
             {
-              byline: (
-                <span className={css.identity}>
-                  {who && <Face name={who} />}
-                  <span>
-                    {who}
-                    <span className={css.unbroken}>
-                      {who && " · "}
-                      {date}
-                    </span>
-                  </span>
-                </span>
-              ),
+              byline: null,
               fields,
               body: bodyChanged
-                ? { before: initial.body, after: latest.body }
+                ? { before: previous.body, after: latest.body }
                 : undefined,
             },
           ]}
@@ -213,79 +187,84 @@ function ConflictSection({
       ) : (
         <p>{t("web.library.editor.conflictUnchanged")}</p>
       )}
-      {lost.length > 0 ? (
-        <>
-          <p>
-            {t("web.library.editor.conflictBothChanged", {
-              parts: format.list(lostWords, "and"),
-            })}
-          </p>
-          <DiffView
-            path={draft.folder}
-            title={draft.name}
-            entries={entryLinks}
-            header="legend"
-            surface="embedded"
-            className={css.conflictDiff}
-            changes={[
-              {
-                byline: null,
-                fields: [
-                  ...conflictFields(t, kept.base, {
-                    ...kept.draft,
-                    path: latest.path,
-                    rule: Boolean(kept.draft.rule),
-                  }).filter(
-                    ({ part }) => part !== "path" && lost.includes(part),
-                  ),
-                  ...(lost.includes("folder")
-                    ? [
-                        {
-                          label: t("web.library.editor.fieldFolder"),
-                          before: latest.folder,
-                          after: kept.draft.folder,
-                        },
-                      ]
-                    : []),
-                ],
-                body: lost.includes("body")
-                  ? { before: latest.body, after: kept.draft.body }
-                  : undefined,
-              },
-            ]}
-          />
-        </>
-      ) : (
-        (fields.length > 0 || bodyChanged) && (
-          <p>
-            {t.rich("web.library.editor.conflictKeepBoth", {
-              hasWho: who ? "yes" : "no",
-              who: who ?? "",
-              person: (chunks) => <bdi>{chunks}</bdi>,
-            })}
-          </p>
-        )
+      {!mergedFrom &&
+        (lost.length > 0 ? (
+          <>
+            <p>
+              {t("web.library.editor.conflictBothChanged", {
+                parts: format.list(lostWords, "and"),
+              })}
+            </p>
+            <DiffView
+              path={draft.folder}
+              title={draft.name}
+              entries={entryLinks}
+              header="legend"
+              surface="embedded"
+              className={css.conflictDiff}
+              changes={[
+                {
+                  byline: null,
+                  fields: [
+                    ...conflictFields(t, kept.base, {
+                      ...kept.draft,
+                      path: latest.path,
+                      rule: Boolean(kept.draft.rule),
+                    }).filter(
+                      ({ part }) =>
+                        (part === "name" || part === "summary") &&
+                        lost.includes(part),
+                    ),
+                    ...(lost.includes("folder")
+                      ? [
+                          {
+                            label: t("web.library.editor.fieldFolder"),
+                            before: latest.folder,
+                            after: kept.draft.folder,
+                          },
+                        ]
+                      : []),
+                  ],
+                  body: lost.includes("body")
+                    ? { before: latest.body, after: kept.draft.body }
+                    : undefined,
+                },
+              ]}
+            />
+          </>
+        ) : (
+          (fields.length > 0 || bodyChanged) && (
+            <p>
+              {t.rich("web.library.editor.conflictKeepBoth", {
+                hasWho: who ? "yes" : "no",
+                who: who ?? "",
+                person: (chunks) => <bdi>{chunks}</bdi>,
+              })}
+            </p>
+          )
+        ))}
+      {!mergedFrom && (
+        <div className={css.decisionActions} data-phone={phone || undefined}>
+          <Button
+            size={size}
+            variant="primary"
+            onClick={() => {
+              onResolve(false);
+            }}
+          >
+            {t("web.library.editor.useLatestVersion")}
+          </Button>
+          <Button
+            size={size}
+            variant="secondary"
+            onClick={() => {
+              onResolve(true);
+            }}
+          >
+            {t("web.library.editor.keepMyDraft")}
+          </Button>
+        </div>
       )}
-      <div className={css.decisionActions} data-phone={phone || undefined}>
-        <Button
-          size={size}
-          variant="primary"
-          onClick={() => {
-            onResolve(false);
-          }}
-        >
-          {t("web.library.editor.useLatestVersion")}
-        </Button>
-        <Button
-          size={size}
-          variant="secondary"
-          onClick={() => {
-            onResolve(true);
-          }}
-        >
-          {t("web.library.editor.keepMyDraft")}
-        </Button>
-      </div>
     </section>
   );
 }
@@ -341,6 +320,7 @@ export function EntryEditor({
   conflict,
   onResolveConflict,
   onUndoUseLatest,
+  recovery,
   removed,
   onKeepAsNew,
   availableFolders,
@@ -366,9 +346,10 @@ export function EntryEditor({
   phone: boolean;
   canAttach: boolean;
   removedSecrets?: number;
-  conflict?: { latest: EntryParts; who?: string; date: string };
+  conflict?: EntryConflict;
   onResolveConflict?: (keep: boolean) => void;
   onUndoUseLatest?: () => void;
+  recovery?: { text: string; dismiss: () => void };
   removed?: { who?: string; date?: string };
   onKeepAsNew?: () => void;
   availableFolders: readonly (string | KnowledgeFolderOption)[];
@@ -392,6 +373,7 @@ export function EntryEditor({
   const [secrets, setSecrets] = useState(removedSecrets);
   const [refusal, setRefusal] = useState<{ reason: string }>();
   const alert = useRef<HTMLParagraphElement>(null);
+  const recoveryText = useRef<HTMLTextAreaElement>(null);
   useLayoutEffect(() => {
     // Centered, so that a phone's action bar never covers the reason.
     alert.current?.scrollIntoView({ block: "center" });
@@ -612,7 +594,7 @@ export function EntryEditor({
           refuse(t("web.library.editor.resolveRemovedFirst"));
           return;
         }
-        if (conflict) {
+        if (conflict && !conflict.mergedFrom) {
           refuse(t("web.library.editor.resolveConflictFirst"));
           return;
         }
@@ -890,16 +872,37 @@ export function EntryEditor({
           }}
         />
       )}
-      {onUndoUseLatest && (
-        <Notice
-          role="status"
-          action={{
-            label: t("web.library.editor.undoUseLatest"),
-            onClick: onUndoUseLatest,
-          }}
+      {recovery && (
+        <section
+          className={css.conflict}
+          aria-label={t("web.library.editor.yourText")}
         >
-          {t("web.library.editor.usingLatestVersion")}
-        </Notice>
+          <Notice
+            role="status"
+            action={
+              onUndoUseLatest && {
+                label: t("web.library.editor.undoUseLatest"),
+                onClick: onUndoUseLatest,
+              }
+            }
+          >
+            {t("web.library.editor.usingLatestVersion")}
+          </Notice>
+          <Field>
+            <FieldLabel>{t("web.library.editor.yourText")}</FieldLabel>
+            <Textarea ref={recoveryText} value={recovery.text} readOnly />
+          </Field>
+          <div className={css.decisionActions}>
+            <CopyButton
+              text={recovery.text}
+              selectionRef={recoveryText}
+              size={size}
+            />
+            <Button size={size} variant="ghost" onClick={recovery.dismiss}>
+              {t("web.library.editor.dismissYourText")}
+            </Button>
+          </div>
+        </section>
       )}
       <MarkdownEditor
         value={draft.body}

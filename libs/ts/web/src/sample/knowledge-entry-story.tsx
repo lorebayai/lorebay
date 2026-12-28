@@ -217,15 +217,17 @@ function newerVersion(state: string, base: Draft): EntryParts {
         path: `support/${path.split("/").at(-1) ?? ""}`,
         folder: "Support",
         folderPath: ["support"],
+        body: base.body + contextLine,
       };
     case "changed-title-summary":
       return {
         ...latest,
         name: `${base.name} and team size`,
         summary: newerSummary,
+        body: base.body + contextLine,
       };
     case "changed-kind":
-      return { ...latest, rule: !latest.rule };
+      return { ...latest, rule: !latest.rule, body: base.body + contextLine };
     case "changed-body-summary":
       return {
         ...latest,
@@ -1427,6 +1429,7 @@ function KnowledgeRecordStory({
   const current =
     versions.find(({ draft }) => Boolean(draft))?.draft ?? savedDraft;
   const [rebased, setRebased] = useState<Draft>();
+  const [yourText, setYourText] = useState<string>();
   const opened = {
     ...current,
     path: [
@@ -1440,7 +1443,6 @@ function KnowledgeRecordStory({
       ? {
           latest: newerVersion(state, base),
           who: "Dana Brooks",
-          date: today,
         }
       : undefined;
   const chosen = versions.find(({ n }) => n === selected);
@@ -2826,8 +2828,19 @@ function KnowledgeRecordStory({
                     today={knowledgeDate}
                     removedSecrets={state === "secret-removed" ? 1 : undefined}
                     conflict={conflict}
+                    recovery={
+                      yourText === undefined
+                        ? undefined
+                        : {
+                            text: yourText,
+                            dismiss: () => {
+                              setYourText(undefined);
+                            },
+                          }
+                    }
                     onResolveConflict={(keep) => {
                       if (!conflict) return;
+                      if (!keep) setYourText(draft.body);
                       const next = rebaseDraft(
                         draft,
                         base,
