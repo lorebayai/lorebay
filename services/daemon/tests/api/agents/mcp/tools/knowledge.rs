@@ -193,7 +193,7 @@ async fn assert_get_knowledge_validation(server: &Server, agent: &Value, latest:
 }
 
 #[tokio::test]
-async fn call_get_knowledge_fails_when_entry_is_deleted() {
+async fn call_get_knowledge_shows_removal_without_text() {
     let (server, person, agent) = tasks::setup().await;
     let guide = knowledge::create(&server, &person, "Guide", "Summary", "Content").await;
     person_requests::delete_entry(&server, &person, &knowledge_key(1)).await;
@@ -201,12 +201,12 @@ async fn call_get_knowledge_fails_when_entry_is_deleted() {
         json!({"space_id":server.space_id(), "path":"Guide"}),
         json!({"entry_id":guide["id"]}),
     ] {
-        let error = call_error(&server, &agent, "get_knowledge", arguments).await;
-        assert_eq!(error["code"], "not_found.generic");
-        assert_eq!(
-            error["detail"],
-            "This knowledge entry doesn't exist or you don't have access."
-        );
+        let removed = call(&server, &agent, "get_knowledge", arguments).await;
+        assert_eq!(removed["id"], guide["id"]);
+        assert_eq!(removed["state"], "removed");
+        assert_eq!(removed["removed"]["by"]["name"], "alice");
+        assert!(removed["removed"]["at"].is_string());
+        assert!(removed["content"].is_null() && removed["summary"].is_null());
     }
     assert_eq!(
         call(

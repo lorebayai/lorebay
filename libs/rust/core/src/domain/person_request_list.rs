@@ -1912,6 +1912,11 @@ impl RequestProjection<'_> {
         let agent = self
             .bare_agents
             .require(Some(relay.space_id), relay.agent_id)?;
+        let agent = if row.kind == "knowledge" {
+            qualified_agent_name(&agent, Some(&person_name(self.names, relay.person_id)?))
+        } else {
+            agent
+        };
         Ok(DecisionChannel::relayed(relay, &agent))
     }
 

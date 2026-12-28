@@ -84,7 +84,7 @@ async fn approve_knowledge_records_sams_approval_when_juno_relays_his_words() {
     assert_eq!(current["resolution"]["by"]["name"], "alice");
     assert_eq!(
         current["resolution"]["channel"],
-        "in chat, relayed by Juno (Claude)"
+        "in chat, relayed by alice's Juno (Claude)"
     );
     let relay = &current["resolution"]["relay"];
     assert!(relay["agent"]["id"].is_string());
@@ -116,11 +116,11 @@ async fn approve_knowledge_records_sams_approval_when_juno_relays_his_words() {
     assert_eq!(applied["version"], 2);
     assert_eq!(
         applied["provenance"]["channel"],
-        "in chat, relayed by Juno (Claude)"
+        "in chat, relayed by alice's Juno (Claude)"
     );
     for shown in [&current["resolution"], &applied["provenance"]] {
         assert_eq!(shown["channel_code"], "chat_relay");
-        let values = json!({"agent":"Juno","vendor":"Claude"});
+        let values = json!({"agent":"alice's Juno","vendor":"Claude"});
         assert_eq!(shown["channel_values"], values);
     }
 }
@@ -129,9 +129,12 @@ async fn approve_knowledge_records_sams_approval_when_juno_relays_his_words() {
 async fn approve_knowledge_takes_relay_through_web_api() {
     let (server, sam, juno, _harbor, pending) = setup_approval().await;
     let current = web_approval(&server, &juno, &pending).await;
-    assert_eq!(current["resolution"]["channel"], "relayed by Juno (Claude)");
+    assert_eq!(
+        current["resolution"]["channel"],
+        "relayed by alice's Juno (Claude)"
+    );
     assert_eq!(current["resolution"]["channel_code"], "cli_relay");
-    let values = json!({"agent":"Juno","vendor":"Claude"});
+    let values = json!({"agent":"alice's Juno","vendor":"Claude"});
     assert_eq!(current["resolution"]["channel_values"], values);
     let own = submit(&server, &sam, creation("Own guide")).await;
     let own = approve(&server, &sam, own["id"].as_str().unwrap()).await;
@@ -422,14 +425,17 @@ async fn not_me_request_keeps_reopened_create_removed() {
     let key = pending["target"]["key"].as_str().unwrap();
     assert_eq!(entry(&server, &sam, key).await["kind"], "deletion");
     assert_eq!(versions(&server, &sam, key).await[0]["version"], 2);
-    let error = call_error(
+    let removed = call(
         &server,
         &juno,
         "get_knowledge",
         json!({"entry_id":pending["target"]["id"]}),
     )
     .await;
-    assert_eq!(error["code"], "not_found.generic");
+    assert_eq!(removed["state"], "removed");
+    assert!(removed["removed"]["by"]["id"].is_string());
+    assert!(removed["removed"]["at"].is_string());
+    assert!(removed["content"].is_null() && removed["summary"].is_null());
     let web = create_password_session_ok(&server, DEVICE_A).await;
     let current = read(&server, &sam, pending["id"].as_str().unwrap()).await;
     let path = format!(

@@ -1294,10 +1294,7 @@ async fn assert_mcp_solo_no_reviewer(server: &Server, person: &Value) {
     .await;
     assert_eq!(result["review"], "unreviewed");
     assert_eq!(result["review_words"], "No reviewer yet");
-    assert_eq!(
-        result["review_reason"],
-        "No reviewer besides alice · ask an owner or admin of MCP Solo"
-    );
+    assert_eq!(result["review_reason"], "No reviewer has been assigned.");
 }
 
 #[tokio::test]

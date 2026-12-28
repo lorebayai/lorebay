@@ -99,7 +99,6 @@ export type Request = {
   blocking?: boolean;
   /** Set when the question's source task has finished. */
   taskFinished?: boolean;
-  resultTaskState?: string;
   takenBackDecisions?: readonly { id: string; words: string }[];
   meanwhile?: string;
   options?: readonly Option[];

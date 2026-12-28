@@ -541,10 +541,7 @@ export function projectCompletedReview(
               ),
             })
           : t("web.tasks.taskReview.finishedOn", { date: on }),
-        noReviewerReason:
-          reader === task.person_id && authority.canAccept
-            ? t("web.tasks.taskReview.onlyReviewer")
-            : (reviewReason ?? t("web.tasks.taskReview.noReviewerReason")),
+        noReviewerReason: task.review_reason,
       },
     };
   }

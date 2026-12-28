@@ -483,12 +483,12 @@ export function useResultVersions(
   }
 
   async function onChoose(version: number | "current") {
-    if (isPending()) return;
-    setFailure(undefined);
     if (version === "current") {
       setChosen(undefined);
       return;
     }
+    if (isPending()) return;
+    setFailure(undefined);
     if (task.state === "done" && version === newest) {
       setChosen(undefined);
       return;

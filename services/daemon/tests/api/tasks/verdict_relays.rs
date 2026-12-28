@@ -735,13 +735,10 @@ async fn not_me_stales_request_when_v2_arrived() {
     let r1_decision =
         read_request(&server, &alice, r1).await["resolution"]["not_me"]["decision"].clone();
     let r1_preview = not_me_preview(&server, &alice, r1, &r1_decision).await;
-    assert!(
-        r1_preview
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|line| line.as_str().is_some_and(|s| s.contains("v2")))
-    );
+    assert!(r1_preview.as_array().unwrap().iter().any(|line| {
+        line.as_str()
+            .is_some_and(|s| s.contains("already has a newer result"))
+    }));
     let res = not_me_confirm(&server, &alice, r1, &r1_decision, &r1_preview).await;
     assert_eq!(res["state"], "stale");
     assert_eq!(read_request(&server, &alice, r1).await["state"], "stale");

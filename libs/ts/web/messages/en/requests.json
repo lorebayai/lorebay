@@ -183,7 +183,6 @@
   "decision": {
     "unavailable": "{brand} couldn’t record that decision. Try again."
   },
-  "resultTaskState": "{state, select, working {Working} waiting {Waiting} planned {Planned} canceled {Canceled} failed {Failed} other {Task changed}}",
   "taskFinished": "Task finished",
   "dismissQuestion": "Dismiss",
   "read": {

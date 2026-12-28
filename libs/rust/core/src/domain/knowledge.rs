@@ -337,12 +337,19 @@ async fn read_by_id_mode(
                     .check_live_tenant(&caller.tenant_id)
                     .await
                     .map_err(SpaceAccessError::from)?;
-                let space = KnowledgeRepository::builder()
+                let repository = KnowledgeRepository::builder()
                     .connection(handle.transaction())
-                    .build()
-                    .space_of(&caller.tenant_id, entry_id, false)
-                    .await?
-                    .ok_or(KnowledgeError::NotFound)?;
+                    .build();
+                let space = if caller.is_agent() {
+                    repository
+                        .space_of_published(&caller.tenant_id, entry_id)
+                        .await?
+                } else {
+                    repository
+                        .space_of(&caller.tenant_id, entry_id, false)
+                        .await?
+                }
+                .ok_or(KnowledgeError::NotFound)?;
                 let target = KnowledgeTarget {
                     path: None,
                     key: Some(entry_id.to_owned()),

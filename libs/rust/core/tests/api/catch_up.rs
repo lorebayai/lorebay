@@ -2862,13 +2862,11 @@ async fn create_and_remove_guide(fixture: &Fixture) -> String {
         })
         .await
         .unwrap();
-    assert!(
-        matches!(outcome, lorebay_core::KnowledgeWriteOutcome::Direct(_)),
-        "expected direct knowledge write"
-    );
-    let lorebay_core::KnowledgeWriteOutcome::Direct(entry) = outcome else {
-        panic!("expected direct write");
-    };
+    let entry = match outcome {
+        lorebay_core::KnowledgeWriteOutcome::Direct(entry) => Some(entry),
+        _ => None,
+    }
+    .expect("expected direct knowledge write");
     let id = entry.entry.id;
     let target =
         VersionedKnowledgeTarget::new(KnowledgeTarget::from_reference(id.clone()).unwrap(), 1)

@@ -410,7 +410,7 @@ Object.assign(variants, {
     why: "No reviewer yet",
     role: "viewer",
     ask: undefined,
-    noReviewerReason: "No reviewer besides Miles.",
+    noReviewerReason: "No reviewer has been assigned.",
   },
   "already-answered": {
     ...scenes.waiting,

@@ -221,16 +221,10 @@ pub async fn read_review_outcome(
                         Some((request, request_id, None)),
                     ));
                 }
-                let person =
-                    review_person_name(handle.transaction(), &caller.tenant_id, task.person_id)
-                        .await?;
                 Ok(review_task_result(
                     settings,
                     &task,
-                    (
-                        "No reviewer yet".into(),
-                        Some(no_reviewer_yet_reason(&person)),
-                    ),
+                    ("No reviewer yet".into(), Some(no_reviewer_yet_reason())),
                     None,
                     None,
                 ))
@@ -482,7 +476,7 @@ fn apply_unreviewed_review(
         )?);
     } else if no_reviewer_yet {
         task.review_words = Some(append_used_by("No reviewer yet".to_owned(), used_by));
-        task.review_reason = Some(no_reviewer_yet_reason(&task.person));
+        task.review_reason = Some(no_reviewer_yet_reason());
         task.review_request = None;
     } else if let Some(planner) = task
         .planner_agent_name
@@ -826,20 +820,13 @@ async fn build_review_result(
             result.say = say;
             Ok(result)
         }
-        ReviewAskOutcome::NoReviewerYet => {
-            let person =
-                review_person_name(write.transaction(), &caller.tenant_id, task.person_id).await?;
-            Ok(review_task_result(
-                settings,
-                task,
-                (
-                    "No reviewer yet".into(),
-                    Some(no_reviewer_yet_reason(&person)),
-                ),
-                reviewer_note,
-                None,
-            ))
-        }
+        ReviewAskOutcome::NoReviewerYet => Ok(review_task_result(
+            settings,
+            task,
+            ("No reviewer yet".into(), Some(no_reviewer_yet_reason())),
+            reviewer_note,
+            None,
+        )),
     }
 }
 
@@ -875,17 +862,6 @@ fn review_task_result(
         .build()
 }
 
-async fn review_person_name(
-    transaction: &DatabaseTransaction,
-    tenant: &str,
-    person_id: Uuid,
-) -> Result<String, TaskError> {
-    Ok(people_names(transaction, tenant, &[person_id.to_string()])
-        .await?
-        .remove(&person_id.to_string())
-        .ok_or_else(|| anyhow::anyhow!("Missing task person name"))?)
-}
-
 async fn open_review_words(
     transaction: &DatabaseTransaction,
     task: &space_task::Model,
@@ -906,13 +882,8 @@ async fn open_review_words(
     ))
 }
 
-fn no_reviewer_yet_reason(person: &str) -> String {
-    message!(
-        messages,
-        "task-review-no-other-reviewer",
-        person = Value::Text(person.to_owned())
-    )
-    .english()
+fn no_reviewer_yet_reason() -> String {
+    message!(messages, "task-review-unassigned").english()
 }
 
 fn invalid_reviewer() -> TaskError {
