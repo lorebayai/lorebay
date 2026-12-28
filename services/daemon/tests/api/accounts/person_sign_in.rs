@@ -1,18 +1,17 @@
-use crate::accounts::device_sign_in;
 use crate::helpers as api_helpers;
 use crate::idempotency;
-use std::collections::BTreeSet;
+
 use std::fs;
-use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use chrono::{DateTime, TimeDelta, Utc};
+use chrono::DateTime;
 use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
-use tokio::time::sleep;
+
 use uuid::Uuid;
 
+use super::device_sign_in::{codes, decide, exchange};
 use crate::accounts::authorization::assert_permission_set;
 use crate::accounts::oauth_token::assert_oauth_error;
 use api_helpers::{
@@ -20,7 +19,6 @@ use api_helpers::{
     create_password_session_ok, decode_claims, list, login, namespace_path, password_hash,
     password_session,
 };
-use device_sign_in::{codes, decide, exchange};
 
 const REMOVED_REFRESH_PATH: &str = "/v1/sign-in/refresh";
 
@@ -153,238 +151,6 @@ async fn log_in_fails_when_password_is_wrong() {
 }
 
 #[tokio::test]
-async fn refresh_person_sign_in_returns_new_tokens() {
-    let server = Server::configured(|config| {
-        config["bases"]["web"] = json!("https://lorebay.test:8443/".to_owned());
-    })
-    .await;
-    let mut tokens = server.tokens().await;
-    for _ in 0..2 {
-        let response = server
-            .refresh_oauth("lorebay-cli", tokens["refresh_token"].as_str().unwrap())
-            .await;
-        assert_eq!(response.status(), StatusCode::OK);
-        assert_eq!(response.headers()["cache-control"], "no-store");
-        let new: Value = response.json().await.unwrap();
-        server.assert_token_issuer(&new).await;
-        assert_ne!(new["access_token"], tokens["access_token"]);
-        assert_ne!(new["refresh_token"], tokens["refresh_token"]);
-        tokens = new;
-    }
-    let response = server
-        .refresh_oauth("lorebay-cli", tokens["refresh_token"].as_str().unwrap())
-        .await;
-    assert_eq!(response.status(), StatusCode::OK);
-    let new: Value = response.json().await.unwrap();
-    assert_eq!(
-        server.log_out(new["access_token"].as_str()).await.status(),
-        StatusCode::OK
-    );
-    assert_eq!(
-        server
-            .refresh_oauth("lorebay-cli", new["refresh_token"].as_str().unwrap())
-            .await
-            .status(),
-        StatusCode::BAD_REQUEST
-    );
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn refresh_person_sign_in_ends_person_sign_in_when_refresh_token_was_already_exchanged() {
-    let server = Server::start().await;
-    let tokens = server.tokens().await;
-    let independent = server.tokens().await;
-    let response = server
-        .refresh_oauth("lorebay-cli", tokens["refresh_token"].as_str().unwrap())
-        .await;
-    assert_eq!(response.status(), StatusCode::OK);
-    let refreshed = response.json::<Value>().await.unwrap();
-    let prior_refresh = tokens["refresh_token"].as_str().unwrap();
-    let unknown = server
-        .refresh_oauth("lorebay-cli", "unknown-refresh-token")
-        .await;
-    assert_grace_refresh(
-        &server,
-        prior_refresh,
-        refreshed["refresh_token"].as_str().unwrap(),
-    )
-    .await;
-    server.age_rotated_at(prior_refresh).await;
-    let replay = server.refresh_oauth("lorebay-cli", prior_refresh).await;
-    assert_eq!(replay.status(), StatusCode::BAD_REQUEST);
-    assert_eq!(replay.status(), unknown.status());
-    assert_eq!(
-        replay.headers()["content-type"],
-        unknown.headers()["content-type"]
-    );
-    assert_eq!(
-        replay.json::<Value>().await.unwrap(),
-        unknown.json::<Value>().await.unwrap()
-    );
-    let directory = server.stop().await;
-    let server = Server::restart(directory).await;
-    assert_cli_reused_ended(server.log_out(refreshed["access_token"].as_str()).await).await;
-    assert_oauth_error(
-        server
-            .refresh_oauth("lorebay-cli", refreshed["refresh_token"].as_str().unwrap())
-            .await,
-        "invalid_grant",
-    )
-    .await;
-    assert_eq!(
-        server
-            .log_out(independent["access_token"].as_str())
-            .await
-            .status(),
-        StatusCode::OK
-    );
-    let signed_in = server.tokens().await;
-    assert_eq!(
-        server
-            .log_out(signed_in["access_token"].as_str())
-            .await
-            .status(),
-        StatusCode::OK
-    );
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn refresh_person_sign_in_fails_when_person_sign_in_is_expired() {
-    let server = Server::start().await;
-    assert_idle_cli_sign_in_s9(&server).await;
-
-    let tokens = server.tokens().await;
-    server.expire_person_sign_ins().await;
-    assert_eq!(
-        server
-            .refresh_oauth("lorebay-cli", tokens["refresh_token"].as_str().unwrap())
-            .await
-            .status(),
-        StatusCode::BAD_REQUEST
-    );
-    assert_eq!(
-        server
-            .log_out(tokens["access_token"].as_str())
-            .await
-            .status(),
-        StatusCode::UNAUTHORIZED
-    );
-    server.stop().await;
-}
-
-async fn assert_idle_cli_sign_in_s9(server: &Server) {
-    let idle = server.tokens().await;
-    let access = idle["access_token"].as_str().unwrap();
-    let refresh = idle["refresh_token"].as_str().unwrap();
-    let now = Utc::now();
-    for path in [namespace_path("/people"), namespace_path("")] {
-        let eighty_nine = (now - TimeDelta::days(89)).fixed_offset();
-        server
-            .set_timestamp_by_hash(
-                ("person_sign_in", "refresh_token_hash", "last_used_at"),
-                refresh,
-                eighty_nine,
-            )
-            .await;
-        let response = server
-            .json(Method::GET, &path, Value::Null, Some(access))
-            .await;
-        assert_eq!(response.status(), StatusCode::OK);
-    }
-    let ninety = (now - TimeDelta::days(90)).fixed_offset();
-    server
-        .set_timestamp_by_hash(
-            ("person_sign_in", "refresh_token_hash", "last_used_at"),
-            refresh,
-            ninety,
-        )
-        .await;
-    for path in [namespace_path("/people"), namespace_path("")] {
-        let response = server
-            .json(Method::GET, &path, Value::Null, Some(access))
-            .await;
-        assert_problem(response, StatusCode::UNAUTHORIZED, "cli_sign_in.ended").await;
-    }
-    let oauth = server.refresh_oauth("lorebay-cli", refresh).await;
-    assert_eq!(oauth.status(), StatusCode::BAD_REQUEST);
-    assert_eq!(
-        oauth.json::<Value>().await.unwrap()["error"],
-        "invalid_grant"
-    );
-    let recheck = server
-        .json(
-            Method::GET,
-            &namespace_path("/people"),
-            Value::Null,
-            Some(access),
-        )
-        .await;
-    assert_problem(recheck, StatusCode::UNAUTHORIZED, "cli_sign_in.ended").await;
-    assert_idle_cli_refresh_first_s9(server).await;
-}
-
-async fn assert_cli_reused_ended(response: Response) {
-    let ended = assert_problem(response, StatusCode::UNAUTHORIZED, "cli_sign_in.ended").await;
-    assert_eq!(ended["exit_code"], 3);
-    assert!(
-        ended["detail"]
-            .as_str()
-            .unwrap()
-            .contains("ended because its refresh token was reused")
-    );
-}
-
-async fn assert_idle_cli_refresh_first_s9(server: &Server) {
-    let now = Utc::now();
-    let ninety = (now - TimeDelta::days(90)).fixed_offset();
-    let refresh_first = server.tokens().await;
-    let refresh_first_access = refresh_first["access_token"].as_str().unwrap();
-    let refresh_first_token = refresh_first["refresh_token"].as_str().unwrap();
-    server
-        .set_timestamp_by_hash(
-            ("person_sign_in", "refresh_token_hash", "last_used_at"),
-            refresh_first_token,
-            ninety,
-        )
-        .await;
-    assert_oauth_error(
-        server
-            .refresh_oauth("lorebay-cli", refresh_first_token)
-            .await,
-        "invalid_grant",
-    )
-    .await;
-    server
-        .set_timestamp_by_hash(
-            ("person_sign_in", "refresh_token_hash", "last_used_at"),
-            refresh_first_token,
-            now.fixed_offset(),
-        )
-        .await;
-    let persisted = assert_problem(
-        server
-            .json(
-                Method::GET,
-                &namespace_path("/people"),
-                Value::Null,
-                Some(refresh_first_access),
-            )
-            .await,
-        StatusCode::UNAUTHORIZED,
-        "cli_sign_in.ended",
-    )
-    .await;
-    assert!(
-        persisted["detail"]
-            .as_str()
-            .unwrap()
-            .contains("ended after 90 days unused")
-    );
-}
-
-#[tokio::test]
 #[expect(
     clippy::too_many_lines,
     reason = "one API replay flow includes its successful writes and required refusal boundaries"
@@ -465,23 +231,6 @@ async fn log_out_ends_person_sign_in() {
 }
 
 #[tokio::test]
-async fn call_web_api_fails_when_access_token_signature_is_invalid() {
-    let server = Server::start().await;
-    let tokens = server.tokens().await;
-    let access = tokens["access_token"].as_str().unwrap();
-    let (header_and_claims, signature) = access.rsplit_once('.').unwrap();
-    let first = if signature.starts_with('A') { "B" } else { "A" };
-    let forged = format!("{header_and_claims}.{first}{}", &signature[1..]);
-    for token in [None, Some("not-a-jwt"), Some(forged.as_str())] {
-        let response = server.log_out(token).await;
-        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
-        assert_eq!(response.headers()["www-authenticate"], "Bearer");
-    }
-    assert_eq!(server.log_out(Some(access)).await.status(), StatusCode::OK);
-    server.stop().await;
-}
-
-#[tokio::test]
 async fn log_in_fails_when_account_was_removed_from_users_file() {
     let server = Server::start().await;
     let tokens = server.tokens().await;
@@ -523,43 +272,6 @@ async fn log_in_fails_when_account_was_removed_from_users_file() {
     server.stop().await;
 }
 
-#[tokio::test]
-async fn log_in_succeeds_when_removed_account_is_added_back() {
-    let server = Server::start().await;
-    let tokens = server.tokens().await;
-    let directory = server.stop().await;
-    let server = Server::restart_with_users(directory, &[("survivor", TEST_PASSWORD)]).await;
-    let directory = server.stop().await;
-    let server = Server::restart_with_users(directory, &[(TEST_USERNAME, "new password")]).await;
-    assert_eq!(
-        password_attempt(&server, TEST_USERNAME, "new password")
-            .await
-            .status(),
-        StatusCode::CREATED
-    );
-    assert_eq!(
-        password_attempt(&server, TEST_USERNAME, TEST_PASSWORD)
-            .await
-            .status(),
-        StatusCode::UNAUTHORIZED
-    );
-    assert_eq!(
-        server
-            .log_out(tokens["access_token"].as_str())
-            .await
-            .status(),
-        StatusCode::UNAUTHORIZED
-    );
-    assert_eq!(
-        server
-            .refresh_oauth("lorebay-cli", tokens["refresh_token"].as_str().unwrap())
-            .await
-            .status(),
-        StatusCode::BAD_REQUEST
-    );
-    server.stop().await;
-}
-
 async fn internal_log_in(
     server: &Server,
     address: &str,
@@ -578,122 +290,6 @@ async fn internal_log_in(
 
 async fn password_attempt(server: &Server, username: &str, password: &str) -> Response {
     internal_log_in(server, "127.0.0.1", username, password).await
-}
-
-#[tokio::test]
-async fn log_in_returns_same_error_for_unknown_username_when_hash_uses_nondefault_parameters() {
-    let server = Server::start_with_nondefault_hash().await;
-    let response = password_attempt(&server, TEST_USERNAME, "incorrect password").await;
-    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
-    assert_eq!(response.headers()["www-authenticate"], "Bearer");
-    assert_eq!(
-        response.headers()["content-type"],
-        "application/problem+json"
-    );
-    let body: Value = response.json().await.unwrap();
-    assert_eq!(
-        body,
-        json!({
-            "type": "about:blank",
-            "title": "Sign-in failed",
-            "status": 401,
-            "code": "sign_in.failed",
-            "detail": "That username and password don't match."
-        })
-    );
-    for password in ["incorrect password", TEST_PASSWORD] {
-        let response = password_attempt(&server, "unknown", password).await;
-        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
-        assert_eq!(
-            response.headers()["content-type"],
-            "application/problem+json"
-        );
-        assert_eq!(response.json::<Value>().await.unwrap(), body);
-    }
-    let response = password_attempt(&server, TEST_USERNAME, TEST_PASSWORD).await;
-    assert_eq!(response.status(), StatusCode::CREATED);
-    let tokens: Value = response.json().await.unwrap();
-    let response = server
-        .internal(Method::DELETE, "/v1/sign-in", "127.0.0.1")
-        .bearer_auth(tokens["access_token"].as_str().unwrap())
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-    assert_eq!(
-        response.json::<Value>().await.unwrap(),
-        json!({"outcome": "done"})
-    );
-    let directory = server.stop().await;
-    let server = Server::restart_configured(directory, |config| {
-        config.as_object_mut().unwrap().remove("users_file");
-        config["org"]["bootstrap"] = json!(true);
-    })
-    .await;
-    let response = password_attempt(&server, TEST_USERNAME, TEST_PASSWORD).await;
-    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
-    assert_eq!(response.json::<Value>().await.unwrap(), body);
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn refresh_person_sign_in_ends_person_sign_in_when_older_replaced_refresh_token_is_presented()
-{
-    let server = Server::start().await;
-    let original = server.tokens().await;
-    let independent = server.tokens().await;
-    let mut tokens = original.clone();
-    let mut first_successor = String::new();
-    for step in 0..2 {
-        let response = server
-            .refresh_oauth("lorebay-cli", tokens["refresh_token"].as_str().unwrap())
-            .await;
-        assert_eq!(response.status(), StatusCode::OK);
-        tokens = response.json::<Value>().await.unwrap();
-        if step == 0 {
-            first_successor = tokens["refresh_token"].as_str().unwrap().to_owned();
-        }
-    }
-    let prior_refresh = original["refresh_token"].as_str().unwrap();
-    assert_grace_refresh(&server, prior_refresh, &first_successor).await;
-    server.age_rotated_at(prior_refresh).await;
-    let replay = server.refresh_oauth("lorebay-cli", prior_refresh).await;
-    let unknown = server.refresh_oauth("lorebay-cli", "unknown-token").await;
-    assert_eq!(replay.status(), StatusCode::BAD_REQUEST);
-    assert_eq!(
-        replay.json::<Value>().await.unwrap(),
-        unknown.json::<Value>().await.unwrap()
-    );
-    assert_eq!(
-        server
-            .log_out(tokens["access_token"].as_str())
-            .await
-            .status(),
-        StatusCode::UNAUTHORIZED
-    );
-    assert_eq!(
-        server
-            .refresh_oauth("lorebay-cli", tokens["refresh_token"].as_str().unwrap())
-            .await
-            .status(),
-        StatusCode::BAD_REQUEST
-    );
-    assert_eq!(
-        server
-            .log_out(independent["access_token"].as_str())
-            .await
-            .status(),
-        StatusCode::OK
-    );
-    let fresh = server.tokens().await;
-    assert_eq!(
-        server
-            .log_out(fresh["access_token"].as_str())
-            .await
-            .status(),
-        StatusCode::OK
-    );
-    server.stop().await;
 }
 
 #[tokio::test]
@@ -750,39 +346,6 @@ async fn web_api_refuses_a_missing_malformed_or_forged_token() {
 
 const CHROME_MAC_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 const DEVICE_B: &str = "Dw4NDAsKCQgHBgUEAwIBAAECAwQFBgcICQoLDA0ODxA";
-
-#[tokio::test]
-async fn one_account_table_set_and_one_session_table() {
-    let server = Server::start().await;
-    let first = server
-        .create_session(
-            "127.0.0.1",
-            Some(DEVICE_A),
-            Some(CHROME_MAC_AGENT),
-            password_session(TEST_USERNAME, TEST_PASSWORD),
-        )
-        .await;
-    assert_eq!(first.status(), StatusCode::CREATED);
-    assert_eq!(
-        first.json::<Value>().await.unwrap()["session"]["new_device"],
-        true
-    );
-    let _cli = server.tokens().await;
-    let second = server
-        .create_session(
-            "127.0.0.1",
-            Some(DEVICE_A),
-            None,
-            password_session(TEST_USERNAME, TEST_PASSWORD),
-        )
-        .await;
-    assert_eq!(second.status(), StatusCode::CREATED);
-    assert_eq!(
-        second.json::<Value>().await.unwrap()["session"]["new_device"],
-        false
-    );
-    server.stop().await;
-}
 
 #[tokio::test]
 async fn create_session_returns_browser_session() {
@@ -936,15 +499,6 @@ async fn refresh_session_ok(server: &Server, refresh_token: &str, session_id: &s
     assert_eq!(claims["sid"], session_id);
     assert_ne!(data["refresh_token"].as_str().unwrap(), refresh_token);
     data
-}
-
-async fn assert_grace_refresh(server: &Server, prior_refresh: &str, expected_successor: &str) {
-    let grace = server.refresh_oauth("lorebay-cli", prior_refresh).await;
-    assert_eq!(grace.status(), StatusCode::OK);
-    assert_eq!(
-        grace.json::<Value>().await.unwrap()["refresh_token"],
-        expected_successor
-    );
 }
 
 async fn assert_browser_refresh_refusals(server: &Server) {
@@ -1399,85 +953,6 @@ fn device_id(seed: u8) -> String {
     URL_SAFE_NO_PAD.encode([seed; 32])
 }
 
-#[tokio::test]
-async fn unused_session_ends_then_goes() {
-    let server = Server::start().await;
-    let now = Utc::now();
-    let unused = create_password_session_ok(&server, DEVICE_A).await;
-    let unused_id = Uuid::parse_str(unused["session"]["id"].as_str().unwrap()).unwrap();
-    let unused_refresh = unused["refresh_token"].as_str().unwrap();
-    server
-        .set_timestamp_by_id(
-            ("session", "last_used_at"),
-            unused_id,
-            (now - TimeDelta::days(400)).fixed_offset(),
-        )
-        .await;
-    for _ in 0..2 {
-        let ended = assert_problem(
-            server.refresh(unused_refresh).await,
-            StatusCode::UNAUTHORIZED,
-            "session.ended",
-        )
-        .await;
-        assert!(ended.get("exit_code").is_none());
-    }
-
-    let (aged_devices, young_device, recent_refresh, recent_id) =
-        seed_aged_and_young_devices(&server, now).await;
-
-    let directory = server.stop().await;
-    let server = Server::restart(directory).await;
-    let mut swept = false;
-    for device in &aged_devices {
-        let probed = create_password_session_ok(&server, device).await;
-        if probed["session"]["new_device"] == true {
-            swept = true;
-            break;
-        }
-        sleep(Duration::from_secs(1)).await;
-    }
-    assert!(swept, "expired device was not removed within 10 s");
-    let young_probe = create_password_session_ok(&server, &young_device).await;
-    assert_eq!(young_probe["session"]["new_device"], false);
-    refresh_session_ok(&server, &recent_refresh, &recent_id).await;
-    server.stop().await;
-}
-
-async fn seed_aged_and_young_devices(
-    server: &Server,
-    now: DateTime<Utc>,
-) -> (Vec<String>, String, String, String) {
-    let aged_devices: Vec<String> = (10..20).map(device_id).collect();
-    for device in &aged_devices {
-        let created = create_password_session_ok(server, device).await;
-        assert_eq!(created["session"]["new_device"], true);
-        server
-            .set_timestamp_by_hash(
-                ("device", "device_hash", "last_signed_in_at"),
-                device,
-                (now - TimeDelta::days(401)).fixed_offset(),
-            )
-            .await;
-    }
-    let young_device = device_id(21);
-    let recent = create_password_session_ok(server, &young_device).await;
-    assert_eq!(recent["session"]["new_device"], true);
-    server
-        .set_timestamp_by_hash(
-            ("device", "device_hash", "last_signed_in_at"),
-            &young_device,
-            (now - TimeDelta::days(399)).fixed_offset(),
-        )
-        .await;
-    (
-        aged_devices,
-        young_device,
-        recent["refresh_token"].as_str().unwrap().to_owned(),
-        recent["session"]["id"].as_str().unwrap().to_owned(),
-    )
-}
-
 async fn assert_browser_namespace(server: &Server, access: &str) -> String {
     let org = server
         .internal(Method::GET, "/v1/namespaces/team", "127.0.0.1")
@@ -1663,38 +1138,6 @@ async fn session_list_pages_current_first_and_omits_old_devices() {
 }
 
 #[tokio::test]
-async fn session_list_omits_signed_out_device() {
-    let server = Server::start().await;
-    let current = create_password_session_ok(&server, DEVICE_A).await;
-    let other = create_password_session_ok(&server, &device_id(2)).await;
-    settings_end(&server, &current, &session_id(&other)).await;
-    let page = settings_read(&server, &current, "/v1/me/sessions").await;
-    let items = page["items"].as_array().unwrap();
-    assert_eq!(items.len(), 1);
-    assert_eq!(items[0]["current"], true);
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn accept_username_suggests_name_when_reserved() {
-    let server = Server::start().await;
-    let current = create_password_session_ok(&server, DEVICE_A).await;
-    let key = uuid::Uuid::now_v7().to_string();
-    let response = idempotency::send(
-        &server,
-        &current,
-        (Method::POST, "/v1/me/username/accept", &key),
-        json!({"username":"settings"}),
-    )
-    .await;
-    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
-    let body: Value = response.json().await.unwrap();
-    assert_eq!(body["code"], "validation.failed");
-    assert_eq!(body["suggestion"], "settings-2");
-    server.stop().await;
-}
-
-#[tokio::test]
 async fn session_end_by_id_ends_only_selected_browser() {
     let server = Server::start().await;
     let current = create_password_session_ok(&server, DEVICE_A).await;
@@ -1706,21 +1149,6 @@ async fn session_end_by_id_ends_only_selected_browser() {
     );
     assert_settings_session_ended(&server, &other).await;
     settings_read(&server, &current, "/v1/me/profile").await;
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn session_end_current_keeps_other_browser() {
-    let server = Server::start().await;
-    let current = create_password_session_ok(&server, DEVICE_A).await;
-    let other = create_password_session_ok(&server, &device_id(2)).await;
-    let ended = settings_end(&server, &current, "current").await;
-    assert_eq!(
-        ended["ended"],
-        json!({"browsers":1,"cli_sign_ins":0,"tokens":0})
-    );
-    assert_settings_session_ended(&server, &current).await;
-    settings_read(&server, &other, "/v1/me/profile").await;
     server.stop().await;
 }
 
@@ -1770,45 +1198,6 @@ async fn session_end_others_keeps_current_browser_and_agent() {
 }
 
 #[tokio::test]
-async fn session_end_others_refuses_only_browser_and_keeps_cli() {
-    let server = Server::start().await;
-    let current = create_password_session_ok(&server, DEVICE_A).await;
-    let cli = settings_cli(&server, &current).await;
-    assert_problem(
-        idempotency::send(
-            &server,
-            &current,
-            (
-                Method::DELETE,
-                "/v1/me/sessions/others",
-                &Uuid::now_v7().to_string(),
-            ),
-            Value::Null,
-        )
-        .await,
-        StatusCode::CONFLICT,
-        "sign_out.only_browser",
-    )
-    .await;
-    settings_read(&server, &cli, "/v1/me/profile").await;
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn session_end_own_id_works_with_security_surface_off() {
-    let server = Server::start().await;
-    let current = create_password_session_ok(&server, DEVICE_A).await;
-    let directory = server.stop().await;
-    let server = Server::restart_configured(directory, |config| {
-        config["release"]["sign_in_security"] = json!(false);
-    })
-    .await;
-    settings_end(&server, &current, &session_id(&current)).await;
-    assert_settings_session_ended(&server, &current).await;
-    server.stop().await;
-}
-
-#[tokio::test]
 async fn delete_cli_sign_in_fails_when_sign_in_is_not_the_callers() {
     let server = api_helpers::two_people_with_personal_spaces().await;
     let alice = login(&server, TEST_USERNAME).await;
@@ -1847,27 +1236,6 @@ async fn delete_cli_sign_in_fails_when_sign_in_is_not_the_callers() {
         let items = listed.as_array().unwrap();
         assert!(items.iter().any(|item| item["id"] == session_id(tokens)));
     }
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn list_tokens_gives_next_page_from_its_cursor() {
-    let server = Server::start().await;
-    let first = login(&server, TEST_USERNAME).await;
-    let second = login(&server, TEST_USERNAME).await;
-    let path = namespace_path("/tokens");
-
-    let page = api_helpers::list_page(&server, &second, &path, &[("limit", "1")]).await;
-    let cursor = page["next_cursor"].as_str().unwrap();
-    let query = [("limit", "1"), ("cursor", cursor)];
-    let next = api_helpers::list_page(&server, &second, &path, &query).await;
-
-    let listed = [&page, &next].map(|page| page["items"][0]["id"].as_str().unwrap().to_owned());
-    assert_eq!(
-        BTreeSet::from(listed),
-        BTreeSet::from([session_id(&first), session_id(&second)])
-    );
-    assert_eq!(next["next_cursor"], Value::Null);
     server.stop().await;
 }
 

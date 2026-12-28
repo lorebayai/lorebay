@@ -16,7 +16,7 @@ use self::identity_fixture::{FakeIssuer, IssuerGuard, TestSigningKey};
 use self::process::{Process, TIMEOUT};
 
 pub use cases::foreign_person;
-pub use credentials::caller_token;
+use credentials::caller_token;
 
 mod cases;
 mod credentials;
@@ -30,7 +30,7 @@ pub async fn start(config: TestConfig) -> Result<RunningServer> {
     Ok(start_with_provider(config).await?.0)
 }
 
-pub async fn start_with_provider(config: TestConfig) -> Result<(RunningServer, String)> {
+async fn start_with_provider(config: TestConfig) -> Result<(RunningServer, String)> {
     let host = open_host(&config, "0s").await?;
     let provider_url = host.issuer.url.clone();
     Ok((server_handle(config, host), provider_url))
@@ -49,30 +49,6 @@ pub async fn start_with_fresh_sign_in(
     let sign = move |ids, auth_time| signed_browser(&key, &issuer, "alice", ids, auth_time);
     let database_url = host.process.database_url();
     Ok((server_handle(config, host), sign, database_url))
-}
-
-pub async fn start_with_sign_up(
-    config: TestConfig,
-    mode: Option<&str>,
-) -> Result<(RunningServer, PersonHandle, PersonHandle, String)> {
-    let mut host = open_host(&config, "0s").await?;
-    let owner = host.make_person("alice", Some("owner")).await?;
-    let existing = if mode == Some("closed") {
-        Some(host.make_person("bob", None).await?)
-    } else {
-        None
-    };
-    host.process.restart_with_sign_up(mode).await?;
-    let existing = if let Some(person) = existing {
-        person
-    } else {
-        let person = host.make_person("bob", Some("contributor")).await?;
-        host.process.restart_with_sign_up(mode).await?;
-        person
-    };
-    host.client = Client::builder().no_proxy().timeout(TIMEOUT).build()?;
-    let provider_url = host.issuer.url.clone();
-    Ok((server_handle(config, host), owner, existing, provider_url))
 }
 
 async fn open_host(config: &TestConfig, fresh_sign_in_for: &str) -> Result<ReferenceHost> {

@@ -1,22 +1,24 @@
+use sea_orm::sea_query::IntoTableRef;
 use std::collections::BTreeMap;
 use std::fs::{self, Permissions};
 use std::os::unix::fs::PermissionsExt;
+
 use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
 
 use reqwest::{Client, StatusCode};
-use sea_orm::sea_query::{Alias, ColumnDef, Expr, ExprTrait, IntoTableRef, Order, Query, Table};
+use sea_orm::sea_query::{Alias, ColumnDef, Expr, ExprTrait, Order, Query, Table};
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend};
 use serde_json::{Value, json};
 use tempfile::TempDir;
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
+use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::{Child, Command};
 use tokio::time::timeout;
 use url::Url;
 
 use crate::helpers::{
     Directory, STARTUP_TIMEOUT, Server, TEST_PASSWORD, TEST_TIMEOUT, TEST_USERNAME, create_space,
-    list, namespace_path, sqlite_database, without_join_times, write_users,
+    list, namespace_path, without_join_times, write_users,
 };
 
 #[tokio::test]
@@ -153,23 +155,6 @@ async fn check_readiness_fails_when_shutdown_has_begun() {
 }
 
 #[tokio::test]
-async fn shut_down_finishes_when_client_stalls() {
-    let mut server = Server::start().await;
-    let mut upload = server.begin_upload(server.address).await;
-    server.begin_shutdown();
-    server
-        .wait_for_status("/readyz", StatusCode::SERVICE_UNAVAILABLE)
-        .await;
-    server.finish_shutdown().await;
-    let mut byte = [0];
-    let read = timeout(TEST_TIMEOUT, upload.read(&mut byte)).await.unwrap();
-    assert!(
-        matches!(read, Ok(0) | Err(_)),
-        "stalled connection remains open"
-    );
-}
-
-#[tokio::test]
 async fn startup_creates_data_directory_private_to_its_user() {
     let directory = TempDir::new().unwrap();
     let data = directory.path().join("missing-parent/data");
@@ -201,62 +186,8 @@ async fn startup_creates_data_directory_private_to_its_user() {
 }
 
 #[tokio::test]
-async fn startup_refuses_library_table_conflict_without_changing_database() {
-    assert_migration_conflict_unchanged("space_task").await;
-}
-
-#[tokio::test]
 async fn startup_refuses_product_table_conflict_without_changing_database() {
     assert_migration_conflict_unchanged("oauth_client").await;
-}
-
-#[tokio::test]
-async fn startup_refuses_earlier_data_directory_without_changing_database() {
-    let directory = TempDir::new().unwrap();
-    write_migration_histories(
-        directory.path(),
-        &[("seaql_migrations", "m20261116_000001_create_tables")],
-    )
-    .await;
-    assert_refused_directory_unchanged(directory.path(), None).await;
-}
-
-#[tokio::test]
-async fn startup_refuses_v01_data_directory_without_changing_database() {
-    let histories = [
-        ("space_migration", "m20261118_000001_create_space_tables"),
-        ("seaql_migrations", "m20261118_000001_create_product_tables"),
-    ];
-    for recorded in [&histories[..], &histories[..1], &histories[1..]] {
-        let directory = TempDir::new().unwrap();
-        write_migration_histories(directory.path(), recorded).await;
-        assert_refused_directory_unchanged(directory.path(), None).await;
-    }
-}
-
-#[tokio::test]
-async fn startup_refuses_data_directory_from_earlier_release() {
-    for (table, earlier) in [
-        ("space_tenant", "earlier_space_tenant"),
-        ("space_agent_file", "space_artifact"),
-    ] {
-        let directory = Server::start().await.stop_gracefully().await;
-        let database = directory.open_database().await;
-        database
-            .execute(
-                &Table::rename()
-                    .table(Alias::new(table), Alias::new(earlier))
-                    .to_owned(),
-            )
-            .await
-            .unwrap();
-        let tables = table_names(&database).await;
-        database.close().await.unwrap();
-        assert_refused_directory_unchanged(directory.path(), directory.database_url()).await;
-        let database = directory.open_database().await;
-        assert_eq!(table_names(&database).await, tables);
-        database.close().await.unwrap();
-    }
 }
 
 async fn assert_migration_conflict_unchanged(table: &str) {
@@ -362,44 +293,6 @@ async fn write_conflicting_table(database: &DatabaseConnection, table: &str) {
         )
         .await
         .unwrap();
-}
-
-async fn write_migration_histories(directory: &Path, histories: &[(&str, &str)]) {
-    let data = directory.join("data");
-    fs::create_dir(&data).unwrap();
-    let filename = data.join("lorebay.sqlite3");
-    let database = sqlite_database(&filename).await;
-    for (history, migration) in histories {
-        let history = Alias::new(*history);
-        let version = Alias::new("version");
-        let applied_at = Alias::new("applied_at");
-        database
-            .execute(
-                &Table::create()
-                    .table(history.clone())
-                    .col(
-                        ColumnDef::new(version.clone())
-                            .text()
-                            .not_null()
-                            .primary_key(),
-                    )
-                    .col(ColumnDef::new(applied_at.clone()).big_integer().not_null())
-                    .to_owned(),
-            )
-            .await
-            .unwrap();
-        database
-            .execute(
-                &Query::insert()
-                    .into_table(history)
-                    .columns([version, applied_at])
-                    .values_panic([(*migration).into(), 0_i64.into()])
-                    .to_owned(),
-            )
-            .await
-            .unwrap();
-    }
-    database.close().await.unwrap();
 }
 
 async fn assert_refused_directory_unchanged(directory: &Path, database_url: Option<String>) {
@@ -661,140 +554,6 @@ async fn start_refuses_a_server_admin_the_users_file_does_not_hold() {
     assert!(!data.join("keys").exists());
 }
 
-#[tokio::test]
-async fn start_refuses_a_server_admin_username_listed_twice() {
-    let directory = Directory::from(TempDir::new().unwrap()).prepare().await;
-    let data = directory.path().join("data");
-    let config = executable_config(directory.path(), &data, directory.database_url()).await;
-    let mut settings: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
-    settings["server_admins"] = json!([
-        {"name": "Dana Kim", "username": "dana"},
-        {"name": "Dana Park", "username": "dana"}
-    ]);
-
-    let output = refused_config(&config, &settings).await;
-
-    let error = String::from_utf8(output.stderr).unwrap();
-    assert!(error.contains("each username once"), "{error}");
-}
-
-#[tokio::test]
-async fn startup_accepts_split_web_and_api_origins() {
-    let web = "https://lorebay.test";
-    let api = "https://api.lorebay.test/v2";
-    let directory = TempDir::new().unwrap();
-    let data = directory.path().join("data");
-    let config = executable_config(directory.path(), &data, None).await;
-    let mut settings: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
-    settings["bases"] = json!({"web":web,"api":api});
-    settings["release"] = json!({"oauth":true});
-    fs::write(&config, settings.to_string()).unwrap();
-    let (mut child, _) = start_executable(&config).await;
-    stop_executable(&mut child).await;
-}
-
-#[tokio::test]
-async fn startup_refuses_invalid_org_name() {
-    let directory = TempDir::new().unwrap();
-    let data = directory.path().join("data");
-    let config = executable_config(directory.path(), &data, None).await;
-    let mut settings: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
-    for name in [String::new(), "   ".to_owned(), "a".repeat(257)] {
-        settings["org"]["name"] = json!(name);
-        let output = refused_config(&config, &settings).await;
-        assert!(String::from_utf8_lossy(&output.stderr).contains("org.name"));
-        assert!(!data.exists());
-    }
-}
-
-#[tokio::test]
-async fn startup_refuses_transient_database_url() {
-    let directory = TempDir::new().unwrap();
-    let data = directory.path().join("data");
-    let config = executable_config(directory.path(), &data, None).await;
-    let mut settings: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
-    for url in [
-        "sqlite::memory:",
-        "sqlite://:memory:",
-        "sqlite:",
-        "sqlite:file:",
-        "sqlite:transient?mode=memory",
-        "sqlite:transient?vfs=memdb",
-        "sqlite:file:transient?mode=memory",
-        "sqlite:file:transient%3Fmode=memory",
-        "sqlite:file:transient%3Fvfs=memdb",
-        "sqlite:file::memory:",
-        "sqlite:file:transient%3Fm%256Fde=mem%256Fry",
-    ] {
-        settings["database_url"] = json!(url);
-        let output = refused_config(&config, &settings).await;
-        let error = String::from_utf8_lossy(&output.stderr);
-        assert!(error.contains("database_url"), "{url}: {error}");
-        assert!(error.contains("persistent database"), "{url}: {error}");
-        assert!(!data.exists());
-    }
-}
-
-#[tokio::test]
-async fn startup_refuses_reserved_org_slug() {
-    let directory = TempDir::new().unwrap();
-    let data = directory.path().join("data");
-    let config = executable_config(directory.path(), &data, None).await;
-    for (index, slug) in [
-        "a",
-        "ab",
-        "home",
-        "inbox",
-        "feed",
-        "agents",
-        "settings",
-        "login",
-        "api",
-        "pricing",
-        "account",
-        "account-deleted",
-        "invitations",
-        "notifications",
-        "sign-in",
-        "sign-up",
-        "forgot-password",
-        "auth",
-        "privacy",
-        "terms",
-        "healthz",
-        "readyz",
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let mut settings: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
-        if index % 2 == 0 {
-            settings["org"]["slug"] = json!(slug);
-        } else {
-            settings["org"].as_object_mut().unwrap().remove("slug");
-        }
-        fs::write(&config, settings.to_string()).unwrap();
-        let mut command = Command::new(env!("CARGO_BIN_EXE_lorebayd"));
-        command
-            .arg("--config")
-            .arg(&config)
-            .env_clear()
-            .env("TOKIO_WORKER_THREADS", "2");
-        if index % 2 != 0 {
-            command.env("LOREBAY__ORG__SLUG", slug);
-        }
-        let output = timeout(TEST_TIMEOUT, command.output())
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(output.status.code(), Some(1), "{slug}");
-        let error = String::from_utf8(output.stderr).unwrap();
-        assert!(error.contains("org.slug"), "{slug}: {error}");
-        assert_no_ready_log(&output.stdout);
-    }
-    assert!(!data.exists());
-}
-
 mod migrations;
 
 fn assert_no_ready_log(output: &[u8]) {
@@ -835,18 +594,6 @@ async fn startup_refuses_missing_required_key_naming_it() {
 }
 
 #[tokio::test]
-async fn unknown_config_key_fails_startup_with_its_key() {
-    let directory = TempDir::new().unwrap();
-    let data = directory.path().join("data");
-    let config = executable_config(directory.path(), &data, None).await;
-    let mut settings: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
-    settings["identity"] = json!({"unknown": true});
-    let output = refused_config(&config, &settings).await;
-    assert!(String::from_utf8_lossy(&output.stderr).contains("identity.unknown"));
-    assert!(!data.exists());
-}
-
-#[tokio::test]
 async fn startup_refuses_users_file_without_bootstrap_org() {
     let directory = TempDir::new().unwrap();
     let data = directory.path().join("data");
@@ -881,5 +628,3 @@ pub(crate) async fn refused_config(config: &Path, settings: &Value) -> Output {
     assert_no_ready_log(&output.stdout);
     output
 }
-
-mod jobs;

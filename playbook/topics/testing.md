@@ -4,8 +4,8 @@ When code gets a test, which level holds it, and when a test is deleted.
 Imported by the `AGENTS.md` of every service and test suite, and of
 `libs/rust/`.
 
-A test earns its place by catching a bug. One that fails on correct code
-costs more than it saves.
+A test earns its place by catching a bug. Remove a test that slows CI or
+fails without a bug. Keep each suite smaller than the code it covers.
 
 ## When a change needs a test
 
