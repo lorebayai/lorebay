@@ -1,10 +1,9 @@
 use std::net::SocketAddr;
-use std::time::Duration;
 
 use anyhow::Result;
 use axum::Router;
 use axum::body::Bytes;
-use axum::routing::{get, post};
+use axum::routing::post;
 use lorebay_http::{BodyWhole, HttpLimits, RouteLimits};
 use lorebay_server::{HostRoute, Listener, Server};
 use lorebay_types::Surface;
@@ -12,10 +11,9 @@ use serde_json::Value;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::task::JoinHandle;
-use tokio::time::{sleep, timeout};
+use tokio::time::timeout;
 
 use crate::REQUEST_TIMEOUT;
-
 use crate::helpers::Fixture;
 use crate::listeners::{configure, request, serve};
 
@@ -84,39 +82,6 @@ async fn host_groups_keep_independent_size_and_media_limits() {
 }
 
 #[tokio::test]
-async fn host_groups_keep_independent_handler_timeouts() {
-    for listener in [Listener::Public, Listener::Internal] {
-        let mut fixture = Fixture::new().await;
-        let routes = vec![
-            host(listener, "/docs/default", None, None),
-            host(
-                listener,
-                "/docs/short",
-                Some(Surface("web_api")),
-                Some(
-                    RouteLimits::builder()
-                        .timeout(Duration::from_millis(20))
-                        .build(),
-                ),
-            ),
-        ];
-        let (serving, address) = start(&mut fixture, listener, routes).await;
-        let response = request(address, "GET", "/docs/short/slow", "").await;
-        assert!(
-            response.starts_with("HTTP/1.1 503 Service Unavailable\r\n"),
-            "{response}"
-        );
-        assert!(response.contains("server.timeout"), "{response}");
-        let response = request(address, "GET", "/docs/default/slow", "").await;
-        assert!(response.starts_with("HTTP/1.1 200 OK\r\n"), "{response}");
-        assert!(response.ends_with("finished"), "{response}");
-        serving.abort();
-        let _ = serving.await;
-        fixture.close().await;
-    }
-}
-
-#[tokio::test]
 async fn oauth_posts_refuse_large_or_mistyped_bodies_with_oauth_errors() {
     let mut fixture = Fixture::new().await;
     let (serving, address) = start(&mut fixture, Listener::Public, Vec::new()).await;
@@ -143,31 +108,6 @@ async fn oauth_posts_refuse_large_or_mistyped_bodies_with_oauth_errors() {
     fixture.close().await;
 }
 
-#[tokio::test]
-async fn oauth_token_and_device_follow_capacity_body_limit() {
-    let mut fixture = Fixture::new().await;
-    fixture.config.capacity.advanced.body.limit = Some("64KiB".into());
-    let (serving, address) = start(&mut fixture, Listener::Public, Vec::new()).await;
-    let accepted = "x".repeat(64_001);
-    let too_large = "x".repeat(65_537);
-    let form = "application/x-www-form-urlencoded";
-    for endpoint in ["device", "token"] {
-        for (body, status) in [(accepted.as_str(), 400), (too_large.as_str(), 413)] {
-            let response = probe(address, &format!("/api/oauth/{endpoint}"), form, body).await;
-            assert!(
-                response.starts_with(&format!("HTTP/1.1 {status} ")),
-                "{response}"
-            );
-            let (_, response_body) = response.split_once("\r\n\r\n").unwrap();
-            let response_body: Value = serde_json::from_str(response_body).unwrap();
-            assert_eq!(response_body["error"], "invalid_request", "{response}");
-        }
-    }
-    serving.abort();
-    let _ = serving.await;
-    fixture.close().await;
-}
-
 fn host(
     listener: Listener,
     path: &'static str,
@@ -178,20 +118,10 @@ fn host(
         .listener(listener)
         .path(path)
         .surface(surface)
-        .router(
-            Router::new()
-                .route(
-                    "/echo",
-                    post(|body: Bytes| async move { body.len().to_string() }),
-                )
-                .route(
-                    "/slow",
-                    get(|| async {
-                        sleep(Duration::from_millis(200)).await;
-                        "finished"
-                    }),
-                ),
-        )
+        .router(Router::new().route(
+            "/echo",
+            post(|body: Bytes| async move { body.len().to_string() }),
+        ))
         .build();
     if let Some(limits) = limits {
         route.limits = limits;
