@@ -6,7 +6,7 @@ use super::person_request_input::PersonRequestError;
 use super::person_request_list::{ApprovalWords, RequestWords};
 use super::person_request_withdraw::apply_withdrawal;
 use super::person_requests::PersonRequest;
-use super::request_ask::ApprovalValue;
+use super::request_ask::{ApprovalValue, clean_control_words};
 use super::request_decide::{ReaderWrite, lock_for_reader, open_request_spaces};
 use super::space_access::SpaceAccessError;
 use super::stored::stored_time;
@@ -14,8 +14,8 @@ use crate::entity::space_person_request;
 use crate::messages;
 use crate::repository::PersonRequestRepository;
 use crate::{
-    ActorChannel, Caller, LibraryState, OperationHandle, SpaceEntry, StoredReason, Write,
-    WriteOperation,
+    ActorChannel, Caller, LibraryState, OperationHandle, SpaceEntry, StoredReason, TextSanitizer,
+    Write, WriteOperation,
 };
 
 /// A pending control Approval as approving it now would word it for its parties.
@@ -67,6 +67,10 @@ pub(super) async fn read_change(
                 None => words.values.push(line),
             }
         }
+        // Names read now never passed the cleaning the ask's words did.
+        let mut removed = TextSanitizer::new();
+        let (action, values) = (&mut words.action, &mut words.values);
+        clean_control_words(&mut removed, action, values, "the approval");
     }
     Ok(None)
 }
