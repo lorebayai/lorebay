@@ -1,5 +1,4 @@
 use std::fs;
-use std::process::Output;
 use std::sync::atomic::Ordering;
 
 use reqwest::Method;
@@ -481,16 +480,16 @@ async fn person_request_show_marks_outdated() {
     let human = server
         .run(&["request", "show", &key, "--space", &space])
         .await;
-    assert_outdated_request_display(human, &shown);
+    assert_person_request_fields(&human, &shown, r#"K-1 guides/a "quoted"\path ?#%+.md"#);
+    let text = String::from_utf8(human.stdout).unwrap();
+    let title = shown["proposals"][0]["proposed_title"].as_str().unwrap();
+    assert_outdated_request_display(&text, title);
     assert_request_opened(&server, &space, &shown).await;
     assert_current_request_approval(&server, &space, &person_request).await;
 }
 
-fn assert_outdated_request_display(human: Output, shown: &Value) {
-    assert_person_request_fields(&human, shown, r#"K-1 guides/a "quoted"\path ?#%+.md"#);
-    let text = String::from_utf8(human.stdout).unwrap();
+fn assert_outdated_request_display(text: &str, title: &str) {
     assert!(text.contains("Needs redoing · the entry changed since (written for version 1)"));
-    let title = shown["proposals"][0]["proposed_title"].as_str().unwrap();
     assert!(
         text.contains(&format!("Decisions: {title}: Decline\n")),
         "{text}"
