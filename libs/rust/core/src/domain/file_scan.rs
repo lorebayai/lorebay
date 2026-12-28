@@ -1181,7 +1181,12 @@ mod tests {
             LegacyScan::Text("“”①表~\n"),
         ),
         ("ETen-B5-H", &["<A2AF> Tj"], LegacyScan::Text("０\n")),
+        ("GBK-EUC-H", &["($100) Tj"], LegacyScan::Text("¥100\n")),
+        ("KSC-EUC-H", &["<5C313030> Tj"], LegacyScan::Text("₩100\n")),
+        ("GBK-EUC-H", &["<7E> Tj"], LegacyScan::Refused),
         ("90ms-RKSJ-H", &["<5C> Tj"], LegacyScan::Refused),
+        ("B5pc-H", &["<FD41636D65> Tj"], LegacyScan::Refused),
+        ("KSCpc-EUC-H", &["<81B0A1FE> Tj"], LegacyScan::Refused),
         ("KSCpc-EUC-H", &["<A141> Tj"], LegacyScan::Refused),
         ("CNS-EUC-H", &["<A1A1> Tj"], LegacyScan::Refused),
         (

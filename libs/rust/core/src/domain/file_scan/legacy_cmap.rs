@@ -369,7 +369,15 @@ impl<'a> CMap<'a> {
         let broken = |ch: char| {
             ch.is_control() || matches!(ch, '\u{E000}'..='\u{F8FF}' | '\u{FFFD}'..='\u{FFFF}')
         };
-        (!text.chars().any(broken)).then_some(text)
+        if text.chars().any(broken) {
+            return None;
+        }
+        // Adobe's half-width glyph here is the national currency sign, not the ASCII one.
+        Some(match self.stem {
+            b"GB-EUC" | b"GBK-EUC" => text.replace('$', "¥").into(),
+            b"KSC-EUC" | b"KSCms-UHC-HW" => text.replace('\\', "₩").into(),
+            _ => text,
+        })
     }
 
     fn code_length(self, bytes: &[u8]) -> usize {
@@ -391,7 +399,13 @@ impl<'a> CMap<'a> {
             // These read the tilde byte as an overline.
             [0x7E] => matches!(
                 self.stem,
-                b"Ext-RKSJ" | b"Add-RKSJ" | b"EUC" | b"KSC-EUC" | b"KSCms-UHC-HW"
+                b"Add-RKSJ"
+                    | b"EUC"
+                    | b"Ext-RKSJ"
+                    | b"GB-EUC"
+                    | b"GBK-EUC"
+                    | b"KSC-EUC"
+                    | b"KSCms-UHC-HW"
             ),
             // ü here, the euro sign in the charset.
             [0x80] => self.stem == b"GBpc-EUC",
@@ -403,11 +417,18 @@ impl<'a> CMap<'a> {
     fn reassigns_pair(self, code: u16) -> bool {
         let [lead, trail] = code.to_be_bytes();
         match self.stem {
+            // Apple's one-byte symbols, which the charset reads as the start of a pair.
+            b"GBpc-EUC" | b"B5pc" => matches!(lead, 0xFD | 0xFE),
+            // The charset reads these as other ideographs than Adobe's.
             b"HKscs-B5" => matches!(code, 0x8FA8 | 0x91B5 | 0x9D73),
             // An en dash and a ratio sign.
             b"KSC-EUC" | b"KSCms-UHC" | b"KSCms-UHC-HW" => matches!(code, 0xA1A9 | 0xA2B0),
-            // Apple's symbols sit under EUC's trail bytes, where the charset reads Hangul.
-            b"KSCpc-EUC" => trail < 0xA1 || matches!(code, 0xA1A9 | 0xA2B0 | 0xA2E6 | 0xA2E7),
+            // Apple's symbols are one byte, or sit where the charset reads Hangul.
+            b"KSCpc-EUC" => {
+                matches!(lead, 0x81..=0x84 | 0xFE)
+                    || trail < 0xA1
+                    || matches!(code, 0xA1A9 | 0xA2B0 | 0xA2E6 | 0xA2E7)
+            }
             // Apple and Fujitsu fill these vendor codes differently from Windows.
             b"90pv-RKSJ" => lead == 0xED || matches!(code, 0x8740..=0x8758 | 0x8791..=0x879C),
             b"83pv-RKSJ" => matches!(lead, 0xED | 0xEE),
