@@ -2001,12 +2001,7 @@ async fn proposal_version(space: &Space, goal: &Value) -> Result<Option<i64>> {
             None,
         )
         .await?;
-    Ok(request["decisions"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .find(|d| d["operation"] == "approve_goal")
-        .and_then(|d| d["bound"]["version"].as_i64()))
+    Ok(request["target"]["version"].as_i64())
 }
 
 async fn update(store: &Store, options: GoalUpdateOptions) -> Result<Outcome> {

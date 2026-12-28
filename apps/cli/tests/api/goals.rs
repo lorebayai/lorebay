@@ -2191,3 +2191,66 @@ async fn goal_update_from_the_terminal_links_its_body_and_prints_the_answer() {
     assert_success(&shown);
     assert!(String::from_utf8_lossy(&shown.stdout).contains("Update recorded"));
 }
+
+#[tokio::test]
+async fn goal_change_relay_infers_version_without_decision_controls() {
+    let server = Server::signed_in().await;
+    let space = create(&server, "Launch relay").await;
+    assert_success(&set(&server, &space, &["--check", "Ready"]).await);
+    let tokens = server.agent("Harbor").await;
+    let agent_id = find_agent_id(&server, "Harbor").await;
+    let proposer = agent_shell(
+        &server,
+        Some(&tokens),
+        (Some(&agent_id), Some(&space)),
+        "proposer",
+    )
+    .await;
+    let proposed = run_shell(
+        &server,
+        &proposer,
+        &[
+            "goal",
+            "propose",
+            "G-1",
+            "--title",
+            "Small launch",
+            "--rationale",
+            "Keep scope focused",
+            "--json",
+        ],
+    )
+    .await;
+    assert_success(&proposed);
+    let goal = body(&proposed);
+    let key = goal["waiting"][0]["request"]["key"].as_str().unwrap();
+    let tokens = server.agent("Juno").await;
+    let agent_id = find_agent_id(&server, "Juno").await;
+    let relayer = agent_shell(
+        &server,
+        Some(&tokens),
+        (Some(&agent_id), Some(&space)),
+        "relayer",
+    )
+    .await;
+    let detail = run_shell(&server, &relayer, &["request", "show", key, "--json"]).await;
+    assert_success(&detail);
+    assert_eq!(body(&detail)["decisions"], json!([]));
+    let approved = run_shell(
+        &server,
+        &relayer,
+        &[
+            "goal",
+            "approve",
+            "G-1",
+            "--quote",
+            "Approve the smaller launch",
+            "--json",
+        ],
+    )
+    .await;
+    assert_success(&approved);
+    let saved = get(&server, &format!("{}/goals/G-1", space_path(&space))).await;
+    assert_eq!(saved["terms"]["version"], 2);
+    assert_eq!(saved["title"], "Small launch");
+}
