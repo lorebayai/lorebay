@@ -279,6 +279,11 @@ pub(super) fn format_answer(
         .number
         .map(|number| format_key(KeyKind::Request, number));
     let address = request_web_address(lookups, request, key.as_deref());
+    let short_link = if is_approved_archive(request) && address.is_none() {
+        None
+    } else {
+        private_short_link(lookups, request)
+    };
     let shared = lookups.audience == RequestAudience::SharedChannel;
     let words = if shared {
         address.as_deref().map_or_else(
@@ -296,7 +301,7 @@ pub(super) fn format_answer(
             .task_id(task.map(|task| encode_task_id(task.random_id)))
             .key((!shared).then_some(key).flatten())
             .address(address)
-            .short_link(private_short_link(lookups, request))
+            .short_link(short_link)
             .words(Some(words))
             .at(ApiTime(row.created_at.with_timezone(&Utc)))
             .build(),
@@ -1172,12 +1177,11 @@ fn request_web_address(
     key: Option<&str>,
 ) -> Option<String> {
     let words = lookups.words_input;
-    let slug = request.space_id.and_then(|id| lookups.space_slugs.get(&id));
-    if request.space_id.is_none() || (slug.is_none() && is_approved_archive(request)) {
+    let Some(space_id) = request.space_id else {
         let inbox = inbox_destination(&words.host, &words.namespace_id);
         return Some(inbox_with_request(&inbox, request.id));
-    }
-    let slug = slug?;
+    };
+    let slug = lookups.space_slugs.get(&space_id)?;
     Some(match key {
         Some(key) => format!(
             "{}/requests/{}",

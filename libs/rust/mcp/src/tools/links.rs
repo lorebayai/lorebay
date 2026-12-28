@@ -4,9 +4,8 @@ use lorebay_core::{
     SpaceNamespace, decode_task_id, file_link_value, get_goal, goal_link_error, goal_link_value,
     knowledge_link_value, knowledge_version_kept, read_knowledge_entry, read_linked_file,
     read_namespace, read_person_request, read_person_request_in_namespace, read_space,
-    read_space_link, read_task, request_link_value, resolve_caller_namespace,
-    resolve_knowledge_target_id, resolve_short_link, space_link_json, space_link_value,
-    task_link_value,
+    read_space_link, read_task, request_link_value, resolve_knowledge_target_id,
+    resolve_short_link, space_link_json, space_link_value, task_link_value,
 };
 use lorebay_http::SERVER_INTERNAL;
 use lorebay_types::{
@@ -109,7 +108,8 @@ async fn open_address(
             return Err(ToolError::link_not_found());
         }
         let key = request_query(query)?.ok_or_else(ToolError::link_not_found)?;
-        return resolve_namespace_request(state, caller, namespace, &key).await;
+        let ns = load_namespace(state, caller, namespace).await?;
+        return resolve_namespace_request(state, caller, &ns, &key).await;
     }
     let [namespace, slug, rest @ ..] = parts.as_slice() else {
         return Err(ToolError::link_not_found());
@@ -183,12 +183,9 @@ async fn load_namespace(
 async fn resolve_namespace_request(
     state: &LibraryState,
     caller: &Caller,
-    namespace: &str,
+    ns: &SpaceNamespace,
     key: &str,
 ) -> Result<Value, ToolError> {
-    let ns = resolve_caller_namespace(state, caller, namespace)
-        .await
-        .map_err(|error| ToolError::link_error(error.code(), error.into()))?;
     let request = read_person_request_in_namespace(state, caller, key)
         .await
         .map_err(|error| ToolError::link_error(error.code(), error.into()))?;
@@ -196,10 +193,7 @@ async fn resolve_namespace_request(
     let link = RequestLink {
         id: request.details.id,
         key: request.details.key,
-        namespace: SpaceNamespace {
-            id: ns.id,
-            slug: ns.slug,
-        },
+        namespace: ns.clone(),
         space: request.details.space,
     };
     Ok(request_link_value(

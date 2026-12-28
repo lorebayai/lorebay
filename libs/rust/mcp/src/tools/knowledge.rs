@@ -223,7 +223,7 @@ pub(super) async fn person_request(
 ) -> Result<CallToolResult, ToolError> {
     let request_ref = arguments.string("request_id")?;
     let (request, space) =
-        read_person_request_in_namespace_with_space(state, caller, &request_ref).await?;
+        read_person_request_in_namespace_with_space(state, caller, &request_ref, true).await?;
     *delivery_target = Some(OwnedCallTarget::Object(
         TargetKind::Request,
         request.details.id.clone(),

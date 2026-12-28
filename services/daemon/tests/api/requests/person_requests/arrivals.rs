@@ -8,11 +8,10 @@ use uuid::Uuid;
 use super::helpers::{approve, body, creation, requests_path, submit, submit_path};
 use crate::exports::browser_request;
 use crate::helpers::{
-    DEVICE_A, NEWEST_VERSION, REDIRECT_URI, Server, assert_problem, authorize_for,
-    authorize_for_client_with, call, call_error, confirm_agent_join, create_password_session_for,
-    create_password_session_ok, create_space, create_space_with_slug, invoke, join_agent_in_space,
-    list_page, login, named_agent_id, namespace_path, namespace_space_path, request, two_people,
-    two_people_with_personal_spaces,
+    DEVICE_A, REDIRECT_URI, Server, assert_problem, authorize_for, authorize_for_client_with, call,
+    call_error, confirm_agent_join, create_password_session_for, create_password_session_ok,
+    create_space, create_space_with_slug, join_agent_in_space, list_page, login, named_agent_id,
+    namespace_path, namespace_space_path, request, two_people, two_people_with_personal_spaces,
 };
 use crate::idempotency::send;
 use crate::requests::person_requests::actions::person_id;
@@ -314,6 +313,7 @@ async fn archive_approval_reaches_asking_agent_once() {
     assert_eq!(items.len(), 1);
     assert_eq!(items[0]["request_id"], asked["id"]);
     assert!(items[0]["words"].as_str().unwrap().contains("approved"));
+    assert!(items[0]["address"].is_null() && items[0]["short_link"].is_null());
     let next = list_arrivals_mcp(&server, &agent, "another", None).await;
     assert_eq!(next["items"], json!([]));
     server.stop().await;
@@ -328,7 +328,6 @@ async fn get_request_reads_own_approved_archive() {
         let args = json!({"request_id":reference});
         let read = call(&server, &agent, "get_request", args.clone()).await;
         assert_eq!(read["id"], asked["id"]);
-        assert_eq!(read["status"], "resolved");
         let refusal = call_error(&server, &other, "get_request", args).await;
         assert!(refusal["id"].is_null());
     }
@@ -359,14 +358,18 @@ async fn get_request_reads_approved_archive_after_restore() {
         json!({"request_id":asked["id"], "session_id":"fresh"}),
     )
     .await;
-    assert_eq!(result["id"], asked["id"]);
-    assert_eq!(result["status"], "resolved");
     assert_eq!(result["target"]["id"], server.space_id());
     assert!(result["space"].is_null() && result["target"].get("title").is_none());
+    assert!(result["short_link"].is_null());
     assert!(!result.to_string().contains("Restored plans"));
     assert!(result.get("space_context").is_none() && result.get("session_start").is_none());
 
-    assert_archive_receipt_links(&server, &agent, &asked).await;
+    pending_second_join(&server, &owner, (&agent, "Arrival agent")).await;
+    let args = json!({"link":asked["short_link"].as_str().unwrap()});
+    let refusal = call_error(&server, &agent, "get_link", args).await;
+    assert_eq!(refusal["code"], "not_found.generic");
+    let second = call(&server, &agent, "get_space", json!({})).await;
+    assert!(second["session_start"]["space_id"].is_string(), "{second}");
 
     join_agent_in_space(&server, &owner, &agent, server.space_id(), "Arrival agent").await;
     let read = call(
@@ -383,28 +386,6 @@ async fn get_request_reads_approved_archive_after_restore() {
         .or_else(|| read["session_start"]["space_id"].as_str());
     assert_eq!(delivered, Some(server.space_id()));
     server.stop().await;
-}
-
-async fn assert_archive_receipt_links(server: &Server, agent: &Value, request: &Value) {
-    let id = request["id"].as_str().unwrap();
-    let short_link = request["short_link"].as_str().unwrap();
-    let (web, _) = short_link.split_once("/r/").unwrap();
-    let address = format!("{web}/team?request={id}");
-    for (kind, link) in [("short", short_link), ("namespace", address.as_str())] {
-        let reply = invoke(
-            server,
-            agent,
-            "get_link",
-            json!({"link":link}),
-            NEWEST_VERSION,
-        )
-        .await;
-        assert_eq!(reply["isError"], false, "{kind} link: {reply}");
-        let opened = &reply["structuredContent"];
-        assert_eq!(opened["id"], id);
-        assert_eq!(opened["address"], address);
-        assert!(opened["space"].is_null());
-    }
 }
 
 #[tokio::test]

@@ -1336,10 +1336,9 @@ impl LibraryState {
                     new_agent: false,
                     host_kind: None,
                 };
-                let archive_read =
-                    matches!(operation, CallOperation::Read("get_request" | "get_link"))
-                        && caller.is_agent()
-                        && reads_archive_target(handle, caller, target).await?;
+                let archive_read = operation == CallOperation::Read("get_request")
+                    && caller.is_agent()
+                    && reads_archive_target(handle, caller, target).await?;
                 let allowed = if archive_read {
                     self.allow_caller_policy(handle.transaction(), &call)
                         .await?

@@ -116,19 +116,20 @@ pub async fn read_person_request_in_namespace(
     caller: &Caller,
     request_ref: &str,
 ) -> Result<PersonRequest, PersonRequestError> {
-    read_person_request_in_namespace_with_space(state, caller, request_ref)
+    read_person_request_in_namespace_with_space(state, caller, request_ref, false)
         .await
         .map(|(request, _)| request)
 }
 
-/// Reads an ID or a key unique among the caller's readable requests, with its space.
+/// Reads a request and its space by ID or unique readable key. MCP request reads admit archive receipts.
 pub async fn read_person_request_in_namespace_with_space(
     state: &LibraryState,
     caller: &Caller,
     request_ref: &str,
+    archive_receipts: bool,
 ) -> Result<(PersonRequest, Option<SpaceIdentity>), PersonRequestError> {
     let ItemRef::Key(number) = ItemRef::parse(KeyKind::Request, request_ref) else {
-        return read_person_request_by_id(state, caller, request_ref).await;
+        return read_person_request_by_id_mode(state, caller, request_ref, archive_receipts).await;
     };
     let request_id = state
         .run_server_read(async |handle| {
@@ -141,7 +142,12 @@ pub async fn read_person_request_in_namespace_with_space(
             let rows = PersonRequestRepository::builder()
                 .connection(handle.transaction())
                 .build()
-                .namespace_key(&caller.tenant_id, caller.person_id(), agent, number)
+                .namespace_key(
+                    (&caller.tenant_id, caller.person_id()),
+                    agent,
+                    number,
+                    archive_receipts,
+                )
                 .await?;
             match rows.as_slice() {
                 [row] => Ok(row.id.to_string()),
@@ -150,7 +156,7 @@ pub async fn read_person_request_in_namespace_with_space(
             }
         })
         .await?;
-    read_person_request_by_id(state, caller, &request_id).await
+    read_person_request_by_id_mode(state, caller, &request_id, archive_receipts).await
 }
 
 pub async fn read_person_request(
@@ -182,17 +188,26 @@ pub async fn read_person_request_by_id(
     caller: &Caller,
     request_id: &str,
 ) -> Result<(PersonRequest, Option<SpaceIdentity>), PersonRequestError> {
+    read_person_request_by_id_mode(state, caller, request_id, false).await
+}
+
+async fn read_person_request_by_id_mode(
+    state: &LibraryState,
+    caller: &Caller,
+    request_id: &str,
+    archive_receipt: bool,
+) -> Result<(PersonRequest, Option<SpaceIdentity>), PersonRequestError> {
     state
         .run_read(
             caller,
             "get_request",
             CallTarget::Object(TargetKind::Request, request_id),
             async |handle| {
-                let (mut request, space) = read_request_in_tenant_with_held_edits(
+                let (mut request, space) = read_request_in_tenant_mode(
                     (handle, state),
                     caller,
                     request_id,
-                    HeldEdits::Shown,
+                    (HeldEdits::Shown, archive_receipt),
                 )
                 .await?;
                 add_kind_details((handle, state), caller, &mut request).await?;
@@ -550,6 +565,15 @@ pub(super) async fn read_request_in_tenant_with_held_edits(
     request_id: &str,
     held_edits: HeldEdits,
 ) -> Result<(PersonRequest, Option<SpaceIdentity>), PersonRequestError> {
+    read_request_in_tenant_mode((handle, state), caller, request_id, (held_edits, false)).await
+}
+
+async fn read_request_in_tenant_mode(
+    (handle, state): (OperationHandle<'_>, &LibraryState),
+    caller: &Caller,
+    request_id: &str,
+    (held_edits, archive_receipt): (HeldEdits, bool),
+) -> Result<(PersonRequest, Option<SpaceIdentity>), PersonRequestError> {
     handle
         .check_live_tenant(&caller.tenant_id)
         .await
@@ -560,7 +584,8 @@ pub(super) async fn read_request_in_tenant_with_held_edits(
         .read_in_tenant(&caller.tenant_id, request_id)
         .await?
         .ok_or(PersonRequestError::NotFound)?;
-    if let Some(space) = row.space_id {
+    let receipt = archive_receipt && reads_archive_approval(handle, caller, &row).await?;
+    if let Some(space) = row.space_id.filter(|_| !receipt) {
         return request_in_space_mode(
             (handle, state),
             caller,
@@ -568,7 +593,8 @@ pub(super) async fn read_request_in_tenant_with_held_edits(
             ItemRef::Id(request_id),
             held_edits,
         )
-        .await;
+        .await
+        .map(|(request, space)| (request, Some(space)));
     }
     super::space_access::check_active_person(handle, caller)
         .await
@@ -576,15 +602,20 @@ pub(super) async fn read_request_in_tenant_with_held_edits(
     if caller.is_agent() && !is_asking_agent(caller, &row) {
         return Err(PersonRequestError::NotFound);
     }
-    let request = person_request_result_mode(
+    let now = super::live_database_now(handle.transaction()).await?;
+    let mut request = project_request_result_mode(
         &caller.tenant_id,
         Some(caller),
         (handle, state),
-        (None, ItemRef::Id(request_id)),
-        held_edits,
+        &row,
+        (now, held_edits),
     )
     .await?;
-    Ok((request, None))
+    let space = request.details.space.clone();
+    if receipt && space.is_none() {
+        request.details.short_link = None;
+    }
+    Ok((request, space))
 }
 
 /// Said of a request with a waiting Rule change, which this server offers no way to approve.
@@ -1453,7 +1484,7 @@ pub(in crate::domain) async fn request_in_space(
     caller: &Caller,
     space: &str,
     item: ItemRef<'_>,
-) -> Result<(PersonRequest, Option<SpaceIdentity>), PersonRequestError> {
+) -> Result<(PersonRequest, SpaceIdentity), PersonRequestError> {
     request_in_space_mode((handle, state), caller, space, item, HeldEdits::Hidden).await
 }
 
@@ -1463,7 +1494,7 @@ async fn request_in_space_mode(
     space: &str,
     item: ItemRef<'_>,
     held_edits: HeldEdits,
-) -> Result<(PersonRequest, Option<SpaceIdentity>), PersonRequestError> {
+) -> Result<(PersonRequest, SpaceIdentity), PersonRequestError> {
     let (observed, _) = tenant_space(handle.transaction(), caller, space).await?;
     let row = PersonRequestRepository::builder()
         .connection(handle.transaction())
@@ -1480,7 +1511,7 @@ async fn request_in_space_mode(
             .await?
             .iter()
             .any(|approval| approval.person_id.to_string() == caller.person_id());
-    if assigned || reads_archive_approval(handle, caller, &row).await? {
+    if assigned {
         super::space_access::check_active_person(handle, caller).await?;
         let request = person_request_result_mode(
             &caller.tenant_id,
@@ -1490,7 +1521,11 @@ async fn request_in_space_mode(
             held_edits,
         )
         .await?;
-        let space = request.details.space.clone();
+        let space = request
+            .details
+            .space
+            .clone()
+            .ok_or(PersonRequestError::NotFound)?;
         return Ok((request, space));
     }
     let access = OperationAccess::Read(handle);
@@ -1503,7 +1538,7 @@ async fn request_in_space_mode(
         held_edits,
     )
     .await?;
-    Ok((request, Some(space.identity(handle).await?)))
+    Ok((request, space.identity(handle).await?))
 }
 
 // A call by request ID names no space, so a space the caller can't see answers as an unknown request.
