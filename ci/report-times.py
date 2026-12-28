@@ -31,9 +31,9 @@ def main():
     for took, job in times:
         if took > JOB_MINUTES:
             print(f"::warning::{job['name']} took {took:.1f} minutes")
-        if job["name"].startswith(("unit", "integration")):
-            for test in SLOW_TEST.findall(api(f"jobs/{job['id']}/logs")):
-                print(f"::warning::{job['name']}: {test} ran over 60 seconds")
+    for job in (job for job in ran if job["name"].startswith(("unit", "integration"))):
+        for test in SLOW_TEST.findall(api(f"jobs/{job['id']}/logs")):
+            print(f"::warning::{job['name']}: {test} ran over 60 seconds")
 
 
 if __name__ == "__main__":
