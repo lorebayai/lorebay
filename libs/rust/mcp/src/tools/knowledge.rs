@@ -285,7 +285,7 @@ pub(super) async fn revise(
             let say = rule_words(state.settings(), &request.person_request);
             request_result(with_say(value(request)?, say), Some(space))
         }
-        // No earlier revision is kept, so a repeat can't say whether the request was outdated.
+        // The write's record holds no outdated mark, so a repeat can't say whether the request was outdated.
         Written::Repeated(outcome) => {
             let id = first_id(&outcome)?;
             let (request, space) =
