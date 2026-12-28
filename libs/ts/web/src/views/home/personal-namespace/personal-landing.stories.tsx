@@ -718,8 +718,16 @@ function LostAccessLanding({
 
 const lostActor = requiredFixture(world.people[1], "world.people[1]");
 const lostTaskA = requiredFixture(world.tasks[1], "world.tasks[1]");
-const lostTaskB = requiredFixture(world.tasks[0], "world.tasks[0]");
-const lostMomentMessage = `You were removed from ${world.org.name} by ${lostActor.name} · ${lostTaskA.key} and ${lostTaskB.key} canceled`;
+const lostTaskB = requiredFixture(world.tasks[2], "world.tasks[2]");
+const lostSpaceA = requiredFixture(
+  world.spaces.find((space) => space.id === lostTaskA.space),
+  "lostTaskA space",
+);
+const lostSpaceB = requiredFixture(
+  world.spaces.find((space) => space.id === lostTaskB.space),
+  "lostTaskB space",
+);
+const lostMomentMessage = `You were removed from ${world.org.name} by ${lostActor.name} · ${lostTaskA.key} in ${lostSpaceA.name} and ${lostTaskB.key} in ${lostSpaceB.name} canceled`;
 
 export const LostAccessWithMoment: Story = {
   name: "Lost access · with moment",
