@@ -212,6 +212,7 @@ class Harness:
                         self.tools = {tool["name"] for row in servers if row["name"].startswith("lorebay-")
                                       for tool in row.get("tools", [])}
                         break
+                    time.sleep(0.1)
         else:
             invoked = time.time_ns()
             with _JsonSession([*self.home["command"], "acp"], self.environment(), self.project,
