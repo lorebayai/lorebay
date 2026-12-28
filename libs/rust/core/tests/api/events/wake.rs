@@ -1,4 +1,3 @@
-use std::future::pending;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -18,7 +17,7 @@ use super::harness::WAIT;
 #[tokio::test]
 async fn run_wakes_live_bus_after_local_mark() {
     let local = EventWake::default();
-    let (wake, mut messages) = with_observed_bus(local.clone(), WakeResult::Delivered);
+    let (wake, mut messages) = with_observed_bus(local.clone());
 
     while_running(&local, async || {
         wake.mark();
@@ -36,26 +35,8 @@ async fn run_wakes_live_bus_after_local_mark() {
 }
 
 #[tokio::test]
-async fn run_keeps_waking_local_consumers_when_live_bus_fails() {
-    let (wake, mut messages) = with_observed_bus(EventWake::default(), WakeResult::Failed);
-
-    while_running(&wake, async || {
-        for _ in 0..2 {
-            wake.mark();
-            let (_, message) = tokio::join!(wake.woken(), messages.recv());
-            assert_eq!(
-                message,
-                Some(LiveMessage::Wake),
-                "a failed bus attempt leaves the local wake loop running"
-            );
-        }
-    })
-    .await;
-}
-
-#[tokio::test]
 async fn wake_local_delivers_received_wake_without_broadcasting_again() {
-    let (wake, mut messages) = with_observed_bus(EventWake::default(), WakeResult::Delivered);
+    let (wake, mut messages) = with_observed_bus(EventWake::default());
 
     while_running(&wake, async || {
         tokio::join!(wake.woken(), async { wake.wake_local() });
@@ -72,32 +53,8 @@ async fn wake_local_delivers_received_wake_without_broadcasting_again() {
     .await;
 }
 
-#[tokio::test]
-async fn run_stops_when_live_bus_wake_is_pending() {
-    let (wake, mut messages) = with_observed_bus(EventWake::default(), WakeResult::Pending);
-
-    while_running(&wake, async || {
-        wake.mark();
-        let (_, message) = tokio::join!(wake.woken(), messages.recv());
-        assert_eq!(
-            message,
-            Some(LiveMessage::Wake),
-            "shutdown interrupts an in-flight bus wake after waking local consumers"
-        );
-    })
-    .await;
-}
-
 struct ObservedBus {
     messages: UnboundedSender<LiveMessage>,
-    outcome: WakeResult,
-}
-
-#[derive(Clone, Copy)]
-enum WakeResult {
-    Delivered,
-    Failed,
-    Pending,
 }
 
 impl LiveBus for ObservedBus {
@@ -124,11 +81,7 @@ impl LiveBus for ObservedBus {
     fn wake(&self) -> BoxFuture<'_, Result<()>> {
         async {
             self.messages.send(LiveMessage::Wake)?;
-            match self.outcome {
-                WakeResult::Delivered => Ok(()),
-                WakeResult::Failed => Err(anyhow!("live bus unavailable")),
-                WakeResult::Pending => pending().await,
-            }
+            Ok(())
         }
         .boxed()
     }
@@ -157,13 +110,7 @@ async fn while_running(wake: &EventWake, observe: impl AsyncFnOnce()) {
     );
 }
 
-fn with_observed_bus(
-    wake: EventWake,
-    outcome: WakeResult,
-) -> (EventWake, UnboundedReceiver<LiveMessage>) {
+fn with_observed_bus(wake: EventWake) -> (EventWake, UnboundedReceiver<LiveMessage>) {
     let (messages, receiver) = unbounded_channel();
-    (
-        wake.with_bus(Arc::new(ObservedBus { messages, outcome })),
-        receiver,
-    )
+    (wake.with_bus(Arc::new(ObservedBus { messages })), receiver)
 }

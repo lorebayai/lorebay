@@ -2,7 +2,7 @@ use reqwest::Method;
 use serde_json::{Map, Value, json};
 
 use crate::addressing;
-use crate::constants::{NAMESPACES, PERSON_GROUP};
+use crate::constants::{NAMESPACES, OUTCOME_WAITING, PERSON_GROUP};
 use crate::credentials::Store;
 use crate::error::{Failure, Result};
 use crate::http::{Http, required_text};
@@ -44,6 +44,9 @@ pub(super) async fn run(
 }
 
 fn printed(body: Value) -> Result<Outcome> {
+    if body["outcome"].as_str() == Some(OUTCOME_WAITING) {
+        return Ok(Outcome::completion_with_body(body, "Person added."));
+    }
     let message = required_text(&body, "message")?.to_owned();
     let lines = setup_link_lines(&body)?;
     Ok(lines

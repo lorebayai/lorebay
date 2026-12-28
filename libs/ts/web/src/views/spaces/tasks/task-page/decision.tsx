@@ -151,6 +151,7 @@ export function Verdict({
             {view.canDecideResult && (
               <TaskReviewActions
                 key={view.resultEditorKey}
+                keptAs={`${scene.id}:${String(version)}`}
                 textKey={resultReadKey(view.spaceId, scene.id, version)}
                 editorKeys={{
                   changes: view.resultEditorKey,

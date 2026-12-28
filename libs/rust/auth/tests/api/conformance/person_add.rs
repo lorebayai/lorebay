@@ -7,16 +7,17 @@ use axum::http::{Method, StatusCode};
 use chrono::{DateTime, TimeDelta, Utc};
 use futures_util::future::BoxFuture;
 use lorebay_auth::{
-    AuthState, NewOrg, OrgPersonJoin, OrgRole, ProfileChange, add_org_person, change_profile,
-    create_org,
+    AuthState, NewAccount, NewOrg, OrgPersonJoin, OrgRole, ProfileChange, add_org_person,
+    change_account_stop, change_profile, create_org,
 };
 use lorebay_core::{
     ActorChannel, AllowAll, Allowance, CallContext, CallOperation, Caller, CallerPolicy,
     ChangeConsumer, Entitlements, EntitlementsCapabilities, Event, FreedBytes, Limit, LimitSubject,
-    PersonAddVia, Preview, Refusal, TenantDetails, TenantKind, TenantSlug, WriteAsk,
-    WriteOperation,
+    PersonAddVia, PersonDetails, Preview, Refusal, TenantDetails, TenantKind, TenantSlug, WriteAsk,
+    WriteOperation, change_person,
 };
 use lorebay_http::ListenerKind;
+use lorebay_types::Secret;
 use sea_orm::{DatabaseExecutor, DatabaseTransaction};
 use serde_json::{Value, json};
 use url::Url;
@@ -29,7 +30,7 @@ use super::super::helpers::{
 use super::driver::IdentityDriver;
 use super::password_change::patch_by_code;
 
-struct DirectAddHost {
+pub(super) struct DirectAddHost {
     fail_org: Option<Uuid>,
     fail_once: AtomicBool,
     policy_refusal: Option<Refusal>,
@@ -37,12 +38,30 @@ struct DirectAddHost {
 }
 
 impl DirectAddHost {
-    fn stop_once(org_id: Uuid) -> Self {
+    pub(super) fn stop_once(org_id: Uuid) -> Self {
         Self {
             fail_org: Some(org_id),
             fail_once: AtomicBool::new(true),
             policy_refusal: None,
             entitlements_refusal: None,
+        }
+    }
+
+    pub(super) fn refusing_policy(refusal: Refusal) -> Self {
+        Self {
+            fail_org: None,
+            fail_once: AtomicBool::new(false),
+            policy_refusal: Some(refusal),
+            entitlements_refusal: None,
+        }
+    }
+
+    pub(super) fn refusing_entitlements(refusal: Refusal) -> Self {
+        Self {
+            fail_org: None,
+            fail_once: AtomicBool::new(false),
+            policy_refusal: None,
+            entitlements_refusal: Some(refusal),
         }
     }
 }
@@ -177,15 +196,15 @@ impl Entitlements for DirectAddHost {
     }
 }
 
-struct TwoOrgs {
-    driver: IdentityDriver,
+pub(super) struct TwoOrgs {
+    pub(super) driver: IdentityDriver,
     alice_id: Uuid,
-    bob_id: Uuid,
-    acme_id: Uuid,
+    pub(super) bob_id: Uuid,
+    pub(super) acme_id: Uuid,
 }
 
 impl TwoOrgs {
-    async fn setup(db: &TestDatabase) -> Result<Self> {
+    pub(super) async fn setup(db: &TestDatabase) -> Result<Self> {
         let driver = IdentityDriver::database(db).await?;
         let alice_id = account_id(driver.state(), "alice").await?;
         let bob_id = account_id(driver.state(), "bob").await?;
@@ -222,7 +241,7 @@ impl TwoOrgs {
         })
     }
 
-    fn state(&self) -> &AuthState {
+    pub(super) fn state(&self) -> &AuthState {
         self.driver.state()
     }
 }
@@ -246,7 +265,47 @@ async fn account_id(state: &AuthState, username: &str) -> Result<Uuid> {
     )?)
 }
 
-async fn listed_people(state: &AuthState, org: &str, bearer: &str) -> Result<Vec<Value>> {
+pub(super) async fn create_account(
+    orgs: &TwoOrgs,
+    username: &str,
+    name: &str,
+    password: Option<&str>,
+) -> Result<Uuid> {
+    let store = orgs.driver.account_store();
+    let id = store
+        .create(
+            None,
+            NewAccount::builder()
+                .username(username)
+                .email(None)
+                .password(password.map(|password| Secret::from(password.to_owned())))
+                .build(),
+        )
+        .await?;
+    let account = Uuid::parse_str(&id)?;
+    change_profile(
+        orgs.state(),
+        account,
+        ProfileChange::builder().name(name.to_owned()).build(),
+    )
+    .await?;
+    let personal = orgs.driver.personal_tenant(username).await?;
+    let people = orgs.driver.people_in(&personal.id).await?;
+    let details = PersonDetails::new(username.to_owned(), name.to_owned())?;
+    orgs.state()
+        .library
+        .run_write(async |write| {
+            change_person(write, &personal.id, &people[0].id, details.clone()).await
+        })
+        .await?;
+    Ok(account)
+}
+
+pub(super) async fn listed_people(
+    state: &AuthState,
+    org: &str,
+    bearer: &str,
+) -> Result<Vec<Value>> {
     let response = auth_request(
         state,
         Method::GET,
@@ -257,6 +316,17 @@ async fn listed_people(state: &AuthState, org: &str, bearer: &str) -> Result<Vec
     .await?;
     let body = response_json(response, StatusCode::OK).await?;
     Ok(body["items"].as_array().context("items")?.clone())
+}
+
+pub(super) async fn add_to_studio(
+    state: &AuthState,
+    bearer: &str,
+    body: Value,
+    status: StatusCode,
+) -> Result<Value> {
+    let path = "/namespaces/studio/people";
+    let response = auth_request(state, Method::POST, path, body, Some(bearer)).await?;
+    response_json(response, status).await
 }
 
 async fn refresh_cli(state: &AuthState, tokens: &Value) -> Result<Value> {
@@ -424,6 +494,13 @@ async fn add_person_gives_setup_link_to_new_account() -> Result<()> {
         Ok(())
     })
     .await
+}
+
+pub(super) async fn stop_account(state: &AuthState, account: Uuid) -> Result<()> {
+    state
+        .library
+        .run_write(async |write| change_account_stop(write, account, true).await)
+        .await
 }
 
 #[tokio::test]

@@ -26,9 +26,9 @@ use lorebay_auth::{
     AccountChangeError, AccountFeature, AccountFlow, AccountStore, AccountStoreCapabilities,
     AgentSignInTimers, AgentsConfig, AuthState, Config, DatabaseAccounts, EmailChange,
     EmailChangeReason, EndedCounts, FlowMode, HistoryConfig, Identity, MCP_SURFACE, NewAccount,
-    OrgTenant, OutsideIdentity, PasswordChangeReason, SecondStep, Settings, SignInConfig,
-    TokenVerifier, UsersFileAccountMap, UsersFileAccounts, Verified, WEB_API_SURFACE, WaysToSignIn,
-    add_identity_route, caller_resolver, cli_sign_in_routes, consent_decision_route,
+    OrgTenant, OutsideIdentity, PasswordChangeReason, PeopleSource, SecondStep, Settings,
+    SignInConfig, TokenVerifier, UsersFileAccountMap, UsersFileAccounts, Verified, WEB_API_SURFACE,
+    WaysToSignIn, add_identity_route, caller_resolver, cli_sign_in_routes, consent_decision_route,
     consent_request_routes, default_account_store, default_sign_up_policy, hash_password, jobs,
     link_routes, list_identities_route, oauth_routes, password_route, profile_routes,
     remove_identity_route, routes, session_routes, state as auth_state, token_verifier,
@@ -801,6 +801,8 @@ impl AuthHarness {
         mut overrides: LibraryOverrides,
     ) -> Result<AuthState> {
         overrides.clock = Some(state.clock.clone());
+        overrides.account_store = self.parts.get::<Arc<dyn AccountStore>>();
+        overrides.people_source = Some(state.people_source);
         overrides.rate_limits = self.parts.get::<Arc<dyn RateLimitStore>>();
         overrides.hash_key = Some(state.identity.hash_key());
         if overrides.caller.is_none() {
@@ -839,6 +841,8 @@ impl AuthHarness {
                 clock: Some(state.clock.clone()),
                 hash_key: Some(state.identity.hash_key()),
                 personal_context_erasure: Some(auth_personal_context_erasure(&self.parts)?),
+                account_store: self.parts.get::<Arc<dyn AccountStore>>(),
+                people_source: Some(state.people_source),
                 ..Default::default()
             },
         )?;
@@ -2489,6 +2493,8 @@ struct LibraryOverrides {
     released: Option<Released>,
     step_up: bool,
     core: Option<lorebay_core::Settings>,
+    account_store: Option<Arc<dyn AccountStore>>,
+    people_source: Option<PeopleSource>,
 }
 
 impl Debug for LibraryOverrides {
@@ -2538,6 +2544,8 @@ fn build_library_state_with_consumers(
                     .hash_key(),
             ),
             personal_context_erasure: Some(auth_personal_context_erasure(parts)?),
+            account_store: parts.get::<Arc<dyn AccountStore>>(),
+            people_source: parts.get::<PeopleSource>(),
             ..Default::default()
         },
     )
@@ -2561,6 +2569,8 @@ fn build_library_state_with(
         released,
         step_up,
         core,
+        account_store,
+        people_source,
     }: LibraryOverrides,
 ) -> Result<LibraryState> {
     let mut interfaces = LibraryInterfaces::builder()
@@ -2587,8 +2597,11 @@ fn build_library_state_with(
         interfaces.caller_policy = policy;
     }
     let mut control_parts = Parts::default();
+    control_parts.insert(core.clone().unwrap_or_default());
     control_parts.insert(interfaces.clock.clone());
     control_parts.insert(agent_timers());
+    control_parts.insert(account_store.unwrap_or_else(default_account_store));
+    control_parts.insert(people_source.unwrap_or_default());
     let mut settings = LibrarySettings::builder()
         .web_base("http://localhost")
         .public_url("http://127.0.0.1:8080")
@@ -2614,11 +2627,15 @@ fn build_library_state_with(
     settings.released = released.unwrap_or_else(|| Released::builder().surfaces(surfaces).build());
     settings.decision_pages.step_up = step_up;
     settings.core = core.unwrap_or_default();
-    settings
-        .control_operations
-        .0
-        .extend(lorebay_auth::agent_control_operations(&control_parts)?);
+    add_control_operations(&mut settings, &control_parts)?;
     LibraryState::new(settings, interfaces)
+}
+
+fn add_control_operations(settings: &mut LibrarySettings, parts: &Parts) -> Result<()> {
+    let operations = &mut settings.control_operations.0;
+    operations.extend(lorebay_auth::agent_control_operations(parts)?);
+    operations.push(lorebay_auth::add_person_control_operation(parts)?);
+    Ok(())
 }
 
 struct AuthPersonalContextJournal {

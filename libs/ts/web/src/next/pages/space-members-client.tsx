@@ -4,7 +4,7 @@ import type { WritesClosed } from "../../api/space-settings";
 import { useTranslations } from "#translator";
 import { Opening } from "../../shell/opening";
 import { useRouter } from "next/navigation";
-import { useRef, useState, type ReactNode } from "react";
+import { startTransition, useRef, useState, type ReactNode } from "react";
 
 import {
   droppedWrite,
@@ -268,16 +268,18 @@ export function SpaceMembersClient({
         return;
       }
       if (answer.value.kind === "removed") {
-        clearConfirmationState();
-        setRecord(undefined);
-        setReceipt(
-          t.rich("web.spaceManage.membersClient.removedReceipt", {
-            person: person.name,
-            space: space.name,
-            bdi: (chunks) => <bdi>{chunks}</bdi>,
-          }),
-        );
-        router.refresh();
+        startTransition(() => {
+          clearConfirmationState();
+          setRecord(undefined);
+          setReceipt(
+            t.rich("web.spaceManage.membersClient.removedReceipt", {
+              person: person.name,
+              space: space.name,
+              bdi: (chunks) => <bdi>{chunks}</bdi>,
+            }),
+          );
+          router.refresh();
+        });
         return;
       }
       setRemoval(buildRemovalData(t, answer.value, person));
@@ -655,7 +657,7 @@ export function SpaceMembersClient({
     setConfirmPending(true);
     setConfirmError(undefined);
 
-    let redirecting = false;
+    let keepPending = false;
     try {
       if (change.kind === "viewer") {
         const answer = await changeMemberAction({
@@ -718,22 +720,26 @@ export function SpaceMembersClient({
         idempotencyKey,
       });
       if (answer.ok) {
+        keepPending = true;
         roleKeysRef.current.delete(person.id);
         const prefix = `${space.id}|${person.id}|`;
         for (const key of addKeysRef.current.keys()) {
           if (key.startsWith(prefix)) addKeysRef.current.delete(key);
         }
-        clearConfirmationState();
-        setRecord(undefined);
-        setRefusal(undefined);
-        setReceipt(
-          t.rich("web.spaceManage.membersClient.removedReceipt", {
-            person: person.name,
-            space: space.name,
-            bdi: (chunks) => <bdi>{chunks}</bdi>,
-          }),
-        );
-        router.refresh();
+        // The dialog and receipt wait for the reread, so no list shows the removed person.
+        startTransition(() => {
+          clearConfirmationState();
+          setRecord(undefined);
+          setRefusal(undefined);
+          setReceipt(
+            t.rich("web.spaceManage.membersClient.removedReceipt", {
+              person: person.name,
+              space: space.name,
+              bdi: (chunks) => <bdi>{chunks}</bdi>,
+            }),
+          );
+          router.refresh();
+        });
         return;
       }
       if (answer.code === "unavailable") {
@@ -767,7 +773,7 @@ export function SpaceMembersClient({
       }));
     } catch (error) {
       if (isRedirect(error)) {
-        redirecting = true;
+        keepPending = true;
         return;
       }
       setConfirmError(
@@ -775,7 +781,7 @@ export function SpaceMembersClient({
       );
     } finally {
       inFlightRef.current = false;
-      if (!redirecting) setConfirmPending(false);
+      if (!keepPending) setConfirmPending(false);
     }
   }
 
