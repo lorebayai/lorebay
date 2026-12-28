@@ -128,8 +128,8 @@ test("web/catch-up/inbox: held rows stay held across reload and selection change
     await undoButton(noticeRow).click();
     await expect(undoButton(noticeRow)).toBeHidden();
     await expect(undoButton(requestRow)).toBeHidden();
-    await expect(noticeRow).not.toContainText("Taken back");
-    await expect(requestRow).not.toContainText("Taken back");
+    await expect(noticeRow).not.toContainText(/taken back/iu);
+    await expect(requestRow).not.toContainText(/taken back/iu);
     await expect(requestRow).toContainText("Ship it");
   });
 
@@ -145,18 +145,20 @@ test("web/catch-up/inbox: held rows stay held across reload and selection change
       pane.getByRole("button", { name: "Undo", exact: true }),
     ).toBeVisible();
     await inbox.open(org.slug, "all");
-    // Ensure a different row is selected in All so the notice row is unselected.
-    await tab
+    const requestRow = tab
       .locator("li")
       .filter({ hasText: "Should Scout update the changelog?" })
-      .first()
-      .locator("[data-all-row]")
-      .click();
+      .first();
+    // Ensure a different row is selected in All so the notice row is unselected.
+    await requestRow.locator("[data-all-row]").click();
     await expect(noticeRow).toContainText("Taken back");
     await expect(undoButton(noticeRow)).toBeVisible();
     await undoButton(noticeRow).click();
     await expect(undoButton(noticeRow)).toBeHidden();
-    await expect(noticeRow).not.toContainText("Taken back");
+    await expect(undoButton(requestRow)).toBeHidden();
+    await expect(noticeRow).not.toContainText(/taken back/iu);
+    await expect(requestRow).not.toContainText(/taken back/iu);
+    await expect(requestRow).toContainText("Ship it");
     await expect(noticeRow).toContainText("recorded your answer");
   });
 

@@ -386,6 +386,7 @@ type ReversalEntry = {
   space: { id: string; slug: string } | null;
   focus?: InboxFocus;
   acceptedAt?: number;
+  acceptedAtMs?: number;
 };
 
 function isSupersededPick(
@@ -394,7 +395,7 @@ function isSupersededPick(
 ) {
   if (!row) return false;
   if (row.state !== "open") return true;
-  if (!row.hold) return false;
+  if (row.hold?.kind !== "pick") return false;
   if (row.hold.state === "beaten" || row.hold.state === "settled") return true;
   return (
     row.hold.state === "taken_back" &&
@@ -676,6 +677,9 @@ export function InboxClient({
   const [reversalHolds, setReversalHolds] = useState<
     Readonly<Record<string, ReversalEntry>>
   >({});
+  const [undoneReversals, setUndoneReversals] = useState<
+    readonly { target: NotMe; deadline: string; acceptedAt: number }[]
+  >([]);
   const [agentChoices, setAgentChoices] = useState(
     () => new Map<string, InboxAgent>(),
   );
@@ -891,12 +895,12 @@ export function InboxClient({
         ),
       ),
     );
+    const byId = new Map<string, NotMe | null | undefined>();
+    for (const row of rows) byId.set(row.id, row.resolution?.not_me);
+    for (const update of updates) byId.set(update.id, update.not_me);
     setReversalHolds((before) => {
       const entries = Object.entries(before);
       if (!entries.length) return before;
-      const byId = new Map<string, NotMe | null | undefined>();
-      for (const row of rows) byId.set(row.id, row.resolution?.not_me);
-      for (const update of updates) byId.set(update.id, update.not_me);
       const kept = entries.filter(([id, entry]) => {
         if (!byId.has(id)) return true;
         const shown = byId.get(id);
@@ -916,6 +920,25 @@ export function InboxClient({
       });
       return kept.length === entries.length ? before : Object.fromEntries(kept);
     });
+    if (generation !== undefined) {
+      const stillHeld = [...byId.values()].filter(
+        (shown): shown is Extract<NotMe, { state: "held" }> =>
+          shown?.state === "held",
+      );
+      setUndoneReversals((before) => {
+        if (!before.length) return before;
+        const kept = before.filter(
+          (u) =>
+            generation <= u.acceptedAt ||
+            stillHeld.some(
+              (shown) =>
+                shown.hold.deadline === u.deadline &&
+                sameReversal(shown, u.target),
+            ),
+        );
+        return kept.length === before.length ? before : kept;
+      });
+    }
     settleAnswers(rows);
   }
 
@@ -978,7 +1001,7 @@ export function InboxClient({
 
   const replaceOrigin = useEffectEvent(() => {
     if (latest.current.origin === data) return;
-    sequence.current++;
+    const generation = ++sequence.current;
     windowRead.current = undefined;
     const previous = latest.current.filters;
     const newAddress = addressed && lastAddress.current !== addressed;
@@ -1019,7 +1042,7 @@ export function InboxClient({
         updatesOf(data),
       ),
     );
-    readAnswers(data);
+    readAnswers(data, generation);
     publishWindow({ origin: data, data, filters: wanted, matches: true });
   });
   useLayoutEffect(() => {
@@ -1229,6 +1252,31 @@ export function InboxClient({
   const allReversals = new Map<string, ReversalEntry>();
   function putReversal(entry: ReversalEntry) {
     if (!canReadSpace(entry.space)) return;
+    if (
+      undoneReversals.some(
+        (u) =>
+          u.deadline === entry.deadline && sameReversal(u.target, entry.target),
+      )
+    )
+      return;
+    const freshDetail =
+      detail?.kind === "update" && detail.update.id === entry.row
+        ? detail.update.not_me
+        : detail?.kind === "request" && detail.row.id === entry.row
+          ? detail.row.resolution?.not_me
+          : undefined;
+    if (
+      freshDetail !== undefined &&
+      focus !== undefined &&
+      (entry.acceptedAtMs === undefined ||
+        focus.receivedAt > entry.acceptedAtMs) &&
+      !(
+        freshDetail?.state === "held" &&
+        sameReversal(freshDetail, entry.target) &&
+        freshDetail.hold.deadline === entry.deadline
+      )
+    )
+      return;
     const prior = allReversals.get(entry.row);
     allReversals.set(
       entry.row,
@@ -2015,11 +2063,25 @@ export function InboxClient({
                 space,
                 focus: source,
                 acceptedAt: sequence.current,
+                acceptedAtMs: Date.now(),
               },
             }));
           } else {
             const doneDeadline =
               target.state === "held" ? target.hold.deadline : undefined;
+            if (doneDeadline !== undefined) {
+              const acceptedAt = sequence.current;
+              setUndoneReversals((before) => [
+                ...before.filter(
+                  (u) =>
+                    !(
+                      u.deadline === doneDeadline &&
+                      sameReversal(u.target, target)
+                    ),
+                ),
+                { target, deadline: doneDeadline, acceptedAt },
+              ]);
+            }
             setReversalHolds((before) => {
               const entries = Object.entries(before);
               const kept = entries.filter(
