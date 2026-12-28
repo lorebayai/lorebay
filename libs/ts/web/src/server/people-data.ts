@@ -106,7 +106,10 @@ export const readMemberById = cache(
 );
 
 export const readSponsoredAgents = cache(
-  async (namespace: string): Promise<Map<string, SponsoredAgent[]>> => {
+  async (
+    namespace: string,
+    all: boolean,
+  ): Promise<Map<string, SponsoredAgent[]>> => {
     const bySponsor = new Map<string, SponsoredAgent[]>();
     let cursor: string | undefined;
     do {
@@ -114,7 +117,7 @@ export const readSponsoredAgents = cache(
         namespace,
         limit: maxPageLimit,
         cursor,
-        all: true,
+        all,
       });
       for (const agent of page.items) {
         if (agent.disconnected !== null) continue;
