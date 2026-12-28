@@ -7,6 +7,11 @@ import { getAppearance } from "../api/accounts";
 import { getNamespace, listNamespaces } from "../api/namespaces";
 import { isReleased, releasedSurfaces, signUpOffered } from "../capabilities";
 import { checkHost, type Bases, type Host, type HostContext } from "../host";
+import {
+  actionSessionHeader,
+  pageDraftHeader,
+  pageReaderHeader,
+} from "../live/session-headers";
 import { createPageRoutes, matchRoute, isRouteId, routePath } from "../routes";
 import { namespaceCandidate } from "../routes/namespace";
 import { samePath } from "../routes/web-address";
@@ -460,6 +465,39 @@ export function createProxy(
     const nonce = isDocument ? randomBytes(16).toString("base64") : undefined;
     const { session, verified, changes, ended, accountDeleted } =
       await refreshChanges(host, request);
+    const pageReader = request.headers.get(pageReaderHeader);
+    if (request.headers.has("next-action") && pageReader !== null) {
+      let refusal: "changed" | "ended" | undefined;
+      if (verified && verified.userId !== pageReader) refusal = "changed";
+      else if (
+        request.headers.has(pageDraftHeader) &&
+        session !== "unreachable"
+      ) {
+        // The action handles an unavailable account store; only a definite refusal ends the page.
+        const accepted =
+          verified &&
+          (await acceptsSignIn(() =>
+            readProxyWithSession(
+              listNamespaces,
+              { limit: 1 },
+              {
+                headers: request.headers,
+                device: request.cookies.get(deviceCookie)?.value,
+              },
+              verified.accessToken,
+            ),
+          ).catch(() => true));
+        if (!accepted) refusal = "ended";
+      }
+      if (refusal)
+        return new NextResponse(null, {
+          status: 401,
+          headers: {
+            "Cache-Control": "private, no-store",
+            [actionSessionHeader]: refusal,
+          },
+        });
+    }
     for (const change of changes?.cookies ?? []) {
       if (change.maxAge === 0) request.cookies.delete(change.name);
       else request.cookies.set(change.name, change.value);

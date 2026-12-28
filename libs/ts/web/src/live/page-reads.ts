@@ -1,6 +1,27 @@
-import { isUnansweredStatus } from "../shell/action-result";
+import { isUnansweredStatus, SessionEndedError } from "../shell/action-result";
 import { defaultWebSettings } from "../web-settings";
 import { latestNavigation } from "./navigation-start";
+import {
+  actionSessionHeader,
+  pageDraftHeader,
+  pageReaderHeader,
+} from "./session-headers";
+
+let signedInPage:
+  | {
+      base: string;
+      reader: string;
+      hasDraft: () => boolean;
+      onEnded: (changed: boolean) => boolean;
+    }
+  | undefined;
+
+export function bindPageReader(page: NonNullable<typeof signedInPage>) {
+  signedInPage = page;
+  return () => {
+    if (signedInPage === page) signedInPage = undefined;
+  };
+}
 
 function readRetryMs(
   key: "retryFirst" | "retryLongest",
@@ -71,6 +92,27 @@ export function holdPageReads(): void {
     const method =
       init?.method ?? (input instanceof Request ? input.method : "GET");
     const headers = new Headers(init?.headers);
+    const page = signedInPage;
+    if (page && headers.has("next-action")) {
+      headers.set(pageReaderHeader, page.reader);
+      if (page.hasDraft()) headers.set(pageDraftHeader, "1");
+      const response = await send(input, { ...init, headers });
+      const refusal = response.headers.get(actionSessionHeader);
+      const redirect = response.headers.get("x-action-redirect")?.split(";")[0];
+      const next = redirect ? URL.parse(redirect, page.base) : null;
+      const ended =
+        refusal === "ended" ||
+        next?.searchParams.get("notice") === "session.ended";
+      if (
+        signedInPage === page &&
+        (ended || refusal === "changed") &&
+        page.onEnded(refusal === "changed")
+      ) {
+        void response.body?.cancel();
+        throw new SessionEndedError("You’re signed out here.");
+      }
+      return response;
+    }
     // Only a read is held, so no write is sent twice; a failed prefetch is harmless.
     if (
       !["GET", "HEAD"].includes(method.toUpperCase()) ||

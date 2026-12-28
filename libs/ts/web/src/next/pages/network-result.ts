@@ -1,7 +1,9 @@
 import {
   connectionMissing,
   connectionMissingKey,
+  draftSignedOutKey,
   isDroppedConnection,
+  SessionEndedError,
   type ActionResult,
 } from "../../shell/action-result";
 
@@ -12,6 +14,13 @@ export async function networkResult<T extends ActionResult<unknown>>(
   try {
     return await run();
   } catch (error) {
+    if (error instanceof SessionEndedError)
+      return {
+        ok: false as const,
+        code: "session.ended",
+        detail: error.message,
+        messageKey: draftSignedOutKey,
+      };
     if (!isDroppedConnection(error)) throw error;
     return {
       ok: false as const,

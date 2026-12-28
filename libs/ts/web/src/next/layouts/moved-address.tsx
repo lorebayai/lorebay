@@ -21,6 +21,28 @@ function holdsText(field: EventTarget) {
   return field.isContentEditable && field.textContent !== "";
 }
 
+export function hasTypedText(): boolean {
+  for (const field of typedIn) {
+    if (field instanceof Node && !field.isConnected) typedIn.delete(field);
+    else if (
+      !(
+        field instanceof HTMLInputElement &&
+        (["password", "search"].includes(field.type) ||
+          ["current-password", "new-password", "one-time-code"].includes(
+            field.autocomplete,
+          ))
+      ) &&
+      holdsText(field)
+    )
+      return true;
+  }
+  return false;
+}
+
+export function forgetTypedText() {
+  typedIn.clear();
+}
+
 /** True while an address move is held, such as during navigation or an unsaved draft. */
 export const MoveHeld = createContext(false);
 

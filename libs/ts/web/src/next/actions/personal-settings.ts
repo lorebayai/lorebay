@@ -383,7 +383,7 @@ export async function changePasswordAction(raw: {
       messageKey: "web.account.security.password.checkInput",
     };
   }
-  const { viewerId, idempotencyKey, returnPath, password } = parsed.data;
+  const { viewerId, idempotencyKey, password } = parsed.data;
   let refusalKey: WebMessageKey | undefined;
   const storeMode = { hosted: false };
   const result = await answerAction(

@@ -50,6 +50,8 @@ import { AgentPanel, agentPanelRecord } from "./agent-panel";
 import { useRecordSearch } from "./record-search";
 import {
   HoldMove,
+  forgetTypedText,
+  hasTypedText,
   MoveHeld,
   RegisterLeaveGuard,
   StartMove,
@@ -61,6 +63,8 @@ import type { AppFrameProps } from "../../shell/app-frame";
 import { PageRoutesContext } from "../../shell/page-routes";
 import { useLiveStream } from "../../live/live-stream";
 import { latestNavigation } from "../../live/navigation-start";
+import { bindPageReader } from "../../live/page-reads";
+import { readerChangedHeader } from "../../live/session-headers";
 import { liveStreamAddress } from "../../live/scope";
 import { useWebSettings } from "../../shell/web-settings";
 import {
@@ -109,6 +113,7 @@ import {
   DeletedBanner,
   OfflineNotice,
   SignOutFailedNotice,
+  SignedOutDraft,
 } from "../../shell/state-view";
 import { SignOutForm } from "../../shell/sign-out-form";
 import {
@@ -446,37 +451,84 @@ export default function FrameRoute({
   const restoringRef = useRef(latestNavigation().kept === true);
   const signingOut = useRef(false);
   const leavingSession = useRef(false);
+  const leaveGuards = useRef(new Set<LeaveGuard>());
+  const waitingForSignIn = useRef(false);
+  const [draftHeld, setDraftHeld] = useState(false);
   const signInHref = base + routePath("sign_in");
   const isSessionEnding = useCallback(
     () => signingOut.current || leavingSession.current,
     [],
   );
+  const hasDraft = useCallback(
+    () =>
+      waitingForSignIn.current ||
+      leaveGuards.current.size > 0 ||
+      hasTypedText(),
+    [],
+  );
   const leaveSignedOut = useCallback(
-    (destination: "sign_in" | "reload") => {
-      if (isSessionEnding()) return;
+    (destination: "sign_in" | "reload", keepDraft = true) => {
+      if (isSessionEnding()) return false;
+      if (keepDraft && hasDraft()) {
+        if (!waitingForSignIn.current) {
+          waitingForSignIn.current = true;
+          flushSync(() => {
+            setDraftHeld(true);
+          });
+        }
+        return true;
+      }
       signingOut.current = true;
+      forgetTypedText();
       flushSync(() => {
         setRegisteredView(undefined);
         setEndingSession(true);
       });
       if (destination === "sign_in") window.location.replace(signInHref);
       else window.location.reload();
+      return true;
     },
-    [isSessionEnding, signInHref],
+    [hasDraft, isSessionEnding, signInHref],
   );
   useSignOutListener(basePath, () => {
     leaveSignedOut("sign_in");
   });
+  useLayoutEffect(
+    () =>
+      bindPageReader({
+        base,
+        reader,
+        hasDraft,
+        onEnded: (changed) => leaveSignedOut("reload", !changed),
+      }),
+    [base, reader, hasDraft, leaveSignedOut],
+  );
+  useLayoutEffect(() => forgetTypedText, [reader]);
   const [offline, setOffline] = useState<false | "offline" | "away">(false);
   // Leaving for a page the server can't send ends on the browser's error page, so ask first.
   const askServer = useCallback(
     async (url: URL, signal?: AbortSignal) => {
       if (signal?.aborted || isSessionEnding()) return undefined;
+      const checkingHeldDraft = waitingForSignIn.current;
       const response = await fetch(url, { signal }).catch(() => undefined);
       if (signal?.aborted || isSessionEnding()) return undefined;
       if (response?.status === 401) {
-        leaveSignedOut("reload");
+        leaveSignedOut(
+          "reload",
+          !response.headers.has(readerChangedHeader) &&
+            response.headers.get("X-Lorebay-Account-Deleted") !== "1",
+        );
         return undefined;
+      }
+      if (waitingForSignIn.current) {
+        if (
+          !checkingHeldDraft ||
+          response?.status !== 204 ||
+          url.searchParams.has("namespace")
+        )
+          return undefined;
+        waitingForSignIn.current = false;
+        setDraftHeld(false);
       }
       const unanswered =
         !response ||
@@ -567,7 +619,6 @@ export default function FrameRoute({
       setWatchedSpace((current) => (current === id ? undefined : current));
     };
   }, []);
-  const leaveGuards = useRef(new Set<LeaveGuard>());
   const registerLeaveGuard = useCallback((guard: LeaveGuard) => {
     leaveGuards.current.add(guard);
     return () => {
@@ -786,6 +837,7 @@ export default function FrameRoute({
   }, []);
   const livePage =
     !endingSession &&
+    !draftHeld &&
     isReleased("live_view", frame.released) &&
     match?.id === "task_live" &&
     registeredView?.reader === reader &&
@@ -796,7 +848,8 @@ export default function FrameRoute({
     registeredView.key === match.params.key
       ? registeredView
       : undefined;
-  const live = !endingSession && isReleased("live", frame.released);
+  const live =
+    !endingSession && !draftHeld && isReleased("live", frame.released);
   const leaveLostNamespace = useCallback(() => {
     if (signingOut.current || leavingNamespace.current === namespaceId) return;
     leavingNamespace.current = namespaceId;
@@ -1398,7 +1451,8 @@ export default function FrameRoute({
           onRetry={refresh}
         />
       )}
-      <Activity mode={restoring ? "hidden" : "visible"}>
+      {draftHeld && <SignedOutDraft href={signInHref} />}
+      <Activity mode={restoring || draftHeld ? "hidden" : "visible"}>
         <PageRoutesContext.Provider value={pages}>
           <AppNavigateScope.Provider value={navigate}>
             <AppRefreshScope.Provider value={refresh}>

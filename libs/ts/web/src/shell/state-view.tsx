@@ -111,6 +111,27 @@ export function SignOutFailedNotice({
   );
 }
 
+export function SignedOutDraft({ href }: { href: string }) {
+  const t = useTranslations();
+  return (
+    <main>
+      <PageListState
+        title={t("web.shell.stateView.draftSignedOut")}
+        line={t("web.shell.stateView.draftHeld")}
+        actionContent={
+          <Button
+            variant="primary"
+            size="lg"
+            render={<a href={href} target="_blank" rel="noopener" />}
+          >
+            {t("web.shell.stateView.draftSignIn")}
+          </Button>
+        }
+      />
+    </main>
+  );
+}
+
 export function NoListMatches({
   onClear,
   message,
