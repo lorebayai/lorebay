@@ -1610,6 +1610,15 @@ pub(crate) enum CommentCommand {
 
 #[derive(Clone, Debug, Subcommand)]
 pub(crate) enum NamespaceCommand {
+    /// Copy the account join prompt and the tool's connect steps.
+    JoinPrompt {
+        #[arg(value_name = "NAMESPACE", help = "Namespace slug or ID")]
+        name: String,
+        #[arg(long, value_parser = JOIN_PROMPT_TOOLS)]
+        tool: Option<String>,
+        #[arg(long)]
+        prompt_only: bool,
+    },
     /// List one page of your namespaces, Personal first.
     List(Page),
     /// Show a namespace's address, your role and what it allows.

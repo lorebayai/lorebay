@@ -29,6 +29,7 @@ use crate::me::{self, namespaces};
         agents::mint_renewal_token,
         agents::renew_claim,
         agents::join,
+        agents::join_org,
         agents::session_start,
         agents::agent_arrivals,
         agents::agent_session_start,

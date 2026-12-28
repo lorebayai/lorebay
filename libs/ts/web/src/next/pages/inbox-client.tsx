@@ -718,17 +718,43 @@ export function InboxClient({
     if (!listed && heldNotes.notes[row.id] === "unknown") settleAnswers([row]);
   });
 
-  const evictMention = useEffectEvent((id: string) => {
+  const evictRecord = useEffectEvent((id: string) => {
     const window = latest.current;
+    const { items, waiting } = window.data;
+    const other = (row: InboxRequest) => row.id !== id;
     publishWindow({
       ...window,
       data: {
         ...window.data,
-        items: window.data.items.filter((item) => itemId(item) !== id),
+        items: items.filter((item) => itemId(item) !== id),
+        // A record left in a list is selected and read again, without end.
+        waiting: waiting && {
+          ...waiting,
+          items: waiting.items.filter(other),
+          also_decide: waiting.also_decide.filter(other),
+        },
       },
     });
     select((before) => (before?.position.id === id ? undefined : before));
     if (windowRead.current === "refresh") void refresh(window.filters);
+  });
+
+  // A closed request's record can't be read, so it closes and the list says why.
+  const closeRequest = useEffectEvent((id: string) => {
+    evictRecord(id);
+    setReceipt((before) =>
+      before?.row === id && before.refused
+        ? { ...before, closed: true }
+        : {
+            row: id,
+            message: {
+              kind: "key",
+              key: "web.catchUp.inbox.requestClosed",
+            },
+            refused: false,
+            closed: true,
+          },
+    );
   });
 
   useEffect(() => {
@@ -759,7 +785,19 @@ export function InboxClient({
             "update" in selected &&
             selected.update.kind === "comment"
           ) {
-            evictMention(selected.update.id);
+            evictRecord(selected.update.id);
+            return;
+          }
+          // Other reasons live only in their record, which closing would take with it.
+          if (
+            "row" in selected &&
+            selected.row.decisions.some(
+              ({ operation }) => operation === "decline_knowledge",
+            ) &&
+            (result.code === "request.already_withdrawn" ||
+              result.code === "request.already_stale")
+          ) {
+            closeRequest(selected.row.id);
             return;
           }
           setFocusError({
@@ -1764,6 +1802,7 @@ export function InboxClient({
                 : { kind: "key", key: "web.catchUp.inbox.decisionRecorded" },
             refused: false,
           });
+          details?.onRecorded?.();
         } else applied = terminal;
       }
       void refresh(latest.current.filters);
@@ -2424,6 +2463,11 @@ export function InboxClient({
       detail: showText(t, detail),
       disabled: sendingPreview,
       sending: accepted.pending,
+      declines:
+        accepted.intent.kind === "decision" &&
+        accepted.intent.operation === "decline_knowledge"
+          ? String(accepted.intent.bound.proposal)
+          : undefined,
       run: () => {
         retryWrite(accepted);
       },
