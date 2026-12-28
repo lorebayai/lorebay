@@ -13,7 +13,9 @@ fn strip(text: &str) -> String {
 #[test]
 fn hidden_chars_matches_ranges_and_keeps_visible_sequences() {
     for (name, input, expected) in CASES {
-        assert_eq!(strip(input), expected, "{name}");
+        let once = strip(input);
+        assert_eq!(once, expected, "{name}");
+        assert_eq!(strip(&once), once, "{name} (second pass)");
     }
     assert_eq!(
         hidden_chars("\u{202E}\u{E0041}")
@@ -74,11 +76,15 @@ const CASES: [(&str, &str, &str); 27] = [
         "\u{4E3D}\u{FE00}\u{FE01}",
         "\u{4E3D}\u{FE00}",
     ),
-    ("slashed zero", "0\u{FE00}\u{FE00}", "0\u{FE00}"),
     (
-        "math script A",
-        "\u{1D49C}\u{FE01}\u{FE00}",
-        "\u{1D49C}\u{FE01}",
+        "part alternation mark VS",
+        "\u{303D}\u{FE0F}\u{FE0F}",
+        "\u{303D}\u{FE0F}",
+    ),
+    (
+        "joiner next to removed selector",
+        "a\u{FE01}\u{200D} a\u{200D}\u{FE0F} a\u{E0100}\u{200D} a\u{200D}\u{E0100} ",
+        "a a a a ",
     ),
     (
         "joiner and stray VS",

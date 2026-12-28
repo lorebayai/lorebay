@@ -252,14 +252,12 @@ fn takes_symbol_selector(text: &str, start: usize) -> bool {
     if is_han(previous) && matches!(selector, Some('\u{FE00}'..='\u{FE02}')) {
         return true;
     }
-    if (previous == '0' && selector == Some('\u{FE00}'))
-        || (is_math_script_letter(previous) && matches!(selector, Some('\u{FE00}' | '\u{FE01}')))
-    {
-        return true;
-    }
     if is_emoji(previous)
         || (is_symbol(previous) && !previous.is_ascii())
-        || matches!(previous, '\u{203C}' | '\u{2049}' | '\u{2139}' | '\u{3030}')
+        || matches!(
+            previous,
+            '\u{203C}' | '\u{2049}' | '\u{2139}' | '\u{3030}' | '\u{303D}'
+        )
     {
         return true;
     }
@@ -268,22 +266,12 @@ fn takes_symbol_selector(text: &str, start: usize) -> bool {
         && text[start + HIDDEN_CHAR_BYTES..].starts_with('\u{20E3}')
 }
 
-fn is_math_script_letter(character: char) -> bool {
-    character.is_alphabetic()
-        && matches!(
-            character,
-            '\u{210A}'
-                | '\u{210B}'
-                | '\u{2110}'
-                | '\u{2112}'
-                | '\u{211B}'
-                | '\u{212C}'
-                | '\u{212F}'
-                | '\u{2130}'
-                | '\u{2131}'
-                | '\u{2134}'
-                | '\u{1D49C}'..='\u{1D4CF}'
-        )
+fn is_removed_selector(text: &str, start: usize, character: char) -> bool {
+    match character {
+        '\u{FE00}'..='\u{FE0F}' => !takes_symbol_selector(text, start),
+        '\u{E0100}'..='\u{E01EF}' => !takes_han_selector(text, start),
+        _ => false,
+    }
 }
 
 fn takes_han_selector(text: &str, start: usize) -> bool {
@@ -359,10 +347,13 @@ fn joins(text: &str, start: usize) -> bool {
     let Some(previous) = before.chars().next_back() else {
         return false;
     };
-    if previous == '\u{FE0F}' && !takes_symbol_selector(text, start - HIDDEN_CHAR_BYTES) {
+    if is_removed_selector(text, start - previous.len_utf8(), previous) {
         return false;
     }
     let next = text[start + HIDDEN_CHAR_BYTES..].chars().next();
+    if next.is_some_and(|ch| is_removed_selector(text, start + HIDDEN_CHAR_BYTES, ch)) {
+        return false;
+    }
     if is_emoji(previous) && next.is_some_and(|ch| ch != '\u{FE0F}' && is_emoji(ch)) {
         return true;
     }
