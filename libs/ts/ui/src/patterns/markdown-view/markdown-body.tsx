@@ -8,6 +8,7 @@ import styles from "./markdown-view.module.css";
 import { bareAddress, linkDestinationEnd } from "./link-destination";
 import { parseMarkdown, type MarkdownBlock } from "./parse-markdown";
 import {
+  drawsNothing,
   hasFenceMetadata,
   reviewAddress,
   reviewProse,
@@ -332,10 +333,12 @@ export function MarkdownBody({
     ? markdown.replace(/\r\n?/gu, "\n").split("\n")
     : undefined;
   const render = (text: string) =>
-    renderMarkdownInline(text, entries, {
-      review,
-      showAddress: discloseAddresses ? reviewAddress : undefined,
-    });
+    discloseAddresses && drawsNothing(text)
+      ? reviewText(text)
+      : renderMarkdownInline(text, entries, {
+          review,
+          showAddress: discloseAddresses ? reviewAddress : undefined,
+        });
   const top =
     topDepth === "first"
       ? (blocks.find((block) => block.kind === "heading")?.depth ?? 0)

@@ -27,6 +27,7 @@ import {
 } from "../markdown-view/parse-markdown";
 import {
   drawnText,
+  drawsNothing,
   reviewAddress,
   reviewProse,
   reviewSource,
@@ -299,7 +300,8 @@ function Redline({
   const render = (text: string, changed = false, reveal = false) => {
     const blank = changed && !text.trim();
     if (block.kind === "source") return reviewSource(text, blank);
-    return block.kind === "code" || blank
+    // Emphasis or code around only unseen characters draws nothing: show the source.
+    return block.kind === "code" || (changed && drawsNothing(text))
       ? reviewText(text, blank)
       : renderMarkdownInline(text, entries, {
           review: true,
@@ -391,12 +393,7 @@ function Redline({
               entries={entries}
               review
               renderCell={(text) => (
-                <DiffMark kind={mark}>
-                  {renderMarkdownInline(text, entries, {
-                    review: true,
-                    showAddress: reviewAddress,
-                  })}
-                </DiffMark>
+                <DiffMark kind={mark}>{render(text, true)}</DiffMark>
               )}
             />
           ) : (

@@ -52,9 +52,6 @@ export function* markdownLinks(markdown: string) {
     yield { name, target: prose.slice(start, end) };
   }
 }
-export const inlineLink =
-  /(!?)\[([^\[\]]*)\]\((entry:(?:[^()\r\n]|\([^()\r\n]*\))+|(?:[^()\s]|\([^()\s]*\))+)\)/u;
-
 export function wholeLink(text: string) {
   const opening = /^(!?)\[([^\[\]]*)\]\(/u.exec(text);
   if (!opening) return;

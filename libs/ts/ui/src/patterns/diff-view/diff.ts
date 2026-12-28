@@ -1,10 +1,11 @@
 import {
   bareAddress,
-  inlineLink,
+  linkDestinationEnd,
   wholeLink,
 } from "../markdown-view/link-destination";
 import { parseMarkdown } from "../markdown-view/parse-markdown";
 import {
+  destination,
   fenceMetadata,
   hasFenceMetadata,
   sourceSyntax,
@@ -223,11 +224,27 @@ type Span =
 const word =
   /!?\[[^\[\]]*\]\([^()[\]\s]*\)|\*\*[^*]+\*\*|\*[^*\n]+\*|`[^`]+`|[$#@]?[\p{L}\p{N}]+(?:['’.,:/-][\p{L}\p{N}]+)*%?|\s+|\S/gu;
 // A source run keeps each address whole, so it can be drawn left to right.
-const sourceWord = new RegExp(`${bareAddress}|${word.source}`, "gu");
-const markdownWord = new RegExp(
-  `${inlineLink.source}|${sourceWord.source}`,
-  "gu",
-);
+const sourceWord = new RegExp(`${destination}|${word.source}`, "gimu");
+const proseWord = `(!?)\\[[^\\[\\]]*\\]\\(|${bareAddress}|${word.source}`;
+
+// A link is one token, ending where the reader ends it.
+function markdownWords(text: string) {
+  const words = new RegExp(proseWord, "gu");
+  const findEnd = linkDestinationEnd(text);
+  const tokens: string[] = [];
+  for (let match = words.exec(text); match; match = words.exec(text)) {
+    const [token, image] = match;
+    if (image === undefined) {
+      tokens.push(token);
+      continue;
+    }
+    const end = findEnd(words.lastIndex, !image);
+    words.lastIndex = end < 0 ? match.index + 1 : end + 1;
+    tokens.push(text.slice(match.index, words.lastIndex));
+  }
+  return tokens;
+}
+
 function linkLabel(token: string) {
   const link = wholeLink(token);
   return link ? `${link.image ?? ""}[${link.label ?? ""}]` : token;
@@ -237,11 +254,11 @@ function wordDiff(
   before: string,
   after: string,
   budget: AlignmentBudget,
-  token = word,
+  words = (text: string): string[] => text.match(word) ?? [],
 ): Span[] {
-  const markdown = token === markdownWord;
-  const left = before.match(token) ?? [];
-  const right = after.match(token) ?? [];
+  const markdown = words === markdownWords;
+  const left = words(before);
+  const right = words(after);
   const matches = markdown
     ? matchingItems(left.map(linkLabel), right.map(linkLabel), budget)
     : matchingItems(left, right, budget);
@@ -313,7 +330,7 @@ export type LineRow =
 export function markdownSpanComparer(cells = maxAlignmentCells) {
   const budget = { remaining: cells };
   return (before: string, after: string) =>
-    wordDiff(before, after, budget, markdownWord);
+    wordDiff(before, after, budget, markdownWords);
 }
 
 function textLines(text: string) {
@@ -373,6 +390,8 @@ function visibleBlock(block: Block, other?: Block): Block {
         ? block.source.split("\n")[1]
         : (block.kind === "item" ? listItem : heading).exec(block.source)?.[0];
   return sourceSyntax.test(block.source) ||
+    // The table parser splits at an escaped pipe too.
+    (block.kind === "table" && block.source.includes("\\|")) ||
     !block.text.trim() ||
     (block.kind === "code" &&
       other?.kind !== "code" &&
@@ -426,10 +445,10 @@ export function diffMarkdown(
             right.text,
             budget,
             left.kind === "source"
-              ? sourceWord
+              ? (text) => text.match(sourceWord) ?? []
               : left.kind === "code" || left.kind === "table"
-                ? word
-                : markdownWord,
+                ? undefined
+                : markdownWords,
           ),
         });
         i++;

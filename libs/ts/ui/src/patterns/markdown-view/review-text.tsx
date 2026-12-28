@@ -12,6 +12,15 @@ const codePoint = (value: string) =>
 /** What of the text draws something: two runs with the same answer look alike. */
 export const drawnText = (text: string) => text.replace(invisible, "");
 
+// The marks `renderMarkdownInline` consumes around other text.
+const formatting =
+  /`([^`]+)`|\*\*(.+?)\*\*|\*([^*\s](?:[^*]*[^*\s])?)\*|(?<!\w)_([^_\s](?:[^_]*[^_\s])?)_(?!\w)/g;
+
+export function drawsNothing(text: string): boolean {
+  const inner = text.replace(formatting, "$1$2$3$4");
+  return inner === text ? !drawnText(text) : drawsNothing(inner);
+}
+
 /** Prose keeps joiners, selectors and spaces as written; only direction controls read as codes. */
 export const reviewProse = (text: string) =>
   text.replace(/\p{Bidi_Control}/gu, codePoint);
@@ -36,14 +45,16 @@ export function reviewAddress(address: string) {
   );
 }
 
-const destination = new RegExp(`(${bareAddress}|entry:[^\\s<>)]+)`, "u");
+// An entry path holds spaces where it is a whole destination; matched without regard to case.
+export const destination = `(?<=\\(|:[ \\t]*<?|^)entry:(?:(?![ \\t]+(?:["']|$))[^()<>\\r\\n]|\\([^()<>\\r\\n]*\\))+|entry:[^\\s<>)]+|${bareAddress}`;
+const destinations = new RegExp(`(${destination})`, "imu");
 
 /** Markdown source reads in its own direction, except each address, which reads left to right. */
 export function reviewSource(text: string, escapeWhitespace = false) {
-  return text.split(destination).map((part, index) =>
+  return text.split(destinations).map((part, index) =>
     index % 2 ? (
       <bdi className={styles.destination} dir="ltr" key={index}>
-        {reviewText(part)}
+        {reviewText(part, true)}
       </bdi>
     ) : (
       reviewText(part, escapeWhitespace)
@@ -52,7 +63,7 @@ export function reviewSource(text: string, escapeWhitespace = false) {
 }
 
 export const sourceSyntax =
-  /<!--|^[ \t]*\[[^\]\n]+\]:|\]\([^()[\]\n]*?\s["']|^[ \t]*\|.*\\\|/mu;
+  /<!--|^[ \t]*\[[^\]\n]+\]:|\]\([^()[\]\n]*?\s["']/mu;
 
 export function fenceMetadata(source: string) {
   const lines = source.split("\n");
