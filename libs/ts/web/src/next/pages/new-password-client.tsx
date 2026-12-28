@@ -1,7 +1,7 @@
 "use client";
 
 import { isRedirectError } from "next/dist/client/components/redirect-error";
-import { useRef, type ReactElement } from "react";
+import { useRef } from "react";
 import { useTranslations } from "#translator";
 
 import { announceSignOut, signOutTarget } from "../../shell/sign-out-signal";
@@ -28,7 +28,6 @@ import { submissionKey } from "../auth/setup-link-submission";
 import { useAuthSubmission, useStripCode } from "../auth/use-auth-submission";
 import { InvalidAuthLink } from "./auth-confirm-client";
 import { networkResult } from "./network-result";
-import { StandaloneNoticeClient } from "./standalone-notice-client";
 
 /** Kept for story fixtures only; pages word this from the catalog. */
 export const endedSetupLink =
@@ -44,12 +43,10 @@ export function NewPasswordClient({
   passwordRule,
   signInHref,
   recovery,
-  signedIn,
 }: {
   action: NewPassword;
   passwordRule?: string;
   signInHref?: string;
-  signedIn?: { reader: string; returnPath: string };
   /** A recovery asks twice and ends on this page; a setup link does neither. */
   recovery?: {
     forgotPasswordHref: string;
@@ -58,7 +55,6 @@ export function NewPasswordClient({
     webBase: string;
     /** True when the action replaces or clears the sign-in before redirecting. */
     replacesSession?: boolean;
-    expired?: boolean;
   };
 }) {
   const t = useTranslations();
@@ -116,18 +112,6 @@ export function NewPasswordClient({
     { stripCode: true },
   );
   const errors = useFieldWords(result?.fields, passwordRule);
-  const guard = (view: ReactElement) =>
-    signedIn && recovery ? (
-      <StandaloneNoticeClient
-        {...signedIn}
-        webBase={recovery.webBase}
-        awaitingAction={pending}
-      >
-        {view}
-      </StandaloneNoticeClient>
-    ) : (
-      view
-    );
   if (result?.ok === false && result.code === "setup_link.ended")
     return (
       <SetupLinkRefused
@@ -137,43 +121,26 @@ export function NewPasswordClient({
       />
     );
   if (recovery && result?.ok && result.value.kind === "password_saved")
-    return guard(
+    return (
       <PasswordSavedView
         action={{
           label: t("web.account.newPassword.continue"),
           href: result.value.continueHref,
           onOpen: () => {},
         }}
-      />,
+      />
     );
   if (recovery && result?.ok === false) {
-    if (result.code === "link.invalid") return guard(<InvalidAuthLink />);
+    if (result.code === "link.invalid") return <InvalidAuthLink />;
     if (endedRecovery.has(result.code) || deadLink.has(result.code))
-      return guard(
+      return (
         <ExpiredEmailLinkView
           href={recovery.forgotPasswordHref}
           newerEmail={recovery.newerEmail}
-          detail={t(
-            result.outcomeUnconfirmed
-              ? "web.account.newPassword.endedUnconfirmed"
-              : "web.account.newPassword.notSaved",
-          )}
-        />,
+        />
       );
   }
-  if (recovery?.expired && !pending)
-    return guard(
-      <ExpiredEmailLinkView
-        href={recovery.forgotPasswordHref}
-        newerEmail={recovery.newerEmail}
-        detail={
-          result?.key
-            ? t("web.account.newPassword.endedUnconfirmed")
-            : undefined
-        }
-      />,
-    );
-  return guard(
+  return (
     <>
       <DocumentContinuation
         href={
@@ -197,7 +164,7 @@ export function NewPasswordClient({
         }}
         onSubmit={() => {}}
       />
-    </>,
+    </>
   );
 }
 

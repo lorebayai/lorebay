@@ -401,7 +401,6 @@ export function EmailChangeConfirmedView({
 }
 
 export type ExpiredEmailLinkViewProps = {
-  detail?: string;
   onSendNewLink?: () => void;
   href?: string;
   /** Points to a newer link that may have been mailed. */
@@ -413,7 +412,6 @@ export type ExpiredEmailLinkViewProps = {
 };
 
 export function ExpiredEmailLinkView({
-  detail,
   onSendNewLink,
   href,
   newerEmail,
@@ -423,7 +421,6 @@ export function ExpiredEmailLinkView({
 }: ExpiredEmailLinkViewProps) {
   const t = useTranslations();
   const lines = [
-    detail,
     newerEmail && t("web.account.emailLink.newerEmail"),
     setupLink && t("web.account.emailLink.setupLinkAgain"),
   ].filter(Boolean) as string[];

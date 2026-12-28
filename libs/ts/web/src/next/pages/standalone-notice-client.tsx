@@ -10,21 +10,15 @@ export function StandaloneNoticeClient({
   reader,
   returnPath,
   reloadOnRestore = false,
-  awaitingAction,
   children,
 }: {
   webBase: string;
   reader?: string;
   returnPath: string;
   reloadOnRestore?: boolean;
-  awaitingAction?: boolean;
   children: ReactNode;
 }) {
-  const signOut = useSignOutRedirect(webBase, {
-    reader,
-    returnPath,
-    awaitingAction,
-  });
+  const signOut = useSignOutRedirect(webBase, { reader, returnPath });
   useEffect(() => {
     if (!reloadOnRestore) return;
     // Registered above Activity so bfcache restores still fire after pagehide cleanup.
