@@ -1114,14 +1114,20 @@ async fn shared_request_links_hide_keys_on_http_and_mcp() {
     let short = request["short_link"].as_str().unwrap();
     let token = short.rsplit('/').next().unwrap();
     let path = namespace_path(&format!("/links/{token}"));
-    let link = format!(
-        "{}/team/team/requests/{}",
-        short.split_once("/r/").unwrap().0,
-        request["key"].as_str().unwrap()
-    );
-    let mcp = call(&server, &shared, "get_link", json!({"link":link})).await;
+    let base = short.split_once("/r/").unwrap().0;
+    let key = request["key"].as_str().unwrap();
+    let suffix = format!("/requests/{}", request["id"].as_str().unwrap());
     let web = list_page(&server, &shared, &path, &[]).await;
-    assert_eq!(mcp["address"], web["address"]);
+    assert!(web["key"].is_null(), "{web}");
+    for link in [
+        format!("{base}/team/team/requests/{key}"),
+        format!("{base}/team?request={key}"),
+    ] {
+        let mcp = call(&server, &shared, "get_link", json!({"link":link})).await;
+        assert!(mcp["key"].is_null(), "{mcp}");
+        assert!(mcp["address"].as_str().unwrap().ends_with(&suffix), "{mcp}");
+        assert_eq!(mcp["address"], web["address"]);
+    }
     assert_eq!(
         list_page(&server, &agent, &path, &[]).await["key"],
         request["key"]
