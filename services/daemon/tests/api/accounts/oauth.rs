@@ -156,6 +156,21 @@ async fn register_client_returns_client_id() {
 }
 
 #[tokio::test]
+async fn register_client_refuses_http_redirect_outside_loopback() {
+    let server = Server::start().await;
+    let response = register(
+        &server,
+        &registration("Example client", "http://client.example/callback"),
+    )
+    .await;
+
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let problem: Value = response.json().await.unwrap();
+    assert_eq!(problem["error"], "invalid_redirect_uri");
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn register_client_fails_when_registration_metadata_exceeds_limits() {
     let server = Server::start().await;
     let mut body = registration("Codex", "http://127.0.0.1:46137/callback");

@@ -490,6 +490,41 @@ async fn create_sign_in_returns_access_denied_redirect_when_person_cancels() {
     server.stop().await;
 }
 
+#[tokio::test]
+async fn create_sign_in_refuses_cli_client() {
+    let server = Server::start().await;
+    let session = create_password_session_ok(&server, DEVICE_A).await;
+    let input = authorization_request("lorebay-cli", REDIRECT_URI, &server).await;
+    let response = decision(
+        &server,
+        "team",
+        json!({"request":input, "decision":"connect", "posts":false}),
+        Some(&session),
+    )
+    .await;
+
+    assert_invalid_code(response, "client_id", Some("unauthorized_client")).await;
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn create_sign_in_refuses_missing_code_challenge() {
+    let server = Server::start().await;
+    let session = create_password_session_ok(&server, DEVICE_A).await;
+    let mut input = registered_request(&server).await;
+    input.as_object_mut().unwrap().remove("code_challenge");
+    let response = decision(
+        &server,
+        "team",
+        json!({"request":input, "decision":"connect", "posts":false}),
+        Some(&session),
+    )
+    .await;
+
+    assert_invalid(response, "code_challenge").await;
+    server.stop().await;
+}
+
 async fn registered_request(server: &Server) -> Value {
     let response = server
         .json(

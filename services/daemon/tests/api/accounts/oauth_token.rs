@@ -60,6 +60,19 @@ async fn exchange_code_fails_when_code_is_expired() {
 }
 
 #[tokio::test]
+async fn exchange_code_refuses_changed_redirect_port() {
+    let server = Server::start().await;
+    let client = server.register_client("Example client").await;
+    let code = server.approve_code(&client).await;
+
+    let response = server
+        .exchange_code_at(&client, &code, "http://127.0.0.1:46138/callback")
+        .await;
+    assert_oauth_error(response, "invalid_grant").await;
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn refresh_token_returns_new_tokens() {
     let server = Server::start().await;
     let agent = server.authorize_agent("Build agent").await;

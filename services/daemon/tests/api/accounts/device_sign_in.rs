@@ -132,6 +132,31 @@ async fn assert_ended_device_name(server: &Server, person: &Value, codes: &Value
 }
 
 #[tokio::test]
+async fn device_flow_refuses_registered_agent_client() {
+    let server = Server::start().await;
+    let client = server.register_client("Device client").await;
+    assert_error(
+        device_request(&server, &client, None).await,
+        "unauthorized_client",
+    )
+    .await;
+
+    let codes = codes(&server).await;
+    let browser = create_password_session_ok(&server, DEVICE_A).await;
+    assert_decision(
+        decide(&server, &codes, &browser, "confirm", Some("team")).await,
+        "confirm",
+    )
+    .await;
+    assert_error(
+        exchange(&server, &client, &codes).await,
+        "unauthorized_client",
+    )
+    .await;
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn request_device_code_fails_when_rate_limit_is_exceeded() {
     let configure = |config: &mut Value| {
         config["sign_in"]["advanced"]["device"]["starts_per_minute"] = json!(1);

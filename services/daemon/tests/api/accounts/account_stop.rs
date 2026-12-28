@@ -46,6 +46,46 @@ async fn removed_person_account_is_stopped_everywhere() {
     server.stop().await;
 }
 
+#[tokio::test]
+async fn returning_person_cannot_use_browser_session_from_before_removal() {
+    let server = Server::start().await;
+    let alice = server.tokens().await;
+    let directory = server.stop().await;
+    let server = restart_on_database_accounts(directory, &[TEST_USERNAME]).await;
+    let (browser, ren_id) = join_ren(&server).await;
+    let owner = alice["access_token"].as_str();
+
+    let removed = server
+        .json(
+            Method::DELETE,
+            &namespace_path(&format!("/people/{ren_id}")),
+            json!({"confirm":true}),
+            owner,
+        )
+        .await;
+    assert_eq!(removed.status(), StatusCode::OK);
+    let added = server
+        .json(
+            Method::POST,
+            &namespace_path("/people"),
+            json!({"name":"Ren"}),
+            owner,
+        )
+        .await;
+    assert_eq!(added.status(), StatusCode::CREATED);
+    let added: Value = added.json().await.unwrap();
+    assert_eq!(added["person"]["id"], ren_id);
+
+    let profile = server
+        .internal(Method::GET, "/v1/me/profile", "127.0.0.1")
+        .bearer_auth(browser["access_token"].as_str().unwrap())
+        .send()
+        .await
+        .unwrap();
+    assert_problem(profile, StatusCode::UNAUTHORIZED, "session.ended").await;
+    server.stop().await;
+}
+
 async fn issue_credentials(server: &Server, browser: Value) -> Credentials {
     let org_cli = cli_login_in(server, &browser, NAMESPACE).await;
     let personal_cli = cli_login_in(server, &browser, PERSONAL).await;
