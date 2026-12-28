@@ -1903,14 +1903,7 @@ async fn admit_membership(
     if returning.is_some() && lead_waiter.is_none() {
         return Err(AgentMembershipError::PermissionRequired);
     }
-    let removal =
-        returning.and_then(|member| Some((member.removed_actor_name.clone()?, member.removed_at)));
-    let role = if let Some(member) = returning {
-        let prior = SpaceRole::try_from(member.own_role.as_str()).map_err(anyhow::Error::from)?;
-        role.capped(Some(prior))
-    } else {
-        role
-    };
+    let (role, removal) = returning_terms(returning, role)?;
     let mut waiters: Vec<String> = lead_waiter.iter().map(ToString::to_string).collect();
     if let Some((_, host_waiter, _)) = &held_join {
         waiters.push(host_waiter.to_string());
@@ -1947,6 +1940,22 @@ async fn admit_membership(
         AdmissionAudience::Agent,
     )
     .await
+}
+
+/// A returning agent gets at most the role it had; its request says who removed it.
+fn returning_terms(
+    returning: Option<&member::Model>,
+    role: SpaceRole,
+) -> Result<(SpaceRole, Option<Removal>), AgentMembershipError> {
+    let Some(member) = returning else {
+        return Ok((role, None));
+    };
+    let prior = SpaceRole::try_from(member.own_role.as_str()).map_err(anyhow::Error::from)?;
+    let removal = member.removed_actor_name.clone();
+    Ok((
+        role.capped(Some(prior)),
+        removal.map(|actor| (actor, member.removed_at)),
+    ))
 }
 
 async fn open_pending_join_requests(
