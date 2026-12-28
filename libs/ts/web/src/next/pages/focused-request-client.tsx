@@ -118,9 +118,14 @@ function sameWriteIntent(
         left.selectedId === right.selectedId &&
         left.text === right.text
       );
-    case "undo":
     case "approve":
-      return left.kind === right.kind && left.version === right.version;
+      return (
+        left.kind === "approve" &&
+        left.version === right.version &&
+        left.mark === right.mark
+      );
+    case "undo":
+      return left.kind === "undo" && left.version === right.version;
     case "option":
       return (
         left.kind === "option" &&
