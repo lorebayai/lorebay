@@ -258,36 +258,48 @@ fn approve_path(id: &str) -> String {
 #[tokio::test]
 async fn erase_knowledge_waits_for_owner_browser_approval() {
     let (server, owner, agent) = setup_agent(two_people().await).await;
-    let entry = knowledge::seed(&server, &owner, "Discounts").await;
-    let path = knowledge::by_key(entry["key"].as_str().unwrap());
-    let erase = format!("{path}/history");
-    let id = raise_at(
-        &server,
-        &agent,
-        (Method::DELETE, &erase),
-        json!({"confirm":true,"name":"Discounts"}),
-    )
-    .await;
-    assert_eq!(
-        knowledge::read(&server, &owner, &path).await["content"],
-        entry["content"]
-    );
     let browser = create_password_session_ok(&server, DEVICE_A).await;
-    assert_eq!(
-        browser_request(&server, &browser, Method::POST, &approve_path(&id))
-            .json(&json!({}))
-            .send()
-            .await
-            .unwrap()
-            .status(),
-        StatusCode::OK
-    );
-    assert_problem(
-        request(&server, &owner, Method::GET, &path, Value::Null).await,
-        StatusCode::NOT_FOUND,
-        "not_found.generic",
-    )
-    .await;
-    assert_eq!(read(&server, &owner, &id).await["status"], "resolved");
+    for selector in ["id", "key", "path"] {
+        let name = format!("Discounts-{selector}");
+        let entry = knowledge::seed(&server, &owner, &name).await;
+        let path = knowledge::by_key(entry[selector].as_str().unwrap());
+        let erase = format!("{path}/history");
+        let key = Uuid::now_v7().to_string();
+        let body = json!({"confirm":true,"name":entry["name"]});
+        let asked = waiting(
+            send(
+                &server,
+                &agent,
+                (Method::DELETE, &erase, &key),
+                body.clone(),
+            )
+            .await,
+        )
+        .await;
+        let id = asked["request"]["id"].as_str().unwrap();
+        assert_eq!(
+            knowledge::read(&server, &owner, &path).await["content"],
+            entry["content"]
+        );
+        assert_eq!(
+            browser_request(&server, &browser, Method::POST, &approve_path(id))
+                .json(&json!({}))
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::OK
+        );
+        assert_problem(
+            request(&server, &owner, Method::GET, &path, Value::Null).await,
+            StatusCode::NOT_FOUND,
+            "not_found.generic",
+        )
+        .await;
+        let replay =
+            waiting(send(&server, &agent, (Method::DELETE, &erase, &key), body).await).await;
+        assert_eq!(replay["request"]["id"], id);
+        assert_eq!(replay["request"]["status"], "resolved");
+    }
     server.stop().await;
 }

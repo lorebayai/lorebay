@@ -2,9 +2,8 @@ use axum::Json;
 use axum::extract::State;
 use axum::response::{IntoResponse, Response};
 use lorebay_core::{
-    CallOperation, CallTarget, Caller, EraseKnowledgeInput, KnowledgeError, WriteCall,
-    WriteOperation, erase_knowledge, find_matching_repeat, read_space,
-    resolve_readable_knowledge_target_id, write_once,
+    CallTarget, Caller, EraseKnowledgeInput, WriteCall, WriteOperation, erase_knowledge,
+    find_matching_repeat, read_space, write_once,
 };
 use lorebay_http::{IdempotencyKey, RecordedOutcome, WriteOutcome};
 use lorebay_problem::ProblemDocument;
@@ -65,10 +64,10 @@ pub(crate) async fn erase<S: WebApiState>(
             state.library(),
             &caller,
             ("DELETE", Some(&space), key, ROUTE),
-            ids.clone(),
+            Vec::new(),
             (
                 "erase_knowledge",
-                json!({"entry":ids[1],"name":request.name}),
+                json!({"entry":path.entry,"name":request.name}),
             ),
         )
         .await
@@ -127,7 +126,7 @@ pub(super) async fn prepare_repeat<S: WebApiState>(
     else {
         return Ok((prepared, None));
     };
-    let Some(key) = key.filter(|_| !caller.is_agent()) else {
+    let Some(key) = key else {
         return Ok((prepared, None));
     };
     let Some((prefix, _)) = suffix_pair(&path.entry) else {
@@ -138,12 +137,20 @@ pub(super) async fn prepare_repeat<S: WebApiState>(
         entry: prefix.to_owned(),
     };
     let (_, ids) = target_ids(state, caller, &path).await?;
-    let candidate = keyed_write(
-        caller,
-        Some(key),
-        ("DELETE", ROUTE, ids),
-        Some(&(&path.entry, request)),
-    )?;
+    let candidate = if caller.is_agent() {
+        let body = json!({
+            "operation":"erase_knowledge",
+            "arguments":{"entry":path.entry,"name":request.name},
+        });
+        keyed_write(caller, Some(key), ("DELETE", ROUTE, ids), Some(&body))?
+    } else {
+        keyed_write(
+            caller,
+            Some(key),
+            ("DELETE", ROUTE, ids),
+            Some(&(&path.entry, request)),
+        )?
+    };
     let repeat = find_matching_repeat::<ApiProblem>(
         state.library(),
         &candidate.into_iter().collect::<Vec<_>>(),
@@ -158,27 +165,7 @@ async fn target_ids<S: WebApiState>(
     caller: &Caller,
     path: &EntryPath,
 ) -> Result<(String, Vec<Uuid>), ApiProblem> {
-    let target = path.target()?;
     let space = read_space(state.library(), caller, &path.space).await?.id;
-    if !caller.is_agent() {
-        let id = Uuid::parse_str(&space).map_err(anyhow::Error::from)?;
-        return Ok((space, vec![id]));
-    }
-    let entry_id = match Uuid::parse_str(&path.entry) {
-        Ok(id) => id,
-        Err(_) => resolve_readable_knowledge_target_id(
-            state.library(),
-            caller,
-            &space,
-            CallOperation::Write(WriteOperation::AskApproval),
-            &target,
-        )
-        .await?
-        .ok_or(KnowledgeError::NotFound)?,
-    };
-    let ids = vec![
-        Uuid::parse_str(&space).map_err(anyhow::Error::from)?,
-        entry_id,
-    ];
-    Ok((space, ids))
+    let id = Uuid::parse_str(&space).map_err(anyhow::Error::from)?;
+    Ok((space, vec![id]))
 }
