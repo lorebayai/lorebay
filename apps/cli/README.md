@@ -77,6 +77,8 @@ act as the agent (`--rationale` on `request create`/`change`/`delete`).
 `<namespace>/<space>` (namespace slug or ID). `request approve` takes Knowledge
 proposals and joins (browser; `--no-wait` exits 5); Approvals need the browser
 (exit 5 with link). `decline` takes all three. `answer` uses `--proposal-id`.
+For a Knowledge proposal, `request approve` uses the revision last shown by
+`request show`. Scripts can pass that revision with `--version`.
 Use refs (`acme/team#T-1`) or URLs for records. People default to `space use`;
 agents use session keys. `request list`, `agent ok`, `goal list` and `feed list`
 cover the namespace. Request IDs need no space; `open` checks requests first.

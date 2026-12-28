@@ -244,10 +244,10 @@ pub async fn assert_person_request_pages(
             } else {
                 let text = String::from_utf8_lossy(&output.stdout);
                 assert_eq!(text.lines().count(), chunk.len() + 1);
-                assert!(text.starts_with("Key\tStatus\tWaits on\tProposals\n"));
+                assert!(text.starts_with("Key\tStatus\tWaits on\tAsk\tProposals\n"));
                 for (line, (number, target)) in text.lines().skip(1).zip(chunk) {
                     assert_eq!(line.split('\t').next(), Some(request_key(number).as_str()));
-                    assert!(line.split('\t').nth(3).unwrap().contains(target));
+                    assert!(line.split('\t').nth(4).unwrap().contains(target));
                 }
             }
             let hint = if mode == "json" {
@@ -404,7 +404,7 @@ pub async fn assert_empty_person_request_search(server: &Server, space: &str) {
         if mode == "json" {
             assert!(list_items(&empty).is_empty());
         } else {
-            assert_eq!(empty.stdout, b"Key\tStatus\tWaits on\tProposals\n");
+            assert_eq!(empty.stdout, b"Key\tStatus\tWaits on\tAsk\tProposals\n");
         }
     }
 }
@@ -511,7 +511,7 @@ pub async fn assert_pending_request_listing(server: &Server, space: &str) {
         .await;
     assert_success(&list);
     let text = String::from_utf8(list.stdout).unwrap();
-    assert!(text.starts_with("Key\tStatus\tWaits on\tProposals\n"));
+    assert!(text.starts_with("Key\tStatus\tWaits on\tAsk\tProposals\n"));
     assert!(text.contains(r#"K-1 guide "quoted"\path.md"#));
     assert!(text.contains("R-7\tpending\t"));
     assert!(

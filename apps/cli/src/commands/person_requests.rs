@@ -19,7 +19,7 @@ use crate::constants::{
     AGENT_NOT_WAITING, CLI_CANCELLED, CLI_USAGE, CODE, DESTINATION, NAMESPACES, OUTCOME_WAITING,
     REQUEST_ALREADY_DECIDED, REQUEST_ALREADY_STALE, REQUEST_ALREADY_WITHDRAWN, REQUEST_GROUP,
 };
-use crate::credentials::{Session, Store, WriteTarget, WriteTargetKind};
+use crate::credentials::{Session, StateAccess, Store, WriteTarget, WriteTargetKind};
 use crate::error::{Failure, Result};
 use crate::http::{Http, invalid_response, on_bases};
 use crate::login::launch_browser;
@@ -72,7 +72,8 @@ pub(super) async fn run(
             space,
             person_request,
             no_wait,
-        } => approve(store, (space, person_request), no_wait).await,
+            version,
+        } => approve(store, (space, person_request), version, no_wait, mode).await,
         PersonRequestCommand::Decline {
             space,
             person_request,
@@ -471,13 +472,34 @@ pub(super) async fn show_request(
     let named = records::named(store, supplied, person_request, RecordKind::Request).await?;
     let store = &named.store;
     let (place, key) = RequestPlace::named(store, named.space.as_deref(), &named.item).await?;
-    request(
-        place.session(),
-        (Method::GET, place.path(&[&key])?),
-        None,
-        None,
-    )
-    .await
+    let current = place.read(&key).await?;
+    if let Some(mark) = proposal_read_mark(&current) {
+        remember_proposal(place.session(), mark).await?;
+    }
+    Ok(request_outcome(current))
+}
+
+fn proposal_read_mark(request: &Value) -> Option<(Uuid, i64)> {
+    let [proposal] = request["proposals"].as_array()?.as_slice() else {
+        return None;
+    };
+    Some((
+        Uuid::parse_str(request["id"].as_str()?).ok()?,
+        proposal["revision"].as_i64()?,
+    ))
+}
+
+async fn remember_proposal(session: &Session, (request, revision): (Uuid, i64)) -> Result<()> {
+    let _lock = session.store.lock().await?;
+    session
+        .store
+        .with_state(session.sign_in.id, StateAccess::Update, |state| {
+            let Some(state) = state else {
+                return Ok((false, ()));
+            };
+            let changed = state.read_proposals.insert(request, revision) != Some(revision);
+            Ok((changed, ()))
+        })
 }
 
 async fn withdraw(store: &Store, space: Option<&str>, person_request: &str) -> Result<Outcome> {
@@ -699,8 +721,8 @@ async fn list(
             .path(space.path(&[PERSON_REQUESTS])?)
             .command(command)
             .query(query)
-            .columns(vec!["Key", "Status", "Waits on", "Proposals"])
-            .fields(vec!["key", "status", "waits_on", "proposals"])
+            .columns(vec!["Key", "Status", "Waits on", "Ask", "Proposals"])
+            .fields(vec!["key", "status", "waits_on", "ask", "proposals"])
             .display_field(person_request_field as fn(&Value, &str) -> String)
             .build(),
     )
@@ -716,8 +738,8 @@ async fn waiting_on_you(store: &Store, page: Page, mode: OutputMode) -> Result<O
             "request list --namespace {}",
             output::shell_word(&session.sign_in.slug)
         ))
-        .columns(vec!["Key", "Space", "To do", "Blocking", "Asked by"])
-        .fields(vec!["key", "space", "verb", "blocking", "asker"])
+        .columns(vec!["Key", "Space", "To do", "Ask", "Blocking", "Asked by"])
+        .fields(vec!["key", "space", "verb", "ask", "blocking", "asker"])
         .display_field(waiting_field as fn(&Value, &str) -> String)
         .build();
     let body = read_page(&session, &page, &listing).await?;
@@ -772,6 +794,7 @@ fn wait_age(now: &Value, asked_at: &Value) -> Result<String> {
 fn waiting_field(request: &Value, field: &str) -> String {
     match field {
         "asker" => display_value(&request["asker"]["name"]),
+        "ask" => ask_text(request),
         "blocking" if request["blocking"] == true => "yes".to_owned(),
         "blocking" => "no".to_owned(),
         "key" => request_label(request).unwrap_or_default().to_owned(),
@@ -801,6 +824,7 @@ fn person_request_field(request: &Value, field: &str) -> String {
         ),
         "waits_on" if request["waits_on"].is_null() => "Unassigned".to_owned(),
         "waits_on" => display_value(&request["waits_on"]["name"]),
+        "ask" => ask_text(request),
         "target" => format!(
             "{} {}",
             display_value(&request["target"]["key"]),
@@ -820,6 +844,36 @@ fn person_request_field(request: &Value, field: &str) -> String {
         field if field.ends_with("_at") => display_time(&request[field]),
         field => display_field(request, field),
     }
+}
+
+fn ask_text(request: &Value) -> String {
+    let words = &request["words"];
+    if let Some(proposals) = request["proposals"]
+        .as_array()
+        .filter(|items| !items.is_empty())
+    {
+        return proposals
+            .iter()
+            .map(|proposal| {
+                format!(
+                    "{} {}",
+                    display_value(&proposal["action"]),
+                    display_value(&proposal["proposed_title"])
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+    }
+    [
+        &words["question"],
+        &words["action"],
+        &words["headline"],
+        &request["target"]["title"],
+    ]
+    .into_iter()
+    .find_map(Value::as_str)
+    .unwrap_or_default()
+    .to_owned()
 }
 
 fn decision_line(record: &Value, unapprovable: bool) -> String {
@@ -1128,7 +1182,9 @@ fn withdrawn_while_waiting() -> Failure {
 async fn approve(
     store: &Store,
     (supplied, key): (Option<String>, String),
+    version: Option<i64>,
     no_wait: bool,
+    mode: OutputMode,
 ) -> Result<Outcome> {
     let named = records::named(store, supplied.as_deref(), &key, RecordKind::Request).await?;
     let store = &named.store;
@@ -1137,6 +1193,7 @@ async fn approve(
         Some(current) => current,
         None => place.read(&key).await?,
     };
+    verify_proposal_read(place.session(), &current, version, mode).await?;
     if current["target"]["kind"] == "goal" && current["kind"] == "proposal" {
         let goal = current["target"]["id"]
             .as_str()
@@ -1162,6 +1219,48 @@ async fn approve(
     }
     let text = receipt_line(&body, "approve");
     Ok(Outcome::sentence(body, text))
+}
+
+async fn verify_proposal_read(
+    session: &Session,
+    current: &Value,
+    version: Option<i64>,
+    mode: OutputMode,
+) -> Result<()> {
+    let Some((request, revision)) = proposal_read_mark(current) else {
+        return if version.is_none() {
+            Ok(())
+        } else {
+            Err(Failure::Usage(
+                "--version applies to a single Knowledge proposal.".into(),
+            ))
+        };
+    };
+    if current["status"] != "pending" {
+        return Ok(());
+    }
+    let seen = session
+        .store
+        .with_state(session.sign_in.id, StateAccess::ReadOnly, |state| {
+            Ok((
+                false,
+                state.and_then(|state| state.read_proposals.get(&request).copied()),
+            ))
+        })?;
+    if version.or(seen) == Some(revision) {
+        return Ok(());
+    }
+    let detail = if version.or(seen).is_some() {
+        "This proposal changed since you read it. Review the current proposal, then run approve again."
+    } else {
+        "Review this proposal, then run approve again."
+    };
+    let preview = request_outcome(current.clone());
+    if matches!(mode, OutputMode::Human) {
+        output::success(mode, preview)?;
+    }
+    remember_proposal(session, (request, revision)).await?;
+    Err(Failure::local(CLI_USAGE, detail).local_with_preview(current.clone()))
 }
 
 fn is_agent_join(current: &Value) -> bool {
@@ -1330,7 +1429,11 @@ async fn send_decision(
     prefetched: Option<Value>,
 ) -> Result<(WriteTarget, Value)> {
     let http = Http::new()?;
-    let write = WriteKey::begin(store, &place.session().sign_in, None).await?;
+    let digest = prefetched
+        .as_ref()
+        .filter(|current| action == "approve" && proposal_read_mark(current).is_some())
+        .and_then(|request| request["proposals"][0]["hash"].as_str());
+    let write = WriteKey::begin(store, &place.session().sign_in, digest).await?;
     let result = async {
         let target = match write.target(store).await? {
             Some(target) => target,

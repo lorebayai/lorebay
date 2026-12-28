@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::env;
 use std::fs::{self, DirBuilder, File, OpenOptions, Permissions, TryLockError};
 use std::io::{self, Write};
@@ -42,6 +43,9 @@ pub(crate) struct SavedState {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[builder(default = Vec::new())]
     pub spaces: Vec<CachedSpace>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[builder(default)]
+    pub read_proposals: BTreeMap<Uuid, i64>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, TypedBuilder)]

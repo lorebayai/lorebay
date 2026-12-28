@@ -491,6 +491,38 @@ async fn person_request_show_marks_outdated() {
 }
 
 #[tokio::test]
+async fn request_approve_shows_revised_proposal_before_deciding() {
+    let (server, space) = knowledge_context().await;
+    let key = request_key(1);
+    create_person_request(&server, &space, "guide.md", "Summary", "First draft").await;
+    show_person_request(&server, &space, &key).await;
+    person_request_json(
+        &server,
+        &[
+            "revise",
+            &key,
+            "--space",
+            &space,
+            "--content",
+            "Revised draft",
+        ],
+    )
+    .await;
+
+    let output = server
+        .run(&["request", "approve", &key, "--space", &space])
+        .await;
+
+    assert_usage(&output);
+    assert!(String::from_utf8_lossy(&output.stderr).contains("changed since you read it"));
+    assert!(String::from_utf8_lossy(&output.stdout).contains("Revised draft"));
+    assert_eq!(
+        show_person_request(&server, &space, &key).await["status"],
+        "pending"
+    );
+}
+
+#[tokio::test]
 async fn person_request_approve_makes_agent_person_request_readable_as_knowledge() {
     let (server, space) = knowledge_context().await;
     contributor(&server, &space).await;
@@ -520,8 +552,18 @@ async fn person_request_approve_makes_agent_person_request_readable_as_knowledge
             .unwrap()
             .contains("Proposed summary: Agent guide\\n\\t\\u{1b}[31m\n")
     );
-    let approved =
-        person_request_json(&server, &["approve", &request_key(1), "--space", &space]).await;
+    let output = server
+        .run(&[
+            "request",
+            "approve",
+            &request_key(1),
+            "--space",
+            &space,
+            "--json",
+        ])
+        .await;
+    assert_success(&output);
+    let approved = body(&output);
     assert_eq!(approved["proposals"][0]["status"], "approved");
     assert_eq!(approved["decided_by"], server.username);
     assert!(
@@ -2227,7 +2269,7 @@ async fn waiting_on_you(server: &Server) -> Value {
     reason = "The scenarios require each request's row fields."
 )]
 fn waiting_table(waiting: &Value) -> String {
-    let mut table = "Key\tSpace\tTo do\tBlocking\tAsked by\n".to_owned();
+    let mut table = "Key\tSpace\tTo do\tAsk\tBlocking\tAsked by\n".to_owned();
     for item in waiting["items"].as_array().unwrap() {
         let blocking = if item["blocking"].as_bool().unwrap() {
             "yes"
@@ -2235,10 +2277,14 @@ fn waiting_table(waiting: &Value) -> String {
             "no"
         };
         table.push_str(&format!(
-            "{}\t{}\t{}\t{blocking}\t{}\n",
+            "{}\t{}\t{}\t{}\t{blocking}\t{}\n",
             item["key"].as_str().unwrap(),
             item["space"]["slug"].as_str().unwrap(),
             item["verb"].as_str().unwrap(),
+            item["words"]["question"]
+                .as_str()
+                .or_else(|| item["words"]["action"].as_str())
+                .unwrap(),
             item["asker"]["name"].as_str().unwrap(),
         ));
     }
