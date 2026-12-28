@@ -21,7 +21,7 @@ use super::keyed_goal_path;
 use crate::WebApiState;
 use crate::extract::{ApiJson, ApiPath, NamespaceCaller};
 use crate::files::INLINE_START_BODY;
-use crate::files::start::{StoreAnswer, decode_inline_content};
+use crate::files::start::{StoreAnswer, decode_inline_content, file_name_problem};
 use crate::idempotency::keyed_write;
 use crate::messages;
 use crate::problems::ApiProblem;
@@ -222,7 +222,7 @@ fn parse_attach_input<S: WebApiState>(
             )
         })?;
     let name = AgentFileName::try_from(file_req.name)
-        .map_err(|error| ApiProblem::invalid("file.name", "invalid", error.message()))?;
+        .map_err(|error| file_name_problem("file.name", &error))?;
     let attach = AttachFindingInput {
         finding,
         file: AttachedFindingFile { name, size },

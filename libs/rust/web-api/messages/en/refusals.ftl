@@ -18,6 +18,7 @@ web-api-file-content-required = Content is required with encoding.
 web-api-file-content-too-large = Send this file's bytes to the upload address.
 web-api-file-encoding-invalid = Expected utf-8 or base64.
 web-api-file-encoding-required = Encoding is required with content.
+web-api-file-name-hidden-characters = The file's name must not contain hidden characters, text-direction controls, or line breaks.
 web-api-file-part-changed = The unfinished part has different bytes. The server holds { $received } bytes.
 web-api-file-sent-below-received = The reported size is below the received bytes. The server holds { $received } bytes.
 web-api-file-size-required = `size` is required without content.
