@@ -10,7 +10,7 @@ use lorebay_storage::{
 use sea_orm::sea_query::{Expr, ExprTrait};
 use sea_orm::{
     ColumnTrait, DatabaseTransaction, DbErr, EntityTrait, IntoActiveModel, QueryFilter,
-    QuerySelect, Set,
+    QuerySelect, QueryTrait, Set,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -22,8 +22,8 @@ use crate::entity::{
     space_knowledge as entry, space_knowledge_mark as mark,
     space_knowledge_mark_outcome as mark_outcome, space_knowledge_proposal as proposal,
     space_knowledge_proposal_revision as revision, space_knowledge_version as version,
-    space_person_request as request, space_request_relay as relay, space_step_up as step_up,
-    space_task_knowledge as task_knowledge,
+    space_person_request as request, space_request_hold as hold, space_request_relay as relay,
+    space_step_up as step_up, space_task_knowledge as task_knowledge,
 };
 
 use crate::repository::{NameKind, PersonRequestRepository, SearchNameRepository};
@@ -178,6 +178,24 @@ impl KnowledgeErasure {
                 .eq(self.entry)
                 .or(relay::Column::ProposalId.is_in(self.proposals.iter().copied()))
         };
+        let decisions = relay::Entity::find()
+            .select_only()
+            .column(relay::Column::Id)
+            .filter(relay::Column::TenantId.eq(self.tenant))
+            .filter(relay_filter.clone())
+            .into_query();
+        hold::Entity::update_many()
+            .col_expr(hold::Column::State, Expr::value("taken_back"))
+            .col_expr(
+                hold::Column::UpdatedAt,
+                Expr::value(Utc::now().fixed_offset()),
+            )
+            .filter(hold::Column::TenantId.eq(self.tenant))
+            .filter(hold::Column::Kind.eq("not_me"))
+            .filter(hold::Column::State.eq("held"))
+            .filter(hold::Column::DecisionId.in_subquery(decisions))
+            .exec(tx)
+            .await?;
         relay::Entity::delete_many()
             .filter(relay::Column::TenantId.eq(self.tenant))
             .filter(relay_filter)

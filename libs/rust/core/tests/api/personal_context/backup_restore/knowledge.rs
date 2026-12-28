@@ -1,15 +1,23 @@
 use std::env;
 
 use lorebay_core::{
-    DisplayNameChange, EraseKnowledgeInput, KnowledgeChanges, KnowledgeTarget, PersonRequest,
-    PersonRequestContent, PersonRequestSource, PersonRequestStatus, SubmittedPersonRequest,
-    VersionedKnowledgeTarget, approve_person_request, erase_knowledge, read_person_request,
-    submit_person_requests,
+    ActorChannel, Caller, DisplayNameChange, EraseKnowledgeInput, KnowledgeChanges,
+    KnowledgeTarget, PersonRequest, PersonRequestContent, PersonRequestRejection,
+    PersonRequestSource, PersonRequestStatus, PersonRequestTarget, SubmittedPersonRequest,
+    VersionedKnowledgeTarget, approve_person_request, erase_knowledge, not_me_request,
+    read_person_request, reject_person_request, submit_person_requests,
 };
+
+use chrono::{Duration, Utc};
+use sea_orm::ConnectionTrait;
+use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
+use serde_json::json;
+use uuid::Uuid;
 
 use super::Snaps;
 use crate::helpers::{Fixture, SPACE, with_sqlite};
 use crate::knowledge::create;
+use crate::person_requests::relay_state;
 
 #[tokio::test]
 async fn backup_restore_erasure_withdraws_emptied_knowledge_request() {
@@ -63,6 +71,107 @@ async fn backup_restore_erasure_resolves_request_with_decided_sibling() {
     .await;
 }
 
+#[tokio::test]
+async fn backup_restore_erasure_takes_back_not_me_only_on_erased_proposals() {
+    if env::var("LOREBAY_TEST_DATABASE").as_deref() == Ok("postgres") {
+        return;
+    }
+    for sibling_hold in [None, Some(false), Some(true)] {
+        with_sqlite(async |fix, _| {
+            fix.space().await;
+            let (_, mut snaps) = Snaps::setup(fix);
+            let entry = create(&fix.state, &fix.person, "Guide", "Guide", "Original")
+                .await
+                .unwrap();
+            let mut changes = vec![change(&entry.key)];
+            if sibling_hold.is_some() {
+                let kept = create(&fix.state, &fix.person, "Sibling", "Sibling", "Original")
+                    .await
+                    .unwrap();
+                changes.push(change(&kept.key));
+            }
+            let pending = submit(fix, changes).await;
+            let id = &pending.person_request.details.id;
+            hold_decline(fix, &pending.person_request, sibling_hold == Some(true)).await;
+            let (restored, state) = snaps.take(&fix.database).await;
+            erase_entry(fix, entry.id).await;
+            assert_eq!(snaps.replay(&restored).await, 1);
+            expire_hold(restored.connection(), id).await;
+            let after = read_person_request(&state, &fix.person, SPACE, id)
+                .await
+                .unwrap();
+            let expected = if sibling_hold == Some(true) {
+                PersonRequestStatus::Pending
+            } else {
+                PersonRequestStatus::Resolved
+            };
+            assert_eq!(after.details.status, expected);
+            assert_eq!(
+                after.details.proposals.len(),
+                usize::from(sibling_hold.is_some())
+            );
+            assert_eq!(snaps.replay(&restored).await, 0);
+        })
+        .await;
+    }
+}
+
+async fn hold_decline(fix: &Fixture, request: &PersonRequest, sibling_hold: bool) {
+    let (state, agent) = relay_state(fix, Default::default());
+    let mut children = request.details.proposals.iter().collect::<Vec<_>>();
+    if !sibling_hold {
+        children.reverse();
+    }
+    for child in children {
+        let mut rejection =
+            PersonRequestRejection::new(child.hash.clone(), None, None, None).unwrap();
+        rejection.quote = Some("Please decline this change.".into());
+        state
+            .run_write(async |write| {
+                reject_person_request(write, &agent, SPACE, &child.id, rejection).await
+            })
+            .await
+            .unwrap();
+    }
+    let id = &request.details.id;
+    let web = Caller {
+        channel: Some(ActorChannel::Web),
+        ..fix.person.clone()
+    };
+    let decided = read_person_request(&state, &web, SPACE, id).await.unwrap();
+    let decision = &decided
+        .details
+        .resolution
+        .as_ref()
+        .unwrap()
+        .not_me
+        .as_ref()
+        .unwrap()
+        .decision;
+    let input = serde_json::from_value(json!({"decision":decision,"hold":true})).unwrap();
+    state
+        .run_write(async |write| {
+            not_me_request(write, &web, PersonRequestTarget::Id(id), input).await
+        })
+        .await
+        .unwrap();
+}
+
+async fn expire_hold(db: &impl ConnectionTrait, id: &str) {
+    db.execute(
+        &Query::update()
+            .table(Alias::new("space_request_hold"))
+            .value(
+                Alias::new("deadline_at"),
+                Utc::now() - Duration::seconds(15),
+            )
+            .and_where(Expr::col(Alias::new("request_id")).eq(Uuid::parse_str(id).unwrap()))
+            .to_owned(),
+    )
+    .await
+    .unwrap();
+}
+
 async fn restore_request(fix: &Fixture, sibling: Option<PersonRequestStatus>) -> PersonRequest {
     fix.space().await;
     let (_, mut snaps) = Snaps::setup(fix);
@@ -81,22 +190,7 @@ async fn restore_request(fix: &Fixture, sibling: Option<PersonRequestStatus>) ->
         approve_sibling(fix, &pending).await;
     }
     let (restored, state) = snaps.take(&fix.database).await;
-    fix.state
-        .run_write(async |write| {
-            erase_knowledge(
-                write,
-                &fix.person,
-                SPACE,
-                EraseKnowledgeInput {
-                    target: KnowledgeTarget::from_reference(entry.id.clone()).unwrap(),
-                    confirm: true,
-                    name: Some("Guide".into()),
-                },
-            )
-            .await
-        })
-        .await
-        .unwrap();
+    erase_entry(fix, entry.id).await;
     assert_eq!(snaps.replay(&restored).await, 1);
     let after = read_person_request(
         &state,
@@ -156,6 +250,25 @@ async fn approve_sibling(fix: &Fixture, pending: &SubmittedPersonRequest) {
                 SPACE,
                 &child.id,
                 (child.hash.clone(), None),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+}
+
+async fn erase_entry(fix: &Fixture, id: String) {
+    fix.state
+        .run_write(async |write| {
+            erase_knowledge(
+                write,
+                &fix.person,
+                SPACE,
+                EraseKnowledgeInput {
+                    target: KnowledgeTarget::from_reference(id).unwrap(),
+                    confirm: true,
+                    name: Some("Guide".into()),
+                },
             )
             .await
         })
