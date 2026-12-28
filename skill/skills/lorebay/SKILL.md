@@ -25,10 +25,10 @@ file or entry, give them its `short_link` from the answer. When the server
 answers "This Lorebay server doesn't support <feature>.", say that sentence as
 written and never work around it.
 
-When your person asks for a change no tool makes, such as who is in the
-organization or their organization role, give them the web address of the page
-that does it (Lorebay's introduction names it), not an approval, which changes
-nothing.
+When your person asks for a change no tool makes, such as removing a person
+from the organization or changing their organization role, give them the web
+address of the page that does it (Lorebay's introduction names it), not an
+approval, which changes nothing.
 
 Never use the person's sign-in or personal token, on the CLI or anywhere else.
 Run the `lorebay` CLI only while `lorebay status` names you as the agent;
@@ -488,6 +488,9 @@ agent's place is asked for the same way: `remove_agent`
 with `agent` takes it out of one space; `disconnect_agent` with `agent`, or
 `disconnect_sign_in` with `sign_in`, cuts it off from the whole organization
 and takes no `space_id`. Add `sponsor` when the agent is another person's.
+`add_person` with `name`, plus `username` for a new person or `id` when several
+people share the name, adds a person to the organization and takes no
+`space_id`; `lorebay person add` in your shell raises the same Approval.
 It asks the person you act for, and once they approve, Lorebay
 has made the change, so you do nothing more. Such an Approval doesn't hold a
 task: keep yours open or end it by the normal rules, and don't cancel it

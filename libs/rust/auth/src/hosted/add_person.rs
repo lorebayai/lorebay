@@ -175,6 +175,8 @@ pub(crate) struct OrgTargetJoin<'a> {
     pub name: String,
     pub role: OrgRole,
     pub caller: &'a Caller,
+    #[builder(default = false)]
+    pub approved: bool,
 }
 
 pub(super) async fn authorize_org_admin(
@@ -237,7 +239,7 @@ pub(crate) async fn authorize_org_add(
     })
 }
 
-async fn lock_add_accounts(
+pub(crate) async fn lock_add_accounts(
     transaction: &DatabaseTransaction,
     actor_id: Uuid,
     target_id: Option<Uuid>,
@@ -374,6 +376,7 @@ pub(crate) async fn join_org_target(
         .tenant_id(join.caller.tenant_id.as_str())
         .person_id(id)
         .details(details)
+        .approved(join.approved)
         .new_link_role(join.role)
         .caller(Some(join.caller))
         .has_link(link.is_some())

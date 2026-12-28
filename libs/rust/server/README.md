@@ -23,7 +23,7 @@ unless `.command(ServerCommand)` is set. `try_parse_from` returns clap errors.
 documents omit disabled operations and unused schemas. Both `/v1/openapi.json`
 URLs describe Public `/v1` alone; Internal `/openapi.json` includes Internal routes.
 `.request_kinds(kinds)` registers kinds distinct from Core's and each other; one may change people and show details to the request's parties alone.
-Auth adds disconnects to `LibrarySettings.control_operations` at startup.
+Auth adds disconnects and adding a person to `LibrarySettings.control_operations` at startup.
 `.widget_kinds(kinds)` adds kinds to Home's gallery, each named `<prefix>.<name>`.
 `.server_words(ServerWords)` overrides or suppresses Core's words at each
 `ServerWordPlace`, such as the Inbox tail; missing entries use Core's words.

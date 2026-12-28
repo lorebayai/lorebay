@@ -329,6 +329,25 @@ pub async fn add_person_for(
     .await
 }
 
+/// Adds or restores a person as an approved `add_person` ask's own change, in the approval's write.
+pub async fn add_person_approved(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    id: &str,
+    input: PersonDetails,
+) -> Result<Person, PersonError> {
+    if write.current_operation() != Some(WriteOperation::AddPerson) {
+        return Err(anyhow::anyhow!("Only an approved add_person ask adds a person here").into());
+    }
+    write.check_tenant(&caller.tenant_id)?;
+    let target = PersonAddTarget::builder()
+        .tenant(caller.tenant_id.as_str())
+        .kind(caller.tenant_kind)
+        .id(id)
+        .build();
+    add_person_in_tenant(write, target, input).await
+}
+
 /// Adds the joiner under the verified setup-link offer supplied by the server layer.
 pub async fn add_person_from_setup_link(
     write: &mut Write<'_>,

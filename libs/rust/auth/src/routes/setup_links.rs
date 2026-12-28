@@ -12,7 +12,7 @@ use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use lorebay_core::{
-    CallerError, SetupLinkSpace, SpaceRole, SpaceVisibility, Tenant, TenantSlug, tenants_by_id,
+    CallerError, SetupLinkSpace, SpaceRole, SpaceVisibility, Tenant, tenants_by_id,
 };
 use lorebay_database::begin_read;
 use lorebay_http::WriteOutcome;
@@ -30,22 +30,17 @@ use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::people::{
-    PERSON_USERS_FILE, PersonResponse, TENANT_PERSONAL_NAMESPACE, invalid_field, person_response,
-};
+use super::people::{PersonResponse, person_response};
 use crate::caller::{SignedInAccount, verified_account};
 use crate::domain::caller::VerifiedCaller;
 use crate::domain::person_add::{
-    AmbiguousPersonChoice, PersonAddError, PersonAddInput, PersonSetupLink, add_person_direct,
+    PersonAddError, PersonAddInput, PersonSetupLink, add_person_direct, check_add_fields,
 };
-use crate::domain::profile::validate_name;
 use crate::domain::session::retry_at;
-use crate::me::profile::username_input_problem;
 use crate::problem::{
-    ACCESS_ROLE_NOT_ALLOWED, AuthProblem, PERSON_SETUP_LINK_CHANGED, PERSON_USERNAME_REQUIRED,
-    SETUP_LINK_ENDED, TENANT_SLUG_TAKEN, account_deleted, account_stopped, ambiguous_name_message,
-    field_problem, internal, name_length_message, not_found, person_only, person_problem,
-    read_json, refused, setup_links_only_message,
+    AuthProblem, PERSON_SETUP_LINK_CHANGED, SETUP_LINK_ENDED, TENANT_PERSONAL_NAMESPACE,
+    account_deleted, account_stopped, field_problem, internal, not_found, person_only,
+    person_problem, read_json, refused, setup_links_only_message,
 };
 use crate::rate_limit::RateLimitError;
 use crate::setup_links::{
@@ -67,7 +62,7 @@ pub(super) struct CodeQuery {
     post,
     path = "/v1/namespaces/{namespace}/people",
     operation_id = "add_person",
-    description = "Add a person to an org directly as an org admin (with a browser session on the Internal listener or a CLI sign-in on either listener), or accept a setup link with a browser session bearer token on the Internal listener. A CLI sign-in's add that makes an account, or brings back a stopped former member whose account was never signed in to and has no password or linked sign-in, also answers a setup link, once. A matching idempotency key replays the recorded status after checking that the person is still active and the caller is still authorized.",
+    description = "Add a person to an org directly as an org admin (with a browser session on the Internal listener or a CLI sign-in on either listener), ask for that add as an agent, which waits for its person's approval, or accept a setup link with a browser session bearer token on the Internal listener. A CLI sign-in's add that makes an account, or brings back a stopped former member whose account was never signed in to and has no password or linked sign-in, also answers a setup link, once. A matching idempotency key replays the recorded status after checking that the person is still active and the caller is still authorized.",
     params(
         ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("Idempotency-Key" = Option<String>, Header, nullable = false, description = "UUIDv7 for retrying the same request in the same namespace as the same account"),
@@ -83,6 +78,7 @@ pub(super) struct CodeQuery {
         (status = 201, description = "The person joined or rejoined the namespace", body = AcceptResponse,
             headers(("Cache-Control" = String, description = "no-store"), ("Pragma" = String, description = "no-cache"))
         ),
+        (status = 202, description = "An agent asks its person to approve; nothing changes yet"),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized, caller.account_deleted, caller.account_stopped, cli_sign_in.ended, or session.ended. The release gate's verifier returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))
@@ -156,6 +152,9 @@ async fn handle_direct_add(
     let caller = VerifiedCaller::from_request_parts(parts, state)
         .await
         .map_err(IntoResponse::into_response)?;
+    if matches!(caller, VerifiedCaller::Agent(_)) {
+        return ask_direct_add(state, &caller, bytes, key).await;
+    }
     let caller = caller.person().map_err(|_| person_only().into_response())?;
     let input = parse_direct_add(namespace, bytes, key).map_err(IntoResponse::into_response)?;
     let added = add_person_direct(state, caller, input)
@@ -163,6 +162,28 @@ async fn handle_direct_add(
         .map_err(direct_add_problem)?;
     let extras = (Vec::new(), added.setup_link);
     accept_response(added.joined, added.org, added.role, extras)
+}
+
+/// An agent's add waits for its person's approval.
+async fn ask_direct_add(
+    state: &AuthState,
+    caller: &VerifiedCaller,
+    bytes: &[u8],
+    key: Option<IdempotencyKey>,
+) -> Result<Response, Response> {
+    let request: AddPersonRequest = serde_json::from_slice(bytes)
+        .map_err(|_| ProblemResponse::from(malformed()).into_response())?;
+    let arguments = serde_json::to_value(request)
+        .map_err(|error| internal(&error, "person ask").into_response())?;
+    lorebay_web_api::ask_for_change(
+        &state.library,
+        &caller.library_caller(),
+        ("POST", None, key, "/v1/namespaces/{namespace}/people"),
+        Vec::new(),
+        ("add_person", arguments),
+    )
+    .await
+    .map_err(IntoResponse::into_response)
 }
 
 fn accept_response(
@@ -452,7 +473,7 @@ enum AddPersonBody {
     Direct(AddPersonRequest),
 }
 
-#[derive(Deserialize, ToSchema)]
+#[derive(Deserialize, Serialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 struct AddPersonRequest {
     name: String,
@@ -691,33 +712,11 @@ fn parse_direct_add(
 ) -> Result<PersonAddInput, ProblemResponse> {
     let request: AddPersonRequest =
         serde_json::from_slice(bytes).map_err(|_| ProblemResponse::from(malformed()))?;
-    let mut errors = Vec::new();
-    let name = request.name.trim();
-    if validate_name(name).is_err() {
-        errors.push(invalid_field("name", "invalid", name_length_message()));
-    }
-    if request.id.is_some() && request.username.is_some() {
-        errors.push(invalid_field(
-            "id",
-            "invalid",
-            message!(messages, "auth-validation-failed-id-or-username"),
-        ));
-    }
-    let username = request
-        .username
-        .map(|raw| {
-            TenantSlug::try_from(raw)
-                .map_err(|error| errors.extend(username_input_problem(error).into_problem().errors))
-        })
-        .transpose()
-        .ok()
-        .flatten();
-    if !errors.is_empty() {
-        return Err(validation_failed(errors).into());
-    }
+    let (name, username) = check_add_fields(&request.name, request.id.as_deref(), request.username)
+        .map_err(validation_failed)?;
     Ok(PersonAddInput::builder()
         .namespace(namespace.to_owned())
-        .name(name.to_owned())
+        .name(name)
         .id(request.id)
         .username(username)
         .key(key)
@@ -739,10 +738,13 @@ fn direct_add_problem(error: PersonAddError) -> Response {
 }
 
 fn direct_add_problem_response(error: PersonAddError) -> ProblemResponse {
+    let error = match error.into_problem() {
+        Ok(problem) => return problem.into(),
+        Err(error) => error,
+    };
     match error {
         PersonAddError::AccountDeleted => account_deleted().into(),
         PersonAddError::AccountStopped => account_stopped().into(),
-        PersonAddError::AmbiguousName { name, choices } => ambiguous_name_problem(&name, choices),
         PersonAddError::Caller(CallerError::PersonRequired) => person_only(),
         PersonAddError::Caller(CallerError::Refused(refusal)) => refused(refusal),
         PersonAddError::Caller(other) => AuthProblem::from(other).into_problem().into(),
@@ -752,52 +754,12 @@ fn direct_add_problem_response(error: PersonAddError) -> ProblemResponse {
         }
         PersonAddError::Idempotency(error) => error.into(),
         PersonAddError::Internal(error) => internal(error.as_ref(), "person add"),
-        PersonAddError::NotFound => not_found(),
-        PersonAddError::Person(error) => person_problem(error),
-        PersonAddError::PersonalNamespace { .. } => {
-            code_problem(TENANT_PERSONAL_NAMESPACE, error.message())
-        }
-        PersonAddError::RoleNotAllowed { .. } => {
-            code_problem(ACCESS_ROLE_NOT_ALLOWED, error.message())
-        }
-        PersonAddError::SetupLinksOnly => {
-            field_problem("setup_link", "required", error.message()).into()
-        }
-        PersonAddError::SlugTaken { ref suggestion, .. } => match suggestion {
-            Some(suggestion) => AuthProblem::slug_taken(error.message(), suggestion.clone())
-                .into_problem()
-                .into(),
-            None => code_problem(TENANT_SLUG_TAKEN, error.message()),
-        },
-        PersonAddError::UsernameRequired { .. } => {
-            code_problem(PERSON_USERNAME_REQUIRED, error.message())
-        }
-        PersonAddError::UsersFile { .. } => code_problem(PERSON_USERS_FILE, error.message()),
+        refusal => internal(&refusal, "person add"),
     }
 }
 
 fn code_problem(code: ErrorCode, detail: Message) -> ProblemResponse {
     Problem::builder().code(code).detail(detail).build().into()
-}
-
-fn ambiguous_name_problem(name: &str, choices: Vec<AmbiguousPersonChoice>) -> ProblemResponse {
-    let errors = choices
-        .into_iter()
-        .map(|choice| {
-            #[expect(
-                clippy::disallowed_methods,
-                reason = "each choice is a name and identifier, not a sentence"
-            )]
-            let detail = Message::verbatim(format!(
-                "{} · {} · @{}",
-                choice.name, choice.id, choice.username
-            ));
-            invalid_field("id", "ambiguous", detail)
-        })
-        .collect();
-    let mut problem = validation_failed(errors);
-    problem.detail = ambiguous_name_message(name);
-    problem.into()
 }
 
 async fn read_acceptance(

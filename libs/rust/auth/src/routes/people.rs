@@ -25,18 +25,12 @@ use crate::domain::people_admin::{
 };
 use crate::domain::stored::stored_id;
 use crate::problem::{
-    ACCESS_ROLE_NOT_ALLOWED, AuthProblem, api_time, confirm_removal_message, field_problem,
-    internal, name_or_role_message, not_found, org_role_field_message, person_only, person_problem,
-    personal_namespace_role_message, read_json, refused, tenant_problem,
+    ACCESS_ROLE_NOT_ALLOWED, AuthProblem, PERSON_USERS_FILE, TENANT_PERSONAL_NAMESPACE, api_time,
+    confirm_removal_message, field_problem, internal, name_or_role_message, not_found,
+    org_role_field_message, person_only, person_problem, personal_namespace_role_message,
+    read_json, refused, tenant_problem,
 };
 use crate::{AuthState, OrgPersonError, OrgRole, messages};
-
-pub(crate) const TENANT_PERSONAL_NAMESPACE: ErrorCode = ErrorCode {
-    code: "tenant.personal_namespace",
-    status: 409,
-    title: "A person's own org",
-    exit_code: 1,
-};
 
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -408,13 +402,6 @@ pub(crate) const PERSON_MEMBERSHIP_CHANGED: ErrorCode = ErrorCode {
     code: "person.membership_changed",
     status: 409,
     title: "Membership changed",
-    exit_code: 1,
-};
-
-pub(crate) const PERSON_USERS_FILE: ErrorCode = ErrorCode {
-    code: "person.users_file",
-    status: 409,
-    title: "Users file",
     exit_code: 1,
 };
 

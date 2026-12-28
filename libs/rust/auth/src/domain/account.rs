@@ -6,9 +6,9 @@ use lorebay_core::{
     Caller, CliSignInEndReason, LibraryState, NewTenant, OperationWriteRecord, Person,
     PersonAddOffer, PersonAddVia, PersonChange, PersonDetails, PersonError, RecordRef, Refs,
     RoleChange, TenantDetails, TenantKind, TenantSlug, Write, WriteOperation, WriteScope,
-    add_person, add_person_for, add_person_from_setup_link, change_person_with_role, create_tenant,
-    lock_tenant_for_person_change, people_in_tenant, person_by_id, remove_person,
-    taken_tenant_slugs,
+    add_person, add_person_approved, add_person_for, add_person_from_setup_link,
+    change_person_with_role, create_tenant, lock_tenant_for_person_change, people_in_tenant,
+    person_by_id, remove_person, taken_tenant_slugs,
 };
 use lorebay_database::Database;
 use lorebay_messages::Locale;
@@ -187,6 +187,9 @@ pub(crate) struct OrgJoin<'a> {
     #[builder(default = None)]
     pub(crate) setup_offer: Option<PersonAddOffer>,
     pub(crate) has_link: bool,
+    /// Adds inside the approval's write, whose decision already judged the add.
+    #[builder(default = false)]
+    pub(crate) approved: bool,
 }
 
 /// Creates the Personal namespace, its person and the account rows in one write and returns the creation time.
@@ -283,7 +286,9 @@ pub(crate) async fn add_linked_person(
             )));
         }
         let target_id = join.person_id.to_string();
-        if let Some(offer) = join.setup_offer {
+        if join.approved {
+            add_person_approved(write, caller, &target_id, details).await?
+        } else if let Some(offer) = join.setup_offer {
             add_person_from_setup_link(write, caller, details, offer).await?
         } else {
             let offer = PersonAddOffer::builder()

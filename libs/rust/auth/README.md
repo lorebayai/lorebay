@@ -11,7 +11,7 @@ uses `identity.sign_up`. `change_allowlist_in` stores keyed address hashes.
 | Entry | Contract |
 | --- | --- |
 | `openapi()` | Documents contract routes. |
-| `routes()` | `GET /namespaces` for people (CLI on Public, browser on Internal; Personal first, then orgs by join time and ID, with Core waiting counts), and `POST /namespaces/{namespace}/people` (direct add, or `setup_link`+`revision`, `spaces`). |
+| `routes()` | `GET /namespaces` for people (CLI on Public, browser on Internal; Personal first, then orgs by join time and ID, with Core waiting counts), and `POST /namespaces/{namespace}/people` (direct add, which from an agent asks its person to approve, or `setup_link`+`revision`, `spaces`). |
 | `session_routes()` | Internal refresh, username acceptance and sign-in attempts, requiring a key. |
 | `setup_link_routes(state)` | Internal reads and confirm requests under `sign_in`. Original codes read signed out. Confirm codes work once for that account within `sign_in.advanced.links.confirm` while the setup link lives. |
 | `server_account_routes()` | `POST /server/accounts/{account}/setup-links` resets a sign-in; a Host gates it by `server_settings`. |

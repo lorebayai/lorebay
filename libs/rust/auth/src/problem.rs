@@ -830,6 +830,18 @@ pub(crate) const PERSON_SETUP_LINK_CHANGED: ErrorCode = ErrorCode {
     title: "Setup link changed",
     exit_code: 1,
 };
+pub(crate) const PERSON_USERS_FILE: ErrorCode = ErrorCode {
+    code: "person.users_file",
+    status: 409,
+    title: "Users file",
+    exit_code: 1,
+};
+pub(crate) const TENANT_PERSONAL_NAMESPACE: ErrorCode = ErrorCode {
+    code: "tenant.personal_namespace",
+    status: 409,
+    title: "A person's own org",
+    exit_code: 1,
+};
 pub(crate) const PERSON_USERNAME_REQUIRED: ErrorCode = ErrorCode {
     code: "person.username_required",
     status: 422,
