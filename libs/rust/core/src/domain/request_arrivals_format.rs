@@ -732,7 +732,8 @@ fn private_goal_notice_words(
             let owner = person_name(lookups.names, Some(goal.owner_person_id));
             let link = short_link(lookups.settings, LinkKind::Goal, &goal.link_token)
                 .unwrap_or_else(|| address.to_owned());
-            ready_words(goal_key, row.version.unwrap_or(1), &owner, &link)
+            let count = goal.confirmation_checks.as_ref()?.as_array()?.len();
+            ready_words(goal_key, count, &owner, &link)
         }
         _ => dropped_words(goal, goal_key, task_key, &actor),
     };
@@ -760,7 +761,7 @@ fn not_yet_words(goal_key: &str, reason: &str, actor: &str) -> String {
     )
 }
 
-fn ready_words(goal_key: &str, count: i64, owner: &str, link: &str) -> String {
+fn ready_words(goal_key: &str, count: usize, owner: &str, link: &str) -> String {
     let lead = if count == 1 {
         format!("The check of {goal_key} passes independently.")
     } else {

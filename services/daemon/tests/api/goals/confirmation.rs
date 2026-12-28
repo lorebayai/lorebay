@@ -924,6 +924,41 @@ async fn unread_ready_notice_is_replaced_after_not_yet_and_new_pass() {
 }
 
 #[tokio::test]
+async fn unread_ready_notice_uses_current_checks_after_removal() {
+    let (server, person, agent) = setup_on(without_achievement_requests().await).await;
+    let goal = create_goal_with_checks(&server, &person, "team", 2).await;
+    let goal_id = goal["id"].as_str().unwrap();
+    let short_link = goal["short_link"].as_str().unwrap();
+    call(&server, &agent, "pursue_goal", json!({"goal_id": goal_id})).await;
+    for check in ["C-1", "C-2"] {
+        record_pass(&server, &person, "team", check).await;
+    }
+    body(
+        request(
+            &server,
+            &person,
+            Method::PATCH,
+            &format!("{GOALS}/G-1"),
+            json!({"version":1,"remove":["C-2"]}),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    let changed = list_page(&server, &person, &format!("{GOALS}/G-1"), &[]).await;
+    assert_eq!(changed["checks"].as_array().unwrap().len(), 1);
+    let notices = goal_ready_arrivals(&server, &agent, goal_id).await;
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    assert_eq!(
+        notices[0]["words"],
+        format!(
+            "The check of G-1 passes independently. alice confirms it's achieved, or answers Not yet, at {short_link}."
+        )
+    );
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn released_gives_neither_update_nor_sentence() {
     let (server, _issuer, _stub, sam, slug, quill, scout) = setup_hosted_goal_owner(true).await;
     let goal = create_goal_with_checks(&server, &sam, &slug, 1).await;
