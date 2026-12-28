@@ -485,7 +485,10 @@ const detailRow = z.discriminatedUnion("state", [
   open.extend({ words: detailWords }),
   resolved.extend({ words: detailWords }),
 ]);
-const details = z.object({ deciders: z.array(named).optional() });
+const details = z.object({
+  deciders: z.array(named).optional(),
+  agent_join: z.object({ state: z.string() }).optional(),
+});
 const inboxDetail = z.intersection(detailRow, details);
 /** A withdrawn or stale request answers its state and no record. */
 const closedRequest = z.object({ state: z.enum(["stale", "withdrawn"]) });
