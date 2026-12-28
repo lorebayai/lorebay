@@ -8,7 +8,7 @@ use lorebay_core::{LibraryState, SpaceHoldScope, change_goal_health, change_spac
 use super::changes::title_change;
 use super::*;
 use crate::catch_up::SharedChannelResolver;
-use crate::helpers::{Gates, Pause, agent_file_store_input, next_pid, target};
+use crate::helpers::{Gates, Pause, complete_registered_file, next_pid, register, target};
 use crate::person_requests::relays::{decision, relay_state};
 use crate::space_hold::hold_for_review;
 use crate::task_claims::StepClock;
@@ -429,20 +429,6 @@ async fn expire_health_hold(f: &Fixture, id: &str) {
         )
         .await
         .unwrap();
-    f.database
-        .execute(
-            &Query::update()
-                .table(Alias::new("space_goal"))
-                .value(
-                    Alias::new("health_due_at"),
-                    DateTime::parse_from_rfc3339("2026-12-01T00:00:00Z").unwrap(),
-                )
-                .and_where(Expr::col(Alias::new("tenant_id")).eq(uid(&f.person.tenant_id)))
-                .and_where(Expr::col(Alias::new("number")).eq(1))
-                .to_owned(),
-        )
-        .await
-        .unwrap();
 }
 
 async fn answer_health_question(
@@ -520,7 +506,7 @@ async fn goal_health_question_wait_clears_at_held_answer_deadline_and_returns_af
             spend_now(&state, &clock, &f.agent, 0.0).await;
             assert_rule(&state, &f.person, ("G-1", "R-1 waiting"), true).await;
             expire_health_hold(f, &id).await;
-            clock.advance(61);
+            clock.advance(3601);
             tick(&state).await;
             assert_rule(&state, &f.person, ("G-1", "R-1 waiting"), false).await;
             relayed_not_me_health((f, &state, &clock), (&relay, &web, &task), file_first).await;
@@ -538,7 +524,7 @@ async fn relayed_not_me_health(
         state,
         (&f.agent, &f.person),
         task,
-        ("Should we use East?", None, false),
+        ("Should we use East?", None, true),
     )
     .await;
     let id = question.request.details.id;
@@ -566,20 +552,10 @@ async fn relayed_not_me_health(
     spend_now(state, clock, &f.agent, 0.0).await;
     assert_rule(state, &f.person, ("G-1", "R-2 waiting"), false).await;
     expire_health_hold(f, &id).await;
+    clock.advance(3601);
     if file_first {
-        state
-            .run_write(async |w| {
-                lorebay_core::start_agent_file_store(
-                    w,
-                    &f.streams,
-                    &f.agent,
-                    target(task),
-                    agent_file_store_input(),
-                )
-                .await
-            })
-            .await
-            .unwrap();
+        let file = register(state, &f.streams, &f.agent, task).await;
+        complete_registered_file(state, &f.streams, &f.agent, &file).await;
         wait_for_events(&f.database, 1, |e| e.kind == "request.decision_voided")
             .await
             .unwrap();
@@ -762,7 +738,7 @@ async fn freeze_health_hold(f: &Fixture, id: &str) {
                 .table(Alias::new("space_request_hold"))
                 .value(
                     Alias::new("deadline_at"),
-                    DateTime::parse_from_rfc3339("2099-12-31T00:00:00Z").unwrap(),
+                    chrono::Utc::now() + chrono::Duration::hours(1),
                 )
                 .and_where(Expr::col(Alias::new("request_id")).eq(uid(id)))
                 .and_where(Expr::col(Alias::new("state")).eq("held"))
