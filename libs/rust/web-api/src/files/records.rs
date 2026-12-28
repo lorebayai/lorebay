@@ -193,6 +193,9 @@ pub(crate) struct LiveFileDetailResponse {
 pub(super) struct FileVersionActorResponse {
     id: String,
     name: String,
+    /// Present only when the person has left or was removed from the tenant.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    former: bool,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
@@ -218,6 +221,8 @@ pub(super) enum FileVersionAuthorResponse {
     Person {
         id: String,
         name: String,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        former: bool,
     },
 }
 
@@ -240,9 +245,10 @@ impl From<FileVersionAuthor> for FileVersionAuthorResponse {
                 for_person: FileVersionActorResponse {
                     id: for_person.id,
                     name: for_person.name,
+                    former: for_person.former,
                 },
             },
-            FileVersionAuthor::Person { id, name } => Self::Person { id, name },
+            FileVersionAuthor::Person { id, name, former } => Self::Person { id, name, former },
         }
     }
 }

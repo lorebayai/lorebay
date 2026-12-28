@@ -25,7 +25,7 @@ use crate::domain::agent_names::qualified_agent_name;
 use crate::domain::id::primary_key;
 use crate::domain::key::{KeyKind, format_key};
 use crate::domain::notification_reads::format_month_day;
-use crate::domain::people::people_names;
+use crate::domain::people::{people_names, people_with_former};
 use crate::domain::person_request_events::request_event_metadata;
 use crate::domain::request_arrivals::NewArrival;
 use crate::domain::request_ask::next_identifiers;
@@ -385,7 +385,7 @@ pub(super) async fn answers<C: ConnectionTrait>(
         .flatten()
         .map(|id| id.to_string())
         .collect();
-    names.extend(people_names(tx, tenant, &people).await?);
+    names.extend(people_with_former(tx, tenant, &people).await?);
     Ok(latest)
 }
 
