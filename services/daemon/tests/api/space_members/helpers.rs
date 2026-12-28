@@ -20,10 +20,6 @@ pub fn members_path() -> String {
     format!("{}/members", namespace_space_path("team"))
 }
 
-pub fn goal_path(key: &str) -> String {
-    format!("{}/goals/{key}", namespace_space_path("team"))
-}
-
 pub async fn setup() -> (Server, Value) {
     let (server, owner, _) = setup_with_space().await;
     (server, owner)
@@ -162,10 +158,6 @@ pub async fn set_goal(server: &Server, tokens: &Value, title: &str) -> Value {
     let response = request(server, tokens, Method::POST, &path, input).await;
     assert_eq!(response.status(), StatusCode::CREATED);
     response.json().await.unwrap()
-}
-
-pub fn goal_item(goal: &Value, recipient: &Value) -> Value {
-    json!({"kind":"goal", "goal_id":goal["id"], "key":goal["key"], "title":goal["title"], "recipient":recipient})
 }
 
 pub async fn assert_only_owner(server: &Server, owner: &Value, path: &str) {

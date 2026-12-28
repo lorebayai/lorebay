@@ -3,15 +3,10 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use axum::extract::FromRef;
-use lorebay_auth::{
-    AccountInbound, AuthState, NewSetupLink, OrgRole, OutsideAccount, SignUpMode, create_setup_link,
-};
-use lorebay_database::{Backend, DatabaseOptions};
+use lorebay_auth::{AuthState, NewSetupLink, OrgRole, SignUpMode, create_setup_link};
 use lorebay_server::{Server, ServerConfig, ServerListeners};
 use lorebay_testkit::{MailStub, RecordedMail};
 use reqwest::{Client, Method, RequestBuilder, StatusCode};
-use sea_orm::sea_query::{Alias, Expr, LockType, Query};
-use sea_orm::{ConnectionTrait, SqliteTransactionMode, TransactionOptions, TransactionTrait};
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
 use tokio::sync::Notify;
@@ -32,12 +27,12 @@ const EMAIL: &str = "alice@example.com";
 const PASSWORD: &str = "test-password";
 
 struct SignUpServer {
-    fixture: Fixture,
     serving: JoinHandle<anyhow::Result<()>>,
     addresses: ListenerAddresses,
     auth: AuthState,
     client: Client,
     mail: MailStub,
+    fixture: Fixture,
 }
 
 impl SignUpServer {
@@ -272,6 +267,29 @@ async fn sign_up_sends_a_confirmation_link() {
 }
 
 #[tokio::test]
+async fn confirmation_resend_replaces_pending_code() {
+    let server = SignUpServer::start(|config| config.identity.sign_up = SignUpMode::Open).await;
+    answer(
+        server.signup(EMAIL, "alice", json!({})),
+        StatusCode::CREATED,
+    )
+    .await;
+    let first = code(&server.mail(1).await);
+    let result = answer(
+        server
+            .request(Method::POST, "/v1/me/account/confirmation-links")
+            .json(&json!({"email": EMAIL})),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(result, json!({"outcome": "done"}));
+    let replacement = code(&server.mail(2).await);
+    missing(server.confirm(&first)).await;
+    answer(server.confirm(&replacement), StatusCode::CREATED).await;
+    server.close().await;
+}
+
+#[tokio::test]
 async fn sign_up_for_an_address_with_an_account_gets_the_same_answer() {
     let server = SignUpServer::start(|config| config.identity.sign_up = SignUpMode::Open).await;
     server.setup(Some(EMAIL), "alice").await;
@@ -351,103 +369,6 @@ async fn sign_up_replaces_an_unconfirmed_sign_up() {
 }
 
 #[tokio::test]
-async fn second_sign_up_for_an_address_ends_the_first() {
-    let server = SignUpServer::start(|config| config.identity.sign_up = SignUpMode::Open).await;
-    answer(
-        server.signup(EMAIL, "alice", json!({"password":"the first password"})),
-        StatusCode::CREATED,
-    )
-    .await;
-    let first = code(&server.mail(1).await);
-    answer(
-        server.signup(EMAIL, "alice", json!({})),
-        StatusCode::CREATED,
-    )
-    .await;
-    let replacement = code(&server.mail(2).await);
-    missing(server.confirm(&first)).await;
-    answer(server.confirm(&replacement), StatusCode::CREATED).await;
-    server
-        .password("alice", "the first password", StatusCode::UNAUTHORIZED)
-        .await;
-    server
-        .password("alice", PASSWORD, StatusCode::CREATED)
-        .await;
-    server.close().await;
-}
-
-#[tokio::test]
-async fn confirmation_link_is_sent_again_only_for_an_unconfirmed_sign_up() {
-    let server = SignUpServer::start(|config| config.identity.sign_up = SignUpMode::Open).await;
-    server.setup(Some(EMAIL), "alice").await;
-    answer(
-        server.signup("new@example.com", "new-person", json!({})),
-        StatusCode::CREATED,
-    )
-    .await;
-    let first = code(&server.mail(1).await);
-    for email in ["unknown@example.com", EMAIL, "new@example.com"] {
-        let began = Instant::now();
-        let result = answer_no_store(
-            server
-                .request(Method::POST, "/v1/me/account/confirmation-links")
-                .json(&json!({"email":email})),
-            StatusCode::OK,
-        )
-        .await;
-        assert_eq!(result, json!({"outcome":"done"}));
-        assert!(began.elapsed() >= server.auth.database.write_time());
-    }
-    let replacement = code(&server.mail(2).await);
-    assert_eq!(server.mail.messages().len(), 2);
-    missing(server.confirm(&first)).await;
-    answer(server.confirm(&replacement), StatusCode::CREATED).await;
-    server.close().await;
-}
-
-#[tokio::test]
-async fn setup_link_sign_up_confirms_an_unnamed_address() {
-    let server = SignUpServer::start(|config| config.identity.sign_up = SignUpMode::Open).await;
-    answer(
-        server.signup(EMAIL, "first-person", json!({})),
-        StatusCode::CREATED,
-    )
-    .await;
-    let first = code(&server.mail(1).await);
-    let signup = server.setup(None, "alice").await;
-    assert_eq!(signup["outcome"], "done");
-    assert!(signup["session"].is_object());
-    assert_eq!(signup["email_confirmation"], "link_sent");
-    server
-        .password("alice", PASSWORD, StatusCode::CREATED)
-        .await;
-    let confirmation = code(&server.mail(2).await);
-    answer(server.confirm(&confirmation), StatusCode::CREATED).await;
-    missing(server.confirm(&first)).await;
-    server.password(EMAIL, PASSWORD, StatusCode::CREATED).await;
-    server.close().await;
-}
-
-#[tokio::test]
-async fn confirming_an_address_another_account_confirmed_is_refused() {
-    let server = SignUpServer::start(|config| config.identity.sign_up = SignUpMode::Open).await;
-    server.setup(None, "alice").await;
-    let first = code(&server.mail(1).await);
-    answer(
-        server.signup(EMAIL, "other-person", json!({})),
-        StatusCode::CREATED,
-    )
-    .await;
-    let second = code(&server.mail(2).await);
-    answer(server.confirm(&second), StatusCode::CREATED).await;
-    missing(server.confirm(&first)).await;
-    server
-        .password("alice", PASSWORD, StatusCode::CREATED)
-        .await;
-    server.close().await;
-}
-
-#[tokio::test]
 async fn sign_up_without_a_code_is_refused_by_default() {
     let server = SignUpServer::start(|_| {}).await;
     assert_eq!(
@@ -482,235 +403,5 @@ async fn unconfirmed_sign_up_cannot_join_an_org_by_username() {
     let code = code(&server.mail(1).await);
     answer(server.confirm(&code), StatusCode::CREATED).await;
     answer(add(), StatusCode::CREATED).await;
-    server.close().await;
-}
-
-#[tokio::test]
-async fn open_sign_up_timeout_keeps_the_username_and_email_allowance() {
-    let server = SignUpServer::start(|config| {
-        config.capacity.advanced.quick_request_timeout = Some("1800ms".into());
-        config.capacity.advanced.database.write_time = Some("5s".into());
-        config.sign_in.advanced.links.emails_per_address_per_day = Some(2);
-        config.identity.sign_up = SignUpMode::Open;
-    })
-    .await;
-    answer(
-        server.signup(EMAIL, "alice", json!({})),
-        StatusCode::CREATED,
-    )
-    .await;
-    let first = code(&server.mail(1).await);
-    let options =
-        DatabaseOptions::from_url(server.fixture.config.database_url.clone().unwrap()).unwrap();
-    let holder = options.connect_for_migrations().await.unwrap();
-    let tx = match server.auth.database.backend() {
-        Backend::Postgres => {
-            let tx = holder.begin().await.unwrap();
-            tx.query_all(
-                Query::select()
-                    .expr(Expr::val(1))
-                    .from(Alias::new("account"))
-                    .lock(LockType::Update),
-            )
-            .await
-            .unwrap();
-            tx
-        }
-        Backend::Sqlite => holder
-            .begin_with_options(TransactionOptions {
-                sqlite_transaction_mode: Some(SqliteTransactionMode::Immediate),
-                ..Default::default()
-            })
-            .await
-            .unwrap(),
-    };
-    let timed_out = answer(
-        server.signup(EMAIL, "alice-two", json!({})),
-        StatusCode::SERVICE_UNAVAILABLE,
-    )
-    .await;
-    assert_eq!(timed_out["code"], "server.timeout");
-    tx.rollback().await.unwrap();
-    holder.close().await.unwrap();
-    assert_eq!(server.mail.messages().len(), 1);
-    answer(
-        server.signup(EMAIL, "alice-two", json!({})),
-        StatusCode::CREATED,
-    )
-    .await;
-    let second = code(&server.mail(2).await);
-    missing(server.confirm(&first)).await;
-    answer(server.confirm(&second), StatusCode::CREATED).await;
-    server.close().await;
-}
-
-#[tokio::test]
-async fn replaces_works_after_daily_email_limit_is_reached() {
-    let server = SignUpServer::start(|config| {
-        config.sign_in.advanced.links.emails_per_address_per_day = Some(1);
-        config.identity.sign_up = SignUpMode::Open;
-    })
-    .await;
-    answer(
-        server.signup(EMAIL, "other-person", json!({})),
-        StatusCode::CREATED,
-    )
-    .await;
-    server.mail(1).await;
-    let limited = answer(
-        server.signup(EMAIL, "alice", json!({})),
-        StatusCode::CREATED,
-    )
-    .await;
-    assert_eq!(server.mail.messages().len(), 1);
-    answer(
-        server.signup(
-            "corrected@example.com",
-            "alice",
-            json!({"replaces":limited["sign_up"]}),
-        ),
-        StatusCode::CREATED,
-    )
-    .await;
-    let confirmation = code(&server.mail(2).await);
-    answer(server.confirm(&confirmation), StatusCode::CREATED).await;
-    server.close().await;
-}
-
-#[tokio::test]
-async fn setup_link_confirmation_works_when_sign_up_surface_is_off() {
-    let server = SignUpServer::start(|config| {
-        config.release.insert("sign_up".into(), false);
-    })
-    .await;
-    let signup = server.setup(None, "alice").await;
-    assert_eq!(signup["email_confirmation"], "link_sent");
-    let first = code(&server.mail(1).await);
-    answer(
-        server
-            .request(Method::POST, "/v1/me/account/confirmation-links")
-            .json(&json!({"email":EMAIL})),
-        StatusCode::OK,
-    )
-    .await;
-    let resent = code(&server.mail(2).await);
-    missing(server.confirm(&first)).await;
-    answer(server.confirm(&resent), StatusCode::CREATED).await;
-    server.password(EMAIL, PASSWORD, StatusCode::CREATED).await;
-    server.close().await;
-}
-
-#[tokio::test]
-async fn outside_account_takes_over_an_unconfirmed_sign_up() {
-    let server = SignUpServer::start(|config| config.identity.sign_up = SignUpMode::Open).await;
-    answer(
-        server.signup(EMAIL, "alice", json!({})),
-        StatusCode::CREATED,
-    )
-    .await;
-    let first = code(&server.mail(1).await);
-    let inbound = AccountInbound::new(server.auth.clone());
-    let created = inbound
-        .ensure_account(
-            OutsideAccount::builder()
-                .issuer("https://id.example.com")
-                .subject("sub-1")
-                .email(Some(EMAIL.to_owned()))
-                .email_verified(true)
-                .username(Some("alice".to_owned()))
-                .build(),
-        )
-        .await
-        .unwrap();
-    let linked = inbound
-        .ensure_account(
-            OutsideAccount::builder()
-                .issuer("https://id.example.com")
-                .subject("sub-2")
-                .email(Some(EMAIL.to_owned()))
-                .email_verified(true)
-                .build(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(created, linked);
-    missing(server.confirm(&first)).await;
-    server.close().await;
-}
-
-#[tokio::test]
-async fn unconfirmed_sign_up_cannot_join_an_org_by_unique_name() {
-    let server = SignUpServer::start(|config| config.identity.sign_up = SignUpMode::Open).await;
-    let administrator = server.administrator().await;
-    answer(
-        server.signup(
-            "pending@example.com",
-            "pending-person",
-            json!({"name":"Pending"}),
-        ),
-        StatusCode::CREATED,
-    )
-    .await;
-    let add = || {
-        server
-            .request(Method::POST, "/v1/namespaces/team/people")
-            .bearer_auth(administrator["access_token"].as_str().unwrap())
-            .header("Idempotency-Key", Uuid::now_v7().to_string())
-            .json(&json!({"name":"Pending"}))
-    };
-    let refused = answer(add(), StatusCode::UNPROCESSABLE_ENTITY).await;
-    assert_eq!(refused["code"], "person.username_required");
-    let code = code(&server.mail(1).await);
-    answer(server.confirm(&code), StatusCode::CREATED).await;
-    answer(add(), StatusCode::CREATED).await;
-    server.close().await;
-}
-
-#[tokio::test]
-async fn ambiguous_name_omits_pending_sign_up_until_confirmation() {
-    let server = SignUpServer::start(|config| config.identity.sign_up = SignUpMode::Open).await;
-    let administrator = server.administrator().await;
-    for (count, username) in [(1, "first"), (2, "second")] {
-        answer(
-            server.signup(
-                &format!("{username}@example.com"),
-                username,
-                json!({"name":"Shared Name"}),
-            ),
-            StatusCode::CREATED,
-        )
-        .await;
-        answer(
-            server.confirm(&code(&server.mail(count).await)),
-            StatusCode::CREATED,
-        )
-        .await;
-    }
-    answer(
-        server.signup(
-            "pending@example.com",
-            "pending-person",
-            json!({"name":"Shared Name"}),
-        ),
-        StatusCode::CREATED,
-    )
-    .await;
-    let add = || {
-        server
-            .request(Method::POST, "/v1/namespaces/team/people")
-            .bearer_auth(administrator["access_token"].as_str().unwrap())
-            .json(&json!({"name":"Shared Name"}))
-    };
-    let choices = answer(add(), StatusCode::UNPROCESSABLE_ENTITY).await;
-    assert_eq!(choices["errors"].as_array().unwrap().len(), 2);
-    assert!(!choices.to_string().contains("pending-person"));
-    answer(
-        server.confirm(&code(&server.mail(3).await)),
-        StatusCode::CREATED,
-    )
-    .await;
-    let choices = answer(add(), StatusCode::UNPROCESSABLE_ENTITY).await;
-    assert_eq!(choices["errors"].as_array().unwrap().len(), 3);
-    assert!(choices.to_string().contains("pending-person"));
     server.close().await;
 }

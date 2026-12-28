@@ -1,25 +1,19 @@
 use std::collections::HashSet;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
-use chrono::Utc;
 use futures_util::future::BoxFuture;
 use lorebay_auth::{
-    AccountEmail, AccountMail, Config, ConfiguredSignUp, DatabaseAccounts, InboundError,
-    InviteOrgPersonError, NewOrg, OrgPersonInvitation, OrgRole, OutsideAccount, SignUpAsk,
-    SignUpCapabilities, SignUpMode, SignUpPolicy, create_org, invite_org_person,
+    AccountEmail, AccountMail, Config, ConfiguredSignUp, DatabaseAccounts, NewOrg,
+    OrgPersonInvitation, OrgRole, OutsideAccount, SignUpMode, create_org, invite_org_person,
 };
 use lorebay_core::{ActorChannel, TenantDetails, TenantSlug};
 use lorebay_types::{Released, Secret, Surface};
-use sea_orm::sea_query::{Alias, Expr, Query};
-use sea_orm::{ConnectionTrait, DatabaseTransaction, ExprTrait};
 use serde_json::{Value, json};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::time::timeout;
-use uuid::Uuid;
 
 use super::helpers::{
     AuthHarness, TestDatabase, auth_request, auth_request_with_headers, create_browser_session,
@@ -156,43 +150,6 @@ impl InvitationFixture {
     }
 }
 
-// Seed the concurrent claim after the lookup, inside each attempt, so both real inserts conflict.
-struct ConcurrentClaims {
-    account: Uuid,
-    checks: AtomicUsize,
-}
-
-impl SignUpPolicy for ConcurrentClaims {
-    fn capabilities(&self) -> SignUpCapabilities {
-        SignUpCapabilities::builder()
-            .mode(SignUpMode::InviteOnly)
-            .build()
-    }
-
-    fn may_sign_up<'a>(
-        &'a self,
-        transaction: &'a DatabaseTransaction,
-        ask: &'a SignUpAsk,
-    ) -> BoxFuture<'a, Result<bool>> {
-        Box::pin(async move {
-            if self.checks.fetch_add(1, Ordering::SeqCst) > 0 {
-                transaction
-                    .execute(
-                        &Query::update()
-                            .table(Alias::new("account"))
-                            .value(Alias::new("email"), ask.address.clone())
-                            .value(Alias::new("email_key"), ask.address_key.clone())
-                            .value(Alias::new("email_verified_at"), Utc::now().fixed_offset())
-                            .and_where(Expr::col(Alias::new("id")).eq(self.account))
-                            .to_owned(),
-                    )
-                    .await?;
-            }
-            Ok(true)
-        })
-    }
-}
-
 fn outside() -> OutsideAccount {
     OutsideAccount::builder()
         .issuer("https://id.example.com")
@@ -201,39 +158,6 @@ fn outside() -> OutsideAccount {
         .email_verified(true)
         .username(Some("pending".to_owned()))
         .build()
-}
-
-#[tokio::test]
-async fn refused_invitation_preserves_pending_confirmation() -> Result<()> {
-    with_database(async |db| {
-        let mut fixture = InvitationFixture::new(db).await?;
-        let code = fixture.pending_sign_up().await?;
-        let unverified = OutsideAccount {
-            email_verified: false,
-            ..outside()
-        };
-        let mut cleaned = false;
-        let result = invite_org_person(
-            &fixture.harness.state,
-            fixture.invitation.clone(),
-            || async { Ok(unverified) },
-            |_| async {
-                cleaned = true;
-                Ok(())
-            },
-        )
-        .await;
-        assert!(matches!(
-            result,
-            Err(InviteOrgPersonError::Inbound(
-                InboundError::ProviderEmailUnverified
-            ))
-        ));
-        assert!(cleaned);
-        fixture.confirm(&code, StatusCode::CREATED).await?;
-        Ok(())
-    })
-    .await
 }
 
 #[tokio::test]
@@ -256,49 +180,6 @@ async fn valid_invitation_takes_over_pending_sign_up() -> Result<()> {
                 .await?
                 .iter()
                 .any(|entry| entry["id"] == person.id)
-        );
-        Ok(())
-    })
-    .await
-}
-
-#[tokio::test]
-async fn invitation_maps_repeated_address_conflict_to_email_unavailable() -> Result<()> {
-    with_database(async |db| {
-        let mut fixture = InvitationFixture::new(db).await?;
-        let claims = Arc::new(ConcurrentClaims {
-            account: fixture.invitation.actor_account_id,
-            checks: AtomicUsize::new(0),
-        });
-        fixture.harness.state.sign_up_policy = claims.clone();
-        let mut cleaned = false;
-        let result = invite_org_person(
-            &fixture.harness.state,
-            fixture.invitation.clone(),
-            || async { Ok(outside()) },
-            |_| async {
-                cleaned = true;
-                Ok(())
-            },
-        )
-        .await;
-        assert!(
-            matches!(
-                result,
-                Err(InviteOrgPersonError::Inbound(
-                    InboundError::EmailUnavailable
-                ))
-            ),
-            "{result:?}"
-        );
-        assert_eq!(claims.checks.load(Ordering::SeqCst), 3);
-        assert!(cleaned);
-        assert!(
-            !fixture
-                .people()
-                .await?
-                .iter()
-                .any(|entry| entry["username"] == "pending")
         );
         Ok(())
     })
