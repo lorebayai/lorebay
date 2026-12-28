@@ -191,6 +191,7 @@ impl DeliveryWorker {
             request: facts.request,
             comment: facts.comment,
             decision: facts.decision,
+            goal: facts.goal,
             task_names: TaskNames::Keys,
             agent_person: None,
             quote: self.settings.emails.quote,
