@@ -37,7 +37,6 @@
     "joinAsOwnerTrigger": "Join as Space owner…",
     "join": "Join",
     "restore": "Restore",
-    "readOnly": "This space is read-only.",
     "privateTeaser": "Private · Only its members and anyone with reach into every space can find it",
     "privateLabel": "Private",
     "ownerJoinTitle": "Join <name>{space}</name> as Space owner?",
@@ -99,6 +98,8 @@
     "pageUnavailable": "This page is unavailable."
   },
   "archiveBanner": {
+    "effect": "Archiving makes this space read-only and removes it from the space switcher. An Owner can restore it. {restoreEffect}",
+    "restoreEffect": "Restoring keeps canceled tasks canceled, withdrawn requests withdrawn, and agents disconnected.",
     "archived": "Archived",
     "by": "Archived by <actor>{by}</actor>",
     "dated": "Archived · <when>{date}</when>",
@@ -106,7 +107,7 @@
     "restore": "Restore"
   },
   "namespace": {
-    "restored": "{name} was restored.",
+    "restored": "{name} was restored. {restoreEffect}",
     "loadError": "Your spaces couldn’t load. It’s on our side, and nothing you did is lost — try again or reload the page.",
     "unavailable": "{brand} couldn’t get the result of this change. Try again.",
     "joined": "You joined {name}.",

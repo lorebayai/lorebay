@@ -335,6 +335,7 @@ function KnowledgeReview({
       </SegmentedControlItem>
     </SegmentedControl>
   );
+  const empty = !queue.length && !current;
   const hasWaiting = queue.some(({ proposal }) => proposal.group === "you");
 
   function rowButtons() {
@@ -466,6 +467,7 @@ function KnowledgeReview({
       ref={page}
       className={css.page}
       data-review-view=""
+      data-empty={empty || undefined}
       data-page-column="library"
       data-phone={phone || undefined}
     >
@@ -493,10 +495,10 @@ function KnowledgeReview({
       <div
         className={css.split}
         data-single={!current || undefined}
-        data-empty={(!queue.length && !current) || undefined}
+        data-empty={empty || undefined}
       >
         <div className={css.queue}>
-          {!queue.length && !current && (
+          {empty && (
             <PageListState
               title={t("web.knowledgeReview.reviewView.emptyTitle")}
               line={t("web.knowledgeReview.reviewView.emptyLine")}

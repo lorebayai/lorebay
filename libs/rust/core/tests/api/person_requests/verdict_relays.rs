@@ -4,8 +4,8 @@ use lorebay_core::{
     NotMeRequestInput, PersonRequestError, PersonRequestTarget, ReturnTaskInput, SpaceRole,
     TaskEnding, TaskFinishInput, TaskInclude, TaskReason, TaskResultDraft, TaskResultInput,
     TaskTarget, TaskVerdictOutcome, TaskWrite, accept_task, delete_task, finish_task,
-    not_me_request, read_not_me_states, read_person_request, read_returned_failed, read_task,
-    return_task,
+    list_task_outcomes, not_me_request, read_not_me_states, read_person_request,
+    read_returned_failed, read_task, return_task,
 };
 use lorebay_messages::Message;
 use serde_json::{Value, json};
@@ -72,6 +72,11 @@ async fn returned_history(fixture: &Fixture) {
     assert!(unfiled.goal.is_none());
     assert_eq!(unfiled.periods[1].results_returned, 1);
     assert_eq!(unfiled.periods[0].results_returned, 0);
+    let outcomes = list_task_outcomes(&state, &fixture.person, space, page())
+        .await
+        .unwrap();
+    assert_eq!(outcomes.page.items.len(), 1);
+    assert_eq!(&outcomes.page.items[0].task_id, accepted_task);
 }
 
 fn finish_input(headline: &str, review: bool) -> TaskFinishInput {

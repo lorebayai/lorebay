@@ -110,6 +110,17 @@
   padding: var(--space-xs);
 }
 
+.resultsLoading {
+  display: grid;
+  gap: var(--space-md);
+  padding: var(--space-xs);
+}
+
+.resultPager {
+  margin-block-start: var(--space-xs);
+  padding-inline: var(--space-xs);
+}
+
 .resultHead p {
   margin: 0;
   overflow-wrap: anywhere;

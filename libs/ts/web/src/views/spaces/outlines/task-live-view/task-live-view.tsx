@@ -81,12 +81,11 @@ type HeldPresentation = Pick<TaskLiveViewProps, "scene">;
 type Announcement =
   | { key: string; kind: "text"; text: string }
   | { key: string; kind: "answer"; actor: string; title: string }
-  | {
+  | (Pick<TaskLiveChild, "status" | "quietWords"> & {
       key: string;
       kind: "child";
       title: string;
-      status: TaskLiveChild["status"];
-    }
+    })
   | { key: string; kind: "notes"; chapter: string; count: number };
 type LiveTourSelection = {
   chapterId: string;
@@ -175,11 +174,12 @@ function arrivalItems(scene: TaskLiveScene): Arrival[] {
       kind: "text",
       text: title,
     })),
-    ...scene.children.map(({ id, title, status }): Arrival => ({
+    ...scene.children.map(({ id, title, status, quietWords }): Arrival => ({
       key: `child:${id}:${status}`,
       kind: "child",
       title,
       status,
+      quietWords,
     })),
   ];
 }
@@ -234,12 +234,7 @@ function ArrivalLog({
           title: item.title,
         });
       } else if (item.kind === "child") {
-        next.push({
-          key: item.key,
-          kind: "child",
-          title: item.title,
-          status: item.status,
-        });
+        next.push(item);
       }
     }
     for (const group of notes.values()) {
@@ -278,7 +273,7 @@ function ArrivalLog({
                 : item.kind === "child"
                   ? t("web.outlines.live.arrivalChild", {
                       title: isolateText(item.title),
-                      status: childStatusLabel(t, item.status),
+                      status: childStatusLabel(t, item),
                     })
                   : t("web.outlines.live.arrivalNotes", {
                       count: item.count,
@@ -991,7 +986,10 @@ function ScopedTaskLive(
         things: [],
         notes: chapter.notes.length,
         tasksDone: 0,
-        live: !isStopped(displayed) && index === displayed.chapters.length - 1,
+        live:
+          !isStopped(displayed) &&
+          displayed.status !== "Quiet" &&
+          index === displayed.chapters.length - 1,
       })),
     [displayed],
   );
@@ -1544,7 +1542,10 @@ function ScopedTaskLive(
                 terminal={content.terminal}
                 beforeFirst={content.beforeFirst}
                 review={content.status === "To review"}
-                childTasks={content.children}
+                childTasks={content.children.map((child) => ({
+                  ...child,
+                  status: childStatusLabel(t, child),
+                }))}
                 onChild={(id) => {
                   open({ kind: "child", id });
                 }}

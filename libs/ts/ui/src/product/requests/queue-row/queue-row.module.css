@@ -50,11 +50,29 @@
   gap: var(--space-3xs);
 }
 
+.wordPreview {
+  position: relative;
+  min-inline-size: 0;
+}
+
+.wordPreview[data-shortened] .indexWords {
+  position: absolute;
+  inset-inline: 0;
+  inset-block-start: 0;
+  opacity: 0;
+  pointer-events: none;
+  user-select: none;
+}
+
 .indexWords {
   display: -webkit-box;
   overflow: hidden;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
+}
+
+.indexWords,
+.shortenedWords {
   font-weight: 600;
   overflow-wrap: anywhere;
   unicode-bidi: plaintext;

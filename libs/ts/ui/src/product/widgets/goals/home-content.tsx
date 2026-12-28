@@ -339,7 +339,7 @@ export function HomeGoals({
                       />
                     </span>
                   ) : (
-                    <span className={css.checkFigure} data-aggregate="">
+                    <span className={css.checkFigure}>
                       <bdi>
                         {t("ui.homeWidgets.homeGoals.checksPassedSummary", {
                           passed,

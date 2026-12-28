@@ -3094,29 +3094,12 @@ async fn assert_bounded_feed_pages(fixture: &Fixture) {
 
 #[tokio::test]
 async fn feed_wording_keeps_relayed_goal_decisions_after_not_me() {
-    use lorebay_core::{GoalVerdict, NewFinding, PursuitTarget, add_finding, set_goal};
     with_sqlite(async |fixture, _| {
         fixture.space().await;
         let (state, juno) = super::person_requests::relay_state(fixture, Gates::default());
-        let goal_at = PursuitTarget {
-            path_space: Some(SPACE),
-            goal_id: "G-1",
-        };
-        state
-            .run_write(async |w| set_goal(w, &fixture.person, SPACE, super::goals::input()).await)
-            .await
-            .unwrap();
-        let pass = NewFinding {
-            verdict: Some(GoalVerdict::Pass),
-            evidence: Some("https://ci.example.com/1".into()),
-            wording_version: Some(1),
-            ..NewFinding::default()
-        };
-        state
-            .run_write(async |w| add_finding(w, &fixture.person, goal_at, "C-1", pass).await)
-            .await
-            .unwrap();
-        let (ev1, ev2) = relay_and_void_goal_decisions(fixture, &state, &juno, goal_at).await;
+        let first = ready_goal(fixture, &state, "G-1").await;
+        let second = ready_goal(fixture, &state, "G-2").await;
+        let (ev1, ev2) = relay_and_void_goal_decisions(fixture, &state, &juno, first, second).await;
         let consumer = change_index_consumer(Arc::new(Hints::default()), [], GROUPED_WITHIN);
         let handler = consumer.after_commit().unwrap();
         let base = Utc::now();
@@ -3146,11 +3129,39 @@ async fn feed_wording_keeps_relayed_goal_decisions_after_not_me() {
     .await;
 }
 
+async fn ready_goal<'a>(
+    fixture: &Fixture,
+    state: &LibraryState,
+    goal_id: &'a str,
+) -> lorebay_core::PursuitTarget<'a> {
+    use lorebay_core::{GoalVerdict, NewFinding, PursuitTarget, add_finding, set_goal};
+    let goal_at = PursuitTarget {
+        path_space: Some(SPACE),
+        goal_id,
+    };
+    state
+        .run_write(async |w| set_goal(w, &fixture.person, SPACE, super::goals::input()).await)
+        .await
+        .unwrap();
+    let pass = NewFinding {
+        verdict: Some(GoalVerdict::Pass),
+        evidence: Some("https://ci.example.com/1".into()),
+        wording_version: Some(1),
+        ..NewFinding::default()
+    };
+    state
+        .run_write(async |w| add_finding(w, &fixture.person, goal_at, "C-1", pass).await)
+        .await
+        .unwrap();
+    goal_at
+}
+
 async fn relay_and_void_goal_decisions(
     fixture: &Fixture,
     state: &LibraryState,
     juno: &Caller,
-    goal_at: lorebay_core::PursuitTarget<'_>,
+    first: lorebay_core::PursuitTarget<'_>,
+    second: lorebay_core::PursuitTarget<'_>,
 ) -> (Event, Event) {
     use lorebay_core::{GoalNotYetAnswer, not_yet_goal};
     let ny = GoalNotYetAnswer {
@@ -3160,7 +3171,7 @@ async fn relay_and_void_goal_decisions(
         quote: Some("Hold on".into()),
     };
     state
-        .run_write(async |w| not_yet_goal(w, juno, goal_at, ny.clone()).await)
+        .run_write(async |w| not_yet_goal(w, juno, first, ny.clone()).await)
         .await
         .unwrap();
     let ev1 = wait_for_events(&fixture.database, 1, |e| e.kind == "request.resolved")
@@ -3169,18 +3180,19 @@ async fn relay_and_void_goal_decisions(
         .into_iter()
         .find(|e| e.kind == "request.resolved")
         .unwrap();
-    let req_uuid = ev1.refs.record.as_ref().unwrap().id.to_string();
+    let req1 = ev1.refs.record.as_ref().unwrap().id.to_string();
     let d1 = ev1.metadata["decision"].as_str().unwrap().to_owned();
-    void_relayed_decision(fixture, state, &req_uuid, d1, false).await;
-    confirm_relayed_goal(state, juno, goal_at).await;
+    void_relayed_decision(fixture, state, &req1, d1, false).await;
+    confirm_relayed_goal(state, juno, second).await;
     let ev2 = wait_for_events(&fixture.database, 2, |e| e.kind == "request.resolved")
         .await
         .unwrap()
         .into_iter()
         .rfind(|e| e.kind == "request.resolved")
         .unwrap();
+    let req2 = ev2.refs.record.as_ref().unwrap().id.to_string();
     let d2 = ev2.metadata["decision"].as_str().unwrap().to_owned();
-    void_relayed_decision(fixture, state, &req_uuid, d2, true).await;
+    void_relayed_decision(fixture, state, &req2, d2, true).await;
     (ev1, ev2)
 }
 
