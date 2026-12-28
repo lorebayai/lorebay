@@ -144,7 +144,10 @@ const proposalGroup = z.object({
 export const listKnowledgeProposals = {
   method: "GET",
   path: "/v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals",
-  input: scope.extend(paging.shape).extend({ batch: z.string().optional() }),
+  input: scope.extend(paging.shape).extend({
+    batch: z.string().optional(),
+    include_held_edits: z.boolean().optional(),
+  }),
   answer: page(proposalGroup).extend({
     hidden_rules: z.number().int().nonnegative(),
   }),
