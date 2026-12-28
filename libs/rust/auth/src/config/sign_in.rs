@@ -48,7 +48,7 @@ pub struct SignInAdvancedConfig {
     pub app_document: AppDocumentConfig,
     /// How long an authorization code works, `30s` to `10m`; `5m` by default.
     pub authorization_code: Option<DurationText>,
-    /// How long a fresh sign-in challenge and a consent hand-off work, whole seconds from `1m` to `1h`; `10m` by default.
+    /// How long a fresh sign-in challenge, a consent hand-off and a step-up hand-off work, whole seconds from `1m` to `1h`; `10m` by default.
     pub step: Option<DurationText>,
     /// How old a hosted sign-in may be at its first use, `1h` to `history.advanced.ended_sessions`, at most `30d`; `24h` by default.
     pub first_sign_in: Option<DurationText>,

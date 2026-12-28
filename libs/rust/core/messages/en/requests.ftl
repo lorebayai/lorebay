@@ -265,10 +265,11 @@ work-end-agent-gone = The agent no longer exists.
 work-end-person-left = No change was made. { $name } has left the organization.
 work-end-no-change = No change was made. { $holds ->
     [agent] The agent is already disconnected.
-    [member] { $name } is already a member of { $space }.
-    [not-member] { $name } is no longer a member of { $space }.
+    [in-org] { $name } is already in { $place }.
+    [member] { $name } is already a member of { $place }.
+    [not-member] { $name } is no longer a member of { $place }.
     [out] The agent is already out of this space.
-    [role] { $name } already has the { $role } role in { $space }.
+    [role] { $name } already has the { $role } role in { $place }.
     [settings] { $name } already has these settings.
    *[sign-in] The sign-in is already disconnected.
 }

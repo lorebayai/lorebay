@@ -564,7 +564,7 @@ fn stored(request: &ControlRequest) -> Result<StoredTarget, PersonRequestError> 
         .map_err(|error| anyhow::Error::from(error).into())
 }
 
-fn gone() -> Verdict {
+pub(super) fn gone() -> Verdict {
     Verdict::Gone {
         cause: "not_found.generic",
         words: StoredReason::Coded {

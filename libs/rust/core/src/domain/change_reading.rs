@@ -89,18 +89,19 @@ pub(super) async fn read_change(
 
 /// Drops the lines of a change with no space that name work, and with it spaces.
 pub(super) fn drop_work_lines(values: &mut Vec<ApprovalValue>) {
-    values.retain(|value| matches!(value.name.as_str(), "Effects" | "Target"));
+    let kept = ["Effects", "Name", "Target", "Username"];
+    values.retain(|value| kept.contains(&value.name.as_str()));
 }
 
 /// The words of a change that holds already: `holds` names a variant of `work-end-no-change`.
-pub fn change_holds(holds: &str, name: &str, space: &str, role: &str) -> StoredReason {
+pub fn change_holds(holds: &str, name: &str, place: &str, role: &str) -> StoredReason {
     let text = |value: &str| MessageValue::Text(value.to_owned());
     let words = message!(
         messages,
         "work-end-no-change",
         holds = text(holds),
         name = text(name),
-        space = text(space),
+        place = text(place),
         role = text(role)
     );
     StoredReason::coded("work_end.no_change", words)

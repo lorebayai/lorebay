@@ -284,7 +284,10 @@ export function SettingsSecurityClient({
           uncertainPasswordRef.current = null;
           if (!isResumedKey) {
             window.location.assign(
-              freshSignInUrl(webBase, { resumeKey: result.held.key }),
+              freshSignInUrl(webBase, {
+                resumeKey: result.held.key,
+                purpose: "change-password",
+              }),
             );
             return;
           }

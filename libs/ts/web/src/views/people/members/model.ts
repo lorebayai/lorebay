@@ -81,6 +81,12 @@ export interface RemovalImpact {
   };
   privateGoals?: { goals: number; spaces: number };
   privateRequests?: { requests: number; unassigned?: number; spaces: number };
+  spaceOwners?: readonly {
+    id: string;
+    name: string;
+    owners: readonly { id: string; name: string }[];
+  }[];
+  privateSpaceOwners?: { spaces: number; yours: number };
   hostLines?: readonly string[];
   /** The server's words when its own rule already holds the removal back. */
   refusal?: string;

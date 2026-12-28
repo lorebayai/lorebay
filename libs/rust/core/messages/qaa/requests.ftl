@@ -8,10 +8,11 @@ request-change-open-space-role = [qaa] Anyone in the organization can find this 
 request-change-space-prompt = [qaa] Change { $space }
 work-end-no-change = [qaa] No change was made. { $holds ->
     [agent] [qaa] The agent is already disconnected.
-    [member] [qaa] { $name } is already a member of { $space }.
-    [not-member] [qaa] { $name } is no longer a member of { $space }.
+    [in-org] [qaa] { $name } is already in { $place }.
+    [member] [qaa] { $name } is already a member of { $place }.
+    [not-member] [qaa] { $name } is no longer a member of { $place }.
     [out] [qaa] The agent is already out of this space.
-    [role] [qaa] { $name } already has the { $role } role in { $space }.
+    [role] [qaa] { $name } already has the { $role } role in { $place }.
     [settings] [qaa] { $name } already has these settings.
    *[sign-in] [qaa] The sign-in is already disconnected.
 }

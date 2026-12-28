@@ -1,3 +1,4 @@
+use chrono::{DateTime, FixedOffset};
 use sea_orm::sea_query::Expr;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
@@ -9,6 +10,10 @@ use uuid::Uuid;
 use super::{delete_matching_ids, expired_owner_page};
 use crate::domain::stored::stored_time;
 use crate::entity::hand_off::{ActiveModel, Column, Entity, Model};
+
+pub(crate) const CONSENT_HAND_OFF_KIND: &str = "consent";
+pub(crate) const STEP_UP_HAND_OFF_KIND: &str = "step_up";
+pub(crate) const DELETE_ACCOUNT_HAND_OFF_DECISION: &str = "delete_account";
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -75,21 +80,22 @@ impl<C: ConnectionTrait> HandOffRepository<'_, C> {
     pub async fn open_hand_off(
         &self,
         (tenant, sign_in): (Uuid, Uuid),
-        (agent, name, kind): (Option<Uuid>, &str, &str),
+        (agent, name, decision): (Option<Uuid>, &str, &str),
         space: Option<(Uuid, &str)>,
         now: i64,
     ) -> Result<Option<Model>, DbErr> {
         let mut query = Entity::find()
+            .filter(Column::Kind.eq(CONSENT_HAND_OFF_KIND))
             .filter(Column::TenantId.eq(tenant))
             .filter(Column::AgentSignInId.eq(sign_in))
-            .filter(Column::Kind.eq(kind))
+            .filter(Column::Decision.eq(decision))
             .filter(Column::TakenAt.is_null())
             .filter(Column::ExpiresAt.gt(stored_time(now)?));
         query = match agent {
             Some(agent_id) => query.filter(Column::AgentId.eq(agent_id)),
             None => query.filter(Column::AgentId.is_null()),
         };
-        if kind != "second_sign_in" {
+        if decision != "second_sign_in" {
             query = query.filter(Column::Name.eq(name));
         }
         query = match space {
@@ -104,9 +110,10 @@ impl<C: ConnectionTrait> HandOffRepository<'_, C> {
     }
     pub async fn cancel_agent(&self, tenant: Uuid, agent: Uuid, now: i64) -> Result<(), DbErr> {
         Entity::update_many()
-            .col_expr(Column::Decision, Expr::value("cancel"))
+            .col_expr(Column::Answer, Expr::value("cancel"))
             .col_expr(Column::TakenAt, Expr::value(stored_time(now)?))
             .col_expr(Column::UpdatedAt, Expr::value(stored_time(now)?))
+            .filter(Column::Kind.eq(CONSENT_HAND_OFF_KIND))
             .filter(Column::TenantId.eq(tenant))
             .filter(Column::AgentId.eq(agent))
             .filter(Column::TakenAt.is_null())
@@ -117,10 +124,29 @@ impl<C: ConnectionTrait> HandOffRepository<'_, C> {
 
     pub async fn cancel_connections(&self, ids: &[Uuid], now: i64) -> Result<(), DbErr> {
         Entity::update_many()
-            .col_expr(Column::Decision, Expr::value("cancel"))
+            .col_expr(Column::Answer, Expr::value("cancel"))
             .col_expr(Column::TakenAt, Expr::value(stored_time(now)?))
             .col_expr(Column::UpdatedAt, Expr::value(stored_time(now)?))
+            .filter(Column::Kind.eq(CONSENT_HAND_OFF_KIND))
             .filter(Column::AgentSignInId.is_in(ids.iter().copied()))
+            .filter(Column::TakenAt.is_null())
+            .exec(self.connection)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn take_open_for_account(
+        &self,
+        account: Uuid,
+        decision: &str,
+        now: DateTime<FixedOffset>,
+    ) -> Result<(), DbErr> {
+        Entity::update_many()
+            .col_expr(Column::TakenAt, Expr::value(now))
+            .col_expr(Column::UpdatedAt, Expr::value(now))
+            .filter(Column::AccountId.eq(account))
+            .filter(Column::Kind.eq(STEP_UP_HAND_OFF_KIND))
+            .filter(Column::Decision.eq(decision))
             .filter(Column::TakenAt.is_null())
             .exec(self.connection)
             .await?;
