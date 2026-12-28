@@ -30,6 +30,7 @@ const listItem = z.object({
   name: z.string(),
   key: z.string().optional(),
   summary: z.string().optional(),
+  snippet: z.string().optional(),
 });
 
 const versionKind = z.enum(["content", "deletion"]);
@@ -159,6 +160,8 @@ export const listKnowledge = {
   input: scope.extend(paging.shape).extend({
     prefix: z.string().optional(),
     keyword: z.string().optional(),
+    q: z.string().optional(),
+    folder: z.string().optional(),
   }),
   answer: page(listItem),
   surface: "web_api",

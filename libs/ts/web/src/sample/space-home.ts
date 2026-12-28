@@ -43,9 +43,9 @@ const activityKinds: Readonly<
 > = {
   "Goal updates": { group: "Goals", kind: "Goal" },
   Results: { group: "Results and tasks", kind: "Result" },
-  Answers: { group: "Requests", kind: "Reply" },
+  Requests: { group: "Requests", kind: "Reply" },
   Knowledge: { group: "Results and tasks", kind: "Knowledge" },
-  "People and live views": { group: "People and spaces", kind: "Task" },
+  "Member and work changes": { group: "People and spaces", kind: "Task" },
 };
 
 function minutesAgo(card: StreamCard) {

@@ -2033,7 +2033,9 @@ async fn decision_relay(
     let target = RelayTarget::Entry(&locked.parent, &locked.entry);
     let sign_in = if matches!(
         operation,
-        WriteOperation::RejectPersonRequest | WriteOperation::ApprovePersonRequest
+        WriteOperation::RejectPersonRequest
+            | WriteOperation::ApprovePersonRequest
+            | WriteOperation::DismissKnowledge
     ) {
         super::request_relays::relay_gate(write, caller, target, (quote.is_some(), act)).await?
     } else {

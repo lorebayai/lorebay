@@ -13,8 +13,6 @@ use uuid::Uuid;
 
 use super::Event;
 
-pub const BATCH_SIZE: u64 = 100;
-pub const FAN_OUT_PART: usize = 500;
 pub const UNSUPPORTED_VERSION: &str = "unsupported_version";
 pub const APPLY_FAILED: &str = "apply_failed";
 
@@ -59,7 +57,7 @@ pub trait LogHandler: Send + Sync {
         events: &'a [Event],
     ) -> BoxFuture<'a, Result<Parts>>;
 
-    /// Applies up to [`FAN_OUT_PART`] recipients in ascending ID order per commit, starting strictly after `after`.
+    /// Applies one bounded part of the recipients in ascending ID order per commit, starting strictly after `after`.
     /// Return [`Applied::Part`] with the last applied recipient when more remain. Its cursor must advance.
     fn apply<'a>(
         &'a self,

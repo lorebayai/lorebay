@@ -853,6 +853,7 @@ async fn scope_key_ranges_page_by_kind_and_keep_pending_ancestors() {
         .unwrap();
     assert_eq!(next[0].to, Some(format!("5:{}", scopes[0].id)));
     let ancestors = PurgeRequest {
+        step_rows: 250,
         scope: &scopes[0],
         from: Some(first_to),
         to: None,
@@ -873,11 +874,8 @@ async fn scope_key_ranges_page_by_kind_and_keep_pending_ancestors() {
     for _ in 0..10 {
         let tx = write_tx(&fixture.database).await;
         let request = PurgeRequest {
-            scope: &scopes[0],
             from: None,
-            to: None,
-            class: PurgeClass::Hour,
-            part: None,
+            ..ancestors
         };
         let step = function.purge(&tx, &request).await.unwrap();
         tx.commit().await.unwrap();

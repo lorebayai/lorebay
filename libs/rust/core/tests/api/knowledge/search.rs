@@ -1,0 +1,139 @@
+use std::sync::Arc;
+
+use lorebay_core::{
+    Caller, KNOWLEDGE_SEARCH_SURFACE, KnowledgeEntry, KnowledgeError, KnowledgeFilters,
+    LibraryState, PageOptions, search_knowledge,
+};
+
+use super::super::declined_duplicates::RefuseReadTarget;
+use super::super::helpers::{Fixture, Gates, SPACE, page, with_postgres, with_sqlite};
+use super::super::isolation::other_tenant;
+use super::create;
+
+#[tokio::test]
+async fn search_knowledge_ranks_name_and_summary_matches_above_body_matches() {
+    with_postgres(assert_ranked_pages).await;
+    with_sqlite(async |fixture, _| assert_ranked_pages(fixture).await).await;
+}
+
+#[tokio::test]
+async fn search_knowledge_leaves_out_entries_the_caller_may_not_read() {
+    with_postgres(assert_unreadable_left_out).await;
+    with_sqlite(async |fixture, _| assert_unreadable_left_out(fixture).await).await;
+}
+
+#[tokio::test]
+async fn search_knowledge_finds_nothing_for_another_organization() {
+    with_sqlite(async |fixture, _| {
+        fixture.space().await;
+        let entry = seed(fixture, "a/refunds", "Refund steps", "Steps").await;
+        let space = entry.space.unwrap().id;
+        let stranger = other_tenant(fixture).await;
+        let state = released(fixture, None);
+        let filters = KnowledgeFilters::search("refund".to_owned(), None).unwrap();
+        let found = search_knowledge(&state, &stranger, &space, page(), filters).await;
+        assert!(matches!(found, Err(KnowledgeError::Access(_))), "{found:?}");
+        assert!(pages(&state, &stranger, "refund", None).await.is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn search_knowledge_is_unsupported_until_released() {
+    with_sqlite(async |fixture, _| {
+        fixture.space().await;
+        let filters = KnowledgeFilters::search("refund".to_owned(), None).unwrap();
+        let found = search_knowledge(&fixture.state, &fixture.person, SPACE, page(), filters).await;
+        assert!(
+            matches!(found, Err(KnowledgeError::Unsupported)),
+            "{found:?}"
+        );
+    })
+    .await;
+}
+
+async fn assert_ranked_pages(fixture: &Fixture) {
+    fixture.space().await;
+    for (name, summary, content) in [
+        ("a/body", "Notes", "Ask before a refund of the invoice."),
+        ("b/summary", "Invoice refund steps", "Steps"),
+        ("c/split", "Refund steps", "Keep it.\nAttach the invoice."),
+        ("d/refund", "Notes", "Nothing else"),
+    ] {
+        seed(fixture, name, summary, content).await;
+    }
+    let state = released(fixture, None);
+    let found = pages(&state, &fixture.person, "Invoice  REFUND", None).await;
+    let expected = [
+        ("b/summary", None),
+        ("c/split", Some("Attach the invoice.")),
+        ("a/body", Some("Ask before a refund of the invoice.")),
+    ];
+    let expected = expected.map(|(path, text)| (path.to_owned(), text.map(str::to_owned)));
+    assert_eq!(found, expected);
+    let in_folder = pages(&state, &fixture.person, "invoice", Some("c")).await;
+    assert_eq!(in_folder, expected[1..2]);
+}
+
+async fn assert_unreadable_left_out(fixture: &Fixture) {
+    fixture.space().await;
+    let hidden = seed(fixture, "a/hidden", "Refund secrets", "Refund").await;
+    seed(fixture, "b/open", "Notes", "Refund").await;
+    let state = released(fixture, Some(hidden.id));
+    let found = pages(&state, &fixture.person, "refund", None).await;
+    assert_eq!(found, [("b/open".to_owned(), Some("Refund".to_owned()))]);
+}
+
+async fn seed(fixture: &Fixture, name: &str, summary: &str, content: &str) -> KnowledgeEntry {
+    create(&fixture.state, &fixture.person, name, summary, content)
+        .await
+        .unwrap()
+}
+
+/// A state with Knowledge search released, whose Host refuses to show `hidden`.
+fn released(fixture: &Fixture, hidden: Option<String>) -> LibraryState {
+    let mut gates = Gates {
+        surfaces: vec![KNOWLEDGE_SEARCH_SURFACE],
+        ..Gates::default()
+    };
+    if let Some(target) = hidden {
+        gates.caller_policy = Some(Arc::new(RefuseReadTarget {
+            operation: "get_knowledge",
+            target,
+            agent_only: false,
+        }));
+    }
+    fixture.state_with(gates)
+}
+
+/// Every match, read one to a page.
+async fn pages(
+    state: &LibraryState,
+    caller: &Caller,
+    words: &str,
+    folder: Option<&str>,
+) -> Vec<(String, Option<String>)> {
+    let mut found = Vec::new();
+    let mut cursor = None;
+    loop {
+        let folder = folder.map(str::to_owned);
+        let filters = KnowledgeFilters::search(words.to_owned(), folder).unwrap();
+        let options = PageOptions::builder()
+            .page_size(1_u64)
+            .cursor(cursor)
+            .build();
+        let answer = search_knowledge(state, caller, SPACE, options, filters)
+            .await
+            .unwrap();
+        found.extend(
+            answer
+                .items
+                .into_iter()
+                .map(|item| (item.path, item.snippet)),
+        );
+        cursor = answer.next_cursor;
+        if cursor.is_none() {
+            return found;
+        }
+    }
+}

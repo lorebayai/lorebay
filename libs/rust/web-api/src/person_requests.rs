@@ -1782,6 +1782,13 @@ async fn finish_approve<S: WebApiState>(
         Ok(Written::First(ApproveResult::Done(written, applied))) => {
             DeclinedRequestResponse::from_approval(settings, written, applied)?
         }
+        Err(ProposalApproveExit::NeedsClick(wait)) => {
+            return Ok((
+                StatusCode::ACCEPTED,
+                Json(WaitingApprovalResponse::from(wait)),
+            )
+                .into_response());
+        }
         Ok(Written::First(ApproveResult::Waiting(wait))) => {
             if caller.channel == Some(ActorChannel::Cli)
                 && wait.destination.is_some()
@@ -1854,6 +1861,7 @@ pub(crate) enum ApproveExit {
 }
 
 enum ProposalApproveExit {
+    NeedsClick(StepUpWait),
     Problem(ApiProblem),
     RuleRelay {
         request_id: Uuid,
@@ -1865,6 +1873,7 @@ enum ProposalApproveExit {
 impl From<PersonRequestError> for ProposalApproveExit {
     fn from(error: PersonRequestError) -> Self {
         match error {
+            PersonRequestError::NeedsClick(wait) => Self::NeedsClick(wait),
             PersonRequestError::RuleStepUpRelay {
                 request_id,
                 tool_name,
@@ -1927,6 +1936,7 @@ impl From<anyhow::Error> for ApproveExit {
     request_body = RejectRequest,
     responses(
         (status = 200, body = DeclinedRequestResponse),
+        (status = 202, body = WaitingApprovalResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
@@ -1949,7 +1959,7 @@ pub(crate) async fn decline<S: WebApiState>(
     ApiPath(path): ApiPath<ProposalPath>,
     (headers, key): (HeaderMap, Option<IdempotencyKey>),
     ApiJson(request): ApiJson<RejectRequest>,
-) -> Result<Json<DeclinedRequestResponse>, ApiProblem> {
+) -> Result<Response, ApiProblem> {
     let mut rejection = request.rejection()?;
     rejection.from_step_up_page =
         caller.channel == Some(ActorChannel::Web) && is_step_up_channel(&headers);
@@ -1978,11 +1988,13 @@ pub(crate) async fn decline<S: WebApiState>(
         operation: WriteOperation::RejectPersonRequest,
         target: CallTarget::Space(&space),
     };
-    let written = match write_once(state.library(), call, async |write| {
-        let request =
-            reject_person_request(write, &caller, &space, &path.proposal, rejection).await?;
-        let id = Uuid::parse_str(&path.proposal).map_err(|_| ApiProblem::not_found())?;
-        Ok::<_, ApiProblem>((
+    let written = write_once(state.library(), call, async |write| {
+        let request = reject_person_request(write, &caller, &space, &path.proposal, rejection)
+            .await
+            .map_err(ProposalApproveExit::from)?;
+        let id = Uuid::parse_str(&path.proposal)
+            .map_err(|_| ProposalApproveExit::Problem(ApiProblem::not_found()))?;
+        Ok::<_, ProposalApproveExit>((
             request,
             RecordedOutcome::builder()
                 .status(200_u16)
@@ -1990,23 +2002,8 @@ pub(crate) async fn decline<S: WebApiState>(
                 .build(),
         ))
     })
-    .await?
-    {
-        Written::First(written) => written,
-        Written::Repeated(outcome) => repeated_write(state.library(), &caller, &outcome).await?,
-    };
-    let mut response = DeclinedRequestResponse::from_write(state.library().settings(), written)?;
-    response.say = append_say(
-        response.say,
-        lorebay_core::relay_copy_say(
-            state.library(),
-            &caller,
-            WriteOperation::RejectPersonRequest,
-            &path.proposal,
-        )
-        .await?,
-    );
-    Ok(Json(response))
+    .await;
+    finish_approve(&state, &caller, &path.proposal, written).await
 }
 
 #[utoipa::path(
@@ -2020,6 +2017,7 @@ pub(crate) async fn decline<S: WebApiState>(
     ),
     responses(
         (status = 200, body = DeclinedRequestResponse),
+        (status = 202, body = WaitingApprovalResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
@@ -2041,7 +2039,7 @@ pub(crate) async fn dismiss<S: WebApiState>(
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<ProposalPath>,
     key: Option<IdempotencyKey>,
-) -> Result<Json<DeclinedRequestResponse>, ApiProblem> {
+) -> Result<Response, ApiProblem> {
     caller.person()?;
     let space = if key.is_some() {
         let space = read_space(state.library(), &caller, &path.space).await?;
@@ -2068,11 +2066,13 @@ pub(crate) async fn dismiss<S: WebApiState>(
         operation: WriteOperation::DismissKnowledge,
         target: CallTarget::Space(&space),
     };
-    let written = match write_once(state.library(), call, async |write| {
-        let request =
-            lorebay_core::dismiss_person_request(write, &caller, &space, &path.proposal).await?;
-        let id = Uuid::parse_str(&path.proposal).map_err(|_| ApiProblem::not_found())?;
-        Ok::<_, ApiProblem>((
+    let written = write_once(state.library(), call, async |write| {
+        let request = lorebay_core::dismiss_person_request(write, &caller, &space, &path.proposal)
+            .await
+            .map_err(ProposalApproveExit::from)?;
+        let id = Uuid::parse_str(&path.proposal)
+            .map_err(|_| ProposalApproveExit::Problem(ApiProblem::not_found()))?;
+        Ok::<_, ProposalApproveExit>((
             request,
             RecordedOutcome::builder()
                 .status(200_u16)
@@ -2080,15 +2080,8 @@ pub(crate) async fn dismiss<S: WebApiState>(
                 .build(),
         ))
     })
-    .await?
-    {
-        Written::First(written) => written,
-        Written::Repeated(outcome) => repeated_write(state.library(), &caller, &outcome).await?,
-    };
-    Ok(Json(DeclinedRequestResponse::from_write(
-        state.library().settings(),
-        written,
-    )?))
+    .await;
+    finish_approve(&state, &caller, &path.proposal, written).await
 }
 
 #[utoipa::path(

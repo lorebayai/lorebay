@@ -272,7 +272,14 @@ async fn save_link(
         .await?;
     // Reserve before next_or_existing_number locks space to keep short_link -> space lock order.
     let link_token = if existing.is_none() {
-        Some(reserve_link_token(write.transaction(), LinkKind::File).await?)
+        Some(
+            reserve_link_token(
+                write.transaction(),
+                LinkKind::File,
+                write.state().settings().core.short_link_tries,
+            )
+            .await?,
+        )
     } else {
         None
     };

@@ -14,6 +14,7 @@ import {
 import type { FileActionSubject } from "./file-view";
 import type { ComponentProps } from "react";
 import { sampleNavigation, sharedFrame } from "../../../../sample/frame";
+import { world } from "@lorebay/ui/story-data";
 import { LinkCardView } from "../link-card/link-card-view";
 import { expect, within } from "storybook/test";
 import { crewAddress, linkRecord } from "../../../../sample/space-files";
@@ -162,10 +163,12 @@ export const StandaloneLink: Story = {
       record={recorded}
       navigation={sampleNavigation(sharedFrame)}
       namespace="rowanfield"
+      namespaceId={world.org.id}
       spaceId="crew"
       spaceSlug="crew"
       phone={false}
       viewer={sharedFrame.viewer.name}
+      viewerId={world.me.personal}
       onReport={() => ({ kind: "refused" })}
       onRetry={() => undefined}
     />
@@ -228,14 +231,18 @@ function HeldLinkReport() {
         record={{
           ...recorded,
           version,
-          reporters: reports.has(version) ? [sharedFrame.viewer.name] : [],
+          reporters: reports.has(version)
+            ? [{ id: world.me.personal, name: sharedFrame.viewer.name }]
+            : [],
         }}
         navigation={sampleNavigation(sharedFrame, undefined, true)}
         namespace="rowanfield"
+        namespaceId={world.org.id}
         spaceId="crew"
         spaceSlug="crew"
         phone={false}
         viewer={sharedFrame.viewer.name}
+        viewerId={world.me.personal}
         mayReport
         onRetry={() => undefined}
         onReport={(reported, subject) => {

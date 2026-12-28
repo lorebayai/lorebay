@@ -1173,8 +1173,9 @@ here.
   a phone. In Goals, include the owner, health and checks passed on desktop;
   on a phone, show the title, what happened last and health, leaving the
   owner and checks in the opened record. In Tasks, include the agent and
-  state with its age. In Members, include the role and work. Put the
-  remaining facts and actions in the opened record.
+  state with its age. In Members, give the role its own line below the name
+  and work at every width. Put the remaining facts and actions in the opened
+  record.
 - **Tasks board.** Use Kanban at 52.5rem of sheet width before opening a
   record. Use Shelves below that width and on phones. In the phone header,
   place the view choices on their own full-width row below the title and
@@ -1199,12 +1200,13 @@ here.
   an email, grid for a sheet, slide for a deck, media for an image or video,
   source mark for a link, and bundle for an archive. A draft has a dashed
   cover. A mark at the row's edge adds a fact the group does not give.
-- **Link cards.** The tray names the source and shows the full host. The
-  sheet shows the recorded title and agent, the version or dated live status,
-  access, any check copy and reports, then the external Open action. The
-  report folds in place and can be withdrawn. On a phone, Open takes the
-  full width above the report action. In the task's Links group, keep
-  the source cover, title and full host on the file row.
+- **Link cards.** A plain source line with the full host sits above one
+  sheet. The sheet shows the recorded title and agent, the version or dated
+  live status, access, any check copy, reports separated by a top divider,
+  and full-width actions with Open last on computer and first below 480px.
+  The report action is outlined, folds its notice in place and can be
+  withdrawn. In the task's Links group, keep the source cover, title and
+  full host on the file row.
 - **File previews.** Keep the file in a sunken frame below its source and
   storage details. Page through PDFs with the two-column rail above 720px of
   available width and with the pager at narrower widths. At 480px and below,
@@ -1228,6 +1230,12 @@ here.
   in full. The icon, mark and chevron sit on the name's first line. A folder
   past 60 entries ends its column with the range and compact steps of
   ListPage, and each new page starts at its first entry.
+- **Knowledge change review.** The band opens with what the change does
+  and where, then the entry name where no header already names it, the
+  text (16px for a Rule), the summary, attachments and individual effect
+  lines. In Knowledge review, pending Rule changes add "Who reads it"
+  and, when a limit is known and the reader is not a viewer, "Rules limit"
+  with a meter below the reason and before Details.
 - **Knowledge Byline.** Under the summary, give the approver's face with
   a check, name and approval date on the left. Its action gives the
   entry's provenance in a popover, or a sheet on a phone. The reads and
@@ -1442,9 +1450,9 @@ here.
   its Undo. The setup card puts Hide at the right end of its header, draws no
   progress bar and gives the next step on a phone a full-width button. Its Hide
   shows as working until the server answers, and then the card goes at once.
-  On it, the closed disclosure is one row, naming its two steps at the row's
-  end on a computer. Its connect steps open over the page, in a dialog or on a
-  phone a sheet.
+  On a computer, the closed disclosure names its steps beside or under the
+  label. Its connect steps open over the page, in a dialog or on a phone a
+  sheet.
 - **Waiting on you.** Home's heading links the ready request count to
   the Inbox. The widget gives the first request, its asker and the
   decision. Its footer links the rest with a count and chevron together.
@@ -2545,6 +2553,7 @@ components:
   my-goals-story-medium: {width: 770px}
   my-goals-story-large: {width: 1162px}
   my-goals-story-case: {width: 900px}
+  goal-check-progress-owner: {width: 25%}
   agent-spend-rows-min: {width: 240px}
   agent-spend-rows-max: {width: 340px}
   agent-spend-budget: {width: 220px}

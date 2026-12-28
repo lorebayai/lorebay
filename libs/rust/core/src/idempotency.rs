@@ -10,9 +10,6 @@ use crate::{
     WriteOperation, authorize_repeat,
 };
 
-/// How many times a write runs again after a stale plan.
-pub(crate) const STALE_PLAN_RERUNS: usize = 3;
-
 /// The authorization target and optional claim for a write.
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -254,13 +251,14 @@ where
     }
 }
 
-/// Retries a stale decision up to four total attempts, returning the last error.
+/// Repeats a stale decision up to `repeats` times after the first attempt, returning the last error.
 /// Each invocation must start and finish its own transaction.
 pub async fn retry_stale_plan<T, E, F: Future<Output = Result<T, E>>>(
+    repeats: u32,
     write: impl Fn() -> F,
     is_stale: impl Fn(&E) -> bool,
 ) -> Result<T, E> {
-    for _ in 0..STALE_PLAN_RERUNS {
+    for _ in 0..repeats {
         match write().await {
             Err(error) if is_stale(&error) => (),
             result => return result,

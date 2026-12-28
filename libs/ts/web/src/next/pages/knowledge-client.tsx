@@ -57,6 +57,8 @@ import {
 import { ConfirmDialogPresence } from "../../shell/confirm-dialog-presence";
 import { copyText } from "../../shell/copy-text";
 import { useAppNavigate } from "../../shell/navigation";
+import { isReleased } from "../../capabilities";
+import { useKnowledgeSearch } from "./use-knowledge-search";
 import { FrameOfflineRetry } from "../../shell/offline-retry";
 import { OfflineNotice } from "../../shell/state-view";
 import {
@@ -525,9 +527,19 @@ function KnowledgeWorkspace({
         : undefined,
     [personalContext, router, scene.namespaceId, scene.spaceId, webBase],
   );
-  const [query, setQuery] = useState("");
+  const { query, onQuery, search } = useKnowledgeSearch({
+    base: webBase,
+    namespaceId: scene.namespaceId,
+    spaceId: scene.spaceId,
+    folder: resolved.path,
+    revision: resolved.root,
+    released: isReleased("knowledge_search", scene.navigation.released),
+  });
   const [order, setOrder] = useState<KnowledgeOrder>("name");
   const [dialog, setDialog] = useState<EntryDialog | undefined>(undefined);
+  const publishingRef = useRef(false);
+  const [publishOutcome, setPublishOutcome] = useState<GoalDecisionResult>();
+  const sendingPublish = publishOutcome?.kind === "pending";
   const [takeBackDialog, setTakeBackDialog] = useState<
     TakeBackSession | undefined
   >(undefined);
@@ -618,6 +630,7 @@ function KnowledgeWorkspace({
   useEffect(() => {
     if (!unsaved) return;
     const release = registerLeaveGuard((href, proceed) => {
+      if (publishingRef.current) return true;
       setPendingLeave({ href, proceed });
       setDialog("discard");
       return true;
@@ -631,6 +644,7 @@ function KnowledgeWorkspace({
     };
   }, [unsaved, registerLeaveGuard]);
   useBackStep(editor !== undefined, true, () => {
+    if (publishingRef.current) return true;
     if (unsaved) {
       setDialog("discard");
       return true;
@@ -690,7 +704,7 @@ function KnowledgeWorkspace({
     setDialog(undefined);
     setRemoveTarget(undefined);
   }
-  if (dialog === "publish" && blocked) {
+  if (dialog === "publish" && blocked && !sendingPublish) {
     setDialog(undefined);
   }
   if (dialog === "restore" && !canWrite) {
@@ -783,6 +797,7 @@ function KnowledgeWorkspace({
   }
 
   function leaveWithConfirm(href: string) {
+    if (publishingRef.current) return;
     if (unsaved) {
       setPendingLeave({ href });
       setDialog("discard");
@@ -822,7 +837,8 @@ function KnowledgeWorkspace({
     const sameTarget =
       next.path.join("/") === resolved.path.join("/") &&
       next.entryId === currentEntry?.id;
-    if (sameTarget) {
+    // A renamed entry keeps its folder and ID but has a new address to load.
+    if (sameTarget && !next.entryHref) {
       if (editor) {
         setEditor(undefined);
         if (next.order !== undefined) setOrder(next.order);
@@ -839,18 +855,20 @@ function KnowledgeWorkspace({
     leaveEditorFor(() => {
       setLeaving("away");
       navigate(
-        target
-          ? knowledgeHref(
-              knowledgeBase,
-              levelsAt(resolved.root, target.canonicalPath ?? next.path),
-              target,
-            )
-          : knowledgeHref(knowledgeBase, levelsAt(resolved.root, next.path)),
+        next.entryHref ??
+          (target
+            ? knowledgeHref(
+                knowledgeBase,
+                levelsAt(resolved.root, target.canonicalPath ?? next.path),
+                target,
+              )
+            : knowledgeHref(knowledgeBase, levelsAt(resolved.root, next.path))),
       );
     });
   }
 
   function handleLocation(next: Location) {
+    if (publishingRef.current) return;
     if (editor && hasDraftChanges(editor.draft, editor.base)) {
       setPendingLeave(next);
       setDialog("discard");
@@ -860,6 +878,7 @@ function KnowledgeWorkspace({
   }
 
   function handleAction(action: string) {
+    if (publishingRef.current) return;
     if (action === "/new-entry" || action === "/new-folder") {
       openCreateEditor(action === "/new-folder");
       return;
@@ -924,6 +943,7 @@ function KnowledgeWorkspace({
     conflict: Boolean(conflict),
     removed: Boolean(removedEntry),
     onClose: (dirty: boolean) => {
+      if (sendingPublish) return;
       if (dirty) setDialog("discard");
       else {
         setEditor(undefined);
@@ -1310,6 +1330,19 @@ function KnowledgeWorkspace({
     setDialog(next);
   }
 
+  async function submitPublish(run: () => Promise<GoalDecisionResult>) {
+    if (publishingRef.current) return;
+    publishingRef.current = true;
+    setPublishOutcome({ kind: "pending" });
+    try {
+      setPublishOutcome(await run());
+    } catch {
+      setPublishOutcome({ kind: "unknown" });
+    } finally {
+      publishingRef.current = false;
+    }
+  }
+
   const confirmation:
     ReactElement<ComponentProps<typeof EntryConfirmation>> | undefined =
     dialog &&
@@ -1362,13 +1395,27 @@ function KnowledgeWorkspace({
         version={historySelection}
         phone={phone}
         contributor={contributor}
+        publish={
+          !contributor || sendingPublish
+            ? {
+                outcome: publishOutcome,
+                submit: (run) => {
+                  void submitPublish(run);
+                },
+              }
+            : undefined
+        }
         ruleLimit={{ used: 0, max: 0 }}
         onClose={() => {
+          if (publishingRef.current) return;
           if (dialog === "discard") clearBackTarget();
           setDialog(undefined);
           setRemoveTarget(undefined);
           setPendingLeave(undefined);
-          if (dialog === "publish") focusConfirmTrigger("publish");
+          if (dialog === "publish") {
+            setPublishOutcome(undefined);
+            focusConfirmTrigger("publish");
+          }
           if (dialog === "restore") focusConfirmTrigger("restore");
         }}
         onConfirm={async () => {
@@ -2225,7 +2272,6 @@ function KnowledgeWorkspace({
       context={buildReviewContext(focusedProposal)}
       phone={phone}
       focusOnOpen
-      arrangeConfirmation
       editOnApprove={false}
       approveAll={false}
       outcome={phone ? focusOutcome : undefined}
@@ -2307,6 +2353,7 @@ function KnowledgeWorkspace({
           order,
         }}
         query={query}
+        search={search}
         phone={phone}
         canReview={canWrite && Boolean(review)}
         waiting={review?.waiting}
@@ -2482,6 +2529,7 @@ function KnowledgeWorkspace({
                   )
                 }
                 onDialog={(nextDialog) => {
+                  if (publishingRef.current) return;
                   if (nextDialog === "publish" && blocked) return;
                   if (
                     nextDialog === "discard" &&
@@ -2490,6 +2538,7 @@ function KnowledgeWorkspace({
                     setEditor(undefined);
                     return;
                   }
+                  if (nextDialog === "publish") setPublishOutcome(undefined);
                   setDialog(nextDialog);
                 }}
               />
@@ -2539,7 +2588,7 @@ function KnowledgeWorkspace({
           ) : undefined
         }
         onLocation={handleLocation}
-        onQuery={setQuery}
+        onQuery={onQuery}
         onAction={handleAction}
         onReview={openReview}
         onHealth={() => {}}
