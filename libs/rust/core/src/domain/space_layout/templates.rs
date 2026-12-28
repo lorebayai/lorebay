@@ -1,5 +1,7 @@
+use lorebay_types::Released;
+
 use super::LayoutWidget;
-use crate::HomeFilters;
+use crate::{FIGURES_SURFACE, HomeFilters, RETURNED_FAILED_SURFACE};
 
 pub(super) const BALANCED: &str = "balanced";
 
@@ -22,7 +24,7 @@ const TEMPLATES: &[(&str, &[(&str, &str)])] = &[
             ("waiting_on_people", "m"),
             ("since_you_looked", "s"),
             ("deadlines", "m"),
-            ("feed", "s"),
+            ("agent_spend", "s"),
             ("latest_results", "l"),
         ],
     ),
@@ -31,6 +33,8 @@ const TEMPLATES: &[(&str, &[(&str, &str)])] = &[
         &[
             ("at_work_now", "l"),
             ("goals", "m"),
+            ("returned_and_failed", "s"),
+            ("agent_spend", "m"),
             ("latest_results", "s"),
         ],
     ),
@@ -54,16 +58,26 @@ const TEMPLATES: &[(&str, &[(&str, &str)])] = &[
     ),
 ];
 
-/// A template's widgets in order, without instance IDs; `None` for an unknown code.
-pub(super) fn widgets(code: &str) -> Option<Vec<LayoutWidget>> {
+/// A template's widgets in order for the released surfaces, without instance IDs; `None` for an unknown code.
+pub(super) fn widgets(code: &str, released: &Released) -> Option<Vec<LayoutWidget>> {
     let (_, widgets) = TEMPLATES.iter().find(|(key, _)| *key == code)?;
-    let widget = |&(kind, size): &(&str, &str)| LayoutWidget {
-        instance_id: None,
-        kind: kind.to_owned(),
-        size: size.to_owned(),
-        filters: HomeFilters::new(),
-    };
-    Some(widgets.iter().map(widget).collect())
+    let figures = released.contains(FIGURES_SURFACE);
+    let returned = figures && released.contains(RETURNED_FAILED_SURFACE);
+    let list = widgets.iter().filter_map(|&(kind, size)| {
+        let kind = match (code, kind) {
+            ("goal_push", "agent_spend") if !figures => "feed",
+            ("operations", "returned_and_failed" | "agent_spend") if !figures => return None,
+            ("operations", "returned_and_failed") if !returned => "feed",
+            _ => kind,
+        };
+        Some(LayoutWidget {
+            instance_id: None,
+            kind: kind.to_owned(),
+            size: size.to_owned(),
+            filters: HomeFilters::new(),
+        })
+    });
+    Some(list.collect())
 }
 
 #[cfg(test)]

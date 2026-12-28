@@ -1,9 +1,11 @@
 use lorebay_core::{
-    ActorChannel, Caller, LayoutSave, LayoutWidget, LibraryState, SUGGESTIONS_SURFACE, SetupCard,
-    SetupCardChange, SpaceLayout, SpaceLayoutError, SpaceRole, add_space_member,
-    change_space_layout, change_space_member_role_in, change_space_template, get_space_layout,
-    hide_setup_card, read_space, restore_space_layout,
+    ActorChannel, Caller, FIGURES_SURFACE, LayoutSave, LayoutWidget, LibraryState,
+    RETURNED_FAILED_SURFACE, SUGGESTIONS_SURFACE, SetupCard, SetupCardChange, SpaceLayout,
+    SpaceLayoutError, SpaceRole, add_space_member, change_space_layout,
+    change_space_member_role_in, change_space_template, get_space_layout, hide_setup_card,
+    read_space, restore_space_layout,
 };
+use lorebay_types::Surface;
 
 use super::helpers::{
     Fixture, Gates, SPACE, TestCallerResolver, org_member, with_postgres, with_sqlite,
@@ -159,6 +161,131 @@ async fn restore_space_layout_returns_the_templates_widgets() {
 
         assert_eq!(drawn(&layout), BALANCED);
         assert_eq!(layout.revision, 2);
+    })
+    .await;
+}
+
+async fn pick_template(
+    state: &LibraryState,
+    caller: &Caller,
+    template: &str,
+    revision: i64,
+) -> SpaceLayout {
+    state
+        .run_write(async |write| {
+            change_space_template(write, caller, AT, (template, revision)).await
+        })
+        .await
+        .unwrap()
+}
+
+fn state_with_surfaces(fixture: &Fixture, surfaces: Vec<Surface>) -> LibraryState {
+    fixture.state_with(Gates {
+        surfaces,
+        ..Gates::default()
+    })
+}
+
+#[tokio::test]
+async fn change_space_template_goal_push_substitutes_feed_without_figures() {
+    with_sqlite(async |fixture, _| {
+        fixture.space().await;
+        let alice = web(&fixture.person);
+        let all_on = state_with_surfaces(fixture, vec![FIGURES_SURFACE, RETURNED_FAILED_SURFACE]);
+
+        let with_figures = pick_template(&all_on, &alice, "goal_push", 0).await;
+        let without_figures = pick_template(&fixture.state, &alice, "goal_push", 1).await;
+
+        let expected_on = [
+            ("goals", "l"),
+            ("waiting_on_people", "m"),
+            ("since_you_looked", "s"),
+            ("deadlines", "m"),
+            ("agent_spend", "s"),
+            ("latest_results", "l"),
+        ];
+        let expected_off = [
+            ("goals", "l"),
+            ("waiting_on_people", "m"),
+            ("since_you_looked", "s"),
+            ("deadlines", "m"),
+            ("feed", "s"),
+            ("latest_results", "l"),
+        ];
+        assert_eq!(drawn(&with_figures), expected_on);
+        assert_eq!(drawn(&without_figures), expected_off);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn change_space_template_operations_keeps_rows_full_across_gates() {
+    with_sqlite(async |fixture, _| {
+        fixture.space().await;
+        let alice = web(&fixture.person);
+        let all_on = state_with_surfaces(fixture, vec![FIGURES_SURFACE, RETURNED_FAILED_SURFACE]);
+        let figures_only = state_with_surfaces(fixture, vec![FIGURES_SURFACE]);
+
+        let full = pick_template(&all_on, &alice, "operations", 0).await;
+        let no_returned = pick_template(&figures_only, &alice, "operations", 1).await;
+        let no_figures = pick_template(&fixture.state, &alice, "operations", 2).await;
+
+        assert_eq!(
+            drawn(&full),
+            [
+                ("at_work_now", "l"),
+                ("goals", "m"),
+                ("returned_and_failed", "s"),
+                ("agent_spend", "m"),
+                ("latest_results", "s"),
+            ]
+        );
+        assert_eq!(
+            drawn(&no_returned),
+            [
+                ("at_work_now", "l"),
+                ("goals", "m"),
+                ("feed", "s"),
+                ("agent_spend", "m"),
+                ("latest_results", "s"),
+            ]
+        );
+        assert_eq!(
+            drawn(&no_figures),
+            [
+                ("at_work_now", "l"),
+                ("goals", "m"),
+                ("latest_results", "s")
+            ]
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn restore_space_layout_matches_operations_template_for_released_gates() {
+    with_sqlite(async |fixture, _| {
+        fixture.space().await;
+        let alice = web(&fixture.person);
+        let all_on = state_with_surfaces(fixture, vec![FIGURES_SURFACE, RETURNED_FAILED_SURFACE]);
+        pick_template(&fixture.state, &alice, "operations", 0).await;
+
+        let restored = all_on
+            .run_write(async |write| restore_space_layout(write, &alice, AT, ("overview", 1)).await)
+            .await
+            .unwrap();
+
+        assert_eq!(
+            drawn(&restored),
+            [
+                ("at_work_now", "l"),
+                ("goals", "m"),
+                ("returned_and_failed", "s"),
+                ("agent_spend", "m"),
+                ("latest_results", "s"),
+            ]
+        );
+        assert_eq!(restored.revision, 2);
     })
     .await;
 }
