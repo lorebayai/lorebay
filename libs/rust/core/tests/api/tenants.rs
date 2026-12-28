@@ -3932,7 +3932,8 @@ async fn check_person_join_state(
     space: &lorebay_core::Space,
 ) -> anyhow::Result<()> {
     let (state, owner) = (&fixture.state, &fixture.person);
-    let (outsider, _) = org_member(state, &Default::default(), owner, "late-joiner", &[]).await;
+    let (id, name) = (&space.id, "late-joiner");
+    let (outsider, _) = org_member(state, &Default::default(), owner, name, &[]).await;
     for (scope, sentence) in [
         (
             SpaceHoldScope::Space(Uuid::parse_str(&space.id)?),
@@ -3962,22 +3963,8 @@ async fn check_person_join_state(
         }
         change_space_hold(state, &owner.tenant_id, scope, None).await?;
     }
-    add_space_member(
-        state,
-        owner,
-        &space.id,
-        "late-joiner",
-        SpaceRole::Contributor,
-    )
-    .await?;
-    remove_space_member(
-        state,
-        &outsider,
-        &space.id,
-        "late-joiner",
-        RemovalConfirmation::Confirmed,
-    )
-    .await?;
+    add_space_member(state, owner, id, name, SpaceRole::Contributor).await?;
+    remove_space_member(state, &outsider, id, name, RemovalConfirmation::Confirmed).await?;
     archive_space(state, owner, &space.id, true).await?;
     for (caller, name) in [(member, "Joinable"), (&outsider, "The space")] {
         let error = person_join(state, caller, &space.slug).await.unwrap_err();
