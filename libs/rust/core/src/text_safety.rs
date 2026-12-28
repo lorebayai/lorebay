@@ -11,7 +11,7 @@ use thiserror::Error;
 use typed_builder::TypedBuilder;
 
 use crate::LibraryState;
-use crate::config::{DEFAULT_REMOVED_ITEMS_NAMED, DEFAULT_SCAN_BYTES_PER_CHARACTER, TextSettings};
+use crate::config::DEFAULT_REMOVED_ITEMS_NAMED;
 use crate::domain::encode_personal_context_json_string;
 use crate::messages;
 use lorebay_types::{HiddenTextKind, hidden_chars, html_comment_length, shown_characters};
@@ -228,28 +228,6 @@ impl TextSanitizer {
     }
 }
 
-/// Validates and cleans Personal context across the full normalized document, tracking 1-based lines.
-pub fn sanitize_personal_context(
-    text: &str,
-) -> Result<SanitizedPersonalContext, PersonalContextTextError> {
-    sanitize_personal_context_with(
-        text,
-        TextSettings::default().personal_context,
-        DEFAULT_SCAN_BYTES_PER_CHARACTER.get(),
-    )
-}
-
-/// Returns line-scoped removal warnings for a valid Knowledge proposal summary, or empty when clean or invalid.
-pub fn personal_context_summary_warnings(summary: &str) -> Vec<String> {
-    sanitize_personal_context_summary(
-        summary,
-        TextSettings::default().about,
-        DEFAULT_SCAN_BYTES_PER_CHARACTER.get(),
-    )
-    .map(|(_, items)| summary_removal_warnings(&items))
-    .unwrap_or_default()
-}
-
 /// Returns line-scoped removal warnings for a valid Knowledge proposal summary using `state`'s scan bound.
 pub fn personal_context_summary_warnings_in(state: &LibraryState, summary: &str) -> Vec<String> {
     let settings = &state.settings().core;
@@ -402,23 +380,6 @@ pub(crate) fn clean_personal_context_with(
         removed,
         text: cleaned,
     })
-}
-
-pub(crate) fn sanitize_personal_context_with(
-    text: &str,
-    limit: usize,
-    scan_bytes_per_char: usize,
-) -> Result<SanitizedPersonalContext, PersonalContextTextError> {
-    let sanitized = clean_personal_context_with(text, limit, limit, scan_bytes_per_char)?;
-    let actual = sanitized.text.chars().count();
-    if actual > limit {
-        return Err(PersonalContextTextError::TooManyCharacters {
-            actual,
-            limit,
-            removed: sanitized.removed,
-        });
-    }
-    Ok(sanitized)
 }
 
 pub(crate) fn check_personal_context_selection(
@@ -947,6 +908,7 @@ fn placeholder(value: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::DEFAULT_SCAN_BYTES_PER_CHARACTER;
 
     const OVERLAPPING_CREDENTIALS: &[&str] = &[
         "\u{754c}\nBearer sk-",
@@ -1483,7 +1445,13 @@ mod tests {
                 capped_expected,
             ),
         ] {
-            let err = sanitize_personal_context(&input).unwrap_err();
+            let err = clean_personal_context_with(
+                &input,
+                2_000,
+                2_000,
+                DEFAULT_SCAN_BYTES_PER_CHARACTER.get(),
+            )
+            .unwrap_err();
             assert_eq!(err, expected_err);
             assert_eq!(err.message().english(), expected_msg);
         }
