@@ -33,6 +33,7 @@ import { basedRouteHref } from "../../shell/route-navigation";
 import {
   fileKindName,
   fileNameKind,
+  previewsAsImage,
 } from "../../views/spaces/tasks/task-page/files-model";
 import { changeIds, type OverviewSource } from "../../widgets";
 import {
@@ -329,27 +330,26 @@ async function readResults(context: OverviewContext) {
           file.size === undefined
             ? ""
             : formats(context.locale).size(file.size),
-        preview:
-          file.kind === "image"
-            ? {
-                kind: "image",
-                src: spaceFileDownloadHref(
-                  webBase,
-                  {
-                    namespace: context.namespaceId,
-                    spaceSlug: space.slug,
-                    spaceId: space.id,
-                  },
-                  file.id,
-                  file.version,
-                ),
-              }
-            : {
-                kind: "cover",
-                file: {
-                  kind: file.kind === "link" ? "link" : fileNameKind(file.name),
+        preview: previewsAsImage(file.name)
+          ? {
+              kind: "image",
+              src: spaceFileDownloadHref(
+                webBase,
+                {
+                  namespace: context.namespaceId,
+                  spaceSlug: space.slug,
+                  spaceId: space.id,
                 },
+                file.id,
+                file.version,
+              ),
+            }
+          : {
+              kind: "cover",
+              file: {
+                kind: file.kind === "link" ? "link" : fileNameKind(file.name),
               },
+            },
       },
       review: resultState(result),
       waitsOnId: result.waits_on_you ? context.personId : undefined,
