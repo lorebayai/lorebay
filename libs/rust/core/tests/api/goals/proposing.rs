@@ -12,7 +12,7 @@ use serde_json::json;
 use super::health::tick;
 use super::pursuit::{at, disconnect};
 use super::{databases, member};
-use crate::helpers::{SPACE, target, title};
+use crate::helpers::{SPACE, browser, target, title};
 
 fn input() -> ProposedGoal {
     serde_json::from_value(json!({"title":"Launch plan","outcome":{"parts":[{"quoted":"Ship the release"},{"inferred":" for the team"}]},"checks":[{"wording":{"parts":[{"inferred":"The release is usable"}]}}],"due":"2099-12-31"})).unwrap()
@@ -675,7 +675,8 @@ async fn approved_proposal_opens_period_from_active_since_after_refusal_and_decl
         let key = &goal.proposed.as_ref().unwrap().request.key;
         super::confirming::confirm_not_me(&r, key, relayed_decision(&r, key).await).await;
         r.clock.advance(2 * 24 * 3600);
-        let active = approve(&r.state, &r.sam, &goal, None, 2).await.unwrap();
+        let sam_web = browser(&r.sam);
+        let active = approve(&r.state, &sam_web, &goal, None, 2).await.unwrap();
         r.state
             .run_write(async |w| pursue_goal(w, &r.quill, at(&goal.key)).await)
             .await
@@ -782,8 +783,9 @@ async fn assert_not_me_no_dropped_history(r: &super::confirming::RelayTeam, fail
         reason: "Later".into(),
         quote: None,
     };
+    let sam_web = browser(&r.sam);
     r.state
-        .run_write(async |w| decline_goal(w, &r.sam, at(&goal.key), decline).await)
+        .run_write(async |w| decline_goal(w, &sam_web, at(&goal.key), decline).await)
         .await
         .unwrap();
     r.clock.advance(10 * 24 * 3600);
@@ -819,7 +821,8 @@ async fn reapproval_after_not_me_opens_next_period_without_corrupting_prior_peri
             .unwrap();
         let key = &goal.proposed.as_ref().unwrap().request.key;
         super::confirming::confirm_not_me(&r, key, relayed_decision(&r, key).await).await;
-        approve(&r.state, &r.sam, &goal, None, 2).await.unwrap();
+        let sam_web = browser(&r.sam);
+        approve(&r.state, &sam_web, &goal, None, 2).await.unwrap();
         r.state
             .run_write(async |w| pursue_goal(w, &r.quill, at(&goal.key)).await)
             .await

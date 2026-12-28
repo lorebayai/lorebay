@@ -6,14 +6,16 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::helpers::{
-    NEWEST_VERSION, Server, TEST_PASSWORD, TEST_USERNAME, assert_problem, authorize_for, call,
-    call_error, create_space, join_agent_in_space, list_page, login, mcp_call, request,
+    DEVICE_A, NEWEST_VERSION, Server, TEST_PASSWORD, TEST_USERNAME, assert_problem, authorize_for,
+    call, call_error, create_password_session_ok, create_space, join_agent_in_space, list_page,
+    login, mcp_call, request,
 };
 use crate::idempotency::send;
 use crate::requests::inbox::wait_for_inbox_update;
 use crate::requests::person_requests::arrivals::{
     assert_shared_decision_link, connect_shared_agent,
 };
+use crate::requests::person_requests::helpers::web_post;
 use crate::requests::person_requests::knowledge_proposals::authorize_claude_agent;
 use crate::tasks::helpers::{create, setup, setup_on, space_member};
 
@@ -1371,7 +1373,15 @@ async fn approval_not_me_from_off_track_emits_no_recovery_notice_and_reapproval_
     assert_eq!(returned["state"], "proposed");
     assert!(returned["finished"].is_null());
     assert!(returned["next_update_due"].is_null());
-    approve_via_http(&server, &person, "G-1", 2).await;
+    let web = create_password_session_ok(&server, DEVICE_A).await;
+    let approved = web_post(
+        &server,
+        &web,
+        &format!("{GOALS}/G-1/approve"),
+        json!({"version":2}),
+    )
+    .await;
+    assert_eq!(approved.status(), StatusCode::OK);
     post_finding(&server, &person, "G-1", "pass", "Fixed").await;
     call(&server, &agent, "pursue_goal", json!({"goal_id":g1["id"]})).await;
     let update = call(
@@ -1424,7 +1434,15 @@ async fn decline_not_me_opens_no_period_before_approval() {
         list_page(&server, &person, &format!("{GOALS}/G-1"), &[]).await["next_update_due"]
             .is_null()
     );
-    approve_via_http(&server, &person, "G-1", 2).await;
+    let web = create_password_session_ok(&server, DEVICE_A).await;
+    let approved = web_post(
+        &server,
+        &web,
+        &format!("{GOALS}/G-1/approve"),
+        json!({"version":2}),
+    )
+    .await;
+    assert_eq!(approved.status(), StatusCode::OK);
     call(&server, &agent, "pursue_goal", json!({"goal_id":g1["id"]})).await;
     let update = call(
         &server,
