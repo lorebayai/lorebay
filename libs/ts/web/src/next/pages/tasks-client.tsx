@@ -30,10 +30,13 @@ import { useSpacePanelKept } from "../layouts/space-panel";
 import { peopleFind } from "../../views/spaces/tasks/tasks-list/people-find";
 import type { Translate } from "@lorebay/ui/messages";
 import { taskStatusLabel } from "../../views/spaces/tasks/tasks-list/task-appearance";
-import { AskQuietSponsor } from "../../views/spaces/tasks/task-page/decision-dialogs";
+import { useQuietSponsorQuestion } from "../../views/spaces/tasks/task-page/decision-dialogs";
 import { PromptCopyAction } from "../../views/spaces/prompt-copy-action";
 import { askTaskSponsorAction } from "../actions/task";
-import type { TaskGroup } from "../../views/spaces/tasks/tasks-list/tasks-list-model";
+import type {
+  Task,
+  TaskGroup,
+} from "../../views/spaces/tasks/tasks-list/tasks-list-model";
 import {
   TasksListView,
   taskFilterLabel,
@@ -357,6 +360,31 @@ export function TasksClient({
         taskRow(locale, summary, scene.spaceId, now, t, readerId),
       ),
   ];
+  const namespace = scene.navigation.namespaceId;
+  const quietAgent = (task: Task) =>
+    canConnect &&
+    !readOnly &&
+    readerId &&
+    task.sponsorId &&
+    task.status === "quiet"
+      ? task.agentInfo?.bareName
+      : undefined;
+  const sponsorQuestion = useQuietSponsorQuestion(
+    phone,
+    (id) =>
+      tasks.some(
+        (task) =>
+          task.id === id && task.sponsorId !== readerId && quietAgent(task),
+      ),
+    (task, words, idempotencyKey) =>
+      askTaskSponsorAction({
+        namespace: namespace ?? scene.namespace,
+        space: scene.spaceId,
+        task,
+        words,
+        idempotencyKey,
+      }),
+  );
   const inboxBase = moreUnopened && basedRouteHref(webBase, "inbox");
   const inbox = inboxBase
     ? allowedRouteHref(
@@ -397,7 +425,7 @@ export function TasksClient({
             },
           }
         : undefined;
-  return (
+  const list = (
     <TasksListView
       {...scene}
       webBase={webBase}
@@ -415,34 +443,14 @@ export function TasksClient({
       prompt={prompt}
       tasks={tasks}
       renderRowControls={(task) => {
-        const agent = task.agentInfo?.bareName;
-        const namespace = scene.navigation.namespaceId;
-        if (
-          task.status !== "quiet" ||
-          !canConnect ||
-          !agent ||
-          !readerId ||
-          !task.sponsorId ||
-          !namespace
-        )
-          return undefined;
+        const agent = quietAgent(task);
+        if (!agent) return undefined;
         if (task.sponsorId !== readerId) {
-          return (
-            <AskQuietSponsor
-              phone={phone}
-              sponsor={task.sponsor}
-              agent={agent}
-              send={(words, idempotencyKey) =>
-                askTaskSponsorAction({
-                  namespace,
-                  space: scene.spaceId,
-                  task: task.id,
-                  words,
-                  idempotencyKey,
-                })
-              }
-            />
-          );
+          return sponsorQuestion.action({
+            id: task.id,
+            sponsor: task.sponsor,
+            agent,
+          });
         }
         const link = allowedRouteHref(
           webBase,
@@ -456,7 +464,10 @@ export function TasksClient({
           <PromptCopyAction
             size={phone ? "touch" : "md"}
             label={t("web.tasks.taskReview.copyPromptForAgent", { agent })}
-            text={t("web.tasks.taskPage.quietPrompt", { task: task.key, link })}
+            text={t("web.tasks.taskPage.quietPrompt", {
+              task: task.key,
+              link,
+            })}
             fallbackLabel={t("web.tasks.taskPage.continuePromptCopyFallback")}
           />
         );
@@ -485,5 +496,11 @@ export function TasksClient({
       onOpen={onOpen}
       onRetry={refresh}
     />
+  );
+  return (
+    <>
+      {sponsorQuestion.dialog}
+      {list}
+    </>
   );
 }

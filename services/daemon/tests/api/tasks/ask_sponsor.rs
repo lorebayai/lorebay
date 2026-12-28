@@ -52,6 +52,21 @@ async fn ask_sponsor_sends_question_to_quiet_tasks_sponsor() {
     let bob = login(&server, "bob").await;
     let task = create(&server, &agent, SPACE, "Prepare the draft").await;
     mark_quiet(&server, &task).await;
+    let path = format!(
+        "{}/{}/ask-sponsor",
+        tasks_path(),
+        task["task_id"].as_str().unwrap()
+    );
+    for words in [" ".to_owned(), "x".repeat(100_001)] {
+        let response = request(&server, &bob, Method::POST, &path, json!({"words": words})).await;
+        let problem = assert_problem(
+            response,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
+        )
+        .await;
+        assert_eq!(problem["errors"][0]["field"], "words");
+    }
     let response = ask(&server, &bob, &task, "task_id").await;
     assert_eq!(response.status(), StatusCode::CREATED);
     let queued: Value = response.json().await.unwrap();

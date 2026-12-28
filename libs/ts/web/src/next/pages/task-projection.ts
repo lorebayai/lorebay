@@ -33,12 +33,7 @@ import {
   projectCompletedReview,
   returnTagLabel,
 } from "./task-review";
-import {
-  quietWords,
-  taskAgent,
-  taskOwnerSponsor,
-  taskQuietFlag,
-} from "./tasks-data";
+import { quietWords, taskAgent, taskOwnerSponsor } from "./tasks-data";
 
 export { taskAgent } from "./tasks-data";
 
@@ -867,7 +862,6 @@ function taskContent(
     reader,
     files,
     followUpPrompt,
-    quietPrompt,
   }: {
     result?: string;
     notices?: readonly string[];
@@ -875,7 +869,6 @@ function taskContent(
     reader?: string;
     files: readonly TaskFile[];
     followUpPrompt?: string;
-    quietPrompt?: string;
   },
 ): TaskPageViewProps["content"] {
   const actor = stateActor(t, task, reader);
@@ -890,7 +883,6 @@ function taskContent(
           ...latestCheckpoint(t, reader, task, checkpoints),
           result,
           notices: plainNotices,
-          quietPrompt,
           drafts: files
             .filter((file) => !isPersonFile(file))
             .map((file) => {
@@ -1195,7 +1187,6 @@ export function projectTask(
     waitingRequest,
     offerFact,
     taskHref,
-    shortLink,
     requestHref,
     linkHrefs,
     downloadUrl,
@@ -1218,7 +1209,6 @@ export function projectTask(
     waitingRequest?: TaskRequestDetail;
     offerFact?: Fact;
     taskHref?: string;
-    shortLink?: string;
     requestHref?: (key: string) => string | undefined;
     linkHrefs?: TaskLinkHrefs;
     placedNotes?: ReadonlySet<number>;
@@ -1492,13 +1482,6 @@ export function projectTask(
         reader,
         files,
         followUpPrompt,
-        quietPrompt:
-          isSponsor && task.agent_id && shortLink && taskQuietFlag(task)
-            ? t("web.tasks.taskPage.quietPrompt", {
-                task: task.key,
-                link: shortLink,
-              })
-            : undefined,
       }),
       subtasks: subtaskContent(t, task, linkHrefs, reader),
       history: checkpoints.map((checkpoint) =>

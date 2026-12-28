@@ -5,7 +5,7 @@ import {
   refusalText,
   type ActionResult,
 } from "../../../../shell/action-result";
-import { Button } from "@lorebay/ui/button";
+import { Button, type ButtonProps } from "@lorebay/ui/button";
 import type { ConfirmationPresence } from "../../../../shell/confirm-dialog-presence";
 import { ConfirmDialog } from "@lorebay/ui/confirm-dialog";
 import { CopyButton } from "@lorebay/ui/copy-button";
@@ -20,6 +20,7 @@ import {
 } from "@lorebay/ui/dialog";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@lorebay/ui/menu";
 import { Notice } from "@lorebay/ui/notice";
+import { OutcomeLine, type WriteOutcome } from "@lorebay/ui/outcome-line";
 import { Textarea } from "@lorebay/ui/textarea";
 import { ChevronDown } from "lucide-react";
 import { useId, useRef, useState, type RefObject } from "react";
@@ -265,90 +266,85 @@ export function StopPromptDialog({
   );
 }
 
-export type SendSponsorQuestion = (
-  words: string,
-  key: string,
-) => Promise<ActionResult<string>>;
-
-export function AskQuietSponsor({
-  phone,
-  sponsor,
-  agent,
-  send,
-}: {
-  phone: boolean;
+type SponsorQuestionTarget = {
+  id: string;
   sponsor: string;
   agent: string;
-  send: SendSponsorQuestion;
-}) {
+};
+
+export function useQuietSponsorQuestion(
+  phone: boolean,
+  canSend: (id: string) => boolean,
+  send: (
+    id: string,
+    words: string,
+    key: string,
+  ) => Promise<ActionResult<string>>,
+) {
   const t = useTranslations();
-  const trigger = useRef<HTMLButtonElement>(null);
-  const [open, setOpen] = useState(false);
-  const [sentTo, setSentTo] = useState<string>();
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState<string>();
-  const submission = useRef<{ words: string; key: string }>(undefined);
-  const label = t("web.tasks.taskPage.askSponsorAboutAgent", {
-    sponsor: sponsor.split(" ")[0] ?? sponsor,
-    agent,
-  });
-  async function submit(words: string) {
-    const key =
-      submission.current?.words === words
-        ? submission.current.key
-        : newIdempotencyKey();
-    submission.current = { words, key };
-    setPending(true);
-    setError(undefined);
-    const fallback = t("web.tasks.taskPage.sponsorQuestionFailed");
-    try {
-      const answer = await send(words, key);
-      if (answer.ok) {
-        submission.current = undefined;
-        setSentTo(answer.value);
-        setOpen(false);
-      } else setError(refusalText(t, answer) ?? fallback);
-    } catch {
-      setError(fallback);
-    } finally {
-      setPending(false);
-    }
-  }
+  const [draft, setDraft] = useState<
+    SponsorQuestionTarget & { trigger: HTMLElement }
+  >();
+  const [receipt, setReceipt] = useState<{ id: string; sponsor: string }>();
+  const label = ({ sponsor, agent }: SponsorQuestionTarget) =>
+    t("web.tasks.taskPage.askSponsorAboutAgent", {
+      sponsor: sponsor.split(" ")[0] ?? sponsor,
+      agent,
+    });
+  return {
+    action: (target: SponsorQuestionTarget) => (
+      <SponsorQuestionAction
+        size={phone ? "touch" : "md"}
+        label={label(target)}
+        receipt={
+          receipt?.id === target.id
+            ? t("web.tasks.taskPage.questionSentTo", {
+                sponsor: receipt.sponsor,
+              })
+            : undefined
+        }
+        onClick={(event) => {
+          setDraft({ ...target, trigger: event.currentTarget });
+        }}
+      />
+    ),
+    dialog: draft && (
+      <AskSponsorDialog
+        key={draft.id}
+        phone={phone}
+        sponsor={draft.sponsor}
+        subject={label(draft)}
+        finalFocus={() => (draft.trigger.isConnected ? draft.trigger : null)}
+        onClose={() => {
+          setDraft(undefined);
+        }}
+        unavailable={!canSend(draft.id)}
+        onSubmit={async (words, key) => {
+          const answer = await send(draft.id, words, key);
+          if (answer.ok) {
+            setReceipt({ id: draft.id, sponsor: answer.value });
+            setDraft(undefined);
+          }
+          return answer;
+        }}
+      />
+    ),
+  };
+}
+
+export function SponsorQuestionAction({
+  label,
+  receipt,
+  ...button
+}: ButtonProps & { label: string; receipt?: string }) {
   return (
     <>
-      <Button
-        ref={trigger}
-        variant="ghost"
-        size={phone ? "touch" : "md"}
-        aria-haspopup="dialog"
-        onClick={() => {
-          setOpen(true);
-        }}
-      >
-        {label}…
-      </Button>
-      {sentTo && (
-        <small role="status">
-          {t("web.tasks.taskPage.questionSentTo", { sponsor: sentTo })}
-        </small>
+      {button.onClick && (
+        <Button variant="ghost" aria-haspopup="dialog" {...button}>
+          {label}…
+        </Button>
       )}
-      {open && (
-        <AskSponsorDialog
-          phone={phone}
-          sponsor={sponsor}
-          subject={label}
-          finalFocus={() => trigger.current}
-          pending={pending}
-          error={error}
-          onClose={() => {
-            setOpen(false);
-            setError(undefined);
-          }}
-          onSend={(words) => {
-            void submit(words);
-          }}
-        />
-      )}
+      {receipt && <small role="status">{receipt}</small>}
     </>
   );
 }
@@ -360,8 +356,8 @@ export function AskSponsorDialog({
   subject,
   onClose,
   onSend,
-  pending = false,
-  error,
+  onSubmit,
+  unavailable,
   finalFocus,
 }: {
   lifecycle?: OverlayLifecycle;
@@ -369,14 +365,59 @@ export function AskSponsorDialog({
   sponsor: string;
   subject: string;
   onClose: () => void;
-  onSend: (words: string) => void;
-  pending?: boolean;
-  error?: string;
+  onSend?: (words: string) => void;
+  onSubmit?: (words: string, key: string) => Promise<ActionResult<string>>;
+  unavailable?: boolean;
   finalFocus?: () => HTMLElement | null;
 }) {
   const t = useTranslations();
   const [words, setWords] = useState("");
+  const [outcome, setOutcome] = useState<WriteOutcome>();
+  const [pending, setPending] = useState(false);
+  const key = useRef<string>(undefined);
+  const busy = useRef(false);
+  const field = useRef<HTMLTextAreaElement>(null);
   const input = useId();
+  async function submit() {
+    if (busy.current || unavailable || !words.trim()) return;
+    if (!onSubmit) return onSend?.(words.trim());
+    busy.current = true;
+    key.current ??= newIdempotencyKey();
+    setPending(true);
+    try {
+      const result = await onSubmit(words.trim(), key.current);
+      if (result.ok) return;
+      const kind =
+        result.code === "idempotency.in_progress"
+          ? "pending"
+          : result.code === "unavailable"
+            ? "failed"
+            : result.code === "idempotency.key_expired"
+              ? "unknown"
+              : "refused";
+      if (kind === "refused") key.current = undefined;
+      setOutcome({
+        kind,
+        message:
+          kind === "unknown"
+            ? undefined
+            : kind === "pending"
+              ? t("web.tasks.taskPage.sponsorQuestionPending")
+              : (refusalText(t, result) ??
+                t("web.tasks.taskPage.sponsorQuestionFailed")),
+      });
+    } catch {
+      setOutcome({
+        kind: "failed",
+        message: t("web.tasks.taskPage.sponsorQuestionFailed"),
+      });
+    } finally {
+      busy.current = false;
+      setPending(false);
+    }
+  }
+  const locked = outcome && outcome.kind !== "refused";
+  const checkAgain = unavailable ? undefined : () => void submit();
   return (
     <Dialog
       presentation={phone ? "sheet" : "dialog"}
@@ -398,7 +439,7 @@ export function AskSponsorDialog({
           className={css.form}
           onSubmit={(event) => {
             event.preventDefault();
-            if (!pending && words.trim()) onSend(words.trim());
+            if (!locked) void submit();
           }}
         >
           <div className={css.body}>
@@ -415,9 +456,10 @@ export function AskSponsorDialog({
               </label>
               <Textarea
                 id={input}
+                ref={field}
                 rows={3}
                 required
-                readOnly={pending}
+                readOnly={pending || unavailable || locked}
                 value={words}
                 onChange={(event) => {
                   setWords(event.currentTarget.value);
@@ -425,20 +467,44 @@ export function AskSponsorDialog({
               />
             </div>
           </div>
-          {error && (
-            <Notice role="alert" tone="danger" variant="tinted">
-              {error}
-            </Notice>
+          <OutcomeLine
+            outcome={outcome}
+            onRetry={checkAgain}
+            action={
+              outcome?.kind === "pending" && !unavailable
+                ? {
+                    label: t("web.tasks.taskPage.sponsorQuestionCheck"),
+                    onClick: () => void submit(),
+                  }
+                : undefined
+            }
+          />
+          {unavailable && !outcome && (
+            <OutcomeLine
+              outcome={{
+                kind: "refused",
+                message: t("web.tasks.taskPage.sponsorQuestionUnavailable"),
+              }}
+            />
           )}
           <DialogFooter className={css.actions}>
-            <Button
-              type="submit"
-              size={phone ? "touch" : "lg"}
-              loading={pending}
-              disabled={pending || !words.trim()}
-            >
-              {t("web.tasks.taskPage.sendQuestion")}
-            </Button>
+            {unavailable ? (
+              <CopyButton
+                text={words}
+                selectionRef={field}
+                disabled={!words.trim()}
+                size={phone ? "touch" : "lg"}
+              />
+            ) : (
+              <Button
+                type="submit"
+                size={phone ? "touch" : "lg"}
+                loading={pending}
+                disabled={pending || locked || !words.trim()}
+              >
+                {t("web.tasks.taskPage.sendQuestion")}
+              </Button>
+            )}
           </DialogFooter>
         </form>
         <DialogClose className={css.close} disabled={pending} />

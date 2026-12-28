@@ -109,6 +109,7 @@ export async function askTaskSponsorAction(
       return answer.waits_on.name;
     },
     { messageKey: "web.tasks.taskPage.sponsorQuestionFailed" },
+    "idempotency.in_progress",
   );
   if (result.ok) return result;
   return {

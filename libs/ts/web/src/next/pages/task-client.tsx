@@ -25,6 +25,7 @@ import {
 import { refreshErrorCodes } from "./request-decision";
 import { standingVerdict } from "./task-review";
 import { taskQuietFlag } from "./tasks-data";
+import { useQuietSponsorQuestion } from "../../views/spaces/tasks/task-page/decision-dialogs";
 import { OpenedSignal, Opening } from "../../shell/opening";
 import {
   allowedRouteHref,
@@ -493,7 +494,6 @@ export function TaskClient({
     waitingRequest: activeWaitingRequest,
     offerFact: taskOfferFact(t, task, clock, offerHref),
     taskHref: fullTaskHref,
-    shortLink,
     requestHref,
     linkHrefs: {
       task: (key) => sceneRouteHref(webBase, scene, "task", key),
@@ -591,9 +591,20 @@ export function TaskClient({
       ? resultReview.id
       : undefined;
   const inlineRequest =
-    !focusedRequest && chapter === undefined
+    !focusedRequest &&
+    chapter === undefined &&
+    projected.scene.ask?.id === (heldRequest ?? reviewRequest)
       ? (heldRequest ?? reviewRequest)
       : undefined;
+  const quietAgent =
+    canAct && reader && taskQuietFlag(task) ? task.agent_name : undefined;
+  const askAgent = projected.isSponsor ? undefined : quietAgent;
+  const sponsorQuestion = useQuietSponsorQuestion(
+    phone,
+    (id) => id === task.task_id && Boolean(askAgent),
+    (task, words, idempotencyKey) =>
+      askTaskSponsorAction({ ...target, task, words, idempotencyKey }),
+  );
   const sponsorsFailure =
     task.state === "failed" &&
     task.agent_id !== null &&
@@ -776,7 +787,9 @@ export function TaskClient({
             object={{ kind: "task", id: task.task_id }}
             request={
               focusedRequest?.id ??
-              (!completed && chapter === undefined
+              (!completed &&
+              chapter === undefined &&
+              projected.scene.ask?.id === activeWaitingRequest?.id
                 ? activeWaitingRequest?.id
                 : undefined)
             }
@@ -804,6 +817,7 @@ export function TaskClient({
           }}
         />
       )}
+      {onScreen && sponsorQuestion.dialog}
       <TaskPageView
         {...scene}
         {...projected}
@@ -849,16 +863,21 @@ export function TaskClient({
         onChapterChange={setChapter}
         historyPage={historyPage}
         canAct={canAct}
+        quietPrompt={
+          quietAgent && projected.isSponsor && shortLink
+            ? t("web.tasks.taskPage.quietPrompt", {
+                task: task.key,
+                link: shortLink,
+              })
+            : undefined
+        }
         quietSponsor={
-          reader &&
-          !projected.isSponsor &&
-          task.agent_name &&
-          taskQuietFlag(task)
-            ? {
-                agent: task.agent_name,
-                send: (words, idempotencyKey) =>
-                  askTaskSponsorAction({ ...target, words, idempotencyKey }),
-              }
+          askAgent
+            ? sponsorQuestion.action({
+                id: task.task_id,
+                sponsor: projected.scene.sponsor,
+                agent: askAgent,
+              })
             : undefined
         }
         readOnly={Boolean(space.closed)}
