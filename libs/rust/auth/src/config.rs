@@ -154,6 +154,12 @@ pub struct ClaimsConfig {
     /// Whether the issuer documents `auth_time` as the sign-in time for string methods.
     #[builder(default = false)]
     pub fresh_auth_time: bool,
+    /// Attests that an issuer round trip counts when the issuer reuses an open session.
+    #[builder(default = false)]
+    pub fresh_provider_round_trip: bool,
+    /// Uses a qualifying timed method as the sole freshness proof when binding a challenge.
+    #[builder(default = false)]
+    pub fresh_without_auth_time: bool,
     /// The path to the person's name: a claim, then members of object claims.
     #[builder(default = vec!["name".to_owned()])]
     pub name: Vec<String>,
@@ -310,6 +316,11 @@ impl ClaimsConfig {
     }
 
     fn validate_fresh_methods(&self) -> Result<(), &'static str> {
+        if self.fresh_without_auth_time && (self.fresh_methods.is_empty() || self.fresh_auth_time) {
+            return Err(
+                "listed methods and no fresh_auth_time when fresh_without_auth_time is enabled",
+            );
+        }
         if self.fresh_auth_time && self.fresh_methods.is_empty() {
             return Err("listed methods when fresh_auth_time is enabled");
         }
