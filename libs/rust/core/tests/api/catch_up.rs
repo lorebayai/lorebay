@@ -136,6 +136,9 @@ fn assert_registered_versions(handler: &dyn LogHandler) {
         ) {
             assert_eq!(versions, None, "{kind}");
         }
+        if kind == "file.text_added" {
+            assert_eq!(versions, Some(&[1][..]));
+        }
         if let Some(versions) = versions {
             assert_eq!(versions, registered, "{kind}");
         }
