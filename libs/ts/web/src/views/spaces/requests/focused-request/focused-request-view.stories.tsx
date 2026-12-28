@@ -4,6 +4,7 @@ import { expect, userEvent, within } from "storybook/test";
 import {
   focusedCrewSpace,
   focusedHarbor,
+  focusedKnowledgeBatch,
   focusedLongApproval,
   focusedOpsSpace,
   focusedQuill,
@@ -588,5 +589,59 @@ export const KnowledgeRevisedWhileOpen: Story = {
     ).toBeDisabled();
     await userEvent.click(show);
     await expect(await page.findByText(/the week after/)).toBeInTheDocument();
+  },
+};
+
+export const KnowledgeBatchRevisedWhileDeclining: Story = {
+  name: "Standalone request page · Knowledge batch revised while declining",
+  args: {
+    ...ApprovalPage.args,
+    request: focusedKnowledgeBatch,
+    knowledgeReview: {
+      approve: () => () => undefined,
+      decline: () => () => undefined,
+    },
+    revision: {
+      ...focusedKnowledgeBatch,
+      review: {
+        kind: "knowledge",
+        proposals: reviewRequests.severalChanges.review.proposals.map(
+          (proposal, index) =>
+            index === 0
+              ? {
+                  ...proposal,
+                  revised_at: new Date().toISOString(),
+                  change: {
+                    ...proposal.change,
+                    hash: "revised",
+                    difference: ["{+Refunds start the week after.+}"],
+                  },
+                }
+              : proposal,
+        ),
+      },
+    },
+  },
+  async play({ canvasElement }) {
+    const page = within(canvasElement.ownerDocument.body);
+    const triggers = await page.findAllByRole("button", { name: "Decline…" });
+    const batchTrigger = triggers.at(-1);
+    if (!batchTrigger) throw new Error("No batch Decline button found");
+    await userEvent.click(batchTrigger);
+    const dialog = within(await page.findByRole("dialog"));
+    await userEvent.type(await dialog.findByRole("textbox"), "Already covered");
+    reviseInStory();
+    const show = await dialog.findByRole("button", {
+      name: "Show the new version",
+    });
+    await expect(
+      dialog.getByRole("button", { name: "Decline 2 changes" }),
+    ).toBeDisabled();
+    await expect(dialog.getByRole("textbox")).toHaveValue("Already covered");
+    await userEvent.click(show);
+    await expect(await page.findByText(/the week after/)).toBeInTheDocument();
+    await expect(
+      (await page.findAllByRole("button", { name: "Decline…" })).at(-1),
+    ).toBeEnabled();
   },
 };

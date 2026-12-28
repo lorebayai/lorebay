@@ -172,6 +172,11 @@ impl DatabaseAccounts {
         self.bound.get().context("database accounts are not bound")
     }
 
+    /// Starts a write in the database that keeps the accounts.
+    pub(crate) async fn begin_write(&self) -> Result<DatabaseTransaction> {
+        Ok(self.database()?.database.begin_write().await?)
+    }
+
     async fn sign_in(&self, login: &str, password: &Secret<String>) -> Result<Option<String>> {
         let bound = self.database()?;
         let login = canonical_login(login);

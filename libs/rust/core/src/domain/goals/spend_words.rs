@@ -160,6 +160,7 @@ fn figures(
             PersonRef {
                 id: agent.id,
                 name: agent.name.clone(),
+                former: false,
             },
         );
         figures.entry(row.goal_id).or_default().push(figure);

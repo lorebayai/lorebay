@@ -11,7 +11,7 @@ use crate::entity::{
     indexed_change, space_knowledge_proposal as proposal, space_knowledge_version as knowledge,
     space_person_request as request, space_task_result as result,
 };
-use crate::{ActorKind, COMMENT_REMOVED, Event, RecordRef};
+use crate::{ActorKind, COMMENT_REMOVED, Event, FILE_TEXT_ADDED, RecordRef};
 
 use super::grouping::{Anchor, LIVE_INSTANCE};
 
@@ -33,6 +33,7 @@ const IGNORED: &[&str] = &[
     "file.version_deleted",
     "file_version.preview_changed",
     "goal.not_yet",
+    "goal.ready_to_confirm",
     "goal.update_missed",
     "goal.verifier_joined",
     "goal.terms_changed",
@@ -91,8 +92,9 @@ const IGNORED: &[&str] = &[
 type RequestTargets = BTreeMap<Uuid, (Option<Uuid>, Option<Uuid>)>;
 
 pub(super) fn versions(kind: &str) -> Option<&'static [i16]> {
-    // Comment removal v1 has no Feed effect, but later versions still need to park.
-    if kind == COMMENT_REMOVED.name || kind_mapping(kind).is_some() {
+    // These v1 events have no Feed effect, but earlier consumers may have parked them.
+    if kind == COMMENT_REMOVED.name || kind == FILE_TEXT_ADDED.name || kind_mapping(kind).is_some()
+    {
         Some(&[1])
     } else if IGNORED.contains(&kind) {
         None

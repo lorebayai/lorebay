@@ -29,6 +29,10 @@ use lorebay_core::{
     read_started_agent_file, read_task, read_task_outline, read_task_outline_text,
     report_agent_file, resolve_result_passages, start_agent_file_store, tenants_by_id,
 };
+use lorebay_core::{
+    FILE_SEARCH_SURFACE, FileMatchPlace, FileSearchPage, FileSearchQuery, FileSearchSort,
+    search_space_files,
+};
 use lorebay_http::MemoryRateLimitStore;
 use lorebay_http::PageSizes;
 use lorebay_jobs::{InProcessLeases, Job, JobLimits, JobRunner, ProcessRole, RunnerSettings};
@@ -38,6 +42,7 @@ use lorebay_storage::{
     PurgeRequest, Root, Scope, ScopeKind, erase, sealed_len,
 };
 use lorebay_types::{Parts, Sha256};
+use png::{ColorType, Encoder};
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, Query};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, TransactionTrait};
 use serde_json::{Value, json};
@@ -64,6 +69,340 @@ mod restore;
 pub(crate) mod support;
 
 const MIB: usize = 1024 * 1024;
+
+async fn indexed_search_state(store: &StoreFixture, versions: usize) -> LibraryState {
+    let state = store.fixture.state_with(Gates {
+        surfaces: vec![FILE_SEARCH_SURFACE],
+        ..Default::default()
+    });
+    let jobs = lorebay_core::jobs()
+        .into_iter()
+        .filter(|job| job.key() == "core.add_file_texts")
+        .collect();
+    let runner = run_jobs(store, &state, jobs).await;
+    wait_for_events(&store.fixture.database, versions, |event| {
+        event.kind == "file.text_added"
+    })
+    .await
+    .unwrap();
+    runner.stop().await;
+    state
+}
+
+async fn search(state: &LibraryState, caller: &Caller, q: &str) -> FileSearchPage {
+    search_space_files(
+        state,
+        caller,
+        SPACE,
+        page(),
+        FileSearchQuery {
+            q: q.to_owned(),
+            sort: FileSearchSort::Best,
+            filters: SpaceFileFilters::default(),
+        },
+    )
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn search_files_finds_visible_text_and_omits_hidden_runs() {
+    with_local_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        fixture.space().await;
+        let task = fixture.task("Search retained text").await;
+        let file = uploaded_named(
+            store,
+            &task,
+            "notes.txt",
+            b"Visible launch <!--secretmarker-->notes",
+        )
+        .await;
+        let state = indexed_search_state(store, 1).await;
+        let page = search(&state, &fixture.person, "launch").await;
+        assert_eq!(page.matches[0].count, 1);
+        let hit = &page.items[0].files[0];
+        assert_eq!(hit.file.file.id, file.file_id);
+        assert_eq!(hit.found.snippet, "Visible launch notes");
+        assert_eq!(hit.found.version, Some(1));
+        let hidden = search(&state, &fixture.person, "secretmarker").await;
+        assert!(hidden.items.is_empty());
+        assert!(hidden.matches.is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn search_files_omits_pdf_text_until_visibility_is_verified() {
+    with_local_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        fixture.space().await;
+        let task = fixture.task("Search source material").await;
+        uploaded_named(
+            store,
+            &task,
+            "reference.pdf",
+            include_bytes!("../fixtures/cjk.pdf"),
+        )
+        .await;
+        let plain = uploaded_named(store, &task, "reading.txt", b"Clean page").await;
+        let state = indexed_search_state(store, 1).await;
+        let answer = search(&state, &fixture.person, "Clean page").await;
+        assert_eq!(answer.matches[0].count, 1);
+        assert_eq!(answer.items[0].files[0].file.file.id, plain.file_id);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn search_files_limits_extracted_text_to_the_first_megabyte() {
+    with_local_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        fixture.space().await;
+        let task = fixture.task("Quarterly handbook").await;
+        let mut content = b"Handbook entry\n".repeat(70_000);
+        content.extend_from_slice(b"tailmarker");
+        uploaded_named(store, &task, "notes.txt", &content).await;
+        let state = indexed_search_state(store, 1).await;
+        let visible = search(&state, &fixture.person, "entry").await;
+        assert_eq!(
+            visible.items[0].files[0].found.searched_bytes,
+            Some(1_000_000)
+        );
+        let tail = search(&state, &fixture.person, "tailmarker").await;
+        assert!(tail.items.is_empty());
+        assert!(tail.matches.is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn search_files_reads_image_rendition_and_description() {
+    with_local_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        fixture.space().await;
+        let task = fixture.task("Draft diagram").await;
+        let state = fixture.state_with(Gates {
+            surfaces: vec![FILE_SEARCH_SURFACE],
+            ..Default::default()
+        });
+        let image = search_test_image();
+        let size = image.len() as u64;
+        let file = NewAgentFile::builder()
+            .file_name(AgentFileName::try_from("layout.png".to_owned()).unwrap())
+            .summary(AgentFileSummary::try_from("Warehouse layout".to_owned()).unwrap())
+            .text(AgentFileText::try_from("Inventory arrows".to_owned()).unwrap())
+            .build();
+        let store_file = state
+            .run_write(async |write| {
+                start_agent_file_store(
+                    write,
+                    &store.streams,
+                    &fixture.agent,
+                    target(&task),
+                    NewAgentFileStore { file, size },
+                )
+                .await
+            })
+            .await
+            .unwrap();
+        put(store, &task, &store_file, 0, image).await.unwrap();
+        report(store, &state, &task, &store_file, size)
+            .await
+            .unwrap();
+        let rendition = search(&state, &fixture.person, "inventory").await;
+        assert!(matches!(
+            rendition.items[0].files[0].found.place,
+            FileMatchPlace::Rendition
+        ));
+        assert_eq!(
+            rendition.items[0].files[0].file.file.text.as_deref(),
+            Some("Inventory arrows")
+        );
+        let description = search(&state, &fixture.person, "warehouse").await;
+        assert!(matches!(
+            description.items[0].files[0].found.place,
+            FileMatchPlace::Description
+        ));
+        let raw_image = search(&state, &fixture.person, "rasteronly").await;
+        assert!(raw_image.items.is_empty());
+        assert!(raw_image.matches.is_empty());
+    })
+    .await;
+}
+
+fn search_test_image() -> Vec<u8> {
+    let mut image = Vec::new();
+    let mut encoder = Encoder::new(&mut image, 1, 1);
+    encoder.set_color(ColorType::Grayscale);
+    encoder
+        .add_text_chunk("Comment".to_owned(), "rasteronly".to_owned())
+        .unwrap();
+    let mut writer = encoder.write_header().unwrap();
+    writer.write_image_data(&[0]).unwrap();
+    writer.finish().unwrap();
+    image
+}
+
+#[tokio::test]
+async fn search_files_finds_link_fields() {
+    with_local_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        fixture.space().await;
+        let task = fixture.task("Reference material").await;
+        let file = uploaded_named(store, &task, "manifest.txt", b"Shipping schedule").await;
+        let state = fixture.state_with(Gates {
+            surfaces: vec![FILE_SEARCH_SURFACE],
+            ..Default::default()
+        });
+        let input = NewAgentFileLink::builder()
+            .address(
+                LinkAddress::try_from("https://blueprint.example.test/view".to_owned()).unwrap(),
+            )
+            .title(LinkText::try_from("Delivery checklist".to_owned()).unwrap())
+            .summary(AgentFileSummary::try_from("Packing instructions".to_owned()).unwrap())
+            .version(LinkText::try_from("F1".to_owned()).unwrap())
+            .build();
+        let linked = state
+            .run_write(async |write| {
+                link_agent_file(write, &fixture.agent, target(&task), input).await
+            })
+            .await
+            .unwrap();
+        for word in ["delivery", "packing", "blueprint.example.test"] {
+            let answer = search(&state, &fixture.person, word).await;
+            assert_eq!(answer.matches[0].count, 1);
+            assert_eq!(answer.items[0].files[0].file.file.id, linked.file.id);
+            assert_eq!(answer.items[0].files[0].found.version, None);
+        }
+        let key = search(&state, &fixture.person, "F1").await;
+        let hits = &key.items[0].files;
+        assert_eq!(hits[0].file.file.id, file.file_id);
+        assert_eq!(hits[1].file.file.id, linked.file.id);
+        let combined = search(&state, &fixture.person, "F-2 checklist").await;
+        assert_eq!(combined.items[0].files[0].file.file.id, linked.file.id);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn search_files_omits_deleted_version_before_purge() {
+    with_local_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        fixture.space().await;
+        let task = fixture.task("Search older notes").await;
+        let older = uploaded_named(store, &task, "notes.txt", b"Older launch draft").await;
+        uploaded_named(store, &task, "notes.txt", b"Current approval notes").await;
+        let state = indexed_search_state(store, 2).await;
+        let old_match = search(&state, &fixture.person, "launch").await;
+        assert_eq!(old_match.items[0].files[0].found.version, Some(1));
+        erase_scope(store, version_scope(&older)).await;
+        let old_match = search(&state, &fixture.person, "launch").await;
+        assert!(old_match.items.is_empty());
+        assert!(old_match.matches.is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn search_files_purge_removes_indexed_text() {
+    with_local_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        fixture.space().await;
+        let task = fixture.task("Archive release notes").await;
+        let file = uploaded_named(store, &task, "notes.txt", b"Launch draft").await;
+        indexed_search_state(store, 1).await;
+        let scope = version_scope(&file);
+        // A tombstone hides a result before purge, so search cannot verify physical removal.
+        let indexed = Query::select()
+            .column(Alias::new("version_id"))
+            .from(Alias::new("space_file_text"))
+            .and_where(Expr::col(Alias::new("version_id")).eq(scope.id))
+            .to_owned();
+        assert!(
+            fixture
+                .database
+                .query_one(&indexed)
+                .await
+                .unwrap()
+                .is_some()
+        );
+        erase_scope(store, scope).await;
+        let entitlements = Arc::new(StoresRecorded::default());
+        purge_file_scope(store, &entitlements, &scope, ErasureCause::Deletion).await;
+        assert!(version_was_scrubbed(store, scope.id).await);
+        assert!(
+            fixture
+                .database
+                .query_one(&indexed)
+                .await
+                .unwrap()
+                .is_none()
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn search_files_refuses_caller_from_another_organization() {
+    with_local_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        fixture.space().await;
+        let space = read_space(&fixture.state, &fixture.person, SPACE).await.unwrap();
+        let task = fixture.task("Tenant search").await;
+        uploaded_named(store, &task, "notes.txt", b"Launch plans").await;
+        let state = indexed_search_state(store, 1).await;
+        assert_eq!(search(&state, &fixture.person, "launch").await.matches[0].count, 1);
+        let outsider = super::isolation::other_tenant(fixture).await;
+        let refused = search_space_files(&state, &outsider, &space.id, page(), FileSearchQuery {
+            q: "launch".to_owned(), sort: FileSearchSort::Best, filters: SpaceFileFilters::default(),
+        }).await.unwrap_err();
+        assert!(matches!(refused, lorebay_core::FileSearchError::File(error) if error.code() == "space.not_found"));
+    }).await;
+}
+
+#[tokio::test]
+async fn search_files_omits_matches_refused_by_file_policy() {
+    with_local_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        fixture.space().await;
+        let task = fixture.task("Search policy").await;
+        uploaded_named(store, &task, "notes.txt", b"Launch plans").await;
+        let indexed = indexed_search_state(store, 1).await;
+        assert_eq!(
+            search(&indexed, &fixture.person, "launch").await.matches[0].count,
+            1
+        );
+        let restricted = fixture.state_with(Gates {
+            surfaces: vec![FILE_SEARCH_SURFACE],
+            caller_policy: Some(Arc::new(RefuseRead {
+                operation: "get_file",
+                space_id: None,
+            })),
+            ..Default::default()
+        });
+        let page = search(&restricted, &fixture.person, "launch").await;
+        assert!(page.items.is_empty());
+        assert!(page.matches.is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn search_files_refuses_agent() {
+    with_local_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        fixture.space().await;
+        let state = fixture.state_with(Gates {
+            surfaces: vec![FILE_SEARCH_SURFACE],
+            ..Default::default()
+        });
+        let refused = search_space_files(&state, &fixture.agent, SPACE, page(), FileSearchQuery {
+            q: "launch".to_owned(), sort: FileSearchSort::Best, filters: SpaceFileFilters::default(),
+        }).await.unwrap_err();
+        assert!(matches!(refused, lorebay_core::FileSearchError::File(error) if error.code() == "caller.person_only"));
+    }).await;
+}
 const SCAN_REFUSALS: &[(&str, &[u8], &str, &str)] = &[
     (
         "launch.env",

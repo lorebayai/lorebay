@@ -188,6 +188,10 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
     ),
     (
         "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/ask-sponsor",
+    ),
+    (
+        "POST",
         "/v1/namespaces/{namespace}/spaces/{space}/requests/ask",
     ),
     (
@@ -1008,6 +1012,8 @@ fn namespace_payload(
         request.json(&json!({"target":target.entry["key"]}))
     } else if *method == Method::POST && template.ends_with("/pins/{record}/move") {
         request.json(&json!({"place":1}))
+    } else if template.ends_with("/ask-sponsor") {
+        request.json(&json!({"words":"Is work continuing?"}))
     } else if template.ends_with("/comments/{comment}/text") {
         request.json(&json!({"confirm":true}))
     } else if template.contains("/comments") && matches!(*method, Method::POST | Method::PATCH) {

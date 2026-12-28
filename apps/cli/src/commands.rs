@@ -43,7 +43,7 @@ mod users;
 
 pub(super) use pages::{
     Listing, api_path, display_field, display_time, display_value, format_age, list_page,
-    list_page_with_total, next_page, page_outcome, read_page, shown_of_total,
+    list_page_with_total, next_page, page_outcome, person_name, read_page, shown_of_total,
 };
 
 pub(crate) async fn run(

@@ -2,7 +2,10 @@ use aws_lc_rs::rand::fill;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use chrono::{DateTime, Utc};
-use lorebay_core::{TenantError, TenantKind, Write, WriteOutcome, lock_tenant_for_person_change};
+use lorebay_core::{
+    SetupLinkSpaceOffer, TenantError, TenantKind, Write, WriteOutcome,
+    lock_tenant_for_person_change,
+};
 use lorebay_types::{Bases, Secret};
 use sea_orm::{DatabaseTransaction, IntoActiveModel, Set};
 use typed_builder::TypedBuilder;
@@ -211,8 +214,15 @@ async fn give_link_in(
 }
 
 fn changes_offer(row: &Model, link: &NewSetupLink) -> Result<bool, SetupLinkError> {
+    let untimed = |offer: &SetupLinkSpaceOffer| SetupLinkSpaceOffer {
+        given_at: None,
+        ..*offer
+    };
     let spaces_change = match &link.spaces {
-        Some(spaces) => offers(row)? != *spaces,
+        Some(spaces) => !offers(row)?
+            .iter()
+            .map(untimed)
+            .eq(spaces.iter().map(untimed)),
         None => false,
     };
     Ok(spaces_change || row.role != link.role.as_str())

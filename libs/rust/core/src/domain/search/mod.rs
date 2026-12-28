@@ -1,5 +1,5 @@
 mod read;
-mod typos;
+pub(super) mod typos;
 
 use std::time::Duration;
 
@@ -25,9 +25,9 @@ use crate::{
     SpaceAccessError, SpaceError, TenantError,
 };
 
-const QUERY_MAX_CHARS: usize = 200;
-const QUERY_MAX_WORDS: usize = 10;
-const SLOT_WAIT: Duration = Duration::from_secs(2);
+pub(super) const QUERY_MAX_CHARS: usize = 200;
+pub(super) const QUERY_MAX_WORDS: usize = 10;
+pub(super) const SLOT_WAIT: Duration = Duration::from_secs(2);
 
 /// What a search asks for.
 #[derive(Clone, Debug, TypedBuilder)]

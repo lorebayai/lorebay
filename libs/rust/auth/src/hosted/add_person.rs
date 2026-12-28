@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 use crate::SetupLinkJoined;
 use crate::domain::access::{AccessError, tenant_kind};
-use crate::domain::account::{OrgJoin, add_linked_person};
+use crate::domain::account::{OrgJoin, OrgJoinMode, add_linked_person};
 use crate::domain::account_deletion::{refuse_deleted_account, refuse_inactive_account};
 use crate::domain::primary_key;
 use crate::domain::sign_up;
@@ -175,6 +175,8 @@ pub(crate) struct OrgTargetJoin<'a> {
     pub name: String,
     pub role: OrgRole,
     pub caller: &'a Caller,
+    #[builder(default = OrgJoinMode::Direct)]
+    pub mode: OrgJoinMode,
 }
 
 pub(super) async fn authorize_org_admin(
@@ -237,7 +239,7 @@ pub(crate) async fn authorize_org_add(
     })
 }
 
-async fn lock_add_accounts(
+pub(crate) async fn lock_add_accounts(
     transaction: &DatabaseTransaction,
     actor_id: Uuid,
     target_id: Option<Uuid>,
@@ -374,6 +376,7 @@ pub(crate) async fn join_org_target(
         .tenant_id(join.caller.tenant_id.as_str())
         .person_id(id)
         .details(details)
+        .mode(join.mode)
         .new_link_role(join.role)
         .caller(Some(join.caller))
         .has_link(link.is_some())

@@ -98,6 +98,7 @@ pub(crate) const PROFILE_GROUP: &str = "profile";
 pub(crate) const PROFILE_SURFACE: &str = "profile";
 pub(crate) const EXPORT_COMMAND: &str = "export";
 pub(crate) const SEARCH_GROUP: &str = "search";
+pub(crate) const FILE_SEARCH_SURFACE: &str = "file_search";
 pub(crate) const SEARCH_BY_KEY_SURFACE: &str = "search_by_key";
 pub(crate) const SEARCH_BY_NAME_SURFACE: &str = "search_by_name";
 pub(crate) const SERVER_GROUP: &str = "server";
@@ -105,7 +106,7 @@ pub(crate) const SETUP_LINK_VERB: &str = "setup-link";
 pub(crate) const SERVER_SETTINGS_SURFACE: &str = "server_settings";
 pub(crate) const SETUP_LINK_PERSON_ONLY: &str = "setup_link.person_only";
 // Help hides a command path, such as `pin` or `pin list`, when none of its surfaces is listed.
-pub(crate) const GATED_COMMANDS: [(&[&str], &[&str]); 8] = [
+pub(crate) const GATED_COMMANDS: [(&[&str], &[&str]); 9] = [
     (&[WEB_API_SURFACE], &WEB_API_GROUPS),
     (&[AUDIT_LOG_SURFACE], &[AUDIT_GROUP]),
     (&[FEED_SURFACE], &[FEED_GROUP]),
@@ -117,6 +118,7 @@ pub(crate) const GATED_COMMANDS: [(&[&str], &[&str]); 8] = [
         &[SEARCH_GROUP],
     ),
     (&[COMMENTS_SURFACE], &[COMMENT_GROUP]),
+    (&[FILE_SEARCH_SURFACE], &["file search"]),
 ];
 
 pub(crate) const PARTLY_DONE_EXIT: u8 = 6;

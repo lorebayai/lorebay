@@ -23,6 +23,7 @@ import {
   type AuthChallenge,
   type ProviderRefusal,
 } from "../sign-up/account-parts";
+import type { FreshSignInStep } from "../../../../shell/fresh-sign-in-steps";
 import parts from "../sign-up/account-parts.module.css";
 import { validation } from "../sign-up/account-validation";
 import type { AccountEntry } from "../sign-up/entry-context";
@@ -38,6 +39,18 @@ export type SignInRefusal =
   | { kind: "unconfirmed-email" }
   | { kind: "ended" }
   | { kind: "locked"; retryTime: string };
+
+const stepTitles = {
+  export: "web.account.signIn.titleExportAgain",
+  "delete-account": "web.account.signIn.titleDeleteAccount",
+  "change-email": "web.account.signIn.titleChangeEmail",
+  "change-password": "web.account.signIn.titleChangePassword",
+  "two-step": "web.account.signIn.titleTwoStep",
+  token: "web.account.signIn.titleToken",
+  "delete-organization": "web.account.signIn.titleDeleteOrganization",
+  "leave-organization": "web.account.signIn.titleLeaveOrganization",
+  "invite-people": "web.account.signIn.titleInvitePeople",
+} as const satisfies Record<FreshSignInStep, string>;
 
 function SignInNoticeText({
   refusal,
@@ -126,10 +139,14 @@ export function signInNotice(
 
 export type SignInViewProps = {
   entry?: AccountEntry;
-  /** An export asked for this sign-in: a fresh one, or one to download it. */
-  forExport?: "again" | "download";
+  /** A signed-out export download asked for this sign-in. */
+  forExport?: "download";
   /** An action asked for a fresh sign-in. */
   fresh?: boolean;
+  /** The step that asked for the fresh sign-in, where it is known. */
+  step?: FreshSignInStep;
+  /** The page the person came from, offered as Go back on a fresh sign-in. */
+  backHref?: string;
   /** The browser's sign-in ended before arriving here. */
   ended?: boolean;
   providers: readonly AccountProvider[];
@@ -170,9 +187,10 @@ function signInTitle(
   entry: AccountEntry | undefined,
   forExport: SignInViewProps["forExport"],
   fresh: boolean | undefined,
+  step: FreshSignInStep | undefined,
   ended: boolean,
 ): string {
-  if (forExport === "again") return t("web.account.signIn.titleExportAgain");
+  if (fresh && step) return t(stepTitles[step]);
   if (forExport === "download")
     return t("web.account.signIn.titleExportDownload");
   if (fresh) return t("web.account.signIn.titleFresh");
@@ -186,6 +204,8 @@ export function SignInView({
   entry,
   forExport,
   fresh,
+  step,
+  backHref,
   ended = false,
   providers,
   newAccountNotice,
@@ -229,7 +249,6 @@ export function SignInView({
     email: login.includes("@") ? login : undefined,
   };
   const takesUsername = methods.password && !emailOnly;
-  const signInAgain = Boolean(fresh) || forExport === "again";
   const cannotSubmit = offline || busy !== undefined;
   const refusalNotice =
     refusal &&
@@ -281,11 +300,12 @@ export function SignInView({
         entry,
         forExport,
         fresh,
+        step,
         ended || refusal?.kind === "ended",
       )}
       notice={refusalNotice ?? notice}
       newAccountNotice={
-        !signInAgain && providers.length ? newAccountNotice : undefined
+        !fresh && providers.length ? newAccountNotice : undefined
       }
       noticeBeforeProviders={
         !offline && (refusal?.kind === "allowlist" || refusal?.kind === "ended")
@@ -351,25 +371,31 @@ export function SignInView({
         </>
       }
       footer={
-        signInAgain || !(signUpHref || onSignUp)
-          ? undefined
-          : t.rich("web.account.signIn.newToBrand", {
-              brand: t("brand"),
-              link: (children) => (
-                <AccountLink
-                  href={signUpHref}
-                  onClick={
-                    onSignUp &&
-                    (() => {
-                      onSignUp(currentEntry);
-                    })
-                  }
-                  disabled={busy !== undefined}
-                >
-                  {children}
-                </AccountLink>
-              ),
-            })
+        fresh
+          ? backHref && (
+              <AccountLink href={backHref} disabled={busy !== undefined}>
+                {t("web.account.signIn.goBack")}
+              </AccountLink>
+            )
+          : !(signUpHref || onSignUp)
+            ? undefined
+            : t.rich("web.account.signIn.newToBrand", {
+                brand: t("brand"),
+                link: (children) => (
+                  <AccountLink
+                    href={signUpHref}
+                    onClick={
+                      onSignUp &&
+                      (() => {
+                        onSignUp(currentEntry);
+                      })
+                    }
+                    disabled={busy !== undefined}
+                  >
+                    {children}
+                  </AccountLink>
+                ),
+              })
       }
     >
       <AccountTextField

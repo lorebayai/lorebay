@@ -58,6 +58,7 @@ pub(super) fn open_offers(spaces: impl IntoIterator<Item = Uuid>) -> Vec<SetupLi
             SetupLinkSpaceOffer::builder()
                 .space_id(space)
                 .role(SpaceRole::Viewer)
+                .given_at(None)
                 .build()
         })
         .collect()

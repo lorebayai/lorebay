@@ -48,7 +48,7 @@ use crate::{
     CallerError, EventKind, FactName, LibraryState, OperationHandle, OrgRole, Refs, Refusal,
     RefusalKind, ServerWordPlace, ServerWordsInput, SpaceAccessError, SpaceEntry, SpaceReference,
     States, TARGET_PUBLIC_ID, TenantError, WorkTransition, Write, WriteOperation,
-    lock_tenant_for_write,
+    lock_tenant_for_write, read_role,
 };
 
 pub(super) const SPACE_ARCHIVED_REASON: &str = "work_end.space_archived";
@@ -156,6 +156,7 @@ pub enum AgentMembershipEffect {
 pub struct AgentRemoval {
     pub outcome: String,
     pub agent: AgentIdentity,
+    /// The name and slug are empty for a former member.
     pub space: super::SpaceIdentity,
     pub effects: AgentDeparture,
 }
@@ -2551,15 +2552,27 @@ async fn locked_sponsored_removal(
     }
     require_sponsored_removal_permission(write, &fresh_caller, &member, person.name, &space.name)
         .await?;
-    super::space_state::open_spaces_for(
+    let opened = super::space_state::open_spaces_for(
         write,
         &[space.id],
         crate::SpaceEntry::Other,
         Some(&fresh_caller),
     )
-    .await?;
+    .await;
+    if matches!(&opened, Err(SpaceAccessError::Archived { .. }))
+        && read_role(
+            write.transaction(),
+            fresh_caller.person_id(),
+            &space.id.to_string(),
+        )
+        .await?
+        .is_none()
+    {
+        return Err(SpaceAccessError::unnamed_archive().into());
+    }
+    opened?;
     Ok((
-        super::spaces::space_identity(write.handle(), &space.id.to_string()).await?,
+        removal_space_identity(write.handle(), &fresh_caller, space.id).await?,
         member,
     ))
 }
@@ -2616,13 +2629,15 @@ async fn sponsored_removal_words(
         .await?
         .remove(&caller.tenant_id)
         .ok_or_else(|| anyhow::anyhow!("Missing removal tenant"))?;
+    let id = member.space_id.to_string();
+    let member_role = read_role(write.transaction(), caller.person_id(), &id).await?;
     Ok(write.state().settings().server_words.render(
         ServerWordPlace::SponsorOnlyAgentControl,
         &ServerWordsInput::builder()
             .agent(member.agent_name.clone().unwrap_or_default())
             .sponsor(sponsor)
             .tenant(namespace_name(caller.tenant_kind, tenant.name).name)
-            .space(Some(space))
+            .space(member_role.map(|_| space))
             .action("remove")
             .build(),
     ))
@@ -2731,7 +2746,7 @@ async fn replay_agent_removal(
                         id: input.agent.clone(),
                         name: member.agent_name.ok_or(AgentMembershipError::NotFound)?,
                     },
-                    space: removal_replay_space(handle, caller, space.id).await?,
+                    space: removal_space_identity(handle, caller, space.id).await?,
                     effects,
                 })
             },
@@ -2739,17 +2754,26 @@ async fn replay_agent_removal(
         .await
 }
 
-async fn removal_replay_space(
+async fn removal_space_identity(
     handle: OperationHandle<'_>,
     caller: &Caller,
     space: Uuid,
 ) -> Result<super::SpaceIdentity, AgentMembershipError> {
-    let mut identity = super::spaces::space_identity(handle, &space.to_string()).await?;
-    if identity.hold.is_some()
-        && super::space_access::readable_space_roles(handle.transaction(), caller, &[space])
-            .await?
-            .is_empty()
+    let space = space.to_string();
+    let mut identity = super::spaces::space_identity(handle, &space).await?;
+    let membership = MemberRepository::builder()
+        .connection(handle.transaction())
+        .build()
+        .any_by_space_and_account(&space, caller.person_id())
+        .await?;
+    if membership
+        .as_ref()
+        .is_some_and(|row| row.state == "removed")
     {
+        identity.name.clear();
+        identity.slug.clear();
+    }
+    if membership.is_none_or(|row| row.state != "active") {
         identity.hold = None;
     }
     Ok(identity)

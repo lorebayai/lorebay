@@ -21,7 +21,7 @@ use lorebay_core::{
 };
 use lorebay_jobs::RunningJobs;
 use lorebay_storage::{KeyProvider, LocalKeyFile};
-use lorebay_types::{Released, Secret, Surface};
+use lorebay_types::{Parts, Released, Secret, Surface};
 use sea_orm::DatabaseTransaction;
 use serde_json::Value;
 use tempfile::TempDir;
@@ -96,6 +96,10 @@ impl EventRecorder {
 }
 
 impl IdentityDriver {
+    pub fn parts(&self) -> &Parts {
+        &self.harness.parts
+    }
+
     /// The password of the accounts a database-accounts server starts with.
     pub fn password(&self) -> &str {
         &self.password
@@ -295,6 +299,15 @@ impl IdentityDriver {
         entitlements: Arc<dyn Entitlements>,
     ) -> Result<AuthState> {
         self.harness.with_host(self.state(), host, entitlements)
+    }
+
+    pub fn host_state_over<T: CallerPolicy + ChangeConsumer + 'static>(
+        &self,
+        state: &AuthState,
+        host: Arc<T>,
+        entitlements: Arc<dyn Entitlements>,
+    ) -> Result<AuthState> {
+        self.harness.with_host(state, host, entitlements)
     }
 
     pub fn account_store(&self) -> Arc<dyn AccountStore> {

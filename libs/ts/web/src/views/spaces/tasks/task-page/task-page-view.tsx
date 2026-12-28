@@ -70,7 +70,11 @@ import { ReadOnlyCheckDrafts } from "./tested-popover";
 import { DetailsDrawer } from "./details-drawer";
 import { FileCard } from "./file-card";
 import { hasDetails, isResultPage, showsReviewDock } from "./review-bar";
-import { useTask, type TaskPageViewProps } from "./use-task";
+import {
+  useTask,
+  useTaskRequestDrafts,
+  type TaskPageViewProps,
+} from "./use-task";
 import { failureReporter } from "./views";
 import css from "./page.module.css";
 
@@ -206,7 +210,12 @@ function TaskPage({
   props: TaskPageViewProps;
   paymentCapture: DecisionCapture;
 }) {
-  const view = useTask(props, paymentCapture);
+  const requestDrafts = useTaskRequestDrafts(
+    props.spaceId,
+    props.taskId,
+    props.readOnly,
+  );
+  const view = useTask(props, paymentCapture, requestDrafts);
   const t = useTranslations();
   const reviewDockActive = showsReviewDock(view);
   const { phone, scene, setTight } = view;
@@ -740,6 +749,7 @@ function TaskPage({
       <article ref={page} className={css.panelBody} data-task-panel="">
         <PhoneHeaderRow view={view} />
         <Header view={view} level={2} />
+        {props.spaceBanner}
         <ReadOnlyRequestDrafts view={view} />
         <ReadOnlyCheckDrafts view={view} />
         {!view.historyRequest &&

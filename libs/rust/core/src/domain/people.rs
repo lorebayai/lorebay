@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use icu_casemap::CaseMapper;
 use lorebay_database::begin_read;
@@ -327,6 +327,25 @@ pub async fn add_person_for(
         Some(WriteSubject::AddPerson(offer)),
     )
     .await
+}
+
+/// Adds or restores a person as an approved `add_person` ask's own change, in the approval's write.
+pub async fn add_person_approved(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    id: &str,
+    input: PersonDetails,
+) -> Result<Person, PersonError> {
+    if write.current_operation() != Some(WriteOperation::AddPerson) {
+        return Err(anyhow::anyhow!("Only an approved add_person ask adds a person here").into());
+    }
+    write.check_tenant(&caller.tenant_id)?;
+    let target = PersonAddTarget::builder()
+        .tenant(caller.tenant_id.as_str())
+        .kind(caller.tenant_kind)
+        .id(id)
+        .build();
+    add_person_in_tenant(write, target, input).await
 }
 
 /// Adds the joiner under the verified setup-link offer supplied by the server layer.
@@ -844,6 +863,25 @@ pub(crate) async fn people_with_former<C: ConnectionTrait>(
             )
         })
         .collect())
+}
+
+/// Each person's name, and the IDs of those who have left the tenant.
+pub(crate) async fn names_and_former<C: ConnectionTrait>(
+    connection: &C,
+    tenant: &str,
+    ids: &[String],
+) -> Result<(HashMap<String, String>, HashSet<String>), DbErr> {
+    let people = people_with_former(connection, tenant, ids).await?;
+    let former = people
+        .iter()
+        .filter(|(_, (_, former))| *former)
+        .map(|(id, _)| id.clone())
+        .collect();
+    let names = people
+        .into_iter()
+        .map(|(id, (name, _))| (id, name))
+        .collect();
+    Ok((names, former))
 }
 
 /// The display name and username of each person in the tenant, without former members.

@@ -15,7 +15,9 @@ export function requestAskerName(
   const name = request.requester_agent_name;
   const sponsor =
     request.asker?.kind === "agent" ? request.asker.sponsor : undefined;
-  return name ? agentName(t, name, sponsor, reader) : request.requested_by;
+  // Titles and lists stay bare; the request page marks the line that names the asker.
+  const bare = sponsor && { id: sponsor.id, name: sponsor.name };
+  return name ? agentName(t, name, bare, reader) : request.requested_by;
 }
 
 /** Names a Knowledge Proposal request by its readable target's path, or a batch by its source task or, with none, its asker. */

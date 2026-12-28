@@ -157,6 +157,15 @@ pub(crate) enum AgentFileCommand {
         #[arg(long, value_name = "N", value_parser = parse_file_version_selector)]
         version: i64,
     },
+    /// Find a task's files by name, description or text in a space.
+    Search {
+        #[arg(required = true, num_args = 1.., help = "Words to find")]
+        words: Vec<String>,
+        #[arg(long, help = SPACE_HELP)]
+        space: Option<String>,
+        #[command(flatten)]
+        options: FileSearchOptions,
+    },
     /// Show a file's record and versions.
     Show {
         #[arg(long, help = "Space containing the file")]
@@ -169,6 +178,21 @@ pub(crate) enum AgentFileCommand {
         #[arg(long, help = SPACE_HELP)]
         space: Option<String>,
     },
+}
+
+#[derive(Args, Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct FileSearchOptions {
+    #[arg(long, help = "Search one task, by key or ID")]
+    pub task: Option<String>,
+    #[arg(long, help = "Search one file, by ID or task and name")]
+    pub name: Option<String>,
+    #[arg(long, value_parser = ["best", "newest"], default_value = "best")]
+    pub sort: String,
+    #[arg(long, help = "Maximum task groups per page")]
+    pub limit: Option<u64>,
+    #[command(flatten)]
+    pub page: Page,
 }
 
 #[derive(Clone, Debug, ValueEnum)]
@@ -1781,6 +1805,15 @@ pub(crate) enum TaskCommand {
             help = "Latest review revision you read (defaults to 0)"
         )]
         after: i64,
+    },
+    /// Ask a quiet task's agent sponsor a question.
+    AskSponsor {
+        #[arg(long, help = "Space containing the task")]
+        space: Option<String>,
+        #[arg(help = "Task key, ID, text reference, address or short link")]
+        task: String,
+        #[arg(long, help = "Question for the sponsor")]
+        words: String,
     },
     /// Cancel a task with a one-line reason.
     Cancel {

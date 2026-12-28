@@ -802,6 +802,7 @@ impl From<PersonRequestError> for ApiProblem {
             | PersonRequestError::InvalidDuplicateOf) => invalid_request_input(error),
             PersonRequestError::Knowledge(error) => error.into(),
             PersonRequestError::NotFound => Self::not_found(),
+            PersonRequestError::Problem(problem) => (*problem).into(),
             PersonRequestError::Task(error) => error.into(),
             error => Self::internal(&error),
         }

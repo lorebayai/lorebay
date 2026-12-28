@@ -17,7 +17,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::email::action_url;
-use crate::{CommentNoticeFacts, DecisionFacts, RequestFacts, messages};
+use crate::{CommentNoticeFacts, DecisionFacts, GoalNoticeFacts, RequestFacts, messages};
 
 pub(crate) use decisions::decision_target;
 pub use decisions::{DECISIONS_ANSWERED_TYPE_KEY, DECISIONS_RECORDED_TYPE_KEY};
@@ -255,6 +255,9 @@ pub struct RenderContext {
     /// The current authorized facts for a Reply or Relayed update.
     #[builder(default = None)]
     pub decision: Option<Box<DecisionFacts>>,
+    /// The current authorized facts for a goal update.
+    #[builder(default = None)]
+    pub goal: Option<Box<GoalNoticeFacts>>,
     #[builder(default = TaskNames::default())]
     pub task_names: TaskNames,
     /// The name of the person of the update's agent, set only where the reader is someone else.
