@@ -389,19 +389,23 @@ async fn load_named_agent_facts(
     Ok(facts)
 }
 
-async fn load_space_catalog(
+struct TenantSpaceMeta {
+    ids: Vec<Uuid>,
+    active_ids: HashSet<Uuid>,
+    open_ids: HashSet<Uuid>,
+    meta: HashMap<Uuid, (String, String)>,
+}
+
+async fn load_tenant_space_meta(
     tx: &DatabaseTransaction,
     tenant: &str,
-    (reader_id, token_space): (Uuid, Option<Uuid>),
-    sees_open: bool,
-    settings: Option<LibrarySettings>,
-) -> Result<SpaceCatalog, DbErr> {
-    let spaces = SpaceRepository::builder()
+    token_space: Option<Uuid>,
+) -> Result<TenantSpaceMeta, DbErr> {
+    let spaces: Vec<_> = SpaceRepository::builder()
         .connection(tx)
         .build()
         .in_tenant(tenant)
-        .await?;
-    let spaces: Vec<_> = spaces
+        .await?
         .into_iter()
         .filter(|s| token_space.is_none_or(|id| id == s.id))
         .collect();
@@ -411,12 +415,11 @@ async fn load_space_catalog(
         .filter(|space| space.state == "active")
         .map(|space| space.id)
         .collect();
-    let slugs = SpaceSlugRepository::builder()
+    let slug_by_space: HashMap<Uuid, String> = SpaceSlugRepository::builder()
         .connection(tx)
         .build()
         .current_of(&ids)
-        .await?;
-    let slug_by_space: HashMap<Uuid, String> = slugs
+        .await?
         .into_iter()
         .map(|row| (row.space_id, row.slug))
         .collect();
@@ -425,31 +428,49 @@ async fn load_space_catalog(
         .filter(|space| space.visibility.as_deref() == Some(SpaceVisibility::Open.as_str()))
         .map(|space| space.id)
         .collect();
-    let meta: HashMap<Uuid, (String, String)> = spaces
+    let meta = spaces
         .into_iter()
         .map(|space| {
             let slug = slug_by_space.get(&space.id).cloned().unwrap_or_default();
             (space.id, (slug, space.name))
         })
         .collect();
-    let reader_members = MemberRepository::builder()
+    Ok(TenantSpaceMeta {
+        ids,
+        active_ids,
+        open_ids,
+        meta,
+    })
+}
+
+async fn load_space_catalog(
+    tx: &DatabaseTransaction,
+    tenant: &str,
+    (reader_id, token_space): (Uuid, Option<Uuid>),
+    sees_open: bool,
+    settings: Option<LibrarySettings>,
+) -> Result<SpaceCatalog, DbErr> {
+    let spaces = load_tenant_space_meta(tx, tenant, token_space).await?;
+    let reader_ids: HashSet<Uuid> = MemberRepository::builder()
         .connection(tx)
         .build()
-        .by_spaces_and_account(&ids, &reader_id.to_string())
-        .await?;
-    let reader_ids: HashSet<Uuid> = reader_members.into_iter().map(|row| row.space_id).collect();
+        .by_spaces_and_account(&spaces.ids, &reader_id.to_string())
+        .await?
+        .into_iter()
+        .map(|row| row.space_id)
+        .collect();
     let findable_ids = load_findable_ids(
         tx,
         tenant,
         (reader_id, &reader_ids, token_space),
-        open_ids,
+        spaces.open_ids,
         sees_open,
     )
     .await?;
     Ok(SpaceCatalog {
-        ids,
-        active_ids,
-        meta,
+        ids: spaces.ids,
+        active_ids: spaces.active_ids,
+        meta: spaces.meta,
         reader_id,
         reader_ids,
         findable_ids,
