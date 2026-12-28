@@ -267,6 +267,38 @@ async fn not_me_returns_goal_to_proposed_with_its_work() {
 }
 
 #[tokio::test]
+async fn not_me_approval_tells_verifier() {
+    databases(async |f| {
+        let r = super::confirming::relay_setup(
+            f,
+            vec![super::findings::pass_fail("The release is usable")],
+            (false, false),
+        )
+        .await;
+        let checker = f.agent_named(&r.sam, "Verifier").await;
+        f.join_agent(&checker, SPACE).await;
+        let goal = propose(&r.state, &r.quill).await;
+        approve(&r.state, &r.juno, &goal, Some("Approved"), 1)
+            .await
+            .unwrap();
+        r.state
+            .run_write(async |w| lorebay_core::join_goal(w, &checker, at(&goal.key)).await)
+            .await
+            .unwrap();
+        deliver_ordinary_arrivals(&r.state, &checker).await.unwrap();
+        let key = &goal.proposed.as_ref().unwrap().request.key;
+        let decision = relayed_decision(&r, key).await;
+        super::confirming::confirm_not_me(&r, key, decision).await;
+        let items = deliver_ordinary_arrivals(&r.state, &checker)
+            .await
+            .unwrap()
+            .items;
+        assert!(items.iter().any(|a| a.kind == "goal_returned"));
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn proposed_goal_still_waits_when_its_agent_leaves() {
     databases(async |f| {
         f.space().await;

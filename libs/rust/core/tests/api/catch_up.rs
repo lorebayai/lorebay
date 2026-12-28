@@ -4973,7 +4973,7 @@ async fn goal_feed_page(f: &Fixture, state: &LibraryState, key: &str) -> lorebay
 }
 
 #[tokio::test]
-async fn feed_shows_declined_proposal_and_take_back_and_terms_change() {
+async fn declined_proposal_and_take_back_show_on_feed() {
     with_sqlite(async |f, _| {
         f.space().await;
         let (state, juno) = super::person_requests::relay_state(f, Gates::default());
@@ -5101,12 +5101,58 @@ async fn feed_shows_goal_terms_changed_line() {
     .await;
 }
 
+#[tokio::test]
+async fn relayed_free_text_answer_keeps_its_words() {
+    with_sqlite(async |f, _| {
+        f.space().await;
+        let (state, juno) = super::person_requests::relay_state(f, Gates::default());
+        let input = lorebay_core::AskQuestion::builder()
+            .to(f.person.person_id.clone())
+            .question("Which way?".to_owned())
+            .build();
+        let asked = state
+            .run_write(async |w| lorebay_core::ask_question(w, &f.agent, SPACE, input).await)
+            .await
+            .unwrap();
+        let id = asked.request.details.id;
+        let answer = lorebay_core::RequestAnswer {
+            text: Some("East".into()),
+            quote: Some("Go East.".into()),
+            ..Default::default()
+        };
+        state
+            .run_write(async |w| lorebay_core::answer_request(w, &juno, SPACE, &id, answer).await)
+            .await
+            .unwrap();
+        let created = latest_event(&f.database, "request.created").await;
+        let resolved = latest_event(&f.database, "request.resolved").await;
+        let consumer = change_index_consumer(Arc::new(Hints::default()), [], GROUPED_WITHIN);
+        let handler = consumer.after_commit().unwrap();
+        let base = Utc::now();
+        let batch = [
+            feed_event(&created, base),
+            feed_event(&resolved, base + TimeDelta::seconds(1)),
+        ];
+        apply_batch(&f.runtime, handler, &batch).await.unwrap();
+        let page = read_feed(f, &state, FeedFilters::default()).await;
+        let texts: Vec<_> = page.items[0]
+            .lines
+            .iter()
+            .flat_map(|l| {
+                let folded = l.folded.iter().map(|child| child.text.as_str());
+                [l.text.as_str()].into_iter().chain(folded)
+            })
+            .collect();
+        assert!(texts.contains(&"Answered “Which way?” · East"), "{texts:?}");
+    })
+    .await;
+}
+
 async fn latest_event(database: &sea_orm::DatabaseConnection, kind: &str) -> Event {
     wait_for_events(database, 1, |event| event.kind == kind)
         .await
         .unwrap()
         .into_iter()
-        .filter(|event| event.kind == kind)
-        .last()
+        .rfind(|event| event.kind == kind)
         .unwrap()
 }

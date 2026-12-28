@@ -585,10 +585,27 @@ async fn changing_terms_clears_earlier_stated_health() {
         send(&state, &f.agent, report(GoalHealthValue::OnTrack))
             .await
             .unwrap();
-        assert!(read(&state, &f.person, "G-1").await.health.stated.is_some());
+        let goal = read(&state, &f.person, "G-1").await;
+        assert!(goal.health.stated.is_some());
+        assert_eq!(goal.health.health, Some(GoalHealthValue::OnTrack));
+        clock.advance(10);
+        let title_only = lorebay_core::GoalChanges {
+            version: 1,
+            title: Some("Renamed launch".into()),
+            ..Default::default()
+        };
+        state
+            .run_write(async |w| {
+                lorebay_core::change_goal(w, &f.person, SPACE, "G-1", title_only).await
+            })
+            .await
+            .unwrap();
+        let renamed = read(&state, &f.person, "G-1").await;
+        assert!(renamed.health.stated.is_some());
+        assert_eq!(renamed.health.health, Some(GoalHealthValue::OnTrack));
         clock.advance(10);
         let changes = lorebay_core::GoalChanges {
-            version: 1,
+            version: 2,
             checks: vec![lorebay_core::GoalCheckChange {
                 check: Some("C-1".into()),
                 wording: Some("Every test passes in staging".into()),
@@ -605,6 +622,7 @@ async fn changing_terms_clears_earlier_stated_health() {
         let goal = read(&state, &f.person, "G-1").await;
         assert!(goal.health.stated.is_none());
         assert!(!goal.health.reason.contains("says"));
+        assert_eq!(goal.health.health, None);
     })
     .await;
 }

@@ -1154,6 +1154,42 @@ async fn not_me_returns_goal_to_its_agent() {
 }
 
 #[tokio::test]
+async fn not_me_confirmation_tells_pursuer_and_verifier() {
+    databases(async |f| {
+        let r = relay_setup(f, vec![pass_fail("The release is usable")], (true, true)).await;
+        let checker = f.agent_named(&r.sam, "Verifier").await;
+        f.join_agent(&checker, SPACE).await;
+        r.state
+            .run_write(async |w| lorebay_core::join_goal(w, &checker, at("G-1")).await)
+            .await
+            .unwrap();
+        deliver_ordinary_arrivals(&r.state, &r.quill).await.unwrap();
+        deliver_ordinary_arrivals(&r.state, &checker).await.unwrap();
+        let (_, req_key, decision) = relay_confirm(&r, &r.juno, "Confirm G-1.").await;
+        r.clock.advance(15 * DAY);
+        confirm_not_me(&r, &req_key, decision).await;
+        let quill_items = deliver_ordinary_arrivals(&r.state, &r.quill)
+            .await
+            .unwrap()
+            .items;
+        let check_items = deliver_ordinary_arrivals(&r.state, &checker)
+            .await
+            .unwrap()
+            .items;
+        assert!(quill_items.iter().any(|a| {
+            a.kind == "goal_reopened"
+                && !a
+                    .words
+                    .as_deref()
+                    .unwrap_or_default()
+                    .contains("pursue it again")
+        }));
+        assert!(check_items.iter().any(|a| a.kind == "goal_reopened"));
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn not_me_keeps_what_the_owner_decided_later() {
     databases(async |f| {
         let r = relay_setup(f, vec![pass_fail("The release is usable")], (true, true)).await;

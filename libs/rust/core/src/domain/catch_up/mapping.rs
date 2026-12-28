@@ -625,7 +625,6 @@ fn change_values(event: &Event) -> Value {
             "headline",
             "stated_health",
             "health",
-            "from_version",
             "to_version",
         ]
         .into_iter()
@@ -665,7 +664,7 @@ fn change_value(event: &Event, field: &str) -> Option<Value> {
             json!(id(event, field)?)
         }
         "headline" => json!(input.as_str()?),
-        "from_version" | "to_version" => json!(input.as_i64()?),
+        "to_version" => json!(input.as_i64()?),
         "health" | "stated_health" => json!(input.as_str().filter(|value| matches!(
             *value,
             "on_track" | "at_risk" | "off_track" | "update_missing" | "blocked_goal"

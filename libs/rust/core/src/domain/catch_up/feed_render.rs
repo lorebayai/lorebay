@@ -892,7 +892,15 @@ impl Records {
             .iter()
             .filter_map(|row| stored_decision(row))
             .collect::<BTreeSet<_>>();
-        let other_decisions = others.iter().filter_map(|row| stored_decision(row));
+        let other_decisions = others.iter().filter_map(|row| {
+            let id = stored_decision(row)?;
+            let keep = row.subkind == "decision_voided"
+                || self
+                    .requests
+                    .get(&row.record_id)
+                    .is_some_and(|request| request.decision_id != Some(id));
+            keep.then_some(id)
+        });
         let proposals = load!(
             access.tx,
             access.tenant,
@@ -1363,7 +1371,7 @@ impl Records {
         let named_agent = join_action.as_ref().and(request.requester_agent_id);
         let words = if removed {
             if row.subkind == "decision_voided" {
-                "Took back a decision on a removed request".into()
+                message!(messages, "core-feed-decision-voided-removed").english()
             } else if kind == "answer" {
                 "Answered a removed request".into()
             } else {
@@ -1597,13 +1605,31 @@ impl Records {
             })
             .map(|relay| relay.operation.as_str());
         let noun = decision_noun(&request.kind, operation).english();
+        let knowledge_title = (request.kind == "knowledge")
+            .then(|| self.proposal_title(row, request))
+            .flatten();
         let prompt = request
             .prompt
             .as_deref()
             .filter(|text| !text.trim().is_empty());
-        match self.request_goal_title(request).or(prompt) {
-            Some(title) => format!("Took back {noun} on {title} (Not me)"),
-            None => format!("Took back {noun} (Not me)"),
+        let title = knowledge_title
+            .as_deref()
+            .or_else(|| self.request_goal_title(request))
+            .or(prompt);
+        match title {
+            Some(title) => message!(
+                messages,
+                "core-feed-decision-voided",
+                noun = MessageValue::Text(noun),
+                title = MessageValue::Text(title.to_owned())
+            )
+            .english(),
+            None => message!(
+                messages,
+                "core-feed-decision-voided-plain",
+                noun = MessageValue::Text(noun)
+            )
+            .english(),
         }
     }
 
@@ -1649,6 +1675,7 @@ impl Records {
             return knowledge_decision_outcome(&proposal.status, reason.as_deref()).1;
         }
         decision
+            .filter(|id| request.decision_id != Some(*id))
             .and_then(|id| self.relays_by_decision.get(&id))
             .filter(|relay| {
                 relay.tenant_id == request.tenant_id && relay.request_id == Some(request.id)

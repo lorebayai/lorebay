@@ -524,14 +524,17 @@ async fn notify_reopened(
     let latest = latest_row(write, updated.id).await?;
     if let Some(pursuit) = latest.as_ref() {
         let version = Some(updated.terms_version);
-        queue_pursuer_notice(write, caller, "goal_changed", (pursuit, version), now)?;
+        queue_pursuer_notice(write, caller, "goal_reopened", (pursuit, version), now)?;
     }
     queue_goal_agent_notices(
         write,
         caller,
         updated,
-        latest.as_ref().map(|pursuit| pursuit.agent_id),
-        (updated.terms_version, now),
+        (
+            "goal_reopened",
+            latest.as_ref().map(|pursuit| pursuit.agent_id),
+        ),
+        (Some(updated.terms_version), now),
     )
     .await
 }

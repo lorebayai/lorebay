@@ -768,13 +768,14 @@ pub(super) fn queue_pursuer_notice(
     Ok(())
 }
 
-/// Tells agents that verify or recorded a check finding on `goal` that its terms changed.
+/// Tells agents that verify or recorded a check finding on `goal` about changed terms, reopening,
+/// or return to Proposed.
 pub(super) async fn queue_goal_agent_notices(
     write: &mut Write<'_>,
     caller: &Caller,
     goal: &space_goal::Model,
-    skip_agent: Option<Uuid>,
-    (version, at): (i64, DateTime<Utc>),
+    (kind, skip_agent): (&'static str, Option<Uuid>),
+    (version, at): (Option<i64>, DateTime<Utc>),
 ) -> Result<(), GoalError> {
     let verifiers = GoalVerifierRepository::builder()
         .connection(write.transaction())
@@ -798,9 +799,9 @@ pub(super) async fn queue_goal_agent_notices(
     let actor = require_stored_id(caller.person_id())?;
     for agent_id in agents {
         let arrival = NewArrival::pursuit_notice(
-            "goal_changed",
+            kind,
             (goal.space_id, agent_id),
-            (goal.id, Some(version)),
+            (goal.id, version),
             actor,
             at.fixed_offset(),
         );

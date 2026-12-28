@@ -20,7 +20,8 @@ use crate::entity::{
 };
 use crate::messages;
 use crate::repository::{
-    CheckStanding, GoalFindingRepository, GoalSpendReportRepository, GoalTermsRepository,
+    CheckStanding, GoalFindingRepository, GoalSpendReportRepository, GoalTermCheckRepository,
+    GoalTermsRepository,
 };
 use crate::{GOAL_HEALTH_CHANGED, RecordRef, Refs, Write, WriteOperation};
 
@@ -250,6 +251,7 @@ pub(super) fn now(write: &Write<'_>) -> Result<DateTime<Utc>, GoalError> {
 #[builder(field_defaults(setter(into)))]
 pub(super) struct LoadedFacts {
     terms: HashMap<Uuid, space_goal_terms::Model>,
+    reset_times: HashMap<Uuid, DateTime<chrono::FixedOffset>>,
     standings: HashMap<Uuid, Vec<CheckStanding>>,
     waiting: BTreeSet<Uuid>,
     totals: HashMap<Uuid, HashMap<String, f64>>,
@@ -310,6 +312,7 @@ impl LoadedFacts {
                 latest.is_some_and(|p| p.ended_at.is_none() && p.id == u.pursuit_id)
                     && u.created_at >= row.active_since
                     && u.stopped_reason.is_none()
+                    && update_is_current(u, self.reset_times.get(&row.id).copied())
             });
             let ready = active.first().is_some_and(|p| p.due_at <= now);
             derived.fallback = update
@@ -385,14 +388,59 @@ pub(super) async fn load_facts(
         .into_iter()
         .map(|u| (u.goal_id, u))
         .collect();
+    let reset_times = check_reset_times(tx, &pairs).await?;
     Ok(LoadedFacts {
         periods,
         updates,
         terms,
+        reset_times,
         standings,
         totals,
         waiting: super::confirmation::waiting_goals(write, goals).await?,
     })
+}
+
+/// Loads the latest `made_at` among terms versions that last set any current check's wording.
+pub(super) async fn check_reset_times(
+    tx: &sea_orm::DatabaseTransaction,
+    pairs: &[(Uuid, i64)],
+) -> Result<HashMap<Uuid, DateTime<chrono::FixedOffset>>, DbErr> {
+    if pairs.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let checks = GoalTermCheckRepository::builder()
+        .connection(tx)
+        .build()
+        .for_versions(pairs)
+        .await?;
+    let mut max_wording = HashMap::<Uuid, i64>::new();
+    for check in checks {
+        max_wording
+            .entry(check.goal_id)
+            .and_modify(|version| *version = (*version).max(check.wording_version))
+            .or_insert(check.wording_version);
+    }
+    let wording_pairs: Vec<_> = max_wording.into_iter().collect();
+    if wording_pairs.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let terms = GoalTermsRepository::builder()
+        .connection(tx)
+        .build()
+        .current_for(&wording_pairs)
+        .await?;
+    Ok(terms
+        .into_iter()
+        .map(|row| (row.goal_id, row.made_at))
+        .collect())
+}
+
+/// Whether `update` was posted at or after the latest check wording change.
+pub(super) fn update_is_current(
+    update: &space_goal_update::Model,
+    reset_at: Option<DateTime<chrono::FixedOffset>>,
+) -> bool {
+    reset_at.is_none_or(|at| update.created_at >= at)
 }
 
 async fn load_spend_totals(

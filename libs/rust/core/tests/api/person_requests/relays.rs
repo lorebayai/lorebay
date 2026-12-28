@@ -1380,6 +1380,43 @@ async fn latest_relay_taken_back(fixture: &Fixture) {
 }
 
 #[tokio::test]
+async fn not_me_reaches_relayer_when_task_is_unheld() {
+    with_sqlite(async |f, _| {
+        let (state, juno) = setup(f).await;
+        let task = f.task("Open task").await;
+        let input = lorebay_core::AskQuestion::builder()
+            .to(f.person.person_id.clone())
+            .question("Which way?".to_owned())
+            .task_id(Some(task.task_id.clone()))
+            .build();
+        let asked = state
+            .run_write(async |w| lorebay_core::ask_question(w, &f.agent, SPACE, input).await)
+            .await
+            .unwrap();
+        let id = asked.request.details.id;
+        lorebay_core::list_arrivals(&state, &juno, None)
+            .await
+            .unwrap();
+        let answer = RequestAnswer {
+            text: Some("East".into()),
+            quote: Some("Go East.".into()),
+            ..RequestAnswer::default()
+        };
+        state
+            .run_write(async |w| answer_request(w, &juno, SPACE, &id, answer).await)
+            .await
+            .unwrap();
+        not_me_latest(&state, &f.person, &id).await.unwrap();
+        let items = lorebay_core::list_arrivals(&state, &juno, None)
+            .await
+            .unwrap()
+            .items;
+        assert!(items.iter().any(|item| item.kind == "not_me"), "{items:?}");
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn not_me_request_without_decision_refuses_another_person() {
     with_sqlite(async |f, _| other_person_refused_latest(f).await).await;
     with_postgres(other_person_refused_latest).await;

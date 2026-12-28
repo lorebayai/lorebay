@@ -857,16 +857,48 @@ async fn changing_terms_and_reopening_tell_verifiers_and_last_pursuer() {
             .await
             .unwrap();
         assert!(arrivals_in(&state, &quill).await.iter().any(|(k, words)| {
-            k == "goal_changed" && words.contains("alice reopened G-1 at terms v3")
+            k == "goal_reopened"
+                && words.contains("alice reopened G-1 at terms v3")
+                && words.contains("pursue it again")
         }));
         assert!(
             arrivals_in(&state, &checker)
                 .await
                 .iter()
                 .any(|(k, words)| {
-                    k == "goal_changed" && words.contains("alice reopened G-1 at terms v3")
+                    k == "goal_reopened"
+                        && words.contains("alice reopened G-1 at terms v3")
+                        && !words.contains("pursue it again")
                 })
         );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn reopening_dropped_goal_tells_last_pursuer() {
+    databases(async |f| {
+        let (_, quill) = sam_and_quill(f).await;
+        let (state, clock) = clocked(f);
+        pursue(&state, &quill, "G-1").await.unwrap();
+        clock.advance(1);
+        drop_key(&state, &f.person, "G-1").await;
+        assert!(
+            arrivals_in(&state, &quill)
+                .await
+                .iter()
+                .any(|(k, _)| k == "goal_dropped")
+        );
+        clock.advance(1);
+        state
+            .run_write(async |w| reopen_goal(w, &f.person, SPACE, "G-1").await)
+            .await
+            .unwrap();
+        assert!(arrivals_in(&state, &quill).await.iter().any(|(k, words)| {
+            k == "goal_reopened"
+                && words.contains("alice reopened G-1 at terms v2")
+                && words.contains("pursue it again")
+        }));
     })
     .await;
 }
@@ -890,9 +922,10 @@ async fn pass_and_confirm(state: &LibraryState, owner: &Caller, checker: &Caller
         .await
         .unwrap_err();
     let rev = match preview {
-        GoalError::ConfirmPreview { preview, .. } => preview["revision"].as_i64().unwrap(),
-        other => panic!("{other:?}"),
-    };
+        GoalError::ConfirmPreview { preview, .. } => preview["revision"].as_i64(),
+        _ => None,
+    }
+    .unwrap();
     state
         .run_write(async |w| {
             let input = lorebay_core::GoalConfirm {

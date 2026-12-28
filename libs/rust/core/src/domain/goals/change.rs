@@ -817,8 +817,11 @@ async fn notify_version_change(
         write,
         caller,
         updated,
-        active_pursuit.map(|pursuit| pursuit.agent_id),
-        (updated.terms_version, now),
+        (
+            "goal_changed",
+            active_pursuit.map(|pursuit| pursuit.agent_id),
+        ),
+        (Some(updated.terms_version), now),
     )
     .await
 }
