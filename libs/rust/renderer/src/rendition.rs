@@ -1,4 +1,5 @@
 use std::fmt::{self, Debug, Formatter};
+use std::ops::Not;
 
 use bytes::Bytes;
 use futures_util::stream::BoxStream;
@@ -141,8 +142,8 @@ pub struct PageText {
     pub text: String,
     pub unread: bool,
     /// The renderer could establish the page background and check all of its text against it.
-    #[builder(default)]
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[builder(default = false)]
+    #[serde(default, skip_serializing_if = "Not::not")]
     pub visibility_verified: bool,
     #[builder(default = Vec::new())]
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
