@@ -233,7 +233,7 @@ const proseWord = `(!?)\\[[^\\[\\]]*\\]\\(|${bareAddress}|${word.source}`;
 
 // A link is one token, ending where the reader ends it.
 function markdownWords(text: string) {
-  const words = new RegExp(proseWord, "giu");
+  const words = new RegExp(proseWord, "gu");
   const findEnd = linkDestinationEnd(text);
   const tokens: string[] = [];
   for (let match = words.exec(text); match; match = words.exec(text)) {

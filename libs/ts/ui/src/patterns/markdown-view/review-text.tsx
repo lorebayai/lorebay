@@ -51,9 +51,10 @@ export function reviewAddress(address: string) {
   );
 }
 
-// Where an address starts; an entry path after `(`, a colon or a line start may hold spaces.
+// Where an address starts; an entry path holds spaces as a link's or a reference's destination,
+// or where a comparison's run starts with it.
 const addresses = new RegExp(
-  `(?<=\\(|:[ \\t]*<?|^)entry:|entry:[^\\s<>)]+|${bareAddress}`,
+  `(?<=\\]\\(|^[ \\t]*\\[[^\\]\\n]+\\]:[ \\t]*<?|(?<![\\s\\S]))entry:|entry:[^\\s<>)]+|${bareAddress}`,
   "gimu",
 );
 
@@ -72,11 +73,18 @@ function pathEnd(text: string, start: number) {
 /** Markdown source cut at its addresses: every odd part is one whole address. */
 export function sourceParts(text: string) {
   const findEnd = linkDestinationEnd(text);
+  const destinations = new Set(
+    Array.from(
+      text.matchAll(/\[[^\[\]]*\]\(/g),
+      (opening) => opening.index + opening[0].length,
+    ),
+  );
   const parts: string[] = [];
   let offset = 0;
   for (const { 0: address, index } of text.matchAll(addresses)) {
     if (index < offset) continue;
-    const close = text[index - 1] === "(" ? findEnd(index) : -1;
+    // Parentheses around prose don't end an address.
+    const close = destinations.has(index) ? findEnd(index) : -1;
     const spaced = address.toLowerCase() === "entry:";
     const end =
       close >= 0
