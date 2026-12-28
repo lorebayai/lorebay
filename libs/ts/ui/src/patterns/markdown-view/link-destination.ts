@@ -66,3 +66,6 @@ export function wholeLink(text: string) {
 }
 
 export const bareAddress = /https?:\/\/(?:[^\s<>()]|\([^\s<>()]*\))+/.source;
+// A review's address also ends where a link or an image opens.
+export const reviewedAddress =
+  /https?:\/\/(?:(?!!?\[[^\[\]]*\]\()[^\s<>()]|\([^\s<>()]*\))+/.source;

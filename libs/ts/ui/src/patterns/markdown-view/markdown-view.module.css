@@ -170,9 +170,12 @@
   overflow-wrap: anywhere;
 }
 
-.address,
-.destination {
+.address {
   unicode-bidi: isolate-override;
+}
+
+.sourceMark::after {
+  content: "\200e";
 }
 
 .body pre.wrapCode code {

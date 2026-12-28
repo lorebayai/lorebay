@@ -232,7 +232,12 @@ function TableSource({ runs }: { runs: readonly RedlineRun[] }) {
   const source: ReactNode[] = [];
   let cell: ReactNode[] = [];
   const finishCell = () => {
-    if (cell.length) source.push(<bdi key={source.length}>{cell}</bdi>);
+    if (cell.length)
+      source.push(
+        <bdi dir="ltr" key={source.length}>
+          {cell}
+        </bdi>,
+      );
     cell = [];
   };
   for (const run of runs) {

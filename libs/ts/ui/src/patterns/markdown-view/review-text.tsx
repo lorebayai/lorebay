@@ -1,4 +1,3 @@
-import { bareAddress, linkDestinationEnd } from "./link-destination";
 import styles from "./markdown-view.module.css";
 
 const unseen = /[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\p{Z}\u2800]/u
@@ -51,65 +50,24 @@ export function reviewAddress(address: string) {
   );
 }
 
-// Where an address starts; an entry path holds spaces as a link's or a reference's destination,
-// or where a comparison's run starts with it.
-const addresses = new RegExp(
-  `(?<=\\]\\(|^[ \\t]*\\[[^\\]\\n]+\\]:[ \\t]*<?|(?<![\\s\\S]))entry:|entry:[^\\s<>)]+|${bareAddress}`,
-  "gimu",
-);
+/** The marks that part an address in Markdown source. */
+export const sourceMarks = String.raw`/\\.:?#&=%@()[\]<>`;
+const marked = new RegExp(`([${sourceMarks}])`, "u");
 
-// A path with no link around it ends at its first unmatched ")" or with its line.
-function pathEnd(text: string, start: number) {
-  let depth = 0;
-  for (let at = start; at < text.length; at++) {
-    const mark = text[at];
-    if (mark === "\n" || (mark === ")" && !depth)) return at;
-    if (mark === "(") depth++;
-    else if (mark === ")") depth--;
-  }
-  return text.length;
-}
-
-/** Markdown source cut at its addresses: every odd part is one whole address. */
-export function sourceParts(text: string) {
-  const findEnd = linkDestinationEnd(text);
-  const destinations = new Set(
-    Array.from(
-      text.matchAll(/\[[^\[\]]*\]\(/g),
-      (opening) => opening.index + opening[0].length,
-    ),
-  );
-  const parts: string[] = [];
-  let offset = 0;
-  for (const { 0: address, index } of text.matchAll(addresses)) {
-    if (index < offset) continue;
-    // Parentheses around prose don't end an address.
-    const close = destinations.has(index) ? findEnd(index) : -1;
-    const spaced = address.toLowerCase() === "entry:";
-    const end =
-      close >= 0
-        ? close
-        : spaced
-          ? pathEnd(text, index)
-          : index + address.length;
-    parts.push(text.slice(offset, index), text.slice(index, end));
-    offset = end;
-  }
-  parts.push(text.slice(offset));
-  return parts;
-}
-
-/** Markdown source reads in its own direction, except each address, which reads left to right. */
+// A left-to-right mark after each keeps right-to-left pieces in written order. It is drawn,
+// not copied, and follows every mark: a changed run may hold no right-to-left letter.
 export function reviewSource(text: string, escapeWhitespace = false) {
-  return sourceParts(text).map((part, index) =>
-    index % 2 ? (
-      <bdi className={styles.destination} dir="ltr" key={index}>
-        {reviewText(part, true)}
-      </bdi>
-    ) : (
-      reviewText(part, escapeWhitespace)
-    ),
-  );
+  return reviewText(text, escapeWhitespace)
+    .split(marked)
+    .map((part, index) =>
+      index % 2 ? (
+        <span className={styles.sourceMark} key={index}>
+          {part}
+        </span>
+      ) : (
+        part
+      ),
+    );
 }
 
 export const sourceSyntax =
