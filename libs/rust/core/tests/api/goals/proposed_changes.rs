@@ -150,6 +150,58 @@ async fn change_preview_keeps_update_derived_health() {
 }
 
 #[tokio::test]
+async fn change_preview_derives_confirmation_from_draft_checks() {
+    databases(async |f| {
+        f.space().await;
+        let clock = super::health::clock();
+        let state = f.state_with(Gates {
+            clock: Some(clock.clone()),
+            ..Gates::default()
+        });
+        let mut terms = input();
+        terms.checks.push(terms.checks[0].clone());
+        state
+            .run_write(async |w| set_goal(w, &f.person, SPACE, terms).await)
+            .await
+            .unwrap();
+        state
+            .run_write(async |w| {
+                add_finding(w, &f.person, at("G-1"), "C-1", super::findings::pass()).await
+            })
+            .await
+            .unwrap();
+        clock.advance(25 * 3600);
+        super::health::tick(&state).await;
+        assert_eq!(
+            read(&state, &f.person).await.health.health,
+            Some(GoalHealthValue::AtRisk)
+        );
+        let proposed = propose(&state, &f.agent, change(1, json!({"remove":["C-2"]}))).await;
+        let key = request(&proposed);
+        let detail = serde_json::to_value(
+            read_person_request(&state, &f.person, SPACE, &key)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        let preview = &detail["words"]["proposals"][0]["preview"];
+        assert!(preview["health"].is_null(), "{preview}");
+        let ConfirmGoalOutcome::Done(saved) =
+            approve(&state, &f.person, &key, 1, None).await.unwrap()
+        else {
+            panic!("unexpected wait")
+        };
+        assert!(saved.health.health.is_none());
+        assert_eq!(
+            preview["fired"],
+            serde_json::to_value(saved.health.fired).unwrap()
+        );
+        assert!(saved.confirmation.is_some());
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn change_preview_clears_update_health_when_checks_reset() {
     for added in [true, false] {
         databases(async |f| {

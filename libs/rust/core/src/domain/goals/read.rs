@@ -1267,15 +1267,11 @@ async fn draft_health(
     let standings = draft_standings(tx, row, draft).await?;
     let latest = latest_pursuit((tx, state), caller, row.id).await?;
     let spend = draft_spend(draft, goal);
+    let waiting = confirmation::draft_waiting(tx, row, (draft.checks.len(), &standings)).await?;
     let mut derived = super::health::for_goal(
         row,
         &draft.terms,
-        (
-            latest.as_ref().map(|p| &p.row),
-            goal.waiting.iter().any(|w| w.kind == "achievement")
-                && !draft.checks.is_empty()
-                && draft.checks.iter().all(|check| check.wording_version != 0),
-        ),
+        (latest.as_ref().map(|p| &p.row), waiting),
         (&standings, spend),
         (state.read_time(), state.settings().core.tasks.stalled_after),
     );
