@@ -1661,6 +1661,7 @@ export function GoalProposal({
                       {check.target && (
                         <p className={css.muted}>
                           {t("web.requestReview.evidence.goal.target", {
+                            name: `\u2068${check.target.name}\u2069`,
                             direction: check.target.direction,
                             target: figure(format, check.target.target),
                             baseline: figure(format, check.target.baseline),

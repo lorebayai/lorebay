@@ -76,7 +76,7 @@
       "askBefore": "Ask before",
       "approves": "{name} approves",
       "decides": "{name} decides",
-      "target": "Target: {direction, select, at_most {at most} other {at least}} {target}\u00a0{unit} · baseline {baseline}\u00a0{unit}",
+      "target": "Target: {name} · {direction, select, at_most {at most} other {at least}} {target}\u00a0{unit} · baseline {baseline}\u00a0{unit}",
       "checks": "Checks",
       "evidence": "Evidence: <value></value>",
       "evidenceDefault": "Evidence: a link or a note",

@@ -187,6 +187,7 @@ export const goalTerms = z.object({
         evidence_needed: goalText.nullable(),
         target: z
           .object({
+            name: z.string(),
             direction: z.enum(["at_least", "at_most"]),
             target: z.number(),
             baseline: z.number(),

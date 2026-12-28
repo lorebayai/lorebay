@@ -408,7 +408,13 @@ const longTerms: Review<"goal-terms"> = {
         index % 4 === 3 ? null : index % 2 ? inferred(proof) : quoted(proof),
       target:
         index === 7
-          ? { direction: "at_most", target: 2, baseline: 3.4, unit: "s" }
+          ? {
+              name: "Launch page load time",
+              direction: "at_most",
+              target: 2,
+              baseline: 3.4,
+              unit: "s",
+            }
           : null,
       decider: index === 1 ? { name: owner.name, in_place: null } : null,
     })),
