@@ -380,24 +380,28 @@ function EditStep({
   const saving = pending === "save";
 
   function save() {
-    if (!writable) return;
+    if (!writable || pending) return;
     if (unavailable) {
       field.current?.focus();
       return;
     }
     const text = normalizeText(draft);
     const revision =
-      session.outcome?.kind === "unknown" && attempted.current?.text === text
+      attempted.current?.text === text
         ? attempted.current.revision
         : current.revision;
     attempted.current = { revision, text };
     void run(
       "save",
-      () =>
-        source.save({
+      async () => {
+        const result = await source.save({
           revision,
           text,
-        }),
+        });
+        if (result.ok || result.code !== "unavailable")
+          attempted.current = undefined;
+        return result;
+      },
       ({ removed }) => {
         onDone(removed);
       },
