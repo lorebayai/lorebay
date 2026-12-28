@@ -61,9 +61,10 @@ use crate::operation::OperationAccess;
 use crate::repository::pending_attachments;
 use crate::repository::{
     AgentApprovalRepository, GoalPursuitRepository, GoalRepository, KnowledgeProposalRepository,
-    KnowledgeRepository, KnowledgeVersionRepository, PersonRequestAfter, PersonRequestListRequest,
-    PersonRequestRepository, RequestAssignmentRepository, RequestHoldRepository, SpaceRepository,
-    TaskRepository, TaskResultRepository, TaskVerdictRepository, WaitingRequestRepository,
+    KnowledgeRepository, KnowledgeVersionRepository, OpenProposalMeta, PersonRequestAfter,
+    PersonRequestListRequest, PersonRequestRepository, RequestAssignmentRepository,
+    RequestHoldRepository, SpaceRepository, TaskRepository, TaskResultRepository,
+    TaskVerdictRepository, WaitingRequestRepository,
 };
 use crate::{
     ActorChannel, AgentVendorMark, CallTarget, Caller, GoalTextPart, HostTarget, LibrarySettings,
@@ -3263,7 +3264,7 @@ pub(crate) fn proposal_basis_outdated(
             || entry_display_name != base_display_name)
 }
 
-pub(crate) fn open_proposal_outdated(meta: &crate::repository::OpenProposalMeta) -> bool {
+pub(crate) fn open_proposal_outdated(meta: &OpenProposalMeta) -> bool {
     // Effectively reopened proposals from a due Not me keep their pre-approval base until settled.
     meta.status == "pending"
         && meta.request_status == "pending"

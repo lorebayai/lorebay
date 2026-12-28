@@ -14,6 +14,7 @@ use super::request_hold::{
     PickDeadlines, RequestHoldRepository, due_voided_decisions, effective_waits_on,
 };
 use crate::domain::key::ItemRef;
+use crate::domain::open_proposal_outdated;
 use crate::domain::stored::{stored_id, stored_time};
 use crate::entity::{
     space_knowledge as entry, space_knowledge_proposal as proposal, space_person_request as request,
@@ -319,7 +320,7 @@ impl<C: ConnectionTrait> KnowledgeProposalRepository<'_, C> {
             .await?;
         let mut counts = HashMap::new();
         for row in rows {
-            if !crate::domain::open_proposal_outdated(&row) {
+            if !open_proposal_outdated(&row) {
                 *counts.entry(row.knowledge_id).or_insert(0) += 1;
             }
         }
