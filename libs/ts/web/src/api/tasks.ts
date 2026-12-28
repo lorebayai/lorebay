@@ -432,6 +432,7 @@ const taskLink = z.object({
   key: z.string(),
   title: z.string(),
   state: z.enum(taskStates),
+  quiet: z.literal(true).optional(),
   agent_name: z.string().nullable(),
   agent_vendor: vendor.optional(),
   agent_sponsor: sponsor,

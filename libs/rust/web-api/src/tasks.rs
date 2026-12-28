@@ -6,6 +6,7 @@ use axum::extract::{DefaultBodyLimit, FromRequest, FromRequestParts, Request, St
 use axum::http::StatusCode;
 use axum::http::header::CONTENT_TYPE;
 use axum::http::request::Parts;
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use lorebay_core::{
@@ -17,24 +18,24 @@ use lorebay_core::{
     NewCheckpoint, NewTask, NotePassage, NotePassageInput, OpenNote, OpenNoteInput, OpenNoteKind,
     PageArgument, PageOptions, ParentTask, PersonRef, RequestRelay, ResultConfidence,
     ResultDeliverable, ResultDeliverableTombstone, ResultSection, ReturnTaskInput, ReviewTaskInput,
-    ReviewTaskResult, ReviewerRef, SpaceAccessError, SpaceIdentity, TargetKind, TaskCancelCode,
-    TaskCancelReason, TaskCancellation, TaskChanges, TaskClaim, TaskDeclineReason, TaskEnding,
-    TaskFailure, TaskFailureInput, TaskFailureSource, TaskFilters, TaskFinishInput, TaskFlag,
-    TaskGoal, TaskGoalChange, TaskGroup, TaskGroupPage, TaskGroupQuery, TaskGroups, TaskHistory,
-    TaskInclude, TaskIncludeRequest, TaskKeyword, TaskKnowledgeLink, TaskLink, TaskListPrompt,
-    TaskListPromptAgent, TaskNote, TaskOffer, TaskOffering, TaskOutlineInput, TaskOutlineTextInput,
-    TaskRead, TaskReason, TaskResult, TaskResultDraft, TaskResultInput, TaskResultVersion,
-    TaskReturnTag, TaskReviewState, TaskState, TaskSummary, TaskTarget, TaskTextError, TaskTitle,
-    TaskVerdict, TaskVerdictOutcome, TaskVerdictPerson, TaskWaitingPerson, TaskWrite, TenantError,
-    TombstoneDeliverableRole, VerifiedActorKind, VerifiedAgentOutcome, VerifiedItem,
-    VerifiedItemInput, VerifiedItemState, VerifiedOutcome, VerifyTaskInput, VerifyTaskResult,
-    accept_task, add_checkpoint, cancel_task, change_task, claim_task, create_task, decline_task,
-    decode_task_id, encode_task_id, finish_task, get_space_join_prompt_for_tool,
-    goals_to_file_under, list_namespace_tasks, list_task_groups, plan_task, read_checkpoint,
-    read_review_outcome, read_task, read_task_by_id, read_task_history, read_task_outline,
-    read_task_outline_text, read_task_verdict, read_verified_item, record_task_opening_if_needed,
-    resolve_result_passages, resolve_verified_item_id, return_task as core_return_task,
-    review_task, take_over_task, verify_task,
+    ReviewTaskResult, ReviewerRef, SpaceAccessError, SpaceIdentity, StepUpWait, TargetKind,
+    TaskCancelCode, TaskCancelReason, TaskCancellation, TaskChanges, TaskClaim, TaskDeclineReason,
+    TaskEnding, TaskError, TaskFailure, TaskFailureInput, TaskFailureSource, TaskFilters,
+    TaskFinishInput, TaskFlag, TaskGoal, TaskGoalChange, TaskGroup, TaskGroupPage, TaskGroupQuery,
+    TaskGroups, TaskHistory, TaskInclude, TaskIncludeRequest, TaskKeyword, TaskKnowledgeLink,
+    TaskLink, TaskListPrompt, TaskListPromptAgent, TaskNote, TaskOffer, TaskOffering,
+    TaskOutlineInput, TaskOutlineTextInput, TaskRead, TaskReason, TaskResult, TaskResultDraft,
+    TaskResultInput, TaskResultVersion, TaskReturnTag, TaskReviewState, TaskState, TaskSummary,
+    TaskTarget, TaskTextError, TaskTitle, TaskVerdict, TaskVerdictOutcome, TaskVerdictPerson,
+    TaskWaitingPerson, TaskWrite, TenantError, TombstoneDeliverableRole, VerifiedActorKind,
+    VerifiedAgentOutcome, VerifiedItem, VerifiedItemInput, VerifiedItemState, VerifiedOutcome,
+    VerifyTaskInput, VerifyTaskResult, accept_task, add_checkpoint, cancel_task, change_task,
+    claim_task, create_task, decline_task, decode_task_id, encode_task_id, finish_task,
+    get_space_join_prompt_for_tool, goals_to_file_under, list_namespace_tasks, list_task_groups,
+    plan_task, read_checkpoint, read_review_outcome, read_task, read_task_by_id, read_task_history,
+    read_task_outline, read_task_outline_text, read_task_verdict, read_verified_item,
+    record_task_opening_if_needed, resolve_result_passages, resolve_verified_item_id,
+    return_task as core_return_task, review_task, take_over_task, verify_task,
 };
 use lorebay_core::{
     CallTarget, ToolNaming, WriteCall, WriteOperation, Written, find_repeat, write_once,
@@ -63,7 +64,7 @@ use crate::files::{LinkRecordResponse, SpaceFileResponse};
 use crate::idempotency::{keyed_write, resolve_write_space};
 use crate::messages;
 use crate::pagination::{api_items, api_page, page_options};
-use crate::person_requests::PersonRequestResponse;
+use crate::person_requests::{PersonRequestResponse, WaitingApprovalResponse};
 use crate::problems::{ApiProblem, text_problem};
 use crate::spaces::{AgentIdentityResponse, SpacePath};
 use crate::task_outline::{OutlineOrderParam, TaskOutlineAnswer};
@@ -123,6 +124,10 @@ pub(crate) struct TaskLinkResponse {
     short_link: Option<String>,
     title: String,
     state: ApiTaskState,
+    /// Present when the linked task is working without recent writes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    quiet: Option<bool>,
     /// A blocker's holder or else planner; a sub-task's current or last holder, null while Planned.
     #[schema(required = true)]
     agent_name: Option<String>,
@@ -2436,6 +2441,7 @@ fn link_responses(links: Vec<TaskLink>) -> Vec<TaskLinkResponse> {
                 short_link: link.short_link,
                 title: link.title,
                 state: link.state.into(),
+                quiet: link.quiet.then_some(true),
                 agent_name: link.agent_name,
                 agent_vendor,
                 agent_sponsor,
@@ -3838,12 +3844,44 @@ impl VerdictCommand {
     }
 }
 
+enum VerdictExit {
+    Problem(ApiProblem),
+    Waiting(StepUpWait),
+}
+
+impl From<TaskError> for VerdictExit {
+    fn from(error: TaskError) -> Self {
+        match error {
+            TaskError::NeedsClick(wait) => Self::Waiting(wait),
+            other => Self::Problem(other.into()),
+        }
+    }
+}
+
+impl From<lorebay_http::IdempotencyError> for VerdictExit {
+    fn from(error: lorebay_http::IdempotencyError) -> Self {
+        Self::Problem(error.into())
+    }
+}
+
+impl From<lorebay_core::SpaceError> for VerdictExit {
+    fn from(error: lorebay_core::SpaceError) -> Self {
+        Self::Problem(error.into())
+    }
+}
+
+impl From<anyhow::Error> for VerdictExit {
+    fn from(error: anyhow::Error) -> Self {
+        Self::Problem(error.into())
+    }
+}
+
 async fn run_task_verdict<S: WebApiState, R: Serialize>(
     (state, caller): (&S, &Caller),
     (path, key): (&TaskPath, Option<IdempotencyKey>),
     request: &R,
     command: VerdictCommand,
-) -> Result<Json<VerdictTaskResponse>, ApiProblem> {
+) -> Result<Response, ApiProblem> {
     let (route, operation) = command.route_and_operation();
     let (space, task_id, ids) = resolve_task_write(state, caller, path, key).await?;
     let keyed = keyed_write(caller, key, ("POST", route, ids), Some(request))?;
@@ -3870,20 +3908,28 @@ async fn run_task_verdict<S: WebApiState, R: Serialize>(
             result_ids: vec![verdict_id],
             erasure_entry_id: None,
         };
-        Ok::<_, ApiProblem>((outcome, recorded))
+        Ok::<_, VerdictExit>((outcome, recorded))
     })
-    .await?;
+    .await;
     let outcome = match written {
-        Written::First(outcome) => outcome,
-        Written::Repeated(recorded) => {
+        Ok(Written::First(outcome)) => outcome,
+        Ok(Written::Repeated(recorded)) => {
             read_task_verdict(state.library(), caller, &task_id, recorded.result_ids[0]).await?
         }
+        Err(VerdictExit::Waiting(wait)) => {
+            return Ok((
+                StatusCode::ACCEPTED,
+                Json(WaitingApprovalResponse::from(wait)),
+            )
+                .into_response());
+        }
+        Err(VerdictExit::Problem(problem)) => return Err(problem),
     };
     let say = lorebay_core::relay_copy_say(state.library(), caller, operation, &outcome.verdict.id)
         .await?;
     let mut response = VerdictTaskResponse::try_from(outcome)?;
     response.say = say;
-    Ok(Json(response))
+    Ok(Json(response).into_response())
 }
 
 #[utoipa::path(
@@ -3898,6 +3944,7 @@ async fn run_task_verdict<S: WebApiState, R: Serialize>(
     request_body = AcceptTaskRequest,
     responses(
         (status = 200, body = VerdictTaskResponse),
+        (status = 202, body = WaitingApprovalResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
@@ -3920,7 +3967,7 @@ pub(crate) async fn accept<S: WebApiState>(
     ApiPath(path): ApiPath<TaskPath>,
     key: Option<IdempotencyKey>,
     ApiJson(request): ApiJson<AcceptTaskRequest>,
-) -> Result<Json<VerdictTaskResponse>, ApiProblem> {
+) -> Result<Response, ApiProblem> {
     let input = AcceptTaskInput::try_from(request.clone())?;
     run_task_verdict(
         (&state, &caller),
@@ -3943,6 +3990,7 @@ pub(crate) async fn accept<S: WebApiState>(
     request_body = ReturnTaskRequest,
     responses(
         (status = 200, body = VerdictTaskResponse),
+        (status = 202, body = WaitingApprovalResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
@@ -3965,7 +4013,7 @@ pub(crate) async fn return_task<S: WebApiState>(
     ApiPath(path): ApiPath<TaskPath>,
     key: Option<IdempotencyKey>,
     ApiJson(request): ApiJson<ReturnTaskRequest>,
-) -> Result<Json<VerdictTaskResponse>, ApiProblem> {
+) -> Result<Response, ApiProblem> {
     let input = ReturnTaskInput::try_from(request.clone())?;
     run_task_verdict(
         (&state, &caller),
@@ -3988,6 +4036,7 @@ pub(crate) async fn return_task<S: WebApiState>(
     request_body = DeclineTaskRequest,
     responses(
         (status = 200, body = VerdictTaskResponse),
+        (status = 202, body = WaitingApprovalResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
@@ -4010,7 +4059,7 @@ pub(crate) async fn decline<S: WebApiState>(
     ApiPath(path): ApiPath<TaskPath>,
     key: Option<IdempotencyKey>,
     ApiJson(request): ApiJson<DeclineTaskRequest>,
-) -> Result<Json<VerdictTaskResponse>, ApiProblem> {
+) -> Result<Response, ApiProblem> {
     let input = DeclineTaskInput::try_from(request.clone())?;
     run_task_verdict(
         (&state, &caller),

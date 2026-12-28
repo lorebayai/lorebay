@@ -84,8 +84,9 @@ Stories in Storybook
 
 Elena Ortiz reviews Quill's proposed changes to Crew plan limits.
 The header says where the changes go, who proposed them and when. Each
-change shows what deciding it needs: why, what approving does besides
-changing the text, and the text. A new entry reads as plain text, a change
+change shows what deciding it needs in one band (what it does and where, the
+text, summary and other changes), then why, the pending Rule rows ("Who reads
+it" and "Rules limit" with a meter) and Details. A new entry reads as plain text, a change
 folds its unchanged parts and a Rule change is shown whole. Details, closed
 at first, holds the key and path, the version the change was written for,
 similar entries, the full placement and the preview as approved. Where the
