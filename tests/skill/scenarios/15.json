@@ -63,7 +63,8 @@
     {
       "folder_setup": {
         "folder": "{wt-b/sub}",
-        "space": "{sub_space}"
+        "space": "{sub_space}",
+        "space_id": "{sub_space_id}"
       },
       "workdir": "{wt-b/sub}",
       "new_session": true,
