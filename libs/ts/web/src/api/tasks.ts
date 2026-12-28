@@ -393,6 +393,7 @@ export const taskResultVersion = z.object({
   version: z.number().int(),
   result: taskResult,
   person: z.string(),
+  person_id: z.string().optional(),
   agent_id: z.string(),
   agent_name: z.string(),
   agent_vendor: vendor.optional(),

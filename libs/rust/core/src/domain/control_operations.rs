@@ -446,6 +446,7 @@ impl Default for ControlOperations {
     fn default() -> Self {
         Self(vec![
             Arc::new(ChangeSpace),
+            Arc::new(super::control_knowledge::EraseKnowledge),
             Arc::new(RotateJoinCode),
             Arc::new(MemberChange::Add),
             Arc::new(MemberChange::Change),

@@ -40,7 +40,10 @@ import { fileAttribution } from "../../views/spaces/files/file-attribution";
 import { workState } from "../../views/spaces/files/file-view/work-state";
 import { FilesListView } from "../../views/spaces/files/files-page/files-list-view";
 import { FilesPageView } from "../../views/spaces/files/files-page/files-page-view";
-import { fileNameKind } from "../../views/spaces/tasks/task-page/files-model";
+import {
+  fileNameKind,
+  previewsAsImage,
+} from "../../views/spaces/tasks/task-page/files-model";
 import { widgetName, widgets } from "../../widgets";
 import {
   countFileItems,
@@ -359,8 +362,7 @@ export function FilesClient({
     };
     const kindLabel = fileKindLabel(t, chosen.kind);
     const facts = chosen.size !== undefined ? format.size(chosen.size) : "";
-    const isImage =
-      chosen.kind === "image" || fileNameKind(chosen.title) === "image";
+    const isImage = previewsAsImage(chosen.title);
     return [
       {
         id: chosen.id,
@@ -607,8 +609,7 @@ export function FilesClient({
                 cover: {
                   kind: coverKind,
                   image:
-                    !file.link &&
-                    (file.kind === "image" || coverKind === "image")
+                    !file.link && previewsAsImage(file.title)
                       ? spaceFileDownloadHref(
                           webBase,
                           scene,
@@ -714,7 +715,7 @@ export function FilesClient({
           cover: {
             kind: coverKind,
             image:
-              !file.link && (file.kind === "image" || coverKind === "image")
+              !file.link && previewsAsImage(file.title)
                 ? spaceFileDownloadHref(webBase, scene, file.id, file.version)
                 : undefined,
           },

@@ -30,7 +30,7 @@ import {
 import { endSessionOnRefusal, requireViewer } from "../../server/session";
 import type { WebMessageKey } from "../../../messages";
 import type { ActionResult } from "../../shell/action-result";
-import { taskTitleKey } from "../pages/agents-data";
+import { harnessFor, taskTitleKey } from "../pages/agents-data";
 import { answerAction } from "./answer-action";
 
 export type DisconnectTaskDetail = {
@@ -362,10 +362,7 @@ async function resolveSignInAgentDetails(
       (s) =>
         s.id !== signInId && s.state !== "disconnected" && s.ending == null,
     );
-    const software = listed.sign_ins[0]?.tool.software_id?.trim();
-    const harness =
-      software || listed.vendor.code?.trim() || listed.vendor.name;
-    agentDetails[agent.id] = { keepsWorking, harness };
+    agentDetails[agent.id] = { keepsWorking, harness: harnessFor(listed) };
   }
   return Object.keys(agentDetails).length
     ? { ...response, agentDetails }

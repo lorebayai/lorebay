@@ -38,6 +38,19 @@ async function readPartProblem(
   }
 }
 
+// A renamed file's row stays until dismissed, because the file list doesn't say it was renamed.
+export function listedUpload(
+  row: TaskUploadRowData,
+  fileIds: ReadonlySet<string>,
+): boolean {
+  return (
+    row.phase === "sent" &&
+    row.assignedName === row.name &&
+    row.fileId !== undefined &&
+    fileIds.has(row.fileId)
+  );
+}
+
 export function useTaskUploads({
   webBase,
   namespaceId,
@@ -352,7 +365,7 @@ export function useTaskUploads({
 
   const retire = useCallback((ids: ReadonlySet<string>) => {
     const next = rowsRef.current.filter((row) => {
-      if (row.phase === "sent" && row.fileId && ids.has(row.fileId)) {
+      if (listedUpload(row, ids)) {
         metaRef.current.delete(row.key);
         return false;
       }

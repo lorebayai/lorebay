@@ -24,10 +24,10 @@ use lorebay_core::{
     HeldJoin, HostRequestKind, KindDecision, KindDecisionAsk, KindOperation, KnowledgeTarget,
     NewKnowledgeEntry, NewSpace, PageOptions, PersonDetails, PersonRequestContent,
     PersonRequestSource, RequestApproval, RequestForm, RequestKinds, RouteAsk, SpaceAccessError,
-    SpaceChanges, SpaceJoinPrompt, SpaceRole, SpaceVisibility, TenantKind,
-    VersionedKnowledgeTarget, WaitingRequestFilters, Write, WriteOperation, WriteScope, add_person,
-    approve_request_in_namespace, change_space, create_knowledge_entry, create_space_as_owner,
-    get_space_join_prompt, join_space_in, list_waiting_requests, read_space,
+    SpaceChanges, SpaceHoldInput, SpaceHoldScope, SpaceJoinPrompt, SpaceRole, SpaceVisibility,
+    TenantKind, VersionedKnowledgeTarget, WaitingRequestFilters, Write, WriteOperation, WriteScope,
+    add_person, approve_request_in_namespace, change_space, create_knowledge_entry,
+    create_space_as_owner, get_space_join_prompt, join_space_in, list_waiting_requests, read_space,
     rotate_space_join_code, rule_knowledge, submit_person_request,
 };
 use lorebay_jobs::{JobRunner, jobs};
@@ -44,11 +44,11 @@ use uuid::Uuid;
 use super::helpers::{
     AuthHarness, OAUTH_REDIRECT, TestDatabase, agent_sign_in, aligned_now,
     assert_agent_ended_detail, auth_json, auth_request, auth_request_with_headers,
-    change_space_member_role, cli_sign_in, create_browser_session, join_agent_setup, messages,
-    past_org_id, register_and_authorize, register_and_authorize_with, resolve_agent, response_json,
-    token, token_sid, until, wait_for_events, with_database,
+    authorize_registered_client, change_space_member_role, cli_sign_in, create_browser_session,
+    join_agent_setup, messages, past_org_id, register_and_authorize, register_and_authorize_with,
+    resolve_agent, response_json, token, token_sid, until, wait_for_events, with_database,
 };
-use super::tokens::{exchange_code_response, run_cleanup, token_caller};
+use super::tokens::{exchange_code_response, register_named_client, run_cleanup, token_caller};
 
 #[tokio::test]
 async fn first_join_requires_name_and_reuses_identity_across_case() -> Result<()> {
@@ -126,6 +126,51 @@ async fn second_sign_in_requires_sponsor_consent_for_existing_identity() -> Resu
         let browser = create_browser_session(&auth, "alice").await?;
         confirm(&auth, token(&browser)?, &pending, "connect").await?;
         assert_eq!(start(&auth, bearer, "").await?["agent"]["id"], alpha);
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn second_sign_in_consent_reports_both_supplied_tool_names() -> Result<()> {
+    with_database(async |db| {
+        let (_, auth, _) = agent_org(db, &["alice"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let browser = create_browser_session(&auth, "alice").await?;
+        let bearer = token(&browser)?;
+        let prompt = team_prompt(&auth, &alice).await?;
+        let earlier = "Lorebay Studio (editing)";
+        let incoming = "Lorebay Studio (reviewing)";
+        let mut sign_ins = Vec::new();
+        for name in [earlier, incoming] {
+            let client = register_named_client(&auth, name).await?;
+            let code = authorize_registered_client(
+                &auth,
+                bearer,
+                &client,
+                &json!("Unverified tool"),
+                OAUTH_REDIRECT,
+            )
+            .await?;
+            sign_ins.push(
+                response_json(
+                    exchange_code_response(&auth, &client, &code).await?,
+                    StatusCode::OK,
+                )
+                .await?,
+            );
+        }
+        let [first, second] = sign_ins.as_slice() else {
+            anyhow::bail!("expected two sign-ins");
+        };
+        join_agent_id(&auth, &prompt, first, "Alpha").await?;
+        let target = (prompt.space.id.as_str(), prompt.join_code.as_str());
+        let pending = join(&auth, token(second)?, target, "Alpha", StatusCode::ACCEPTED).await?;
+        let (_, _, details) = read_hand_off(&auth, bearer, &pending).await?;
+        for (field, name) in [("sign_in", earlier), ("tool", incoming)] {
+            assert_eq!(details[field]["name"], "Unverified tool");
+            assert_eq!(details[field]["reported_name"], name);
+        }
         Ok(())
     })
     .await
@@ -3919,6 +3964,102 @@ async fn setup_multi_space_selection(
         declined_id: declined.id,
         removed_id: removed.id,
     })
+}
+
+#[tokio::test]
+async fn session_start_after_space_restore_tells_why_agent_was_disconnected() -> Result<()> {
+    with_database(async |db| {
+        let harness = AuthHarness::new(db).await?;
+        let org = past_org_id(1);
+        harness.create_org(org, "org-a").await?;
+        let (auth, _) = harness.apply_org(org, "org-a", &["alice"]).await?;
+        let person = cli_sign_in(&auth, "alice").await?;
+        let owner = token_caller(&auth, token(&person)?, "org-a").await?;
+        create_space_as_owner(&auth.library, &owner, NewSpace::new("Team".into(), None)?).await?;
+        let (agent, tool) = join_then_restore_team(&auth, &owner, token(&person)?).await?;
+
+        let caller = token_caller(&auth, token(&tool)?, "org-a").await?;
+        let start =
+            lorebay_auth::get_session_start(&auth, &caller, Some(&agent), None, None).await?;
+
+        assert!(start["notice"].is_string(), "{start}");
+        let next_step = start["next_step"].as_str().unwrap_or("create_space");
+        assert!(!next_step.contains("create_space"), "{start}");
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn session_start_after_space_restore_gives_no_notice_when_sponsor_was_removed() -> Result<()>
+{
+    with_database(async |db| {
+        let harness = AuthHarness::new(db).await?;
+        let org = past_org_id(1);
+        harness.create_org(org, "org-a").await?;
+        let (auth, _) = harness.apply_org(org, "org-a", &["alice", "bob"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let bob = cli_sign_in(&auth, "bob").await?;
+        let owner = token_caller(&auth, token(&alice)?, "org-a").await?;
+        let team = NewSpace::new("Team".into(), None)?.with_visibility(SpaceVisibility::Private);
+        create_space_as_owner(&auth.library, &owner, team).await?;
+        let role = SpaceRole::Contributor;
+        lorebay_core::add_space_member(&auth.library, &owner, "team", "bob", role).await?;
+        let (agent, tool) = join_then_restore_team(&auth, &owner, token(&bob)?).await?;
+        let confirmed = RemovalConfirmation::Confirmed;
+        lorebay_core::remove_space_member(&auth.library, &owner, "team", "bob", confirmed).await?;
+
+        let caller = token_caller(&auth, token(&tool)?, "org-a").await?;
+        let start =
+            lorebay_auth::get_session_start(&auth, &caller, Some(&agent), None, None).await?;
+
+        assert_eq!(start["notice"], Value::Null, "{start}");
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn session_start_after_space_restore_gives_no_notice_when_space_is_held() -> Result<()> {
+    with_database(async |db| {
+        let harness = AuthHarness::new(db).await?;
+        let org = past_org_id(1);
+        harness.create_org(org, "org-a").await?;
+        let (auth, _) = harness.apply_org(org, "org-a", &["alice"]).await?;
+        let person = cli_sign_in(&auth, "alice").await?;
+        let owner = token_caller(&auth, token(&person)?, "org-a").await?;
+        let team = NewSpace::new("Team".into(), None)?;
+        let team = create_space_as_owner(&auth.library, &owner, team).await?;
+        let (agent, tool) = join_then_restore_team(&auth, &owner, token(&person)?).await?;
+        let hold = SpaceHoldInput::builder()
+            .reason("review_required")
+            .sentence(message!(messages, "review-required"))
+            .build();
+        let scope = SpaceHoldScope::Space(team.id.parse()?);
+        lorebay_core::change_space_hold(&auth.library, &owner.tenant_id, scope, Some(hold)).await?;
+
+        let caller = token_caller(&auth, token(&tool)?, "org-a").await?;
+        let start =
+            lorebay_auth::get_session_start(&auth, &caller, Some(&agent), None, None).await?;
+
+        assert_eq!(start["notice"], Value::Null, "{start}");
+        Ok(())
+    })
+    .await
+}
+
+/// Joins the sponsor's agent to Team, then archives and restores the space.
+async fn join_then_restore_team(
+    auth: &AuthState,
+    owner: &Caller,
+    sponsor: &str,
+) -> Result<(String, Value)> {
+    let prompt = get_space_join_prompt(&auth.library, owner, "team").await?;
+    let tool = connection(auth, sponsor, "Team tool").await?;
+    let agent = join_agent_id(auth, &prompt, &tool, "Alpha").await?;
+    lorebay_core::archive_space(&auth.library, owner, "team", true).await?;
+    lorebay_core::restore_space(&auth.library, owner, "team").await?;
+    Ok((agent, tool))
 }
 
 #[tokio::test]

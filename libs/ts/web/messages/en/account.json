@@ -673,6 +673,8 @@
       "errorUnreadable": "Couldn’t open {name}. Try another photo."
     },
     "delete": {
+      "stepUpTitle": "Delete your account",
+      "stepUpLead": "Review what goes and what stays. Deletion happens now and cannot be undone.",
       "title": "Delete your account for good?",
       "description": "This happens now and cannot be undone.",
       "goesHeading": "Goes from your account",

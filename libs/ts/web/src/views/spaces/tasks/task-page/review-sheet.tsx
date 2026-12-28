@@ -648,8 +648,11 @@ function ResultSummary({
 }) {
   const t = useTranslations();
   const format = useFormats();
+  const delivered = parts.deliverables.filter(
+    (item) => item.role !== "supporting",
+  );
   const folded = [
-    [t("web.tasks.taskPage.sectionDeliverables"), parts.deliverables.length],
+    [t("web.tasks.taskPage.sectionDeliverables"), delivered.length],
     [t("web.tasks.taskPage.sectionDecisions"), parts.decisions.length],
     [t("web.tasks.taskPage.reviewerNotesLabel"), notes],
   ] as const;

@@ -324,4 +324,5 @@ async fn delete_relayed_tasks(fixture: &Fixture) {
     assert_eq!(req_err.code(), "person_request.not_found");
 }
 
+mod delivery;
 mod task_not_me;

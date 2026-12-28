@@ -6,6 +6,7 @@ use crate::device;
 use crate::error::{Failure, Result};
 use crate::output::Outcome;
 
+mod account;
 mod agent_files;
 mod agents;
 mod audit;
@@ -16,6 +17,7 @@ mod exports;
 mod feed;
 mod goals;
 mod knowledge;
+mod knowledge_erase;
 mod knowledge_proposals;
 mod knowledge_rules;
 mod logout;
@@ -59,6 +61,7 @@ pub(crate) async fn run(
         OutputMode::Human
     };
     match command {
+        Command::Account { command } => account::run(command, &store).await,
         Command::Audit { command } => audit::run(command, &store, json).await,
         Command::Comment { command } => comments::run(command, &store, mode).await,
         Command::AgentFile { command } => agent_files::run(command, &store, mode).await,

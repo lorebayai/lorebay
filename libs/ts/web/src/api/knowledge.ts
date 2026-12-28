@@ -369,7 +369,9 @@ const spaceRequest = z.object({
   proposals: z.array(knowledgeProposal),
   decisions: opList,
   created_at: time,
-  words: z.looseObject({ note: z.string().optional() }).nullish(),
+  words: z
+    .looseObject({ note: z.string().optional(), erased_at: time.optional() })
+    .nullish(),
 });
 const spaceRequestDetail = spaceRequest.extend({
   from_task_key: nullableStr.optional(),

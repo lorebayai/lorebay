@@ -1751,7 +1751,7 @@ async fn finish_applied_side_effects(
             write,
             caller,
             WriteOperation::ApprovePersonRequest,
-            entry,
+            (entry, super::knowledge_rebase::ProposalEnd::Stale),
             Some((model.id, parent.id)),
         )
         .await?;

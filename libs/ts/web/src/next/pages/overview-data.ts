@@ -1,4 +1,5 @@
 import { agentName, feedAgentName } from "../../agent-name";
+import type { AgentSpendDay, AgentSpendRecord } from "@lorebay/ui/agent-spend";
 import type { AtWorkNowRecord } from "@lorebay/ui/at-work-now";
 import type { LatestResult } from "@lorebay/ui/latest-results";
 import type { Translate } from "@lorebay/ui/messages";
@@ -15,7 +16,7 @@ import {
   listFeed,
 } from "../../api/catch-up";
 import { listNamespaceResults } from "../../api/files";
-import { getReturnedFailed } from "../../api/figures";
+import { getAgentSpend, getReturnedFailed } from "../../api/figures";
 import { listSpaceGoals } from "../../api/objects";
 import { listSpacePins } from "../../api/pins";
 import { listSpaceRequestRows } from "../../api/requests";
@@ -33,6 +34,7 @@ import { basedRouteHref } from "../../shell/route-navigation";
 import {
   fileKindName,
   fileNameKind,
+  previewsAsImage,
 } from "../../views/spaces/tasks/task-page/files-model";
 import { changeIds, type OverviewSource } from "../../widgets";
 import {
@@ -331,7 +333,7 @@ async function readResults(context: OverviewContext) {
             ? ""
             : formats(context.locale).size(file.size),
         preview:
-          file.kind === "image"
+          file.kind === "image" && previewsAsImage(file.name)
             ? {
                 kind: "image",
                 src: spaceFileDownloadHref(
@@ -570,6 +572,7 @@ const sources = {
   results: readResults,
   returned: readReturned,
   seen: readSeen,
+  spend: readSpend,
   tasks: readTasks,
   waiting: readWaiting,
 } satisfies Record<
@@ -577,60 +580,179 @@ const sources = {
   (context: OverviewContext) => Promise<unknown>
 >;
 
-async function readReturned({ namespaceId, space, t }: OverviewContext) {
-  const read = (cursor?: string) =>
-    call(getReturnedFailed, {
-      namespace: namespaceId,
-      space_id: space.id,
-      cursor,
-    });
-  const rows =
-    (await readReturnedPages(read)) ?? (await readReturnedPages(read));
-  if (rows === null)
-    throw new Error("Returned and failed changed during both reads");
-  return rows.map<ReturnedAndFailedRecord>(({ refs, points, reasons }) => {
-    const kinds = (point: (typeof points)[number]) => ({
-      checksFailed: point.checks_failed,
-      resultsReturned: point.results_returned,
-      resultsDeclined: point.results_declined,
-      tasksFailed: point.tasks_failed,
-    });
-    const previous = kinds(points[0]);
-    const current = kinds(points[1]);
-    const total = (period: typeof current) =>
-      Object.values(period).reduce((sum, count) => sum + count, 0);
-    return {
-      id: refs[0]?.id ?? "unfiled",
-      goal: refs[0]?.name,
-      spaceId: space.id,
-      previous: total(previous),
-      current: total(current),
-      previousKinds: previous,
-      currentKinds: current,
-      reasons: reasons.map(({ code, count }) =>
-        t("web.pageServer.overview.returnedReason", { code, count }),
-      ),
-    };
-  });
+async function readConsistentPages<
+  Page extends { items: unknown[]; next_cursor: string | null },
+>(
+  read: (cursor?: string) => Promise<Page>,
+  same: (a: Page, b: Page) => boolean,
+) {
+  const attempt = async () => {
+    const first = await read();
+    const items = [...first.items] as Page["items"];
+    let cursor = first.next_cursor;
+    while (cursor !== null) {
+      const next = await read(cursor);
+      if (!same(first, next)) return null;
+      items.push(...next.items);
+      cursor = next.next_cursor;
+    }
+    return { first, items };
+  };
+  return (await attempt()) ?? (await attempt());
 }
 
-async function readReturnedPages<T>(
-  read: (cursor?: string) => Promise<{
-    items: T[];
-    next_cursor: string | null;
-    version: string;
-  }>,
-) {
-  const first = await read();
-  const items = [...first.items];
-  let cursor = first.next_cursor;
-  while (cursor !== null) {
-    const next = await read(cursor);
-    if (next.version !== first.version) return null;
-    items.push(...next.items);
-    cursor = next.next_cursor;
-  }
-  return items;
+async function readReturned({ namespaceId, space, t }: OverviewContext) {
+  const result = await readConsistentPages(
+    (cursor) =>
+      call(getReturnedFailed, {
+        namespace: namespaceId,
+        space_id: space.id,
+        cursor,
+      }),
+    (a, b) => a.version === b.version,
+  );
+  if (result === null)
+    throw new Error("Returned and failed changed during both reads");
+  return result.items.map<ReturnedAndFailedRecord>(
+    ({ refs, points, reasons }) => {
+      const kinds = (point: (typeof points)[number]) => ({
+        checksFailed: point.checks_failed,
+        resultsReturned: point.results_returned,
+        resultsDeclined: point.results_declined,
+        tasksFailed: point.tasks_failed,
+      });
+      const previous = kinds(points[0]);
+      const current = kinds(points[1]);
+      const total = (period: typeof current) =>
+        Object.values(period).reduce((sum, count) => sum + count, 0);
+      return {
+        id: refs[0]?.id ?? "unfiled",
+        goal: refs[0]?.name,
+        spaceId: space.id,
+        previous: total(previous),
+        current: total(current),
+        previousKinds: previous,
+        currentKinds: current,
+        reasons: reasons.map(({ code, count }) =>
+          t("web.pageServer.overview.returnedReason", { code, count }),
+        ),
+      };
+    },
+  );
+}
+
+const knownBases = new Set(["metered", "estimated", "subscription_share"]);
+
+type OverviewSpendRecord = AgentSpendRecord & { sponsorId: string };
+
+async function readSpend(ctx: OverviewContext): Promise<{
+  days: AgentSpendDay[];
+  records: OverviewSpendRecord[];
+}> {
+  const result = await readConsistentPages(
+    (cursor) =>
+      call(getAgentSpend, {
+        namespace: ctx.namespaceId,
+        space_id: ctx.space.id,
+        cursor,
+      }),
+    (a, b) =>
+      a.window.start === b.window.start &&
+      a.window.time_zone === b.window.time_zone,
+  );
+  if (result === null)
+    throw new Error("Agent spend window changed during both reads");
+  const sample = result.items.find((item) => item.points.length > 0);
+  if (!sample) return { days: [], records: [] };
+  const format = formats(ctx.locale, result.first.window.time_zone);
+  const days = sample.points.map(({ start }) => ({
+    id: format.isoDay(start),
+    label: format.monthDay(start),
+  }));
+  const lastDay = days.at(-1)?.id ?? "";
+  const dayMs = (id: string) => Date.parse(`${id}T00:00:00Z`);
+  const label = (iso: string) => {
+    const old = (dayMs(lastDay) - dayMs(format.isoDay(iso))) / 86_400_000 >= 7;
+    return format.dateTime(iso, {
+      ...(old
+        ? { month: "short" as const, day: "numeric" as const }
+        : { weekday: "short" as const }),
+      hour: "numeric",
+      minute: "2-digit",
+    });
+  };
+  const records = result.items.map((item): OverviewSpendRecord => {
+    const [ref] = item.refs;
+    const key = item.unit.toLowerCase();
+    const unit = key === "usd" ? undefined : item.unit;
+    const minutes = agePast(item.latest.as_of, ctx.nowMs);
+    const age = format.age(minutes);
+    const base = {
+      id: `${ref.id}:${key}`,
+      agentId: ref.id,
+      unit,
+      asOf: item.latest.as_of,
+      spaceId: ctx.space.id,
+      sponsorId: item.sponsor.id,
+      agent: {
+        ...spaceActor(ref.name),
+        name: agentName(ctx.t, ref.name, item.sponsor, ctx.readerPersonId),
+      },
+      dailyAmounts: Object.fromEntries(
+        item.points.slice(0, -1).map((p) => [format.isoDay(p.start), p.amount]),
+      ),
+      incompleteDayIds: item.points
+        .filter((p) => p.incomplete)
+        .map((p) => format.isoDay(p.start)),
+      knownIntervals: item.intervals.map((interval, i) => {
+        const fromDayId = format.isoDay(interval.from);
+        const toMs = Date.parse(interval.to);
+        const endId = Number.isFinite(toMs)
+          ? format.isoDay(toMs - 1)
+          : format.isoDay(interval.to);
+        return {
+          id: `${interval.from}-${interval.to}-${String(i)}`,
+          amount: interval.amount,
+          from: { dayId: fromDayId, label: label(interval.from) },
+          to: {
+            dayId: endId < fromDayId ? fromDayId : endId,
+            label: label(interval.to),
+          },
+        };
+      }),
+    };
+    if (item.reporting) {
+      const only =
+        item.total.bases.length === 1 ? item.total.bases[0] : undefined;
+      return {
+        ...base,
+        reportAgeMinutes: minutes,
+        todayAmount: item.points.at(-1)?.amount ?? 0,
+        report: {
+          kind: "reported",
+          amountPeriod: "cumulative",
+          amount: item.total.amount,
+          unit,
+          age,
+          basis:
+            only && knownBases.has(only)
+              ? (only as "metered" | "estimated" | "subscription_share")
+              : "mixed",
+          goal: item.latest.goal.name,
+        },
+      };
+    }
+    return {
+      ...base,
+      report: {
+        kind: "stopped",
+        lastReported: format.monthDay(item.latest.as_of),
+        age,
+      },
+      lastReportedDayId: format.isoDay(item.latest.as_of),
+    };
+  });
+  return { days, records };
 }
 
 export type OverviewAnswers = {
