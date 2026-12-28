@@ -62,7 +62,12 @@ def load_scenarios():
     require([row["number"] for row in scenarios] == list(SCENARIOS), f"Expected scenarios 1 through {SCENARIOS[-1]}")
     for row in scenarios:
         required = {"number", "name", "harnesses", "roles", "starting_state", "steps", "questions"}
-        require(required <= set(row) <= required | {"worktrees", "folders", "repos"}, "Invalid scenario fields")
+        require(
+            required <= set(row) <= required | {"worktrees", "folders", "repos", "require_skill_load"},
+            "Invalid scenario fields",
+        )
+        if "require_skill_load" in row:
+            require(isinstance(row["require_skill_load"], bool), "Invalid scenario require_skill_load")
         if "worktrees" in row:
             _validate_rel_paths(row["worktrees"], "worktrees")
         if "folders" in row:
@@ -101,8 +106,9 @@ def load_scenarios():
             if "folder_setup" in step:
                 fs = step["folder_setup"]
                 require(
-                    isinstance(fs, dict) and set(fs) == {"folder", "space"}
-                    and all(isinstance(fs[k], str) and fs[k] for k in ("folder", "space")),
+                    isinstance(fs, dict)
+                    and set(fs) == {"folder", "space", "space_id"}
+                    and all(isinstance(fs[k], str) and fs[k] for k in fs),
                     "Invalid folder_setup",
                 )
             if "turn" in step or step.get("compact"):

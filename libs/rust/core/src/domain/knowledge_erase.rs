@@ -193,7 +193,7 @@ async fn erase_entry(
         caller,
         WriteOperation::EraseKnowledge,
         (
-            entry.id,
+            &entry,
             ProposalEnd::Withdrawn {
                 cause: "knowledge_erased",
             },

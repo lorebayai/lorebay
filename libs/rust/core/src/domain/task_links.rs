@@ -28,7 +28,6 @@ use crate::repository::{
 };
 use crate::{Caller, LibraryState, TextSanitizer, Write, messages};
 
-pub const BRIEF_MAX_CHARACTERS: usize = 4_000;
 // The task contract names a person at most 100 sub-tasks, so another number would break it.
 pub(crate) const PERSON_SUBTASKS_MAX: usize = 100;
 
@@ -41,6 +40,10 @@ pub struct TaskLink {
     pub short_link: Option<String>,
     pub title: String,
     pub state: TaskState,
+    /// Whether the linked task is working without recent writes.
+    #[builder(default = false)]
+    #[serde(skip)]
+    pub quiet: bool,
     /// A blocker's holder or else planner; a sub-task's current or last holder, none while Planned.
     pub agent_name: Option<String>,
     /// The ID of the agent `agent_name` names.
@@ -283,19 +286,20 @@ pub(super) fn clean_brief(
     mut brief: String,
     number: i64,
     sanitizer: &mut TextSanitizer,
+    limit: usize,
 ) -> Result<String, TaskError> {
     sanitizer.clean(
         &mut brief,
         &format!("{}'s brief", format_key(KeyKind::Task, number)),
     );
-    check_brief(&brief)?;
+    check_brief(&brief, limit)?;
     Ok(brief)
 }
 
 /// Refuses a brief that isn't one line within its limit.
-pub(in crate::domain) fn check_brief(brief: &str) -> Result<(), TaskError> {
+pub(in crate::domain) fn check_brief(brief: &str, limit: usize) -> Result<(), TaskError> {
     let actual = brief.chars().count();
-    if actual > BRIEF_MAX_CHARACTERS {
+    if actual > limit {
         return Err(TaskError::Validation {
             field: "brief",
             code: "too_long",
@@ -303,11 +307,11 @@ pub(in crate::domain) fn check_brief(brief: &str) -> Result<(), TaskError> {
                 messages,
                 "core-validation-failed-brief-too-long",
                 actual = Value::Number(i64::try_from(actual).unwrap_or(i64::MAX)),
-                limit = Value::Number(i64::try_from(BRIEF_MAX_CHARACTERS).unwrap_or(i64::MAX))
+                limit = Value::Number(i64::try_from(limit).unwrap_or(i64::MAX))
             ),
         });
     }
-    validate_one_line(brief, BRIEF_MAX_CHARACTERS).map_err(|error| TaskError::Text {
+    validate_one_line(brief, limit).map_err(|error| TaskError::Text {
         field: "brief",
         error,
     })
@@ -588,6 +592,7 @@ async fn linked_tasks(
                     TaskState::try_from(row.state.as_str())
                         .map_err(|_| anyhow::anyhow!("Invalid task state"))?,
                 )
+                .quiet(row.state == "working" && row.quiet)
                 .agent_name(agent.map(|id| agent_name(&names, id)).transpose()?)
                 .agent_id(agent.map(|id| id.to_string()))
                 .build();

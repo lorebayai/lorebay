@@ -32,7 +32,9 @@ use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::people::people_names;
 use super::person_requests::{is_party, withhold_change_words};
 use super::request_decide::{decision_outcome, live_database_now, option_label, own_words};
-use super::request_not_me::{apply_due_void, apply_offer_void_meta, reopened_proposal};
+use super::request_not_me::{
+    apply_due_void, apply_offer_void_meta, close_void, closing_voids, reopened_proposal,
+};
 use super::request_reads::conceals_request_details;
 use super::short_links::{LinkKind, request_short_link, short_link};
 use super::space_access::{READ_ROLES, SpaceRole, check_space, readable_space_roles};
@@ -775,7 +777,7 @@ async fn project_nonempty_requests(
 ) -> Result<Vec<PersonRequestListItem>, PersonRequestError> {
     let ids: Vec<_> = rows.iter().map(|row| row.id).collect();
     let (holds, picks) = project_picks(handle.transaction(), &ids, now).await?;
-    let rows = &computed_requests(rows, &holds, &picks);
+    let rows = &computed_requests(handle.transaction(), rows, &holds, &picks).await?;
     let reader = mode.reader(caller);
     let (mut children, assignments, approvals, versions, duplicates, linkable_entries) =
         projection_history((handle, state), reader, rows, &ids).await?;
@@ -1256,7 +1258,6 @@ impl RequestProjection<'_> {
     ) -> Result<ReasonFields, PersonRequestError> {
         let reason = if row.reason.is_some()
             || row.reason_code.is_some()
-            || row.take_option_id.is_none()
             || row.status != "withdrawn"
             || row.cause.as_deref() != Some("not_me")
         {
@@ -1264,7 +1265,7 @@ impl RequestProjection<'_> {
         } else {
             let holder = row
                 .decided_by
-                .ok_or_else(|| anyhow::anyhow!("Offer withdrawal is missing its decider"))?;
+                .ok_or_else(|| anyhow::anyhow!("Not me withdrawal is missing its decider"))?;
             let name = person_name(self.names, holder)?;
             Some(StoredReason::coded(
                 "request_withdrawn.not_me",
@@ -2990,26 +2991,38 @@ pub(super) async fn effective_requests(
     }
     let ids: Vec<_> = rows.iter().map(|row| row.id).collect();
     let (holds, picks) = project_picks(tx, &ids, now).await?;
-    Ok(computed_requests(rows, &holds, &picks))
+    computed_requests(tx, rows, &holds, &picks).await
 }
 
-fn computed_requests(
+async fn computed_requests(
+    tx: &DatabaseTransaction,
     rows: &[space_person_request::Model],
     holds: &[space_request_hold::Model],
     picks: &HashMap<Uuid, EffectivePick>,
-) -> Vec<space_person_request::Model> {
-    rows.iter()
+) -> Result<Vec<space_person_request::Model>, DbErr> {
+    let due = |row: &space_person_request::Model| {
+        holds
+            .iter()
+            .filter(|hold| hold.request_id == row.id)
+            .find_map(|hold| Some((hold, picks.get(&hold.id)?.expired_at()?)))
+    };
+    let voided: Vec<_> = rows
+        .iter()
+        .filter(|row| due(row).is_some_and(|(hold, _)| hold.kind == "not_me"))
+        .collect();
+    let closing = closing_voids(tx, &voided).await?;
+    let computed = rows
+        .iter()
         .map(|row| {
             let mut row = row.clone();
-            let Some((hold, deadline)) = holds
-                .iter()
-                .filter(|hold| hold.request_id == row.id)
-                .find_map(|hold| Some((hold, picks.get(&hold.id)?.expired_at()?)))
-            else {
+            let Some((hold, deadline)) = due(&row) else {
                 return row;
             };
             if hold.kind == "not_me" {
                 apply_due_void(&mut row, hold.holder_person_id);
+                if closing.contains(&row.id) {
+                    close_void(&mut row, hold.holder_person_id);
+                }
                 apply_offer_void_meta(&mut row, deadline, None);
             } else if row.host_kind.is_none() && row.status == "pending" {
                 row.status = "resolved".into();
@@ -3021,7 +3034,8 @@ fn computed_requests(
             }
             row
         })
-        .collect()
+        .collect();
+    Ok(computed)
 }
 
 /// The child step of a due Not me on a Knowledge batch: its declined proposal is pending again.

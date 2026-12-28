@@ -287,7 +287,7 @@ async fn change_task_names_invalid_body_fields() {
             (
                 "result.headline",
                 "too_long",
-                "Must be at most 200 characters.",
+                "Text has 201 characters; the limit is 200.",
             ),
             FAILED,
         ),

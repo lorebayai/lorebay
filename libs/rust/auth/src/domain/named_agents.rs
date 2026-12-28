@@ -888,6 +888,7 @@ async fn join_with_code(
 > {
     loop {
         let attempt = lorebay_core::retry_stale_plan(
+            state.library.settings().core.write_tries,
             || {
                 Box::pin(try_join_with_code(
                     state,
@@ -1640,14 +1641,7 @@ async fn run_named_create(
     {
         FirstAgent::Ready(agent, new_agent) => (agent, new_agent),
         FirstAgent::Waiting(existing) => {
-            return create_space_hand_off(
-                write,
-                connection,
-                (&existing, now),
-                state.settings.step,
-                run,
-            )
-            .await;
+            return create_space_hand_off(write, connection, (&existing, now), state, run).await;
         }
     };
     let fresh_caller = acting_as(current_caller, &agent);
@@ -1708,15 +1702,16 @@ async fn create_space_hand_off(
     write: &mut Write<'_>,
     connection: &AgentCaller,
     (existing, now): (&agent::Model, i64),
-    hand_off_lifetime: Duration,
+    state: &AuthState,
     run: Option<FreshRun>,
 ) -> Result<CreateSpaceAttempt, RoleRefreshStep> {
+    let tries = state.library.settings().core.short_link_tries;
     let token = insert_or_reuse_hand_off(
-        write.transaction(),
+        (write.transaction(), tries),
         connection,
         (Some(existing.id), &existing.name, "second_sign_in"),
         None,
-        (now, hand_off_lifetime),
+        (now, state.settings.step),
     )
     .await?;
     // Don't pin the key to a temporary link: repeats reuse/renew it, then record the real space.
@@ -2402,6 +2397,7 @@ async fn execute_hand_off(
         now,
         web_base: state.library.settings().web_base.clone(),
         hand_off_lifetime: state.settings.step,
+        short_link_tries: state.library.settings().core.short_link_tries,
         catalogs: state.library.settings().catalogs.clone(),
     });
     let attempt =
@@ -2878,6 +2874,7 @@ struct NamedJoinInput {
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct JoinIntent {
+    short_link_tries: usize,
     graph_changed: bool,
     input: NamedJoinInput,
     allowance: Allowance,
@@ -2979,6 +2976,7 @@ async fn run_join(
             now,
             web_base: state.library.settings().web_base.clone(),
             hand_off_lifetime: state.settings.step,
+            short_link_tries: state.library.settings().core.short_link_tries,
             catalogs: state.library.settings().catalogs.clone(),
         },
         &rows,
@@ -4168,6 +4166,7 @@ async fn hand_off(
         input,
         now,
         hand_off_lifetime,
+        short_link_tries: tries,
         ..
     } = intent;
     let library_caller = VerifiedCaller::Agent(caller.clone()).library_caller();
@@ -4180,7 +4179,7 @@ async fn hand_off(
     .await?;
     let space_id = require_stored_id(&space)?;
     let token = insert_or_reuse_hand_off(
-        write.transaction(),
+        (write.transaction(), tries),
         caller,
         (agent, &input.name, kind),
         Some((space_id, &input.join_code)),
@@ -4203,7 +4202,7 @@ async fn hand_off(
 }
 
 async fn insert_or_reuse_hand_off(
-    transaction: &DatabaseTransaction,
+    (transaction, tries): (&DatabaseTransaction, usize),
     caller: &AgentCaller,
     (agent, name, kind): (Option<Uuid>, &str, &str),
     space: Option<(Uuid, &str)>,
@@ -4219,7 +4218,7 @@ async fn insert_or_reuse_hand_off(
         return Ok(existing.token);
     }
     let id = Uuid::now_v7();
-    let token = reserve_link_token(transaction, LinkKind::ConsentHandOff).await?;
+    let token = reserve_link_token(transaction, LinkKind::ConsentHandOff, tries).await?;
     let model = hand_off::ActiveModel {
         id: Set(id),
         token: Set(token.clone()),
@@ -4514,7 +4513,16 @@ async fn execute_control_write(
         .now(unix_millis(state.clock.now()).map_err(anyhow::Error::from)?)
         .build();
     let control = match spec.subject {
-        ControlSubject::Agent(_) => control_agent(write, current_caller, &rows, target).await,
+        ControlSubject::Agent(_) => {
+            control_agent(
+                write,
+                current_caller,
+                &rows,
+                target,
+                state.library.settings().core.texts.reason,
+            )
+            .await
+        }
         ControlSubject::SignIn => {
             control_connection(
                 (&state.agent_timers, state.clock.as_ref()),
@@ -4727,6 +4735,7 @@ pub(super) async fn control_agent(
     caller: &Caller,
     rows: &[agent_sign_in::Model],
     control: ControlTarget<'_>,
+    reason_limit: usize,
 ) -> Result<AgentControl, NamedAgentError> {
     let tenant = require_stored_id(&caller.tenant_id)?;
     let named = AgentRepository::builder()
@@ -4751,7 +4760,7 @@ pub(super) async fn control_agent(
         agent_id: control.id.into(),
         space_id: None,
         cause: "agent_disconnected".into(),
-        reason: disconnection_reason(write.transaction(), caller).await?,
+        reason: disconnection_reason(write.transaction(), caller, reason_limit).await?,
         membership: lorebay_core::AgentMembershipEffect::Remove,
         actor_id: Some(caller.person_id.clone()),
         now: control.now,
@@ -5179,7 +5188,14 @@ async fn replay_control_agent(
                 .agent_id(spec.id)
                 .space_id(None)
                 .cause("agent_disconnected")
-                .reason(disconnection_reason(write.transaction(), caller).await?)
+                .reason(
+                    disconnection_reason(
+                        write.transaction(),
+                        caller,
+                        state.library.settings().core.texts.reason,
+                    )
+                    .await?,
+                )
                 .membership(lorebay_core::AgentMembershipEffect::Remove)
                 .actor_id(Some(caller.person_id.clone()))
                 .now(unix_millis(state.clock.now()).map_err(anyhow::Error::from)?)
@@ -5200,12 +5216,13 @@ async fn replay_control_agent(
 pub(super) async fn disconnection_reason(
     transaction: &DatabaseTransaction,
     caller: &Caller,
+    limit: usize,
 ) -> Result<lorebay_core::StoredReason, NamedAgentError> {
     let actor = lorebay_core::person_by_id(transaction, &caller.tenant_id, caller.person_id())
         .await
         .map_err(anyhow::Error::from)?
         .ok_or(NamedAgentError::NotFound)?;
-    Ok(lorebay_core::agent_work_reason(&actor.name, None))
+    Ok(lorebay_core::agent_work_reason(&actor.name, None, limit))
 }
 
 async fn record_named_call(

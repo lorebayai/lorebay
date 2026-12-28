@@ -1,4 +1,5 @@
 use crate::helpers::done_result;
+use crate::idempotency;
 use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
 
@@ -11,7 +12,7 @@ use crate::helpers::{
     request_key, two_people,
 };
 
-pub const BODY_LIMIT: usize = 12 * 50_000 + 12 * (200 + 200 + 120 + 200 + 200) + 6 + 1024;
+pub const BODY_LIMIT: usize = 1024 * 1024;
 
 /// Sam and Juno, and Dana's agent Harbor holding a task in their space.
 pub async fn setup_team() -> (Server, Value, Value, Value, Value) {
@@ -125,6 +126,11 @@ pub async fn submit_in(server: &Server, caller: &Value, space: &str, proposal: V
 
 pub async fn read(server: &Server, caller: &Value, key: &str) -> Value {
     list_page(server, caller, &by_key(key), &[]).await
+}
+
+pub async fn web_post(server: &Server, web: &Value, path: &str, payload: Value) -> Response {
+    let key = uuid::Uuid::now_v7().to_string();
+    idempotency::send(server, web, (Method::POST, path, &key), payload).await
 }
 
 pub async fn approve(server: &Server, caller: &Value, key: &str) -> Value {

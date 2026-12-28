@@ -60,8 +60,8 @@ accept, above its actions.
   Each tested item names who checked it, then what the task's agent says, with
   the agent's evidence. A failed item says who reported the failure, with their
   note and evidence, before the agent's.
-- A Knowledge change shows why, what approving does besides changing the
-  text, and the text. A new entry also shows its summary and reads as plain
+- A Knowledge change shows what it does and where, the text, summary and
+  other changes in one band, then why. A new entry also shows its summary and reads as plain
   text, a change marks what it removes and adds and folds its unchanged parts,
   and a Rule change is shown whole. Details, closed at first, holds the key and
   path, the version the change was written for, similar entries or “None
@@ -71,8 +71,9 @@ accept, above its actions.
 - A Rule change the reader can't decide still shows its why and its text, and
   says who decides it, with no decision. Whoever wrote it can take it back.
   A Viewer reads any other change the same way.
-- One Knowledge change doesn't repeat the space, title, asker or why the pane
-  already gives. Several each fold under their title, with their own actions.
+- One Knowledge change doesn't repeat the title, asker or why the pane
+  already gives; its band names what it does and where. Several each fold
+  under their title, with their own actions.
   A long change keeps its actions in reach: at the foot of the pane, or of the
   screen on a phone.
 - A goal's terms are all in view. The owner's words are quoted with their

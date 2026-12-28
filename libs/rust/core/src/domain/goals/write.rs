@@ -57,7 +57,11 @@ pub async fn set_goal(
     )
     .await?;
     let now = stored_time(write.now_millis()?)?;
-    validate(&mut input, now.with_timezone(&Utc).date_naive())?;
+    validate(
+        &mut input,
+        now.with_timezone(&Utc).date_naive(),
+        &write.state().settings().core.texts,
+    )?;
     let (deciders, gates) = resolve_people(write, caller, &authorized, &input).await?;
     let row = insert_goal(
         write,
@@ -137,7 +141,12 @@ pub(super) async fn insert_goal(
             tenant_id: Set(require_stored_id(&caller.tenant_id)?),
             space_id: Set(space),
             number: Set(number),
-            link_token: Set(reserve_link_token(tx, LinkKind::Goal).await?),
+            link_token: Set(reserve_link_token(
+                tx,
+                LinkKind::Goal,
+                write.state().settings().core.short_link_tries,
+            )
+            .await?),
             title: Set(input.title.clone()),
             state: Set(stored_state.clone()),
             kind: Set("finite".into()),
@@ -171,6 +180,7 @@ pub(super) async fn insert_goal(
             passed_at: Set(None),
             created_at: Set(now),
             updated_at: Set(now),
+            ..Default::default()
         })
         .await?)
 }

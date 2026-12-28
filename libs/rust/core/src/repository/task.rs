@@ -23,6 +23,7 @@ use super::request_hold::{
     PickDeadlines, RequestHoldRepository, effective_request_status, effective_waits_on,
 };
 use super::space::addressable_space;
+use super::task_snapshot::SnapshotTimes;
 use super::{
     DepartureSpaces, NameKind, RESULT_BATCH, SearchNameRepository, TaskBlockerRepository,
     TaskKnowledgeRepository,
@@ -93,6 +94,7 @@ pub(crate) struct TaskSnapshot {
     pub db_now: DateTime<Utc>,
     pub lease: Duration,
     picks: PickDeadlines,
+    times: SnapshotTimes,
 }
 
 impl TaskSnapshot {
@@ -152,7 +154,14 @@ impl TaskSnapshot {
             db_now,
             lease,
             picks,
+            times: SnapshotTimes::Resume,
         })
+    }
+
+    // Writers record a reopened wait's time when they settle the hold.
+    pub fn with_wait_start(mut self) -> Self {
+        self.times = SnapshotTimes::WaitAndResume;
+        self
     }
 }
 
@@ -256,6 +265,7 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
                     snapshot.lease,
                     self.connection.get_database_backend(),
                     &snapshot.picks,
+                    snapshot.times,
                 ),
                 Entity,
             );

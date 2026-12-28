@@ -36,6 +36,31 @@ impl<C: ConnectionTrait> GoalFindingRepository<'_, C> {
         super::insert_batched::<Entity, _>(self.connection, rows).await
     }
 
+    pub async fn by_evidence_file(
+        &self,
+        tenant: Uuid,
+        file_id: Uuid,
+    ) -> Result<Option<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::EvidenceFileId.eq(file_id))
+            .one(self.connection)
+            .await
+    }
+
+    pub async fn clear_evidence_files(&self, tenant: Uuid, file_ids: &[Uuid]) -> Result<(), DbErr> {
+        if file_ids.is_empty() {
+            return Ok(());
+        }
+        Entity::update_many()
+            .col_expr(Column::EvidenceFileId, Expr::value(Option::<Uuid>::None))
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::EvidenceFileId.is_in(file_ids.iter().copied()))
+            .exec(self.connection)
+            .await?;
+        Ok(())
+    }
+
     pub async fn by_ids(&self, ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
         if ids.is_empty() {
             return Ok(Vec::new());
@@ -92,7 +117,8 @@ impl<C: ConnectionTrait> GoalFindingRepository<'_, C> {
         }
         let evidence = Condition::any()
             .add(Column::EvidenceLink.is_not_null())
-            .add(Column::EvidenceNote.is_not_null());
+            .add(Column::EvidenceNote.is_not_null())
+            .add(Column::EvidenceFileId.is_not_null());
         let claim = Condition::all()
             .add(Column::Verdict.eq("passed"))
             .add(Column::Independent.eq(false))

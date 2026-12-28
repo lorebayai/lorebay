@@ -101,6 +101,17 @@ pub(crate) enum AgentCommand {
 
 #[derive(Clone, Debug, Subcommand)]
 pub(crate) enum AgentFileCommand {
+    /// Compare two versions of a text file.
+    Compare {
+        #[arg(long, help = "Space containing the file")]
+        space: Option<String>,
+        #[arg(help = "File key, ID, text reference, address or short link")]
+        file: String,
+        #[arg(value_parser = parse_file_version_selector, help = "First version")]
+        from: i64,
+        #[arg(value_parser = parse_file_version_selector, help = "Second version")]
+        to: i64,
+    },
     /// Download a file into a directory.
     Download {
         #[arg(long, help = "Space containing the file")]
@@ -127,6 +138,24 @@ pub(crate) enum AgentFileCommand {
         task: Option<String>,
         #[command(flatten)]
         page: Page,
+    },
+    /// Remove a file attached to a check.
+    Remove {
+        #[arg(long, help = "Space containing the file")]
+        space: Option<String>,
+        #[arg(help = "File key, ID, text reference, address or short link")]
+        file: String,
+        #[arg(long, help = "Skip the confirmation prompt")]
+        yes: bool,
+    },
+    /// Copy a version of a Done task's file as its new latest version.
+    Restore {
+        #[arg(long, help = "Space containing the file")]
+        space: Option<String>,
+        #[arg(help = "File key, ID, text reference, address or short link")]
+        file: String,
+        #[arg(long, value_name = "N", value_parser = parse_file_version_selector)]
+        version: i64,
     },
     /// Show a file's record and versions.
     Show {
@@ -433,6 +462,8 @@ pub(crate) struct GoalCheck {
     pub evidence: Option<String>,
     #[arg(long, help = "What you saw; from a person only")]
     pub note: Option<String>,
+    #[arg(long, help = "File to attach as evidence; from a person only")]
+    pub file: Option<PathBuf>,
     #[arg(long, help = "Wording version of the check you read")]
     pub wording_version: Option<i64>,
 }
@@ -1706,6 +1737,10 @@ pub(crate) enum PinKind {
 fn parse_positive_version(text: &str) -> Result<i64, String> {
     parse_file_version(text)
         .ok_or_else(|| "Choose a positive file version up to 9223372036854775807.".to_owned())
+}
+
+fn parse_file_version_selector(text: &str) -> Result<i64, String> {
+    parse_positive_version(text.strip_prefix('v').unwrap_or(text))
 }
 
 #[derive(Clone, Debug, Subcommand)]

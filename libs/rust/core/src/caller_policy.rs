@@ -339,6 +339,8 @@ impl Entitlements for AllowAll {
             | WriteOperation::ReopenGoal
             | WriteOperation::SetGoal
             | WriteOperation::MovePin
+            | WriteOperation::RemoveFile
+            | WriteOperation::RestoreFile
             | WriteOperation::RemovePin
             | WriteOperation::ChangeSpaceLayout
             | WriteOperation::ChangeSpaceTemplate

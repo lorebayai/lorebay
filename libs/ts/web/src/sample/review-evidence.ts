@@ -253,6 +253,13 @@ function ordinaryChange(
   };
 }
 
+export const refundGuideAddresses = {
+  before: "https://partners.rowanfield.example/handbook/returns",
+  after: "https://partners.rowanfield.example/handbook/refunds",
+};
+const oldRefundGuide = `[Refund handbook](${refundGuideAddresses.before})`;
+const refundGuide = `[Refund handbook](${refundGuideAddresses.after})`;
+
 const severalChanges: Review<"knowledge"> = {
   kind: "knowledge",
   proposals: [
@@ -272,13 +279,13 @@ const severalChanges: Review<"knowledge"> = {
       },
       {
         difference: [
-          "(120 words unchanged)\n\nRefunds start [-when finance approves them-]{+on the day the customer cancels+}. (46 words unchanged)",
+          `Refunds start [-when finance approves them-]{+on the day the customer cancels+}.\n\nSee [-${oldRefundGuide}-]{+${refundGuide}+} for the steps.`,
         ],
         entry: {
           path: "pricing/refunds",
           name: "Refunds",
           summary: "When a refund starts and who approves it.",
-          body: "Refunds start on the day the customer cancels.",
+          body: `Refunds start on the day the customer cancels.\n\nSee ${refundGuide} for the steps.`,
           rule: false,
           files: [],
         },
@@ -583,6 +590,30 @@ export const reviewRequests = {
     review: oneChange,
   },
   severalChanges: { changes: undefined, review: severalChanges },
+  longBatch: {
+    question: "Review two Knowledge changes.",
+    changes: undefined,
+    review: {
+      kind: "knowledge",
+      proposals: [
+        requiredFixture(severalChanges.proposals[0], "first proposal"),
+        {
+          ...ruleChange,
+          id: "long-second",
+          title: "Update the Crew plan policy",
+          rule_change: false,
+          change: {
+            ...ruleChange.change,
+            hash: "long-second-hash",
+            difference: [
+              plan.before,
+              ...Array.from({ length: 16 }, () => plan.before),
+            ],
+          },
+        },
+      ],
+    },
+  },
   terms: {
     ...goalRequest,
     question: "Approve the goal I wrote from our chat?",

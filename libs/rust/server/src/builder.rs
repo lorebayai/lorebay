@@ -22,9 +22,9 @@ use lorebay_auth::{
 use lorebay_config::{Checks, SectionsError};
 use lorebay_core::{
     AllowAll, AuditLog, CallerPolicy, ChangeConsumer, DecisionPages, Entitlements, EventLog,
-    EventWake, EventWakeJob, FileStreams, HostRequestKind, INBOX_SURFACE, LibraryState, LiveBus,
-    RequestKinds, SHORT_LINKS_SURFACE, STEP_UP_SURFACE, ServerWordPlace, ServerWords,
-    WidgetKindEntry, WidgetKinds, comment_purge_functions, default_entitlements,
+    EventWake, EventWakeJob, FileStreams, HostRequestKind, INBOX_SURFACE, LibrarySettings,
+    LibraryState, LiveBus, RequestKinds, SHORT_LINKS_SURFACE, STEP_UP_SURFACE, ServerWordPlace,
+    ServerWords, WidgetKindEntry, WidgetKinds, comment_purge_functions, default_entitlements,
     export_location_owners, export_purge_functions, file_location_owners, file_purge_functions,
     home_purge_functions, log_jobs, moment_fact_purge_functions, personal_context_purge_function,
     pin_purge_functions, record_deletion_purge_functions, register_positions,
@@ -838,12 +838,12 @@ impl ServerBuilder {
                 space_purge_functions(),
                 comment_purge_functions(),
                 pin_purge_functions(),
-                home_purge_functions(core.purge_batch_rows),
+                home_purge_functions(),
                 view_choice_purge_functions(),
                 space_layout_purge_functions(),
                 render_job_purge_functions(),
                 preview_grant_purge_functions(),
-                file_purge_functions(entitlements.clone(), events, &core),
+                file_purge_functions(entitlements.clone(), events),
                 record_deletion_purge_functions(entitlements),
                 lorebay_core::knowledge_erasure_purge_functions(),
                 lorebay_core::space_rows_purge_functions(),
@@ -910,10 +910,13 @@ impl ServerBuilder {
             .parts
             .get::<Arc<Catalogs>>()
             .context("missing message catalogs")?;
+        let read_settings = self.configured_library_settings()?;
+        self.parts.insert(read_settings.clone());
         let directory: Arc<dyn RecipientDirectory> = Arc::new(ServerNotificationDirectory::new(
             database.clone(),
             (web_base, short_links_released),
             (policy, catalogs),
+            read_settings,
         ));
         self.parts.insert(directory.clone());
         let consumer_jobs = self.register_consumers(&bus, database, &directory).await?;
@@ -1275,6 +1278,44 @@ impl ServerBuilder {
         Ok(options)
     }
 
+    fn configured_library_settings(&self) -> Result<LibrarySettings> {
+        let bases = self.parts.get::<Bases>().context("missing Bases")?;
+        let catalogs = self
+            .parts
+            .get::<Arc<Catalogs>>()
+            .context("missing message catalogs")?;
+        let mut settings = library_settings(&bases, &self.mcp_server_name, catalogs);
+        settings.relay_copy_email = self
+            .parts
+            .get::<Arc<dyn Notifier>>()
+            .context("missing Notifier")?
+            .capabilities()
+            .offers_email(EmailClass::Transactional);
+        settings.preview_kinds = self
+            .parts
+            .get::<Arc<dyn PreviewRenderer>>()
+            .context("missing PreviewRenderer")?
+            .kinds();
+        settings.render_source_url = self.config.previews.render_source_url.clone();
+        settings.request_kinds = RequestKinds::from(self.request_kinds.clone());
+        settings.widget_kinds = WidgetKinds::from(self.widget_kinds.clone());
+        settings
+            .control_operations
+            .0
+            .extend(lorebay_auth::agent_control_operations(&self.parts)?);
+        settings.core = self
+            .parts
+            .get::<lorebay_core::Settings>()
+            .context("missing core Settings")?;
+        settings.server_words = self
+            .parts
+            .get::<ServerWords>()
+            .context("missing ServerWords")?;
+        settings.released = self.parts.get::<Released>().unwrap_or(settings.released);
+        settings.decision_pages = decision_pages(self.serves_pages, &settings.released);
+        Ok(settings)
+    }
+
     async fn open_library(&mut self, database: &Database) -> Result<()> {
         let org_tenant = self.parts.get::<OrgTenant>().context("missing OrgTenant")?;
         let identity = Arc::new(
@@ -1292,36 +1333,10 @@ impl ServerBuilder {
         );
         self.parts.insert(identity);
         self.parts.insert(token_verifier(&self.parts)?);
-        let bases = self.parts.get::<Bases>().context("missing Bases")?;
-        let catalogs = self
+        let settings = self
             .parts
-            .get::<Arc<Catalogs>>()
-            .context("missing message catalogs")?;
-        let mut settings = library_settings(&bases, &self.mcp_server_name, catalogs);
-        settings.preview_kinds = self
-            .parts
-            .get::<Arc<dyn PreviewRenderer>>()
-            .context("missing PreviewRenderer")?
-            .kinds();
-        settings.render_source_url = self.config.previews.render_source_url.clone();
-        settings
-            .control_operations
-            .0
-            .extend(lorebay_auth::agent_control_operations(&self.parts)?);
-        settings.request_kinds = RequestKinds::from(self.request_kinds.clone());
-        settings.widget_kinds = WidgetKinds::from(self.widget_kinds.clone());
-        settings.core = self
-            .parts
-            .get::<lorebay_core::Settings>()
-            .context("missing core Settings")?;
-        settings.server_words = self
-            .parts
-            .get::<ServerWords>()
-            .context("missing ServerWords")?;
-        if let Some(released) = self.parts.get::<lorebay_types::Released>() {
-            settings.released = released.clone();
-        }
-        settings.decision_pages = decision_pages(self.serves_pages, &settings.released);
+            .get::<LibrarySettings>()
+            .context("missing LibrarySettings")?;
         let library = library_state(settings, database, &self.parts)?;
         let shared_library = Arc::new(library.clone());
         if let Some(accounts) = self.parts.get::<Arc<DatabaseAccounts>>() {

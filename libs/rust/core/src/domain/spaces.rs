@@ -45,7 +45,7 @@ use crate::repository::{
 use crate::{
     CallContext, CallTarget, Caller, LibrarySettings, LibraryState, Membership, MembershipPage,
     MembershipPosition, OperationHandle, PERSONAL_SPACES_SURFACE, SpaceRoleCap, TargetSpace,
-    TenantKind, Write, WriteOperation, WriteSubject, fold_letters, folded_words,
+    TenantKind, TextSanitizer, Write, WriteOperation, WriteSubject, fold_letters, folded_words,
     lock_tenant_for_space_state, messages, read_memberships, slug_from_name, space_of_target,
 };
 
@@ -160,7 +160,7 @@ pub enum SpaceInputError {
         /// A free slug the person can give.
         suggestion: String,
     },
-    TooManyChars(&'static str, usize),
+    TooManyChars(&'static str, crate::OverLimit),
 }
 
 impl SpaceInputError {
@@ -232,10 +232,11 @@ impl SpaceInputError {
             Self::SlugRequired { .. } => {
                 message!(messages, "core-validation-failed-space-slug-required")
             }
-            Self::TooManyChars(_, max) => message!(
+            Self::TooManyChars(_, length) => message!(
                 messages,
                 "core-validation-failed-too-many-chars",
-                max = count(*max)
+                max = count(length.limit),
+                actual = count(length.actual)
             ),
         }
     }
@@ -384,7 +385,8 @@ pub struct NewSpace {
 
 impl NewSpace {
     /// A new space has no About line; `change_space` sets one.
-    pub fn new(name: String, slug: Option<String>) -> Result<Self, SpaceInputError> {
+    pub fn new(mut name: String, slug: Option<String>) -> Result<Self, SpaceInputError> {
+        TextSanitizer::new().clean(&mut name, "name");
         validate_chars("name", &name, SPACE_NAME_MAX_CHARS)?;
         let slug = match slug.or_else(|| slug_from_name(&name)) {
             Some(slug) => NewSlug::Given(checked_slug(slug)?),
@@ -394,7 +396,8 @@ impl NewSpace {
     }
 
     /// As `new`, but never refuses a name that sets no slug: the space takes `space` or the next free one.
-    pub fn for_agent(name: String, slug: Option<String>) -> Result<Self, SpaceInputError> {
+    pub fn for_agent(mut name: String, slug: Option<String>) -> Result<Self, SpaceInputError> {
+        TextSanitizer::new().clean(&mut name, "name");
         validate_chars("name", &name, SPACE_NAME_MAX_CHARS)?;
         let slug = match slug {
             Some(slug) => NewSlug::Given(checked_slug(slug)?),
@@ -850,10 +853,13 @@ impl SpaceChanges {
         {
             return Err(SpaceInputError::NoChanges);
         }
-        if let Some(name) = &name {
+        let (mut name, mut about) = (name, about);
+        if let Some(name) = &mut name {
+            TextSanitizer::new().clean(name, "name");
             validate_chars("name", name, SPACE_NAME_MAX_CHARS)?;
         }
-        if let Some(Some(about)) = &about {
+        if let Some(Some(about)) = &mut about {
+            TextSanitizer::new().clean(about, "about");
             validate_chars("about", about, SPACE_ABOUT_MAX_CHARS)?;
         }
         if agent_role
@@ -961,7 +967,14 @@ pub(crate) async fn create_begun_space(
         NewSlug::Given(slug) => Some(slug),
         NewSlug::Pick => None,
         NewSlug::Ask => {
-            let suggestion = free_space_slug(write.transaction(), &caller.tenant_id).await?;
+            let suggestion = free_space_slug(
+                (
+                    write.transaction(),
+                    write.state().settings().core.new_name_tries,
+                ),
+                &caller.tenant_id,
+            )
+            .await?;
             return Err(SpaceInputError::SlugRequired { suggestion }.into());
         }
     };
@@ -971,7 +984,10 @@ pub(crate) async fn create_begun_space(
         id: space.id.to_string(),
     };
     let slug = claim_new_space_slug(
-        write.transaction(),
+        (
+            write.transaction(),
+            write.state().settings().core.new_name_tries,
+        ),
         &caller.tenant_id,
         &reference.id,
         slug,
@@ -1469,7 +1485,10 @@ async fn persist_space_change(
     if let Some(new_slug) = &new_slug {
         let space_id = space.id.to_string();
         rename_space_slug(
-            write.transaction(),
+            (
+                write.transaction(),
+                write.state().settings().core.new_name_tries,
+            ),
             &caller.tenant_id,
             &space_id,
             new_slug,
@@ -1724,7 +1743,12 @@ async fn insert_space(
     space_id: Uuid,
     now: i64,
 ) -> Result<space::Model, SpaceError> {
-    let link_token = reserve_link_token(write.transaction(), LinkKind::Space).await?;
+    let link_token = reserve_link_token(
+        write.transaction(),
+        LinkKind::Space,
+        write.state().settings().core.short_link_tries,
+    )
+    .await?;
     Ok(SpaceRepository::builder()
         .connection(write.transaction())
         .build()
@@ -1884,7 +1908,13 @@ fn validate_chars(
 ) -> Result<(), SpaceInputError> {
     validate_required(field, value)?;
     if value.chars().count() > max_chars {
-        return Err(SpaceInputError::TooManyChars(field, max_chars));
+        return Err(SpaceInputError::TooManyChars(
+            field,
+            crate::OverLimit {
+                actual: value.chars().count(),
+                limit: max_chars,
+            },
+        ));
     }
     Ok(())
 }
@@ -2131,9 +2161,9 @@ fn repeat_roles(
         MarkRequestOpened, MarkSeen, MarkUnusedAgentSignIn, MovePin, NotMeKnowledge, NotMeRequest,
         OkAgent, PassPersonRequest, ProposePersonalContext, PursueGoal, RecordRequestPickup,
         RecordSpaceContextDelivery, RecordStepUpOpener, RefuseAgentFile, RegisterAgentFile,
-        RejectPersonRequest, ReleaseGoal, RemoveAgent, RemoveComment, RemoveMember, RemovePerson,
-        RemovePin, RestoreHomeLayout, RestoreSpace, RestoreSpaceLayout, ReturnTask,
-        ReviewDateKnowledge, ReviewTask, RevisePersonRequest, RevokeExports,
+        RejectPersonRequest, ReleaseGoal, RemoveAgent, RemoveComment, RemoveFile, RemoveMember,
+        RemovePerson, RemovePin, RestoreFile, RestoreHomeLayout, RestoreSpace, RestoreSpaceLayout,
+        ReturnTask, ReviewDateKnowledge, ReviewTask, RevisePersonRequest, RevokeExports,
         RollBackKnowledgeEntry, RotateJoinCode, RuleKnowledge, SetGoal, SetPersonalContext,
         StartTask, SubmitPersonRequest, UpToDateKnowledge, VerifyTask, WithdrawPersonRequest,
         WithdrawRequest,
@@ -2171,7 +2201,7 @@ fn repeat_roles(
         AddMember | ChangeMember | ChangeSpace | RemoveMember | RotateJoinCode => {
             Ok(RepeatAccess::Roles(CHANGE_ROLES))
         }
-        ReviewDateKnowledge => {
+        RestoreFile | ReviewDateKnowledge => {
             caller.person()?;
             Ok(RepeatAccess::Roles(CHANGE_ROLES))
         }
@@ -2187,6 +2217,7 @@ fn repeat_roles(
         | OkAgent
         | RollBackKnowledgeEntry
         | RuleKnowledge
+        | RemoveFile
         | UpToDateKnowledge => {
             caller.person()?;
             Ok(RepeatAccess::Roles(WRITE_ROLES))

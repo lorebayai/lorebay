@@ -1384,7 +1384,16 @@ function SpaceFilesStory({
           sampleCopy: selectedCopy.source
             ? selectedCopy.source.split("\n")
             : [],
-          reporters: linkSession.linkReports[selected.id] ?? [],
+          reporters: (linkSession.linkReports[selected.id] ?? []).map(
+            (name) => ({
+              id:
+                name === reader
+                  ? pinReader.id
+                  : (world.people.find((person) => person.name === name)?.id ??
+                    name),
+              name,
+            }),
+          ),
         }
       : undefined;
 
@@ -1543,7 +1552,9 @@ function SpaceFilesStory({
         files: records,
         link,
         mayReportLink: canAct,
+        namespaceId: world.org.id,
         viewer: reader,
+        viewerId: pinReader.id,
         permissions: {
           review: Boolean(mayReviewSelected),
           restore: canEdit && !selected?.draft,
@@ -1597,6 +1608,7 @@ function SpaceFilesStory({
             !link ||
             !selected ||
             subject.namespace !== scope.namespace ||
+            subject.namespaceId !== world.org.id ||
             subject.spaceId !== scope.spaceId ||
             subject.recordId !== link.id ||
             subject.version !== link.version

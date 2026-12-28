@@ -1,12 +1,16 @@
-//! The Achievement request through which a finite goal waits for its owner's confirmation.
+//! A finite goal's wait for its owner's confirmation, with or without an Achievement request.
 
 use crate::domain::person_request_list::request_wire_kind;
 use std::collections::{BTreeMap, BTreeSet};
+use std::iter::once;
 use std::slice::from_ref;
 
+use chrono::{DateTime, FixedOffset};
 use lorebay_messages::{Value as MessageValue, message};
 use sea_orm::prelude::DateTimeWithTimeZone;
-use sea_orm::{ActiveModelTrait, ConnectionTrait, DbErr, IntoActiveModel};
+use sea_orm::{
+    ActiveModelTrait, ConnectionTrait, DatabaseTransaction, DbErr, IntoActiveModel, Set,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use typed_builder::TypedBuilder;
@@ -28,10 +32,11 @@ use crate::domain::request_ask::next_identifiers;
 use crate::domain::request_decide::{HoldAction, event_parts, settle_or_take_back};
 use crate::domain::space_access::AuthorizedSpace;
 use crate::domain::stored::{require_stored_id, stored_time};
-use crate::entity::{space_goal, space_person_request};
+use crate::entity::{space_goal, space_goal_finding, space_person_request};
 use crate::operation::object_refs;
 use crate::repository::{
-    GoalCheckRepository, GoalFindingRepository, GoalTermCheckRepository, PersonRequestRepository,
+    GoalCheckRepository, GoalFindingRepository, GoalRepository, GoalTermCheckRepository,
+    PersonRequestRepository,
 };
 use crate::{
     ACHIEVEMENT_REQUESTS_SURFACE, AchievementCheck, Caller, EventKind, REQUEST_CREATED,
@@ -96,6 +101,58 @@ impl Touched {
     }
 }
 
+/// The goal-backed wait to save alongside the caller's own goal write.
+#[derive(Clone, Debug, Default, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(super) struct ConfirmationColumns {
+    pub state: Option<String>,
+    pub head: Option<String>,
+    pub claimed: Option<i32>,
+    pub checks: Option<serde_json::Value>,
+    pub version: Option<i64>,
+    pub independent: bool,
+}
+
+impl ConfirmationColumns {
+    pub fn apply(&self, row: &space_goal::Model) -> (space_goal::Model, space_goal::ActiveModel) {
+        let mut facts = row.clone();
+        facts.confirmation_state.clone_from(&self.state);
+        facts.confirmation_head.clone_from(&self.head);
+        facts.confirmation_claimed = self.claimed;
+        facts.confirmation_checks.clone_from(&self.checks);
+        facts.confirmation_version = self.version;
+        facts.confirmation_independent = self.independent;
+        let mut active = row.clone().into_active_model();
+        active.confirmation_state = Set(facts.confirmation_state.clone());
+        active.confirmation_head = Set(facts.confirmation_head.clone());
+        active.confirmation_claimed = Set(facts.confirmation_claimed);
+        active.confirmation_checks = Set(facts.confirmation_checks.clone());
+        active.confirmation_version = Set(facts.confirmation_version);
+        active.confirmation_independent = Set(facts.confirmation_independent);
+        (facts, active)
+    }
+}
+
+/// The wait and any columns its caller must persist.
+#[derive(Clone, Debug, Default, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(super) struct Synced {
+    pub waiting: bool,
+    pub columns: Option<ConfirmationColumns>,
+}
+
+impl Synced {
+    fn cleared(goal: &space_goal::Model) -> Self {
+        Self {
+            waiting: false,
+            columns: goal
+                .confirmation_state
+                .is_some()
+                .then(ConfirmationColumns::default),
+        }
+    }
+}
+
 /// A check as its findings stand, for the request and the confirmation preview.
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -155,15 +212,25 @@ impl StandingCheck {
             return Vec::new();
         };
         let attached = (finding.source.sponsor.is_none() && evidence.by.id == finding.source.by.id)
-            .then(|| {
-                let day = format_month_day(evidence.at.0.fixed_offset());
-                format!("attached by {} · {day}", evidence.by.name)
-            });
-        let link = evidence.link.iter().map(|link| (link, Some(link.clone())));
-        let note = evidence.note.iter().map(|note| (note, None));
+            .then(|| format_attached(&evidence.by.name, evidence.at.0.fixed_offset()));
+        let link = evidence
+            .link
+            .iter()
+            .map(|link| (link.clone(), Some(link.clone())));
+        let note = evidence.note.iter().map(|note| (note.clone(), None));
+        let file = evidence.file.iter().map(|file| {
+            let label = file.removed.clone().unwrap_or_else(|| file.name.clone());
+            let url = file
+                .removed
+                .is_none()
+                .then(|| file.short_link.clone())
+                .flatten();
+            (label, url)
+        });
         link.chain(note)
+            .chain(file)
             .map(|(label, url)| ConfirmEvidence {
-                label: label.clone(),
+                label,
                 url,
                 attached: attached.clone(),
             })
@@ -171,19 +238,28 @@ impl StandingCheck {
     }
 
     fn listed(&self) -> AchievementCheck {
-        let evidence = self.evidence().into_iter().map(|item| {
-            let label = item.label.split_whitespace().collect::<Vec<_>>().join(" ");
-            match item.attached {
-                Some(attached) => format!("{label} · {attached}"),
-                None => label,
-            }
-        });
+        let evidence = self
+            .evidence()
+            .into_iter()
+            .map(|item| format_evidence_line(&item.label, item.attached.as_deref()));
         AchievementCheck {
             key: self.check.key.clone(),
             wording: self.check.wording.clone(),
             evidence: evidence.collect(),
             source: self.source(),
         }
+    }
+}
+
+fn format_attached(name: &str, at: DateTime<FixedOffset>) -> String {
+    format!("attached by {name} · {}", format_month_day(at))
+}
+
+fn format_evidence_line(label: &str, attached: Option<&str>) -> String {
+    let label = label.split_whitespace().collect::<Vec<_>>().join(" ");
+    match attached {
+        Some(attached) => format!("{label} · {attached}"),
+        None => label,
     }
 }
 
@@ -319,8 +395,14 @@ pub(super) fn view(
     request: Option<&space_person_request::Model>,
     (names, reader): (&Names, &str),
 ) -> Result<(Option<GoalConfirmation>, Vec<GoalWaiting>), GoalError> {
-    let Some(request) = request else {
-        return Ok((None, Vec::new()));
+    let Some(request) = request.filter(|row| {
+        row.status == "pending"
+            || (goal.confirmation_state.is_none()
+                && goal
+                    .not_yet_at
+                    .is_none_or(|at| row.decided_at.is_some_and(|decided| decided >= at)))
+    }) else {
+        return goal_view(goal, names, reader);
     };
     let owner = words::person(names, goal.owner_person_id)?;
     if request.status == "pending" {
@@ -349,42 +431,324 @@ pub(super) fn view(
         return Ok((None, Vec::new()));
     };
     let by = words::person(names, request.decided_by.unwrap_or(goal.owner_person_id))?;
-    let not_yet = GoalNotYet {
-        words: format!(
-            "{} said not yet: '{reason}' · {}",
-            by.name,
-            format_month_day(at)
-        ),
+    let not_yet = not_yet_view(&by.name, at, reason);
+    Ok((Some(GoalConfirmation::NotYet { not_yet }), Vec::new()))
+}
+
+fn goal_view(
+    goal: &space_goal::Model,
+    names: &Names,
+    reader: &str,
+) -> Result<(Option<GoalConfirmation>, Vec<GoalWaiting>), GoalError> {
+    let confirmation = match goal.confirmation_state.as_deref() {
+        Some("waiting") => {
+            let owner = words::person(names, goal.owner_person_id)?;
+            let waiting_for = (owner.id.to_string() != reader).then_some(owner.name.as_str());
+            let values = AchievementValues {
+                checks: Vec::new(),
+                head: goal.confirmation_head.clone().unwrap_or_default(),
+                claimed: usize::try_from(goal.confirmation_claimed.unwrap_or_default())
+                    .unwrap_or_default(),
+            };
+            Some(GoalConfirmation::Label {
+                label: values.label(waiting_for),
+            })
+        }
+        Some("not_yet") if goal.state == "active" => {
+            let by = words::person(names, goal.not_yet_by.unwrap_or(goal.owner_person_id))?;
+            goal.not_yet_at
+                .zip(goal.not_yet_reason.clone())
+                .map(|(at, reason)| GoalConfirmation::NotYet {
+                    not_yet: not_yet_view(&by.name, at, reason),
+                })
+        }
+        _ => None,
+    };
+    Ok((confirmation, Vec::new()))
+}
+
+fn not_yet_view(by: &str, at: chrono::DateTime<chrono::FixedOffset>, reason: String) -> GoalNotYet {
+    GoalNotYet {
+        words: format!("{by} said not yet: '{reason}' · {}", format_month_day(at)),
         reason,
         at: words::api_time(at),
-    };
-    Ok((Some(GoalConfirmation::NotYet { not_yet }), Vec::new()))
+    }
 }
 
 /// Which of these goals wait for their owner's confirmation.
 pub(super) async fn waiting_goals(
     write: &Write<'_>,
-    goals: &[Uuid],
+    goals: &[space_goal::Model],
 ) -> Result<BTreeSet<Uuid>, DbErr> {
+    let ids: Vec<_> = goals.iter().map(|goal| goal.id).collect();
     let latest = PersonRequestRepository::builder()
         .connection(write.transaction())
         .build()
-        .latest_achievements_for_goals(goals)
+        .latest_achievements_for_goals(&ids)
         .await?;
     Ok(latest
         .into_iter()
         .filter(|(_, row)| row.status == "pending")
         .map(|(goal, _)| goal)
+        .chain(
+            goals
+                .iter()
+                .filter(|goal| goal.confirmation_state.as_deref() == Some("waiting"))
+                .map(|goal| goal.id),
+        )
         .collect())
 }
 
-/// Brings the goal's Achievement request up to date with its checks, and says whether it waits.
+/// Refreshes an open Achievement request or goal-backed wait after an attached check file is removed.
+///
+/// Advances both the goal revision and target version when displayed evidence changes,
+/// so a confirmation carrying an earlier preview revision returns the updated preview.
+pub(in crate::domain) async fn refresh_goal_request(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    space: &AuthorizedSpace,
+    goal: &space_goal::Model,
+) -> Result<(), GoalError> {
+    let latest = PersonRequestRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .lock_latest_achievement(goal.id)
+        .await?;
+    if let Some(mut open) = latest.filter(|row| row.status == "pending") {
+        let checks = standing_checks(write, goal, space).await?;
+        let next_revision = goal.revision + 1;
+        if !apply_checks(&mut open, &checks, Some(next_revision)) {
+            return Ok(());
+        }
+        bump_goal_revision_tx(write.transaction(), goal, next_revision).await?;
+        return save(write, caller, &open, REQUEST_REVISED).await;
+    }
+    if goal.confirmation_state.as_deref() != Some("waiting") {
+        return Ok(());
+    }
+    let checks = standing_checks(write, goal, space).await?;
+    let next_revision = goal.revision + 1;
+    let synced = sync_goal_wait(
+        write,
+        (goal, None),
+        &checks,
+        Touched::Finding(next_revision),
+    )
+    .await?;
+    let Some(columns) = synced
+        .columns
+        .filter(|columns| columns.version == Some(next_revision))
+    else {
+        return Ok(());
+    };
+    let (_, mut active) = columns.apply(goal);
+    active.revision = Set(next_revision);
+    GoalRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .update(active)
+        .await?;
+    Ok(())
+}
+
+/// Updates stored confirmation evidence and advances both revisions during check-file removal replay.
+pub(in crate::domain) async fn refresh_goal_request_for_removed_file(
+    tx: &DatabaseTransaction,
+    (tenant_id, space_id, file_id): (Uuid, Uuid, Uuid),
+    tombstone: &str,
+) -> Result<(), GoalError> {
+    let Some(finding) = GoalFindingRepository::builder()
+        .connection(tx)
+        .build()
+        .by_evidence_file(tenant_id, file_id)
+        .await?
+    else {
+        return Ok(());
+    };
+    let Some(goal) = GoalRepository::builder()
+        .connection(tx)
+        .build()
+        .lock_in_space(space_id, &finding.goal_id.to_string())
+        .await?
+    else {
+        return Ok(());
+    };
+    let latest = PersonRequestRepository::builder()
+        .connection(tx)
+        .build()
+        .lock_latest_achievement(goal.id)
+        .await?;
+    if let Some(mut open) = latest.filter(|row| row.status == "pending") {
+        let mut stored = AchievementValues::read(&open)?;
+        if !replace_removed_check_evidence(tx, (&goal, &finding, &mut stored.checks), tombstone)
+            .await?
+        {
+            return Ok(());
+        }
+        let next_revision = goal.revision + 1;
+        open.values = Some(json!(stored));
+        open.target_version = next_revision;
+        bump_goal_revision_tx(tx, &goal, next_revision).await?;
+        PersonRequestRepository::builder()
+            .connection(tx)
+            .build()
+            .update(open.into_active_model().reset_all())
+            .await?;
+        return Ok(());
+    }
+    if goal.confirmation_state.as_deref() == Some("waiting") {
+        refresh_goal_wait_for_removed_file(tx, (&goal, &finding), tombstone).await?;
+    }
+    Ok(())
+}
+
+async fn refresh_goal_wait_for_removed_file(
+    tx: &DatabaseTransaction,
+    (goal, finding): (&space_goal::Model, &space_goal_finding::Model),
+    tombstone: &str,
+) -> Result<(), GoalError> {
+    let Some(mut checks) = goal
+        .confirmation_checks
+        .clone()
+        .map(serde_json::from_value::<Vec<AchievementCheck>>)
+        .transpose()
+        .map_err(anyhow::Error::from)?
+    else {
+        return Ok(());
+    };
+    if !replace_removed_check_evidence(tx, (goal, finding, &mut checks), tombstone).await? {
+        return Ok(());
+    }
+    let next_revision = goal.revision + 1;
+    let mut updated_goal = goal.clone().into_active_model();
+    updated_goal.revision = Set(next_revision);
+    updated_goal.confirmation_checks = Set(Some(json!(checks)));
+    updated_goal.confirmation_version = Set(Some(next_revision));
+    GoalRepository::builder()
+        .connection(tx)
+        .build()
+        .update(updated_goal)
+        .await?;
+    Ok(())
+}
+
+async fn replace_removed_check_evidence(
+    tx: &DatabaseTransaction,
+    (goal, finding, checks): (
+        &space_goal::Model,
+        &space_goal_finding::Model,
+        &mut [AchievementCheck],
+    ),
+    tombstone: &str,
+) -> Result<bool, GoalError> {
+    if !is_standing_setter(tx, goal, finding).await? {
+        return Ok(false);
+    }
+    let Some(check_number) = GoalCheckRepository::builder()
+        .connection(tx)
+        .build()
+        .for_goal(goal.id)
+        .await?
+        .into_iter()
+        .find(|row| row.id == finding.check_id)
+        .map(|row| row.number)
+    else {
+        return Ok(false);
+    };
+    let rebuilt = rebuild_removed_evidence(tx, finding, tombstone).await?;
+    let key = format_key(KeyKind::Check, check_number);
+    let Some(check) = checks.iter_mut().find(|check| check.key == key) else {
+        return Ok(false);
+    };
+    if check.evidence == rebuilt {
+        return Ok(false);
+    }
+    check.evidence = rebuilt;
+    Ok(true)
+}
+
+async fn is_standing_setter(
+    tx: &DatabaseTransaction,
+    goal: &space_goal::Model,
+    finding: &space_goal_finding::Model,
+) -> Result<bool, GoalError> {
+    let on_current_terms = GoalTermCheckRepository::builder()
+        .connection(tx)
+        .build()
+        .at_version(goal.id, goal.terms_version)
+        .await?
+        .iter()
+        .any(|row| {
+            row.check_id == finding.check_id && row.wording_version == finding.wording_version
+        });
+    if !on_current_terms {
+        return Ok(false);
+    }
+    Ok(GoalFindingRepository::builder()
+        .connection(tx)
+        .build()
+        .latest_by_wording(goal.id)
+        .await?
+        .iter()
+        .any(|latest| {
+            latest.check_id == finding.check_id
+                && latest.wording_version == finding.wording_version
+                && latest.state_finding_id == Some(finding.id)
+        }))
+}
+
+async fn rebuild_removed_evidence(
+    tx: &DatabaseTransaction,
+    finding: &space_goal_finding::Model,
+    tombstone: &str,
+) -> Result<Vec<String>, GoalError> {
+    let attached = if finding.agent_id.is_none() && finding.evidence_agent_id.is_none() {
+        let tenant = finding.tenant_id.to_string();
+        let person_id = finding.person_id.to_string();
+        let names = people_names(tx, &tenant, from_ref(&person_id)).await?;
+        names
+            .get(&person_id)
+            .map(|name| format_attached(name, finding.created_at.to_utc().fixed_offset()))
+    } else {
+        None
+    };
+    Ok(finding
+        .evidence_link
+        .iter()
+        .map(String::as_str)
+        .chain(finding.evidence_note.iter().map(String::as_str))
+        .chain(once(tombstone))
+        .map(|label| format_evidence_line(label, attached.as_deref()))
+        .collect())
+}
+
+async fn bump_goal_revision_tx(
+    tx: &DatabaseTransaction,
+    goal: &space_goal::Model,
+    next_revision: i64,
+) -> Result<(), GoalError> {
+    let mut updated_goal = goal.clone().into_active_model();
+    updated_goal.revision = sea_orm::Set(next_revision);
+    GoalRepository::builder()
+        .connection(tx)
+        .build()
+        .update(updated_goal)
+        .await?;
+    Ok(())
+}
+
+/// Brings the goal's confirmation up to date; the caller saves any returned columns.
 pub(super) async fn sync(
     write: &mut Write<'_>,
     (caller, space): (&Caller, &AuthorizedSpace),
     goal: &space_goal::Model,
     touched: Touched,
-) -> Result<bool, GoalError> {
+) -> Result<Synced, GoalError> {
+    let released = write
+        .state()
+        .settings()
+        .released
+        .contains(ACHIEVEMENT_REQUESTS_SURFACE);
     let mut latest = PersonRequestRepository::builder()
         .connection(write.transaction())
         .build()
@@ -413,47 +777,127 @@ pub(super) async fn sync(
             )
         };
         stale(write, caller, open, reason).await?;
-        return Ok(false);
+        return Ok(Synced::cleared(goal));
     }
-    let released = &write.state().settings().released;
-    if goal.state != "active"
-        || goal.kind != "finite"
-        || open.is_none() && !released.contains(ACHIEVEMENT_REQUESTS_SURFACE)
-    {
-        return Ok(false);
+    if goal.state != "active" || goal.kind != "finite" {
+        return Ok(Synced::cleared(goal));
     }
     let checks = standing_checks(write, goal, space).await?;
-    if let Some(lost) = checks.iter().find(|check| !check.passes()) {
-        if let Some(open) = open {
-            let reason = lost_reason(goal, &open, &lost.check.key)?;
-            stale(write, caller, open, reason).await?;
-        }
-        return Ok(false);
+    if checks.is_empty() || checks.iter().any(|check| !check.passes()) {
+        stale_lost_pass(write, caller, goal, open, &checks).await?;
+        return Ok(if goal.confirmation_state.as_deref() == Some("waiting") {
+            Synced::cleared(goal)
+        } else {
+            Synced::default()
+        });
     }
-    if checks.is_empty() {
-        return Ok(false);
+    let answered = latest_not_yet(goal, answered.as_ref());
+    if !released && open.is_none() {
+        return sync_goal_wait(write, (goal, answered), &checks, touched).await;
     }
+    sync_request(write, caller, goal, (open, answered), (&checks, touched)).await
+}
+
+fn latest_not_yet(
+    goal: &space_goal::Model,
+    answered: Option<&space_person_request::Model>,
+) -> Option<(Uuid, DateTime<FixedOffset>)> {
+    let request_at = answered
+        .filter(|row| row.resolution_decision.as_deref() == Some("not_yet_goal"))
+        .and_then(|row| row.decided_at);
+    let goal_at = goal
+        .not_yet_at
+        .filter(|_| goal.confirmation_state.as_deref() == Some("not_yet"));
+    request_at.max(goal_at).map(|at| (goal.id, at))
+}
+
+async fn sync_request(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    goal: &space_goal::Model,
+    (open, answered): (
+        Option<space_person_request::Model>,
+        Option<(Uuid, DateTime<FixedOffset>)>,
+    ),
+    (checks, touched): (&[StandingCheck], Touched),
+) -> Result<Synced, GoalError> {
     if let Some(open) = open {
-        refresh(write, caller, open, &checks, touched.revision()).await?;
-        return Ok(true);
+        refresh(write, caller, open, checks, touched.revision()).await?;
+    } else {
+        if !matches!(touched, Touched::Finding(_)) && not_yet_stands(write, answered).await? {
+            return Ok(Synced::default());
+        }
+        open_request(
+            write,
+            caller,
+            goal,
+            (checks, touched.revision().unwrap_or(goal.revision)),
+        )
+        .await?;
     }
-    if !matches!(touched, Touched::Finding(_)) && not_yet_stands(write, answered.as_ref()).await? {
-        return Ok(false);
+    Ok(Synced {
+        waiting: true,
+        ..Synced::cleared(goal)
+    })
+}
+
+async fn stale_lost_pass(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    goal: &space_goal::Model,
+    open: Option<space_person_request::Model>,
+    checks: &[StandingCheck],
+) -> Result<(), GoalError> {
+    if let Some(open) = open {
+        let lost = checks
+            .iter()
+            .find(|check| !check.passes())
+            .ok_or(GoalError::NotFound)?;
+        let reason = lost_reason(goal, &open, &lost.check.key)?;
+        stale(write, caller, open, reason).await?;
     }
-    let revision = touched.revision().unwrap_or(goal.revision);
-    open_request(write, caller, goal, (&checks, revision)).await?;
-    Ok(true)
+    Ok(())
+}
+
+async fn sync_goal_wait(
+    write: &Write<'_>,
+    (goal, answered): (&space_goal::Model, Option<(Uuid, DateTime<FixedOffset>)>),
+    checks: &[StandingCheck],
+    touched: Touched,
+) -> Result<Synced, GoalError> {
+    if !matches!(touched, Touched::Finding(_)) && not_yet_stands(write, answered).await? {
+        return Ok(Synced::default());
+    }
+    let values = values(checks);
+    let claimed = i32::try_from(values.claimed).map_err(anyhow::Error::from)?;
+    let checks = Some(json!(values.checks));
+    let changed = goal.confirmation_head.as_ref() != Some(&values.head)
+        || goal.confirmation_claimed != Some(claimed)
+        || goal.confirmation_checks != checks;
+    let version = if changed {
+        touched.revision().unwrap_or(goal.revision)
+    } else {
+        goal.confirmation_version.unwrap_or(goal.revision)
+    };
+    Ok(Synced {
+        waiting: true,
+        columns: Some(ConfirmationColumns {
+            state: Some("waiting".into()),
+            head: Some(values.head),
+            claimed: Some(claimed),
+            checks,
+            version: Some(version),
+            independent: goal.confirmation_independent,
+        }),
+    })
 }
 
 /// Whether the owner answered Not yet and no finding has come since.
 pub(super) async fn not_yet_stands(
     write: &Write<'_>,
-    answered: Option<&space_person_request::Model>,
+    answered: Option<(Uuid, chrono::DateTime<chrono::FixedOffset>)>,
 ) -> Result<bool, GoalError> {
-    let Some((goal, at)) = answered
-        .filter(|row| row.resolution_decision.as_deref() == Some("not_yet_goal"))
-        .and_then(|row| row.goal_id.zip(row.decided_at))
-    else {
+    let Some((goal, at)) = answered else {
         return Ok(false);
     };
     let findings = GoalFindingRepository::builder()
@@ -587,7 +1031,7 @@ pub(super) async fn new_request(
     (checks, revision): (&[StandingCheck], i64),
 ) -> Result<space_person_request::Model, GoalError> {
     let space = goal.space_id.to_string();
-    let (number, link_token) = next_identifiers(write.transaction(), &space).await?;
+    let (number, link_token) = next_identifiers(write, &space).await?;
     let values = values(checks);
     let now = stored_time(write.now_millis()?)?;
     let opening = AchievementRequestOpening::builder()

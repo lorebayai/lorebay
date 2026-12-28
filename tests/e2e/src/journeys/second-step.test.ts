@@ -44,11 +44,13 @@ test("web/account/accounts: Sign in on the sign-in page and land where I was goi
   const person = personAt(org, 0);
   const signIn = new SignInPage(page, web);
   const destination = at(web, "settings/security");
+  const landing = new URL(destination);
+  landing.searchParams.set("namespace", org.slug);
 
   await test.step("a protected address sends me to sign in and back", async () => {
     await signIn.expectRedirectFrom(destination);
     await signIn.submit(loginOf(person), person.password);
-    await page.waitForURL(destination.href);
+    await page.waitForURL(landing.href);
   });
 
   if (!test.needs("surface.sign_in_security")) {
@@ -76,6 +78,6 @@ test("web/account/accounts: Sign in on the sign-in page and land where I was goi
     await again.submit(loginOf(person), person.password);
     await other.getByLabel("Authenticator code").fill(code());
     await other.getByRole("button", { name: "Continue" }).click();
-    await other.waitForURL(destination.href);
+    await other.waitForURL(landing.href);
   });
 });

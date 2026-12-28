@@ -1,4 +1,5 @@
 use lorebay_messages::{Message, Value, message};
+use lorebay_types::{is_visible, shown_characters};
 use sea_orm::DbErr;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -16,13 +17,15 @@ pub const LINK_ADDRESS_MAX_BYTES: usize = 2048;
 #[error("{}", self.message().english())]
 pub enum AgentFileTextError {
     AddressContainsSecret,
+    DotName,
     Empty,
+    HiddenCharacters,
     InvalidTimestamp,
     KeyShapedName,
     NotHttpAddress,
     NulByte,
     TooManyBytes(usize),
-    TooManyCharacters(usize),
+    TooManyCharacters(crate::OverLimit),
     TooManyPeople(usize),
 }
 
@@ -34,7 +37,14 @@ impl AgentFileTextError {
             Self::AddressContainsSecret => {
                 message!(messages, "core-validation-failed-file-text-address-secret")
             }
+            Self::DotName => message!(messages, "core-validation-failed-file-text-dot-name"),
             Self::Empty => message!(messages, "core-validation-failed-empty"),
+            Self::HiddenCharacters => {
+                message!(
+                    messages,
+                    "core-validation-failed-file-text-hidden-characters"
+                )
+            }
             Self::InvalidTimestamp => {
                 message!(
                     messages,
@@ -53,10 +63,11 @@ impl AgentFileTextError {
                 "core-validation-failed-file-text-too-many-bytes",
                 max = count(*max),
             ),
-            Self::TooManyCharacters(max) => message!(
+            Self::TooManyCharacters(length) => message!(
                 messages,
                 "core-validation-failed-too-many-chars",
-                max = count(*max),
+                max = count(length.limit),
+                actual = count(length.actual),
             ),
             Self::TooManyPeople(max) => message!(
                 messages,
@@ -119,6 +130,14 @@ impl TryFrom<String> for AgentFileName {
         if value.len() > AGENT_FILE_NAME_MAX_BYTES {
             return Err(AgentFileTextError::TooManyBytes(AGENT_FILE_NAME_MAX_BYTES));
         }
+        let bare = value.trim().replace(['\u{FE0E}', '\u{FE0F}'], "");
+        if matches!(bare.as_str(), "." | "..") {
+            return Err(AgentFileTextError::DotName);
+        }
+        let shown = shown_characters(value.chars());
+        if shown != value || !shown.chars().any(is_visible) {
+            return Err(AgentFileTextError::HiddenCharacters);
+        }
         if value
             .split('/')
             .next()
@@ -145,9 +164,10 @@ impl TryFrom<String> for AgentFileSummary {
             return Err(AgentFileTextError::Empty);
         }
         if value.chars().count() > AGENT_FILE_SUMMARY_MAX_CHARACTERS {
-            return Err(AgentFileTextError::TooManyCharacters(
-                AGENT_FILE_SUMMARY_MAX_CHARACTERS,
-            ));
+            return Err(AgentFileTextError::TooManyCharacters(crate::OverLimit {
+                actual: value.chars().count(),
+                limit: AGENT_FILE_SUMMARY_MAX_CHARACTERS,
+            }));
         }
         Ok(Self { value })
     }
@@ -214,6 +234,38 @@ impl TryFrom<&str> for LinkRole {
             "produced" => Ok(Self::Produced),
             "used" => Ok(Self::Used),
             _ => Err(DbErr::Type("Invalid link role".into())),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn file_name_refuses_dots_and_hidden_characters() {
+        for bad in [".", "..", " . ", " .. ", ".\u{fe0f}", ".\u{fe0f}."] {
+            let err = AgentFileName::try_from(bad.to_owned()).unwrap_err();
+            assert!(matches!(err, AgentFileTextError::DotName), "{bad:?}");
+        }
+        let hidden = [
+            "a\u{202e}fdp.txt",
+            "a\u{200b}b.txt",
+            "a\u{200e}b.txt",
+            "\u{feff}a.txt",
+            "a\nb.txt",
+            "a\u{200d}.txt",
+            "\u{2800}.txt",
+        ];
+        for bad in hidden {
+            let err = AgentFileName::try_from(bad.to_owned()).unwrap_err();
+            assert!(
+                matches!(err, AgentFileTextError::HiddenCharacters),
+                "{bad:?}"
+            );
+        }
+        for ok in ["report-1.txt", "تقرير.pdf", "👩\u{200d}💻.png"] {
+            assert!(AgentFileName::try_from(ok.to_owned()).is_ok(), "{ok:?}");
         }
     }
 }

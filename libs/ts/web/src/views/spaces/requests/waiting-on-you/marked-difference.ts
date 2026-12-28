@@ -29,3 +29,29 @@ export function markedRevision(text: string) {
   write(text.slice(start));
   return sides;
 }
+
+const oneSpace = (text: string) => text.replace(/\s+/gu, " ").trim();
+
+export const foldedDifference = /\(\d+ words unchanged\)/u;
+
+/** The body's marked rows as one comparison, and a change of spacing alone as the server's marks. */
+export function textChange(difference: readonly string[]) {
+  const spacing: string[] = [];
+  const body: { before: string; after: string }[] = [];
+  for (const row of difference) {
+    const { before, after, marked } = markedRevision(row);
+    if (!marked) continue;
+    // DiffView drops line breaks, so a change of spacing alone keeps the server's marks.
+    if (oneSpace(before) === oneSpace(after)) spacing.push(row);
+    else body.push({ before, after });
+  }
+  return {
+    spacing,
+    body: body.length
+      ? {
+          before: body.map(({ before }) => before).join("\n\n"),
+          after: body.map(({ after }) => after).join("\n\n"),
+        }
+      : undefined,
+  };
+}

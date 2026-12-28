@@ -37,8 +37,6 @@ pub fn comment_purge_functions() -> Vec<Arc<dyn PurgeFunction>> {
     .collect()
 }
 
-const STEP_ROWS: u64 = 250;
-
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct CommentPurge {
@@ -120,10 +118,16 @@ impl PurgeFunction for CommentPurge {
         request: &'a PurgeRequest<'a>,
     ) -> BoxFuture<'a, Result<PurgeStep, StorageError>> {
         async move {
-            let mut rows =
-                ranged(tx, request.scope, request.from, request.to, STEP_ROWS + 1).await?;
-            let more = rows.len() as u64 > STEP_ROWS;
-            rows.truncate(STEP_ROWS as usize);
+            let mut rows = ranged(
+                tx,
+                request.scope,
+                request.from,
+                request.to,
+                request.step_rows + 1,
+            )
+            .await?;
+            let more = rows.len() as u64 > request.step_rows;
+            rows.truncate(request.step_rows as usize);
             let mut comments = Vec::new();
             let mut targets: BTreeMap<&str, Vec<Uuid>> = BTreeMap::new();
             for key in &rows {

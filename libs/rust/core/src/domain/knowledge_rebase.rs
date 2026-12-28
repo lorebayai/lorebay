@@ -17,7 +17,9 @@ use super::{KnowledgeError, PersonRequestError};
 use crate::entity::{
     space_knowledge as entry, space_knowledge_proposal as proposal, space_person_request as request,
 };
-use crate::events::{KNOWLEDGE_OUT_OF_DATE, REQUEST_RESOLVED, REQUEST_STALE};
+use crate::events::{
+    EventKind, KNOWLEDGE_OUT_OF_DATE, KNOWLEDGE_PROPOSAL_ENDED, REQUEST_RESOLVED, REQUEST_STALE,
+};
 use crate::operation::object_refs;
 use crate::repository::{
     KnowledgeProposalRepository, KnowledgeVersionRepository, PersonRequestRepository,
@@ -115,12 +117,7 @@ fn rebase_all(
         // Only the write that stops a proposal fitting tells its writer.
         let stops_fitting =
             written_against(&proposal, before) && !written_against(&proposal, after);
-        let newly_lost = stops_fitting.then_some(LostProposal {
-            id: proposal.id,
-            request_id: proposal.request_id,
-            writer_id: proposal.requested_by,
-            agent_id: proposal.requester_agent_id,
-        });
+        let newly_lost = stops_fitting.then(|| LostProposal::from(&proposal));
         match rebased(proposal, (before, after), merge_words) {
             Some(proposal) => fitting.push(proposal),
             None => lost.extend(newly_lost),
@@ -134,6 +131,17 @@ struct LostProposal {
     request_id: Uuid,
     writer_id: Uuid,
     agent_id: Option<Uuid>,
+}
+
+impl From<&proposal::Model> for LostProposal {
+    fn from(proposal: &proposal::Model) -> Self {
+        Self {
+            id: proposal.id,
+            request_id: proposal.request_id,
+            writer_id: proposal.requested_by,
+            agent_id: proposal.requester_agent_id,
+        }
+    }
 }
 
 async fn record_out_of_date(
@@ -161,32 +169,12 @@ async fn record_out_of_date(
         let Some(&number) = numbers.get(&item.request_id) else {
             continue;
         };
-        // The notice is dropped without the entry's key.
-        let record = RecordRef::builder()
-            .kind("knowledge")
-            .id(entry.id)
-            .key(format_key(KeyKind::Knowledge, entry.number))
-            .build();
-        let refs = Refs::builder()
-            .space_id(Some(entry.space_id))
-            .record(Some(record))
-            .build();
-        // `request` would file the event under the request's own history.
-        let mut metadata = BTreeMap::from([
-            (
-                "proposal_key".into(),
-                json!(format_key(KeyKind::Request, number)),
-            ),
-            ("proposal_request".into(), json!(item.request_id)),
-            ("proposal".into(), json!(item.id)),
-            ("recipients".into(), told(caller, item.writer_id)),
-        ]);
-        metadata.extend(item.agent_id.map(|agent| ("agent".into(), json!(agent))));
-        write.record_kind_metadata(
-            operation,
-            KNOWLEDGE_OUT_OF_DATE,
-            &caller.tenant_id,
-            (vec![refs], metadata),
+        record_proposal_notice(
+            write,
+            caller,
+            (operation, KNOWLEDGE_OUT_OF_DATE),
+            entry,
+            (item, number),
         );
     }
     Ok(())
@@ -207,22 +195,52 @@ impl ProposalEnd {
     }
 }
 
+fn record_proposal_notice(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    (operation, kind): (WriteOperation, EventKind),
+    entry: &entry::Model,
+    (item, number): (&LostProposal, i64),
+) {
+    let record = RecordRef::builder()
+        .kind("knowledge")
+        .id(entry.id)
+        .key(format_key(KeyKind::Knowledge, entry.number))
+        .build();
+    let refs = Refs::builder()
+        .space_id(Some(entry.space_id))
+        .record(Some(record))
+        .build();
+    // `request` would file the event under the request's own history.
+    let mut metadata = BTreeMap::from([
+        (
+            "proposal_key".into(),
+            json!(format_key(KeyKind::Request, number)),
+        ),
+        ("proposal_request".into(), json!(item.request_id)),
+        ("proposal".into(), json!(item.id)),
+        ("recipients".into(), told(caller, item.writer_id)),
+    ]);
+    metadata.extend(item.agent_id.map(|agent| ("agent".into(), json!(agent))));
+    write.record_kind_metadata(operation, kind, &caller.tenant_id, (vec![refs], metadata));
+}
+
 pub(super) async fn stale_open_proposals(
     write: &mut Write<'_>,
     caller: &Caller,
     operation: WriteOperation,
-    (entry_id, end): (Uuid, ProposalEnd),
+    (entry, end): (&entry::Model, ProposalEnd),
     exclude: Option<(Uuid, Uuid)>,
 ) -> Result<(), KnowledgeError> {
     let voided = RequestHoldRepository::builder()
         .connection(write.transaction())
         .build()
-        .held_void_parent_ids_for_entry(entry_id)
+        .held_void_parent_ids_for_entry(entry.id)
         .await?;
     let mut ids = KnowledgeProposalRepository::builder()
         .connection(write.transaction())
         .build()
-        .pending_parent_ids_for_entry(entry_id)
+        .pending_parent_ids_for_entry(entry.id)
         .await?;
     ids.extend(&voided);
     let mut parents = PersonRequestRepository::builder()
@@ -244,7 +262,7 @@ pub(super) async fn stale_open_proposals(
         .connection(write.transaction())
         .build();
     let children = proposals
-        .pending_for_entry_locked(entry_id)
+        .pending_for_entry_locked(entry.id)
         .await?
         .into_iter()
         .filter(|child| !exclude.is_some_and(|(id, _)| child.id == id))
@@ -266,6 +284,9 @@ pub(super) async fn stale_open_proposals(
     let history = proposals
         .children(&affected.iter().copied().collect::<Vec<_>>())
         .await?;
+    if matches!(end, ProposalEnd::Stale) {
+        record_removal_notices(write, caller, operation, entry, (&parents, &children));
+    }
     // Parents keep distinct states, deciders and decision times after their children settle.
     for parent in parents {
         if !affected.contains(&parent.id) || exclude.is_some_and(|(_, id)| parent.id == id) {
@@ -274,6 +295,33 @@ pub(super) async fn stale_open_proposals(
         settle_stale_parent(write, caller, operation, (parent, end), &history).await?;
     }
     Ok(())
+}
+
+fn record_removal_notices(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    operation: WriteOperation,
+    entry: &entry::Model,
+    (parents, children): (&[request::Model], &[proposal::Model]),
+) {
+    let mut numbers = parents
+        .iter()
+        .filter(|parent| parent.reverses_decision.is_none())
+        .filter_map(|parent| Some((parent.id, parent.number?)))
+        .collect::<BTreeMap<_, _>>();
+    for child in children {
+        if child.requested_by.to_string() != caller.person_id()
+            && let Some(number) = numbers.remove(&child.request_id)
+        {
+            record_proposal_notice(
+                write,
+                caller,
+                (operation, KNOWLEDGE_PROPOSAL_ENDED),
+                entry,
+                (&LostProposal::from(child), number),
+            );
+        }
+    }
 }
 
 /// A failed settle keeps its access, database and Knowledge errors in a Knowledge write.

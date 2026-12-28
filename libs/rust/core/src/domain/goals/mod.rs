@@ -11,6 +11,7 @@ use uuid::Uuid;
 
 use super::TaskState;
 use super::comments::PersonRef;
+use super::person_request_apply::StepUpWait;
 use super::task_result_sections::DecisionInput;
 use crate::{CallerError, SpaceAccessError, TenantError, messages};
 
@@ -23,12 +24,22 @@ pub use change::{change_goal, change_goal_gates};
 pub(crate) use confirm::authorize_decision_repeat;
 pub use confirm::{ConfirmGoalOutcome, GoalConfirm, GoalNotYetAnswer, confirm_goal, not_yet_goal};
 pub(super) use confirmation::AchievementValues;
+pub(in crate::domain) use confirmation::{
+    refresh_goal_request, refresh_goal_request_for_removed_file,
+};
 pub use decide::{GoalApproval, GoalDecline, approve_goal, decline_goal};
 pub(crate) use departure::{
     goal_successor, pass_ineligible_goals, pass_ineligible_goals_with_targets,
     preview_passing_goals, preview_passing_goals_with_targets,
 };
-pub use findings::{add_finding, goal_check_id, read_finding};
+pub use findings::{
+    GoalFileCommit, add_finding, goal_check_id, read_finding, read_finding_or_store,
+    start_finding_file,
+};
+pub(in crate::domain) use findings::{
+    complete_goal_file, preflight_goal_file_report, read_finding_in_tx,
+    refuse_goal_store_if_pending,
+};
 pub use finish::{drop_goal, reopen_goal};
 pub use health_job::{CHANGE_GOAL_HEALTH_LEASE, ChangeGoalHealthJob, change_goal_health};
 pub(in crate::domain) use not_me::{not_me_goal, reopen_achievement};
@@ -253,6 +264,9 @@ pub struct GoalFinding {
     /// The stable identifier of this record.
     #[schema(value_type = String, format = "uuid")]
     pub id: Uuid,
+    /// The stable identifier of the goal this finding concerns.
+    #[schema(value_type = String, format = "uuid")]
+    pub goal: Uuid,
     /// The stable identifier of the check this finding concerns.
     #[schema(value_type = String, format = "uuid")]
     pub check: Uuid,
@@ -340,6 +354,16 @@ pub struct NewGoalReading {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct RecordedFinding {
+    /// The namespace ID, included on file-attached finding responses so slug callers can keep it.
+    #[schema(value_type = Option<String>, format = "uuid")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[builder(default = None)]
+    pub namespace_id: Option<Uuid>,
+    /// The space ID, included on file-attached finding responses so slug callers can keep it.
+    #[schema(value_type = Option<String>, format = "uuid")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[builder(default = None)]
+    pub space_id: Option<Uuid>,
     /// The finding as recorded.
     pub finding: GoalFinding,
     /// The check as it stands now.
@@ -697,7 +721,65 @@ pub struct GoalReading {
     pub meets_target: bool,
 }
 
-/// An evidence link with its attachment attribution.
+/// A file attached as evidence when recording a finding on a check.
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct AttachedFindingFile {
+    /// Validated file name as requested.
+    pub name: crate::AgentFileName,
+    /// Declared byte size, up to the server's configured `largest_file`.
+    pub size: u64,
+}
+
+/// Identifies the goal check a finding file is being attached to.
+#[derive(Clone, Copy, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct FindingFileCheck<'a> {
+    pub target: PursuitTarget<'a>,
+    pub check: &'a str,
+}
+
+/// Finding input paired with a file being attached as evidence.
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct AttachFindingInput {
+    /// The finding fields (verdict or reading, optional link/note, wording version).
+    pub finding: NewFinding,
+    /// The attached file metadata.
+    pub file: AttachedFindingFile,
+}
+
+/// What a finding start or repeat answers: the recorded finding or the open upload store.
+#[derive(Clone, Debug)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "RecordedFinding carries the check and findings inline alongside an open store"
+)]
+pub enum FindingStartResult {
+    Finding(Box<RecordedFinding>),
+    Store(crate::AgentFileStore),
+}
+
+/// An evidence file on a finding, with its tombstone line once removed.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct GoalEvidenceFile {
+    /// The file's stable identifier.
+    #[schema(value_type = String, format = "uuid")]
+    pub id: Uuid,
+    /// The file's key, such as `F-3`.
+    pub key: String,
+    /// The file's name under its check, kept for good.
+    pub name: String,
+    /// Its short link while live; null once removed.
+    #[schema(required = true)]
+    pub short_link: Option<String>,
+    /// The tombstone line once removed; null while live.
+    #[schema(required = true)]
+    pub removed: Option<String>,
+}
+
+/// An evidence link, note or file with its attachment attribution.
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct GoalEvidence {
@@ -707,10 +789,9 @@ pub struct GoalEvidence {
     /// The attached evidence note, or null.
     #[schema(required = true)]
     pub note: Option<String>,
-    /// The identifier of an attached evidence file, or null.
+    /// The attached evidence file, or null.
     #[schema(required = true)]
-    #[schema(value_type = Option<String>, format = "uuid")]
-    pub file: Option<Uuid>,
+    pub file: Option<GoalEvidenceFile>,
     /// The person who supplied or recorded these words or figures.
     pub by: PersonRef,
     /// When the described action occurred, in RFC 3339 UTC.
@@ -1505,7 +1586,12 @@ pub enum GoalError {
     #[error("{}", self.message().english())]
     DropPreview { goal: String, preview: Vec<Message> },
     #[error(transparent)]
+    File(#[from] crate::AgentFileError),
+    #[error(transparent)]
     Internal(#[from] anyhow::Error),
+    /// The person's own decision over a channel that isn't their browser; nothing was recorded.
+    #[error("{}", .0.detail.english())]
+    NeedsClick(StepUpWait),
     #[error("{}", self.message().english())]
     NotFound,
     #[error("{}", .0.english())]
@@ -1583,6 +1669,12 @@ pub enum GoalError {
 impl GoalError {
     /// The refusal's words; none for a failure that answers as a server error.
     pub fn message(&self) -> Message {
+        if let Some(detail) = self.direct_detail() {
+            return detail.clone();
+        }
+        if let Some(detail) = self.version_or_unit_message() {
+            return detail;
+        }
         let text = |s: &String| MessageValue::Text(s.clone());
         match self {
             Self::Access(error) => error.message(),
@@ -1598,7 +1690,18 @@ impl GoalError {
                 "core-validation-failed-goal-drop-preview",
                 goal = text(goal)
             ),
+            Self::File(error) => error.message(),
+            Self::NeedsClick(wait) => wait.detail.clone(),
             Self::NotFound => message!(messages, "core-not-found-generic-record"),
+            Self::NotTargetCheck { check } => not_target_msg(*check),
+            Self::RoundFinding { source, .. } => source.message(),
+            Self::Tenant(error) => error.message(),
+            _ => Message::default(),
+        }
+    }
+
+    fn direct_detail(&self) -> Option<&Message> {
+        match self {
             Self::CheckChanged(detail)
             | Self::NotJoined(detail)
             | Self::NotPursuer(detail)
@@ -1612,8 +1715,13 @@ impl GoalError {
             | Self::RoleHeld(detail)
             | Self::RoleNotAllowed(detail)
             | Self::StateInvalid(detail)
-            | Self::Validation { detail, .. } => detail.clone(),
-            Self::NotTargetCheck { check } => not_target_msg(*check),
+            | Self::Validation { detail, .. } => Some(detail),
+            _ => None,
+        }
+    }
+
+    fn version_or_unit_message(&self) -> Option<Message> {
+        Some(match self {
             Self::PlanChanged {
                 goal,
                 current,
@@ -1624,8 +1732,6 @@ impl GoalError {
                 given,
                 expected,
             } => reading_unit_msg(*check, given, expected),
-            Self::RoundFinding { source, .. } => source.message(),
-            Self::Tenant(error) => error.message(),
             Self::UnitMismatch {
                 check,
                 given,
@@ -1641,7 +1747,8 @@ impl GoalError {
                 current,
                 given,
             } => version_changed_msg(goal, *current, *given),
-        }
+            _ => return None,
+        })
     }
 }
 

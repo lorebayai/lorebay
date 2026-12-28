@@ -863,11 +863,15 @@ fn push_plan_fields(body: &Value, fields: &mut Vec<Field>) {
 }
 
 fn linked_task_line(task: &Value) -> String {
-    format!(
-        "{} · {} · {}",
-        display_value(&task["key"]),
-        display_value(&task["title"]),
+    let state = if task["quiet"] == true {
+        "quiet".to_owned()
+    } else {
         display_value(&task["state"])
+    };
+    format!(
+        "{} · {} · {state}",
+        display_value(&task["key"]),
+        display_value(&task["title"])
     )
 }
 

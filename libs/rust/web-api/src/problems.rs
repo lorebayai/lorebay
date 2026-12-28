@@ -603,6 +603,7 @@ impl From<TaskAccessError> for ApiProblem {
             TaskAccessError::Space(error) => error.into(),
             TaskAccessError::StateInvalid(_)
             | TaskAccessError::StateOperationInvalid { .. }
+            | TaskAccessError::StateRefused(_)
             | TaskAccessError::Waiting { .. } => Self::new(TASK_STATE_INVALID, detail),
             error => Self::internal(&error),
         }
@@ -669,6 +670,9 @@ impl From<TaskError> for ApiProblem {
             TaskError::GoalNotInForce(_) => Self::new(TASK_GOAL_NOT_IN_FORCE, error.message()),
             TaskError::OtherSponsor(_) => Self::new(TASK_OTHER_SPONSOR, error.message()),
             TaskError::Taken(_) => Self::new(TASK_TAKEN, error.message()),
+            TaskError::NeedsClick(_) => {
+                Self::new(lorebay_http::CALLER_BROWSER_ONLY, error.message())
+            }
             TaskError::OwnPartyAccept(_) => Self::new(ACCESS_ROLE_NOT_ALLOWED, error.message()),
             TaskError::RelayNotAllowed(_) => Self::new(REQUEST_RELAY_NOT_ALLOWED, error.message()),
             TaskError::ResultChanged { .. } => Self::new(TASK_RESULT_CHANGED, error.message()),
@@ -750,6 +754,9 @@ impl From<KnowledgeError> for ApiProblem {
             KnowledgeError::RulesLimitReached { .. } => {
                 Self::new(KNOWLEDGE_RULES_LIMIT_REACHED, error.message())
             }
+            KnowledgeError::Unsupported => {
+                Self::new(lorebay_http::SERVER_FEATURE_UNSUPPORTED, error.message())
+            }
             KnowledgeError::VersionChanged { .. } => {
                 Self::new(KNOWLEDGE_VERSION_CHANGED, error.message())
             }
@@ -790,7 +797,7 @@ impl From<PersonRequestError> for ApiProblem {
             | PersonRequestError::InvalidProposal
             | PersonRequestError::InvalidFilter
             | PersonRequestError::EmptyBatch
-            | PersonRequestError::InvalidReason
+            | PersonRequestError::InvalidReason(_)
             | PersonRequestError::InvalidHash
             | PersonRequestError::InvalidDuplicateOf) => invalid_request_input(error),
             PersonRequestError::Knowledge(error) => error.into(),
@@ -816,7 +823,9 @@ fn person_request_code(error: &PersonRequestError) -> Option<ErrorCode> {
         }
         PersonRequestError::NoApprovalPage(_) => lorebay_http::SERVER_FEATURE_UNSUPPORTED,
         PersonRequestError::NameTaken => KNOWLEDGE_PATH_TAKEN,
-        PersonRequestError::Outdated { .. } => KNOWLEDGE_PROPOSAL_OUT_OF_DATE,
+        PersonRequestError::Outdated { .. } | PersonRequestError::RevisionNeedsContent { .. } => {
+            KNOWLEDGE_PROPOSAL_OUT_OF_DATE
+        }
         PersonRequestError::OwnParty { .. } => ACCESS_ROLE_NOT_ALLOWED,
         PersonRequestError::ProposalStale => KNOWLEDGE_PROPOSAL_STALE,
         _ => return None,
@@ -900,7 +909,7 @@ fn delete_space_preview(preview: lorebay_core::DeletePreview, detail: Message) -
 
 fn invalid_request_input(error: PersonRequestError) -> ApiProblem {
     let (field, code) = match &error {
-        PersonRequestError::InvalidReason => ("text", "invalid"),
+        PersonRequestError::InvalidReason(_) => ("text", "invalid"),
         PersonRequestError::InvalidHash => ("hash", "invalid"),
         PersonRequestError::InvalidDuplicateOf => ("duplicate_of", "invalid"),
         PersonRequestError::TooManyCharacters { field, .. } => (*field, "too_long"),
@@ -997,13 +1006,14 @@ fn render_member_effects(preview: lorebay_core::MemberRemovalPreview) -> Vec<Pre
 
 impl From<lorebay_core::GoalError> for ApiProblem {
     fn from(error: lorebay_core::GoalError) -> Self {
-        match &error {
+        match error {
             lorebay_core::GoalError::UnitMismatch { .. } => {
                 Self::new(GOAL_UNIT_MISMATCH, error.message())
             }
             lorebay_core::GoalError::DeciderNotAllowed(_) => {
                 Self::new(GOAL_DECIDER_NOT_ALLOWED, error.message())
             }
+            lorebay_core::GoalError::File(file_error) => file_error.into(),
             _ => error
                 .problem()
                 .map_or_else(|| Self::internal(&error), Into::into),

@@ -36,6 +36,15 @@
   margin-block-end: var(--space-sm);
 }
 
+.recovery {
+  display: contents;
+}
+
+/* The line sits outside any stack that would space it from what it speaks of. */
+.recovery > [data-outcome] {
+  margin-block-end: var(--space-xs);
+}
+
 /* Paints over the shadow under a proposal's held actions. */
 .chat {
   position: relative;
@@ -87,11 +96,18 @@
 
 .knowledgeDecisions {
   display: grid;
-  gap: var(--space-2xs);
+  gap: var(--space-md);
   margin: 0;
-  padding-inline-start: var(--space-lg);
+  padding: 0;
+  list-style: none;
   font: var(--type-body-sm);
   overflow-wrap: anywhere;
+}
+
+.knowledgeDecisions li {
+  display: grid;
+  gap: var(--space-2xs);
+  min-inline-size: 0;
 }
 
 .answerTrail {

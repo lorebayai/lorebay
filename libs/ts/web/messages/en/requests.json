@@ -1,4 +1,10 @@
 {
+  "heldAnswer": {
+    "offline": "You’re offline. Your Undo hasn’t reached {brand} yet.",
+    "late": "Your Undo didn’t reach {brand} in time, so your answer stands.",
+    "lateNotMe": "Your Undo didn’t reach {brand} in time, so Not me stands.",
+    "unknown": "Not clear yet whether your answer reached {brand}. This page will check."
+  },
   "decisionView": {
     "reviewTested": "{totalNumber, plural, other {Tested · {checked} of {total} checked}}",
     "filesWithHiddenText": "{countNumber, plural, one {{count} file has hidden text.} other {{count} files have hidden text.}}",
@@ -163,6 +169,9 @@
     "goalConfirmed": "{actor, select, you {You} someone {A person} other {<bdi>{name}</bdi>}} confirmed it achieved{channel, select, none {} cli { · via CLI} cliDevice { · via CLI ({device})} web { · on the web} stepUp { · on the step-up page} stepUpTool { · on the step-up page, opened from {tool}} chatRelay { · in chat, relayed by {agent} ({vendor})} cliRelay { · relayed by {agent} ({vendor})} other { · {custom}}}",
     "goalNotYet": "{actor, select, you {You} someone {A person} other {<bdi>{name}</bdi>}} said not yet: “<bdi>{reason}</bdi>”{channel, select, none {} cli { · via CLI} cliDevice { · via CLI ({device})} web { · on the web} stepUp { · on the step-up page} stepUpTool { · on the step-up page, opened from {tool}} chatRelay { · in chat, relayed by {agent} ({vendor})} cliRelay { · relayed by {agent} ({vendor})} other { · {custom}}}",
     "answered": "{actor, select, you {You} someone {A person} other {{name}}} answered “{outcome}”",
+    "closingKnowledgeDecision": "{decision, select, approve_knowledge {Closing approval} decline_knowledge {Closing decline} other {Closing decision}}{named, select, yes { · {title}} other {}}",
+    "knowledgeChangeOutcome": "{title} · {status, select, approved {Approved} rejected {Declined} dismissed {Dismissed} stale {Needs redoing} withdrawn {Withdrawn} pending {Pending} other {Resolved}}",
+    "knowledgeBatchReceipt": "{hasApproved, select, yes {{approved, plural, other {# approved}}} other {}}{sep1, select, yes { · } other {}}{hasDeclined, select, yes {{declined, plural, other {# declined}}} other {}}{sep2, select, yes { · } other {}}{hasWithdrawn, select, yes {{withdrawn, plural, other {# withdrawn}}} other {}}{sep3, select, yes { · } other {}}{hasStale, select, yes {{stale, plural, other {# needs redoing}}} other {}}",
     "declinedWith": "{actor, select, you {You} someone {A person} other {{name}}} declined: “{outcome}”",
     "declined": "{actor, select, you {You} someone {A person} other {{name}}} declined",
     "decidedWith": "{actor, select, you {You} someone {A person} other {{name}}} {decision, select, answered {answered} approved {approved} declined {declined} accepted {accepted} requestedChanges {requested changes} dismissed {dismissed} confirmed {confirmed} notYet {not yet} provided {provided} acknowledged {acknowledged} handedOff {handed off} reassigned {reassigned} other {resolved}}: “{outcome}”",

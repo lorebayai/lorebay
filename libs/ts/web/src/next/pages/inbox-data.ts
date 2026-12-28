@@ -32,7 +32,7 @@ import type { RouteNavigation } from "../../shell/route-navigation";
 import { isKnowledgeProposal } from "../../tables/request-notice";
 import { fileVersionHref } from "./files-data";
 import {
-  entryLinkPattern,
+  hasProposalEntryLink,
   readKnowledgeBatch,
   readKnowledgeEntryLinks,
   withKnowledgeEntryLinks,
@@ -474,7 +474,12 @@ export async function readRemovedKnowledge(
   navigation: RouteNavigation,
 ): Promise<RemovedKnowledgeFocus | undefined> {
   const removals = approvedRemovals(row);
-  if (!row.space || !removals.length) return;
+  if (!row.space || !row.proposals.length) return;
+  const hasLink =
+    row.state === "resolved" &&
+    isKnowledgeProposal(row) &&
+    hasProposalEntryLink(row.words);
+  if (!removals.length && !hasLink) return;
   const space = row.space;
   const scope = { namespace: namespace.id, space: space.id };
   const resolved = await Promise.all(
@@ -498,20 +503,6 @@ export async function readRemovedKnowledge(
           return undefined;
         throw error;
       }
-    }),
-  );
-  const words = row.words;
-  const hasLink = Boolean(
-    words &&
-    "proposals" in words &&
-    removals.some((proposal) => {
-      const item = words.proposals.find((entry) => entry.id === proposal.id);
-      return (
-        item &&
-        "difference" in item &&
-        Array.isArray(item.difference) &&
-        item.difference.some((line) => entryLinkPattern.test(line))
-      );
     }),
   );
   const entries = hasLink

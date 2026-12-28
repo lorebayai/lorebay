@@ -31,6 +31,8 @@ pub struct FilesConfig {
     pub prepared_text: Option<DurationText>,
     /// The most text of a file an agent reads, `64KB` to `16MB`; `1MB` by default.
     pub scanned_text: Option<SizeText>,
+    /// The largest version compared as text, `64KB` to `16MB`; `1MB` by default.
+    pub largest_comparison: Option<SizeText>,
     pub scanned_pdf: ScannedPdfConfig,
     /// How long one preview may take, `10s` to `50s`; `50s` by default.
     pub preview_time: Option<DurationText>,
@@ -95,6 +97,7 @@ pub struct FileSettings {
     pub unfinished_upload: Duration,
     pub prepared_text: Duration,
     pub scanned_text: usize,
+    pub largest_comparison: u64,
     pub scanned_pdf_size: usize,
     pub scanned_pdf_pages: usize,
     pub preview_time: Duration,
@@ -170,6 +173,14 @@ impl FilesConfig {
         advanced.at_most(&inline, &part_size);
         advanced.at_most(&inline, &largest_file);
         files.inline_upload = inline.value;
+        files.largest_comparison = advanced
+            .size(
+                "largest_comparison",
+                self.largest_comparison.as_ref(),
+                files.largest_comparison,
+                SCANNED_TEXT_RANGE,
+            )
+            .value;
         self.check_reading(&mut advanced, files);
         self.check_previews(&mut advanced, files);
     }
@@ -357,6 +368,7 @@ impl Default for FileSettings {
             unfinished_upload: Duration::from_secs(HOUR),
             prepared_text: Duration::from_secs(30 * 60),
             scanned_text: 1_000_000,
+            largest_comparison: 1_000_000,
             scanned_pdf_size: 16 << 20,
             scanned_pdf_pages: 1_024,
             preview_time: Duration::from_secs(50),

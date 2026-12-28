@@ -445,7 +445,7 @@ const demoProposals = [
         before: "",
         after: ruleText,
         placement: "Joins Pricing between Annual billing and Crew plan limits",
-        effects: ["Every agent reads this at session start."],
+        effects: [],
         similar: ["Crew plan limits", "Discounts"],
       },
     ],

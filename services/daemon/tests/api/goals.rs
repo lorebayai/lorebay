@@ -1,3 +1,5 @@
+mod confirmation;
+
 use reqwest::header::CONTENT_TYPE;
 use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
@@ -436,7 +438,12 @@ async fn passed_checks_open_no_achievement_request_when_turned_off() {
         .unwrap();
     let goal = list_page(&server, &person, &format!("{GOALS}/G-1"), &[]).await;
     assert_eq!(goal["terms"]["checks"][0]["state"], "passed");
-    assert_eq!(goal["confirmation"], Value::Null);
+    assert!(
+        goal["confirmation"]["label"]
+            .as_str()
+            .unwrap()
+            .contains("confirm it's achieved")
+    );
     assert_eq!(goal["waiting"], json!([]));
     let requests = "/v1/namespaces/team/requests";
     let waiting = list_page(&server, &person, requests, &[("view", "waiting")]).await;
@@ -505,7 +512,7 @@ async fn goal_decisions_answer_the_same_through_web_api_and_mcp() {
         json!({"goal_id": Uuid::now_v7()}),
     )
     .await;
-    assert_eq!(denied["code"], "server.feature_unsupported");
+    assert_eq!(denied["code"], "caller.person_only");
     off.0.stop().await;
 
     let users = [(TEST_USERNAME, TEST_PASSWORD), ("bob", TEST_PASSWORD)];
@@ -1950,5 +1957,191 @@ async fn released_pursuit_returns_catalog_reason_after_sponsor_becomes_viewer() 
         read["released"]["reason_values"],
         json!({"name":"bob","space":"Team"})
     );
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn finding_keeps_stored_unit_after_limit_is_lowered() {
+    let (server, person, agent) = setup().await;
+    let unit = "x".repeat(32);
+    let mut terms = input();
+    terms["checks"] = json!([{"kind":"target", "target": {
+        "name":"Latency", "unit":unit, "direction":"at_most", "baseline":180.0, "target":120.0
+    }}]);
+    let response = request(&server, &person, Method::POST, GOALS, terms).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let goal: Value = response.json().await.unwrap();
+    call(
+        &server,
+        &agent,
+        "pursue_goal",
+        json!({"goal_id":goal["id"]}),
+    )
+    .await;
+    let directory = server.stop().await;
+    let server = Server::restart_configured(directory, |config| {
+        config["texts"]["advanced"]["unit"] = json!(8);
+    })
+    .await;
+    let recorded = call(
+        &server,
+        &agent,
+        "add_finding",
+        json!({
+            "goal_id":goal["id"], "check_id":goal["terms"]["checks"][0]["id"],
+            "reading":{"value":118.0,"unit":unit}, "evidence":"https://ci.example.com/runs/1"
+        }),
+    )
+    .await;
+    assert_eq!(recorded["outcome"], "done", "{recorded}");
+    assert_eq!(recorded["check"]["state"], "claimed_pass");
+    let stored = list_page(&server, &person, &format!("{GOALS}/G-1"), &[]).await;
+    assert_eq!(stored["terms"]["checks"][0]["target"]["unit"], unit);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn bind_goal_reuses_stored_mode_after_title_length_is_lowered() {
+    let (server, person, agent) = setup().await;
+    let goal: Value = request(&server, &person, Method::POST, GOALS, input())
+        .await
+        .json()
+        .await
+        .unwrap();
+    let mode = "x".repeat(200);
+    call(
+        &server,
+        &agent,
+        "pursue_goal",
+        json!({"goal_id":goal["id"]}),
+    )
+    .await;
+    call(
+        &server,
+        &agent,
+        "bind_goal",
+        json!({"goal_id":goal["id"],"goal_mode":mode}),
+    )
+    .await;
+    let directory = server.stop().await;
+    let server = Server::restart_configured(directory, |config| {
+        config["texts"]["title"] = json!(20);
+    })
+    .await;
+    let rebound = call(
+        &server,
+        &agent,
+        "bind_goal",
+        json!({"goal_id":goal["id"],"goal_mode":mode}),
+    )
+    .await;
+    assert_eq!(rebound["outcome"], "done");
+    let refused = call_error(
+        &server,
+        &agent,
+        "bind_goal",
+        json!({"goal_id":goal["id"],"goal_mode":"x".repeat(21)}),
+    )
+    .await;
+    let detail = refused["errors"][0]["detail"].as_str().unwrap();
+    assert!(detail.contains("21") && detail.contains("20"), "{refused}");
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn spend_keeps_budget_unit_after_limit_is_lowered() {
+    let (server, person, agent) = setup().await;
+    let mut terms = input();
+    terms["budget"] = json!({"amount":400,"unit":"X".repeat(32)});
+    let response = request(&server, &person, Method::POST, GOALS, terms).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let goal: Value = response.json().await.unwrap();
+    call(
+        &server,
+        &agent,
+        "pursue_goal",
+        json!({"goal_id":goal["id"]}),
+    )
+    .await;
+    let directory = server.stop().await;
+    let server = Server::restart_configured(directory, |config| {
+        config["texts"]["advanced"]["unit"] = json!(8);
+    })
+    .await;
+    let mut arguments = json!({"goal_id":goal["id"],"amount":100,"unit":"x".repeat(32),
+        "basis":"metered","as_of":"2026-01-01T00:00:00Z"});
+    let reported = call(&server, &agent, "add_spend_report", arguments.clone()).await;
+    assert_eq!(reported["outcome"], "done", "{reported}");
+    let stored = list_page(&server, &person, &format!("{GOALS}/G-1"), &[]).await;
+    assert_eq!(stored["spend"]["total"]["amount"], 100.0);
+    arguments["unit"] = json!("y".repeat(9));
+    let refused = call_error(&server, &agent, "add_spend_report", arguments).await;
+    let detail = refused["errors"][0]["detail"].as_str().unwrap();
+    assert!(detail.contains('9') && detail.contains('8'), "{refused}");
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn finding_inline_file_returns_attached_to_in_web_and_mcp_and_remove_preview() {
+    use base64::Engine;
+    use base64::prelude::BASE64_STANDARD;
+    let (server, person, agent) = setup().await;
+    let created = request(&server, &person, Method::POST, GOALS, input()).await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let payload = vec![b'A'; 200 * 1024];
+    let body = json!({
+        "verdict": "pass",
+        "wording_version": 1,
+        "file": {
+            "name": "sign-off.txt",
+            "content": BASE64_STANDARD.encode(&payload),
+            "encoding": "base64",
+        }
+    });
+    let findings = format!("{GOALS}/G-1/checks/C-1/findings");
+    let response = request(&server, &person, Method::POST, &findings, body).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let recorded: Value = response.json().await.unwrap();
+    assert_eq!(recorded["check"]["state"], "passed");
+    let file_id = recorded["finding"]["evidence"]["file"]["id"]
+        .as_str()
+        .unwrap();
+    let file_key = recorded["finding"]["evidence"]["file"]["key"]
+        .as_str()
+        .unwrap();
+
+    let file_path = format!("{}/files/{file_key}", GOALS.trim_end_matches("/goals"));
+    let detail = list_page(&server, &person, &file_path, &[]).await;
+    assert!(detail["task"].is_null());
+    assert_eq!(detail["attached_to"]["kind"], "check");
+    assert_eq!(detail["attached_to"]["goal"]["key"], "G-1");
+    assert_eq!(detail["attached_to"]["check"]["key"], "C-1");
+
+    let mcp_file = call(&server, &agent, "get_file", json!({"file_id": file_id})).await;
+    assert!(mcp_file["task"].is_null());
+    assert_eq!(mcp_file["attached_to"]["kind"], "check");
+    assert_eq!(mcp_file["attached_to"]["goal"]["key"], "G-1");
+
+    let preview_resp = request(&server, &person, Method::DELETE, &file_path, json!({})).await;
+    assert_eq!(preview_resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let preview: Value = preview_resp.json().await.unwrap();
+    assert_eq!(preview["preview"].as_array().unwrap().len(), 2);
+
+    let removed_resp = request(
+        &server,
+        &person,
+        Method::DELETE,
+        &file_path,
+        json!({"confirm": true}),
+    )
+    .await;
+    assert_eq!(removed_resp.status(), StatusCode::OK);
+    let removed: Value = removed_resp.json().await.unwrap();
+    assert_eq!(removed["tombstone_code"], "file_gone.removed");
+    assert!(removed["namespace_id"].is_string());
+    let read_goal = list_page(&server, &person, &format!("{GOALS}/G-1"), &[]).await;
+    let ev_file = &read_goal["checks"][0]["findings"][0]["evidence"]["file"];
+    assert!(ev_file["short_link"].is_null());
+    assert!(ev_file["removed"].as_str().unwrap().contains("removed by"));
     server.stop().await;
 }

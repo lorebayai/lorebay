@@ -38,6 +38,7 @@ mod spaces;
 mod spend;
 mod status;
 mod tasks;
+mod uploads;
 mod users;
 
 pub(super) use pages::{
@@ -61,7 +62,7 @@ pub(crate) async fn run(
     match command {
         Command::Audit { command } => audit::run(command, &store, json).await,
         Command::Comment { command } => comments::run(command, &store, mode).await,
-        Command::AgentFile { command } => agent_files::run(command, &store).await,
+        Command::AgentFile { command } => agent_files::run(command, &store, mode).await,
         Command::Context { command } => context::run(command, &store, mode).await,
         Command::Export { space, to, .. } => {
             exports::run(&store, space.as_deref(), &to, mode).await

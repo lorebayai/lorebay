@@ -360,10 +360,6 @@ fn core_surfaces(path: &str, method: &str) -> &'static [&'static str] {
         "/v1/namespaces/{namespace}/spaces/{space}/pins"
         | "/v1/namespaces/{namespace}/spaces/{space}/pins/{record}"
         | "/v1/namespaces/{namespace}/spaces/{space}/pins/{record}/move" => &["web_api", "pins"],
-        "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/confirm"
-        | "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/not-yet" => {
-            &["web_api", "achievement_requests"]
-        }
         "/v1/namespaces/{namespace}/search" => &["web_api", "search_by_key", "search_by_name"],
         "/v1/discovery" | "/v1/skill" => &[],
         "/v1/openapi.json" => &["api_reference"],
@@ -382,7 +378,8 @@ fn core_surfaces(path: &str, method: &str) -> &'static [&'static str] {
         | "/v1/namespaces/{namespace}/spaces/{space}/mark-seen" => &["web_api", "seen_state"],
         "/v1/namespaces/{namespace}/figures/{figure}"
         | "/v1/namespaces/{namespace}/figures/agent-spend" => &["web_api", "figures"],
-        "/v1/namespaces/{namespace}/figures/returned-failed" => {
+        "/v1/namespaces/{namespace}/figures/returned-failed"
+        | "/v1/namespaces/{namespace}/spaces/{space}/tasks/outcomes" => {
             &["web_api", "figures", "returned_failed"]
         }
         path if path.starts_with("/v1/namespaces/{namespace}/home/") => &["web_api", "home"],

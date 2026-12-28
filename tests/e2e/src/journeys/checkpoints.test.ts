@@ -19,9 +19,13 @@ import {
 import { expectLinkNotice } from "../pages/notices";
 import { TaskPage } from "../pages/tasks";
 
-async function openBarRequest(page: Page, action: string): Promise<Locator> {
-  const button = page.getByRole("button", { name: action });
-  const panel = page.locator("[data-canvas-overlay]");
+async function openBarRequest(page: Page, title: string): Promise<Locator> {
+  const button = page.getByRole("button", {
+    name: /^(Open question|Open approval|Answer|Approve)$/u,
+  });
+  const panel = page
+    .getByRole("article", { name: "Request", exact: true })
+    .or(page.getByRole("dialog", { name: title }));
   await expect(async () => {
     // Retries clicks lost before hydration without re-clicking once a queued request stays behind.
     if (!(await panel.isVisible())) await button.click();
@@ -228,7 +232,7 @@ test("core/spaces/tasks: Record progress with checkpoints", async ({
         }),
       );
       await taskPage.openLive(org.slug, space.slug, key);
-      const panel = await openBarRequest(session.page, "Open question");
+      const panel = await openBarRequest(session.page, "Keep the old pages?");
       await panel.getByRole("button", { name: "Move them" }).click();
       // The answer is held for undo before it is sent.
       await expect(panel).toContainText("Answered · you · Move them", {
@@ -237,16 +241,19 @@ test("core/spaces/tasks: Record progress with checkpoints", async ({
     });
 
     await test.step("a request answered by someone else doesn't turn into the next one", async () => {
-      for (const action of ["Publish the guides", "Publish the reference"]) {
+      const guide = "Publish the guides";
+      for (const action of [guide, "Publish the reference"]) {
         const asked = { task_id, space_id: space.id, action, values: [] };
         toolRecord(await toolWrite(laptop, "ask_approval", { ...asked, to }));
       }
       const elsewhere = await session.page.context().newPage();
       await taskPage.openLive(org.slug, space.slug, key);
       await elsewhere.goto(session.page.url());
-      const panel = await openBarRequest(session.page, "Open approval");
-      const otherPanel = await openBarRequest(elsewhere, "Open approval");
-      await otherPanel.getByRole("button", { name: "Approve" }).click();
+      const panel = await openBarRequest(session.page, guide);
+      const otherPanel = await openBarRequest(elsewhere, guide);
+      await otherPanel
+        .getByRole("button", { name: "Approve", exact: true })
+        .click();
       await expect(panel).toContainText("Approved · you");
       await expect(panel).not.toContainText("Publish the reference");
       await elsewhere.close();
@@ -278,8 +285,7 @@ test("core/spaces/tasks: Record progress with checkpoints", async ({
     await taskPage.open(org.slug, space.slug, key);
     await taskPage.expectTitle("Migrate the docs");
     await taskPage.expectState("Done");
-    await taskPage.expectCheckpointCount(21);
-    await taskPage.openHistory();
+    await taskPage.openHistory("Migrate the docs", 21);
     await taskPage.expectCurrentChapter("Moved checkpoint 20");
     await expect(taskPage.chapter("Moved checkpoint 21")).toHaveCount(0);
     await taskPage.nextChapter();
@@ -290,13 +296,13 @@ test("core/spaces/tasks: Record progress with checkpoints", async ({
     await test.step("the person reads the finished run as a whole", async () => {
       await taskPage.openLive(org.slug, space.slug, key);
       await taskPage.expectWholeOutline([
-        "Starting",
         ...Array.from(
           { length: 19 },
           (_, index) => `Moved checkpoint ${String(21 - index)}`,
         ),
         "Moved the reference",
         "Moved the guides",
+        "Starting",
       ]);
     });
   }

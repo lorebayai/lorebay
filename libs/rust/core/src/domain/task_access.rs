@@ -56,6 +56,7 @@ pub enum TaskAccessError {
         state: String,
         hint: TaskStateHint,
     },
+    StateRefused(Message),
     Waiting {
         requests: String,
     },
@@ -70,9 +71,10 @@ impl TaskAccessError {
             Self::ClaimLapsed(_) => "task.claim_lapsed",
             Self::Canceled(_) => "task.canceled",
             Self::Failed(_) => "task.failed",
-            Self::StateInvalid(_) | Self::StateOperationInvalid { .. } | Self::Waiting { .. } => {
-                "task.state_invalid"
-            }
+            Self::StateInvalid(_)
+            | Self::StateOperationInvalid { .. }
+            | Self::StateRefused(_)
+            | Self::Waiting { .. } => "task.state_invalid",
             Self::NotFound => "task.not_found",
             Self::PermissionRequired => "access.role_not_allowed",
             Self::Space(error) => error.code(),
@@ -87,7 +89,8 @@ impl TaskAccessError {
             | Self::Failed(detail)
             | Self::Held(detail)
             | Self::HeldByAnotherParty(detail)
-            | Self::NotHolder(detail) => detail.clone(),
+            | Self::NotHolder(detail)
+            | Self::StateRefused(detail) => detail.clone(),
             Self::Database(_) | Self::Internal(_) => Message::default(),
             Self::NotFound => message!(messages, "task-not-found"),
             Self::PermissionRequired => message!(messages, "core-access-role-not-allowed"),
@@ -668,12 +671,31 @@ fn check_task_state(
     };
     if valid {
         Ok(())
+    } else if action == TaskAction::RegisterAgentFile {
+        Err(file_state_error(task))
     } else if task.state == "waiting" {
         Err(TaskAccessError::Waiting {
             requests: String::new(),
         })
     } else {
         Err(TaskAccessError::StateInvalid(task.state.clone()))
+    }
+}
+
+fn file_state_error(task: &Model) -> TaskAccessError {
+    let key = Value::Text(format_key(KeyKind::Task, task.number));
+    match task.state.as_str() {
+        "done" => TaskAccessError::StateRefused(message!(
+            messages,
+            "core-task-state-invalid-file-done",
+            task = key
+        )),
+        "planned" => TaskAccessError::StateRefused(message!(
+            messages,
+            "core-task-state-invalid-file-planned",
+            task = key
+        )),
+        _ => TaskAccessError::StateInvalid(task.state.clone()),
     }
 }
 

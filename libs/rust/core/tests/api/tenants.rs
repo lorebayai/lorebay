@@ -114,6 +114,7 @@ async fn create_tenant_refuses_duplicate_slug_when_creates_race() {
             &transaction,
             &suggestion.try_into().unwrap(),
             TenantKind::Org,
+            lorebay_core::Settings::default().new_name_tries,
         )
         .await
         .unwrap();
@@ -339,7 +340,7 @@ async fn tenant_name_takes_100_characters() {
     }
     assert!(matches!(
         TenantDetails::new("界".repeat(101), "acme".to_owned().try_into().unwrap()),
-        Err(TenantInputError::NameTooLong)
+        Err(TenantInputError::NameTooLong(_))
     ));
     assert!(matches!(
         TenantDetails::new(" \t\n".to_owned(), "acme".to_owned().try_into().unwrap()),
@@ -405,7 +406,13 @@ async fn assert_slugs_held(
     for slug in slugs {
         assert_eq!(found[&slug].id, tenant);
         let slug = TenantSlug::try_from(slug)?;
-        let availability = tenant_slug_availability(&transaction, &slug, kind).await?;
+        let availability = tenant_slug_availability(
+            &transaction,
+            &slug,
+            kind,
+            lorebay_core::Settings::default().new_name_tries,
+        )
+        .await?;
         assert!(!availability.available);
     }
     transaction.commit().await?;
@@ -466,6 +473,7 @@ async fn create_and_rename_refuse_a_taken_id_and_a_missing_tenant() {
                 &transaction,
                 &"duplicate".to_owned().try_into().unwrap(),
                 TenantKind::Org,
+                lorebay_core::Settings::default().new_name_tries,
             )
             .await
             .unwrap()
@@ -593,6 +601,7 @@ async fn tenant_operations_refuse_agent_callers_without_changing_tenants() {
                 &transaction,
                 &"forbidden".to_owned().try_into().unwrap(),
                 TenantKind::Org,
+                lorebay_core::Settings::default().new_name_tries,
             )
             .await
             .unwrap()
@@ -692,7 +701,13 @@ async fn assert_long_slug_suggestion(fixture: &Fixture, kind: TenantKind) -> any
     assert_eq!(slug.len(), 63);
     create(fixture, OTHER_TENANT_ID, "Long slug", &slug).await?;
     let transaction = fixture.database.begin().await?;
-    let taken = tenant_slug_availability(&transaction, &slug.try_into()?, kind).await?;
+    let taken = tenant_slug_availability(
+        &transaction,
+        &slug.try_into()?,
+        kind,
+        lorebay_core::Settings::default().new_name_tries,
+    )
+    .await?;
     assert!(!taken.available);
     let suffix = match kind {
         TenantKind::Org => "-hq",
@@ -706,7 +721,13 @@ async fn assert_long_slug_suggestion(fixture: &Fixture, kind: TenantKind) -> any
         .suggestion
         .ok_or_else(|| anyhow::anyhow!("expected a suggestion"))?;
     let valid = TenantSlug::try_from(suggestion)?;
-    let free = tenant_slug_availability(&transaction, &valid, kind).await?;
+    let free = tenant_slug_availability(
+        &transaction,
+        &valid,
+        kind,
+        lorebay_core::Settings::default().new_name_tries,
+    )
+    .await?;
     assert!(free.available);
     assert!(free.suggestion.is_none());
     transaction.commit().await?;
@@ -732,10 +753,22 @@ async fn org_suggestion_tries_hq_first() {
 async fn assert_acme_suggestion(fixture: &Fixture, expected_org: &str) -> anyhow::Result<()> {
     let transaction = fixture.database.begin().await?;
     let acme = TenantSlug::try_from("acme".to_owned())?;
-    let org_read = tenant_slug_availability(&transaction, &acme, TenantKind::Org).await?;
+    let org_read = tenant_slug_availability(
+        &transaction,
+        &acme,
+        TenantKind::Org,
+        lorebay_core::Settings::default().new_name_tries,
+    )
+    .await?;
     assert!(!org_read.available);
     assert_eq!(org_read.suggestion.as_deref(), Some(expected_org));
-    let personal_read = tenant_slug_availability(&transaction, &acme, TenantKind::Personal).await?;
+    let personal_read = tenant_slug_availability(
+        &transaction,
+        &acme,
+        TenantKind::Personal,
+        lorebay_core::Settings::default().new_name_tries,
+    )
+    .await?;
     assert!(!personal_read.available);
     assert_eq!(personal_read.suggestion.as_deref(), Some("acme-2"));
     transaction.commit().await?;
