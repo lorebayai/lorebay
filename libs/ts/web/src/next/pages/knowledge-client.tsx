@@ -56,7 +56,7 @@ import {
 } from "../../shell/back-step";
 import { ConfirmDialogPresence } from "../../shell/confirm-dialog-presence";
 import { copyText } from "../../shell/copy-text";
-import { useAppNavigate } from "../../shell/navigation";
+import { useAppNavigate, useAppRefresh } from "../../shell/navigation";
 import { FrameOfflineRetry } from "../../shell/offline-retry";
 import { OfflineNotice } from "../../shell/state-view";
 import {
@@ -513,17 +513,16 @@ function KnowledgeWorkspace({
     [resolved.root, knowledgeBase, availableEntries, webBase, scene.navigation],
   );
 
+  const refreshApp = useAppRefresh();
   const contextSource = useMemo(
     () =>
       personalContext
         ? personalContextSource(
             { webBase, namespace: scene.namespaceId, space: scene.spaceId },
-            () => {
-              router.refresh();
-            },
+            refreshApp,
           )
         : undefined,
-    [personalContext, router, scene.namespaceId, scene.spaceId, webBase],
+    [personalContext, refreshApp, scene.namespaceId, scene.spaceId, webBase],
   );
   const [query, setQuery] = useState("");
   const [order, setOrder] = useState<KnowledgeOrder>("name");

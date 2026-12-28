@@ -16,7 +16,11 @@ import { loginOf, type Org, type Person } from "../target";
 
 async function beginDraft(page: Page, web: string, org: Org, session: Session) {
   const name = "Refund Policy";
-  const space = await spaceWith(session, `Drafts ${personAt(org, 0).username}`);
+  const space = await spaceWith(
+    session,
+    `Drafts ${personAt(org, 0).username}`,
+    [[personAt(org, 1), "viewer"]],
+  );
   await createEntry(
     session,
     space,
@@ -78,6 +82,11 @@ for (const samePerson of [true, false]) {
       await knowledge.submit("Publish");
       await knowledge.expectEntryText(draft);
     } else {
+      await expect(
+        draftTab
+          .getByRole("article")
+          .getByText("Original guidance.", { exact: true }),
+      ).toBeVisible({ timeout: 60_000 });
       await expect(
         draftTab.getByRole("link", { name: "Sign in to send." }),
       ).toHaveCount(0, { timeout: 60_000 });

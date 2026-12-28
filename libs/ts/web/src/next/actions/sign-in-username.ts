@@ -5,7 +5,7 @@ import { z } from "zod";
 import { acceptUsername, changeProfile } from "../../api/accounts";
 import { requestAddress } from "../../server/address";
 import { call, newIdempotencyKey, WebApiError } from "../../server/caller";
-import { endSessionOnRefusal } from "../../server/session";
+import { endSessionOnRefusal, getViewer } from "../../server/session";
 import { validation } from "../../views/account/accounts/sign-up/account-validation";
 import {
   authAccess,
@@ -24,6 +24,7 @@ const suggestionInput = z.object({ suggestion: nonempty });
 
 export async function acceptUsernameAction(
   next: string | undefined,
+  reader: string,
   previous: UsernameResult | null,
   form: FormData,
 ): Promise<UsernameResult> {
@@ -31,7 +32,13 @@ export async function acceptUsernameAction(
   const suggestion = suggestionInput.safeParse({
     suggestion: formText(form, "suggestion"),
   });
-  if (!(await readAuthPreamble(() => authAccess("sign_in_username", true))))
+  if (
+    !(await readAuthPreamble(
+      async () =>
+        (await getViewer())?.userId === reader &&
+        authAccess("sign_in_username", true),
+    ))
+  )
     return {
       ok: false,
       code: "unavailable",

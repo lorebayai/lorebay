@@ -50,14 +50,14 @@ import { AgentPanel, agentPanelRecord } from "./agent-panel";
 import { useRecordSearch } from "./record-search";
 import {
   HoldMove,
-  forgetTypedText,
-  hasTypedText,
   MoveHeld,
   RegisterLeaveGuard,
   StartMove,
   WatchLiveSpace,
 } from "./moved-address";
-import type { LeaveGuard } from "../../shell/hold-move";
+import { HoldDraft, type LeaveGuard } from "../../shell/hold-move";
+import { useDraftSession } from "../../shell/draft-session";
+import { forgetTypedText, hasDraftText } from "../../shell/typed-text";
 import { DropMovedNotice } from "./space-moved";
 import type { AppFrameProps } from "../../shell/app-frame";
 import { PageRoutesContext } from "../../shell/page-routes";
@@ -452,8 +452,14 @@ export default function FrameRoute({
   const signingOut = useRef(false);
   const leavingSession = useRef(false);
   const leaveGuards = useRef(new Set<LeaveGuard>());
-  const waitingForSignIn = useRef(false);
-  const [draftHeld, setDraftHeld] = useState(false);
+  const heldDrafts = useRef(new Set<object>());
+  const holdDraft = useCallback(() => {
+    const draft = {};
+    heldDrafts.current.add(draft);
+    return () => {
+      heldDrafts.current.delete(draft);
+    };
+  }, []);
   const signInHref = base + routePath("sign_in");
   const isSessionEnding = useCallback(
     () => signingOut.current || leavingSession.current,
@@ -461,23 +467,21 @@ export default function FrameRoute({
   );
   const hasDraft = useCallback(
     () =>
-      waitingForSignIn.current ||
+      heldDrafts.current.size > 0 ||
       leaveGuards.current.size > 0 ||
-      hasTypedText(),
+      hasDraftText(),
     [],
   );
+  const {
+    current: draftSession,
+    held: draftHeld,
+    hold,
+    resume,
+  } = useDraftSession(hasDraft);
   const leaveSignedOut = useCallback(
     (destination: "sign_in" | "reload", keepDraft = true) => {
       if (isSessionEnding()) return false;
-      if (keepDraft && hasDraft()) {
-        if (!waitingForSignIn.current) {
-          waitingForSignIn.current = true;
-          flushSync(() => {
-            setDraftHeld(true);
-          });
-        }
-        return true;
-      }
+      if (keepDraft && hold()) return true;
       signingOut.current = true;
       forgetTypedText();
       flushSync(() => {
@@ -488,7 +492,7 @@ export default function FrameRoute({
       else window.location.reload();
       return true;
     },
-    [hasDraft, isSessionEnding, signInHref],
+    [hold, isSessionEnding, signInHref],
   );
   useSignOutListener(basePath, () => {
     leaveSignedOut("sign_in");
@@ -498,10 +502,10 @@ export default function FrameRoute({
       bindPageReader({
         base,
         reader,
-        hasDraft,
+        hasDraft: () => draftSession.current.held || hasDraft(),
         onEnded: (changed) => leaveSignedOut("reload", !changed),
       }),
-    [base, reader, hasDraft, leaveSignedOut],
+    [base, reader, draftSession, hasDraft, leaveSignedOut],
   );
   useLayoutEffect(() => forgetTypedText, [reader]);
   const [offline, setOffline] = useState<false | "offline" | "away">(false);
@@ -509,9 +513,14 @@ export default function FrameRoute({
   const askServer = useCallback(
     async (url: URL, signal?: AbortSignal) => {
       if (signal?.aborted || isSessionEnding()) return undefined;
-      const checkingHeldDraft = waitingForSignIn.current;
+      const { generation, held } = draftSession.current;
       const response = await fetch(url, { signal }).catch(() => undefined);
-      if (signal?.aborted || isSessionEnding()) return undefined;
+      if (
+        signal?.aborted ||
+        isSessionEnding() ||
+        generation !== draftSession.current.generation
+      )
+        return undefined;
       if (response?.status === 401) {
         leaveSignedOut(
           "reload",
@@ -520,15 +529,10 @@ export default function FrameRoute({
         );
         return undefined;
       }
-      if (waitingForSignIn.current) {
-        if (
-          !checkingHeldDraft ||
-          response?.status !== 204 ||
-          url.searchParams.has("namespace")
-        )
+      if (held) {
+        if (response?.status !== 204 || url.searchParams.has("namespace"))
           return undefined;
-        waitingForSignIn.current = false;
-        setDraftHeld(false);
+        resume();
       }
       const unanswered =
         !response ||
@@ -543,7 +547,7 @@ export default function FrameRoute({
       }
       return answer;
     },
-    [isSessionEnding, leaveSignedOut],
+    [draftSession, isSessionEnding, leaveSignedOut, resume],
   );
   // A refresh also drops the pages Next keeps for Back and Forward, so only a later hint ages one.
   const hinted = useRef(false);
@@ -1469,9 +1473,11 @@ export default function FrameRoute({
                         }
                       >
                         <DropMovedNotice />
-                        <ServerAway value={offline === "away"}>
-                          {shell}
-                        </ServerAway>
+                        <HoldDraft value={holdDraft}>
+                          <ServerAway value={offline === "away"}>
+                            {shell}
+                          </ServerAway>
+                        </HoldDraft>
                       </MoveHeld>
                     </HoldMove>
                   </RegisterLeaveGuard>

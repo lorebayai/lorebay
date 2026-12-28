@@ -26,7 +26,11 @@ export function SignInUsernameClient({
   ) => Promise<UsernameResult>;
 }) {
   const t = useTranslations();
-  const signOut = useSignOutRedirect(webBase, { reader, returnPath });
+  const signOut = useSignOutRedirect(webBase, {
+    reader,
+    returnPath,
+    keepDraft: true,
+  });
   const { result, formAction, pending, onSubmit } = useAuthSubmission(action);
   return (
     <SignOutGuard state={signOut}>

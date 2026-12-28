@@ -19,7 +19,6 @@ import type {
   ReviewReading,
 } from "@lorebay/ui/result-reader";
 import {
-  useContext,
   useEffect,
   useId,
   useLayoutEffect,
@@ -27,7 +26,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { HoldMove } from "../../../../shell/hold-move";
+import { useDraftMoveHold } from "../../../../shell/hold-move";
 import type { TaskFileAdding } from "./add-file";
 import type { FileRecord } from "./files-model";
 import type {
@@ -961,7 +960,6 @@ export function useTask(
         : current,
     );
   }
-  const holdMove = useContext(HoldMove);
   const { tested } = props;
   const canCheck =
     canAct && Boolean(props.onTest) && version === latestVersion && !stale;
@@ -976,7 +974,7 @@ export function useTask(
     Object.values(checkDrafts).some((draft) => Boolean(draft.words.trim())) ||
     (ask?.kind === "approval" && Boolean(requestDrafts[ask.id]?.text)) ||
     openAnswerIds.some((id) => Boolean(requestDrafts[id]?.text));
-  useEffect(() => (hasDraft ? holdMove() : undefined), [hasDraft, holdMove]);
+  useDraftMoveHold(hasDraft);
   const supplementVerdicts =
     canDecideResult &&
     !stale &&

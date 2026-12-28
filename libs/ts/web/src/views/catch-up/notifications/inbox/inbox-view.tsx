@@ -53,7 +53,7 @@ import {
   leaveBackStep,
   useBackStep,
 } from "../../../../shell/back-step";
-import { HoldMove } from "../../../../shell/hold-move";
+import { useDraftMoveHold } from "../../../../shell/hold-move";
 import {
   ConfirmDialogPresence,
   fadesConfirmation,
@@ -452,9 +452,8 @@ function InboxContent(projection: InboxViewProps) {
     localRead,
   );
   const { outcomes, heldPicks, unread, recentOutcomes } = facts;
-  const holdMove = useContext(HoldMove);
   const holdDraft = Object.values(written).some((text) => text !== "");
-  useEffect(() => (holdDraft ? holdMove() : undefined), [holdDraft, holdMove]);
+  useDraftMoveHold(holdDraft);
   useEffect(() => {
     if (!holdDraft) return;
     const ask = (event: BeforeUnloadEvent) => {

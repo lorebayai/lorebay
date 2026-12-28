@@ -4,6 +4,7 @@ import { Activity, type ReactNode } from "react";
 
 import { AddressStateView } from "./not-found/address-state-view";
 import type { SignOutState } from "./sign-out-signal";
+import { SignedOutDraft } from "./state-view";
 
 export function SignOutGuard({
   state,
@@ -22,7 +23,10 @@ export function SignOutGuard({
           onRetry={state.retry}
         />
       )}
-      <Activity mode={state.restoring ? "hidden" : "visible"}>
+      {state.draftHref && <SignedOutDraft href={state.draftHref} />}
+      <Activity
+        mode={state.restoring || state.draftHref ? "hidden" : "visible"}
+      >
         {children}
       </Activity>
     </>

@@ -67,11 +67,15 @@ export function usePersonalContextSession(source: PersonalContextSource) {
     if (!isOver(current)) show(result);
   }
 
-  const readFirst = useEffectEvent(read);
+  const readFirst = useEffectEvent(() => {
+    busy.current = false;
+    setPending(undefined);
+    void read();
+  });
   useEffect(() => {
     const controller = new AbortController();
     opening.current = controller;
-    void readFirst();
+    readFirst();
     return () => {
       controller.abort();
     };
@@ -138,7 +142,7 @@ export function usePersonalContextSession(source: PersonalContextSource) {
           retry: () => void run(action, call, done),
         });
     } finally {
-      busy.current = false;
+      if (opening.current === current) busy.current = false;
     }
   }
 

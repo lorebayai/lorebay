@@ -4,16 +4,20 @@ import {
   useCallback,
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
 import { flushSync } from "react-dom";
 
 import { latestNavigation } from "../live/navigation-start";
-import { firstRetryMs, nextRetryMs } from "../live/page-reads";
+import { bindPageReader, firstRetryMs, nextRetryMs } from "../live/page-reads";
+import { readerChangedHeader } from "../live/session-headers";
 import { routePath } from "../routes";
 import { navigationTarget } from "../routes/web-address";
 import { isUnansweredStatus } from "./action-result";
+import { useDraftSession } from "./draft-session";
+import { forgetTypedText, hasDraftText } from "./typed-text";
 import { useWebSettings } from "./web-settings";
 
 let senderId: string | undefined;
@@ -189,6 +193,7 @@ export function useSessionWatch({
 
 export type SignOutState = {
   signedOut: boolean;
+  draftHref?: string;
   restoring: boolean;
   offline: false | "offline" | "away";
   retry: () => void;
@@ -196,11 +201,18 @@ export type SignOutState = {
 
 export function useSignOutRedirect(
   webBase: string,
-  options: { reader?: string; returnPath: string },
+  options: { reader?: string; returnPath: string; keepDraft?: boolean },
 ): SignOutState {
-  const { returnPath } = options;
+  const { returnPath, reader, keepDraft } = options;
   const { base, basePath, signInHref } = signOutTarget(webBase, returnPath);
-  const reader = options.reader;
+  const returnHref =
+    navigationTarget(base, returnPath, base)?.href ?? signInHref;
+  const {
+    current: draftSession,
+    held,
+    hold,
+    resume,
+  } = useDraftSession(keepDraft ? hasDraftText : undefined);
   const signedOutRef = useRef(false);
   const [signedOut, setSignedOut] = useState(false);
   const [restoring, setRestoring] = useState(
@@ -211,14 +223,36 @@ export function useSignOutRedirect(
   );
   const [offline, setOffline] = useState<false | "offline" | "away">(false);
 
+  const leave = useCallback(
+    (href: string, preserveDraft: boolean) => {
+      if (signedOutRef.current) return false;
+      if (preserveDraft && keepDraft && hold()) return true;
+      signedOutRef.current = true;
+      if (keepDraft) forgetTypedText();
+      flushSync(() => {
+        setSignedOut(true);
+      });
+      window.location.replace(href);
+      return true;
+    },
+    [hold, keepDraft],
+  );
   useSignOutListener(basePath, () => {
-    if (signedOutRef.current) return;
-    signedOutRef.current = true;
-    flushSync(() => {
-      setSignedOut(true);
-    });
-    window.location.replace(signInHref);
+    leave(signInHref, reader !== undefined);
   });
+  useLayoutEffect(() => {
+    if (!keepDraft || reader === undefined) return;
+    const unbind = bindPageReader({
+      base,
+      reader,
+      hasDraft: () => draftSession.current.held || hasDraftText(),
+      onEnded: (changed) => leave(changed ? returnHref : signInHref, !changed),
+    });
+    return () => {
+      unbind();
+      forgetTypedText();
+    };
+  }, [base, reader, draftSession, keepDraft, leave, returnHref, signInHref]);
 
   const retry = useSessionWatch({
     enabled: reader !== undefined && !signedOut,
@@ -233,22 +267,27 @@ export function useSignOutRedirect(
     },
     onLook: async (signal) => {
       if (reader === undefined) return true;
+      const { generation, held: wasHeld } = draftSession.current;
       const url = new URL(base + "/web/counts");
       url.searchParams.set("reader", reader);
       const response = await fetch(url, { signal }).catch(() => undefined);
-      if (signal.aborted || signedOutRef.current) return false;
+      if (
+        signal.aborted ||
+        signedOutRef.current ||
+        generation !== draftSession.current.generation
+      )
+        return false;
       if (response?.status === 401) {
-        signedOutRef.current = true;
-        flushSync(() => {
-          setSignedOut(true);
-        });
-        window.location.replace(
-          response.headers.get("X-Lorebay-Account-Deleted") === "1"
-            ? `${base}${routePath("account_deleted")}`
-            : (navigationTarget(base, returnPath, base)?.href ?? signInHref),
+        const deleted =
+          response.headers.get("X-Lorebay-Account-Deleted") === "1";
+        leave(
+          deleted ? `${base}${routePath("account_deleted")}` : returnHref,
+          !deleted && !response.headers.has(readerChangedHeader),
         );
         return false;
       }
+      if (wasHeld && response?.status !== 204) return false;
+      if (wasHeld) resume();
       const unanswered =
         !response ||
         isUnansweredStatus(response.status) ||
@@ -264,5 +303,11 @@ export function useSignOutRedirect(
     },
   });
 
-  return { signedOut, restoring, offline, retry };
+  return {
+    signedOut,
+    draftHref: held ? signInHref : undefined,
+    restoring,
+    offline,
+    retry,
+  };
 }
