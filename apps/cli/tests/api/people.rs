@@ -148,11 +148,13 @@ async fn person_remove_removes_person_when_confirmed() {
 
 #[tokio::test]
 async fn person_remove_asks_again_when_incoming_owner_changes() {
-    let server = removable_team().await;
+    let mut server = Server::signed_in().await;
+    server.add_users(&["anna", "bobby"]).await;
+    server.seed_cli_sign_in("anna").await;
+    server.enable_username_changes().await;
     let anna = person_id(&server, "anna").await;
     let bobby = person_id(&server, "bobby").await;
     let admin = person_id(&server, &server.username).await;
-    server.seed_cli_sign_in("anna").await;
     assert_success(&server.run_as("anna", &["space", "create", "Launch"]).await);
     let add = [
         "member",
