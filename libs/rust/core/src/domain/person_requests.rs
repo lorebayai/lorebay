@@ -731,9 +731,20 @@ async fn prepare_batches(
     let parents = submission_parents(write, caller, space, task_id, contents.len()).await?;
     let mut contents = contents.into_iter();
     let mut batches = Vec::new();
+    let is_agent = caller.is_agent();
     for parent in parents {
-        let count = if caller.is_agent() { contents.len() } else { 1 };
-        let batch = contents.by_ref().take(count).collect();
+        let count = if is_agent { contents.len() } else { 1 };
+        let batch: Vec<_> = contents.by_ref().take(count).collect();
+        if !is_agent
+            && let [
+                PersonRequestContent::Change {
+                    target, changes, ..
+                },
+            ] = batch.as_slice()
+        {
+            let entry = target_entry(&target.target, &entries)?;
+            check_edit_version(write, &entry, target.version, changes).await?;
+        }
         batches.push(prepare_batch(write, caller, parent, batch, &entries).await?);
     }
     Ok(batches)
@@ -949,16 +960,6 @@ async fn prepare_batch(
     contents: Vec<PersonRequestContent>,
     entries: &[entry::Model],
 ) -> Result<PreparedBatch, PersonRequestError> {
-    if !caller.is_agent()
-        && let [
-            PersonRequestContent::Change {
-                target, changes, ..
-            },
-        ] = contents.as_slice()
-    {
-        let entry = target_entry(&target.target, entries)?;
-        check_edit_version(write, &entry, target.version, changes).await?;
-    }
     let parent_space_id = parent
         .space_id
         .ok_or_else(|| anyhow::anyhow!("Proposal parent request has no space"))?;
