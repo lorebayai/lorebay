@@ -883,7 +883,7 @@ export function EntryConfirmation({
     revision,
     version?.n,
   );
-  const submission = useGoalDecisionSubmission(key);
+  const submission = useGoalDecisionSubmission(key, { retryOnUnknown: true });
   const formId = useId();
   const collisionId = useId();
   const [renaming, setPath] = useState<{ key: string; path: string }>();
