@@ -539,6 +539,7 @@ function KnowledgeWorkspace({
   const [dialog, setDialog] = useState<EntryDialog | undefined>(undefined);
   const publishingRef = useRef(false);
   const [publishOutcome, setPublishOutcome] = useState<GoalDecisionResult>();
+  const [publishProposalKey, setPublishProposalKey] = useState<string>();
   const sendingPublish = publishOutcome?.kind === "pending";
   const [takeBackDialog, setTakeBackDialog] = useState<
     TakeBackSession | undefined
@@ -1334,6 +1335,7 @@ function KnowledgeWorkspace({
     if (publishingRef.current) return;
     publishingRef.current = true;
     setPublishOutcome({ kind: "pending" });
+    setPublishProposalKey(undefined);
     try {
       setPublishOutcome(await run());
     } catch {
@@ -1399,6 +1401,24 @@ function KnowledgeWorkspace({
           !contributor || sendingPublish
             ? {
                 outcome: publishOutcome,
+                action: publishProposalKey
+                  ? {
+                      label: t("web.library.confirm.openProposal", {
+                        request: publishProposalKey,
+                      }),
+                      onClick: () => {
+                        setDialog(undefined);
+                        setPublishProposalKey(undefined);
+                        navigate(
+                          basedRouteHref(webBase, "request", {
+                            namespace: scene.namespace,
+                            space: scene.spaceSlug,
+                            key: publishProposalKey,
+                          }),
+                        );
+                      },
+                    }
+                  : undefined,
                 submit: (run) => {
                   void submitPublish(run);
                 },
@@ -1414,6 +1434,7 @@ function KnowledgeWorkspace({
           setPendingLeave(undefined);
           if (dialog === "publish") {
             setPublishOutcome(undefined);
+            setPublishProposalKey(undefined);
             focusConfirmTrigger("publish");
           }
           if (dialog === "restore") focusConfirmTrigger("restore");
@@ -1686,6 +1707,7 @@ function KnowledgeWorkspace({
             isKeptCreate &&
             !result.ok &&
             result.code === "knowledge.path_taken" &&
+            !result.requestKey &&
             !hasAncestorConflict(writePath, takenPaths)
           ) {
             const refusedPaths = new Set(takenPaths);
@@ -1722,6 +1744,9 @@ function KnowledgeWorkspace({
           if (!result.ok) {
             if (!isSameSession(latestEditorRef.current, submitted)) {
               return undefined;
+            }
+            if (result.code === "knowledge.path_taken" && result.requestKey) {
+              setPublishProposalKey(result.requestKey);
             }
             return finishWriteFailure(
               result,
@@ -2538,7 +2563,10 @@ function KnowledgeWorkspace({
                     setEditor(undefined);
                     return;
                   }
-                  if (nextDialog === "publish") setPublishOutcome(undefined);
+                  if (nextDialog === "publish") {
+                    setPublishOutcome(undefined);
+                    setPublishProposalKey(undefined);
+                  }
                   setDialog(nextDialog);
                 }}
               />

@@ -10,6 +10,8 @@
     "answeredByYou": "Already answered by you",
     "answeredBy": "Already answered by {name}",
     "withdrawn": "Request withdrawn",
+    "taskCanceled": "Its task was canceled.",
+    "taskFailed": "Its task failed.",
     "askerWithdrew": "The asker withdrew this request.",
     "keyWithdrawn": "{key} was withdrawn.",
     "noLongerApplies": "Request no longer applies",

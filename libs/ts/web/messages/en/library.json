@@ -211,6 +211,7 @@
     "titleTaken": "This title is taken.",
     "attaches": "Attaches <file>{name}</file>",
     "previewAsApproved": "Preview as approved",
+    "openProposal": "Open {request}",
     "close": "Close"
   },
   "client": {

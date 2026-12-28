@@ -884,11 +884,46 @@ pub(super) async fn ensure_path_available(
         .into_iter()
         .find(|holder| Some(holder.id.to_string().as_str()) != own_id)
     {
+        if holder.deleted_at.is_none()
+            && holder.latest_version.is_none()
+            && let Some((request_key, request_id)) =
+                waiting_create_request(transaction, holder.id).await?
+        {
+            return Err(KnowledgeError::NameTakenByProposal {
+                request_key,
+                request_id,
+            });
+        }
         return Err(KnowledgeError::NameTaken {
             deleted: holder.deleted_at.is_some(),
         });
     }
     Ok(())
+}
+
+async fn waiting_create_request(
+    transaction: &DatabaseTransaction,
+    entry_id: Uuid,
+) -> Result<Option<(String, String)>, KnowledgeError> {
+    let parent_ids = KnowledgeProposalRepository::builder()
+        .connection(transaction)
+        .build()
+        .pending_parent_ids_for_entry(entry_id)
+        .await?;
+    let Some(parent_id) = parent_ids.into_iter().next() else {
+        return Ok(None);
+    };
+    let parent = PersonRequestRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_ids(&[parent_id])
+        .await?
+        .into_iter()
+        .next();
+    Ok(parent.and_then(|row| {
+        let key = format_key(KeyKind::Request, row.number?);
+        Some((key, row.id.to_string()))
+    }))
 }
 
 pub(super) async fn insert_entry(

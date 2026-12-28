@@ -698,11 +698,17 @@ export function projectFocusedRequest(
       };
     }
   } else if (req.status === "withdrawn") {
+    const causeDetail =
+      req.cause === "task_ended"
+        ? req.task?.state === "failed"
+          ? t("web.requestProjection.notice.taskFailed")
+          : t("web.requestProjection.notice.taskCanceled")
+        : req.cause;
     notice = {
       words: t("web.requestProjection.notice.withdrawn"),
       detail:
         req.reason ??
-        req.cause ??
+        causeDetail ??
         (req.decided_by === null && req.key
           ? t("web.requestProjection.notice.keyWithdrawn", { key: req.key })
           : t("web.requestProjection.notice.askerWithdrew")),

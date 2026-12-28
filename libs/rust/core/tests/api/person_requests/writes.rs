@@ -453,7 +453,10 @@ async fn proposed_identity(fixture: &Fixture) -> anyhow::Result<()> {
             create_knowledge_entry(write, &fixture.person, SPACE, new_entry("GUIDE")?).await
         })
         .await;
-    assert_eq!(taken.unwrap_err().code(), "knowledge.name_taken");
+    let taken = taken.unwrap_err();
+    assert_eq!(taken.code(), "knowledge.name_taken");
+    let request_key = parent.person_request.details.key.as_deref().unwrap();
+    assert!(taken.to_string().contains(request_key), "{taken}");
     fixture
         .state
         .run_write(async |write| {

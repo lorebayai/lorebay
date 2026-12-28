@@ -806,6 +806,7 @@ export type EntryConfirmationProps = SceneNavigation & {
   publish?: {
     outcome: GoalDecisionResult;
     submit: (run: () => Promise<GoalDecisionResult>) => void;
+    action?: { label: string; onClick: () => void };
   };
   waitingChanges?: number;
   spaceName: string;
@@ -1257,7 +1258,7 @@ export function EntryConfirmation({
           />
         </EntryFold>
       )}
-      <OutcomeLine outcome={outcome} />
+      <OutcomeLine outcome={outcome} action={publishing ? publish?.action : undefined} />
     </form>
   );
 
