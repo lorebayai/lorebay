@@ -1005,6 +1005,33 @@ fn stale_knowledge_words(
     ))
 }
 
+fn relayed_knowledge_answer_words(
+    row: &agent_arrival::Model,
+    request: &space_person_request::Model,
+    label: &str,
+    lookups: &ArrivalLookups<'_>,
+) -> Option<String> {
+    let relay = row
+        .source_id
+        .and_then(|id| lookups.relays.get(&id))
+        .filter(|relay| {
+            relay.tenant_id == request.tenant_id
+                && relay.request_id == Some(request.id)
+                && matches!(
+                    relay.operation.as_str(),
+                    "decline_knowledge" | "approve_knowledge"
+                )
+        })?;
+    let decider = person_name(lookups.names, row.actor_person_id.or(Some(relay.person_id)));
+    let time = english_clock(row.created_at.with_timezone(&Utc));
+    let verb = if relay.operation == "approve_knowledge" {
+        "approved"
+    } else {
+        "declined"
+    };
+    Some(format!("{label} {verb} by {decider} at {time}"))
+}
+
 fn knowledge_answer_words(
     row: &agent_arrival::Model,
     request: &space_person_request::Model,
@@ -1021,26 +1048,9 @@ fn knowledge_answer_words(
         })
     });
     if exact.is_none()
-        && let Some(relay) = row
-            .source_id
-            .and_then(|id| lookups.relays.get(&id))
-            .filter(|relay| {
-                relay.tenant_id == request.tenant_id
-                    && relay.request_id == Some(request.id)
-                    && matches!(
-                        relay.operation.as_str(),
-                        "decline_knowledge" | "approve_knowledge"
-                    )
-            })
+        && let Some(words) = relayed_knowledge_answer_words(row, request, label, lookups)
     {
-        let decider = person_name(lookups.names, row.actor_person_id.or(Some(relay.person_id)));
-        let time = english_clock(row.created_at.with_timezone(&Utc));
-        let verb = if relay.operation == "approve_knowledge" {
-            "approved"
-        } else {
-            "declined"
-        };
-        return format!("{label} {verb} by {decider} at {time}");
+        return words;
     }
     let proposal = exact.or_else(|| {
         lookups
