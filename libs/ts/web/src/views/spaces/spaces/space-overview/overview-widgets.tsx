@@ -22,7 +22,7 @@ import { personInitials } from "@lorebay/ui/person-initials";
 import { Pinned, type PinnedProps } from "@lorebay/ui/pinned";
 import {
   ReturnedAndFailed,
-  type ReturnedAndFailedProps,
+  type ReturnedAndFailedGoalProps,
 } from "@lorebay/ui/returned-and-failed";
 import {
   SinceYouLooked,
@@ -176,7 +176,7 @@ export type OverviewBody =
   | {
       type: "returned";
       data: Pick<
-        ReturnedAndFailedProps,
+        ReturnedAndFailedGoalProps,
         "records" | "seeAll" | "order" | "defaultOrder" | "onOrderChange"
       >;
     }

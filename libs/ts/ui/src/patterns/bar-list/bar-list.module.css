@@ -50,6 +50,27 @@
   text-wrap: pretty;
 }
 
+.link {
+  color: inherit;
+  text-decoration: none;
+  border-radius: var(--radius-sm);
+}
+
+.link:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.link:focus-visible {
+  outline: var(--space-focus-ring) solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+.row[data-slot="bar-list-linked-row"] > .rowMark {
+  display: grid;
+  gap: var(--bar-list-pair-size);
+}
+
 .sublabel {
   color: var(--color-on-surface-muted);
   font-weight: 400;
