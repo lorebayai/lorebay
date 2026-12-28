@@ -1,6 +1,7 @@
 use lorebay_core::{GoalAnswer, GoalBlock, GoalHealthValue, answer_goal, block_goal};
 
-use super::pursuit::{arrivals, at, pursue};
+use super::health::tick;
+use super::pursuit::{arrivals, at, clocked, pursue, read};
 use super::*;
 
 #[tokio::test]
@@ -51,6 +52,44 @@ async fn block_waits_for_named_person_and_answer_reaches_pursuer() {
         assert!(arrivals(f, &f.agent).await.iter().any(|(kind, words)| {
             kind == "goal_answered" && words.contains("Use the team vault")
         }));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn blocked_period_preserves_named_wait_in_health_history() {
+    databases(async |f| {
+        f.space().await;
+        let (state, clock) = clocked(f);
+        let mut terms = input();
+        terms.cadence = Some("daily".into());
+        state
+            .run_write(async |write| set_goal(write, &f.person, SPACE, terms).await)
+            .await
+            .unwrap();
+        pursue(&state, &f.agent, "G-1").await.unwrap();
+        state
+            .run_write(async |write| {
+                block_goal(
+                    write,
+                    &f.agent,
+                    at("G-1"),
+                    GoalBlock {
+                        on: f.person.person_id().into(),
+                        needs: "Vendor login".into(),
+                    },
+                )
+                .await
+            })
+            .await
+            .unwrap();
+        clock.advance(3 * 24 * 3600);
+        tick(&state).await;
+        let goal = read(&state, &f.person, "G-1").await;
+        let period = &goal.health.history[0];
+        assert_eq!(period.health, Some(GoalHealthValue::BlockedGoal));
+        assert!(period.reason.contains("Vendor login"), "{}", period.reason);
+        assert_eq!(period.reason, goal.health.reason);
     })
     .await;
 }
