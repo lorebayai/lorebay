@@ -1,13 +1,17 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
+use chrono::Utc;
 use futures_util::{FutureExt, future::BoxFuture};
 use lorebay_storage::{
     Erasure, ErasureCause, ErasureParts, KeyRange, PurgeClass, PurgeFunction, PurgeRequest,
     PurgeStep, Scope, ScopeKind, StorageError, erase,
 };
 use sea_orm::sea_query::{Expr, ExprTrait};
-use sea_orm::{ColumnTrait, DatabaseTransaction, DbErr, EntityTrait, QueryFilter, QuerySelect};
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, DatabaseTransaction, DbErr, EntityTrait, IntoActiveModel,
+    QueryFilter, QuerySelect, Set,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use typed_builder::TypedBuilder;
@@ -18,10 +22,11 @@ use crate::entity::{
     space_knowledge as entry, space_knowledge_mark as mark,
     space_knowledge_mark_outcome as mark_outcome, space_knowledge_proposal as proposal,
     space_knowledge_proposal_revision as revision, space_knowledge_version as version,
-    space_request_relay as relay, space_step_up as step_up, space_task_knowledge as task_knowledge,
+    space_person_request as request, space_request_relay as relay, space_step_up as step_up,
+    space_task_knowledge as task_knowledge,
 };
 
-use crate::repository::{NameKind, SearchNameRepository};
+use crate::repository::{NameKind, PersonRequestRepository, SearchNameRepository};
 
 const PART: &str = "core.knowledge_erasure";
 
@@ -116,6 +121,42 @@ impl KnowledgeErasure {
         Ok(())
     }
 
+    async fn settle_requests(&self, tx: &DatabaseTransaction) -> Result<(), DbErr> {
+        let parents = proposal::Entity::find()
+            .select_only()
+            .column(proposal::Column::RequestId)
+            .filter(proposal::Column::TenantId.eq(self.tenant))
+            .filter(proposal::Column::KnowledgeId.eq(self.entry))
+            .into_tuple::<Uuid>()
+            .all(tx)
+            .await?
+            .into_iter()
+            .chain(self.requests.iter().copied())
+            .collect::<BTreeSet<_>>();
+        if parents.is_empty() {
+            return Ok(());
+        }
+        let parents = parents.into_iter().collect::<Vec<_>>();
+        let siblings = proposal::Entity::find()
+            .filter(proposal::Column::TenantId.eq(self.tenant))
+            .filter(proposal::Column::RequestId.is_in(parents.iter().copied()))
+            .filter(proposal::Column::KnowledgeId.ne(self.entry))
+            .all(tx)
+            .await?;
+        let requests = PersonRequestRepository::builder()
+            .connection(tx)
+            .build()
+            .locked_ids(&parents)
+            .await?;
+        // Each request keeps its own surviving decision and pending siblings.
+        for parent in requests {
+            if let Some(model) = replayed_request(parent, &siblings) {
+                model.update(tx).await?;
+            }
+        }
+        Ok(())
+    }
+
     async fn clear_references(&self, tx: &DatabaseTransaction) -> Result<(), DbErr> {
         proposal::Entity::update_many()
             .filter(proposal::Column::TenantId.eq(self.tenant))
@@ -187,6 +228,45 @@ impl KnowledgeErasure {
     }
 }
 
+fn replayed_request(
+    parent: request::Model,
+    siblings: &[proposal::Model],
+) -> Option<request::ActiveModel> {
+    let children = siblings
+        .iter()
+        .filter(|child| child.request_id == parent.id);
+    if parent.status != "pending" || children.clone().any(|child| child.status == "pending") {
+        return None;
+    }
+    let last = children
+        .filter(|child| matches!(child.status.as_str(), "approved" | "rejected"))
+        .max_by_key(|child| (child.decided_at, child.id));
+    let mut model = parent.into_active_model();
+    model.status = Set(if last.is_some() {
+        "resolved"
+    } else {
+        "withdrawn"
+    }
+    .into());
+    model.open_task_id = Set(None);
+    model.waits_on = Set(None);
+    model.decision_id = Set(last.and_then(|child| child.decision_id));
+    model.decided_by = Set(last.and_then(|child| child.decided_by));
+    model.decided_at = Set(Some(
+        last.and_then(|child| child.decided_at)
+            .unwrap_or_else(|| Utc::now().fixed_offset()),
+    ));
+    super::person_request_apply::keep_channel(&mut model, last);
+    if last.is_none() {
+        let (words, code, values) = super::knowledge_erase::erased_reason().columns();
+        model.cause = Set(Some("knowledge_erased".into()));
+        model.reason = Set(words);
+        model.reason_code = Set(code);
+        model.reason_values = Set(values);
+    }
+    Some(model)
+}
+
 /// Registers source-row cleanup replayed before serving a restored database.
 pub fn knowledge_erasure_purge_functions() -> Vec<Arc<dyn PurgeFunction>> {
     vec![Arc::new(KnowledgeErasureReplay)]
@@ -234,6 +314,9 @@ impl PurgeFunction for KnowledgeErasureReplay {
         async move {
             let rows: KnowledgeErasure =
                 serde_json::from_value(part.clone()).map_err(|_| StorageError::Corrupt)?;
+            rows.settle_requests(tx)
+                .await
+                .map_err(anyhow::Error::from)?;
             rows.remove(tx).await.map_err(anyhow::Error::from)?;
             Ok(())
         }
