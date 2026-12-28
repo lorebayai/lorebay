@@ -142,6 +142,65 @@ async fn removed_member_returns_and_signs_in_on_database_accounts() {
     server.stop().await;
 }
 
+#[tokio::test]
+async fn direct_add_restores_stored_name_after_limit_is_lowered() {
+    use crate::helpers::{namespace_path, request};
+
+    let server = Server::start().await;
+    let alice = server.tokens().await;
+    let directory = server.stop().await;
+    let server = restart_on_database_accounts(directory, &[TEST_USERNAME]).await;
+    let people = namespace_path("/people");
+    let name = "N".repeat(60);
+    let added = request(
+        &server,
+        &alice,
+        Method::POST,
+        &people,
+        json!({"username": "returning", "name": name}),
+    )
+    .await;
+    assert_eq!(added.status(), StatusCode::CREATED);
+    let added: Value = added.json().await.unwrap();
+    let id = added["person"]["id"].as_str().unwrap();
+    let removed = request(
+        &server,
+        &alice,
+        Method::DELETE,
+        &format!("{people}/{id}"),
+        json!({"confirm": true}),
+    )
+    .await;
+    assert_eq!(removed.status(), StatusCode::OK);
+    let directory = server.stop().await;
+    let server = restart_on_database_accounts_with(directory, &[TEST_USERNAME], |config| {
+        config["texts"]["advanced"]["name"] = json!(40);
+    })
+    .await;
+    let restored = request(
+        &server,
+        &alice,
+        Method::POST,
+        &people,
+        json!({"id": id, "name": name}),
+    )
+    .await;
+    let status = restored.status();
+    let restored: Value = restored.json().await.unwrap();
+    assert_eq!(status, StatusCode::CREATED, "{restored}");
+    assert_eq!(restored["person"]["id"], id);
+    assert_eq!(restored["person"]["name"], name);
+    let members = read_account(&server, alice["access_token"].as_str().unwrap(), &people).await;
+    let person = members["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|person| person["id"] == id)
+        .unwrap();
+    assert_eq!(person["name"], name);
+    server.stop().await;
+}
+
 pub(crate) async fn restart_on_database_accounts(
     directory: Directory,
     server_admins: &[&str],

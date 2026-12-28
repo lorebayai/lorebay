@@ -26,6 +26,7 @@ use super::account_change::read_personal_slug;
 use super::account_deletion::refuse_inactive_account;
 use super::people_admin::{ClaimedWrite, PeopleError, begin_and_claim, rollback};
 use super::primary_key;
+use super::profile::validate_name;
 use super::stored::{require_stored_id, stored_time};
 use super::write::{PreparedWrite, finish_write};
 use crate::entity::account;
@@ -233,6 +234,7 @@ pub(crate) async fn add_person_direct(
     };
     let step4 = match resolved {
         ResolvedTarget::New { username, name } => {
+            validate_name(&name, state.library.settings().core.texts.name)?;
             create_unfinished_account(state, &context, username, name).await?
         }
         ResolvedTarget::Existing { account_id, .. } => Step4Target::Account(account_id),

@@ -12,8 +12,7 @@ use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use lorebay_core::{
-    CallerError, PersonError, SetupLinkSpace, SpaceRole, SpaceVisibility, Tenant, TenantSlug,
-    tenants_by_id,
+    CallerError, SetupLinkSpace, SpaceRole, SpaceVisibility, Tenant, TenantSlug, tenants_by_id,
 };
 use lorebay_database::begin_read;
 use lorebay_http::WriteOutcome;
@@ -39,14 +38,14 @@ use crate::domain::caller::VerifiedCaller;
 use crate::domain::person_add::{
     AmbiguousPersonChoice, PersonAddError, PersonAddInput, PersonSetupLink, add_person_direct,
 };
-use crate::domain::profile::validate_name;
+use crate::domain::profile::validate_name_form;
 use crate::domain::session::retry_at;
 use crate::me::profile::username_input_problem;
 use crate::problem::{
     ACCESS_ROLE_NOT_ALLOWED, AuthProblem, PERSON_SETUP_LINK_CHANGED, PERSON_USERNAME_REQUIRED,
     SETUP_LINK_ENDED, TENANT_SLUG_TAKEN, account_deleted, account_stopped, ambiguous_name_message,
-    field_problem, internal, name_too_long_message, not_found, person_name_message, person_only,
-    person_problem, read_json, refused, setup_links_only_message,
+    field_problem, internal, not_found, person_name_message, person_only, person_problem,
+    read_json, refused, setup_links_only_message,
 };
 use crate::rate_limit::RateLimitError;
 use crate::setup_links::{
@@ -158,13 +157,7 @@ async fn handle_direct_add(
         .await
         .map_err(IntoResponse::into_response)?;
     let caller = caller.person().map_err(|_| person_only().into_response())?;
-    let input = parse_direct_add(
-        namespace,
-        bytes,
-        key,
-        state.library.settings().core.texts.name,
-    )
-    .map_err(IntoResponse::into_response)?;
+    let input = parse_direct_add(namespace, bytes, key).map_err(IntoResponse::into_response)?;
     let added = add_person_direct(state, caller, input)
         .await
         .map_err(direct_add_problem)?;
@@ -695,22 +688,13 @@ fn parse_direct_add(
     namespace: &str,
     bytes: &[u8],
     key: Option<IdempotencyKey>,
-    name_limit: usize,
 ) -> Result<PersonAddInput, ProblemResponse> {
     let request: AddPersonRequest =
         serde_json::from_slice(bytes).map_err(|_| ProblemResponse::from(malformed()))?;
     let mut errors = Vec::new();
     let name = request.name.trim();
-    match validate_name(name, name_limit) {
-        Ok(()) => {}
-        Err(PersonError::NameTooLong(over)) => {
-            errors.push(invalid_field(
-                "name",
-                "invalid",
-                name_too_long_message(over),
-            ));
-        }
-        Err(_) => errors.push(invalid_field("name", "invalid", person_name_message())),
+    if validate_name_form(name).is_err() {
+        errors.push(invalid_field("name", "invalid", person_name_message()));
     }
     if request.id.is_some() && request.username.is_some() {
         errors.push(invalid_field(
