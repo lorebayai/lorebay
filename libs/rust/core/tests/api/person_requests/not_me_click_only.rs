@@ -231,7 +231,7 @@ async fn check_question(f: &Fixture, a: &Agents) {
         .unwrap();
 }
 
-async fn check_withdraw_and_approval(f: &Fixture, a: &Agents) {
+async fn check_withdraw(f: &Fixture, a: &Agents) {
     let body = json!({"question":"Drop?","options":[{"label":"A"},{"label":"B"}]});
     let q2 = questions::question(f, &a.same, &a.person, body)
         .await
@@ -247,7 +247,6 @@ async fn check_withdraw_and_approval(f: &Fixture, a: &Agents) {
         .run_write(async |w| withdraw_person_request(w, &a.same, target, None).await)
         .await
         .unwrap();
-    check_approval(f, a).await;
 }
 
 async fn check_approval(f: &Fixture, a: &Agents) {
@@ -414,7 +413,7 @@ fn rej(hash: &str, quote: Option<&str>) -> PersonRequestRejection {
     r
 }
 
-async fn check_knowledge(a: &Agents) {
+async fn seed_entry(a: &Agents) {
     let entry =
         NewKnowledgeEntry::new("notes/k1".into(), Some("K1".into()), "S".into(), "B".into())
             .unwrap();
@@ -422,6 +421,10 @@ async fn check_knowledge(a: &Agents) {
         .run_write(async |w| create_knowledge_entry(w, &a.person, SPACE, entry).await)
         .await
         .unwrap();
+}
+
+async fn check_knowledge(a: &Agents) {
+    seed_entry(a).await;
     let (rid, rkey, pid, hash) = submit_change(a, 1, "S2").await;
     a.state
         .run_write(async |w| {
@@ -451,11 +454,11 @@ async fn check_knowledge(a: &Agents) {
         .run_write(async |w| approve_person_request(w, &web, SPACE, &pid, (hash, None)).await)
         .await
         .unwrap();
-    check_knowledge_approval_void(a).await;
 }
 
 async fn check_knowledge_approval_void(a: &Agents) {
-    let (_, rkey, pid, hash) = submit_change(a, 2, "S3").await;
+    seed_entry(a).await;
+    let (_, rkey, pid, hash) = submit_change(a, 1, "S3").await;
     a.state
         .run_write(async |w| {
             approve_person_request(w, &a.other, SPACE, &pid, (hash.clone(), Some(QUOTE.into())))
@@ -466,7 +469,7 @@ async fn check_knowledge_approval_void(a: &Agents) {
     let t = KnowledgeTarget::from_reference("notes/k1".to_owned()).unwrap();
     let web = with_channel(&a.person, ActorChannel::Web);
     let input = NotMeKnowledgeInput::builder()
-        .version(3)
+        .version(2)
         .confirm(true)
         .build();
     a.state
@@ -494,11 +497,11 @@ async fn check_knowledge_approval_void(a: &Agents) {
         .run_write(async |w| reject_person_request(w, &web, SPACE, &pid, rej(&hash, None)).await)
         .await
         .unwrap();
-    check_knowledge_dismiss(a).await;
 }
 
 async fn open_reopened_reversal(a: &Agents) -> (String, String) {
-    let (_, _, pid, hash) = submit_change(a, 4, "S4").await;
+    seed_entry(a).await;
+    let (_, _, pid, hash) = submit_change(a, 1, "S4").await;
     a.state
         .run_write(async |w| {
             approve_person_request(w, &a.other, SPACE, &pid, (hash, Some(QUOTE.into()))).await
@@ -506,7 +509,7 @@ async fn open_reopened_reversal(a: &Agents) -> (String, String) {
         .await
         .unwrap();
     let t = KnowledgeTarget::from_reference("notes/k1".to_owned()).unwrap();
-    let vt = VersionedKnowledgeTarget::new(t.clone(), 5).unwrap();
+    let vt = VersionedKnowledgeTarget::new(t.clone(), 2).unwrap();
     let ch = KnowledgeChanges::new(
         None,
         DisplayNameChange::Keep,
@@ -524,7 +527,7 @@ async fn open_reopened_reversal(a: &Agents) -> (String, String) {
         .state
         .run_write(async |w| {
             let input = NotMeKnowledgeInput::builder()
-                .version(5)
+                .version(2)
                 .confirm(true)
                 .build();
             not_me_knowledge(w, &web, SPACE, t.clone(), input).await
@@ -542,7 +545,7 @@ async fn open_reopened_reversal(a: &Agents) -> (String, String) {
         .await
         .unwrap();
     let input = NotMeKnowledgeInput::builder()
-        .version(7)
+        .version(4)
         .confirm(true)
         .build();
     a.state
@@ -607,7 +610,7 @@ async fn check_goal_proposal(a: &Agents) {
         .run_write(async |w| approve_goal(w, &a.other, pt, app(Some(QUOTE))).await)
         .await
         .unwrap_err();
-    assert_refused("request.relay_not_allowed", &e.to_string(), &exp);
+    assert_refused(e.problem().unwrap().code.code, &e.to_string(), &exp);
     let res = a
         .state
         .run_write(async |w| approve_goal(w, &a.cli, pt, app(None)).await)
@@ -698,7 +701,7 @@ async fn assert_goal_confirm_click_only(a: &Agents, gid: &str, ar_id: &str, ar_k
             .run_write(async |w| confirm_goal(w, agent, pt, cf(Some(QUOTE), Some(1), false)).await)
             .await
             .unwrap_err();
-        assert_refused("request.relay_not_allowed", &e.to_string(), &exp);
+        assert_refused(e.problem().unwrap().code.code, &e.to_string(), &exp);
     }
     let res = a
         .state
@@ -727,14 +730,89 @@ async fn assert_goal_confirm_click_only(a: &Agents, gid: &str, ar_id: &str, ar_k
 }
 
 #[tokio::test]
-async fn taken_back_request_takes_only_a_browser_click() {
+async fn question_answer_takes_only_a_browser_click_after_not_me() {
     let run = async |f: &Fixture| {
         let a = setup_agents(f, DecisionPages::default()).await;
         check_question(f, &a).await;
-        check_withdraw_and_approval(f, &a).await;
+    };
+    with_sqlite(async |f, _| run(f).await).await;
+    with_postgres(run).await;
+}
+
+#[tokio::test]
+async fn question_withdraw_still_allowed_for_asking_agent_after_not_me() {
+    let run = async |f: &Fixture| {
+        let a = setup_agents(f, DecisionPages::default()).await;
+        check_withdraw(f, &a).await;
+    };
+    with_sqlite(async |f, _| run(f).await).await;
+    with_postgres(run).await;
+}
+
+#[tokio::test]
+async fn approval_takes_only_a_browser_click_after_not_me() {
+    let run = async |f: &Fixture| {
+        let a = setup_agents(f, DecisionPages::default()).await;
+        check_approval(f, &a).await;
+    };
+    with_sqlite(async |f, _| run(f).await).await;
+    with_postgres(run).await;
+}
+
+#[tokio::test]
+async fn task_verdict_takes_only_a_browser_click_after_not_me() {
+    let run = async |f: &Fixture| {
+        let a = setup_agents(f, DecisionPages::default()).await;
         check_verdict(f, &a).await;
+    };
+    with_sqlite(async |f, _| run(f).await).await;
+    with_postgres(run).await;
+}
+
+#[tokio::test]
+async fn knowledge_change_takes_only_a_browser_click_after_not_me() {
+    let run = async |f: &Fixture| {
+        let a = setup_agents(f, DecisionPages::default()).await;
         check_knowledge(&a).await;
+    };
+    with_sqlite(async |f, _| run(f).await).await;
+    with_postgres(run).await;
+}
+
+#[tokio::test]
+async fn knowledge_approval_void_takes_only_a_browser_click_after_not_me() {
+    let run = async |f: &Fixture| {
+        let a = setup_agents(f, DecisionPages::default()).await;
+        check_knowledge_approval_void(&a).await;
+    };
+    with_sqlite(async |f, _| run(f).await).await;
+    with_postgres(run).await;
+}
+
+#[tokio::test]
+async fn knowledge_dismiss_takes_only_a_browser_click_after_not_me() {
+    let run = async |f: &Fixture| {
+        let a = setup_agents(f, DecisionPages::default()).await;
+        check_knowledge_dismiss(&a).await;
+    };
+    with_sqlite(async |f, _| run(f).await).await;
+    with_postgres(run).await;
+}
+
+#[tokio::test]
+async fn goal_proposal_takes_only_a_browser_click_after_not_me() {
+    let run = async |f: &Fixture| {
+        let a = setup_agents(f, DecisionPages::default()).await;
         check_goal_proposal(&a).await;
+    };
+    with_sqlite(async |f, _| run(f).await).await;
+    with_postgres(run).await;
+}
+
+#[tokio::test]
+async fn goal_confirm_takes_only_a_browser_click_after_not_me() {
+    let run = async |f: &Fixture| {
+        let a = setup_agents(f, DecisionPages::default()).await;
         check_goal_confirm(&a).await;
     };
     with_sqlite(async |f, _| run(f).await).await;

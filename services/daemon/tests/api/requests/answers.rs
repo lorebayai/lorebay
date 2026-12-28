@@ -218,7 +218,15 @@ async fn later_decision_suppresses_earlier_reply_quote() -> Result<()> {
         .context("first id")?
         .to_owned();
     take_back_relay(&server, &dana, slug, req_id).await?;
-    answer_with(&server, &dana, slug, req_id, "Second words").await?;
+    let path = format!("{}/requests/{req_id}/answer", namespace_space_path(slug));
+    let second = server
+        .browser_post(TEST_USERNAME, &path, &json!({"text": "Second words"}))
+        .await;
+    ensure!(
+        second.status() == StatusCode::OK,
+        "browser answer failed: {}",
+        second.text().await?
+    );
     wait_for_reply(&server, sam_bearer, "Second words").await?;
     let items = get_inbox(&server, sam_bearer, REPLY_INBOX).await?["items"]
         .as_array()

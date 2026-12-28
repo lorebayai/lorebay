@@ -76,6 +76,15 @@ impl<'a> Team<'a> {
         (entry, proposed["requests"][0].clone())
     }
 
+    async fn approve_new_change(&self, entry: &str, version: i64) {
+        let input = json!({"proposals":[{"action":"change","target_key":entry,"version":version,
+            "content":"Changed again","rationale":"Improve the guide again"}]});
+        let proposed = self.post(&self.harbor, "knowledge/propose", input).await;
+        let pending = &proposed["requests"][0];
+        let quote = Some("Approve the new change.");
+        self.approve(&self.juno, pending, quote).await;
+    }
+
     async fn approve(&self, caller: &Value, pending: &Value, quote: Option<&str>) {
         let proposal = &pending["proposals"][0];
         let id = proposal["id"].as_str().unwrap();
@@ -275,15 +284,20 @@ async fn request_not_me_refuses_another_runs_confirmed_knowledge_version() {
     let server = &proxy.server;
     let space = create(server, "Team").await;
     let team = Team::new(server, space).await;
-    let (entry, key) = team.relayed_approval().await;
-    let args = ["request", "not-me", &key, "--space", &team.space, "--json"];
+    let (entry, _key) = team.relayed_approval().await;
+    let args = [
+        "knowledge",
+        "not-me",
+        &entry,
+        "--space",
+        &team.space,
+        "--json",
+    ];
     let (mut first, mut keyboard, mut shown) = asking(server, &args).await;
     let path = format!("knowledge/{entry}/not-me");
     let input = json!({"version":2,"confirm":true});
     team.post(&server.credentials(), &path, input).await;
-    let pending = team.shown(&key).await;
-    team.approve(&team.juno, &pending, Some("Approve the change again."))
-        .await;
+    team.approve_new_change(&entry, 3).await;
     assert_eq!(show_entry(server, &team.space, &entry).await["version"], 4);
 
     let (mut other, mut answer, _preview) = asking(server, &args).await;
@@ -313,15 +327,20 @@ async fn request_not_me_refuses_another_runs_confirmed_knowledge_version() {
 async fn request_not_me_does_not_replay_another_runs_completed_receipt() {
     let (server, space) = knowledge_context().await;
     let team = Team::new(&server, space).await;
-    let (entry, key) = team.relayed_approval().await;
-    let args = ["request", "not-me", &key, "--space", &team.space, "--json"];
+    let (entry, _key) = team.relayed_approval().await;
+    let args = [
+        "knowledge",
+        "not-me",
+        &entry,
+        "--space",
+        &team.space,
+        "--json",
+    ];
     let (mut first, mut keyboard, _shown) = asking(&server, &args).await;
     let path = format!("knowledge/{entry}/not-me");
     let input = json!({"version":2,"confirm":true});
     team.post(&server.credentials(), &path, input).await;
-    let pending = team.shown(&key).await;
-    team.approve(&team.juno, &pending, Some("Approve the change again."))
-        .await;
+    team.approve_new_change(&entry, 3).await;
     assert_eq!(show_entry(&server, &team.space, &entry).await["version"], 4);
 
     let other = terminal_answer(&server, &args, b"y\n").await;
