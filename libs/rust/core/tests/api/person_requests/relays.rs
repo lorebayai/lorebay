@@ -1169,7 +1169,11 @@ async fn assert_batch_summary_take_back(fixture: &Fixture) {
             .is_some()
     );
 
-    relay_approval(&state, &fixture.person, &request, 1).await;
+    let reviewer = Caller {
+        channel: Some(ActorChannel::Web),
+        ..fixture.person.clone()
+    };
+    relay_approval(&state, &reviewer, &request, 1).await;
     let proposer = Caller {
         channel: Some(ActorChannel::Mcp),
         ..proposer
