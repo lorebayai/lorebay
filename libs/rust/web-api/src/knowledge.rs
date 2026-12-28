@@ -1406,32 +1406,39 @@ async fn dispatch_entry<S: WebApiState>(
     }
     let (prepared, has_version) =
         prepare_input(&state, primary_action, secondary_action, request).await?;
+    let (prepared, repeat_path) =
+        erase::prepare_repeat(&state, &caller, (&entry_path, key), prepared).await?;
     // Marking several entries up to date lets a later item succeed when the first entry is missing.
-    if let (Some(EntryAction::UpToDate), Some((prefix, _))) =
-        (secondary_action, suffix_pair(&entry_path.entry))
-    {
-        let path = EntryPath {
-            space: entry_path.space,
-            entry: prefix.to_owned(),
-        };
-        return execute_operation(
-            state,
-            caller,
-            (path, EntryAction::UpToDate),
-            (prepared, key),
-            language,
+    let direct = repeat_path
+        .map(|path| (path, EntryAction::EraseEntry))
+        .or_else(|| {
+            if !matches!(secondary_action, Some(EntryAction::UpToDate)) {
+                return None;
+            }
+            suffix_pair(&entry_path.entry).map(|(prefix, _)| {
+                (
+                    EntryPath {
+                        space: entry_path.space.clone(),
+                        entry: prefix.to_owned(),
+                    },
+                    EntryAction::UpToDate,
+                )
+            })
+        });
+    let (path, action) = if let Some(direct) = direct {
+        direct
+    } else {
+        let (path, operation) = resolve_operation(
+            &state,
+            &caller,
+            (&method, has_version, key.is_some()),
+            entry_path,
         )
-        .await;
-    }
-    let (path, operation) = resolve_operation(
-        &state,
-        &caller,
-        (&method, has_version, key.is_some()),
-        entry_path,
-    )
-    .await?;
-    let Some(action) = EntryAction::resolve(operation, &method) else {
-        return Ok(method_refusal(&request_path, &method, operation.allow()));
+        .await?;
+        let Some(action) = EntryAction::resolve(operation, &method) else {
+            return Ok(method_refusal(&request_path, &method, operation.allow()));
+        };
+        (path, action)
     };
     execute_operation(state, caller, (path, action), (prepared, key), language).await
 }

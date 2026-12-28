@@ -203,6 +203,22 @@ async fn erase_knowledge_replays_by_id_key_and_path_without_erasing_replacement(
 }
 
 #[tokio::test]
+async fn erase_knowledge_replays_when_history_route_becomes_entry_path() {
+    let (server, owner) = setup().await;
+    seed(&server, &owner, "Guide").await;
+    let path = by_key("Guide/history");
+    let key = Uuid::now_v7().to_string();
+    let body = confirmed("Guide");
+    let first = send(&server, &owner, (Method::DELETE, &path, &key), body.clone()).await;
+    assert_eq!(first.status(), StatusCode::OK);
+    let replacement = seed(&server, &owner, "Guide/history").await;
+    let replay = send(&server, &owner, (Method::DELETE, &path, &key), body).await;
+    assert_eq!(replay.status(), StatusCode::OK);
+    assert_eq!(read(&server, &owner, &path).await["id"], replacement["id"]);
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn erase_knowledge_follows_old_path_and_replays_without_erasing_replacement() {
     let (server, owner) = setup().await;
     let old = by_key("old-note");
