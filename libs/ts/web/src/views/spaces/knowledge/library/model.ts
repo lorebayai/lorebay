@@ -29,8 +29,9 @@ export interface Entry {
   approver?: ProvenanceFact;
   writtenBy?: ProvenanceFact;
   markedUpToDateBy?: ProvenanceFact;
-  putBack?: {
-    change: "restored" | "taken_back";
+  putBack?: (
+    { change: "restored" } | { change: "taken_back"; version: number }
+  ) & {
     name: string;
     former?: boolean;
     date: string;

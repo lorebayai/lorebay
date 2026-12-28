@@ -171,15 +171,16 @@ export function KnowledgeReading({
           date: displayDate(locale, approved.isoDate ?? approved.date),
         },
         putBack: entry.putBack
-          ? t(
-              entry.putBack.change === "taken_back"
-                ? "web.library.reading.takenBackBy"
-                : "web.library.reading.restoredBy",
-              {
+          ? entry.putBack.change === "taken_back"
+            ? t("web.library.reading.versionInForceAgain", {
+                person: `\u2068${entry.putBack.name}\u2069`,
+                version: entry.putBack.version - 1,
+                takenBack: entry.putBack.version,
+              })
+            : t("web.library.reading.restoredBy", {
                 person: `\u2068${entry.putBack.name}\u2069`,
                 date: displayDate(locale, entry.putBack.date),
-              },
-            )
+              })
           : undefined,
         provenance: provenanceFor(t, locale, entry),
         defaultProvenanceOpen: provenanceOpen,

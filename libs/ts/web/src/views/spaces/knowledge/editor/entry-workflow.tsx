@@ -107,9 +107,13 @@ const isolate = (value: string) => `\u2068${value}\u2069`;
 
 function versionWords(t: Translate, revision: EntryVersion) {
   if (revision.takenBack) {
+    const { writer } = revision;
     return t("web.library.history.voidedBy", {
       person: isolate(revision.takenBack.person),
       from: revision.takenBack.version,
+      written: writer ? (writer.forWhom ? "for" : "self") : "none",
+      writer: writer ? isolate(writer.name) : "",
+      forWhom: writer?.forWhom ? isolate(writer.forWhom) : "",
     });
   }
   switch (revision.kind) {
