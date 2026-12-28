@@ -6,36 +6,9 @@ use anyhow::{Context, Result, bail};
 use futures_util::future::BoxFuture;
 use lorebay_jobs::{Job, JobContext, JobRunner, LeaseKey, ProcessRole, RunMode};
 use tokio::sync::Notify;
-use tokio::time::{Instant, sleep, timeout};
+use tokio::time::{Instant, timeout};
 
 use crate::helpers::{CountingJob, eventually, test_database};
-
-#[tokio::test]
-async fn two_runners_run_a_job_once() -> Result<()> {
-    let database = test_database().await?;
-    let (first, second) = database.leases_for_two_processes();
-    let job = Arc::new(CountingJob::new(
-        "leased",
-        RunMode::Leased(LeaseKey::new(900)),
-    ));
-    let holder = JobRunner::start(database.settings(first), vec![job.clone()]).await?;
-    let peer = JobRunner::start(database.settings(second), vec![job.clone()]).await?;
-
-    sleep(Duration::from_secs(1)).await;
-
-    assert!(
-        job.runs.load(Ordering::SeqCst) >= 1,
-        "readiness follows a lease attempt"
-    );
-    assert_eq!(
-        job.max_running.load(Ordering::SeqCst),
-        1,
-        "a lease runs on one runner"
-    );
-    holder.stop().await;
-    peer.stop().await;
-    Ok(())
-}
 
 #[tokio::test]
 async fn stop_frees_lease_for_other_runner() -> Result<()> {

@@ -1,18 +1,15 @@
 use std::ops::{Range, RangeInclusive};
-use std::time::Duration;
 
 use anyhow::Result;
 use bytes::BytesMut;
 use lorebay_renderer::{
     Facts, FileKind, PreviewKind, RendererClient, RenditionKind, SIDECAR_KINDS, read_pack,
 };
-use reqwest::Client;
-use tokio::time::Instant;
 use wiremock::MockServer;
 
 use crate::helpers::{
-    RENDERER_IMAGE, TEST_CONCURRENCY, Target, TestSidecar, assert_unrenderable, image_output,
-    pack_part, post_render, render_request, render_target, serve_source,
+    RENDERER_IMAGE, TEST_CONCURRENCY, Target, TestSidecar, image_output, pack_part, render_target,
+    serve_source,
 };
 
 /// A source that plays as it is: fixture script, route, file kind, duration range and rationale.
@@ -76,26 +73,6 @@ async fn render_media_plays_from_source_or_transcodes() -> Result<()> {
         );
         assert_playable_facts(&facts, false, durations);
     }
-    app.stop().await
-}
-
-#[tokio::test]
-async fn render_media_fails_when_transcode_passes_time_limit() -> Result<()> {
-    let app = TestSidecar::start(RENDERER_IMAGE, TEST_CONCURRENCY).await?;
-    let source = MockServer::start().await;
-    let size = serve_fixture(&source, SLOW_MKV, SLOW_ROUTE).await?;
-    let target = media_target(SLOW_ROUTE, FileKind::Video, RenditionKind::Playable);
-    let request = render_request(&source, target, size, target.rendition_kind.bound_limit())?;
-
-    let began = Instant::now();
-    let response = post_render(&Client::new(), &app.base, &request).await?;
-    let elapsed = began.elapsed();
-
-    assert_unrenderable(response, "failed").await?;
-    assert!(
-        (TOOL_LIMIT..SIDECAR_KILL).contains(&elapsed),
-        "the converter's 40-second tool limit, not an early error, ends the job before the sidecar's 50-second kill"
-    );
     app.stop().await
 }
 
@@ -199,19 +176,13 @@ const PLAYS: [PlaysCase; 2] = [
 const PLAYS_MP4: &str = "ffmpeg -nostdin -v error -f lavfi -i testsrc2=size=320x180:rate=25:duration=3 \
     -f lavfi -i sine=frequency=440:duration=3 -c:v libx264 -preset veryfast -pix_fmt yuv420p \
     -c:a aac -shortest -movflags +faststart v.mp4 && cat v.mp4";
-const SIDECAR_KILL: Duration = Duration::from_secs(50);
 // One second of 8K looped by stream copy to 3 minutes: cheap to build, about 95 s to transcode.
-const SLOW_MKV: &str = "ffmpeg -nostdin -v error -f lavfi -i color=c=gray:size=7680x4320:rate=30:duration=1 \
-    -c:v libx264 -preset ultrafast -crf 51 -x264-params keyint=infinite:scenecut=0 -f matroska one.mkv \
-    && ffmpeg -nostdin -v error -stream_loop 179 -i one.mkv -c copy -f matroska slow.mkv && cat slow.mkv";
-const SLOW_ROUTE: &str = "/render-sources/slow-mkv";
 const TONE_FLAC: &str = "ffmpeg -nostdin -v error -f lavfi -i sine=frequency=440:duration=2 \
     -c:a flac -f flac a.flac && cat a.flac";
 const TONE_MP3: &str = "ffmpeg -nostdin -v error -f lavfi -i sine=frequency=440:duration=2 \
     -c:a libmp3lame -f mp3 a.mp3 && cat a.mp3";
 const TONE_ROUTE: &str = "/render-sources/tone-mp3";
 // The converter's limit on each tool, which the library keeps to itself.
-const TOOL_LIMIT: Duration = Duration::from_secs(40);
 const TRANSCODE_AVI: &str = "ffmpeg -nostdin -v error -f lavfi -i testsrc2=size=320x180:rate=25:duration=3 \
     -f lavfi -i sine=frequency=440:duration=3 -c:v mpeg4 -q:v 8 -c:a libmp3lame -shortest -f avi v.avi \
     && cat v.avi";

@@ -25,12 +25,16 @@ const CHILDREN: &[RetentionChild] = &[RetentionChild {
 }];
 
 #[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "SeaQuery has no SQLite trigger builder"
+)]
 async fn retention_keeps_parent_until_foreign_key_child_can_be_deleted() -> Result<()> {
     let fixture = test_database().await?;
     let admin = &fixture.admin;
     let reader = fixture.database.connection();
-    create_parent(admin, false).await?;
-    create_child(admin, CHILD, false).await?;
+    create_parent(admin).await?;
+    create_child(admin, CHILD).await?;
     let expired = Utc::now() - TimeDelta::days(2);
     insert_parent(admin, "protected", expired).await?;
     insert_parent(admin, "unrelated", expired).await?;
@@ -118,18 +122,13 @@ fn rule(children: &'static [RetentionChild]) -> RetentionRule {
         .build()
 }
 
-async fn create_parent(admin: &DatabaseConnection, shadowed: bool) -> Result<(), DbErr> {
+async fn create_parent(admin: &DatabaseConnection) -> Result<(), DbErr> {
     let schema = SchemaManager::new(admin);
     let mut table = Table::create();
     table
         .table(Alias::new(PARENT))
         .col(text(Alias::new("id")))
         .col(timestamp_with_time_zone(Alias::new("ended_at")));
-    if shadowed {
-        for name in ["rowid", "_rowid_", "oid"] {
-            table.col(integer(Alias::new(name)).default(0));
-        }
-    }
     schema.create_table(table).await?;
     schema
         .create_index(
@@ -143,7 +142,7 @@ async fn create_parent(admin: &DatabaseConnection, shadowed: bool) -> Result<(),
         .await
 }
 
-async fn create_child(admin: &DatabaseConnection, name: &str, shadowed: bool) -> Result<(), DbErr> {
+async fn create_child(admin: &DatabaseConnection, name: &str) -> Result<(), DbErr> {
     let mut table = Table::create();
     table
         .table(Alias::new(name))
@@ -155,18 +154,12 @@ async fn create_child(admin: &DatabaseConnection, name: &str, shadowed: bool) ->
                 .from(Alias::new(name), Alias::new("parent_id"))
                 .to(Alias::new(PARENT), Alias::new("id"))
                 .on_delete(ForeignKeyAction::NoAction),
-        );
-    if shadowed {
-        for name in ["rowid", "_rowid_", "oid"] {
-            table.col(integer(Alias::new(name)).default(0));
-        }
-    } else {
-        table.primary_key(
+        )
+        .primary_key(
             Index::create()
                 .name(format!("{name}_pkey"))
                 .col(Alias::new("id")),
         );
-    }
     SchemaManager::new(admin).create_table(table).await
 }
 

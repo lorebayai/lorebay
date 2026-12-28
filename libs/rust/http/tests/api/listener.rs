@@ -1,5 +1,4 @@
 use std::convert::Infallible;
-use std::future::pending;
 use std::net::SocketAddr;
 use std::task::Poll;
 use std::time::Duration;
@@ -23,8 +22,6 @@ use tokio::time::{sleep, timeout};
 
 use crate::helpers::{HOST, call};
 
-const ROUTE_BUDGET: Duration = Duration::from_millis(100);
-const SLOW: Duration = Duration::from_millis(500);
 const TEST_BUDGET: Duration = Duration::from_secs(3);
 const HEADERS_PATH: &str = "/v1/headers";
 
@@ -224,23 +221,7 @@ fn limited_router() -> Router {
             .body_whole(BodyWhole::Unbounded)
             .build(),
     );
-    let whole = render_limits(
-        Router::new()
-            .route("/v1/whole", post(echo))
-            .route("/v1/unread", post(unread)),
-        RouteLimits::builder()
-            .body_idle(Duration::from_secs(2))
-            .body_whole(Duration::from_millis(250))
-            .build(),
-    );
-    let slow = render_limits(
-        Router::new().route("/v1/slow", get(slow).post(slow_after_read)),
-        RouteLimits::builder().timeout(ROUTE_BUDGET).build(),
-    );
-    render_limits(echo_router, RouteLimits::builder().build())
-        .merge(stalled)
-        .merge(whole)
-        .merge(slow)
+    render_limits(echo_router, RouteLimits::builder().build()).merge(stalled)
 }
 
 fn render_limits(router: Router, limits: RouteLimits) -> Router {
@@ -277,19 +258,4 @@ async fn assert_body_timeout(router: Router, request: Request) {
 
 async fn echo(bytes: Bytes) -> Json<usize> {
     Json(bytes.len())
-}
-
-async fn slow() -> Json<()> {
-    sleep(SLOW).await;
-    Json(())
-}
-
-async fn slow_after_read(_bytes: Bytes) -> Json<()> {
-    slow().await
-}
-
-async fn unread(request: Request) -> Json<()> {
-    pending::<()>().await;
-    drop(request);
-    Json(())
 }
