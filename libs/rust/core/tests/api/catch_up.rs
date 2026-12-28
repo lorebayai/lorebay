@@ -3903,7 +3903,7 @@ async fn check_removed_knowledge_title(fixture: &Fixture) {
     assert_eq!(removal.by.id, fixture.person.person_id());
     assert!(removal.at > 0);
     let other_org = Caller {
-        tenant_id: Uuid::new_v4().to_string(),
+        tenant_id: Uuid::now_v7().to_string(),
         ..fixture.agent.clone()
     };
     assert!(matches!(

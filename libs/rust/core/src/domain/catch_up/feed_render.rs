@@ -1033,6 +1033,46 @@ impl Records {
         })
     }
 
+    fn line_attribution(
+        &self,
+        row: &change::Model,
+        text: String,
+        removed: bool,
+    ) -> (Option<FeedActor>, String) {
+        if removed {
+            return (None, text);
+        }
+        let approval = row.subkind == "knowledge_approved"
+            || (row.subkind == "answer"
+                && text.starts_with("Approved ")
+                && self.requests.get(&row.record_id).is_some_and(|r| r.kind == "knowledge"));
+        if approval
+            && let (Some(agent), Some(person)) = (
+                row.actor_agent_id,
+                row.actor_person_id.and_then(|id| self.person(id)),
+            )
+        {
+            let text = match self.agent_name(row.tenant_id, row.space_id, agent) {
+                Some(name) => message!(
+                    messages,
+                    "core-feed-approval-relay",
+                    approval = MessageValue::Text(text),
+                    agent = MessageValue::Text(name)
+                ).english(),
+                None => text,
+            };
+            return (Some(FeedActor {
+                kind: "person",
+                id: person.id,
+                name: person.name,
+                former: person.former,
+                sponsor: None,
+                vendor: None,
+            }), text);
+        }
+        (self.actor(row), text)
+    }
+
     fn agent_name(&self, tenant: Uuid, space: Uuid, id: Uuid) -> Option<String> {
         self.words
             .visible(
@@ -1103,7 +1143,7 @@ impl Records {
             "person" => ("people", self.person_line(row, removed)?, None),
             _ => ("people", "Removed".into(), None),
         };
-        let actor = (!removed).then(|| self.actor(row)).flatten();
+        let (actor, text) = self.line_attribution(row, text, removed);
         let text_names_actor = self.web
             && actor
                 .as_ref()
@@ -1949,7 +1989,7 @@ fn render_card(
     if pairs.is_empty() {
         return None;
     }
-    let lines = fold_approvals(pairs, records.reader_kind);
+    let lines = fold_approvals(pairs);
     let mut lines = fold(records, lines);
     lines.sort_by_key(|line| line.kind != "goal_update");
     if records.latest_goal_cards.get(&card.anchor_id) == Some(&card.id)
@@ -1982,7 +2022,7 @@ fn render_card(
     })
 }
 
-fn fold_approvals(pairs: Vec<(&change::Model, FeedLine)>, reader: ReaderKind) -> Vec<FeedLine> {
+fn fold_approvals(pairs: Vec<(&change::Model, FeedLine)>) -> Vec<FeedLine> {
     let answer_decisions = pairs
         .iter()
         .filter(|(row, line)| line.kind == "answer" && row.subkind == "answer")
@@ -1996,9 +2036,7 @@ fn fold_approvals(pairs: Vec<(&change::Model, FeedLine)>, reader: ReaderKind) ->
             && answer_decisions.contains(&decision)
         {
             if let Some(&idx) = by_decision.get(&decision) {
-                if reader != ReaderKind::Person {
-                    lines[idx].text.clone_from(&line.text);
-                }
+                lines[idx].text.clone_from(&line.text);
                 merge_into(&mut lines[idx], line);
                 continue;
             }
@@ -2009,9 +2047,7 @@ fn fold_approvals(pairs: Vec<(&change::Model, FeedLine)>, reader: ReaderKind) ->
         {
             if let Some(&idx) = by_decision.get(&decision) {
                 let mut merged = line;
-                if reader != ReaderKind::Person {
-                    merged.text.clone_from(&lines[idx].text);
-                }
+                merged.text.clone_from(&lines[idx].text);
                 merge_into(&mut merged, lines[idx].clone());
                 lines[idx] = merged;
                 continue;

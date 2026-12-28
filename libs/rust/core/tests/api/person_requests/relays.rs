@@ -718,6 +718,42 @@ async fn inaccessible_knowledge(fixture: &Fixture, state: &LibraryState) -> Deci
 }
 
 #[tokio::test]
+async fn feed_credits_relayed_knowledge_approval_to_person() {
+    with_sqlite(async |fixture, _| assert_feed_approval_actor(fixture).await).await;
+    with_postgres(assert_feed_approval_actor).await;
+}
+
+async fn assert_feed_approval_actor(fixture: &Fixture) {
+    use lorebay_core::{FeedFilters, FeedPosition, list_feed};
+
+    let (state, agent) = setup(fixture).await;
+    fixture.join_agent(&agent, SPACE).await;
+    let pending = super::submit(&state, &fixture.person, "Release checklist")
+        .await
+        .unwrap()
+        .person_request;
+    relay_approval(&state, &agent, &pending, 0).await;
+    let entry = pending.details.proposals[0].target.id.parse::<Uuid>().unwrap();
+    crate::catch_up::index_feed(fixture, 1, |record| record.id == entry).await;
+    let feed = list_feed(
+        &state,
+        &fixture.person,
+        "team",
+        FeedFilters::default(),
+        FeedPosition::default(),
+    )
+    .await
+    .unwrap();
+    let line = feed.items.iter().flat_map(|card| &card.lines)
+        .find(|line| line.counts.contains_key("knowledge_approved"))
+        .unwrap();
+    let actor = line.actor.as_ref().unwrap();
+    assert_eq!(actor.kind, "person");
+    assert_eq!(actor.id.to_string(), fixture.person.person_id());
+    assert!(line.text.contains(", relayed by "), "{}", line.text);
+}
+
+#[tokio::test]
 async fn relayed_approval_records_moment_and_not_me_records_taken_back() {
     with_sqlite(async |fixture, _| approval_events(fixture).await).await;
     with_postgres(approval_events).await;
