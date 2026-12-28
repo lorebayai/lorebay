@@ -135,7 +135,7 @@ async fn write_tools_answer_first_outcome_when_call_is_resent() {
     )
     .await;
     let requests = requests["items"].as_array().unwrap();
-    assert_eq!(requests.len(), 3);
+    assert_eq!(requests.len(), 4);
     assert_eq!(
         requests
             .iter()
@@ -399,7 +399,7 @@ async fn resend(server: &Server, agent: &Value, tool: &str, mut arguments: Value
             "[secret removed by Lorebay]"
         );
     }
-    strip_notices(&mut first, &["was_outdated", "say", "address"]);
+    strip_notices(&mut first, &["was_outdated", "say", "address", "arrived"]);
     let repeated = call(server, agent, tool, arguments).await;
     assert!(repeated.get("removed").is_none());
     assert!(repeated.get("say").is_none());
