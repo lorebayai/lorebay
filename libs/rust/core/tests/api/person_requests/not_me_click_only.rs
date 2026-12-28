@@ -1,3 +1,4 @@
+use std::fmt::Debug;
 use std::sync::Arc;
 
 use crate::request_reads::RequestReadExt;
@@ -121,6 +122,38 @@ fn assert_wait(wait: &StepUpWait, key: &str, expected: &str) {
     assert_eq!(wait.detail.english(), expected);
 }
 
+fn assert_needs_click<T: Debug, E: Debug>(
+    res: Result<T, E>,
+    extract: impl FnOnce(&E) -> Option<&StepUpWait>,
+    key: &str,
+    expected: &str,
+) {
+    let wait = res.as_ref().err().and_then(extract);
+    assert!(wait.is_some(), "expected NeedsClick, got {res:?}");
+    assert_wait(wait.unwrap(), key, expected);
+}
+
+fn pr_wait(err: &PersonRequestError) -> Option<&StepUpWait> {
+    match err {
+        PersonRequestError::NeedsClick(wait) => Some(wait),
+        _ => None,
+    }
+}
+
+fn task_wait(err: &TaskError) -> Option<&StepUpWait> {
+    match err {
+        TaskError::NeedsClick(wait) => Some(wait),
+        _ => None,
+    }
+}
+
+fn goal_wait(err: &GoalError) -> Option<&StepUpWait> {
+    match err {
+        GoalError::NeedsClick(wait) => Some(wait),
+        _ => None,
+    }
+}
+
 async fn void_plain(a: &Agents, req_id: &str) {
     let req = read_person_request(&a.state, &a.person, SPACE, req_id)
         .await
@@ -136,25 +169,23 @@ async fn void_plain(a: &Agents, req_id: &str) {
     };
     let web = with_channel(&a.person, ActorChannel::Web);
     let target = PersonRequestTarget::Id(req_id);
-    match a
+    let res = a
         .state
         .run_write(async |w| not_me_request(w, &web, target, input.clone()).await)
-        .await
-    {
-        Ok(_) => {}
-        Err(PersonRequestError::ConfirmRequired { preview, .. }) => {
-            let lines = preview.iter().map(Message::english).collect();
-            let confirmed = NotMeRequestInput {
-                confirm: Some(true),
-                preview: Some(lines),
-                ..input
-            };
-            a.state
-                .run_write(async |w| not_me_request(w, &web, target, confirmed).await)
-                .await
-                .unwrap();
-        }
-        Err(err) => panic!("unexpected not_me error: {err}"),
+        .await;
+    if let Err(PersonRequestError::ConfirmRequired { preview, .. }) = res {
+        let lines = preview.iter().map(Message::english).collect();
+        let confirmed = NotMeRequestInput {
+            confirm: Some(true),
+            preview: Some(lines),
+            ..input
+        };
+        a.state
+            .run_write(async |w| not_me_request(w, &web, target, confirmed).await)
+            .await
+            .unwrap();
+    } else {
+        assert!(res.is_ok(), "unexpected not_me error: {res:?}");
     }
 }
 
@@ -191,10 +222,7 @@ async fn check_question(f: &Fixture, a: &Agents) {
             .state
             .run_write(async |w| answer_request(w, caller, SPACE, &id, ans(None)).await)
             .await;
-        let Err(PersonRequestError::NeedsClick(wait)) = res else {
-            panic!("expected NeedsClick");
-        };
-        assert_wait(&wait, &key, &exp);
+        assert_needs_click(res, pr_wait, &key, &exp);
     }
     let web = with_channel(&a.person, ActorChannel::Web);
     a.state
@@ -258,10 +286,7 @@ async fn check_approval(f: &Fixture, a: &Agents) {
         .state
         .run_write(async |w| approve_request(w, &a.cli, SPACE, &aid, ap(None)).await)
         .await;
-    let Err(PersonRequestError::NeedsClick(wait)) = res else {
-        panic!("expected NeedsClick");
-    };
-    assert_wait(&wait, &akey, &exp);
+    assert_needs_click(res, pr_wait, &akey, &exp);
     let web = with_channel(&a.person, ActorChannel::Web);
     a.state
         .run_write(async |w| approve_request(w, &web, SPACE, &aid, ap(None)).await)
@@ -340,10 +365,7 @@ async fn assert_verdict_click_only(a: &Agents, tid: &str, rid: &str, rkey: &str)
             .state
             .run_write(async |w| accept_task(w, caller, target, acc(None)).await)
             .await;
-        let Err(TaskError::NeedsClick(wait)) = res else {
-            panic!("expected NeedsClick");
-        };
-        assert_wait(&wait, rkey, &exp);
+        assert_needs_click(res, task_wait, rkey, &exp);
     }
     let web = with_channel(&a.person, ActorChannel::Web);
     a.state
@@ -423,10 +445,7 @@ async fn check_knowledge(a: &Agents) {
             approve_person_request(w, &a.cli, SPACE, &pid, (hash.clone(), None)).await
         })
         .await;
-    let Err(PersonRequestError::NeedsClick(wait)) = res else {
-        panic!("expected NeedsClick");
-    };
-    assert_wait(&wait, &rkey, &exp);
+    assert_needs_click(res, pr_wait, &rkey, &exp);
     let web = with_channel(&a.person, ActorChannel::Web);
     a.state
         .run_write(async |w| approve_person_request(w, &web, SPACE, &pid, (hash, None)).await)
@@ -470,10 +489,7 @@ async fn check_knowledge_approval_void(a: &Agents) {
             reject_person_request(w, &a.token, SPACE, &pid, rej(&hash, None)).await
         })
         .await;
-    let Err(PersonRequestError::NeedsClick(wait)) = res else {
-        panic!("expected NeedsClick");
-    };
-    assert_wait(&wait, &rkey, &exp);
+    assert_needs_click(res, pr_wait, &rkey, &exp);
     a.state
         .run_write(async |w| reject_person_request(w, &web, SPACE, &pid, rej(&hash, None)).await)
         .await
@@ -544,10 +560,7 @@ async fn check_knowledge_dismiss(a: &Agents) {
             .state
             .run_write(async |w| dismiss_person_request(w, caller, SPACE, &rpid).await)
             .await;
-        let Err(PersonRequestError::NeedsClick(wait)) = res else {
-            panic!("expected NeedsClick, got {res:?}");
-        };
-        assert_wait(&wait, &rkey, &exp);
+        assert_needs_click(res, pr_wait, &rkey, &exp);
     }
     let web = with_channel(&a.person, ActorChannel::Web);
     a.state
@@ -599,10 +612,7 @@ async fn check_goal_proposal(a: &Agents) {
         .state
         .run_write(async |w| approve_goal(w, &a.cli, pt, app(None)).await)
         .await;
-    let Err(GoalError::NeedsClick(wait)) = res else {
-        panic!("expected NeedsClick");
-    };
-    assert_wait(&wait, &pr.key, &exp);
+    assert_needs_click(res, goal_wait, &pr.key, &exp);
     let web = with_channel(&a.person, ActorChannel::Web);
     a.state
         .run_write(async |w| approve_goal(w, &web, pt, app(None)).await)
@@ -694,19 +704,21 @@ async fn assert_goal_confirm_click_only(a: &Agents, gid: &str, ar_id: &str, ar_k
         .state
         .run_write(async |w| not_yet_goal(w, &a.token, pt, ny(None)).await)
         .await;
-    let Err(GoalError::NeedsClick(wait)) = res else {
-        panic!("expected NeedsClick");
-    };
-    assert_wait(&wait, ar_key, &exp);
+    assert_needs_click(res, goal_wait, ar_key, &exp);
     let web = with_channel(&a.person, ActorChannel::Web);
     let prev = a
         .state
         .run_write(async |w| confirm_goal(w, &web, pt, cf(None, None, false)).await)
         .await;
-    let Err(GoalError::ConfirmPreview { preview, .. }) = prev else {
-        panic!("expected confirm preview, got {prev:?}");
-    };
-    let rev = preview["revision"].as_i64().unwrap();
+    assert!(
+        matches!(prev, Err(GoalError::ConfirmPreview { .. })),
+        "expected confirm preview, got {prev:?}"
+    );
+    let rev = match prev {
+        Err(GoalError::ConfirmPreview { preview, .. }) => preview["revision"].as_i64(),
+        _ => None,
+    }
+    .unwrap();
     let ok = a
         .state
         .run_write(async |w| confirm_goal(w, &web, pt, cf(None, Some(rev), true)).await)
