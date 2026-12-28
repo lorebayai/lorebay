@@ -11,14 +11,15 @@ use lorebay_core::{
     Actor, ActorChannel, ActorKind, Event, LogHandler, Position, ProposalFacts, RecordRef,
     inbox_records, read_events,
 };
+use lorebay_jobs::{JobRunner, RunningJobs};
 use lorebay_live::InProcessLiveBus;
 use lorebay_notifications::{
-    AccountStop, Action, CurrentNotification, DEFAULT_DIGEST_TIMER, DIGEST_TYPE_KEY, Delivery,
-    DeliveryIntent, DeliveryState, DigestAsk, DigestContributions, DigestFrequency, DigestRequest,
-    DigestSections, DigestSetting, DigestSpace, EmailClass, EmailSettings, Fields, Link,
-    NotificationClass, NotificationFacts, NotificationType, QuietDays, RenderContext,
-    RenderedEmail, RenderedText, TypeHandler, TypeRegistry, core_types, list_inbox,
-    set_digest_setting,
+    AccountStop, Action, Channel, CurrentNotification, DEFAULT_DIGEST_TIMER, DIGEST_TYPE_KEY,
+    Delivery, DeliveryIntent, DeliveryState, DigestAsk, DigestContributions, DigestFrequency,
+    DigestRequest, DigestSections, DigestSetting, DigestSpace, EmailClass, EmailRule,
+    EmailSettings, Fields, Link, NotificationClass, NotificationFacts, NotificationType,
+    NotifierCapabilities, QuietDays, RelayCopy, RelayCopyJob, RenderContext, RenderedEmail,
+    RenderedText, TypeHandler, TypeRegistry, core_types, list_inbox, set_digest_setting,
 };
 use uuid::Uuid;
 
@@ -33,6 +34,7 @@ use crate::new_work::finished_task;
 use crate::pipeline::{
     Directory, account_event, commit_part, consumer, fan_out, set_unavailable_kept_reader,
 };
+use crate::relay::relay_facts;
 use crate::types::comment_moment;
 use crate::unsubscribe::keys;
 
@@ -722,7 +724,7 @@ impl DigestSections for Sections {
 #[tokio::test]
 async fn digest_is_not_sent_when_its_only_news_was_mailed() -> Result<()> {
     with_database(async |db| {
-        let (digest, mailed) = digest_after_mail(db, None).await?;
+        let (digest, mailed) = digest_after_mail(db, None, RelayCopy::Off).await?;
 
         assert_eq!(
             (digest.state, digest.reason.as_deref()),
@@ -735,10 +737,24 @@ async fn digest_is_not_sent_when_its_only_news_was_mailed() -> Result<()> {
 }
 
 #[tokio::test]
+async fn digest_leaves_out_decision_already_sent_in_relay_copy() -> Result<()> {
+    with_database(async |db| {
+        let (digest, mailed) = digest_after_mail(db, None, RelayCopy::On).await?;
+        assert_eq!(
+            (digest.state, digest.reason.as_deref()),
+            (DeliveryState::Skipped, Some("quiet_day"))
+        );
+        assert_eq!(mailed.len(), 1, "Only the relay copy is mailed");
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
 async fn digest_is_sent_when_mailed_news_can_no_longer_be_read() -> Result<()> {
     with_database(async |db| {
         let denied = Some(CurrentNotification::Denied);
-        let (digest, _) = digest_after_mail(db, denied).await?;
+        let (digest, _) = digest_after_mail(db, denied, RelayCopy::Off).await?;
 
         assert_eq!(digest.state, DeliveryState::Sent);
         Ok(())
@@ -868,6 +884,7 @@ fn assert_erased_proposal_digest(emails: &[RenderedEmail]) -> Result<()> {
 async fn digest_after_mail(
     db: &TestDatabase,
     later: Option<CurrentNotification>,
+    copy: RelayCopy,
 ) -> Result<(DeliveryIntent, Vec<RenderedEmail>)> {
     let at = FLOOR.parse::<DateTime<Utc>>()?;
     let clock = Arc::new(TestClock::new(at));
@@ -880,17 +897,15 @@ async fn digest_after_mail(
     directory
         .digest_scopes
         .insert((ACCOUNT, tenant), current_org(tenant, "Acme"));
-    let now = current_org(tenant, "Acme");
+    let now = if copy != RelayCopy::Off {
+        relay_facts("Juno", "Refund $500")?
+    } else {
+        current_org(tenant, "Acme")
+    };
     directory.current.insert((ACCOUNT, event.id), now.clone());
     let later = later.unwrap_or(now);
     directory.current_digest.insert((ACCOUNT, event.id), later);
-    let mut types = core_types();
-    let added = types
-        .iter_mut()
-        .find(|notice| notice.key == "tenancy.added_to_org")
-        .context("missing the mailed type")?;
-    added.class = NotificationClass::Transactional;
-    added.email = always();
+    let types = mailed_types(copy)?;
     seed_directory(db, Some(tenant), &directory).await?;
     seed_daily_digest(db, &clock).await?;
     queue_mail(db, types.clone(), &directory, &clock, &[event]).await?;
@@ -902,9 +917,15 @@ async fn digest_after_mail(
         Some(keys()?),
     )?;
     let jobs = run_worker(db, TypeRegistry::new(types)?, settings).await?;
+    let relay_jobs = start_relay_copies(db, &directory, &clock).await?;
+
+    let purpose = match copy {
+        RelayCopy::Off => "notice",
+        _ => "relay_copy",
+    };
     let digest = async {
         delivery_when(db, ACCOUNT, |row| {
-            row.purpose == "notice" && row.state == DeliveryState::Sent
+            row.purpose == purpose && row.state == DeliveryState::Sent
         })
         .await?;
         clock.set(FIRST.parse()?);
@@ -912,8 +933,41 @@ async fn digest_after_mail(
         namespace_digest(db, tenant).await
     }
     .await;
+    relay_jobs.stop().await;
     jobs.stop().await;
     Ok((digest?, notifier.emails()))
+}
+
+fn mailed_types(copy: RelayCopy) -> Result<Vec<NotificationType>> {
+    let mut types = core_types();
+    let added = types
+        .iter_mut()
+        .find(|notice| notice.key == "tenancy.added_to_org")
+        .context("missing the mailed type")?;
+    added.class = NotificationClass::Transactional;
+    added.email = match copy {
+        RelayCopy::Off => always(),
+        _ => EmailRule::Never,
+    };
+    added.relay_copy = copy;
+    Ok(types)
+}
+
+async fn start_relay_copies(
+    db: &TestDatabase,
+    directory: &Directory,
+    clock: &Arc<TestClock>,
+) -> Result<RunningJobs> {
+    let relay = RelayCopyJob::new(
+        Arc::new(directory.clone()),
+        clock.clone(),
+        EmailSettings::default(),
+        NotifierCapabilities {
+            channels: vec![Channel::Email],
+            classes: vec![EmailClass::Transactional],
+        },
+    );
+    Ok(JobRunner::start(db.runner_settings(), vec![Arc::new(relay)]).await?)
 }
 
 #[tokio::test]

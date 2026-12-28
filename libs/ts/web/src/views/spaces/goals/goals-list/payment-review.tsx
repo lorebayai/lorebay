@@ -2,9 +2,11 @@
 
 import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
+import { isTextRead, ReadFirstButton, TextEnd } from "@lorebay/ui/read-first";
 import { ReasonField } from "@lorebay/ui/reason-field";
 import { Cancel, Modal } from "@lorebay/ui/space-list";
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { requestReadKey } from "../../requests/read-first-keys";
 import type { Request } from "../../requests/request";
 import { keepTogether } from "../../space-words";
 import css from "./goals-list-view.module.css";
@@ -34,6 +36,7 @@ export function PaymentReview({
   const [reason, setReason] = useState("");
   const reasonField = useRef<HTMLDivElement>(null);
   const declineButton = useRef<HTMLButtonElement>(null);
+  const readKey = requestReadKey(request);
   useEffect(() => {
     if (declining) reasonField.current?.querySelector("textarea")?.focus();
   }, [declining]);
@@ -73,9 +76,11 @@ export function PaymentReview({
             >
               {t("web.goalPages.payment.decline")}
             </Button>
-            <Button
+            <ReadFirstButton
+              textKey={readKey}
               variant="primary"
               onClick={() => {
+                if (!isTextRead(readKey)) return;
                 onDecide("Approved");
               }}
             >
@@ -84,7 +89,7 @@ export function PaymentReview({
                 payee: request.payee ?? "",
                 v: bdi,
               })}
-            </Button>
+            </ReadFirstButton>
           </>
         )
       }
@@ -125,6 +130,7 @@ export function PaymentReview({
           </p>
           <p dir="auto">{request.meanwhile}</p>
         </div>
+        <TextEnd textKey={readKey} />
         {declining && (
           <div
             ref={reasonField}

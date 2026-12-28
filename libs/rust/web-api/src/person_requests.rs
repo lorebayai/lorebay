@@ -46,7 +46,7 @@ use uuid::Uuid;
 
 use crate::extract::{ApiJson, ApiPath, ApiQuery, NamespaceCaller, RecoveryCaller, opening_id};
 use crate::idempotency::{keyed_write, resolve_write_space};
-use crate::knowledge::{KNOWLEDGE_BODY_MAX_BYTES, method_refusal};
+use crate::knowledge::method_refusal;
 use crate::messages;
 use crate::pagination::{api_page, page_options};
 use crate::problems::{ApiProblem, REQUEST_RELAY_NOT_ALLOWED};
@@ -526,7 +526,8 @@ pub(crate) struct ReadRequestResponse {
 pub(crate) struct WaitingApprovalResponse {
     outcome: WriteOutcome,
     waiting_on: String,
-    request_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    request_id: Option<String>,
     #[schema(required = true)]
     short_link: Option<String>,
     detail: String,
@@ -1408,7 +1409,7 @@ pub(crate) async fn submit<S: WebApiState>(
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<SpacePath>,
     key: Option<IdempotencyKey>,
-    ApiJson(request): ApiJson<SubmitRequest, KNOWLEDGE_BODY_MAX_BYTES>,
+    ApiJson(request): ApiJson<SubmitRequest>,
 ) -> Result<(StatusCode, Json<SubmittedBatchResponse>), ApiProblem> {
     let mut request = request;
     let (space, ids, contents) =
@@ -1526,7 +1527,7 @@ pub(crate) async fn revisions<S: WebApiState>(
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "access.role_not_allowed; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "knowledge.rules_limit_reached; request.already_decided; request.already_withdrawn; space.held", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "knowledge.proposal_out_of_date; knowledge.rules_limit_reached; request.already_decided; request.already_withdrawn; space.held", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
@@ -1542,7 +1543,7 @@ pub(crate) async fn revise<S: WebApiState>(
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<RequestPath>,
     key: Option<IdempotencyKey>,
-    ApiJson(request): ApiJson<ReviseRequest, KNOWLEDGE_BODY_MAX_BYTES>,
+    ApiJson(request): ApiJson<ReviseRequest>,
 ) -> Result<(StatusCode, Json<RevisedResponse>), ApiProblem> {
     let revision = request.clone().try_into()?;
     let operation = WriteOperation::RevisePersonRequest;
@@ -1680,7 +1681,7 @@ pub(crate) async fn approve<S: WebApiState>(
         },
     )
     .await;
-    finish_approve(&state, &caller, written).await
+    finish_approve(&state, &caller, &path.proposal, written).await
 }
 
 fn keyed_approve(
@@ -1710,13 +1711,21 @@ fn keyed_approve(
     )
 }
 
+pub(super) fn append_say(existing: Option<String>, copy: Option<String>) -> Option<String> {
+    match (existing, copy) {
+        (Some(existing), Some(copy)) => Some(format!("{existing} {copy}")),
+        (existing, copy) => existing.or(copy),
+    }
+}
+
 async fn finish_approve<S: WebApiState>(
     state: &S,
     caller: &lorebay_core::Caller,
+    proposal: &str,
     written: Result<Written<PersonRequestWrite>, ProposalApproveExit>,
 ) -> Result<Response, ApiProblem> {
     let settings = state.library().settings();
-    let response = match written {
+    let mut response = match written {
         Ok(Written::First(written)) => DeclinedRequestResponse::from_write(settings, written)?,
         Ok(Written::Repeated(outcome)) => {
             let written = repeated_write(state.library(), caller, &outcome).await?;
@@ -1725,7 +1734,8 @@ async fn finish_approve<S: WebApiState>(
         Err(ProposalApproveExit::Waiting(wait)) => {
             if caller.channel == Some(ActorChannel::Cli)
                 && wait.destination.is_some()
-                && let Ok(request_id) = Uuid::parse_str(&wait.request_id)
+                && let Some(reference) = &wait.request_id
+                && let Ok(request_id) = Uuid::parse_str(reference)
             {
                 record_step_up_opener(state.library(), caller, request_id, None).await?;
             }
@@ -1745,6 +1755,16 @@ async fn finish_approve<S: WebApiState>(
         }
         Err(ProposalApproveExit::Problem(problem)) => return Err(problem),
     };
+    response.say = append_say(
+        response.say,
+        lorebay_core::relay_copy_say(
+            state.library(),
+            caller,
+            WriteOperation::ApprovePersonRequest,
+            proposal,
+        )
+        .await?,
+    );
     Ok((StatusCode::OK, Json(response)).into_response())
 }
 
@@ -1910,10 +1930,18 @@ pub(crate) async fn decline<S: WebApiState>(
         Written::First(written) => written,
         Written::Repeated(outcome) => repeated_write(state.library(), &caller, &outcome).await?,
     };
-    Ok(Json(DeclinedRequestResponse::from_write(
-        state.library().settings(),
-        written,
-    )?))
+    let mut response = DeclinedRequestResponse::from_write(state.library().settings(), written)?;
+    response.say = append_say(
+        response.say,
+        lorebay_core::relay_copy_say(
+            state.library(),
+            &caller,
+            WriteOperation::RejectPersonRequest,
+            &path.proposal,
+        )
+        .await?,
+    );
+    Ok(Json(response))
 }
 
 #[utoipa::path(

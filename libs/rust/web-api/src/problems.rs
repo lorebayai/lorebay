@@ -597,6 +597,7 @@ impl From<TaskAccessError> for ApiProblem {
             TaskAccessError::Space(error) => error.into(),
             TaskAccessError::StateInvalid(_)
             | TaskAccessError::StateOperationInvalid { .. }
+            | TaskAccessError::StateRefused(_)
             | TaskAccessError::Waiting { .. } => Self::new(TASK_STATE_INVALID, detail),
             error => Self::internal(&error),
         }
@@ -777,7 +778,7 @@ impl From<PersonRequestError> for ApiProblem {
             | PersonRequestError::InvalidProposal
             | PersonRequestError::InvalidFilter
             | PersonRequestError::EmptyBatch
-            | PersonRequestError::InvalidReason
+            | PersonRequestError::InvalidReason(_)
             | PersonRequestError::InvalidHash
             | PersonRequestError::InvalidDuplicateOf) => invalid_request_input(error),
             PersonRequestError::Knowledge(error) => error.into(),
@@ -803,7 +804,9 @@ fn person_request_code(error: &PersonRequestError) -> Option<ErrorCode> {
         }
         PersonRequestError::NoApprovalPage(_) => lorebay_http::SERVER_FEATURE_UNSUPPORTED,
         PersonRequestError::NameTaken => KNOWLEDGE_PATH_TAKEN,
-        PersonRequestError::Outdated { .. } => KNOWLEDGE_PROPOSAL_OUT_OF_DATE,
+        PersonRequestError::Outdated { .. } | PersonRequestError::RevisionNeedsContent { .. } => {
+            KNOWLEDGE_PROPOSAL_OUT_OF_DATE
+        }
         PersonRequestError::OwnParty { .. } => ACCESS_ROLE_NOT_ALLOWED,
         PersonRequestError::ProposalStale => KNOWLEDGE_PROPOSAL_STALE,
         _ => return None,
@@ -887,7 +890,7 @@ fn delete_space_preview(preview: lorebay_core::DeletePreview, detail: Message) -
 
 fn invalid_request_input(error: PersonRequestError) -> ApiProblem {
     let (field, code) = match &error {
-        PersonRequestError::InvalidReason => ("text", "invalid"),
+        PersonRequestError::InvalidReason(_) => ("text", "invalid"),
         PersonRequestError::InvalidHash => ("hash", "invalid"),
         PersonRequestError::InvalidDuplicateOf => ("duplicate_of", "invalid"),
         PersonRequestError::TooManyCharacters { field, .. } => (*field, "too_long"),

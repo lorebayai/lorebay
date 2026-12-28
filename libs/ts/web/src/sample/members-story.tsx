@@ -175,17 +175,20 @@ export const foundMemberNote = `${foundMember.name} is already in ${world.org.na
 
 export function FoundMemberFill({
   readMember,
+  role,
 }: {
   readMember?: () => Promise<string>;
+  role?: string;
 }) {
   const { text, pick } = useAddPeopleForm();
   useEffect(() => {
     if (text !== foundMember.email) return;
     const result = readMember?.() ?? Promise.resolve(foundMember.id);
     void result.then((id) => {
-      pick(id, foundMemberNote);
+      if (role === undefined) pick(id, foundMemberNote);
+      else pick(id, foundMemberNote, role);
     });
-  }, [text, pick, readMember]);
+  }, [text, pick, readMember, role]);
   return (
     <AddPeopleAction>
       <SlotPlaceholder name="addPeopleOutside" />

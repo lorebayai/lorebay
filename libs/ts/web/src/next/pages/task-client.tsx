@@ -419,6 +419,10 @@ export function TaskClient({
     refresh,
     clock.timeZone,
     reader,
+    waitingRequests,
+    Object.values(waitingRequests ?? {}).flatMap(({ id, status }) =>
+      status === "pending" ? [id] : [],
+    ),
   );
   const taskHref = sceneRouteHref(webBase, scene, "task", task.key);
   const fullTaskHref = taskHref
@@ -950,6 +954,8 @@ export function TaskClient({
         }}
         onVerdict={review.onVerdict}
         answerRecord={decision.answerRecord}
+        answerNote={decision.answerNote}
+        lostReplies={decision.lostReplies}
         openRequestIds={
           canAct
             ? waitingRequestsForReader(task.waiting_requests, reader).flatMap(

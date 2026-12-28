@@ -11,7 +11,7 @@ use crate::helpers::{
     request_key, two_people,
 };
 
-pub const BODY_LIMIT: usize = 12 * 50_000 + 12 * (200 + 200 + 120 + 200 + 200) + 6 + 1024;
+pub const BODY_LIMIT: usize = 1024 * 1024;
 
 /// Sam and Juno, and Dana's agent Harbor holding a task in their space.
 pub async fn setup_team() -> (Server, Value, Value, Value, Value) {

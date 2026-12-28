@@ -91,20 +91,33 @@
   overflow: clip;
 }
 
-/* The shadow hides text in the pane's padding, which sticking does not cover. */
+/* A box (not a shadow) hides text in the pane's padding so hit tests see it. */
 .proposal [data-sticky] {
+  position: sticky;
+  inset-block-end: 0;
   margin-block-end: var(--space-xs);
   padding-block-start: var(--space-xs);
   border-block-start: var(--space-border) solid var(--color-outline-subtle);
-  box-shadow: 0 max(var(--space-lg), env(safe-area-inset-bottom))
-    var(--color-surface-raised);
+  background: var(--color-surface-raised);
+}
+
+.proposal [data-sticky]::after {
+  content: "";
+  position: absolute;
+  inset-block-start: 100%;
+  inset-inline: 0;
+  block-size: max(var(--space-lg), env(safe-area-inset-bottom));
+  background: var(--color-surface-raised);
 }
 
 /* As the pane's own foot does, the actions scroll away in a short window. */
 @media (height < 30rem) {
   .proposal [data-sticky] {
     position: static;
-    box-shadow: none;
+  }
+
+  .proposal [data-sticky]::after {
+    content: none;
   }
 }
 

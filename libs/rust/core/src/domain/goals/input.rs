@@ -8,14 +8,14 @@ use super::{
 };
 use crate::domain::space_access::{AuthorizedSpace, SpaceRole};
 use crate::domain::stored::stored_id;
+use crate::domain::task_input::validate_one_line;
 use crate::domain::task_result_sections::validate_nonempty_no_nul;
+use crate::entity::space_goal_terms;
 use crate::repository::{MemberRepository, PersonRepository};
 use crate::{
-    Caller, TITLE_MAX_CHARACTERS, TextSanitizer, active_person_by_username, messages, read_role,
+    Caller, OverLimit, TextSanitizer, TextSettings, active_person_by_username, check_changed,
+    check_length, messages, read_role,
 };
-
-pub(super) const TEXT_LIMIT: usize = 2_000;
-pub(super) const UNIT_LIMIT: usize = 32;
 
 pub(super) fn invalid(field: impl Into<String>, detail: impl Into<Message>) -> GoalError {
     GoalError::Validation {
@@ -24,10 +24,14 @@ pub(super) fn invalid(field: impl Into<String>, detail: impl Into<Message>) -> G
     }
 }
 
-pub(super) fn validate(input: &mut NewGoal, today: NaiveDate) -> Result<(), GoalError> {
-    clean(&mut input.title, "title", TITLE_MAX_CHARACTERS)?;
-    clean(&mut input.outcome, "outcome", TEXT_LIMIT)?;
-    optional(&mut input.constraints, "constraints")?;
+pub(super) fn validate(
+    input: &mut NewGoal,
+    today: NaiveDate,
+    limits: &TextSettings,
+) -> Result<(), GoalError> {
+    clean(&mut input.title, "title", limits.title)?;
+    clean(&mut input.outcome, "outcome", limits.reason)?;
+    optional(&mut input.constraints, "constraints", limits.reason, None)?;
     validate_due(&input.due, today)?;
     if input.checks.is_empty() {
         return Err(invalid(
@@ -37,49 +41,79 @@ pub(super) fn validate(input: &mut NewGoal, today: NaiveDate) -> Result<(), Goal
     }
     validate_cadence(input.cadence.as_deref())?;
     for (index, check) in input.checks.iter_mut().enumerate() {
-        validate_check(check, index + 1)?;
+        validate_check(check, index + 1, limits, None)?;
     }
-    validate_budget(&mut input.budget)?;
+    validate_budget(&mut input.budget, limits, None)?;
     for gate in &mut input.gates {
-        clean(&mut gate.wording, "gates.wording", TEXT_LIMIT)?;
+        clean(&mut gate.wording, "gates.wording", limits.reason)?;
     }
     Ok(())
 }
 
 pub(super) fn clean(text: &mut String, field: &'static str, limit: usize) -> Result<(), GoalError> {
-    validate_nonempty_no_nul(text, field).map_err(|e| invalid(field, e.message()))?;
-    TextSanitizer::new().clean(text, field);
-    validate_nonempty_no_nul(text, field).map_err(|e| invalid(field, e.message()))?;
-    let count = text.chars().count();
-    if count > limit {
-        return Err(invalid(
-            field,
-            message!(
-                messages,
-                "core-validation-failed-goal-too-long",
-                field = Value::Text(field.to_owned()),
-                count = Value::Count(i64::try_from(count).unwrap_or(i64::MAX)),
-                limit = Value::Count(i64::try_from(limit).unwrap_or(i64::MAX))
-            ),
-        ));
-    }
-    Ok(())
+    clean_form(text, field)?;
+    check_length(text, limit).map_err(|length| length_error(field, length))
 }
 
-pub(super) fn optional(text: &mut Option<String>, field: &'static str) -> Result<(), GoalError> {
+pub(super) fn clean_line(
+    text: &mut String,
+    field: &'static str,
+    limit: usize,
+    form_refusal: Message,
+) -> Result<(), GoalError> {
+    if text.contains('\0') {
+        return Err(invalid(
+            field,
+            message!(messages, "core-validation-failed-nul-byte"),
+        ));
+    }
+    TextSanitizer::new().clean(text, field);
+    validate_one_line(text, limit).map_err(|error| match error {
+        crate::TaskTextError::TooLong(length) => length_error(field, length),
+        _ => invalid(field, form_refusal),
+    })
+}
+
+pub(super) fn clean_changed(
+    text: &mut String,
+    field: &'static str,
+    limit: usize,
+    stored: Option<&str>,
+) -> Result<(), GoalError> {
+    clean_form(text, field)?;
+    check_changed(text, stored, limit).map_err(|length| length_error(field, length))
+}
+
+pub(super) fn optional(
+    text: &mut Option<String>,
+    field: &'static str,
+    limit: usize,
+    stored: Option<&str>,
+) -> Result<(), GoalError> {
     if text.as_ref().is_some_and(|s| s.trim().is_empty()) {
         *text = None;
     }
     if let Some(text) = text {
-        clean(text, field, TEXT_LIMIT)?;
+        clean_changed(text, field, limit, stored)?;
     }
     Ok(())
 }
 
-pub(super) fn validate_check(check: &mut NewGoalCheck, number: usize) -> Result<(), GoalError> {
+pub(super) fn validate_check(
+    check: &mut NewGoalCheck,
+    number: usize,
+    limits: &TextSettings,
+    prior: Option<&NewGoalCheck>,
+) -> Result<(), GoalError> {
+    let supplied_wording = check.wording.is_some();
     let kind = check.kind.unwrap_or(GoalCheckKind::PassFail);
     if kind == GoalCheckKind::Target {
-        validate_target(check, number)?;
+        validate_target(
+            check,
+            number,
+            limits,
+            prior.and_then(|check| check.target.as_ref()),
+        )?;
     } else if check.target.is_some() {
         return Err(invalid(
             "checks.target",
@@ -95,7 +129,7 @@ pub(super) fn validate_check(check: &mut NewGoalCheck, number: usize) -> Result<
             ),
         ));
     }
-    clean(
+    clean_changed(
         check.wording.as_mut().ok_or_else(|| {
             invalid(
                 "checks.wording",
@@ -103,9 +137,19 @@ pub(super) fn validate_check(check: &mut NewGoalCheck, number: usize) -> Result<
             )
         })?,
         "checks.wording",
-        TEXT_LIMIT,
+        if supplied_wording {
+            limits.reason
+        } else {
+            usize::MAX
+        },
+        prior.and_then(|check| check.wording.as_deref()),
     )?;
-    optional(&mut check.evidence_needed, "checks.evidence_needed")
+    optional(
+        &mut check.evidence_needed,
+        "checks.evidence_needed",
+        limits.reason,
+        prior.and_then(|check| check.evidence_needed.as_deref()),
+    )
 }
 
 pub(super) async fn deciding_person(
@@ -153,7 +197,12 @@ pub(super) async fn deciding_person(
     }
 }
 
-pub(super) fn validate_terms(changes: &mut GoalChanges, today: NaiveDate) -> Result<(), GoalError> {
+pub(super) fn validate_terms(
+    changes: &mut GoalChanges,
+    today: NaiveDate,
+    limits: &TextSettings,
+    stored: &space_goal_terms::Model,
+) -> Result<(), GoalError> {
     if changes.title.is_none()
         && changes.outcome.is_none()
         && changes.constraints.is_none()
@@ -169,33 +218,82 @@ pub(super) fn validate_terms(changes: &mut GoalChanges, today: NaiveDate) -> Res
         ));
     }
     if let Some(title) = &mut changes.title {
-        clean(title, "title", TITLE_MAX_CHARACTERS)?;
+        clean_changed(title, "title", limits.title, Some(&stored.title))?;
     }
     if let Some(outcome) = &mut changes.outcome {
-        clean(outcome, "outcome", TEXT_LIMIT)?;
+        clean_changed(
+            outcome,
+            "outcome",
+            limits.reason,
+            Some(&super::change::text_words(&stored.outcome)?),
+        )?;
     }
     if let Some(constraints) = &mut changes.constraints {
-        optional(constraints, "constraints")?;
+        optional(
+            constraints,
+            "constraints",
+            limits.reason,
+            stored
+                .constraints
+                .as_ref()
+                .map(super::change::text_words)
+                .transpose()?
+                .as_deref(),
+        )?;
     }
     if let Some(due) = &changes.due {
         validate_due(due, today)?;
     }
     validate_cadence(changes.cadence.as_deref())?;
     if let Some(budget) = &mut changes.budget {
-        validate_budget(budget)?;
+        validate_budget(budget, limits, Some(stored))?;
     }
     Ok(())
 }
 
-fn validate_target(check: &mut NewGoalCheck, number: usize) -> Result<(), GoalError> {
+pub(super) fn clean_form(text: &mut String, field: &'static str) -> Result<(), GoalError> {
+    validate_nonempty_no_nul(text, field).map_err(|error| invalid(field, error.message()))?;
+    TextSanitizer::new().clean(text, field);
+    validate_nonempty_no_nul(text, field).map_err(|error| invalid(field, error.message()))
+}
+
+fn length_error(field: &'static str, length: OverLimit) -> GoalError {
+    invalid(
+        field,
+        message!(
+            messages,
+            "core-validation-failed-goal-too-long",
+            field = Value::Text(field.to_owned()),
+            count = Value::Count(length.actual as i64),
+            limit = Value::Count(length.limit as i64)
+        ),
+    )
+}
+
+fn validate_target(
+    check: &mut NewGoalCheck,
+    number: usize,
+    limits: &TextSettings,
+    prior: Option<&super::NewGoalTarget>,
+) -> Result<(), GoalError> {
     let target = check.target.as_mut().ok_or_else(|| {
         invalid(
             "checks.target",
             message!(messages, "core-validation-failed-goal-target-required"),
         )
     })?;
-    clean(&mut target.name, "checks.target.name", TITLE_MAX_CHARACTERS)?;
-    clean(&mut target.unit, "checks.target.unit", UNIT_LIMIT)?;
+    clean_changed(
+        &mut target.name,
+        "checks.target.name",
+        limits.title,
+        prior.map(|target| target.name.as_str()),
+    )?;
+    clean_changed(
+        &mut target.unit,
+        "checks.target.unit",
+        limits.unit,
+        prior.map(|target| target.unit.as_str()),
+    )?;
     if !target.baseline.is_finite() || !target.target.is_finite() {
         return Err(invalid(
             "checks.target",
@@ -256,7 +354,11 @@ fn validate_cadence(value: Option<&str>) -> Result<(), GoalError> {
     Ok(())
 }
 
-fn validate_budget(value: &mut Option<NewGoalBudget>) -> Result<(), GoalError> {
+fn validate_budget(
+    value: &mut Option<NewGoalBudget>,
+    limits: &TextSettings,
+    stored: Option<&space_goal_terms::Model>,
+) -> Result<(), GoalError> {
     if let Some(budget) = value {
         if !budget.amount.is_finite() || budget.amount < 0.0 {
             return Err(invalid(
@@ -264,11 +366,20 @@ fn validate_budget(value: &mut Option<NewGoalBudget>) -> Result<(), GoalError> {
                 message!(messages, "core-validation-failed-goal-budget-amount"),
             ));
         }
-        clean(&mut budget.unit, "budget.unit", UNIT_LIMIT)?;
+        clean_changed(
+            &mut budget.unit,
+            "budget.unit",
+            limits.unit,
+            stored.and_then(|row| row.budget_unit.as_deref()),
+        )?;
         let words = budget
             .words
             .get_or_insert_with(|| format!("{} {}", budget.amount, budget.unit));
-        clean(words, "budget.words", TEXT_LIMIT)?;
+        let prior = stored
+            .and_then(|row| row.budget_words.as_ref())
+            .map(super::change::text_words)
+            .transpose()?;
+        clean_changed(words, "budget.words", limits.reason, prior.as_deref())?;
     }
     Ok(())
 }

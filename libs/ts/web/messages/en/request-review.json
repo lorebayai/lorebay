@@ -38,6 +38,7 @@
     "proposalState": "{state, select, approved {Approved} declined {Declined} withdrawn {Withdrawn} dismissed {Dismissed} stale {Stale} other {}}",
     "proposedBy": "Proposed by <author></author> for <bdi>{person}</bdi>",
     "authorFor": "<author></author> for <bdi>{person}</bdi>",
+    "revisedAt": "Revised <when></when>",
     "largeDifference": "The difference is {size, number} characters. The read can show up to {budget, number}.",
     "largeBody": "This text is {size, number} characters. The read can show up to {budget, number}.",
     "attaches": "Attaches <file></file>",

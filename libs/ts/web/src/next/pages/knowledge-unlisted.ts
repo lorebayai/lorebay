@@ -133,6 +133,7 @@ export async function withUnlisted(
                     at,
                   }
                 : { kind: "person", ...forPerson, for: forPerson, at },
+            ...(item.revised_at ? { revised_at: item.revised_at } : {}),
             rationale: item.rationale,
             written_for: item.base_version,
             state: reviewState(item.status),

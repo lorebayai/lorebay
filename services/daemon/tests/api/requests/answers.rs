@@ -417,7 +417,11 @@ async fn hosted_member(
     Ok((json!({"access_token": jwt}), username))
 }
 
-async fn start_mail_server(iss: &Value, stub_url: &Url, send_at_once: Option<usize>) -> Server {
+pub(super) async fn start_mail_server(
+    iss: &Value,
+    stub_url: &Url,
+    send_at_once: Option<usize>,
+) -> Server {
     Server::configured_with_users(&USERS, |c| {
         email_cfg(c, iss, stub_url, None);
         if let Some(limit) = send_at_once {

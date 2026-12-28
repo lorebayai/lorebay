@@ -3,6 +3,7 @@
 import { useTranslations } from "#translator";
 import { useFormats } from "@lorebay/ui/format";
 import { Button } from "@lorebay/ui/button";
+import { isTextRead, ReadFirstButton, TextEnd } from "@lorebay/ui/read-first";
 import { CapabilityLine } from "@lorebay/ui/capability-line";
 import { ConfirmDialog } from "@lorebay/ui/confirm-dialog";
 import { Delayed } from "@lorebay/ui/delayed";
@@ -56,6 +57,7 @@ import {
   WriterLine,
   type LinkToAgents,
 } from "./personal-context-parts";
+import { personalProposalReadKey } from "../../requests/read-first-keys";
 import {
   usePersonalContextSession,
   type PersonalContextSession,
@@ -156,6 +158,13 @@ function ReadStep({
   }, [confirming, hasProposal, headingRef]);
 
   const writes = access.kind === "write";
+  const proposalKey = document?.proposal
+    ? personalProposalReadKey(
+        document.revision,
+        document.proposal.id,
+        document.proposal.text,
+      )
+    : undefined;
   return (
     <PanelStep
       title={t("web.library.personalContext.currentText")}
@@ -268,6 +277,7 @@ function ReadStep({
                   />
                 </PlainText>
               )}
+              {proposalKey && <TextEnd textKey={proposalKey} />}
             </div>
           )}
           {writes && document.proposal && (
@@ -301,15 +311,19 @@ function ReadStep({
               }
               main={
                 writes ? (
-                  <Button
+                  <ReadFirstButton
+                    textKey={proposalKey}
                     size="page-action"
                     variant="primary"
                     disabled={Boolean(pending) && pending !== "approve"}
                     loading={pending === "approve"}
-                    onClick={onApprove}
+                    onClick={() => {
+                      if (!isTextRead(proposalKey)) return;
+                      onApprove();
+                    }}
                   >
                     {t("web.library.personalContext.approve")}
-                  </Button>
+                  </ReadFirstButton>
                 ) : undefined
               }
             />
@@ -665,6 +679,12 @@ export function PersonalContextPanel({
           onApprove={() => {
             if (!document?.proposal || pending) return;
             const { revision, proposal } = document;
+            if (
+              !isTextRead(
+                personalProposalReadKey(revision, proposal.id, proposal.text),
+              )
+            )
+              return;
             void run(
               "approve",
               () => source.approve({ revision, proposal: proposal.id }),
