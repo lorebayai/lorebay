@@ -1096,10 +1096,21 @@ impl CallerPolicy for ConfigurableReadPolicy {
 }
 
 pub async fn browser_session(internal: SocketAddr, username: &str) -> String {
+    browser_session_with(internal, username, None).await
+}
+
+pub async fn browser_session_with(
+    internal: SocketAddr,
+    username: &str,
+    challenge: Option<&str>,
+) -> String {
     let headers = format!(
         "Content-Type: application/json\r\nLorebay-Device: {SESSION_DEVICE}\r\nLorebay-Client-Address: 127.0.0.1\r\n"
     );
-    let body = json!({"method": "password", "login": username, "password": "test-password"});
+    let mut body = json!({"method": "password", "login": username, "password": "test-password"});
+    if let Some(challenge) = challenge {
+        body["fresh_challenge"] = json!(challenge);
+    }
     let session = mounted_body(
         &mounted_request(
             internal,

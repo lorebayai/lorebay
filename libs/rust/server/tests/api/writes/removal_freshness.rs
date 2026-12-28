@@ -2,6 +2,9 @@ use lorebay_core::{AllowAll, AskControlOperation, ask_control_operation};
 use lorebay_http::TargetNamespace;
 use sea_orm::DatabaseTransaction;
 
+use crate::auth_boundary::{SESSION_DEVICE, mounted_body, mounted_request};
+use crate::helpers::browser_session_with;
+
 use super::approval_erasure::admit_asking_agent;
 use super::*;
 
@@ -63,7 +66,7 @@ async fn approved_removal_requires_fresh_sign_in_before_any_change() {
     assert_eq!(test.read(&path).await, before);
     assert_eq!(test.people().await, people);
     test.bob_access(StatusCode::OK).await;
-    let fresh = session(test.internal, stale["challenge"].as_str()).await;
+    let fresh = browser_session_with(test.internal, "alice", stale["challenge"].as_str()).await;
     let wrong_key = Uuid::now_v7().to_string();
     let refused = test.approve(&path, &fresh, Some(&wrong_key), 403).await;
     assert_eq!(refused["code"], "session.fresh_sign_in_required");
@@ -87,17 +90,18 @@ async fn approved_self_removal_requires_fresh_sign_in_and_answers_the_decision()
     let stale = test.approve(&path, &test.alice, Some(&key), 403).await;
     assert_eq!(stale["code"], "session.fresh_sign_in_required");
     assert_eq!(test.read(&path).await["status"], "pending");
-    let fresh = session(test.internal, stale["challenge"].as_str()).await;
+    let fresh = browser_session_with(test.internal, "alice", stale["challenge"].as_str()).await;
     let done = test.approve(&path, &fresh, Some(&key), 200).await;
     assert_eq!(done["status"], "resolved");
-    read_problem(
+    let refused = json_call(
         test.internal,
-        (Method::GET, "/v1/namespaces/team/people"),
-        None,
-        (Some(&fresh), None),
-        (StatusCode::NOT_FOUND, "not_found.generic"),
+        ("GET", "/v1/namespaces/team/people"),
+        &fresh,
+        Value::Null,
+        404,
     )
     .await;
+    assert_eq!(refused["code"], "not_found.generic");
     test.close().await;
 }
 
@@ -119,15 +123,15 @@ async fn approved_removal_checks_lost_rights_before_freshness() {
     let test = setup().await;
     let path = test.ask("bob").await;
     let before = test.read(&path).await;
-    read_json(
+    json_call(
         test.internal,
         (
-            Method::PATCH,
+            "PATCH",
             &format!("/v1/namespaces/team/people/{}", test.ids["alice"]),
         ),
-        Some(json!({"role":"member"})),
-        (Some(&test.alice), None),
-        StatusCode::OK,
+        &test.alice,
+        json!({"role":"member"}),
+        200,
     )
     .await;
     let refusal = test.approve(&path, &test.alice, None, 403).await;
@@ -169,12 +173,12 @@ async fn setup() -> RemovalFixture {
     let state: AppState = receive.await.unwrap();
     let alice = create_person(internal, &state, "alice").await;
     let bob = create_person(internal, &state, "bob").await;
-    let people = read_json(
+    let people = json_call(
         internal,
-        (Method::GET, "/v1/namespaces/team/people"),
-        None,
-        (Some(&alice), None),
-        StatusCode::OK,
+        ("GET", "/v1/namespaces/team/people"),
+        &alice,
+        Value::Null,
+        200,
     )
     .await;
     let ids = people["items"]
@@ -188,12 +192,12 @@ async fn setup() -> RemovalFixture {
             )
         })
         .collect();
-    let space = read_json(
+    let space = json_call(
         internal,
-        (Method::POST, "/v1/namespaces/team/spaces"),
-        Some(json!({"name":"Removal"})),
-        (Some(&alice), None),
-        StatusCode::CREATED,
+        ("POST", "/v1/namespaces/team/spaces"),
+        &alice,
+        json!({"name":"Removal"}),
+        201,
     )
     .await;
     let agent = asking_agent(&state, &alice, space["id"].as_str().unwrap()).await;
@@ -239,92 +243,31 @@ async fn create_person(internal: SocketAddr, state: &AppState, name: &str) -> St
     .await
     .unwrap();
     let code = link.code.as_ref().unwrap().expose();
-    let session = device_post(
-        internal,
-        "/v1/me/account",
-        json!({
-            "name": name, "username": name, "email": email, "password":"test-password",
-            "time_zone":"UTC", "code":code,
-        }),
-    )
-    .await;
+    let body = json!({
+        "name": name, "username": name, "email": email, "password":"test-password",
+        "time_zone":"UTC", "code":code,
+    });
+    let headers = format!(
+        "Content-Type: application/json\r\nLorebay-Device: {SESSION_DEVICE}\r\nLorebay-Client-Address: 127.0.0.1\r\n"
+    );
+    let session = mounted_body(
+        &mounted_request(
+            internal,
+            ("POST", "/v1/me/account", None, &headers, &body.to_string()),
+        )
+        .await,
+        201,
+    );
     let bearer = session["access_token"].as_str().unwrap().to_owned();
-    read_json(
+    json_call(
         internal,
-        (Method::POST, "/v1/namespaces/team/people"),
-        Some(json!({"setup_link":link.id,"revision":link.revision,"code":code})),
-        (Some(&bearer), None),
-        StatusCode::CREATED,
+        ("POST", "/v1/namespaces/team/people"),
+        &bearer,
+        json!({"setup_link":link.id,"revision":link.revision,"code":code}),
+        201,
     )
     .await;
     bearer
-}
-
-async fn session(internal: SocketAddr, challenge: Option<&str>) -> String {
-    device_post(
-        internal,
-        "/v1/me/sessions",
-        json!({"method":"password", "login":"alice",
-        "password":"test-password", "fresh_challenge":challenge}),
-    )
-    .await["access_token"]
-        .as_str()
-        .unwrap()
-        .to_owned()
-}
-
-async fn device_post(internal: SocketAddr, path: &str, body: Value) -> Value {
-    let response = reqwest::Client::new()
-        .post(format!("http://{internal}{path}"))
-        .header("Lorebay-Client-Address", "127.0.0.1")
-        .header(
-            "Lorebay-Device",
-            "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
-        )
-        .json(&body)
-        .send()
-        .await
-        .unwrap();
-    let status = response.status();
-    let body: Value = response.json().await.unwrap();
-    assert_eq!(status, StatusCode::CREATED, "{body}");
-    body
-}
-
-async fn read_json(
-    internal: SocketAddr,
-    (method, path): (Method, &str),
-    body: Option<Value>,
-    (bearer, key): (Option<&str>, Option<&str>),
-    expected: StatusCode,
-) -> Value {
-    let mut request = reqwest::Client::new().request(method, format!("http://{internal}{path}"));
-    if let Some(bearer) = bearer {
-        request = request.bearer_auth(bearer);
-    }
-    if let Some(key) = key {
-        request = request.header("Idempotency-Key", key);
-    }
-    if let Some(body) = body {
-        request = request.json(&body);
-    }
-    let response = request.send().await.unwrap();
-    let status = response.status();
-    let body: Value = response.json().await.unwrap();
-    assert_eq!(status, expected, "{path}: {body}");
-    body
-}
-
-async fn read_problem(
-    internal: SocketAddr,
-    target: (Method, &str),
-    body: Option<Value>,
-    auth: (Option<&str>, Option<&str>),
-    expected: (StatusCode, &str),
-) -> Value {
-    let body = read_json(internal, target, body, auth, expected.0).await;
-    assert_eq!(body["code"], expected.1);
-    body
 }
 
 impl RemovalFixture {
@@ -355,45 +298,48 @@ impl RemovalFixture {
     }
 
     async fn approve(&self, path: &str, bearer: &str, key: Option<&str>, status: u16) -> Value {
-        read_json(
-            self.internal,
-            (Method::POST, &format!("{path}/approve")),
-            Some(json!({})),
-            (Some(bearer), key),
-            StatusCode::from_u16(status).unwrap(),
+        let mut headers = "Content-Type: application/json\r\n".to_owned();
+        if let Some(key) = key {
+            headers.push_str(&format!("Idempotency-Key: {key}\r\n"));
+        }
+        mounted_body(
+            &mounted_request(
+                self.internal,
+                (
+                    "POST",
+                    &format!("{path}/approve"),
+                    Some(bearer),
+                    &headers,
+                    "{}",
+                ),
+            )
+            .await,
+            status,
         )
-        .await
     }
 
     async fn read(&self, path: &str) -> Value {
-        read_json(
-            self.internal,
-            (Method::GET, path),
-            None,
-            (Some(&self.alice), None),
-            StatusCode::OK,
-        )
-        .await
+        json_call(self.internal, ("GET", path), &self.alice, Value::Null, 200).await
     }
 
     async fn people(&self) -> Value {
-        read_json(
+        json_call(
             self.internal,
-            (Method::GET, "/v1/namespaces/team/people"),
-            None,
-            (Some(&self.alice), None),
-            StatusCode::OK,
+            ("GET", "/v1/namespaces/team/people"),
+            &self.alice,
+            Value::Null,
+            200,
         )
         .await
     }
 
     async fn bob_access(&self, status: StatusCode) {
-        read_json(
+        json_call(
             self.internal,
-            (Method::GET, "/v1/namespaces/team/people"),
-            None,
-            (Some(&self.bob), None),
-            status,
+            ("GET", "/v1/namespaces/team/people"),
+            &self.bob,
+            Value::Null,
+            status.as_u16(),
         )
         .await;
     }
