@@ -18,7 +18,7 @@ import { RequestChip } from "@lorebay/ui/request-chip";
 import { StateChip } from "@lorebay/ui/state-chip";
 import { isReleased } from "../../../../capabilities";
 import { FrameWebBase } from "../../../../shell/app-frame";
-import { HoldMove } from "../../../../shell/hold-move";
+import { useDraftMoveHold } from "../../../../shell/hold-move";
 import {
   allowedRouteHref,
   followRouteLink,
@@ -35,7 +35,6 @@ import { UnsentWords } from "@lorebay/ui/unsent-words";
 import { WaitingHint } from "@lorebay/ui/waiting-card";
 import {
   useContext,
-  useEffect,
   useRef,
   useState,
   type ReactNode,
@@ -49,6 +48,7 @@ import {
 import { OwnAgentApprovalView } from "../own-agent-approval/own-agent-approval-view";
 import { ChangeActions, KnowledgeReview } from "./knowledge-review";
 import { emptyReason } from "./decision-reason";
+import { DeclineRemaining } from "./decline-remaining";
 import { markedRevision, textChange } from "./marked-difference";
 import {
   DecisionActions,
@@ -72,11 +72,12 @@ import {
   type KnowledgeReviewActions,
 } from "./review-evidence";
 import { knowledgeChangeReadKey, requestReadKey } from "../read-first-keys";
+import { useHeldRequest } from "../use-held";
 import { usePressHold } from "../use-press-hold";
 import css from "./request-detail.module.css";
 
 export function RequestDetail({
-  request,
+  request: latestRequest,
   shortcuts,
   answerScope,
   actor,
@@ -175,6 +176,7 @@ export function RequestDetail({
   readOnlyHint?: string;
 }) {
   const t = useTranslations();
+  const { request, revised } = useHeldRequest(latestRequest);
   const ownAnswer = {
     id: "own",
     label: t("web.requests.inlineDecision.writeOwnAnswer"),
@@ -285,7 +287,6 @@ export function RequestDetail({
   const keptDecline = Boolean(
     writesClosed && approval && declineDraft.text && !recovery,
   );
-  const holdMove = useContext(HoldMove);
   const hasDraft =
     draft !== "" &&
     !stepUp &&
@@ -297,10 +298,7 @@ export function RequestDetail({
     keptAnswer ||
     reasons.entries.some((entry) => entry.value.text.trim()) ||
     (approval && Boolean(declineDraft.text));
-  useEffect(
-    () => (keepingDraft ? holdMove() : undefined),
-    [keepingDraft, holdMove],
-  );
+  useDraftMoveHold(keepingDraft);
   const blocked =
     waiting && !actionOverride && confirmBlocked(request, navigation, base);
   const changes = request.changes;
@@ -499,7 +497,9 @@ export function RequestDetail({
           )}
         </div>
       )
-    ) : !stepUp && declining ? null : !stepUp && changes ? (
+    ) : !stepUp &&
+      (declining || request.review?.kind === "knowledge") ? null : !stepUp &&
+      changes ? (
       <ChangeActions
         changes={changes}
         viewed={viewed}
@@ -513,6 +513,7 @@ export function RequestDetail({
         }
       />
     ) : (
+      !request.reviewError &&
       (keptDecline ||
         hasDecisionActions({
           t,
@@ -548,6 +549,16 @@ export function RequestDetail({
         </div>
       )
     ));
+  const declineRemaining = !actionOverride &&
+    request.review?.kind === "knowledge" && (
+      <DeclineRemaining
+        key={request.id}
+        proposals={request.review.proposals}
+        knowledge={canAct ? knowledgeReview : undefined}
+        settled={settled}
+        phone={phone}
+      />
+    );
   // An Approval's action is approved as written, so a long value in it wraps.
   const wrapValues = Boolean(request.approval);
   const why = request.why && (
@@ -571,7 +582,7 @@ export function RequestDetail({
     );
   const footer =
     (!declining || actionOverride || currentReceipt || outcome) &&
-    (error || blocked || shownActions || afterActions) ? (
+    (error || blocked || shownActions || declineRemaining || afterActions) ? (
       <>
         {error && (
           <Notice tone="danger" role="alert">
@@ -590,6 +601,7 @@ export function RequestDetail({
         )}
         {keptDecline && resolved}
         {shownActions}
+        {declineRemaining}
         {afterActions}
         {chat}
       </>
@@ -723,6 +735,7 @@ export function RequestDetail({
           phone={phone}
           knowledge={waiting && !actionOverride ? knowledgeReview : undefined}
           knowledgeSuspended={actionsSuspended}
+          revised={revised}
           declineDrafts={declineDrafts}
           headShown
           sheet={{ why }}

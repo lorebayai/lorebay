@@ -73,6 +73,14 @@
       "leadAsk": "Ask your agent to join again.",
       "leadNew": "It gives you a new one."
     },
+    "used": {
+      "title": "This link was already used",
+      "lead": "You already confirmed it."
+    },
+    "dead": {
+      "title": "This link no longer works",
+      "lead": "Ask your agent for a new one."
+    },
     "wrongAccount": {
       "switch": "Use another account"
     },
@@ -132,12 +140,14 @@
     "codeLabel": "Code",
     "codeHint": "Your terminal shows it.",
     "lapsedTitle": "This code has lapsed",
+    "usedTitle": "This code was already used",
+    "usedLead": "You already confirmed this code.",
     "declinedStep": "Not confirmed.",
     "declinedStepLead": "The {brand} CLI won't go on.",
     "declined": "The {brand} CLI is not signed in",
     "signedInStep": "Confirmed.",
     "signedInStepLead": "Go back to the {brand} CLI.",
-    "signedIn": "The {brand} CLI on <device></device> is signed in.",
+    "signedIn": "Confirmed for the {brand} CLI on <device></device>. Go back to the {brand} CLI.",
     "closeThis": "You can close this.",
     "decisionFailed": "We couldn’t make that decision.",
     "tryAgain": "Try again.",

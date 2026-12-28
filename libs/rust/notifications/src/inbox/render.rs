@@ -50,6 +50,10 @@ pub(crate) struct InboxListItemResponse {
     pub(crate) id: String,
     pub(crate) kind: String,
     pub(crate) label: String,
+    /// The holder's active Not me hold for this update's exact decision.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[builder(default = None)]
+    pub(crate) not_me: Option<Value>,
     pub(crate) occurred_at: ApiTime,
     #[schema(required = true)]
     #[builder(default = None)]
@@ -278,6 +282,7 @@ pub(crate) fn build_list_item(
         id: row.code.clone(),
         kind: item.kind.key().to_owned(),
         label: worded(&item.kind.label(), locale),
+        not_me: None,
         occurred_at: ApiTime(row.occurred_at.to_utc()),
         org: actor_info.org,
         position,

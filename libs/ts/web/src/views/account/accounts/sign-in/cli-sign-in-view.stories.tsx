@@ -162,7 +162,7 @@ export const ConfirmTheCliSignIn: Story = {
   render: () => <SingleNamespaceCli />,
   play: async ({ canvas, userEvent }) => {
     await userEvent.click(canvas.getByRole("button", { name: "Confirm" }));
-    await expect(await canvas.findByText(/is signed in/)).toBeVisible();
+    await expect(await canvas.findByText(/Confirmed for/)).toBeVisible();
   },
 };
 

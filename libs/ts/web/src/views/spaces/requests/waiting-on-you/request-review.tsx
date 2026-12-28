@@ -10,6 +10,7 @@ import {
   type Settled,
 } from "../request";
 import { knowledgeChangeReadKey, requestReadKey } from "../read-first-keys";
+import { useHeldRequest } from "../use-held";
 import { DecisionActions, DecisionEvidence } from "./decision-view";
 import css from "./decision-view.module.css";
 import { ChangeActions, KnowledgeReview } from "./knowledge-review";
@@ -42,7 +43,7 @@ export interface RequestReviewProps {
 }
 
 export function RequestReview({
-  request,
+  request: latestRequest,
   phone,
   decide,
   isDecisionAllowed,
@@ -52,6 +53,7 @@ export function RequestReview({
   dialogCancel,
   render,
 }: RequestReviewProps) {
+  const { request, revised } = useHeldRequest(latestRequest);
   const changes = request.changes;
   const readKey = requestReadKey(request);
   const changeKeys = changes
@@ -136,6 +138,7 @@ export function RequestReview({
                     phone={phone}
                     knowledge={!needsStepUp(request) ? decisions : undefined}
                     knowledgeSuspended={needsStepUp(request)}
+                    revised={revised}
                   />
                 ) : (
                   (knowledgeBody ?? (

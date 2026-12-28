@@ -30,6 +30,7 @@ import { ActivityDetail } from "./all";
 import { isOpenRequest, type Activity } from "./activity";
 import { FailedWrites } from "./failed-writes";
 import {
+  isTakenBack,
   requestWords,
   taskVerdict,
   verbLabel,
@@ -57,7 +58,7 @@ export function receiptOf(
   const { receipt, minutes, id } = item;
   if (!receipt || view.heldPicks[id]) return undefined;
   const when = view.readTime(minutes).label;
-  if (view.takenBack === id)
+  if (isTakenBack(view.takenBack, id))
     return {
       words: t("web.catchUp.inbox.takenBack"),
       when,
@@ -181,7 +182,7 @@ export function InboxRecord({
     answer: string,
     pointer?: boolean,
     details?: DecisionDetails,
-  ) => void;
+  ) => Promise<boolean>;
 }) {
   const t = useTranslations();
   const [mode, setMode] = useState<ManagementMode>(
@@ -341,7 +342,7 @@ export function InboxRecord({
         return (
           binding &&
           (() => {
-            decide(current, binding, "");
+            void decide(current, binding, "");
           })
         );
       },
@@ -350,7 +351,7 @@ export function InboxRecord({
         return (
           binding &&
           ((reason: string) => {
-            decide(current, binding, "", false, { reason });
+            void decide(current, binding, "", false, { reason });
           })
         );
       },
@@ -358,7 +359,7 @@ export function InboxRecord({
         callbacks.approveRemaining &&
         (() => {
           const binding = callbacks.approveRemaining;
-          if (binding) decide(current, binding, "");
+          if (binding) void decide(current, binding, "");
         }),
     };
   const notice =
@@ -655,7 +656,7 @@ export function InboxRecord({
                   return (
                     binding &&
                     (() => {
-                      if (!suspended) decide(current, binding, "");
+                      if (!suspended) void decide(current, binding, "");
                     })
                   );
                 },
@@ -669,16 +670,19 @@ export function InboxRecord({
                     ? () => takeBack(change)
                     : undefined;
                 },
+                canBatchDecline: (id) =>
+                  editorCallbacks.changes?.[id]?.decline?.operation ===
+                  "decline_knowledge",
                 decline: (id) => {
                   const binding = editorCallbacks.changes?.[id]?.decline;
                   return (
                     binding &&
                     ((reason, details) => {
-                      if (!suspended)
-                        decide(current, binding, "", false, {
-                          ...details,
-                          reason,
-                        });
+                      if (suspended) return Promise.resolve(false);
+                      return decide(current, binding, "", false, {
+                        ...details,
+                        reason,
+                      });
                     })
                   );
                 },
@@ -702,7 +706,7 @@ export function InboxRecord({
         onDecision={(verb, answer, pointer, details) => {
           const binding = callbacks?.inline?.[verb];
           if (binding && inlineAllowed(verb))
-            decide(current, binding, answer, pointer, details);
+            void decide(current, binding, answer, pointer, details);
         }}
         viewed={viewed[id] ?? []}
         onView={(changes) => {

@@ -6,6 +6,7 @@ import { redirect, RedirectType } from "next/navigation";
 import { z } from "zod";
 
 import { getProfile } from "../../api/accounts";
+import { sessionRevisionCookie } from "../../live/session-revision";
 import { routePath, type RouteId } from "../../routes";
 import {
   requestAddress,
@@ -29,6 +30,7 @@ import { languageCookie } from "../../server/locale";
 import { safeNext } from "../../server/safe-next";
 import {
   cookieChange,
+  cookieMaxAge,
   isSessionCookie,
   recoveryCookie,
   type CookieChange,
@@ -74,7 +76,7 @@ export type AuthForm<Value = undefined, Draft = undefined> = (
 
 export type AuthFlow =
   | { kind: "document"; href: string }
-  | { kind: "email_confirmed" }
+  | { kind: "email_confirmed"; otherAddressPending?: boolean }
   | { kind: "email_sent" }
   | { kind: "password_saved"; continueHref: string };
 
@@ -176,7 +178,7 @@ export function usernameAddress(next: unknown): URL {
  */
 export async function signedInAddress(
   next: unknown,
-  written: readonly CookieChange[] = [],
+  written: readonly Pick<CookieChange, "name" | "value">[] = [],
 ): Promise<URL> {
   const target = returnAddress(next);
   // The second-step page can send the username page's own address round again.
@@ -348,12 +350,20 @@ export function mergeCookieChanges(
   replaced: CookieChanges | undefined,
   next: CookieChanges | undefined,
   device: CookieChange | null,
-): CookieChange[] {
+) {
   const merged = new Map<string, CookieChange>();
   for (const cookie of replaced?.cookies ?? []) merged.set(cookie.name, cookie);
   for (const cookie of next?.cookies ?? []) merged.set(cookie.name, cookie);
   if (device) merged.set(device.name, device);
-  return Array.from(merged.values());
+  const cookies = Array.from(merged.values());
+  if (!replaced) return cookies;
+  return [
+    {
+      ...cookieChange(sessionRevisionCookie, crypto.randomUUID(), cookieMaxAge),
+      httpOnly: false as const,
+    },
+    ...cookies,
+  ];
 }
 
 /** True when an account flow's answer opens or replaces a browser session. */
@@ -482,7 +492,13 @@ export async function localAuthAction(
       RedirectType.replace,
     );
   if (answer.kind === "email_confirmed")
-    return { ok: true, value: { kind: "email_confirmed" } };
+    return {
+      ok: true,
+      value: {
+        kind: "email_confirmed",
+        otherAddressPending: answer.otherAddressPending,
+      },
+    };
   if (answer.kind === "password_saved") {
     const next = await signedInAddress(routePath("start"));
     return {

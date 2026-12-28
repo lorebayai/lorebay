@@ -46,13 +46,22 @@ const Page = withAuthPageRetry(async function AuthConfirmPage() {
       {page}
     </SignedOutLanguage>
   );
-  if (!code.success || !kind.success) return wrap(<InvalidAuthLink />);
   const discovery = await readAccountDiscovery();
   const released = releasedSurfaces(discovery);
-  const link = { code: code.data, kind: kind.data };
   const forgotPassword = recoveryOffered(discovery)
     ? releasedEntryAddress("forgot_password", released)
     : undefined;
+  const signInHref = releasedEntryAddress("sign_in", released);
+  if (!code.success || !kind.success) {
+    const recovery = kind.success && kind.data === "recovery" && forgotPassword;
+    return wrap(
+      <InvalidAuthLink
+        href={recovery ? forgotPassword : signInHref}
+        sendNewLink={Boolean(recovery)}
+      />,
+    );
+  }
+  const link = { code: code.data, kind: kind.data };
   // A hosted reset is one form, and saving it uses the link.
   if (
     kind.data === "recovery" &&
@@ -85,7 +94,7 @@ const Page = withAuthPageRetry(async function AuthConfirmPage() {
       />,
     );
   const email = emailInput.safeParse(singleQuery(url.searchParams, "email"));
-  if (!email.success) return wrap(<InvalidAuthLink />);
+  if (!email.success) return wrap(<InvalidAuthLink href={signInHref} />);
   const signUpAgain =
     signUpOffered(discovery, false) && emailSignUpOffered(discovery)
       ? releasedEntryAddress("sign_up", released)

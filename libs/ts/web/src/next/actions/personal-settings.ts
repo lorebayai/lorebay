@@ -51,6 +51,7 @@ export type ProfileActionResult =
       detail?: string;
       messageKey?: WebMessageKey;
       suggestion?: string;
+      retryAt?: string;
     };
 
 export type DeleteSessionActionResult = ActionResult<
@@ -212,6 +213,7 @@ export async function updateProfileAction(
     returnPath === routePath("settings") ? "settings" : "settings_profile";
 
   let suggestion: string | undefined;
+  let retryAt: string | undefined;
   let refusalKey: WebMessageKey | undefined;
   const result = await answerAction(
     async () => {
@@ -255,6 +257,7 @@ export async function updateProfileAction(
       } catch (error) {
         if (error instanceof WebApiError) {
           suggestion = error.suggestion;
+          if (error.code === "sign_in.locked") retryAt = error.retryAt;
           if (email !== undefined) {
             const challenge = freshChallengeCookie(error);
             if (challenge) (await cookies()).set(challenge);
@@ -274,6 +277,7 @@ export async function updateProfileAction(
     detail: fieldDetail ?? result.detail,
     messageKey: fieldDetail ? undefined : (refusalKey ?? result.messageKey),
     suggestion,
+    retryAt,
   };
 }
 

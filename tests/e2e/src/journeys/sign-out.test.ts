@@ -72,12 +72,13 @@ test("web/account/accounts: Sign this browser out and keep my other sign-ins", a
     try {
       await logIn(cliSetup(target, home), web, async (code) => {
         const codeTab = await thisBrowserBefore.newPage();
+        await codeTab.clock.install();
         const codePage = new CliCodePage(codeTab, web);
         await codePage.open(code);
         await signOut();
-        await test.step("a confirm on the ended sign-in asks for a sign-in, then lands back", async () => {
+        await test.step("an open code page returns to sign-in when its browser session ends", async () => {
           const codeAddress = codePage.address(code);
-          await codePage.submit(org.name);
+          await codeTab.clock.fastForward(30_000);
           await codeTab.waitForURL((url) => isSignInFor(url, web, codeAddress));
           await new SignInPage(codeTab, web).submit(
             loginOf(person),
