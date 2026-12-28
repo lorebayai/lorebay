@@ -1478,7 +1478,9 @@ export default function FrameRoute({
                           <DropMovedNotice />
                           <HoldDraft value={holdDraft}>
                             <ServerAway value={offline === "away"}>
-                              <KeptDraftOwner value={`${reader}:${namespaceId}`}>
+                              <KeptDraftOwner
+                                value={`${reader}:${namespaceId}`}
+                              >
                                 {shell}
                               </KeptDraftOwner>
                             </ServerAway>
