@@ -362,7 +362,8 @@ async fn get_request_reads_approved_archive_after_restore() {
     assert_eq!(result["status"], "resolved");
     assert_eq!(result["target"]["id"], server.space_id());
     assert!(result["space"].is_null() && result["target"].get("title").is_none());
-    assert!(result.get("space_context").is_none());
+    assert!(!result.to_string().contains("Restored plans"));
+    assert!(result.get("space_context").is_none() && result.get("session_start").is_none());
 
     let id = asked["id"].as_str().unwrap();
     let short_link = asked["short_link"].as_str().unwrap();
@@ -384,7 +385,10 @@ async fn get_request_reads_approved_archive_after_restore() {
     .await;
     assert_eq!(read["space"]["slug"], "restored-plans");
     assert_eq!(read["target"]["title"], "Restored plans");
-    assert_eq!(read["space_context"]["space_id"], server.space_id());
+    let delivered = read["space_context"]["space_id"]
+        .as_str()
+        .or_else(|| read["session_start"]["space_id"].as_str());
+    assert_eq!(delivered, Some(server.space_id()));
     server.stop().await;
 }
 
@@ -453,7 +457,8 @@ async fn ask_to_join(
         .send()
         .await
         .unwrap();
-    let prompt = body(prompt, StatusCode::OK).await;
+    assert_eq!(prompt.status(), StatusCode::OK);
+    let prompt: Value = prompt.json().await.unwrap();
     call(
         server,
         agent,

@@ -1263,8 +1263,6 @@ impl RequestProjection<'_> {
         let admission = self.join_admission(row);
         let may_decide = self.may_decide_join(admission.as_ref());
         let (reason, reason_code, reason_values) = self.effective_reason(row)?;
-        let space = self.space_identity(row)?;
-        let target = self.target(row, &proposals, space.as_ref());
         Ok(PersonRequestListItem {
             cause: row.cause.clone(),
             reason,
@@ -1285,7 +1283,7 @@ impl RequestProjection<'_> {
             hold: self.hold(row)?,
             kind: request_wire_kind(row).into(),
             verb: request_wire_verb(&row.kind).into(),
-            space,
+            space: self.space_identity(row)?,
             blocking: request_blocking(row),
             holds_up: self.holds_up(row),
             due: row.if_no_answer_at.map(|at| ApiTime(at.to_utc())),
@@ -1312,7 +1310,7 @@ impl RequestProjection<'_> {
                 .requester_agent_id
                 .and_then(|id| self.agents.get(row.space_id, id).cloned()),
             waits_on: row.waits_on.map(|id| person(self.names, id)).transpose()?,
-            target,
+            target: self.target(row, &proposals),
             proposals,
             assignments: history,
             created_at: wire_time(row.created_at),
@@ -1388,13 +1386,7 @@ impl RequestProjection<'_> {
         row: &space_person_request::Model,
     ) -> Result<Option<SpaceIdentity>, PersonRequestError> {
         row.space_id
-            .filter(|id| {
-                self.can_read_space(*id)
-                    || !is_approved_archive(row)
-                    || !self
-                        .caller
-                        .is_some_and(|caller| is_asking_agent(caller, row))
-            })
+            .filter(|_| !self.archive_receipt_only(row))
             .map(|id| {
                 let mut space = self
                     .spaces
@@ -1407,6 +1399,14 @@ impl RequestProjection<'_> {
                 Ok(space)
             })
             .transpose()
+    }
+
+    fn archive_receipt_only(&self, row: &space_person_request::Model) -> bool {
+        is_approved_archive(row)
+            && row.space_id.is_some_and(|id| !self.can_read_space(id))
+            && self
+                .caller
+                .is_some_and(|caller| is_asking_agent(caller, row))
     }
 
     fn holds_up(&self, row: &space_person_request::Model) -> Vec<RequestHeldUp> {
@@ -1607,7 +1607,6 @@ impl RequestProjection<'_> {
         &self,
         row: &space_person_request::Model,
         proposals: &[KnowledgeProposal],
-        visible_space: Option<&SpaceIdentity>,
     ) -> Option<PersonRequestEntry> {
         if let Some(goal) = self.goal(row) {
             return Some(PersonRequestEntry {
@@ -1636,7 +1635,7 @@ impl RequestProjection<'_> {
                 });
         }
         if row.operation.is_some() {
-            return self.control_target(row, visible_space);
+            return self.control_target(row);
         }
         if row.kind == "agent_join" {
             return self.agent_join_target(row);
@@ -1687,24 +1686,22 @@ impl RequestProjection<'_> {
     }
 
     // A control Approval's target is the record its change is on.
-    fn control_target(
-        &self,
-        row: &space_person_request::Model,
-        visible_space: Option<&SpaceIdentity>,
-    ) -> Option<PersonRequestEntry> {
+    fn control_target(&self, row: &space_person_request::Model) -> Option<PersonRequestEntry> {
         if row.details.is_some() {
             return None;
         }
-        let id = row.space_id?;
+        let space = self.spaces.get(&row.space_id?)?;
         Some(PersonRequestEntry {
             kind: "space".into(),
-            id: id.to_string(),
+            id: space.id.clone(),
             key: None,
             short_link: None,
             path: String::new(),
-            title: visible_space
-                .map(|space| space.name.clone())
-                .unwrap_or_default(),
+            title: if self.archive_receipt_only(row) {
+                String::new()
+            } else {
+                space.name.clone()
+            },
             version: Some(1),
         })
     }
