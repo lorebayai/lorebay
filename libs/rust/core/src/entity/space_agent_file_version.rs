@@ -48,6 +48,7 @@ pub struct Model {
     pub scanned: Option<bool>,
     #[sea_orm(column_type = "Text", nullable, unique)]
     pub text_storage_key: Option<String>,
+    pub text_indexed_at: Option<DateTimeWithTimeZone>,
     pub text_size: Option<i64>,
     pub text_lines: Option<i64>,
     pub hidden_runs: Option<i64>,
@@ -80,6 +81,8 @@ pub enum Relation {
         on_delete = "NoAction"
     )]
     SpaceAgentFile1,
+    #[sea_orm(has_many = "super::space_file_text::Entity")]
+    SpaceFileText,
     #[sea_orm(
         belongs_to = "super::space_person::Entity",
         from = "(Column::TenantId, Column::PersonId)",
@@ -96,6 +99,12 @@ pub enum Relation {
         on_delete = "NoAction"
     )]
     SpacePerson1,
+}
+
+impl Related<super::space_file_text::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceFileText.def()
+    }
 }
 
 impl ActiveModelBehavior for ActiveModel {}

@@ -127,6 +127,7 @@ pub(super) enum SpaceAgentFileVersion {
     TextLines,
     TextSize,
     TextStorageKey,
+    TextIndexedAt,
     TombstoneCode,
     VersionNumber,
 }
@@ -164,6 +165,21 @@ pub(super) enum SpaceSearchName {
     SpaceId,
     Table,
     TenantId,
+}
+
+#[derive(DeriveIden)]
+pub(super) enum SpaceFileText {
+    Table,
+    VersionId,
+    TenantId,
+    SpaceId,
+    FileId,
+    Text,
+    TextFolded,
+    LimitBytes,
+    SearchedBytes,
+    CreatedAt,
+    UpdatedAt,
 }
 
 #[derive(DeriveIden)]
