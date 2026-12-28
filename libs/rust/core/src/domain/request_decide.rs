@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::slice::from_ref;
 use std::sync::Arc;
 
+use anyhow::Context as _;
 use chrono::{DateTime, Utc};
 use sea_orm::sea_query::{Alias, Expr, Func, Query};
 use sea_orm::{
@@ -22,11 +23,12 @@ use super::decision_channel::DecisionChannel;
 use super::key::{ItemRef, KeyKind, format_key};
 use super::people::people_names;
 use super::person_request_apply::StepUpWait;
+use super::person_request_list::knowledge_decision_outcome;
 use super::person_request_withdraw::PersonRequestTarget;
 use super::person_request_withdraw::apply_withdrawal;
 use super::person_requests::{
-    is_asking_agent, is_party, person_request_result, project_request_result, unknown_request,
-    withhold_change_words,
+    is_asking_agent, is_party, person_request_result, project_request_result,
+    reads_archive_approval, unknown_request, withhold_change_words,
 };
 use super::record_deletion::DeletedOfferOutcome;
 use super::request_arrivals::queue_withdrawal;
@@ -50,7 +52,9 @@ use super::{
 };
 use crate::StoredReason;
 use crate::TextSettings;
-use crate::entity::{agent_org_join, space_person_request, space_request_hold, space_task};
+use crate::entity::{
+    agent_org_join, space_person_request, space_request_hold, space_request_relay, space_task,
+};
 use crate::events::{
     MEMBER_CHANGED, REQUEST_ASKER, REQUEST_ASKER_AGENT, REQUEST_STALE, REQUEST_WAITS_ON_AFTER,
     REQUEST_WITHDRAWN,
@@ -116,7 +120,7 @@ pub struct RequestDecline {
 pub enum ApproveRequestOutcome {
     Done(Box<DecidedRequest>),
     Waiting(StepUpWait),
-    /// The change asked for can never be made, so the approval only withdrew the request.
+    /// The change asked for cannot or need not be made, so the approval only withdrew the request.
     Withdrawn(Box<DecidedRequest>),
 }
 
@@ -705,7 +709,7 @@ async fn decided_receipt(
         decision = Value::Text(receipt_decision(row, decision).to_owned()),
         decider = decision_name(write, row.decided_by).await?,
         channel = Value::Message(channel.message()),
-        time = decided_time(row),
+        time = decided_time(write, row).await?,
         words = outcome_words(row)
     ))
 }
@@ -718,15 +722,18 @@ fn receipt_decision<'a>(row: &space_person_request::Model, decision: &'a str) ->
     }
 }
 
-fn decided_time(row: &space_person_request::Model) -> Value {
-    row.decided_at.map_or_else(
-        || Value::Text(String::new()),
-        |at| Value::Time {
-            at: at.with_timezone(&Utc),
-            zone: None,
-            style: TimeStyle::Time,
-        },
-    )
+async fn decided_time(
+    write: &Write<'_>,
+    row: &space_person_request::Model,
+) -> Result<Value, PersonRequestError> {
+    let Some(at) = row.decided_at else {
+        return Ok(Value::Text(String::new()));
+    };
+    let caller = write.caller().context("Missing request decision caller")?;
+    Ok(write
+        .state()
+        .reader_time(write.transaction(), caller, at.to_utc(), TimeStyle::Time)
+        .await?)
 }
 
 /// The decision's own words, or what a decision without any came to.
@@ -826,6 +833,12 @@ pub async fn record_request_pickup(
         .read_in_tenant(&caller.tenant_id, request)
         .await?
         .ok_or(PersonRequestError::NotFound)?;
+    if reads_archive_approval(write.handle(), caller, &discovered).await? {
+        open_request_spaces(write, &discovered, SpaceEntry::Other, None).await?;
+        let mut row = lock_request_in_tenant(write, &caller.tenant_id, request).await?;
+        let now = stored_time(write.now_millis()?)?.with_timezone(&Utc);
+        return save_pickup(write, caller, &mut row, now).await;
+    }
     let (mut row, role) =
         lock_for_reader(write, caller, (&discovered, request), ReaderWrite::Pickup).await?;
     if row.requester_agent_id != caller.agent_id() || caller.agent_id().is_none() {
@@ -850,9 +863,18 @@ pub async fn record_request_pickup(
     {
         super::task_leases::reconcile_request(write, &row).await?;
     }
+    save_pickup(write, caller, &mut row, now).await
+}
+
+async fn save_pickup(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    row: &mut space_person_request::Model,
+    now: DateTime<Utc>,
+) -> Result<Option<ApiTime>, PersonRequestError> {
     if row.status == "resolved" && row.picked_up_at.is_none() {
         row.picked_up_at = Some(now.fixed_offset());
-        save_request(write, &row).await?;
+        save_request(write, row).await?;
         write.record(
             WriteOperation::RecordRequestPickup,
             &caller.tenant_id,
@@ -2114,7 +2136,7 @@ async fn refuse_before_settle(
     // Settling a Knowledge batch writes its entry, which the lock order puts before the request.
     if matches!(
         row.kind.as_str(),
-        "achievement" | "goal_proposal" | "knowledge" | "result"
+        "achievement" | "goal_proposal" | "goal_change" | "knowledge" | "result"
     ) {
         caller.person()?;
         if row.status == "pending" {
@@ -2288,7 +2310,9 @@ fn kind_refusal(caller: &Caller, row: &space_person_request::Model) -> PersonReq
 fn command_words(row: &space_person_request::Model, no: &str) -> Option<Message> {
     let request = named_request(row, "this-start");
     Some(match row.kind.as_str() {
-        "goal_proposal" => message!(messages, "core-validation-failed-kind-goal-proposal"),
+        "goal_proposal" | "goal_change" => {
+            message!(messages, "core-validation-failed-kind-goal-proposal")
+        }
         "achievement" => message!(
             messages,
             "core-validation-failed-kind-achievement",
@@ -2322,7 +2346,7 @@ fn command_words(row: &space_person_request::Model, no: &str) -> Option<Message>
 /// Which tools of an agent decide this request.
 fn tool_words(row: &space_person_request::Model, no: &str) -> Message {
     agent_only(match row.kind.as_str() {
-        "goal_proposal" => {
+        "goal_proposal" | "goal_change" => {
             "Use approve_goal or decline_goal with the proposal version to decide a goal proposal."
                 .to_owned()
         }
@@ -2414,7 +2438,8 @@ async fn check_state(
         let mut read = row.clone();
         withhold_change_words(&mut read, is_party(caller, row));
         if row.decided_by.is_none() {
-            let detail = server_approved_words(&read);
+            let time = decided_time(write, &read).await?;
+            let detail = server_approved_words(&read, time);
             return Err(PersonRequestError::AlreadyDecided(detail));
         }
         let decision = row.resolution_decision.as_deref().unwrap_or_default();
@@ -2426,7 +2451,7 @@ async fn check_state(
 }
 
 /// A server's approval has no person or channel to name.
-fn server_approved_words(row: &space_person_request::Model) -> Message {
+fn server_approved_words(row: &space_person_request::Model, time: Value) -> Message {
     let request = quoted_name(row).map_or_else(
         || {
             Value::Message(message!(
@@ -2441,7 +2466,7 @@ fn server_approved_words(row: &space_person_request::Model) -> Message {
         messages,
         "core-request-approved-without-decider",
         request = request,
-        time = decided_time(row),
+        time = time,
         words = outcome_words(row)
     )
 }
@@ -2479,15 +2504,51 @@ fn relay_act(operation: WriteOperation) -> RelayAct {
 }
 
 pub(super) fn decision_outcome(row: &space_person_request::Model) -> String {
-    own_words(row).unwrap_or_else(|| match row.resolution_decision.as_deref() {
-        Some("approve_goal" | "approve_request" | "ok_agent") => "Approved".into(),
-        Some("accept_task") => "Accepted".into(),
-        Some("confirm_goal") => "Confirmed".into(),
-        Some("not_yet_goal") => "Not yet".into(),
-        Some("return_task") => "Returned".into(),
-        Some("decline_request") if row.kind == "question" => "Dismissed".into(),
+    own_words(row).unwrap_or_else(|| decision_label(row).to_owned())
+}
+
+pub(super) fn decision_label(row: &space_person_request::Model) -> &'static str {
+    match row.resolution_decision.as_deref() {
+        Some("approve_goal" | "approve_request" | "ok_agent") => "Approved",
+        Some("accept_task") => "Accepted",
+        Some("confirm_goal") => "Confirmed",
+        Some("not_yet_goal") => "Not yet",
+        Some("return_task") => "Returned",
+        Some("decline_goal") if row.reverses_decision.is_some() => "Dismissed",
+        Some("decline_request") if row.kind == "question" => "Dismissed",
+        _ => "Declined",
+    }
+}
+
+/// Words a relayed decision from its relay, which outlives the request's own outcome.
+pub(super) fn relay_outcome(
+    request: &space_person_request::Model,
+    relay: &space_request_relay::Model,
+) -> String {
+    match relay.operation.as_str() {
+        "accept_task" => "Accepted".into(),
+        "answer_request" if relay.mapped_option_id.is_none() && request.kind == "question" => {
+            message!(
+                messages,
+                "request-relayed-answer-quote",
+                quote = Value::Text(relay.quote.clone())
+            )
+            .english()
+        }
+        "answer_request" => relay
+            .mapped_option_id
+            .and_then(|id| option_label(request, &id.to_string()))
+            .unwrap_or_else(|| "Answered".into()),
+        "approve_knowledge" => knowledge_decision_outcome("approved", None).1,
+        "approve_request" | "approve_goal" => "Approved".into(),
+        "confirm_goal" => "Confirmed".into(),
+        "decline_knowledge" => knowledge_decision_outcome("rejected", None).1,
+        "not_yet_goal" => "Not yet".into(),
+        "return_task" => "Returned".into(),
+        "decline_goal" if request.reverses_decision.is_some() => "Dismissed".into(),
+        "decline_request" if request.kind == "question" => "Dismissed".into(),
         _ => "Declined".into(),
-    })
+    }
 }
 
 pub(super) fn option_label(row: &space_person_request::Model, option: &str) -> Option<String> {
@@ -2608,7 +2669,7 @@ async fn resolve_immediate(
     request_event(write, caller, row, operation, Some("pending")).await?;
     let by = (caller.tenant_id.as_str(), stored_id(caller.person_id()));
     settle_attached_joins(write, by, row, operation, now).await?;
-    queue_answer_arrival(write, row, now);
+    queue_answer_arrival(write, row, (now, None));
     Ok(())
 }
 
@@ -3166,14 +3227,14 @@ async fn settle_hold(
         deadline,
         (refs, metadata),
     );
-    queue_answer_arrival(write, row, now);
+    queue_answer_arrival(write, row, (now, None));
     Ok(())
 }
 
 pub(super) fn queue_answer_arrival(
     write: &mut Write<'_>,
     row: &space_person_request::Model,
-    now: DateTime<Utc>,
+    (now, version): (DateTime<Utc>, Option<i64>),
 ) {
     if let Some(agent_id) = row.requester_agent_id {
         // Offer answers reach the asking agent directly instead of parking on the Planned task.
@@ -3182,16 +3243,14 @@ pub(super) fn queue_answer_arrival(
             .is_none()
             .then_some(row.from_task_id)
             .flatten();
-        write.queue_arrival(
-            row.tenant_id,
-            super::request_arrivals::NewArrival::answer(
-                (row.space_id, agent_id),
-                (row.id, task_id),
-                row.decision_id,
-                row.decided_by,
-                now.fixed_offset(),
-            ),
+        let arrival = super::request_arrivals::NewArrival::answer(
+            (row.space_id, agent_id),
+            (row.id, task_id),
+            row.decision_id,
+            row.decided_by,
+            (now.fixed_offset(), version),
         );
+        write.queue_arrival(row.tenant_id, arrival);
     }
 }
 

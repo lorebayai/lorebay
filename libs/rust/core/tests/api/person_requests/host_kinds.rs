@@ -8,9 +8,9 @@ use lorebay_core::{
     ActorChannel, AgentDepartureInput, AgentListFactsRequest, AgentMembershipEffect,
     AgentMembershipError, AllowAll, Allowance, ApprovalValue, ApproveRequestOutcome, AskApproval,
     AskHostRequest, AskQuestionOption, AskedRequest, CallContext, CallTarget, Caller, CallerError,
-    CallerPolicy, CreatedTask, DecisionRequiredParts, HostReason, HostRequestKind,
+    CallerPolicy, CreatedTask, DecisionRequiredParts, ExportScope, HostReason, HostRequestKind,
     HostRequestWords, HostTarget, KindDecision, KindDecisionAsk, KindDetails, KindOperation,
-    KindReadAsk, LibraryState, PageOptions, PersonRequestError, PersonRequestFilters,
+    KindReadAsk, LibraryState, OrgRole, PageOptions, PersonRequestError, PersonRequestFilters,
     PersonRequestListItem, PersonRequestStatus, PersonRequestTarget, Refusal, RefusalKind,
     RequestAnswer, RequestApproval, RequestDecline, RequestForm, RequestKinds, RouteAsk, SpaceRole,
     StoredReason, TaskTextError, WaitingRequestFilters, Write, WriteOperation, add_space_member,
@@ -27,9 +27,10 @@ use sea_orm::{ConnectionTrait, DatabaseTransaction, TransactionTrait};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use super::super::exports::{export_request_markdown, fresh_state};
 use super::super::helpers::{
     Fixture, Gate, Gates, PERSON_ID, RefuseRead, SPACE, TENANT_ID, browser, messages, rm_person,
-    space_uuid, wait_for_events, with_postgres, with_sqlite,
+    space_uuid, wait_for_events, with_local_blob_stores, with_postgres, with_sqlite,
 };
 use super::questions::{change_result, request_events};
 use super::writes::{member, person};
@@ -292,6 +293,28 @@ pub(super) async fn approve_outside(
     state
         .run_write(async |write| approve_request_in_namespace(write, caller, id, input).await)
         .await
+}
+
+#[tokio::test]
+async fn namespace_export_names_the_agent_on_a_request_without_a_space() {
+    with_local_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        fixture.space().await;
+        let owner = Caller {
+            org_role: Some(OrgRole::Admin),
+            ..browser(&fixture.person)
+        };
+        let (requests, _) = registered(fixture, RequestForm::Approval);
+        let id = ask_outside(&requests, &fixture.agent, &owner)
+            .await
+            .unwrap();
+        let state = fresh_state(store, Gates::default());
+
+        let markdown =
+            export_request_markdown(store, &state, &owner, ExportScope::Namespace, &id).await;
+        assert!(markdown.contains("Requested by research at "));
+    })
+    .await;
 }
 
 #[tokio::test]

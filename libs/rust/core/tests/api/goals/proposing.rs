@@ -35,7 +35,12 @@ async fn approve(
         quote: quote.map(str::to_owned),
     };
     state
-        .run_write(async |w| approve_goal(w, caller, at(&goal.id.to_string()), input).await)
+        .run_write(async |w| {
+            match approve_goal(w, caller, at(&goal.id.to_string()), input).await? {
+                lorebay_core::ConfirmGoalOutcome::Done(goal) => Ok(*goal),
+                lorebay_core::ConfirmGoalOutcome::Waiting(_) => Err(GoalError::NotFound),
+            }
+        })
         .await
 }
 
@@ -323,7 +328,7 @@ async fn not_me_approval_tells_verifier() {
     .await;
 }
 
-async fn relayed_decision(r: &super::confirming::RelayTeam, key: &str) -> uuid::Uuid {
+pub(super) async fn relayed_decision(r: &super::confirming::RelayTeam, key: &str) -> uuid::Uuid {
     let read = read_person_request(&r.state, &r.sam, SPACE, key)
         .await
         .unwrap();

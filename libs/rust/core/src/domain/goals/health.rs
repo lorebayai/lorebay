@@ -226,6 +226,17 @@ pub(super) fn record_change(
         ("from".into(), json!(before.health)),
         ("to".into(), json!(derived.health())),
     ]);
+    let failed: Vec<String> = derived
+        .rules
+        .iter()
+        .filter_map(|rule| match rule {
+            HealthRule::CheckFailed { number, .. } => Some(format_key(KeyKind::Check, *number)),
+            _ => None,
+        })
+        .collect();
+    if !failed.is_empty() {
+        metadata.insert("failed_checks".into(), json!(failed));
+    }
     // Only active goals notify health changes; ending, returning to proposed, or activating/reactivating one does not.
     if before.state == "active"
         && !matches!(
@@ -294,53 +305,64 @@ impl LoadedFacts {
             ),
             at,
         );
-        self.apply_periods(row, latest, at.0, &mut derived);
+        apply_periods(
+            (
+                self.periods.get(&row.id).map_or(&[][..], Vec::as_slice),
+                self.updates
+                    .get(&row.id)
+                    .filter(|u| update_is_current(u, self.reset_times.get(&row.id).copied())),
+            ),
+            row,
+            latest,
+            at.0,
+            &mut derived,
+        );
         Ok(derived)
     }
-    fn apply_periods(
-        &self,
-        row: &space_goal::Model,
-        latest: Option<&space_goal_pursuit::Model>,
-        now: DateTime<Utc>,
-        derived: &mut Derived,
-    ) {
-        let periods = self.periods.get(&row.id).map_or(&[][..], Vec::as_slice);
-        if row.state == "active" {
-            let active =
-                super::periods::active_periods(periods, row.active_since.with_timezone(&Utc));
-            let update = self.updates.get(&row.id).filter(|u| {
-                latest.is_some_and(|p| p.ended_at.is_none() && p.id == u.pursuit_id)
-                    && u.created_at >= row.active_since
-                    && u.stopped_reason.is_none()
-                    && update_is_current(u, self.reset_times.get(&row.id).copied())
-            });
-            let ready = active.first().is_some_and(|p| p.due_at <= now);
-            derived.fallback = update
-                .and_then(|u| super::words::enum_value(&u.health).ok())
-                .or(ready.then_some(GoalHealthValue::OnTrack));
-            let missed = active.iter().rev().find(|p| p.outcome.is_some());
-            if let Some(period) = missed.filter(|p| p.outcome.as_deref() == Some("missing"))
-                && latest
-                    .is_some_and(|p| p.ended_at.is_none() && Some(p.started_at) <= period.ended_at)
-                && update.is_none_or(|u| Some(u.created_at) < period.ended_at)
-            {
-                derived.rules.push(HealthRule::UpdateMissing);
-            }
-            derived.due_at = derived
-                .due_at
-                .into_iter()
-                .chain(super::periods::next_boundary(
-                    periods,
-                    row.active_since.with_timezone(&Utc),
-                ))
-                .min();
+}
+
+pub(super) fn apply_periods(
+    (periods, update): (
+        &[space_goal_period::Model],
+        Option<&space_goal_update::Model>,
+    ),
+    row: &space_goal::Model,
+    latest: Option<&space_goal_pursuit::Model>,
+    now: DateTime<Utc>,
+    derived: &mut Derived,
+) {
+    if row.state == "active" {
+        let active = super::periods::active_periods(periods, row.active_since.with_timezone(&Utc));
+        let update = update.filter(|u| {
+            latest.is_some_and(|p| p.ended_at.is_none() && p.id == u.pursuit_id)
+                && u.created_at >= row.active_since
+                && u.stopped_reason.is_none()
+        });
+        let ready = active.first().is_some_and(|p| p.due_at <= now);
+        derived.fallback = update
+            .and_then(|u| super::words::enum_value(&u.health).ok())
+            .or(ready.then_some(GoalHealthValue::OnTrack));
+        let missed = active.iter().rev().find(|p| p.outcome.is_some());
+        if let Some(period) = missed.filter(|p| p.outcome.as_deref() == Some("missing"))
+            && latest.is_some_and(|p| p.ended_at.is_none() && Some(p.started_at) <= period.ended_at)
+            && update.is_none_or(|u| Some(u.created_at) < period.ended_at)
+        {
+            derived.rules.push(HealthRule::UpdateMissing);
         }
         derived.due_at = derived
             .due_at
             .into_iter()
-            .chain(super::periods::snapshot_boundary(periods))
+            .chain(super::periods::next_boundary(
+                periods,
+                row.active_since.with_timezone(&Utc),
+            ))
             .min();
     }
+    derived.due_at = derived
+        .due_at
+        .into_iter()
+        .chain(super::periods::snapshot_boundary(periods))
+        .min();
 }
 
 pub(super) async fn load_facts(

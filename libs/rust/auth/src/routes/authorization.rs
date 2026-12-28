@@ -36,8 +36,9 @@ use crate::domain::authorization::{
 use crate::domain::caller::VerifiedCaller;
 use crate::domain::client_document::document_host;
 use crate::domain::named_agents::{
-    self, HandOffDecisionError, HandOffDecisionInput, NamedAgentError,
+    self, HandOffDecisionError, HandOffDecisionInput, HandOffRefusal, NamedAgentError,
 };
+use crate::domain::oauth_tool_name;
 use crate::domain::stored::wire_time;
 use crate::entity::hand_off;
 use crate::entity::{agent, agent_sign_in, oauth_client};
@@ -186,7 +187,7 @@ pub(crate) async fn create_sign_in(
     let tenant = match read_namespace(&state.library, &caller.library_caller(), &namespace).await {
         Ok(tenant) => tenant,
         Err(TenantError::NotFound) => {
-            return Err(refuse_namespace(&state, account.account_id, request).await);
+            return Err(refuse_namespace(&state, &caller, account.account_id, request).await);
         }
         Err(error) => return Err(error.into()),
     };
@@ -230,22 +231,34 @@ pub(crate) async fn create_sign_in(
         .into_response())
 }
 
-/// A first sign-in for another organization names the account, where any other request stays not found.
-async fn refuse_namespace(state: &AuthState, account_id: Uuid, request: Request) -> AuthProblem {
-    let Ok(SignInDecisionRequest {
-        request: SignInRequestInput::Authorization(input),
-        ..
-    }) = read_json(request, state).await
-    else {
+/// A sign-in request for another account or organization names the signed-in account, where any other request stays not found.
+async fn refuse_namespace(
+    state: &AuthState,
+    caller: &VerifiedCaller,
+    account_id: Uuid,
+    request: Request,
+) -> AuthProblem {
+    let Ok(input) = read_json::<SignInDecisionRequest>(request, state).await else {
         return not_found_problem().into();
     };
-    // A malformed request stays not found, as it is when read.
-    let Some(resource) = input.validate().ok().and_then(|input| input.resource) else {
-        return not_found_problem().into();
-    };
-    match authorization::check_resource_account(state, account_id, &resource).await {
-        Ok(()) | Err(AuthorizationError::InvalidTarget) => not_found_problem().into(),
-        Err(error) => error.into(),
+    match input.request {
+        SignInRequestInput::HandOff(request_id) => {
+            match named_agents::hand_off_refusal(state, caller, &request_id, None).await {
+                Ok(Some(HandOffRefusal::WrongAccount(error))) => error.into(),
+                Ok(Some(HandOffRefusal::AlreadyUsed) | None) => not_found_problem().into(),
+                Err(error) => error.into(),
+            }
+        }
+        SignInRequestInput::Authorization(input) => {
+            // A malformed request stays not found, as it is when read.
+            let Some(resource) = input.validate().ok().and_then(|input| input.resource) else {
+                return not_found_problem().into();
+            };
+            match authorization::check_resource_account(state, account_id, &resource).await {
+                Ok(()) | Err(AuthorizationError::InvalidTarget) => not_found_problem().into(),
+                Err(error) => error.into(),
+            }
+        }
     }
 }
 
@@ -318,10 +331,16 @@ async fn decide_link_request(
     .await
     {
         Ok(pair) => pair,
-        Err(HandOffDecisionError::Named(NamedAgentError::NotFound))
-            if named_agents::hand_off_used(state, caller, request_id, Some(tenant_id)).await =>
-        {
-            return Err(AuthProblem::already_used());
+        Err(HandOffDecisionError::Named(NamedAgentError::NotFound)) => {
+            return Err(
+                match named_agents::hand_off_refusal(state, caller, request_id, Some(tenant_id))
+                    .await?
+                {
+                    Some(HandOffRefusal::WrongAccount(error)) => error.into(),
+                    Some(HandOffRefusal::AlreadyUsed) => AuthProblem::already_used(),
+                    None => super::agents::named_problem(NamedAgentError::NotFound),
+                },
+            );
         }
         Err(HandOffDecisionError::FixedPosts) => {
             let detail = message!(messages, "auth-validation-failed-posts-connection");
@@ -378,7 +397,7 @@ struct SignInRequestResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     agent: Option<AgentResponse>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    sign_in: Option<PersonResponse>,
+    sign_in: Option<ExistingToolResponse>,
     #[serde(skip_serializing_if = "Option::is_none")]
     name: Option<String>,
     tool: ToolResponse,
@@ -401,6 +420,10 @@ struct SignInRequestResponse {
 #[builder(field_defaults(setter(into)))]
 struct ToolResponse {
     name: String,
+    /// The supplied name when the display name is replaced.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    reported_name: Option<String>,
     #[schema(required = true)]
     software_id: Option<String>,
     #[schema(required = true)]
@@ -429,7 +452,7 @@ impl From<VendorMark> for VendorResponse {
     fn from(vendor: VendorMark) -> Self {
         Self::builder()
             .code(vendor.code.map(str::to_owned))
-            .name(vendor.name)
+            .name(oauth_tool_name(&vendor.name))
             .strength(vendor.strength.as_str().to_owned())
             .build()
     }
@@ -441,6 +464,17 @@ impl From<VendorMark> for VendorResponse {
 struct PersonResponse {
     id: String,
     name: String,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct ExistingToolResponse {
+    id: String,
+    name: String,
+    /// The supplied name when the display name is replaced.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    reported_name: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -469,6 +503,9 @@ fn in_server_form(redirect_uri: String) -> String {
 
 impl From<SignInRequestDetails> for SignInRequestResponse {
     fn from(details: SignInRequestDetails) -> Self {
+        let reported_name = details.authorization.client_name;
+        let name = oauth_tool_name(&reported_name).to_owned();
+        let reported_name = (name != reported_name).then_some(reported_name);
         let posts = details.authorization.posts;
         let data_terms = details.authorization.vendor.data_terms;
         // Without a named org, each entry of `namespaces` answers for itself.
@@ -496,7 +533,8 @@ impl From<SignInRequestDetails> for SignInRequestResponse {
             .name(None)
             .tool(
                 ToolResponse::builder()
-                    .name(details.authorization.client_name)
+                    .name(name)
+                    .reported_name(reported_name)
                     .software_id(details.authorization.software_id)
                     .version(details.authorization.software_version)
                     .vendor(VendorResponse::from(details.authorization.vendor))
@@ -527,7 +565,7 @@ impl From<SignInRequestDetails> for SignInRequestResponse {
     params(("request" = String, Path)),
     responses(
         (status = 200, body = SignInRequestResponse),
-        (status = 403, description = "caller.browser_only", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "caller.browser_only; sign_in.wrong_account", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 409, description = "sign_in.already_used", body = ProblemDocument, content_type = "application/problem+json"),
     ),
     extensions(("x-internal" = json!(true))),
@@ -540,10 +578,14 @@ pub(crate) async fn get_hand_off_request(
 ) -> Result<Response, AuthProblem> {
     let row = match named_agents::resolve_hand_off(&state, &caller, &request).await {
         Ok(row) => row,
-        Err(NamedAgentError::NotFound)
-            if named_agents::hand_off_used(&state, &caller, &request, None).await =>
-        {
-            return Err(AuthProblem::already_used());
+        Err(NamedAgentError::NotFound) => {
+            return Err(
+                match named_agents::hand_off_refusal(&state, &caller, &request, None).await? {
+                    Some(HandOffRefusal::WrongAccount(error)) => error.into(),
+                    Some(HandOffRefusal::AlreadyUsed) => AuthProblem::already_used(),
+                    None => super::agents::named_problem(NamedAgentError::NotFound),
+                },
+            );
         }
         Err(error) => return Err(super::agents::named_problem(error)),
     };
@@ -633,7 +675,7 @@ async fn hand_off_existing_tool(
     (tenant_id, connection): (Uuid, Uuid),
     row: &hand_off::Model,
     named: &agent::Model,
-) -> Result<Option<PersonResponse>, AuthProblem> {
+) -> Result<Option<ExistingToolResponse>, AuthProblem> {
     if row.decision != "second_sign_in" {
         return Ok(None);
     }
@@ -665,9 +707,14 @@ async fn hand_off_existing_tool(
             !is_unattended_run(sign_in) && sign_in.ended_at.is_none_or(|at| wire_time(at) >= cutoff)
         })
         .max_by_key(|sign_in| (sign_in.ended_at.is_none(), sign_in.created_at, sign_in.id))
-        .map(|sign_in| PersonResponse {
-            id: sign_in.id.to_string(),
-            name: sign_in.tool_name,
+        .map(|sign_in| {
+            let name = oauth_tool_name(&sign_in.tool_name).to_owned();
+            let reported_name = (name != sign_in.tool_name).then_some(sign_in.tool_name);
+            ExistingToolResponse::builder()
+                .id(sign_in.id.to_string())
+                .name(name)
+                .reported_name(reported_name)
+                .build()
         }))
 }
 
@@ -686,7 +733,11 @@ async fn hand_off_agent(
             .await
             .map_err(|error| internal_problem(&*error, "consent agent tool"))?
             .get(&named.id)
-            .map(Into::into)
+            .map(|mark| {
+                let mut vendor = KnowledgeProposalVendor::from(mark);
+                vendor.name = oauth_tool_name(&vendor.name).to_owned();
+                vendor
+            })
     } else {
         None
     };
@@ -702,8 +753,9 @@ fn hand_off_details(
     (sign_in, client): (agent_sign_in::Model, Option<oauth_client::Model>),
     (tenant, person): (NamespaceIdentity, lorebay_core::Person),
     agent: AgentResponse,
-    existing_tool: Option<PersonResponse>,
+    existing_tool: Option<ExistingToolResponse>,
 ) -> SignInRequestResponse {
+    let name = oauth_tool_name(&sign_in.tool_name).to_owned();
     SignInRequestResponse {
         kind: if row.decision == "second_sign_in" {
             "second_sign_in"
@@ -711,12 +763,13 @@ fn hand_off_details(
             "second_agent"
         },
         tool: ToolResponse {
-            name: sign_in.tool_name,
+            reported_name: (name != sign_in.tool_name).then_some(sign_in.tool_name),
+            name,
             software_id: sign_in.tool_code,
             version: sign_in.software_version,
             vendor: VendorResponse {
                 code: sign_in.vendor_code,
-                name: sign_in.vendor_name,
+                name: oauth_tool_name(&sign_in.vendor_name).to_owned(),
                 strength: sign_in.vendor_strength,
             },
             document_host: client.as_ref().and_then(document_host),

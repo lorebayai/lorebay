@@ -1,15 +1,25 @@
-use lorebay_core::{
-    AskQuestion, Caller, CheckpointBody, CheckpointHeadline, CreatedTask, NewCheckpoint,
-    NewKnowledgeEntry, PageArgument, PersonRequestContent, PersonRequestSource,
-    PersonRequestTarget, REQUEST_CREATED, REQUEST_WITHDRAWN, RequestAnswer, TASK_CHANGED,
-    TASK_CHECKPOINT_ADDED, TaskChanges, TaskError, TaskOutlineChapterState, TaskOutlineText,
-    TaskOutlineTextInput, TaskResultDraft, TaskResultInput, TaskTarget, TaskTitle,
-    VerifiedAgentOutcome, VerifiedItemInput, add_checkpoint, answer_request,
-    approve_person_request, ask_question, change_task, read_person_request_by_proposal_id,
-    read_task_outline_text, submit_person_request, withdraw_person_request,
-};
+use std::collections::HashMap;
+use std::sync::Arc;
 
-use super::super::helpers::{Fixture, SPACE, wait_for_events, with_postgres, with_sqlite};
+use chrono::DateTime;
+use futures_util::future::BoxFuture;
+use lorebay_core::{
+    AskQuestion, Caller, CheckpointBody, CheckpointHeadline, CreatedTask, LibraryState,
+    NewCheckpoint, NewKnowledgeEntry, PageArgument, PersonRequestContent, PersonRequestSource,
+    PersonRequestTarget, PersonTimeZones, REQUEST_CREATED, REQUEST_RESOLVED, REQUEST_WITHDRAWN,
+    RequestAnswer, TASK_CHANGED, TASK_CHECKPOINT_ADDED, TaskChanges, TaskError,
+    TaskOutlineChapterState, TaskOutlineText, TaskOutlineTextInput, TaskResultDraft,
+    TaskResultInput, TaskTarget, TaskTitle, VerifiedAgentOutcome, VerifiedItemInput,
+    add_checkpoint, answer_request, approve_person_request, ask_question, change_task,
+    read_person_request_by_proposal_id, read_task_outline_text, submit_person_request,
+    withdraw_person_request,
+};
+use sea_orm::DatabaseTransaction;
+use uuid::Uuid;
+
+use super::{
+    FixedClock, Fixture, Gates, SPACE, new_task, wait_for_events, with_postgres, with_sqlite,
+};
 
 fn key_target(task: &CreatedTask) -> TaskTarget<'_> {
     TaskTarget {
@@ -54,25 +64,31 @@ async fn ask_on_task(
     question: &str,
     blocking: bool,
 ) -> String {
-    ask_as(fixture, &fixture.agent, task, question, blocking).await
+    ask_as(
+        (&fixture.state, &fixture.person),
+        &fixture.agent,
+        task,
+        question,
+        blocking,
+    )
+    .await
 }
 
 async fn ask_as(
-    fixture: &Fixture,
+    (state, sponsor): (&LibraryState, &Caller),
     agent: &Caller,
     task: &CreatedTask,
     question: &str,
     blocking: bool,
 ) -> String {
     let input: AskQuestion = serde_json::from_value(serde_json::json!({
-        "to": fixture.person.person_id,
+        "to": sponsor.person_id,
         "question": question,
         "task_id": task.task_id.expose(),
         "wait": blocking
     }))
     .unwrap();
-    let asked = fixture
-        .state
+    let asked = state
         .run_write(async |write| ask_question(write, agent, SPACE, input).await)
         .await
         .unwrap();
@@ -303,11 +319,11 @@ async fn read_all_parts(
     task: &CreatedTask,
     rev: Option<&str>,
 ) -> Vec<TaskOutlineText> {
-    read_parts_as(fixture, &fixture.agent, task, (None, rev)).await
+    read_parts_as(&fixture.state, &fixture.agent, task, (None, rev)).await
 }
 
 async fn read_parts_as(
-    fixture: &Fixture,
+    state: &LibraryState,
     caller: &Caller,
     task: &CreatedTask,
     (chapter, rev): (Option<i64>, Option<&str>),
@@ -319,15 +335,15 @@ async fn read_parts_as(
             .revision(rev.map(|r| PageArgument::Text(r.to_owned())))
             .build()
     };
-    let first = read_text(fixture, caller, task, input(1, rev))
+    let first = read_task_outline_text(state, caller, key_target(task), input(1, rev))
         .await
         .unwrap();
     let mut parts = vec![first.clone()];
     for part_num in 2..=first.parts {
-        let next = read_text(
-            fixture,
+        let next = read_task_outline_text(
+            state,
             caller,
-            task,
+            key_target(task),
             input(part_num, Some(&first.revision)),
         )
         .await
@@ -338,6 +354,64 @@ async fn read_parts_as(
         parts.push(next);
     }
     parts
+}
+
+struct Kolkata;
+
+impl PersonTimeZones for Kolkata {
+    fn time_zones<'a>(
+        &'a self,
+        _: &'a DatabaseTransaction,
+        _: Uuid,
+        people: &'a [Uuid],
+    ) -> BoxFuture<'a, anyhow::Result<HashMap<Uuid, String>>> {
+        Box::pin(async {
+            Ok(people
+                .iter()
+                .map(|&id| (id, "Asia/Kolkata".into()))
+                .collect())
+        })
+    }
+}
+
+#[tokio::test]
+async fn read_task_outline_text_keeps_the_answer_clock_and_offset_together() {
+    with_postgres(check_answer_clock).await;
+    with_sqlite(async |fixture, _| check_answer_clock(fixture).await).await;
+}
+
+async fn check_answer_clock(fixture: &Fixture) {
+    fixture.space().await;
+    let instant = DateTime::parse_from_rfc3339("2026-12-04T07:00:00Z").unwrap();
+    let state = fixture.state_with(Gates {
+        clock: Some(Arc::new(FixedClock(instant.into()))),
+        person_time_zones: Some(Arc::new(Kolkata)),
+        ..Gates::default()
+    });
+    let task = new_task(&state, &fixture.agent, "Paged answer").await;
+    let question = ask_as(
+        (&state, &fixture.person),
+        &fixture.agent,
+        &task,
+        "Ready?",
+        false,
+    )
+    .await;
+    let answer = RequestAnswer::builder()
+        .text(Some("A".repeat(7_558)))
+        .build();
+    state
+        .run_write(async |write| {
+            answer_request(write, &fixture.person, SPACE, &question, answer).await
+        })
+        .await
+        .unwrap();
+    wait_kind(fixture, 1, REQUEST_RESOLVED.name).await;
+
+    let parts = read_parts_as(&state, &fixture.agent, &task, (Some(1), None)).await;
+    assert!(parts.len() > 1);
+    let last = &parts.last().unwrap().text;
+    assert!(last.contains("12:30 PM GMT+5:30"), "{last}");
 }
 
 #[tokio::test]

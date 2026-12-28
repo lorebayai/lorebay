@@ -31,6 +31,14 @@ impl<C: ConnectionTrait> GoalTermsRepository<'_, C> {
             .await
     }
 
+    pub async fn by_decision(&self, goal: Uuid, decision: Uuid) -> Result<Option<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::GoalId.eq(goal))
+            .filter(Column::DecisionId.eq(decision))
+            .one(self.connection)
+            .await
+    }
+
     pub async fn current_for(&self, goals: &[(Uuid, i64)]) -> Result<Vec<Model>, DbErr> {
         let mut condition = sea_orm::Condition::any();
         for &(goal, version) in goals {

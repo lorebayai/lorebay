@@ -1,9 +1,13 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::Hash;
+use std::mem;
 
 use chrono::DateTime;
 use lorebay_messages::{Value as MessageValue, message};
-use sea_orm::{ColumnTrait, DbErr, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
+use sea_orm::prelude::DateTimeWithTimeZone;
+use sea_orm::{
+    ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
+};
 use uuid::Uuid;
 
 use super::feed::{
@@ -20,16 +24,18 @@ use crate::domain::goals::{
     summaries_with_updates,
 };
 use crate::domain::key::{KeyKind, format_key};
-use crate::domain::knowledge::{readable_entries, resolved_display_name};
+use crate::domain::knowledge::{policy_readable_entries, resolved_display_name};
+use crate::domain::knowledge_input::derive_knowledge_title;
 use crate::domain::live_database_now;
 use crate::domain::notification_reads::format_month_day;
 use crate::domain::person_request_input::DeclineReason;
 use crate::domain::person_request_list::{
-    duplicate_entries, effective_requests, format_decline_reason, join_approval_action,
-    knowledge_decision_outcome, request_blocking, request_wire_kind,
+    computed_requests, duplicate_entries, expired_voids, format_decline_reason,
+    join_approval_action, knowledge_decision_outcome, project_picks, request_blocking,
+    request_wire_kind,
 };
 use crate::domain::person_requests::{is_party, withhold_change_words};
-use crate::domain::request_decide::{decision_outcome, option_label};
+use crate::domain::request_decide::{decision_outcome, relay_outcome};
 use crate::domain::request_not_me::decision_noun;
 use crate::domain::request_notifications::{QuestionKey, question_key};
 use crate::domain::short_links::{LinkKind, request_short_link, short_link};
@@ -45,13 +51,15 @@ use crate::entity::{
     space_task_verdict as verdict,
 };
 use crate::messages;
-use crate::repository::{GoalTermsRepository, RequestRelayRepository, TaskVerdictRepository};
+use crate::repository::{
+    GoalTermsRepository, RESULT_BATCH, RequestRelayRepository, TaskVerdictRepository,
+};
 use crate::{
     ActorChannel, AgentVendorMark, KnowledgeProposalVendor, LibrarySettings, LibraryState,
     NamespaceIdentity, qualified_agent_name,
 };
 use lorebay_storage::{ErasureCause, Scope, ScopeKind, covering_tombstones};
-use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
+use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, Order, Query, SelectStatement, UnionType};
 use serde_json::Value;
 
 pub(super) struct Hydrated {
@@ -190,6 +198,9 @@ struct Records {
     entries: HashMap<Uuid, knowledge::Model>,
     proposal_entries: HashMap<Uuid, knowledge::Model>,
     versions: HashMap<Uuid, VersionIdentity>,
+    history_spaces: HashSet<Uuid>,
+    request_titles: HashMap<(Uuid, Uuid), Uuid>,
+    deletion_titles: HashMap<Uuid, Uuid>,
     results: HashMap<Uuid, result::Model>,
     requests: HashMap<Uuid, request::Model>,
     request_proposals: HashMap<Uuid, Vec<Uuid>>,
@@ -209,6 +220,7 @@ struct Records {
     verdicts: HashMap<Uuid, Vec<verdict::Model>>,
     proposals_by_decision: HashMap<Uuid, ProposalDecision>,
     relays_by_decision: HashMap<Uuid, relay::Model>,
+    expired_voiders: HashMap<Uuid, Uuid>,
     relay_proposals: HashMap<Uuid, Uuid>,
     duplicates: HashMap<Uuid, String>,
     /// The reading person, whose own agents lines name alone.
@@ -288,8 +300,23 @@ struct ProposalDecision {
 #[derive(sea_orm::FromQueryResult)]
 struct VersionIdentity {
     id: Uuid,
+    knowledge_id: Uuid,
+    version: i64,
     kind: String,
+    path: String,
+    display_name: Option<String>,
+    content: Option<String>,
 }
+
+#[derive(Clone, Copy, Eq, Hash, PartialEq)]
+enum TitleVersion {
+    At(DateTimeWithTimeZone),
+    BeforeDeletion(i64),
+    Exact(i64),
+}
+
+type TitlePick = (Uuid, TitleVersion);
+type RequestTitleKey = (Uuid, Uuid);
 
 macro_rules! load {
     ($tx:expr, $tenant:expr, $ids:expr, $table:ident, $column:ident $(, $select:expr)?) => {{
@@ -328,7 +355,7 @@ impl Records {
                 .filter(|card| card.anchor_kind == "task")
                 .map(|card| card.anchor_id),
         );
-        let requests = load_requests(access, ids("request")).await?;
+        let (requests, expired_voiders) = load_requests(access, ids("request")).await?;
         let mut records = Self::load_people(access, rows.clone(), &requests).await?;
         let delivered = refs("task")
             .filter(|row| row.subkind == "result_delivered")
@@ -348,6 +375,7 @@ impl Records {
             )),
             results: by_id!(load!(tx, tenant, delivered, result, Id)),
             requests,
+            expired_voiders,
             spaces: page_spaces
                 .iter()
                 .map(|space| (space.identity.id, space.identity.name.clone()))
@@ -361,7 +389,9 @@ impl Records {
             ..records
         };
         records.load_proposals(access, rows.clone()).await?;
-        records.load_proposal_entries(access).await?;
+        records
+            .load_title_history(access, page_spaces, refs("request"))
+            .await?;
         records
             .load_goals(access, rows.clone(), cards.clone())
             .await?;
@@ -788,11 +818,108 @@ impl Records {
         if loaded.is_empty() {
             return Ok(());
         }
-        let readable = readable_entries(access.state, access.tx, Some(access.caller), loaded)
-            .await
-            .map_err(FeedError::Internal)?;
+        let readable =
+            policy_readable_entries(access.state, access.tx, Some(access.caller), loaded)
+                .await
+                .map_err(FeedError::Internal)?;
         self.proposal_entries = by_id!(readable);
         Ok(())
+    }
+
+    async fn load_title_history<'a>(
+        &mut self,
+        access: &FeedAccess<'_>,
+        spaces: &[FeedSpace],
+        rows: impl Iterator<Item = &'a change::Model>,
+    ) -> Result<(), FeedError> {
+        self.history_spaces = spaces
+            .iter()
+            .filter(|space| space.history)
+            .map(|space| space.identity.id)
+            .collect();
+        let requests = rows
+            .filter(|row| self.history_spaces.contains(&row.space_id))
+            .flat_map(|row| self.request_title_picks(row))
+            .collect::<Vec<_>>();
+        let selected = title_version_ids(access, requests.iter().map(|(_, pick)| *pick)).await?;
+        self.request_titles.extend(
+            requests
+                .into_iter()
+                .filter_map(|(key, pick)| selected.get(&pick).map(|id| (key, *id))),
+        );
+        self.load_selected_versions(access, selected.into_values())
+            .await?;
+
+        let deletions = self.versions.values().filter(|version| {
+            version.kind == "deletion"
+                && self
+                    .title_entry(version.knowledge_id)
+                    .is_some_and(|entry| self.history_spaces.contains(&entry.space_id))
+        });
+        let selected =
+            title_version_ids(access, deletions.clone().map(deletion_title_pick)).await?;
+        self.deletion_titles = deletions
+            .filter_map(|version| {
+                selected
+                    .get(&deletion_title_pick(version))
+                    .map(|previous| (version.id, *previous))
+            })
+            .collect();
+        self.load_selected_versions(access, selected.into_values())
+            .await
+    }
+
+    async fn load_selected_versions(
+        &mut self,
+        access: &FeedAccess<'_>,
+        ids: impl Iterator<Item = Uuid>,
+    ) -> Result<(), FeedError> {
+        self.versions.extend(
+            load!(
+                access.tx,
+                access.tenant,
+                ids,
+                version,
+                Id,
+                version_identities
+            )
+            .into_iter()
+            .map(|row| (row.id, row)),
+        );
+        Ok(())
+    }
+
+    fn request_title_picks(&self, row: &change::Model) -> Vec<(RequestTitleKey, TitlePick)> {
+        let Some(request) = self
+            .requests
+            .get(&row.record_id)
+            .filter(|item| item.kind == "knowledge")
+        else {
+            return Vec::new();
+        };
+        let at_event = TitleVersion::At(row.event_time);
+        let picks = match row.subkind.as_str() {
+            "answer" | "decision_voided" => self
+                .proposal_title_target(row, request)
+                .map(|(id, version)| (id, version.map_or(at_event, TitleVersion::Exact)))
+                .into_iter()
+                .collect(),
+            _ => self
+                .request_proposals
+                .get(&row.record_id)
+                .into_iter()
+                .flatten()
+                .map(|id| (*id, at_event))
+                .collect::<Vec<_>>(),
+        };
+        picks
+            .into_iter()
+            .filter(|(id, _)| {
+                self.title_entry(*id)
+                    .is_some_and(|entry| entry.space_id == row.space_id)
+            })
+            .map(|pick| ((row.change_id, pick.0), pick))
+            .collect()
     }
 
     fn scopes<'a>(
@@ -810,6 +937,8 @@ impl Records {
                     .map(|member| record_scope(member.account_id)),
             )
             .chain(self.agents.keys().map(|(_, id)| record_scope(*id)))
+            .chain(self.people.keys().copied().map(record_scope))
+            .chain(self.versions.keys().copied().map(version_scope))
             .chain(cards.flat_map(|row| {
                 [
                     Some(tenant_scope(row.tenant_id)),
@@ -881,26 +1010,15 @@ impl Records {
         access: &FeedAccess<'_>,
         rows: impl Iterator<Item = &'a change::Model>,
     ) -> Result<(), FeedError> {
-        let (rows, others): (Vec<_>, Vec<_>) = rows
-            .filter(|row| matches!(row.subkind.as_str(), "answer" | "decision_voided"))
-            .partition(|row| {
-                self.requests
-                    .get(&row.record_id)
-                    .is_some_and(|request| request.kind == "knowledge")
-            });
         let ids = rows
-            .iter()
-            .filter_map(|row| stored_decision(row))
+            .filter(|row| {
+                matches!(
+                    row.subkind.as_str(),
+                    "answer" | "knowledge_approved" | "knowledge_removed" | "decision_voided"
+                ) || verdict_kind(row).is_some()
+            })
+            .filter_map(stored_decision)
             .collect::<BTreeSet<_>>();
-        let other_decisions = others.iter().filter_map(|row| {
-            let id = stored_decision(row)?;
-            let keep = row.subkind == "decision_voided"
-                || self
-                    .requests
-                    .get(&row.record_id)
-                    .is_some_and(|request| request.decision_id != Some(id));
-            keep.then_some(id)
-        });
         let proposals = load!(
             access.tx,
             access.tenant,
@@ -913,23 +1031,26 @@ impl Records {
             .into_iter()
             .filter_map(|row| row.decision_id.map(|id| (id, row)))
             .collect();
-        let missed = ids
-            .into_iter()
-            .filter(|id| !self.proposals_by_decision.contains_key(id))
-            .chain(other_decisions)
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect::<Vec<_>>();
         self.relays_by_decision = RequestRelayRepository::builder()
             .connection(access.tx)
             .build()
-            .by_ids(&missed)
+            .by_ids(access.tenant, &ids.into_iter().collect::<Vec<_>>())
             .await?
             .into_iter()
             .map(|row| (row.id, row))
             .collect();
+        let voiders = self
+            .relays_by_decision
+            .values()
+            .filter_map(|relay| relay.voided_by)
+            .chain(self.expired_voiders.values().copied());
+        self.people.extend(
+            load!(access.tx, access.tenant, voiders, person, Id)
+                .into_iter()
+                .map(|person| (person.id, person)),
+        );
         self.load_proposal_links(access).await?;
-        Ok(())
+        self.load_proposal_entries(access).await
     }
 
     async fn load_proposal_links(&mut self, access: &FeedAccess<'_>) -> Result<(), FeedError> {
@@ -1025,8 +1146,8 @@ impl Records {
         })
     }
 
-    fn actor(&self, row: &change::Model) -> Option<FeedActor> {
-        if let Some(id) = row.actor_agent_id {
+    fn actor(&self, row: &change::Model, credit_person: bool) -> Option<FeedActor> {
+        if let Some(id) = row.actor_agent_id.filter(|_| !credit_person) {
             return Some(FeedActor {
                 kind: "agent",
                 id,
@@ -1048,6 +1169,48 @@ impl Records {
             sponsor: None,
             vendor: None,
         })
+    }
+
+    fn line_attribution(
+        &self,
+        row: &change::Model,
+        text: String,
+        removed: bool,
+        voider: Option<Uuid>,
+    ) -> (Option<FeedActor>, String) {
+        if removed {
+            return (None, text);
+        }
+        let approval = row.subkind == "knowledge_approved"
+            || (row.subkind == "knowledge_removed" && self.entry_approval_relay(row).is_some())
+            || (row.subkind == "answer"
+                && text.starts_with("Approved ")
+                && self
+                    .requests
+                    .get(&row.record_id)
+                    .is_some_and(|r| r.kind == "knowledge"));
+        let actor = self.actor(row, approval);
+        let relay = row
+            .actor_agent_id
+            .filter(|_| approval && actor.is_some())
+            .and_then(|id| self.agent_name(row.tenant_id, row.space_id, id));
+        let text = match relay {
+            Some(name) => message!(
+                messages,
+                "core-feed-approval-relay",
+                approval = MessageValue::Text(text),
+                agent = MessageValue::Text(name)
+            )
+            .english(),
+            None => text,
+        };
+        (
+            actor,
+            match voider {
+                Some(id) => self.taken_back_sentence(text, id),
+                None => text,
+            },
+        )
     }
 
     fn agent_name(&self, tenant: Uuid, space: Uuid, id: Uuid) -> Option<String> {
@@ -1120,7 +1283,8 @@ impl Records {
             "person" => ("people", self.person_line(row, removed)?, None),
             _ => ("people", "Removed".into(), None),
         };
-        let actor = (!removed).then(|| self.actor(row)).flatten();
+        let voider = (!removed).then(|| self.voider(row)).flatten();
+        let (actor, text) = self.line_attribution(row, text, removed, voider);
         let text_names_actor = self.web
             && actor
                 .as_ref()
@@ -1136,7 +1300,10 @@ impl Records {
             changes: vec![row.change_id],
             folded: Vec::new(),
             request: self.feed_ask(row, kind, removed),
-            result: self.feed_result(row, removed),
+            result: voider
+                .is_none()
+                .then(|| self.feed_result(row, removed))
+                .flatten(),
             label_count: None,
         })
     }
@@ -1312,14 +1479,14 @@ impl Records {
             .then_some(self.settings.as_ref())
             .flatten()
             .and_then(|settings| short_link(settings, LinkKind::Knowledge, &entry.link_token));
-        if names_removal {
-            return Some(format!("Removed {}", resolved_display_name(entry)));
-        }
-        if removed {
+        if tombstoned || (removed && self.reader_kind == ReaderKind::SharedAgent) {
             return Some(removed_knowledge_sentence(&row.subkind).into());
         }
-        let title = resolved_display_name(entry);
+        let Some(title) = self.effective_title(version) else {
+            return Some(removed_knowledge_sentence(&row.subkind).into());
+        };
         Some(match row.subkind.as_str() {
+            "knowledge_removed" => format!("Removed {title}"),
             "knowledge_written" => format!("Wrote {title}"),
             "knowledge_edited" => format!("Edited {title}"),
             "knowledge_restored" => format!("Restored {title}"),
@@ -1381,14 +1548,62 @@ impl Records {
             match kind {
                 "decision_voided" => self.decision_voided_sentence(row, request),
                 "answer" => self.answer_sentence(row, request, join_action.as_deref()),
-                _ => self.request_opened_sentence(request, join_action.as_deref()),
+                _ => self.request_opened_sentence(row, request, join_action.as_deref()),
             }
         };
         Some((kind, words, named_agent))
     }
 
+    fn entry_approval_relay(&self, row: &change::Model) -> Option<&relay::Model> {
+        let relay = self.relays_by_decision.get(&stored_decision(row)?)?;
+        (relay.tenant_id == row.tenant_id
+            && relay.space_id == row.space_id
+            && relay.operation == "approve_knowledge"
+            && relay.knowledge_id == Some(row.record_id))
+        .then_some(relay)
+    }
+
+    fn voider(&self, row: &change::Model) -> Option<Uuid> {
+        let id = stored_decision(row)?;
+        let relay = self.relays_by_decision.get(&id)?;
+        (relay.tenant_id == row.tenant_id
+            && relay.space_id == row.space_id
+            && match row.subkind.as_str() {
+                "answer" => relay.request_id == Some(row.record_id),
+                "knowledge_approved" | "knowledge_removed" => {
+                    self.entry_approval_relay(row).is_some()
+                }
+                _ => verdict_kind(row).is_some(),
+            })
+        .then(|| {
+            relay
+                .voided_by
+                .or_else(|| self.expired_voiders.get(&id).copied())
+        })
+        .flatten()
+    }
+
+    fn taken_back_sentence(&self, answer: String, id: Uuid) -> String {
+        let Some(by) = self.person(id) else {
+            return message!(
+                messages,
+                "request-feed-taken-back-unnamed",
+                answer = MessageValue::Text(answer)
+            )
+            .english();
+        };
+        message!(
+            messages,
+            "request-feed-taken-back",
+            answer = MessageValue::Text(answer),
+            name = MessageValue::Text(by.name)
+        )
+        .english()
+    }
+
     fn request_opened_sentence(
         &self,
+        row: &change::Model,
         request: &request::Model,
         join_action: Option<&str>,
     ) -> String {
@@ -1408,14 +1623,14 @@ impl Records {
             .as_deref()
             .filter(|text| !text.trim().is_empty());
         if request.kind == "knowledge" {
-            return self.proposal_opened_sentence(request, prompt, suffix);
+            return self.proposal_opened_sentence(row, suffix);
         }
         let goal_title = request
             .goal_id
             .and_then(|id| self.goals.get(&id))
             .filter(|goal| self.words.cause([record_scope(goal.id)]).is_none())
             .map(|goal| goal.title.as_str());
-        if request.kind == "goal_proposal" {
+        if matches!(request.kind.as_str(), "goal_proposal" | "goal_change") {
             return format!(
                 "Proposed {}{suffix}",
                 goal_title.or(prompt).unwrap_or("a goal")
@@ -1452,20 +1667,15 @@ impl Records {
         }
     }
 
-    fn proposal_opened_sentence(
-        &self,
-        request: &request::Model,
-        prompt: Option<&str>,
-        suffix: &str,
-    ) -> String {
+    fn proposal_opened_sentence(&self, row: &change::Model, suffix: &str) -> String {
         let mut titles = Vec::new();
         for id in self
             .request_proposals
-            .get(&request.id)
+            .get(&row.record_id)
             .into_iter()
             .flatten()
         {
-            if let Some(title) = self.entry_title(*id)
+            if let Some(title) = self.entry_title(*id, row)
                 && !titles.contains(&title)
             {
                 titles.push(title);
@@ -1479,8 +1689,6 @@ impl Records {
                 titles[0],
                 titles.len() - 1
             )
-        } else if let Some(prompt) = prompt {
-            format!("Proposed “{prompt}”{suffix}")
         } else {
             format!("Proposed a Knowledge change{suffix}")
         }
@@ -1497,22 +1705,55 @@ impl Records {
         Some(join_approval_action(&agent, &space))
     }
 
-    fn entry_title(&self, knowledge_id: Uuid) -> Option<String> {
-        let entry = self
-            .proposal_entries
+    fn title_entry(&self, knowledge_id: Uuid) -> Option<&knowledge::Model> {
+        self.proposal_entries
             .get(&knowledge_id)
-            .or_else(|| self.entries.get(&knowledge_id))?;
-        if entry.deleted_at.is_some() {
+            .or_else(|| self.entries.get(&knowledge_id))
+    }
+
+    fn entry_title(&self, knowledge_id: Uuid, row: &change::Model) -> Option<String> {
+        let entry = self.title_entry(knowledge_id)?;
+        if entry.space_id != row.space_id
+            || !self.history_spaces.contains(&row.space_id)
+            || (entry.deleted_at.is_some() && self.reader_kind == ReaderKind::SharedAgent)
+        {
             return None;
         }
-        self.words.visible(
-            [
-                tenant_scope(entry.tenant_id),
-                space_scope(entry.space_id),
-                record_scope(entry.id),
-            ],
-            || resolved_display_name(entry),
-        )
+        self.words
+            .visible(
+                [
+                    tenant_scope(entry.tenant_id),
+                    space_scope(entry.space_id),
+                    record_scope(entry.id),
+                ],
+                || {
+                    self.request_titles
+                        .get(&(row.change_id, entry.id))
+                        .and_then(|id| self.versions.get(id))
+                        .and_then(|version| self.effective_title(version))
+                        .or_else(|| {
+                            entry
+                                .latest_version
+                                .is_none()
+                                .then(|| resolved_display_name(entry))
+                        })
+                },
+            )
+            .flatten()
+    }
+
+    fn effective_title(&self, version: &VersionIdentity) -> Option<String> {
+        let named = if version.kind == "deletion" {
+            self.versions.get(self.deletion_titles.get(&version.id)?)?
+        } else {
+            version
+        };
+        self.words
+            .visible([version_scope(version.id), version_scope(named.id)], || {
+                named.display_name.clone().unwrap_or_else(|| {
+                    derive_knowledge_title(&named.path, named.content.as_deref())
+                })
+            })
     }
 
     fn answer_sentence(
@@ -1532,7 +1773,7 @@ impl Records {
                 None => format!("Answered a question · {answer}"),
             },
             "result" => format!("{answer} v{}", request.target_version),
-            "knowledge" => match self.proposal_title(row, request).as_deref().or(prompt) {
+            "knowledge" => match self.proposal_title(row, request).as_deref() {
                 Some(title) if answer == "Approved" || answer == "Dismissed" => {
                     format!("{answer} {title}")
                 }
@@ -1627,7 +1868,7 @@ impl Records {
                 relay.tenant_id == request.tenant_id && relay.request_id == Some(request.id)
             })
             .map(|relay| relay.operation.as_str());
-        let noun = decision_noun(&request.kind, operation).english();
+        let noun = decision_noun((&request.kind, request.reverses_decision), operation).english();
         let knowledge_title = (request.kind == "knowledge")
             .then(|| self.proposal_title(row, request))
             .flatten();
@@ -1635,10 +1876,11 @@ impl Records {
             .prompt
             .as_deref()
             .filter(|text| !text.trim().is_empty());
-        let title = knowledge_title
-            .as_deref()
-            .or_else(|| self.request_goal_title(request))
-            .or(prompt);
+        let title = if request.kind == "knowledge" {
+            knowledge_title.as_deref()
+        } else {
+            self.request_goal_title(request).or(prompt)
+        };
         match title {
             Some(title) => message!(
                 messages,
@@ -1657,21 +1899,31 @@ impl Records {
     }
 
     fn proposal_title(&self, row: &change::Model, request: &request::Model) -> Option<String> {
+        let (knowledge_id, _) = self.proposal_title_target(row, request)?;
+        self.entry_title(knowledge_id, row)
+    }
+
+    fn proposal_title_target(
+        &self,
+        row: &change::Model,
+        request: &request::Model,
+    ) -> Option<(Uuid, Option<i64>)> {
         let id = stored_decision(row)?;
+        let relay = self.relays_by_decision.get(&id).filter(|relay| {
+            relay.tenant_id == request.tenant_id && relay.request_id == Some(request.id)
+        });
         let knowledge_id = self
             .proposals_by_decision
             .get(&id)
             .filter(|proposal| proposal.request_id == request.id)
             .map(|proposal| proposal.knowledge_id)
             .or_else(|| {
-                let relay = self.relays_by_decision.get(&id).filter(|relay| {
-                    relay.tenant_id == request.tenant_id && relay.request_id == Some(request.id)
-                })?;
+                let relay = relay?;
                 relay
                     .knowledge_id
                     .or_else(|| self.relay_proposals.get(&relay.proposal_id?).copied())
             })?;
-        self.entry_title(knowledge_id)
+        Some((knowledge_id, relay.and_then(|relay| relay.version)))
     }
 
     fn answer(&self, row: &change::Model, request: &request::Model) -> String {
@@ -1710,25 +1962,6 @@ impl Records {
     }
 }
 
-/// Words a relayed decision from its relay, which outlives the request's own outcome.
-fn relay_outcome(request: &request::Model, relay: &relay::Model) -> String {
-    match relay.operation.as_str() {
-        "accept_task" => "Accepted".into(),
-        "answer_request" => relay
-            .mapped_option_id
-            .and_then(|id| option_label(request, &id.to_string()))
-            .unwrap_or_else(|| "Answered".into()),
-        "approve_knowledge" => knowledge_decision_outcome("approved", None).1,
-        "approve_request" | "approve_goal" => "Approved".into(),
-        "confirm_goal" => "Confirmed".into(),
-        "decline_knowledge" => knowledge_decision_outcome("rejected", None).1,
-        "not_yet_goal" => "Not yet".into(),
-        "return_task" => "Returned".into(),
-        "decline_request" if request.kind == "question" => "Dismissed".into(),
-        _ => "Declined".into(),
-    }
-}
-
 fn stored_decision(row: &change::Model) -> Option<Uuid> {
     row.values.get("decision")?.as_str()?.parse().ok()
 }
@@ -1756,27 +1989,118 @@ fn version_identities(
     query: sea_orm::Select<version::Entity>,
 ) -> sea_orm::Selector<sea_orm::SelectModel<VersionIdentity>> {
     use version::Column as V;
-    query.select_only().columns([V::Id, V::Kind]).into_model()
+    query
+        .select_only()
+        .columns([
+            V::Id,
+            V::KnowledgeId,
+            V::Version,
+            V::Kind,
+            V::Path,
+            V::DisplayName,
+            V::Content,
+        ])
+        .into_model()
 }
+
+fn deletion_title_pick(version: &VersionIdentity) -> TitlePick {
+    (
+        version.knowledge_id,
+        TitleVersion::BeforeDeletion(version.version),
+    )
+}
+
+async fn title_version_ids(
+    access: &FeedAccess<'_>,
+    picks: impl Iterator<Item = TitlePick>,
+) -> Result<HashMap<TitlePick, Uuid>, FeedError> {
+    let picks = picks
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>();
+    let mut ids = HashMap::new();
+    for chunk in picks.chunks(RESULT_BATCH) {
+        let position = Alias::new("pick");
+        let mut queries = (0_i64..).zip(chunk).map(|(index, &pick)| {
+            Query::select()
+                .expr_as(Expr::val(index), position.clone())
+                .expr(title_version_query(access.tenant, pick))
+                .take()
+        });
+        let Some(mut query) = queries.next() else {
+            continue;
+        };
+        query
+            .unions(queries.map(|query| (UnionType::All, query)))
+            .order_by(position, Order::Asc);
+        for (pick, row) in chunk.iter().zip(access.tx.query_all(&query).await?) {
+            if let Some(id) = row.try_get_by_index::<Option<Uuid>>(1)? {
+                ids.insert(*pick, id);
+            }
+        }
+    }
+    Ok(ids)
+}
+
+fn title_version_query(tenant: Uuid, (entry, pick): TitlePick) -> Expr {
+    use version::Column as V;
+    let mut query = Query::select();
+    query
+        .column(V::Id)
+        .from(version::Entity)
+        .and_where(V::TenantId.eq(tenant))
+        .and_where(V::KnowledgeId.eq(entry))
+        .limit(1);
+    let scalar = |query: SelectStatement| Expr::SubQuery(None, Box::new(query.into()));
+    match pick {
+        TitleVersion::At(at) => {
+            let first = query
+                .clone()
+                .order_by(V::CreatedAt, Order::Asc)
+                .order_by(V::Version, Order::Asc)
+                .take();
+            let latest = query
+                .and_where(V::CreatedAt.lte(at))
+                .order_by(V::CreatedAt, Order::Desc)
+                .order_by(V::Version, Order::Desc)
+                .take();
+            Func::coalesce([scalar(latest), scalar(first)]).into()
+        }
+        TitleVersion::Exact(number) => scalar(query.and_where(V::Version.eq(number)).take()),
+        TitleVersion::BeforeDeletion(number) => scalar(
+            query
+                .and_where(V::Version.lt(number))
+                .and_where(V::Kind.eq("content"))
+                .order_by(V::Version, Order::Desc)
+                .take(),
+        ),
+    }
+}
+
+type FeedRequests = (HashMap<Uuid, request::Model>, HashMap<Uuid, Uuid>);
 
 async fn load_requests(
     access: &FeedAccess<'_>,
     ids: impl Iterator<Item = Uuid>,
-) -> Result<HashMap<Uuid, request::Model>, FeedError> {
+) -> Result<FeedRequests, FeedError> {
     let requests = load!(access.tx, access.tenant, ids, request, Id);
     if requests.is_empty() {
-        return Ok(HashMap::new());
+        return Ok(FeedRequests::default());
     }
     let now = live_database_now(access.tx).await?;
     let mut effective = Vec::with_capacity(requests.len());
+    let mut voiders = HashMap::new();
     for chunk in requests.chunks(200) {
-        effective.extend(effective_requests(access.tx, chunk, now).await?);
+        let ids: Vec<_> = chunk.iter().map(|row| row.id).collect();
+        let (holds, picks) = project_picks(access.tx, &ids, now).await?;
+        voiders.extend(expired_voids(&holds, &picks));
+        effective.extend(computed_requests(access.tx, chunk, &holds, &picks).await?);
     }
     for row in &mut effective {
         let party = is_party(access.caller, row);
         withhold_change_words(row, party);
     }
-    Ok(by_id!(effective))
+    Ok((by_id!(effective), voiders))
 }
 
 fn agent_pairs<'a>(
@@ -1921,6 +2245,13 @@ fn record_scope(id: Uuid) -> Scope {
     }
 }
 
+fn version_scope(id: Uuid) -> Scope {
+    Scope {
+        kind: ScopeKind::Version,
+        id,
+    }
+}
+
 fn verdict_kind(row: &change::Model) -> Option<&'static str> {
     match row.subkind.as_str() {
         "verdict_accepted" => Some("accepted"),
@@ -2046,7 +2377,7 @@ fn render_card(
     if pairs.is_empty() {
         return None;
     }
-    let lines = fold_approvals(pairs, records.reader_kind);
+    let lines = fold_decisions(pairs, records.reader_kind);
     let mut lines = fold(records, lines);
     lines.sort_by_key(|line| line.kind != "goal_update");
     if records.latest_goal_cards.get(&card.anchor_id) == Some(&card.id)
@@ -2079,43 +2410,42 @@ fn render_card(
     })
 }
 
-fn fold_approvals(pairs: Vec<(&change::Model, FeedLine)>, reader: ReaderKind) -> Vec<FeedLine> {
+fn fold_decisions(pairs: Vec<(&change::Model, FeedLine)>, reader: ReaderKind) -> Vec<FeedLine> {
     let answer_decisions = pairs
         .iter()
-        .filter(|(row, line)| line.kind == "answer" && row.subkind == "answer")
+        .filter(|(row, _)| row.subkind == "answer")
         .filter_map(|(row, _)| stored_decision(row))
         .collect::<HashSet<_>>();
     let mut lines: Vec<FeedLine> = Vec::with_capacity(pairs.len());
     let mut by_decision: HashMap<Uuid, usize> = HashMap::new();
-    for (row, line) in pairs {
-        if row.subkind == "knowledge_approved"
-            && let Some(decision) = stored_decision(row)
-            && answer_decisions.contains(&decision)
-        {
-            if let Some(&idx) = by_decision.get(&decision) {
-                if reader != ReaderKind::Person {
-                    lines[idx].text.clone_from(&line.text);
-                }
-                merge_into(&mut lines[idx], line);
-                continue;
-            }
+    for (row, mut line) in pairs {
+        let verdict = verdict_kind(row).is_some();
+        let paired = verdict || matches!(row.subkind.as_str(), "knowledge_approved" | "answer");
+        let Some(decision) =
+            stored_decision(row).filter(|id| paired && answer_decisions.contains(id))
+        else {
+            lines.push(line);
+            continue;
+        };
+        let Some(&idx) = by_decision.get(&decision) else {
             by_decision.insert(decision, lines.len());
-        } else if row.subkind == "answer"
-            && let Some(decision) = stored_decision(row)
-            && answer_decisions.contains(&decision)
-        {
-            if let Some(&idx) = by_decision.get(&decision) {
-                let mut merged = line;
-                if reader != ReaderKind::Person {
-                    merged.text.clone_from(&lines[idx].text);
-                }
-                merge_into(&mut merged, lines[idx].clone());
-                lines[idx] = merged;
-                continue;
+            lines.push(line);
+            continue;
+        };
+        let prior = &mut lines[idx];
+        if row.subkind == "knowledge_approved" {
+            if reader != ReaderKind::Person {
+                prior.text.clone_from(&line.text);
             }
-            by_decision.insert(decision, lines.len());
+        } else if prior.counts.contains_key("knowledge_approved") {
+            if reader != ReaderKind::Person {
+                line.text.clone_from(&prior.text);
+            }
+            mem::swap(prior, &mut line);
+        } else if verdict {
+            mem::swap(prior, &mut line);
         }
-        lines.push(line);
+        merge_into(prior, line);
     }
     lines
 }

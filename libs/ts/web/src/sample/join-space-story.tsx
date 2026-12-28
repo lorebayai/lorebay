@@ -23,7 +23,8 @@ const outcomes: Readonly<Partial<Record<string, WriteOutcome>>> = {
   },
   refused: {
     kind: "refused",
-    message: "Company handbook is archived. You can't do that here.",
+    message:
+      "Company handbook is archived. Ask an Owner to restore it in the space's Settings.",
   },
 };
 

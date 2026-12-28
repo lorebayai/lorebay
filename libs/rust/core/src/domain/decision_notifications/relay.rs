@@ -214,9 +214,7 @@ async fn relay_targets(
         .await?
         .remove(&tenant)
         .unwrap_or_default();
-    let people_ids: Vec<_> = requests.iter().map(|row| row.requested_by).collect();
-    let erased_people = erased_people_ids(tx, &people_ids).await?;
-    let people = load_people(tx, tenant, &people_ids, &erased_people).await?;
+    let people = relay_people(tx, tenant, &requests, rows).await?;
     Ok(RelayTargets {
         requests: requests.into_iter().map(|row| (row.id, row)).collect(),
         denied_requests,
@@ -232,6 +230,21 @@ async fn relay_targets(
         },
         erased,
     })
+}
+
+async fn relay_people(
+    tx: &DatabaseTransaction,
+    tenant: Uuid,
+    requests: &[request::Model],
+    relays: &[relay::Model],
+) -> Result<HashMap<Uuid, String>> {
+    let ids: Vec<_> = requests
+        .iter()
+        .map(|row| row.requested_by)
+        .chain(relays.iter().filter_map(|row| row.voided_by))
+        .collect();
+    let erased = erased_people_ids(tx, &ids).await?;
+    load_people(tx, tenant, &ids, &erased).await
 }
 
 async fn relay_agent_names(
@@ -302,6 +315,9 @@ fn relay_read(
         option_label: request
             .and_then(|request| option_label(request, &row.mapped_option_id?.to_string())),
         voided: row.voided_at.is_some() || not_me.is_some_and(|state| state.state == "voided"),
+        voided_by: row
+            .voided_by
+            .and_then(|id| targets.names.people.get(&id).cloned()),
     }
 }
 

@@ -1,3 +1,5 @@
+pub(crate) use questions::{backdate, settlement_job_with};
+
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
@@ -324,6 +326,7 @@ async fn refresh_deletion(
                 PersonRequestRevision {
                     proposal_id: proposal.to_owned(),
                     changes: None,
+                    rationale: None,
                 },
             )
             .await

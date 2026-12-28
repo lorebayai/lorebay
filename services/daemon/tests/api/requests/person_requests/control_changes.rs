@@ -1,20 +1,24 @@
 use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
+use tempfile::TempDir;
 use uuid::Uuid;
 
 use crate::exports::browser_request;
 use crate::helpers::{
-    DEVICE_A, Server, assert_problem, authorize_for, call, call_error, create_password_session_for,
-    create_password_session_ok, create_space, list_page, named_agent_id, namespace_space_path,
-    request, two_people, two_people_with_personal_spaces,
+    DEVICE_A, Server, TEST_PASSWORD, TEST_USERNAME, assert_problem, authorize_for, call,
+    call_error, create_password_session_for, create_password_session_ok, create_space, list_page,
+    named_agent_id, namespace_space_path, request, two_people, two_people_with_personal_spaces,
 };
 use crate::idempotency::send;
+use crate::knowledge::helpers as knowledge;
 
 use super::helpers::*;
 
 #[tokio::test]
 async fn change_space_raises_approval_when_agent_calls_it() {
-    let (server, owner, agent) = setup_member(two_people().await).await;
+    let users = [TEST_USERNAME, "bob", "carol"].map(|name| (name, TEST_PASSWORD));
+    let server = Server::restart_with_users(TempDir::new().unwrap(), &users).await;
+    let (server, owner, agent) = setup_member(server).await;
     let space = namespace_space_path("team");
     let rotate = format!("{space}/rotate-join-code");
     let leave = format!("{space}/leave");
@@ -36,8 +40,8 @@ async fn change_space_raises_approval_when_agent_calls_it() {
         ),
         (
             "add_member",
-            (Method::POST, &members, json!({"person":"bob"})),
-            json!({"person":"bob"}),
+            (Method::POST, &members, json!({"person":"carol"})),
+            json!({"person":"carol"}),
         ),
         (
             "change_member",
@@ -98,6 +102,7 @@ async fn assert_refuses_delete_ask(server: &Server, owner: &Value, agent: &Value
     let delete = json!({"space_id":server.space_id(), "operation":"delete_space"});
     let refused = call_error(server, agent, "ask_approval", delete).await;
     assert_eq!(refused["code"], "caller.person_only", "{refused}");
+    assert!(refused["detail"].as_str().unwrap().contains("Settings"));
 }
 
 async fn assert_leave_goal_ask(server: &Server, owner: &Value, agent: &Value, space: &str) {
@@ -248,4 +253,56 @@ async fn waiting(response: Response) -> Value {
 
 fn approve_path(id: &str) -> String {
     by_key(&format!("{id}/approve"))
+}
+
+#[tokio::test]
+async fn erase_knowledge_waits_for_owner_browser_approval() {
+    let (server, owner, agent) = setup_agent(two_people().await).await;
+    let browser = create_password_session_ok(&server, DEVICE_A).await;
+    for selector in ["id", "key", "path"] {
+        let name = format!("Discounts-{selector}");
+        let mut entry = knowledge::seed(&server, &owner, &name).await;
+        let path = knowledge::by_key(entry[selector].as_str().unwrap());
+        if selector == "path" {
+            entry = knowledge::change(&server, &owner, &path, json!({"path":"Moved"})).await;
+        }
+        let erase = format!("{path}/history");
+        let key = Uuid::now_v7().to_string();
+        let body = json!({"confirm":true,"name":entry["name"]});
+        let asked = waiting(
+            send(
+                &server,
+                &agent,
+                (Method::DELETE, &erase, &key),
+                body.clone(),
+            )
+            .await,
+        )
+        .await;
+        let id = asked["request"]["id"].as_str().unwrap();
+        assert_eq!(
+            knowledge::read(&server, &owner, &path).await["content"],
+            entry["content"]
+        );
+        assert_eq!(
+            browser_request(&server, &browser, Method::POST, &approve_path(id))
+                .json(&json!({}))
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::OK
+        );
+        assert_problem(
+            request(&server, &owner, Method::GET, &path, Value::Null).await,
+            StatusCode::NOT_FOUND,
+            "not_found.generic",
+        )
+        .await;
+        let replay =
+            waiting(send(&server, &agent, (Method::DELETE, &erase, &key), body).await).await;
+        assert_eq!(replay["request"]["id"], id);
+        assert_eq!(replay["request"]["status"], "resolved");
+    }
+    server.stop().await;
 }

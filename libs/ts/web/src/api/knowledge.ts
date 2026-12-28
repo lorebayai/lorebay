@@ -312,6 +312,7 @@ export const proposeKnowledge = {
 
 const opList = z.array(z.object({ operation: z.string() }));
 const knowledgeProposal = z.object({
+  taken_back_by: z.string().optional(),
   id: z.string(),
   action: z.enum(["create", "change", "delete"]),
   status: requestStatus,
@@ -368,7 +369,9 @@ const spaceRequest = z.object({
   proposals: z.array(knowledgeProposal),
   decisions: opList,
   created_at: time,
-  words: z.looseObject({ note: z.string().optional() }).nullish(),
+  words: z
+    .looseObject({ note: z.string().optional(), erased_at: time.optional() })
+    .nullish(),
 });
 const spaceRequestDetail = spaceRequest.extend({
   from_task_key: nullableStr.optional(),

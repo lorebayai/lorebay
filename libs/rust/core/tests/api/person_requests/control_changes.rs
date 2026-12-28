@@ -26,6 +26,7 @@ use super::super::helpers::{
     Fixture, Gates, SPACE, TENANT_ID, browser, change_space_member_role, target, title,
     wait_for_events, with_postgres, with_sqlite,
 };
+use super::super::knowledge::create as create_entry;
 use super::super::space_hold::hold_for_review;
 use super::writes::{member, person};
 
@@ -362,14 +363,14 @@ async fn refuses_past_limit(fixture: &Fixture) -> anyhow::Result<()> {
     Ok(())
 }
 
-async fn disconnect(fixture: &Fixture, agent: &Caller) -> anyhow::Result<()> {
+pub(super) async fn disconnect(fixture: &Fixture, agent: &Caller, now: i64) -> anyhow::Result<()> {
     let departure = AgentDepartureInput {
         agent_id: agent.agent()?.into(),
         space_id: None,
         cause: "agent_disconnected".into(),
         reason: StoredReason::Words("Disconnected".into()),
         actor_id: None,
-        now: lorebay_types::now_millis()?,
+        now,
         membership: AgentMembershipEffect::Remove,
     };
     fixture
@@ -379,7 +380,9 @@ async fn disconnect(fixture: &Fixture, agent: &Caller) -> anyhow::Result<()> {
             write
                 .begin_operation(&fixture.person, operation, lorebay_core::CallTarget::None)
                 .await??;
-            end_agent_work(write, TENANT_ID, &departure).await?;
+            let effects = end_agent_work(write, TENANT_ID, &departure).await?;
+            write.record(operation, TENANT_ID, Vec::new());
+            write.record_departure(&effects)?;
             Ok::<_, anyhow::Error>(())
         })
         .await
@@ -409,7 +412,8 @@ async fn assert_child_holder_notified(fixture: &Fixture) {
         .unwrap();
     list_arrivals(state, &worker, None).await.unwrap();
 
-    disconnect(fixture, &fixture.agent).await.unwrap();
+    let now = lorebay_types::now_millis().unwrap();
+    disconnect(fixture, &fixture.agent, now).await.unwrap();
 
     let arrived = list_arrivals(state, &worker, None).await.unwrap();
     let notices: Vec<_> = arrived
@@ -446,6 +450,7 @@ async fn refuses_asks(fixture: &Fixture) -> anyhow::Result<()> {
     .await
     .unwrap_err();
     assert_eq!(error.code(), "access.role_not_allowed");
+    refuses_erasure_ask(fixture, &contributor).await?;
     for role in [SpaceRole::Contributor, SpaceRole::Viewer] {
         change_space_member_role(&fixture.state, &fixture.person, SPACE, "bob", role).await?;
         let error = ask(fixture, &contributor, "archive_space", json!({})).await;
@@ -476,6 +481,149 @@ async fn refuses_asks(fixture: &Fixture) -> anyhow::Result<()> {
         assert_eq!(error.code(), "caller.person_only", "{operation}");
     }
     assert!(open_requests(fixture).await?.is_empty());
+    Ok(())
+}
+
+async fn refuses_erasure_ask(fixture: &Fixture, contributor: &Caller) -> anyhow::Result<()> {
+    let entry = create_entry(
+        &fixture.state,
+        &fixture.person,
+        "Guide",
+        "Summary",
+        "Private text",
+    )
+    .await?;
+    change_space_member_role(
+        &fixture.state,
+        &fixture.person,
+        SPACE,
+        "bob",
+        SpaceRole::Admin,
+    )
+    .await?;
+    let error = ask(
+        fixture,
+        contributor,
+        "erase_knowledge",
+        json!({"entry":entry.id,"name":"Guide"}),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(error.code(), "access.role_not_allowed");
+    Ok(())
+}
+
+#[tokio::test]
+async fn approve_request_withdraws_change_already_made() {
+    with_postgres(async |fixture| withdraws_made(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| withdraws_made(fixture).await.unwrap()).await;
+}
+
+async fn withdraws_made(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let id = ask_change(fixture, &fixture.agent, json!({"name": "Crew"})).await?;
+    let person = browser(&fixture.person);
+    let changes = SpaceChanges::new(Some("Crew".into()), None, None, None, None)?;
+    fixture
+        .state
+        .run_write(async |w| change_space(w, &person, SPACE, changes).await)
+        .await?;
+
+    let outcome = approve(&fixture.state, &person, &id).await?;
+    let ApproveRequestOutcome::Withdrawn(decided) = outcome else {
+        panic!("{outcome:?}");
+    };
+    let reason = decided.request.details.reason.as_deref();
+    let made_none = "No change was made. Crew already has these settings.";
+    assert_eq!(reason, Some(made_none));
+    let catalogs = &fixture.state.settings().catalogs;
+    let values = decided.request.details.reason_values.unwrap();
+    let locale = catalogs.negotiate(["qaa"].into_iter(), 1).unwrap();
+    let words = catalogs.stored("work_end.no_change", values.as_object().unwrap());
+    assert!(words.render(&locale).unwrap().contains("[qaa] Crew"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn read_request_shows_settings_as_they_are_and_would_be() {
+    with_postgres(async |fixture| shows_settings(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| shows_settings(fixture).await.unwrap()).await;
+}
+
+async fn shows_settings(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let private = (Some(SpaceVisibility::Private), None, None);
+    let changes = SpaceChanges::with_access(None, None, None, (None, None), private)?;
+    let person = browser(&fixture.person);
+    fixture
+        .state
+        .run_write(async |w| change_space(w, &person, SPACE, changes).await)
+        .await?;
+    let opened = json!({"visibility": "open", "joining_role": "admin"});
+    let id = ask_change(fixture, &fixture.agent, opened).await?;
+    let words = serde_json::to_value(request(fixture, &id).await?.details.words)?;
+    assert_eq!(
+        words["values"],
+        json!([
+            {"name": "Who can find the space", "value": "Private → Open"},
+            {"name": "People who join", "value": "Contributor → Admin"},
+            {"name": "Who can join", "value": "Anyone in the organization can find this space \
+                and join it. Those who join get the Admin role."}
+        ])
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn read_request_promises_no_joining_role_when_change_sets_none() {
+    with_postgres(async |fixture| promises_no_role(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| promises_no_role(fixture).await.unwrap()).await;
+}
+
+async fn promises_no_role(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let private = (Some(SpaceVisibility::Private), None, None);
+    let changes = SpaceChanges::with_access(None, None, None, (None, None), private)?;
+    let person = browser(&fixture.person);
+    fixture
+        .state
+        .run_write(async |w| change_space(w, &person, SPACE, changes).await)
+        .await?;
+    let id = ask_change(fixture, &fixture.agent, json!({"visibility": "open"})).await?;
+    let words = serde_json::to_value(request(fixture, &id).await?.details.words)?;
+    let line = words["values"][1]["value"].as_str().unwrap_or_default();
+    assert!(
+        line.ends_with("the role the space gives when they join, now Contributor."),
+        "{line}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn read_request_shows_every_asked_setting_when_it_already_holds() {
+    with_postgres(async |fixture| shows_every_setting(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| shows_every_setting(fixture).await.unwrap()).await;
+}
+
+async fn shows_every_setting(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let about = Some(Some("None".into()));
+    let changes = SpaceChanges::new(None, about, None, None, None)?;
+    let person = browser(&fixture.person);
+    fixture
+        .state
+        .run_write(async |w| change_space(w, &person, SPACE, changes).await)
+        .await?;
+    let asked = json!({"about": null, "visibility": "open"});
+    let id = ask_change(fixture, &fixture.agent, asked).await?;
+    let words = serde_json::to_value(request(fixture, &id).await?.details.words)?;
+    assert_eq!(
+        words["values"],
+        json!([
+            {"name": "About", "value": "“None” → None"},
+            {"name": "Who can find the space", "value": "Open → Open"}
+        ])
+    );
     Ok(())
 }
 

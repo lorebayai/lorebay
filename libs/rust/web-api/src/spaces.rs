@@ -610,7 +610,7 @@ pub(crate) async fn join_prompt<S: WebApiState>(
 pub(crate) struct AccountJoinPromptResponse {
     namespace: NamespaceIdentity,
     mcp_address: String,
-    /// The prompt for a connected tool to make the first space; null for someone who may not.
+    /// The prompt for a connected tool to make a space; null for someone who may not.
     prompt: Option<String>,
     /// The same as a message for Claude Code, Codex or Antigravity; null for every other tool.
     connect_message: Option<String>,

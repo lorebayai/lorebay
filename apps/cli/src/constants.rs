@@ -53,6 +53,7 @@ pub(crate) const FEED_SURFACE: &str = "feed";
 pub(crate) const FILE_GROUP: &str = "file";
 pub(crate) const GOAL_GROUP: &str = "goal";
 pub(crate) const GOAL_STATE_INVALID: &str = "goal.state_invalid";
+pub(crate) const KNOWLEDGE_CONFIRM_MISMATCH: &str = "knowledge.confirm_mismatch";
 pub(crate) const KNOWLEDGE_GROUP: &str = "knowledge";
 pub(crate) const KNOWLEDGE_PATH_TAKEN: &str = "knowledge.path_taken";
 pub(crate) const REQUEST_GROUP: &str = "request";
@@ -93,6 +94,8 @@ pub(crate) const PIN_GROUP: &str = "pin";
 pub(crate) const PIN_TARGETS: &str =
     "Pins hold goals, Knowledge entries, live views, files and links.";
 pub(crate) const PINS_SURFACE: &str = "pins";
+pub(crate) const ACCOUNT_GROUP: &str = "account";
+pub(crate) const ACCOUNT_DELETION_SURFACE: &str = "account_deletion";
 pub(crate) const PROFILE_GROUP: &str = "profile";
 pub(crate) const PROFILE_SURFACE: &str = "profile";
 pub(crate) const EXPORT_COMMAND: &str = "export";
@@ -105,12 +108,13 @@ pub(crate) const SETUP_LINK_VERB: &str = "setup-link";
 pub(crate) const SERVER_SETTINGS_SURFACE: &str = "server_settings";
 pub(crate) const SETUP_LINK_PERSON_ONLY: &str = "setup_link.person_only";
 // Help hides a command path, such as `pin` or `pin list`, when none of its surfaces is listed.
-pub(crate) const GATED_COMMANDS: [(&[&str], &[&str]); 9] = [
+pub(crate) const GATED_COMMANDS: [(&[&str], &[&str]); 10] = [
     (&[WEB_API_SURFACE], &WEB_API_GROUPS),
     (&[AUDIT_LOG_SURFACE], &[AUDIT_GROUP]),
     (&[FEED_SURFACE], &[FEED_GROUP]),
     (&[PINS_SURFACE], &[PIN_GROUP]),
     (&[PROFILE_SURFACE], &[PROFILE_GROUP]),
+    (&[ACCOUNT_DELETION_SURFACE], &[ACCOUNT_GROUP]),
     (&[SERVER_SETTINGS_SURFACE], &[SERVER_GROUP]),
     (
         &[SEARCH_BY_KEY_SURFACE, SEARCH_BY_NAME_SURFACE],
@@ -133,7 +137,8 @@ pub(crate) const REQUEST_ALREADY_STALE: &str = "request.already_stale";
 pub(crate) const REQUEST_ALREADY_WITHDRAWN: &str = "request.already_withdrawn";
 pub(crate) const REQUEST_ID: &str = "request_id";
 
-const WEB_API_GROUPS: [&str; 20] = [
+const WEB_API_GROUPS: [&str; 21] = [
+    ACCOUNT_GROUP,
     AGENT_GROUP,
     AUDIT_GROUP,
     CONTEXT_GROUP,

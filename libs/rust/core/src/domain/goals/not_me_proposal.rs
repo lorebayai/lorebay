@@ -22,12 +22,12 @@ use crate::{Caller, DecidedRequest, NotMeRequestInput, PersonRequestError, Write
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-struct LockedProposal {
-    achievement: Option<space_person_request::Model>,
-    goal: space_goal::Model,
-    request: space_person_request::Model,
-    relay: space_request_relay::Model,
-    tasks: Vec<space_task::Model>,
+pub(super) struct LockedProposal {
+    pub(super) achievement: Option<space_person_request::Model>,
+    pub(super) goal: space_goal::Model,
+    pub(super) request: space_person_request::Model,
+    pub(super) relay: space_request_relay::Model,
+    pub(super) tasks: Vec<space_task::Model>,
 }
 
 /// Returns a relayed goal decision to its owner after the owner confirms the effects.
@@ -101,7 +101,7 @@ pub(in crate::domain) async fn not_me_goal_proposal(
     apply(write, caller, locked, (stands, removed)).await
 }
 
-async fn lock_goal_for_not_me(
+pub(super) async fn lock_goal_for_not_me(
     write: &Write<'_>,
     caller: &Caller,
     (observed, recorded): (&space_person_request::Model, &space_request_relay::Model),
@@ -126,6 +126,9 @@ async fn lock_goal_for_not_me(
     } else {
         Vec::new()
     };
+    super::change_proposal::lock_requests(write, goal.id, Some(observed.id))
+        .await
+        .map_err(anyhow::Error::from)?;
     let repo = PersonRequestRepository::builder()
         .connection(write.transaction())
         .build();
@@ -147,7 +150,7 @@ async fn lock_goal_for_not_me(
         .ok_or(PersonRequestError::NotFound)?;
     let request = requests.remove(index);
     if request.space_id != Some(space_id)
-        || request.kind != "goal_proposal"
+        || !matches!(request.kind.as_str(), "goal_proposal" | "goal_change")
         || request.goal_id != Some(goal_id)
     {
         return Err(PersonRequestError::NotFound);

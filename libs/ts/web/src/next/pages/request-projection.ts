@@ -330,7 +330,7 @@ function buildResolvedState(
   const res = req.resolution;
   if (!res) return {};
 
-  const batch = knowledgeBatchOutcome(t, req, res.decision);
+  const batch = knowledgeBatchOutcome(t, req, res);
   const former = new Set(
     req.proposals.flatMap((proposal) =>
       proposal.decided_by_former ? [proposal.id] : [],
@@ -421,6 +421,7 @@ function buildResolvedState(
         ),
         target?.state === "voided" &&
           !res.outcome_names_take_back &&
+          !batch &&
           t("web.requests.notMe.takenBackBy", {
             name: `\u2068${target.voided_by.name}\u2069`,
           }),
@@ -575,9 +576,8 @@ export function projectFocusedRequest(
   const kind = knowledgeProposal ? "Review" : requestKind(req.kind);
   const words = req.words;
 
-  const questionText = knowledgeProposal
-    ? knowledgeProposalName(t, req, ctx.reader)
-    : words && "question" in words
+  const asked =
+    words && "question" in words
       ? words.question
       : words && "action" in words
         ? words.action
@@ -587,7 +587,11 @@ export function projectFocusedRequest(
             ? words.needs
             : words && "headline" in words
               ? words.headline
-              : (req.target?.title ?? t("web.requests.name.request"));
+              : undefined;
+  const composed = knowledgeProposal || asked === undefined;
+  const questionText = knowledgeProposal
+    ? knowledgeProposalName(t, req, ctx.reader)
+    : (asked ?? req.target?.title ?? t("web.requests.name.request"));
 
   const options =
     words && "options" in words
@@ -757,8 +761,18 @@ export function projectFocusedRequest(
     minutes,
     blocking: req.blocking,
     taskFinished: req.task?.state === "done" || undefined,
+    takenBackDecisions: req.taken_back_decisions?.map((decision) => ({
+      id: decision.id,
+      words: t("web.requestProjection.notice.earlierDecision", {
+        outcome: isolate(decision.outcome),
+        takenBack: t("web.requests.notMe.takenBackBy", {
+          name: isolate(decision.voided_by.name),
+        }),
+      }),
+    })),
     target,
     question: questionText,
+    composed: composed || undefined,
     options,
     optionOnly,
     why,

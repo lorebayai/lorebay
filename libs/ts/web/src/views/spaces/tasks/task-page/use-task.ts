@@ -222,7 +222,7 @@ export interface TaskPageViewProps extends SceneNavigation {
   /** The selected result version, for a sheet that covers it. */
   resultParts?: {
     headline?: string | null;
-    deliverables: readonly unknown[];
+    deliverables: readonly { role?: string }[];
     decisions: readonly unknown[];
   };
   liveResult?: LiveTaskResultBinding;
@@ -357,6 +357,8 @@ export interface TaskPageViewProps extends SceneNavigation {
   undoable?: boolean;
   /** Open Question IDs that can still be answered from this task page. */
   openRequestIds?: readonly string[];
+  /** Leaves closed drafts to a host that keeps them while switching requests. */
+  keepClosedDrafts?: boolean;
   requestPager?: RequestPager;
   voidedVerdict?: VoidedVerdict;
   onTakeBackVerdict?: () => void;
@@ -990,7 +992,9 @@ export function useTask(
         ? [{ id, ...draft }]
         : [],
   );
-  useForgetOnLeave(readOnlyRequestDrafts.map(({ id }) => id));
+  useForgetOnLeave(
+    props.keepClosedDrafts ? [] : readOnlyRequestDrafts.map(({ id }) => id),
+  );
   function discardRequestDraft(requestId: string) {
     setRequestDrafts((current) =>
       requestId in current

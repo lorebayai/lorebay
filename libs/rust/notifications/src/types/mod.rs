@@ -19,8 +19,8 @@ use uuid::Uuid;
 use crate::email::action_url;
 use crate::{CommentNoticeFacts, DecisionFacts, GoalNoticeFacts, RequestFacts, messages};
 
-pub(crate) use decisions::decision_target;
 pub use decisions::{DECISIONS_ANSWERED_TYPE_KEY, DECISIONS_RECORDED_TYPE_KEY};
+pub(crate) use decisions::{decision_target, tool_beside};
 pub use exports::*;
 pub use kind::*;
 pub(crate) use knowledge::{PROPOSAL_ID, PROPOSAL_KEY, is_erased, readable_fields};
@@ -646,6 +646,7 @@ mod account;
 mod agents;
 mod comments;
 mod decisions;
+pub(crate) use decisions::{approval_voider, named_take_back};
 mod exports;
 mod goals;
 pub(crate) use comments::COMMENT_MENTIONED;

@@ -406,7 +406,7 @@ async fn assert_knowledge_methods(server: &Server, alice: &Value) {
             "/history",
             Method::PATCH,
             json!({"version": 1, "summary": "Ignored"}),
-            "GET, HEAD",
+            "GET, HEAD, DELETE",
         ),
         ("/restore", Method::GET, Value::Null, "POST"),
         ("/move?version=1", Method::DELETE, Value::Null, "POST"),

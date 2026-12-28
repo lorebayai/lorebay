@@ -592,9 +592,9 @@ async fn person_history_keeps_identity_when_active_username_is_reused() {
 )]
 async fn person_history(fixture: &Fixture) -> anyhow::Result<()> {
     use lorebay_core::{
-        AskQuestion, NewKnowledgeEntry, PersonRequestContent, PersonRequestSource,
-        PersonRequestStatus, TaskState, ask_question, read_person_request_by_id, read_task_by_id,
-        submit_person_request,
+        AskQuestion, FactsReader, NewKnowledgeEntry, PersonRequestContent, PersonRequestSource,
+        PersonRequestStatus, TaskState, ask_question, moment_facts, read_person_request_by_id,
+        read_task_by_id, submit_person_request,
     };
     let records = Records::default();
     let state = fixture.recording_state(&records);
@@ -693,7 +693,7 @@ async fn person_history(fixture: &Fixture) -> anyhow::Result<()> {
     assert_eq!(withdrawn.details.status, PersonRequestStatus::Withdrawn);
     assert_eq!(
         withdrawn.details.reason.as_deref(),
-        Some("disconnected by Lorebay")
+        Some("Original Alice was removed from Team")
     );
 
     let events = super::helpers::wait_for_events(&fixture.database, 1, |event| {
@@ -708,6 +708,25 @@ async fn person_history(fixture: &Fixture) -> anyhow::Result<()> {
     assert_eq!(
         removal.metadata["canceled_tasks"],
         serde_json::json!([first.key])
+    );
+    assert_eq!(
+        removal.metadata["canceled_task_spaces"],
+        serde_json::json!([{ "space_id": first.space_id.to_string(), "key": first.key }])
+    );
+    let facts = moment_facts(
+        &fixture.database,
+        &FactsReader::Audit {
+            tenant_id: TENANT_ID.parse()?,
+        },
+        &[removal.id],
+    )
+    .await?;
+    assert_eq!(
+        facts
+            .get(&removal.id)
+            .and_then(|names| names.get(&first.space_id))
+            .map(String::as_str),
+        Some("Team")
     );
 
     assert_removed_space_refused(&state, &fixture.person, &records).await?;
@@ -2655,7 +2674,7 @@ async fn check_person_join_state(
         ));
         assert_eq!(
             error.to_string(),
-            format!("{name} is archived. You can't do that here.")
+            format!("{name} is archived. Ask an Owner to restore it in the space's Settings.")
         );
     }
     Ok(())

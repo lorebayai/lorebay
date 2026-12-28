@@ -217,6 +217,15 @@ pub(super) fn validate_terms(
             message!(messages, "core-validation-failed-goal-change-required"),
         ));
     }
+    validate_term_fields(changes, today, limits, stored)
+}
+
+pub(super) fn validate_term_fields(
+    changes: &mut GoalChanges,
+    today: NaiveDate,
+    limits: &TextSettings,
+    stored: &space_goal_terms::Model,
+) -> Result<(), GoalError> {
     if let Some(title) = &mut changes.title {
         clean_changed(title, "title", limits.title, Some(&stored.title))?;
     }
@@ -309,20 +318,25 @@ fn validate_target(
             expected: target.unit.clone(),
         });
     }
-    check.wording.get_or_insert_with(|| {
-        format!(
-            "{} {} {} {}",
-            target.name,
-            if target.direction == super::GoalDirection::AtMost {
-                "at most"
-            } else {
-                "at least"
-            },
-            target.target,
-            target.unit
-        )
-    });
+    check.wording.get_or_insert_with(|| target_sentence(target));
     Ok(())
+}
+
+/// Whether the check's words are the sentence Lorebay writes for its target.
+pub(super) fn is_target_sentence(check: &NewGoalCheck) -> bool {
+    check.wording.is_some() && check.wording == check.target.as_ref().map(target_sentence)
+}
+
+fn target_sentence(target: &super::NewGoalTarget) -> String {
+    let direction = if target.direction == super::GoalDirection::AtMost {
+        "at most"
+    } else {
+        "at least"
+    };
+    format!(
+        "{} {direction} {} {}",
+        target.name, target.target, target.unit
+    )
 }
 
 fn validate_due(value: &str, today: NaiveDate) -> Result<(), GoalError> {

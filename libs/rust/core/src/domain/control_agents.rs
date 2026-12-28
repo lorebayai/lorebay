@@ -8,6 +8,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::agent_departure::{apply_agent_removal, removal_input};
+use super::change_reading::{ChangeReading, change_holds};
 use super::control_members::find_person;
 use super::control_operations::{current_space, lock_request_and_space, parse, row_space};
 use super::request_routing::lock_control_caller;
@@ -221,6 +222,28 @@ impl ControlOperation for RemoveAgent {
         .boxed()
     }
 
+    fn reading<'a>(
+        &'a self,
+        write: &'a Write<'_>,
+        approver: &'a Caller,
+        row: &'a ControlRequest,
+    ) -> BoxFuture<'a, Result<Option<ChangeReading>, PersonRequestError>> {
+        async move {
+            let transaction = write.transaction();
+            let Some(target) = self.target(transaction, Some(approver), row).await? else {
+                return Ok(None);
+            };
+            let space = current_space(transaction, row_space(row)?).await?.0.name;
+            Ok(Some(
+                ChangeReading::builder()
+                    .action(format!("Remove {} from {space}", target.title))
+                    .lines(Vec::new())
+                    .build(),
+            ))
+        }
+        .boxed()
+    }
+
     fn target<'a>(
         &'a self,
         tx: &'a DatabaseTransaction,
@@ -282,7 +305,7 @@ impl ControlOperation for RemoveAgent {
                 Some(member) if matches!(member.state.as_str(), "active" | "pending") => {
                     Verdict::Ready(None)
                 }
-                Some(_) => Verdict::AlreadyHolds("The agent is already out of this space.".into()),
+                Some(_) => Verdict::AlreadyHolds(change_holds("out", "", "", "")),
                 None => Verdict::Gone {
                     cause: "not_found.generic",
                     words: StoredReason::coded(

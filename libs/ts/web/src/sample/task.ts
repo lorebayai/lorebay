@@ -403,15 +403,10 @@ Object.assign(variants, {
     why: "Ended without a result: nothing recorded for 24 h",
   },
   "no-reviewer": {
-    ...scenes.review,
+    ...scenes.delivered,
     tone: "ok",
-    status: "delivered",
-    word: "Done",
-    why: "No reviewer yet",
-    role: "viewer",
-    ask: undefined,
-    noReviewerReason:
-      "No reviewer besides Miles · ask an owner or admin of Crew launch.",
+    role: "owner",
+    noReviewerReason: "No one else can review here yet",
   },
   "already-answered": {
     ...scenes.waiting,
@@ -1226,7 +1221,10 @@ function baseTaskSample(
       scene.kind === "result" && scene.viewer === "Elena Ortiz"
         ? nextAsk
         : undefined,
-    reviewers: ["Priya Nair", "Miles Carter", "Alex Novak"],
+    reviewers:
+      state === "no-reviewer"
+        ? []
+        : ["Priya Nair", "Miles Carter", "Alex Novak"],
     tested: delivered
       ? summaryTested
       : noFiles

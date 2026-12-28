@@ -23,7 +23,7 @@ use super::control_operations::{
 use super::key::{KeyKind, format_key};
 use super::people::people_names;
 use super::person_request_list::effective_requests;
-use super::person_requests::{add_control_details, is_asking_agent, person_request_result};
+use super::person_requests::{add_control_target, is_asking_agent, person_request_result};
 use super::request_decide::{
     end_offers, is_task_holding_caller, live_database_now, named_request, request_event,
 };
@@ -1762,7 +1762,7 @@ async fn persist_ask(
         super::key::ItemRef::Id(&row.id.to_string()),
     )
     .await?;
-    add_control_details(
+    add_control_target(
         (write.transaction(), write.state()),
         caller,
         &row,

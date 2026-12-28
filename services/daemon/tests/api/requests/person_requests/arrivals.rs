@@ -5,14 +5,15 @@ use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::helpers::{body, creation, requests_path, submit};
-
+use super::helpers::{approve, body, creation, requests_path, submit, submit_path};
+use crate::exports::browser_request;
 use crate::helpers::{
     DEVICE_A, REDIRECT_URI, Server, assert_problem, authorize_for, authorize_for_client_with, call,
-    call_error, confirm_agent_join, create_password_session_ok, create_space,
-    create_space_with_slug, join_agent_in_space, list_page, login, named_agent_id, namespace_path,
-    namespace_space_path, request, two_people,
+    call_error, confirm_agent_join, create_password_session_for, create_password_session_ok,
+    create_space, create_space_with_slug, join_agent_in_space, list_page, login, named_agent_id,
+    namespace_path, namespace_space_path, request, two_people, two_people_with_personal_spaces,
 };
+use crate::idempotency::send;
 use crate::requests::person_requests::actions::person_id;
 use crate::tasks::helpers::{create as create_task, space_member, tasks_path};
 
@@ -211,6 +212,343 @@ async fn list_arrivals_gives_each_session_only_its_held_tasks() {
         );
     }
     server.stop().await;
+}
+
+#[tokio::test]
+async fn get_request_reads_key_from_arrival() {
+    let (server, owner, agent) = fixture().await;
+    list_arrivals_mcp(&server, &agent, "sess-a", None).await;
+    let mut proposal = creation("Arrived guide");
+    proposal["rationale"] = json!("Improve the guide");
+    let proposed = submit(&server, &agent, proposal).await;
+    approve(&server, &owner, proposed["key"].as_str().unwrap()).await;
+    let arrived = list_arrivals_mcp(&server, &agent, "sess-a", None).await;
+    let read = call(
+        &server,
+        &agent,
+        "get_request",
+        json!({"request_id":arrived["items"][0]["key"]}),
+    )
+    .await;
+    assert_eq!(read["id"], proposed["id"]);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn get_request_key_delivers_context_when_switching_spaces() {
+    let (server, owner, agent) = fixture().await;
+    let reference = create_space_with_slug(&server, &owner, "Reference", "reference").await;
+    join_agent_in_space(
+        &server,
+        &owner,
+        &agent,
+        reference["id"].as_str().unwrap(),
+        "Arrival agent",
+    )
+    .await;
+    let to = person_id(&server, &agent, "alice").await;
+    let asked = call(&server, &agent, "ask_question", json!({"space_id":reference["id"], "to":to, "question":"Which guide should I update?", "wait":false, "session_id":"asking"})).await;
+    call(
+        &server,
+        &agent,
+        "get_session_start",
+        json!({"space_id":server.space_id(), "session_id":"reading"}),
+    )
+    .await;
+    let read = call(
+        &server,
+        &agent,
+        "get_request",
+        json!({"request_id":asked["key"], "session_id":"reading"}),
+    )
+    .await;
+    assert_eq!(read["space_context"]["space_id"], reference["id"]);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn approval_arrival_names_decided_change_in_open_request() {
+    let (server, owner, agent) = fixture().await;
+    list_arrivals_mcp(&server, &agent, "sess-a", None).await;
+    let proposals = ["First guide", "Second guide"]
+        .into_iter()
+        .map(|path| {
+            let mut proposal = creation(path);
+            proposal["rationale"] = json!("Improve the guides");
+            proposal
+        })
+        .collect::<Vec<_>>();
+    let response = request(
+        &server,
+        &agent,
+        Method::POST,
+        &submit_path(),
+        json!({"proposals":proposals}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let submitted: Value = response.json().await.unwrap();
+    let key = submitted["requests"][0]["key"].as_str().unwrap();
+    let decided = approve(&server, &owner, key).await;
+    assert_eq!(decided["status"], "pending");
+    let arrived = list_arrivals_mcp(&server, &agent, "sess-a", None).await;
+    let words = arrived["items"][0]["words"].as_str().unwrap();
+    assert!(words.contains("First guide"), "{words}");
+    assert!(!words.contains("Second guide"), "{words}");
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn archive_approval_reaches_asking_agent_once() {
+    let (server, _, agent) = fixture().await;
+    let asked = approve_archive_ask(&server, &agent, server.space_id()).await;
+    let start = call(
+        &server,
+        &agent,
+        "get_session_start",
+        json!({"session_id":"fresh"}),
+    )
+    .await;
+    let items = start["arrived"]["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0]["request_id"], asked["id"]);
+    assert!(items[0]["words"].as_str().unwrap().contains("approved"));
+    assert!(items[0]["address"].is_null() && items[0]["short_link"].is_null());
+    let next = list_arrivals_mcp(&server, &agent, "another", None).await;
+    assert_eq!(next["items"], json!([]));
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn get_request_reads_own_approved_archive() {
+    let (server, owner, agent) = fixture().await;
+    let other = authorize_for(&server, &owner, "Other helper").await;
+    let asked = approve_archive_ask(&server, &agent, server.space_id()).await;
+    for reference in [&asked["key"], &asked["id"]] {
+        let args = json!({"request_id":reference});
+        let read = call(&server, &agent, "get_request", args.clone()).await;
+        assert_eq!(read["id"], asked["id"]);
+        let refusal = call_error(&server, &other, "get_request", args).await;
+        assert!(refusal["id"].is_null());
+    }
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn get_request_reads_approved_archive_after_restore() {
+    let (server, owner, agent) = fixture().await;
+    let asked = approve_archive_ask(&server, &agent, server.space_id()).await;
+    restore_team(&server, &owner).await;
+    body(
+        request(
+            &server,
+            &owner,
+            Method::PATCH,
+            &namespace_space_path(server.space_id()),
+            json!({"name":"Restored plans", "slug":"restored-plans", "visibility":"private"}),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    let result = call(
+        &server,
+        &agent,
+        "get_request",
+        json!({"request_id":asked["id"], "session_id":"fresh"}),
+    )
+    .await;
+    assert_eq!(result["target"]["id"], server.space_id());
+    assert!(result["space"].is_null() && result["target"].get("title").is_none());
+    assert!(result["short_link"].is_null());
+    assert!(!result.to_string().contains("Restored plans"));
+    assert!(result.get("space_context").is_none() && result.get("session_start").is_none());
+
+    pending_second_join(&server, &owner, (&agent, "Arrival agent")).await;
+    let args = json!({"link":asked["short_link"].as_str().unwrap()});
+    let refusal = call_error(&server, &agent, "get_link", args).await;
+    assert_eq!(refusal["code"], "not_found.generic");
+    let second = call(&server, &agent, "get_space", json!({})).await;
+    assert!(second["session_start"]["space_id"].is_string(), "{second}");
+
+    join_agent_in_space(&server, &owner, &agent, server.space_id(), "Arrival agent").await;
+    let read = call(
+        &server,
+        &agent,
+        "get_request",
+        json!({"request_id":asked["id"], "session_id":"readmitted"}),
+    )
+    .await;
+    assert_eq!(read["space"]["slug"], "restored-plans");
+    assert_eq!(read["target"]["title"], "Restored plans");
+    let delivered = read["space_context"]["space_id"]
+        .as_str()
+        .or_else(|| read["session_start"]["space_id"].as_str());
+    assert_eq!(delivered, Some(server.space_id()));
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn get_request_reads_archive_during_rejoin() {
+    let (server, owner, agent) = fixture().await;
+    let asked = approve_archive_ask(&server, &agent, server.space_id()).await;
+    restore_team(&server, &owner).await;
+    let joined = ask_to_join(
+        &server,
+        &owner,
+        (&agent, "Arrival agent"),
+        server.space_id(),
+    )
+    .await;
+    assert_eq!(joined["join"], "pending");
+    assert_eq!(joined["agent"]["id"], asked["requester_agent_id"]);
+    let args = json!({"request_id":asked["id"], "session_id":"reading"});
+    let pending = call(&server, &agent, "get_request", args.clone()).await;
+    let picked_up = &pending["receipts"]["picked_up_at"];
+    assert!(picked_up.is_string(), "{pending}");
+    assert_eq!(pending["resolution"]["decision"], "approve_request");
+    assert!(pending.get("space_context").is_none());
+
+    let agent_id = joined["agent"]["id"].as_str().unwrap();
+    let action = namespace_path(&format!("/agents/{agent_id}/decline"));
+    let space = json!({"space":server.space_id()});
+    post_json(&server, &owner, &action, space, StatusCode::OK).await;
+    let declined = call(&server, &agent, "get_request", args).await;
+    assert_eq!(declined["resolution"]["decision"], "approve_request");
+    assert_eq!(declined["receipts"]["picked_up_at"], *picked_up);
+    assert!(declined.get("space_context").is_none());
+    server.stop().await;
+}
+
+async fn restore_team(server: &Server, owner: &Value) {
+    let path = format!("{}/restore", namespace_space_path(server.space_id()));
+    post_json(server, owner, &path, json!({}), StatusCode::OK).await;
+}
+
+async fn ask_to_join(
+    server: &Server,
+    owner: &Value,
+    (agent, name): (&Value, &str),
+    space: &str,
+) -> Value {
+    let path = namespace_space_path(space);
+    body(
+        request(
+            server,
+            owner,
+            Method::PATCH,
+            &path,
+            json!({"agent_ok":true}),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    let prompt = server
+        .internal(
+            Method::GET,
+            &format!("{path}/join-prompt?tool=other"),
+            "127.0.0.1",
+        )
+        .bearer_auth(owner["access_token"].as_str().unwrap())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(prompt.status(), StatusCode::OK);
+    let prompt: Value = prompt.json().await.unwrap();
+    call(
+        server,
+        agent,
+        "join_space",
+        json!({"name":name,"code":prompt["join_code"],"session_id":"joining"}),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn seen_archive_answer_acknowledges_earlier_archive_answer() {
+    let (server, owner, agent) = fixture().await;
+    let second = create_space_with_slug(&server, &owner, "Reference", "reference").await;
+    let second = second["id"].as_str().unwrap();
+    join_agent_in_space(&server, &owner, &agent, second, "Arrival agent").await;
+    let first_ask = ask_to_archive(&server, &agent, server.space_id()).await;
+    let second_ask = ask_to_archive(&server, &agent, second).await;
+    approve_archive(&server, server.space_id(), &first_ask).await;
+    approve_archive(&server, second, &second_ask).await;
+    let arrived = list_arrivals_mcp(&server, &agent, "fresh", None).await;
+    let items = arrived["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2, "{arrived}");
+    let seen = items[1]["id"].as_str().unwrap();
+    assert_eq!(
+        list_arrivals_mcp(&server, &agent, "fresh", Some(seen)).await["items"],
+        json!([])
+    );
+    assert_eq!(
+        list_arrivals_mcp(&server, &agent, "another", None).await["items"],
+        json!([])
+    );
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn delete_space_ask_tells_agent_to_keep_space_archived() {
+    let (server, _, agent) = fixture().await;
+    approve_archive_ask(&server, &agent, server.space_id()).await;
+    let args = json!({"space_id":server.space_id(), "operation":"delete_space"});
+    let refused = call_error(&server, &agent, "ask_approval", args).await;
+    assert_eq!(refused["code"], "space.archived");
+    let detail = refused["detail"].as_str().unwrap();
+    for guidance in ["Owner", "delete", "Settings", "archived"] {
+        assert!(detail.contains(guidance), "{detail}");
+    }
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn archived_approval_is_not_found_in_another_namespace() {
+    let server = two_people_with_personal_spaces().await;
+    let owner = server.tokens().await;
+    create_space(&server, &owner, "Team").await;
+    let agent = authorize_for(&server, &owner, "Arrival agent").await;
+    let asked = approve_archive_ask(&server, &agent, server.space_id()).await;
+    let bob = create_password_session_for(&server, "bob", DEVICE_A).await;
+    let path = format!(
+        "/v1/namespaces/bob/requests/{}",
+        asked["id"].as_str().unwrap()
+    );
+    let refused = browser_request(&server, &bob, Method::GET, &path)
+        .send()
+        .await
+        .unwrap();
+    assert_problem(refused, StatusCode::NOT_FOUND, "not_found.generic").await;
+    server.stop().await;
+}
+
+async fn approve_archive_ask(server: &Server, agent: &Value, space: &str) -> Value {
+    let request = ask_to_archive(server, agent, space).await;
+    approve_archive(server, space, &request).await;
+    request
+}
+
+async fn ask_to_archive(server: &Server, agent: &Value, space: &str) -> Value {
+    let args = json!({"space_id":space, "operation":"archive_space", "session_id":"asking"});
+    let asked = call(server, agent, "ask_approval", args).await;
+    asked["request"].clone()
+}
+
+async fn approve_archive(server: &Server, space: &str, request: &Value) {
+    let path = format!(
+        "{}/requests/{}/approve",
+        namespace_space_path(space),
+        request["id"].as_str().unwrap()
+    );
+    let owner = create_password_session_ok(server, DEVICE_A).await;
+    let key = Uuid::now_v7().to_string();
+    body(
+        send(server, &owner, (Method::POST, &path, &key), json!({})).await,
+        StatusCode::OK,
+    )
+    .await;
 }
 
 #[tokio::test]
@@ -615,45 +953,13 @@ pub(super) async fn pending_second_join(
     owner: &Value,
     (agent, name): (&Value, &str),
 ) {
-    create_space_with_slug(server, owner, "Second", "second").await;
-    let second = namespace_space_path("second");
-    body(
-        request(
-            server,
-            owner,
-            Method::PATCH,
-            &second,
-            json!({"agent_ok":true}),
-        )
-        .await,
-        StatusCode::OK,
-    )
-    .await;
-    let prompt = server
-        .internal(
-            Method::GET,
-            &format!("{second}/join-prompt?tool=other"),
-            "127.0.0.1",
-        )
-        .bearer_auth(owner["access_token"].as_str().unwrap())
-        .send()
-        .await
-        .unwrap()
-        .json::<Value>()
-        .await
-        .unwrap();
-    let joined = call(
-        server,
-        agent,
-        "join_space",
-        json!({"name":name,"code":prompt["join_code"],"session_id":"joining"}),
-    )
-    .await;
+    let second = create_space_with_slug(server, owner, "Second", "second").await;
+    let joined = ask_to_join(server, owner, (agent, name), "second").await;
     assert_eq!(joined["join"], "pending", "{joined}");
     approve_join(
         server,
         joined["agent"]["id"].as_str().unwrap(),
-        prompt["space"]["id"].as_str().unwrap(),
+        second["id"].as_str().unwrap(),
     )
     .await;
 }

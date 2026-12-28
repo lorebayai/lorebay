@@ -358,7 +358,7 @@ pub(crate) enum GoalCommand {
     /// Submit a revised plan for a goal you pursue.
     Plan(GoalPlan),
     /// Propose a goal when asked; quote your person and mark inferred fields with --inferred.
-    Propose(GoalPropose),
+    Propose(Box<GoalPropose>),
     /// Start working on a goal, as the agent in this shell.
     Pursue(GoalReference),
     /// Take the pursuing agent off a goal.
@@ -501,7 +501,10 @@ pub(crate) struct GoalCheck {
     pub note: Option<String>,
     #[arg(long, help = "File to attach as evidence; from a person only")]
     pub file: Option<PathBuf>,
-    #[arg(long, help = "Wording version of the check you read")]
+    #[arg(
+        long,
+        help = "Wording version that goal show prints for the check; a person must give it"
+    )]
     pub wording_version: Option<i64>,
 }
 
@@ -553,12 +556,71 @@ pub(crate) struct GoalFilters {
 
 #[derive(Clone, Debug, Args)]
 pub(crate) struct GoalPropose {
-    #[command(flatten)]
-    pub goal: GoalSet,
+    #[arg(help = "Existing goal key, ID or reference; omit to propose a new goal")]
+    pub reference: Option<String>,
+    #[arg(long, help = SPACE_HELP)]
+    pub space: Option<String>,
     #[arg(
         long,
-        help = "Mark a field inferred: outcome, constraints, budget, check:N, evidence:N, or gate:N"
+        help = "Current terms version; otherwise read and bind it for retries"
     )]
+    pub version: Option<i64>,
+    #[arg(long, help = "New title")]
+    pub title: Option<String>,
+    #[arg(long, help = "New outcome")]
+    pub outcome: Option<String>,
+    #[arg(long, help = "New constraints; empty text clears them")]
+    pub constraints: Option<String>,
+    #[arg(long, help = "Deadline in YYYY-MM-DD")]
+    pub due: Option<String>,
+    #[arg(long, help = "Update interval")]
+    pub cadence: Option<String>,
+    #[arg(
+        long,
+        conflicts_with = "no_budget",
+        help = "Amount and unit, such as 400 usd or $400"
+    )]
+    pub budget: Option<String>,
+    #[arg(long, help = "Clear the budget")]
+    pub no_budget: bool,
+    #[arg(long, help = "Add a pass/fail check; repeat for more checks")]
+    pub check: Vec<String>,
+    #[arg(
+        long,
+        help = "Measured check: name at most/at least number unit from baseline [unit]; edits the preceding --edit-check"
+    )]
+    pub target: Vec<String>,
+    #[arg(
+        long,
+        id = "edit-check",
+        help = "Check key or ID to edit with following flags"
+    )]
+    pub edit_check: Vec<String>,
+    #[arg(long, help = "New wording for the preceding --edit-check")]
+    pub wording: Vec<String>,
+    #[arg(
+        long,
+        help = "New kind for the preceding --edit-check: pass_fail, judgment or target"
+    )]
+    pub kind: Vec<String>,
+    #[arg(long, id = "decided-by", help = "Person deciding the preceding check")]
+    pub decided_by: Vec<String>,
+    #[arg(
+        long,
+        help = "Evidence needed by the preceding check; empty text clears it"
+    )]
+    pub evidence: Vec<String>,
+    #[arg(long, help = "Check key or ID to remove; repeat for more checks")]
+    pub remove: Vec<String>,
+    #[arg(long, help = "Ask-first condition to add")]
+    pub gate: Vec<String>,
+    #[arg(long, help = "Person deciding the preceding gate")]
+    pub person: Vec<String>,
+    #[arg(long, help = "Reason for proposing the change")]
+    pub rationale: Option<String>,
+    #[arg(long, help = "Propose dropping the goal, with this reason")]
+    pub drop: Option<String>,
+    #[arg(long, help = "Mark a supplied text field inferred")]
     pub inferred: Vec<String>,
 }
 
@@ -601,6 +663,11 @@ pub(crate) struct GoalSet {
 
 #[derive(Clone, Debug, Subcommand)]
 pub(crate) enum Command {
+    /// Delete your account through a fresh sign-in in the browser.
+    Account {
+        #[command(subcommand)]
+        command: AccountCommand,
+    },
     /// Manage your agents.
     Agent {
         #[command(subcommand)]
@@ -936,6 +1003,17 @@ pub(crate) enum KnowledgeCommand {
         version: i64,
         #[command(flatten)]
         changes: KnowledgeEdits,
+    },
+    /// Erase an entry and every version for good, as the space's Owner.
+    Erase {
+        #[arg(long, help = "Space containing the entry")]
+        space: Option<String>,
+        #[arg(help = "Entry path, key, ID, text reference, address or short link")]
+        entry: String,
+        #[arg(long, help = "Entry's exact name")]
+        name: Option<String>,
+        #[arg(long, help = "Erase without prompting")]
+        yes: bool,
     },
     /// List one page of an entry's versions, newest first.
     History {
@@ -1332,6 +1410,12 @@ pub(crate) enum PersonRequestCommand {
         proposal_id: String,
         #[command(flatten)]
         changes: KnowledgeChanges,
+        #[arg(
+            long,
+            value_name = "TEXT",
+            help = "One-line reason for the revised proposal (agents only; a new value without one drops the earlier reason)"
+        )]
+        rationale: Option<String>,
     },
     /// List one page of a proposal's revisions, newest first, each in full.
     Revisions {
@@ -1712,6 +1796,12 @@ pub(crate) enum PersonCommand {
 }
 
 #[derive(Clone, Debug, Subcommand)]
+pub(crate) enum AccountCommand {
+    /// Open the account deletion page in your browser.
+    Delete,
+}
+
+#[derive(Clone, Debug, Subcommand)]
 pub(crate) enum ProfileCommand {
     /// Change your name, username, time zone or email.
     #[command(group(ArgGroup::new("profile_changes").required(true).multiple(true).args(["name", "username", "time_zone", "email"])))]
@@ -2070,7 +2160,7 @@ pub(crate) struct Cli {
     #[arg(
         long,
         global = true,
-        help = "Slug or ID of the saved sign-in to use once"
+        help = "Slug or ID of the saved sign-in to use once, or of the org to preselect on login"
     )]
     pub namespace: Option<String>,
     #[command(subcommand)]

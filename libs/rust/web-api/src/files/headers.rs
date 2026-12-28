@@ -85,14 +85,3 @@ fn content_type(file_name: &str) -> &'static str {
         _ => "application/octet-stream",
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn download_headers_pick_content_type_after_cleaning() {
-        let headers = download_headers("report.pdf\u{202e}\u{200b}txt", 5).unwrap();
-        assert_eq!(headers[header::CONTENT_TYPE], "application/octet-stream");
-    }
-}

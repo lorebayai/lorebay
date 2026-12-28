@@ -21,8 +21,8 @@ use lorebay_auth::{
     AccountInbound, AddOrgPersonError, AuthProblem, AuthState, Config, CreatedOrg, InboundError,
     InviteOrgPersonError, NewAccount, NewOrg, OrgPersonInvitation, OrgPersonJoin, OrgRole,
     ProfileChange, UsersFileAccounts, Verified, VerifiedCaller, WEB_API_SURFACE, add_org_person,
-    caller_resolver, change_profile, create_org, invite_org_person, remove_expired_credentials,
-    rotate_signing_key, token_verifier,
+    caller_resolver, change_profile, create_org, delete_account, invite_org_person,
+    remove_expired_credentials, rotate_signing_key, token_verifier,
 };
 use lorebay_core::{
     ActorChannel, AllowAll, Allowance, CallContext, CallOperation, Caller, CallerError,
@@ -54,8 +54,8 @@ use super::helpers::{
     assert_cli_ended_http, assert_personal_access, auth_json, auth_request,
     auth_request_with_headers, before_next_hour, cli_sign_in, create_browser_session,
     decode_claims_payload, default_bases, future_org_id, load_users_into, past_org_id,
-    read_sign_in_request, register_and_authorize, resolve_agent, response_json, settings,
-    timers_with_retention, token, token_sid, until, verify_token, with_database,
+    person_id_in, read_sign_in_request, register_and_authorize, resolve_agent, response_json,
+    settings, timers_with_retention, token, token_sid, until, verify_token, with_database,
 };
 
 lorebay_testkit::identity_fixture!();
@@ -243,6 +243,37 @@ async fn assert_org_free_me_routes(auth: &AuthState, bearer: &str) -> Result<()>
 
 const API_BASE: &str = "http://127.0.0.1:8080/api";
 const MCP_BASE: &str = "http://127.0.0.1:8080/mcp";
+
+#[tokio::test]
+async fn consent_labels_external_tools_using_the_lorebay_name_as_unverified() -> Result<()> {
+    with_database(async |db| {
+        let harness = AuthHarness::new(db).await?;
+        let org = past_org_id(1);
+        harness.create_org(org, "org-a").await?;
+        let (auth, _) = harness.apply_org(org, "org-a", &["alice"]).await?;
+        let browser = create_browser_session(&auth, "alice").await?;
+        for (name, expected) in [
+            ("  lOrE\u{200d}bAy Workspace  ", "Unverified tool"),
+            ("Lo\u{17b4}reba\u{17b5}y Studio", "Unverified tool"),
+            (
+                "Lo\u{2065}re\u{fff0}ba\u{fff8}y Workshop",
+                "Unverified tool",
+            ),
+            ("Claude Code (lorebay-acme)", "Claude Code (lorebay-acme)"),
+        ] {
+            let client = register_named_client(&auth, name).await?;
+            let input = auth_input_for(&auth, "org-a", &client)?;
+            let consent = read_sign_in_request(&auth, token(&browser)?, &input).await?;
+            assert_eq!(consent["tool"]["name"], expected);
+            assert_eq!(
+                consent["tool"].get("reported_name"),
+                (name != expected).then(|| json!(name)).as_ref()
+            );
+        }
+        Ok(())
+    })
+    .await
+}
 
 #[tokio::test]
 async fn web_session_refuses_cli_sign_in() -> Result<()> {
@@ -2676,7 +2707,7 @@ async fn finish_limit_harness(
     Ok((harness, auth, org_b, browser))
 }
 
-async fn register_named_client(auth: &AuthState, name: &str) -> Result<String> {
+pub(super) async fn register_named_client(auth: &AuthState, name: &str) -> Result<String> {
     let reg = response_json(
         auth_request(
             auth,
@@ -3772,4 +3803,320 @@ async fn rotate_signing_key_refuses_without_a_current_key_it_can_open() -> Resul
         Ok(())
     })
     .await
+}
+#[tokio::test]
+async fn signed_in_person_checks_session_cli_idle_account_and_role() -> Result<()> {
+    with_database(async |db| {
+        let t0 = this_hour()?;
+        let (harness, auth, parts, org) = org_for_sign_in_lookup(db, t0).await?;
+        let resolver = caller_resolver(&parts, WEB_API_SURFACE)?;
+        let web = create_browser_session(&auth, "bob").await?;
+        let cli = cli_sign_in(&auth, "bob").await?;
+        let bob = person_id_in(&harness, org, "bob").await?;
+        let alice = person_id_in(&harness, org, "alice").await?;
+        let carol = person_id_in(&harness, org, "carol").await?;
+        let dana = person_id_in(&harness, org, "dana").await?;
+        let cli_lookup = person_lookup(org, bob, token_sid(&cli)?, Some(ActorChannel::Cli));
+        assert_channels_and_role((&auth, &resolver), org, bob, (&web, &cli)).await?;
+        promote_bob_admin(&auth, &resolver, org, (alice, bob)).await?;
+        assert_lookup_role(
+            (&auth, &resolver),
+            cli_lookup,
+            Some(OrgRole::Admin),
+            Some(ActorChannel::Cli),
+            true,
+        )
+        .await?;
+        assert_cli_expiry_and_idle((&harness, &auth, &resolver), (t0, bob, org), cli_lookup)
+            .await?;
+        assert_web_sign_out_and_stop((&harness, &auth, &resolver), org, bob).await?;
+        assert_deleted_and_removed_person((&harness, &auth, &resolver), org, (carol, dana)).await
+    })
+    .await
+}
+
+async fn assert_channels_and_role(
+    ctx: (&AuthState, &Arc<dyn lorebay_core::CallerResolver>),
+    org: Uuid,
+    bob: Uuid,
+    (web, cli): (&Value, &Value),
+) -> Result<()> {
+    let web_lookup = person_lookup(org, bob, token_sid(web)?, Some(ActorChannel::Web));
+    let cli_lookup = person_lookup(org, bob, token_sid(cli)?, Some(ActorChannel::Cli));
+    assert_lookup_role(
+        ctx,
+        web_lookup,
+        Some(OrgRole::Member),
+        Some(ActorChannel::Web),
+        false,
+    )
+    .await?;
+    assert_lookup_role(
+        ctx,
+        cli_lookup,
+        Some(OrgRole::Member),
+        Some(ActorChannel::Cli),
+        true,
+    )
+    .await?;
+    let legacy_web = person_lookup(org, bob, token_sid(web)?, None);
+    let legacy_cli = person_lookup(org, bob, token_sid(cli)?, None);
+    assert_lookup_role(ctx, legacy_web, Some(OrgRole::Member), None, false).await?;
+    assert_lookup_role(ctx, legacy_cli, Some(OrgRole::Member), None, true).await?;
+    for wrong in [
+        person_lookup(org, bob, token_sid(web)?, Some(ActorChannel::Cli)),
+        person_lookup(org, bob, token_sid(cli)?, Some(ActorChannel::Web)),
+        person_lookup(org, bob, token_sid(web)?, Some(ActorChannel::WebApi)),
+        person_lookup(org, bob, token_sid(web)?, Some(ActorChannel::Mcp)),
+    ] {
+        let (unlocked, _, locked) = probe_lookup(ctx.0, ctx.1, wrong).await?;
+        assert!(unlocked.is_none() && locked.is_none());
+    }
+    Ok(())
+}
+
+async fn assert_cli_expiry_and_idle(
+    (harness, auth, resolver): (
+        &AuthHarness,
+        &AuthState,
+        &Arc<dyn lorebay_core::CallerResolver>,
+    ),
+    (t0, bob, org): (SystemTime, Uuid, Uuid),
+    cli_lookup: lorebay_core::PersonSignInLookup,
+) -> Result<()> {
+    let cli_exp = cli_sign_in(auth, "bob").await?;
+    let cli_exp_id = token_sid(&cli_exp)?;
+    let cli_exp_lookup = person_lookup(org, bob, cli_exp_id, Some(ActorChannel::Cli));
+    // Seed an expired CLI sign-in whose `last_used_at` stays inside `cli_idle` when checked at t0 + 6m.
+    let exp_at = DateTime::<chrono::Utc>::from(t0 + Duration::from_secs(5 * 60));
+    let tx = auth.database.begin_write().await?;
+    let res = tx
+        .execute(
+            Query::update()
+                .table(Alias::new("person_sign_in"))
+                .value(Alias::new("expires_at"), exp_at)
+                .and_where(Expr::col(Alias::new("id")).eq(cli_exp_id)),
+        )
+        .await?;
+    auth.database.commit_write(tx).await?;
+    assert_eq!(res.rows_affected(), 1);
+    harness.clock.set(t0 + Duration::from_secs(6 * 60));
+    let (exp_u, _, exp_l) = probe_lookup(auth, resolver, cli_exp_lookup).await?;
+    assert!(exp_u.is_none() && exp_l.is_none());
+    let cli_ended = cli_sign_in(auth, "bob").await?;
+    let cli_ended_lookup = person_lookup(org, bob, token_sid(&cli_ended)?, Some(ActorChannel::Cli));
+    auth_json(
+        auth,
+        (Method::DELETE, "/sign-in"),
+        Value::Null,
+        Some(token(&cli_ended)?),
+        StatusCode::OK,
+    )
+    .await?;
+    let (ce_u, _, ce_l) = probe_lookup(auth, resolver, cli_ended_lookup).await?;
+    assert!(ce_u.is_none() && ce_l.is_none());
+    let web = create_browser_session(auth, "bob").await?;
+    let web_lookup = person_lookup(org, bob, token_sid(&web)?, Some(ActorChannel::Web));
+    harness.clock.set(t0 + Duration::from_secs(17 * 60));
+    let (cli_u, _, cli_l) = probe_lookup(auth, resolver, cli_lookup).await?;
+    assert!(cli_u.is_none() && cli_l.is_none());
+    assert!(probe_lookup(auth, resolver, web_lookup).await?.0.is_some());
+    harness
+        .clock
+        .set(harness.clock.now() + Duration::from_secs(121 * 60));
+    assert!(probe_lookup(auth, resolver, web_lookup).await?.0.is_none());
+    Ok(())
+}
+
+async fn assert_web_sign_out_and_stop(
+    (harness, auth, resolver): (
+        &AuthHarness,
+        &AuthState,
+        &Arc<dyn lorebay_core::CallerResolver>,
+    ),
+    org: Uuid,
+    bob: Uuid,
+) -> Result<()> {
+    let web2 = create_browser_session(auth, "bob").await?;
+    let web2_lookup = person_lookup(org, bob, token_sid(&web2)?, Some(ActorChannel::Web));
+    auth_json(
+        auth,
+        (Method::DELETE, "/sign-in"),
+        Value::Null,
+        Some(token(&web2)?),
+        StatusCode::OK,
+    )
+    .await?;
+    assert!(probe_lookup(auth, resolver, web2_lookup).await?.0.is_none());
+    let cli_stop = cli_sign_in(auth, "bob").await?;
+    let cli_stop_lookup = person_lookup(org, bob, token_sid(&cli_stop)?, Some(ActorChannel::Cli));
+    let account = account_id_of(harness, "bob").await?;
+    auth.library
+        .run_write(async |w| lorebay_auth::change_account_stop(w, account, true).await)
+        .await?;
+    assert_lookup_caller_error(auth, resolver, cli_stop_lookup, "caller.account_stopped").await
+}
+
+async fn assert_deleted_and_removed_person(
+    (harness, auth, resolver): (
+        &AuthHarness,
+        &AuthState,
+        &Arc<dyn lorebay_core::CallerResolver>,
+    ),
+    org: Uuid,
+    (carol, dana): (Uuid, Uuid),
+) -> Result<()> {
+    let carol_cli = cli_sign_in(auth, "carol").await?;
+    let carol_lookup = person_lookup(org, carol, token_sid(&carol_cli)?, Some(ActorChannel::Cli));
+    let carol_account = account_id_of(harness, "carol").await?;
+    delete_account(auth, carol_account).await?;
+    assert_lookup_caller_error(auth, resolver, carol_lookup, "caller.account_deleted").await?;
+    let dana_cli = cli_sign_in(auth, "dana").await?;
+    let dana_lookup = person_lookup(org, dana, token_sid(&dana_cli)?, Some(ActorChannel::Cli));
+    let alice_web = create_browser_session(auth, "alice").await?;
+    let path = format!("/namespaces/org-a/people/{dana}");
+    auth_json(
+        auth,
+        (Method::DELETE, &path),
+        json!({"confirm": true}),
+        Some(token(&alice_web)?),
+        StatusCode::OK,
+    )
+    .await?;
+    let (u, _, l) = probe_lookup(auth, resolver, dana_lookup).await?;
+    assert!(u.is_none() && l.is_none());
+    Ok(())
+}
+
+async fn assert_lookup_caller_error(
+    auth: &AuthState,
+    resolver: &Arc<dyn lorebay_core::CallerResolver>,
+    lookup: lorebay_core::PersonSignInLookup,
+    expected_code: &str,
+) -> Result<()> {
+    let tx = auth.database.begin_write().await?;
+    let u_err = resolver
+        .signed_in_person_in_transaction(&tx, lookup)
+        .await
+        .err()
+        .context("expected error")?;
+    let l_err = resolver
+        .lock_person_authority_in_transaction(&tx, lookup)
+        .await
+        .err()
+        .context("expected error")?;
+    auth.database.commit_write(tx).await?;
+    for err in [u_err, l_err] {
+        assert_eq!(
+            err.downcast_ref::<CallerError>().map(CallerError::code),
+            Some(expected_code)
+        );
+    }
+    Ok(())
+}
+
+async fn org_for_sign_in_lookup(
+    db: &TestDatabase,
+    at: SystemTime,
+) -> Result<(AuthHarness, AuthState, Parts, Uuid)> {
+    let mut harness = AuthHarness::new(db).await?;
+    harness.sign_in.browser_idle = Some("2h".into());
+    harness.sign_in.cli_idle = Some("10m".into());
+    let config = harness.state.config.clone();
+    harness
+        .configure(config, harness.store.clone(), Vec::new())
+        .await?;
+    harness.clock.set(at);
+    let org = past_org_id(1);
+    harness.create_org(org, "org-a").await?;
+    let (auth, parts) = harness
+        .apply_org(org, "org-a", &["alice", "bob", "carol", "dana"])
+        .await?;
+    let admins = [("alice".to_owned(), "alice".to_owned())]
+        .into_iter()
+        .collect();
+    lorebay_auth::join_server_admins(&auth, &org.to_string(), &admins, harness.map.as_ref())
+        .await?;
+    Ok((harness, auth, parts, org))
+}
+
+fn person_lookup(
+    tenant_id: Uuid,
+    person: Uuid,
+    sign_in: Uuid,
+    channel: Option<ActorChannel>,
+) -> lorebay_core::PersonSignInLookup {
+    lorebay_core::PersonSignInLookup::builder()
+        .tenant_id(tenant_id)
+        .person(person)
+        .sign_in(sign_in)
+        .channel(channel)
+        .build()
+}
+
+async fn probe_lookup(
+    auth: &AuthState,
+    resolver: &Arc<dyn lorebay_core::CallerResolver>,
+    lookup: lorebay_core::PersonSignInLookup,
+) -> Result<(Option<Caller>, Option<Caller>, Option<Option<String>>)> {
+    let tx = auth.database.begin_write().await?;
+    let unlocked = resolver
+        .signed_in_person_in_transaction(&tx, lookup)
+        .await?;
+    let authority = resolver
+        .lock_person_authority_in_transaction(&tx, lookup)
+        .await?;
+    let sign_in = match authority.as_ref().and_then(|c| c.account_id.as_deref()) {
+        Some(id) => {
+            resolver
+                .lock_person_sign_in_in_transaction(&tx, Uuid::parse_str(id)?, lookup)
+                .await?
+        }
+        None => None,
+    };
+    auth.database.commit_write(tx).await?;
+    Ok((unlocked, authority, sign_in))
+}
+
+async fn assert_lookup_role(
+    (auth, resolver): (&AuthState, &Arc<dyn lorebay_core::CallerResolver>),
+    lookup: lorebay_core::PersonSignInLookup,
+    expected: Option<lorebay_core::OrgRole>,
+    expected_channel: Option<ActorChannel>,
+    expect_device: bool,
+) -> Result<()> {
+    let (unlocked, authority, sign_in) = probe_lookup(auth, resolver, lookup).await?;
+    let unlocked = unlocked.context("unlocked")?;
+    let authority = authority.context("authority")?;
+    let device = sign_in.context("sign_in")?;
+    assert_eq!(unlocked.org_role, expected);
+    assert_eq!(authority.org_role, expected);
+    assert_eq!(unlocked.channel, expected_channel);
+    assert_eq!(authority.channel, expected_channel);
+    assert_eq!(unlocked.sign_in_device.is_some(), expect_device);
+    assert_eq!(device.is_some(), expect_device);
+    Ok(())
+}
+
+async fn promote_bob_admin(
+    auth: &AuthState,
+    _resolver: &Arc<dyn lorebay_core::CallerResolver>,
+    _org: Uuid,
+    (_alice, bob): (Uuid, Uuid),
+) -> Result<()> {
+    let session = create_browser_session(auth, "alice").await?;
+    let caller =
+        super::account_deletion::org_person_identity(auth, token(&session)?, "org-a").await?;
+    let lib_caller = VerifiedCaller::Person(caller.clone()).library_caller();
+    let namespace = lorebay_core::read_namespace(&auth.library, &lib_caller, "org-a").await?;
+    let change = lorebay_auth::OrgPersonChange {
+        name: None,
+        role: Some(OrgRole::Admin),
+    };
+    auth.library
+        .run_write(async |w| {
+            lorebay_auth::change_org_person_in(w, &caller, &namespace, bob, change).await
+        })
+        .await?;
+    Ok(())
 }

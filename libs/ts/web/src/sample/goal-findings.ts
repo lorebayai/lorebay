@@ -738,7 +738,7 @@ export function withAchievementRequest(
           key: check.id,
           wording,
           state: "claimed_pass" as const,
-          state_line: check.summary || "Claimed",
+          state_line: check.summary || `${checkSource(check)} says it passes`,
           source: checkSource(check),
           evidence: [
             {
@@ -756,7 +756,7 @@ export function withAchievementRequest(
         key: check.id,
         wording,
         state: "passed" as const,
-        state_line: check.summary || "Passed",
+        state_line: check.summary || `${checkSource(check)} checked this`,
         source: checkSource(check),
         evidence: check.finding
           ? [

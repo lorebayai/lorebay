@@ -7,6 +7,7 @@ use super::{ToolName, paged, tool};
 pub(super) fn tools(limits: &TaskSettings, texts: &TextSettings) -> Vec<(ToolName, Tool)> {
     vec![
         propose_goal(texts),
+        propose_goal_change(texts),
         approve_goal(texts),
         decline_goal(texts),
         get_goal(),
@@ -284,6 +285,34 @@ fn add_spend_report(texts: &TextSettings) -> (ToolName, Tool) {
         "Record your cumulative spend on a goal you pursue or hold work under. Give amount, unit, basis and as_of. Reports replace your earlier cumulative figure in that unit, without converting units.",
         properties,
         &["goal_id"],
+        false,
+    )
+}
+
+fn propose_goal_change(texts: &TextSettings) -> (ToolName, Tool) {
+    let mut schema = propose_goal(texts).1.input_schema.as_ref().clone();
+    schema.remove("required");
+    let mut properties = serde_json::Value::Object(schema)["properties"].clone();
+    properties["goal_id"] = json!({"type":"string"});
+    properties["version"] = json!({"type":"integer","minimum":1});
+    properties["rationale"] = json!({"type":"string","minLength":1,"maxLength":texts.reason});
+    properties["drop"] = json!({"type":"string","minLength":1,"maxLength":texts.reason});
+    properties["remove"] = json!({"type":"array","items":{"type":"string"}});
+    properties["checks"]["items"]["properties"]["check"] = json!({"type":"string"});
+    properties["budget"]["type"] = json!(["object", "null"]);
+    properties["constraints"]["type"] = json!(["object", "null"]);
+    properties["checks"]["items"]["properties"]["evidence_needed"]["type"] =
+        json!(["object", "null"]);
+    properties["gate"] = properties["gates"]["items"].clone();
+    if let Some(properties) = properties.as_object_mut() {
+        properties.remove("gates");
+        properties.remove("space_id");
+    }
+    tool(
+        ToolName::ProposeGoalChange,
+        "Propose changes to a goal you pursue or whose owner is your person, including a drop with its reason. Preserve quoted and inferred words. Never edit or remove ask-first gates. Read a stale goal and propose again.",
+        properties,
+        &["goal_id", "version", "rationale"],
         false,
     )
 }

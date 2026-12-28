@@ -47,7 +47,7 @@ goal-spend-time = [qaa] Give an RFC 3339 time no more than five minutes ahead.
 goal-spend-task-no-goal = [qaa] Spend needs a task filed under a goal.
 goal-spend-total = [qaa] Spend { $total } of { $budget }
 goal-spend-nothing-budget = [qaa] { $budget } budget · nothing reported
-goal-spend-nothing = [qaa] Nothing reported yet
+goal-spend-nothing = [qaa] No spend reported yet
 goal-spend-figure = [qaa] { $amount } · { $basis } · { $age }
 agent-spend-series = [qaa] Agent spend · { $agent } · { $days } days · { $amounts } · today incomplete
 goal-spend-over-budget = [qaa] Spend { $percent }% of budget
@@ -59,6 +59,46 @@ goal-spend-vendor = [qaa] , in { $vendor }
 goal-spend-stop-task = [qaa] Finish { $task }, then stop.
 goal-spend-stop-current = [qaa] Finish your current work, then stop.
 goal-spend-passed-budget = [qaa] Spend passed the budget
+
+goal-change-agent-only = Only the pursuing agent or an agent of the goal's owner can propose a change.
+goal-gates-owner-only = Only { $owner } can edit or remove this goal's ask-first gates.
+goal-change-stale = Nothing was recorded. { $goal } is at terms v{ $version }. Read it and propose the change again.
+goal-change-step-up-wait = This change rewords a check. Review it in Lorebay before approving it. { $link }
+goal-change-version-changed = Nothing was recorded. The proposal is at version { $version }. Read it before deciding.
+
+goal-terms-taken-back = Version { $version } taken back by { $person } (Not me)
+goal-drop-taken-back = [qaa] Drop taken back by { $person } (Not me)
+goal-take-back-change-current = Restores the prior terms of { $goal } as a new version and reopens this proposal.
+goal-take-back-change-drop = Reopens { $goal } as Active. Its canceled tasks stay Canceled.
+goal-take-back-change-later = Keeps the later terms of { $goal } and opens a reversing change if anything remains to restore.
+goal-reversing-change = v{ $version }'s change was taken back by { $person } (Not me); review it.
+
+goal-change-difference = { $field }: { $before } → { $after }{ $tag }
+goal-change-add-remove = { $verb } { $field }: { $words }{ $tag }
+goal-change-easier = makes it easier
+goal-change-harder = makes it harder
+goal-change-reworded = reworded · review it as making it easier
+goal-change-add = Add
+goal-change-remove = Remove
+goal-change-field-title = Title
+goal-change-field-outcome = Outcome
+goal-change-field-constraints = Constraints
+goal-change-field-deadline = Deadline
+goal-change-field-cadence = Cadence
+goal-change-field-budget = Budget
+goal-change-field-budget-words = Budget words
+goal-change-field-evidence = evidence
+goal-change-field-kind = kind
+goal-change-field-decider = decider
+goal-change-field-target = target
+goal-change-field-gate = gate
+
+goal-changes-waiting = { $count } { $count ->
+    [one] change waiting
+   *[other] changes waiting
+    }
+
+goal-change-drop = Drop { $goal }: { $reason }
 
 core-validation-failed-goal-update-required = [qaa] A goal update needs a headline and a health.
 

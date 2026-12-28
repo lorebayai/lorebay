@@ -329,6 +329,7 @@ impl Entitlements for AllowAll {
             | WriteOperation::ApproveGoal
             | WriteOperation::DeclineGoal
             | WriteOperation::ProposeGoal
+            | WriteOperation::ProposeGoalChange
             | WriteOperation::ConfirmGoal
             | WriteOperation::NotYetGoal
             | WriteOperation::AddFinding
@@ -351,6 +352,7 @@ impl Entitlements for AllowAll {
             | WriteOperation::RestoreSpaceLayout
             | WriteOperation::HideSetupCard
             | WriteOperation::DismissSetupCard
+            | WriteOperation::EraseKnowledge
             | WriteOperation::RemoveComment
             | WriteOperation::DeleteComment
             | WriteOperation::EditComment
@@ -408,6 +410,7 @@ impl Entitlements for AllowAll {
             | WriteOperation::DismissKnowledge
             | WriteOperation::NotMeKnowledge
             | WriteOperation::NotMeRequest
+            | WriteOperation::NotMeTask
             | WriteOperation::RemoveMember
             | WriteOperation::RemovePerson
             | WriteOperation::AcceptTask

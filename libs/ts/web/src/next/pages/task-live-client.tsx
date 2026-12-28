@@ -22,6 +22,7 @@ import type { Outline } from "../../live/live-outline";
 import { routePath } from "../../routes";
 import type { RecordPinState } from "../../server/record-pin-read";
 import { useDraftMoveHold } from "../../shell/hold-move";
+import { useForgetOnLeave } from "../../shell/kept-draft";
 import { refreshPage, useAppNavigate } from "../../shell/navigation";
 import { useWebSettings } from "../../shell/web-settings";
 import {
@@ -384,6 +385,29 @@ export function TaskLiveClient({
     own.flatMap(({ id, status }) => (status === "pending" ? [id] : [])),
   );
 
+  const openAnswerIds = canAct
+    ? own
+        .filter(
+          (entry) =>
+            entry.kind === "question" &&
+            entry.status === "pending" &&
+            entry.decisions.some(
+              ({ operation }) => operation === "answer_request",
+            ),
+        )
+        .map(({ id }) => id)
+    : [];
+  useForgetOnLeave(
+    Object.entries(requestDrafts[0]).flatMap(([id, draft]) =>
+      draft.text.trim() &&
+      (draft.kind === "answer" || draft.wasReadOnly) &&
+      !(draft.kind === "answer"
+        ? openAnswerIds.includes(id) || decision.lostReplies.has(id)
+        : waits.some(({ id: waitId }) => waitId === id))
+        ? [id]
+        : [],
+    ),
+  );
   const links = useMemo(() => {
     const route = (name: "task" | "task_live" | "request", key: string) =>
       sceneRouteHref(webBase, scene, name, key);
@@ -596,20 +620,7 @@ export function TaskLiveClient({
         answerRecord={answerRecord}
         answerNote={decision.answerNote}
         lostReplies={decision.lostReplies}
-        openRequestIds={
-          canAct
-            ? own
-                .filter(
-                  (entry) =>
-                    entry.kind === "question" &&
-                    entry.status === "pending" &&
-                    entry.decisions.some(
-                      ({ operation }) => operation === "answer_request",
-                    ),
-                )
-                .map(({ id }) => id)
-            : []
-        }
+        openRequestIds={openAnswerIds}
         requestPager={
           position >= 0 && own.length > 1
             ? {

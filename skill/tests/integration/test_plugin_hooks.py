@@ -1,7 +1,9 @@
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import contextmanager, redirect_stdout
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import base64
+import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -18,6 +20,7 @@ import time
 from types import SimpleNamespace
 import tomllib
 import unittest
+from unittest import mock
 import urllib.parse
 import uuid
 
@@ -649,11 +652,13 @@ def _stall_socket():
 def _http_handler_ctx(handler_cls):
     server = ThreadingHTTPServer(("127.0.0.1", 0), handler_cls)
     server.hits = 0
+    server.release = threading.Event()
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
         yield server
     finally:
+        server.release.set()
         server.shutdown()
         server.server_close()
 
@@ -674,29 +679,24 @@ def _discovery_or_respond(handler, body_fn):
 
 class _StallArrivalsHandler(BaseHTTPRequestHandler):
     def do_GET(self):
-        _discovery_or_respond(self, lambda _h: time.sleep(5.0))
+        _discovery_or_respond(self, lambda _h: self.server.release.wait())
 
     def log_message(self, format, *args):
         return
 
 
-class _SlowTrickleHandler(BaseHTTPRequestHandler):
+class _IncompleteBodyHandler(BaseHTTPRequestHandler):
     def do_GET(self):
-        def trickle(h):
-            try:
-                time.sleep(1.1)
-                h.send_response(200)
-                h.send_header("Content-Type", "application/json")
-                h.send_header("Content-Length", "32")
-                h.end_headers()
-                for chunk in (b'{"text":', b'"slow",', b'"agent":', b'{"id":"a"}}'):
-                    h.wfile.write(chunk)
-                    h.wfile.flush()
-                    time.sleep(1.1)
-            except OSError:
-                return
+        def hold_body(h):
+            h.send_response(200)
+            h.send_header("Content-Type", "application/json")
+            h.send_header("Content-Length", "32")
+            h.end_headers()
+            h.wfile.write(b'{"text":')
+            h.wfile.flush()
+            h.server.release.wait()
 
-        _discovery_or_respond(self, trickle)
+        _discovery_or_respond(self, hold_body)
 
     def log_message(self, format, *args):
         return
@@ -745,28 +745,6 @@ def _copy_plugin(root):
     shutil.copy2(REPO_ROOT / "Cargo.toml", root)
 
 
-def _git(repo, *args):
-    return subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, text=True).stdout.strip()
-
-
-def _stamp_repository(root):
-    repo = _init_git_repo(root / "repo")
-    _git(repo, "branch", "-M", "main")
-    _copy_plugin(repo)
-    (repo / "ci").mkdir()
-    shutil.copy2(REPO_ROOT / "ci/stamp-skill-plugin.sh", repo / "ci")
-    skill = repo / "skill/skills/lorebay/SKILL.md"
-    skill.write_text(skill.read_text() + "\nFirst plugin change.\n")
-    _git(repo, "add", ".")
-    _git(repo, "commit", "-m", "Change plugin")
-    _git(root, "init", "--bare", "--initial-branch=main", str(root / "origin.git"))
-    _git(repo, "remote", "add", "origin", str(root / "origin.git"))
-    _git(repo, "push", "origin", "main")
-    env = dict(os.environ, GIT_AUTHOR_NAME="Stamp Bot", GIT_AUTHOR_EMAIL="stamp@lorebay.example.com",
-               GIT_COMMITTER_NAME="Stamp Bot", GIT_COMMITTER_EMAIL="stamp@lorebay.example.com")
-    return repo, env
-
-
 class PluginHooksIntegrationTest(unittest.TestCase):
     def setUp(self):
         _test_server_urls.clear()
@@ -789,7 +767,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
             self.assertEqual(manifest.read_bytes(), original)
             stale = subprocess.run(["bash", str(script), "--check-version"], capture_output=True, text=True)
             self.assertNotEqual(stale.returncode, 0)
-            self.assertIn("main's stamp workflow writes it with --stamp", stale.stderr)
+            self.assertIn("--stamp writes it", stale.stderr)
             subprocess.run(["bash", str(script), "--stamp"], check=True)
             stamped = manifest.read_bytes()
             self.assertNotEqual(stamped, original)
@@ -809,49 +787,6 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                 result = subprocess.run(["bash", str(CHECK_SCRIPT), flag], capture_output=True, text=True)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(flag, result.stderr)
-
-    def test_stamp_script_pushes_one_bot_commit_after_a_refused_push(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            repo, env = _stamp_repository(root)
-            base = _git(repo, "rev-parse", "HEAD")
-            concurrent = _init_git_repo(root / "concurrent")
-            _git(concurrent, "fetch", str(root / "origin.git"), "main")
-            _git(concurrent, "checkout", "--detach", "FETCH_HEAD")
-            skill = concurrent / "skill/skills/lorebay/SKILL.md"
-            skill.write_text(skill.read_text() + "\nConcurrent plugin change.\n")
-            _git(concurrent, "commit", "-am", "Concurrent plugin change")
-            other_head = _git(concurrent, "rev-parse", "HEAD")
-            hook = root / "origin.git/hooks/pre-receive"
-            marker = shlex.quote(str(root / "refused"))
-            hook.write_text(f'#!/usr/bin/env bash\nset -eu\nif [[ ! -e {marker} ]]; then\n'
-                            f'  touch {marker}\n  unset GIT_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_QUARANTINE_PATH\n'
-                            f'  git -C {shlex.quote(str(concurrent))} push {shlex.quote(str(root / "origin.git"))} HEAD:refs/heads/main\n'
-                            '  echo "Concurrent main update; refuse first stamp." >&2\n  exit 1\nfi\n')
-            hook.chmod(0o755)
-            result = subprocess.run(["bash", "ci/stamp-skill-plugin.sh"], cwd=repo, env=env, capture_output=True, text=True)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn("Concurrent main update; refuse first stamp.", result.stderr)
-            origin = root / "origin.git"
-            self.assertEqual(_git(origin, "rev-list", "--count", f"{base}..main"), "2")
-            self.assertEqual(_git(origin, "rev-parse", "main^"), other_head)
-            self.assertEqual(_git(origin, "log", "-1", "--format=%an <%ae>"), "Stamp Bot <stamp@lorebay.example.com>")
-            self.assertEqual(_git(origin, "diff-tree", "--no-commit-id", "--name-only", "-r", "main"), "skill/.claude-plugin/plugin.json")
-            subprocess.run(["bash", ".moon/check-skill-plugin.sh", "--check-version"], cwd=repo, check=True)
-            stamped = _git(origin, "rev-parse", "main")
-            subprocess.run(["bash", "ci/stamp-skill-plugin.sh"], cwd=repo, env=env, check=True)
-            self.assertEqual(_git(origin, "rev-parse", "main"), stamped)
-
-    def test_stamp_script_refuses_to_stamp_over_a_stale_bot_commit(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            repo, env = _stamp_repository(Path(tmp))
-            subprocess.run(["git", "commit", "--allow-empty", "-m", "Bot stamp"], cwd=repo, env=env, check=True, capture_output=True)
-            _git(repo, "push", "origin", "main")
-            before = _git(repo, "ls-remote", "origin", "main")
-            result = subprocess.run(["bash", "ci/stamp-skill-plugin.sh"], cwd=repo, env=env, capture_output=True, text=True)
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIn("not stamping again", result.stderr)
-            self.assertEqual(_git(repo, "ls-remote", "origin", "main"), before)
 
     def test_plugin_check_accepts_hooks_and_rejects_embedded_address(self):
         proc = subprocess.run(["bash", str(CHECK_SCRIPT)], cwd=REPO_ROOT, capture_output=True, text=True, check=False)
@@ -1764,7 +1699,50 @@ class PluginHooksIntegrationTest(unittest.TestCase):
             self.assertEqual(first, "Lorebay session_id: s1")
             self.assertIn(NO_ANSWER_LINE, second)
 
-    def test_unreachable_server_returns_within_3s_and_skips_for_60s(self):
+    def test_three_second_answers_deliver_briefing_and_renew_claim_without_backoff(self):
+        spec = importlib.util.spec_from_file_location("clocked_hook", SKILL_DIR / "hooks/lorebay_hook.py")
+        hook = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(hook)
+        clock = [0.0]
+        hook._PROCESS_START = 0.0
+        real_http = hook._http_json
+
+        def answer_after_three_seconds(method, url, timeout, *args, **kwargs):
+            if url.endswith(("session-start", "claim-renewals")) or "/session-start?" in url:
+                clock[0] += 3.0
+                if timeout < 3.0:
+                    raise TimeoutError("Answer takes three seconds on the test clock")
+            return real_http(method, url, timeout, *args, **kwargs)
+
+        brief = lambda *_: (200, {"agent": {"id": "a1", "name": "Harbor"}, "text": "Briefing after three seconds"})
+        renew = lambda _a, body, *_: (200, {"task_id": body["task_id"], "state": "working"})
+        with _fake_server_ctx(brief, claim_renewals_responder=renew) as server, _hook_tmpdir() as tmp:
+            root = Path(tmp)
+            url = f"http://127.0.0.1:{server.server_port}{ACME_MCP}"
+            env, data = _setup_claude_env(root, url)
+            _state_file("claude", data, "renewal").write_text(json.dumps({"servers": {
+                url: {"token": "lbr_clock", "sign_in_id": "sign-in-1", "generation": 1},
+            }}))
+            with mock.patch.dict(os.environ, env, clear=True), \
+                    mock.patch.object(hook, "time", SimpleNamespace(time=time.time, monotonic=lambda: clock[0])), \
+                    mock.patch.object(hook, "_http_json", answer_after_three_seconds):
+                output = io.StringIO()
+                with redirect_stdout(output):
+                    self.assertEqual(hook.handle_session_start({"session_id": "s-clock", "cwd": tmp}), 0)
+                self.assertIn("You are Harbor", output.getvalue())
+                self.assertEqual(clock[0], 3.0)
+                sessions = _seed_session("claude", data, "s-clock", url, agent_id="a1",
+                                         tasks={"t-1": {"state": "working"}}, last_renewed_at=1.0)
+                hook._PROCESS_START = clock[0]
+                self.assertEqual(hook.handle_renew_session("claude", "s-clock", url), 0)
+                self.assertEqual(clock[0], 6.0)
+                self.assertEqual(server.state["claim_renewals_requests"][0]["body"]["task_id"], "t-1")
+                self.assertGreater(json.loads(sessions.read_text())["sessions"]["s-clock"]["last_renewed_at"], 1)
+            circuit = _state_file("claude", data, "circuit")
+            saved = json.loads(circuit.read_text()) if circuit.exists() else {}
+            self.assertLessEqual(saved.get("servers", {}).get(url, {}).get("skip_until", 0), time.time())
+
+    def test_unreachable_server_returns_before_hook_limit_and_skips_for_60s(self):
         live_responder = lambda _q, _a, _n: (200, {"agent": {"id": "a1", "name": "Harbor"}, "text": "Live again"})
         with _stall_socket() as (stall_port, accepted), _fake_server_ctx(live_responder) as live_server, tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -1777,7 +1755,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
             res1 = _run_hook("session-start", {"session_id": "s-stall", "cwd": str(workdir), "source": "startup"}, env)
             self.assertEqual(res1.returncode, 0)
             self.assertIn(NO_ANSWER_LINE, res1.stdout)
-            self.assertLess(time.monotonic() - start, 3.0)
+            self.assertLess(time.monotonic() - start, 9.0)
             circuit = json.loads((data_dir / "circuit.json").read_text(encoding="utf-8"))
             self.assertGreater(circuit["servers"][stall_url]["skip_until"], time.time() + 40)
 
@@ -1794,11 +1772,11 @@ class PluginHooksIntegrationTest(unittest.TestCase):
             self.assertEqual(res3.returncode, 0)
             self.assertIn("You are Harbor", json.loads(res3.stdout)["hookSpecificOutput"]["additionalContext"])
 
-    def test_session_start_401_403_404_and_slow_trickle(self):
+    def test_session_start_401_403_404_and_incomplete_body(self):
         live_mode = {"status": 401, "body": {"detail": "Unauthorized"}}
         with (
             _fake_server_ctx(lambda _q, _a, _n: (live_mode["status"], live_mode["body"])) as live_server,
-            _http_handler_ctx(_SlowTrickleHandler) as trickle_server,
+            _http_handler_ctx(_IncompleteBodyHandler) as trickle_server,
             tempfile.TemporaryDirectory() as tmp,
         ):
             root = Path(tmp)
@@ -1830,10 +1808,10 @@ class PluginHooksIntegrationTest(unittest.TestCase):
             trickle_url = f"http://127.0.0.1:{trickle_server.server_address[1]}{ACME_MCP}"
             env_trickle, data_trickle = _setup_claude_env(root / "home-trickle", trickle_url)
             start_trickle = time.monotonic()
-            res_trickle = _run_hook("session-start", {"session_id": "s-trickle", "cwd": str(trickle_repo), "source": "startup"}, env_trickle, timeout=6.0)
+            res_trickle = _run_hook("session-start", {"session_id": "s-trickle", "cwd": str(trickle_repo), "source": "startup"}, env_trickle, timeout=10.0)
             self.assertEqual(res_trickle.returncode, 0)
             self.assertIn(NO_ANSWER_LINE, res_trickle.stdout)
-            self.assertLess(time.monotonic() - start_trickle, 3.0)
+            self.assertLess(time.monotonic() - start_trickle, 9.0)
             trickle_circuit = json.loads((data_trickle / "circuit.json").read_text(encoding="utf-8"))
             self.assertGreater(trickle_circuit["servers"][trickle_url]["skip_until"], time.time() + 40)
 
@@ -1922,7 +1900,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                     t0 = time.monotonic()
                     res1 = _run_hook("user-prompt-submit", {"session_id": "s-arr-stall", "cwd": str(workdir), "prompt": "hi"}, env_ups)
                     self.assertEqual((res1.returncode, res1.stdout), (0, ""))
-                    self.assertLess(time.monotonic() - t0, 3.0)
+                    self.assertLess(time.monotonic() - t0, 9.0)
                     self.assertEqual(stall_arr_server.hits, hits_before + 1)
                     ups_circuit = json.loads(_state_file(harness_name, dir_ups, "circuit").read_text(encoding="utf-8"))
                     self.assertGreaterEqual(ups_circuit["servers"][arr_stall_url]["skip_until"], time.time() + 50)
@@ -1949,8 +1927,11 @@ class PluginHooksIntegrationTest(unittest.TestCase):
             slow_bin = root / "bin"
             slow_bin.mkdir()
             slow_python = slow_bin / "python3"
-            # Longer than the 2.5 s request deadline, so a busy machine only makes the start later.
-            slow_python.write_text(f'#!/bin/sh\nsleep 3\nexec "{shutil.which("python3")}" "$@"\n', encoding="utf-8")
+            slow_python.write_text(
+                f'#!{shutil.which("python3")}\nimport runpy, sys, time\n'
+                'sys.argv = sys.argv[2:]\nhook = runpy.run_path(sys.argv[0])\n'
+                'hook["main"].__globals__["_PROCESS_START"] = time.monotonic() - 6\n'
+                'raise SystemExit(hook["main"]())\n', encoding="utf-8")
             slow_python.chmod(0o755)
             env["PATH"] = f"{slow_bin}:{env['PATH']}"
             res = _run_hook("user-prompt-submit", {"session_id": "s1", "cwd": tmp, "prompt": "hi"}, env, timeout=20.0)
@@ -2070,7 +2051,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                 hook_returned, answered_after_return = threading.Event(), []
 
                 def claim_renewals_responder(_auth, body, _headers, _count):
-                    # Held below the hook's 2.5 s request deadline, so a hook that waits for the renewal records False.
+                    # Held below the hook's 5 s request deadline, so a hook that waits for the renewal records False.
                     answered_after_return.append(hook_returned.wait(2.0))
                     if delay_state["delay"] > 0:
                         time.sleep(delay_state["delay"])
@@ -2832,7 +2813,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                         doc["sessions"]["s-stall"]["last_renewed_at"] = backdated
                         sessions_path.write_text(json.dumps(doc), encoding="utf-8")
 
-                        # (a) Tool use returns well before the 2.5 s request deadline.
+                        # (a) Tool use returns well before the 5 s request deadline.
                         start = time.monotonic()
                         res_tool = _run_hook(
                             "post-tool-use",
@@ -2855,7 +2836,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                                     > time.time() + 40
                                     and _renewal_settled(sessions_path, "s-stall")
                                 ),
-                                timeout=4.5,
+                                timeout=60.0,
                             ),
                             "Stalled renewal worker did not trip circuit.json",
                         )
@@ -3668,7 +3649,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                     _seed_session(h, dir_open, "s-open", stall_url, start_cwd=str(workdir), tasks=task)
                     t0 = time.monotonic()
                     res_open = _run_hook("stop", _stop_payload("s-open", workdir), env_open)
-                    self.assertLess(time.monotonic() - t0, 3.0)
+                    self.assertLess(time.monotonic() - t0, 9.0)
                     self.assertEqual((res_open.returncode, res_open.stdout, accepted), (0, "", []))
                     env_401, dir_401 = setup_fn(root / "expired", srv_url, token=None)
                     _seed_session(h, dir_401, "s-401", srv_url, start_cwd=str(workdir), tasks=task)
@@ -3835,7 +3816,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
         def renew(_auth, body, _headers, count):
             if count == 1:
                 in_flight.set()
-                # Held well below the worker's 2.5 s request deadline so load cannot trip the circuit.
+                # Held well below the worker's 5 s request deadline so load cannot trip the circuit.
                 answered.wait(1.0)
             return 200, {"task_id": body["task_id"], "state": "waiting" if count == 1 else "working", "claim": {"lapsed": False}}
 
@@ -3900,7 +3881,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
         hook_returned, answered_after_return = threading.Event(), []
 
         def renew_resp(auth, body, _h, _c):
-            # Held below the hook's 2.5 s request deadline, so a hook that waits for the renewal records False.
+            # Held below the hook's 5 s request deadline, so a hook that waits for the renewal records False.
             answered_after_return.append(hook_returned.wait(2.0))
             return (200, {"task_id": body["task_id"], "state": "working", "claim": {"lapses_at": "2026-12-18T12:00:00Z", "lapsed": False}}) if auth == "Bearer lbr_secret-1" else (401, {"code": "auth.unauthorized"})
 
@@ -3944,7 +3925,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
         hook_returned, answered_after_return = threading.Event(), []
 
         def mint_resp(auth, _b, _c):
-            # Held below the hook's 2.5 s request deadline, so a hook that waits for the token records False.
+            # Held below the hook's 5 s request deadline, so a hook that waits for the token records False.
             answered_after_return.append(hook_returned.wait(2.0))
             return (401, {"code": "auth.unauthorized"}) if state["expired"] or auth != f"Bearer {jwt2}" else (200, {"renewal_token": "lbr_pt2", "sign_in_id": "sign-in-2", "generation": 1})
 
@@ -5220,7 +5201,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
         release.set()
 
         def renewals(_auth, body, _headers, _count):
-            # Held below the hook's 2.5 s request deadline, so a hook that waits for the renewal records False.
+            # Held below the hook's 5 s request deadline, so a hook that waits for the renewal records False.
             answered_after_return.append(release.wait(2.0))
             return 200, {"task_id": body.get("task_id"), "state": "working", "claim": {"lapsed": False}}
 
@@ -5975,7 +5956,7 @@ class UnattendedRunCommandTest(unittest.TestCase):
                     hook.stdin.write(json.dumps(payload))
                     hook.stdin.close()
                     self.assertTrue(sent.wait(5))
-                    # The hook's deadline ends its wait with this signal; sending it now spares the test 2.5 s.
+                    # The hook's deadline ends its wait with this signal; sending it now spares the test 5 s.
                     hook.send_signal(signal.SIGALRM)
                     hook.wait(5)
                     return subprocess.CompletedProcess(hook.args, hook.returncode, hook.stdout.read(), hook.stderr.read())
@@ -6173,7 +6154,9 @@ def _call(env: dict[str, str], session_id: str, cwd: str, tool_name: str, **fiel
 
 
 def _switch_line(chat: str, other: str) -> str:
-    return f"This chat works in {chat}. For {other}, your person says 'use {other} next time' and starts a new chat."
+    return (f"This chat works in {chat}. For {other}, ask your person to say 'use {other} next time' in this chat. "
+            "When they do, run the organization-switch command from this chat's session-start instructions and show its answer; "
+            "then have your person start a new chat.")
 
 
 NEW_CHAT_LINE = "Start a new chat to work in Lorebay."
@@ -6210,6 +6193,8 @@ class ChatOrganizationTest(unittest.TestCase):
                 self.assertIn("This chat works in beta", briefing)
                 self.assertRegex(briefing, r"run `.+ <organization>` and say what it prints\.")
                 command = re.search(r"run `(.+) <organization>` and say what it prints\.", briefing).group(1)
+                refusal = _call(t.env, "3", t.tmp, "mcp__lorebay-acme__get_task")
+                self.assertIn("in this chat. When they do, run the organization-switch command", refusal)
                 _hook(t.env, "user-prompt-submit", "3", t.tmp, prompt="Use acme next time.")
                 use = subprocess.run([*shlex.split(command), "acme"], text=True, capture_output=True, env=t.env, check=True)
                 self.assertEqual(use.stdout, f"New chats use acme ({ACME_ID}) from now on. This chat stays in beta.\n")

@@ -17,7 +17,8 @@
     "count": "{value, number, integer}",
     "money": "{value, number, ::currency/USD}",
     "gb": "{value, number, ::measure-unit/digital-gigabyte unit-width-short .#}",
-    "previous": "{label}: {value}"
+    "previous": "{label}: {value}",
+    "noPrevious": "{label}: none"
   },
   "dotStrip": {
     "legend": "Legend",
