@@ -62,9 +62,11 @@ export const SpaceOverviewOnPhone: Story = {
 
 function OverviewGoalsAggregate({
   detail = true,
+  mixedOwners = false,
   phone = false,
 }: {
   detail?: boolean;
+  mixedOwners?: boolean;
   phone?: boolean;
 }) {
   const rows = world.goals.filter(
@@ -84,14 +86,16 @@ function OverviewGoalsAggregate({
           name,
           href: `/${world.org.slug}/${id}`,
         }))}
-        goals={rows.map((goal) => ({
+        goals={rows.map((goal, index) => ({
           id: goal.id,
           key: goal.key,
           name: goal.name,
           space: goal.space,
           state: goal.state,
-          owner: goal.owner,
-          ownerId: goal.ownerId,
+          owner: mixedOwners
+            ? [world.worstCase.long.name, undefined, goal.owner][index]
+            : goal.owner,
+          ownerId: mixedOwners ? undefined : goal.ownerId,
           passed: goal.passed,
           total: goal.total,
           reason: "reason" in goal ? goal.reason : undefined,
@@ -168,6 +172,14 @@ export const AggregateChecks: Story = {
 };
 export const AggregateChecksSmall: Story = {
   render: () => <OverviewGoalsAggregate detail={false} />,
+  tags: ["rtl"],
+};
+export const MixedOwnersAndLargeText: Story = {
+  render: () => (
+    <EnlargedText>
+      <OverviewGoalsAggregate mixedOwners />
+    </EnlargedText>
+  ),
   tags: ["rtl"],
 };
 export const AggregateChecksOnPhone: Story = {

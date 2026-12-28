@@ -9,6 +9,11 @@ use typed_builder::TypedBuilder;
 #[derive(Clone, Debug, Default, TypedBuilder)]
 #[builder(field_defaults(default = Default::default(), setter(into)))]
 pub struct CapacityConfig {
+    pub purge_step: Option<i64>,
+    pub deletion_journal: Option<i64>,
+    pub deletion_split: Option<i64>,
+    pub deletion_chunks: Option<i64>,
+
     pub journal_tries: Option<i64>,
     pub purge: Option<DurationText>,
     pub journal_retry: Option<DurationText>,
@@ -34,6 +39,15 @@ pub struct CapacityConfig {
 #[builder(field_defaults(setter(into)))]
 #[non_exhaustive]
 pub struct Settings {
+    #[builder(default = 250)]
+    pub purge_step: u64,
+    #[builder(default = 100)]
+    pub deletion_journal: u64,
+    #[builder(default = 10000)]
+    pub deletion_split: u64,
+    #[builder(default = 1000)]
+    pub deletion_chunks: usize,
+
     #[builder(default = 3)]
     pub journal_tries: u32,
     #[builder(default = Duration::from_secs(1))]
@@ -132,6 +146,7 @@ impl CapacityConfig {
             .retry_outage(outage.value)
             .build();
         self.check_paces(group, &mut settings);
+        self.check_batches(group, &mut settings);
         (settings, storage_timeout, provider_timeout)
     }
 }
@@ -195,5 +210,37 @@ impl CapacityConfig {
                 Duration::from_millis(100)..=Duration::from_secs(60),
             ),
         ]);
+    }
+}
+
+impl CapacityConfig {
+    fn check_batches(&self, group: &mut Group<'_>, settings: &mut Settings) {
+        let mut advanced = group.group("advanced");
+        advanced.group("batches").counts([
+            (
+                "purge_step",
+                self.purge_step,
+                &mut settings.purge_step,
+                10..=1000,
+            ),
+            (
+                "deletion_journal",
+                self.deletion_journal,
+                &mut settings.deletion_journal,
+                1..=1000,
+            ),
+            (
+                "deletion_split",
+                self.deletion_split,
+                &mut settings.deletion_split,
+                100..=10000,
+            ),
+        ]);
+        advanced.group("batches").counts([(
+            "deletion_chunks",
+            self.deletion_chunks,
+            &mut settings.deletion_chunks,
+            10..=10000,
+        )]);
     }
 }
