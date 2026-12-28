@@ -8,6 +8,7 @@ use lorebay_messages::{Value as MessageValue, message};
 use sea_orm::DatabaseTransaction;
 use uuid::Uuid;
 
+use super::health_inputs::RuleInputs;
 use super::pursuit::named_agents;
 use super::read::doing_now_age;
 use super::words::{api_time, budget};
@@ -53,28 +54,36 @@ pub(super) async fn read(
     at: (&DatabaseTransaction, &LibraryState, &Caller),
     row: &space_goal::Model,
     terms: &space_goal_terms::Model,
-    (names, pursuer): (&super::words::Names, Option<&GoalPursuer>),
+    (names, pursuer, inputs): (&super::words::Names, Option<&GoalPursuer>, &RuleInputs),
 ) -> Result<GoalSpend, GoalError> {
     let pursuers = pursuer
         .cloned()
         .map(|pursuer| (row.id, pursuer))
         .into_iter()
         .collect();
-    reads(at, from_ref(row), from_ref(terms), (names, &pursuers))
-        .await?
-        .remove(&row.id)
-        .ok_or_else(|| anyhow::anyhow!("Missing goal spend").into())
+    reads(
+        at,
+        from_ref(row),
+        from_ref(terms),
+        (names, &pursuers, inputs),
+    )
+    .await?
+    .remove(&row.id)
+    .ok_or_else(|| anyhow::anyhow!("Missing goal spend").into())
 }
 
 pub(super) async fn reads(
     (tx, state, caller): (&DatabaseTransaction, &LibraryState, &Caller),
     rows: &[space_goal::Model],
     terms: &[space_goal_terms::Model],
-    (names, pursuers): (&super::words::Names, &HashMap<Uuid, GoalPursuer>),
+    (names, pursuers, inputs): (
+        &super::words::Names,
+        &HashMap<Uuid, GoalPursuer>,
+        &RuleInputs,
+    ),
 ) -> Result<HashMap<Uuid, GoalSpend>, GoalError> {
     let spaces = unique_uuids(&rows.iter().map(|row| row.space_id).collect::<Vec<_>>());
-    let (tasks, reports) = super::health_inputs::spend_inputs((tx, state), rows).await?;
-    let coverage_reports = reports.clone();
+    let (tasks, reports) = (&inputs.tasks[..], &inputs.reports[..]);
     let sponsors = people_with_former(
         tx,
         &caller.tenant_id,
@@ -106,7 +115,7 @@ pub(super) async fn reads(
                 state,
                 terms,
                 &mut spend,
-                (&tasks, &coverage_reports),
+                (tasks, reports),
                 (pursuers.get(&terms.goal_id), &agents, &sponsors),
             )?;
             spend.bounds = pursuers.get(&terms.goal_id).map(|pursuer| {
@@ -161,7 +170,7 @@ async fn bounds_context(
 
 fn figures(
     state: &LibraryState,
-    reports: Vec<space_goal_spend_report::Model>,
+    reports: &[space_goal_spend_report::Model],
     agents: &HashMap<Uuid, super::GoalAgent>,
 ) -> Result<HashMap<Uuid, Vec<GoalSpendFigure>>, GoalError> {
     let mut figures = HashMap::<_, Vec<_>>::new();
@@ -171,7 +180,7 @@ fn figures(
             .ok_or_else(|| anyhow::anyhow!("Missing spend agent"))?;
         let figure = figure(
             state,
-            &row,
+            row,
             PersonRef {
                 id: agent.id,
                 name: agent.name.clone(),
@@ -327,11 +336,15 @@ pub(super) async fn preview(
     let names =
         super::words::names(tx, &caller.tenant_id, (goals, iter::empty()), terms, &[]).await?;
     let pursuers = super::pursuit::current_pursuers((tx, write.state()), caller, goals).await?;
+    let (tasks, reports) = super::health_inputs::spend_inputs((tx, write.state()), goals).await?;
+    let mut inputs = RuleInputs::default();
+    inputs.tasks = tasks;
+    inputs.reports = reports;
     let mut spends = reads(
         (tx, write.state(), caller),
         goals,
         terms,
-        (&names, &pursuers),
+        (&names, &pursuers, &inputs),
     )
     .await?;
     let spend = spends

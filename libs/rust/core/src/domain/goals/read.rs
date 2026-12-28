@@ -11,8 +11,10 @@ use uuid::Uuid;
 
 use super::check_state::{Board, PASSED};
 use super::confirmation;
+use super::health_inputs::RuleInputs;
 use super::input::invalid;
 use super::pursuit::{current_pursuers, latest_pursuit};
+use super::spend_words::{read as read_spend, reads as read_spends};
 use super::verifying::verifiers;
 use super::words::{self, enum_value};
 use super::*;
@@ -359,8 +361,9 @@ pub(super) async fn render(
     let pursuit = latest_pursuit((tx, state), caller, row.id).await?;
     let pursuer = pursuit.as_ref().and_then(|latest| latest.pursuer(&row));
     let said = (&confirmation, finished.as_ref());
-    let spend = super::spend_words::read(context, &row, &terms, (&names, pursuer.as_ref())).await?;
-    let health = render_health(context, &row, (pursuer.is_some(), said)).await?;
+    let inputs = RuleInputs::load((tx, state), from_ref(&row)).await?;
+    let spend = read_spend(context, &row, &terms, (&names, pursuer.as_ref(), &inputs)).await?;
+    let health = render_health(context, &row, (pursuer.is_some(), said), &inputs).await?;
     let (mut health, next_update_due) =
         super::update_reads::read_health((tx, state), &row, pursuer.as_ref(), health).await?;
     if let Some(proposed) = &proposed {
@@ -755,7 +758,7 @@ pub(in crate::domain) async fn summaries(
 }
 
 pub(in crate::domain) async fn summaries_with_updates(
-    (tx, state, caller): (&DatabaseTransaction, &LibraryState, &Caller),
+    context @ (tx, state, caller): (&DatabaseTransaction, &LibraryState, &Caller),
     rows: Vec<space_goal::Model>,
     terms: Vec<space_goal_terms::Model>,
     updates: &super::update_reads::UpdateReads,
@@ -768,9 +771,9 @@ pub(in crate::domain) async fn summaries_with_updates(
     let slugs = space_slugs(tx, &rows).await?;
     let mut pursuers = current_pursuers((tx, state), caller, &rows).await?;
     let proposals = super::proposal::views((tx, state, caller), &rows).await?;
-    let mut spends =
-        super::spend_words::reads((tx, state, caller), &rows, &terms, (&names, &pursuers)).await?;
-    let health_reads = super::health_reads::load((tx, state, Some(caller)), &rows).await?;
+    let inputs = RuleInputs::load((tx, state), &rows).await?;
+    let mut spends = read_spends(context, &rows, &terms, (&names, &pursuers, &inputs)).await?;
+    let health_reads = super::health_reads::load((tx, state, Some(caller)), &rows, &inputs).await?;
     rows.into_iter()
         .map(|row| {
             let pursuer = pursuers.remove(&row.id);
@@ -960,9 +963,10 @@ async fn render_health(
     context: (&DatabaseTransaction, &LibraryState, &Caller),
     row: &space_goal::Model,
     (pursued, (confirmation, finished)): (bool, (&Option<GoalConfirmation>, Option<&GoalFinished>)),
+    inputs: &RuleInputs,
 ) -> Result<(GoalHealth, Option<String>), GoalError> {
     let (tx, state, caller) = context;
-    let reads = super::health_reads::load((tx, state, Some(caller)), from_ref(row)).await?;
+    let reads = super::health_reads::load((tx, state, Some(caller)), from_ref(row), inputs).await?;
     let read = reads
         .get(&row.id)
         .ok_or_else(|| anyhow::anyhow!("Missing goal health words"))?;

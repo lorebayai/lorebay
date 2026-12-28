@@ -429,9 +429,15 @@ async fn capture_reason(
         .transpose()
         .map_err(anyhow::Error::from)?
         .unwrap_or_default();
-    let contexts =
-        super::health_reads::load((write.transaction(), write.state(), None), from_ref(row))
+    let inputs =
+        super::health_inputs::RuleInputs::load((write.transaction(), write.state()), from_ref(row))
             .await?;
+    let contexts = super::health_reads::load(
+        (write.transaction(), write.state(), None),
+        from_ref(row),
+        &inputs,
+    )
+    .await?;
     let context = contexts
         .get(&row.id)
         .ok_or_else(|| anyhow::anyhow!("Missing snapshot health words"))?;

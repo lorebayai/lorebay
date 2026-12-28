@@ -53,6 +53,7 @@ impl HealthRead {
 pub(super) async fn load(
     (tx, state, caller): (&DatabaseTransaction, &LibraryState, Option<&Caller>),
     goals: &[space_goal::Model],
+    inputs: &RuleInputs,
 ) -> Result<HashMap<Uuid, HealthRead>, GoalError> {
     if goals.is_empty() {
         return Ok(HashMap::new());
@@ -78,8 +79,7 @@ pub(super) async fn load(
         .build()
         .latest_for(&ids)
         .await?;
-    let inputs = RuleInputs::load((tx, state), goals).await?;
-    let (agents, people) = reason_names((tx, state, caller), goals, (&pursuits, &inputs)).await?;
+    let (agents, people) = reason_names((tx, state, caller), goals, (&pursuits, inputs)).await?;
     let redacted = match caller {
         Some(caller) => conceals_request_details(state, tx, caller).await?,
         None => true,
@@ -99,7 +99,7 @@ pub(super) async fn load(
         let context = ReasonContext {
             goal,
             terms,
-            inputs: &inputs,
+            inputs,
             pursuit,
             agent,
             people: &people,
