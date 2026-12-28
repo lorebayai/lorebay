@@ -162,7 +162,6 @@ goal-history-check = C-{ $number } { $before ->
 goal-history-terms = Terms v{ $number } · set by { $actor } { $channel ->
     [chat] in chat
     [cli] via { request-channel-cli }
-    [mcp] via MCP
     [step_up] { request-channel-step-up }
    *[web] { request-channel-web }
 }
