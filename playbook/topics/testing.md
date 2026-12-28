@@ -134,6 +134,8 @@ The project is a black box: its API is the only way in.
 
 ## Unit tests
 
+Rust unit tests live only in the crates the [`unit` job](../../.github/workflows/pull-request.yml) names.
+
 The default is zero. A function gets one only when it is pure, its logic has
 many input cases, such as a parser, a calculation or a permission rule, and
 integration tests would need one scenario per case. It gets one table-driven
