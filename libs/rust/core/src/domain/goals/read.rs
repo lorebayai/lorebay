@@ -208,12 +208,13 @@ async fn read_record(
     let no_agent = no_agent(tx, caller, authorized, &goal).await?;
     let work = goal_work(handle, state, caller, &row).await?;
     let doing_now = doing_now(tx, state, &row, &goal).await?;
+    let latest_update = super::update_reads::latest((tx, state, caller), &row, &goal).await?;
     Ok(GoalRead {
         checks: goal.terms.checks.clone(),
         goal,
         no_agent,
         work,
-        latest_update: None,
+        latest_update,
         doing_now,
     })
 }
@@ -359,8 +360,10 @@ pub(super) async fn render(
     let pursuer = pursuit.as_ref().and_then(|latest| latest.pursuer(&row));
     let said = (&confirmation, finished.as_ref());
     let spend = super::spend_words::read(context, &row, &terms, (&names, pursuer.as_ref())).await?;
-    let mut health =
+    let health =
         render_health((tx, state), &row, &terms, (pursuer.is_some(), said), &spend).await?;
+    let (mut health, next_update_due) =
+        super::update_reads::read_health((tx, state), &row, pursuer.as_ref(), health).await?;
     if let Some(proposed) = &proposed {
         health.reason = proposed.reason();
     }
@@ -391,7 +394,7 @@ pub(super) async fn render(
             .as_ref()
             .and_then(|latest| latest.released(&row, &state.settings().catalogs)),
         verifiers,
-        next_update_due: None,
+        next_update_due,
         waiting,
         proposed,
         changes_waiting: None,
@@ -748,6 +751,16 @@ pub(in crate::domain) async fn summaries(
     rows: Vec<space_goal::Model>,
     terms: Vec<space_goal_terms::Model>,
 ) -> Result<Vec<GoalSummary>, GoalError> {
+    let updates = super::update_reads::load(tx, state, &rows).await?;
+    summaries_with_updates((tx, state, caller), rows, terms, &updates).await
+}
+
+pub(in crate::domain) async fn summaries_with_updates(
+    (tx, state, caller): (&DatabaseTransaction, &LibraryState, &Caller),
+    rows: Vec<space_goal::Model>,
+    terms: Vec<space_goal_terms::Model>,
+    updates: &super::update_reads::UpdateReads,
+) -> Result<Vec<GoalSummary>, GoalError> {
     let pairs: Vec<_> = rows.iter().map(|row| (row.id, row.terms_version)).collect();
     let checks = GoalTermCheckRepository::builder().connection(tx).build();
     let checks = checks.for_versions(&pairs).await?;
@@ -765,7 +778,6 @@ pub(in crate::domain) async fn summaries(
                 .get(&row.id)
                 .ok_or_else(|| anyhow::anyhow!("Missing current goal terms"))?;
             let pursuer = pursuers.remove(&row.id);
-            let goal_checks = checks.iter().filter(|check| check.goal_id == row.id);
             let spend = spends
                 .remove(&row.id)
                 .ok_or_else(|| anyhow::anyhow!("Missing goal spend"))?;
@@ -785,20 +797,15 @@ pub(in crate::domain) async fn summaries(
                 state: enum_value(&row.state)?,
                 kind: enum_value(&row.kind)?,
                 owner: words::person(&names, row.owner_person_id)?,
-                health: words::health(
-                    &row,
-                    terms,
-                    (state.read_time().date_naive(), pursuer.is_some()),
-                    instead,
-                    &spend.figures,
+                health: summary_health(
+                    updates,
+                    (&row, terms, pursuer.as_ref()),
+                    (instead, &spend.figures, state.read_time()),
                 )?,
-                checks_passed: checks_passed(
-                    passed.get(&row.id).copied().unwrap_or(0),
-                    goal_checks.count(),
-                ),
+                checks_passed: summary_checks_passed(&row, &passed, &checks),
                 spend,
                 pursuer,
-                update_age: None,
+                update_age: updates.age(row.id, state.read_time()),
                 confirmation,
                 finished,
                 passed_on: words::passed_on(&row, &names)?,
@@ -953,11 +960,14 @@ async fn render_health(
     terms: &space_goal_terms::Model,
     (pursued, (confirmation, finished)): (bool, (&Option<GoalConfirmation>, Option<&GoalFinished>)),
     spend: &GoalSpend,
-) -> Result<GoalHealth, GoalError> {
+) -> Result<(GoalHealth, Option<String>), GoalError> {
     let today = (state.read_time().date_naive(), pursued);
     let instead = said_instead(confirmation, finished, &row.state);
     if terms.version == row.terms_version {
-        return words::health(row, terms, today, instead, &spend.figures);
+        return Ok((
+            words::health(row, terms, today, instead.clone(), &spend.figures)?,
+            instead,
+        ));
     }
     let current = GoalTermsRepository::builder()
         .connection(tx)
@@ -965,7 +975,10 @@ async fn render_health(
         .at_version(row.id, row.terms_version)
         .await?
         .ok_or(GoalError::NotFound)?;
-    words::health(row, &current, today, instead, &spend.figures)
+    Ok((
+        words::health(row, &current, today, instead.clone(), &spend.figures)?,
+        instead,
+    ))
 }
 
 fn summary_space(
@@ -979,6 +992,43 @@ fn summary_space(
             .cloned()
             .ok_or_else(|| anyhow::anyhow!("Missing goal space slug"))?,
     })
+}
+
+fn summary_health(
+    updates: &super::update_reads::UpdateReads,
+    (row, terms, pursuer): (
+        &space_goal::Model,
+        &space_goal_terms::Model,
+        Option<&GoalPursuer>,
+    ),
+    (instead, figures, now): (
+        Option<String>,
+        &[GoalSpendFigure],
+        chrono::DateTime<chrono::Utc>,
+    ),
+) -> Result<GoalHealth, GoalError> {
+    let base = words::health(
+        row,
+        terms,
+        (now.date_naive(), pursuer.is_some()),
+        instead.clone(),
+        figures,
+    )?;
+    updates.health(row, pursuer, (base, instead), now)
+}
+
+fn summary_checks_passed(
+    row: &space_goal::Model,
+    passed: &HashMap<Uuid, usize>,
+    checks: &[space_goal_term_check::Model],
+) -> String {
+    checks_passed(
+        passed.get(&row.id).copied().unwrap_or(0),
+        checks
+            .iter()
+            .filter(|check| check.goal_id == row.id)
+            .count(),
+    )
 }
 
 async fn terms_relayer(

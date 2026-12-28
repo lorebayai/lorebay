@@ -1,5 +1,6 @@
 "use client";
 
+import { Button } from "@lorebay/ui/button";
 import { FocusedPageLead } from "@lorebay/ui/focused-page";
 import { useTranslations } from "#translator";
 import type { ReactNode } from "react";
@@ -23,7 +24,10 @@ import {
 import { deadLink } from "../auth/recovery-refusals";
 import { useAuthSubmission, useStripCode } from "../auth/use-auth-submission";
 
-export function InvalidAuthLink() {
+export function InvalidAuthLink({
+  href,
+  sendNewLink,
+}: { href?: string; sendNewLink?: boolean } = {}) {
   const t = useTranslations();
   useStripCode();
   return (
@@ -32,8 +36,24 @@ export function InvalidAuthLink() {
       titleSize="section"
       description={
         <FocusedPageLead>
-          {t("web.account.emailLink.invalidDescription")}
+          {t(
+            sendNewLink
+              ? "web.account.emailLink.invalidNewLinkDescription"
+              : "web.account.emailLink.invalidDescription",
+          )}
         </FocusedPageLead>
+      }
+      actionLayout="stack"
+      primaryAction={
+        href && (
+          <Button size="lg" variant="primary" render={<a href={href} />}>
+            {t(
+              sendNewLink
+                ? "web.account.emailLink.sendNewLink"
+                : "web.account.emailLink.signIn",
+            )}
+          </Button>
+        )
       }
     />
   );
@@ -72,7 +92,15 @@ export function AuthConfirmClient({
   const refusal = result?.ok === false ? result : undefined;
   const errors = useFieldWords(refusal?.fields, newAccount?.rule);
   if (value?.kind === "email_confirmed") return <EmailChangeConfirmedView />;
-  if (refusal?.code === "link.invalid") return <InvalidAuthLink />;
+  if (refusal?.code === "link.invalid")
+    return (
+      <InvalidAuthLink
+        href={newLinkHref ?? newAccount?.signInHref}
+        sendNewLink={
+          Boolean(newLinkHref) && (kind === "recovery" || Boolean(newAccount))
+        }
+      />
+    );
   if (refusal && deadLink.has(refusal.code))
     return (
       <DeadLink

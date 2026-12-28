@@ -2090,6 +2090,33 @@ fn goals_changed_renders_health_words_and_goal_link() -> Result<()> {
 }
 
 #[test]
+fn goals_changed_reports_recovery_when_health_becomes_on_track() -> Result<()> {
+    let registry = TypeRegistry::new(core_types())?;
+    let notice = registry
+        .types_for("goal.health_changed", 1)
+        .context("no goal health type")?;
+    let ctx = context(&directory_names())?;
+    for (from, words) in [("off_track", "Off track"), ("at_risk", "At risk")] {
+        let mut event = moment(
+            "goal.health_changed",
+            "ChangeGoalHealth",
+            metadata(json!({"from": from, "to": "on_track"}))?,
+        )?;
+        event.refs.space_id = Some(SPACE);
+        event.refs.record = Some(record("goal", Uuid::from_u128(908), Some("G-1")));
+        let fields = notice.handler.fields(&event).context("recovery fields")?;
+        let text = registry
+            .render(&notice.key, &fields, &ctx)
+            .context("recovery text")?;
+        assert_eq!(
+            text.lines,
+            [format!("G-1 is no longer {words} · Annual plans")]
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn spaces_goals_received_words_policies_and_links_each_cause() -> Result<()> {
     let registry = TypeRegistry::new(core_types())?;
     let notice = registry

@@ -6,13 +6,17 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::helpers::{
-    NEWEST_VERSION, Server, TEST_PASSWORD, TEST_USERNAME, assert_problem, authorize_for, call,
-    call_error, create_space, join_agent_in_space, list_page, login, mcp_call, request,
+    DEVICE_A, NEWEST_VERSION, Server, TEST_PASSWORD, TEST_USERNAME, assert_problem, authorize_for,
+    call, call_error, create_password_session_ok, create_space, join_agent_in_space, list_page,
+    login, mcp_call, request,
 };
 use crate::idempotency::send;
+use crate::requests::inbox::wait_for_inbox_update;
 use crate::requests::person_requests::arrivals::{
     assert_shared_decision_link, connect_shared_agent,
 };
+use crate::requests::person_requests::helpers::web_post;
+use crate::requests::person_requests::knowledge_proposals::authorize_claude_agent;
 use crate::tasks::helpers::{create, setup, setup_on, space_member};
 
 const GOALS: &str = "/v1/namespaces/team/spaces/team/goals";
@@ -1294,6 +1298,231 @@ async fn agent_proposes_goal_and_owner_approves_it() {
 }
 
 #[tokio::test]
+async fn approved_proposal_opens_period_one_and_refused_or_declined_opens_none() {
+    let (server, person, agent) = setup().await;
+    let g1 = propose_via_http(&server, &agent).await;
+    assert!(g1["next_update_due"].is_null());
+    call_error(
+        &server,
+        &agent,
+        "approve_goal",
+        json!({"goal_id":g1["id"],"version":1,"quote":"Approved"}),
+    )
+    .await;
+    let wrong = request(
+        &server,
+        &person,
+        Method::POST,
+        &format!("{GOALS}/G-1/approve"),
+        json!({"version":99}),
+    )
+    .await;
+    assert_eq!(wrong.status(), StatusCode::CONFLICT);
+    assert!(
+        list_page(&server, &person, &format!("{GOALS}/G-1"), &[]).await["next_update_due"]
+            .is_null()
+    );
+    approve_via_http(&server, &person, "G-1", 1).await;
+    call(&server, &agent, "pursue_goal", json!({"goal_id":g1["id"]})).await;
+    assert!(
+        list_page(&server, &agent, &format!("{GOALS}/G-1"), &[]).await["next_update_due"]
+            .is_string()
+    );
+    let update = call(
+        &server,
+        &agent,
+        "add_goal_update",
+        json!({"goal_id":g1["id"],"headline":"First period","health":"on_track"}),
+    )
+    .await;
+    assert_eq!(update["period"], 1, "{update}");
+    propose_via_http(&server, &agent).await;
+    let declined: Value = request(
+        &server,
+        &person,
+        Method::POST,
+        &format!("{GOALS}/G-2/decline"),
+        json!({"version":1,"reason":"Not now"}),
+    )
+    .await
+    .json()
+    .await
+    .unwrap();
+    assert!(declined["next_update_due"].is_null());
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn approval_not_me_from_off_track_emits_no_recovery_notice_and_reapproval_opens_next_period()
+{
+    let (server, person, agent) = setup().await;
+    let juno = setup_juno_relay(&server, &person).await;
+    let g1 = propose_via_http(&server, &agent).await;
+    call(
+        &server,
+        &juno,
+        "approve_goal",
+        json!({"goal_id":g1["id"],"version":1,"quote":"Approved"}),
+    )
+    .await;
+    call(&server, &agent, "pursue_goal", json!({"goal_id":g1["id"]})).await;
+    post_finding(&server, &person, "G-1", "fail", "Blocked").await;
+    let req_id = g1["proposed"]["request"]["id"].as_str().unwrap();
+    take_back_proposal_via_agent(&server, &person, &juno, req_id).await;
+    let returned = list_page(&server, &person, &format!("{GOALS}/G-1"), &[]).await;
+    assert_eq!(returned["state"], "proposed");
+    assert!(returned["finished"].is_null());
+    assert!(returned["next_update_due"].is_null());
+    let web = create_password_session_ok(&server, DEVICE_A).await;
+    let approved = web_post(
+        &server,
+        &web,
+        &format!("{GOALS}/G-1/approve"),
+        json!({"version":2}),
+    )
+    .await;
+    assert_eq!(approved.status(), StatusCode::OK);
+    post_finding(&server, &person, "G-1", "pass", "Fixed").await;
+    call(&server, &agent, "pursue_goal", json!({"goal_id":g1["id"]})).await;
+    let update = call(
+        &server,
+        &agent,
+        "add_goal_update",
+        json!({"goal_id":g1["id"],"headline":"Reapproved","health":"off_track"}),
+    )
+    .await;
+    assert_eq!(update["period"], 2, "{update}");
+    let token = person["access_token"].as_str().unwrap();
+    let goal_inbox = wait_for_inbox_update(
+        &server,
+        token,
+        "/v1/namespaces/team/inbox?kind=goals",
+        |i| {
+            i["text"]
+                .as_str()
+                .is_some_and(|t| t.contains("is Off track"))
+        },
+    )
+    .await
+    .unwrap();
+    assert!(
+        !goal_inbox["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|i| i["text"].as_str().is_some_and(|t| t.contains("no longer"))),
+        "{goal_inbox}"
+    );
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn decline_not_me_opens_no_period_before_approval() {
+    let (server, person, agent) = setup().await;
+    let juno = setup_juno_relay(&server, &person).await;
+    let g1 = propose_via_http(&server, &agent).await;
+    call(
+        &server,
+        &juno,
+        "decline_goal",
+        json!({"goal_id":g1["id"],"version":1,"reason":"Not now","quote":"Not now"}),
+    )
+    .await;
+    let req_id = g1["proposed"]["request"]["id"].as_str().unwrap();
+    take_back_proposal_via_agent(&server, &person, &juno, req_id).await;
+    assert!(
+        list_page(&server, &person, &format!("{GOALS}/G-1"), &[]).await["next_update_due"]
+            .is_null()
+    );
+    let web = create_password_session_ok(&server, DEVICE_A).await;
+    let approved = web_post(
+        &server,
+        &web,
+        &format!("{GOALS}/G-1/approve"),
+        json!({"version":2}),
+    )
+    .await;
+    assert_eq!(approved.status(), StatusCode::OK);
+    call(&server, &agent, "pursue_goal", json!({"goal_id":g1["id"]})).await;
+    let update = call(
+        &server,
+        &agent,
+        "add_goal_update",
+        json!({"goal_id":g1["id"],"headline":"After decline","health":"on_track"}),
+    )
+    .await;
+    assert_eq!(update["period"], 1, "{update}");
+    server.stop().await;
+}
+
+async fn setup_juno_relay(server: &Server, person: &Value) -> Value {
+    let space = list_page(server, person, "/v1/namespaces/team/spaces/team", &[]).await;
+    let juno = authorize_claude_agent(server, person, "Juno").await;
+    join_agent_in_space(server, person, &juno, space["id"].as_str().unwrap(), "Juno").await;
+    juno
+}
+
+async fn post_finding(server: &Server, person: &Value, key: &str, verdict: &str, note: &str) {
+    request(
+        server,
+        person,
+        Method::POST,
+        &format!("{GOALS}/{key}/checks/C-1/findings"),
+        json!({"verdict":verdict,"note":note,"wording_version":1}),
+    )
+    .await
+    .error_for_status()
+    .unwrap();
+}
+
+async fn propose_via_http(server: &Server, agent: &Value) -> Value {
+    let proposed = json!({"title":"Launch plan","outcome":{"parts":[{"quoted":"Ship the release"}]},"checks":[{"wording":{"parts":[{"inferred":"The release is usable"}]}}],"due":"2099-12-31"});
+    let response = request(
+        server,
+        agent,
+        Method::POST,
+        &format!("{GOALS}/propose"),
+        proposed,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    response.json().await.unwrap()
+}
+
+async fn approve_via_http(server: &Server, person: &Value, key: &str, version: i64) {
+    request(
+        server,
+        person,
+        Method::POST,
+        &format!("{GOALS}/{key}/approve"),
+        json!({"version":version}),
+    )
+    .await
+    .error_for_status()
+    .unwrap();
+}
+
+async fn take_back_proposal_via_agent(server: &Server, owner: &Value, agent: &Value, req_id: &str) {
+    let path = format!("/v1/namespaces/team/spaces/team/requests/{req_id}");
+    let current = list_page(server, owner, &path, &[]).await;
+    let decision = &current["resolution"]["not_me"]["decision"];
+    let first = call_error(
+        server,
+        agent,
+        "not_me_request",
+        json!({"request_id":req_id,"decision":decision}),
+    )
+    .await;
+    call(
+        server,
+        agent,
+        "not_me_request",
+        json!({"request_id":req_id,"decision":decision,"confirm":true,"preview":first["preview"],"quote":"Not my approval"}),
+    )
+    .await;
+}
+
+#[tokio::test]
 async fn goal_proposal_answers_the_same_through_web_api_and_mcp() {
     let (server, person, agent) = setup().await;
     let space = list_page(&server, &person, "/v1/namespaces/team/spaces/team", &[]).await;
@@ -1958,6 +2187,188 @@ async fn released_pursuit_returns_catalog_reason_after_sponsor_becomes_viewer() 
         json!({"name":"bob","space":"Team"})
     );
     server.stop().await;
+}
+
+#[tokio::test]
+async fn goal_updates_repeat_the_original_answer_after_more_work() {
+    let (server, person, agent) = setup().await;
+    let goal: Value = request(&server, &person, Method::POST, GOALS, input())
+        .await
+        .json()
+        .await
+        .unwrap();
+    call(
+        &server,
+        &agent,
+        "pursue_goal",
+        json!({"goal_id":goal["id"]}),
+    )
+    .await;
+    let path = format!("{GOALS}/G-1/updates");
+    let key = Uuid::now_v7().to_string();
+    let body = json!({"headline":"Release ready", "health":"on_track", "done":true});
+    let response = send(&server, &agent, (Method::POST, &path, &key), body.clone()).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let first: Value = response.json().await.unwrap();
+    call(
+        &server,
+        &agent,
+        "add_round",
+        json!({"goal_id":goal["id"], "headline":"Follow-up review"}),
+    )
+    .await;
+    let again = send(&server, &agent, (Method::POST, &path, &key), body).await;
+    assert_eq!(again.json::<Value>().await.unwrap(), first);
+    let mcp_key = Uuid::now_v7().to_string();
+    let args = json!({"goal_id":goal["id"], "headline":"Follow-up complete", "health":"off_track", "idempotency_key":mcp_key});
+    let mcp = call(&server, &agent, "add_goal_update", args.clone()).await;
+    let repeat = call(&server, &agent, "add_goal_update", args).await;
+    assert_eq!(mcp, repeat);
+    assert_eq!(first["counts"]["rounds"], 0);
+    for field in ["outcome", "period", "fired", "next_update_due"] {
+        assert_eq!(mcp[field], first[field]);
+    }
+    assert_eq!(mcp["counts"]["rounds"], 1);
+    let read = list_page(&server, &person, &format!("{GOALS}/G-1"), &[]).await;
+    assert_eq!(read["state"], "active");
+    assert_eq!(read["latest_update"]["headline"], "Follow-up complete");
+    assert_eq!(read["health"]["health"], "off_track");
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn confirmation_preview_lists_unbudgeted_spend_totals_once() {
+    let (server, person, agent) = setup().await;
+    let (findings, pass) = claim_pass(&server, &person, &agent).await;
+    request(&server, &person, Method::POST, &findings, pass)
+        .await
+        .error_for_status()
+        .unwrap();
+    request(
+        &server,
+        &agent,
+        Method::POST,
+        &format!("{GOALS}/G-1/spend-reports"),
+        json!({"amount":12,"unit":"usd","basis":"metered","as_of":"2026-01-01T00:00:00Z"}),
+    )
+    .await
+    .error_for_status()
+    .unwrap();
+    let preview = request(
+        &server,
+        &person,
+        Method::POST,
+        &format!("{GOALS}/G-1/confirm"),
+        json!({}),
+    )
+    .await;
+    let problem: Value = preview.json().await.unwrap();
+    let lines = problem["preview"][0]["spend"].as_array().unwrap();
+    assert_eq!(
+        lines
+            .iter()
+            .filter(|line| line.as_str() == Some("$12"))
+            .count(),
+        1,
+        "{lines:?}"
+    );
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn due_update_notice_repeats_in_mcp_answers_until_an_update_is_posted() {
+    let (server, person, agent) = setup().await;
+    let goal: Value = request(&server, &person, Method::POST, GOALS, input())
+        .await
+        .json()
+        .await
+        .unwrap();
+    call(
+        &server,
+        &agent,
+        "pursue_goal",
+        json!({"goal_id":goal["id"]}),
+    )
+    .await;
+    seed_due_update(&server, goal["id"].as_str().unwrap()).await;
+    for _ in 0..2 {
+        let answer = call(&server, &agent, "get_goal", json!({"goal_id":goal["id"]})).await;
+        assert!(
+            answer["updates_due"][0]["words"]
+                .as_str()
+                .unwrap()
+                .starts_with("G-1's update is due ")
+        );
+    }
+    seed_missing_update(&server, goal["id"].as_str().unwrap()).await;
+    let due = call(&server, &agent, "get_goal", json!({"goal_id":goal["id"]})).await;
+    assert_eq!(due["updates_due"][0]["goal_id"], goal["id"]);
+    let updated = call(
+        &server,
+        &agent,
+        "add_goal_update",
+        json!({"goal_id":goal["id"],"headline":"Review ready","health":"on_track"}),
+    )
+    .await;
+    assert!(updated["updates_due"].is_null());
+    let read = call(&server, &agent, "get_goal", json!({"goal_id":goal["id"]})).await;
+    assert!(read["updates_due"].is_null());
+    server.stop().await;
+}
+
+async fn seed_missing_update(server: &Server, goal: &str) {
+    use chrono::SubsecRound;
+    use sea_orm::{
+        ConnectionTrait,
+        sea_query::{Alias, Expr, ExprTrait, Query},
+    };
+    let db = server.open_database().await;
+    let update = Query::update()
+        .table(Alias::new("space_goal_period"))
+        .value(Alias::new("outcome"), "missing")
+        .value(
+            Alias::new("ended_at"),
+            chrono::Utc::now().trunc_subsecs(3).fixed_offset(),
+        )
+        .and_where(Expr::col(Alias::new("goal_id")).eq(Uuid::parse_str(goal).unwrap()))
+        .to_owned();
+    db.execute(&update).await.unwrap();
+    db.close().await.unwrap();
+}
+
+async fn seed_due_update(server: &Server, goal: &str) {
+    use sea_orm::{
+        ConnectionTrait,
+        sea_query::{Alias, Expr, ExprTrait, Query},
+    };
+    let db = server.open_database().await;
+    let now = chrono::Utc::now();
+    let started = (now - chrono::Duration::days(8)).fixed_offset();
+    let update = Query::update()
+        .table(Alias::new("space_goal_period"))
+        .value(Alias::new("starts_at"), started)
+        .value(
+            Alias::new("due_at"),
+            (now - chrono::Duration::days(1)).fixed_offset(),
+        )
+        .value(
+            Alias::new("missing_at"),
+            (now + chrono::Duration::days(365)).fixed_offset(),
+        )
+        .and_where(Expr::col(Alias::new("goal_id")).eq(Uuid::parse_str(goal).unwrap()))
+        .to_owned();
+    db.execute(&update).await.unwrap();
+    let schedule = Query::update()
+        .table(Alias::new("space_goal"))
+        .value(Alias::new("active_since"), started)
+        .value(
+            Alias::new("health_due_at"),
+            Option::<chrono::DateTime<chrono::FixedOffset>>::None,
+        )
+        .and_where(Expr::col(Alias::new("id")).eq(Uuid::parse_str(goal).unwrap()))
+        .to_owned();
+    db.execute(&schedule).await.unwrap();
+    db.close().await.unwrap();
 }
 
 #[tokio::test]

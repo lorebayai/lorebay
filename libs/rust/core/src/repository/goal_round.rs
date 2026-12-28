@@ -1,3 +1,4 @@
+use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QueryOrder,
 };
@@ -13,6 +14,15 @@ pub(crate) struct GoalRoundRepository<'a, C> {
 }
 
 impl<C: ConnectionTrait> GoalRoundRepository<'_, C> {
+    pub async fn count_since(&self, goal: Uuid, since: DateTimeWithTimeZone) -> Result<u64, DbErr> {
+        use sea_orm::PaginatorTrait;
+        Entity::find()
+            .filter(Column::GoalId.eq(goal))
+            .filter(Column::CreatedAt.gt(since))
+            .count(self.connection)
+            .await
+    }
+
     pub async fn insert(&self, row: ActiveModel) -> Result<Model, DbErr> {
         row.insert(self.connection).await
     }
