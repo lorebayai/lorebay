@@ -671,6 +671,7 @@ pub async fn record_request_pickup(
         .await?
         .ok_or(PersonRequestError::NotFound)?;
     if reads_archive_approval(write.handle(), caller, &discovered).await? {
+        open_request_spaces(write, &discovered, SpaceEntry::Other, None).await?;
         let mut row = lock_request_in_tenant(write, &caller.tenant_id, request).await?;
         let now = stored_time(write.now_millis()?)?.with_timezone(&Utc);
         return save_pickup(write, caller, &mut row, now).await;
