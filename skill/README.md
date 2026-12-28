@@ -7,16 +7,14 @@ targets Claude Code 2.1.347 or Codex 0.177.4 (or newer), and
 
 ## Usage
 
-Connecting a tool needs no plugin: the message on Lorebay's Agents page adds only the
-connection. The plugin is a separate choice: it adds the skill, the `/lorebay:` commands
-and the hooks described below. For it, install the CLI and sign in with
-`lorebay login --device --server <url>`; see the [root
-README](../README.md#getting-started) and [apps/cli/README.md](../apps/cli/README.md).
-Install the plugin from this repo's marketplace at the server's release tag (`v0.1.4`) or
-`main`; a server built with `LOREBAY_SOURCE_REF=<ref>` names that ref. `<url>` is the
-server's HTTPS origin, such as `https://lorebay.example.com:8443` (OAuth rejects `http://`
-outside `localhost`, `127.0.0.1` and `::1`). `<mcp>` is your namespace's MCP address from
-Lorebay's connect step.
+Connecting a tool needs no plugin: the message on Lorebay's Agents page adds only the connection.
+The plugin is a separate choice: it adds the skill, the `/lorebay:` commands and the hooks described
+below. For it, install the CLI and sign in with `lorebay login --device --server <url>`; see the
+[root README](../README.md#getting-started) and [apps/cli/README.md](../apps/cli/README.md). Install
+the plugin from this repo's marketplace at the server's release tag (`v0.1.4`); a server built with
+`LOREBAY_SOURCE_REF=<ref>` names that ref. `<url>` is the server's HTTPS origin, such as
+`https://lorebay.example.com:8443` (OAuth rejects `http://` outside `localhost`, `127.0.0.1` and
+`::1`). `<mcp>` is your namespace's MCP address from Lorebay's connect step.
 
 With a private CA, on each machine add `<server address> lorebay.example.com` to
 hosts, keep `ca.crt` at a fixed path (e.g. `~/.local/share/lorebay/ca.crt`),
@@ -38,6 +36,10 @@ in), then start `codex` once to trust the hooks; it skips new or changed hooks u
 codex plugin marketplace add https://github.com/lorebayai/lorebay.git --ref v0.1.4 && codex plugin add lorebay@lorebay && codex mcp add lorebay --url <mcp>
 ```
 
+For development, or for changes newer than the last release, use a local checkout: clone the repo, add the connection as above and, at the checkout's root:
+- Claude Code: `claude plugin marketplace add ./ && claude plugin install lorebay@lorebay`. After `git pull`, restart it or run `/reload-plugins`.
+- Codex: `codex plugin marketplace add ./ && codex plugin add lorebay@lorebay`; a plugin added from GitHub needs `codex plugin marketplace remove lorebay` first. After `git pull`, run `codex plugin add lorebay@lorebay` again, then start `codex` once to trust changed hooks.
+
 Codex's own settings decide what else works:
 - The hooks read its sign-in from `$CODEX_HOME/.credentials.json` or the macOS
   Keychain, not a Linux keyring: then there is no session context or arrivals,
@@ -47,17 +49,16 @@ Codex's own settings decide what else works:
   `$LOREBAY_HOME/agents` (`~/.lorebay/agents`).
 - `codex exec` has nobody to ask: what needs approval doesn't run.
 
-Verify with `claude plugin details lorebay@lorebay` or `codex plugin list`. Codex updates `main` at start; Claude Code needs auto-update under `/plugin`. Plugins with this check ask once when newer. Manual: `claude plugin marketplace update lorebay && claude plugin update lorebay@lorebay`; `codex plugin marketplace upgrade lorebay`.
+Verify with `claude plugin details lorebay@lorebay` or `codex plugin list`. Release installs with the update check ask once when newer.
 
-Sign in and confirm the tool connection in the browser. Ask the agent to make a space, or
-give it the `lorebay space join-prompt <space> --prompt-only` output for `join_space`
-(another connection or agent asks for sponsor consent via a browser link). Space and Host
-approvals must pass before work starts. Each repo or folder's agent, space and server live
-in `${CLAUDE_PLUGIN_DATA}/choices.json` (fallback
-`$CLAUDE_CONFIG_DIR/lorebay-choices.json`) for Claude Code and
-`$CODEX_HOME/lorebay-choices.json` for Codex; worktrees and subfolders inherit the repo
-entry unless overridden. Use `/lorebay:status`, `/lorebay:choose`, `/lorebay:clear-choice`
-(`$lorebay:…` in Codex; `--folder` for one folder); `choices.json` is editable.
+Sign in and confirm the tool connection in the browser. Ask the agent to make a space, or give it
+the `lorebay space join-prompt <space> --prompt-only` output for `join_space` (another connection or
+agent asks for sponsor consent via a browser link). Space and Host approvals must pass before work
+starts. Each repo or folder's agent, space and server live in `${CLAUDE_PLUGIN_DATA}/choices.json`
+(fallback `$CLAUDE_CONFIG_DIR/lorebay-choices.json`) for Claude Code and
+`$CODEX_HOME/lorebay-choices.json` for Codex; worktrees and subfolders inherit the repo entry unless
+overridden. Use `/lorebay:status`, `/lorebay:choose`, `/lorebay:clear-choice` (`$lorebay:…` in
+Codex; `--folder` for one folder); `choices.json` is editable.
 
 To start one chat as another agent of the sign-in, name it at launch:
 `LOREBAY_AGENT=Tern claude` or `LOREBAY_AGENT=Tern codex --no-daemon`. The saved
