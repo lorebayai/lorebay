@@ -318,13 +318,7 @@ async fn tokens_pause_while_the_release_key_is_off() {
             .iter()
             .all(|i| i["kind"] != "token")
     );
-    let response = make(
-        &server,
-        &browser,
-        json!({}),
-        &Uuid::now_v7().to_string(),
-    )
-    .await;
+    let response = make(&server, &browser, json!({}), &Uuid::now_v7().to_string()).await;
     assert_problem(
         response,
         StatusCode::NOT_IMPLEMENTED,
@@ -548,10 +542,7 @@ async fn token_search_and_audit_exclude_other_spaces_and_csv_is_control() {
         .unwrap();
     assert_problem(response, StatusCode::FORBIDDEN, "token.control").await;
     let after = list_page(&server, &person, &audit, &[("limit", "100")]).await;
-    assert!(
-        !after.to_string().contains("audit_log.exported"),
-        "{after}"
-    );
+    assert!(!after.to_string().contains("audit_log.exported"), "{after}");
     read_refused(
         &server,
         &token,
@@ -686,6 +677,44 @@ async fn uuid_shaped_token_name_conflicts_on_duplicate_and_revokes_by_name() {
 }
 
 #[tokio::test]
+async fn revoke_by_uuid_prefers_token_id_over_matching_token_name() {
+    let (server, browser) = fresh().await;
+    let first = token(&server, &browser, json!({"name":"first"})).await;
+    let second = token(&server, &browser, json!({"name": first["id"]})).await;
+    let revoked = server
+        .internal(
+            Method::POST,
+            &namespace_path(&format!("/tokens/{}/revoke", first["id"].as_str().unwrap())),
+            "127.0.0.1",
+        )
+        .bearer_auth(browser["access_token"].as_str().unwrap())
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(revoked.status(), StatusCode::OK);
+    let refused = server
+        .json(
+            Method::GET,
+            "/v1/me/profile",
+            json!({}),
+            first["secret"].as_str(),
+        )
+        .await;
+    assert_problem(refused, StatusCode::UNAUTHORIZED, "token.revoked").await;
+    let live = server
+        .json(
+            Method::GET,
+            "/v1/me/profile",
+            json!({}),
+            second["secret"].as_str(),
+        )
+        .await;
+    assert_eq!(live.status(), StatusCode::OK);
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn token_cannot_bypass_sign_in_security_gate_on_session_delete() {
     let (server, browser) = fresh().await;
     let created = token(&server, &browser, json!({"name":"release-bot"})).await;
@@ -706,6 +735,16 @@ async fn token_cannot_bypass_sign_in_security_gate_on_session_delete() {
     server.stop().await;
 }
 
+async fn backdate_token(server: &Server, created: &Value) {
+    server
+        .set_timestamp_by_id(
+            ("personal_token", "expires_at"),
+            Uuid::parse_str(created["id"].as_str().unwrap()).unwrap(),
+            (chrono::Utc::now() - chrono::TimeDelta::days(1)).fixed_offset(),
+        )
+        .await;
+}
+
 #[tokio::test]
 async fn expired_token_stays_expired_without_notice_when_member_is_removed() {
     use helpers::{TEST_PASSWORD, TEST_USERNAME, create_password_session_for};
@@ -718,14 +757,13 @@ async fn expired_token_stays_expired_without_notice_when_member_is_removed() {
     create_space(&server, &owner, "Team").await;
     tasks::space_member(&server, &owner, Method::POST, "contributor").await;
     let browser = create_password_session_for(&server, "bob", DEVICE_A).await;
-    let created = token(&server, &browser, json!({"name":"stale-ops","space":"team"})).await;
-    server
-        .set_timestamp_by_id(
-            ("personal_token", "expires_at"),
-            Uuid::parse_str(created["id"].as_str().unwrap()).unwrap(),
-            (chrono::Utc::now() - chrono::TimeDelta::days(1)).fixed_offset(),
-        )
-        .await;
+    let created = token(
+        &server,
+        &browser,
+        json!({"name":"stale-ops","space":"team"}),
+    )
+    .await;
+    backdate_token(&server, &created).await;
     let removed = request(
         &server,
         &owner,
@@ -750,6 +788,48 @@ async fn expired_token_stays_expired_without_notice_when_member_is_removed() {
         !updates.to_string().contains("stale-ops"),
         "unexpected stopped notice: {updates}"
     );
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn expired_token_stays_expired_when_removed_from_org() {
+    use helpers::{TEST_PASSWORD, TEST_USERNAME, create_password_session_for};
+    let server = Server::configured_with_users(
+        &[(TEST_USERNAME, TEST_PASSWORD), ("bob", TEST_PASSWORD)],
+        |c| c["sign_in"]["fresh_for"] = json!("15m"),
+    )
+    .await;
+    let owner = server.tokens().await;
+    let browser = create_password_session_for(&server, "bob", DEVICE_A).await;
+    let created = token(&server, &browser, json!({"name":"stale-org"})).await;
+    backdate_token(&server, &created).await;
+    let people = list_page(&server, &owner, &namespace_path("/people"), &[]).await;
+    let bob_id = people["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["username"] == "bob")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap();
+    let removed = request(
+        &server,
+        &owner,
+        Method::DELETE,
+        &namespace_path(&format!("/people/{bob_id}")),
+        json!({"confirm":true}),
+    )
+    .await;
+    assert_eq!(removed.status(), StatusCode::OK);
+    let refused = server
+        .json(
+            Method::GET,
+            "/v1/me/profile",
+            json!({}),
+            created["secret"].as_str(),
+        )
+        .await;
+    assert_problem(refused, StatusCode::UNAUTHORIZED, "token.expired").await;
     server.stop().await;
 }
 
@@ -847,8 +927,7 @@ async fn assert_inbox_scope(server: &Server, person: &Value, token: &Value) {
     );
 }
 
-#[tokio::test]
-async fn space_token_narrows_agent_waiting_resolved_prompts_and_run_spaces() {
+async fn seed_sales_agent_requests() -> (Server, Value, Value, String) {
     let (server, person, token) = scoped_team().await;
     let agent = helpers::authorize_for(&server, &person, "Worker").await;
     helpers::join_agent_in_space(&server, &person, &agent, "sales", "Worker").await;
@@ -861,47 +940,117 @@ async fn space_token_narrows_agent_waiting_resolved_prompts_and_run_spaces() {
         .iter()
         .find(|p| p["username"] == "alice")
         .unwrap()["id"];
-    let sales_id = &sales["id"];
     for (q, resolve) in [("Still waiting?", false), ("Already answered?", true)] {
         let asked = helpers::call(
             &server,
             &agent,
             "ask_question",
-            json!({"space_id":sales_id,"task_id":task["task_id"],"to":to,"question":q}),
+            json!({"space_id":sales["id"],"task_id":task["task_id"],"to":to,"question":q}),
         )
         .await;
         if resolve {
-            let p = namespace_path(&format!("/requests/{}/answer", asked["id"].as_str().unwrap()));
-            assert_eq!(
-                request(&server, &person, Method::POST, &p, json!({"text":"Yes"}))
-                    .await
-                    .status(),
-                StatusCode::OK
-            );
+            let p = namespace_path(&format!(
+                "/requests/{}/answer",
+                asked["id"].as_str().unwrap()
+            ));
+            let answered = request(&server, &person, Method::POST, &p, json!({"text":"Yes"})).await;
+            assert_eq!(answered.status(), StatusCode::OK);
         }
     }
-    let agents = list_page(&server, &token, &namespace_path("/agents"), &[("all", "true")]).await;
+    let agents = list_page(
+        &server,
+        &token,
+        &namespace_path("/agents"),
+        &[("all", "true")],
+    )
+    .await;
+    let id = agents["items"][0]["id"].as_str().unwrap().to_owned();
+    (server, person, token, id)
+}
+
+#[tokio::test]
+async fn space_token_narrows_agent_waiting_and_resolved_requests() {
+    let (server, _person, token, id) = seed_sales_agent_requests().await;
+    let agents = list_page(
+        &server,
+        &token,
+        &namespace_path("/agents"),
+        &[("all", "true")],
+    )
+    .await;
     assert_eq!(agents["resolved_requests"]["private_spaces"], 0, "{agents}");
-    assert!(agents["resolved_requests"]["items"].as_array().unwrap().is_empty());
-    let id = agents["items"][0]["id"].as_str().unwrap();
-    let detail = list_page(&server, &token, &namespace_path(&format!("/agents/{id}")), &[]).await;
+    assert!(
+        agents["resolved_requests"]["items"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    let detail = list_page(
+        &server,
+        &token,
+        &namespace_path(&format!("/agents/{id}")),
+        &[],
+    )
+    .await;
     assert!(detail["waiting"].as_array().unwrap().is_empty(), "{detail}");
-    let stop = list_page(&server, &token, &namespace_path(&format!("/agents/{id}/prompt")), &[("kind", "stop")]).await;
-    assert!(!stop["prompt"].as_str().unwrap().contains("T-1"), "{stop}");
-    let follow = list_page(&server, &token, &namespace_path(&format!("/agents/{id}/prompt")), &[("kind", "follow_up")]).await;
-    assert!(!follow["prompt"].as_str().unwrap().contains("Sales"), "{follow}");
-    let rename = list_page(&server, &token, &namespace_path(&format!("/agents/{id}/prompt")), &[("kind", "rename"), ("name", "Worker2")]).await;
-    let ops_prompt = list_page(&server, &person, &namespace_path("/spaces/ops/join-prompt"), &[("tool", "other")]).await;
-    let sales_prompt = list_page(&server, &person, &namespace_path("/spaces/sales/join-prompt"), &[("tool", "other")]).await;
-    assert!(rename["prompt"].as_str().unwrap().contains(ops_prompt["join_code"].as_str().unwrap()), "{rename}");
-    assert!(!rename["prompt"].as_str().unwrap().contains(sales_prompt["join_code"].as_str().unwrap()), "{rename}");
     server.stop().await;
 }
 
 #[tokio::test]
-async fn space_token_hides_security_notice_from_another_namespace_as_not_found() {
+async fn space_token_narrows_agent_prompts_and_run_spaces() {
+    let (server, person, token, id) = seed_sales_agent_requests().await;
+    let prompt_path = namespace_path(&format!("/agents/{id}/prompt"));
+    let stop = list_page(&server, &token, &prompt_path, &[("kind", "stop")]).await;
+    assert!(!stop["prompt"].as_str().unwrap().contains("T-1"), "{stop}");
+    let follow = list_page(&server, &token, &prompt_path, &[("kind", "follow_up")]).await;
+    assert!(
+        !follow["prompt"].as_str().unwrap().contains("Sales"),
+        "{follow}"
+    );
+    let rename = list_page(
+        &server,
+        &token,
+        &prompt_path,
+        &[("kind", "rename"), ("name", "Worker2")],
+    )
+    .await;
+    let ops_prompt = list_page(
+        &server,
+        &person,
+        &namespace_path("/spaces/ops/join-prompt"),
+        &[("tool", "other")],
+    )
+    .await;
+    let sales_prompt = list_page(
+        &server,
+        &person,
+        &namespace_path("/spaces/sales/join-prompt"),
+        &[("tool", "other")],
+    )
+    .await;
+    assert!(
+        rename["prompt"]
+            .as_str()
+            .unwrap()
+            .contains(ops_prompt["join_code"].as_str().unwrap()),
+        "{rename}"
+    );
+    assert!(
+        !rename["prompt"]
+            .as_str()
+            .unwrap()
+            .contains(sales_prompt["join_code"].as_str().unwrap()),
+        "{rename}"
+    );
+    server.stop().await;
+}
+
+async fn setup_cross_namespace_notice_probe() -> (Server, String, String, Value) {
     let server = Server::configured_with_users(
-        &[(helpers::TEST_USERNAME, helpers::TEST_PASSWORD), ("bob", helpers::TEST_PASSWORD)],
+        &[
+            (helpers::TEST_USERNAME, helpers::TEST_PASSWORD),
+            ("bob", helpers::TEST_PASSWORD),
+        ],
         |c| {
             c["sign_in"]["fresh_for"] = json!("15m");
             c["release"]["personal_spaces"] = json!(true);
@@ -911,18 +1060,96 @@ async fn space_token_hides_security_notice_from_another_namespace_as_not_found()
     let browser = create_password_session_ok(&server, DEVICE_A).await;
     let bob = helpers::login(&server, "bob").await;
     create_space(&server, &bob, "Sales").await;
-    assert_eq!(request(&server, &bob, Method::POST, &namespace_path("/spaces/sales/members"), json!({"person":"alice","role":"contributor"})).await.status(), StatusCode::CREATED);
-    token(&server, &browser, json!({"name":"sales-bot","space":"sales"})).await;
-    assert_eq!(request(&server, &bob, Method::DELETE, &namespace_path("/spaces/sales/members/alice"), json!({"confirm":true})).await.status(), StatusCode::OK);
+    let add = request(
+        &server,
+        &bob,
+        Method::POST,
+        &namespace_path("/spaces/sales/members"),
+        json!({"person":"alice","role":"contributor"}),
+    )
+    .await;
+    assert_eq!(add.status(), StatusCode::CREATED);
+    token(
+        &server,
+        &browser,
+        json!({"name":"sales-bot","space":"sales"}),
+    )
+    .await;
+    let del = request(
+        &server,
+        &bob,
+        Method::DELETE,
+        &namespace_path("/spaces/sales/members/alice"),
+        json!({"confirm":true}),
+    )
+    .await;
+    assert_eq!(del.status(), StatusCode::OK);
     let bearer = browser["access_token"].as_str().unwrap();
-    let inbox = inbox::wait_for_inbox_update(&server, bearer, &namespace_path("/inbox"), |i| i.to_string().contains("sales-bot")).await.unwrap();
-    let code = inbox["items"].as_array().unwrap().iter().find(|i| i.to_string().contains("sales-bot")).unwrap()["id"].as_str().unwrap();
-    let namespaces: Value = server.internal(Method::GET, "/v1/namespaces", "127.0.0.1").bearer_auth(bearer).send().await.unwrap().json().await.unwrap();
-    let personal = namespaces["items"].as_array().unwrap().iter().find(|n| n["kind"] == "personal").unwrap()["slug"].as_str().unwrap();
+    let inbox = inbox::wait_for_inbox_update(&server, bearer, &namespace_path("/inbox"), |i| {
+        i.to_string().contains("sales-bot")
+    })
+    .await
+    .unwrap();
+    let code = inbox["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i.to_string().contains("sales-bot"))
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let namespaces: Value = server
+        .internal(Method::GET, "/v1/namespaces", "127.0.0.1")
+        .bearer_auth(bearer)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let personal = namespaces["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["kind"] == "personal")
+        .unwrap()["slug"]
+        .as_str()
+        .unwrap();
     let other_ns = format!("/v1/namespaces/{personal}");
-    assert_eq!(server.internal(Method::POST, &format!("{other_ns}/spaces"), "127.0.0.1").bearer_auth(bearer).json(&json!({"name":"Ops"})).send().await.unwrap().status(), StatusCode::CREATED);
-    let ops: Value = server.internal(Method::POST, &format!("{other_ns}/tokens"), "127.0.0.1").bearer_auth(bearer).header("Idempotency-Key", Uuid::now_v7().to_string()).json(&json!({"name":"ops-bot","space":"ops"})).send().await.unwrap().json().await.unwrap();
-    let response = request(&server, &credentials(&ops), Method::GET, &format!("{other_ns}/inbox/{code}"), Value::Null).await;
+    let created = server
+        .internal(Method::POST, &format!("{other_ns}/spaces"), "127.0.0.1")
+        .bearer_auth(bearer)
+        .json(&json!({"name":"Ops"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let ops: Value = server
+        .internal(Method::POST, &format!("{other_ns}/tokens"), "127.0.0.1")
+        .bearer_auth(bearer)
+        .header("Idempotency-Key", Uuid::now_v7().to_string())
+        .json(&json!({"name":"ops-bot","space":"ops"}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    (server, other_ns, code, ops)
+}
+
+#[tokio::test]
+async fn space_token_hides_security_notice_from_another_namespace_as_not_found() {
+    let (server, other_ns, code, ops) = setup_cross_namespace_notice_probe().await;
+    let response = request(
+        &server,
+        &credentials(&ops),
+        Method::GET,
+        &format!("{other_ns}/inbox/{code}"),
+        Value::Null,
+    )
+    .await;
     assert_problem(response, StatusCode::NOT_FOUND, "not_found.generic").await;
     server.stop().await;
 }
