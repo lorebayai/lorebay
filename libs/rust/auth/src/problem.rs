@@ -618,7 +618,7 @@ pub(crate) fn person_problem(error: PersonError) -> ProblemResponse {
         }
         PersonError::InvalidName => field_problem("name", "invalid", error.message()).into(),
         PersonError::NameTooLong(over) => {
-            field_problem("name", "too_long", name_too_long_message(over)).into()
+            field_problem("name", "invalid", name_too_long_message(over)).into()
         }
         PersonError::InvalidPageSize(error) => invalid_limit(error.largest),
         PersonError::UsernameTaken => Problem::builder()

@@ -706,7 +706,7 @@ fn parse_direct_add(
         Err(PersonError::NameTooLong(over)) => {
             errors.push(invalid_field(
                 "name",
-                "too_long",
+                "invalid",
                 name_too_long_message(over),
             ));
         }

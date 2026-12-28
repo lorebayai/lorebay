@@ -431,7 +431,7 @@ pub(crate) fn profile_problem(
         ProfileError::InvalidTimeZone => invalid_time_zone(),
         ProfileError::Person(PersonError::InvalidName) => invalid_name(),
         ProfileError::Person(PersonError::NameTooLong(over)) => {
-            field_problem("name", "too_long", name_too_long_message(over)).into()
+            field_problem("name", "invalid", name_too_long_message(over)).into()
         }
         ProfileError::Tenant(TenantError::SlugTaken { suggestion }) => {
             let host = &state.bases.web[Position::BeforeHost..Position::AfterPort];

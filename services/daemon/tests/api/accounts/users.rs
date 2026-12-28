@@ -672,6 +672,7 @@ async fn refuse_long_person_name(server: &Server, admin: &Value, person_id: &str
         "validation.failed",
     )
     .await;
+    assert_eq!(problem["errors"][0]["code"], "invalid");
     let detail = problem["errors"][0]["detail"].as_str().unwrap();
     assert!(
         detail.contains("101") && detail.contains("100"),

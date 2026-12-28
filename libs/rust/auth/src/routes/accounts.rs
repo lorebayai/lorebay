@@ -401,7 +401,7 @@ fn validate_details(
             errors.push(
                 InvalidField::builder()
                     .field("name")
-                    .code("too_long")
+                    .code("invalid")
                     .detail(name_too_long_message(over))
                     .build(),
             );
