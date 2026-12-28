@@ -1222,6 +1222,42 @@ async fn shared_rule_repeats_omit_rule_note_and_task_title() {
 }
 
 #[tokio::test]
+async fn shared_mcp_propose_and_http_revise_repeats_keep_notice_and_own_ids() {
+    let (server, owner, _) = fixture().await;
+    let shared = connect_shared_agent(&server, &owner).await;
+    let task = create_task(&server, &shared, "team", "Private task").await;
+    let mut args = creation("Private guide");
+    args["task_id"] = task["task_id"].clone();
+    args["rationale"] = json!("Improve the guide");
+    args["idempotency_key"] = json!(Uuid::now_v7());
+    let first = call(&server, &shared, "propose_knowledge", args.clone()).await;
+    let mut repeated = call(&server, &shared, "propose_knowledge", args).await;
+    assert_eq!(repeated["proposal_ids"], first["proposal_ids"]);
+    repeated.as_object_mut().unwrap().remove("proposal_ids");
+    repeated.as_object_mut().unwrap().remove("next_calls");
+    assert_waiting_notice(&repeated);
+    let path = format!(
+        "{}/{}/revisions",
+        requests_path(),
+        first["id"].as_str().unwrap()
+    );
+    let key = Uuid::now_v7().to_string();
+    let input = json!({"proposal_id":first["proposal_ids"][0],"content":"Revised guide"});
+    let response = send(&server, &shared, (Method::POST, &path, &key), input.clone()).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let first: Value = response.json().await.unwrap();
+    let response = send(&server, &shared, (Method::POST, &path, &key), input).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let mut repeated: Value = response.json().await.unwrap();
+    assert_eq!(repeated["outcome"], "done");
+    assert_eq!(repeated["proposal_id"], first["proposal_id"]);
+    repeated.as_object_mut().unwrap().remove("outcome");
+    repeated.as_object_mut().unwrap().remove("proposal_id");
+    assert_waiting_notice(&repeated);
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn shared_pending_membership_cannot_probe_request_keys() {
     let (server, owner, _) = fixture().await;
     let shared = connect_shared_agent(&server, &owner).await;
