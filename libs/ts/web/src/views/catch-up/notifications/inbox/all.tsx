@@ -24,6 +24,7 @@ import {
 } from "../../../../shell/route-navigation";
 import { ResultCard } from "../../../spaces/requests/waiting-on-you/result-card";
 import {
+  isTakenBack,
   kindLabel,
   kindSelectKey,
   taskVerdict,
@@ -255,6 +256,7 @@ export function ActivityRow({
   selected,
   unread,
   error,
+  takenBack,
   undo,
   readPending,
   mark,
@@ -272,6 +274,7 @@ export function ActivityRow({
   selected?: boolean;
   unread: boolean;
   error?: string;
+  takenBack?: boolean;
   undo?: () => void;
   readPending: ReadonlySet<string>;
   mark?: (item: Activity, read: boolean) => void;
@@ -345,8 +348,11 @@ export function ActivityRow({
           })
         : verbLabel(t, item.outcomeState.verb)
       : item.state;
-  const rowState =
-    (taskRequest && item.receipt) || verdict ? undefined : shownState;
+  const rowState = takenBack
+    ? t("web.catchUp.inbox.takenBack")
+    : (taskRequest && item.receipt) || verdict
+      ? undefined
+      : shownState;
   const heading =
     phone && item.request?.question
       ? item.request.question
@@ -488,7 +494,7 @@ export function ActivityRow({
           {t("web.catchUp.inbox.undo")}
         </Button>
       )}
-      {mark && item.updateId && !isOpenRequest(item) && (
+      {mark && item.updateId && !isOpenRequest(item) && !undo && (
         <IconButton
           icon={unread ? MailOpen : BellRing}
           label={
@@ -523,6 +529,7 @@ export function AllList({
   rowHref,
   onNavigate,
   end,
+  takenBack,
   undos,
   errors,
 }: {
@@ -541,6 +548,7 @@ export function AllList({
   rowHref?: (item: Activity) => string | undefined;
   onNavigate?: RouteNavigation["onNavigate"];
   end?: ReactNode;
+  takenBack?: string | ReadonlySet<string>;
   undos?: Readonly<Record<string, (() => void) | undefined>>;
   errors?: Readonly<Record<string, string | undefined>>;
 }) {
@@ -572,6 +580,7 @@ export function AllList({
                 selected={item.id === selected}
                 unread={unread.has(item.id)}
                 error={errors?.[item.id]}
+                takenBack={isTakenBack(takenBack, item.id)}
                 undo={undos?.[item.id]}
                 readPending={readPending}
                 mark={mark}

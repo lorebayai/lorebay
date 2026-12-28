@@ -1,7 +1,12 @@
 "use client";
 
 import { useTranslations } from "#translator";
-import { browserTimeZone, isTimeZone } from "@lorebay/ui/format";
+import {
+  browserTimeZone,
+  isTimeZone,
+  useFormats,
+  type Formats,
+} from "@lorebay/ui/format";
 import type { Translate } from "@lorebay/ui/messages";
 import {
   isRedirectError,
@@ -115,10 +120,23 @@ type ProfileSaveState =
       "messageKey" | "detail"
     > & {
         suggestion?: string;
+        retryAt?: string;
       });
+
+function lockedText(t: Translate, format: Formats, retryAt: string) {
+  // Rounded up, so a try at the shown minute isn't refused.
+  const at = Math.ceil(Date.parse(retryAt) / 60_000) * 60_000;
+  // A time of day alone would name the wrong day after a wait this long.
+  const retryTime =
+    at - Date.now() < 86_400_000
+      ? format.time(at)
+      : format.dateTime(at, { dateStyle: "medium", timeStyle: "short" });
+  return t("web.account.signIn.locked", { retryTime });
+}
 
 function profileSaveText(
   t: Translate,
+  format: Formats,
   save?: ProfileSaveState,
 ): ProfileSave | undefined {
   if (!save || save.state === "saving") return save;
@@ -132,7 +150,9 @@ function profileSaveText(
   return {
     field: save.field,
     state: save.state,
-    message: refusalText(t, save) ?? t("web.account.profile.saved.failed"),
+    message: save.retryAt
+      ? lockedText(t, format, save.retryAt)
+      : (refusalText(t, save) ?? t("web.account.profile.saved.failed")),
     suggestion: save.suggestion,
   };
 }
@@ -240,6 +260,7 @@ export function SettingsProfileClient({
   initialDeletionRefusalOrgs?: readonly DeletionRefusalOrg[];
 }) {
   const t = useTranslations();
+  const format = useFormats();
   const scope = useLocaleScope();
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -277,7 +298,8 @@ export function SettingsProfileClient({
   const [panel, setPanel] = useState<ProfilePanel | null>(null);
   const [save, setSave] = useState<ProfileSaveState>();
   if (save?.state === "error" && save.scope && save.scope !== scope) {
-    setSave({ field: save.field, state: "error", messageKey: save.messageKey });
+    const { field, messageKey, retryAt } = save;
+    setSave({ field, state: "error", messageKey, retryAt });
   }
   const [answeredOverride, setAnsweredOverride] = useState<{
     viewerId: string;
@@ -417,7 +439,10 @@ export function SettingsProfileClient({
             clearHeldDeletion();
             if (saveResume(entry)) {
               window.location.assign(
-                freshSignInUrl(webBase, { resumeKey: idempotencyKey }),
+                freshSignInUrl(webBase, {
+                  resumeKey: idempotencyKey,
+                  purpose: "delete-account",
+                }),
               );
               return;
             }
@@ -611,14 +636,14 @@ export function SettingsProfileClient({
               email: value,
               made: Date.now(),
             };
-            if (saveResume(entry)) {
-              window.location.assign(
-                freshSignInUrl(webBaseRef.current, {
-                  resumeKey: idempotencyKey,
-                }),
-              );
-              return;
-            }
+            const saved = saveResume(entry);
+            window.location.assign(
+              freshSignInUrl(webBaseRef.current, {
+                resumeKey: saved ? idempotencyKey : undefined,
+                purpose: "change-email",
+              }),
+            );
+            return;
           }
           if (result.code === "unavailable") {
             pendingRetry.current = { signature, key: idempotencyKey };
@@ -636,6 +661,7 @@ export function SettingsProfileClient({
             detail: result.messageKey ? undefined : result.detail,
             scope,
             suggestion: "suggestion" in result ? result.suggestion : undefined,
+            retryAt: "retryAt" in result ? result.retryAt : undefined,
           });
         })
         .catch(() => {
@@ -722,7 +748,7 @@ export function SettingsProfileClient({
             emailChange={emailChange}
             confirmBoth={confirmBoth}
             editableFields={editableFields}
-            save={profileSaveText(t, save)}
+            save={profileSaveText(t, format, save)}
             panel={panel}
             onPanelChange={handlePanelChange}
             initialDraft={panel === "email" ? resumedEmailDraft : undefined}

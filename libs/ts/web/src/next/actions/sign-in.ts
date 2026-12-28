@@ -10,7 +10,11 @@ import { isReleased, releasedSurfaces } from "../../capabilities";
 import { languageVendorCodes } from "../../language-options";
 import { matchRoute, relativeWebPath } from "../../routes";
 import { readAccountDiscovery } from "../../server/discovery";
-import { takeFreshChallenge } from "../../server/fresh-challenge";
+import {
+  freshReturnCookie,
+  takeFreshChallenge,
+} from "../../server/fresh-challenge";
+import { getReadingViewer } from "../../server/gate";
 import { signInLanguages } from "../../server/sign-in-languages";
 import {
   emailInput,
@@ -89,8 +93,17 @@ export async function signInAction(
   const methods = discovery.capabilities.sign_in_methods;
   const nextPath = returnPath(next);
   const intent = requested ?? (methods.password ? "password" : "email_link");
+  const store = await cookies();
+  // The second-step page's way back sends `fresh` too, on a sign-in that reads nothing yet.
+  const viewer = fresh && next !== undefined ? await getReadingViewer() : null;
+  // Every attempt writes it, so an ordinary one forgets an abandoned step.
+  store.set(
+    freshReturnCookie(
+      viewer ? { viewerId: viewer.userId, next: nextPath } : undefined,
+    ),
+  );
   const snapshot = Object.fromEntries(
-    (await cookies()).getAll().map(({ name, value }) => [name, value]),
+    store.getAll().map(({ name, value }) => [name, value]),
   );
   const freshChallenge = takeFreshChallenge(snapshot);
   const reauthenticate = fresh || freshChallenge !== undefined;

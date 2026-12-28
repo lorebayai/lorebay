@@ -605,6 +605,7 @@ fn assert_core_types_registered(registry: &TypeRegistry) {
         "spaces.removed",
         "spaces.goals_received",
         "goals.changed",
+        "goals.ready_to_confirm",
         "tasks.finished",
         "tasks.canceled",
         "tasks.taken_over",

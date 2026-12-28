@@ -111,6 +111,7 @@ const taskGoal = z.object({
 const sponsor = z.object({ id: z.string(), name: z.string() }).optional();
 
 const taskSummaryFields = {
+  short_link: z.string().nullish(),
   parent: parentTask.nullable().optional(),
   goal: taskGoal.nullable().optional(),
   task_id: z.string(),
@@ -153,6 +154,17 @@ const taskSummaryFields = {
 export const taskSummary = z.object(taskSummaryFields);
 
 export type TaskSummary = z.output<typeof taskSummary>;
+
+export const sponsorQuestionTask = taskSummary.pick({
+  task_id: true,
+  person_id: true,
+  person: true,
+  agent_id: true,
+  agent_name: true,
+  state: true,
+  flags: true,
+});
+export type SponsorQuestionTask = z.output<typeof sponsorQuestionTask>;
 
 const taskGroup = z.object({
   group: z.enum(taskGroupNames),
@@ -450,7 +462,6 @@ const taskDetail = z.object({
     })
     .nullish(),
   offering: z.enum(["by_agent", "by_hand"]).optional(),
-  short_link: z.string().nullish(),
   space: z.object({ id: z.string(), slug: z.string(), name: z.string() }),
   parent: parentTask.nullable(),
   person_id: z.string(),
@@ -605,6 +616,24 @@ export const offerTask = {
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;
 
 export type TaskOfferAnswer = z.output<typeof offerTask.answer>;
+
+export const askTaskSponsor = {
+  method: "POST",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/ask-sponsor",
+  input: taskPath
+    .extend({
+      task: taskId,
+      words: z.string().trim().min(1),
+      expected: z.strictObject({ person_id: z.uuid(), agent_id: z.uuid() }),
+    })
+    .strict(),
+  answer: z.object({
+    outcome: z.literal("done"),
+    waits_on: z.object({ name: z.string() }).nullable(),
+  }),
+  surface: "web_api",
+  caller: "web_session",
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
 
 export const verifyTask = {
   method: "POST",

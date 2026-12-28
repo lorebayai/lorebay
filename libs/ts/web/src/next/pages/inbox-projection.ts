@@ -746,7 +746,7 @@ export function updateActivity(
     nav
       ? allowedRouteHref(base, nav, href ?? undefined, routes, scope)
       : undefined;
-  const target = show?.not_me;
+  const target = show?.not_me ?? update.not_me;
   const receipt = target && {
     verb: target.state === "voided" ? "Taken back" : "",
     text:

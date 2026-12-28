@@ -39,7 +39,14 @@ import {
   LockKeyhole,
   Plus,
 } from "lucide-react";
-import { useContext, useId, useLayoutEffect, useRef, useState } from "react";
+import {
+  useContext,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import {
   CreateASpaceView,
   type CreateASpaceViewProps,
@@ -103,6 +110,8 @@ export interface OrgSpacesViewProps {
   dialog?: DirectoryDialogState;
   canJoin: boolean;
   canJoinAsOwner: boolean;
+  /** Takes the place of "Private" on a Private space the person isn't in. */
+  privateSpaceReach?: ReactNode;
   restorable?: ReadonlySet<string>;
   restores?: Readonly<Partial<Record<string, WriteOutcome>>>;
   showVisibility?: boolean;
@@ -210,6 +219,7 @@ export function OrgSpacesView({
   dialog,
   canJoin,
   canJoinAsOwner,
+  privateSpaceReach,
   restorable,
   restores = {},
   showVisibility = true,
@@ -588,7 +598,8 @@ export function OrgSpacesView({
             ) : privateSpace ? (
               <p className={css.visibility}>
                 <LockKeyhole size={14} aria-hidden="true" />
-                {t("web.spaces.orgSpaces.private")}
+                {(!space.joined && privateSpaceReach) ||
+                  t("web.spaces.orgSpaces.private")}
               </p>
             ) : identityOnly ? (
               <p className={css.visibility}>{t("web.spaces.orgSpaces.open")}</p>

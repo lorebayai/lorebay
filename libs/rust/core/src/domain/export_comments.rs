@@ -373,5 +373,6 @@ fn export_person(id: Uuid, people: &HashMap<Uuid, String>) -> PersonRef {
             .get(&id)
             .cloned()
             .unwrap_or_else(|| "a former member".to_owned()),
+        former: false,
     }
 }

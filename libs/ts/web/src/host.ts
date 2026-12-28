@@ -94,6 +94,8 @@ export interface RoleChange {
   readonly applied: boolean;
   readonly preview: readonly RoleChangeEffect[];
   readonly hostLines: readonly string[];
+  /** What the new role adds and takes away, a line each; shown where the dialog otherwise says the person keeps reading. */
+  readonly access?: readonly string[];
 }
 
 /** Visible spaces in Core's order, then one count-only aggregate for Private spaces the caller isn't in. */

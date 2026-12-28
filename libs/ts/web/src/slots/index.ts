@@ -105,6 +105,8 @@ export interface Slots {
   readonly storageFooter?: (ctx: HostContext) => ReactNode;
   readonly spaceAdvancedSettings?: (ctx: HostContext) => ReactNode;
   readonly visibilityConfirmNotice?: (ctx: HostContext) => ReactNode;
+  /** Takes the place of "Private" on a space the person isn't in and sees only by their reach. */
+  readonly privateSpaceReach?: (ctx: HostContext) => ReactNode;
   /** Takes the place of Add people's not-in-org line; it reads the dialog with `useAddPeopleForm`. */
   readonly addPeopleOutside?: (ctx: HostContext) => ReactNode;
   readonly personalSpaceLineEnd?: (ctx: HostContext) => ReactNode;

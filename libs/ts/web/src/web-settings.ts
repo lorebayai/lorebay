@@ -13,6 +13,7 @@ export interface WebSettings {
     readonly reconnectLongestMs: number;
     readonly hintGapMs: number;
     readonly recheckMs: number;
+    readonly sessionCheckMs: number;
     readonly clockMs: number;
   };
   readonly forms: {
@@ -46,6 +47,7 @@ export const defaultWebSettings: WebSettings = Object.freeze({
     reconnectLongestMs: 30_000,
     hintGapMs: 1_000,
     recheckMs: 10_000,
+    sessionCheckMs: 30_000,
     clockMs: 60_000,
   }),
   forms: Object.freeze({

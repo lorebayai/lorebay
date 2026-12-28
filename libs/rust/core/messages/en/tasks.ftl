@@ -148,6 +148,8 @@ task-goal-not-in-force-change-dropped-unknown-reason = Nothing changed. { $goal 
 }: '{ $reason }'.
 task-not-abandoned = { $task } isn’t abandoned, so only its agent ends it. Stopping happens in its agent’s own chat.
     .title = Task not abandoned
+task-sponsor-not-quiet = This task is no longer quiet.
+task-sponsor-unavailable = You can no longer ask this agent’s sponsor about this task.
 task-other-sponsor = Only { $sponsor }'s agents may take { $task }'s next attempt.
     .title = Other sponsor
 task-taken = { $person } took { $task }, so only { $person }'s agents can claim it.

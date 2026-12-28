@@ -144,6 +144,7 @@ async fn accepting_a_setup_link_gives_no_added_update() {
         .space_id(Uuid::parse_str(plans["id"].as_str().unwrap()).unwrap())
         .role(SpaceRole::Contributor)
         .given_by(Some(person))
+        .given_at(Some(Utc::now()))
         .build();
     let offer = NewSetupLink::builder()
         .tenant_id(Uuid::parse_str(auth.org_tenant.get().unwrap()).unwrap())

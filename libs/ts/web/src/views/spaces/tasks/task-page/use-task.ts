@@ -19,7 +19,6 @@ import type {
   ReviewReading,
 } from "@lorebay/ui/result-reader";
 import {
-  useContext,
   useEffect,
   useId,
   useLayoutEffect,
@@ -27,7 +26,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { HoldMove } from "../../../../shell/hold-move";
+import { useDraftMoveHold } from "../../../../shell/hold-move";
 import type { TaskFileAdding } from "./add-file";
 import type { FileRecord } from "./files-model";
 import type {
@@ -403,6 +402,8 @@ export interface TaskPageViewProps extends SceneNavigation {
   onSuggest?: (words: string) => void;
   onWithdrawSuggestion?: (id: string) => void;
   onAskSponsor?: (topic: SponsorQuestionTopic, words: string) => void;
+  quietPrompt?: string;
+  quietSponsor?: ReactNode;
 }
 
 const settled: Record<Verdict, Pick<Scene, "status" | "tone">> = {
@@ -488,9 +489,49 @@ function displayScene(
   return base;
 }
 
+export function useTaskRequestDrafts(
+  spaceId: string,
+  taskId: string,
+  readOnly?: boolean,
+) {
+  const currentScope = `${spaceId}:${taskId}`;
+  const [scope, setScope] = useState(currentScope);
+  const [drafts, setDrafts] = useState<
+    Record<
+      string,
+      {
+        title: string;
+        text: string;
+        kind: "answer" | "approval";
+        version?: number;
+        payment?: boolean;
+        wasReadOnly?: boolean;
+      }
+    >
+  >({});
+  if (scope !== currentScope) {
+    setScope(currentScope);
+    setDrafts({});
+  } else if (
+    readOnly &&
+    Object.values(drafts).some((draft) => !draft.wasReadOnly)
+  ) {
+    setDrafts(
+      Object.fromEntries(
+        Object.entries(drafts).map(([id, draft]) => [
+          id,
+          { ...draft, wasReadOnly: true },
+        ]),
+      ),
+    );
+  }
+  return [drafts, setDrafts] as const;
+}
+
 export function useTask(
   props: TaskPageViewProps,
   paymentCapture: DecisionCapture,
+  [requestDrafts, setRequestDrafts]: ReturnType<typeof useTaskRequestDrafts>,
 ) {
   const t = useTranslations();
   const brand = t("brand");
@@ -519,19 +560,6 @@ export function useTask(
   const acceptedUndo = useRef<string>(undefined);
   const activeWrite = useRef(0);
   const [requestPending, setRequestPending] = useState(false);
-  const [requestDrafts, setRequestDrafts] = useState<
-    Record<
-      string,
-      {
-        title: string;
-        text: string;
-        kind: "answer" | "approval";
-        version?: number;
-        payment?: boolean;
-        wasReadOnly?: boolean;
-      }
-    >
-  >({});
   const [checkDrafts, setCheckDrafts] = useState<
     Record<
       string,
@@ -640,7 +668,9 @@ export function useTask(
   const canRequestChanges = currentVerdict !== "changes";
   const isWorking = base.kind === "now" && base.status === "working";
   const quietPrompt =
-    canAct && isSponsor ? props.content.now?.quietPrompt : undefined;
+    canAct && isSponsor
+      ? (props.quietPrompt ?? props.content.now?.quietPrompt)
+      : undefined;
   const waiting = verdict ? props.nextAsk : base.ask;
   const request =
     waiting?.spaceId === props.spaceId &&
@@ -927,25 +957,12 @@ export function useTask(
   const ask = answerRecord && !held ? undefined : decisionAsk;
   const openAnswerIds =
     props.openRequestIds ?? (ask?.kind === "answer" ? [ask.id] : []);
-  if (
-    props.readOnly &&
-    Object.values(requestDrafts).some((draft) => !draft.wasReadOnly)
-  )
-    setRequestDrafts(
-      Object.fromEntries(
-        Object.entries(requestDrafts).map(([id, draft]) => [
-          id,
-          { ...draft, wasReadOnly: true },
-        ]),
-      ),
-    );
   const [draftScope, setDraftScope] = useState(
     `${props.spaceId}:${props.taskId}`,
   );
   const currentDraftScope = `${props.spaceId}:${props.taskId}`;
   if (draftScope !== currentDraftScope) {
     setDraftScope(currentDraftScope);
-    setRequestDrafts({});
     setCheckDrafts({});
   }
   const readOnlyRequestDrafts = Object.entries(requestDrafts).flatMap(
@@ -967,7 +984,6 @@ export function useTask(
         : current,
     );
   }
-  const holdMove = useContext(HoldMove);
   const { tested } = props;
   const canCheck =
     canAct && Boolean(props.onTest) && version === latestVersion && !stale;
@@ -982,7 +998,7 @@ export function useTask(
     Object.values(checkDrafts).some((draft) => Boolean(draft.words.trim())) ||
     (ask?.kind === "approval" && Boolean(requestDrafts[ask.id]?.text)) ||
     openAnswerIds.some((id) => Boolean(requestDrafts[id]?.text));
-  useEffect(() => (hasDraft ? holdMove() : undefined), [hasDraft, holdMove]);
+  useDraftMoveHold(hasDraft);
   const supplementVerdicts =
     canDecideResult &&
     !stale &&
@@ -1584,6 +1600,7 @@ export function useTask(
     isSponsor,
     isWorking,
     quietPrompt,
+    quietSponsor: canAct ? props.quietSponsor : undefined,
     sponsorQuestions: props.sponsorQuestions ?? [],
     askSponsor(topic: SponsorQuestionTopic, words: string) {
       if (canAct && !isSponsor && words.trim())

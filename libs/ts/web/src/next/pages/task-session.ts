@@ -959,6 +959,8 @@ export function useTaskDecision(
   );
   const pending = useRef(false);
   const undoneKeys = useRef(new Set<string>());
+  const answerKeys = useRef(new Map<string, { sig: string; key: string }>());
+  const approvalKeys = useRef(new Map<string, { sig: string; key: string }>());
   const heldNotes = useHeldNotes();
   const [seen, setSeen] = useState(read);
   if (read !== undefined && read !== seen) {
@@ -1025,6 +1027,9 @@ export function useTaskDecision(
       }
 
       for (const server of initialHolds) {
+        if (answerKeys.current.has(server.answer.id)) {
+          answerKeys.current.delete(server.answer.id);
+        }
         if (
           !(server.answer.id in next) &&
           !undoneKeys.current.has(server.holdKey)
@@ -1119,7 +1124,11 @@ export function useTaskDecision(
       return { ok: false, error: requestUnavailable };
     }
     try {
-      const idempotencyKey = newIdempotencyKey();
+      const sig = `${String(version)}|${optionId ?? ""}|${words}`;
+      const previous = answerKeys.current.get(ask.id);
+      const idempotencyKey =
+        previous?.sig === sig ? previous.key : newIdempotencyKey();
+      answerKeys.current.set(ask.id, { sig, key: idempotencyKey });
       const { result, lost } = await answerResult(() =>
         answerTaskRequestAction({
           namespace: source.namespace,
@@ -1135,6 +1144,9 @@ export function useTaskDecision(
         onDone();
         // The card's note says it, in place of a refusal.
         return { ok: false, code: "unavailable", error: "" };
+      }
+      if (result.ok || result.code !== "unavailable") {
+        answerKeys.current.delete(ask.id);
       }
       if (!result.ok) {
         if (result.code !== "unavailable") onDone();
@@ -1153,6 +1165,19 @@ export function useTaskDecision(
           ok: false,
           code: "request.already_decided",
           error: formatBeatenBy(t, locale, hold.beaten_by, timeZone, reader),
+        };
+      }
+      if (
+        optionId !== undefined &&
+        hold &&
+        hold.kind === "pick" &&
+        hold.state === "taken_back"
+      ) {
+        onDone();
+        return {
+          ok: false,
+          code: "request.taken_back",
+          error: t("web.tasks.taskPage.saveAnswerFailed", { brand }),
         };
       }
       const isHeld = Boolean(
@@ -1265,6 +1290,7 @@ export function useTaskDecision(
       }
       const clearedKey = entries[ask.id]?.syncedKey;
       if (clearedKey) undoneKeys.current.add(clearedKey);
+      answerKeys.current.delete(ask.id);
       setEntries((current) =>
         ask.id in current
           ? Object.fromEntries(
@@ -1298,6 +1324,12 @@ export function useTaskDecision(
       return { ok: false, error: requestUnavailable };
     pending.current = true;
     try {
+      const reason = "reason" in decision ? (decision.reason ?? "") : "";
+      const sig = `${decision.operation}|${String(decision.version)}|${reason}`;
+      const previous = approvalKeys.current.get(ask.id);
+      const idempotencyKey =
+        previous?.sig === sig ? previous.key : newIdempotencyKey();
+      approvalKeys.current.set(ask.id, { sig, key: idempotencyKey });
       const result = await networkResult(() =>
         decideTaskApprovalAction({
           namespace: source.namespace,
@@ -1306,9 +1338,12 @@ export function useTaskDecision(
           operation: decision.operation,
           version: decision.version,
           reason: "reason" in decision ? decision.reason : undefined,
-          idempotencyKey: newIdempotencyKey(),
+          idempotencyKey,
         }),
       );
+      if (result.ok || result.code !== "unavailable") {
+        approvalKeys.current.delete(ask.id);
+      }
       if (!result.ok) {
         if (result.code !== "unavailable") onDone();
         return {
