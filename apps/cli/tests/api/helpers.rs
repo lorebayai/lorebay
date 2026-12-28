@@ -35,7 +35,6 @@ mod person_requests;
 mod revisions;
 mod session;
 mod task_deletion;
-mod task_filters;
 mod tasks;
 mod team;
 pub use addresses::*;
@@ -47,7 +46,6 @@ pub use output::*;
 pub use person_requests::*;
 pub use revisions::*;
 pub use task_deletion::*;
-pub use task_filters::*;
 pub use tasks::*;
 pub use team::*;
 
@@ -719,32 +717,6 @@ impl Server {
         );
     }
 
-    pub async fn remove_second_user(&mut self) {
-        self.stop();
-        let path = self.directory.path().join("users.json");
-        let mut users: Vec<Value> = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-        users.retain(|user| user["username"] != SECOND_USERNAME);
-        fs::write(&path, serde_json::to_string(&users).unwrap()).unwrap();
-        self.process = Daemon::start(&self.directory);
-        assert!(
-            ready(
-                &self.client,
-                &format!("{}{}", self.url, self.api_prefix),
-                &self.internal_url,
-                &mut self.process,
-                &self.username
-            )
-            .await
-        );
-    }
-
-    pub async fn set_access_lifetime(&mut self, seconds: u64) {
-        self.reconfigure(|config| {
-            config["sign_in"]["advanced"]["access_token"] = json!(format!("{seconds}s"));
-        })
-        .await;
-    }
-
     pub async fn rename_org(&mut self, slug: &str) {
         self.reconfigure(|config| config["org"]["slug"] = json!(slug))
             .await;
@@ -807,17 +779,6 @@ impl Drop for Server {
 }
 
 impl DeviceSigningIn {
-    /// The result, read while the command may still be running.
-    pub async fn result_line(&mut self) -> String {
-        let stdout = self.login.child.stdout.as_mut().unwrap();
-        let mut line = String::new();
-        timeout(WAIT, BufReader::new(stdout).read_line(&mut line))
-            .await
-            .unwrap()
-            .unwrap();
-        line
-    }
-
     pub async fn start(mut child: Child) -> Self {
         let mut stderr = BufReader::new(child.stderr.take().unwrap());
         let mut lines: Vec<String> = Vec::new();

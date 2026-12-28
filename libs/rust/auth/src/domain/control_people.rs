@@ -3,11 +3,11 @@ use std::sync::Arc;
 use anyhow::Context;
 use futures_util::{FutureExt, future::BoxFuture};
 use lorebay_core::{
-    ApprovalValue, CallTarget, Caller, CallerError, ControlOperation, ControlRequest, OrgRole,
-    OwnSubject, Person, PersonError, PersonRequestEntry, PersonRequestError, Refusal, RefusalKind,
-    ResolveAsk, ResolvedAsk, RoleChange, TenantError, TextSanitizer, Verdict, Write,
-    WriteOperation, active_person_by_username, lock_person_control_change, namespace_name,
-    person_by_id, resolve_tenant,
+    ApprovalValue, CallTarget, Caller, CallerError, ChangeReading, ControlOperation,
+    ControlRequest, OrgRole, OwnSubject, Person, PersonError, PersonRequestEntry,
+    PersonRequestError, Refusal, RefusalKind, ResolveAsk, ResolvedAsk, RoleChange, TenantError,
+    TextSanitizer, Verdict, Write, WriteOperation, active_person_by_username, change_holds,
+    lock_person_control_change, namespace_name, person_by_id, resolve_tenant,
 };
 use lorebay_http::present;
 use lorebay_messages::Message;
@@ -187,24 +187,7 @@ impl ControlOperation for PersonOperation {
                 Verdict::Ready(subject) => subject,
                 Verdict::AlreadyHolds(_) => None,
             };
-            let mut values = vec![value(
-                "Person",
-                format!("{} (@{})", person.name, person.username),
-            )];
-            if self.mode == WriteMode::Remove {
-                values.extend(removal_values(
-                    person_control_preview(write, ask.approver, &person)
-                        .await
-                        .map_err(people_error)?,
-                ));
-            } else {
-                if let Some(name) = &stored.name {
-                    values.push(value("Name", name));
-                }
-                if let Some(role) = &stored.role {
-                    values.push(value("Role", role));
-                }
-            }
+            let values = self.values(write, ask.approver, &person, &stored).await?;
             Ok(ResolvedAsk::builder()
                 .arguments(arguments)
                 .prompt(format!(
@@ -267,6 +250,33 @@ impl ControlOperation for PersonOperation {
         }
         .boxed()
     }
+    fn reading<'a>(
+        &'a self,
+        write: &'a Write<'_>,
+        viewer: &'a Caller,
+        request: &'a ControlRequest,
+    ) -> BoxFuture<'a, Result<Option<ChangeReading>, PersonRequestError>> {
+        async move {
+            let Some(person) = read_person(write.transaction(), request).await? else {
+                return Ok(None);
+            };
+            let stored = stored(request)?;
+            let lines = self.values(write, viewer, &person, &stored).await?;
+            let action = format!(
+                "{} {}",
+                if self.mode == WriteMode::Remove {
+                    "Remove"
+                } else {
+                    "Change"
+                },
+                person.name
+            );
+            Ok(Some(
+                ChangeReading::builder().action(action).lines(lines).build(),
+            ))
+        }
+        .boxed()
+    }
     fn check<'a>(
         &'a self,
         tx: &'a DatabaseTransaction,
@@ -291,9 +301,12 @@ impl ControlOperation for PersonOperation {
                     return Ok(Verdict::Refused(people_error(error)));
                 }
                 if person.removed_at.is_some() {
-                    return Ok(Verdict::AlreadyHolds(
-                        "The person is already removed.".into(),
-                    ));
+                    return Ok(Verdict::AlreadyHolds(change_holds(
+                        "person-removed",
+                        "",
+                        "",
+                        "",
+                    )));
                 }
                 return Ok(Verdict::Ready(Some(OwnSubject::Person(person.id))));
             }
@@ -517,6 +530,34 @@ fn tenant_error(error: TenantError) -> PersonRequestError {
 }
 
 impl PersonOperation {
+    async fn values(
+        &self,
+        write: &Write<'_>,
+        viewer: &Caller,
+        person: &Person,
+        stored: &StoredPerson,
+    ) -> Result<Vec<ApprovalValue>, PersonRequestError> {
+        let mut values = vec![value(
+            "Person",
+            format!("{} (@{})", person.name, person.username),
+        )];
+        if self.mode == WriteMode::Remove {
+            values.extend(removal_values(
+                person_control_preview(write, viewer, person)
+                    .await
+                    .map_err(people_error)?,
+            ));
+        } else {
+            if let Some(name) = &stored.name {
+                values.push(value("Name", name));
+            }
+            if let Some(role) = &stored.role {
+                values.push(value("Role", role));
+            }
+        }
+        Ok(values)
+    }
+
     async fn resolve_person(
         &self,
         tx: &DatabaseTransaction,
@@ -586,9 +627,12 @@ async fn check_person_change(
     if change.name.as_ref().is_none_or(|name| *name == person.name)
         && change.role.is_none_or(|asked| Some(asked) == role)
     {
-        return Ok(Verdict::AlreadyHolds(
-            "The person already has that name and role.".into(),
-        ));
+        return Ok(Verdict::AlreadyHolds(change_holds(
+            "person-change",
+            "",
+            "",
+            "",
+        )));
     }
     Ok(Verdict::Ready(Some(OwnSubject::PersonChange {
         person_id: person.id,

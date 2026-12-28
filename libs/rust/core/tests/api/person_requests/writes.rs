@@ -393,13 +393,7 @@ async fn proposed_identity(fixture: &Fixture) -> anyhow::Result<()> {
     assert_eq!(entry.version, Some(1));
     let lookup = KnowledgeTarget::new(None, Some(entry.id.clone()))?;
     assert_proposed_visibility(fixture, &lookup).await?;
-    let taken = fixture
-        .state
-        .run_write(async |write| {
-            create_knowledge_entry(write, &fixture.person, SPACE, new_entry("GUIDE")?).await
-        })
-        .await;
-    assert_eq!(taken.unwrap_err().code(), "knowledge.name_taken");
+    assert_name_taken_by_proposal(fixture, parent).await?;
     fixture
         .state
         .run_write(async |write| {
@@ -430,6 +424,37 @@ async fn proposed_identity(fixture: &Fixture) -> anyhow::Result<()> {
     assert_declined_identity(fixture, &parent.person_request.details.id, entry, lookup).await?;
     retained_entry_paths(fixture, &replacement.entry).await?;
     resolve_batch_and_check_isolation(fixture, parent).await
+}
+
+async fn assert_name_taken_by_proposal(
+    fixture: &Fixture,
+    parent: &SubmittedPersonRequest,
+) -> anyhow::Result<()> {
+    let request_key = parent.person_request.details.key.as_deref().unwrap();
+    let request_id = parent.person_request.details.id.as_str();
+    let bob = person(fixture, "bob").await?;
+    member(fixture, "bob", SpaceRole::Contributor).await?;
+    for caller in [&fixture.person, &bob] {
+        let taken = fixture
+            .state
+            .run_write(async |write| {
+                create_knowledge_entry(write, caller, SPACE, new_entry("GUIDE")?).await
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(taken.code(), "knowledge.name_taken");
+        assert!(
+            matches!(
+                &taken,
+                lorebay_core::KnowledgeError::NameTakenByProposal {
+                    request_key: key,
+                    request_id: id,
+                } if key == request_key && id == request_id
+            ),
+            "{taken:?}"
+        );
+    }
+    Ok(())
 }
 
 async fn assert_declined_identity(
@@ -625,15 +650,12 @@ async fn selected_revision(fixture: &Fixture) -> anyhow::Result<()> {
                         None,
                         None,
                     )?),
+                    rationale: None,
                 },
             )
             .await
         })
         .await?;
-    assert_eq!(
-        changed.person_request.details.proposals[1].rationale,
-        parent.details.proposals[1].rationale
-    );
     assert_selected_revision(parent, &changed, submitted)?;
     refuse_stale_and_wrong_child(fixture, submitted).await?;
     proposer_only_revision(fixture, submitted).await
@@ -673,6 +695,7 @@ async fn refuse_stale_and_wrong_child(
                 PersonRequestRevision {
                     proposal_id: submitted.proposal_ids[1].clone(),
                     changes: None,
+                    rationale: None,
                 },
             )
             .await
@@ -722,7 +745,12 @@ async fn superseded_revisions(fixture: &Fixture) -> anyhow::Result<()> {
             assert_eq!(item.author.id, fixture.agent.person_id);
             assert_eq!(item.agent, fixture.agent.agent);
             assert!(item.at > 0);
-            assert_eq!(item.rationale.as_deref(), Some("Improve the guide"));
+            let reason = match item.revision {
+                1 => Some("Improve the guide"),
+                3 => Some("Match the landed guide"),
+                _ => None,
+            };
+            assert_eq!(item.rationale.as_deref(), reason);
             (
                 (item.revision, item.current, item.base_version),
                 (item.content.as_deref(), item.summary.as_deref()),
@@ -759,19 +787,20 @@ async fn revised_twice(fixture: &Fixture) -> anyhow::Result<(String, String)> {
     let (key, submitted) = proposed_content_change(fixture).await?;
     let id = submitted.person_request.details.id.clone();
     let proposal = submitted.proposal_ids[0].clone();
-    let revise = async |changes| {
+    let revise = async |changes, rationale: Option<&str>| {
         fixture
             .state
             .run_write(async |write| {
                 let revision = PersonRequestRevision {
                     proposal_id: proposal.clone(),
                     changes,
+                    rationale: rationale.map(str::to_owned),
                 };
                 revise_person_request(write, &fixture.agent, SPACE, &id, revision).await
             })
             .await
     };
-    revise(Some(content_and_summary("Second", Some("Revised"))?)).await?;
+    revise(Some(content_and_summary("Second", Some("Revised"))?), None).await?;
     fixture
         .state
         .run_write(async |write| {
@@ -780,7 +809,8 @@ async fn revised_twice(fixture: &Fixture) -> anyhow::Result<(String, String)> {
             change_knowledge_entry(write, &fixture.person, SPACE, target, changes).await
         })
         .await?;
-    revise(Some(content_and_summary("Second", Some("Revised"))?)).await?;
+    let changes = content_and_summary("Second", Some("Revised"))?;
+    revise(Some(changes), Some("Match the landed guide")).await?;
     Ok((id, proposal))
 }
 
@@ -798,6 +828,40 @@ async fn revise_outdated_delete_refreshes_without_content() {
 #[tokio::test]
 async fn revise_fresh_change_allows_summary_only() {
     with_sqlite(async |fixture, _| fresh_summary_revision(fixture).await.unwrap()).await;
+}
+
+#[tokio::test]
+async fn revising_only_the_reason_refuses_a_decision_on_the_earlier_one() {
+    with_sqlite(async |fixture, _| reason_revision(fixture).await.unwrap()).await;
+}
+
+async fn reason_revision(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let submitted = proposal(fixture, &fixture.agent, "Guide").await?;
+    let id = &submitted.person_request.details.id;
+    let seen = submitted.person_request.details.proposals[0].hash.clone();
+    let revision = PersonRequestRevision {
+        proposal_id: submitted.proposal_ids[0].clone(),
+        changes: None,
+        rationale: Some("Another reason".into()),
+    };
+    fixture
+        .state
+        .run_write(async |write| {
+            revise_person_request(write, &fixture.agent, SPACE, id, revision).await
+        })
+        .await?;
+    let refused = fixture
+        .state
+        .run_write(async |write| {
+            let decision = (seen, None);
+            let proposal = &submitted.proposal_ids[0];
+            approve_person_request(write, &fixture.person, SPACE, proposal, decision).await
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code(), "knowledge.proposal_changed");
+    Ok(())
 }
 
 async fn outdated_change(fixture: &Fixture) -> anyhow::Result<(String, SubmittedPersonRequest)> {
@@ -829,6 +893,7 @@ async fn call_revise(
     let revision = PersonRequestRevision {
         proposal_id: submitted.proposal_ids[0].clone(),
         changes,
+        rationale: None,
     };
     fixture
         .state
@@ -913,10 +978,9 @@ async fn outdated_delete_refresh(fixture: &Fixture) -> anyhow::Result<()> {
         .await?;
     let revised = call_revise(fixture, &submitted, None).await?;
     assert!(revised.was_outdated);
-    assert_eq!(
-        revised.person_request.details.proposals[0].outdated,
-        Some(false)
-    );
+    let proposal = &revised.person_request.details.proposals[0];
+    assert_eq!(proposal.outdated, Some(false));
+    assert_eq!(proposal.rationale.as_deref(), Some("Drop it"));
     Ok(())
 }
 
@@ -2509,6 +2573,7 @@ async fn assert_withdrawn_proposal(
                     PersonRequestRevision {
                         proposal_id: proposal.to_owned(),
                         changes: None,
+                        rationale: None,
                     },
                 )
                 .await
@@ -2598,7 +2663,9 @@ async fn stale_proposal_versions(fixture: &Fixture, key: &str) -> anyhow::Result
                     error,
                     PersonRequestError::Knowledge(lorebay_core::KnowledgeError::VersionChanged {
                         current_version: 2
-                    })
+                    }) | PersonRequestError::Knowledge(
+                        lorebay_core::KnowledgeError::MergeAvailable(2, _)
+                    )
                 ));
             }
         }
@@ -2727,6 +2794,7 @@ async fn proposer_only_revision(
                     PersonRequestRevision {
                         proposal_id: submitted.proposal_ids[0].clone(),
                         changes: None,
+                        rationale: None,
                     },
                 )
                 .await
@@ -2761,6 +2829,7 @@ async fn person_proposer_only(fixture: &Fixture) -> anyhow::Result<()> {
                 PersonRequestRevision {
                     proposal_id: personal.proposal_ids[0].clone(),
                     changes: None,
+                    rationale: None,
                 },
             )
             .await

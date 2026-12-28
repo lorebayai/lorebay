@@ -14,12 +14,9 @@ import {
 } from "../../../primitives/tooltip";
 import { cx } from "../../../styles/cx";
 import styles from "./harness-logo.module.css";
+import { resolveHarness } from "./resolve-harness";
 
-export function resolveHarness(harness?: string) {
-  const name = harness?.trim() || "Custom client";
-  const match = findTool(name);
-  return { name: match?.name ?? name, mark: match?.mark };
-}
+export { resolveHarness };
 
 export type HarnessProvenance = "verified" | "declared" | "unknown" | "missing";
 

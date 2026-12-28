@@ -2,9 +2,7 @@ use crate::helpers::done_result;
 use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
 
-use crate::helpers::{
-    Server, assert_problem, create_space, list_page, namespace_space_path, request,
-};
+use crate::helpers::{Server, create_space, list_page, namespace_space_path, request};
 
 pub const CONTENT_LIMIT: usize = 50_000;
 pub const ENTRY_BODY_LIMIT: usize = 1024 * 1024;
@@ -112,27 +110,6 @@ pub async fn roll_back(server: &Server, caller: &Value, path: &str, version: i64
         StatusCode::OK,
     )
     .await
-}
-
-pub async fn assert_history_target_error(
-    server: &Server,
-    caller: &Value,
-    target: &str,
-    status: StatusCode,
-    code: &str,
-) {
-    for (method, path) in [
-        (Method::GET, resource(target, "history")),
-        (Method::GET, format!("{target}?r=1")),
-        (Method::POST, resource(target, "restore")),
-    ] {
-        assert_problem(
-            request(server, caller, method, &path, json!({"from":1,"version":1})).await,
-            status,
-            code,
-        )
-        .await;
-    }
 }
 
 pub fn padded_body(mut body: String, length: usize) -> String {

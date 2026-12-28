@@ -9,7 +9,8 @@ use uuid::Uuid;
 use super::spaces::{Canceled, canceled_keys, count_of, text_list};
 use super::{
     Action, EmailPace, EmailRule, EventPolicy, Fields, NotificationClass, NotificationType,
-    RenderContext, RenderedText, RowPlace, TypeHandler, UpdateKind, activity_policy, open_label,
+    RenderContext, RenderedText, RowPlace, TaskNames, TypeHandler, UpdateKind, activity_policy,
+    moments, open_label,
 };
 use crate::messages;
 
@@ -87,10 +88,18 @@ impl TypeHandler for TenancyNotice {
             fields.insert(LEFT.into(), json!(left));
             let keys = event
                 .metadata
-                .get(super::moments::CANCELED_TASKS)
+                .get(moments::CANCELED_TASKS)
                 .cloned()
                 .unwrap_or_else(|| json!([]));
-            fields.insert(super::moments::CANCELED_TASKS.into(), keys);
+            fields.insert(moments::CANCELED_TASKS.into(), keys);
+            let spaces = canceled_task_spaces(event.metadata.get(moments::CANCELED_TASK_SPACES));
+            if !spaces.is_empty() {
+                let value: Vec<_> = spaces
+                    .into_iter()
+                    .map(|(space_id, key)| json!({"space_id": space_id, "key": key}))
+                    .collect();
+                fields.insert(moments::CANCELED_TASK_SPACES.into(), json!(value));
+            }
         }
         Some(Fields(fields))
     }
@@ -102,7 +111,7 @@ impl TypeHandler for TenancyNotice {
 
     fn render(&self, fields: &Fields, context: &RenderContext) -> Option<RenderedText> {
         let tenant_id = fields.uuid(TENANT_ID)?;
-        let canceled = Canceled::of(&canceled_keys(fields), &context.task_names);
+        let canceled = canceled_for(fields, context);
         let line = self.headline(tenant_id, fields, context, canceled);
         let link = match self {
             Self::Added => {
@@ -118,15 +127,7 @@ impl TypeHandler for TenancyNotice {
         if *self != Self::Removed {
             return self.render(fields, context);
         }
-        let keys = canceled_keys(fields);
-        let lines = (!keys.is_empty()).then(|| {
-            message!(
-                messages,
-                "notifications-removed-tasks-canceled",
-                count = count_of(&keys),
-                tasks = text_list(&keys),
-            )
-        });
+        let lines = canceled_email_line(fields, context);
         // No button: the account it goes to may not be able to sign in.
         Some(RenderedText {
             subject: self.headline(fields.uuid(TENANT_ID)?, fields, context, Canceled::Nothing),
@@ -218,4 +219,69 @@ fn removed(org: MessageValue, actor: MessageValue, canceled: Canceled) -> Messag
 
 fn has_left(fields: &Fields) -> bool {
     fields.0.get(LEFT).and_then(Value::as_bool) == Some(true)
+}
+
+fn canceled_task_spaces(value: Option<&Value>) -> Vec<(Uuid, &str)> {
+    value
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|item| {
+            let space_id = item.get("space_id")?.as_str()?.parse().ok()?;
+            let key = item.get("key")?.as_str()?.trim();
+            (!key.is_empty()).then_some((space_id, key))
+        })
+        .collect()
+}
+
+fn canceled_for(fields: &Fields, context: &RenderContext) -> Canceled {
+    let qualified = canceled_task_spaces(fields.0.get(moments::CANCELED_TASK_SPACES));
+    if qualified.is_empty() {
+        return Canceled::of(&canceled_keys(fields), &context.task_names);
+    }
+    let count = MessageValue::Count(i64::try_from(qualified.len()).unwrap_or(i64::MAX));
+    match context.task_names {
+        TaskNames::Keys => Canceled::Keys {
+            count,
+            tasks: qualified_list(&qualified, context),
+        },
+        TaskNames::Titles(_) => Canceled::Untitled { count },
+    }
+}
+
+fn canceled_email_line(fields: &Fields, context: &RenderContext) -> Option<Message> {
+    let qualified = canceled_task_spaces(fields.0.get(moments::CANCELED_TASK_SPACES));
+    if !qualified.is_empty() {
+        let count = MessageValue::Count(i64::try_from(qualified.len()).unwrap_or(i64::MAX));
+        return Some(message!(
+            messages,
+            "notifications-removed-tasks-canceled",
+            count = count,
+            tasks = qualified_list(&qualified, context),
+        ));
+    }
+    let keys = canceled_keys(fields);
+    (!keys.is_empty()).then(|| {
+        message!(
+            messages,
+            "notifications-removed-tasks-canceled",
+            count = count_of(&keys),
+            tasks = text_list(&keys),
+        )
+    })
+}
+
+fn qualified_list(items: &[(Uuid, &str)], context: &RenderContext) -> MessageValue {
+    let entries = items
+        .iter()
+        .map(|&(space_id, key)| {
+            MessageValue::Message(message!(
+                messages,
+                "notifications-task-in-space",
+                task = MessageValue::Text(key.into()),
+                space = context.space_name(Some(space_id)),
+            ))
+        })
+        .collect();
+    MessageValue::List(entries)
 }

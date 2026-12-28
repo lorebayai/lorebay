@@ -226,6 +226,7 @@ async fn read(fixture: &Fixture, decided: &[Decided]) -> Vec<Vec<String>> {
             words.extend(proposal.map(|facts| match facts {
                 ProposalFacts::Approved { path } => path,
                 ProposalFacts::Declined { why } => why,
+                ProposalFacts::TakenBack => "taken back".into(),
             }));
             words
         })

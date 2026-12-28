@@ -7,9 +7,9 @@ use lorebay_core::{
     control_wait, decline_request_in_namespace, list_knowledge, list_request_reads, offer_task,
     question_words, read_knowledge_entry, read_knowledge_entry_by_id,
     read_person_request_after_withdrawal, read_person_request_by_id,
-    read_person_request_by_proposal_id, read_task_by_id, resent_approval_words,
-    revise_person_request_by_id, rule_words, submit_person_request_with_space,
-    withdraw_person_request,
+    read_person_request_by_proposal_id, read_person_request_in_namespace_with_space,
+    read_task_by_id, resent_approval_words, revise_person_request_by_id, rule_words,
+    submit_person_request_with_space, withdraw_person_request,
 };
 use lorebay_http::{WriteOutcome, WriteResult};
 use lorebay_messages::Message;
@@ -18,6 +18,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use super::{Arguments, ToolError, ToolName, page_response, target, value};
+use crate::catalog::OwnedCallTarget;
 use crate::idempotency::{Written, first_id, record_id, recorded, write_once};
 
 pub(super) async fn ask(
@@ -218,9 +219,15 @@ pub(super) async fn person_request(
     state: &LibraryState,
     caller: &Caller,
     arguments: &Arguments,
+    delivery_target: &mut Option<OwnedCallTarget>,
 ) -> Result<CallToolResult, ToolError> {
+    let request_ref = arguments.string("request_id")?;
     let (request, space) =
-        read_person_request_by_id(state, caller, &arguments.string("request_id")?).await?;
+        read_person_request_in_namespace_with_space(state, caller, &request_ref, true).await?;
+    *delivery_target = Some(OwnedCallTarget::Object(
+        TargetKind::Request,
+        request.details.id.clone(),
+    ));
     let mut request = match lorebay_core::present_person_request(state, caller, request).await? {
         lorebay_core::RequestRead::Full(request) => request,
         waiting => return Ok(CallToolResult::structured(value(waiting)?)),
@@ -248,6 +255,7 @@ pub(super) async fn revise(
     let summary = arguments.optional_string("summary");
     let content = arguments.optional_string("content");
     let rule = arguments.optional_bool("rule")?;
+    let rationale = arguments.optional_string("rationale");
     let changes = if path.is_none()
         && name == lorebay_core::DisplayNameChange::Keep
         && summary.is_none()
@@ -271,6 +279,7 @@ pub(super) async fn revise(
             PersonRequestRevision {
                 proposal_id: proposal_id.clone(),
                 changes,
+                rationale,
             },
         )
         .await?;
@@ -283,7 +292,7 @@ pub(super) async fn revise(
             let say = rule_words(state.settings(), &request.person_request);
             request_result(with_say(value(request)?, say), Some(space))
         }
-        // No earlier revision is kept, so a repeat can't say whether the request was outdated.
+        // The write's record holds no outdated mark, so a repeat can't say whether the request was outdated.
         Written::Repeated(outcome) => {
             let id = first_id(&outcome)?;
             let (request, space) =
@@ -672,10 +681,11 @@ pub(super) async fn approve(
         CallTarget::Space(&space),
     );
     let written = match write_once(state, call, async |write| {
-        let lorebay_core::ApprovePersonRequestOutcome::Done { request, removed } =
-            lorebay_core::approve_person_request(write, caller, &space, &proposal, input)
-                .await
-                .map_err(ApproveExit::from)?
+        let lorebay_core::ApprovePersonRequestOutcome::Done {
+            request, removed, ..
+        } = lorebay_core::approve_person_request(write, caller, &space, &proposal, input)
+            .await
+            .map_err(ApproveExit::from)?
         else {
             return Err(ApproveExit::Tool(ToolError::internal()));
         };

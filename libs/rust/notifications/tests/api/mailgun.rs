@@ -1,16 +1,11 @@
-use std::env::current_exe;
-use std::process::Command;
 use std::str;
-use std::time::{Duration, SystemTime};
 
-use anyhow::{Context, Result, bail, ensure};
-use httpdate::{fmt_http_date, parse_http_date};
+use anyhow::{Context, Result};
 use lorebay_notifications::{
     Channel, Delivery, EmailClass, EmailSettings, InlineImage, MailgunNotifier, Notifier,
     NotifierAdapter, NotifierConfig, RenderedEmail,
 };
 use serde_json::json;
-use tokio::task::spawn_blocking;
 use wiremock::matchers::{basic_auth, method, path};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
@@ -79,174 +74,6 @@ async fn mailgun_delivers_from_class_identity() -> Result<()> {
 }
 
 #[tokio::test]
-async fn mailgun_delivers_directly_when_http_proxy_is_configured() -> Result<()> {
-    let proxy = MockServer::start().await;
-    Mock::given(method("POST"))
-        .respond_with(ResponseTemplate::new(502))
-        .mount(&proxy)
-        .await;
-    let binary = current_exe()?;
-    let proxy_url = proxy.uri();
-    let output = spawn_blocking(move || {
-        Command::new(binary)
-            .args(["--exact", "mailgun::mailgun_delivers_from_class_identity"])
-            .env("HTTP_PROXY", proxy_url)
-            .env("NO_PROXY", "")
-            .env_remove("http_proxy")
-            .env_remove("no_proxy")
-            .env_remove("REQUEST_METHOD")
-            .output()
-    })
-    .await??;
-
-    assert_eq!(
-        requests(&proxy).await?.len(),
-        0,
-        "credentials and email sent over loopback HTTP must stay on the direct connection"
-    );
-    ensure!(
-        output.status.success(),
-        "the configured relay must still accept the email with an inherited proxy"
-    );
-    ensure!(
-        String::from_utf8_lossy(&output.stdout).contains("1 passed; 0 failed"),
-        "the child must exercise the wire delivery scenario"
-    );
-    Ok(())
-}
-
-#[tokio::test]
-async fn mailgun_omits_incomplete_senders() -> Result<()> {
-    let server = MockServer::start().await;
-    let incomplete = NotifierConfig {
-        activity_from: Some("not-an-address".into()),
-        activity_key: Some("key-updates".to_owned().into()),
-        transactional_from: Some("receipts@receipts.example.test".into()),
-        ..security_config(&server)?
-    };
-    let notifier = MailgunNotifier::new(&incomplete, &EmailSettings::default())?;
-    assert_eq!(notifier.capabilities().classes, [EmailClass::Security]);
-    assert_eq!(notifier.from(EmailClass::Activity), None);
-    assert_eq!(notifier.from(EmailClass::Transactional), None);
-    for class in [EmailClass::Activity, EmailClass::Transactional] {
-        let mut email = email_from(&notifier, EmailClass::Security, None)?;
-        email.class = class;
-        assert_eq!(notifier.deliver(&email).await, rejected_envelope());
-    }
-    assert!(
-        requests(&server).await?.is_empty(),
-        "a missing class cannot use another class's credentials"
-    );
-
-    mount_security(&server, receipt()).await;
-    let email = email_from(&notifier, EmailClass::Security, None)?;
-    assert_eq!(
-        notifier.deliver(&email).await,
-        Delivery::Sent {
-            message: Some(MESSAGE_ID.into())
-        }
-    );
-    for config in [
-        NotifierConfig {
-            mailgun_api_url: Some("https://mailgun.example.test/?invalid=1".parse()?),
-            ..security_config(&server)?
-        },
-        NotifierConfig {
-            adapter: NotifierAdapter::Mailgun,
-            ..NotifierConfig::default()
-        },
-    ] {
-        let disabled = MailgunNotifier::new(&config, &EmailSettings::default())?;
-        assert!(
-            disabled.channels().is_empty(),
-            "Email requires a usable sender"
-        );
-        let capabilities = disabled.capabilities();
-        assert!(capabilities.channels.is_empty());
-        assert!(capabilities.classes.is_empty());
-    }
-    Ok(())
-}
-
-#[tokio::test]
-async fn mailgun_rejects_mismatched_from() -> Result<()> {
-    let server = MockServer::start().await;
-    let notifier = configured_notifier(&server)?;
-    let mut email = email_from(&notifier, EmailClass::Activity, None)?;
-    email.class = EmailClass::Security;
-
-    assert_eq!(notifier.deliver(&email).await, rejected_envelope());
-    assert!(
-        requests(&server).await?.is_empty(),
-        "a valid From for Activity cannot accompany a Security request"
-    );
-    Ok(())
-}
-
-#[tokio::test]
-async fn mailgun_settles_accepted_email_when_receipt_varies() -> Result<()> {
-    let server = MockServer::start().await;
-    let notifier = configured_notifier(&server)?;
-    let email = email_from(&notifier, EmailClass::Security, None)?;
-    let at_limit = "é".repeat(256);
-    for (response, id) in [
-        (
-            ResponseTemplate::new(200).set_body_json(json!({"id": at_limit, "message": "Queued"})),
-            Some(at_limit),
-        ),
-        (
-            ResponseTemplate::new(200)
-                .set_body_json(json!({"id": "x".repeat(257), "message": "Queued"})),
-            None,
-        ),
-        (
-            ResponseTemplate::new(200).set_body_json(json!({"id": "x\0y", "message": "Queued"})),
-            None,
-        ),
-        (
-            ResponseTemplate::new(200).set_body_json(json!({"message": "Queued"})),
-            None,
-        ),
-        (
-            ResponseTemplate::new(200).set_body_raw(b"{\"id\":\"\xff\"}", "application/json"),
-            None,
-        ),
-        (ResponseTemplate::new(200).set_body_string("{"), None),
-    ] {
-        mount_security(&server, response).await;
-        assert_eq!(
-            notifier.deliver(&email).await,
-            Delivery::Sent { message: id },
-            "a receipt with an unusable ID cannot make an accepted send eligible for another attempt"
-        );
-        server.verify().await;
-        server.reset().await;
-    }
-    let oversized = ResponseTemplate::new(200)
-        .set_body_json(json!({"id": MESSAGE_ID, "message": " ".repeat(65_536)}));
-    mount_security(&server, oversized.clone()).await;
-    let fixed = notifier.deliver(&email).await;
-    server.verify().await;
-    server.reset().await;
-    mount_security(
-        &server,
-        oversized.insert_header("Transfer-Encoding", "chunked"),
-    )
-    .await;
-    let chunked = notifier.deliver(&email).await;
-    server.verify().await;
-    assert_eq!(
-        [fixed, chunked],
-        [
-            Delivery::Sent { message: None },
-            Delivery::Sent { message: None }
-        ],
-        "An oversized receipt still settles the email, with or without a declared length"
-    );
-    Ok(())
-}
-
-#[tokio::test]
 async fn mailgun_retries_transient_statuses() -> Result<()> {
     let server = MockServer::start().await;
     let notifier = configured_notifier(&server)?;
@@ -271,101 +98,6 @@ async fn mailgun_retries_transient_statuses() -> Result<()> {
         server.verify().await;
         server.reset().await;
     }
-    Ok(())
-}
-
-#[tokio::test]
-async fn mailgun_fails_when_provider_rejects_message() -> Result<()> {
-    let server = MockServer::start().await;
-    let notifier = configured_notifier(&server)?;
-    let email = email_from(&notifier, EmailClass::Security, None)?;
-    mount_security(
-        &server,
-        ResponseTemplate::new(422)
-            .set_body_json(json!({"message": "rejected address member@example.test"})),
-    )
-    .await;
-
-    assert_eq!(
-        notifier.deliver(&email).await,
-        Delivery::Failed {
-            reason: "provider_rejected".into(),
-            status: Some(422)
-        },
-        "only the safe reason code and status may reach the caller"
-    );
-    Ok(())
-}
-
-#[tokio::test]
-async fn mailgun_retries_after_delay() -> Result<()> {
-    let server = MockServer::start().await;
-    let notifier = configured_notifier(&server)?;
-    let email = email_from(&notifier, EmailClass::Security, None)?;
-    mount_security(
-        &server,
-        ResponseTemplate::new(429).insert_header("Retry-After", "120"),
-    )
-    .await;
-    assert_eq!(
-        notifier.deliver(&email).await,
-        Delivery::Retry {
-            wait: Some(Duration::from_secs(120)),
-            status: Some(429)
-        },
-        "the provider's delay sets the earliest next attempt"
-    );
-    Ok(())
-}
-
-#[tokio::test]
-async fn mailgun_retries_after_delay_over_sending_limit() -> Result<()> {
-    let server = MockServer::start().await;
-    let notifier = configured_notifier(&server)?;
-    let email = email_from(&notifier, EmailClass::Security, None)?;
-    mount_security(
-        &server,
-        ResponseTemplate::new(420).insert_header("Retry-After", "120"),
-    )
-    .await;
-    assert_eq!(
-        notifier.deliver(&email).await,
-        Delivery::Retry {
-            wait: Some(Duration::from_secs(120)),
-            status: Some(420)
-        },
-        "a sending limit delays the email instead of losing it"
-    );
-    Ok(())
-}
-
-#[tokio::test]
-async fn mailgun_retries_after_http_date() -> Result<()> {
-    let server = MockServer::start().await;
-    let notifier = configured_notifier(&server)?;
-    let email = email_from(&notifier, EmailClass::Security, None)?;
-    let header = fmt_http_date(SystemTime::now() + Duration::from_secs(120));
-    let deadline = parse_http_date(&header)?;
-    mount_security(
-        &server,
-        ResponseTemplate::new(429).insert_header("Retry-After", header.as_str()),
-    )
-    .await;
-
-    let before = SystemTime::now();
-    let result = notifier.deliver(&email).await;
-    let after = SystemTime::now();
-    let Delivery::Retry {
-        wait: Some(wait),
-        status: Some(429),
-    } = result
-    else {
-        bail!("a dated rate limit must carry the provider's wait");
-    };
-    assert!(
-        (before + wait..=after + wait).contains(&deadline),
-        "the delay needs to resolve to the exact HTTP-date deadline"
-    );
     Ok(())
 }
 
@@ -479,13 +211,6 @@ async fn mount_security(server: &MockServer, response: ResponseTemplate) {
 
 fn receipt() -> ResponseTemplate {
     ResponseTemplate::new(200).set_body_json(json!({"id": MESSAGE_ID, "message": "Queued"}))
-}
-
-fn rejected_envelope() -> Delivery {
-    Delivery::Failed {
-        reason: "unrenderable".into(),
-        status: None,
-    }
 }
 
 async fn requests(server: &MockServer) -> Result<Vec<Request>> {

@@ -97,15 +97,25 @@ pub async fn hand_off(
     let resolved = read(server, &path, &fixture.alice.browser).await?;
     let request = format!("/v1/me/sign-in-requests/{}", text(&resolved, "request")?);
     let before = read(server, &request, &fixture.alice.browser).await?;
-    for (path, template) in [
-        (&path, "/v1/namespaces/{namespace}/links/{token}"),
-        (&request, "/v1/me/sign-in-requests/{request}"),
+    for (path, template, status, code) in [
+        (
+            &path,
+            "/v1/namespaces/{namespace}/links/{token}",
+            StatusCode::NOT_FOUND,
+            "not_found.generic",
+        ),
+        (
+            &request,
+            "/v1/me/sign-in-requests/{request}",
+            StatusCode::FORBIDDEN,
+            "sign_in.wrong_account",
+        ),
     ] {
         let response = server
             .request(Method::GET, path, Some(&fixture.bob.browser))
             .send()
             .await?;
-        let body = problem(response, StatusCode::NOT_FOUND, "not_found.generic").await?;
+        let body = problem(response, status, code).await?;
         ensure!(
             !body.to_string().contains("pending-sweep-agent"),
             "foreign hand-off leaked its agent"

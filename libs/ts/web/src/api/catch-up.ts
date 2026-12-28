@@ -120,6 +120,7 @@ const requestChipEntries = [
   ["question", "Question"],
   ["approval", "Approval"],
   ["proposal", "Review"],
+  ["goal_proposal", "Goal decision"],
   ["result", "Review"],
   ["achievement", "Goal decision"],
 ] as const;

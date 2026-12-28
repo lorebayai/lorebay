@@ -41,6 +41,7 @@ import {
   type DecisionReason,
   type ReasonDraft,
 } from "./decision-reason";
+import { proofSource } from "../step-up/evidence";
 import { ResultCard } from "./result-card";
 import { TermWords } from "./review-evidence";
 import { ResultVerdictActions, type ResultVerdict } from "./result-verdict";
@@ -110,6 +111,42 @@ export function PaymentEvidence({
   );
 }
 
+// The server sends an evidence address and who attached it as one line.
+function EvidenceLine({
+  line,
+  base,
+  navigation,
+  spaceId,
+}: {
+  line: string;
+  base: string;
+  navigation: RouteNavigation;
+  spaceId: string | undefined;
+}) {
+  const [address = "", ...attached] = line.split(" · ");
+  const link = /^https?:\/\/[^\s\p{Cc}]+$/iu.test(address)
+    ? proofSource(base, navigation, spaceId, address)
+    : undefined;
+  if (!link) return line;
+  return (
+    <>
+      <Link
+        href={link.href}
+        onClick={
+          link.local
+            ? (event) => {
+                followRouteLink(event, link.href, navigation.onNavigate);
+              }
+            : undefined
+        }
+      >
+        <bdi>{address}</bdi>
+      </Link>
+      {attached.map((part) => ` · ${part}`)}
+    </>
+  );
+}
+
 export function DecisionEvidence({
   request,
   navigation,
@@ -156,7 +193,12 @@ export function DecisionEvidence({
                     >
                       {evidence.map((line, index) => (
                         <li key={index} dir="auto">
-                          {line}
+                          <EvidenceLine
+                            line={line}
+                            base={base}
+                            navigation={navigation}
+                            spaceId={target.spaceId}
+                          />
                         </li>
                       ))}
                     </ul>

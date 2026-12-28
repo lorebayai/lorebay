@@ -80,6 +80,12 @@ where
     Ok(outcome)
 }
 
+/// Either commits a completed outcome or releases the claim while keeping a valid draft.
+pub enum OnceOutcome<T> {
+    Record(T, RecordedOutcome),
+    Release(T),
+}
+
 /// Claims before any operation and commits its successful outcome with the write.
 /// A stale plan reruns the claim and the write, as [`LibraryState::run_retrying_write`] does.
 pub async fn write_once<T, E>(
@@ -95,6 +101,28 @@ where
     let result = Box::pin(
         state.run_retrying_write(async move |context| claim_and_write(context, keyed, write).await),
     )
+    .await;
+    finish_once(state, result, async || {
+        Ok(authorize_repeat(state, call.caller, call.operation, call.target).await?)
+    })
+    .await
+}
+
+/// Claims before any operation; commits and records `Record`, or releases the claim and commits
+/// `Release` atomically (so a waiting link never pins the key or hides a committed write).
+pub async fn write_once_or_release<T, E>(
+    state: &LibraryState,
+    call: WriteCall<'_>,
+    write: impl AsyncFnOnce(&mut Write<'_>) -> Result<OnceOutcome<T>, E> + Clone,
+) -> Result<Written<T>, E>
+where
+    E: From<IdempotencyError> + From<SpaceError> + From<anyhow::Error>,
+{
+    let keyed = call.keyed;
+    // Keep the transaction future off the stack of routes that await this helper.
+    let result = Box::pin(state.run_retrying_write(async move |context| {
+        claim_and_write_or_release(context, keyed, write).await
+    }))
     .await;
     finish_once(state, result, async || {
         Ok(authorize_repeat(state, call.caller, call.operation, call.target).await?)
@@ -162,6 +190,46 @@ where
             .map_err(Exit::Failed)?;
     }
     Ok(value)
+}
+
+async fn claim_and_write_or_release<T, E>(
+    context: &mut Write<'_>,
+    keyed: Option<&KeyedWrite>,
+    write: impl AsyncFnOnce(&mut Write<'_>) -> Result<OnceOutcome<T>, E>,
+) -> Result<T, Exit<E>>
+where
+    E: From<IdempotencyError> + From<anyhow::Error>,
+{
+    let run = match keyed {
+        Some(keyed) => match claim_write(context.transaction(), keyed)
+            .await
+            .map_err(E::from)
+            .map_err(Exit::Failed)?
+        {
+            Claim::Fresh(run) => Some(run),
+            Claim::Recorded(outcome) => return Err(Exit::Repeated(outcome)),
+        },
+        None => None,
+    };
+    // Boxed once: inline, a large write overflows a debug worker's stack.
+    let decision = Box::pin(write(context)).await.map_err(Exit::Failed)?;
+    match (decision, run) {
+        (OnceOutcome::Record(value, outcome), Some(run)) => {
+            run.record(context.transaction(), &outcome)
+                .await
+                .map_err(E::from)
+                .map_err(Exit::Failed)?;
+            Ok(value)
+        }
+        (OnceOutcome::Release(value), Some(run)) => {
+            run.release(context.transaction())
+                .await
+                .map_err(E::from)
+                .map_err(Exit::Failed)?;
+            Ok(value)
+        }
+        (OnceOutcome::Record(value, _) | OnceOutcome::Release(value), None) => Ok(value),
+    }
 }
 
 async fn finish_once<T, E>(

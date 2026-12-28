@@ -317,3 +317,52 @@ export const PasswordEnterBlocked: Story = {
     await expect(args.onApprove).not.toHaveBeenCalled();
   },
 };
+
+const heldEditModel = {
+  ...sampleRuleStepUp.oneChange,
+  changes: sampleRuleStepUp.oneChange.changes.map((change) =>
+    change.kind === "open"
+      ? {
+          ...change,
+          edited: true,
+          proposal: {
+            ...change.proposal,
+            before: {
+              name:
+                change.proposal.change.entry?.name ??
+                change.proposal.entry.path,
+              path: change.proposal.entry.path,
+              summary: "",
+              rule: false,
+            },
+            change: {
+              ...change.proposal.change,
+              entry: change.proposal.change.entry
+                ? {
+                    ...change.proposal.change.entry,
+                    summary: ">= 100 units qualify for bulk orders",
+                  }
+                : null,
+            },
+          },
+        }
+      : change,
+  ),
+};
+
+export const HeldEdit: Story = {
+  args: { model: heldEditModel },
+  async play({ canvasElement }) {
+    const canvas = within(canvasElement);
+    await expect(
+      canvas.getByText(
+        "This is your edit of the proposal. Approving puts your text in force.",
+      ),
+    ).toBeInTheDocument();
+  },
+};
+
+export const HeldEditPhone: Story = {
+  globals: phoneViewport,
+  args: { model: heldEditModel, phone: true },
+};

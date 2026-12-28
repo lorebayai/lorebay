@@ -12,6 +12,7 @@ moon run apps/cli:format apps/cli:lint apps/cli:build apps/cli:integration
 cargo run -p lorebay-cli -- login --server https://lorebay.example.com/api --no-browser
 cargo run -p lorebay-cli -- status # or: profile show --json
 cargo run -p lorebay-cli -- profile change --name 'Sam Ortiz' --time-zone America/New_York
+cargo run -p lorebay-cli -- account delete # confirm in the browser
 cargo run -p lorebay-cli -- namespace list # or: namespace join-prompt acme --tool codex --prompt-only
 cargo run -p lorebay-cli -- agent list --json
 cargo run -p lorebay-cli -- agent ok Alpha --space acme/team --no-wait # or: agent add-run Alpha
@@ -69,10 +70,10 @@ cargo run -p lorebay-cli -- logout # or: logout --device sam-laptop
 ```
 Sign in per server and namespace with a device code; `login` uses the last
 server or asks. Commands use the namespace last signed in to or set by
-`space use`, kept by ID; `--namespace <slug or ID>` selects another once.
+`space use`, kept by ID; `--namespace <slug or ID>` selects another once, or preselects one on `login`.
 Fresh sign-in opens the browser; signing in again ends that device's prior
 sign-in. In Claude Code, Codex, and Antigravity outside its sandbox, commands
-act as the agent (`--rationale` on `request create`/`change`/`delete`).
+act as the agent (`--rationale` on `request create`/`change`/`delete`, optional on `revise`).
 `--json` prints JSON lines, including counts for `task history` and `pin list`, and `next` when more results are available.
 `member list` nests agents. `--space` takes a slug or `<namespace>/<space>`.
 `request approve` uses the last review or the `approval_version` from `request show --json` passed as `--version`.

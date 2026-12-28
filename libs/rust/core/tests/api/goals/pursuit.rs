@@ -4,9 +4,10 @@ use std::fmt::Debug;
 use std::sync::Arc;
 
 use lorebay_core::{
-    AgentDepartureInput, AgentMembershipEffect, CallTarget, GoalDrop, LibraryState, PursuedGoal,
-    PursuitTarget, RemovalConfirmation, WriteOperation, change_agent_member_role, drop_goal,
-    end_agent_work, list_arrivals, pursue_goal, release_goal, remove_agent, remove_person_as,
+    AgentDepartureInput, AgentMembershipEffect, CallTarget, GoalChanges, GoalDrop, LibraryState,
+    PursuedGoal, PursuitTarget, RemovalConfirmation, WriteOperation, change_agent_member_role,
+    change_goal, drop_goal, end_agent_work, list_arrivals, pursue_goal, release_goal, remove_agent,
+    remove_person_as, reopen_goal,
 };
 use sea_orm::TransactionTrait;
 
@@ -372,14 +373,17 @@ async fn pursuit_ends_when_its_agent_loses_access() {
                 "agent_viewer" => format!("Agent{number} became a Viewer of Team"),
                 "sponsor_viewer" | "sponsor_capped" => format!("{name} became a Viewer of Team"),
                 "disconnected" | "agent_removed" => "disconnected by alice".into(),
+                "sponsor_left" | "sponsor_removed" => {
+                    format!("{name} was removed from Team by alice")
+                }
                 _ => "disconnected by Lorebay".into(),
             };
             let released = goal.released.unwrap();
             assert_eq!(released.reason, expected, "{mode}");
-            let code = if mode.contains("viewer") || mode == "sponsor_capped" {
-                "work_end.became_viewer"
-            } else {
-                "work_end.disconnected"
+            let code = match mode {
+                "agent_viewer" | "sponsor_viewer" | "sponsor_capped" => "work_end.became_viewer",
+                "sponsor_left" | "sponsor_removed" => "work_end.member_removed_by",
+                _ => "work_end.disconnected",
             };
             assert_eq!(released.reason_code.as_deref(), Some(code));
             assert!(released.reason_values.unwrap().is_object());
@@ -531,4 +535,133 @@ async fn pursue_goal_leaves_one_pursuer_when_two_agents_ask() {
         );
     })
     .await;
+}
+
+#[tokio::test]
+async fn changing_terms_and_reopening_tell_verifiers_and_last_pursuer() {
+    databases(async |f| {
+        let (_, quill) = sam_and_quill(f).await;
+        let (state, clock) = clocked(f);
+        let checker = f.agent_named(&f.person, "Verifier").await;
+        f.join_agent(&checker, SPACE).await;
+        assert!(arrivals_in(&state, &checker).await.is_empty());
+        pursue(&state, &quill, "G-1").await.unwrap();
+        state
+            .run_write(async |w| lorebay_core::join_goal(w, &checker, at("G-1")).await)
+            .await
+            .unwrap();
+        let changes = GoalChanges {
+            version: 1,
+            title: Some("Updated launch".into()),
+            ..GoalChanges::default()
+        };
+        state
+            .run_write(async |w| change_goal(w, &f.person, SPACE, "G-1", changes).await)
+            .await
+            .unwrap();
+        assert!(
+            arrivals_in(&state, &checker)
+                .await
+                .iter()
+                .any(|(k, words)| {
+                    k == "goal_changed" && words.contains("G-1 is at terms v2 now")
+                })
+        );
+        pass_and_confirm(&state, &f.person, &checker, 2).await;
+        clock.advance(1);
+        state
+            .run_write(async |w| reopen_goal(w, &f.person, SPACE, "G-1").await)
+            .await
+            .unwrap();
+        assert!(arrivals_in(&state, &quill).await.iter().any(|(k, words)| {
+            k == "goal_reopened"
+                && words.contains("alice reopened G-1 at terms v3")
+                && words.contains("pursue it again")
+        }));
+        assert!(
+            arrivals_in(&state, &checker)
+                .await
+                .iter()
+                .any(|(k, words)| {
+                    k == "goal_reopened"
+                        && words.contains("alice reopened G-1 at terms v3")
+                        && !words.contains("pursue it again")
+                })
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn reopening_dropped_goal_tells_last_pursuer() {
+    databases(async |f| {
+        let (_, quill) = sam_and_quill(f).await;
+        let (state, clock) = clocked(f);
+        pursue(&state, &quill, "G-1").await.unwrap();
+        clock.advance(1);
+        drop_key(&state, &f.person, "G-1").await;
+        assert!(
+            arrivals_in(&state, &quill)
+                .await
+                .iter()
+                .any(|(k, _)| k == "goal_dropped")
+        );
+        clock.advance(1);
+        state
+            .run_write(async |w| reopen_goal(w, &f.person, SPACE, "G-1").await)
+            .await
+            .unwrap();
+        assert!(arrivals_in(&state, &quill).await.iter().any(|(k, words)| {
+            k == "goal_reopened"
+                && words.contains("alice reopened G-1 at terms v2")
+                && words.contains("pursue it again")
+        }));
+    })
+    .await;
+}
+
+async fn pass_and_confirm(state: &LibraryState, owner: &Caller, checker: &Caller, version: i64) {
+    let pass = lorebay_core::NewFinding {
+        verdict: Some(lorebay_core::GoalVerdict::Pass),
+        evidence: Some("https://ci.example.com/1".into()),
+        wording_version: Some(version),
+        ..Default::default()
+    };
+    state
+        .run_write(async |w| lorebay_core::add_finding(w, checker, at("G-1"), "C-1", pass).await)
+        .await
+        .unwrap();
+    let preview = state
+        .run_write(async |w| {
+            lorebay_core::confirm_goal(w, owner, at("G-1"), lorebay_core::GoalConfirm::default())
+                .await
+        })
+        .await
+        .unwrap_err();
+    let rev = match preview {
+        GoalError::ConfirmPreview { preview, .. } => preview["revision"].as_i64(),
+        _ => None,
+    }
+    .unwrap();
+    state
+        .run_write(async |w| {
+            let input = lorebay_core::GoalConfirm {
+                revision: Some(rev),
+                confirm: true,
+                ..lorebay_core::GoalConfirm::default()
+            };
+            lorebay_core::confirm_goal(w, owner, at("G-1"), input).await
+        })
+        .await
+        .unwrap();
+}
+
+async fn arrivals_in(state: &LibraryState, caller: &Caller) -> Vec<(String, String)> {
+    list_arrivals(state, caller, None)
+        .await
+        .unwrap()
+        .items
+        .into_iter()
+        .map(|item| (item.kind, item.words.unwrap_or_default()))
+        .collect()
 }

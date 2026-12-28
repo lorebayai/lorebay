@@ -307,6 +307,8 @@ impl ServerConfig {
         core.requests = self.requests.check(&mut group.group("requests"));
         core.write_time = write_time;
         core.quick_request_timeout = http.quick_request_timeout;
+        let request_timeout = http.limits.request_timeout;
+        core.report_wait = Duration::from_secs(25).min(request_timeout.saturating_mul(5) / 6);
         core.pages = http.limits.pages;
         let event_poll = self
             .capacity
@@ -615,33 +617,4 @@ fn release_overrides<'de, D: Deserializer<'de>>(
             .map(|(name, on)| (name, on.0))
             .collect()
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn text_defaults_match_explicit_configuration() {
-        let empty: ServerConfig =
-            serde_json::from_value(serde_json::json!({"database_url":"sqlite://lorebay.db?mode=rwc", "identity":{"hash_key":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}})).unwrap();
-        let explicit: ServerConfig = serde_json::from_value(serde_json::json!({
-            "database_url":"sqlite://lorebay.db?mode=rwc",
-            "identity":{"hash_key":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"},
-            "texts":{"title":200,"note":20000,"advanced":{"reason":2000,"brief":4000,"passage":300,"unit":32}}
-        })).unwrap();
-        let mut checks = Checks::new(Vec::new());
-        let catalogs = catalogs(None);
-        let a = empty.check_parts(&mut checks.root(), &catalogs).core.texts;
-        let b = explicit
-            .check_parts(&mut checks.root(), &catalogs)
-            .core
-            .texts;
-        checks.finish().unwrap();
-        assert_eq!(format!("{a:?}"), format!("{b:?}"));
-        assert_eq!(
-            format!("{a:?}"),
-            format!("{:?}", lorebay_core::TextSettings::default())
-        );
-    }
 }

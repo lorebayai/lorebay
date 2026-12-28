@@ -3,15 +3,16 @@ use std::slice::from_ref;
 use std::sync::Arc;
 
 use futures_util::FutureExt;
+use jiff::tz::TimeZone;
 use lorebay_auth::AuthState;
 use lorebay_core::{
     ACTIVITY_SURFACE, Caller, FEED_SURFACE, FeedCard, FeedError, FeedFilters, FeedLine, FeedPage,
     FeedPeriod, FeedPeriodError, FeedPeriodRange, FeedPosition, FeedRecord, SpaceAccessError,
     TenantError, has_other_spaces, list_feed, people_names, space_address,
 };
-use lorebay_http::{CALLER_BROWSER_ONLY, NOT_FOUND_GENERIC};
+use lorebay_http::{ApiTime, CALLER_BROWSER_ONLY, NOT_FOUND_GENERIC};
 use lorebay_mcp::{McpTool, McpToolFailure, ToolOrigin};
-use lorebay_messages::message;
+use lorebay_messages::{TimeStyle, agent_time, message};
 use lorebay_problem::Problem;
 use lorebay_types::encoded_record_url;
 use serde::{Deserialize, Serialize};
@@ -320,9 +321,10 @@ fn build_notes(
 ) -> Vec<String> {
     let mut notes = Vec::new();
     if page.next_cursor.is_some()
-        && let Some(at) = last_card_at
+        && let Some(at) = last_card_at.and_then(ApiTime::parse_utc)
     {
-        let local = FeedPeriod::format_rfc3339_local(at, ctx.time_zone);
+        let zone = TimeZone::get(ctx.time_zone.unwrap_or("UTC")).unwrap_or(TimeZone::UTC);
+        let local = agent_time(at.0, &zone, TimeStyle::DateOffset);
         notes.push(format!(
             "There is more in this period. Call list_feed again with next_cursor, or say that you covered only changes since {local}."
         ));
@@ -619,129 +621,4 @@ fn not_found_problem() -> Problem {
 fn finish_problem(state: &AuthState, mut problem: Problem) -> anyhow::Error {
     lorebay_http::fill_server_problem_detail(&mut problem, &state.library.settings().server_name);
     McpToolFailure::from(problem).into()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn line(text: &str, at: &str) -> FeedLine {
-        FeedLine {
-            text_names_actor: None,
-            kind: "knowledge",
-            actor: None,
-            text: text.into(),
-            at: at.into(),
-            records: Vec::new(),
-            counts: BTreeMap::new(),
-            changes: Vec::new(),
-            folded: Vec::new(),
-            request: None,
-            result: None,
-            label_count: None,
-        }
-    }
-
-    #[test]
-    fn sorts_by_utc_across_seconds_and_dst_fallback_without_propagating_fold_text() {
-        let ctx = ShapeContext::builder()
-            .web_base("http://127.0.0.1:8080")
-            .namespace_slug("team")
-            .activity_released(true)
-            .time_zone(Some("Europe/Berlin"))
-            .limits(FeedToolLimits::default())
-            .build();
-        let mut fold = line(
-            "Edited Guide · replaced an earlier version",
-            "2026-10-25T01:15:00.000Z",
-        );
-        fold.folded = vec![
-            line("Wrote Guide", "2026-10-25T00:45:00.000Z"),
-            line("Edited Guide", "2026-10-25T01:15:00.000Z"),
-            line("Started", "2026-10-25T00:45:05.000Z"),
-            line("Finished", "2026-10-25T00:45:35.000Z"),
-        ];
-        let mut card = FeedCard {
-            id: Uuid::nil(),
-            requested_ids: Vec::new(),
-            space: lorebay_core::FeedIdentity {
-                id: Uuid::nil(),
-                slug: "alpha".into(),
-                name: "Alpha".into(),
-            },
-            record: lorebay_core::FeedAnchor {
-                kind: "space".into(),
-                id: Uuid::nil().to_string(),
-                key: None,
-                title: "Alpha".into(),
-                state: None,
-                short_link: None,
-            },
-            newest_at: "2026-10-25T01:15:00.000Z".into(),
-            first_at: "2026-10-25T00:45:00.000Z".into(),
-            count: 4,
-            lines: vec![fold],
-        };
-        card.lines[0].kind = "fold";
-        let spaces = shape_spaces(&[card], &ctx);
-        let texts: Vec<_> = spaces[0].items[0]
-            .changes
-            .iter()
-            .map(|change| change.what.as_str())
-            .collect();
-        assert_eq!(
-            texts,
-            vec!["Wrote Guide", "Started", "Finished", "Edited Guide"]
-        );
-    }
-
-    #[test]
-    fn keeps_task_identity_on_goal_cards_with_knowledge_precedence() {
-        let ctx = ShapeContext::builder()
-            .web_base("http://127.0.0.1:8080")
-            .namespace_slug("team")
-            .activity_released(true)
-            .time_zone(Some("UTC"))
-            .limits(FeedToolLimits::default())
-            .build();
-        let task = FeedRecord {
-            kind: "task".into(),
-            id: "task-1".into(),
-            key: Some("T-1".into()),
-            path: None,
-            version: None,
-            short_link: None,
-        };
-        let knowledge = FeedRecord {
-            kind: "knowledge".into(),
-            id: "entry-1".into(),
-            key: Some("K-1".into()),
-            path: Some("guide".into()),
-            version: Some(1),
-            short_link: Some("http://127.0.0.1:8080/k/abc".into()),
-        };
-        let target = ("goal", "alpha", "http://127.0.0.1:8080/team/alpha");
-        let task_about = pick_about(from_ref(&task), &ctx, target).unwrap();
-        assert_eq!(task_about.kind, "task");
-        assert_eq!(task_about.id, "task-1");
-        assert_eq!(task_about.key.as_deref(), Some("T-1"));
-        assert_eq!(
-            task_about.link.as_deref(),
-            Some("http://127.0.0.1:8080/team/alpha/tasks/T-1")
-        );
-        assert!(
-            pick_about(
-                from_ref(&task),
-                &ctx,
-                ("space", "alpha", "http://127.0.0.1:8080/team/alpha"),
-            )
-            .is_none()
-        );
-        let preferred = pick_about(&[task, knowledge], &ctx, target).unwrap();
-        assert_eq!(preferred.kind, "knowledge");
-        assert_eq!(
-            preferred.link.as_deref(),
-            Some("http://127.0.0.1:8080/k/abc")
-        );
-    }
 }

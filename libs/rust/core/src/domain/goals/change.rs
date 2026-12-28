@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 use std::slice::from_ref;
 
+use chrono::{DateTime, Utc};
 use lorebay_messages::{Message, Value as MessageValue, message};
 use sea_orm::{IntoActiveModel, Set};
 use serde_json::{Value, json};
@@ -10,11 +11,12 @@ use uuid::Uuid;
 use super::confirmation::{self, Touched};
 use super::health;
 use super::input::{
-    clean, clean_changed, deciding_person, invalid, validate_check, validate_terms,
+    clean, clean_changed, deciding_person, invalid, is_target_sentence, validate_check,
+    validate_terms,
 };
-use super::pursuit::{latest_row, queue_pursuer_notice};
+use super::pursuit::{latest_row, queue_goal_agent_notices, queue_pursuer_notice};
 use super::read::render;
-use super::write::{enum_text, quoted};
+use super::write::{check_words, enum_text, quoted};
 use super::{
     GoalChanges, GoalCheckChange, GoalCheckKind, GoalError, GoalGateChanges, GoalWrite,
     NewGoalCheck, NewGoalTarget,
@@ -27,7 +29,10 @@ use crate::domain::space_access::{
     AuthorizedSpace, READ_ROLES, check_space, check_space_membership,
 };
 use crate::domain::stored::{require_stored_id, stored_id};
-use crate::entity::{space_goal, space_goal_check, space_goal_term_check, space_goal_terms};
+use crate::entity::{
+    space_goal, space_goal_check, space_goal_pursuit, space_goal_term_check, space_goal_terms,
+    space_task,
+};
 use crate::operation::object_refs;
 use crate::repository::{
     GoalCheckRepository, GoalRepository, GoalTermCheckRepository, GoalTermsRepository,
@@ -567,6 +572,12 @@ pub(super) fn text_words(value: &Value) -> Result<String, GoalError> {
         .collect())
 }
 
+fn has_quote(words: &Value) -> bool {
+    words["parts"]
+        .as_array()
+        .is_some_and(|parts| parts.iter().any(|part| part["quoted"].is_string()))
+}
+
 async fn merged_check(
     write: &Write<'_>,
     caller: &Caller,
@@ -603,6 +614,14 @@ async fn merged_check(
     let decider_changed =
         change.decider.is_some() || change.kind.is_some_and(|kind| Some(kind) != input.kind);
     let prior = current.map(stored_check).transpose()?;
+    let follows_target = change.target.is_some()
+        && current
+            .zip(prior.as_ref())
+            .is_some_and(|(row, check)| is_target_sentence(check) || !has_quote(&row.wording));
+    // Words someone quoted stay; only an unquoted or generated sentence follows the target.
+    if follows_target {
+        input.wording = None;
+    }
     merge_input(&mut input, change);
     validate_check(
         &mut input,
@@ -635,9 +654,6 @@ fn merge_input(input: &mut NewGoalCheck, change: GoalCheckChange) {
         }
         input.kind = Some(kind);
     }
-    if change.target.is_some() && change.wording.is_none() {
-        input.wording = None;
-    }
     if let Some(wording) = change.wording {
         input.wording = Some(wording);
     }
@@ -659,15 +675,13 @@ fn check_row(
     decider: Option<Uuid>,
 ) -> Result<space_goal_term_check::Model, GoalError> {
     let target = input.target.as_ref();
-    let wording = quoted(
-        input.wording.as_deref().ok_or_else(|| {
-            invalid(
-                "checks.wording",
-                message!(messages, "core-validation-failed-goal-words-required"),
-            )
-        })?,
-        caller,
-    );
+    let words = input.wording.as_deref().ok_or_else(|| {
+        invalid(
+            "checks.wording",
+            message!(messages, "core-validation-failed-goal-words-required"),
+        )
+    })?;
+    let wording = check_words(&input, words, caller);
     let mut row = space_goal_term_check::Model {
         goal_id: Uuid::nil(),
         version: 0,
@@ -772,17 +786,7 @@ async fn save_version(
         .build()
         .update(active)
         .await?;
-    super::words::queue_goal_task_notices(
-        write,
-        caller,
-        &updated,
-        &open,
-        Some(updated.terms_version),
-    )?;
-    if let Some(pursuit) = latest.as_ref().filter(|pursuit| pursuit.ended_at.is_none()) {
-        let version = Some(updated.terms_version);
-        queue_pursuer_notice(write, caller, "goal_changed", (pursuit, version), now)?;
-    }
+    notify_version_change(write, caller, (&updated, &open, latest.as_ref()), now).await?;
     write.record_metadata(
         operation,
         &caller.tenant_id,
@@ -795,6 +799,41 @@ async fn save_version(
     );
     let at = (write.transaction(), write.state(), caller);
     render(at, updated, space, None).await
+}
+
+async fn notify_version_change(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    (updated, open, latest): (
+        &space_goal::Model,
+        &[space_task::Model],
+        Option<&space_goal_pursuit::Model>,
+    ),
+    now: DateTime<Utc>,
+) -> Result<(), GoalError> {
+    super::words::queue_goal_task_notices(
+        write,
+        caller,
+        updated,
+        open,
+        Some(updated.terms_version),
+    )?;
+    let active_pursuit = latest.filter(|pursuit| pursuit.ended_at.is_none());
+    if let Some(pursuit) = active_pursuit {
+        let version = Some(updated.terms_version);
+        queue_pursuer_notice(write, caller, "goal_changed", (pursuit, version), now)?;
+    }
+    queue_goal_agent_notices(
+        write,
+        caller,
+        updated,
+        (
+            "goal_changed",
+            active_pursuit.map(|pursuit| pursuit.agent_id),
+        ),
+        (Some(updated.terms_version), now),
+    )
+    .await
 }
 
 /// Brings the confirmation request up to date with a new terms version.

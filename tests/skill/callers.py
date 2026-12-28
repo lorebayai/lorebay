@@ -5,7 +5,8 @@ from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 
 from clients import Agent, Clients, require
-from leases import HomeLock
+from configuration import RunInterrupted
+from leases import HomeInUse, HomeLock
 
 
 @dataclass
@@ -19,7 +20,13 @@ class Callers:
 def home_leases(config):
     paths = [entry["lock"] for section in ("people", "script_agents", "homes") for entry in config[section].values()]
     with ExitStack() as stack:
-        yield {path: stack.enter_context(HomeLock(path)) for path in sorted(paths)}
+        locks, failures = {}, []
+        for path in sorted(paths):
+            try:
+                locks[path] = stack.enter_context(HomeLock(path))
+            except HomeInUse as error:
+                failures.append(str(error))
+        yield locks, failures
 
 
 class PersistentClients(Clients):
@@ -28,6 +35,16 @@ class PersistentClients(Clients):
         self.locks = locks
         super().__init__(config["origin"], self.profiles, directory, config["cli"], config["authority"],
                          mcp=config.get("mcp"))
+
+    def cli(self, *args, person=0, **options):
+        try:
+            return super().cli(*args, person=person, **options)
+        except RunInterrupted:
+            raise
+        except Exception as error:
+            profile = self.profiles[person]
+            raise RuntimeError(f'CLI person {profile["username"]} home {profile["home"]}: '
+                               + self.redact(str(error))) from None
 
     def environment(self, person=0, home=None):
         require(home is None, "A persistent CLI home cannot be overridden")
@@ -66,6 +83,6 @@ def prepare_callers(config, directory, locks):
     clients = PersistentClients(config, directory, locks)
     agents: dict[str, Agent] = {
         name: ScriptAgent(CommandAPI(config["origin"], config["mcp"], profile, locks[profile["lock"]]))
-        for name, profile in config["script_agents"].items()
+        for name, profile in config["script_agents"].items() if profile["lock"] in locks
     }
     return Callers(clients, agents, locks=locks)

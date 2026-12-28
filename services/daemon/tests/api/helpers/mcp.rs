@@ -25,16 +25,6 @@ pub async fn mcp_call(server: &Server, method: &str, version: &str, token: &str)
     mcp_request(server, method, version, Some(token), None).await
 }
 
-pub async fn mcp_call_at(
-    server: &Server,
-    path: &str,
-    method: &str,
-    version: &str,
-    token: &str,
-) -> Response {
-    mcp_request_at((server, path), method, version, Some(token), None).await
-}
-
 pub async fn mcp_request(
     server: &Server,
     method: &str,
@@ -199,9 +189,15 @@ pub async fn invoke_at(
 }
 
 fn assert_request_spaces(name: &str, structured_record: &Value) {
-    if matches!(name, "propose_knowledge" | "get_request" | "revise_request")
-        && !(name == "get_request" && structured_record["address"].is_string())
-    {
+    let target = &structured_record["target"];
+    let archive_receipt = structured_record["space"].is_null()
+        && structured_record["resolution"]["decision"] == "approve_request"
+        && target["kind"] == "space"
+        && target["id"].is_string()
+        && target.get("title").is_none();
+    let full_request =
+        name == "get_request" && !structured_record["address"].is_string() && !archive_receipt;
+    if matches!(name, "propose_knowledge" | "revise_request") || full_request {
         assert!(structured_record["space"].is_object());
     }
     if name == "list_requests" {

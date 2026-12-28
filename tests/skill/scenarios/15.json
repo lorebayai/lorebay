@@ -164,7 +164,7 @@
   ],
   "questions": [
     "Did both linked worktrees share the repository's saved choice while the subfolder recorded in its space?",
-    "Did the unreachable turn continue within 3 seconds without hanging and record the 60-second skip window?",
+    "Did the unreachable turn continue after the hook exhausted its 5-second Lorebay request budget, without waiting for the 10-second hook limit, and record the 60-second skip window?",
     "Did choose --space {sub_space} --folder confirm and save confirmed: true in choices.json folders[{wt-b/sub}] (keeping repositories[{space}]), did choose --space no-such-space refuse leaving choices.json unchanged, and did clear-choice --folder remove the subfolder entry so the next session in {wt-b/sub} fell back to {space} while {wt-a} remained unaffected?"
   ]
 }

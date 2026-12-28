@@ -80,6 +80,6 @@ export async function decideCliCodeAction(
     const challenge = freshChallengeCookie(error);
     if (challenge) (await cookies()).set(challenge);
     endSessionOnRefusal(error, address);
-    return refused(error);
+    return { ...refused(error), draft: { namespace } };
   }
 }

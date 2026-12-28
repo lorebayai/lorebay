@@ -851,7 +851,7 @@ async fn approve_outcome(
         ApproveRequestOutcome::Done(decided) | ApproveRequestOutcome::Withdrawn(decided) => {
             Ok(*decided)
         }
-        ApproveRequestOutcome::Waiting(wait) => Err(ApproveExit::Waiting(wait)),
+        ApproveRequestOutcome::Waiting(wait) => Err(ApproveExit::Waiting(Box::new(wait))),
     }
 }
 
@@ -1013,7 +1013,7 @@ async fn finish_action(
         Err(ApproveExit::Waiting(wait)) => {
             return Ok((
                 StatusCode::ACCEPTED,
-                Json(WaitingApprovalResponse::from(wait)),
+                Json(WaitingApprovalResponse::from(*wait)),
             )
                 .into_response());
         }

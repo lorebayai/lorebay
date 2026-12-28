@@ -5,11 +5,11 @@ use anyhow::Context;
 use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
 use lorebay_core::{
-    AgentMembershipError, ApprovalValue, CallTarget, Caller, CallerError, ControlOperation,
-    ControlRequest, PersonRequestEntry, PersonRequestError, Refusal, RefusalKind, ResolveAsk,
-    ResolvedAsk, ServerWordPlace, ServerWordsInput, StoredReason, TextSanitizer, Verdict, Write,
-    WriteOperation, agent_departure_approval_values, lock_agent_control_departure,
-    qualified_agent_name,
+    AgentMembershipError, ApprovalValue, CallTarget, Caller, CallerError, ChangeReading,
+    ControlOperation, ControlRequest, PersonRequestEntry, PersonRequestError, Refusal, RefusalKind,
+    ResolveAsk, ResolvedAsk, ServerWordPlace, ServerWordsInput, StoredReason, TextSanitizer,
+    Verdict, Write, WriteOperation, agent_departure_approval_values, change_holds,
+    lock_agent_control_departure, qualified_agent_name,
 };
 use lorebay_types::{Clock, Parts, unix_millis};
 use sea_orm::DatabaseTransaction;
@@ -220,6 +220,38 @@ impl ControlOperation for AgentOperation {
         .boxed()
     }
 
+    fn reading<'a>(
+        &'a self,
+        write: &'a Write<'_>,
+        viewer: &'a Caller,
+        request: &'a ControlRequest,
+    ) -> BoxFuture<'a, Result<Option<ChangeReading>, PersonRequestError>> {
+        async move {
+            let target = self.target(write.transaction(), Some(viewer), request);
+            let Some(entry) = target.await? else {
+                return Ok(None);
+            };
+            let action = format!("Disconnect {}", entry.title);
+            let mut lines = vec![
+                ApprovalValue::builder()
+                    .name("Target")
+                    .value(entry.title)
+                    .build(),
+            ];
+            if matches!(self.kind, ControlKind::Agent) {
+                let departure = self
+                    .departure(write, viewer, stored::<StoredTarget>(request)?.id)
+                    .await?;
+                let effects = agent_departure_approval_values(write, viewer, &departure).await;
+                lines.extend(effects.map_err(membership_error)?);
+            }
+            Ok(Some(
+                ChangeReading::builder().action(action).lines(lines).build(),
+            ))
+        }
+        .boxed()
+    }
+
     fn lock<'a>(
         &'a self,
         write: &'a Write<'_>,
@@ -322,9 +354,7 @@ impl ControlOperation for AgentOperation {
                         return Ok(gone());
                     };
                     if agent.disconnected_at.is_some() {
-                        return Ok(Verdict::AlreadyHolds(
-                            "The agent is already disconnected.".into(),
-                        ));
+                        return Ok(Verdict::AlreadyHolds(change_holds("agent", "", "", "")));
                     }
                     match refuse_deleted_account(tx, target.account_id).await {
                         Ok(()) => {}
@@ -341,9 +371,7 @@ impl ControlOperation for AgentOperation {
                         return Ok(gone());
                     }
                     if row.ended_at.is_some() {
-                        return Ok(Verdict::AlreadyHolds(
-                            "The sign-in is already disconnected.".into(),
-                        ));
+                        return Ok(Verdict::AlreadyHolds(change_holds("sign-in", "", "", "")));
                     }
                     let rows = AgentSignInRepository::builder()
                         .connection(tx)

@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use futures_util::FutureExt;
 use futures_util::future::{BoxFuture, ready};
-use lorebay_messages::message;
+use lorebay_messages::{Value as MessageValue, message};
 use sea_orm::DatabaseTransaction;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -14,6 +14,7 @@ use uuid::Uuid;
 
 use super::agent_members::renew_join_code;
 use super::agent_only;
+use super::change_reading::{ChangeReading, change_holds, closing};
 use super::control_agents::RemoveAgent;
 use super::control_members::{LeaveSpace, MemberChange};
 use super::key::{ItemRef, KeyKind};
@@ -150,6 +151,18 @@ pub trait ControlOperation: Send + Sync {
         ready(Ok(())).boxed()
     }
 
+    /// What approving would do now; none keeps the words stored at the ask. `viewer` is who would
+    /// approve, or the person reading a change with no space. Asked only of a change `check` finds
+    /// ready, and takes no locks.
+    fn reading<'a>(
+        &'a self,
+        _write: &'a Write<'_>,
+        _viewer: &'a Caller,
+        _row: &'a ControlRequest,
+    ) -> BoxFuture<'a, Result<Option<ChangeReading>, PersonRequestError>> {
+        ready(Ok(None)).boxed()
+    }
+
     /// Whether anything is left to change; takes no locks.
     fn check<'a>(
         &'a self,
@@ -225,7 +238,8 @@ impl OwnSubject {
 }
 
 pub enum Verdict {
-    AlreadyHolds(String),
+    /// Nothing is left to change. The words close the request, so they say no change was made.
+    AlreadyHolds(crate::StoredReason),
     /// The change can never be made, so approving withdraws the request.
     Gone {
         cause: &'static str,
@@ -280,6 +294,15 @@ impl ControlOperation for ChangeSpace {
         ready(resolve_space_change(ask)).boxed()
     }
 
+    fn reading<'a>(
+        &'a self,
+        write: &'a Write<'_>,
+        _approver: &'a Caller,
+        row: &'a ControlRequest,
+    ) -> BoxFuture<'a, Result<Option<ChangeReading>, PersonRequestError>> {
+        settings_reading(write, row).boxed()
+    }
+
     fn check<'a>(
         &'a self,
         transaction: &'a DatabaseTransaction,
@@ -291,9 +314,7 @@ impl ControlOperation for ChangeSpace {
             let subject = changes.limit_subject().map(OwnSubject::Fixed);
             Ok(match planned_change(&space, &slug, changes)? {
                 Some(_) => Verdict::Ready(subject),
-                None => {
-                    Verdict::AlreadyHolds(format!("{} already has these settings.", space.name))
-                }
+                None => Verdict::AlreadyHolds(change_holds("settings", &space.name, "", "")),
             })
         }
         .boxed()
@@ -332,7 +353,7 @@ fn resolve_space_change(ask: ResolveAsk<'_>) -> Result<ResolvedAsk, PersonReques
         .refuse_in_namespace(ask.tenant_kind)
         .map_err(SpaceError::from)?;
     Ok(ResolvedAsk::builder()
-        .prompt(format!("Change {}", ask.space_name))
+        .prompt(change_space_prompt(ask.space_name))
         .values(space_preview(&arguments))
         .subject(changes.limit_subject().map(OwnSubject::Fixed))
         .arguments(serde_json::to_value(arguments).map_err(anyhow::Error::from)?)
@@ -616,9 +637,12 @@ pub(super) fn prepare_change<'a>(
             .await?
         {
             Verdict::Ready(subject) => subject,
-            Verdict::AlreadyHolds(_) => return Ok(Prepared::Nothing),
             Verdict::Refused(refusal) => return Err(refusal),
-            Verdict::Gone { cause, words } => return Ok(Prepared::Withdraw { cause, words }),
+            unneeded => {
+                let (cause, words) = closing(unneeded)
+                    .ok_or_else(|| anyhow::anyhow!("Unneeded change gives no reason"))?;
+                return Ok(Prepared::Withdraw { cause, words });
+            }
         };
         write
             .allow_write(
@@ -728,10 +752,121 @@ pub(super) fn row_space(row: &ControlRequest) -> Result<Uuid, PersonRequestError
 }
 
 fn stored_changes(row: &ControlRequest) -> Result<SpaceChanges, PersonRequestError> {
-    let arguments: SpaceChangeArguments =
-        serde_json::from_value(row.arguments.clone().unwrap_or_default())
-            .map_err(anyhow::Error::from)?;
-    Ok(SpaceChanges::try_from(arguments).map_err(SpaceError::from)?)
+    Ok(SpaceChanges::try_from(stored_settings(row)?).map_err(SpaceError::from)?)
+}
+
+fn stored_settings(row: &ControlRequest) -> Result<SpaceChangeArguments, PersonRequestError> {
+    let stored = row.arguments.clone().unwrap_or_default();
+    Ok(serde_json::from_value(stored).map_err(anyhow::Error::from)?)
+}
+
+/// Each setting the change would alter, as it is and as it would be, and whom that lets in.
+async fn settings_reading(
+    write: &Write<'_>,
+    row: &ControlRequest,
+) -> Result<Option<ChangeReading>, PersonRequestError> {
+    let (space, slug) = current_space(write.transaction(), row_space(row)?).await?;
+    let asked = stored_settings(row)?;
+    let held = held_settings(&asked, &space, slug)?;
+    // Every asked setting shows, so one that changes back before approval was still read.
+    let mut lines: Vec<_> = space_preview(&held)
+        .into_iter()
+        .zip(space_preview(&asked))
+        .map(|(held, asked)| {
+            ApprovalValue::builder()
+                .name(asked.name)
+                .value(format!("{} → {}", held.value, asked.value))
+                .build()
+        })
+        .collect();
+    lines.extend(reach_line(&held, &asked, &space)?);
+    Ok(Some(
+        ChangeReading::builder()
+            .action(change_space_prompt(&space.name))
+            .lines(lines)
+            .build(),
+    ))
+}
+
+/// The space's own values of just the settings asked.
+fn held_settings(
+    asked: &SpaceChangeArguments,
+    space: &space::Model,
+    slug: String,
+) -> Result<SpaceChangeArguments, PersonRequestError> {
+    let role = |held: &str| SpaceRole::try_from(held).map_err(anyhow::Error::from);
+    let visibility = space.visibility.as_deref().map(SpaceVisibility::try_from);
+    let visibility = visibility.transpose().map_err(anyhow::Error::from)?;
+    let adders = SpaceAdders::try_from(space.adders.as_str()).map_err(anyhow::Error::from)?;
+    Ok(SpaceChangeArguments {
+        name: asked.name.as_ref().map(|_| space.name.clone()),
+        about: asked.about.as_ref().map(|_| space.about.clone()),
+        slug: asked.slug.as_ref().map(|_| slug),
+        agent_ok: asked.agent_ok.map(|_| space.agent_ok),
+        agent_role: asked
+            .agent_role
+            .map(|_| role(&space.agent_role))
+            .transpose()?,
+        visibility: asked
+            .visibility
+            .map(|_| visibility.unwrap_or(SpaceVisibility::Private)),
+        joining_role: asked
+            .joining_role
+            .map(|_| role(&space.joining_role))
+            .transpose()?,
+        adders: asked.adders.map(|_| adders),
+    })
+}
+
+/// Who may join after the change, or can no longer find the space, where that differs.
+fn reach_line(
+    held: &SpaceChangeArguments,
+    asked: &SpaceChangeArguments,
+    space: &space::Model,
+) -> Result<Option<ApprovalValue>, PersonRequestError> {
+    let opens = asked.visibility.is_some() && held.visibility != asked.visibility;
+    if !opens && held.joining_role == asked.joining_role {
+        return Ok(None);
+    }
+    let open = asked.visibility.map_or_else(
+        || space.visibility.as_deref() == Some(SpaceVisibility::Open.as_str()),
+        |visibility| visibility == SpaceVisibility::Open,
+    );
+    if open {
+        let words = |role: SpaceRole| MessageValue::Text(role.label().into());
+        let line = match asked.joining_role {
+            Some(role) => message!(
+                messages,
+                "request-change-open-to-organization",
+                role = words(role)
+            ),
+            // A role the change doesn't set can change before the approval, so none is promised.
+            None => {
+                let held = SpaceRole::try_from(space.joining_role.as_str())
+                    .map_err(anyhow::Error::from)?;
+                message!(
+                    messages,
+                    "request-change-open-space-role",
+                    role = words(held)
+                )
+            }
+        };
+        let name = message!(messages, "request-change-label-joins").english();
+        return Ok(Some(reach_value(name, line.english())));
+    }
+    Ok(opens.then(|| {
+        let name = message!(messages, "request-change-label-finds").english();
+        reach_value(name, message!(messages, "request-change-private").english())
+    }))
+}
+
+fn change_space_prompt(space: &str) -> String {
+    let space = MessageValue::Text(space.to_owned());
+    message!(messages, "request-change-space-prompt", space = space).english()
+}
+
+fn reach_value(name: String, line: String) -> ApprovalValue {
+    ApprovalValue::builder().name(name).value(line).build()
 }
 
 pub(super) async fn current_space(
@@ -772,14 +907,15 @@ fn space_preview(change: &SpaceChangeArguments) -> Vec<ApprovalValue> {
             "Joins at once"
         }
     });
-    let about = change
-        .about
-        .as_ref()
-        .map(|about| about.as_deref().unwrap_or("Cleared"));
+    // Quoted, so a description reading "None" differs from none at all.
+    let about = change.about.as_ref().map(|about| match about {
+        Some(about) => format!("“{about}”"),
+        None => "None".to_owned(),
+    });
     [
         ("Name", change.name.as_deref()),
         ("Address", change.slug.as_deref()),
-        ("About", about),
+        ("About", about.as_deref()),
         ("Who can find the space", visibility),
         ("People who join", change.joining_role.map(SpaceRole::label)),
         ("Who adds people", adders),

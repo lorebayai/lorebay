@@ -241,7 +241,7 @@ impl FeedAccess<'_> {
             Some("get_space"),
             filters.space.is_none().then_some(operation),
             includes("people_and_live_views").then_some("list_members"),
-            includes("knowledge").then_some("get_knowledge_history"),
+            (includes("knowledge") || includes("answers")).then_some("get_knowledge_history"),
         ];
         let calls = operations
             .into_iter()

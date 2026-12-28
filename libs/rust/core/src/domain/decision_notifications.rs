@@ -56,6 +56,8 @@ pub struct DecisionNotificationRead {
     #[builder(default = false)]
     pub voided: bool,
     #[builder(default = None)]
+    pub voided_by: Option<String>,
+    #[builder(default = None)]
     pub asker_id: Option<Uuid>,
     #[builder(default = false)]
     pub can_not_me: bool,
@@ -487,6 +489,7 @@ fn build_reads(
                     vendor_name: None,
                     option_label: None,
                     voided: false,
+                    voided_by: None,
                     decider_id: decider,
                     decision,
                     request_kind: request_wire_kind(&row).to_owned(),

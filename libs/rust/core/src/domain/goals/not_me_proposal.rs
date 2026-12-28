@@ -6,8 +6,8 @@ use typed_builder::TypedBuilder;
 
 use super::GoalError;
 use super::change::goal_key;
-use super::confirmation;
 use super::finish::{Ending, end_goal, lock_open_with_descendants};
+use super::{confirmation, health, pursuit};
 use crate::domain::request_not_me::{
     NotMeStep, apply_due_void, check_preview_not_me, finish_preview_not_me, locked_relay,
     not_me_result, record_void,
@@ -172,14 +172,7 @@ async fn apply(
     let mut after = before.clone();
     if stands {
         let goal = if locked.relay.operation == "approve_goal" {
-            end_goal(
-                write,
-                caller,
-                &locked.goal,
-                (Ending::ReturnedToProposed, locked.tasks),
-            )
-            .await
-            .map_err(anyhow::Error::from)?
+            return_approved_goal(write, caller, &locked.goal, locked.tasks).await?
         } else {
             let mut active = locked.goal.clone().into_active_model();
             active.state = Set("proposed".into());
@@ -212,4 +205,31 @@ async fn apply(
     let now = write.now_millis()?;
     record_void(write, caller, (&before, &after), (locked.relay, now)).await?;
     not_me_result(write, caller, &after, removed).await
+}
+
+async fn return_approved_goal(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    goal: &space_goal::Model,
+    tasks: Vec<space_task::Model>,
+) -> Result<space_goal::Model, PersonRequestError> {
+    let active_pursuer = pursuit::latest_row(write, goal.id)
+        .await
+        .map_err(anyhow::Error::from)?
+        .filter(|row| row.ended_at.is_none())
+        .map(|row| row.agent_id);
+    let ended = end_goal(write, caller, goal, (Ending::ReturnedToProposed, tasks))
+        .await
+        .map_err(anyhow::Error::from)?;
+    let now = health::now(write).map_err(anyhow::Error::from)?;
+    pursuit::queue_goal_agent_notices(
+        write,
+        caller,
+        &ended,
+        ("goal_returned", active_pursuer),
+        (None, now),
+    )
+    .await
+    .map_err(anyhow::Error::from)?;
+    Ok(ended)
 }

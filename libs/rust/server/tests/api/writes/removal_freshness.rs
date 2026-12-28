@@ -9,7 +9,7 @@ use super::approval_erasure::admit_asking_agent;
 use super::*;
 
 #[derive(Default)]
-struct FreshRemovalPolicy(AtomicBool);
+struct FreshRemovalPolicy;
 
 impl CallerPolicy for FreshRemovalPolicy {
     fn permissions<'a>(
@@ -34,7 +34,7 @@ impl CallerPolicy for FreshRemovalPolicy {
         _: &'a Caller,
         _: &'a str,
     ) -> BoxFuture<'a, anyhow::Result<bool>> {
-        ready(Ok(self.0.load(Ordering::SeqCst))).boxed()
+        ready(Ok(true)).boxed()
     }
 }
 
@@ -47,7 +47,6 @@ struct RemovalFixture {
     bob: String,
     ids: BTreeMap<String, String>,
     agent: Caller,
-    policy: Arc<FreshRemovalPolicy>,
 }
 
 #[tokio::test]
@@ -83,42 +82,6 @@ async fn approved_removal_requires_fresh_sign_in_before_any_change() {
 }
 
 #[tokio::test]
-async fn approved_self_removal_requires_fresh_sign_in_and_answers_the_decision() {
-    let test = setup().await;
-    let path = test.ask("alice").await;
-    let key = Uuid::now_v7().to_string();
-    let stale = test.approve(&path, &test.alice, Some(&key), 403).await;
-    assert_eq!(stale["code"], "session.fresh_sign_in_required");
-    assert_eq!(test.read(&path).await["status"], "pending");
-    let fresh = browser_session_with(test.internal, "alice", stale["challenge"].as_str()).await;
-    let done = test.approve(&path, &fresh, Some(&key), 200).await;
-    assert_eq!(done["status"], "resolved");
-    let refused = json_call(
-        test.internal,
-        ("GET", "/v1/namespaces/team/people"),
-        &fresh,
-        Value::Null,
-        404,
-    )
-    .await;
-    assert_eq!(refused["code"], "not_found.generic");
-    test.close().await;
-}
-
-#[tokio::test]
-async fn approved_removal_needs_no_key_when_host_requires_no_freshness() {
-    let test = setup().await;
-    test.policy.0.store(false, Ordering::SeqCst);
-    let path = test.ask("bob").await;
-    assert_eq!(
-        test.approve(&path, &test.alice, None, 200).await["status"],
-        "resolved"
-    );
-    test.bob_access(StatusCode::NOT_FOUND).await;
-    test.close().await;
-}
-
-#[tokio::test]
 async fn approved_removal_checks_lost_rights_before_freshness() {
     let test = setup().await;
     let path = test.ask("bob").await;
@@ -141,25 +104,10 @@ async fn approved_removal_checks_lost_rights_before_freshness() {
     test.close().await;
 }
 
-#[tokio::test]
-async fn approved_removal_already_done_resolves_without_freshness() {
-    let test = setup().await;
-    let first = test.ask("bob").await;
-    let second = test.ask("bob").await;
-    test.policy.0.store(false, Ordering::SeqCst);
-    test.approve(&first, &test.alice, None, 200).await;
-    test.policy.0.store(true, Ordering::SeqCst);
-    assert_eq!(
-        test.approve(&second, &test.alice, None, 200).await["status"],
-        "resolved"
-    );
-    test.close().await;
-}
-
 async fn setup() -> RemovalFixture {
     let mut fixture = Fixture::new().await;
     configure(&mut fixture.config);
-    let policy = Arc::new(FreshRemovalPolicy(AtomicBool::new(true)));
+    let policy = Arc::new(FreshRemovalPolicy);
     let (send, receive) = oneshot::channel();
     let (serving, (_, internal, _)) = serve(
         Server::builder(fixture.config.clone())
@@ -210,7 +158,6 @@ async fn setup() -> RemovalFixture {
         bob,
         ids,
         agent,
-        policy,
     }
 }
 

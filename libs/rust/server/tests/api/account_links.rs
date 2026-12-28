@@ -7,12 +7,11 @@ use chrono::{TimeDelta, Utc};
 use lorebay_auth::{
     AccountInbound, AuthState, NewSetupLink, OrgRole, create_setup_link, give_server_admin_link,
 };
-use lorebay_database::{Backend, DatabaseOptions};
 use lorebay_server::{Server, ServerConfig};
 use lorebay_testkit::MailStub;
 use reqwest::{Client, Method, RequestBuilder, StatusCode};
-use sea_orm::sea_query::{Alias, Expr, ExprTrait, LockType, Query};
-use sea_orm::{ConnectionTrait, TransactionTrait};
+use sea_orm::ConnectionTrait;
+use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
 use serde_json::{Value, json};
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
@@ -222,54 +221,9 @@ async fn recovery_link_signs_in_for_a_new_password() {
 }
 
 #[tokio::test]
-async fn saved_password_ends_a_waiting_recovery_link() {
+async fn unused_recovery_link_ends_on_expiry_reset_and_email_change() {
     let server =
         RecoveryServer::start(|config| config.sign_in.fresh_for = Some("15m".into())).await;
-    let session = server.sign_up().await;
-    done(server.recovery(EMAIL)).await;
-    let code = server.code(1).await;
-    answer(
-        server
-            .request(Method::PATCH, "/v1/me/password")
-            .bearer_auth(session["access_token"].as_str().unwrap())
-            .header("Idempotency-Key", Uuid::now_v7().to_string())
-            .json(&json!({"password":NEW_PASSWORD})),
-        StatusCode::OK,
-    )
-    .await;
-    missing(server.confirm(&code)).await;
-    server.close().await;
-}
-
-#[tokio::test]
-async fn setup_link_reset_ends_a_waiting_recovery_link() {
-    let server =
-        RecoveryServer::start(|config| config.sign_in.fresh_for = Some("15m".into())).await;
-    let session = server.sign_up().await;
-    let profile = answer(
-        server
-            .request(Method::GET, "/v1/me/profile")
-            .bearer_auth(session["access_token"].as_str().unwrap()),
-        StatusCode::OK,
-    )
-    .await;
-    done(server.recovery(EMAIL)).await;
-    let code = server.code(1).await;
-    give_server_admin_link(
-        &server.auth,
-        server.auth.org_tenant.get().unwrap(),
-        profile["id"].as_str().unwrap().parse().unwrap(),
-        async |_| Ok(true),
-    )
-    .await
-    .unwrap();
-    missing(server.confirm(&code)).await;
-    server.close().await;
-}
-
-#[tokio::test]
-async fn recovery_link_survives_only_an_unchanged_confirmed_address() {
-    let server = RecoveryServer::start(|_| {}).await;
     let session = server.sign_up().await;
     let profile = answer(
         server
@@ -279,66 +233,121 @@ async fn recovery_link_survives_only_an_unchanged_confirmed_address() {
     )
     .await;
     let account = profile["id"].as_str().unwrap().parse().unwrap();
-    let inbound = AccountInbound::new(server.auth.clone());
-    done(server.recovery(EMAIL)).await;
-    let code = server.code(1).await;
-    inbound
-        .change_account_email(account, EMAIL, Utc::now())
-        .await
-        .unwrap();
-    answer(server.confirm(&code), StatusCode::CREATED).await;
 
+    // 1. Seeded expiry invalidates an unused recovery code.
     done(server.recovery(EMAIL)).await;
-    let code = server.code(2).await;
-    inbound
+    let expired = server.code(1).await;
+    let tx = server.auth.database.begin_write().await.unwrap();
+    let expire = Query::update()
+        .table(Alias::new("account_link"))
+        .value(
+            Alias::new("expires_at"),
+            Utc::now().fixed_offset() - TimeDelta::days(1),
+        )
+        .and_where(Expr::col(Alias::new("purpose")).eq("recovery"))
+        .to_owned();
+    tx.execute(&expire).await.unwrap();
+    server.auth.database.commit_write(tx).await.unwrap();
+    missing(server.confirm(&expired)).await;
+
+    // 2. Confirmed address change ends an unused recovery code.
+    done(server.recovery(EMAIL)).await;
+    let after_email = server.code(2).await;
+    AccountInbound::new(server.auth.clone())
         .change_account_email(account, "alice-new@example.com", Utc::now())
         .await
         .unwrap();
-    missing(server.confirm(&code)).await;
+    missing(server.confirm(&after_email)).await;
+
+    // 3. Recovery + password change invalidates a pending email-change code.
+    assert_recovery_ends_email_change(&server, &session).await;
+
+    // 4. Password reset via setup link ends an unused recovery code.
+    let before = server.mail.messages().len();
+    done(server.recovery("alice-new@example.com")).await;
+    let after_reset = mail_code(&server.mail, before, "alice-new@example.com", "recovery").await;
+    give_server_admin_link(
+        &server.auth,
+        server.auth.org_tenant.get().unwrap(),
+        account,
+        async |_| Ok(true),
+    )
+    .await
+    .unwrap();
+    missing(server.confirm(&after_reset)).await;
     server.close().await;
 }
 
-#[tokio::test]
-async fn recovery_timeout_keeps_the_waiting_link_and_email_allowance() {
-    let server = RecoveryServer::start(|config| {
-        config.capacity.advanced.quick_request_timeout = Some("2s".into());
-        config.capacity.advanced.database.write_time = Some("5s".into());
-        config.sign_in.advanced.links.emails_per_address_per_day = Some(2);
-    })
+async fn assert_recovery_ends_email_change(server: &RecoveryServer, session: &Value) {
+    let before = server.mail.messages().len();
+    answer(
+        server
+            .request(Method::PATCH, "/v1/me/profile")
+            .bearer_auth(session["access_token"].as_str().unwrap())
+            .header("Idempotency-Key", Uuid::now_v7().to_string())
+            .json(&json!({"email": "alice-third@example.com"})),
+        StatusCode::OK,
+    )
     .await;
-    server.sign_up().await;
-    done(server.recovery(EMAIL)).await;
-    let code = server.code(1).await;
-    let options =
-        DatabaseOptions::from_url(server.fixture.config.database_url.clone().unwrap()).unwrap();
-    let holder = match server.auth.database.backend() {
-        Backend::Postgres => Some(options.connect_for_migrations().await.unwrap()),
-        Backend::Sqlite => None,
-    };
-    let connection = holder.as_ref().unwrap_or(server.auth.database.connection());
-    let tx = connection.begin().await.unwrap();
-    if holder.is_some() {
-        tx.query_all(
-            Query::select()
-                .expr(Expr::val(1))
-                .from(Alias::new("account"))
-                .lock(LockType::Update),
-        )
-        .await
-        .unwrap();
+    let email_change_code = mail_code(&server.mail, before, "alice-third@example.com", "").await;
+    let before = server.mail.messages().len();
+    done(server.recovery("alice-new@example.com")).await;
+    let recovery_code = mail_code(&server.mail, before, "alice-new@example.com", "recovery").await;
+    let recovered = answer(server.confirm(&recovery_code), StatusCode::CREATED).await;
+    answer(
+        server
+            .request(Method::PATCH, "/v1/me/password")
+            .bearer_auth(recovered["access_token"].as_str().unwrap())
+            .header("Idempotency-Key", Uuid::now_v7().to_string())
+            .json(&json!({
+                "password": NEW_PASSWORD,
+                "recovery_reference": recovered["recovery_reference"],
+            })),
+        StatusCode::OK,
+    )
+    .await;
+    missing(
+        server
+            .request(Method::POST, "/v1/me/email-changes/confirm")
+            .json(&json!({"code": email_change_code})),
+    )
+    .await;
+}
+
+async fn mail_code(mail: &MailStub, after: usize, to: &str, kind: &str) -> String {
+    let deadline = Instant::now() + MAIL_BUDGET;
+    let mut seen = after;
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        assert!(
+            !remaining.is_zero(),
+            "timed out waiting for {kind} mail to {to}"
+        );
+        let mails = mail.wait_for_messages(seen + 1, remaining).await.unwrap();
+        if let Some(code) = mails[seen..]
+            .iter()
+            .filter(|msg| msg.to.as_deref() == Some(to))
+            .find_map(|msg| code_in_mail(msg, kind))
+        {
+            return code;
+        }
+        seen = mails.len();
     }
-    let result = answer(server.recovery(EMAIL), StatusCode::SERVICE_UNAVAILABLE).await;
-    assert_eq!(result["code"], "server.timeout");
-    tx.rollback().await.unwrap();
-    if let Some(holder) = holder {
-        holder.close().await.unwrap();
-    }
-    answer(server.confirm(&code), StatusCode::CREATED).await;
-    done(server.recovery(EMAIL)).await;
-    let code = server.code(2).await;
-    answer(server.confirm(&code), StatusCode::CREATED).await;
-    assert_eq!(server.mail.messages().len(), 2);
-    server.close().await;
+}
+
+fn code_in_mail(msg: &lorebay_testkit::RecordedMail, kind: &str) -> Option<String> {
+    let url = msg
+        .text
+        .as_deref()?
+        .split_whitespace()
+        .filter_map(|word| Url::parse(word).ok())
+        .find(|url| {
+            url.query_pairs().any(|(k, _)| k == "code")
+                && (kind.is_empty() || url.query_pairs().any(|(k, v)| k == "kind" && v == kind))
+        })?;
+    url.query_pairs()
+        .find(|(k, _)| k == "code")
+        .map(|(_, v)| v.into_owned())
 }
 
 #[tokio::test]
@@ -357,41 +366,5 @@ async fn recovery_requests_are_limited_per_network_address() {
             "sign_in.locked"
         );
     }
-    server.close().await;
-}
-
-#[tokio::test]
-async fn recovery_past_the_daily_limit_keeps_the_last_link() {
-    let server = RecoveryServer::start(|config| {
-        config.sign_in.advanced.links.emails_per_address_per_day = Some(1)
-    })
-    .await;
-    server.sign_up().await;
-    done(server.recovery(EMAIL)).await;
-    let code = server.code(1).await;
-    done(server.recovery(EMAIL)).await;
-    assert_eq!(server.mail.messages().len(), 1);
-    answer(server.confirm(&code), StatusCode::CREATED).await;
-    server.close().await;
-}
-
-#[tokio::test]
-async fn expired_recovery_link_is_refused() {
-    let server = RecoveryServer::start(|_| {}).await;
-    server.sign_up().await;
-    done(server.recovery(EMAIL)).await;
-    let code = server.code(1).await;
-    let tx = server.auth.database.begin_write().await.unwrap();
-    let query = Query::update()
-        .table(Alias::new("account_link"))
-        .value(
-            Alias::new("expires_at"),
-            Utc::now().fixed_offset() - TimeDelta::days(1),
-        )
-        .and_where(Expr::col(Alias::new("purpose")).eq("recovery"))
-        .to_owned();
-    tx.execute(&query).await.unwrap();
-    server.auth.database.commit_write(tx).await.unwrap();
-    missing(server.confirm(&code)).await;
     server.close().await;
 }

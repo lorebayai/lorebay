@@ -1,9 +1,9 @@
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use icu_casemap::CaseMapper;
 use lorebay_database::begin_read;
-use lorebay_messages::{Message, Value as MessageValue, message};
-use lorebay_storage::{ErasureRegistry, PurgeClass};
+use lorebay_messages::{Catalogs, Message, Value as MessageValue, message};
+use lorebay_storage::{ErasureRegistry, PurgeClass, Scope, ScopeKind};
 use lorebay_types::{CursorBinding, SortKey, sha256_hex};
 use sea_orm::sea_query::SelectStatement;
 use sea_orm::{
@@ -18,10 +18,14 @@ use crate::domain::stored::{require_stored_id, stored_id, stored_time, wire_time
 use crate::entity::space_person;
 use crate::members::{depart_memberships, may_add_people_to};
 use crate::operation::object_refs;
-use crate::repository::{PeopleAfter, PeopleQuery, PersonListRow, PersonRepository};
+use crate::repository::{
+    KnowledgeProposalRepository, PeopleAfter, PeopleQuery, PersonListRow, PersonRepository,
+    SpaceRepository,
+};
 use crate::{
-    CallTarget, Caller, CallerError, LibraryState, OperationHandle, OrgRole, PersonAddOffer,
-    PersonAddVia, TenantKind, Write, WriteOperation, WriteSubject, fold_letters, messages,
+    AgentDeparture, CallTarget, Caller, CallerError, FactName, LibraryState, OperationHandle,
+    OrgRole, PersonAddOffer, PersonAddVia, TenantKind, Write, WriteOperation, WriteSubject,
+    fold_letters, messages,
 };
 
 use super::pagination::{PageOptions, PageSizeError, cursor_binding, decode_keyset, encode_keyset};
@@ -30,6 +34,7 @@ use super::personal_context_erasure::{
     unjournaled_person_personal_context_erasures,
 };
 use super::space_role_cap::{SpaceRoleCap, record_space_role_cap};
+use super::spaces::{SpaceError, read_directory_space};
 use super::tenants::{TenantError, lock_tenant_for_person_change, require_live_tenant};
 use super::time::now_millis;
 
@@ -608,6 +613,9 @@ pub async fn list_directory_people(
         .run_read(caller, "list_people", CallTarget::None, async |handle| {
             let tenant_id = require_stored_id(&caller.tenant_id)?;
             let space = prepared.options.space.clone();
+            if let Some(space) = space.as_deref() {
+                require_visible_space(state, handle, caller, space).await?;
+            }
             let space_role_caps =
                 visible_space_role_caps(state, handle, caller, space.as_deref()).await?;
             let page = run_people_page(
@@ -649,6 +657,19 @@ pub async fn list_directory_people(
                 .build())
         })
         .await
+}
+
+async fn require_visible_space(
+    state: &LibraryState,
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    space: &str,
+) -> Result<(), PersonError> {
+    match read_directory_space(state, handle, caller, space, false).await {
+        Ok(_) => Ok(()),
+        Err(SpaceError::Access(error)) => Err(error.into()),
+        Err(error) => Err(anyhow::Error::from(error).into()),
+    }
 }
 
 /// Org admins and their agents see every cap; anyone else only through a space they may add to.
@@ -1142,6 +1163,11 @@ async fn remove_person_in_tenant(
         .ok_or(PersonError::NotFound)?;
     let tenant_id = require_stored_id(tenant)?;
     if person.removed_at.is_some() {
+        KnowledgeProposalRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .clear_held_edits_in_tenant(tenant_id, person.id)
+            .await?;
         let pending_erasures =
             unjournaled_person_personal_context_erasures(write.transaction(), tenant_id, person.id)
                 .await
@@ -1155,6 +1181,11 @@ async fn remove_person_in_tenant(
     let retired_owner = person.context_owner;
     let registry = prepare_owner_erasure(write, tenant_id, retired_owner).await?;
     let model = mark_person_removed(write, person, departure).await?;
+    KnowledgeProposalRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .clear_held_edits_in_tenant(tenant_id, model.id)
+        .await?;
     if let Some(registry) = registry {
         record_owner_erasure(write, &registry, (tenant_id, model.id, retired_owner)).await?;
     }
@@ -1169,14 +1200,72 @@ async fn remove_person_in_tenant(
         },
     )
     .await?;
-    write.record_metadata(
+    record_person_removal(write, tenant, model.id, &effects).await?;
+    Ok(model.into())
+}
+
+async fn record_person_removal(
+    write: &mut Write<'_>,
+    tenant: &str,
+    person_id: Uuid,
+    effects: &AgentDeparture,
+) -> Result<(), PersonError> {
+    let facts = removal_space_facts(
+        write.transaction(),
+        tenant,
+        effects,
+        &write.state().settings().catalogs,
+    )
+    .await?;
+    write.record_metadata_with_names(
         WriteOperation::RemovePerson,
         tenant,
-        vec![object_refs("person", model.id, None)],
-        effects.removal_metadata(),
+        (
+            vec![object_refs("person", person_id, None)],
+            effects.org_removal_metadata(),
+        ),
+        facts,
     );
-    write.record_departure(&effects)?;
-    Ok(model.into())
+    write.record_departure(effects)?;
+    Ok(())
+}
+
+async fn removal_space_facts(
+    transaction: &DatabaseTransaction,
+    tenant: &str,
+    effects: &AgentDeparture,
+    catalogs: &Catalogs,
+) -> Result<BTreeMap<Uuid, FactName>, PersonError> {
+    let ids: Vec<Uuid> = effects
+        .removal_task_keys
+        .iter()
+        .filter_map(|item| require_stored_id(&item.space_id).ok())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    if ids.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let spaces = SpaceRepository::builder()
+        .connection(transaction)
+        .build()
+        .identities(tenant, &ids, catalogs)
+        .await?;
+    Ok(spaces
+        .into_iter()
+        .map(|(id, space)| {
+            (
+                id,
+                FactName {
+                    name: space.name,
+                    scopes: vec![Scope {
+                        kind: ScopeKind::Space,
+                        id,
+                    }],
+                },
+            )
+        })
+        .collect())
 }
 
 async fn mark_person_removed(
