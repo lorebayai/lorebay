@@ -33,7 +33,7 @@ async fn list_directory_people_gives_org_admin_and_their_agent_every_cap() {
 }
 
 #[tokio::test]
-async fn list_directory_people_hides_caps_when_named_space_is_not_visible() {
+async fn list_directory_people_refuses_a_named_space_the_caller_cannot_see() {
     with_postgres(async |fixture| hides_from_outsider(fixture).await.unwrap()).await;
     with_sqlite(async |fixture, _| hides_from_outsider(fixture).await.unwrap()).await;
 }
@@ -64,15 +64,13 @@ async fn hides_from_outsider(fixture: &Fixture) -> anyhow::Result<()> {
         ..fixture.person.clone()
     };
     space_of(fixture, &cara, "Review").await?;
-    for space in ["review", "nowhere"] {
-        assert_eq!(
-            seen_caps(fixture, &fixture.person, Some(space)).await?,
-            None
-        );
-    }
+    let open = seen_caps(fixture, &fixture.person, Some("review")).await?;
+    assert_eq!(open, None);
+    let missing = seen_caps(fixture, &fixture.person, Some("nowhere")).await;
+    assert!(missing.is_err());
     let team = read_space(&fixture.state, &fixture.person, SPACE).await?.id;
     let other_org = other_tenant(fixture).await;
-    assert_eq!(seen_caps(fixture, &other_org, Some(&team)).await?, None);
+    assert!(seen_caps(fixture, &other_org, Some(&team)).await.is_err());
     Ok(())
 }
 
@@ -81,7 +79,7 @@ async fn bounds_agent(fixture: &Fixture) -> anyhow::Result<()> {
     space_of(fixture, &fixture.person, "Review").await?;
     let agent = &fixture.agent;
     assert_eq!(seen_caps(fixture, agent, Some(SPACE)).await?, bob_only());
-    assert_eq!(seen_caps(fixture, agent, Some("review")).await?, None);
+    assert!(seen_caps(fixture, agent, Some("review")).await.is_err());
     let bobs = fixture.agent_named(&bob, "notes").await;
     assert_eq!(seen_caps(fixture, &bobs, Some(SPACE)).await?, None);
     Ok(())

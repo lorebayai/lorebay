@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::fmt::Debug;
 use std::sync::{Arc, PoisonError};
 
@@ -5,14 +6,18 @@ use anyhow::{Context, Result};
 use chrono::{DateTime, FixedOffset};
 use lorebay_core::{Actor, ActorChannel, ActorKind, Event};
 use lorebay_database::Database;
-use lorebay_notifications::{core_types, list_deliveries};
+use lorebay_messages::Message;
+use lorebay_notifications::{TypeRegistry, core_types, list_deliveries};
 use sea_orm::sea_query::{Expr, ExprTrait, Query};
 use sea_orm::{ConnectionTrait, DbErr, DeriveIden, ExecResult, SqlErr, StatementBuilder};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::delivery::{TEST_ADDRESS, queue_mail};
-use crate::helpers::{AT, TestClock, moment, seed_directory, seed_tenant_people, with_database};
+use crate::helpers::{
+    AT, TestClock, in_english, moment, named, render_context, seed_directory, seed_tenant_people,
+    with_database,
+};
 use crate::pipeline::fan_out;
 
 const ACCOUNT: Uuid = Uuid::from_u128(1);
@@ -66,6 +71,94 @@ async fn removal_queues_mail_only_when_someone_else_removes_person() -> Result<(
         Ok(())
     })
     .await
+}
+
+#[test]
+fn org_removal_names_each_canceled_task_space() -> Result<()> {
+    let registry = TypeRegistry::new(core_types())?;
+    let (tenant, actor, design, ops) = (
+        Uuid::now_v7(),
+        Uuid::now_v7(),
+        Uuid::now_v7(),
+        Uuid::now_v7(),
+    );
+    let mut context = render_context()?;
+    context.names = BTreeMap::from([
+        (tenant, named("Cartography")),
+        (actor, named("Sam")),
+        (design, named("Design")),
+        (ops, named("Ops")),
+    ]);
+    let notice = registry
+        .types_for("person.removed", 1)
+        .context("No type claims person.removed [1]")?;
+    let event = tenancy_moment(
+        "person.removed",
+        "RemovePerson",
+        tenant,
+        Some(actor),
+        json!({
+            "left": false,
+            "canceled_tasks": ["T-1", "T-1"],
+            "canceled_task_spaces": [
+                {"space_id": design, "key": "T-1"},
+                {"space_id": ops, "key": "T-1"},
+            ],
+        }),
+    )?;
+    let fields = notice.handler.fields(&event).context("missing fields")?;
+    let rendered = registry
+        .render(&notice.key, &fields, &context)
+        .map(|text| in_english(text).lines);
+    assert_eq!(
+        rendered,
+        Some(vec![Message::from(
+            "You were removed from Cartography by Sam · your agents' T-1 in Design and T-1 in Ops canceled"
+        ),])
+    );
+    let email = notice
+        .handler
+        .email_text(&fields, &context)
+        .map(|text| in_english(text).lines);
+    assert_eq!(
+        email,
+        Some(vec![Message::from(
+            "Your agents' tasks T-1 in Design and T-1 in Ops were canceled."
+        ),])
+    );
+    Ok(())
+}
+
+#[test]
+fn org_leave_falls_back_when_canceled_task_space_is_missing() -> Result<()> {
+    let registry = TypeRegistry::new(core_types())?;
+    let (tenant, actor, gone) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
+    let mut context = render_context()?;
+    context.names = BTreeMap::from([(tenant, named("Cartography")), (actor, named("Sam"))]);
+    let notice = registry
+        .types_for("person.removed", 1)
+        .context("No type claims person.removed [1]")?;
+    let deleted = tenancy_moment(
+        "person.removed",
+        "RemovePerson",
+        tenant,
+        Some(actor),
+        json!({
+            "left": true,
+            "canceled_tasks": ["T-1"],
+            "canceled_task_spaces": [{"space_id": gone, "key": "T-1"}],
+        }),
+    )?;
+    let fields = notice.handler.fields(&deleted).context("missing fields")?;
+    assert_eq!(
+        registry
+            .render(&notice.key, &fields, &context)
+            .map(|text| in_english(text).lines),
+        Some(vec![Message::from(
+            "You left Cartography · your agent's T-1 in a space you were in canceled"
+        ),])
+    );
+    Ok(())
 }
 
 fn tenancy_moment(

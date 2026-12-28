@@ -213,6 +213,12 @@ async fn verdict_states(fixture: &Fixture) {
         [avail_target, voided_target, direct_target, missing],
     )
     .await;
+    task_not_me::assert_standalone_states(
+        fixture,
+        (&state, &agent, &moss, &bob),
+        &avail_v.verdict.id,
+    )
+    .await;
 }
 
 fn decision_target(task: &TaskWrite, decision: &str) -> DecisionTarget {
@@ -317,3 +323,5 @@ async fn delete_relayed_tasks(fixture: &Fixture) {
         .unwrap_err();
     assert_eq!(req_err.code(), "person_request.not_found");
 }
+
+mod task_not_me;

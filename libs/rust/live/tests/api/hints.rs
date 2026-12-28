@@ -54,6 +54,7 @@ async fn live_hint_consumer_publishes_kinds_to_related_scopes() -> Result<()> {
     let mut events: Vec<_> = events.into_iter().chain(tenant_events).collect();
     add_deleted_tenant_event(&mut events, &mut expected);
     add_taken_back_event(&mut events, &mut expected);
+    add_verdict_void_events(&mut events, &mut expected);
     db.database
         .write(async |tx| {
             let read = Parts::default();
@@ -72,6 +73,50 @@ async fn live_hint_consumer_publishes_kinds_to_related_scopes() -> Result<()> {
         "each view refreshes only the Core kinds its scopes received"
     );
     Ok(())
+}
+
+fn add_verdict_void_events(events: &mut Vec<Event>, expected: &mut ScopeKinds) {
+    let tenant_id = Uuid::now_v7();
+    let task_id = Uuid::now_v7();
+    let space_id = Uuid::now_v7();
+    let mut standalone = event("task.verdict_voided", Some(tenant_id), Utc::now());
+    standalone.refs = Refs::builder()
+        .space_id(Some(space_id))
+        .record(Some(RecordRef::builder().kind("task").id(task_id).build()))
+        .build();
+    standalone
+        .metadata
+        .insert("request".into(), serde_json::json!(Uuid::now_v7()));
+    events.push(standalone);
+    expected.insert(
+        Scope::Space {
+            tenant_id,
+            space_id,
+        },
+        ["requests".into(), "tasks".into()].into(),
+    );
+    expected.insert(
+        Scope::LiveView {
+            tenant_id,
+            object_id: task_id,
+        },
+        ["requests".into(), "tasks".into()].into(),
+    );
+
+    let request_task = Uuid::now_v7();
+    let mut requested = event("request.decision_voided", Some(tenant_id), Utc::now());
+    requested.metadata.insert("kind".into(), "result".into());
+    requested
+        .metadata
+        .insert("task_id".into(), serde_json::json!(request_task));
+    events.push(requested);
+    expected.insert(
+        Scope::LiveView {
+            tenant_id,
+            object_id: request_task,
+        },
+        ["requests".into(), "tasks".into()].into(),
+    );
 }
 
 fn add_deleted_tenant_event(

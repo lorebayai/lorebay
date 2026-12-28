@@ -4,14 +4,14 @@ use sea_orm::prelude::{DateTimeWithTimeZone, Json};
 use sea_orm::sea_query::{Expr, LockType, OnConflict};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
-    IntoActiveModel, QueryFilter, QueryOrder, QuerySelect, Set,
+    IntoActiveModel, QueryFilter, QueryOrder, QuerySelect, QueryTrait, Set,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::insert_batched;
 use crate::entity::agent_arrival::{ActiveModel, Column, Entity, Model};
-use crate::entity::{agent_arrival_ack, agent_arrival_counter};
+use crate::entity::{agent_arrival_ack, agent_arrival_counter, space_person_request as request};
 
 #[derive(Clone, Copy, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -184,6 +184,19 @@ impl<C: ConnectionTrait> AgentArrivalRepository<'_, C> {
         .await
     }
 
+    pub async fn is_pending_archive(
+        &self,
+        key: AckSessionKey<'_>,
+        id: Uuid,
+    ) -> Result<bool, DbErr> {
+        Ok(Entity::find_by_id(id)
+            .filter(pending_archive_scope(key))
+            .filter(Column::Acknowledged.eq(false))
+            .one(self.connection)
+            .await?
+            .is_some())
+    }
+
     pub async fn audience_rows(
         &self,
         key: AckSessionKey<'_>,
@@ -201,6 +214,7 @@ impl<C: ConnectionTrait> AgentArrivalRepository<'_, C> {
                         Condition::all()
                             .add(Column::Route.eq("agent"))
                             .add(Column::AgentId.eq(key.agent_id))
+                            .add(archive_answers(key).not())
                             .add(
                                 Condition::any()
                                     .add(Column::Kind.ne("cancellation"))
@@ -231,7 +245,7 @@ impl<C: ConnectionTrait> AgentArrivalRepository<'_, C> {
 
     pub async fn acknowledge_ids(&self, key: AckSessionKey<'_>, ids: &[Uuid]) -> Result<(), DbErr> {
         if !ids.is_empty() {
-            // Archive cancellations are untargeted until the session that receives them.
+            // Archive notices are untargeted until the session that receives them.
             Entity::update_many()
                 .col_expr(Column::Acknowledged, Expr::value(true))
                 .col_expr(Column::Route, Expr::value("session"))
@@ -596,14 +610,39 @@ fn session_scope(key: AckSessionKey<'_>) -> Condition {
         .add(Column::TargetSessionKey.eq(key.session_key))
 }
 
-// Only an archive cancellation names its source space and can predate the session's cursor.
 fn pending_archive_scope(key: AckSessionKey<'_>) -> Condition {
     Condition::all()
         .add(Column::TenantId.eq(key.tenant_id))
         .add(Column::AgentId.eq(key.agent_id))
         .add(Column::Route.eq("agent"))
-        .add(Column::Kind.eq("cancellation"))
-        .add(Column::SourceId.is_not_null())
+        .add(
+            Condition::any()
+                .add(
+                    Condition::all()
+                        .add(Column::Kind.eq("cancellation"))
+                        .add(Column::SourceId.is_not_null()),
+                )
+                .add(archive_answers(key)),
+        )
+}
+
+fn archive_answers(key: AckSessionKey<'_>) -> Condition {
+    use sea_orm::ExprTrait;
+
+    let requests = request::Entity::find()
+        .select_only()
+        .column(request::Column::Id)
+        .filter(
+            Expr::col((request::Entity, request::Column::Id))
+                .eq(Expr::col((Entity, Column::RequestId))),
+        )
+        .filter(request::Column::TenantId.eq(key.tenant_id))
+        .filter(request::Column::RequesterAgentId.eq(key.agent_id))
+        .filter(request::Column::Operation.eq("archive_space"))
+        .filter(request::Column::ResolutionDecision.eq("approve_request"));
+    Condition::all()
+        .add(Column::Kind.eq("answer"))
+        .add(Expr::exists(requests.into_query()))
 }
 
 fn sent_back_scope(tenant_id: Uuid, agent_id: Uuid) -> Condition {

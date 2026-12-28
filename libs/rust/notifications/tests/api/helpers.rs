@@ -39,12 +39,12 @@ use lorebay_jobs::{
 use lorebay_live::InProcessLiveBus;
 use lorebay_messages::{AccountLanguage, Catalogs, Value as MessageValue};
 use lorebay_notifications::{
-    AccountEmailRead, AccountEmailState, AccountStop, Channel, CurrentNotification, Delivery,
-    DeliverySettings, DeliveryWorker, EmailClass, IdenticalAsk, NoDigestSections, NoNotifier,
-    NotificationCandidate, NotificationFacts, NotificationHistory, NotificationReadKind,
-    NotificationReader, NotificationSource, NotificationsState, Notifier, NotifierCapabilities,
-    RecipientDirectory, RenderContext, RenderedEmail, RequestFacts, TypeRegistry, UnsubscribeKeys,
-    core_types, inbox_routes, routes,
+    AccountEmailRead, AccountEmailState, AccountStop, Action, Channel, CurrentNotification,
+    Delivery, DeliverySettings, DeliveryWorker, EmailClass, IdenticalAsk, Link, NoDigestSections,
+    NoNotifier, NotificationCandidate, NotificationFacts, NotificationHistory,
+    NotificationReadKind, NotificationReader, NotificationSource, NotificationsState, Notifier,
+    NotifierCapabilities, RecipientDirectory, RenderContext, RenderedEmail, RenderedText,
+    RequestFacts, TypeRegistry, UnsubscribeKeys, core_types, inbox_routes, routes,
 };
 use lorebay_storage::Settings as StorageSettings;
 use lorebay_storage::{
@@ -561,6 +561,26 @@ pub(super) fn take_hints(message: LiveMessage) -> Result<Vec<Hint>> {
     match message {
         LiveMessage::Hints(hints) => Ok(hints),
         other => anyhow::bail!("expected scoped hints, got {other:?}"),
+    }
+}
+
+/// The text with its messages worded in English, so a test compares them as text.
+pub(super) fn in_english(text: RenderedText) -> RenderedText {
+    RenderedText {
+        subject: text.subject.english().into(),
+        preheader: text.preheader.map(|words| words.english().into()),
+        lines: text
+            .lines
+            .iter()
+            .map(|line| line.english().into())
+            .collect(),
+        action: text.action.map(|action| Action {
+            sentence: action.sentence.map(|words| words.english().into()),
+            link: action.link.map(|link| Link {
+                label: link.label.english().into(),
+                url: link.url,
+            }),
+        }),
     }
 }
 
