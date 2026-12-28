@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::mem::take;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
+use std::{env, fs};
 
 use anyhow::{Context, Result};
 use chrono::{DateTime, TimeDelta, Utc};
@@ -48,6 +49,80 @@ const OTHER_ORIGIN: &str = "https://outside.example.test/team/goals/g2";
 const OTHER_PREFIX: &str = "https://lorebay.example.com/team-elsewhere/goals/g3";
 const QUIET_TENANT: Uuid = Uuid::from_u128(1000);
 const REQUEST_TARGET: &str = "https://lorebay.example.com/team/requests/r1";
+
+#[tokio::test]
+async fn digest_counts_work_outside_goals_as_news() -> Result<()> {
+    with_database(async |db| {
+        let clock = Arc::new(TestClock::new(FLOOR.parse()?));
+        let (event, mut directory) = fan_out(1)?;
+        let tenant = event.tenant_id.context("tenant")?;
+        add_member(
+            &mut directory,
+            ACCOUNT,
+            tenant,
+            event.recipients[0],
+            "Europe/Berlin",
+        );
+        directory
+            .digest_scopes
+            .insert((ACCOUNT, tenant), current_org(tenant, "Acme"));
+        directory.addresses.insert(ACCOUNT, TEST_ADDRESS.into());
+        seed_directory(db, Some(tenant), &directory).await?;
+        seed_schedule(
+            db,
+            &clock,
+            ACCOUNT,
+            (8, "Europe/Berlin"),
+            DEFAULT_DIGEST_TIMER,
+        )
+        .await?;
+        clock.set(FIRST.parse()?);
+        run_digest(db, &directory, &clock, DEFAULT_DIGEST_TIMER, (ACCOUNT, 1)).await?;
+        let notifier = Arc::new(CapturingNotifier::default());
+        let mut settings = worker_settings(directory, clock, notifier.clone(), Some(keys()?))?;
+        settings.sections = Arc::new(OutsideSections);
+        let jobs = run_worker(db, TypeRegistry::new(core_types())?, settings).await?;
+        let delivery = delivery_when(db, ACCOUNT, |row| row.state != DeliveryState::Pending).await;
+        jobs.stop().await;
+        let delivery = delivery?;
+        assert_eq!(delivery.state, DeliveryState::Sent, "{delivery:?}");
+        let emails = notifier.emails();
+        let email = emails.first().context("outside-only digest")?;
+        assert!(email.subject.contains("1 update"), "{}", email.subject);
+        assert!(email.text.contains("Ops: 4 tasks done, 1 failed"));
+        assert!(email.html.contains("Ops: 4 tasks done, 1 failed"));
+        let preview = email.html.split("</div>").next().unwrap_or_default();
+        assert!(preview.contains("Ops: 4 tasks done, 1 failed"), "{preview}");
+        if let Ok(path) = env::var("LOREBAY_DIGEST_EVIDENCE") {
+            fs::write(path, &email.html)?;
+        }
+        Ok(())
+    })
+    .await
+}
+
+struct OutsideSections;
+
+impl DigestSections for OutsideSections {
+    fn sections<'a>(&'a self, _ask: &'a DigestAsk) -> BoxFuture<'a, Result<DigestContributions>> {
+        Box::pin(async {
+            Ok(DigestContributions {
+                requests: Vec::new(),
+                goals: vec![DigestSpace {
+                    name: "Ops".into(),
+                    goals: Vec::new(),
+                    more: None,
+                    outside: Some(RenderedText {
+                        subject: "Ops: 4 tasks done, 1 failed".into(),
+                        preheader: None,
+                        lines: Vec::new(),
+                        action: Some(fixture_action(GOAL_TARGET)?),
+                    }),
+                }],
+            })
+        })
+    }
+}
 
 #[tokio::test]
 async fn digest_retries_frozen_window_and_counts_scoped_unread_updates() -> Result<()> {
@@ -538,7 +613,16 @@ fn assert_messages(mail: &[RenderedEmail], tenant: Uuid) -> Result<()> {
         let goals = text
             .find("Annual plans\nA goal changed")
             .context("goals finish the digest under their space's name")?;
-        assert!(requests < updates && updates < goals);
+        let more = text
+            .find("+2 more in Annual plans")
+            .context("remaining goals")?;
+        let outside = text
+            .find("Annual plans: 4 tasks done, 1 failed")
+            .context("outside work")?;
+        assert!(requests < updates && updates < goals && goals < more && more < outside);
+        if let Ok(path) = env::var("LOREBAY_DIGEST_GOALS_EVIDENCE") {
+            fs::write(path, &email.html)?;
+        }
         for part in [&email.text, &email.html] {
             assert!(part.contains("Waiting on you (7)"));
             assert!(part.contains("+2 more waiting on you"));
@@ -551,7 +635,7 @@ fn assert_messages(mail: &[RenderedEmail], tenant: Uuid) -> Result<()> {
         assert!(
             email
                 .subject
-                .starts_with("Acme: 7 waiting on you, 10 updates · Dec ")
+                .starts_with("Acme: 7 waiting on you, 11 updates · Dec ")
         );
         for part in [&email.text, &email.html] {
             assert!(part.contains("Sent daily at 8:00 AM "));
@@ -707,6 +791,11 @@ impl DigestSections for Sections {
             }
             let goals = DigestSpace {
                 name: "Annual plans".into(),
+                more: Some(section("+2 more in Annual plans", GOAL_TARGET)?),
+                outside: Some(section(
+                    "Annual plans: 4 tasks done, 1 failed",
+                    GOAL_TARGET,
+                )?),
                 goals: vec![
                     section("A goal changed", GOAL_TARGET)?,
                     section("A goal from another origin", OTHER_ORIGIN)?,

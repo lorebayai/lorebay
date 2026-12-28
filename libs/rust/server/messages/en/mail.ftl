@@ -36,3 +36,47 @@ server-existing-account-action = Sign in
 
 server-email-change-subject = Confirm your new email for Lorebay
 server-email-change-body = Someone asked to use this address for a Lorebay account. This link works once, until { $time }. If it wasn't you, ignore this email.
+
+# Changed goals and work outside goals in a summary email.
+server-digest-goals-more = +{ $count } more in { $space }
+server-digest-goals-outside = { $space }: { $done ->
+    [one] 1 task done
+   *[other] { $done } tasks done
+    }, { $failed } failed
+server-digest-goals-update = { $headline } — { $author }, { $health }.
+server-digest-goals-derived = The rules say this goal is { $health }.
+server-digest-goals-no-update-since = { $results ->
+    [one] No goal update since { $date }; 1 result in this digest.
+   *[other] No goal update since { $date }; { $results } results in this digest.
+    }
+server-digest-goals-no-update = { $results ->
+    [one] No goal update yet; 1 result.
+   *[other] No goal update yet; { $results } results.
+    }
+server-digest-goals-counts = { $results ->
+    [one] 1 result
+   *[other] { $results } results
+    }, { $answers ->
+    [one] 1 answer
+   *[other] { $answers } answers
+    }, { $knowledge ->
+    [one] 1 Knowledge change
+   *[other] { $knowledge } Knowledge changes
+    }.
+server-digest-goals-other-counts = { $answers ->
+    [one] 1 answer
+   *[other] { $answers } answers
+    }, { $knowledge ->
+    [one] 1 Knowledge change
+   *[other] { $knowledge } Knowledge changes
+    }.
+server-digest-goals-spend = Reported spend is { $amount } { $unit }.
+server-digest-goals-health = { $health ->
+    [on_track] On track
+    [at_risk] At risk
+    [off_track] Off track
+    [blocked_goal] Blocked by another goal
+    [proposed] Proposed
+    [update_missing] Update missing
+   *[other] New
+    }

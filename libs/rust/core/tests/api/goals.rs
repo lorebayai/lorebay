@@ -5,6 +5,7 @@ mod bearings;
 mod changes;
 mod confirming;
 mod departure;
+mod digest;
 mod findings;
 mod health;
 mod plans;
