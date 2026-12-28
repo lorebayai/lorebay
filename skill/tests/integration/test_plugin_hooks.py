@@ -6206,9 +6206,14 @@ class ChatOrganizationTest(unittest.TestCase):
                 _connect(t.env, t.urls)
                 said = "This chat works in beta (lorebay-beta). Say so once, in one short sentence. Also connected: acme (lorebay-acme)."
                 self.assertIn(said, _start(t.env, "2", t.tmp))
-                self.assertIn("This chat works in beta", _start(t.env, "3", t.tmp, "clear"))
-                use = subprocess.run([str(RUN_SH), "use", "claude", "3", "acme"], text=True, capture_output=True, env=t.env, check=True)
+                briefing = _start(t.env, "3", t.tmp, "clear")
+                self.assertIn("This chat works in beta", briefing)
+                self.assertRegex(briefing, r"run `.+ <organization>` and say what it prints\.")
+                command = re.search(r"run `(.+) <organization>` and say what it prints\.", briefing).group(1)
+                _hook(t.env, "user-prompt-submit", "3", t.tmp, prompt="Use acme next time.")
+                use = subprocess.run([*shlex.split(command), "acme"], text=True, capture_output=True, env=t.env, check=True)
                 self.assertEqual(use.stdout, f"New chats use acme ({ACME_ID}) from now on. This chat stays in beta.\n")
+                self.assertEqual(_call(t.env, "3", t.tmp, "mcp__lorebay-acme__get_task"), _switch_line("beta", "acme"))
                 self.assertIn("This chat works in acme", _start(t.env, "4", t.tmp))
 
     def test_new_chat_after_removal_says_so_once(self):
@@ -6241,7 +6246,7 @@ class ChatOrganizationTest(unittest.TestCase):
             asked = len(t.beta.state["requests"])
             said = _start(t.env, "3", t.tmp)
             self.assertIn(f"acme is no longer connected. {order}", said)
-            self.assertIn("To choose the organization of new chats, run: `env ", said)
+            self.assertIn('When your person says "use <organization> next time", run `env ', said)
             self.assertEqual(len(t.beta.state["requests"]), asked)
             self.assertEqual(_call(t.env, "3", t.tmp, "mcp__lorebay-beta__get_task"), _start(t.env, "3", t.tmp, "resume").split("\n")[1])
             self.assertNotIn("acme is no longer", _start(t.env, "4", t.tmp))
@@ -6252,7 +6257,7 @@ class ChatOrganizationTest(unittest.TestCase):
             _connect(t.env, {"lorebay-acme": t.urls["lorebay-acme"], "lorebay-twin": twin})
             said = _start(t.env, "1", t.tmp)
             self.assertNotIn("Also connected", said)
-            self.assertNotIn("To choose the organization", said)
+            self.assertNotIn('When your person says "use <organization> next time"', said)
             self.assertEqual(_call(t.env, "1", t.tmp, "mcp__lorebay-twin__get_task"), "")
 
     def test_call_outside_chats_organization_is_refused(self):
@@ -6412,7 +6417,7 @@ def _codex_two_sign_ins():
 
 def _codex_use(t: SimpleNamespace, briefing: str, name: str) -> str:
     """Runs the command session start gave, with a name, as the agent does."""
-    command = re.search(r"run: `(.+)` with its name\.", briefing).group(1)
+    command = re.search(r"run `(.+) <organization>` and say what it prints\.", briefing).group(1)
     ran = subprocess.run([*shlex.split(command), name], text=True, capture_output=True, env={"PATH": t.env["PATH"], "HOME": t.tmp}, check=True)
     return ran.stdout.strip()
 
@@ -6631,7 +6636,7 @@ class PluginUpdateOfferTests(unittest.TestCase):
             payload = {"session_id": "s1", "cwd": tmp, "source": "startup"}
             said = _context(self._run_installed(root, "session-start", [], payload, env).stdout)
             self.assertIn("This chat works in acme (lorebay-acme). Say so once", said)
-            self.assertIn("To choose the organization of new chats, run: `env ", said)
+            self.assertIn('When your person says "use <organization> next time", run `env ', said)
             self.assertIn("A newer Lorebay plugin is ready; shall I update it?", said)
 
     def test_session_start_offers_once_when_plugin_stays_behind(self):

@@ -1,5 +1,6 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+use chrono::{DateTime, Utc};
 use sea_orm::{DatabaseTransaction, DbErr};
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
@@ -28,6 +29,10 @@ pub struct SetupLinkSpaceOffer {
     #[builder(default = None)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub given_by: Option<Uuid>,
+    /// When the giver made the offer, kept when it carries over on renewal.
+    /// Without it, the offer cannot undo a lead's removal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub given_at: Option<DateTime<Utc>>,
     /// Caps an Open space's joining role before the person's cap applies. A named giver forbids it.
     #[builder(default = None)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -337,11 +342,11 @@ impl Offered {
         let removed_by_lead = self
             .lapsed
             .get(&space.id)
-            .is_some_and(|row| row.removed_cause.as_deref() == Some("lead_removed"));
+            .filter(|row| row.removed_cause.as_deref() == Some("lead_removed"));
         let Some(giver) = offer.given_by else {
             let open =
                 stored_visibility(space.visibility.as_deref())? == Some(SpaceVisibility::Open);
-            return Ok((open && !removed_by_lead)
+            return Ok((open && removed_by_lead.is_none())
                 .then(|| {
                     stored_joining_role(&space.joining_role).map(|role| role.capped(offer.ceiling))
                 })
@@ -355,10 +360,18 @@ impl Offered {
             return Ok(None);
         };
         let held = parse_role(held)?;
-        let leads = matches!(held, SpaceRole::Owner | SpaceRole::Admin);
         let may_add =
             check_space_member_add_role(held, stored_adders(&space.adders)?, offer.role).is_ok();
-        Ok((may_add && (leads || !removed_by_lead)).then_some(offer.role))
+        let offer_stands = removed_by_lead.is_none_or(|row| {
+            // Removal times are stored at millisecond precision.
+            offer
+                .given_at
+                .zip(row.removed_at)
+                .is_some_and(|(given, removed)| {
+                    given.timestamp_millis() > removed.timestamp_millis()
+                })
+        });
+        Ok((may_add && offer_stands).then_some(offer.role))
     }
 
     fn describe(

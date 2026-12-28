@@ -62,6 +62,16 @@ async function refusesCookieAs(code: string): Promise<boolean> {
   );
 }
 
+/** The viewer whose sign-in reads the server, which one still owing its second step does not. */
+export async function getReadingViewer(): Promise<Viewer | null> {
+  const viewer = await getViewer();
+  if (!viewer) return null;
+  return readSignIn().then(
+    () => viewer,
+    () => null,
+  );
+}
+
 /** Whether the server refuses the cookie's sign-in because its account is deleted. */
 export const isDeletedSignIn = () => refusesCookieAs("caller.account_deleted");
 
