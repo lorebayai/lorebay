@@ -14,19 +14,20 @@ export function SignOutGuard({
   children: ReactNode;
 }) {
   if (state.signedOut) return null;
+  const checking = state.restoring || state.checking;
   return (
     <>
-      {state.restoring && state.offline && (
+      {checking && state.offline ? (
         <AddressStateView
           state={state.offline === "away" ? "error" : "offline"}
           outside="standalone"
           onRetry={state.retry}
         />
-      )}
+      ) : state.checking ? (
+        <AddressStateView state="loading" />
+      ) : null}
       {state.draftHref && <SignedOutDraft href={state.draftHref} />}
-      <Activity
-        mode={state.restoring || state.draftHref ? "hidden" : "visible"}
-      >
+      <Activity mode={checking || state.draftHref ? "hidden" : "visible"}>
         {children}
       </Activity>
     </>

@@ -5,19 +5,31 @@ import { flushSync } from "react-dom";
 
 import { sessionRevision } from "../live/session-revision";
 
+type SessionHold = false | "draft" | "checking";
+
 export function useDraftSession(hasDraft?: () => boolean) {
-  const current = useRef({ generation: 0, held: false });
-  const [held, setHeld] = useState(false);
-  const hold = useCallback(() => {
-    current.current.generation++;
-    if (current.current.held) return true;
-    if (!hasDraft?.()) return false;
-    current.current.held = true;
-    flushSync(() => {
-      setHeld(true);
-    });
-    return true;
-  }, [hasDraft]);
+  const current = useRef<{ generation: number; held: SessionHold }>({
+    generation: 0,
+    held: false,
+  });
+  const [held, setHeld] = useState<SessionHold>(false);
+  const hold = useCallback(
+    (checking = false) => {
+      const state = current.current;
+      state.generation++;
+      if (state.held === "draft") return true;
+      const next = hasDraft?.() ? "draft" : checking ? "checking" : false;
+      if (!next) return false;
+      if (state.held !== next) {
+        state.held = next;
+        flushSync(() => {
+          setHeld(next);
+        });
+      }
+      return true;
+    },
+    [hasDraft],
+  );
   const resume = useCallback(() => {
     current.current.held = false;
     setHeld(false);

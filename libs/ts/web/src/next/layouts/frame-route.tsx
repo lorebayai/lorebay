@@ -468,7 +468,7 @@ export default function FrameRoute({
   );
   const {
     current: draftSession,
-    held: draftHeld,
+    held: sessionHold,
     hold,
     resume,
     readGuard,
@@ -498,7 +498,7 @@ export default function FrameRoute({
       bindPageReader({
         base,
         reader,
-        hasDraft: () => draftSession.current.held || hasDraft(),
+        hasDraft: () => draftSession.current.held === "draft" || hasDraft(),
         readGuard,
         onEnded: (changed) => leaveSignedOut("reload", !changed),
       }),
@@ -511,6 +511,7 @@ export default function FrameRoute({
     async (url: URL, signal?: AbortSignal) => {
       if (signal?.aborted || isSessionEnding()) return undefined;
       const { isCurrent, held } = checkpoint();
+      if (held && url.searchParams.has("namespace")) return undefined;
       const response = await fetch(url, { signal }).catch(() => undefined);
       if (signal?.aborted || isSessionEnding() || !isCurrent())
         return undefined;
@@ -523,8 +524,10 @@ export default function FrameRoute({
         return undefined;
       }
       if (held) {
-        if (response?.status !== 204 || url.searchParams.has("namespace"))
+        if (response?.status !== 204) {
+          setOffline(response ? "away" : "offline");
           return undefined;
+        }
         resume();
       }
       const unanswered =
@@ -569,7 +572,7 @@ export default function FrameRoute({
     };
   }, [refresh]);
   const isOffline = offline !== false;
-  useSessionWatch({
+  const retrySession = useSessionWatch({
     enabled: !endingSession,
     watchPopstate: true,
     shouldRetry: isOffline,
@@ -582,7 +585,7 @@ export default function FrameRoute({
       });
     },
     onReplace: () => {
-      hold();
+      hold(true);
     },
     onLook: async (signal, fromRetry) => {
       const change = noteChange();
@@ -837,7 +840,7 @@ export default function FrameRoute({
   }, []);
   const livePage =
     !endingSession &&
-    !draftHeld &&
+    !sessionHold &&
     isReleased("live_view", frame.released) &&
     match?.id === "task_live" &&
     registeredView?.reader === reader &&
@@ -849,7 +852,7 @@ export default function FrameRoute({
       ? registeredView
       : undefined;
   const live =
-    !endingSession && !draftHeld && isReleased("live", frame.released);
+    !endingSession && !sessionHold && isReleased("live", frame.released);
   const leaveLostNamespace = useCallback(() => {
     if (signingOut.current || leavingNamespace.current === namespaceId) return;
     leavingNamespace.current = namespaceId;
@@ -1444,15 +1447,17 @@ export default function FrameRoute({
   if (endingSession) return null;
   return (
     <>
-      {restoring && offline && (
+      {(restoring || sessionHold === "checking") && offline ? (
         <AddressStateView
           state={offline === "away" ? "error" : "offline"}
           outside="standalone"
-          onRetry={refresh}
+          onRetry={retrySession}
         />
-      )}
-      {draftHeld && <SignedOutDraft href={signInHref} />}
-      <Activity mode={restoring || draftHeld ? "hidden" : "visible"}>
+      ) : sessionHold === "checking" ? (
+        <AddressStateView state="loading" />
+      ) : null}
+      {sessionHold === "draft" && <SignedOutDraft href={signInHref} />}
+      <Activity mode={restoring || sessionHold ? "hidden" : "visible"}>
         <PageRoutesContext.Provider value={pages}>
           <AppNavigateScope.Provider value={navigate}>
             <AppRefreshScope.Provider value={refresh}>

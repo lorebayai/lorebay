@@ -211,6 +211,7 @@ export function useSessionWatch({
 export type SignOutState = {
   signedOut: boolean;
   draftHref?: string;
+  checking?: boolean;
   restoring: boolean;
   offline: false | "offline" | "away";
   retry: () => void;
@@ -264,7 +265,7 @@ export function useSignOutRedirect(
     const unbind = bindPageReader({
       base,
       reader,
-      hasDraft: () => draftSession.current.held || hasDraftText(),
+      hasDraft: () => draftSession.current.held === "draft" || hasDraftText(),
       readGuard,
       onEnded: (changed) => leave(changed ? returnHref : signInHref, !changed),
     });
@@ -295,7 +296,7 @@ export function useSignOutRedirect(
       });
     },
     onReplace: () => {
-      hold();
+      hold(true);
     },
     onLook: async (signal) => {
       if (reader === undefined) return true;
@@ -313,8 +314,13 @@ export function useSignOutRedirect(
         );
         return false;
       }
-      if (wasHeld && response?.status !== 204) return false;
-      if (wasHeld) resume();
+      if (wasHeld) {
+        if (response?.status !== 204) {
+          setOffline(response ? "away" : "offline");
+          return false;
+        }
+        resume();
+      }
       const unanswered =
         !response ||
         isUnansweredStatus(response.status) ||
@@ -332,7 +338,8 @@ export function useSignOutRedirect(
 
   return {
     signedOut,
-    draftHref: held ? signInHref : undefined,
+    draftHref: held === "draft" ? signInHref : undefined,
+    checking: held === "checking",
     restoring,
     offline,
     retry,
