@@ -287,28 +287,44 @@ async fn finish_active_task(
         (&key, now, &mut sanitizer),
     )
     .await?;
-    let returner = if version.is_some() {
-        returned_by(write.transaction(), &task).await?
-    } else {
-        None
-    };
-    let review_asked = returner.is_some() || input.review == Some(true) || input.reviewer.is_some();
+    let review = FinishReview::prepare(write, &task, version, input.review, input.reviewer).await?;
     let task = TaskRepository::builder()
         .connection(write.transaction())
         .build()
         .update(task.into_active_model().reset_all())
         .await?;
     let task = settle_task_requests(write, caller, task, has_result).await?;
-    boxed(|| {
-        finish_review_and_events(
-            write,
-            caller,
-            task,
-            (before_state, now, sanitizer),
-            (version, review_asked, input.reviewer, returner),
-        )
-    })
-    .await
+    boxed(|| finish_review_and_events(write, caller, task, (before_state, now, sanitizer), review))
+        .await
+}
+
+struct FinishReview {
+    version: Option<Uuid>,
+    requested: bool,
+    reviewer: Option<ReviewerRef>,
+    returner: Option<Uuid>,
+}
+
+impl FinishReview {
+    async fn prepare(
+        write: &Write<'_>,
+        task: &task::Model,
+        version: Option<Uuid>,
+        review: Option<bool>,
+        reviewer: Option<ReviewerRef>,
+    ) -> Result<Self, TaskError> {
+        let returner = if version.is_some() {
+            returned_by(write.transaction(), task).await?
+        } else {
+            None
+        };
+        Ok(Self {
+            version,
+            requested: returner.is_some() || review == Some(true) || reviewer.is_some(),
+            reviewer,
+            returner,
+        })
+    }
 }
 
 async fn finish_review_and_events(
@@ -316,14 +332,14 @@ async fn finish_review_and_events(
     caller: &Caller,
     task: task::Model,
     (before_state, now, sanitizer): (String, i64, TextSanitizer),
-    (version, review_asked, reviewer, returner): (
-        Option<Uuid>,
-        bool,
-        Option<ReviewerRef>,
-        Option<Uuid>,
-    ),
+    FinishReview {
+        version,
+        requested,
+        reviewer,
+        returner,
+    }: FinishReview,
 ) -> Result<TaskWrite, TaskError> {
-    let (delivery, (say, address), reviewer_note) = if version.is_some() && review_asked {
+    let (delivery, (say, address), reviewer_note) = if version.is_some() && requested {
         let (outcome, reviewer_note) = ask_task_review(
             write,
             caller,
