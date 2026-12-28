@@ -20,6 +20,8 @@ mod m20261201_24_create_search;
 mod m20261201_25_create_setup_card;
 mod m20261201_26_create_view_choices;
 
+mod m20261201_27_create_org_joins;
+
 pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
     vec![
         Box::new(m20261201_01_create_tenants::Migration),
@@ -40,6 +42,7 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(m20261201_24_create_search::Migration),
         Box::new(m20261201_25_create_setup_card::Migration),
         Box::new(m20261201_26_create_view_choices::Migration),
+        Box::new(m20261201_27_create_org_joins::Migration),
     ]
 }
 

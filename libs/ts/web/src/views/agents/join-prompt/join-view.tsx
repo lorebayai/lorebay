@@ -165,6 +165,7 @@ export interface JoinCardProps {
 }
 
 export interface JoinFlowProps extends JoinCardProps {
+  title?: string;
   view: "prompt" | "connect";
   released: ReadonlySet<string>;
   navigation?: RouteNavigation;
@@ -1439,7 +1440,7 @@ export function JoinFlow(props: JoinFlowProps) {
           ? t("web.connectAi.join.connectTitle", {
               namespace: `\u2068${namespace}\u2069`,
             })
-          : t("web.connectAi.join.copyJoinPrompt")
+          : (props.title ?? t("web.connectAi.join.copyJoinPrompt"))
       }
       variant={connectView ? "connect" : "join"}
       phone={phone}

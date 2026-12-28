@@ -223,6 +223,18 @@ impl From<lorebay_core::PersonRequestError> for NamedAgentError {
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+pub struct JoinOrgInput {
+    #[builder(default = None)]
+    pub name: Option<String>,
+    #[builder(default = false)]
+    pub new_agent: bool,
+    #[builder(default = None)]
+    #[serde(skip_serializing)]
+    pub session: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub struct JoinSpaceInput {
     #[builder(default = None, setter(strip_option))]
     pub name: Option<String>,
@@ -317,10 +329,19 @@ impl SecondSignInPrompt {
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct NamedJoin {
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_step: Option<String>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub waiting_count: Option<u64>,
     /// This join gave the sign-in its first agent.
     #[builder(default = false)]
     #[serde(skip)]
     pub first_agent: bool,
+    #[builder(default = false)]
+    #[serde(skip)]
+    pub(crate) org_join_created: bool,
     /// Previous agent name when a rename changes it.
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -603,6 +624,50 @@ pub(crate) async fn verify_delivery_agent(
             Ok(selected)
         }
     }
+}
+
+pub async fn join_org(
+    state: &AuthState,
+    caller: &AgentCaller,
+    input: JoinOrgInput,
+    keyed: Option<KeyedWrite>,
+) -> Result<NamedJoin, NamedAgentError> {
+    validate_session_key(input.session.as_deref())?;
+    let (name, inferred) = join_name(state, caller, (input.name, false, input.new_agent)).await?;
+    let due = plugin_offer::suggestion_due(state, caller).await?;
+    let session = input.session.clone();
+    let input = NamedJoinInput::builder()
+        .name(name)
+        .join_code(String::new())
+        .target_space(None)
+        .rename_of(None)
+        .new_agent(input.new_agent)
+        .session(input.session)
+        .mode(JoinMode::Org)
+        .build();
+    let (mut answer, org_role, _) = join_with_code(state, caller, (input, inferred), keyed).await?;
+    if answer.join.as_deref() == Some("joined") {
+        super::agent_session_start::attach_org_start(
+            state,
+            caller,
+            org_role,
+            session.as_deref(),
+            &mut answer,
+        )
+        .await?;
+    }
+    answer.plugin_suggestion = plugin_offer::suggestion_for(state, &answer, due);
+    Ok(answer)
+}
+
+pub fn join_org_key(
+    caller: &Caller,
+    input: &JoinOrgInput,
+    key: IdempotencyKey,
+    call: RouteCall,
+    now: SystemTime,
+) -> Result<KeyedWrite, NamedAgentError> {
+    sign_in_key(caller, input, key, call, now)
 }
 
 pub async fn join_space(
@@ -949,8 +1014,11 @@ async fn try_join_with_code(
         .as_ref()
         .map(identity);
     }
-    let space =
-        join_space_for_sponsor(state, &transaction, (caller, &space_caller), &input).await?;
+    let space = if input.mode == JoinMode::Org {
+        String::new()
+    } else {
+        join_space_for_sponsor(state, &transaction, (caller, &space_caller), &input).await?
+    };
     if input
         .target_space
         .as_ref()
@@ -2427,7 +2495,7 @@ async fn lock_checked_hand_off(
     .await?;
     let locked = lock_pending_hand_off(write.transaction(), discovered).await?;
     if decision == AuthorizationDecision::Approve
-        && let Some(join_input) = join_input
+        && let Some(join_input) = join_input.filter(|input| input.mode != JoinMode::Org)
     {
         lorebay_core::check_join_target(
             write,
@@ -2461,6 +2529,14 @@ async fn hand_off_allowance(
     };
     lock_join_link(write, agent_caller).await?;
     let library_caller = VerifiedCaller::Agent(agent_caller.clone()).library_caller();
+    if join_input.mode == JoinMode::Org {
+        let new_agent =
+            join_new_agent(write.transaction(), &library_caller, &join_input.name, None).await?;
+        return write
+            .begin_org_join(&library_caller, new_agent)
+            .await
+            .map_err(|error| NamedAgentError::from(error).into());
+    }
     let space = discovered
         .space_id
         .ok_or(NamedAgentError::NotFound)?
@@ -2560,6 +2636,9 @@ fn hand_off_outcome(
         let mut result_ids = vec![sign_in_id, require_stored_id(&agent.id)?];
         if let Some(admission) = answer.admission.as_ref() {
             result_ids.push(require_stored_id(&admission.space_id)?);
+        } else if answer.join.is_some() {
+            // Distinguish org-join outcomes (which have no space admission) from sign-in links.
+            result_ids.push(Uuid::nil());
         }
         (201, result_ids)
     };
@@ -2649,70 +2728,46 @@ async fn replay_hand_off(
         write.finish_without_record();
         return Ok((sign_in_id, JoinAttempt::Answer(Box::new(canceled_join()))));
     }
-    if let [sign_in_id, agent_id] = recorded.result_ids.as_slice() {
-        let attempt =
-            replay_space_less_hand_off(write, person, fresh_role, (*sign_in_id, *agent_id)).await?;
-        return Ok((*sign_in_id, attempt));
-    }
-    let [sign_in_id, agent_id, space_id] = recorded.result_ids.as_slice() else {
-        return Err(NamedAgentError::NotFound.into());
+    let (sign_in_id, agent_id, target) = match recorded.result_ids.as_slice() {
+        [sign_in_id, agent_id] => (*sign_in_id, *agent_id, ReplayHandOffTarget::SignInLink),
+        [sign_in_id, agent_id, space_id] if space_id.is_nil() => {
+            (*sign_in_id, *agent_id, ReplayHandOffTarget::OrgJoin)
+        }
+        [sign_in_id, agent_id, space_id] => (
+            *sign_in_id,
+            *agent_id,
+            ReplayHandOffTarget::SpaceJoin(*space_id),
+        ),
+        _ => return Err(NamedAgentError::NotFound.into()),
     };
-    let attempt = replay_hand_off_connect(
+    let attempt = replay_approved_hand_off(
         write,
         settings,
         person,
         fresh_role,
-        (*sign_in_id, *agent_id, *space_id),
+        (sign_in_id, agent_id, target),
     )
     .await?;
-    Ok((*sign_in_id, attempt))
+    Ok((sign_in_id, attempt))
 }
 
 fn canceled_join() -> NamedJoin {
     NamedJoin::builder().outcome("canceled").build()
 }
 
-async fn replay_space_less_hand_off(
-    write: &mut Write<'_>,
-    person: &PersonCaller,
-    fresh_role: Option<lorebay_core::OrgRole>,
-    (sign_in_id, agent_id): (Uuid, Uuid),
-) -> Result<JoinAttempt, HandOffDecisionError> {
-    let tenant = require_stored_id(&person.tenant_id).map_err(NamedAgentError::from)?;
-    let named = AgentRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .by_ids(tenant, &[agent_id])
-        .await?
-        .into_iter()
-        .next()
-        .ok_or(NamedAgentError::NotFound)?;
-    let library_caller =
-        VerifiedCaller::Agent(hand_off_agent_caller(person, sign_in_id, fresh_role))
-            .library_caller();
-    let new_agent =
-        agent_counts_as_new(write.transaction(), &person.tenant_id, Some(&named)).await?;
-    let allowance = write
-        .begin_agent_sign_in_link_repeat(&library_caller, new_agent)
-        .await
-        .map_err(NamedAgentError::from)?;
-    write.finish_without_record();
-    if let Allowance::Refused(refusal) = allowance {
-        return Ok(JoinAttempt::Refused(refusal));
-    }
-    let join = NamedJoin::builder()
-        .outcome("done")
-        .agent(Some(identity(&named)))
-        .build();
-    Ok(JoinAttempt::Answer(Box::new(join)))
+#[derive(Clone, Copy)]
+enum ReplayHandOffTarget {
+    OrgJoin,
+    SignInLink,
+    SpaceJoin(Uuid),
 }
 
-async fn replay_hand_off_connect(
+async fn replay_approved_hand_off(
     write: &mut Write<'_>,
     settings: &LibrarySettings,
     person: &PersonCaller,
     fresh_role: Option<lorebay_core::OrgRole>,
-    (sign_in_id, agent_id, space_id): (Uuid, Uuid, Uuid),
+    (sign_in_id, agent_id, target): (Uuid, Uuid, ReplayHandOffTarget),
 ) -> Result<JoinAttempt, HandOffDecisionError> {
     let tenant = require_stored_id(&person.tenant_id).map_err(NamedAgentError::from)?;
     let named = AgentRepository::builder()
@@ -2723,33 +2778,68 @@ async fn replay_hand_off_connect(
         .into_iter()
         .next()
         .ok_or(NamedAgentError::NotFound)?;
-    let library_caller =
-        VerifiedCaller::Agent(hand_off_agent_caller(person, sign_in_id, fresh_role))
-            .library_caller();
-    let new_agent =
-        agent_counts_as_new(write.transaction(), &person.tenant_id, Some(&named)).await?;
-    let allowance = write
-        .begin_agent_join_repeat(
-            &library_caller,
-            &space_id.to_string(),
-            &named.name,
-            new_agent,
-        )
-        .await
-        .map_err(NamedAgentError::from)?;
+    let allowance =
+        replay_hand_off_allowance(write, person, fresh_role, (sign_in_id, &named, target)).await?;
     write.finish_without_record();
     if let Allowance::Refused(refusal) = allowance {
         return Ok(JoinAttempt::Refused(refusal));
     }
-    let join = read_admitted_join(
-        write.transaction(),
-        settings,
-        &person.tenant_id,
-        &named,
-        space_id,
-    )
-    .await?;
+    let join = match target {
+        ReplayHandOffTarget::SignInLink => NamedJoin::builder()
+            .outcome("done")
+            .agent(Some(identity(&named)))
+            .build(),
+        ReplayHandOffTarget::OrgJoin => {
+            read_org_join(write.transaction(), settings, &person.tenant_id, &named).await?
+        }
+        ReplayHandOffTarget::SpaceJoin(space_id) => {
+            read_admitted_join(
+                write.transaction(),
+                settings,
+                &person.tenant_id,
+                &named,
+                space_id,
+            )
+            .await?
+        }
+    };
     Ok(JoinAttempt::Answer(Box::new(join)))
+}
+
+async fn replay_hand_off_allowance(
+    write: &mut Write<'_>,
+    person: &PersonCaller,
+    fresh_role: Option<lorebay_core::OrgRole>,
+    (sign_in_id, named, target): (Uuid, &agent::Model, ReplayHandOffTarget),
+) -> Result<Allowance, HandOffDecisionError> {
+    let library_caller =
+        VerifiedCaller::Agent(hand_off_agent_caller(person, sign_in_id, fresh_role))
+            .library_caller();
+    let new_agent =
+        agent_counts_as_new(write.transaction(), &person.tenant_id, Some(named)).await?;
+    match target {
+        ReplayHandOffTarget::SignInLink => {
+            write
+                .begin_agent_sign_in_link_repeat(&library_caller, new_agent)
+                .await
+        }
+        ReplayHandOffTarget::OrgJoin => {
+            write
+                .begin_org_join_repeat(&library_caller, new_agent)
+                .await
+        }
+        ReplayHandOffTarget::SpaceJoin(space_id) => {
+            write
+                .begin_agent_join_repeat(
+                    &library_caller,
+                    &space_id.to_string(),
+                    &named.name,
+                    new_agent,
+                )
+                .await
+        }
+    }
+    .map_err(|error| NamedAgentError::from(error).into())
 }
 
 pub(crate) async fn carried_agents(
@@ -2849,6 +2939,7 @@ enum JoinMode {
     #[default]
     Coded,
     Codeless,
+    Org,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, TypedBuilder)]
@@ -2952,14 +3043,16 @@ async fn run_join(
         return Ok(JoinExecution::RefreshName(NamedJoinInput { name, ..input }));
     }
     let codeless = check_codeless_locked(write.transaction(), &mut caller, &input).await?;
-    lorebay_core::check_join_target(
-        write,
-        &library_caller,
-        &input.join_code,
-        &input.name,
-        Some(space),
-    )
-    .await?;
+    if input.mode != JoinMode::Org {
+        lorebay_core::check_join_target(
+            write,
+            &library_caller,
+            &input.join_code,
+            &input.name,
+            Some(space),
+        )
+        .await?;
+    }
     let now = unix_millis(state.clock.now()).map_err(anyhow::Error::from)?;
     if let Some(recorded) = repeated {
         return finish_replayed_join(write, state, (&caller, codeless), (allowance, recorded))
@@ -3146,7 +3239,9 @@ async fn prepare_join(
     };
     lock_join_link(write, agent).await?;
     let caller = VerifiedCaller::Agent(agent.clone()).library_caller();
-    confirm_join_space(state, write, (agent, &caller), space, input).await?;
+    if input.mode != JoinMode::Org {
+        confirm_join_space(state, write, (agent, &caller), space, input).await?;
+    }
     let name = &input.name;
     let new_agent = join_new_agent(
         write.transaction(),
@@ -3157,9 +3252,7 @@ async fn prepare_join(
     .await?;
     let Some((attempt, claim)) = attempt else {
         return Ok((
-            write
-                .begin_agent_join(&caller, space, name, new_agent)
-                .await?,
+            begin_join(write, &caller, (space, input), new_agent, JoinPass::First).await?,
             None,
             None,
         ));
@@ -3168,17 +3261,14 @@ async fn prepare_join(
         Claim::Recorded(outcome) => {
             attempt.commit().await?;
             Ok((
-                write
-                    .begin_agent_join_repeat(&caller, space, name, new_agent)
-                    .await?,
+                begin_join(write, &caller, (space, input), new_agent, JoinPass::Repeat).await?,
                 None,
                 Some(outcome),
             ))
         }
         Claim::Fresh(run) => {
-            let allowance = write
-                .begin_agent_join(&caller, space, name, new_agent)
-                .await?;
+            let allowance =
+                begin_join(write, &caller, (space, input), new_agent, JoinPass::First).await?;
             if matches!(allowance, Allowance::Refused(_)) {
                 attempt.rollback().await?;
                 Ok((allowance, None, None))
@@ -3188,6 +3278,36 @@ async fn prepare_join(
             }
         }
     }
+}
+
+#[derive(Clone, Copy)]
+enum JoinPass {
+    First,
+    Repeat,
+}
+
+async fn begin_join(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    (space, input): (&str, &NamedJoinInput),
+    new_agent: bool,
+    pass: JoinPass,
+) -> Result<Allowance, NamedAgentError> {
+    let allowance = match (input.mode, pass) {
+        (JoinMode::Org, JoinPass::First) => write.begin_org_join(caller, new_agent).await?,
+        (JoinMode::Org, JoinPass::Repeat) => write.begin_org_join_repeat(caller, new_agent).await?,
+        (_, JoinPass::First) => {
+            write
+                .begin_agent_join(caller, space, &input.name, new_agent)
+                .await?
+        }
+        (_, JoinPass::Repeat) => {
+            write
+                .begin_agent_join_repeat(caller, space, &input.name, new_agent)
+                .await?
+        }
+    };
+    Ok(allowance)
 }
 
 async fn record_join(
@@ -3206,7 +3326,23 @@ async fn record_join(
                 return Ok(());
             }
             let agent = answer.agent.as_ref().ok_or(NamedAgentError::NotFound)?;
-            let admission = answer.admission.as_ref().ok_or(NamedAgentError::NotFound)?;
+            let Some(admission) = answer.admission.as_ref() else {
+                return run
+                    .record(
+                        transaction,
+                        &RecordedOutcome {
+                            status: if answer.join.as_deref() == Some("pending") {
+                                202
+                            } else {
+                                200
+                            },
+                            result_ids: vec![require_stored_id(&agent.id)?],
+                            erasure_entry_id: None,
+                        },
+                    )
+                    .await
+                    .map_err(Into::into);
+            };
             (
                 if admission.state == "pending" {
                     202
@@ -3340,29 +3476,46 @@ async fn admitted_join(
         .build())
 }
 
+async fn read_org_join(
+    transaction: &DatabaseTransaction,
+    settings: &LibrarySettings,
+    tenant_id: &str,
+    named: &agent::Model,
+) -> Result<NamedJoin, NamedAgentError> {
+    let admission =
+        lorebay_core::read_org_admission(transaction, settings, tenant_id, &identity(named))
+            .await?
+            .ok_or(NamedAgentError::NotFound)?;
+    Ok(org_join_answer(named, admission))
+}
+
 async fn replay_admission(
     transaction: &DatabaseTransaction,
     settings: &LibrarySettings,
     caller: &AgentCaller,
     ids: &[Uuid],
 ) -> Result<JoinAttempt, NamedAgentError> {
-    let [agent, space] = ids else {
-        return Err(NamedAgentError::NotFound);
+    let (agent, space) = match ids {
+        [agent] => (*agent, None),
+        [agent, space] => (*agent, Some(*space)),
+        _ => return Err(NamedAgentError::NotFound),
     };
     let tenant = require_stored_id(&caller.tenant_id)?;
     let connection = require_stored_id(&caller.agent_sign_in_id)?;
     let carried = carried_agents(transaction, tenant, connection).await?;
     let Some(named) = carried
         .iter()
-        .find(|row| row.id == *agent && row.disconnected_at.is_none())
+        .find(|row| row.id == agent && row.disconnected_at.is_none())
     else {
-        return Err(
-            disconnected_refusal(transaction, tenant, connection, *agent)
-                .await?
-                .into(),
-        );
+        return Err(disconnected_refusal(transaction, tenant, connection, agent)
+            .await?
+            .into());
     };
-    let join = read_admitted_join(transaction, settings, &caller.tenant_id, named, *space).await?;
+    let join = if let Some(space) = space {
+        read_admitted_join(transaction, settings, &caller.tenant_id, named, space).await?
+    } else {
+        read_org_join(transaction, settings, &caller.tenant_id, named).await?
+    };
     Ok(JoinAttempt::Answer(Box::new(join)))
 }
 
@@ -3417,6 +3570,11 @@ async fn complete_hand_off(
     if wire_time(row.expires_at) <= now {
         return Err(NamedAgentError::NotFound);
     }
+    let operation = if row.space_id.is_none() && row.kind == "second_agent" {
+        WriteOperation::JoinOrg
+    } else {
+        WriteOperation::JoinSpace
+    };
     let answer = match (decision, intent) {
         (AuthorizationDecision::Approve, Some(intent)) => {
             confirm_link(write, agent_caller, &row, intent).await?
@@ -3428,11 +3586,7 @@ async fn complete_hand_off(
     };
     consume_hand_off(write.transaction(), row, decision, now).await?;
     if decision == AuthorizationDecision::Decline {
-        write.record(
-            WriteOperation::JoinSpace,
-            &agent_caller.tenant_id,
-            Vec::new(),
-        );
+        write.record(operation, &agent_caller.tenant_id, Vec::new());
     }
     Ok::<_, NamedAgentError>(answer)
 }
@@ -3501,6 +3655,15 @@ async fn prepare_hand_off(
             new_agent: false,
             session: None,
             mode: JoinMode::Coded,
+        }),
+        (None, None) if discovered.kind == "second_agent" => Some(NamedJoinInput {
+            name: discovered.name.clone(),
+            join_code: String::new(),
+            target_space: None,
+            rename_of: None,
+            new_agent: true,
+            session: None,
+            mode: JoinMode::Org,
         }),
         (None, None) if discovered.kind == "second_sign_in" && discovered.agent_id.is_some() => {
             None
@@ -3776,7 +3939,8 @@ async fn rename_join(
     }
     if let Allowance::Refused(refusal) = intent.allowance {
         let stored = (refusal, intent.catalogs.as_ref());
-        return retain_policy_refusal(write, target, stored, intent.now).await;
+        return retain_policy_refusal(write, target, stored, intent.now, WriteOperation::JoinSpace)
+            .await;
     }
     intent.graph_changed = target.name != intent.input.name;
     if intent.graph_changed
@@ -3976,57 +4140,100 @@ async fn attach_and_admit(
     write: &mut Write<'_>,
     caller: &AgentCaller,
     named: agent::Model,
-    intent: JoinIntent,
+    mut intent: JoinIntent,
 ) -> Result<JoinAttempt, NamedAgentError> {
-    let JoinIntent {
-        input,
-        allowance,
-        now,
-        graph_changed,
-        web_base,
-        catalogs,
-        ..
-    } = intent;
-    if let Allowance::Refused(refusal) = allowance {
-        return retain_policy_refusal(write, &named, (refusal, &catalogs), now).await;
+    if let Allowance::Refused(refusal) = &intent.allowance {
+        let operation = if intent.input.mode == JoinMode::Org {
+            WriteOperation::JoinOrg
+        } else {
+            WriteOperation::JoinSpace
+        };
+        return retain_policy_refusal(
+            write,
+            &named,
+            (refusal.clone(), &intent.catalogs),
+            intent.now,
+            operation,
+        )
+        .await;
     }
     let (first, link_changed) =
-        confirm_connection_link(write.transaction(), caller, &named, now).await?;
-    let identity_changed = reactivate_named_agent(write.transaction(), &named, now).await?;
-    let held = match allowance {
-        Allowance::Hold(held) => Some(held),
-        _ => None,
-    };
-    let library_caller = VerifiedCaller::Agent(caller.clone()).library_caller();
-    let admission = Box::pin(admit_named_agent(
-        write,
-        &library_caller,
-        AgentAdmissionInput {
-            graph_changed: graph_changed || link_changed || identity_changed,
-            agent: identity(&named),
-            code: input.join_code,
-            held,
-            now,
-        },
-    ))
-    .await?;
-    let mut session_caller = library_caller.clone();
+        confirm_connection_link(write.transaction(), caller, &named, intent.now).await?;
+    let identity_changed = reactivate_named_agent(write.transaction(), &named, intent.now).await?;
+    intent.graph_changed |= link_changed || identity_changed;
+    let now = intent.now;
+    let session = intent.input.session.clone();
+    let mut join = admit_attached_agent(write, caller, &named, intent).await?;
+    let mut session_caller = VerifiedCaller::Agent(caller.clone()).library_caller();
     session_caller.agent = Some(identity(&named));
-    session_caller.agent_session_key = input.session;
+    session_caller.agent_session_key = session;
     lorebay_core::open_session_cursor(write, &session_caller).await?;
     if first {
         super::agent_notices::new_connection(write, caller, &named, now).await?;
     }
-    let mut join = Box::pin(admitted_join(
-        write.transaction(),
-        &web_base,
-        &caller.tenant_id,
-        &named,
-        admission,
-    ))
-    .await?;
     join.first_agent = first;
     Ok(JoinAttempt::Answer(Box::new(join)))
+}
+
+async fn admit_attached_agent(
+    write: &mut Write<'_>,
+    caller: &AgentCaller,
+    named: &agent::Model,
+    intent: JoinIntent,
+) -> Result<NamedJoin, NamedAgentError> {
+    let held = match intent.allowance {
+        Allowance::Hold(held) => Some(held),
+        _ => None,
+    };
+    let library_caller = VerifiedCaller::Agent(caller.clone()).library_caller();
+    if intent.input.mode == JoinMode::Org {
+        let admission = lorebay_core::admit_org_agent(
+            write,
+            &library_caller,
+            lorebay_core::OrgAdmissionInput {
+                graph_changed: intent.graph_changed,
+                agent: identity(named),
+                held,
+                now: intent.now,
+            },
+        )
+        .await?;
+        return Ok(org_join_answer(named, admission));
+    }
+    let admission = Box::pin(admit_named_agent(
+        write,
+        &library_caller,
+        AgentAdmissionInput {
+            graph_changed: intent.graph_changed,
+            agent: identity(named),
+            code: intent.input.join_code,
+            held,
+            now: intent.now,
+        },
+    ))
+    .await?;
+    Box::pin(admitted_join(
+        write.transaction(),
+        &intent.web_base,
+        &caller.tenant_id,
+        named,
+        admission,
+    ))
+    .await
+}
+
+fn org_join_answer(named: &agent::Model, admission: lorebay_core::OrgAdmission) -> NamedJoin {
+    let pending = admission.state == "pending";
+    NamedJoin::builder()
+        .org_join_created(admission.created)
+        .outcome(if pending { "waiting" } else { "done" })
+        .join(Some(if pending { "pending" } else { "joined" }.into()))
+        .agent(Some(identity(named)))
+        .status(admission.status.clone())
+        .waiting_on(admission.status)
+        .request_id(admission.request)
+        .destination(admission.destination)
+        .build()
 }
 
 async fn reconnect_named_agent(
@@ -4078,6 +4285,7 @@ async fn retain_policy_refusal(
     named: &agent::Model,
     (refusal, catalogs): (lorebay_core::Refusal, &Catalogs),
     now: i64,
+    operation: WriteOperation,
 ) -> Result<JoinAttempt, NamedAgentError> {
     // Fails a join whose reason couldn't be worded again on the agent's record.
     let values =
@@ -4103,11 +4311,7 @@ async fn retain_policy_refusal(
             .update(model)
             .await?;
     }
-    write.record(
-        WriteOperation::JoinSpace,
-        &named.tenant_id.to_string(),
-        Vec::new(),
-    );
+    write.record(operation, &named.tenant_id.to_string(), Vec::new());
     Ok(JoinAttempt::Refused(refusal))
 }
 
@@ -4170,23 +4374,35 @@ async fn hand_off(
         ..
     } = intent;
     let library_caller = VerifiedCaller::Agent(caller.clone()).library_caller();
-    let space = space_for_join(
-        write.transaction(),
-        &library_caller,
-        &input.join_code,
-        &input.name,
-    )
-    .await?;
-    let space_id = require_stored_id(&space)?;
+    let space_id = if input.mode == JoinMode::Org {
+        None
+    } else {
+        let space = space_for_join(
+            write.transaction(),
+            &library_caller,
+            &input.join_code,
+            &input.name,
+        )
+        .await?;
+        Some(require_stored_id(&space)?)
+    };
     let token = insert_or_reuse_hand_off(
         (write.transaction(), tries),
         caller,
         (agent, &input.name, kind),
-        Some((space_id, &input.join_code)),
+        space_id.map(|id| (id, input.join_code.as_str())),
         (now, hand_off_lifetime),
     )
     .await?;
-    write.record(WriteOperation::JoinSpace, &caller.tenant_id, Vec::new());
+    write.record(
+        if input.mode == JoinMode::Org {
+            WriteOperation::JoinOrg
+        } else {
+            WriteOperation::JoinSpace
+        },
+        &caller.tenant_id,
+        Vec::new(),
+    );
     let answer = if kind == "second_sign_in" {
         waiting_second_sign_in(
             write.transaction(),
