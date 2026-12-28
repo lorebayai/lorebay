@@ -170,23 +170,7 @@ struct ScopeRead<'a> {
 
 impl ScopeRead<'_> {
     async fn rows(&self) -> Result<Vec<Outcome>, AgentFileError> {
-        let scopes = [
-            Scope {
-                kind: ScopeKind::Tenant,
-                id: self.tenant,
-            },
-            Scope {
-                kind: ScopeKind::Space,
-                id: self.space,
-            },
-        ];
-        if covering_tombstones(self.tx, &scopes)
-            .await?
-            .iter()
-            .any(|row| row.cause != ErasureCause::Removal)
-        {
-            return Err(SpaceAccessError::NotFound.into());
-        }
+        check_space_live(self.tx, self.tenant, self.space).await?;
         let mut rows = self
             .group(self.verdicts(), verdict::Column::CreatedAt)
             .await?;
@@ -199,17 +183,7 @@ impl ScopeRead<'_> {
     }
 
     fn verdicts(&self) -> Select<verdict::Entity> {
-        let voided = Query::select()
-            .column(relay::Column::Id)
-            .from(relay::Entity)
-            .and_where(relay::Column::TenantId.eq(self.tenant))
-            .and_where(
-                Expr::col((relay::Entity, relay::Column::Id))
-                    .equals((verdict::Entity, verdict::Column::Id)),
-            )
-            .and_where(relay::Column::VoidedAt.is_not_null())
-            .to_owned();
-        verdict::Entity::find()
+        returned_verdicts(self.tenant, self.space)
             .select_only()
             .column_as(task::Column::GoalId, "goal")
             .column_as(task::Column::Id, "task")
@@ -223,17 +197,7 @@ impl ScopeRead<'_> {
                 ])),
                 "reason_code",
             )
-            .join(
-                JoinType::InnerJoin,
-                verdict::Relation::SpaceTaskResult.def(),
-            )
-            .join(JoinType::InnerJoin, result::Relation::SpaceTask.def())
-            .filter(verdict::Column::TenantId.eq(self.tenant))
-            .filter(verdict::Column::SpaceId.eq(self.space))
             .filter(verdict::Column::Verdict.is_in(["changes_requested", "declined"]))
-            .filter(self.tasks())
-            .filter(live_record(result::Column::Id))
-            .filter(Expr::not_exists(voided))
     }
 
     fn failures(&self) -> Select<task::Entity> {
@@ -241,7 +205,7 @@ impl ScopeRead<'_> {
         let reason = CaseStatement::new()
             .case(decider.is_null(), "failed_by_rule")
             .finally("failed_by_agent");
-        task::Entity::find()
+        failed_tasks(self.tenant, self.space)
             .select_only()
             .column_as(task::Column::GoalId, "goal")
             .column_as(task::Column::Id, "task")
@@ -255,8 +219,6 @@ impl ScopeRead<'_> {
             )
             .column_as(task::Column::State, "outcome_kind")
             .column_as(Into::<Expr>::into(reason), "reason_code")
-            .filter(self.tasks())
-            .filter(task::Column::State.eq("failed"))
     }
 
     fn findings(&self) -> Select<finding::Entity> {
@@ -274,13 +236,6 @@ impl ScopeRead<'_> {
             .filter(finding::Column::Verdict.eq("failed"))
             .filter(finding::Column::SetsState.eq(true))
             .filter(live_record(goal::Column::Id))
-    }
-
-    fn tasks(&self) -> Condition {
-        Condition::all()
-            .add(task::Column::TenantId.eq(self.tenant))
-            .add(task::Column::SpaceId.eq(self.space))
-            .add(live_record(task::Column::Id))
     }
 
     async fn group<E: EntityTrait>(
@@ -306,15 +261,69 @@ impl ScopeRead<'_> {
         }
         Ok(query.into_model::<Outcome>().all(self.tx).await?)
     }
+}
 
-    fn record(&self, id: Uuid, target_id: String) -> ReadRecord {
-        ReadRecord {
-            tenant_id: self.tenant,
-            space_id: self.space,
-            id,
-            target_id,
-        }
+pub(super) async fn check_space_live(
+    tx: &DatabaseTransaction,
+    tenant: Uuid,
+    space: Uuid,
+) -> Result<(), AgentFileError> {
+    let scopes = [
+        Scope {
+            kind: ScopeKind::Tenant,
+            id: tenant,
+        },
+        Scope {
+            kind: ScopeKind::Space,
+            id: space,
+        },
+    ];
+    if covering_tombstones(tx, &scopes)
+        .await?
+        .iter()
+        .any(|row| row.cause != ErasureCause::Removal)
+    {
+        return Err(SpaceAccessError::NotFound.into());
     }
+    Ok(())
+}
+
+/// Returned and declined verdict query without a verdict filter so callers pick `IN` or `=`.
+pub(super) fn returned_verdicts(tenant: Uuid, space: Uuid) -> Select<verdict::Entity> {
+    let voided = Query::select()
+        .column(relay::Column::Id)
+        .from(relay::Entity)
+        .and_where(relay::Column::TenantId.eq(tenant))
+        .and_where(
+            Expr::col((relay::Entity, relay::Column::Id))
+                .equals((verdict::Entity, verdict::Column::Id)),
+        )
+        .and_where(relay::Column::VoidedAt.is_not_null())
+        .to_owned();
+    verdict::Entity::find()
+        .join(
+            JoinType::InnerJoin,
+            verdict::Relation::SpaceTaskResult.def(),
+        )
+        .join(JoinType::InnerJoin, result::Relation::SpaceTask.def())
+        .filter(verdict::Column::TenantId.eq(tenant))
+        .filter(verdict::Column::SpaceId.eq(space))
+        .filter(live_tasks(tenant, space))
+        .filter(live_record(result::Column::Id))
+        .filter(Expr::not_exists(voided))
+}
+
+pub(super) fn failed_tasks(tenant: Uuid, space: Uuid) -> Select<task::Entity> {
+    task::Entity::find()
+        .filter(live_tasks(tenant, space))
+        .filter(task::Column::State.eq("failed"))
+}
+
+fn live_tasks(tenant: Uuid, space: Uuid) -> Condition {
+    Condition::all()
+        .add(task::Column::TenantId.eq(tenant))
+        .add(task::Column::SpaceId.eq(space))
+        .add(live_record(task::Column::Id))
 }
 
 fn live_record(column: impl ColumnTrait) -> Expr {
@@ -322,6 +331,80 @@ fn live_record(column: impl ColumnTrait) -> Expr {
         ScopeKind::Record,
         column.into_expr(),
     ))
+}
+
+pub(super) type PolicyRecord = (Option<Uuid>, Option<(Uuid, Uuid)>);
+
+pub(super) struct Readable {
+    goals: HashSet<Uuid>,
+    tasks: HashSet<Uuid>,
+    agents: HashMap<Uuid, String>,
+    tombstones: HashMap<Uuid, ErasureCause>,
+}
+
+impl Readable {
+    pub(super) async fn load(
+        tx: &DatabaseTransaction,
+        (tenant, space): (Uuid, Uuid),
+        (state, caller): (&LibraryState, &Caller),
+        records: &[PolicyRecord],
+    ) -> Result<Self, AgentFileError> {
+        let (goal_ids, task_ids) = policy_records((tenant, space), records);
+        let policy = state.caller_policy();
+        let goals = allowed_records(
+            policy,
+            tx,
+            caller,
+            ("get_goal", TargetKind::Goal),
+            &goal_ids,
+        )
+        .await?;
+        let tasks = allowed_records(
+            policy,
+            tx,
+            caller,
+            ("get_task", TargetKind::Task),
+            &task_ids,
+        )
+        .await?;
+        let agents = agent_names_for_caller(tx, from_ref(&space), caller).await?;
+        let tombstones = goal_tombstones(tx, &goals).await?;
+        Ok(Self {
+            goals,
+            tasks,
+            agents,
+            tombstones,
+        })
+    }
+
+    /// Returns `None` when the row is hidden, or `Some(goal)` with deleted/removed goals unfiled for tasks.
+    pub(super) fn goal_of(
+        &self,
+        goal: Option<Uuid>,
+        task: Option<Uuid>,
+        agent: Option<Uuid>,
+    ) -> Option<Option<Uuid>> {
+        if task.is_some_and(|id| !self.tasks.contains(&id))
+            || agent.is_some_and(|id| !self.agents.contains_key(&id))
+        {
+            return None;
+        }
+        match goal {
+            None => Some(None),
+            Some(id) if self.goals.contains(&id) => match self.tombstones.get(&id) {
+                None => Some(Some(id)),
+                Some(ErasureCause::Deletion | ErasureCause::Removal) if task.is_some() => {
+                    Some(None)
+                }
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    pub(super) fn agent_name(&self, id: Uuid) -> Option<&str> {
+        self.agents.get(&id).map(String::as_str)
+    }
 }
 
 type SeriesCounts = (Option<Uuid>, [ReturnedFailedCounts; 2]);
@@ -334,40 +417,21 @@ async fn counts(
     if rows.is_empty() {
         return Ok(Vec::new());
     }
-    let (goal_ids, task_ids) = policy_records(scope, &rows);
-    let goals = allowed_records(
-        state.caller_policy(),
+    let records: Vec<_> = rows
+        .iter()
+        .map(|row| (row.goal, row.task.zip(row.task_random_id)))
+        .collect();
+    let readable = Readable::load(
         scope.tx,
-        caller,
-        ("get_goal", TargetKind::Goal),
-        &goal_ids,
+        (scope.tenant, scope.space),
+        (state, caller),
+        &records,
     )
     .await?;
-    let tasks = allowed_records(
-        state.caller_policy(),
-        scope.tx,
-        caller,
-        ("get_task", TargetKind::Task),
-        &task_ids,
-    )
-    .await?;
-    let agents = agent_names_for_caller(scope.tx, from_ref(&scope.space), caller).await?;
-    let tombstones = goal_tombstones(scope, &goals).await?;
     let mut series = BTreeMap::<_, [ReturnedFailedCounts; 2]>::new();
     for row in rows {
-        if row.task.is_some_and(|id| !tasks.contains(&id))
-            || row.agent.is_some_and(|id| !agents.contains_key(&id))
-        {
+        let Some(goal) = readable.goal_of(row.goal, row.task, row.agent) else {
             continue;
-        }
-        let goal = match row.goal {
-            None => None,
-            Some(id) if goals.contains(&id) => match tombstones.get(&id) {
-                None => Some(id),
-                Some(ErasureCause::Deletion | ErasureCause::Removal) if row.task.is_some() => None,
-                _ => continue,
-            },
-            _ => continue,
         };
         series.entry((goal.is_none(), goal)).or_default()[usize::from(row.current)].add(row)?;
     }
@@ -377,26 +441,35 @@ async fn counts(
         .collect())
 }
 
-fn policy_records(scope: &ScopeRead<'_>, rows: &[Outcome]) -> (Vec<ReadRecord>, Vec<ReadRecord>) {
+fn policy_records(
+    (tenant, space): (Uuid, Uuid),
+    rows: &[PolicyRecord],
+) -> (Vec<ReadRecord>, Vec<ReadRecord>) {
+    let record = |id, target_id| ReadRecord {
+        tenant_id: tenant,
+        space_id: space,
+        id,
+        target_id,
+    };
     let goals = rows
         .iter()
-        .filter_map(|row| row.goal)
+        .filter_map(|(goal, _)| *goal)
         .collect::<BTreeSet<_>>()
         .into_iter()
-        .map(|id| scope.record(id, id.to_string()))
+        .map(|id| record(id, id.to_string()))
         .collect();
     let tasks = rows
         .iter()
-        .filter_map(|row| row.task.zip(row.task_random_id))
+        .filter_map(|(_, task)| *task)
         .collect::<BTreeMap<_, _>>()
         .into_iter()
-        .map(|(id, random_id)| scope.record(id, encode_task_id(random_id)))
+        .map(|(id, random_id)| record(id, encode_task_id(random_id)))
         .collect();
     (goals, tasks)
 }
 
 async fn goal_tombstones(
-    scope: &ScopeRead<'_>,
+    tx: &DatabaseTransaction,
     allowed: &HashSet<Uuid>,
 ) -> Result<HashMap<Uuid, ErasureCause>, AgentFileError> {
     let scopes = allowed
@@ -407,7 +480,7 @@ async fn goal_tombstones(
         })
         .collect::<Vec<_>>();
     let mut tombstones = HashMap::new();
-    for entry in covering_tombstones(scope.tx, &scopes).await? {
+    for entry in covering_tombstones(tx, &scopes).await? {
         let cause = tombstones.entry(entry.scope.id).or_insert(entry.cause);
         if entry.cause == ErasureCause::Erasure {
             *cause = entry.cause;

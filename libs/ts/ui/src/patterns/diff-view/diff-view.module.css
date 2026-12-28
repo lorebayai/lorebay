@@ -163,14 +163,6 @@
   margin-block-start: calc(var(--prose-line) * 0.18);
 }
 
-.prose ol[start] {
-  list-style: decimal;
-}
-
-.prose ol[start] > li::before {
-  content: none;
-}
-
 .redline {
   position: relative;
 }

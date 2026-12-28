@@ -3,7 +3,7 @@ use std::mem::take;
 use std::slice::from_ref;
 
 use chrono::{DateTime, Utc};
-use lorebay_messages::message;
+use lorebay_messages::{Value as MessageValue, message};
 use sea_orm::{IntoActiveModel, Set};
 use serde_json::json;
 use uuid::Uuid;
@@ -21,9 +21,8 @@ use super::{
 };
 use crate::domain::id::primary_key;
 use crate::domain::stored::{require_stored_id, stored_time};
-use crate::domain::task_input::{TASK_REASON_MAX_CHARACTERS, validate_one_line};
+use crate::domain::task_input::validate_one_line;
 use crate::domain::task_links::tasks_by_reference;
-use crate::domain::task_result_sections::RESULT_SECTION_MAX_CHARACTERS;
 use crate::entity::{
     space_goal, space_goal_period, space_goal_pursuit, space_goal_update, space_goal_update_result,
 };
@@ -34,7 +33,7 @@ use crate::repository::{
 };
 use crate::{
     CallTarget, Caller, GOAL_UPDATE_ADDED, LibraryState, StoredReason, TargetKind, TextSanitizer,
-    Write, WriteOperation, messages,
+    TextSettings, Write, WriteOperation, messages,
 };
 
 /// Records an update from the goal's current pursuer, closing its earliest open period.
@@ -47,7 +46,7 @@ pub async fn add_goal_update(
     let (space, row) = enter(write, caller, target, WriteOperation::AddGoalUpdate).await?;
     require_state(write, &row).await?;
     let pursuit = require_pursuer(write, caller, (&row, PursuerAction::Updates)).await?;
-    let mut input = clean(input)?;
+    let mut input = clean(input, &write.state().settings().core.texts)?;
     resolve_verified(write, &row, &mut input).await?;
     let results = resolve_results(write, &row, &input).await?;
     let now = health::now(write)?;
@@ -143,7 +142,7 @@ pub async fn read_goal_update(
         .await
 }
 
-fn clean(mut input: NewGoalUpdate) -> Result<NewGoalUpdate, GoalError> {
+fn clean(mut input: NewGoalUpdate, limits: &TextSettings) -> Result<NewGoalUpdate, GoalError> {
     if input.headline.as_ref().is_none_or(|h| h.trim().is_empty()) || input.health.is_none() {
         return Err(invalid(
             "update",
@@ -164,6 +163,7 @@ fn clean(mut input: NewGoalUpdate) -> Result<NewGoalUpdate, GoalError> {
     input.headline = Some(clean_headline(
         input.headline.take().unwrap_or_default(),
         &mut sanitizer,
+        limits.title,
     )?);
     input.plan = clean_optional_round_text(input.plan, "plan".into(), &mut sanitizer)?;
     input.remaining =
@@ -171,7 +171,7 @@ fn clean(mut input: NewGoalUpdate) -> Result<NewGoalUpdate, GoalError> {
     input.next = clean_optional_round_text(input.next, "next".into(), &mut sanitizer)?;
     input.stopped = clean_optional_round_text(input.stopped, "stopped".into(), &mut sanitizer)?;
     if let Some(reason) = &input.stopped {
-        validate_one_line(reason, TASK_REASON_MAX_CHARACTERS)
+        validate_one_line(reason, limits.reason)
             .map_err(|error| invalid("stopped", error.message()))?;
     }
     for (index, verified) in input.verified.iter_mut().enumerate() {
@@ -181,6 +181,11 @@ fn clean(mut input: NewGoalUpdate) -> Result<NewGoalUpdate, GoalError> {
             &mut sanitizer,
         )?;
     }
+    check_update_length(&input, limits.note)?;
+    Ok(input)
+}
+
+fn check_update_length(input: &NewGoalUpdate, limit: usize) -> Result<(), GoalError> {
     let chars = [
         &input.headline,
         &input.plan,
@@ -197,13 +202,19 @@ fn clean(mut input: NewGoalUpdate) -> Result<NewGoalUpdate, GoalError> {
             .iter()
             .map(|item| item.text.chars().count())
             .sum::<usize>();
-    if chars > RESULT_SECTION_MAX_CHARACTERS {
+    if chars > limit {
+        let to_num = |value: usize| MessageValue::Number(i64::try_from(value).unwrap_or(i64::MAX));
         return Err(invalid(
             "update",
-            message!(messages, "core-validation-failed-goal-update-too-long"),
+            message!(
+                messages,
+                "core-validation-failed-goal-update-too-long",
+                count = to_num(chars),
+                limit = to_num(limit),
+            ),
         ));
     }
-    Ok(input)
+    Ok(())
 }
 
 async fn resolve_verified(

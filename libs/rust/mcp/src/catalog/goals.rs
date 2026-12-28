@@ -1,14 +1,14 @@
-use lorebay_core::{TASK_REASON_MAX_CHARACTERS, TaskSettings};
+use lorebay_core::{TaskSettings, TextSettings};
 use rmcp::model::Tool;
 use serde_json::{Value, json};
 
 use super::{ToolName, paged, tool};
 
-pub(super) fn tools(limits: &TaskSettings) -> Vec<(ToolName, Tool)> {
+pub(super) fn tools(limits: &TaskSettings, texts: &TextSettings) -> Vec<(ToolName, Tool)> {
     vec![
-        propose_goal(),
-        approve_goal(),
-        decline_goal(),
+        propose_goal(texts),
+        approve_goal(texts),
+        decline_goal(texts),
         get_goal(),
         goal_context(
             ToolName::GetGoalBearings,
@@ -28,21 +28,21 @@ pub(super) fn tools(limits: &TaskSettings) -> Vec<(ToolName, Tool)> {
         list_goals(),
         pursue_goal(),
         join_goal(),
-        release_goal(),
+        release_goal(texts),
         tool(
             ToolName::BindGoal,
             "Record the goal mode you run toward a goal you pursue; replaces your previous binding. Returns outcome done, goal_mode and bearings. Only the current pursuer can bind; it never achieves the goal.",
-            json!({"goal_id":{"type":"string"}, "goal_mode":{"type":"string", "minLength":1, "maxLength":200}}),
+            json!({"goal_id":{"type":"string"}, "goal_mode":{"type":"string", "minLength":1, "maxLength":texts.title}}),
             &["goal_id", "goal_mode"],
             false,
         ),
         add_finding(),
-        add_round(),
-        add_spend_report(),
-        add_goal_update(),
-        revise_plan(limits),
-        confirm_goal(),
-        not_yet_goal(),
+        add_round(texts),
+        add_spend_report(texts),
+        add_goal_update(texts),
+        revise_plan(limits, texts),
+        confirm_goal(texts),
+        not_yet_goal(texts),
     ]
 }
 
@@ -93,11 +93,11 @@ pub(super) fn join_goal() -> (ToolName, Tool) {
     )
 }
 
-pub(super) fn release_goal() -> (ToolName, Tool) {
+pub(super) fn release_goal(texts: &TextSettings) -> (ToolName, Tool) {
     tool(
         ToolName::ReleaseGoal,
         "Stop working on a goal you pursue, by goal_id, with a one-line reason saying why. Refused with goal.not_pursuer when you don't pursue it. Returns outcome done and the goal with released.",
-        json!({"goal_id":{"type":"string"}, "reason":{"type":"string", "minLength":1, "maxLength":TASK_REASON_MAX_CHARACTERS}}),
+        json!({"goal_id":{"type":"string"}, "reason":{"type":"string", "minLength":1, "maxLength":texts.reason}}),
         &["goal_id", "reason"],
         false,
     )
@@ -120,31 +120,31 @@ pub(super) fn add_finding() -> (ToolName, Tool) {
     )
 }
 
-pub(super) fn add_round() -> (ToolName, Tool) {
+pub(super) fn add_round(texts: &TextSettings) -> (ToolName, Tool) {
     let reading = json!({"type":"object","properties":{"value":{"type":"number"},"unit":{"type":"string"}},"required":["value","unit"],"additionalProperties":false});
     tool(
         ToolName::AddRound,
         "Record one round of pursuit on a goal you pursue, by goal_id, with a headline saying what you do now and optional decisions (dead_ends: one per line, each with its reason after ` · `), found facts, check findings (using check_id), used task results (using task_id and version), and plan_read_back (one-line handover read-back). Returns outcome done with the round id, number and recorded findings.",
         json!({
             "goal_id":{"type":"string"},
-            "spend": spend_schema(),
-            "headline":{"type":"string","minLength":1,"maxLength":200},
-            "decisions":{"type":"array","items":{"type":"object","properties":{"choice":{"type":"string"},"reason":{"type":"string"},"alternatives_ruled_out":{"type":"string"},"dead_ends":{"type":"string"}},"required":["choice"],"additionalProperties":false}},
-            "found":{"type":"array","items":{"type":"object","properties":{"words":{"type":"string"},"evidence_link":{"type":"string"}},"required":["words"],"additionalProperties":false}},
+            "spend": spend_schema(texts),
+            "headline":{"type":"string","minLength":1,"maxLength":texts.title},
+            "decisions":{"type":"array","items":{"type":"object","properties":{"choice":{"type":"string","maxLength":texts.note},"reason":{"type":"string","maxLength":texts.note},"alternatives_ruled_out":{"type":"string","maxLength":texts.note},"dead_ends":{"type":"string","maxLength":texts.note}},"required":["choice"],"additionalProperties":false}},
+            "found":{"type":"array","items":{"type":"object","properties":{"words":{"type":"string","maxLength":texts.note},"evidence_link":{"type":"string"}},"required":["words"],"additionalProperties":false}},
             "findings":{"type":"array","items":{"type":"object","properties":{"check_id":{"type":"string"},"verdict":{"type":"string","enum":["pass","fail"]},"reading":reading,"evidence":{"type":"string"},"wording_version":{"type":"integer","minimum":1}},"required":["check_id"],"additionalProperties":false}},
             "used":{"type":"array","items":{"type":"object","properties":{"task_id":{"type":"string"},"version":{"type":"integer","minimum":1}},"required":["task_id","version"],"additionalProperties":false}},
-            "plan_read_back":{"type":"string","minLength":1,"maxLength":20000}
+            "plan_read_back":{"type":"string","minLength":1,"maxLength":texts.note}
         }),
         &["goal_id", "headline"],
         false,
     )
 }
 
-pub(super) fn revise_plan(limits: &TaskSettings) -> (ToolName, Tool) {
+pub(super) fn revise_plan(limits: &TaskSettings, texts: &TextSettings) -> (ToolName, Tool) {
     let ids = json!({"type":"array","items":{"type":"string"}});
     let milestone = json!({
         "type":"object",
-        "properties":{"key":{"type":"string"}, "name":{"type":"string"}, "serves":ids},
+        "properties":{"key":{"type":"string"}, "name":{"type":"string","maxLength":texts.title}, "serves":ids},
         "required":["name"],
         "additionalProperties":false
     });
@@ -152,8 +152,8 @@ pub(super) fn revise_plan(limits: &TaskSettings) -> (ToolName, Tool) {
         "type":"object",
         "properties":{
             "task_id":{"type":"string"},
-            "title":{"type":"string"},
-            "brief":{"type":"string"},
+            "title":{"type":"string","maxLength":texts.title},
+            "brief":{"type":"string","maxLength":texts.brief},
             "blocked_by":ids,
             "serves":ids,
             "verifies":ids,
@@ -163,16 +163,17 @@ pub(super) fn revise_plan(limits: &TaskSettings) -> (ToolName, Tool) {
         },
         "additionalProperties":false
     });
+    let brief = texts.brief;
     let (milestones_max, items_max) = (limits.goal_plan_milestones, limits.goal_plan_items);
     tool(
         ToolName::RevisePlan,
         format!(
-            "Submit a full revised plan for a goal you pursue by goal_id against its base revision, with a one-line reason, optional round_cap, milestones (key M<n> or omitted for new, name, serves check IDs), and items (existing task_id or new title and brief, blocked_by task IDs or #<n>, serves/verifies check IDs, follows_up task ID, for person ID, milestone M<n> or #<n>). All references besides M<n> and #<n> take IDs alone. base is the number of the plan pursue_goal returns, or 0 while it has none; get_goal returns no plan. The items are the whole plan: leaving out a task of the base plan drops it, canceling it while planned and flagging it while working or waiting. An existing task takes no title, blocked_by or follows_up, and takes a brief only if neither it nor the base plan has one; give its milestone, serves and verifies again. #<n> counts from 1, and in blocked_by names an earlier item. At most {milestones_max} milestones, {items_max} items and 4,000 characters in a brief. On goal.plan_changed, read the plan with pursue_goal and revise from it. Returns outcome done with the recorded plan revision, created/canceled/flagged tasks, diff and say."
+            "Submit a full revised plan for a goal you pursue by goal_id against its base revision, with a one-line reason, optional round_cap, milestones (key M<n> or omitted for new, name, serves check IDs), and items (existing task_id or new title and brief, blocked_by task IDs or #<n>, serves/verifies check IDs, follows_up task ID, for person ID, milestone M<n> or #<n>). All references besides M<n> and #<n> take IDs alone. base is the number of the plan pursue_goal returns, or 0 while it has none; get_goal returns no plan. The items are the whole plan: leaving out a task of the base plan drops it, canceling it while planned and flagging it while working or waiting. An existing task takes no title, blocked_by or follows_up, and takes a brief only if neither it nor the base plan has one; give its milestone, serves and verifies again. #<n> counts from 1, and in blocked_by names an earlier item. At most {milestones_max} milestones, {items_max} items and {brief} characters in a brief. On goal.plan_changed, read the plan with pursue_goal and revise from it. Returns outcome done with the recorded plan revision, created/canceled/flagged tasks, diff and say."
         ),
         json!({
             "goal_id":{"type":"string"},
             "base":{"type":"integer","minimum":0},
-            "reason":{"type":"string","minLength":1,"maxLength":TASK_REASON_MAX_CHARACTERS},
+            "reason":{"type":"string","minLength":1,"maxLength":texts.reason},
             "round_cap":{"type":"integer","minimum":1},
             "milestones":{"type":"array","items":milestone},
             "items":{"type":"array","items":item}
@@ -182,7 +183,7 @@ pub(super) fn revise_plan(limits: &TaskSettings) -> (ToolName, Tool) {
     )
 }
 
-pub(super) fn confirm_goal() -> (ToolName, Tool) {
+pub(super) fn confirm_goal(texts: &TextSettings) -> (ToolName, Tool) {
     tool(
         ToolName::ConfirmGoal,
         "Confirm an active finite goal achieved on your person's word, by goal_id. First send without confirm to read the preview and revision (no quote needed), tell your person what confirming does, then send revision, confirm: true, and their exact words in quote. Never use this for your own judgment; a pursuing or asking agent, or any agent while a check has only a claimed pass, cannot confirm it.",
@@ -191,60 +192,61 @@ pub(super) fn confirm_goal() -> (ToolName, Tool) {
             "request":{"type":"string","description":"The Achievement request ID or key."},
             "revision":{"type":"integer","minimum":1,"maximum":i64::MAX,"description":"The revision returned by the preview."},
             "confirm":{"type":"boolean","default":false,"description":"True confirms; omit or false returns the preview without changing the goal."},
-            "quote":{"type":"string"}
+            "quote":{"type":"string", "maxLength":texts.note}
         }),
         &["goal_id"],
         false,
     )
 }
 
-pub(super) fn not_yet_goal() -> (ToolName, Tool) {
+pub(super) fn not_yet_goal(texts: &TextSettings) -> (ToolName, Tool) {
     tool(
         ToolName::NotYetGoal,
         "Record your person's Not yet answer on an Achievement request by goal_id, with a one-line reason and their exact words in quote. Never use this for your own judgment.",
         json!({
             "goal_id":{"type":"string"},
             "request":{"type":"string","description":"The Achievement request ID or key."},
-            "reason":{"type":"string","minLength":1,"maxLength":TASK_REASON_MAX_CHARACTERS},
-            "quote":{"type":"string"}
+            "reason":{"type":"string","minLength":1,"maxLength":texts.reason},
+            "quote":{"type":"string", "maxLength":texts.note}
         }),
         &["goal_id", "reason"],
         false,
     )
 }
 
-fn marked_text() -> serde_json::Value {
-    json!({"type":"object","properties":{"parts":{"type":"array","minItems":1,"items":{"type":"object","properties":{"quoted":{"type":"string"},"inferred":{"type":"string"}},"additionalProperties":false,"oneOf":[{"type":"object","properties":{"quoted":{"type":"string"}},"required":["quoted"],"additionalProperties":false},{"type":"object","properties":{"inferred":{"type":"string"}},"required":["inferred"],"additionalProperties":false}]}}},"required":["parts"],"additionalProperties":false})
+fn marked_text(texts: &TextSettings) -> serde_json::Value {
+    let part = json!({"type":"string","maxLength":texts.reason});
+    json!({"type":"object","description":format!("Parts join without separators; at most {} characters in total.", texts.reason),"properties":{"parts":{"type":"array","minItems":1,"items":{"type":"object","properties":{"quoted":part,"inferred":part},"additionalProperties":false,"oneOf":[{"type":"object","properties":{"quoted":part},"required":["quoted"],"additionalProperties":false},{"type":"object","properties":{"inferred":part},"required":["inferred"],"additionalProperties":false}]}}},"required":["parts"],"additionalProperties":false})
 }
-fn propose_goal() -> (ToolName, Tool) {
-    let text = marked_text();
+fn propose_goal(texts: &TextSettings) -> (ToolName, Tool) {
+    let text = marked_text(texts);
     tool(
         ToolName::ProposeGoal,
         "Propose a goal only when your person asks. Quote their words, mark inferences in text parts and add no budget they did not state. The goal waits on its owner; no work starts before approval. After approval ask whether to work on it.",
         json!({
-            "space_id":{"type":"string"},"title":{"type":"string"},"outcome":text,"constraints":text,
-            "checks":{"type":"array","minItems":1,"items":{"type":"object","properties":{"wording":text,"evidence_needed":text,"kind":{"type":"string","enum":["pass_fail","judgment","target"]},"decider":{"type":"string"},"target":{"type":"object","properties":{"name":{"type":"string"},"unit":{"type":"string"},"direction":{"type":"string","enum":["at_least","at_most"]},"baseline":{"type":"number"},"baseline_unit":{"type":"string"},"target":{"type":"number"}},"required":["name","unit","direction","baseline","target"]}},"additionalProperties":false}},
-            "due":{"type":"string"},"cadence":{"type":"string"},"budget":{"type":"object","properties":{"amount":{"type":"number"},"unit":{"type":"string"},"words":text},"required":["amount","unit"],"additionalProperties":false},
+            "space_id":{"type":"string"},"title":{"type":"string","maxLength":texts.title},"outcome":text,"constraints":text,
+            "checks":{"type":"array","minItems":1,"items":{"type":"object","properties":{"wording":text,"evidence_needed":text,"kind":{"type":"string","enum":["pass_fail","judgment","target"]},"decider":{"type":"string"},"target":{"type":"object","properties":{"name":{"type":"string","maxLength":texts.title},"unit":{"type":"string","maxLength":texts.unit},"direction":{"type":"string","enum":["at_least","at_most"]},"baseline":{"type":"number"},"baseline_unit":{"type":"string"},"target":{"type":"number"}},"required":["name","unit","direction","baseline","target"]}},"additionalProperties":false}},
+            "due":{"type":"string"},"cadence":{"type":"string"},"budget":{"type":"object","properties":{"amount":{"type":"number"},"unit":{"type":"string","maxLength":texts.unit},"words":text},"required":["amount","unit"],"additionalProperties":false},
             "gates":{"type":"array","items":{"type":"object","properties":{"wording":text,"person":{"type":"string"}},"required":["wording","person"],"additionalProperties":false}}
         }),
         &["title", "outcome", "checks", "due"],
         false,
     )
 }
-fn approve_goal() -> (ToolName, Tool) {
+fn approve_goal(texts: &TextSettings) -> (ToolName, Tool) {
     tool(
         ToolName::ApproveGoal,
         "Relay your person's approval of the exact goal proposal version by goal_id, version and their exact words in quote. Never decide on your own. The proposing or pursuing agent cannot relay approval.",
-        json!({"goal_id":{"type":"string"},"version":{"type":"integer","minimum":1},"request":{"type":"string"},"quote":{"type":"string"}}),
+        json!({"goal_id":{"type":"string"},"version":{"type":"integer","minimum":1},"request":{"type":"string"},"quote":{"type":"string","maxLength":texts.note}}),
         &["goal_id", "version"],
         false,
     )
 }
-fn decline_goal() -> (ToolName, Tool) {
+fn decline_goal(texts: &TextSettings) -> (ToolName, Tool) {
     tool(
         ToolName::DeclineGoal,
         "Relay your person's decline of the exact goal proposal version by goal_id, version, one-line reason and their exact words in quote. Never decide on your own.",
-        json!({"goal_id":{"type":"string"},"version":{"type":"integer","minimum":1},"request":{"type":"string"},"reason":{"type":"string"},"quote":{"type":"string"}}),
+        json!({"goal_id":{"type":"string"},"version":{"type":"integer","minimum":1},"request":{"type":"string"},"reason":{"type":"string","minLength":1,"maxLength":texts.reason},"quote":{"type":"string","maxLength":texts.note}}),
         &["goal_id", "version", "reason"],
         false,
     )
@@ -260,15 +262,15 @@ fn goal_context(name: ToolName, description: &str) -> (ToolName, Tool) {
     )
 }
 
-pub(super) fn spend_schema() -> Value {
+pub(super) fn spend_schema(texts: &TextSettings) -> Value {
     json!({"type":"object","properties":{
-        "amount":{"type":"number","minimum":0},"unit":{"type":"string","maxLength":32},
+        "amount":{"type":"number","minimum":0},"unit":{"type":"string","maxLength":texts.unit},
         "basis":{"type":"string","enum":["metered","estimated","subscription_share"]},
         "as_of":{"type":"string"}}, "additionalProperties":false})
 }
 
-fn add_spend_report() -> (ToolName, Tool) {
-    let mut properties = spend_schema()["properties"].clone();
+fn add_spend_report(texts: &TextSettings) -> (ToolName, Tool) {
+    let mut properties = spend_schema(texts)["properties"].clone();
     properties["goal_id"] = json!({"type":"string"});
     tool(
         ToolName::AddSpendReport,
@@ -279,15 +281,15 @@ fn add_spend_report() -> (ToolName, Tool) {
     )
 }
 
-fn add_goal_update() -> (ToolName, Tool) {
+fn add_goal_update(texts: &TextSettings) -> (ToolName, Tool) {
     tool(
         ToolName::AddGoalUpdate,
         "Post a goal update as its pursuing agent. Links delivered results, reports health and returns counts and the next update due. done never achieves the goal; stopped ends your pursuit.",
-        json!({"goal_id":{"type":"string"},"headline":{"type":"string","maxLength":200},"health":{"type":"string","enum":["on_track","at_risk","off_track"]},
-            "plan":{"type":"string"},"remaining":{"type":"string"},"next":{"type":"string"},"done":{"type":"boolean"},"stopped":{"type":"string"},
-            "verified":{"type":"array","items":{"type":"object","properties":{"check":{"type":"string"},"text":{"type":"string"}},"required":["check","text"],"additionalProperties":false}},
+        json!({"goal_id":{"type":"string"},"headline":{"type":"string","minLength":1,"maxLength":texts.title},"health":{"type":"string","enum":["on_track","at_risk","off_track"]},
+            "plan":{"type":"string","maxLength":texts.note},"remaining":{"type":"string","maxLength":texts.note},"next":{"type":"string","maxLength":texts.note},"done":{"type":"boolean"},"stopped":{"type":"string","minLength":1,"maxLength":texts.reason},
+            "verified":{"type":"array","items":{"type":"object","properties":{"check":{"type":"string"},"text":{"type":"string","maxLength":texts.note}},"required":["check","text"],"additionalProperties":false}},
             "results":{"type":"array","items":{"type":"object","properties":{"task":{"type":"string"},"version":{"type":"integer","minimum":1}},"required":["task","version"],"additionalProperties":false}},
-            "spend":spend_schema()}),
+            "spend":spend_schema(texts)}),
         &["goal_id", "headline", "health"],
         false,
     )

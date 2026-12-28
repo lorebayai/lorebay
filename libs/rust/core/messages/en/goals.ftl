@@ -209,7 +209,7 @@ goal-confirm-to-check = { $count } to check
 
 goal-mode-no-pursuer = Only { $goal }'s pursuer can run a goal mode toward { $goal }. Take up { $goal }'s pursuit first.
 goal-mode-other-pursuer = Only { $goal }'s pursuer can run a goal mode toward { $goal }. { $agent } has been working on { $goal } since { $date }. Ask { $sponsor }.
-goal-mode-one-line = Send a nonblank goal mode on one line, at most 200 characters.
+goal-mode-one-line = Send a nonblank goal mode on one line.
 goal-dead-ends-part = Choose a part from 1 to { $parts }.
 
 core-feed-removed = Removed
@@ -280,7 +280,7 @@ core-validation-failed-goal-update-required = A goal update needs a headline and
 
 core-validation-failed-goal-update-fields = Give on_track, at_risk or off_track health; done and stopped cannot be combined.
 
-core-validation-failed-goal-update-too-long = Keep all goal update text within the result section limit.
+core-validation-failed-goal-update-too-long = Goal update text is { $count } characters; the limit is { $limit }.
 
 core-validation-failed-goal-update-result = Link a delivered result version from a task under this goal in this space.
 

@@ -156,7 +156,7 @@ fn confirmation_constraints(table: &mut TableCreateStatement) {
     ));
     table.check((
         "space_goal_not_yet_reason_check",
-        length(NotYetReason).between(1, crate::TASK_REASON_MAX_CHARACTERS as i32),
+        length(NotYetReason).between(1, TEXT_CEILING),
     ));
 }
 
