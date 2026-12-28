@@ -165,7 +165,9 @@ pub(super) fn searchable_text() -> SimpleExpr {
     // A literal verification predicate lets SQLite use the partial pending index.
     version::Column::TextLines
         .is_not_null()
-        .or(version::Column::TextVisibilityVerified.eq(Expr::Constant(true.into())))
+        .or(version::Column::TextVisibilityVerified
+            .into_expr()
+            .eq(Expr::Constant(true.into())))
 }
 
 fn scoped_text((tenant, space): (Uuid, Uuid), limit: i64) -> Select<text::Entity> {
