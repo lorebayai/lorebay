@@ -87,26 +87,48 @@ export function mergeLayout(
   ];
 }
 
+function operationsWidgets(released: ReadonlySet<string>): SpaceLayoutWidget[] {
+  const figures = released.has("figures");
+  const returned = figures && released.has("returned_failed");
+  const feed = released.has("feed");
+  const files = released.has("files_page");
+  const item = (kind: string, size: SpaceLayoutWidget["size"]) => ({
+    instance_id: null,
+    kind,
+    size,
+  });
+  const out = [item("at_work_now", "l")];
+  let feedUsed = false;
+  if (returned) out.push(item("goals", "m"), item("returned_and_failed", "s"));
+  else if (figures && feed) {
+    out.push(item("goals", "m"), item("feed", "s"));
+    feedUsed = true;
+  } else if (!figures && files) {
+    out.push(item("goals", "m"), item("latest_results", "s"));
+  } else out.push(item("goals", "l"));
+  if (figures) {
+    out.push(item("agent_spend", "m"));
+    if (files) out.push(item("latest_results", "s"));
+    else if (feed && !feedUsed) out.push(item("feed", "s"));
+  }
+  return out;
+}
+
 function templateWidgets(
   code: string,
   widgets: SpaceLayoutWidget[],
   released: ReadonlySet<string>,
 ): SpaceLayoutWidget[] {
+  if (code === "operations") return operationsWidgets(released);
   const figures = released.has("figures");
-  const returned = figures && released.has("returned_failed");
-  return widgets.flatMap((widget) => {
-    if (code === "goal_push" && widget.kind === "agent_spend" && !figures)
-      return [{ ...widget, kind: "feed" }];
-    if (code !== "operations") return [widget];
-    if (
-      !figures &&
-      (widget.kind === "returned_and_failed" || widget.kind === "agent_spend")
-    )
-      return [];
-    if (!returned && widget.kind === "returned_and_failed")
-      return [{ ...widget, kind: "feed" }];
-    return [widget];
-  });
+  const feed = released.has("feed");
+  return widgets.flatMap((widget) =>
+    code === "goal_push" && widget.kind === "agent_spend" && !figures
+      ? feed
+        ? [{ ...widget, kind: "feed" }]
+        : []
+      : [widget],
+  );
 }
 
 function template(

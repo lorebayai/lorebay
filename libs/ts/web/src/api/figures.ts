@@ -105,7 +105,6 @@ const agentSpendAnswer = z.object({
       }),
       total: z.object({ amount: z.number(), bases: z.array(z.string()) }),
       reporting: z.boolean(),
-      lines: z.array(z.string()),
     }),
   ),
   next_cursor: z.string().nullable(),
