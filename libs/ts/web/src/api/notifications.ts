@@ -43,7 +43,6 @@ const inboxUpdate = update.extend({
   position: z.string(),
   read: z.boolean(),
   record_title: z.string().nullable(),
-  request_id: z.string().optional(),
   task_activity: z.string().optional(),
   not_me: notMe.optional(),
 });

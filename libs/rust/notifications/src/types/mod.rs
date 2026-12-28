@@ -23,9 +23,7 @@ pub use decisions::{DECISIONS_ANSWERED_TYPE_KEY, DECISIONS_RECORDED_TYPE_KEY};
 pub(crate) use decisions::{decision_target, tool_beside};
 pub use exports::*;
 pub use kind::*;
-pub(crate) use knowledge::{
-    KNOWLEDGE_APPROVED, PROPOSAL_ID, PROPOSAL_KEY, is_erased, readable_fields,
-};
+pub(crate) use knowledge::{PROPOSAL_ID, PROPOSAL_KEY, is_erased, readable_fields};
 pub use registry::*;
 pub use requests::{QuoteLimits, REQUESTS_ANSWERED_TYPE_KEY, email_quote};
 pub(crate) use requests::{

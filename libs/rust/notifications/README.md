@@ -37,7 +37,7 @@ Held-only relay copies are due as the decision's day ends.
 `list_inbox` and `unread_count` serve library-level queries; `routes()` serves `GET
 /namespaces/{namespace}/inbox` (keyset paging by ID in `newest`/`oldest`, `after`
 code or `position`, filters, omitting `read` for non-browser callers, `new_work`
-for New for you, `record_title` on task items, `request_id` on approvals) and `GET
+for New for you, `record_title` on every item about a task) and `GET
 /namespaces/{namespace}/inbox/{update}` (with live, removed or key-only record
 facts; leaves unread), `inbox_routes()` serves browser-only `counts` and `POST
 /namespaces/{namespace}/inbox/mark-read` (`inbox_scope_in`, `{update, read}`,

@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 use crate::email::action_url;
 use crate::repository::notification::StoredUpdate;
-use crate::types::{KNOWLEDGE_APPROVED, PROPOSAL_ID, SPACES_ARCHIVED, open_label, task_activity};
+use crate::types::{SPACES_ARCHIVED, open_label, task_activity};
 use crate::{
     Channel, CommentNoticeFacts, DecisionFacts, Fields, GoalNoticeFacts, NotificationsState,
     RenderContext, RenderedText, UpdateKind, with_moment_facts,
@@ -72,10 +72,6 @@ pub(crate) struct InboxListItemResponse {
     #[schema(required = true)]
     #[builder(default = None)]
     pub(crate) record_title: Option<String>,
-    /// The ID of the request an approval update settled.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[builder(default = None)]
-    pub(crate) request_id: Option<String>,
     #[schema(required = true)]
     #[builder(default = None)]
     pub(crate) short_link: Option<String>,
@@ -296,10 +292,6 @@ pub(crate) fn build_list_item(
         record_id: item.record_id.clone(),
         record_key: record_key(item.fields),
         record_title: item.record_title.clone(),
-        request_id: (row.type_key == KNOWLEDGE_APPROVED)
-            .then(|| item.fields.uuid(PROPOSAL_ID))
-            .flatten()
-            .map(|id| id.to_string()),
         short_link: (*item.kind == UpdateKind::Goal)
             .then(|| {
                 item.context

@@ -194,35 +194,14 @@ function itemId(item: InboxItem) {
   return "row" in item ? item.row.id : item.update.id;
 }
 
-// A resolved request's row already says who approved what, so it stands for its approval update.
-// A row holds one unread mark, so a request with several updates keeps them all.
-function approvalUpdates(items: readonly InboxItem[]) {
-  const updates = items.flatMap((item) =>
-    "update" in item ? [item.update] : [],
-  );
-  return new Map(
-    items.flatMap((item) => {
-      if (!("row" in item) || item.row.state !== "resolved") return [];
-      const [update, more] = updates.filter(
-        ({ request_id }) => request_id === item.row.id,
-      );
-      return update && !more ? [[item.row.id, update] as const] : [];
-    }),
-  );
-}
-
 function windowItems(data: InboxData, tab: InboxFilters["tab"]): InboxItem[] {
-  if (tab !== "all")
-    return [
-      ...(data.waiting?.items ?? []),
-      ...(data.waiting?.also_decide ?? []),
-      ...(data.waiting?.resolved ?? []),
-    ].map((row) => ({ row }));
-  const approvals = approvalUpdates(data.items);
-  return data.items.filter(
-    (item) =>
-      !("update" in item && approvals.has(item.update.request_id ?? "")),
-  );
+  return tab === "all"
+    ? data.items
+    : [
+        ...(data.waiting?.items ?? []),
+        ...(data.waiting?.also_decide ?? []),
+        ...(data.waiting?.resolved ?? []),
+      ].map((row) => ({ row }));
 }
 
 function addressedRecord(
@@ -733,13 +712,8 @@ export function InboxClient({
     [current, query.tab],
   );
   const currentWindow = windowState.matches && windowState.origin === data;
-  const approvals = approvalUpdates(allRows);
-  // An update its request's row now stands for hands the selection to that row.
-  const standIn = [...approvals].find(
-    ([, update]) => update.id === selection?.position.id,
-  )?.[0];
   const matched = currentWindow
-    ? rows.find((item) => itemId(item) === (standIn ?? selection?.position.id))
+    ? rows.find((item) => itemId(item) === selection?.position.id)
     : undefined;
   const selected =
     matched ??
@@ -2187,7 +2161,7 @@ export function InboxClient({
     const canReverse = isFocused
       ? focusedRequest.canDecide
       : hold?.state === "held";
-    const activity = applyHold(
+    return applyHold(
       requestRowActivity(
         actual,
         viewRow(row),
@@ -2200,12 +2174,8 @@ export function InboxClient({
       hold,
       canReverse,
     );
-    const update = approvals.get(row.id);
-    if (!update) return activity;
-    if (!(readOverrides[update.id] ?? update.read)) unread.add(activity.id);
-    return { ...activity, updateId: update.id };
   }
-  const updates = windowItems(current, "all").map((item) =>
+  const updates = allRows.map((item) =>
     "update" in item ? showUpdate(item.update) : showRequest(item.row),
   );
   const newWorkRows = newWork.map((update) => ({
