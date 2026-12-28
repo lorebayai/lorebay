@@ -439,7 +439,10 @@ export function SettingsProfileClient({
             clearHeldDeletion();
             if (saveResume(entry)) {
               window.location.assign(
-                freshSignInUrl(webBase, { resumeKey: idempotencyKey }),
+                freshSignInUrl(webBase, {
+                  resumeKey: idempotencyKey,
+                  purpose: "delete-account",
+                }),
               );
               return;
             }
@@ -637,6 +640,7 @@ export function SettingsProfileClient({
               window.location.assign(
                 freshSignInUrl(webBaseRef.current, {
                   resumeKey: idempotencyKey,
+                  purpose: "change-email",
                 }),
               );
               return;

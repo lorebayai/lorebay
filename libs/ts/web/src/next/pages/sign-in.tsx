@@ -13,6 +13,7 @@ import { configuredLocales } from "../../server/configured-locales";
 import { readAccountDiscovery, readDiscovery } from "../../server/discovery";
 import { gate, getAcceptedViewer } from "../../server/gate";
 import { refusesSignIn, type Viewer } from "../../server/session";
+import { freshSignInSteps } from "../../shell/fresh-sign-in-steps";
 import { slotContext } from "../../slots";
 import { signInAction } from "../actions/sign-in";
 import {
@@ -25,6 +26,7 @@ import {
   signUpDrawn,
 } from "../auth/account-entry";
 import {
+  isDownloadAddress,
   isExportDownloadAddress,
   returnAddress,
   returnPath,
@@ -42,17 +44,19 @@ import { SignInClient } from "./sign-in-client";
 
 export const generateMetadata = authPageMetadata("sign_in");
 
-function exportAsking(
-  query: URLSearchParams,
-  next: string | undefined,
-): "again" | "download" | undefined {
-  if (
-    singleQuery(query, "fresh") === "1" &&
-    singleQuery(query, "for") === "export"
-  )
-    return "again";
-  if (next !== undefined && isExportDownloadAddress(returnAddress(next)))
-    return "download";
+function askedStep(query: URLSearchParams) {
+  const asked = singleQuery(query, "for");
+  return freshSignInSteps.find((step) => step === asked);
+}
+
+/** The page a fresh sign-in came from, without the step held there. */
+function pageBefore(next: string | undefined): string | undefined {
+  if (next === undefined) return;
+  const address = returnAddress(next);
+  // A download address is the refused step itself, not a page to go back to.
+  if (isDownloadAddress(address)) return;
+  address.searchParams.delete("resume");
+  return address.href;
 }
 
 async function showsLanguagePicker(viewer: Viewer | null): Promise<boolean> {
@@ -107,8 +111,14 @@ const Page = withAuthPageRetry(async function SignInPage() {
       <SignInClient
         action={signInAction.bind(null, next, fresh)}
         entry={{ returnTo: next }}
-        forExport={exportAsking(url.searchParams, next)}
+        forExport={
+          next !== undefined && isExportDownloadAddress(returnAddress(next))
+            ? "download"
+            : undefined
+        }
         fresh={fresh}
+        step={askedStep(url.searchParams)}
+        backHref={fresh ? pageBefore(next) : undefined}
         methods={methods}
         emailOnly={emailSignInOnly(discovery)}
         providers={providers}
