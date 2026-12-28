@@ -74,7 +74,7 @@ sign-in. In Claude Code, Codex, and Antigravity outside its sandbox, commands
 act as the agent (`--rationale` on `request create`/`change`/`delete`).
 `--json` prints JSON lines, including counts for `task history` and `pin list`, and `next` when more results are available.
 `member list` nests agents. `--space` takes a slug or `<namespace>/<space>`.
-`request approve` uses the Knowledge revision from `request show` or `--version`.
+`request approve` uses the last review or the `request show` approval mark passed as `--version`.
 Approving a join opens the browser (`--no-wait` exits 5). Approvals return a
 browser link (exit 5). `request decline` accepts Knowledge proposals, joins and Approvals.
 Use refs (`acme/team#T-1`) or URLs for records. People default to `space use`;

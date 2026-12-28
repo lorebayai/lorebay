@@ -1,4 +1,6 @@
 use std::fs;
+#[cfg(target_os = "linux")]
+use std::process::Stdio;
 use std::sync::atomic::Ordering;
 
 use reqwest::Method;
@@ -530,6 +532,116 @@ async fn request_approve_shows_revised_proposal_before_deciding() {
         show_person_request(&server, &space, &key).await["status"],
         "pending"
     );
+}
+
+#[tokio::test]
+async fn request_approve_refuses_approval_version_after_automatic_rebase() {
+    let (server, space) = knowledge_context().await;
+    let proposal = propose_guide_summary(&server, &space).await;
+    let key = proposal["key"].as_str().unwrap();
+    let shown = server
+        .run(&["request", "show", key, "--space", &space])
+        .await;
+    assert_success(&shown);
+    let text = String::from_utf8(shown.stdout).unwrap();
+    let mark = text
+        .lines()
+        .find_map(|line| line.strip_prefix("Approval version: "))
+        .unwrap();
+    knowledge_json(
+        &server,
+        &[
+            "edit",
+            "K-1",
+            "--space",
+            &space,
+            "--content",
+            "Rebased body",
+            "--version",
+            "1",
+        ],
+    )
+    .await;
+
+    let refused = server
+        .run(&[
+            "request",
+            "approve",
+            key,
+            "--space",
+            &space,
+            "--version",
+            mark,
+            "--json",
+        ])
+        .await;
+
+    assert_eq!(refused.status.code(), Some(2));
+    let problem: Value = serde_json::from_slice(&refused.stderr).unwrap();
+    let original = &proposal["proposals"][0];
+    let updated = &problem["preview"]["proposals"][0];
+    assert_eq!(updated["revision"], original["revision"]);
+    assert_ne!(updated["hash"], original["hash"]);
+    assert_eq!(updated["base_version"], 2);
+    assert_eq!(
+        show_person_request(&server, &space, key).await["status"],
+        "pending"
+    );
+}
+
+async fn propose_guide_summary(server: &Server, space: &str) -> Value {
+    create_entry(server, space, "guide.md", "Guide", "Original body").await;
+    person_request_json(
+        server,
+        &[
+            "change",
+            "K-1",
+            "--version",
+            "1",
+            "--space",
+            space,
+            "--summary",
+            "Revised summary",
+        ],
+    )
+    .await
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn request_approve_requires_a_delivered_review() {
+    let (server, space) = knowledge_context().await;
+    let proposal = create_person_request(&server, &space, "guide.md", "Guide", "First draft").await;
+    let key = proposal["key"].as_str().unwrap();
+    let full = || {
+        fs::OpenOptions::new()
+            .write(true)
+            .open("/dev/full")
+            .map(Stdio::from)
+            .unwrap()
+    };
+    let failed_show = server
+        .cli(&["request", "show", key, "--space", &space])
+        .stdout(full())
+        .status()
+        .await
+        .unwrap();
+    assert!(!failed_show.success());
+    let failed_preview = server
+        .cli(&["request", "approve", key, "--space", &space, "--json"])
+        .stderr(full())
+        .status()
+        .await
+        .unwrap();
+    assert!(!failed_preview.success());
+
+    let refused = server
+        .run(&["request", "approve", key, "--space", &space, "--json"])
+        .await;
+
+    assert_eq!(refused.status.code(), Some(2));
+    let problem: Value = serde_json::from_slice(&refused.stderr).unwrap();
+    assert_eq!(problem["preview"]["status"], "pending");
 }
 
 #[tokio::test]
@@ -1438,6 +1550,7 @@ async fn request_decide_decides_single_knowledge_proposal_by_key() {
     let (server, space) = knowledge_context().await;
     let proposal = create_person_request(&server, &space, "guide.md", "Guide", "Published").await;
     let key = proposal["key"].as_str().unwrap();
+    show_person_request(&server, &space, key).await;
     let output = server
         .run(&["request", "approve", key, "--space", &space])
         .await;

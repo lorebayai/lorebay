@@ -185,7 +185,11 @@ pub fn assert_person_request_fields(output: &Output, request: &Value, target: &s
         .split_inclusive('\n')
         .scan(false, |diff, line| {
             *diff = line.starts_with("Change: ") || (*diff && line.starts_with("  "));
-            Some(if *diff { "" } else { line })
+            Some(if *diff || line.starts_with("Approval version: ") {
+                ""
+            } else {
+                line
+            })
         })
         .collect::<String>();
     assert_eq!(actual, expected);

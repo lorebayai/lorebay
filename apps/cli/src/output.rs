@@ -8,15 +8,34 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 use typed_builder::TypedBuilder;
+use uuid::Uuid;
 
 use crate::constants::{CLI_CANCELLED, DETAIL, NOTICE};
 
 use crate::args::OutputMode;
+use crate::credentials::{ReviewedProposal, Session};
 use crate::device::Ending;
 use crate::error::{Failure, Result};
 
 pub(crate) trait Render: Debug {
     fn human(&self) -> String;
+}
+
+#[derive(Clone, Debug)]
+pub(crate) enum AfterOutput {
+    EndSignIns(Ending),
+    RememberProposal(Box<Session>, Uuid, ReviewedProposal),
+}
+
+impl AfterOutput {
+    pub async fn run(self) -> Result<()> {
+        match self {
+            Self::EndSignIns(ending) => ending.run().await,
+            Self::RememberProposal(session, request, proposal) => {
+                session.remember_proposal(request, proposal).await
+            }
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -44,7 +63,7 @@ pub(crate) struct Outcome {
     #[builder(default = None)]
     pub delivery: Option<(&'static str, Value)>,
     #[builder(default = None)]
-    pub ending: Option<Ending>,
+    pub ending: Option<AfterOutput>,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -89,8 +108,12 @@ impl Outcome {
     }
 
     pub fn streamed() -> Self {
+        Self::streamed_with_code(0)
+    }
+
+    pub fn streamed_with_code(code: u8) -> Self {
         let mut outcome = Self::plain(String::new());
-        outcome.shape = JsonShape::Streamed;
+        outcome.shape = JsonShape::Streamed(code);
         outcome
     }
 
@@ -216,8 +239,8 @@ impl Render for Table {
 }
 
 pub(crate) fn success(mode: OutputMode, outcome: Outcome) -> Result<u8> {
-    if matches!(outcome.shape, JsonShape::Streamed) {
-        return Ok(0);
+    if let JsonShape::Streamed(code) = outcome.shape {
+        return Ok(code);
     }
     let mut stdout = io::stdout().lock();
     if matches!(outcome.shape, JsonShape::Plain) {
@@ -264,10 +287,11 @@ pub(crate) fn success(mode: OutputMode, outcome: Outcome) -> Result<u8> {
             }
         }
     }
+    stdout.flush()?;
     Ok(0)
 }
 
-pub(crate) fn failure(mode: OutputMode, error: &Failure) {
+pub(crate) fn failure(mode: OutputMode, error: &Failure) -> Result<()> {
     let text = match mode {
         OutputMode::Human => match error {
             Failure::Usage(_) => multiline(&error.human()).trim_end_matches('\n').to_owned(),
@@ -275,7 +299,10 @@ pub(crate) fn failure(mode: OutputMode, error: &Failure) {
         },
         OutputMode::Json => error.body().to_string(),
     };
-    let _ = writeln!(io::stderr().lock(), "{text}");
+    let mut stderr = io::stderr().lock();
+    writeln!(stderr, "{text}")?;
+    stderr.flush()?;
+    Ok(())
 }
 
 pub(crate) fn help(text: &str) -> Result<()> {
@@ -367,7 +394,7 @@ enum JsonShape {
     List,
     Plain,
     Record,
-    Streamed,
+    Streamed(u8),
 }
 
 #[derive(Clone, Debug)]

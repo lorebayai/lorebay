@@ -18,12 +18,15 @@ use crate::args::{
 use crate::constants::{
     AGENT_NOT_WAITING, CLI_CANCELLED, CLI_USAGE, CODE, DESTINATION, NAMESPACES, OUTCOME_WAITING,
     REQUEST_ALREADY_DECIDED, REQUEST_ALREADY_STALE, REQUEST_ALREADY_WITHDRAWN, REQUEST_GROUP,
+    USAGE_EXIT,
 };
-use crate::credentials::{Session, StateAccess, Store, WriteTarget, WriteTargetKind};
+use crate::credentials::{
+    ReviewedProposal, Session, StateAccess, Store, WriteTarget, WriteTargetKind,
+};
 use crate::error::{Failure, Result};
 use crate::http::{Http, invalid_response, on_bases};
 use crate::login::launch_browser;
-use crate::output::{self, Field, Fields, Outcome, Render};
+use crate::output::{self, AfterOutput, Field, Fields, Outcome, Render};
 use crate::writes::WriteKey;
 
 use super::goals;
@@ -73,7 +76,16 @@ pub(super) async fn run(
             person_request,
             no_wait,
             version,
-        } => approve(store, (space, person_request), version, no_wait, mode).await,
+        } => {
+            approve(
+                store,
+                (space, person_request),
+                version.as_deref(),
+                no_wait,
+                mode,
+            )
+            .await
+        }
         PersonRequestCommand::Decline {
             space,
             person_request,
@@ -350,13 +362,9 @@ async fn asked_goal(
 }
 
 pub(super) async fn show(space: &Space, person_request: &str) -> Result<Outcome> {
-    request(
-        &space.session,
-        (Method::GET, space.path(&[PERSON_REQUESTS, person_request])?),
-        None,
-        None,
-    )
-    .await
+    let place = RequestPlace::Space(space.clone());
+    let current = place.read(person_request).await?;
+    Ok(reviewed_outcome(place.session(), current))
 }
 
 pub(super) async fn request(
@@ -474,33 +482,45 @@ pub(super) async fn show_request(
     let store = &named.store;
     let (place, key) = RequestPlace::named(store, named.space.as_deref(), &named.item).await?;
     let current = place.read(&key).await?;
-    if let Some(mark) = proposal_read_mark(&current) {
-        remember_proposal(place.session(), mark).await?;
-    }
-    Ok(request_outcome(current))
+    Ok(reviewed_outcome(place.session(), current))
 }
 
-fn proposal_read_mark(request: &Value) -> Option<(Uuid, i64)> {
+fn single_proposal(request: &Value) -> Option<&Value> {
     let [proposal] = request["proposals"].as_array()?.as_slice() else {
         return None;
     };
+    Some(proposal)
+}
+
+fn proposal_review(request: &Value) -> Option<(Uuid, ReviewedProposal)> {
+    let proposal = single_proposal(request)?;
     Some((
         Uuid::parse_str(request["id"].as_str()?).ok()?,
-        proposal["revision"].as_i64()?,
+        ReviewedProposal::builder()
+            .id(Uuid::parse_str(proposal["id"].as_str()?).ok()?)
+            .revision(proposal["revision"].as_i64()?)
+            .hash(proposal["hash"].as_str()?)
+            .build(),
     ))
 }
 
-async fn remember_proposal(session: &Session, (request, revision): (Uuid, i64)) -> Result<()> {
-    let _lock = session.store.lock().await?;
-    session
-        .store
-        .with_state(session.sign_in.id, StateAccess::Update, |state| {
-            let Some(state) = state else {
-                return Ok((false, ()));
-            };
-            let changed = state.read_proposals.insert(request, revision) != Some(revision);
-            Ok((changed, ()))
-        })
+fn reviewed_outcome(session: &Session, current: Value) -> Outcome {
+    let review = proposal_review(&current);
+    let approvable =
+        single_proposal(&current).is_some_and(|proposal| can_approve(&current, proposal));
+    let mut outcome = request_outcome(current);
+    if let Some((request, proposal)) = review {
+        if approvable {
+            outcome =
+                outcome.with_human_footer(format!("Approval version: {}", proposal.mark(request)));
+        }
+        outcome.ending = Some(AfterOutput::RememberProposal(
+            Box::new(session.clone()),
+            request,
+            proposal,
+        ));
+    }
+    outcome
 }
 
 async fn withdraw(store: &Store, space: Option<&str>, person_request: &str) -> Result<Outcome> {
@@ -882,14 +902,26 @@ fn decision_line(record: &Value, unapprovable: bool) -> String {
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|decision| {
-            decision["operation"] != "approve_knowledge"
-                || (record["outdated"] != true
-                    && !(unapprovable && decision["requires_step_up"] == true))
-        })
+        .filter(|decision| visible_decision(record, decision, unapprovable))
         .map(decision_label)
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+fn visible_decision(record: &Value, decision: &Value, unapprovable: bool) -> bool {
+    decision["operation"] != "approve_knowledge"
+        || (record["outdated"] != true && !(unapprovable && decision["requires_step_up"] == true))
+}
+
+fn can_approve(request: &Value, proposal: &Value) -> bool {
+    proposal["decisions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|decision| {
+            decision["operation"] == "approve_knowledge"
+                && visible_decision(proposal, decision, request["say"].is_string())
+        })
 }
 
 fn one_line(text: String) -> String {
@@ -1187,7 +1219,7 @@ fn withdrawn_while_waiting() -> Failure {
 async fn approve(
     store: &Store,
     (supplied, key): (Option<String>, String),
-    version: Option<i64>,
+    version: Option<&str>,
     no_wait: bool,
     mode: OutputMode,
 ) -> Result<Outcome> {
@@ -1198,7 +1230,9 @@ async fn approve(
         Some(current) => current,
         None => place.read(&key).await?,
     };
-    verify_proposal_read(place.session(), &current, version, mode).await?;
+    if let Some(preview) = verify_proposal_read(place.session(), &current, version, mode).await? {
+        return Ok(preview);
+    }
     if current["target"]["kind"] == "goal" && current["kind"] == "proposal" {
         let goal = current["target"]["id"]
             .as_str()
@@ -1229,40 +1263,85 @@ async fn approve(
 async fn verify_proposal_read(
     session: &Session,
     current: &Value,
-    version: Option<i64>,
+    version: Option<&str>,
     mode: OutputMode,
-) -> Result<()> {
-    let Some((request, revision)) = proposal_read_mark(current) else {
+) -> Result<Option<Outcome>> {
+    let Some(child) = single_proposal(current) else {
         return if version.is_none() {
-            Ok(())
+            Ok(None)
         } else {
             Err(Failure::Usage(
                 "--version applies to a single Knowledge proposal.".into(),
             ))
         };
     };
+    let (request, proposal) = proposal_review(current).ok_or_else(invalid_response)?;
     let seen = session
         .store
         .with_state(session.sign_in.id, StateAccess::ReadOnly, |state| {
             Ok((
                 false,
-                state.and_then(|state| state.read_proposals.get(&request).copied()),
+                state.and_then(|state| state.reviewed_proposals.get(&request).cloned()),
             ))
         })?;
-    if version.or(seen) == Some(revision) {
-        return Ok(());
+    let mark = proposal.mark(request);
+    if version.map_or(seen.as_ref() == Some(&proposal), |version| version == mark) {
+        return Ok(None);
     }
-    let detail = if version.or(seen).is_some() {
+    if !can_approve(current, child) {
+        return unavailable_proposal_approval(current, child).map(Some);
+    }
+    let detail = if version.is_some() || seen.is_some() {
         "This proposal changed since you read it. Review the current proposal, then run approve again."
     } else {
         "Review this proposal, then run approve again."
     };
-    let preview = request_outcome(current.clone());
     if matches!(mode, OutputMode::Human) {
-        output::success(mode, preview)?;
+        output::success(mode, reviewed_outcome(session, current.clone()))?;
     }
-    remember_proposal(session, (request, revision)).await?;
-    Err(Failure::local(CLI_USAGE, detail).local_with_preview(current.clone()))
+    let mut preview = current.clone();
+    preview["approval_version"] = json!(mark);
+    output::failure(
+        mode,
+        &Failure::local(CLI_USAGE, detail).local_with_preview(preview),
+    )?;
+    session.remember_proposal(request, proposal).await?;
+    Ok(Some(Outcome::streamed_with_code(USAGE_EXIT)))
+}
+
+fn unavailable_proposal_approval(current: &Value, child: &Value) -> Result<Outcome> {
+    if child["outdated"] == true {
+        return Err(outdated_guidance(Failure::local(
+            "knowledge.proposal_out_of_date",
+            "The entry changed since this proposal was written.",
+        )));
+    }
+    let (code, detail) = match child["status"].as_str() {
+        Some("withdrawn") => (REQUEST_ALREADY_WITHDRAWN, "This request was withdrawn."),
+        Some("stale") => (
+            "knowledge.proposal_stale",
+            "This proposal is already stale.",
+        ),
+        Some("pending") => {
+            if let Some(detail) = current["say"].as_str() {
+                return Ok(Outcome::sentence(
+                    json!({
+                        "outcome": OUTCOME_WAITING,
+                        "request_id": current["id"],
+                        "waiting_on": current["waits_on"]["name"],
+                        "detail": detail,
+                    }),
+                    detail,
+                ));
+            }
+            (
+                "access.role_not_allowed",
+                "You can't approve this Knowledge proposal.",
+            )
+        }
+        _ => (REQUEST_ALREADY_DECIDED, "This proposal is already decided."),
+    };
+    Err(Failure::local(code, detail))
 }
 
 fn is_agent_join(current: &Value) -> bool {
@@ -1433,9 +1512,10 @@ async fn send_decision(
     let http = Http::new()?;
     let digest = prefetched
         .as_ref()
-        .filter(|current| action == "approve" && proposal_read_mark(current).is_some())
-        .and_then(|request| request["proposals"][0]["hash"].as_str());
-    let write = WriteKey::begin(store, &place.session().sign_in, digest).await?;
+        .filter(|_| action == "approve")
+        .and_then(proposal_review)
+        .map(|(request, proposal)| proposal.fingerprint(request));
+    let write = WriteKey::begin(store, &place.session().sign_in, digest.as_deref()).await?;
     let result = async {
         let target = match write.target(store).await? {
             Some(target) => target,

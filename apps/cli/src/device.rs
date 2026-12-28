@@ -25,7 +25,7 @@ use crate::http::{
 };
 use crate::links::authority;
 use crate::login::open_browser;
-use crate::output::{self, Outcome};
+use crate::output::{self, AfterOutput, Outcome};
 
 pub(crate) async fn login(
     store: &Store,
@@ -270,7 +270,7 @@ async fn save_named(
     match name_and_save(store, http, sign_in).await {
         Ok((mut outcome, replaced)) => {
             let ending = Ending::builder().replaced(replaced).limit(end_limit);
-            outcome.ending = Some(ending.build());
+            outcome.ending = Some(AfterOutput::EndSignIns(ending.build()));
             Ok(outcome)
         }
         Err(error) => {

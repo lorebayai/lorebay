@@ -1124,9 +1124,9 @@ pub(crate) enum PersonRequestCommand {
     Approve {
         #[arg(
             long,
-            help = "Revision printed by request show for a Knowledge proposal"
+            help = "Approval version printed by request show for a Knowledge proposal"
         )]
-        version: Option<i64>,
+        version: Option<String>,
         #[arg(long, help = "Space containing the request")]
         space: Option<String>,
         #[arg(
