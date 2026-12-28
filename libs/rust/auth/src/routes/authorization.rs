@@ -310,6 +310,7 @@ async fn decide_link_request(
             .posts(request.posts)
             .decision(decision)
             .keyed(keyed)
+            .check_space(true)
             .build(),
     )
     .await

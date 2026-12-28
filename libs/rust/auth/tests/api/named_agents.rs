@@ -9137,52 +9137,60 @@ async fn hand_off_hides_archived_private_space_after_removal() -> Result<()> {
         join(&auth, token(&first)?, space, "Beta", StatusCode::OK).await?;
         let waiting = join(&auth, token(&second)?, space, "Beta", StatusCode::ACCEPTED).await?;
         let (_, request, details) = read_hand_off(&auth, token(&bob_browser)?, &waiting).await?;
-        remove_rename_and_archive_space(&auth, &owner, &created.id, "bob", "Renamed Secret")
+        lorebay_core::remove_space_member(
+            &auth.library,
+            &owner,
+            &created.id,
+            "bob",
+            RemovalConfirmation::Confirmed,
+        )
+        .await?;
+        let rename =
+            lorebay_core::SpaceChanges::new(Some("Renamed Secret".into()), None, None, None, None)?;
+        auth.library
+            .run_write(async |write| {
+                lorebay_core::change_space(write, &owner, &created.id, rename).await
+            })
             .await?;
-        let refused = auth_json(
-            &auth,
-            (Method::GET, &format!("/me/sign-in-requests/{request}")),
-            Value::Null,
-            Some(token(&bob_browser)?),
-            StatusCode::NOT_FOUND,
-        )
-        .await?;
-        assert!(!refused.to_string().contains("Renamed Secret"));
-        let body = json!({"request":request,"decision":"connect","agent":details["agent"]["id"],"name":details["name"],"posts":false});
-        let post_refused = auth_json(
-            &auth,
-            (Method::POST, "/namespaces/org-a/sign-ins"),
-            body,
-            Some(token(&bob_browser)?),
-            StatusCode::NOT_FOUND,
-        )
-        .await?;
-        assert!(!post_refused.to_string().contains("Renamed Secret"));
+        assert_hand_off_hidden(&auth, token(&bob_browser)?, &request, &details).await?;
+        lorebay_core::archive_space(&auth.library, &owner, &created.id, true).await?;
+        assert_hand_off_hidden(&auth, token(&bob_browser)?, &request, &details).await?;
+        let caller = verified(&auth, token(&bob_browser)?).await?;
+        let err = lorebay_auth::decide_hand_off(&auth, &caller, &request, true)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, NamedAgentError::Caller(_)));
+        assert!(err.to_string().contains("join code isn't valid"));
         Ok(())
     })
     .await
 }
 
-async fn remove_rename_and_archive_space(
+async fn assert_hand_off_hidden(
     auth: &lorebay_auth::AuthState,
-    owner: &Caller,
-    space_id: &str,
-    member: &str,
-    new_name: &str,
+    browser: &str,
+    request: &str,
+    details: &Value,
 ) -> Result<()> {
-    lorebay_core::remove_space_member(
-        &auth.library,
-        owner,
-        space_id,
-        member,
-        RemovalConfirmation::Confirmed,
+    let refused = auth_json(
+        auth,
+        (Method::GET, &format!("/me/sign-in-requests/{request}")),
+        Value::Null,
+        Some(browser),
+        StatusCode::NOT_FOUND,
     )
     .await?;
-    let rename = lorebay_core::SpaceChanges::new(Some(new_name.into()), None, None, None, None)?;
-    auth.library
-        .run_write(async |write| lorebay_core::change_space(write, owner, space_id, rename).await)
-        .await?;
-    lorebay_core::archive_space(&auth.library, owner, space_id, true).await?;
+    assert!(!refused.to_string().contains("Renamed Secret"));
+    let body = json!({"request":request,"decision":"connect","agent":details["agent"]["id"],"name":details["name"],"posts":false});
+    let post_refused = auth_json(
+        auth,
+        (Method::POST, "/namespaces/org-a/sign-ins"),
+        body,
+        Some(browser),
+        StatusCode::NOT_FOUND,
+    )
+    .await?;
+    assert!(!post_refused.to_string().contains("Renamed Secret"));
     Ok(())
 }
 

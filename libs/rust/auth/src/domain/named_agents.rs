@@ -2212,6 +2212,8 @@ pub(crate) struct HandOffDecisionInput<'a> {
     pub decision: AuthorizationDecision,
     #[builder(default = None)]
     pub keyed: Option<&'a KeyedWrite>,
+    #[builder(default = false)]
+    pub check_space: bool,
 }
 
 impl Debug for HandOffDecisionInput<'_> {
@@ -2276,7 +2278,7 @@ pub async fn decide_hand_off(
         AuthorizationDecision::Decline
     };
     let tenant_id = caller.library_caller().tenant_id;
-    let result = decide_hand_off_keyed(
+    let (_, join) = decide_hand_off_keyed(
         state,
         caller,
         HandOffDecisionInput::builder()
@@ -2295,19 +2297,8 @@ pub async fn decide_hand_off(
             NamedAgentError::Internal(anyhow::anyhow!("unexpected posts constraint"))
         }
         HandOffDecisionError::Named(error) => error,
-    });
-    match result {
-        Err(NamedAgentError::Membership(lorebay_core::AgentMembershipError::InvalidCode)) => {
-            let kind = caller.library_caller().tenant_kind;
-            Err(name_org_in_refusal(
-                state,
-                (tenant_id.as_str(), kind),
-                NamedAgentError::Membership(lorebay_core::AgentMembershipError::InvalidCode),
-            )
-            .await?)
-        }
-        other => other.map(|(_, join)| join),
-    }
+    })?;
+    Ok(join)
 }
 
 pub(crate) async fn decide_hand_off_keyed(
@@ -2447,7 +2438,7 @@ async fn execute_hand_off(
         write,
         &mut agent_caller,
         (&discovered, join_input.as_ref()),
-        input.decision,
+        input,
     )
     .await?;
     let run = finish_hand_off_claim(claim, input.decision, &allowance).await?;
@@ -2517,9 +2508,9 @@ async fn hand_off_allowance(
     write: &mut Write<'_>,
     agent_caller: &mut AgentCaller,
     (discovered, join_input): (&hand_off::Model, Option<&NamedJoinInput>),
-    decision: AuthorizationDecision,
+    input: &HandOffDecisionInput<'_>,
 ) -> Result<Allowance, HandOffDecisionError> {
-    if decision == AuthorizationDecision::Decline {
+    if input.decision == AuthorizationDecision::Decline {
         write
             .begin_agent_join_cancel(&VerifiedCaller::Agent(agent_caller.clone()).library_caller())
             .map_err(NamedAgentError::from)?;
@@ -2532,7 +2523,9 @@ async fn hand_off_allowance(
     lock_join_link(write, agent_caller).await?;
     let library_caller = VerifiedCaller::Agent(agent_caller.clone()).library_caller();
     let space_id = discovered.space_id.ok_or(NamedAgentError::NotFound)?;
-    check_hand_off_allowance_space(write, &library_caller, space_id, discovered).await?;
+    if input.check_space {
+        check_hand_off_allowance_space(write, &library_caller, space_id, discovered).await?;
+    }
     let space = space_id.to_string();
     confirm_join_space(
         state,
