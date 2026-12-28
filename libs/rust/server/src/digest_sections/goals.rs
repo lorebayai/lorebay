@@ -99,10 +99,15 @@ impl ServerDigestSections {
     fn goal_lines(&self, ask: &DigestAsk, goal: &GoalDigestRow) -> Vec<Message> {
         let mut lines = Vec::new();
         lines.push(update_line(goal, ask, self.quote_limit));
-        if goal
+        let recent = goal
             .update
             .as_ref()
-            .is_some_and(|update| goal.health.as_deref() != Some(&update.health))
+            .is_some_and(|update| update.at >= ask.window.start);
+        if !recent
+            || goal
+                .update
+                .as_ref()
+                .is_some_and(|update| goal.health.as_deref() != Some(&update.health))
         {
             lines.push(message!(
                 messages,
@@ -110,10 +115,6 @@ impl ServerDigestSections {
                 health = Value::Message(health(goal.health.as_deref()))
             ));
         }
-        let recent = goal
-            .update
-            .as_ref()
-            .is_some_and(|update| update.at >= ask.window.start);
         let counts = activity_counts(goal, recent);
         if !counts.is_empty() {
             lines.push(message!(
