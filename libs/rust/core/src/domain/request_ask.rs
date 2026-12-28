@@ -278,7 +278,7 @@ pub async fn ask_question(
             CallTarget::Space(space),
         )
         .await??;
-    let (mut row, task) = opening(
+    let (row, task) = opening(
         write,
         caller,
         space,
@@ -286,11 +286,77 @@ pub async fn ask_question(
         "question",
     )
     .await?;
+    write_question(
+        write,
+        caller,
+        (row, task),
+        input,
+        WriteOperation::AskQuestion,
+    )
+    .await
+}
+
+/// Opens a non-blocking question for the current sponsor of a quiet task.
+pub async fn ask_task_sponsor(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    space: &str,
+    task: &Secret<String>,
+    words: String,
+) -> Result<AskedRequest, PersonRequestError> {
+    caller.person()?;
+    let operation = WriteOperation::AskSponsor;
+    write
+        .begin_operation(caller, operation, CallTarget::Space(space))
+        .await??;
+    let authorized = lock_request_space(write, caller, space, WRITE_ROLES).await?;
+    let (_, task) = lock_ask_task_and_goal(write, caller, &authorized.space, task).await?;
+    let task = task.ok_or(TaskAccessError::NotFound)?;
+    open_space(
+        write,
+        authorized.space.id,
+        SpaceEntry::Target(authorized.role),
+    )
+    .await?;
+    if task.state != "working" || !task.quiet {
+        return Err(
+            TaskAccessError::StateRefused(message!(messages, "task-sponsor-not-quiet")).into(),
+        );
+    }
+    if task.agent_id.is_none() {
+        return Err(
+            TaskAccessError::StateRefused(message!(messages, "task-sponsor-unavailable")).into(),
+        );
+    }
+    let sponsor = task.person_id.to_string();
+    if sponsor == caller.person_id() {
+        return Err(TaskAccessError::PermissionRequired.into());
+    }
+    let space_id = authorized.space.id;
+    let to = resolve_recipient(
+        write.transaction(),
+        caller,
+        &space_id.to_string(),
+        Some(&sponsor),
+    )
+    .await?;
+    let input = AskQuestion::builder().question(words).build();
+    let row = opening_row(write, caller, space_id, ("question", Some(&task)), to).await?;
+    write_question(write, caller, (row, Some(task)), input, operation).await
+}
+
+async fn write_question(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    (mut row, task): (space_person_request::Model, Option<space_task::Model>),
+    input: AskQuestion,
+    operation: WriteOperation,
+) -> Result<AskedRequest, PersonRequestError> {
     let cleaner = prepare_question(&mut row, input)?;
     row.blocking &= task
         .as_ref()
         .is_some_and(|task| is_task_holding_caller(caller, task));
-    persist_ask(write, caller, row, WriteOperation::AskQuestion, cleaner).await
+    persist_ask(write, caller, row, operation, cleaner).await
 }
 
 /// Offers a task to another active contributor or above, putting down the caller's claim first.
@@ -1399,19 +1465,35 @@ async fn opening(
     kind: &str,
 ) -> Result<(space_person_request::Model, Option<space_task::Model>), PersonRequestError> {
     let (authorized, recipient, _, mut task) = open_ask(write, caller, space, (to, task)).await?;
-    let space_id = authorized.space.id.to_string();
     if let Some(task) = task.as_mut() {
         super::task_leases::renew(write, caller, task).await?;
     }
-    let (number, link_token) = next_identifiers(write.transaction(), &space_id).await?;
-    let row = new_request(
+    let row = opening_row(
+        write,
         caller,
-        (Some(authorized.space.id), Some(number), link_token),
+        authorized.space.id,
         (kind, task.as_ref()),
         recipient,
-        stored_time(write.now_millis()?)?.with_timezone(&chrono::Utc),
-    )?;
+    )
+    .await?;
     Ok((row, task))
+}
+
+async fn opening_row(
+    write: &Write<'_>,
+    caller: &Caller,
+    space: Uuid,
+    target: (&str, Option<&space_task::Model>),
+    recipient: Uuid,
+) -> Result<space_person_request::Model, PersonRequestError> {
+    let (number, link_token) = next_identifiers(write.transaction(), &space.to_string()).await?;
+    new_request(
+        caller,
+        (Some(space), Some(number), link_token),
+        target,
+        recipient,
+        stored_time(write.now_millis()?)?.with_timezone(&chrono::Utc),
+    )
 }
 
 const MAX_LISTED_PEOPLE: usize = 10;

@@ -1731,6 +1731,15 @@ pub(crate) enum TaskCommand {
         )]
         after: i64,
     },
+    /// Ask a quiet task's agent sponsor a question.
+    AskSponsor {
+        #[arg(long, help = "Space containing the task")]
+        space: Option<String>,
+        #[arg(help = "Task key, ID, text reference, address or short link")]
+        task: String,
+        #[arg(long, help = "Question for the sponsor")]
+        words: String,
+    },
     /// Cancel a task with a one-line reason.
     Cancel {
         #[arg(long, help = "Space containing the task")]

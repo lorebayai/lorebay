@@ -2239,6 +2239,7 @@ fn repeat_roles(
         | AddRequestReminders
         | AnswerRequest
         | AskQuestion
+        | WriteOperation::AskSponsor
         | BindAgentSession
         | CancelTask
         | ChangeAccountStop
