@@ -456,6 +456,8 @@ follow practice 13.
   `change_task`. `done` means you report the work done, not that it is accepted.
   For work for a goal or for someone other than your person, name a reviewer
   outside your party, or ask for review without naming one.
+  A result after a return automatically goes to the person who requested changes
+  if they can still review. Otherwise it follows the usual review routing.
   To ask for review, pass `review` or `reviewer` on `finish_task`, or call
   `review_task` after ending `done` (leaving `reviewer` out rotates among
   outside space leads); only the task's agent or sponsor may ask,

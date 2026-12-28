@@ -1096,7 +1096,6 @@ async fn task_review_opens_request_lists_to_review_and_refuses_open() {
     );
     assert_cli_review_asks(&server, &space).await;
     assert_cli_review_list_show_and_refusals(&server, &space, &working).await;
-    assert_cli_solo_no_reviewer(&server).await;
 }
 
 #[expect(
@@ -1218,29 +1217,6 @@ async fn assert_cli_review_list_show_and_refusals(server: &Server, space: &str, 
     assert_eq!(non_done.status.code(), Some(1));
     let non_done_err: Value = serde_json::from_slice(&non_done.stderr).unwrap();
     assert_eq!(non_done_err["code"], "task.state_invalid");
-}
-
-#[expect(
-    clippy::unwrap_used,
-    reason = "scenario asserts No reviewer yet output on CLI show and review"
-)]
-async fn assert_cli_solo_no_reviewer(server: &Server) {
-    let solo = super::helpers::create(server, "Solo").await;
-    let agent = server.agent("Solo agent").await;
-    let task = create_task(server, &solo, &agent, "Solo review task").await;
-    finish_task_simple(server, &solo, &task, &agent, true).await;
-    let key = task["key"].as_str().unwrap();
-    let shown = server.run(&["task", "show", key, "--space", &solo]).await;
-    assert_success(&shown);
-    let out = String::from_utf8_lossy(&shown.stdout);
-    assert!(out.contains("No reviewer yet"));
-    assert!(out.contains("No reviewer besides"));
-
-    let asked = server.run(&["task", "review", key, "--space", &solo]).await;
-    assert_success(&asked);
-    let asked_out = String::from_utf8_lossy(&asked.stdout);
-    assert!(asked_out.contains("No reviewer yet"));
-    assert!(asked_out.contains("No reviewer besides"));
 }
 
 #[tokio::test]

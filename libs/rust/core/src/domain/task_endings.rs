@@ -20,8 +20,8 @@ use super::task_passages::check_passages;
 use super::task_result_sections::prepare_result_sections;
 use super::task_results::{promote_draft_to_done, upsert_draft_result};
 use super::task_review::{
-    ReviewAskOutcome, ReviewerRef, ask_task_review, direct_delivery_say, prelock_review_space,
-    validate_reviewer_ref,
+    ReviewAskOutcome, ReviewerRef, ask_task_review, direct_delivery_say, no_reviewer_say,
+    prelock_review_space, returned_by, validate_reviewer_ref,
 };
 use super::task_state::change_state;
 use super::tasks::{settle_task_requests, task_write_response};
@@ -169,7 +169,8 @@ pub async fn finish_task_transition(
     write
         .begin_operation(caller, WriteOperation::FinishTask, target.into())
         .await??;
-    if input.review == Some(true) || input.reviewer.is_some() {
+    // Done can ask for review after a return, so take the member locks before the task.
+    if matches!(input.ending, TaskEnding::Done) {
         prelock_review_space(write, caller, target).await?;
     }
     let (mut task, goal) = super::task_access::check_task_spend(
@@ -278,7 +279,6 @@ async fn finish_active_task(
         )
         .await?;
     }
-    let review_asked = input.review == Some(true) || input.reviewer.is_some();
     let version = apply_ending(
         write,
         caller,
@@ -287,6 +287,12 @@ async fn finish_active_task(
         (&key, now, &mut sanitizer),
     )
     .await?;
+    let returner = if version.is_some() {
+        returned_by(write.transaction(), &task).await?
+    } else {
+        None
+    };
+    let review_asked = returner.is_some() || input.review == Some(true) || input.reviewer.is_some();
     let task = TaskRepository::builder()
         .connection(write.transaction())
         .build()
@@ -299,7 +305,7 @@ async fn finish_active_task(
             caller,
             task,
             (before_state, now, sanitizer),
-            (version, review_asked, input.reviewer),
+            (version, review_asked, input.reviewer, returner),
         )
     })
     .await
@@ -310,13 +316,18 @@ async fn finish_review_and_events(
     caller: &Caller,
     task: task::Model,
     (before_state, now, sanitizer): (String, i64, TextSanitizer),
-    (version, review_asked, reviewer): (Option<Uuid>, bool, Option<ReviewerRef>),
+    (version, review_asked, reviewer, returner): (
+        Option<Uuid>,
+        bool,
+        Option<ReviewerRef>,
+        Option<Uuid>,
+    ),
 ) -> Result<TaskWrite, TaskError> {
-    let (delivery, (mut say, address), reviewer_note) = if version.is_some() && review_asked {
+    let (delivery, (say, address), reviewer_note) = if version.is_some() && review_asked {
         let (outcome, reviewer_note) = ask_task_review(
             write,
             caller,
-            (&task, reviewer.as_ref()),
+            (&task, reviewer.as_ref(), returner),
             WriteOperation::FinishTask,
             now,
         )
@@ -351,18 +362,18 @@ async fn finish_review_and_events(
         write.queue_arrival(task.tenant_id, arrival);
     }
     let mut written = task_write_response(write, caller, task, sanitizer.into_removals()).await?;
-    if say.is_none()
-        && version.is_some()
-        && !review_asked
-        && written.read.task.planner.is_none()
-        && written.read.task.planner_agent_id.is_none()
-    {
-        say = Some(direct_delivery_say(
-            &written.read.task.key,
-            &written.read.task.person,
-        ));
-    }
-    written.say = say;
+    let task = &written.read.task;
+    written.say = match delivery {
+        TaskFinishDelivery::NoReviewerYet => {
+            no_reviewer_say(write, caller, &task.key, &task.person).await?
+        }
+        TaskFinishDelivery::WithoutReview
+            if version.is_some() && task.planner.is_none() && task.planner_agent_id.is_none() =>
+        {
+            Some(direct_delivery_say(&task.key, &task.person))
+        }
+        _ => say,
+    };
     written.reviewer_note = reviewer_note;
     written.address = address;
     Ok(written)

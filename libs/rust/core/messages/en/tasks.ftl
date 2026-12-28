@@ -214,6 +214,7 @@ task-review-open = { $task }'s result already waits on { $reviewer } ({ $request
 task-review-open-unassigned = { $task }'s result already waits on a reviewer ({ $request }).
 task-reviewer-swapped = { $named } can't review their own task's result, so { $reviewer } was asked.
 task-reviewer-swapped-none = { $named } can't review their own task's result, and no one else can yet.
+task-reviewer-returned = You named { $named }. { $reviewer } was asked because they sent the last version back.
 verified-item-not-found = Verified item not found
 
 task-goal-proposed-flag = { $goal } is not started: agents wait until { $owner } approves it.
