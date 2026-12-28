@@ -41,7 +41,8 @@ use crate::me::profile::username_input_problem;
 use crate::problem::{
     ACCESS_ROLE_NOT_ALLOWED, AuthProblem, PERSON_USERNAME_REQUIRED, PERSON_USERS_FILE,
     TENANT_PERSONAL_NAMESPACE, TENANT_SLUG_TAKEN, ambiguous_name_message, field_problem,
-    name_length_message, not_found_problem, person_problem, setup_links_only_message,
+    invalid_field, name_length_message, not_found_problem, person_problem,
+    setup_links_only_message,
 };
 use crate::repository::account::AccountRepository;
 use crate::repository::account_change::AccountChangeRepository;
@@ -199,7 +200,7 @@ impl PersonAddError {
     }
 }
 
-fn code_problem(code: ErrorCode, detail: Message) -> Problem {
+pub(crate) fn code_problem(code: ErrorCode, detail: Message) -> Problem {
     Problem::builder().code(code).detail(detail).build()
 }
 
@@ -215,7 +216,7 @@ fn ambiguous_name_problem(name: &str, choices: Vec<AmbiguousPersonChoice>) -> Pr
                 "{} · {} · @{}",
                 choice.name, choice.id, choice.username
             ));
-            invalid_add_field("id", "ambiguous", detail)
+            invalid_field("id", "ambiguous", detail)
         })
         .collect();
     let mut problem = validation_failed(errors);
@@ -472,10 +473,10 @@ pub(crate) fn check_add_fields(
     let mut errors = Vec::new();
     let name = name.trim();
     if validate_name(name).is_err() {
-        errors.push(invalid_add_field("name", "invalid", name_length_message()));
+        errors.push(invalid_field("name", "invalid", name_length_message()));
     }
     if id.is_some() && username.is_some() {
-        errors.push(invalid_add_field(
+        errors.push(invalid_field(
             "id",
             "invalid",
             message!(messages, "auth-validation-failed-id-or-username"),
@@ -493,14 +494,6 @@ pub(crate) fn check_add_fields(
         return Err(errors);
     }
     Ok((name.to_owned(), username))
-}
-
-fn invalid_add_field(field: &str, code: &str, detail: Message) -> InvalidField {
-    InvalidField::builder()
-        .field(field)
-        .code(code)
-        .detail(detail)
-        .build()
 }
 
 async fn preview_add_entitlements(

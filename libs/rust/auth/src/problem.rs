@@ -545,6 +545,18 @@ impl IntoResponse for AuthProblem {
     }
 }
 
+pub(crate) fn invalid_field(
+    field: impl Into<String>,
+    code: impl Into<String>,
+    detail: impl Into<Message>,
+) -> InvalidField {
+    InvalidField::builder()
+        .field(field)
+        .code(code)
+        .detail(detail)
+        .build()
+}
+
 pub(crate) fn field_problem(
     field: impl Into<String>,
     code: impl Into<String>,

@@ -52,13 +52,13 @@ sponsor membership; `space_id` is optional with one space. `list_spaces` takes
 goal, multiple active or waiting spaces need `space_id`. Personal context
 and `list_goals` have separate space rules. With `operation`, `ask_approval`
 needs `space_id` for a space change, including `remove_agent`;
-`disconnect_agent`, `disconnect_sign_in` and `add_person` (`name`, with `id` or
-`username` when needed) take none. Targets are stored by ID, and the person's
-browser approval makes the change. A Question with `task_id` and `wait: true`,
-or an Approval with `task_id`, holds its holder's task Waiting. Reads list `waiting_requests`; resolving its last blocking
-request resumes it. `change_task` cannot set or clear Waiting; `goal_id`
-files, moves or unfiles its goal. `finish_task` and `cancel_task` end a task.
-Knowledge proposals take no `wait` and leave task state alone.
+`disconnect_agent`, `disconnect_sign_in` and `add_person` take none. Targets
+are stored by ID, and the person's browser approval makes the change. A
+Question with `task_id` and `wait: true`, or an Approval with `task_id`, holds
+its holder's task Waiting. Reads list `waiting_requests`; resolving its last
+blocking request resumes it. `change_task` cannot set or clear Waiting;
+`goal_id` files, moves or unfiles its goal. `finish_task` and `cancel_task` end
+a task. Knowledge proposals take no `wait` and leave task state alone.
 
 `list_members` groups people by name with their agents and pending state. It
 accepts `space_id`, `role`, `kind`, `q`, `former`, `limit` and `cursor`, and

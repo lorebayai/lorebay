@@ -26,9 +26,9 @@ use crate::domain::people_admin::{
 use crate::domain::stored::stored_id;
 use crate::problem::{
     ACCESS_ROLE_NOT_ALLOWED, AuthProblem, PERSON_USERS_FILE, TENANT_PERSONAL_NAMESPACE, api_time,
-    confirm_removal_message, field_problem, internal, name_or_role_message, not_found,
-    org_role_field_message, person_only, person_problem, personal_namespace_role_message,
-    read_json, refused, tenant_problem,
+    confirm_removal_message, field_problem, internal, invalid_field, name_or_role_message,
+    not_found, org_role_field_message, person_only, person_problem,
+    personal_namespace_role_message, read_json, refused, tenant_problem,
 };
 use crate::{AuthState, OrgPersonError, OrgRole, messages};
 
@@ -474,18 +474,6 @@ fn parse_role(value: &Value, kind: TenantKind) -> Result<OrgRole, InvalidField> 
         Some("member") => Ok(OrgRole::Member),
         _ => Err(invalid_field("role", "invalid", org_role_field_message())),
     }
-}
-
-pub(super) fn invalid_field(
-    field: impl Into<String>,
-    code: impl Into<String>,
-    detail: impl Into<Message>,
-) -> InvalidField {
-    InvalidField::builder()
-        .field(field)
-        .code(code)
-        .detail(detail)
-        .build()
 }
 
 pub(super) fn person_response(

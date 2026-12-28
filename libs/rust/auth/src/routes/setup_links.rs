@@ -21,8 +21,8 @@ use lorebay_http::{
     feature_unsupported, malformed, method_not_allowed as method_problem, payload_too_large,
     validation_failed, with_request_limits,
 };
-use lorebay_messages::{Message, Value as MessageValue, message};
-use lorebay_problem::{ErrorCode, Problem, ProblemDocument};
+use lorebay_messages::{Value as MessageValue, message};
+use lorebay_problem::{Problem, ProblemDocument};
 use lorebay_types::Secret;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -35,6 +35,7 @@ use crate::caller::{SignedInAccount, verified_account};
 use crate::domain::caller::VerifiedCaller;
 use crate::domain::person_add::{
     PersonAddError, PersonAddInput, PersonSetupLink, add_person_direct, check_add_fields,
+    code_problem,
 };
 use crate::domain::session::retry_at;
 use crate::problem::{
@@ -758,10 +759,6 @@ fn direct_add_problem_response(error: PersonAddError) -> ProblemResponse {
     }
 }
 
-fn code_problem(code: ErrorCode, detail: Message) -> ProblemResponse {
-    Problem::builder().code(code).detail(detail).build().into()
-}
-
 async fn read_acceptance(
     request: Request,
     state: &AuthState,
@@ -826,5 +823,5 @@ pub(super) fn setup_link_problem(error: SetupLinkError) -> ProblemResponse {
             return field_problem("spaces", "out_of_range", error.message()).into();
         }
     };
-    code_problem(code, error.message())
+    code_problem(code, error.message()).into()
 }

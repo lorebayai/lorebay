@@ -6,17 +6,18 @@ use futures_util::future::BoxFuture;
 use lorebay_core::{
     ApprovalValue, CallTarget, Caller, ControlOperation, ControlRequest, LibraryState, OrgRole,
     OwnSubject, PersonAddOffer, PersonAddVia, PersonRequestEntry, PersonRequestError, ResolveAsk,
-    ResolvedAsk, StoredReason, Tenant, TenantKind, TenantSlug, TextSanitizer, Verdict, Write,
-    WriteOperation, WriteSubject, lock_tenant_for_person_change, person_by_id, resolve_tenant,
+    ResolvedAsk, Tenant, TenantKind, TenantSlug, TextSanitizer, Verdict, Write, WriteOperation,
+    WriteSubject, lock_tenant_for_person_change, person_by_id, resolve_tenant,
 };
 use lorebay_http::validation_failed;
 use lorebay_types::{Clock, Parts};
 use sea_orm::DatabaseTransaction;
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use serde_json::Value;
 use uuid::Uuid;
 
 use super::account_change::read_personal_slug;
+use super::control_operations::gone;
 use super::person_add::{
     PersonAddError, ResolvedTarget, check_add_fields, check_add_server, commit_unfinished_account,
     current_slug_account, is_deleting, resolve_by_username, resolve_target,
@@ -447,16 +448,6 @@ fn add_offer(account: Uuid) -> OwnSubject {
 
 fn approval_value(name: &str, value: &str) -> ApprovalValue {
     ApprovalValue::builder().name(name).value(value).build()
-}
-
-fn gone() -> Verdict {
-    Verdict::Gone {
-        cause: "not_found.generic",
-        words: StoredReason::Coded {
-            code: "work_end.control_target_gone".into(),
-            values: Map::new(),
-        },
-    }
 }
 
 fn add_error(error: PersonAddError) -> PersonRequestError {
