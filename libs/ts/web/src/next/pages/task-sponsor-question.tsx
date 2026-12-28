@@ -1,7 +1,6 @@
 "use client";
 
 import { useTranslations } from "#translator";
-import { Notice } from "@lorebay/ui/notice";
 import { useEffect, useEffectEvent, useState } from "react";
 import type { SponsorQuestionTask } from "../../api/tasks";
 import {
@@ -76,8 +75,9 @@ export function useTaskSponsorQuestion(
   const quietAgent = (task: SponsorQuestionTask) =>
     reader && isQuietTask(task) && task.agent_name;
   const eligible = (task: SponsorQuestionTask) =>
-    task.person_id !== reader && quietAgent(task);
+    task.person_id !== reader && task.agent_id && quietAgent(task);
   const sent = receipt && t("web.tasks.taskPage.questionSentTo", receipt);
+  const sentTask = receipt && find(receipt.id);
 
   function label(task: SponsorQuestionTask) {
     return t("web.tasks.taskPage.askSponsorAboutAgent", {
@@ -91,11 +91,7 @@ export function useTaskSponsorQuestion(
       link && task.person_id === reader && quietAgent(task)
         ? t("web.tasks.taskPage.quietPrompt", { task: task.key, link })
         : undefined,
-    listReceipt: receipt && !find(receipt.id) && (
-      <Notice role="status" tone="success">
-        {sent}
-      </Notice>
-    ),
+    receipt: sentTask && eligible(sentTask) ? undefined : sent,
     action: (task: SponsorQuestionTask) => {
       const agentId = task.agent_id;
       return eligible(task) && agentId ? (
@@ -104,6 +100,7 @@ export function useTaskSponsorQuestion(
           label={label(task)}
           receipt={receipt?.id === task.task_id ? sent : undefined}
           onClick={(event) => {
+            setReceipt(undefined);
             setDraft({ task, agentId, trigger: event.currentTarget });
           }}
         />

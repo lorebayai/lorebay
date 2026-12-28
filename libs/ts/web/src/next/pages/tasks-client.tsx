@@ -414,12 +414,8 @@ export function TasksClient({
     <TasksListView
       {...scene}
       webBase={webBase}
-      spaceBanner={
-        <>
-          {spaceBanner}
-          {sponsorQuestion.listReceipt}
-        </>
-      }
+      spaceBanner={spaceBanner}
+      receipt={sponsorQuestion.receipt}
       readOnly={readOnly}
       phone={phone}
       presentation="page"

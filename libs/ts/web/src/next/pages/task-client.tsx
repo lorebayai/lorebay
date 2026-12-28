@@ -815,6 +815,11 @@ export function TaskClient({
         />
       )}
       {onScreen && sponsorQuestion.dialog}
+      {onScreen && sponsorQuestion.receipt && (
+        <Notice tone="success" role="status">
+          {sponsorQuestion.receipt}
+        </Notice>
+      )}
       <TaskPageView
         {...scene}
         {...projected}

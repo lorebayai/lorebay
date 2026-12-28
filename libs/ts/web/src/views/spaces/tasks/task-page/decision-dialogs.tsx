@@ -313,19 +313,29 @@ export function AskSponsorDialog({
     WriteOutcome & { copyOnly?: boolean }
   >();
   const [pending, setPending] = useState(false);
-  const key = useRef<string>(undefined);
+  const submitted = useRef<{ words: string; key: string }>(undefined);
   const busy = useRef(false);
   const field = useRef<HTMLTextAreaElement>(null);
   const input = useId();
   const unavailable = Boolean(stale || outcome?.copyOnly);
+  const retryable = outcome?.kind === "failed" || outcome?.kind === "pending";
+  const locked = outcome && outcome.kind !== "refused";
   async function submit() {
-    if (busy.current || unavailable || !words.trim()) return;
-    if (!onSubmit) return onSend?.(words.trim());
+    const earlier = submitted.current;
+    const canSubmit = locked ? retryable && earlier : !unavailable;
+    if (busy.current || !canSubmit) return;
+    const question = earlier?.words ?? words.trim();
+    if (!question) return;
+    if (!onSubmit) return onSend?.(question);
     busy.current = true;
-    key.current ??= newIdempotencyKey();
+    const attempt = earlier ?? {
+      words: question,
+      key: newIdempotencyKey(),
+    };
+    submitted.current = attempt;
     setPending(true);
     try {
-      const result = await onSubmit(words.trim(), key.current);
+      const result = await onSubmit(attempt.words, attempt.key);
       if (result.ok) return;
       const kind =
         result.code === "idempotency.in_progress"
@@ -335,7 +345,7 @@ export function AskSponsorDialog({
             : result.code === "idempotency.key_expired"
               ? "unknown"
               : "refused";
-      if (kind === "refused") key.current = undefined;
+      if (kind === "refused") submitted.current = undefined;
       setOutcome({
         kind,
         copyOnly: result.code === "task.state_invalid",
@@ -357,10 +367,8 @@ export function AskSponsorDialog({
       setPending(false);
     }
   }
-  const locked = outcome && outcome.kind !== "refused";
-  const checkAgain = unavailable ? undefined : () => void submit();
   const shownOutcome =
-    unavailable && outcome?.kind !== "refused"
+    unavailable && !outcome?.copyOnly && !locked
       ? ({
           kind: "refused",
           message: t("web.tasks.taskPage.sponsorQuestionUnavailable"),
@@ -419,9 +427,9 @@ export function AskSponsorDialog({
             </div>
             <OutcomeLine
               outcome={pending ? undefined : shownOutcome}
-              onRetry={checkAgain}
+              onRetry={() => void submit()}
               action={
-                outcome?.kind === "pending" && !unavailable
+                outcome?.kind === "pending"
                   ? {
                       label: t("web.tasks.taskPage.sponsorQuestionCheck"),
                       onClick: () => void submit(),
