@@ -14,6 +14,7 @@ pub enum HiddenTextKind {
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TextHiddenKind {
+    BackgroundColor,
     BidiControl,
     HiddenStyle,
     HtmlComment,

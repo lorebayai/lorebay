@@ -8,8 +8,10 @@ use uuid::Uuid;
 
 use super::confirmation;
 use super::read::render;
+use super::words::Names;
 use super::{GoalError, GoalRequest, GoalWaiting};
 use crate::domain::key::{KeyKind, format_key};
+use crate::domain::people::people_with_former;
 use crate::domain::person_request_events::request_event_metadata;
 use crate::domain::request_arrivals::NewArrival;
 use crate::domain::space_access::AuthorizedSpace;
@@ -173,7 +175,7 @@ pub(super) async fn views_for_requests(
         .map(|r| r.requested_by.to_string())
         .chain(goals.iter().map(|g| g.owner_person_id.to_string()))
         .collect();
-    let names = crate::people_names(tx, &caller.tenant_id, &people).await?;
+    let names = people_with_former(tx, &caller.tenant_id, &people).await?;
     let mut views = HashMap::new();
     for request in requests.iter().rev() {
         let Some(goal) = goals
@@ -269,17 +271,19 @@ fn proposal_view(
     goal: &space_goal::Model,
     request: &space_person_request::Model,
     agent: super::GoalAgent,
-    names: &HashMap<String, String>,
+    names: &Names,
     (now, caller): (chrono::DateTime<chrono::Utc>, &Caller),
 ) -> Result<super::GoalProposed, GoalError> {
+    let (name, former) = names
+        .get(&request.requested_by.to_string())
+        .cloned()
+        .ok_or(GoalError::NotFound)?;
     let person = crate::PersonRef {
         id: request.requested_by,
-        name: names
-            .get(&request.requested_by.to_string())
-            .cloned()
-            .ok_or(GoalError::NotFound)?,
+        name,
+        former,
     };
-    let owner = names
+    let (owner, _) = names
         .get(&goal.owner_person_id.to_string())
         .ok_or(GoalError::NotFound)?;
     let age = super::read::doing_now_age(now, request.created_at);

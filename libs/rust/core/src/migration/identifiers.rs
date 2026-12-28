@@ -128,9 +128,11 @@ pub(super) enum SpaceAgentFileVersion {
     TaskId,
     TenantId,
     Text,
+    TextIndexedAt,
     TextLines,
     TextSize,
     TextStorageKey,
+    TextVisibilityVerified,
     TombstoneCode,
     VersionNumber,
 }
@@ -168,6 +170,21 @@ pub(super) enum SpaceSearchName {
     SpaceId,
     Table,
     TenantId,
+}
+
+#[derive(DeriveIden)]
+pub(super) enum SpaceFileText {
+    CreatedAt,
+    FileId,
+    LimitBytes,
+    SearchedBytes,
+    SpaceId,
+    Table,
+    TenantId,
+    Text,
+    TextFolded,
+    UpdatedAt,
+    VersionId,
 }
 
 #[derive(DeriveIden)]
@@ -1020,6 +1037,7 @@ pub(super) enum SpaceGoal {
     ConfirmationHead,
     ConfirmationIndependent,
     ConfirmationState,
+    ConfirmationSupersededRequestId,
     ConfirmationVersion,
     CreatedAt,
     DropReason,

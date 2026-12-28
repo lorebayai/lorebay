@@ -26,6 +26,40 @@ pub(crate) struct AgentFileRepository<'a, C> {
 }
 
 impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
+    pub(crate) async fn search_candidates(
+        &self,
+        (tenant, space): (Uuid, Uuid),
+        (task, files): (Option<Uuid>, Option<&[Uuid]>),
+    ) -> Result<Vec<Model>, DbErr> {
+        let mut query = visible_files_query()
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::SpaceId.eq(space))
+            .filter(Column::TaskId.is_not_null());
+        if let Some(task) = task {
+            query = query.filter(Column::TaskId.eq(task));
+        }
+        if let Some(files) = files {
+            query = query.filter(Column::Id.is_in(files.iter().copied()));
+        }
+        query.all(self.connection).await
+    }
+
+    pub(crate) async fn search_files_named(
+        &self,
+        (tenant, space): (Uuid, Uuid),
+        task: Uuid,
+        name: &str,
+    ) -> Result<Vec<Model>, DbErr> {
+        visible_files_query()
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::SpaceId.eq(space))
+            .filter(Column::TaskId.eq(task))
+            .filter(file_name_condition(name))
+            .order_by_asc(Column::Id)
+            .all(self.connection)
+            .await
+    }
+
     pub async fn count_by_spaces(&self, spaces: &[Uuid]) -> Result<HashMap<Uuid, u64>, DbErr> {
         super::count_by_space(
             self.connection,
@@ -57,17 +91,9 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
                 ItemRef::Key(number) => Some(number),
                 _ => None,
             };
-            query = query.filter(space_task::Column::Number.eq(number)).filter(
-                Condition::any().add(Column::FileName.eq(name)).add(
-                    Condition::all().add(Column::LinkAddress.is_not_null()).add(
-                        Condition::any().add(Column::LinkTitle.eq(name)).add(
-                            Condition::all()
-                                .add(Column::LinkTitle.is_null())
-                                .add(Column::LinkAddress.eq(name)),
-                        ),
-                    ),
-                ),
-            );
+            query = query
+                .filter(space_task::Column::Number.eq(number))
+                .filter(file_name_condition(name));
         }
         query
     }
@@ -532,6 +558,16 @@ pub(crate) fn live_version_condition() -> Condition {
         .add(Expr::col((version::Entity, version::Column::CompletedAt)).is_not_null())
         .add(Expr::col((version::Entity, version::Column::ErasedAt)).is_null())
         .add(scope_has_tombstone(ScopeKind::Version, id).not())
+}
+
+fn file_name_condition(name: &str) -> Condition {
+    Condition::any().add(Column::FileName.eq(name)).add(
+        Column::LinkAddress.is_not_null().and(
+            Column::LinkTitle.eq(name).or(Column::LinkTitle
+                .is_null()
+                .and(Column::LinkAddress.eq(name))),
+        ),
+    )
 }
 
 fn task_file_rank_expr() -> SimpleExpr {

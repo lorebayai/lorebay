@@ -3037,6 +3037,7 @@ pub(super) struct PreparedText {
     pub(super) plain_size: u64,
     pub(super) hidden_runs: u64,
     pub(super) lines: Option<u64>,
+    pub(super) visibility_verified: bool,
 }
 
 pub(super) struct EncodedText {
@@ -3090,6 +3091,7 @@ pub(super) async fn write_sealed_text(
     )
     .await?;
     Ok(PreparedText {
+        visibility_verified: false,
         location,
         plain_size: encoded.plain_size,
         hidden_runs: encoded.hidden_runs,
@@ -3321,7 +3323,7 @@ pub(super) fn scanned_text_ref(
     Ok(Some((location, size, scope_chain(row)?)))
 }
 
-async fn read_texts_object(
+pub(super) async fn read_texts_object(
     streams: &FileStreams,
     key: &ScopeKey,
     location: &Location,

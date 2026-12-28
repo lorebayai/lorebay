@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::slice::from_ref;
 
 use chrono::{DateTime, FixedOffset};
@@ -20,7 +20,7 @@ use super::id::{decode_task_id, encode_task_id};
 use super::key::{ItemRef, KeyKind, format_key};
 use super::knowledge_proposals::{KnowledgeProposalActor, KnowledgeProposalVendor};
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
-use super::people::people_names;
+use super::people::names_and_former;
 use super::request_decide::live_database_now;
 use super::space_access::{READ_ROLES, check_space};
 use super::spaces::space_identity;
@@ -169,6 +169,8 @@ pub enum FileVersionAuthor {
     Person {
         id: String,
         name: String,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        former: bool,
     },
 }
 
@@ -422,7 +424,7 @@ pub(super) async fn file_detail(
     let turned_down = TurnedDown::load(tx, from_ref(&file)).await?;
     let id = file.id;
     let shown = version.map_or(file.agent_id, |row| row.agent_id);
-    let (mut versions, mark) = file_history(state, tx, (&file, shown), &names).await?;
+    let (mut versions, mark, former) = file_history(state, tx, (&file, shown), &names).await?;
     for version in &mut versions {
         turned_down.mark_version(id, version);
     }
@@ -435,6 +437,7 @@ pub(super) async fn file_detail(
     )?;
     turned_down.mark(id, &mut summary.file);
     summary.file.agent_mark = mark;
+    mark_former(&mut summary.file, &former);
     Ok(AgentFileDetail {
         file: summary,
         space: identity,
@@ -458,20 +461,21 @@ async fn check_file_detail(
     let (attached_to, people) =
         load_check_attachment(tx, caller, (&file, version, goal_id)).await?;
     let names = HashMap::new();
-    let (versions, _) = file_history(state, tx, (&file, None), &names).await?;
+    let (versions, _, former) = file_history(state, tx, (&file, None), &names).await?;
     let name = file
         .check_name
         .clone()
         .or_else(|| file.file_name.clone())
         .ok_or_else(|| DbErr::Type("Missing check file name".into()))?;
     let kind = classify_file_kind(&name).to_owned();
-    let summary = SpaceFileSummary {
+    let mut summary = SpaceFileSummary {
         space: None,
         name: name.clone(),
         title: name,
         kind,
         file: AgentFile::from_row(file, version, &names, &people, state.settings())?,
     };
+    mark_former(&mut summary.file, &former);
     Ok(AgentFileDetail {
         file: summary,
         space: identity,
@@ -519,8 +523,10 @@ async fn load_check_attachment(
         .and_then(|v| v.completed_at)
         .or_else(|| finding.as_ref().map(|f| f.created_at))
         .ok_or(AgentFileError::NotFound)?;
-    let people = people_names(tx, &caller.tenant_id, &[attacher_id.to_string()]).await?;
-    let attached_by = file_adder(Some(attacher_id), &people)?;
+    let (people, former) =
+        names_and_former(tx, &caller.tenant_id, &[attacher_id.to_string()]).await?;
+    let mut attached_by = file_adder(Some(attacher_id), &people)?;
+    attached_by.former = former.contains(&attached_by.id);
     let attachment = FileAttachment {
         kind: AttachmentKind::Check,
         goal: AttachmentGoal {
@@ -538,13 +544,23 @@ async fn load_check_attachment(
     Ok((attachment, people))
 }
 
-/// The file's versions, and the mark of the agent it is shown under, read with theirs.
+/// Marks the people a file's page names who have left the tenant.
+fn mark_former(file: &mut AgentFile, former: &HashSet<String>) {
+    if let Some(adder) = &mut file.added_by {
+        adder.former = former.contains(&adder.id);
+    }
+    if let Some(link) = &mut file.link {
+        link.recorded_for_former = former.contains(&link.recorded_for_person_id);
+    }
+}
+
+/// The file's versions, the mark of the agent it is shown under, and who among their people left.
 pub(super) async fn file_history(
     state: &LibraryState,
     tx: &DatabaseTransaction,
     (file, shown): (&space_agent_file::Model, Option<Uuid>),
     names: &HashMap<Uuid, String>,
-) -> Result<(Vec<FileVersion>, Option<Box<AgentMark>>), AgentFileError> {
+) -> Result<(Vec<FileVersion>, Option<Box<AgentMark>>, HashSet<String>), AgentFileError> {
     let tenant = file.tenant_id.to_string();
     // A link has no versions.
     let Some(latest) = file.latest_version else {
@@ -558,11 +574,13 @@ pub(super) async fn file_history(
         .await?;
         let found = shown.and_then(|id| marks.get(&id));
         let sponsor: Vec<_> = found
-            .map(|mark| mark.sponsor_id.to_string())
+            .map(|mark| mark.sponsor_id)
             .into_iter()
+            .chain(file.recorded_for_person_id)
+            .map(|id| id.to_string())
             .collect();
-        let people = people_names(tx, &tenant, &sponsor).await?;
-        return Ok((Vec::new(), agent_mark(found, &people)?));
+        let (people, former) = names_and_former(tx, &tenant, &sponsor).await?;
+        return Ok((Vec::new(), marked_agent(found, &people, &former)?, former));
     };
     let rows = AgentFileVersionRepository::builder()
         .connection(tx)
@@ -591,13 +609,29 @@ pub(super) async fn file_history(
         .chain(shown_mark.map(|mark| mark.sponsor_id))
         .map(|id| id.to_string())
         .collect();
-    let people = people_names(tx, &tenant, &people).await?;
-    let mark = agent_mark(shown_mark, &people)?;
+    let (people, former) = names_and_former(tx, &tenant, &people).await?;
+    let mark = marked_agent(shown_mark, &people, &former)?;
     let versions = versions
         .into_iter()
-        .map(|(row, tombstone)| FileVersion::from_row(row, tombstone, names, &people, &marks))
-        .collect::<Result<_, _>>()?;
-    Ok((versions, mark))
+        .map(|(row, tombstone)| {
+            let mut version = FileVersion::from_row(row, tombstone, names, &people, &marks)?;
+            version.mark_former(&former);
+            Ok(version)
+        })
+        .collect::<Result<_, AgentFileError>>()?;
+    Ok((versions, mark, former))
+}
+
+fn marked_agent(
+    found: Option<&AgentVendorMark>,
+    people: &HashMap<String, String>,
+    former: &HashSet<String>,
+) -> Result<Option<Box<AgentMark>>, DbErr> {
+    let mut mark = agent_mark(found, people)?;
+    if let Some(mark) = &mut mark {
+        mark.sponsor.former = former.contains(&mark.sponsor.id.to_string());
+    }
+    Ok(mark)
 }
 
 async fn history_tombstones<'a>(
@@ -648,6 +682,20 @@ async fn history_tombstones<'a>(
 }
 
 impl FileVersion {
+    fn mark_former(&mut self, former: &HashSet<String>) {
+        let Self::Live { author, .. } = self else {
+            return;
+        };
+        match author {
+            FileVersionAuthor::Agent { for_person, .. } => {
+                for_person.former = former.contains(&for_person.id);
+            }
+            FileVersionAuthor::Person {
+                id, former: left, ..
+            } => *left = former.contains(id),
+        }
+    }
+
     fn from_row(
         row: &FileVersionHistoryRow,
         tombstone: Option<(&str, Option<DateTime<FixedOffset>>)>,
@@ -685,11 +733,13 @@ impl FileVersion {
                 for_person: FileVersionActor {
                     id: person.id,
                     name: person.name,
+                    former: false,
                 },
             },
             None => FileVersionAuthor::Person {
                 id: person.id,
                 name: person.name,
+                former: false,
             },
         };
         Ok(Self::Live {
@@ -962,6 +1012,26 @@ impl FileVisibility {
             .build()
             .current_for_files(files)
             .await?;
+        Self::with_versions(tx, files, versions).await
+    }
+
+    pub(super) async fn load_for_search(
+        tx: &impl ConnectionTrait,
+        files: &[space_agent_file::Model],
+    ) -> Result<Self, DbErr> {
+        let versions = AgentFileVersionRepository::builder()
+            .connection(tx)
+            .build()
+            .latest_without_renditions(files)
+            .await?;
+        Self::with_versions(tx, files, versions).await
+    }
+
+    async fn with_versions(
+        tx: &impl ConnectionTrait,
+        files: &[space_agent_file::Model],
+        versions: HashMap<Uuid, space_agent_file_version::Model>,
+    ) -> Result<Self, DbErr> {
         let scopes = files
             .iter()
             .flat_map(|file| file_scopes(file.tenant_id, file))

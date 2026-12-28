@@ -1405,6 +1405,7 @@ fn build_one_item(
         for_person: PersonRef {
             id: item.for_person_id,
             name: for_name,
+            former: false,
         },
         follows_up,
         follows_up_words,
@@ -1446,6 +1447,7 @@ fn item_planner(
     let sponsor = PersonRef {
         id: sponsor_id,
         name: sponsor_name,
+        former: false,
     };
     let reader_person = stored_id(caller.person_id());
     let addressed = if qualifies_for_caller(caller) {

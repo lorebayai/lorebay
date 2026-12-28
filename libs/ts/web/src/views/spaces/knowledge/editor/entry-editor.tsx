@@ -355,6 +355,7 @@ export function EntryEditor({
   canSetReviewDate,
   canMarkRule = true,
   namesFolder = false,
+  skipDuplicateCheck = false,
 }: {
   draft: Draft;
   spaceName: string;
@@ -383,6 +384,8 @@ export function EntryEditor({
   canMarkRule?: boolean;
   /** Opens with the field for a new folder's name. */
   namesFolder?: boolean;
+  /** Lets a retry whose first try got no answer reach the server. */
+  skipDuplicateCheck?: boolean;
 }) {
   const t = useTranslations();
   const format = useFormats();
@@ -580,6 +583,7 @@ export function EntryEditor({
         }
         const intendedSlug = slugifyKnowledgeSegment(draft.name);
         if (
+          !skipDuplicateCheck &&
           (creating || !sameEntryPath(draft, initial)) &&
           entries.some(({ id, name, slug, canonicalPath }) => {
             if (

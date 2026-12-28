@@ -206,6 +206,10 @@ pub struct AgentFile {
 pub struct FileAdder {
     pub id: String,
     pub name: String,
+    /// Set by a file read when the person has left or was removed from the tenant.
+    #[builder(default = false)]
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub former: bool,
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]

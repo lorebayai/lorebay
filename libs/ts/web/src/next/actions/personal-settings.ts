@@ -216,7 +216,9 @@ export async function updateProfileAction(
   let retryAt: string | undefined;
   let refusalKey: WebMessageKey | undefined;
   const result = await answerAction(
-    async () => {
+    async (): Promise<
+      { done: z.output<typeof changeProfile.answer> } | { refused: WebApiError }
+    > => {
       const viewer = await requireViewer(await inPageNamespace(returnPath));
       if (viewer.userId !== viewerId) {
         refusalKey = "web.account.profile.saved.viewerChanged";
@@ -253,7 +255,7 @@ export async function updateProfileAction(
               ...(time_zone !== undefined ? { time_zone } : {}),
             };
       try {
-        return await call(changeProfile, patch, { idempotencyKey });
+        return { done: await call(changeProfile, patch, { idempotencyKey }) };
       } catch (error) {
         if (error instanceof WebApiError) {
           suggestion = error.suggestion;
@@ -261,6 +263,10 @@ export async function updateProfileAction(
           if (email !== undefined) {
             const challenge = freshChallengeCookie(error);
             if (challenge) (await cookies()).set(challenge);
+            // Thrown, `answerAction` would redirect before the page holds the change.
+            if (error.code === "session.fresh_sign_in_required") {
+              return { refused: error };
+            }
           }
         }
         throw error;
@@ -269,7 +275,15 @@ export async function updateProfileAction(
     { messageKey: "web.account.profile.saved.failed" },
   );
 
-  if (result.ok) return result;
+  if (result.ok) {
+    const { value } = result;
+    if ("done" in value) return { ok: true, value: value.done };
+    return {
+      ok: false,
+      code: "session.fresh_sign_in_required",
+      detail: value.refused.detail,
+    };
+  }
   const fieldDetail = result.fieldErrors?.[0]?.detail;
   return {
     ok: false,

@@ -73,7 +73,23 @@ async fn create_version_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr
             .create_index(index(name, Version::Table, columns))
             .await?;
     }
-    Ok(())
+    manager
+        .create_index(
+            Index::create()
+                .name("space_agent_file_version_unindexed_text_idx")
+                .table(Version::Table)
+                .col(Version::Id)
+                .and_where(Expr::col(Version::TextStorageKey).is_not_null())
+                .and_where(Expr::col(Version::TextIndexedAt).is_null())
+                .and_where(Expr::col(Version::TaskId).is_not_null())
+                .and_where(
+                    Expr::col(Version::TextLines)
+                        .is_not_null()
+                        .or(Expr::col(Version::TextVisibilityVerified).eq(true)),
+                )
+                .to_owned(),
+        )
+        .await
 }
 
 async fn create_deliverable_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
@@ -698,6 +714,8 @@ fn erased_version_check() -> Condition {
         ContentHash,
         State,
         TextStorageKey,
+        TextIndexedAt,
+        TextVisibilityVerified,
         TextSize,
         TextLines,
         HiddenRuns,
@@ -775,6 +793,8 @@ fn store_columns(table: &mut TableCreateStatement) {
     table
         .col(boolean_null(Version::Scanned))
         .col(text_storage_key)
+        .col(timestamp_with_time_zone_null(Version::TextIndexedAt))
+        .col(boolean_null(Version::TextVisibilityVerified))
         .col(big_integer_null(Version::TextSize))
         .col(big_integer_null(Version::TextLines))
         .col(big_integer_null(Version::HiddenRuns))

@@ -128,6 +128,7 @@ mod checkpoint;
 mod comment;
 mod comment_target;
 mod export;
+pub(crate) mod file_text;
 pub(crate) use export::{ExportContent, ExportRepository, contents_match, export_read_guard};
 mod knowledge;
 mod knowledge_mark;

@@ -53,6 +53,7 @@ import {
 import { fileKindName } from "./files-model";
 import { HostText } from "./host-text";
 import { AskSponsor } from "./task-waiting";
+import { PromptCopyAction } from "../../prompt-copy-action";
 import type { Scene } from "./model";
 import { QuestionDetails } from "./request-details";
 import { TaskFilesTab } from "./task-files-tab";
@@ -650,14 +651,16 @@ export function NowView({
 }) {
   const t = useTranslations();
   const [live, setLive] = useState(compact);
-  const [manualQuiet, setManualQuiet] = useState<string>();
-  const [manualQuietAttempt, setManualQuietAttempt] = useState(0);
   const outlineId = useId();
   if (!content) return null;
   const { scene } = view;
-  const canCopy = Boolean(view.quietPrompt) && !view.phone;
+  const canCopy =
+    Boolean(view.quietPrompt) && (!view.phone || Boolean(scene.ask));
   const askQuiet =
-    Boolean(content.quietPrompt) && view.canAct && !view.isSponsor;
+    Boolean(content.quietPrompt) &&
+    view.canAct &&
+    !view.isSponsor &&
+    view.onAskSponsor;
   const historyChapter = outlineChapter(view);
   const hasOutline = historyChapter !== undefined || !!content.chapters?.length;
   const displayOutline = view.phone || compact || historyChapter !== undefined;
@@ -695,6 +698,7 @@ export function NowView({
     hasOutline ||
     liveHref ||
     canCopy ||
+    view.quietSponsor ||
     askQuiet ||
     canSuggest ||
     content.result ||
@@ -802,7 +806,11 @@ export function NowView({
             </div>
           )}
           <div className={css.workControls}>
-            {(liveHref || hasOutline || canCopy || askQuiet) && (
+            {(liveHref ||
+              hasOutline ||
+              canCopy ||
+              view.quietSponsor ||
+              askQuiet) && (
               <div className={css.way}>
                 {liveHref ? (
                   <Button
@@ -852,44 +860,28 @@ export function NowView({
                     </Button>
                   ))
                 )}
-                {askQuiet && (
-                  <AskSponsor
-                    view={view}
-                    topic="quiet"
-                    label={t("web.tasks.taskPage.askSponsorAboutAgent", {
-                      sponsor: scene.sponsor.split(" ")[0] ?? scene.sponsor,
-                      agent: scene.agent,
-                    })}
-                  />
-                )}
-                {canCopy && view.quietPrompt && (
-                  <>
-                    <CopyButton
-                      size={view.buttonSize}
-                      text={view.quietPrompt}
-                      label={t("web.tasks.taskReview.copyPromptForAgent", {
+                {view.quietSponsor ??
+                  (askQuiet && (
+                    <AskSponsor
+                      view={view}
+                      topic="quiet"
+                      label={t("web.tasks.taskPage.askSponsorAboutAgent", {
+                        sponsor: scene.sponsor.split(" ")[0] ?? scene.sponsor,
                         agent: scene.agent,
                       })}
-                      copiedLabel={t("web.tasks.taskPage.copied")}
-                      failureAnnouncement=""
-                      onResult={(result) => {
-                        if (result === "failed")
-                          setManualQuietAttempt((attempt) => attempt + 1);
-                        setManualQuiet(
-                          result === "failed" ? view.quietPrompt : undefined,
-                        );
-                      }}
                     />
-                    {manualQuiet === view.quietPrompt && (
-                      <ManualCopy
-                        key={manualQuietAttempt}
-                        label={t(
-                          "web.tasks.taskPage.continuePromptCopyFallback",
-                        )}
-                        value={manualQuiet}
-                      />
+                  ))}
+                {canCopy && (
+                  <PromptCopyAction
+                    size={view.buttonSize}
+                    text={view.quietPrompt}
+                    label={t("web.tasks.taskReview.copyPromptForAgent", {
+                      agent: scene.agent,
+                    })}
+                    fallbackLabel={t(
+                      "web.tasks.taskPage.continuePromptCopyFallback",
                     )}
-                  </>
+                  />
                 )}
               </div>
             )}

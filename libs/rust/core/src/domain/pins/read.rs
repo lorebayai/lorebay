@@ -413,6 +413,7 @@ async fn hydrate(
                         .get(&row.pinned_by.to_string())
                         .cloned()
                         .ok_or_else(|| anyhow::anyhow!("Missing pin author"))?,
+                    former: false,
                 },
                 pinned_at: ApiTime(row.pinned_at.with_timezone(&Utc)),
             })

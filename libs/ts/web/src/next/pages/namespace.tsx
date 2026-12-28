@@ -161,6 +161,13 @@ async function Spaces({
             )
           : undefined
       }
+      privateSpaceReach={
+        personal
+          ? undefined
+          : host.slots.privateSpaceReach?.(
+              slotContext(discovery, namespace, null, await getLocale()),
+            )
+      }
     />
   );
 }

@@ -232,7 +232,7 @@ pub async fn ask_request(
                 write,
                 caller,
                 space,
-                (Some(input.to.as_str()), input.task_id.as_ref()),
+                (AskRecipient::Named(Some(&input.to)), input.task_id.as_ref()),
                 kind.form().as_str(),
             )
             .await?
@@ -270,26 +270,37 @@ pub async fn ask_question(
     space: &str,
     input: AskQuestion,
 ) -> Result<AskedRequest, PersonRequestError> {
-    write
-        .begin_operation(
-            caller,
-            WriteOperation::AskQuestion,
-            CallTarget::Space(space),
-        )
-        .await??;
-    let (mut row, task) = opening(
+    write_question(
         write,
         caller,
         space,
-        (input.to.as_deref(), input.task_id.as_ref()),
-        "question",
+        input,
+        (WriteOperation::AskQuestion, None),
     )
-    .await?;
-    let cleaner = prepare_question(&mut row, input, &write.state().settings().core.texts)?;
-    row.blocking &= task
-        .as_ref()
-        .is_some_and(|task| is_task_holding_caller(caller, task));
-    persist_ask(write, caller, row, WriteOperation::AskQuestion, cleaner).await
+    .await
+}
+
+/// Opens a non-blocking question for the current sponsor of a quiet task.
+pub async fn ask_task_sponsor(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    space: &str,
+    task: &Secret<String>,
+    (words, expected): (String, Option<(Uuid, Uuid)>),
+) -> Result<AskedRequest, PersonRequestError> {
+    caller.person()?;
+    let input = AskQuestion::builder()
+        .question(words)
+        .task_id(Some(task.clone()))
+        .build();
+    write_question(
+        write,
+        caller,
+        space,
+        input,
+        (WriteOperation::AskSponsor, expected),
+    )
+    .await
 }
 
 /// Offers a task to another active contributor or above, putting down the caller's claim first.
@@ -316,7 +327,7 @@ pub async fn offer_task(
         write,
         caller,
         space,
-        (Some(&input.to), Some(&input.task_id)),
+        (AskRecipient::Named(Some(&input.to)), Some(&input.task_id)),
     )
     .await?;
     let mut task = task.ok_or(TaskAccessError::NotFound)?;
@@ -348,7 +359,7 @@ pub async fn offer_task(
         offered_at.to_utc(),
     )?;
     let ask = offer_question(&task_key, recipient, note);
-    prepare_question_with(&mut row, ask, &mut cleaner, "note", &limits)?;
+    prepare_question_with(&mut row, ask, &mut cleaner, ("question", "note"), &limits)?;
     row.take_option_id = first_option_id(&row);
     persist_ask(write, caller, row, WriteOperation::AskQuestion, cleaner).await
 }
@@ -445,7 +456,10 @@ pub async fn ask_approval(
         write,
         caller,
         space,
-        (input.to.as_deref(), input.task_id.as_ref()),
+        (
+            AskRecipient::Named(input.to.as_deref()),
+            input.task_id.as_ref(),
+        ),
         "approval",
     )
     .await?;
@@ -1372,11 +1386,16 @@ async fn carry_kind(
     Ok(())
 }
 
+enum AskRecipient<'a> {
+    Named(Option<&'a str>),
+    QuietSponsor(Option<(Uuid, Uuid)>),
+}
+
 async fn open_ask(
     write: &mut Write<'_>,
     caller: &Caller,
     space: &str,
-    (to, task): (Option<&str>, Option<&Secret<String>>),
+    (to, task): (AskRecipient<'_>, Option<&Secret<String>>),
 ) -> Result<
     (
         AuthorizedSpace,
@@ -1388,7 +1407,13 @@ async fn open_ask(
 > {
     let authorized = lock_request_space(write, caller, space, WRITE_ROLES).await?;
     let space_id = authorized.space.id.to_string();
-    let recipient = resolve_recipient(write.transaction(), caller, &space_id, to).await?;
+    let (named, expected) = match to {
+        AskRecipient::Named(to) => (
+            Some(resolve_recipient(write.transaction(), caller, &space_id, to).await?),
+            None,
+        ),
+        AskRecipient::QuietSponsor(expected) => (None, expected),
+    };
     let (goal, task) = if let Some(task) = task {
         lock_ask_task_and_goal(write, caller, &authorized.space, task).await?
     } else {
@@ -1400,7 +1425,41 @@ async fn open_ask(
         SpaceEntry::Target(authorized.role),
     )
     .await?;
+    let recipient = if let Some(person) = named {
+        person
+    } else {
+        let task = task.as_ref().ok_or(TaskAccessError::NotFound)?;
+        let sponsor = quiet_sponsor(task, caller, expected)?;
+        resolve_recipient(write.transaction(), caller, &space_id, Some(&sponsor)).await?
+    };
     Ok((authorized, recipient, goal, task))
+}
+
+fn quiet_sponsor(
+    task: &space_task::Model,
+    caller: &Caller,
+    expected: Option<(Uuid, Uuid)>,
+) -> Result<String, TaskAccessError> {
+    if task.state != "working" || !task.quiet {
+        return Err(TaskAccessError::StateRefused(message!(
+            messages,
+            "task-sponsor-not-quiet"
+        )));
+    }
+    if task.agent_id.is_none()
+        || expected
+            .is_some_and(|(person, agent)| task.person_id != person || task.agent_id != Some(agent))
+    {
+        return Err(TaskAccessError::StateRefused(message!(
+            messages,
+            "task-sponsor-unavailable"
+        )));
+    }
+    let sponsor = task.person_id.to_string();
+    if sponsor == caller.person_id() {
+        return Err(TaskAccessError::PermissionRequired);
+    }
+    Ok(sponsor)
 }
 
 async fn lock_ask_task_and_goal(
@@ -1441,7 +1500,7 @@ async fn opening(
     write: &mut Write<'_>,
     caller: &Caller,
     space: &str,
-    (to, task): (Option<&str>, Option<&Secret<String>>),
+    (to, task): (AskRecipient<'_>, Option<&Secret<String>>),
     kind: &str,
 ) -> Result<(space_person_request::Model, Option<space_task::Model>), PersonRequestError> {
     let (authorized, recipient, _, mut task) = open_ask(write, caller, space, (to, task)).await?;
@@ -1767,13 +1826,44 @@ fn check_why_line(why: Option<&str>, field: &'static str) -> Result<(), PersonRe
     Ok(())
 }
 
+async fn write_question(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    space: &str,
+    input: AskQuestion,
+    (operation, expected): (WriteOperation, Option<(Uuid, Uuid)>),
+) -> Result<AskedRequest, PersonRequestError> {
+    write
+        .begin_operation(caller, operation, CallTarget::Space(space))
+        .await??;
+    let (to, field) = if operation == WriteOperation::AskSponsor {
+        (AskRecipient::QuietSponsor(expected), "words")
+    } else {
+        (AskRecipient::Named(input.to.as_deref()), "question")
+    };
+    let (mut row, task) = opening(
+        write,
+        caller,
+        space,
+        (to, input.task_id.as_ref()),
+        "question",
+    )
+    .await?;
+    let cleaner = prepare_question(&mut row, input, field, &write.state().settings().core.texts)?;
+    row.blocking &= task
+        .as_ref()
+        .is_some_and(|task| is_task_holding_caller(caller, task));
+    persist_ask(write, caller, row, operation, cleaner).await
+}
+
 fn prepare_question(
     row: &mut space_person_request::Model,
     input: AskQuestion,
+    question_field: &'static str,
     limits: &TextSettings,
 ) -> Result<TextSanitizer, PersonRequestError> {
     let mut cleaner = TextSanitizer::new();
-    prepare_question_with(row, input, &mut cleaner, "why", limits)?;
+    prepare_question_with(row, input, &mut cleaner, (question_field, "why"), limits)?;
     Ok(cleaner)
 }
 
@@ -1781,7 +1871,7 @@ fn prepare_question_with(
     row: &mut space_person_request::Model,
     mut input: AskQuestion,
     cleaner: &mut TextSanitizer,
-    why_field: &'static str,
+    (question_field, why_field): (&'static str, &'static str),
     limits: &TextSettings,
 ) -> Result<(), PersonRequestError> {
     if input.wait && row.from_task_id.is_none() {
@@ -1799,7 +1889,7 @@ fn prepare_question_with(
         cleaner,
         &mut input.question,
         &location,
-        "question",
+        question_field,
         limits.note,
     )?;
     if why_field != "note" {
@@ -1909,6 +1999,7 @@ fn prepare_host_words(
                 task_id: None,
                 wait: false,
             },
+            "question",
             limits,
         ),
         HostRequestWords::Approval {

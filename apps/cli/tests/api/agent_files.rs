@@ -13,7 +13,7 @@ use tokio::time::timeout;
 use crate::helpers::{
     AGENT_FILE_BYTES, SECOND_USERNAME, Server, assert_json_error, assert_success, assert_usage,
     body, create, create_task, file_key, list_items, output_args, space_path,
-    task_with_agent_files,
+    task_with_agent_files, upload_task_agent_file,
 };
 use crate::network::{FILE_DELETE_WITHOUT_PREVIEW, Proxy};
 
@@ -577,6 +577,30 @@ async fn assert_link_show(server: &Server, space: &str, titled: &Value) {
     }
     assert!(!text.contains("Size:"));
     assert!(!text.contains("Not scanned for secrets"));
+}
+
+#[tokio::test]
+async fn file_search_prints_task_match_by_key() {
+    let server = Server::signed_in_with(json!({"release": {"file_search": true}})).await;
+    let space = create(&server, "Team").await;
+    let agent = server.agent("File agent").await;
+    let task = create_task(&server, &space, &agent, "Launch materials").await;
+    let file = upload_task_agent_file(&server, &space, &task, &agent, "report.txt").await;
+    let key = file["key"].as_str().unwrap();
+    let found = server
+        .run(&["file", "search", key, "--space", &space])
+        .await;
+    assert_success(&found);
+    let text = String::from_utf8_lossy(&found.stdout);
+    let task_key = task["key"].as_str().unwrap();
+    assert!(
+        text.contains(&format!("Tasks with matches: {task_key} · 1")),
+        "{text}"
+    );
+    assert!(
+        text.contains(&format!("{key} report.txt v1 · in the file key")),
+        "{text}"
+    );
 }
 
 #[tokio::test]

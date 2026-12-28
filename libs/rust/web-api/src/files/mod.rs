@@ -29,6 +29,7 @@ mod problems;
 mod records;
 mod remove;
 mod restore;
+mod search;
 mod slots;
 pub(crate) mod start;
 mod upload;
