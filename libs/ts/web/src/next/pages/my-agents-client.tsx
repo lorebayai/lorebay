@@ -55,6 +55,7 @@ import {
   holdDelay,
   holdFromResult,
   holdOutcome,
+  pickHoldState,
   refreshErrorCodes,
   requestUnavailable,
   sendDecision,
@@ -633,6 +634,9 @@ function MyAgentsClientInNamespace({
       return changed ? next : current;
     });
     seededDecisions.current = seededIds;
+    for (const id of holdKeys.keys()) {
+      decisionKeys.current.delete(id);
+    }
     for (const [id, key] of holdKeys) {
       if (scheduledHolds.current.get(id) === key) continue;
       const hold = held.get(id);
@@ -679,6 +683,12 @@ function MyAgentsClientInNamespace({
       return;
     }
     if (intent.kind === "option") {
+      const state = pickHoldState(result.value);
+      if (state === "beaten" || state === "taken_back") {
+        setReceipt(requestUnavailable(t));
+        void reloadAll();
+        return;
+      }
       const hold = holdFromResult(result.value);
       if (hold) {
         recordDecision(id, {

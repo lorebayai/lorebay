@@ -84,6 +84,7 @@ export function RequestStepUpClient({
   const [cards, setCards] = useState<Record<string, RuleStepUpCardState>>({});
   const [signInNotice, setSignInNotice] = useState<RuleStepUpSignInNotice>();
   const approveKeys = useRef(new Map<string, string>());
+  const declineKeys = useRef(new Map<string, { sig: string; key: string }>());
   const heldRetries = useRef(new Map<string, RuleStepUpResumeEntry>());
   const modelRef = useRef<RequestStepUpModel>(initial);
   const released = useMemo(() => new Set(model.released), [model.released]);
@@ -524,18 +525,32 @@ export function RequestStepUpClient({
       declineError: undefined,
     }));
 
+    const sig = JSON.stringify({
+      proposal: change.id,
+      hash: change.hash,
+      dismiss,
+      selectedId,
+      text,
+    });
+    const previous = declineKeys.current.get(change.id);
+    const idempotencyKey =
+      previous?.sig === sig ? previous.key : newIdempotencyKey();
+    declineKeys.current.set(change.id, { sig, key: idempotencyKey });
     const result = await networkResult(() =>
       declineRuleAction({
         token: model.token,
         proposal: change.id,
         hash: change.hash,
-        idempotencyKey: newIdempotencyKey(),
+        idempotencyKey,
         shown: modelRef.current.changes.map((item) => item.id),
         dismiss,
         selectedId,
         text,
       }),
     );
+    if (result.ok || result.code !== "unavailable") {
+      declineKeys.current.delete(change.id);
+    }
 
     finishDecline(change.id, result);
   }
@@ -667,14 +682,22 @@ export function RequestStepUpClient({
       refusal: undefined,
       declineError: undefined,
     }));
+    const sig = JSON.stringify({ goal: model.goal, reason });
+    const previous = declineKeys.current.get(model.requestId);
+    const idempotencyKey =
+      previous?.sig === sig ? previous.key : newIdempotencyKey();
+    declineKeys.current.set(model.requestId, { sig, key: idempotencyKey });
     const result = await networkResult(() =>
       notYetGoalAction({
         token: model.token,
         goal: model.goal,
         reason,
-        idempotencyKey: newIdempotencyKey(),
+        idempotencyKey,
       }),
     );
+    if (result.ok || result.code !== "unavailable") {
+      declineKeys.current.delete(model.requestId);
+    }
     finishDecline(model.requestId, result);
   }
 

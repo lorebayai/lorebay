@@ -119,6 +119,24 @@ export function holdFromResult(result: unknown): ClientHold | undefined {
   };
 }
 
+/** State of a returned pick hold when the reply includes one. */
+export function pickHoldState(
+  value: unknown,
+): "held" | "settled" | "taken_back" | "beaten" | undefined {
+  if (typeof value !== "object" || value === null || !("hold" in value)) {
+    return undefined;
+  }
+  const hold = (value as { hold?: { kind?: string; state?: string } | null })
+    .hold;
+  if (!hold || hold.kind !== "pick") return undefined;
+  return hold.state === "held" ||
+    hold.state === "settled" ||
+    hold.state === "taken_back" ||
+    hold.state === "beaten"
+    ? hold.state
+    : undefined;
+}
+
 export function decisionIntent(
   model: FocusedRequestModel,
   verb: string,

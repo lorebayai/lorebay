@@ -1027,6 +1027,9 @@ export function useTaskDecision(
       }
 
       for (const server of initialHolds) {
+        if (answerKeys.current.has(server.answer.id)) {
+          answerKeys.current.delete(server.answer.id);
+        }
         if (
           !(server.answer.id in next) &&
           !undoneKeys.current.has(server.holdKey)
@@ -1164,6 +1167,14 @@ export function useTaskDecision(
           error: formatBeatenBy(t, locale, hold.beaten_by, timeZone, reader),
         };
       }
+      if (hold && hold.kind === "pick" && hold.state === "taken_back") {
+        onDone();
+        return {
+          ok: false,
+          code: "request.taken_back",
+          error: t("web.tasks.taskPage.saveAnswerFailed", { brand }),
+        };
+      }
       const isHeld = Boolean(
         hold && hold.kind === "pick" && hold.state === "held",
       );
@@ -1272,8 +1283,17 @@ export function useTaskDecision(
           error: formatBeatenBy(t, locale, hold.beaten_by, timeZone, reader),
         };
       }
+      if (hold && hold.kind === "pick" && hold.state === "taken_back") {
+        onDone();
+        return {
+          ok: false,
+          code: "request.taken_back",
+          error: t("web.tasks.taskPage.saveAnswerFailed", { brand }),
+        };
+      }
       const clearedKey = entries[ask.id]?.syncedKey;
       if (clearedKey) undoneKeys.current.add(clearedKey);
+      answerKeys.current.delete(ask.id);
       setEntries((current) =>
         ask.id in current
           ? Object.fromEntries(
