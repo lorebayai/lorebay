@@ -39,7 +39,7 @@ async fn deleted_latest_version_reads_current() {
         );
         assert_eq!(current.file.file.version, Some(1));
         assert!(current.file.file.agent_id.is_none());
-        assert!(current.file.file.summary.is_none());
+        assert_eq!(current.file.file.summary.as_deref(), Some("Result"));
         assert_current_lists(store, &task, true).await;
         let outline = crate::saved_outline(f, &f.state, &task, None)
             .await
