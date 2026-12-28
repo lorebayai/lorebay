@@ -11,8 +11,10 @@ use url::form_urlencoded;
 
 use crate::addressing::Space;
 use crate::agent_shell;
-use crate::args::{AgentFileCommand, OutputMode, Page};
-use crate::constants::{AMBIGUOUS_RECORD, CLI_CONNECTION, CLI_USAGE, FILE_GROUP};
+use crate::args::{AgentFileCommand, FileSearchOptions, OutputMode, Page};
+use crate::constants::{
+    AMBIGUOUS_RECORD, CLI_CONNECTION, CLI_USAGE, FILE_GROUP, FILE_SEARCH_SURFACE,
+};
 use crate::credentials::{Credential, Store, WriteTarget};
 use crate::error::{Failure, Result};
 use crate::http::{Http, invalid_response, required_text};
@@ -22,7 +24,9 @@ use serde_json::json;
 use uuid::Uuid;
 
 use super::records::{self, RecordKind};
+use super::search::Lines;
 use super::{Listing, display_field, display_time, display_value, page_outcome, read_page};
+use super::{next_page, unsupported};
 
 pub(super) async fn run(
     command: AgentFileCommand,
@@ -72,6 +76,11 @@ pub(super) async fn run(
             records::merge_version(link_version, Some(version))?;
             restore(&space, store, &file, version).await
         }
+        AgentFileCommand::Search {
+            words,
+            space,
+            options,
+        } => search(store, space.as_deref(), &words.join(" "), options).await,
         AgentFileCommand::Show { space, file } => {
             let (space, file, version) = locate(store, space.as_deref(), &file).await?;
             read(&space, &file, version).await
@@ -210,6 +219,155 @@ async fn restore_target(
         .path(Some(path))
         .build();
     write.bind_target(store, target).await
+}
+
+async fn search(
+    store: &Store,
+    space: Option<&str>,
+    words: &str,
+    options: FileSearchOptions,
+) -> Result<Outcome> {
+    let space = Space::required(store, space.or_else(|| store.agent_space()), FILE_GROUP).await?;
+    if !space.session.sign_in.lists(FILE_SEARCH_SURFACE) {
+        return Err(unsupported(&["file search".to_owned()]));
+    }
+    let mut query = form_urlencoded::Serializer::new(String::new());
+    query
+        .append_pair("q", words)
+        .append_pair("sort", &options.sort);
+    let limit = options.limit.map(|limit| limit.to_string());
+    let filters = [
+        ("task", options.task.as_deref()),
+        ("name", options.name.as_deref()),
+        ("limit", limit.as_deref()),
+    ];
+    for (name, value) in filters
+        .into_iter()
+        .chain([("cursor", options.page.after.as_deref())])
+    {
+        if let Some(value) = value {
+            query.append_pair(name, value);
+        }
+    }
+    let path = format!("{}?{}", space.path(&[FILES])?, query.finish());
+    let body = Http::new()?
+        .authorized(&space.session, Method::GET, &path, None)
+        .await?;
+    let groups = body["items"].as_array().ok_or_else(invalid_response)?;
+    let counts = body["matches"].as_array().ok_or_else(invalid_response)?;
+    let mut outcome = Outcome::list(groups.clone(), Lines(search_lines(groups, counts)));
+    if let Some(cursor) = body["next_cursor"].as_str() {
+        let group = groups.first().ok_or_else(invalid_response)?;
+        let command = search_continuation(&space, group, &options)?;
+        // Leading whitespace keeps a search word from being parsed as an option.
+        let quoted = if words.starts_with('-') {
+            output::shell_word(&format!(" {words}"))
+        } else {
+            output::shell_word(words)
+        };
+        outcome.next = Some(next_page(&format!("{command} {quoted}"), cursor));
+    }
+    outcome.delivery = output::extract_delivery(&body);
+    Ok(outcome)
+}
+
+fn search_continuation(
+    space: &Space,
+    group: &Value,
+    options: &FileSearchOptions,
+) -> Result<String> {
+    let file = group["files"]
+        .as_array()
+        .and_then(|files| files.first())
+        .ok_or_else(invalid_response)?;
+    let namespace = space
+        .session
+        .sign_in
+        .namespace_id()
+        .ok_or_else(invalid_response)?;
+    let space_id = required_text(&file["space"], "id")?;
+    let mut command = format!(
+        "file search --space {} --sort {}",
+        output::shell_word(&format!("{namespace}/{space_id}")),
+        output::shell_word(&options.sort)
+    );
+    if let Some(limit) = options.limit {
+        command.push_str(&format!(" --limit {limit}"));
+    }
+    Ok(command)
+}
+
+fn search_lines(groups: &[Value], counts: &[Value]) -> Vec<String> {
+    if groups.is_empty() {
+        return vec!["No matching files.".to_owned()];
+    }
+    let counts = counts
+        .iter()
+        .map(|row| {
+            format!(
+                "{} · {}",
+                display_value(&row["key"]),
+                display_value(&row["count"])
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("  ");
+    let mut lines = vec![format!("Tasks with matches: {counts}")];
+    for group in groups {
+        lines.push(format!(
+            "{} {}",
+            display_value(&group["task"]["key"]),
+            display_value(&group["task"]["title"])
+        ));
+        lines.extend(
+            group["files"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(search_line),
+        );
+    }
+    lines
+}
+
+fn search_line(row: &Value) -> String {
+    let matched = &row["match"];
+    let place = match matched["place"].as_str() {
+        Some("description") => matched["by"].as_str().map_or_else(
+            || "in the description".to_owned(),
+            |name| format!("in {name}'s description"),
+        ),
+        Some("text") => "in the file text".to_owned(),
+        Some("rendition") => "in the attached text".to_owned(),
+        Some("link_title") => "in the link title".to_owned(),
+        Some("link") => "in the link details".to_owned(),
+        Some("key") => "in the file key".to_owned(),
+        Some("task") => "in the task or goal".to_owned(),
+        Some("agent") => "in the agent details".to_owned(),
+        Some("names") => "in the names".to_owned(),
+        _ => "in the file name".to_owned(),
+    };
+    let version = matched["version"]
+        .as_u64()
+        .map_or_else(String::new, |version| format!(" v{version}"));
+    let cut = matched["searched_bytes"]
+        .as_u64()
+        .map_or_else(String::new, |bytes| {
+            let (amount, unit) = if bytes.is_multiple_of(1_000_000) {
+                (bytes / 1_000_000, "MB")
+            } else if bytes.is_multiple_of(1_000) {
+                (bytes / 1_000, "KB")
+            } else {
+                (bytes, "B")
+            };
+            format!(" · searched the first {amount} {unit}")
+        });
+    format!(
+        "  {} {}{version} · {place}: {}{cut}",
+        display_value(&row["key"]),
+        display_value(&row["title"]),
+        display_value(&matched["snippet"])
+    )
 }
 
 async fn remove(
