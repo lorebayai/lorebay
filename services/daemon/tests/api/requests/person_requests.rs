@@ -60,7 +60,7 @@ async fn submit_person_request_returns_pending_person_request_with_key() {
     assert_eq!(
         person_request["proposals"][0]["hash"],
         lorebay_types::sha256_hex(
-            r#"{"body":"Content","name":"Guide","path":"Guide","rule":false,"summary":"Summary"}"#
+            r#"{"body":"Content","name":"Guide","name_explicit":false,"path":"Guide","rule":false,"summary":"Summary"}"#
         )
     );
     assert_eq!(
