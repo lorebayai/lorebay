@@ -248,12 +248,21 @@ if prompt.startswith("Call Lorebay join_space"):
         (state / marker).unlink(missing_ok=True)
 elif any(arg.startswith("--model-error=") for arg in sys.argv):
     message = next(arg.split("=", 1)[1] for arg in sys.argv if arg.startswith("--model-error="))
+    if "--terminal-failure" in sys.argv:
+        event = ({{"type": "result", "is_error": True, "result": message}} if {harness_name!r} == "claude"
+                 else {{"type": "turn.failed", "error": {{"message": message}}}})
+        print(json.dumps(event))
+        raise SystemExit(0)
     print(json.dumps({{"type": "error", "message": message}}))
     raise SystemExit(1)
 elif "--fail-turns" in sys.argv:
     raise SystemExit(1)
 elif "a task" in prompt:
     (state / "worked").touch()
+if "--recovered-error" in sys.argv:
+    event = ({{"type": "system", "subtype": "api_retry", "error": "rate_limit"}} if {harness_name!r} == "claude"
+             else {{"type": "error", "message": "rate limit; reconnecting stream"}})
+    print(json.dumps(event))
 loads = "--no-skill" not in sys.argv and not prompt.startswith(("/lorebay:", "$lorebay:", "Reply only OK"))
 # The hook costs most of a turn's time and only admission and an outage proxy observe it.
 if "Call Lorebay join_space" in prompt or os.environ.get("HTTP_PROXY"):

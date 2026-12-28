@@ -353,16 +353,13 @@ class Harness:
                     self.inspect(event, event_entry=event_entry)
                 if timed_events:
                     self._pending_antigravity_timing = self._record_stream_hook_timing(timed_events)
-            failures = [event for event in parsed_events if event.get("type") in {"error", "turn.failed"}
-                        or event.get("is_error") or event.get("error")]
-            self._model_failure(json.dumps(failures) + (stderr if child.returncode else "")
-                                + (self._antigravity_stream_error or ""))
-            require(not failures, "Harness failed: " + self.clean(json.dumps(failures)))
-            require(child.returncode == 0, "Harness failed: " + self.clean(stderr))
-            require(
-                not self._antigravity_stream_error,
-                "Harness failed: " + self.clean(self._antigravity_stream_error or ""),
-            )
+            failures = [event for event in parsed_events if event.get("type") == "turn.failed"
+                        or (event.get("type") == "result" and event.get("is_error"))]
+            if child.returncode or failures or self._antigravity_stream_error:
+                diagnostic = failures or [event for event in parsed_events if event.get("type") == "error"]
+                diagnostic = json.dumps(diagnostic) + stderr + (self._antigravity_stream_error or "")
+                self._model_failure(diagnostic)
+                raise RuntimeError("Harness failed: " + self.clean(diagnostic))
             require(self.session, "Harness did not identify its continuing session")
             if previous:
                 require(self.session == previous, "Harness changed session ID on resume")
@@ -392,7 +389,8 @@ class Harness:
                 done = app.wait_notification(
                     lambda note: note.get("method") == "turn/completed", timeout=self.timeout,
                 )["params"]["turn"]
-                self._model_failure(json.dumps(done.get("error")))
+                if done["status"] != "completed":
+                    self._model_failure(json.dumps(done.get("error")))
                 require(done["status"] == "completed", "Harness failed: " + self.clean(json.dumps(done.get("error"))))
             finally:
                 for note in app.notifications:
@@ -593,7 +591,8 @@ class Harness:
                            if isinstance(block, dict)) for event in self.events), "Model preflight used a tool")
             turn_succeeded = True
         except Exception as error:
-            self._model_failure(str(error))
+            if str(error).startswith(("Harness failed:", "Harness request failed:")):
+                self._model_failure(str(error))
             raise
         finally:
             if self.home["harness"] == "codex" and self.session:
