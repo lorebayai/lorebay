@@ -44,10 +44,10 @@ use super::person_request_list::{RequestProjectionMode, project_requests_at};
 use super::request_arrivals_format::{
     ArrivalLookups, FlippedCheck, format_acceptance, format_answer, format_cancellation,
     format_check_flipped, format_goal_achieved, format_goal_changed, format_goal_dropped,
-    format_goal_not_yet, format_goal_ready, format_goal_returned, format_handoff,
-    format_not_in_plan, format_plan_result, format_pursuit_released, format_readable_request,
-    format_sent_back, format_taken_back, format_unreadable_request, format_upstream_canceled,
-    format_withdrawal,
+    format_goal_not_yet, format_goal_ready, format_goal_reopened, format_goal_returned,
+    format_handoff, format_not_in_plan, format_plan_result, format_pursuit_released,
+    format_readable_request, format_sent_back, format_taken_back, format_unreadable_request,
+    format_upstream_canceled, format_withdrawal,
 };
 use super::request_decide::live_database_now;
 use super::request_not_me::{apply_due_void, apply_offer_void_meta};
@@ -314,11 +314,11 @@ impl NewArrival {
         }
     }
 
-    /// Tells a goal's pursuing agent about it, naming the pursuit in place of a task.
+    /// Tells an agent about a goal, naming the pursuit or the goal itself in place of a task.
     pub(super) fn pursuit_notice(
         kind: &'static str,
         (space_id, agent_id): (Uuid, Uuid),
-        (pursuit_id, goal_version): (Uuid, Option<i64>),
+        (source_id, goal_version): (Uuid, Option<i64>),
         actor_person_id: Uuid,
         created_at: DateTimeWithTimeZone,
     ) -> Self {
@@ -329,7 +329,7 @@ impl NewArrival {
             kind,
             request_id: None,
             task_id: None,
-            source_id: Some(pursuit_id),
+            source_id: Some(source_id),
             actor_person_id: Some(actor_person_id),
             not_yet_reason: None,
             captured_target: None,
@@ -495,27 +495,33 @@ pub(super) fn queue_withdrawal(
     write.queue_arrival(row.tenant_id, item);
 }
 
-/// Tells a request's asking agent that a relayed decision on it was taken back, also where that
-/// agent's own write took it back.
+/// Tells a request's asking agent and the relaying agent that a relayed decision on it was taken
+/// back, also where an agent's own write took it back.
 pub(super) fn queue_taken_back(
     write: &mut Write<'_>,
     row: &space_person_request::Model,
-    decision: Uuid,
+    (decision, relay_agent): (Uuid, Uuid),
     actor: Uuid,
     at: DateTimeWithTimeZone,
 ) {
-    let Some(agent) = row.requester_agent_id else {
-        return;
-    };
-    let target = (row.space_id, agent);
-    let task = row.from_task_id.filter(|_| row.take_option_id.is_none());
-    let source = (row.id, task);
-    let answer = NewArrival::answer(target, source, Some(decision), Some(actor), at);
-    let item = NewArrival {
-        kind: "not_me",
-        ..answer
-    };
-    write.queue_arrival(row.tenant_id, item);
+    let ask_task = row.from_task_id.filter(|_| row.take_option_id.is_none());
+    let mut recipients = Vec::new();
+    if let Some(agent) = row.requester_agent_id {
+        recipients.push((agent, ask_task));
+    }
+    if !recipients.iter().any(|(agent, _)| *agent == relay_agent) {
+        recipients.push((relay_agent, None));
+    }
+    for (agent, task) in recipients {
+        let target = (row.space_id, agent);
+        let source = (row.id, task);
+        let answer = NewArrival::answer(target, source, Some(decision), Some(actor), at);
+        let item = NewArrival {
+            kind: "not_me",
+            ..answer
+        };
+        write.queue_arrival(row.tenant_id, item);
+    }
 }
 
 /// Lists arrivals strictly after `seen` (or the session's stored watermark) without advancing the watermark past returned items.
@@ -1353,6 +1359,7 @@ fn is_goal_notice(kind: &str) -> bool {
             | "goal_achieved"
             | "goal_returned"
             | "goal_changed"
+            | "goal_reopened"
             | "goal_dropped"
             | "goal_not_yet"
             | "goal_ready"
@@ -1360,7 +1367,7 @@ fn is_goal_notice(kind: &str) -> bool {
     )
 }
 
-/// The goal a notice is about, through its task, or else its finding or pursuit.
+/// The goal a notice is about, through its task, or else its finding, pursuit, or the goal itself.
 fn notice_goal_id(
     row: &agent_arrival::Model,
     (pursuits, flips, _): GoalSources<'_>,
@@ -1368,7 +1375,12 @@ fn notice_goal_id(
     match row.task_id {
         Some(_) => row.source_id,
         None if row.kind == CHECK_FLIPPED => Some(flips.get(&row.source_id?)?.finding.goal_id),
-        None => Some(pursuits.get(&row.source_id?)?.goal_id),
+        None => {
+            let id = row.source_id?;
+            pursuits
+                .get(&id)
+                .map_or(Some(id), |pursuit| Some(pursuit.goal_id))
+        }
     }
 }
 
@@ -2119,6 +2131,7 @@ fn render_agent_row(
         "goal_returned" => Ok(format_goal_returned(row, lookups)),
         "goal_achieved" => Ok(format_goal_achieved(row, lookups)),
         "goal_changed" => Ok(format_goal_changed(row, lookups)),
+        "goal_reopened" => Ok(format_goal_reopened(row, lookups)),
         "goal_dropped" => Ok(format_goal_dropped(row, lookups)),
         "goal_not_yet" => Ok(format_goal_not_yet(row, lookups)),
         "goal_ready" => Ok(format_goal_ready(row, lookups)),

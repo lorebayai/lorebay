@@ -1181,6 +1181,7 @@ pub(super) async fn record_void(
     (relay, at): (relay::Model, i64),
 ) -> Result<(), PersonRequestError> {
     let decision = relay.id;
+    let relay_agent = relay.agent_id;
     let actor = require_stored_id(caller.person_id())?;
     RequestRelayRepository::builder()
         .connection(write.transaction())
@@ -1193,7 +1194,13 @@ pub(super) async fn record_void(
         &caller.tenant_id,
         void_fact(before, parent, decision),
     );
-    queue_taken_back(write, parent, decision, actor, stored_time(at)?);
+    queue_taken_back(
+        write,
+        parent,
+        (decision, relay_agent),
+        actor,
+        stored_time(at)?,
+    );
     Ok(())
 }
 
@@ -1239,30 +1246,17 @@ pub(super) async fn settle_void(
         )
         .await?
         .ok_or_else(|| anyhow::anyhow!("Held Not me has no relay"))?;
-    let (decision, holder, at) = (relay.id, hold.holder_person_id, deadline.timestamp_millis());
+    let (decision, relay_agent, holder, at) = (
+        relay.id,
+        relay.agent_id,
+        hold.holder_person_id,
+        deadline.timestamp_millis(),
+    );
     let before = row.clone();
     let knowledge = relay.operation == "decline_knowledge";
     // Reopening clears the decision time used to detect a gap between blockers.
     let wait_started_at = Box::pin(reopened_wait_start(write, row)).await?;
-    let parent = if knowledge {
-        let (proposal, entry) = declined_child(write, &relay).await?;
-        reopen_decline(
-            write,
-            (before.clone(), proposal, entry),
-            relay.person_id,
-            at,
-        )
-        .await?
-    } else if before.kind == "achievement" {
-        Box::pin(super::goals::reopen_achievement(
-            write,
-            before.clone(),
-            relay.person_id,
-        ))
-        .await?
-    } else {
-        reopen_request(write, before.clone(), relay.person_id, at).await?
-    };
+    let parent = reopen_for_void(write, &before, &relay, (knowledge, at)).await?;
     RequestRelayRepository::builder()
         .connection(write.transaction())
         .build()
@@ -1274,7 +1268,13 @@ pub(super) async fn settle_void(
         deadline,
         void_fact(&before, &parent, decision),
     );
-    queue_taken_back(write, &parent, decision, holder, deadline.fixed_offset());
+    queue_taken_back(
+        write,
+        &parent,
+        (decision, relay_agent),
+        holder,
+        deadline.fixed_offset(),
+    );
     queue_offer_void_withdrawal(write, &parent, at)?;
     // A Knowledge batch blocks no task.
     if !knowledge {
@@ -1282,6 +1282,33 @@ pub(super) async fn settle_void(
     }
     *row = parent;
     Ok(())
+}
+
+async fn reopen_for_void(
+    write: &mut crate::Write<'_>,
+    before: &request::Model,
+    relay: &relay::Model,
+    (knowledge, at): (bool, i64),
+) -> Result<request::Model, PersonRequestError> {
+    if knowledge {
+        let (proposal, entry) = declined_child(write, relay).await?;
+        reopen_decline(
+            write,
+            (before.clone(), proposal, entry),
+            relay.person_id,
+            at,
+        )
+        .await
+    } else if before.kind == "achievement" {
+        Box::pin(super::goals::reopen_achievement(
+            write,
+            before.clone(),
+            relay.person_id,
+        ))
+        .await
+    } else {
+        reopen_request(write, before.clone(), relay.person_id, at).await
+    }
 }
 
 async fn declined_child(
@@ -1515,6 +1542,7 @@ async fn lock_not_me_target(
                 .to_string(),
             crate::WriteOperation::NotMeRequest,
             None,
+            false,
         ),
     )
     .await?;
@@ -1586,6 +1614,9 @@ pub(super) fn reopened_proposal(model: proposal::Model) -> proposal::ActiveModel
     proposal.decline_reason = Set(None);
     proposal.decline_duplicate_of = Set(None);
     proposal.reject_reason = Set(None);
+    proposal.edited = Set(false);
+    proposal.held_edit = Set(None);
+    proposal.held_edit_by = Set(None);
     proposal
 }
 

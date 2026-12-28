@@ -20,6 +20,7 @@ use super::knowledge_diff::{
     proposal_difference_within_budget,
 };
 use super::knowledge_hash::proposal_hash;
+use super::knowledge_held_edit::{self as held_edit, HeldEdits};
 use super::knowledge_input::{
     KNOWLEDGE_CONTENT_MAX_CHARACTERS, derive_knowledge_display_name, derive_knowledge_title,
     validate_knowledge_path,
@@ -76,6 +77,7 @@ pub struct KnowledgeProposalFilters {
     pub by: KnowledgeProposalGrouping,
     batch: Option<String>,
     folder: Option<String>,
+    held_edits: HeldEdits,
 }
 
 impl KnowledgeProposalFilters {
@@ -97,7 +99,20 @@ impl KnowledgeProposalFilters {
         };
         let batch = batch.map(validate_batch_filter).transpose()?;
         let folder = folder.map(validate_folder_filter).transpose()?;
-        Ok(Self { by, batch, folder })
+        Ok(Self {
+            by,
+            batch,
+            folder,
+            held_edits: HeldEdits::Hidden,
+        })
+    }
+
+    /// Opt-in for a single-batch step-up read; ignored without a batch filter.
+    pub fn with_held_edits(mut self, include: bool) -> Self {
+        if include && self.batch.is_some() {
+            self.held_edits = HeldEdits::Shown;
+        }
+        self
     }
 }
 
@@ -382,7 +397,7 @@ pub async fn list_knowledge_proposals(
                 let items = hydrate_groups(
                     (handle.transaction(), state),
                     (caller, access.space.id, access.role, now),
-                    page_groups,
+                    (page_groups, filters.held_edits),
                 )
                 .await?;
                 Ok(build_page(summary, Page { items, next_cursor }))
@@ -843,12 +858,17 @@ fn group_by_folder(summary: &ClassifiedSummary) -> Vec<PendingGroup> {
 async fn hydrate_groups(
     (transaction, state): (&DatabaseTransaction, &LibraryState),
     (caller, space_id, role, now): (&Caller, Uuid, SpaceRole, DateTime<Utc>),
-    groups: Vec<PendingGroup>,
+    (mut groups, held_edits): (Vec<PendingGroup>, HeldEdits),
 ) -> Result<Vec<KnowledgeProposalGroup>, PersonRequestError> {
     if groups.is_empty() {
         return Ok(Vec::new());
     }
-    let lookups = load_lookups((transaction, state), (caller, space_id, now), &groups).await?;
+    let lookups = load_lookups(
+        (transaction, state),
+        (caller, space_id, now),
+        (&mut groups, held_edits),
+    )
+    .await?;
     let state = state.clone();
     // Comparing long texts takes CPU for longer than an async worker may be held.
     spawn_blocking(move || {
@@ -901,7 +921,7 @@ fn collect_lookup_ids(groups: &[PendingGroup]) -> LookupIds {
 async fn load_lookups(
     (transaction, state): (&DatabaseTransaction, &LibraryState),
     (caller, space_id, now): (&Caller, Uuid, DateTime<Utc>),
-    groups: &[PendingGroup],
+    (groups, held_edits): (&mut [PendingGroup], HeldEdits),
 ) -> Result<HydrateLookups, PersonRequestError> {
     let tenant_id = caller.tenant_id.as_str();
     let ids = collect_lookup_ids(groups);
@@ -911,22 +931,20 @@ async fn load_lookups(
     let knowledge_repo = KnowledgeRepository::builder()
         .connection(transaction)
         .build();
-    let proposals: HashMap<Uuid, proposal::Model> = proposal_repo
-        .by_ids(&ids.proposals)
-        .await?
-        .into_iter()
-        .map(|mut model| {
-            // A due Not me lists its proposal as open before the settle stores that.
-            "pending".clone_into(&mut model.status);
-            (model.id, model)
-        })
-        .collect();
     let entries: HashMap<Uuid, entry::Model> = knowledge_repo
         .by_ids(&ids.knowledge)
         .await?
         .into_iter()
         .map(|model| (model.id, model))
         .collect();
+    let proposals = load_effective_proposals(
+        &proposal_repo,
+        &ids.proposals,
+        caller,
+        (&entries, held_edits),
+    )
+    .await?;
+    let folder_list = effective_folders(groups, (&proposals, &entries), &ids.folders, held_edits);
     let linkable_entries =
         review_entry_links((transaction, state), Some(caller), entries.values()).await?;
     let pairs = collect_version_pairs(&proposals, &entries);
@@ -937,7 +955,7 @@ async fn load_lookups(
         .await?;
     let (_, current_rule_chars) = knowledge_repo.rules_usage(&space_id.to_string()).await?;
     let folder_rows = knowledge_repo
-        .published_in_folders(space_id, &ids.folders)
+        .published_in_folders(space_id, &folder_list)
         .await?;
     let people = people_names(transaction, tenant_id, &ids.people).await?;
     let agents = agent_names_for_caller(transaction, &[space_id], caller).await?;
@@ -959,6 +977,62 @@ async fn load_lookups(
         marks,
         current_rule_chars,
     })
+}
+
+async fn load_effective_proposals(
+    repo: &KnowledgeProposalRepository<'_, DatabaseTransaction>,
+    ids: &[Uuid],
+    caller: &Caller,
+    (entries, held_edits): (&HashMap<Uuid, entry::Model>, HeldEdits),
+) -> Result<HashMap<Uuid, proposal::Model>, PersonRequestError> {
+    let rows = repo.by_ids(ids).await?;
+    Ok(rows
+        .into_iter()
+        .map(|mut model| {
+            // A due Not me lists its proposal as open before the settle stores that.
+            "pending".clone_into(&mut model.status);
+            let effective = if held_edits == HeldEdits::Shown {
+                held_edit::seen(&model, Some(caller), entries.get(&model.knowledge_id)).into_owned()
+            } else {
+                model
+            };
+            (effective.id, effective)
+        })
+        .collect())
+}
+
+fn effective_folders(
+    groups: &mut [PendingGroup],
+    (proposals, entries): (
+        &HashMap<Uuid, proposal::Model>,
+        &HashMap<Uuid, entry::Model>,
+    ),
+    fallback: &[String],
+    held_edits: HeldEdits,
+) -> Vec<String> {
+    if held_edits != HeldEdits::Shown {
+        return fallback.to_vec();
+    }
+    let mut keys = BTreeSet::new();
+    for group in groups.iter_mut() {
+        for row in &mut group.rows {
+            if let (Some(child), Some(entry)) = (
+                proposals.get(&row.meta.id),
+                entries.get(&row.meta.knowledge_id),
+            ) {
+                let dest_path = child.new_path.as_deref().unwrap_or(&entry.path);
+                row.dest_folder_display = parent_folder(dest_path).map(str::to_owned);
+                row.dest_folder_key = row
+                    .dest_folder_display
+                    .as_deref()
+                    .map(str::to_lowercase)
+                    .unwrap_or_default();
+                row.dest_path_key = dest_path.to_lowercase();
+            }
+            keys.insert(row.dest_folder_key.clone());
+        }
+    }
+    keys.into_iter().collect()
 }
 
 pub(super) async fn review_entry_links<'a>(

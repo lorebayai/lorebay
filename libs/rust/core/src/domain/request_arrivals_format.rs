@@ -548,6 +548,13 @@ pub(super) fn format_goal_changed(
     format_goal_notice(row, lookups, "goal_changed")
 }
 
+pub(super) fn format_goal_reopened(
+    row: &agent_arrival::Model,
+    lookups: &ArrivalLookups<'_>,
+) -> Option<ArrivalItem> {
+    format_goal_notice(row, lookups, "goal_reopened")
+}
+
 pub(super) fn format_goal_dropped(
     row: &agent_arrival::Model,
     lookups: &ArrivalLookups<'_>,
@@ -669,7 +676,13 @@ fn format_goal_notice(
     };
     let goal_id = match task {
         Some(_) => row.source_id?,
-        None => lookups.pursuits.get(&row.source_id?)?.goal_id,
+        None => {
+            let id = row.source_id?;
+            lookups
+                .pursuits
+                .get(&id)
+                .map_or(id, |pursuit| pursuit.goal_id)
+        }
     };
     let goal = lookups.goals.get(&goal_id)?;
     if kind == "goal_ready"
@@ -686,6 +699,7 @@ fn format_goal_notice(
             "goal_returned" => "A goal returned to Proposed",
             "goal_achieved" => "A goal was achieved",
             "goal_changed" => "A goal changed",
+            "goal_reopened" => "A goal was reopened",
             "goal_not_yet" => "A goal isn't achieved yet",
             "goal_ready" => "A goal is ready to confirm",
             _ => "A goal was dropped",
@@ -727,6 +741,14 @@ fn private_goal_notice_words(
             let version = row.version.unwrap_or(goal.terms_version);
             changed_words(goal_key, task_key, &actor, version)
         }
+        "goal_reopened" => {
+            let version = row.version.unwrap_or(goal.terms_version);
+            let ended_pursuer = row
+                .source_id
+                .and_then(|id| lookups.pursuits.get(&id))
+                .is_some_and(|pursuit| pursuit.ended_at.is_some());
+            reopened_words((goal_key, task_key), &actor, (version, ended_pursuer))
+        }
         "goal_not_yet" => {
             let reason = match row.request_id {
                 Some(id) => lookups.requests.get(&id)?.resolution_text.as_deref()?,
@@ -750,6 +772,22 @@ fn changed_words(goal_key: &str, task_key: Option<&str>, actor: &str, version: i
     let with_task = task_key.map_or_else(String::new, |key| format!(" with {key}"));
     format!(
         "{goal_key} is at terms v{version} now, changed by {actor}. Read {goal_key} before you go on{with_task}."
+    )
+}
+
+fn reopened_words(
+    (goal_key, task_key): (&str, Option<&str>),
+    actor: &str,
+    (version, ended_pursuer): (i64, bool),
+) -> String {
+    let with_task = task_key.map_or_else(String::new, |key| format!(" with {key}"));
+    let action = if ended_pursuer {
+        " and pursue it again"
+    } else {
+        ""
+    };
+    format!(
+        "{actor} reopened {goal_key} at terms v{version}. Read {goal_key}{action} before you go on{with_task}."
     )
 }
 
@@ -1023,6 +1061,11 @@ fn knowledge_answer_words(
         row.created_at,
     );
     if approved {
+        if proposal.is_some_and(|item| item.edited) {
+            return format!(
+                "{label} approved by {decider} at {time}. {decider} changed its text before approving, so read the entry for what is in force."
+            );
+        }
         return format!("{label} approved by {decider} at {time}");
     }
     match proposal.and_then(|item| knowledge_decline_reason(item, lookups.duplicates)) {

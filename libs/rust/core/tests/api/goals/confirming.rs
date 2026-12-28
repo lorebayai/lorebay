@@ -165,6 +165,32 @@ async fn assert_waits_on_owner(f: &Fixture, t: &Team) {
 }
 
 #[tokio::test]
+async fn achievement_opened_by_owner_says_waiting_on_owner() {
+    databases(async |f| {
+        let t = team(f).await;
+        let harbor = f.agent_named(&f.person, "Harbor").await;
+        f.join_agent(&harbor, SPACE).await;
+        lorebay_core::deliver_ordinary_arrivals(&t.state, &harbor)
+            .await
+            .unwrap();
+        start(f, &t, vec![pass_fail("The release is usable")]).await;
+        record(&t, &f.person, "C-1", pass()).await;
+        let items = lorebay_core::list_arrivals(&t.state, &harbor, None)
+            .await
+            .unwrap()
+            .items;
+        let request = items
+            .iter()
+            .find(|item| item.kind == "request")
+            .expect("achievement arrival");
+        let words = request.words.as_deref().unwrap_or_default();
+        assert!(words.contains("waiting on alice"), "{words}");
+        assert!(!words.contains("asked by alice"), "{words}");
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn confirm_goal_achieves_goal_and_ends_its_work() {
     databases(async |f| {
         let t = waiting(f).await;
@@ -814,6 +840,42 @@ async fn not_me_returns_goal_to_its_agent() {
         .await
         .unwrap();
         assert!(listed.items.iter().any(|item| item.key == planned.key));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn not_me_confirmation_tells_pursuer_and_verifier() {
+    databases(async |f| {
+        let r = relay_setup(f, vec![pass_fail("The release is usable")], (true, true)).await;
+        let checker = f.agent_named(&r.sam, "Verifier").await;
+        f.join_agent(&checker, SPACE).await;
+        r.state
+            .run_write(async |w| lorebay_core::join_goal(w, &checker, at("G-1")).await)
+            .await
+            .unwrap();
+        deliver_ordinary_arrivals(&r.state, &r.quill).await.unwrap();
+        deliver_ordinary_arrivals(&r.state, &checker).await.unwrap();
+        let (_, req_key, decision) = relay_confirm(&r, &r.juno, "Confirm G-1.").await;
+        r.clock.advance(15 * DAY);
+        confirm_not_me(&r, &req_key, decision).await;
+        let quill_items = deliver_ordinary_arrivals(&r.state, &r.quill)
+            .await
+            .unwrap()
+            .items;
+        let check_items = deliver_ordinary_arrivals(&r.state, &checker)
+            .await
+            .unwrap()
+            .items;
+        assert!(quill_items.iter().any(|a| {
+            a.kind == "goal_reopened"
+                && !a
+                    .words
+                    .as_deref()
+                    .unwrap_or_default()
+                    .contains("pursue it again")
+        }));
+        assert!(check_items.iter().any(|a| a.kind == "goal_reopened"));
     })
     .await;
 }

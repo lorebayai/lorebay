@@ -458,6 +458,7 @@ mod knowledge_error;
 mod knowledge_flags;
 mod knowledge_hash;
 mod knowledge_health;
+mod knowledge_held_edit;
 mod knowledge_history;
 mod knowledge_input;
 mod knowledge_link_index;
