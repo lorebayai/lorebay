@@ -299,8 +299,7 @@ fn other_news(deletion: &Event, directory: &mut Directory) -> Result<Event> {
 #[test]
 fn org_removal_names_each_canceled_task_space() -> Result<()> {
     let registry = TypeRegistry::new(core_types())?;
-    let (tenant, actor, design, ops, gone) = (
-        Uuid::now_v7(),
+    let (tenant, actor, design, ops) = (
         Uuid::now_v7(),
         Uuid::now_v7(),
         Uuid::now_v7(),
@@ -350,6 +349,18 @@ fn org_removal_names_each_canceled_task_space() -> Result<()> {
             "Your agents' tasks T-1 in Design and T-1 in Ops were canceled."
         ),])
     );
+    Ok(())
+}
+
+#[test]
+fn org_leave_falls_back_when_canceled_task_space_is_missing() -> Result<()> {
+    let registry = TypeRegistry::new(core_types())?;
+    let (tenant, actor, gone) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
+    let mut context = render_context()?;
+    context.names = BTreeMap::from([(tenant, named("Cartography")), (actor, named("Sam"))]);
+    let notice = registry
+        .types_for("person.removed", 1)
+        .context("No type claims person.removed [1]")?;
     let deleted = tenancy_moment(
         "person.removed",
         "RemovePerson",

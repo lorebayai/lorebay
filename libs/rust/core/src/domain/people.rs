@@ -1158,10 +1158,20 @@ async fn remove_person_in_tenant(
         },
     )
     .await?;
+    record_person_removal(write, tenant, model.id, &effects).await?;
+    Ok(model.into())
+}
+
+async fn record_person_removal(
+    write: &mut Write<'_>,
+    tenant: &str,
+    person_id: Uuid,
+    effects: &AgentDeparture,
+) -> Result<(), PersonError> {
     let facts = removal_space_facts(
         write.transaction(),
         tenant,
-        &effects,
+        effects,
         &write.state().settings().catalogs,
     )
     .await?;
@@ -1169,13 +1179,13 @@ async fn remove_person_in_tenant(
         WriteOperation::RemovePerson,
         tenant,
         (
-            vec![object_refs("person", model.id, None)],
+            vec![object_refs("person", person_id, None)],
             effects.org_removal_metadata(),
         ),
         facts,
     );
-    write.record_departure(&effects)?;
-    Ok(model.into())
+    write.record_departure(effects)?;
+    Ok(())
 }
 
 async fn removal_space_facts(
