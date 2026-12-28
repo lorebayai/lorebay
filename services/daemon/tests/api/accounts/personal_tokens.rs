@@ -1045,23 +1045,11 @@ async fn space_token_narrows_agent_prompts_and_run_spaces() {
     server.stop().await;
 }
 
-async fn setup_cross_namespace_notice_probe() -> (Server, String, String, Value) {
-    let server = Server::configured_with_users(
-        &[
-            (helpers::TEST_USERNAME, helpers::TEST_PASSWORD),
-            ("bob", helpers::TEST_PASSWORD),
-        ],
-        |c| {
-            c["sign_in"]["fresh_for"] = json!("15m");
-            c["release"]["personal_spaces"] = json!(true);
-        },
-    )
-    .await;
-    let browser = create_password_session_ok(&server, DEVICE_A).await;
-    let bob = helpers::login(&server, "bob").await;
-    create_space(&server, &bob, "Sales").await;
+async fn removed_sales_notice_code(server: &Server, browser: &Value) -> String {
+    let bob = helpers::login(server, "bob").await;
+    create_space(server, &bob, "Sales").await;
     let add = request(
-        &server,
+        server,
         &bob,
         Method::POST,
         &namespace_path("/spaces/sales/members"),
@@ -1069,14 +1057,9 @@ async fn setup_cross_namespace_notice_probe() -> (Server, String, String, Value)
     )
     .await;
     assert_eq!(add.status(), StatusCode::CREATED);
-    token(
-        &server,
-        &browser,
-        json!({"name":"sales-bot","space":"sales"}),
-    )
-    .await;
+    token(server, browser, json!({"name":"sales-bot","space":"sales"})).await;
     let del = request(
-        &server,
+        server,
         &bob,
         Method::DELETE,
         &namespace_path("/spaces/sales/members/alice"),
@@ -1085,12 +1068,12 @@ async fn setup_cross_namespace_notice_probe() -> (Server, String, String, Value)
     .await;
     assert_eq!(del.status(), StatusCode::OK);
     let bearer = browser["access_token"].as_str().unwrap();
-    let inbox = inbox::wait_for_inbox_update(&server, bearer, &namespace_path("/inbox"), |i| {
+    let inbox = inbox::wait_for_inbox_update(server, bearer, &namespace_path("/inbox"), |i| {
         i.to_string().contains("sales-bot")
     })
     .await
     .unwrap();
-    let code = inbox["items"]
+    inbox["items"]
         .as_array()
         .unwrap()
         .iter()
@@ -1098,7 +1081,11 @@ async fn setup_cross_namespace_notice_probe() -> (Server, String, String, Value)
         .unwrap()["id"]
         .as_str()
         .unwrap()
-        .to_owned();
+        .to_owned()
+}
+
+async fn personal_ops_token(server: &Server, browser: &Value) -> (String, Value) {
+    let bearer = browser["access_token"].as_str().unwrap();
     let namespaces: Value = server
         .internal(Method::GET, "/v1/namespaces", "127.0.0.1")
         .bearer_auth(bearer)
@@ -1136,12 +1123,25 @@ async fn setup_cross_namespace_notice_probe() -> (Server, String, String, Value)
         .json()
         .await
         .unwrap();
-    (server, other_ns, code, ops)
+    (other_ns, ops)
 }
 
 #[tokio::test]
 async fn space_token_hides_security_notice_from_another_namespace_as_not_found() {
-    let (server, other_ns, code, ops) = setup_cross_namespace_notice_probe().await;
+    let server = Server::configured_with_users(
+        &[
+            (helpers::TEST_USERNAME, helpers::TEST_PASSWORD),
+            ("bob", helpers::TEST_PASSWORD),
+        ],
+        |c| {
+            c["sign_in"]["fresh_for"] = json!("15m");
+            c["release"]["personal_spaces"] = json!(true);
+        },
+    )
+    .await;
+    let browser = create_password_session_ok(&server, DEVICE_A).await;
+    let code = removed_sales_notice_code(&server, &browser).await;
+    let (other_ns, ops) = personal_ops_token(&server, &browser).await;
     let response = request(
         &server,
         &credentials(&ops),
