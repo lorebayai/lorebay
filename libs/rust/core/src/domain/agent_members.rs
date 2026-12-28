@@ -10,7 +10,9 @@ use thiserror::Error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::agent_departure_notice::{clear_departure, departure_space_name, removed_member_error};
+use super::agent_departure_notice::{
+    UNNAMED_SPACE, clear_departure, departure_space_name, removed_member_error,
+};
 use super::agent_names::{
     agent_name, agent_names_for, agent_names_for_caller, matches_agent_query,
 };
@@ -557,16 +559,48 @@ pub async fn admit_named_agent(
     {
         return finish_existing_admission(write, caller, &space, existing, input).await;
     }
-    let sponsor_added = add_joining_sponsor(write, caller, &space, standing, &input.agent).await?;
+    finish_new_admission(
+        write,
+        caller,
+        (space, role, existing),
+        input,
+        (standing, locked_hold),
+    )
+    .await
+}
+
+async fn finish_new_admission(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    (space, role, existing): (space::Model, SpaceRole, Option<member::Model>),
+    input: AgentAdmissionInput,
+    (standing, held_join): (
+        SponsorStanding,
+        Option<(HeldJoin, Uuid, Option<space_person_request::Model>)>,
+    ),
+) -> Result<AgentAdmission, AgentMembershipError> {
+    let sponsor = add_joining_sponsor(write, caller, &space, standing, &input.agent)
+        .await?
+        .map(|(name, role)| (name, role, space.name.clone()));
+    let previously_admitted = existing
+        .as_ref()
+        .is_some_and(|row| row.admitted_at.is_some());
     let mut admitted = Box::pin(admit_membership(
         write,
         caller,
         (space, role, existing),
         input,
-        locked_hold,
+        held_join,
     ))
     .await?;
-    admitted.sponsor_added = sponsor_added;
+    admitted.sponsor_added = sponsor.map(|(name, role, space)| {
+        let shown = if previously_admitted && admitted.state == "pending" {
+            UNNAMED_SPACE
+        } else {
+            &space
+        };
+        format!("{name} was added to {shown} as {}.", role.label())
+    });
     Ok(admitted)
 }
 
@@ -590,7 +624,7 @@ async fn add_joining_sponsor(
     space: &space::Model,
     standing: SponsorStanding,
     agent: &AgentIdentity,
-) -> Result<Option<String>, AgentMembershipError> {
+) -> Result<Option<(String, SpaceRole)>, AgentMembershipError> {
     let SponsorStanding::Joins(existing) = standing else {
         return Ok(None);
     };
@@ -607,12 +641,7 @@ async fn add_joining_sponsor(
         vec![object_refs("person", person.id, Some(space.id))],
         agent.clone(),
     );
-    Ok(Some(format!(
-        "{} was added to {} as {}.",
-        person.name,
-        space.name,
-        roles.authorized().label()
-    )))
+    Ok(Some((person.name, roles.authorized())))
 }
 
 async fn finish_existing_admission(

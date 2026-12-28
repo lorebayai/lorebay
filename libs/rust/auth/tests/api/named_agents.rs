@@ -29,11 +29,11 @@ use lorebay_core::{
     IneligibleReason, KindDecision, KindDecisionAsk, KindOperation, KnowledgeTarget,
     NewKnowledgeEntry, NewSpace, OrgRole, PageOptions, PersonRequestContent, PersonRequestSource,
     PersonRequestStatus, PersonalContextAccess, RequestApproval, RequestForm, RequestKinds,
-    RouteAsk, SpaceAccessError, SpaceJoinPrompt, SpaceRole, SpaceVisibility,
+    RouteAsk, SpaceAccessError, SpaceChanges, SpaceJoinPrompt, SpaceRole, SpaceVisibility,
     VersionedKnowledgeTarget, WaitingRequestFilters, Write, WriteOperation, WriteScope,
-    approve_request_in_namespace, ask_request, create_knowledge_entry, create_space_as_owner,
-    get_space_join_prompt, list_waiting_requests, read_person_request_by_id, read_space,
-    remove_person, rotate_space_join_code, rule_knowledge, submit_person_request,
+    approve_request_in_namespace, ask_request, change_space, create_knowledge_entry,
+    create_space_as_owner, get_space_join_prompt, list_waiting_requests, read_person_request_by_id,
+    read_space, remove_person, rotate_space_join_code, rule_knowledge, submit_person_request,
 };
 use lorebay_jobs::{JobRunner, jobs};
 use lorebay_messages::{Value as MessageValue, message};
@@ -3986,17 +3986,58 @@ async fn agent_join_adds_sponsor_who_left_open_space() -> Result<()> {
         let repeated = start(&auth, bearer, "").await?;
         let agent = joined["agent"]["id"].as_str().context("agent ID")?;
         assert_departure_on_plugin_reads(&auth, bearer, agent, target.0, left).await?;
+        let changes = SpaceChanges::new(Some("Planning".into()), None, None, None, None)?;
+        auth.library
+            .run_write(async |write| change_space(write, &owner, target.0, changes).await)
+            .await?;
         let rejoined = join(&auth, bearer, target, "Eve's agent", StatusCode::OK).await?;
         let notice = rejoined["notice"].as_str().context("rejoin notice")?;
         assert_eq!(repeated["notice"], left);
         assert!(notice.starts_with("eve left Team."));
-        assert!(notice.ends_with("eve was added to Team as Contributor."));
+        assert!(notice.ends_with("eve was added to Planning as Contributor."));
         assert!(start(&auth, bearer, "").await?.get("notice").is_none());
         assert_eq!(rejoined["agent"], joined["agent"]);
         assert_eq!(
             read_space(&auth.library, &sponsor, target.0).await?.role,
             SpaceRole::Contributor
         );
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn pending_agent_return_omits_renamed_space_from_sponsor_notice() -> Result<()> {
+    with_database(async |db| {
+        let (_, auth, alice, sponsor, tool) = nonmember_sponsor(db).await?;
+        let prompt = team_prompt(&auth, &alice).await?;
+        let owner = token_caller(&auth, token(&alice)?, "org-a").await?;
+        let target = (prompt.space.id.as_str(), prompt.join_code.as_str());
+        let bearer = token(&tool)?;
+        let joined = join(&auth, bearer, target, "Eve's agent", StatusCode::OK).await?;
+        lorebay_core::leave_space(
+            &auth.library,
+            &sponsor,
+            target.0,
+            &Default::default(),
+            RemovalConfirmation::Confirmed,
+        )
+        .await?;
+        let name = "Planning";
+        let changes = SpaceChanges::new(Some(name.into()), None, None, Some(true), None)?;
+        auth.library
+            .run_write(async |write| change_space(write, &owner, target.0, changes).await)
+            .await?;
+
+        let waiting = join(&auth, bearer, target, "Eve's agent", StatusCode::ACCEPTED).await?;
+        assert_eq!(waiting["agent"], joined["agent"]);
+        assert_eq!(waiting["join"], "pending");
+        let notice = waiting["notice"].as_str().context("sponsor notice")?;
+        assert!(
+            notice.ends_with("eve was added to the space as Contributor."),
+            "{notice}"
+        );
+        assert!(!notice.contains(name), "{notice}");
         Ok(())
     })
     .await
