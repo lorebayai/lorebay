@@ -11,8 +11,7 @@ import { getNamespace, listNamespaces } from "../api/namespaces";
 import { isReleased, releasedSurfaces } from "../capabilities";
 import type { Bases } from "../host";
 import { liveSlug } from "../live/scope";
-import { isReserved, matchRoute, routePath } from "../routes";
-import { takesNamespaceQuery } from "../routes/namespace";
+import { isReserved, routePath } from "../routes";
 import {
   decodeSegment,
   relativeWebPath,
@@ -25,7 +24,7 @@ import {
   requestAddress,
   webAddress,
 } from "./address";
-import { readPageRoutes, redirectWithPageQuery } from "./page-routes";
+import { redirectWithPageQuery } from "./page-routes";
 import { call, WebApiError } from "./caller";
 import { readDiscovery } from "./discovery";
 import { endSessionOnRefusal, sessionRefusalAddress } from "./session";
@@ -47,8 +46,8 @@ export interface PageNamespace {
 }
 
 /** Reads the viewer's full namespace list once for this request. */
-export const readNamespaces = cache((token?: string) =>
-  collectNamespaces((input) => call(listNamespaces, input, { token })),
+export const readNamespaces = cache(() =>
+  collectNamespaces((input) => call(listNamespaces, input)),
 );
 
 export async function collectNamespaces(
@@ -145,39 +144,6 @@ function defaultNamespaceSlug(
       ? orgs[0]
       : namespaces.find(({ kind }) => kind === "personal");
   return (current ?? fallback)?.slug ?? null;
-}
-
-/** Completes a shell address before a sign-in action sends it to the router. */
-export async function completeShellAddress(
-  target: URL,
-  token?: string,
-): Promise<URL> {
-  const { bases } = host;
-  const pages = readPageRoutes();
-  const path = relativeWebPath(bases.web, target.pathname);
-  if (
-    target.searchParams.has("namespace") ||
-    !takesNamespaceQuery(matchRoute(path, pages), pages)
-  )
-    return target;
-
-  try {
-    const [namespaces, cookieStore] = await Promise.all([
-      readNamespaces(token),
-      cookies(),
-    ]);
-    const currentId = cookieStore.get(tenantCookie)?.value;
-    const move =
-      currentId &&
-      (await lostAddress(namespaces, currentId, bases, namespaceSurfaces));
-    if (move)
-      return new URL(withPageQuery(bases.web, move, target.searchParams));
-    const slug = defaultNamespaceSlug(namespaces, currentId);
-    if (slug) target.searchParams.set("namespace", slug);
-  } catch (error) {
-    if (!(error instanceof WebApiError)) throw error;
-  }
-  return target;
 }
 
 export async function resolveNamespace(

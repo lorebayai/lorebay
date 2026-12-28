@@ -2,6 +2,7 @@ import "server-only";
 
 import { randomBytes } from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
+import { z } from "zod";
 
 import { getAppearance } from "../api/accounts";
 import { getNamespace, listNamespaces } from "../api/namespaces";
@@ -68,6 +69,7 @@ import {
 
 const cspHeader = "Content-Security-Policy";
 const nonceHeader = "x-nonce";
+const namespaceId = z.uuid();
 const staticPaths = new Set([
   "/favicon.ico",
   "/email/lorebay-lockup-light.png",
@@ -262,7 +264,7 @@ async function authDocument(
   return { ...blocked, setup, challenge: setup.kind === "namespace" };
 }
 
-function fetchesAccountPage(headers: Headers): boolean {
+function fetchesPage(headers: Headers): boolean {
   // Next normalizes its Flight headers in the proxy, but keeps Fetch Metadata
   // and the Accept header, including the one forwarded by fetch actions.
   return (
@@ -314,8 +316,7 @@ async function preflightPage(
         surfaces: async () => surfaces ?? releasedSurfaces(await discover()),
       },
     );
-    // A redirect from a shared layout can survive Next's query-only navigation.
-    if (completeNamespace && result.kind !== "unknown") {
+    if (completeNamespace) {
       const target = new URL(address, bases.web);
       if (result.kind === "move")
         return {
@@ -324,8 +325,11 @@ async function preflightPage(
             withPageQuery(bases.web, result.address, target.searchParams),
           ),
         };
-      target.searchParams.set("namespace", result.namespace.slug);
-      return { kind: "redirect", address: target };
+      if (result.kind === "unknown") return { kind: "scope-denied" };
+      if (requested === null) {
+        target.searchParams.set("namespace", result.namespace.slug);
+        return { kind: "redirect", address: target };
+      }
     }
     if (!discovery || !surfaces || !isReleased("inbox", surfaces)) return;
     if (result.kind === "unknown" && result.coreDenied)
@@ -340,13 +344,17 @@ async function preflightPage(
     };
   } catch (error) {
     if (!(error instanceof WebApiError)) throw error;
-    if (!inbox) return;
     const refusal = sessionRefusalAddress(bases, error, address);
     if (refusal) return { kind: "redirect", address: refusal };
     if (error.kind === "problem" && error.status === 401)
       return { kind: "redirect", address: signInAddress(bases, address) };
     if (isInboxScopeDenial(error)) return { kind: "scope-denied" };
-    if (error.kind !== "problem" || error.status >= 500 || error.status === 429)
+    if (
+      completeNamespace ||
+      error.kind !== "problem" ||
+      error.status >= 500 ||
+      error.status === 429
+    )
       return { kind: "unavailable" };
     return;
   }
@@ -474,7 +482,7 @@ export function createProxy(
       !staticPaths.has(documentPath) &&
       !request.headers.has("rsc") &&
       !request.headers.has("next-action") &&
-      !(accountRoute && fetchesAccountPage(request.headers));
+      !(accountRoute && fetchesPage(request.headers));
 
     const nonce = isDocument ? randomBytes(16).toString("base64") : undefined;
     const { session, verified, changes, ended, accountDeleted } =
@@ -499,9 +507,16 @@ export function createProxy(
     }
     const inbox = mountedRoute === "inbox";
     const completeNamespace =
-      namespace === null && takesNamespaceQuery(mounted, pages);
+      takesNamespaceQuery(mounted, pages) &&
+      (namespace === null || namespaceId.safeParse(namespace).success);
+    // Next keeps the action's original URL when it follows a redirect for Flight data.
+    const needsDocument =
+      isPageRequest &&
+      verified &&
+      completeNamespace &&
+      fetchesPage(request.headers);
     const preflight =
-      isPageRequest && (inbox || completeNamespace)
+      !needsDocument && isPageRequest && (inbox || completeNamespace)
         ? verified
           ? await preflightPage(
               host,
@@ -521,7 +536,7 @@ export function createProxy(
                       address,
                     ),
               }
-            : inbox && session === "unreachable"
+            : session === "unreachable"
               ? { kind: "unavailable" as const }
               : undefined
         : undefined;
@@ -583,8 +598,9 @@ export function createProxy(
       headers.set(cspHeader, policy);
     }
 
-    const response =
-      preflight?.kind === "redirect"
+    const response = needsDocument
+      ? new NextResponse(null, { status: 204 })
+      : preflight?.kind === "redirect"
         ? NextResponse.redirect(preflight.address)
         : malformed
           ? isPageRequest
@@ -609,7 +625,7 @@ export function createProxy(
         response.cookies.set(change);
       }
     }
-    if (preflight || changes)
+    if (needsDocument || preflight || changes)
       response.headers.set("Cache-Control", "private, no-store");
     response.headers.delete(inboxDocumentHeader);
     response.headers.delete(cspHeader);

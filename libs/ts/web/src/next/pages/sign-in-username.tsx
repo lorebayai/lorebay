@@ -25,7 +25,7 @@ const Page = withAuthPageRetry(async function SignInUsernamePage() {
   const next = returnPath(supplied);
   if (access.kind === "notice") {
     // A sign-in on its way to `next` must not stop on a page the server lacks.
-    if (supplied !== undefined) return redirectAfterAuth(next);
+    if (supplied !== undefined) redirectAfterAuth(next);
     return <AuthLinkNotice access={access} />;
   }
   const profile = await call(getProfile, {}).catch((error: unknown) => {
@@ -34,7 +34,7 @@ const Page = withAuthPageRetry(async function SignInUsernamePage() {
     throw error;
   });
   // An unreadable profile must not stop a sign-in either.
-  if (!profile || profile.username_confirmed) return redirectAfterAuth(next);
+  if (!profile || profile.username_confirmed) redirectAfterAuth(next);
   // The server numbers `person` where it could make no username, and the person types one.
   const unnamed =
     /^person(-\d+)?$/u.test(profile.username) &&
