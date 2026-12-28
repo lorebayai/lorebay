@@ -71,7 +71,7 @@ export interface ReviewChange {
   /** The approval hash, which covers the entry's text where the change leaves it alone. */
   hash?: string;
   /** The entry as it stood when `hash` was taken. */
-  base?: { body: string; summary: string };
+  base?: { name: string; body: string; summary: string };
   revisedAt?: string;
   stepUp?: { href?: string };
   /** This server offers no way to approve the change. */

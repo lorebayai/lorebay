@@ -846,6 +846,7 @@ export async function readKnowledgeReviewData({
         ...(typeof baseEntry?.content === "string"
           ? {
               base: {
+                name: baseEntry.name,
                 body: baseEntry.content,
                 summary: baseEntry.summary ?? "",
               },
