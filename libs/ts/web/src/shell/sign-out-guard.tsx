@@ -4,6 +4,7 @@ import { Activity, type ReactNode } from "react";
 
 import { AddressStateView } from "./not-found/address-state-view";
 import type { SignOutState } from "./sign-out-signal";
+import { SignedOutDraft } from "./state-view";
 
 export function SignOutGuard({
   state,
@@ -13,16 +14,20 @@ export function SignOutGuard({
   children: ReactNode;
 }) {
   if (state.signedOut) return null;
+  const checking = state.restoring || state.checking;
   return (
     <>
-      {state.restoring && state.offline && (
+      {checking && state.offline ? (
         <AddressStateView
           state={state.offline === "away" ? "error" : "offline"}
           outside="standalone"
           onRetry={state.retry}
         />
-      )}
-      <Activity mode={state.restoring ? "hidden" : "visible"}>
+      ) : state.checking ? (
+        <AddressStateView state="loading" />
+      ) : null}
+      {state.draftHref && <SignedOutDraft href={state.draftHref} />}
+      <Activity mode={checking || state.draftHref ? "hidden" : "visible"}>
         {children}
       </Activity>
     </>

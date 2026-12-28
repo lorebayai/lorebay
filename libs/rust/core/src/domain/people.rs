@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use icu_casemap::CaseMapper;
 use lorebay_database::begin_read;
@@ -869,6 +869,25 @@ pub(crate) async fn people_with_former<C: ConnectionTrait>(
             )
         })
         .collect())
+}
+
+/// Each person's name, and the IDs of those who have left the tenant.
+pub(crate) async fn names_and_former<C: ConnectionTrait>(
+    connection: &C,
+    tenant: &str,
+    ids: &[String],
+) -> Result<(HashMap<String, String>, HashSet<String>), DbErr> {
+    let people = people_with_former(connection, tenant, ids).await?;
+    let former = people
+        .iter()
+        .filter(|(_, (_, former))| *former)
+        .map(|(id, _)| id.clone())
+        .collect();
+    let names = people
+        .into_iter()
+        .map(|(id, (name, _))| (id, name))
+        .collect();
+    Ok((names, former))
 }
 
 /// The display name and username of each person in the tenant, without former members.

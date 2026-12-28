@@ -42,6 +42,7 @@ const checkedPages: ReadonlySet<string> = new Set([
   "auth_confirm",
   "second_step",
   "forgot_password",
+  "sign_in_download",
 ]);
 
 // One item is enough to learn whether the server takes the token, on any release of the web.
@@ -58,6 +59,16 @@ async function refusesCookieAs(code: string): Promise<boolean> {
   return readSignIn().then(
     () => false,
     (error: unknown) => error instanceof WebApiError && error.code === code,
+  );
+}
+
+/** The viewer whose sign-in reads the server, which one still owing its second step does not. */
+export async function getReadingViewer(): Promise<Viewer | null> {
+  const viewer = await getViewer();
+  if (!viewer) return null;
+  return readSignIn().then(
+    () => viewer,
+    () => null,
   );
 }
 

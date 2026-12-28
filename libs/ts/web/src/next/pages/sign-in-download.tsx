@@ -1,3 +1,4 @@
+import { host } from "@host";
 import { redirect } from "next/navigation";
 
 import { routePath } from "../../routes";
@@ -16,13 +17,14 @@ import {
   withAuthPageRetry,
 } from "../auth/auth-page";
 import { withAreas } from "../messages";
+import { StandaloneNoticeClient } from "./standalone-notice-client";
 
 export const generateMetadata = authPageMetadata("sign_in_download");
 
 const Page = withAuthPageRetry(async function SignInDownloadPage() {
   const access = await gate("sign_in_download");
   if (access.kind === "notice") return <AuthLinkNotice access={access} />;
-  const { url } = await authRequest();
+  const { path, url } = await authRequest();
   const target = returnAddress(singleQuery(url.searchParams, "next"));
   const download = isDownloadAddress(target);
   if (!access.viewer) {
@@ -37,7 +39,15 @@ const Page = withAuthPageRetry(async function SignInDownloadPage() {
   const shown =
     target.searchParams.get("shown") ?? target.searchParams.get("namespace");
   if (shown) onward.searchParams.set("namespace", shown);
-  return <DownloadStarted href={target.href} continueHref={onward.href} />;
+  return (
+    <StandaloneNoticeClient
+      webBase={host.bases.web}
+      reader={access.viewer.userId}
+      returnPath={path}
+    >
+      <DownloadStarted href={target.href} continueHref={onward.href} />
+    </StandaloneNoticeClient>
+  );
 });
 
 export default withAreas(["account"], Page);

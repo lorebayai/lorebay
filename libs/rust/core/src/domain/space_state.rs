@@ -346,6 +346,7 @@ pub(crate) const fn archive_rule(operation: WriteOperation) -> ArchiveRule {
         | DisconnectAgent
         | DisconnectSignIn
         | EndAbandonedStores
+        | AddFileTexts
         | AddRenditions
         | MarkInboxRead
         | MarkSeen
@@ -409,6 +410,7 @@ pub(crate) const fn archive_rule(operation: WriteOperation) -> ArchiveRule {
         | ApproveRequest
         | AskApproval
         | AskQuestion
+        | AskSponsor
         | BindAgentSession
         | CancelTask
         | ChangeAccountStop
@@ -530,6 +532,7 @@ pub(crate) const fn hold_rule(operation: WriteOperation) -> HoldRule {
         | DisconnectAgent
         | DisconnectSignIn
         | EndAbandonedStores
+        | AddFileTexts
         | AddRenditions
         | MarkInboxRead
         | MarkSeen
@@ -590,6 +593,7 @@ pub(crate) const fn hold_rule(operation: WriteOperation) -> HoldRule {
         | ApproveRequest
         | AskApproval
         | AskQuestion
+        | AskSponsor
         | CancelTask
         | ChangeAccountStop
         | ChangeKnowledgeEntry

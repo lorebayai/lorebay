@@ -2162,7 +2162,26 @@ export function OrgMembersStory({
     const carriesQuill = row.sponsoredAgents.some(({ id }) => id === "quill");
     const removesPriya = row.id === "priya" && carriesQuill;
     const transfersPriyaWork = removesPriya && recipient;
+    const elena = records.find(
+      ({ id, removed_at }) => id === "elena" && !removed_at,
+    );
+    const spaceOwners =
+      removesPriya && viewer && elena
+        ? world.spaces
+            .toSorted((a, b) => a.name.localeCompare(b.name))
+            .map(({ id, name }) => ({
+              id,
+              name,
+              owners: [
+                id === "research"
+                  ? { id: elena.id, name: elena.name }
+                  : { id: viewer.id, name: viewer.name },
+              ],
+            }))
+        : undefined;
     return {
+      spaceOwners,
+      privateSpaceOwners: spaceOwners && { spaces: 1, yours: 1 },
       agents: row.sponsoredAgents.map((agent) => ({
         agent,
         ...(agent.id === "quill"
@@ -2294,6 +2313,7 @@ export function OrgMembersStory({
     return {
       applied: false,
       preview,
+      access: ["Takes away: writing and deciding in spaces."],
       hostLines: ["They leave the Weekly digest list."],
     };
   }

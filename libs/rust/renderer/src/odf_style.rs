@@ -209,7 +209,7 @@ impl Props {
 }
 
 impl Rgb {
-    fn near(self, other: Self) -> bool {
+    pub(crate) fn near(self, other: Self) -> bool {
         self.0
             .iter()
             .zip(other.0)
@@ -217,7 +217,7 @@ impl Rgb {
     }
 
     /// `color` drawn at `opacity` over this color: this plus (`color` less this) times the opacity, per channel.
-    fn under(self, color: Self, opacity: f32) -> Self {
+    pub(crate) fn under(self, color: Self, opacity: f32) -> Self {
         let opacity = opacity.clamp(0.0, 1.0);
         let mut blended = self.0;
         for (channel, top) in blended.iter_mut().zip(color.0) {
