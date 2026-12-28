@@ -700,7 +700,12 @@ export function RequestDetail({
                   !handled && difference
                     ? difference
                         .filter((line) => !markedRevision(line).marked)
-                        .map((line) => markedRevision(line).after)
+                        .map((line) => {
+                          const text = markedRevision(line).after;
+                          return text.startsWith("Summary: ")
+                            ? text.slice("Summary: ".length)
+                            : text;
+                        })
                     : [];
                 return (
                   <li key={id} dir="auto">

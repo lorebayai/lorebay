@@ -124,11 +124,11 @@ function waitingBody(
     ),
     blockingCount: rows.filter(({ request }) => request.blocking).length,
     oldestWait: oldest?.request.age,
-    others: rows.map(({ request, waitsOnId, href }) => ({
+    others: rows.map(({ request, waitsOnId, href, targetInRow }) => ({
       id: request.id,
       preview: false,
       agent: request.askerLabel ?? request.asker,
-      q: request.question,
+      q: targetInRow ? request.target.title : request.question,
       who: request.assignedTo || nobody,
       whoId: waitsOnId,
       age: request.age,
