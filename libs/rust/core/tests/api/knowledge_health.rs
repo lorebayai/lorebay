@@ -521,25 +521,16 @@ async fn broken_link_stops_at_unavailable_historical_match() {
     with_postgres(assert_unavailable_history_stops).await;
 }
 
-async fn assert_unavailable_history_stops(fixture: &Fixture) {
-    fixture.space().await;
-    let removed = seed_entry(&fixture.state, &fixture.person, "Guide?r=1", "Old").await;
+async fn move_and_delete(fixture: &Fixture, entry: &KnowledgeEntry, to: &str) {
     let move_target = VersionedKnowledgeTarget::new(
-        KnowledgeTarget::new(None, Some(removed.id.clone())).unwrap(),
-        removed.version.unwrap(),
+        KnowledgeTarget::new(None, Some(entry.id.clone())).unwrap(),
+        entry.version.unwrap(),
     )
     .unwrap();
     let moved = match fixture
         .state
         .run_write(async |write| {
-            move_knowledge_entry(
-                write,
-                &fixture.person,
-                SPACE,
-                move_target,
-                "OldGuide".to_owned(),
-            )
-            .await
+            move_knowledge_entry(write, &fixture.person, SPACE, move_target, to.to_owned()).await
         })
         .await
         .unwrap()
@@ -559,6 +550,12 @@ async fn assert_unavailable_history_stops(fixture: &Fixture) {
         })
         .await
         .unwrap();
+}
+
+async fn assert_unavailable_history_stops(fixture: &Fixture) {
+    fixture.space().await;
+    let removed = seed_entry(&fixture.state, &fixture.person, "Guide?r=1", "Old").await;
+    move_and_delete(fixture, &removed, "OldGuide").await;
     let _fallback = seed_entry(&fixture.state, &fixture.person, "Guide", "Fallback").await;
     let source = seed_entry(
         &fixture.state,
@@ -618,6 +615,12 @@ async fn unused_flag_respects_90_day_cutoff_and_clears_on_read() {
     with_postgres(assert_unused_boundaries).await;
 }
 
+async fn seed_read_days_ago(fixture: &Fixture, space_id: uuid::Uuid, entry_id: &str, days: i64) {
+    let id = uuid::Uuid::parse_str(entry_id).unwrap();
+    record_knowledge_reads(&fixture.state, &fixture.person, space_id, &[id]).await;
+    backdate_read_day(fixture, entry_id, days).await;
+}
+
 async fn assert_unused_boundaries(fixture: &Fixture) {
     fixture.space().await;
     let viewer = person(fixture, "viewer").await.unwrap();
@@ -631,22 +634,8 @@ async fn assert_unused_boundaries(fixture: &Fixture) {
     backdate_entry_created_at(fixture, &boundary_old.id, 90).await;
     backdate_entry_created_at(fixture, &read_stale.id, 120).await;
     backdate_entry_created_at(fixture, &read_recent.id, 120).await;
-    record_knowledge_reads(
-        &fixture.state,
-        &fixture.person,
-        space_id,
-        &[uuid::Uuid::parse_str(&read_stale.id).unwrap()],
-    )
-    .await;
-    backdate_read_day(fixture, &read_stale.id, 90).await;
-    record_knowledge_reads(
-        &fixture.state,
-        &fixture.person,
-        space_id,
-        &[uuid::Uuid::parse_str(&read_recent.id).unwrap()],
-    )
-    .await;
-    backdate_read_day(fixture, &read_recent.id, 89).await;
+    seed_read_days_ago(fixture, space_id, &read_stale.id, 90).await;
+    seed_read_days_ago(fixture, space_id, &read_recent.id, 89).await;
     let report = health(
         &fixture.state,
         &fixture.person,
@@ -659,7 +648,6 @@ async fn assert_unused_boundaries(fixture: &Fixture) {
     let mut expected = vec![boundary_old.id.as_str(), read_stale.id.as_str()];
     expected.sort_unstable();
     assert_eq!(ids, expected);
-    // Recording a read today clears Unused, and Viewers never receive Unused.
     record_knowledge_reads(
         &fixture.state,
         &fixture.person,
@@ -674,8 +662,13 @@ async fn assert_unused_boundaries(fixture: &Fixture) {
     )
     .await;
     assert_eq!(after.counts.unused, Some(1));
-    let viewer_after = health(&fixture.state, &viewer, KnowledgeHealthFilters::default()).await;
-    assert_eq!(viewer_after.counts.unused, None);
+    assert_eq!(
+        health(&fixture.state, &viewer, KnowledgeHealthFilters::default())
+            .await
+            .counts
+            .unused,
+        None
+    );
     let single = read_knowledge_entry_by_id(&fixture.state, &fixture.person, &read_stale.id)
         .await
         .unwrap();
@@ -738,6 +731,28 @@ async fn relayed_mark_clears_flags_and_not_me_restores_them() {
     with_postgres(assert_relayed_mark_and_not_me).await;
 }
 
+async fn not_me_mark_call(
+    state: &LibraryState,
+    caller: &Caller,
+    entry_id: &str,
+    mark_selector: &str,
+    confirm: bool,
+) -> Result<lorebay_core::KnowledgeTakenBack, lorebay_core::PersonRequestError> {
+    let target = KnowledgeTarget::new(None, Some(entry_id.to_owned())).unwrap();
+    let input = lorebay_core::NotMeKnowledgeInput {
+        version: None,
+        mark: Some(mark_selector.to_owned()),
+        confirm,
+        quote: None,
+        preview: None,
+    };
+    state
+        .run_write(async |write| {
+            lorebay_core::not_me_knowledge(write, caller, SPACE, target, input).await
+        })
+        .await
+}
+
 async fn assert_relayed_mark_and_not_me(fixture: &Fixture) {
     fixture.space().await;
     let (state, agent) = super::person_requests::relays::relay_state(fixture, Gates::default());
@@ -747,16 +762,10 @@ async fn assert_relayed_mark_and_not_me(fixture: &Fixture) {
         .unwrap();
     let entry = seed_entry(&state, &fixture.person, "shipping", "Rules").await;
     let yesterday = (Utc::now() - Duration::days(1)).date_naive();
+    let target = KnowledgeTarget::new(None, Some(entry.id.clone())).unwrap();
     state
         .run_write(async |write| {
-            set_knowledge_review_date(
-                write,
-                &fixture.person,
-                SPACE,
-                KnowledgeTarget::new(None, Some(entry.id.clone())).unwrap(),
-                Some(yesterday),
-            )
-            .await
+            set_knowledge_review_date(write, &fixture.person, SPACE, target, Some(yesterday)).await
         })
         .await
         .unwrap();
@@ -764,16 +773,10 @@ async fn assert_relayed_mark_and_not_me(fixture: &Fixture) {
         KnowledgeTarget::new(None, Some(entry.id.clone())).unwrap(),
         1,
     )];
+    let quote = Some("Please mark shipping up to date.".to_owned());
     let marked = state
         .run_write(async |write| {
-            mark_knowledge_up_to_date(
-                write,
-                &agent,
-                SPACE,
-                items,
-                Some("Please mark shipping up to date.".to_owned()),
-            )
-            .await
+            mark_knowledge_up_to_date(write, &agent, SPACE, items, quote).await
         })
         .await
         .unwrap();
@@ -781,26 +784,31 @@ async fn assert_relayed_mark_and_not_me(fixture: &Fixture) {
         marked.entries[0].cleared,
         vec![KnowledgeFlagCode::ReviewDatePassed]
     );
-    assert!(
-        marked.entries[0]
-            .entry
-            .provenance
-            .as_ref()
-            .and_then(|p| p.marked_up_to_date.as_ref())
-            .and_then(|m| m.relayed_by.as_ref())
-            .is_some()
-    );
-    let read_person = read_knowledge_entry_by_id(&state, &fixture.person, &entry.id)
+    let summary = marked.entries[0]
+        .entry
+        .provenance
+        .as_ref()
+        .and_then(|p| p.marked_up_to_date.as_ref());
+    assert!(summary.and_then(|m| m.relayed_by.as_ref()).is_some());
+    assert_mark_not_me_flow(&state, (&fixture.person, &agent, &bob), &entry.id).await;
+}
+
+async fn assert_mark_not_me_flow(
+    state: &LibraryState,
+    (owner, agent, bob): (&Caller, &Caller, &Caller),
+    entry_id: &str,
+) {
+    let read_person = read_knowledge_entry_by_id(state, owner, entry_id)
         .await
         .unwrap();
-    let mark_selector = read_person
+    let selector = read_person
         .provenance
         .as_ref()
         .and_then(|p| p.marked_up_to_date.as_ref())
         .and_then(|m| m.not_me.as_ref())
         .and_then(|n| n.mark.clone())
         .unwrap();
-    let read_agent = read_knowledge_entry_by_id(&state, &agent, &entry.id)
+    let read_agent = read_knowledge_entry_by_id(state, agent, entry_id)
         .await
         .unwrap();
     assert!(
@@ -811,91 +819,27 @@ async fn assert_relayed_mark_and_not_me(fixture: &Fixture) {
             .and_then(|m| m.not_me.as_ref())
             .is_none()
     );
-    assert_eq!(
-        health(&state, &fixture.person, KnowledgeHealthFilters::default())
+    let overdue = async || {
+        health(state, owner, KnowledgeHealthFilters::default())
             .await
             .counts
-            .review_date_passed,
-        0
-    );
-    let other_not_me = state
-        .run_write(async |write| {
-            lorebay_core::not_me_knowledge(
-                write,
-                &bob,
-                SPACE,
-                KnowledgeTarget::new(None, Some(entry.id.clone())).unwrap(),
-                lorebay_core::NotMeKnowledgeInput {
-                    version: None,
-                    mark: Some(mark_selector.clone()),
-                    confirm: true,
-                    quote: None,
-                    preview: None,
-                },
-            )
-            .await
-        })
-        .await;
+            .review_date_passed
+    };
+    assert_eq!(overdue().await, 0);
     assert!(matches!(
-        other_not_me,
+        not_me_mark_call(state, bob, entry_id, &selector, true).await,
         Err(lorebay_core::PersonRequestError::NotFound)
     ));
-    let preview = state
-        .run_write(async |write| {
-            lorebay_core::not_me_knowledge(
-                write,
-                &fixture.person,
-                SPACE,
-                KnowledgeTarget::new(None, Some(entry.id.clone())).unwrap(),
-                lorebay_core::NotMeKnowledgeInput {
-                    version: None,
-                    mark: Some(mark_selector.clone()),
-                    confirm: false,
-                    quote: None,
-                    preview: None,
-                },
-            )
-            .await
-        })
-        .await;
     assert!(matches!(
-        preview,
+        not_me_mark_call(state, owner, entry_id, &selector, false).await,
         Err(lorebay_core::PersonRequestError::ConfirmRequired { .. })
     ));
-    assert_eq!(
-        health(&state, &fixture.person, KnowledgeHealthFilters::default())
-            .await
-            .counts
-            .review_date_passed,
-        0
-    );
-    let taken_back = state
-        .run_write(async |write| {
-            lorebay_core::not_me_knowledge(
-                write,
-                &fixture.person,
-                SPACE,
-                KnowledgeTarget::new(None, Some(entry.id.clone())).unwrap(),
-                lorebay_core::NotMeKnowledgeInput {
-                    version: None,
-                    mark: Some(mark_selector),
-                    confirm: true,
-                    quote: None,
-                    preview: None,
-                },
-            )
-            .await
-        })
+    assert_eq!(overdue().await, 0);
+    let taken_back = not_me_mark_call(state, owner, entry_id, &selector, true)
         .await
         .unwrap();
     assert!(taken_back.request.is_none());
-    assert_eq!(
-        health(&state, &fixture.person, KnowledgeHealthFilters::default())
-            .await
-            .counts
-            .review_date_passed,
-        1
-    );
+    assert_eq!(overdue().await, 1);
 }
 
 #[tokio::test]

@@ -10,7 +10,7 @@ use super::KnowledgeError;
 use super::request_decide::live_database_now;
 use super::stored::{require_stored_id, stored_id, stored_time};
 use crate::entity::space_knowledge_read as read;
-use crate::repository::{KnowledgeReadRepository, TaskRepository};
+use crate::repository::{KnowledgeReadRepository, ReadKey, TaskRepository};
 use crate::{CallTarget, Caller, LibraryState, Write, WriteOperation};
 
 /// Agent reads summary for one Knowledge entry over the configured reads window.
@@ -151,7 +151,15 @@ async fn find_missing_today(
                 let existing = KnowledgeReadRepository::builder()
                     .connection(tx)
                     .build()
-                    .existing_today(tenant_id, entry_ids, day, reader_id, task_key)
+                    .existing_today(
+                        tenant_id,
+                        entry_ids,
+                        ReadKey {
+                            day,
+                            reader_id,
+                            task_key,
+                        },
+                    )
                     .await?;
                 let missing: Vec<Uuid> = entry_ids
                     .iter()

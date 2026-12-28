@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use lorebay_messages::{Message, Value, message};
 use sea_orm::{Set, TryIntoModel};
@@ -470,7 +470,7 @@ async fn apply_mark_take_back(
         .lock_space_ids(
             entry_row.tenant_id,
             entry_row.space_id,
-            &std::collections::BTreeSet::from([entry_row.id]),
+            &BTreeSet::from([entry_row.id]),
         )
         .await?;
     let relays = RequestRelayRepository::builder()
@@ -914,6 +914,8 @@ async fn open_reversal(
         &[PreparedBatch {
             parent: parent.clone(),
             proposals: vec![proposal],
+            replaced: Vec::new(),
+            revisions: Vec::new(),
             removed: Vec::new(),
             opened: true,
             rule_change: false,

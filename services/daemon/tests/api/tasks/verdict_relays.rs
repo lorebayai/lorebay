@@ -4,10 +4,11 @@ use uuid::Uuid;
 
 use crate::helpers::{
     DEVICE_A, REDIRECT_URI, Server, TEST_USERNAME, assert_problem, authorize_for,
-    authorize_for_client_with, create_password_session_ok, create_space, list_page, login,
-    namespace_space_path, request, two_people,
+    authorize_for_client_with, call, call_error, create_password_session_ok, create_space,
+    list_page, login, namespace_space_path, request, two_people,
 };
 use crate::idempotency;
+use crate::live::events;
 use crate::requests::person_requests::arrivals::assert_shared_decision_link;
 use crate::requests::person_requests::helpers::{body, read as read_request, requests_path};
 use crate::requests::person_requests::knowledge_proposals::authorize_claude_agent;
@@ -373,4 +374,186 @@ async fn assert_not_me_refusal_cases(
             assert_shared_decision_link(server, &error, my_req);
         }
     }
+}
+
+#[tokio::test]
+async fn not_me_task_replays_receipt_for_relayed_acceptance() {
+    let (server, alice, harbor, moss) = relay_setup().await;
+    let delivered =
+        finish_for_verdict(&server, &harbor, "Delivered without review", false, None).await;
+    let key = delivered["key"].as_str().unwrap();
+    let path = format!("{}/{key}/not-me", tasks_path());
+    let accepted = post_verdict_ok(
+        &server,
+        &moss,
+        key,
+        "accept",
+        json!({"version":1, "quote":ACCEPT_WORDS}),
+    )
+    .await;
+    let decision = &accepted["verdict"]["id"];
+
+    let preview = task_take_back_preview(&server, &alice, &path, decision).await;
+    let before = read_task(&server, &alice, key).await;
+    assert_eq!(before["review"], "accepted");
+    assert_eq!(before["verdicts"][0]["not_me"]["state"], "available");
+    let (receipt, _) = idempotency::replay(
+        &server,
+        &alice,
+        (Method::POST, &path),
+        (
+            json!({"decision":decision, "confirm":true, "preview":preview}),
+            None,
+        ),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(receipt["task_id"], delivered["task_id"]);
+    assert_eq!(receipt["decision"], *decision);
+    assert_eq!(receipt["review"], "unreviewed");
+    assert_eq!(receipt["review_revision"], 0);
+    assert!(
+        receipt["review_words"]
+            .as_str()
+            .unwrap()
+            .starts_with("Delivered to ")
+    );
+    assert_eq!(receipt["verdicts"].as_array().unwrap().len(), 1);
+    assert_eq!(receipt["verdicts"][0]["voided_by"]["name"], "alice");
+    assert_eq!(receipt["verdicts"][0]["not_me"]["state"], "voided");
+    let after = read_task(&server, &alice, key).await;
+    assert!(after["review_request"].is_null());
+    assert_acceptance_taken_back_once(&server, &harbor, key).await;
+    server.stop().await;
+}
+
+async fn task_take_back_preview(
+    server: &Server,
+    caller: &Value,
+    path: &str,
+    decision: &Value,
+) -> Value {
+    let refusal = assert_problem(
+        request(
+            server,
+            caller,
+            Method::POST,
+            path,
+            json!({"decision":decision}),
+        )
+        .await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    refusal["preview"].clone()
+}
+
+async fn assert_acceptance_taken_back_once(server: &Server, harbor: &Value, key: &str) {
+    let response = call(server, harbor, "list_arrivals", json!({})).await;
+    let words: Vec<_> = response["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|item| item["kind"] == "not_me" && item["key"] == key)
+        .map(|item| item["words"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        words,
+        [format!(
+            "The acceptance of {key}'s v1 was taken back by alice (Not me)."
+        )]
+    );
+}
+
+#[tokio::test]
+async fn not_me_task_confirms_with_quote_over_mcp() {
+    let (server, _alice, harbor, moss) = relay_setup().await;
+    let delivered = finish_for_verdict(&server, &harbor, "Take back by agent", false, None).await;
+    let key = delivered["key"].as_str().unwrap();
+    let accepted = post_verdict_ok(
+        &server,
+        &moss,
+        key,
+        "accept",
+        json!({"version":1, "quote":ACCEPT_WORDS}),
+    )
+    .await;
+    let mut input = json!({"task_id":delivered["task_id"], "decision":accepted["verdict"]["id"]});
+    let offered = call_error(&server, &moss, "not_me_task", input.clone()).await;
+    assert_eq!(offered["code"], "validation.failed");
+    input["confirm"] = json!(true);
+    input["preview"] = offered["preview"].clone();
+    let refused = call_error(&server, &moss, "not_me_task", input.clone()).await;
+    assert_eq!(refused["code"], "validation.failed");
+    input["quote"] = json!(VOID_WORDS);
+    let receipt = call(&server, &moss, "not_me_task", input).await;
+    assert_eq!(receipt["task_id"], delivered["task_id"]);
+    assert_eq!(receipt["decision"], accepted["verdict"]["id"]);
+    assert_eq!(receipt["review"], "unreviewed");
+    assert_eq!(receipt["verdicts"][0]["voided_by"]["name"], "alice");
+    assert!(receipt["verdicts"][0]["not_me"].is_null());
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn not_me_task_hints_reopened_result_to_personal_request_pages() -> anyhow::Result<()> {
+    let (server, alice, harbor, moss) = relay_setup().await;
+    let delivered = finish_for_verdict(&server, &harbor, "Watched result", true, None).await;
+    let key = delivered["key"].as_str().unwrap();
+    let request_id = delivered["review_request"]["id"].as_str().unwrap();
+    let accepted = post_verdict_ok(
+        &server,
+        &moss,
+        key,
+        "accept",
+        json!({"version":1, "quote":ACCEPT_WORDS}),
+    )
+    .await;
+    let returned = post_verdict_ok(
+        &server,
+        &moss,
+        key,
+        "return",
+        json!({"version":1, "review_revision":accepted["review_revision"], "reason":"Verify the result", "quote":"Please check it again."}),
+    ).await;
+    let browser = create_password_session_ok(&server, DEVICE_A).await;
+    let mut task_view = events(
+        &server,
+        &browser,
+        &format!("{}/changes?live_view={key}", namespace_space_path("team")),
+    )
+    .await?;
+
+    void_over_api(&server, &alice, request_id).await;
+    task_view.hint("live_view", "tasks").await?;
+    let mut requests = events(
+        &server,
+        &browser,
+        &format!("/v1/namespaces/{TEST_USERNAME}/changes"),
+    )
+    .await?;
+    let path = format!("{}/{key}/not-me", tasks_path());
+    let decision = &returned["verdict"]["id"];
+    let preview = task_take_back_preview(&server, &alice, &path, decision).await;
+    body(
+        request(
+            &server,
+            &alice,
+            Method::POST,
+            &path,
+            json!({"decision":decision, "confirm":true, "preview":preview}),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    task_view.hint("live_view", "tasks").await?;
+    requests.hint("person", "requests").await?;
+    assert_eq!(
+        read_request(&server, &alice, request_id).await["state"],
+        "open"
+    );
+    server.stop().await;
+    Ok(())
 }

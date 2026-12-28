@@ -70,7 +70,7 @@ cargo run -p lorebay-cli -- logout # or: logout --device sam-laptop
 ```
 Sign in per server and namespace with a device code; `login` uses the last
 server or asks. Commands use the namespace last signed in to or set by
-`space use`, kept by ID; `--namespace <slug or ID>` selects another once.
+`space use`, kept by ID; `--namespace <slug or ID>` selects another once, or preselects one on `login`.
 Fresh sign-in opens the browser; signing in again ends that device's prior
 sign-in. In Claude Code, Codex, and Antigravity outside its sandbox, commands
 act as the agent (`--rationale` on `request create`/`change`/`delete`).

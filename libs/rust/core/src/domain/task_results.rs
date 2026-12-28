@@ -1035,6 +1035,7 @@ async fn load_result_reviews(
             (
                 row.id,
                 VerdictResultMeta {
+                    task_id: row.task_id,
                     version: row.version,
                     agent_id: row.agent_id,
                     task_key: task_key.clone(),

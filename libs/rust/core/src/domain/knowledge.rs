@@ -18,7 +18,7 @@ use super::knowledge_marks::{
     can_mark_entry, group_marks_by_entry, load_mark_summaries, overdue_review_date,
 };
 use super::knowledge_provenance::{
-    ProvenanceSource, read_audience, read_provenance, version_parties,
+    ProvenanceSource, VersionParty, read_audience, read_provenance, version_parties,
 };
 use super::knowledge_reads::{AgentReadsSummary, load_agent_reads};
 use super::knowledge_rebase::{
@@ -36,7 +36,10 @@ use super::{
     SubmittedPersonRequest, VersionedKnowledgeTarget,
 };
 use crate::domain::stored::{require_stored_id, stored_time};
-use crate::entity::{space, space_knowledge as entry, space_knowledge_version as version};
+use crate::entity::{
+    space, space_knowledge as entry, space_knowledge_mark as mark,
+    space_knowledge_version as version,
+};
 use crate::messages;
 use crate::operation::OperationAccess;
 use crate::operation::object_refs;
@@ -863,11 +866,45 @@ pub(super) async fn ensure_path_available(
         .into_iter()
         .find(|holder| Some(holder.id.to_string().as_str()) != own_id)
     {
+        if (holder.latest_version.is_none() || holder.deleted_at.is_some())
+            && let Some((request_key, request_id)) =
+                waiting_create_request(transaction, holder.id).await?
+        {
+            return Err(KnowledgeError::NameTakenByProposal {
+                request_key,
+                request_id,
+            });
+        }
         return Err(KnowledgeError::NameTaken {
             deleted: holder.deleted_at.is_some(),
         });
     }
     Ok(())
+}
+
+async fn waiting_create_request(
+    transaction: &DatabaseTransaction,
+    entry_id: Uuid,
+) -> Result<Option<(String, String)>, KnowledgeError> {
+    let Some(parent_id) = KnowledgeProposalRepository::builder()
+        .connection(transaction)
+        .build()
+        .pending_create_parent_id_for_entry(entry_id)
+        .await?
+    else {
+        return Ok(None);
+    };
+    let parent = PersonRequestRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_ids(&[parent_id])
+        .await?
+        .into_iter()
+        .next();
+    Ok(parent.and_then(|row| {
+        let key = format_key(KeyKind::Request, row.number?);
+        Some((key, row.id.to_string()))
+    }))
 }
 
 pub(super) async fn insert_entry(
@@ -1605,9 +1642,7 @@ async fn enrich_live_entry(
     let entry_marks = marks_by_entry.get(&entry.id).map_or(&[][..], Vec::as_slice);
     let summaries = load_mark_summaries(
         tx,
-        (entry.tenant_id, entry.space_id),
-        caller,
-        state.settings(),
+        ((entry.tenant_id, entry.space_id), caller, state.settings()),
         &marks_by_entry,
         &parties,
     )
@@ -1616,45 +1651,65 @@ async fn enrich_live_entry(
         provenance.marked_up_to_date = summaries.get(&pair).cloned();
     }
     if !caller.is_agent() {
-        let now = live_database_now(tx).await?;
-        let open_proposals = KnowledgeProposalRepository::builder()
-            .connection(tx)
-            .build()
-            .open_entry_counts(entry.space_id, Some(entry.id), now)
-            .await?
-            .get(&entry.id)
-            .copied()
-            .unwrap_or(0);
-        let context = LinkContext {
-            tenant_id: entry.tenant_id,
-            space_id: entry.space_id,
-            web_base: Url::parse(&state.settings().web_base).ok(),
-        };
-        let body = version.content.as_deref().unwrap_or_default();
-        named.linked_from =
-            Some(read_entry_backlinks((state, tx, caller), &context, entry.id).await?);
-        let broken_links = count_entry_broken_links((state, tx, caller), &context, body).await?;
-        let review_date_passed = overdue_review_date(entry, version, entry_marks, now.date_naive());
-        named.flags = Some(derive_entry_flags(FlagInputs {
-            open_proposals,
-            broken_links,
-            review_date_passed,
-            ..FlagInputs::default()
-        }));
-        named.review_date = entry.review_date.map(|date| date.to_string());
-        let person_id = Uuid::parse_str(&caller.person_id).ok();
-        named.can_mark = Some(can_mark_entry(role, person_id, &party));
-        let days = state.settings().core.knowledge_agent_reads_days.get();
-        let reads = load_agent_reads(tx, (entry.tenant_id, days), &[entry.id], now.date_naive())
-            .await?
-            .remove(&entry.id)
-            .unwrap_or(AgentReadsSummary {
-                reads: 0,
-                tasks: 0,
-                days,
-            });
-        named.agent_reads = Some(reads);
+        enrich_person_health(
+            (state, caller),
+            (tx, role),
+            (entry, version, entry_marks, &party),
+            named,
+        )
+        .await?;
     }
+    Ok(())
+}
+
+async fn enrich_person_health(
+    (state, caller): (&LibraryState, &Caller),
+    (tx, role): (&DatabaseTransaction, SpaceRole),
+    (entry, version, entry_marks, party): (
+        &entry::Model,
+        &version::Model,
+        &[&mark::Model],
+        &VersionParty,
+    ),
+    named: &mut KnowledgeEntry,
+) -> Result<(), KnowledgeError> {
+    let now = live_database_now(tx).await?;
+    let open_proposals = KnowledgeProposalRepository::builder()
+        .connection(tx)
+        .build()
+        .open_entry_counts(entry.space_id, Some(entry.id), now)
+        .await?
+        .get(&entry.id)
+        .copied()
+        .unwrap_or(0);
+    let context = LinkContext {
+        tenant_id: entry.tenant_id,
+        space_id: entry.space_id,
+        web_base: Url::parse(&state.settings().web_base).ok(),
+    };
+    let body = version.content.as_deref().unwrap_or_default();
+    named.linked_from = Some(read_entry_backlinks((state, tx, caller), &context, entry.id).await?);
+    let broken_links = count_entry_broken_links((state, tx, caller), &context, body).await?;
+    let review_date_passed = overdue_review_date(entry, version, entry_marks, now.date_naive());
+    named.flags = Some(derive_entry_flags(FlagInputs {
+        open_proposals,
+        broken_links,
+        review_date_passed,
+        ..FlagInputs::default()
+    }));
+    named.review_date = entry.review_date.map(|date| date.to_string());
+    let person_id = Uuid::parse_str(&caller.person_id).ok();
+    named.can_mark = Some(can_mark_entry(role, person_id, party));
+    let days = state.settings().core.knowledge_agent_reads_days.get();
+    let reads = load_agent_reads(tx, (entry.tenant_id, days), &[entry.id], now.date_naive())
+        .await?
+        .remove(&entry.id)
+        .unwrap_or(AgentReadsSummary {
+            reads: 0,
+            tasks: 0,
+            days,
+        });
+    named.agent_reads = Some(reads);
     Ok(())
 }
 

@@ -6,8 +6,8 @@ use super::super::knowledge::display_name_or_derived;
 use super::super::live::{ReadRecord, allowed_records};
 use super::super::request_decide::option_label;
 use crate::entity::{
-    space_knowledge as entry, space_knowledge_proposal as proposal, space_request_relay as relay,
-    space_task_result as result, space_task_verdict as verdict,
+    space_knowledge as entry, space_knowledge_mark as mark, space_knowledge_proposal as proposal,
+    space_request_relay as relay, space_task_result as result, space_task_verdict as verdict,
 };
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -199,18 +199,12 @@ async fn relay_targets(
         load_goals(tx, tenant, &goal_ids).await?,
     )
     .await?;
-    let scope_ids = requests
-        .iter()
-        .map(|row| row.id)
-        .chain(proposals.iter().map(|row| row.id))
-        .chain(entries.iter().map(|row| row.id))
-        .chain(task_ids)
-        .chain(goal_ids);
-    let scopes: Vec<_> = scope_ids
-        .map(|id| Scope::builder().kind(Record).id(id).build())
-        .collect();
-    let mut erased = tombstoned_ids(tx, &scopes).await?;
-    erased.extend(unreadable_entries(tx, (policy, caller), &entries).await?);
+    let erased = relay_erased_ids(
+        tx,
+        (caller, policy),
+        (&requests, &proposals, &entries, &task_ids, &goal_ids),
+    )
+    .await?;
     let namespace = namespace_slugs_in(tx, &[tenant])
         .await?
         .remove(&tenant)
@@ -234,6 +228,31 @@ async fn relay_targets(
         },
         erased,
     })
+}
+
+async fn relay_erased_ids(
+    tx: &DatabaseTransaction,
+    (caller, policy): (&Caller, &dyn CallerPolicy),
+    (requests, proposals, entries, task_ids, goal_ids): (
+        &[request::Model],
+        &[proposal::Model],
+        &[entry::Model],
+        &[Uuid],
+        &[Uuid],
+    ),
+) -> Result<HashSet<Uuid>> {
+    let scopes: Vec<_> = requests
+        .iter()
+        .map(|row| row.id)
+        .chain(proposals.iter().map(|row| row.id))
+        .chain(entries.iter().map(|row| row.id))
+        .chain(task_ids.iter().copied())
+        .chain(goal_ids.iter().copied())
+        .map(|id| Scope::builder().kind(Record).id(id).build())
+        .collect();
+    let mut erased = tombstoned_ids(tx, &scopes).await?;
+    erased.extend(unreadable_entries(tx, (policy, caller), entries).await?);
+    Ok(erased)
 }
 
 async fn relay_agent_names(
@@ -444,9 +463,9 @@ async fn relay_knowledge(
     let marks = if mark_ids.is_empty() {
         Vec::new()
     } else {
-        crate::entity::space_knowledge_mark::Entity::find()
-            .filter(crate::entity::space_knowledge_mark::Column::TenantId.eq(tenant))
-            .filter(crate::entity::space_knowledge_mark::Column::Id.is_in(mark_ids))
+        mark::Entity::find()
+            .filter(mark::Column::TenantId.eq(tenant))
+            .filter(mark::Column::Id.is_in(mark_ids))
             .all(tx)
             .await?
     };

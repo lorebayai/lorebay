@@ -128,13 +128,15 @@ pub(super) async fn upload(
         space: &store.space_id,
         file: &store.file_id,
     };
-    let part = StorePart {
-        at: at.clone(),
-        store: &store.id,
-        offset: 0,
-    };
-    let bytes = stream::iter([Ok(content.into())]).boxed();
-    put_agent_file_part(state, streams, caller, part, bytes).await?;
+    if store.received < store.declared_size {
+        let part = StorePart {
+            at: at.clone(),
+            store: &store.id,
+            offset: 0,
+        };
+        let bytes = stream::iter([Ok(content.into())]).boxed();
+        put_agent_file_part(state, streams, caller, part, bytes).await?;
+    }
     let report = StoreReport {
         at: Some(at),
         store: &store.id,

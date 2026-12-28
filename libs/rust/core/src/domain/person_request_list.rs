@@ -30,7 +30,9 @@ use super::knowledge_proposals::review_entry_links;
 use super::live::{readable_live_goals, readable_live_tasks};
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::people::names_and_former;
-use super::person_requests::{is_party, withhold_change_words};
+use super::person_requests::{
+    is_approved_archive, is_asking_agent, is_party, withhold_change_words,
+};
 use super::request_decide::{decision_outcome, live_database_now, option_label, own_words};
 use super::request_not_me::{
     apply_due_void, apply_offer_void_meta, close_void, closing_voids, reopened_proposal,
@@ -63,9 +65,10 @@ use crate::operation::OperationAccess;
 use crate::repository::pending_attachments;
 use crate::repository::{
     AgentApprovalRepository, GoalPursuitRepository, GoalRepository, KnowledgeProposalRepository,
-    KnowledgeRepository, KnowledgeVersionRepository, PersonRequestAfter, PersonRequestListRequest,
-    PersonRequestRepository, RequestAssignmentRepository, RequestHoldRepository, SpaceRepository,
-    TaskRepository, TaskResultRepository, TaskVerdictRepository, WaitingRequestRepository,
+    KnowledgeRepository, KnowledgeVersionRepository, OpenProposalMeta, PersonRequestAfter,
+    PersonRequestListRequest, PersonRequestRepository, RequestAssignmentRepository,
+    RequestHoldRepository, SpaceRepository, TaskRepository, TaskResultRepository,
+    TaskVerdictRepository, WaitingRequestRepository,
 };
 use crate::{
     ActorChannel, AgentVendorMark, CallTarget, Caller, GoalTextPart, HostTarget, LibrarySettings,
@@ -407,6 +410,7 @@ pub struct PersonRequestEntry {
     pub short_link: Option<String>,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub path: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
     pub title: String,
     pub version: Option<i64>,
 }
@@ -1420,7 +1424,7 @@ impl RequestProjection<'_> {
             hold: self.hold(row)?,
             kind: request_wire_kind(row).into(),
             verb: request_wire_verb(&row.kind).into(),
-            space: self.space_identity(row.space_id)?,
+            space: self.space_identity(row)?,
             blocking: request_blocking(row),
             holds_up: self.holds_up(row),
             due: row.if_no_answer_at.map(|at| ApiTime(at.to_utc())),
@@ -1520,9 +1524,10 @@ impl RequestProjection<'_> {
 
     fn space_identity(
         &self,
-        space_id: Option<Uuid>,
+        row: &space_person_request::Model,
     ) -> Result<Option<SpaceIdentity>, PersonRequestError> {
-        space_id
+        row.space_id
+            .filter(|_| !self.archive_receipt_only(row))
             .map(|id| {
                 let mut space = self
                     .spaces
@@ -1535,6 +1540,14 @@ impl RequestProjection<'_> {
                 Ok(space)
             })
             .transpose()
+    }
+
+    fn archive_receipt_only(&self, row: &space_person_request::Model) -> bool {
+        is_approved_archive(row)
+            && row.space_id.is_some_and(|id| !self.can_read_space(id))
+            && self
+                .caller
+                .is_some_and(|caller| is_asking_agent(caller, row))
     }
 
     fn holds_up(&self, row: &space_person_request::Model) -> Vec<RequestHeldUp> {
@@ -1805,7 +1818,11 @@ impl RequestProjection<'_> {
                         &task.link_token,
                     ),
                     title: task.title.clone(),
-                    version: Some(row.target_version),
+                    version: Some(if row.kind == "result" && row.status == "stale" {
+                        row.target_version.max(task.result_version)
+                    } else {
+                        row.target_version
+                    }),
                     path: String::new(),
                 })
         } else {
@@ -1825,7 +1842,11 @@ impl RequestProjection<'_> {
             key: None,
             short_link: None,
             path: String::new(),
-            title: space.name.clone(),
+            title: if self.archive_receipt_only(row) {
+                String::new()
+            } else {
+                space.name.clone()
+            },
             version: Some(1),
         })
     }
@@ -2434,10 +2455,11 @@ impl RequestProjection<'_> {
                     Some(SpaceRole::Owner | SpaceRole::Admin | SpaceRole::Contributor)
                 )
             };
-        // Approving a reversal that no longer fits is refused, and it never reads as out of date.
-        let unfit_reversal = reverses.is_some() && proposal_outdated(child, entry);
+        // Approving a reversal that no longer fits or an outdated pending proposal is refused.
+        let blocked_outdated =
+            proposal_outdated(child, entry) && (reverses.is_some() || child.status == "pending");
         let can_approve = can_decide
-            && !unfit_reversal
+            && !blocked_outdated
             && (role != Some(SpaceRole::Contributor)
                 || reverses.is_some()
                 || child.requested_by.to_string() != caller.person_id);
@@ -3413,10 +3435,50 @@ fn proposal_target(
 }
 
 pub(super) fn proposal_outdated(child: &proposal::Model, entry: &entry::Model) -> bool {
-    child.action != "create"
-        && (entry.latest_version != child.base_version
-            || Some(&entry.path) != child.base_path.as_ref()
-            || entry.display_name != child.base_display_name)
+    proposal_basis_outdated(
+        &child.action,
+        (
+            child.base_version,
+            child.base_path.as_deref(),
+            child.base_display_name.as_deref(),
+        ),
+        (
+            entry.latest_version,
+            &entry.path,
+            entry.display_name.as_deref(),
+        ),
+    )
+}
+
+pub(crate) fn proposal_basis_outdated(
+    action: &str,
+    (base_version, base_path, base_display_name): (Option<i64>, Option<&str>, Option<&str>),
+    (latest_version, entry_path, entry_display_name): (Option<i64>, &str, Option<&str>),
+) -> bool {
+    action != "create"
+        && (latest_version != base_version
+            || Some(entry_path) != base_path
+            || entry_display_name != base_display_name)
+}
+
+pub(crate) fn open_proposal_outdated(meta: &OpenProposalMeta) -> bool {
+    // Only an effectively reopened approval resets its base on settle; pending proposals and
+    // effectively reopened declines keep their stored base and must still match the entry.
+    meta.status != "approved"
+        && meta.reverses_decision.is_none()
+        && proposal_basis_outdated(
+            &meta.action,
+            (
+                meta.base_version,
+                meta.base_path.as_deref(),
+                meta.base_display_name.as_deref(),
+            ),
+            (
+                meta.entry_latest_version,
+                &meta.entry_path,
+                meta.entry_display_name.as_deref(),
+            ),
+        )
 }
 
 pub(super) fn proposal_decision(

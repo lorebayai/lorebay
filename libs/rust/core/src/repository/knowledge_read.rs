@@ -21,15 +21,21 @@ pub(crate) struct KnowledgeReadRepository<'a, C> {
     pub connection: &'a C,
 }
 
+/// Identifying key for one `(day, reader_id, task_key)` read record lookup.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct ReadKey {
+    pub day: NaiveDate,
+    pub reader_id: Uuid,
+    pub task_key: Uuid,
+}
+
 impl<C: ConnectionTrait> KnowledgeReadRepository<'_, C> {
-    /// Returns the subset of `entry_ids` that already have a read row for `(day, reader_id, task_key)`.
+    /// Returns the subset of `entry_ids` that already have a read row for `key`.
     pub async fn existing_today(
         &self,
         tenant_id: Uuid,
         entry_ids: &[Uuid],
-        day: NaiveDate,
-        reader_id: Uuid,
-        task_key: Uuid,
+        key: ReadKey,
     ) -> Result<HashSet<Uuid>, DbErr> {
         let mut found = HashSet::new();
         for chunk in super::unique_uuids(entry_ids).chunks(super::RESULT_BATCH) {
@@ -38,9 +44,9 @@ impl<C: ConnectionTrait> KnowledgeReadRepository<'_, C> {
                 .column(read::Column::KnowledgeId)
                 .filter(read::Column::TenantId.eq(tenant_id))
                 .filter(read::Column::KnowledgeId.is_in(chunk.iter().copied()))
-                .filter(read::Column::Day.eq(day))
-                .filter(read::Column::ReaderId.eq(reader_id))
-                .filter(read::Column::TaskKey.eq(task_key))
+                .filter(read::Column::Day.eq(key.day))
+                .filter(read::Column::ReaderId.eq(key.reader_id))
+                .filter(read::Column::TaskKey.eq(key.task_key))
                 .into_tuple::<Uuid>()
                 .all(self.connection)
                 .await?;

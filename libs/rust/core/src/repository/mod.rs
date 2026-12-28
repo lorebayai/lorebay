@@ -75,7 +75,7 @@ pub(crate) use knowledge::{
     PublishedFolderEntryRow, folded_entry_name,
 };
 pub(crate) use knowledge_mark::KnowledgeMarkRepository;
-pub(crate) use knowledge_read::KnowledgeReadRepository;
+pub(crate) use knowledge_read::{KnowledgeReadRepository, ReadKey};
 pub(crate) use knowledge_version::{
     KnowledgeVersionMark, KnowledgeVersionRepository, KnowledgeVersionRow,
 };

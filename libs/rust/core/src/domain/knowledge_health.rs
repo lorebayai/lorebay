@@ -287,7 +287,10 @@ async fn readable_proposals(
     .await?;
     Ok(rows
         .into_iter()
-        .filter(|row| allowed.contains(&row.knowledge_id))
+        .filter(|row| {
+            allowed.contains(&row.knowledge_id)
+                && !super::person_request_list::open_proposal_outdated(row)
+        })
         .collect())
 }
 
@@ -300,15 +303,7 @@ async fn compute_health(
     if entries.is_empty() {
         return Ok(empty_health(role));
     }
-    let pairs: Vec<(Uuid, i64)> = entries
-        .iter()
-        .filter_map(|row| Some((row.id, row.latest_version?)))
-        .collect();
-    let version_rows = KnowledgeVersionRepository::builder()
-        .connection(tx)
-        .build()
-        .by_exact_pairs(tenant_id, &pairs)
-        .await?;
+    let version_rows = load_health_versions(tx, tenant_id, entries).await?;
     let versions: HashMap<(Uuid, i64), &version::Model> = version_rows
         .iter()
         .map(|row| ((row.knowledge_id, row.version), row))
@@ -324,9 +319,7 @@ async fn compute_health(
     let marks_by_entry = group_marks_by_entry(&marks);
     let summaries = load_mark_summaries(
         tx,
-        (tenant_id, space_id),
-        caller,
-        state.settings(),
+        ((tenant_id, space_id), caller, state.settings()),
         &marks_by_entry,
         &entry_mark_parties_map(entries, &parties),
     )
@@ -336,27 +329,15 @@ async fn compute_health(
         space_id,
         web_base: Url::parse(&state.settings().web_base).ok(),
     };
-    let unused_days = state.settings().core.knowledge_unused_days.get();
-    let agent_reads_days = state.settings().core.knowledge_agent_reads_days.get();
-    let today_utc = now.date_naive();
-    let read_recently = KnowledgeReadRepository::builder()
-        .connection(tx)
-        .build()
-        .read_since(
-            tenant_id,
-            &entry_ids,
-            window_start_day(today_utc, unused_days),
-        )
-        .await?;
-    let agent_reads =
-        load_agent_reads(tx, (tenant_id, agent_reads_days), &entry_ids, today_utc).await?;
+    let (unused_days, agent_reads_days, read_recently, agent_reads) =
+        load_health_reads(state, tx, (tenant_id, &entry_ids), now.date_naive()).await?;
     let data = AssemblyData {
         versions,
         parties: &parties,
         marks: &marks_by_entry,
         summaries,
         person_id: Uuid::parse_str(&caller.person_id).ok(),
-        today_utc,
+        today_utc: now.date_naive(),
         link_stats: analyze_space_links((state, tx, caller), &context, entries, &bodies).await?,
         proposal_counts: count_proposals_by_entry(proposals),
         read_recently,
@@ -365,6 +346,44 @@ async fn compute_health(
         agent_reads_days,
     };
     Ok(assemble_health(state, role, entries, &data))
+}
+
+async fn load_health_versions(
+    tx: &DatabaseTransaction,
+    tenant_id: Uuid,
+    entries: &[entry::Model],
+) -> anyhow::Result<Vec<version::Model>> {
+    let pairs: Vec<(Uuid, i64)> = entries
+        .iter()
+        .filter_map(|row| Some((row.id, row.latest_version?)))
+        .collect();
+    Ok(KnowledgeVersionRepository::builder()
+        .connection(tx)
+        .build()
+        .by_exact_pairs(tenant_id, &pairs)
+        .await?)
+}
+
+async fn load_health_reads(
+    state: &LibraryState,
+    tx: &DatabaseTransaction,
+    (tenant_id, entry_ids): (Uuid, &[Uuid]),
+    today_utc: NaiveDate,
+) -> anyhow::Result<(u32, u32, HashSet<Uuid>, HashMap<Uuid, AgentReadsSummary>)> {
+    let unused_days = state.settings().core.knowledge_unused_days.get();
+    let agent_reads_days = state.settings().core.knowledge_agent_reads_days.get();
+    let read_recently = KnowledgeReadRepository::builder()
+        .connection(tx)
+        .build()
+        .read_since(
+            tenant_id,
+            entry_ids,
+            window_start_day(today_utc, unused_days),
+        )
+        .await?;
+    let agent_reads =
+        load_agent_reads(tx, (tenant_id, agent_reads_days), entry_ids, today_utc).await?;
+    Ok((unused_days, agent_reads_days, read_recently, agent_reads))
 }
 
 fn empty_health(role: SpaceRole) -> ComputedHealth {
