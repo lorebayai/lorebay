@@ -42,22 +42,26 @@ export function DiffMark({
   kind,
   children,
   variant,
+  showLabel = true,
 }: {
   variant?: "passage";
   kind: "addition" | "removal";
   children: ReactNode;
+  showLabel?: boolean;
 }) {
   const t = useTranslations();
   const Mark = kind === "addition" ? "ins" : "del";
   return (
     <Mark className={styles[kind]} data-variant={variant}>
       {/* The label must not set the direction of a dir="auto" parent. */}
-      <VisuallyHidden dir="auto">
-        {" "}
-        {kind === "addition"
-          ? t("ui.diffView.diffView.addedPrefix")
-          : t("ui.diffView.diffView.removedPrefix")}{" "}
-      </VisuallyHidden>
+      {showLabel && (
+        <VisuallyHidden dir="auto">
+          {" "}
+          {kind === "addition"
+            ? t("ui.diffView.diffView.addedPrefix")
+            : t("ui.diffView.diffView.removedPrefix")}{" "}
+        </VisuallyHidden>
+      )}
       {children}
     </Mark>
   );
@@ -166,8 +170,18 @@ function RedlineBlock({
   }
 }
 
-function renderRun(kind: RedlineRun["kind"], content: ReactNode) {
-  return kind ? <DiffMark kind={kind}>{content}</DiffMark> : content;
+function renderRun(
+  kind: RedlineRun["kind"],
+  content: ReactNode,
+  showLabel = true,
+) {
+  return kind ? (
+    <DiffMark kind={kind} showLabel={showLabel}>
+      {content}
+    </DiffMark>
+  ) : (
+    content
+  );
 }
 
 function TableSource({ runs }: { runs: readonly RedlineRun[] }) {
@@ -179,10 +193,12 @@ function TableSource({ runs }: { runs: readonly RedlineRun[] }) {
     cell = [];
   };
   for (const run of runs) {
+    let showLabel = true;
     // Isolate each cell so neutral pipe characters cannot join adjacent RTL runs.
     for (const part of run.text.split(/([|\n])/u)) {
       if (!part) continue;
-      const content = renderRun(whole ? undefined : run.kind, part);
+      const content = renderRun(whole ? undefined : run.kind, part, showLabel);
+      showLabel = false;
       if (part === "|" || part === "\n") {
         finishCell();
         source.push(<Fragment key={source.length}>{content}</Fragment>);
