@@ -297,6 +297,83 @@ fn other_news(deletion: &Event, directory: &mut Directory) -> Result<Event> {
 }
 
 #[test]
+fn org_removal_names_each_canceled_task_space() -> Result<()> {
+    let registry = TypeRegistry::new(core_types())?;
+    let (tenant, actor, design, ops, gone) = (
+        Uuid::now_v7(),
+        Uuid::now_v7(),
+        Uuid::now_v7(),
+        Uuid::now_v7(),
+        Uuid::now_v7(),
+    );
+    let mut context = render_context()?;
+    context.names = BTreeMap::from([
+        (tenant, named("Cartography")),
+        (actor, named("Sam")),
+        (design, named("Design")),
+        (ops, named("Ops")),
+    ]);
+    let notice = registry
+        .types_for("person.removed", 1)
+        .context("No type claims person.removed [1]")?;
+    let event = tenancy_moment(
+        "person.removed",
+        "RemovePerson",
+        tenant,
+        Some(actor),
+        json!({
+            "left": false,
+            "canceled_tasks": ["T-1", "T-1"],
+            "canceled_task_spaces": [
+                {"space_id": design, "key": "T-1"},
+                {"space_id": ops, "key": "T-1"},
+            ],
+        }),
+    )?;
+    let fields = notice.handler.fields(&event).context("missing fields")?;
+    let rendered = registry
+        .render(&notice.key, &fields, &context)
+        .map(|text| in_english(text).lines);
+    assert_eq!(
+        rendered,
+        Some(vec![Message::from(
+            "You were removed from Cartography by Sam · your agents' T-1 in Design and T-1 in Ops canceled"
+        ),])
+    );
+    let email = notice
+        .handler
+        .email_text(&fields, &context)
+        .map(|text| in_english(text).lines);
+    assert_eq!(
+        email,
+        Some(vec![Message::from(
+            "Your agents' tasks T-1 in Design and T-1 in Ops were canceled."
+        ),])
+    );
+    let deleted = tenancy_moment(
+        "person.removed",
+        "RemovePerson",
+        tenant,
+        Some(actor),
+        json!({
+            "left": true,
+            "canceled_tasks": ["T-1"],
+            "canceled_task_spaces": [{"space_id": gone, "key": "T-1"}],
+        }),
+    )?;
+    let fields = notice.handler.fields(&deleted).context("missing fields")?;
+    assert_eq!(
+        registry
+            .render(&notice.key, &fields, &context)
+            .map(|text| in_english(text).lines),
+        Some(vec![Message::from(
+            "You left Cartography · your agent's T-1 in a space you were in canceled"
+        ),])
+    );
+    Ok(())
+}
+
+#[test]
 fn org_deletion_button_names_home_where_home_is_released() -> Result<()> {
     let registry = TypeRegistry::new(core_types())?;
     let tenant = Uuid::now_v7();
