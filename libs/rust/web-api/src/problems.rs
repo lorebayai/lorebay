@@ -749,6 +749,18 @@ impl From<KnowledgeError> for ApiProblem {
                 Self::new(lorebay_http::SERVER_FEATURE_UNSUPPORTED, detail)
             }
             KnowledgeError::VersionChanged { .. } => Self::new(KNOWLEDGE_VERSION_CHANGED, detail),
+            KnowledgeError::MergeAvailable(current_version, merged) => Problem::builder()
+                .code(KNOWLEDGE_VERSION_CHANGED)
+                .detail(detail)
+                .members(
+                    ProblemMembers::try_from(Map::from_iter([
+                        ("merged".into(), json!(merged)),
+                        ("current_version".into(), json!(current_version)),
+                    ]))
+                    .unwrap_or_default(),
+                )
+                .build()
+                .into(),
             error => Self::internal(&error),
         }
     }
