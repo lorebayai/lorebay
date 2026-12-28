@@ -5,8 +5,8 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{any, get};
 use axum::{Json, Router};
 use lorebay_core::{
-    CallOperation, Caller, CallerError, KnowledgeChanges, KnowledgeEntry, KnowledgeEntryWrite,
-    KnowledgeError, KnowledgeFilters, KnowledgeListItem, KnowledgeMarkSummary,
+    CallOperation, Caller, CallerError, KnowledgeChanges, KnowledgeEntry, KnowledgeEntryState,
+    KnowledgeEntryWrite, KnowledgeError, KnowledgeFilters, KnowledgeListItem, KnowledgeMarkSummary,
     KnowledgeProposalVendor, KnowledgeProvenance, KnowledgePutBack, KnowledgePutBackChange,
     KnowledgeRemoval, KnowledgeTarget, KnowledgeVersion, KnowledgeVersionKind,
     KnowledgeWriteOutcome, KnowledgeWriter, KnowledgeWriterAgent, LibraryState, NewKnowledgeEntry,
@@ -14,7 +14,7 @@ use lorebay_core::{
     create_knowledge_entry, delete_knowledge_entry, entry_comment_address, list_knowledge,
     list_knowledge_versions, move_knowledge_entry, read_knowledge_entry,
     read_knowledge_entry_plain_by_id, read_knowledge_version, read_space,
-    read_submitted_person_requests, resolve_knowledge_target_id,
+    read_submitted_person_requests, record_knowledge_reads, resolve_knowledge_target_id,
     resolve_readable_knowledge_target_id, roll_back_knowledge_entry, search_knowledge,
 };
 use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, write_once};
@@ -43,7 +43,7 @@ use crate::times::api_time;
 mod health;
 mod marks;
 mod not_me;
-pub(crate) use health::{__path_health, KnowledgeFlagResponse, health};
+pub(crate) use health::{__path_health, AgentReadsResponse, KnowledgeFlagResponse, health};
 pub(crate) use marks::{__path_review_date, __path_up_to_date, review_date, up_to_date};
 pub(crate) use not_me::{__path_not_me, not_me};
 
@@ -289,6 +289,9 @@ pub(crate) struct KnowledgeEntryResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     can_mark: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    agent_reads: Option<AgentReadsResponse>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -485,6 +488,7 @@ impl TryFrom<KnowledgeEntry> for KnowledgeEntryResponse {
             )
             .review_date(entry.review_date)
             .can_mark(entry.can_mark)
+            .agent_reads(entry.agent_reads.map(Into::into))
             .build())
     }
 }
@@ -695,6 +699,17 @@ pub(crate) async fn read<S: WebApiState>(
     ApiQuery(query): ApiQuery<ReadQuery>,
     language: RequestLanguage,
 ) -> Result<(HeaderMap, Json<KnowledgeEntryResponse>), ApiProblem> {
+    read_entry_with_mode(state, caller, path, query, language, true).await
+}
+
+async fn read_entry_with_mode<S: WebApiState>(
+    state: S,
+    caller: Caller,
+    path: EntryPath,
+    query: ReadQuery,
+    language: RequestLanguage,
+    record_read: bool,
+) -> Result<(HeaderMap, Json<KnowledgeEntryResponse>), ApiProblem> {
     let target = path.target()?;
     let mut entry = match query.r {
         Some(version) => {
@@ -702,6 +717,19 @@ pub(crate) async fn read<S: WebApiState>(
         }
         None => read_knowledge_entry(state.library(), &caller, &path.space, target).await?,
     };
+    if record_read
+        && matches!(
+            entry.state,
+            KnowledgeEntryState::InForce | KnowledgeEntryState::ChangeWaiting
+        )
+        && let Some(space_id) = entry
+            .space
+            .as_ref()
+            .and_then(|space| Uuid::parse_str(&space.id).ok())
+        && let Ok(entry_id) = Uuid::parse_str(&entry.id)
+    {
+        record_knowledge_reads(state.library(), &caller, space_id, &[entry_id]).await;
+    }
     let moved_notice = entry.moved_notice.take();
     let not_kept_notice = entry.not_kept_notice.take();
     let mut response = KnowledgeEntryResponse::try_from(entry)?;
@@ -1402,6 +1430,7 @@ async fn dispatch_entry<S: WebApiState>(
             (path, EntryAction::UpToDate),
             (prepared, key),
             language,
+            false,
         )
         .await;
     }
@@ -1415,7 +1444,16 @@ async fn dispatch_entry<S: WebApiState>(
     let Some(action) = EntryAction::resolve(operation, &method) else {
         return Ok(method_refusal(&request_path, &method, operation.allow()));
     };
-    execute_operation(state, caller, (path, action), (prepared, key), language).await
+    let record_read = method == Method::GET;
+    execute_operation(
+        state,
+        caller,
+        (path, action),
+        (prepared, key),
+        language,
+        record_read,
+    )
+    .await
 }
 
 async fn execute_operation<S: WebApiState>(
@@ -1424,20 +1462,26 @@ async fn execute_operation<S: WebApiState>(
     (path, action): (EntryPath, EntryAction),
     (prepared, key): (PreparedInput, Option<IdempotencyKey>),
     language: RequestLanguage,
+    record_read: bool,
 ) -> Result<Response, ApiProblem> {
     let state_extract = State(state.clone());
     let caller = NamespaceCaller(caller);
     let path = ApiPath(path);
     match (action, prepared) {
-        (EntryAction::Read, PreparedInput::Read(query)) => {
-            Ok(read(state_extract, caller, path, query, language)
-                .await?
-                .into_response())
+        (EntryAction::Read, PreparedInput::Read(ApiQuery(query))) => {
+            Ok(
+                read_entry_with_mode(state, caller.0, path.0, query, language, record_read)
+                    .await?
+                    .into_response(),
+            )
         }
         (EntryAction::Read, PreparedInput::HistoryOrRead { read_query, .. }) => {
-            Ok(read(state_extract, caller, path, read_query?, language)
-                .await?
-                .into_response())
+            let ApiQuery(query) = read_query?;
+            Ok(
+                read_entry_with_mode(state, caller.0, path.0, query, language, record_read)
+                    .await?
+                    .into_response(),
+            )
         }
         (EntryAction::History, PreparedInput::HistoryOrRead { mut parts, .. }) => {
             let page = PageQuery::from_request_parts(&mut parts, &state)

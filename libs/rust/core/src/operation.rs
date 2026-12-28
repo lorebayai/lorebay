@@ -3555,6 +3555,7 @@ pub enum WriteOperation {
     ProposeGoal,
     ProposePersonalContext,
     PursueGoal,
+    RecordKnowledgeReads,
     RecordRequestPickup,
     RecordSpaceContextDelivery,
     RecordStepUpOpener,

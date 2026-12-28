@@ -8,8 +8,10 @@ use lorebay_core::{
     SpaceRole, VersionedKnowledgeTarget, change_knowledge_entry, create_knowledge_entry,
     delete_knowledge_entry, mark_knowledge_up_to_date, move_knowledge_entry, read_knowledge_entry,
     read_knowledge_entry_by_id, read_knowledge_health, read_knowledge_mark_run,
-    set_knowledge_review_date,
+    record_knowledge_reads, set_knowledge_review_date,
 };
+use sea_orm::ConnectionTrait;
+use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
 
 use super::declined_duplicates::RefuseReadTarget;
 use super::helpers::{Fixture, Gates, SPACE, page, with_postgres, with_sqlite};
@@ -227,6 +229,7 @@ async fn assert_visibility(fixture: &Fixture) {
     let viewer_health = health(&fixture.state, &viewer, KnowledgeHealthFilters::default()).await;
     assert_eq!(viewer_health.counts.changed_since_marked_up_to_date, None);
     assert_eq!(viewer_health.counts.orphaned, None);
+    assert_eq!(viewer_health.counts.unused, None);
     assert_eq!(viewer_health.flagged, 0);
     let viewer_orphaned = health(
         &fixture.state,
@@ -235,6 +238,13 @@ async fn assert_visibility(fixture: &Fixture) {
     )
     .await;
     assert!(viewer_orphaned.page.items.is_empty());
+    let viewer_unused = health(
+        &fixture.state,
+        &viewer,
+        KnowledgeHealthFilters::new(Some("unused".to_owned()), None).unwrap(),
+    )
+    .await;
+    assert!(viewer_unused.page.items.is_empty());
     assert_denied_source_and_target(fixture, &source.id, &child.id).await;
 }
 
@@ -578,6 +588,148 @@ async fn assert_unavailable_history_stops(fixture: &Fixture) {
         read.flags.as_deref().unwrap(),
         KnowledgeFlagCode::BrokenLink
     ));
+}
+
+async fn backdate_entry_created_at(fixture: &Fixture, entry_id: &str, days_ago: i64) {
+    let at = (Utc::now() - Duration::days(days_ago)).fixed_offset();
+    let stmt = Query::update()
+        .table(Alias::new("space_knowledge"))
+        .value(Alias::new("created_at"), at)
+        .and_where(Expr::col(Alias::new("id")).eq(uuid::Uuid::parse_str(entry_id).unwrap()))
+        .to_owned();
+    fixture.database.execute(&stmt).await.unwrap();
+}
+
+async fn backdate_read_day(fixture: &Fixture, entry_id: &str, days_ago: i64) {
+    let day = (Utc::now() - Duration::days(days_ago)).date_naive();
+    let stmt = Query::update()
+        .table(Alias::new("space_knowledge_read"))
+        .value(Alias::new("day"), day)
+        .and_where(
+            Expr::col(Alias::new("knowledge_id")).eq(uuid::Uuid::parse_str(entry_id).unwrap()),
+        )
+        .to_owned();
+    fixture.database.execute(&stmt).await.unwrap();
+}
+
+#[tokio::test]
+async fn unused_flag_respects_90_day_cutoff_and_clears_on_read() {
+    with_sqlite(async |fixture, _| assert_unused_boundaries(fixture).await).await;
+    with_postgres(assert_unused_boundaries).await;
+}
+
+async fn assert_unused_boundaries(fixture: &Fixture) {
+    fixture.space().await;
+    let viewer = person(fixture, "viewer").await.unwrap();
+    member(fixture, "viewer", SpaceRole::Viewer).await.unwrap();
+    let boundary_young = seed_entry(&fixture.state, &fixture.person, "young", "A").await;
+    let boundary_old = seed_entry(&fixture.state, &fixture.person, "old", "B").await;
+    let read_stale = seed_entry(&fixture.state, &fixture.person, "stale-read", "C").await;
+    let read_recent = seed_entry(&fixture.state, &fixture.person, "recent-read", "D").await;
+    let space_id = uuid::Uuid::parse_str(boundary_old.space.as_ref().unwrap().id.as_str()).unwrap();
+    backdate_entry_created_at(fixture, &boundary_young.id, 89).await;
+    backdate_entry_created_at(fixture, &boundary_old.id, 90).await;
+    backdate_entry_created_at(fixture, &read_stale.id, 120).await;
+    backdate_entry_created_at(fixture, &read_recent.id, 120).await;
+    record_knowledge_reads(
+        &fixture.state,
+        &fixture.person,
+        space_id,
+        &[uuid::Uuid::parse_str(&read_stale.id).unwrap()],
+    )
+    .await;
+    backdate_read_day(fixture, &read_stale.id, 90).await;
+    record_knowledge_reads(
+        &fixture.state,
+        &fixture.person,
+        space_id,
+        &[uuid::Uuid::parse_str(&read_recent.id).unwrap()],
+    )
+    .await;
+    backdate_read_day(fixture, &read_recent.id, 89).await;
+    let report = health(
+        &fixture.state,
+        &fixture.person,
+        KnowledgeHealthFilters::new(Some("unused".to_owned()), None).unwrap(),
+    )
+    .await;
+    assert_eq!(report.counts.unused, Some(2));
+    let mut ids: Vec<&str> = report.page.items.iter().map(|i| i.id.as_str()).collect();
+    ids.sort_unstable();
+    let mut expected = vec![boundary_old.id.as_str(), read_stale.id.as_str()];
+    expected.sort_unstable();
+    assert_eq!(ids, expected);
+    // Recording a read today clears Unused, and Viewers never receive Unused.
+    record_knowledge_reads(
+        &fixture.state,
+        &fixture.person,
+        space_id,
+        &[uuid::Uuid::parse_str(&boundary_old.id).unwrap()],
+    )
+    .await;
+    let after = health(
+        &fixture.state,
+        &fixture.person,
+        KnowledgeHealthFilters::default(),
+    )
+    .await;
+    assert_eq!(after.counts.unused, Some(1));
+    let viewer_after = health(&fixture.state, &viewer, KnowledgeHealthFilters::default()).await;
+    assert_eq!(viewer_after.counts.unused, None);
+    let single = read_knowledge_entry_by_id(&fixture.state, &fixture.person, &read_stale.id)
+        .await
+        .unwrap();
+    assert!(!has_flag(
+        single.flags.as_deref().unwrap(),
+        KnowledgeFlagCode::Unused
+    ));
+}
+
+#[tokio::test]
+async fn agent_reads_dedupe_and_rank_health_items() {
+    with_sqlite(async |fixture, _| assert_agent_reads_ranking(fixture).await).await;
+    with_postgres(assert_agent_reads_ranking).await;
+}
+
+async fn assert_agent_reads_ranking(fixture: &Fixture) {
+    fixture.space().await;
+    let bob = person(fixture, "bob").await.unwrap();
+    member(fixture, "bob", SpaceRole::Contributor)
+        .await
+        .unwrap();
+    let popular = seed_entry(&fixture.state, &fixture.person, "popular", "A").await;
+    let quiet = seed_entry(&fixture.state, &fixture.person, "quiet", "B").await;
+    let space_id = uuid::Uuid::parse_str(popular.space.as_ref().unwrap().id.as_str()).unwrap();
+    let pop_id = uuid::Uuid::parse_str(&popular.id).unwrap();
+    // Repeated reads by the same agent on the same day count once.
+    record_knowledge_reads(&fixture.state, &fixture.agent, space_id, &[pop_id, pop_id]).await;
+    record_knowledge_reads(&fixture.state, &fixture.agent, space_id, &[pop_id]).await;
+    // A person read does not count toward agent_reads.
+    record_knowledge_reads(
+        &fixture.state,
+        &bob,
+        space_id,
+        &[uuid::Uuid::parse_str(&quiet.id).unwrap()],
+    )
+    .await;
+    let report = health(
+        &fixture.state,
+        &fixture.person,
+        KnowledgeHealthFilters::default(),
+    )
+    .await;
+    assert_eq!(report.page.items[0].id, popular.id);
+    assert_eq!(report.page.items[0].agent_reads.reads, 1);
+    assert_eq!(report.page.items[0].agent_reads.tasks, 0);
+    assert_eq!(report.page.items[0].agent_reads.days, 14);
+    let single = read_knowledge_entry_by_id(&fixture.state, &fixture.person, &popular.id)
+        .await
+        .unwrap();
+    assert_eq!(single.agent_reads.unwrap().reads, 1);
+    let agent_read = read_knowledge_entry_by_id(&fixture.state, &fixture.agent, &popular.id)
+        .await
+        .unwrap();
+    assert!(agent_read.agent_reads.is_none());
 }
 
 #[tokio::test]

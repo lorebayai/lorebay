@@ -75,6 +75,7 @@ pub(crate) use knowledge::{
     PublishedFolderEntryRow, folded_entry_name,
 };
 pub(crate) use knowledge_mark::KnowledgeMarkRepository;
+pub(crate) use knowledge_read::KnowledgeReadRepository;
 pub(crate) use knowledge_version::{
     KnowledgeVersionMark, KnowledgeVersionRepository, KnowledgeVersionRow,
 };
@@ -134,6 +135,7 @@ mod knowledge;
 mod knowledge_mark;
 mod knowledge_proposal;
 mod knowledge_proposal_revision;
+mod knowledge_read;
 pub(crate) use knowledge_proposal::{
     KnowledgeProposalRepository, OpenProposalMeta, ProposalRequester,
 };

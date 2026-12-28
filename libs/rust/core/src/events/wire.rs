@@ -688,6 +688,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::AskQuestion => "AskQuestion",
         WriteOperation::AskSponsor => "AskSponsor",
         WriteOperation::DeclineRequest => "DeclineRequest",
+        WriteOperation::RecordKnowledgeReads => "RecordKnowledgeReads",
         WriteOperation::RecordRequestPickup => "RecordRequestPickup",
         WriteOperation::MarkRequestOpened => "MarkRequestOpened",
         WriteOperation::RecordSpaceContextDelivery => "RecordSpaceContextDelivery",
@@ -857,6 +858,7 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::AnswerRequest
         | WriteOperation::ApproveRequest
         | WriteOperation::DeclineRequest => Some(REQUEST_RESOLVED),
+        WriteOperation::RecordKnowledgeReads => None,
         WriteOperation::RecordRequestPickup => None,
         WriteOperation::MarkRequestOpened => Some(REQUEST_OPENED),
         WriteOperation::RecordSpaceContextDelivery => None,
@@ -1244,6 +1246,7 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::MarkUnusedAgentSignIn
         | WriteOperation::PassPersonRequest
         | WriteOperation::ProposePersonalContext
+        | WriteOperation::RecordKnowledgeReads
         | WriteOperation::RecordRequestPickup
         | WriteOperation::MarkRequestOpened
         | WriteOperation::RecordSpaceContextDelivery

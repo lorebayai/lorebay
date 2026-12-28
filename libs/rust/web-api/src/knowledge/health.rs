@@ -1,8 +1,8 @@
 use axum::Json;
 use axum::extract::State;
 use lorebay_core::{
-    KnowledgeFlag, KnowledgeHealth, KnowledgeHealthCounts, KnowledgeHealthFilters,
-    KnowledgeHealthFolder, KnowledgeHealthItem, read_knowledge_health,
+    AgentReadsSummary, KnowledgeFlag, KnowledgeHealth, KnowledgeHealthCounts,
+    KnowledgeHealthFilters, KnowledgeHealthFolder, KnowledgeHealthItem, read_knowledge_health,
 };
 use lorebay_http::{ApiTime, Page, PageQuery};
 use lorebay_problem::ProblemDocument;
@@ -47,6 +47,24 @@ impl From<KnowledgeFlag> for KnowledgeFlagResponse {
     }
 }
 
+#[derive(Clone, Copy, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct AgentReadsResponse {
+    reads: u64,
+    tasks: u64,
+    days: u32,
+}
+
+impl From<AgentReadsSummary> for AgentReadsResponse {
+    fn from(summary: AgentReadsSummary) -> Self {
+        Self {
+            reads: summary.reads,
+            tasks: summary.tasks,
+            days: summary.days,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct KnowledgeHealthCountsResponse {
@@ -59,6 +77,9 @@ pub(crate) struct KnowledgeHealthCountsResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     orphaned: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    unused: Option<u64>,
 }
 
 impl From<KnowledgeHealthCounts> for KnowledgeHealthCountsResponse {
@@ -69,6 +90,7 @@ impl From<KnowledgeHealthCounts> for KnowledgeHealthCountsResponse {
             review_date_passed: counts.review_date_passed,
             changed_since_marked_up_to_date: counts.changed_since_marked_up_to_date,
             orphaned: counts.orphaned,
+            unused: counts.unused,
         }
     }
 }
@@ -110,6 +132,7 @@ pub(crate) struct KnowledgeHealthItemResponse {
     #[schema(required = true)]
     marked_up_to_date: Option<KnowledgeMarkSummaryResponse>,
     can_mark: bool,
+    agent_reads: AgentReadsResponse,
     flags: Vec<KnowledgeFlagResponse>,
 }
 
@@ -132,6 +155,7 @@ impl TryFrom<KnowledgeHealthItem> for KnowledgeHealthItemResponse {
                 .map(KnowledgeMarkSummaryResponse::try_from)
                 .transpose()?,
             can_mark: item.can_mark,
+            agent_reads: item.agent_reads.into(),
             flags: item.flags.into_iter().map(Into::into).collect(),
         })
     }

@@ -146,6 +146,18 @@ pub(super) async fn read(
             read_knowledge_entry(state, caller, &space, arguments.knowledge_target()?).await?
         }
     };
+    if matches!(
+        entry.state,
+        lorebay_core::KnowledgeEntryState::InForce
+            | lorebay_core::KnowledgeEntryState::ChangeWaiting
+    ) && let Some(space_id) = entry
+        .space
+        .as_ref()
+        .and_then(|space| uuid::Uuid::parse_str(&space.id).ok())
+        && let Ok(entry_id) = uuid::Uuid::parse_str(&entry.id)
+    {
+        lorebay_core::record_knowledge_reads(state, caller, space_id, &[entry_id]).await;
+    }
     value(entry)
 }
 

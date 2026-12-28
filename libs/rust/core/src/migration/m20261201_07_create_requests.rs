@@ -8,12 +8,13 @@ use sea_orm_migration::schema::{
 use super::identifiers::*;
 use super::{composite_fk, index, length};
 
-const RELAY_OPERATIONS: [&str; 12] = [
+const RELAY_OPERATIONS: [&str; 13] = [
     "answer_request",
     "approve_request",
     "decline_request",
     "decline_knowledge",
     "approve_knowledge",
+    "up_to_date_knowledge",
     "accept_task",
     "return_task",
     "decline_task",
@@ -2035,7 +2036,12 @@ fn request_relay_target_checks(table: &mut TableCreateStatement) {
         "space_request_relay_request_id_check",
         Cond::any()
             .add(Expr::col(R::RequestId).is_not_null())
-            .add(Expr::col(R::Operation).is_in(["accept_task", "return_task", "decline_task"])),
+            .add(Expr::col(R::Operation).is_in([
+                "accept_task",
+                "return_task",
+                "decline_task",
+                "up_to_date_knowledge",
+            ])),
     ));
 }
 

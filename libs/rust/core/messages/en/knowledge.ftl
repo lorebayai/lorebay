@@ -31,7 +31,7 @@ link-version-not-kept = Version { $requested } isn't kept. This is version { $cu
 knowledge-version-restored-by = restored by { $person } from v{ $version }
 knowledge-version-taken-back-by = v{ $version } taken back by { $person } (Not me)
 request-invalid-query-knowledge-filter = Provide either a valid prefix or a keyword of 1 to 200 characters without NUL bytes, not both.
-request-invalid-query-knowledge-health-flag = Choose change_waiting, broken_link, review_date_passed, changed_since_marked_up_to_date or orphaned.
+request-invalid-query-knowledge-health-flag = Choose change_waiting, broken_link, review_date_passed, changed_since_marked_up_to_date, orphaned or unused.
 request-invalid-query-knowledge-health-folder = Provide a valid folder path.
 knowledge-flag-change-waiting =
     { $count ->
@@ -45,6 +45,7 @@ knowledge-flag-broken-link =
     }
 knowledge-flag-changed-since-marked-up-to-date = Changed since marked up to date
 knowledge-flag-orphaned = Orphaned
+knowledge-flag-unused = Unused
 knowledge-flag-review-date-passed = Review date passed · { $date }
 knowledge-own-version-mark = An owner or admin may mark this up to date.
 knowledge-invalid-mark-batch = Send between 1 and { $limit } entries to mark up to date.

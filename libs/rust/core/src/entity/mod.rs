@@ -63,6 +63,7 @@ pub mod space_knowledge_mark;
 pub mod space_knowledge_mark_outcome;
 pub mod space_knowledge_proposal;
 pub mod space_knowledge_proposal_revision;
+pub mod space_knowledge_read;
 pub mod space_knowledge_version;
 pub mod space_layout;
 pub mod space_person;

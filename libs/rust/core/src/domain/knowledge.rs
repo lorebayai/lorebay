@@ -20,6 +20,7 @@ use super::knowledge_marks::{
 use super::knowledge_provenance::{
     ProvenanceSource, read_audience, read_provenance, version_parties,
 };
+use super::knowledge_reads::{AgentReadsSummary, load_agent_reads};
 use super::knowledge_rebase::{
     EntrySnapshot, check_edit_version, rebase_open_proposals, stale_open_proposals,
 };
@@ -112,6 +113,10 @@ pub struct KnowledgeEntry {
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub can_mark: Option<bool>,
+    /// Agent reads over the configured window, populated only when a person reads the version in force.
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent_reads: Option<AgentReadsSummary>,
 }
 
 #[derive(Clone, Debug)]
@@ -704,6 +709,7 @@ fn assemble_named_entry(
         flags: None,
         review_date: None,
         can_mark: None,
+        agent_reads: None,
     })
 }
 
@@ -768,6 +774,7 @@ pub(super) async fn named_entry(
         flags: None,
         review_date: None,
         can_mark: None,
+        agent_reads: None,
     })
 }
 
@@ -1525,6 +1532,7 @@ async fn proposed_entry(
         flags: None,
         review_date: None,
         can_mark: None,
+        agent_reads: None,
     })
 }
 
@@ -1583,6 +1591,16 @@ async fn enrich_live_entry(
         named.review_date = entry.review_date.map(|date| date.to_string());
         let person_id = Uuid::parse_str(&caller.person_id).ok();
         named.can_mark = Some(can_mark_entry(role, person_id, &party));
+        let days = state.settings().core.knowledge_agent_reads_days.get();
+        let reads = load_agent_reads(tx, (entry.tenant_id, days), &[entry.id], now.date_naive())
+            .await?
+            .remove(&entry.id)
+            .unwrap_or(AgentReadsSummary {
+                reads: 0,
+                tasks: 0,
+                days,
+            });
+        named.agent_reads = Some(reads);
     }
     Ok(())
 }
