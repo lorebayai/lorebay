@@ -21,7 +21,18 @@ import {
   focusedWithdrawnNotice,
 } from "../../../../sample/focused-request";
 import { sampleNavigation, sharedFrame } from "../../../../sample/frame";
-import type { DecisionDetails, HeldPick, Outcome, Receipt } from "../request";
+import { reviewRequests } from "../../../../sample/review-evidence";
+import {
+  reviseInStory,
+  useStoryRevision,
+} from "../../../../sample/story-revision";
+import type {
+  DecisionDetails,
+  HeldPick,
+  Outcome,
+  Receipt,
+  Request,
+} from "../request";
 import {
   FocusedRequestRecovery,
   FocusedRequestView,
@@ -43,6 +54,7 @@ function InteractiveFocusedRequest({
   initialRecovery,
   relayedNotMe = false,
   allowedVerbs = ["Answered", "Approved", "Declined"],
+  revision,
   ...props
 }: Omit<
   FocusedRequestViewProps,
@@ -54,7 +66,10 @@ function InteractiveFocusedRequest({
   initialRecovery?: RecoverySample;
   relayedNotMe?: boolean;
   allowedVerbs?: readonly string[];
+  /** What the request reads once the story's play revises it. */
+  revision?: Request;
 }) {
+  const revised = useStoryRevision();
   const [open, setOpen] = useState(true);
   const [outcome, setOutcome] = useState<Outcome | undefined>(initialOutcome);
   const [receipt, setReceipt] = useState<Receipt | undefined>(initialReceipt);
@@ -108,6 +123,7 @@ function InteractiveFocusedRequest({
   return (
     <FocusedRequestView
       {...props}
+      request={(revised && revision) || props.request}
       open={props.open ?? open}
       onClose={() => {
         setOpen(false);
@@ -524,4 +540,53 @@ export const SpacelessDrawerPhone: Story = {
     phone: true,
   },
   globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+const knowledgeChange: Request = {
+  ...focusedTaskApproval,
+  ...reviewRequests.oneChange,
+  kind: "Review",
+};
+
+export const KnowledgeRevisedWhileOpen: Story = {
+  name: "Standalone request page · Knowledge change revised while open",
+  args: {
+    ...ApprovalPage.args,
+    request: knowledgeChange,
+    knowledgeReview: {
+      approve: () => () => undefined,
+      decline: () => () => undefined,
+    },
+    revision: {
+      ...knowledgeChange,
+      review: {
+        kind: "knowledge",
+        proposals: reviewRequests.oneChange.review.proposals.map(
+          (proposal) => ({
+            ...proposal,
+            revised_at: new Date().toISOString(),
+            change: {
+              ...proposal.change,
+              hash: "revised",
+              difference: ["{+Refunds start the week after.+}"],
+            },
+          }),
+        ),
+      },
+    },
+  },
+  async play({ canvasElement }) {
+    const page = within(canvasElement.ownerDocument.body);
+    await page.findByText(/when finance approves/);
+    reviseInStory();
+    const show = await page.findByRole("button", {
+      name: "Show the new version",
+    });
+    await expect(page.getByText(/when finance approves/)).toBeInTheDocument();
+    await expect(
+      await page.findByRole("button", { name: "Approve change" }),
+    ).toBeDisabled();
+    await userEvent.click(show);
+    await expect(await page.findByText(/the week after/)).toBeInTheDocument();
+  },
 };

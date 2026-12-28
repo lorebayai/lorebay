@@ -21,6 +21,7 @@ import type { ReactNode, RefObject } from "react";
 import type { Activity } from "./activity";
 import {
   countLabel,
+  isTakenBack,
   lowerInitial,
   quietOutcome,
   requestWords,
@@ -253,7 +254,7 @@ export function WaitingList({
                       phone,
                     )}
                     detail={
-                      takenBack === item.id ? (
+                      isTakenBack(takenBack, item.id) ? (
                         t("web.catchUp.inbox.takenBack")
                       ) : (
                         <span
@@ -287,7 +288,7 @@ export function WaitingList({
                       pick(item.id, "resolved", keyboard);
                     }}
                     onUndo={
-                      !phone && takenBack === item.id
+                      !phone && isTakenBack(takenBack, item.id)
                         ? undoTakeBack(item)
                         : undefined
                     }
