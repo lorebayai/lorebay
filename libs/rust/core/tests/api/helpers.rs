@@ -563,6 +563,7 @@ pub struct Gates {
     pub clock: Option<Arc<dyn lorebay_types::Clock>>,
     pub task_timers: Option<lorebay_core::TaskSettings>,
     pub core: Option<lorebay_core::Settings>,
+    pub texts: Option<lorebay_core::TextSettings>,
     pub request_reminder: Option<Duration>,
     pub changes_kept: Option<Duration>,
     pub empty_commit_delay: Option<Duration>,
@@ -1554,6 +1555,9 @@ fn test_settings(gates: &mut Gates) -> LibrarySettings {
     let mut core = gates.core.take().unwrap_or_default();
     if let Some(tasks) = gates.task_timers.take() {
         core.tasks = tasks;
+    }
+    if let Some(texts) = gates.texts.take() {
+        core.texts = texts;
     }
     if let Some(reminder) = gates.request_reminder.take() {
         core.requests.remind_after = reminder;

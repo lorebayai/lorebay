@@ -398,8 +398,11 @@ impl ControlOperation for AgentOperation {
                 .mode(ControlMode::Confirm)
                 .now(unix_millis(self.clock.now()).map_err(anyhow::Error::from)?)
                 .build();
+            let reason_limit = write.state().settings().core.texts.reason;
             match self.kind {
-                ControlKind::Agent => control_agent(write, approver, &rows, control).await,
+                ControlKind::Agent => {
+                    control_agent(write, approver, &rows, control, reason_limit).await
+                }
                 ControlKind::SignIn => {
                     control_connection(
                         (&self.timers, self.clock.as_ref()),
@@ -488,9 +491,13 @@ impl AgentOperation {
             .space_id(None)
             .cause("agent_disconnected")
             .reason(
-                disconnection_reason(write.transaction(), caller)
-                    .await
-                    .map_err(named_error)?,
+                disconnection_reason(
+                    write.transaction(),
+                    caller,
+                    write.state().settings().core.texts.reason,
+                )
+                .await
+                .map_err(named_error)?,
             )
             .membership(lorebay_core::AgentMembershipEffect::Remove)
             .actor_id(Some(caller.person_id.clone()))
