@@ -2026,8 +2026,6 @@ pub async fn create_begun_agent_space(
     new_agent: bool,
 ) -> Result<CreatedAgentSpace, SpaceError> {
     let agent = caller.agent.as_ref().ok_or(CallerError::AgentNotNamed)?;
-    check_length(&agent.name, write.state().settings().core.texts.name)
-        .map_err(|over| SpaceInputError::TooManyChars("agent_name", over))?;
     // Creating a space joins it, and the write above is authorized as the sponsor alone.
     if let Some(error @ SpaceAccessError::AgentJoinWithdrawn { .. }) = Box::pin(ended_host_join(
         (write.transaction(), write.handle().catalogs()),

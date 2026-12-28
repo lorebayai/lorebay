@@ -9,18 +9,17 @@ use lorebay_core::{
     DecisionInput, DeclineTaskInput, FileContentRead, LibraryState, NewAgentFileStore,
     NewCheckpoint, NewSpace, OpenNoteInput, OpenNoteKind, PageOptions, PersonDetails,
     REQUEST_CREATED, REQUEST_RESOLVED, ResultConfidence, ResultDeliverable, ResultSection,
-    ReturnTaskInput, ReviewTaskInput, ReviewerRef, Space, SpaceChanges, SpaceError, SpaceIdentity,
-    SpaceInputError, SpaceRole, States, TASK_ACCEPTED, TASK_DECLINED, TASK_FINISHED,
-    TASK_ITEM_VERIFIED, TASK_RETURNED, TASK_REVIEW_ASKED, TaskChanges, TaskDeclineReason,
-    TaskEnding, TaskError, TaskFilterError, TaskFinishInput, TaskGroup, TaskGroupQuery,
-    TaskInclude, TaskKeyword, TaskNote, TaskOutline, TaskOutlineContent, TaskOutlineInput,
-    TaskReason, TaskResultDraft, TaskResultInput, TaskReturnTag, TaskReviewState, TaskState,
-    TaskTarget, TaskTextError, TaskTitle, TenantKind, TombstoneDeliverableRole,
-    VerifiedAgentOutcome, VerifiedItemInput, VerifiedItemState, VerifyTaskInput, WriteOperation,
-    accept_task, add_checkpoint, add_person, add_space_member, cancel_task, change_space,
-    change_task, claim_task, create_space, create_space_for_agent, create_task, decline_task,
-    delete_task, finish_task, list_namespace_tasks, list_task_groups, plan_task,
-    read_agent_file_content, read_agent_session_start_tasks, read_space,
+    ReturnTaskInput, ReviewTaskInput, ReviewerRef, Space, SpaceChanges, SpaceIdentity, SpaceRole,
+    States, TASK_ACCEPTED, TASK_DECLINED, TASK_FINISHED, TASK_ITEM_VERIFIED, TASK_RETURNED,
+    TASK_REVIEW_ASKED, TaskChanges, TaskDeclineReason, TaskEnding, TaskError, TaskFilterError,
+    TaskFinishInput, TaskGroup, TaskGroupQuery, TaskInclude, TaskKeyword, TaskNote, TaskOutline,
+    TaskOutlineContent, TaskOutlineInput, TaskReason, TaskResultDraft, TaskResultInput,
+    TaskReturnTag, TaskReviewState, TaskState, TaskTarget, TaskTextError, TaskTitle, TenantKind,
+    TombstoneDeliverableRole, VerifiedAgentOutcome, VerifiedItemInput, VerifiedItemState,
+    VerifyTaskInput, WriteOperation, accept_task, add_checkpoint, add_person, add_space_member,
+    cancel_task, change_space, change_task, claim_task, create_space, create_space_for_agent,
+    create_task, decline_task, delete_task, finish_task, list_namespace_tasks, list_task_groups,
+    plan_task, read_agent_file_content, read_agent_session_start_tasks, read_space,
     read_space_knowledge_part5, read_task, read_task_by_id, read_task_outline, read_task_results,
     remove_person, resolve_space, return_task, review_task, start_agent_file_store, verify_task,
 };
@@ -236,24 +235,15 @@ fn assert_result_text_guards() {
 }
 
 #[tokio::test]
-async fn create_space_for_agent_refuses_agent_name_over_100_characters() {
+async fn create_space_for_agent_keeps_a_stored_agent_name_over_the_limit() {
     with_sqlite(async |fixture, _| {
         let mut agent = fixture.agent.clone();
         agent.agent.as_mut().unwrap().name = "a".repeat(101);
         let input = NewSpace::new("Team".to_owned(), None).unwrap();
 
-        let refused = create_space_for_agent(&fixture.state, &agent, input, false).await;
-
-        assert!(matches!(
-            refused,
-            Err(SpaceError::Input(SpaceInputError::TooManyChars(
-                "agent_name",
-                lorebay_core::OverLimit {
-                    actual: 101,
-                    limit: 100
-                }
-            )))
-        ));
+        create_space_for_agent(&fixture.state, &agent, input, false)
+            .await
+            .unwrap();
     })
     .await;
 }
