@@ -118,9 +118,7 @@ export function useSessionWatch({
   const sessionCheckMs = useWebSettings().live.sessionCheckMs;
   const observedRevision = useRef<string | undefined | null>(null);
   const retryRef = useRef<() => void>(() => {});
-  const retry = useCallback(() => {
-    retryRef.current();
-  }, []);
+  const retry = useCallback(() => retryRef.current(), []);
 
   useEffect(() => {
     if (!enabled) return;
@@ -151,6 +149,7 @@ export function useSessionWatch({
         observedRevision.current = revision;
         cancel();
         replaceEvent();
+        if (isStopped()) return;
       }
       schedule(sessionCheckMs);
       if (active !== undefined) return;
@@ -159,12 +158,8 @@ export function useSessionWatch({
       const answered = await lookEvent(controller.signal, fromRetry);
       if (active === controller) active = undefined;
       if (controller.signal.aborted || isStopped()) return;
-      if (answered) {
-        delay = firstRetryMs();
-      } else if (shouldRetry) {
-        delay = nextRetryMs(delay);
-        schedule(delay);
-      }
+      delay = answered ? firstRetryMs() : nextRetryMs(delay);
+      if (!answered && shouldRetry) schedule(delay);
     }
 
     const handleLook = () => {
