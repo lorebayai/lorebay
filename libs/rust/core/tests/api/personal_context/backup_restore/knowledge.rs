@@ -1,11 +1,11 @@
 use std::env;
 
 use lorebay_core::{
-    ActorChannel, Caller, DisplayNameChange, EraseKnowledgeInput, KnowledgeChanges,
-    KnowledgeTarget, PersonRequest, PersonRequestContent, PersonRequestRejection,
-    PersonRequestSource, PersonRequestStatus, PersonRequestTarget, SubmittedPersonRequest,
-    VersionedKnowledgeTarget, approve_person_request, erase_knowledge, not_me_request,
-    read_person_request, reject_person_request, submit_person_requests,
+    ActorChannel, Caller, DeclineReason, DisplayNameChange, EraseKnowledgeInput, KnowledgeChanges,
+    KnowledgeTarget, NewKnowledgeEntry, PersonRequest, PersonRequestContent,
+    PersonRequestRejection, PersonRequestSource, PersonRequestStatus, PersonRequestTarget,
+    SubmittedPersonRequest, VersionedKnowledgeTarget, approve_person_request, erase_knowledge,
+    not_me_request, read_person_request, reject_person_request, submit_person_requests,
 };
 
 use chrono::{Duration, Utc};
@@ -15,9 +15,60 @@ use serde_json::json;
 use uuid::Uuid;
 
 use super::Snaps;
-use crate::helpers::{Fixture, SPACE, with_sqlite};
+use crate::helpers::{Fixture, SPACE, with_postgres, with_sqlite};
 use crate::knowledge::create;
-use crate::person_requests::relays::relay_state;
+use crate::person_requests::relays::{decline, relay_state};
+
+#[tokio::test]
+async fn erase_knowledge_keeps_duplicate_decision_after_clearing_relay_references() {
+    with_sqlite(async |f, _| clears_references(f).await).await;
+    with_postgres(clears_references).await;
+}
+
+async fn clears_references(f: &Fixture) {
+    f.space().await;
+    let entry = create(&f.state, &f.person, "Guide", "Summary", "Private text")
+        .await
+        .unwrap();
+    let pending = submit(f, vec![change(&entry.key)]).await;
+    let (state, agent) = relay_state(f, Default::default());
+    decline(&state, &agent, SPACE, &pending.person_request.details.id).await;
+    let duplicate = submit(
+        f,
+        vec![PersonRequestContent::Create {
+            entry: NewKnowledgeEntry::new("Other".into(), None, "Summary".into(), "Draft".into())
+                .unwrap(),
+            rationale: None,
+        }],
+    )
+    .await;
+    let child = &duplicate.person_request.details.proposals[0];
+    let rejection = PersonRequestRejection::new(
+        child.hash.clone(),
+        Some(DeclineReason::Duplicate),
+        Some(KnowledgeTarget::from_reference(entry.key).unwrap()),
+        None,
+    )
+    .unwrap();
+    f.state
+        .run_write(async |w| reject_person_request(w, &f.person, SPACE, &child.id, rejection).await)
+        .await
+        .unwrap();
+    erase_entry(f, entry.id).await;
+    let kept = read_person_request(
+        &f.state,
+        &f.person,
+        SPACE,
+        &duplicate.person_request.details.id,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        kept.details.proposals[0].status,
+        PersonRequestStatus::Rejected
+    );
+    assert!(kept.details.proposals[0].decline_duplicate_of.is_none());
+}
 
 #[tokio::test]
 async fn backup_restore_erasure_withdraws_emptied_knowledge_request() {
@@ -191,6 +242,19 @@ async fn restore_request(fix: &Fixture, sibling: Option<PersonRequestStatus>) ->
     }
     let (restored, state) = snaps.take(&fix.database).await;
     erase_entry(fix, entry.id).await;
+    let live = read_person_request(
+        &fix.state,
+        &fix.person,
+        SPACE,
+        &pending.person_request.details.id,
+    )
+    .await
+    .unwrap();
+    assert_eq!(live.details.proposals.len(), usize::from(sibling.is_some()));
+    if sibling.is_none() {
+        assert_eq!(live.details.status, PersonRequestStatus::Withdrawn);
+        assert!(serde_json::to_value(&live.details.words).unwrap()["erased_at"].is_string());
+    }
     assert_eq!(snaps.replay(&restored).await, 1);
     let after = read_person_request(
         &state,

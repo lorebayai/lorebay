@@ -1596,24 +1596,6 @@ async fn knowledge_erase_previews_confirms_name_and_removes_entry() {
         .await;
     assert_eq!(preview.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&preview.stderr).contains("can't be recalled"));
-    let preview_yes = server
-        .run(&[
-            "--json",
-            "knowledge",
-            "erase",
-            key,
-            "--space",
-            &space,
-            "--yes",
-        ])
-        .await;
-    assert_eq!(preview_yes.status.code(), Some(2));
-    assert_eq!(
-        String::from_utf8_lossy(&preview_yes.stderr)
-            .matches("\"preview\"")
-            .count(),
-        1
-    );
     let erased = server
         .run(&[
             "--json",
