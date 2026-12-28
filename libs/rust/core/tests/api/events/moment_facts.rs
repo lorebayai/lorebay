@@ -1,3 +1,5 @@
+use lorebay_core::moment_fact_purge_functions;
+use lorebay_storage::{ErasureCause, PurgeClass, PurgeRequest};
 use std::collections::{BTreeMap, HashMap};
 use std::slice::from_ref;
 use std::sync::Arc;
@@ -212,4 +214,44 @@ fn record_names(event: &Event, names: &Names) -> BTreeMap<Uuid, FactName> {
             )
         })
         .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn record_removal_purges_only_its_name_from_retained_moment() {
+    on_both_backends(async |db| {
+        let removed = Uuid::now_v7();
+        let survivor = Uuid::now_v7();
+        let event = event(KIND, Utc::now());
+        let names = named(&[(removed, "Removed record"), (survivor, "Visible record")]);
+        keep_and_append(db, &event, &record_names(&event, &names)).await;
+        let function = moment_fact_purge_functions()
+            .into_iter()
+            .find(|function| {
+                function.scope_kind() == ScopeKind::Record
+                    && function.cause() == ErasureCause::Removal
+            })
+            .unwrap();
+        let request = PurgeRequest {
+            scope: &Scope {
+                kind: ScopeKind::Record,
+                id: removed,
+            },
+            step_rows: 250,
+            from: None,
+            to: None,
+            class: PurgeClass::Hour,
+            part: None,
+        };
+
+        db.database
+            .write(async |tx| function.purge(tx, &request).await)
+            .await
+            .unwrap();
+
+        assert_eq!(
+            read(db, &tenant_audit(), &[event.id]).await[&event.id],
+            named(&[(survivor, "Visible record")])
+        );
+    })
+    .await;
 }

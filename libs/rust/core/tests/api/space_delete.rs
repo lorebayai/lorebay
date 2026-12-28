@@ -1,3 +1,5 @@
+use lorebay_core::SpaceInputError;
+use lorebay_core::{AgentStorage, PersonStorage, StorageTotals};
 use std::iter::once;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
@@ -1391,4 +1393,91 @@ async fn seed_goal_update(f: &Fixture, goal: PursuitTarget<'_>, task: &CreatedTa
         .run_write(async |w| add_goal_update(w, &f.agent, goal, input).await)
         .await
         .unwrap();
+}
+
+#[tokio::test]
+async fn delete_space_requires_confirmation_and_exact_name() {
+    databases(async |f| {
+        f.space().await;
+        let space = archive(f).await;
+
+        assert!(matches!(
+            delete_space(&f.state, &f.person, &space.id, false, None).await,
+            Err(SpaceError::DeleteConfirm(_))
+        ));
+        let wrong_name = format!("{} ", space.name);
+        assert!(matches!(
+            delete_space(&f.state, &f.person, &space.id, true, Some(&wrong_name)).await,
+            Err(SpaceError::Input(SpaceInputError::NameMismatch))
+        ));
+
+        let remaining = read_space(&f.state, &f.person, &space.id).await.unwrap();
+        assert_eq!(remaining.id, space.id);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn delete_space_passes_storage_attribution_to_in_write_consumer() {
+    with_local_blob_stores(async |store| {
+        let f = &store.fixture;
+        f.space().await;
+        let task = f.task("Store evidence").await;
+        let file = start(store, &f.state, &task, 4).await.unwrap();
+        put(store, &task, &file, 0, b"data".to_vec()).await.unwrap();
+        report(store, &f.state, &task, &file, 4).await.unwrap();
+        archive(f).await;
+        let consumer = Arc::new(Settlement::default());
+        let state = deletion_state(f, None, vec![consumer.clone()]);
+
+        delete_team(&state, &f.person).await.unwrap();
+
+        let person_id = uid(f.person.person_id());
+        assert_eq!(
+            consumer.totals.lock().unwrap().as_slice(),
+            &[StorageTotals {
+                held_bytes: 4,
+                by_person: vec![PersonStorage {
+                    person_id,
+                    held_bytes: 4
+                }],
+                by_agent: vec![AgentStorage {
+                    person_id,
+                    agent_id: f.agent.agent_id().unwrap(),
+                    held_bytes: 4,
+                }],
+            }]
+        );
+    })
+    .await;
+}
+
+#[derive(Default)]
+struct Settlement {
+    totals: Mutex<Vec<StorageTotals>>,
+}
+
+impl ChangeConsumer for Settlement {
+    fn name(&self) -> &str {
+        "space_settlement"
+    }
+
+    fn in_write<'a>(
+        &'a self,
+        _tx: &'a DatabaseTransaction,
+        events: &'a [Event],
+    ) -> BoxFuture<'a, anyhow::Result<()>> {
+        Box::pin(async move {
+            for event in events
+                .iter()
+                .filter(|event| event.kind == SPACE_DELETED.name)
+            {
+                self.totals
+                    .lock()
+                    .unwrap()
+                    .push(event.deleted_space.clone().unwrap());
+            }
+            Ok(())
+        })
+    }
 }

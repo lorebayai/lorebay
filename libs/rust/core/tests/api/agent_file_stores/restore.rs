@@ -1,3 +1,4 @@
+use lorebay_core::archive_space;
 use lorebay_core::{
     AgentFileCompleted, CompareFile, FileAt, FileVersion, FileVersionState, SpaceHoldScope,
     compare_file, prepare_file_restore, resolve_file_restore, restore_file,
@@ -212,4 +213,31 @@ fn at(file: &AgentFileStore) -> FileAt<'_> {
         space: SPACE,
         file: &file.file_id,
     }
+}
+
+#[tokio::test]
+async fn restore_refuses_archived_space() {
+    with_local_blob_stores(async |store| {
+        let (task, first) = two_versions(store).await;
+        let fixture = &store.fixture;
+        finish_with_deliverables(fixture, &task).await;
+        archive_space(&fixture.state, &fixture.person, SPACE, true)
+            .await
+            .unwrap();
+        assert_restore_refusal(store, &first, "space.archived").await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn resolve_file_restore_refuses_agent() {
+    with_local_blob_stores(async |store| {
+        let (_, first) = two_versions(store).await;
+        let fixture = &store.fixture;
+        let error = resolve_file_restore(&fixture.state, &fixture.agent, at(&first))
+            .await
+            .unwrap_err();
+        assert_eq!(error.code(), "caller.person_only");
+    })
+    .await;
 }

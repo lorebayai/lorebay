@@ -1,3 +1,5 @@
+use super::helpers::change_space_member_role;
+use lorebay_core::{SpaceRole, change_space_hold};
 use std::env;
 use std::iter::once;
 use std::sync::Arc;
@@ -3147,4 +3149,192 @@ async fn get_file_storage_splits_current_and_older_bytes_for_leads_only() {
 async fn member(fixture: &Fixture, name: &str, spaces: &[&str]) -> (Caller, String) {
     let resolver = Default::default();
     super::helpers::org_member(&fixture.state, &resolver, &fixture.person, name, spaces).await
+}
+
+#[tokio::test]
+async fn search_files_omits_deleted_version_before_purge() {
+    with_local_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        fixture.space().await;
+        let task = fixture.task("Search older notes").await;
+        let older = uploaded_named(store, &task, "notes.txt", b"Older launch draft").await;
+        uploaded_named(store, &task, "notes.txt", b"Current approval notes").await;
+        let state = indexed_search_state(store, 2).await;
+        let old_match = search(&state, &fixture.person, "launch").await;
+        assert_eq!(old_match.items[0].files[0].found.version, Some(1));
+        erase_scope(store, version_scope(&older)).await;
+        let old_match = search(&state, &fixture.person, "launch").await;
+        assert!(old_match.items.is_empty());
+        assert!(old_match.matches.is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn search_files_refuses_agent() {
+    with_local_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        fixture.space().await;
+        let state = fixture.state_with(Gates {
+            surfaces: vec![FILE_SEARCH_SURFACE],
+            ..Default::default()
+        });
+        let refused = search_space_files(&state, &fixture.agent, SPACE, page(), FileSearchQuery {
+            q: "launch".to_owned(), sort: FileSearchSort::Best, filters: SpaceFileFilters::default(),
+        }).await.unwrap_err();
+        assert!(matches!(refused, lorebay_core::FileSearchError::File(error) if error.code() == "caller.person_only"));
+    }).await;
+}
+
+#[tokio::test]
+async fn delete_task_purges_uploaded_bytes() {
+    with_local_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        fixture.space().await;
+        let task = fixture.task("Delete file with its task").await;
+        uploaded(store, &task, b"Stored bytes").await;
+        let prefix = format!("lorebay/tenants/{TENANT_ID}/");
+        assert!(!listing(store, &prefix).await.is_empty());
+
+        fixture
+            .state
+            .run_write(async |write| delete_task(write, &fixture.person, target(&task)).await)
+            .await
+            .unwrap();
+
+        purge_prefix_and_wait(store, &prefix).await;
+        assert_eq!(
+            read_space(&fixture.state, &fixture.person, SPACE)
+                .await
+                .unwrap()
+                .slug,
+            SPACE
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn report_agent_file_refuses_upload_started_before_archive() {
+    with_local_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        let state = &fixture.state;
+        fixture.space().await;
+        let task = fixture.task("Archive during upload").await;
+        let file = start(store, state, &task, 4).await.unwrap();
+        put(store, &task, &file, 0, b"data".to_vec()).await.unwrap();
+        archive_space(state, &fixture.person, SPACE, true)
+            .await
+            .unwrap();
+
+        let error = report(store, state, &task, &file, 4).await.unwrap_err();
+        assert_eq!(error.code(), "space.archived");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn delete_agent_file_requires_owner_after_archive() {
+    with_local_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        let state = &fixture.state;
+        fixture.space().await;
+        let (admin, _) = member(fixture, "operator", &[SPACE]).await;
+        change_space_member_role(state, &fixture.person, SPACE, "operator", SpaceRole::Admin)
+            .await
+            .unwrap();
+        let task = fixture.task("Delete across space states").await;
+        let held = uploaded_named(store, &task, "held.txt", b"held").await;
+        let archived = uploaded_named(store, &task, "archived.txt", b"archive").await;
+        hold_for_review(state, TENANT_ID, SpaceHoldScope::Tenant)
+            .await
+            .unwrap();
+        delete(state, &admin, target(&task), &held.key)
+            .await
+            .unwrap();
+        change_space_hold(state, TENANT_ID, SpaceHoldScope::Tenant, None)
+            .await
+            .unwrap();
+        archive_space(state, &fixture.person, SPACE, true)
+            .await
+            .unwrap();
+
+        let error = delete(state, &admin, target(&task), &archived.key)
+            .await
+            .unwrap_err();
+        assert_eq!(error.code(), "space.archived");
+        delete(state, &fixture.person, target(&task), &archived.key)
+            .await
+            .unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn get_file_storage_admits_contributor_at_storage_limit_threshold() {
+    with_postgres(check_storage_visibility_threshold).await;
+    with_sqlite(async |fixture, _| check_storage_visibility_threshold(fixture).await).await;
+}
+
+async fn check_storage_visibility_threshold(fixture: &Fixture) {
+    fixture.space().await;
+    let (contributor, _) = member(fixture, "writer", &[SPACE]).await;
+    let showing = |used| {
+        fixture.state_with(Gates {
+            entitlements: Some(Arc::new(StoresRecorded {
+                storage_limit: Some((used, 100)),
+                ..Default::default()
+            })),
+            ..Default::default()
+        })
+    };
+
+    let refused = get_file_storage(&showing(79), &contributor, SPACE).await;
+    let read = get_file_storage(&showing(80), &contributor, SPACE).await;
+
+    assert_eq!(refused.unwrap_err().code(), "access.role_not_allowed");
+    assert_eq!(read.unwrap().limits.unwrap()[0].used, 80);
+}
+
+#[tokio::test]
+async fn tenant_storage_totals_refuse_byte_release_past_event_position() {
+    use sea_orm::DbBackend;
+    use sea_orm::sea_query::Func;
+
+    with_local_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        if fixture.database.get_database_backend() != DbBackend::Postgres {
+            return;
+        }
+        fixture.space().await;
+        let file = uploaded(store, &fixture.task("Storage position").await, b"held").await;
+        let scope = version_scope(&file);
+        erase_with_cause(store, scope, ErasureCause::Removal).await;
+        let older = fixture.database.begin().await.unwrap();
+        older
+            .query_one(
+                &Query::select()
+                    .expr(Func::cust(Alias::new("pg_current_xact_id")))
+                    .to_owned(),
+            )
+            .await
+            .unwrap();
+
+        purge_file_scope(
+            store,
+            &Arc::new(StoresRecorded::default()),
+            &scope,
+            ErasureCause::Removal,
+        )
+        .await;
+
+        let read = store.runtime.connection().begin().await.unwrap();
+        assert!(matches!(
+            tenant_storage_in(&read, TENANT_ID).await,
+            Err(SpaceAccessError::StalePlan)
+        ));
+        read.rollback().await.unwrap();
+        older.rollback().await.unwrap();
+    })
+    .await;
 }

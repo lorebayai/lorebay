@@ -1,6 +1,9 @@
 use crate::helpers::TENANT_ID;
+use crate::helpers::with_local_blob_stores;
+use lorebay_core::read_render_source;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
+use tokio::sync::mpsc;
 
 use chrono::{TimeDelta, Utc};
 use futures_util::future::BoxFuture;
@@ -491,4 +494,74 @@ async fn search_files_requires_proof_from_the_pdf_renderer() {
         assert_eq!(answer.items[0].files[0].file.file.id, plain.file_id);
     })
     .await;
+}
+
+#[tokio::test]
+async fn render_source_refuses_live_grant_after_version_erasure() {
+    with_local_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        fixture.space().await;
+        let kinds = vec![PreviewKind::Archive];
+        let state = fixture.state_on(
+            &fixture.database,
+            Gates {
+                previews: true,
+                renderer_kinds: kinds.clone(),
+                ..Gates::default()
+            },
+        );
+        let task = new_task(&state, &fixture.agent, "Erased mid-render").await;
+        let file = uploaded_named(store, &task, "archive.zip", b"PK").await;
+        make_render_jobs_for(store, &file, &kinds).await;
+        let (sender, mut calls) = mpsc::unbounded_channel();
+        let mut parts = job_parts(store, &state);
+        parts.insert::<Arc<dyn PreviewRenderer>>(Arc::new(HeldRenderer(sender)));
+        let runner = run_jobs_with(store, parts, vec![Arc::new(PreviewDispatchJob)]).await;
+        let (request, answer) = calls.recv().await.unwrap();
+        let source = async || {
+            read_render_source(&state, &store.streams, request.attempt_id, &request.grant)
+                .await
+                .unwrap()
+        };
+        assert!(source().await.is_some());
+        erase_scope(store, version_scope(&file)).await;
+        assert!(source().await.is_none());
+        answer.send(()).unwrap();
+        runner.stop().await;
+    })
+    .await;
+}
+
+/// An Archive renderer that answers each call once the test lets it.
+struct HeldRenderer(mpsc::UnboundedSender<(RenderRequest, oneshot::Sender<()>)>);
+
+impl PreviewRenderer for HeldRenderer {
+    fn capabilities(&self) -> PreviewRendererCapabilities {
+        PreviewRendererCapabilities {
+            kinds: self.kinds(),
+        }
+    }
+
+    fn kinds(&self) -> Vec<PreviewKind> {
+        vec![PreviewKind::Archive]
+    }
+
+    fn render<'a>(
+        &'a self,
+        request: &'a RenderRequest,
+    ) -> BoxFuture<'a, Result<RenderStream, RenderError>> {
+        let (answer, answered) = oneshot::channel();
+        self.0.send((request.clone(), answer)).unwrap();
+        Box::pin(async move {
+            answered.await.unwrap();
+            let mut pack = Pack::default();
+            pack.part("240", "image/webp", vec![1]);
+            let (sender, facts) = oneshot::channel();
+            sender.send(Facts::default()).unwrap();
+            Ok(RenderStream {
+                bytes: stream::iter([Ok(write_pack(pack).unwrap().into())]).boxed(),
+                facts,
+            })
+        })
+    }
 }

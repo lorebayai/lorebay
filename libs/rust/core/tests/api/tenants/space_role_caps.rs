@@ -6,6 +6,7 @@ use lorebay_core::{
     add_space_member, change_space, change_space_role_cap, create_space, create_task,
     list_directory_people, list_space_members, read_events, read_space,
 };
+use lorebay_core::{archive_space, restore_space};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -402,4 +403,27 @@ async fn assert_cap_events(fixture: &Fixture) -> anyhow::Result<()> {
     assert_eq!(caps[1].metadata["before"]["space_role_cap"], cap);
     assert_eq!(caps[1].metadata["after"]["space_role_cap"], Value::Null);
     Ok(())
+}
+
+#[tokio::test]
+async fn capped_archived_owner_cannot_restore_space() {
+    with_postgres(async |fixture| assert_capped_archived_owner(fixture).await).await;
+    with_sqlite(async |fixture, _| assert_capped_archived_owner(fixture).await).await;
+}
+
+async fn assert_capped_archived_owner(fixture: &Fixture) {
+    space_with_admin(fixture).await.unwrap();
+    let state = &fixture.state;
+    let owner = &fixture.person;
+    archive_space(state, owner, SPACE, true).await.unwrap();
+    set_cap(fixture, Some(SpaceRole::Viewer), true)
+        .await
+        .unwrap();
+    assert_eq!(
+        read_space(state, owner, SPACE).await.unwrap().role,
+        SpaceRole::Viewer
+    );
+
+    let denied = restore_space(state, owner, SPACE).await.unwrap_err();
+    assert_eq!(denied.code(), "access.role_not_allowed");
 }
