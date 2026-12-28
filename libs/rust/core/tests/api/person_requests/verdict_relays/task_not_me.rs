@@ -1,6 +1,7 @@
 use lorebay_core::{
-    DeclineTaskInput, LibraryState, NotMeTaskInput, NotMeTaskOutcome, TaskDeclineReason,
-    TaskReviewState, TaskState, claim_task, decline_task, list_arrivals, not_me_task, remove_agent,
+    DeclineTaskInput, LeaveRecipients, LibraryState, NotMeTaskInput, NotMeTaskOutcome,
+    RemovalConfirmation, TaskDeclineReason, TaskReviewState, TaskState, claim_task, decline_task,
+    leave_space, list_arrivals, not_me_task, remove_agent,
 };
 
 use super::super::super::helpers::wait_for_events;
@@ -214,6 +215,60 @@ async fn not_me_task_reopens_request_for_earlier_relayed_verdict() {
 }
 
 #[tokio::test]
+async fn not_me_task_reroutes_request_after_earlier_reviewer_leaves() {
+    with_sqlite(async |fixture, _| reopen_after_reviewer_leaves(fixture).await).await;
+    with_postgres(reopen_after_reviewer_leaves).await;
+}
+
+async fn reopen_after_reviewer_leaves(fixture: &Fixture) {
+    let (state, maker) = setup(fixture).await;
+    let relayer = moss(fixture, &maker).await;
+    let sam = person(fixture, "sam").await.unwrap();
+    member(fixture, "sam", SpaceRole::Owner).await.unwrap();
+    let sam_agent = signed_reviewer(fixture, &sam, &maker).await;
+    let delivered = finish_reviewed(&state, &maker, "Review before Sam leaves", true).await;
+    let id = delivered.read.task.task_id.expose();
+    let request_id = review_request_id(&delivered);
+    let accepted = relay_accept(&state, &sam_agent, id, Some(ACCEPT_WORDS)).await;
+    let returned = relay_return(
+        &state,
+        &relayer,
+        id,
+        accepted.review_revision,
+        Some(RETURN_WORDS),
+    )
+    .await;
+    void_decision(&state, &sam, request_id, &accepted.verdict.id).await;
+    leave_space(
+        &state,
+        &sam,
+        SPACE,
+        &LeaveRecipients::default(),
+        RemovalConfirmation::Confirmed,
+    )
+    .await
+    .unwrap();
+
+    let decision = &returned.verdict.id;
+    let offered = preview(&state, &fixture.person, id, decision).await;
+    assert!(
+        offered
+            .iter()
+            .any(|line| line.ends_with("waiting on alice")),
+        "{offered:?}"
+    );
+    take_back(&state, &fixture.person, id, decision, Some(offered))
+        .await
+        .unwrap();
+    let row = read_person_request(&state, &fixture.person, SPACE, request_id)
+        .await
+        .unwrap();
+    let row = serde_json::to_value(row).unwrap();
+    assert_eq!(row["state"], "open");
+    assert_eq!(row["waits_on"]["id"], fixture.person.person_id());
+}
+
+#[tokio::test]
 async fn not_me_task_stales_earlier_request_with_link_to_newer_version() {
     with_sqlite(async |fixture, _| reopen_request(fixture, Reopened::Stale).await).await;
     with_postgres(async |fixture| reopen_request(fixture, Reopened::Stale).await).await;
@@ -358,10 +413,11 @@ async fn not_me_task_keeps_claimed_attempt() {
 async fn keeps_attempt(fixture: &Fixture) {
     let (state, maker) = setup(fixture).await;
     let relayer = moss(fixture, &maker).await;
+    list_arrivals(&state, &maker, None).await.unwrap();
     let delivered = finish_reviewed(&state, &maker, "Next attempt", false).await;
     let id = delivered.read.task.task_id.expose();
     let returned = relay_return(&state, &relayer, id, 0, Some(RETURN_WORDS)).await;
-    claim_next(&state, &maker, id).await;
+    claim_next(&state, &relayer, id).await;
     let receipt = void_task_verdict(&state, &fixture.person, id, &returned.verdict.id).await;
 
     let read = read_task(&state, &fixture.person, SPACE, id, None)
@@ -373,6 +429,7 @@ async fn keeps_attempt(fixture: &Fixture) {
         receipt.verdicts[0].voided_by.as_ref().unwrap().id,
         fixture.person.person_id()
     );
+    assert_notice(&state, &maker, &receipt.key, "request for changes on").await;
 }
 
 async fn claim_next(state: &LibraryState, maker: &Caller, id: &str) {

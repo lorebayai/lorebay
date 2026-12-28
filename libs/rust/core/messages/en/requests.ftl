@@ -216,6 +216,7 @@ request-take-back-removed = { $name } was removed since; takes back v{ $version 
 request-take-back-removes = Removes { $name } and reopens { $asker }'s change
 request-take-back-reopens = Reopens { $request } waiting on { $person }
 request-take-back-reopens-owner = Reopens { $request } waiting on its owner
+request-take-back-reopens-unassigned = Reopens { $request } without an assigned reviewer
 request-take-back-releases-offer = Releases { $task }, so others can claim it
 request-take-back-restores = Restores v{ $version } of { $name } and reopens { $asker }'s change
 request-take-back-returns-agent = Returns { $agent } to { $goal }

@@ -91,8 +91,8 @@ pub async fn not_me_task(
     record_take_back(write, caller, &plan, after.as_ref());
     queue_verdict_taken_back(
         write,
-        &plan.task,
-        (decision, actor, plan.result.version),
+        (&plan.task, &plan.result),
+        (decision, actor),
         stored_time(now)?,
     );
     take_back_outcome(
@@ -281,7 +281,7 @@ fn record_take_back(
         ("agent".into(), json!(plan.relay.agent_id)),
     ]);
     if let Some((after, change)) = after.zip(plan.request.as_ref()) {
-        if matches!(change.after, RequestAfter::Reopen | RequestAfter::Stale) {
+        if matches!(change.after, RequestAfter::Reopen(_) | RequestAfter::Stale) {
             metadata.insert("request".into(), json!(after.id));
         }
         metadata.insert(
@@ -290,7 +290,7 @@ fn record_take_back(
                 [
                     Some(after.requested_by),
                     change.before.waits_on,
-                    Some(change.holder),
+                    after.waits_on.or(Some(change.holder)),
                 ]
                 .into_iter()
                 .flatten()

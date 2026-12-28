@@ -608,6 +608,24 @@ fn planned_pass(
     Some(next)
 }
 
+pub(super) async fn reopened_result_waiter(
+    write: &Write<'_>,
+    request: &space_person_request::Model,
+    holder: Uuid,
+) -> Result<Option<Uuid>, PersonRequestError> {
+    let roster = MemberRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .active_in_spaces(&request.tenant_id.to_string(), request.space_id.as_slice())
+        .await?;
+    let mut pending = request.clone();
+    apply_due_void(&mut pending, holder);
+    Ok(
+        planned_pass(&pending, &roster, (holder, None), &[], (false, None))
+            .unwrap_or(pending.waits_on),
+    )
+}
+
 pub(crate) enum PlannedRoster<'a> {
     Departs,
     DepartsWithOwners {

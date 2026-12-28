@@ -14,7 +14,7 @@ use crate::entity::{
     agent_arrival, agent_arrival_ack::Model as AckModel, space_agent_approval, space_goal,
     space_goal_plan, space_goal_pursuit, space_knowledge_proposal, space_person_request,
     space_request_assignment, space_request_hold, space_request_relay, space_task,
-    space_task_verdict,
+    space_task_result, space_task_verdict,
 };
 use crate::operation::{ArrivalRoute, OperationHandle};
 use crate::repository::{
@@ -526,18 +526,15 @@ pub(super) fn queue_taken_back(
 
 pub(super) fn queue_verdict_taken_back(
     write: &mut Write<'_>,
-    task: &space_task::Model,
-    (decision, actor, version): (Uuid, Uuid, i64),
+    (task, result): (&space_task::Model, &space_task_result::Model),
+    (decision, actor): (Uuid, Uuid),
     at: DateTimeWithTimeZone,
 ) {
-    let Some(agent_id) = task.agent_id else {
-        return;
-    };
     write.queue_arrival(
         task.tenant_id,
         NewArrival {
             space_id: Some(task.space_id),
-            agent_id: Some(agent_id),
+            agent_id: Some(result.agent_id),
             person_id: None,
             kind: "not_me",
             request_id: None,
@@ -546,7 +543,7 @@ pub(super) fn queue_verdict_taken_back(
             actor_person_id: Some(actor),
             not_yet_reason: None,
             captured_target: None,
-            version: Some(version),
+            version: Some(result.version),
             created_at: at,
         },
     );
