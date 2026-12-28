@@ -90,9 +90,9 @@ pub async fn read_departure_notice_in(
     if memberships.iter().any(|member| member.state == "active") {
         return Ok(None);
     }
-    // While the space is archived, its own refusals answer the agent.
+    // Telling of a restore must not show a shut space's state, or any state to a sponsor who is out.
     let archive_restored = row.cause == "space_archived";
-    if archive_restored && !is_open(transaction, row.space_id).await? {
+    if archive_restored && !may_join_again(transaction, caller, row.space_id).await? {
         return Ok(None);
     }
     let space = departed_space_name(&row, &memberships);
@@ -125,13 +125,27 @@ pub async fn read_departure_notice_in(
     }))
 }
 
-async fn is_open(transaction: &DatabaseTransaction, space_id: Uuid) -> Result<bool, DbErr> {
-    let space = SpaceRepository::builder()
+async fn may_join_again(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    space_id: Uuid,
+) -> Result<bool, SpaceAccessError> {
+    let id = space_id.to_string();
+    if read_role(transaction, caller.person_id(), &id)
+        .await?
+        .is_none()
+    {
+        return Ok(false);
+    }
+    let Some(space) = SpaceRepository::builder()
         .connection(transaction)
         .build()
-        .live_by_id(&space_id.to_string())
-        .await?;
-    Ok(space.is_some_and(|space| space.state != "archived"))
+        .live_by_id(&id)
+        .await?
+    else {
+        return Ok(false);
+    };
+    Ok(shut_state(transaction, &space).await?.is_none())
 }
 
 fn departed_space_name<'a>(
@@ -401,7 +415,7 @@ fn departure_sentence(row: &agent_departure_notice::Model, space: &str) -> Strin
     let (agent, sponsor) = (&row.agent_name, &row.sponsor_name);
     match row.cause.as_str() {
         "space_archived" => format!(
-            "{space} was archived, so {agent} isn't in it. To join, paste its join prompt again."
+            "{agent} isn't in {space} since it was archived. To join, paste its join prompt again."
         ),
         "sponsor_left" => ask_a_lead((agent, sponsor, "left", space)),
         "sponsor_removed" => ask_a_lead((agent, sponsor, "was removed from", space)),
