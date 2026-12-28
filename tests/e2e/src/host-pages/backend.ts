@@ -34,6 +34,7 @@ const initial = (extraProblem?: string) => ({
   oidc: true,
   signUpMode: "hosted" as "hosted" | "run",
   recoveryMode: "hosted" as "hosted" | "run",
+  recoveryRefusal: undefined as "unavailable" | "used" | undefined,
   usernameConfirmed: true,
   password: undefined as string | undefined,
   secondStep: "off" as SecondStep,
@@ -48,6 +49,7 @@ async function answerSignIn(
   response: ServerResponse,
   login: string,
   password: string | undefined,
+  recoveryRefusal: ReturnType<typeof initial>["recoveryRefusal"],
 ): Promise<void> {
   const body = (await readBody(request)) as {
     method?: string;
@@ -56,6 +58,18 @@ async function answerSignIn(
     recovery_expires_at?: string;
   };
   const recovery = body.method === "hosted";
+  if (recovery && recoveryRefusal) {
+    const unavailable = recoveryRefusal === "unavailable";
+    response.writeHead(unavailable ? 503 : 401, {
+      "Content-Type": "application/problem+json",
+    });
+    response.end(
+      JSON.stringify({
+        code: unavailable ? "server.unavailable" : "sign_in.failed",
+      }),
+    );
+    return;
+  }
   const wrong =
     body.login !== login ||
     (password !== undefined && body.password !== password);
@@ -235,7 +249,13 @@ export async function startBackend(
         ...(request.method === "PATCH" ? { outcome: "done" } : {}),
       });
     if (path === "/v1/me/sessions" && request.method === "POST") {
-      void answerSignIn(request, response, login, state.password);
+      void answerSignIn(
+        request,
+        response,
+        login,
+        state.password,
+        state.recoveryRefusal,
+      );
       return;
     }
     if (path === "/v1/me/sessions")

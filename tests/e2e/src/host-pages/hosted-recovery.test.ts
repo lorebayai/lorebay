@@ -250,6 +250,68 @@ test("web/account/accounts: Keep the outcome unknown when a password retry loses
   expect(changes(hostRun.backend.calls)).toHaveLength(2);
 });
 
+test("web/account/accounts: Keep an uncertain save across a temporary refusal to reopen the recovery link", async ({
+  page,
+  discovery,
+  hostRun,
+}) => {
+  await page.goto(
+    `${discovery.bases.web}/auth/confirm?code=reset&kind=recovery`,
+  );
+  await save(page, "answer-lost");
+  const unknown = recoveryAlert(
+    page,
+    "We don't know yet whether your password was saved.",
+  );
+  await expect(unknown).toBeVisible();
+  expect(await held(page)).not.toEqual([]);
+  await page.context().clearCookies({ name: /^__Host-lorebay-held/u });
+
+  const submit = page.getByRole("button", { name: "Save password" });
+  hostRun.backend.set({ recoveryRefusal: "unavailable" });
+  await submit.click();
+  await expect.poll(() => linkUses(hostRun.backend.calls)).toBe(2);
+  await expect(unknown).toBeVisible();
+  await expect(submit).toBeEnabled();
+
+  hostRun.backend.set({ recoveryRefusal: "used" });
+  await submit.click();
+  await expect(
+    page.getByText("This link expired, or was used already"),
+  ).toBeVisible();
+  await expect(
+    page.getByText(/We don’t know whether your password was saved/u),
+  ).toBeVisible();
+  expect(changes(hostRun.backend.calls)).toHaveLength(1);
+});
+
+test("web/account/accounts: Carry a refused recovery password save to sign-in", async ({
+  page,
+  discovery,
+  hostRun,
+}) => {
+  const web = discovery.bases.web;
+  await page.goto(`${web}/auth/confirm?code=reset&kind=recovery`);
+  await save(page, "held-at-second-step");
+  await expect(page).toHaveURL(
+    web + "/sign-in/second-step?next=%2Fforgot-password%2Fnew-password",
+  );
+  await page.goto(web + "/forgot-password/new-password");
+  // Keep the watched tab in place until the password action receives the refusal.
+  await page.route("**/web/counts?**", (route) =>
+    route.fulfill({ status: 204 }),
+  );
+  hostRun.backend.set({ refusal: "session.ended" });
+  await save(page, "orchard-lantern");
+  await expect(page).toHaveURL(/\/sign-in\?.*notice=password\.not_saved/u);
+  await expect(
+    page.getByText("Your sign-in ended. Your password wasn’t saved.", {
+      exact: true,
+    }),
+  ).toBeVisible();
+  expect(changes(hostRun.backend.calls)).toHaveLength(1);
+});
+
 test("web/account/accounts: End another sign-in before a reset link's next press", async ({
   browser,
   page,

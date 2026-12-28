@@ -46,6 +46,67 @@ async function signBackIn(page: Page, web: string, person: Person) {
   await page.bringToFront();
 }
 
+async function replaceSignIn(
+  draftTab: Page,
+  web: string,
+  author: Person,
+  replacement: Person,
+  draft: string,
+) {
+  const checked = Promise.withResolvers<void>();
+  const deliver = Promise.withResolvers<void>();
+  let keepNext = true;
+  let revealed = false;
+  await draftTab.exposeFunction("reportDraftRestored", () => {
+    revealed = true;
+  });
+  await draftTab.evaluate((words) => {
+    const report = (
+      window as Window & { reportDraftRestored: () => Promise<void> }
+    ).reportDraftRestored;
+    new MutationObserver(() => {
+      if (
+        [...document.querySelectorAll("textarea")].some(
+          (field) => field.value === words && field.checkVisibility(),
+        )
+      )
+        void report();
+    }).observe(document.documentElement, {
+      attributes: true,
+      childList: true,
+      subtree: true,
+    });
+  }, draft);
+  await draftTab.route(
+    (url) =>
+      url.pathname.endsWith("/web/counts") &&
+      !url.searchParams.has("namespace"),
+    async (route) => {
+      if (!keepNext) return route.continue();
+      const response = await route.fetch();
+      if (response.status() !== 204 || !keepNext)
+        return route.fulfill({ response });
+      keepNext = false;
+      checked.resolve();
+      await deliver.promise;
+      // Sign-in replacement can cancel the old check before its response arrives.
+      await route.fulfill({ response }).catch(() => undefined);
+    },
+  );
+  try {
+    await signBackIn(draftTab, web, author);
+    await checked.promise;
+    const other = await draftTab.context().newPage();
+    await new SignInPage(other, web).signIn(
+      loginOf(replacement),
+      replacement.password,
+    );
+  } finally {
+    deliver.resolve();
+  }
+  return () => expect(revealed).toBe(false);
+}
+
 for (const samePerson of [true, false]) {
   test(`core/spaces/knowledge: ${samePerson ? "Send my kept draft after signing in again" : "Drop the kept draft when another person signs in"}`, async ({
     target,
@@ -75,13 +136,20 @@ for (const samePerson of [true, false]) {
     await openInbox(session.page, web, org.slug, org.name);
     await new Shell(session.page, web).signOut();
     await expect(body).toBeHidden();
-    await signBackIn(draftTab, web, samePerson ? person : personAt(org, 1));
     if (samePerson) {
+      await signBackIn(draftTab, web, person);
       await expect(body).toBeVisible({ timeout: 60_000 });
       await expect(body).toHaveValue(draft);
       await knowledge.submit("Publish");
       await knowledge.expectEntryText(draft);
     } else {
+      const neverRevealed = await replaceSignIn(
+        draftTab,
+        web,
+        person,
+        personAt(org, 1),
+        draft,
+      );
       await expect(
         draftTab
           .getByRole("article")
@@ -92,6 +160,7 @@ for (const samePerson of [true, false]) {
       ).toHaveCount(0, { timeout: 60_000 });
       await expect(body).toHaveCount(0);
       await expect(draftTab.getByText(draft)).toHaveCount(0);
+      neverRevealed();
     }
   });
 }

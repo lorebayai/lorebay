@@ -79,7 +79,7 @@ export async function newPasswordAction(
   });
   if (mode === "ended") return leaveForPasswordRefusal(pendingKey);
   if (mode === "changed") return recoveryEnded("auth.unauthorized", pendingKey);
-  if (!mode) return { ok: false, code: "unavailable", key: pendingKey };
+  if (!mode) return recoveryUnavailable(pendingKey);
   const input = await passwordPair(form, mode);
   if (!input.success)
     return { ...validationFailure(input.error), key: previous?.key };
@@ -113,10 +113,7 @@ export async function recoveryLinkAction(
     if (access.kind === "open")
       return (await readAccountDiscovery()).capabilities.flow_modes.recovery;
   });
-  if (mode !== "hosted")
-    return pendingKey
-      ? passwordUnconfirmed({ ok: false, code: "unavailable" }, pendingKey)
-      : { ok: false, code: "unavailable" };
+  if (mode !== "hosted") return recoveryUnavailable(pendingKey);
   const input = await passwordPair(form, mode);
   if (!input.success)
     return { ...validationFailure(input.error), key: previous?.key };
@@ -132,7 +129,11 @@ export async function recoveryLinkAction(
       const { failure } = used;
       if (!failure.ok && deadLink.has(failure.code))
         return { ...failure, ...recoveryEnded(failure.code, pendingKey) };
-      if (pendingKey && !failure.ok && retryablePassword(failure.code))
+      if (
+        pendingKey &&
+        !failure.ok &&
+        (retryablePassword(failure.code) || failure.code === "rate.limited")
+      )
         return passwordUnconfirmed(failure, pendingKey);
       return failure;
     }
@@ -215,6 +216,12 @@ async function openRecoveryLink(
     if (change) (await cookies()).set(change);
     return { opened: result.changes.cookies };
   } catch (error) {
+    if (
+      error instanceof WebApiError &&
+      error.status >= 500 &&
+      error.code !== "server.feature_unsupported"
+    )
+      return { failure: recoveryUnavailable(undefined) };
     return { failure: refused(error) };
   }
 }
@@ -297,6 +304,13 @@ function recoveryEnded(code: string, pendingKey: string | undefined) {
 
 function retryablePassword(code: string) {
   return code === "unavailable" || code === "idempotency.in_progress";
+}
+
+function recoveryUnavailable(
+  pendingKey: string | undefined,
+): NewPasswordResult {
+  const result = { ok: false as const, code: "unavailable" };
+  return pendingKey ? passwordUnconfirmed(result, pendingKey) : result;
 }
 
 function passwordUnconfirmed(
