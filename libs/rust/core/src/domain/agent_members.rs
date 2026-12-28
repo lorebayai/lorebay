@@ -2966,10 +2966,13 @@ async fn refuse_nonmember_sponsor<T>(
         .map_err(anyhow::Error::from)?
         .map(|person| person.name)
         .unwrap_or_default();
+        // Sponsor removal retires the person's row before ending the agent's membership.
         let departure = departed_agent.filter(|agent| {
             agent.id == member.id
                 || (agent.removed_cause.as_deref() == Some("sponsor_removed")
-                    && agent.removed_at == Some(member.removed_at.unwrap_or(member.updated_at)))
+                    && agent
+                        .removed_at
+                        .is_some_and(|at| at >= member.removed_at.unwrap_or(member.updated_at)))
         });
         let space = match departure {
             Some(agent) => departure_space_name(transaction, agent).await?,
