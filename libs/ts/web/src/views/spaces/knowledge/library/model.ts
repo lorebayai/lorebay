@@ -365,12 +365,18 @@ export function displayDate(locale: string, date: string) {
     : date;
 }
 
-export function provenanceFor(t: Translate, locale: string, entry: Entry) {
+export function provenanceFor(
+  t: Translate,
+  locale: string,
+  entry: Entry,
+  putBackWords?: string,
+) {
   const putBack: ProvenanceFact | undefined = entry.putBack
     ? {
         name: entry.putBack.name,
         former: entry.putBack.former,
         date: entry.putBack.date,
+        note: entry.putBack.change === "taken_back" ? putBackWords : undefined,
       }
     : undefined;
   const entries = [
