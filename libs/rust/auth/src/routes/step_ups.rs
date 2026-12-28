@@ -100,10 +100,13 @@ struct StepUpResponse {
 /// Send `approve` with `request`, `proposal` and `hash`, or `confirm` with `request` or `goal` and `space`.
 ///
 /// Accounts without a password must send an `Idempotency-Key` on the first call, or receive
-/// `422 validation.failed` before any challenge. On `403 session.fresh_sign_in_required`, a Host
-/// requests forced reauthentication, registers a new session with `fresh_challenge` on
-/// `POST /v1/me/sessions` (reusing a registered session returns it before binding), and maps the
-/// issuer's qualifying interactive first-factor methods in `fresh_methods` (default empty).
+/// `422 validation.failed` before any challenge. On `403 session.fresh_sign_in_required`,
+/// request forced reauthentication where supported. `fresh_provider_round_trip` records the
+/// Host's acceptance of a round trip that can reuse an open issuer session. Binding still
+/// requires a qualifying sign-in time after the refusal.
+/// Register a new session with `fresh_challenge` on `POST /v1/me/sessions` (reusing a registered
+/// session returns it before binding).
+/// List qualifying first-factor methods in `fresh_methods` (default empty).
 /// For string-only `amr`, list all methods and enable `fresh_auth_time` (default off).
 /// Enable `fresh_without_auth_time` (default off) to bind using a qualifying timed `amr` entry alone.
 /// Retry this route with the original `Idempotency-Key`.

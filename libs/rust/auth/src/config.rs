@@ -154,7 +154,7 @@ pub struct ClaimsConfig {
     /// Whether the issuer documents `auth_time` as the sign-in time for string methods.
     #[builder(default = false)]
     pub fresh_auth_time: bool,
-    /// Attests that an issuer round trip counts when the issuer reuses an open session.
+    /// Operator attestation for round trips that can reuse an open session, with the same freshness checks.
     #[builder(default = false)]
     pub fresh_provider_round_trip: bool,
     /// Uses a qualifying timed method as the sole freshness proof when binding a challenge.
