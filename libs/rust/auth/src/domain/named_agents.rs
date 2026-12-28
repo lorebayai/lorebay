@@ -42,7 +42,9 @@ use super::agent_ending::{AgentEnding, agent_disconnected_sentence, person_name}
 use super::agent_names::{check_new_agent_name, choose_default_agent_name, refused_name_text};
 use super::agent_session_start::discover_agent_caller;
 use super::agents::{holds_current_refresh, is_unattended_run, is_waiting_run, tool_base_name};
-use super::authorization::{AuthorizationDecision, validate_agent_name};
+use super::authorization::{
+    AuthorizationDecision, AuthorizationError, validate_agent_name, wrong_account,
+};
 use super::caller::VerifiedCaller;
 use super::personal_context::is_personal_tool;
 use super::plugin_offer;
@@ -2186,6 +2188,42 @@ pub(crate) async fn resolve_hand_off(
     Ok(row)
 }
 
+async fn read_hand_off_row(
+    transaction: &DatabaseTransaction,
+    token: &str,
+) -> Result<Option<hand_off::Model>, DbErr> {
+    let repo = HandOffRepository::builder().connection(transaction).build();
+    if let Ok(id) = Uuid::parse_str(token) {
+        repo.by_id(id).await
+    } else if valid_link_token(token) {
+        repo.by_token(token).await
+    } else {
+        Ok(None)
+    }
+}
+
+/// Returns `WrongAccount` when `token` names a consent hand-off owned by another account.
+pub(crate) async fn hand_off_wrong_account(
+    state: &AuthState,
+    caller: &VerifiedCaller,
+    token: &str,
+) -> Result<Option<AuthorizationError>, AuthorizationError> {
+    let Ok(person) = caller.person() else {
+        return Ok(None);
+    };
+    let tx = state.database.connection().begin().await?;
+    let Some(row) = read_hand_off_row(&tx, token).await? else {
+        return Ok(None);
+    };
+    if row.kind != CONSENT_HAND_OFF_KIND || row.account_id.to_string() == person.account_id {
+        return Ok(None);
+    }
+    let account_id = Uuid::parse_str(&person.account_id).map_err(anyhow::Error::from)?;
+    let error = wrong_account(&tx, account_id).await?;
+    tx.commit().await?;
+    Ok(Some(error))
+}
+
 pub(crate) async fn hand_off_used(
     state: &AuthState,
     caller: &VerifiedCaller,
@@ -2198,22 +2236,21 @@ pub(crate) async fn hand_off_used(
     let Ok(tx) = state.database.connection().begin().await else {
         return false;
     };
-    let repo = HandOffRepository::builder().connection(&tx).build();
-    let row = match Uuid::parse_str(token) {
-        Ok(id) => repo.by_id(id).await,
-        Err(_) if valid_link_token(token) => repo.by_token(token).await,
-        Err(_) => return false,
-    };
-    let Some(row) = row.ok().flatten().filter(|r| {
-        r.kind == CONSENT_HAND_OFF_KIND
-            && r.account_id.to_string() == person.account_id
-            && expected_tenant.is_none_or(|t| r.tenant_id.is_some_and(|id| id.to_string() == t))
-            && (!matches!(person.sign_in, PersonSignIn::Cli(_))
-                || r.tenant_id
-                    .is_some_and(|id| id.to_string() == person.tenant_id))
-            && r.taken_at.is_some()
-            && r.answer.as_deref() == Some("connect")
-    }) else {
+    let Some(row) = read_hand_off_row(&tx, token)
+        .await
+        .ok()
+        .flatten()
+        .filter(|r| {
+            r.kind == CONSENT_HAND_OFF_KIND
+                && r.account_id.to_string() == person.account_id
+                && expected_tenant.is_none_or(|t| r.tenant_id.is_some_and(|id| id.to_string() == t))
+                && (!matches!(person.sign_in, PersonSignIn::Cli(_))
+                    || r.tenant_id
+                        .is_some_and(|id| id.to_string() == person.tenant_id))
+                && r.taken_at.is_some()
+                && r.answer.as_deref() == Some("connect")
+        })
+    else {
         return false;
     };
     let Some(tenant_id) = row.tenant_id else {
@@ -2234,23 +2271,17 @@ async fn find_hand_off(
     expected_tenant: Option<&str>,
 ) -> Result<hand_off::Model, NamedAgentError> {
     let now = unix_millis(now_time).map_err(anyhow::Error::from)?;
-    let repo = HandOffRepository::builder().connection(transaction).build();
-    let row = if let Ok(id) = Uuid::parse_str(token) {
-        repo.by_id(id).await?
-    } else if valid_link_token(token) {
-        repo.by_token(token).await?
-    } else {
-        return Err(NamedAgentError::NotFound);
-    }
-    .filter(|row| {
-        row.kind == CONSENT_HAND_OFF_KIND
-            && row.account_id.to_string() == person.account_id
-            && row.taken_at.is_none()
-            && wire_time(row.expires_at) > now
-            && expected_tenant
-                .is_none_or(|tenant| row.tenant_id.is_some_and(|id| id.to_string() == tenant))
-    })
-    .ok_or(NamedAgentError::NotFound)?;
+    let row = read_hand_off_row(transaction, token)
+        .await?
+        .filter(|row| {
+            row.kind == CONSENT_HAND_OFF_KIND
+                && row.account_id.to_string() == person.account_id
+                && row.taken_at.is_none()
+                && wire_time(row.expires_at) > now
+                && expected_tenant
+                    .is_none_or(|tenant| row.tenant_id.is_some_and(|id| id.to_string() == tenant))
+        })
+        .ok_or(NamedAgentError::NotFound)?;
     let tenant_id = row.tenant_id.ok_or(NamedAgentError::NotFound)?;
     if matches!(person.sign_in, PersonSignIn::Cli(_)) && tenant_id.to_string() != person.tenant_id {
         return Err(NamedAgentError::NotFound);

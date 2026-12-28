@@ -1083,6 +1083,59 @@ async fn create_space_second_sign_in_other_person_cannot_open_or_confirm() -> Re
 }
 
 #[tokio::test]
+async fn continue_link_in_wrong_account_returns_wrong_account() -> Result<()> {
+    with_database(async |db| {
+        let (harness, auth, _) = agent_org(db, &["alice", "eve"]).await?;
+        let alice_browser = create_browser_session(&auth, "alice").await?;
+        let eve_browser = create_browser_session(&auth, "eve").await?;
+        let prompt = team_prompt(&auth, &alice_browser).await?;
+        let tool = connection(&auth, token(&alice_browser)?, "Workbench").await?;
+        seed_joined_agent(&auth, &prompt, &tool, "Alpha").await?;
+        let (tok, _) = pending_hand_off(&auth, &alice_browser, &tool, &prompt, "Beta").await?;
+        let alice_personal = harness.personal_tenant("alice").await?.slug;
+        let read_path = format!("/me/sign-in-requests/{tok}");
+        let alice_post = format!("/namespaces/{alice_personal}/sign-ins");
+        let decision = json!({"request":tok,"decision":"connect"});
+        auth_json(
+            &auth,
+            (Method::GET, &read_path),
+            Value::Null,
+            Some(token(&alice_browser)?),
+            StatusCode::OK,
+        )
+        .await?;
+        for (method, path, body) in [
+            (Method::GET, read_path.as_str(), Value::Null),
+            (Method::POST, "/namespaces/org-a/sign-ins", decision.clone()),
+            (Method::POST, alice_post.as_str(), decision),
+        ] {
+            let err = auth_json(
+                &auth,
+                (method, path),
+                body,
+                Some(token(&eve_browser)?),
+                StatusCode::FORBIDDEN,
+            )
+            .await?;
+            assert_eq!(err["code"], "sign_in.wrong_account");
+            assert!(err["detail"].as_str().context("detail")?.contains("eve"));
+        }
+        mark_hand_off_taken(&auth, harness.clock.now(), &tok).await?;
+        let err = auth_json(
+            &auth,
+            (Method::GET, &read_path),
+            Value::Null,
+            Some(token(&eve_browser)?),
+            StatusCode::FORBIDDEN,
+        )
+        .await?;
+        assert_eq!(err["code"], "sign_in.wrong_account");
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
 async fn agent_writes_refuse_ended_connection() -> Result<()> {
     with_database(async |db| {
         let (_, auth, parts) = agent_org(db, &["alice"]).await?;
