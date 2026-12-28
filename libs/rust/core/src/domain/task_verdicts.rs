@@ -194,7 +194,7 @@ pub struct TaskVerdict {
     pub decline_of: Option<ParentTask>,
     pub relay: Option<RequestRelay>,
     pub voided_by: Option<TaskVerdictPerson>,
-    #[builder(default)]
+    #[builder(default = None)]
     pub not_me: Option<NotMe>,
 }
 

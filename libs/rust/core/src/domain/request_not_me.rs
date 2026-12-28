@@ -320,15 +320,7 @@ async fn task_not_me_states(
         .collect();
     let tasks = readable_verdict_tasks(c, tenant, reader.id, &task_ids).await?;
     let linked_tasks = verdict_task_ids(c, tenant, &decision_ids).await?;
-    let relays: HashMap<_, _> = RequestRelayRepository::builder()
-        .connection(c)
-        .build()
-        .by_ids(&decision_ids)
-        .await?
-        .into_iter()
-        .filter(|row| row.tenant_id == tenant && row.request_id.is_none())
-        .map(|row| (row.id, row))
-        .collect();
+    let relays = standalone_verdict_relays(c, tenant, &decision_ids).await?;
     Ok(pairs
         .into_iter()
         .filter_map(|(task_id, decision_id)| {
@@ -351,6 +343,22 @@ async fn task_not_me_states(
                 state,
             ))
         })
+        .collect())
+}
+
+async fn standalone_verdict_relays(
+    c: &impl ConnectionTrait,
+    tenant: Uuid,
+    decision_ids: &[Uuid],
+) -> Result<HashMap<Uuid, relay::Model>, DbErr> {
+    Ok(RequestRelayRepository::builder()
+        .connection(c)
+        .build()
+        .by_ids(decision_ids)
+        .await?
+        .into_iter()
+        .filter(|row| row.tenant_id == tenant && row.request_id.is_none())
+        .map(|row| (row.id, row))
         .collect())
 }
 
@@ -1425,7 +1433,13 @@ pub(super) fn record_request_void(
         &caller.tenant_id,
         void_fact(before, parent, decision),
     );
-    queue_taken_back(write, parent, (decision, relay_agent), actor, stored_time(at)?);
+    queue_taken_back(
+        write,
+        parent,
+        (decision, relay_agent),
+        actor,
+        stored_time(at)?,
+    );
     Ok(())
 }
 

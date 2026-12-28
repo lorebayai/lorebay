@@ -44,11 +44,11 @@ use crate::{
 #[serde(deny_unknown_fields)]
 pub struct NotMeTaskInput {
     pub decision: String,
-    #[builder(default)]
+    #[builder(default = None)]
     pub quote: Option<String>,
-    #[builder(default)]
+    #[builder(default = None)]
     pub confirm: Option<bool>,
-    #[builder(default)]
+    #[builder(default = None)]
     pub preview: Option<Vec<String>>,
 }
 
