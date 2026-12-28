@@ -151,6 +151,11 @@
   background: var(--color-surface-raised);
 }
 
+.headline {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
 .authority {
   margin: 0;
   color: var(--color-on-surface-muted);
