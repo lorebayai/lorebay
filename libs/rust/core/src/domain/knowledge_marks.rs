@@ -13,7 +13,7 @@ use uuid::Uuid;
 
 use super::agent_names::agent_names;
 use super::id::primary_key;
-use super::key::ItemRef;
+use super::key::{ItemRef, KeyKind, format_key};
 use super::knowledge::{
     SpaceWriteLock, knowledge_mark_write_space, knowledge_write_entry, latest, named_entries_bulk,
     named_entry, readable_entries,
@@ -26,7 +26,9 @@ use super::knowledge_provenance::{
 use super::people::people_names;
 use super::person_request_list::own_party_approval_mark;
 use super::request_decide::live_database_now;
-use super::request_not_me::{DecisionTarget, NotMe, NotMeRead, read_not_me_states};
+use super::request_not_me::{
+    DecisionTarget, NotMe, NotMeRead, not_me_mark_entry, read_not_me_states,
+};
 use super::request_relays::{RelayAct, RelayContext, RelayTarget, relay_gate, relay_words};
 use super::space_access::{SpaceAccessError, SpaceRole, WRITE_ROLES, check_space};
 use super::stored::{require_stored_id, stored_id, stored_time, wire_time};
@@ -149,6 +151,8 @@ pub(super) fn has_second_party_mark(marks: &[&mark::Model], version: i64) -> boo
 }
 
 /// Extra lookups carried alongside a mark row when building its summary.
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(super) struct MarkSummaryMeta<'a> {
     pub people: &'a HashMap<String, String>,
     pub agents: &'a HashMap<Uuid, String>,
@@ -185,7 +189,7 @@ pub(super) fn latest_mark_summary(
         }
     });
     let not_me = if meta.show_not_me {
-        meta.not_me.get(&latest.id).cloned()
+        meta.not_me.get(&latest.id).cloned().map(Box::new)
     } else {
         None
     };
@@ -523,7 +527,7 @@ struct MarkScope {
 
 struct LoadedMarkState {
     versions: HashMap<(Uuid, i64), version::Model>,
-    marks: Vec<mark::Model>,
+    marks_by_entry: HashMap<Uuid, Vec<mark::Model>>,
     parties: HashMap<Uuid, VersionParty>,
 }
 
@@ -658,6 +662,10 @@ fn map_relay_error(error: PersonRequestError) -> KnowledgeError {
         PersonRequestError::Problem(problem) => {
             KnowledgeError::InvalidInput(problem.detail.clone())
         }
+        PersonRequestError::Validation { detail, .. } => KnowledgeError::InvalidInput(detail),
+        error @ PersonRequestError::TooManyCharacters { .. } => {
+            KnowledgeError::InvalidInput(error.message())
+        }
         other => KnowledgeError::Internal(anyhow::anyhow!(other)),
     }
 }
@@ -781,6 +789,13 @@ async fn load_mark_state(
         .build()
         .for_entries(tenant_id, &entry_ids)
         .await?;
+    let mut marks_by_entry: HashMap<Uuid, Vec<mark::Model>> = HashMap::new();
+    for row in marks {
+        marks_by_entry
+            .entry(row.knowledge_id)
+            .or_default()
+            .push(row);
+    }
     let sources: Vec<ProvenanceSource> = pairs
         .iter()
         .filter_map(|pair| versions.get(pair).map(ProvenanceSource::from))
@@ -792,7 +807,7 @@ async fn load_mark_state(
         .collect();
     Ok(LoadedMarkState {
         versions,
-        marks,
+        marks_by_entry,
         parties,
     })
 }
@@ -897,10 +912,9 @@ fn plan_cleared_flags(
     now: DateTime<Utc>,
 ) -> (bool, bool, Vec<KnowledgeFlagCode>) {
     let entry_marks: Vec<&mark::Model> = state
-        .marks
-        .iter()
-        .filter(|item| item.knowledge_id == entry.id)
-        .collect();
+        .marks_by_entry
+        .get(&entry.id)
+        .map_or_else(Vec::new, |rows| rows.iter().collect());
     let cleared_review_date =
         overdue_review_date(entry, version, &entry_marks, now.date_naive()).is_some();
     let current_version = entry.latest_version.unwrap_or(0);
@@ -960,22 +974,49 @@ async fn persist_marks(
     repo.insert_many(mark_models).await?;
     repo.insert_outcomes(outcomes).await?;
     if let Some(relay_ctx) = relay_ctx {
-        for item in planned {
+        record_relayed_marks(write, caller, relay_ctx, planned).await?;
+    }
+    record_mark_metadata(write, scope, planned, relay_ctx.is_some());
+    Ok(run_id)
+}
+
+async fn record_relayed_marks(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    relay_ctx: &RelayContext,
+    planned: &[PlannedMark],
+) -> Result<(), KnowledgeError> {
+    let mut relay_models = Vec::with_capacity(planned.len());
+    for item in planned {
+        relay_models.push(
             relay_ctx
-                .record(
+                .active_model(
                     write,
                     caller,
                     RelayTarget::Mark(&item.entry),
                     (None, item.mark.id, RelayAct::UpToDate, None, None),
                 )
-                .await
-                .map_err(map_relay_error)?;
-        }
+                .map_err(map_relay_error)?,
+        );
     }
-    let relayed = relay_ctx.is_some();
+    relay_ctx
+        .record_many(write, relay_models)
+        .await
+        .map_err(map_relay_error)
+}
+
+fn record_mark_metadata(
+    write: &mut Write<'_>,
+    scope: &MarkScope,
+    planned: &[PlannedMark],
+    relayed: bool,
+) {
     for item in planned {
         let mut refs = object_refs("knowledge", item.entry.id, Some(scope.space_id));
         refs.version = Some(item.version.version);
+        if let Some(record) = &mut refs.record {
+            record.key = Some(format_key(KeyKind::Knowledge, item.entry.number));
+        }
         let mut metadata: BTreeMap<String, serde_json::Value> = [
             ("relayed".to_owned(), json!(relayed)),
             ("decision".to_owned(), json!(item.mark.id.to_string())),
@@ -998,7 +1039,6 @@ async fn persist_marks(
             metadata,
         );
     }
-    Ok(run_id)
 }
 
 fn outcome_models(
@@ -1064,7 +1104,12 @@ async fn build_batch_result(
     let space_id = planned.first().map(|item| item.entry.space_id);
     let (agents, relayed_by) =
         load_relayed_by(write.transaction(), caller, space_id, relay_ctx).await?;
-    let (pairs, meta) = batch_entry_meta(planned, &people, &agents, relayed_by.as_ref());
+    let (pairs, meta) = batch_entry_meta(
+        planned,
+        &people,
+        &agents,
+        (relayed_by.as_ref(), write.state().settings()),
+    );
     let entries = finish_batch_entries(
         (write.state(), caller),
         write.handle(),
@@ -1111,7 +1156,7 @@ fn batch_entry_meta(
     planned: Vec<PlannedMark>,
     people: &HashMap<String, String>,
     agents: &HashMap<Uuid, String>,
-    relayed_by: Option<&KnowledgeMarkRelayAgent>,
+    (relayed_by, settings): (Option<&KnowledgeMarkRelayAgent>, &LibrarySettings),
 ) -> (Vec<(entry::Model, version::Model)>, Vec<MarkEntryMeta>) {
     let (empty_relays, empty_not_me) = (HashMap::new(), HashMap::new());
     let sm = MarkSummaryMeta {
@@ -1128,6 +1173,13 @@ fn batch_entry_meta(
                 latest_mark_summary(&[&item.mark], &sm, &item.party, item.version.version);
             if let Some(s) = summary.as_mut() {
                 s.relayed_by = relayed_by.cloned();
+                if relayed_by.is_some() {
+                    s.not_me = Some(Box::new(not_me_mark_entry(
+                        item.mark.id,
+                        &item.entry,
+                        settings,
+                    )));
+                }
             }
             ((item.entry, item.version), (item.cleared, summary))
         })
@@ -1301,13 +1353,23 @@ async fn load_current_versions_and_summaries(
     let parties = version_parties(tx, &sources).await?;
     let all_marks = repo.for_entries(tenant_id, entry_ids).await?;
     let marks_by_entry = group_marks_by_entry(&all_marks);
-    let summaries = load_mark_summaries(
+    let mut summaries = load_mark_summaries(
         tx,
         ((tenant_id, space_id), caller, settings),
         &marks_by_entry,
         &entry_mark_parties_map(readable, &parties),
     )
     .await?;
+    if caller.is_agent() {
+        attach_replay_mark_not_me(
+            tx,
+            (tenant_id, caller, settings),
+            readable,
+            &marks_by_entry,
+            &mut summaries,
+        )
+        .await?;
+    }
     Ok((versions, summaries))
 }
 
@@ -1531,18 +1593,60 @@ async fn load_mark_not_me(
     if targets.is_empty() {
         return Ok(HashMap::new());
     }
-    Ok(
-        read_not_me_states(tx, tenant_id, reader, &targets, settings)
-            .await?
-            .into_iter()
-            .filter_map(|(target, read)| match (target, read) {
-                (DecisionTarget::KnowledgeMark { mark_id }, NotMeRead::State(state)) => {
-                    Some((mark_id, state))
-                }
-                _ => None,
-            })
-            .collect(),
-    )
+    Ok(Box::pin(read_not_me_states(
+        tx, tenant_id, reader, &targets, settings,
+    ))
+    .await?
+    .into_iter()
+    .filter_map(|(target, read)| match (target, read) {
+        (DecisionTarget::KnowledgeMark { mark_id }, NotMeRead::State(state)) => {
+            Some((mark_id, *state))
+        }
+        _ => None,
+    })
+    .collect())
+}
+
+async fn attach_replay_mark_not_me(
+    tx: &DatabaseTransaction,
+    (tenant_id, caller, settings): (Uuid, &Caller, &LibrarySettings),
+    readable: &[entry::Model],
+    marks_by_entry: &HashMap<Uuid, Vec<&mark::Model>>,
+    summaries: &mut HashMap<(Uuid, i64), KnowledgeMarkSummary>,
+) -> anyhow::Result<()> {
+    let (Some(person_id), Some(agent_id)) = (stored_id(&caller.person_id), caller.agent_id())
+    else {
+        return Ok(());
+    };
+    let mark_ids: Vec<Uuid> = marks_by_entry
+        .values()
+        .flatten()
+        .map(|row| row.id)
+        .collect();
+    let relays = load_mark_relay_map(tx, tenant_id, &mark_ids).await?;
+    for entry in readable {
+        let Some(version) = entry.latest_version else {
+            continue;
+        };
+        let Some(summary) = summaries.get_mut(&(entry.id, version)) else {
+            continue;
+        };
+        let Some(latest) = marks_by_entry.get(&entry.id).and_then(|rows| {
+            rows.iter()
+                .filter(|item| item.version == version)
+                .max_by_key(|item| (item.created_at, item.id))
+        }) else {
+            continue;
+        };
+        if let Some(relay) = relays.get(&latest.id)
+            && relay.person_id == person_id
+            && relay.agent_id == agent_id
+            && relay.voided_at.is_none()
+        {
+            summary.not_me = Some(Box::new(not_me_mark_entry(relay.id, entry, settings)));
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn entry_mark_parties_map(

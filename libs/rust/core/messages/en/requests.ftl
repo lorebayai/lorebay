@@ -148,6 +148,7 @@ request-decision-noun = { $operation ->
     [not_yet_goal] Not yet
     [return_task] request for changes
     [dismiss_question] dismissal
+    [up_to_date_knowledge] mark
    *[decline] decline
 }
 # What a decision that carries no words of its own came to, quoted inside another sentence.

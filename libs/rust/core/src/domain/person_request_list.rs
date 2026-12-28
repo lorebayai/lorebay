@@ -1935,7 +1935,7 @@ impl RequestProjection<'_> {
             decision_id: row.decision_id?,
         })?;
         match state {
-            super::NotMeRead::State(state) => Some(state.clone()),
+            super::NotMeRead::State(state) => Some((**state).clone()),
             _ => None,
         }
     }

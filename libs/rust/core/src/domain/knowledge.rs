@@ -1566,12 +1566,12 @@ async fn entry_in_space_mode(
     let mut named = named_entry((state, caller), handle, entry, version).await?;
     match mode {
         EntryReadMode::Enriched if is_live => {
-            enrich_live_entry(
+            Box::pin(enrich_live_entry(
                 (state, caller),
                 (handle, role),
                 (&entry_snapshot, &version_snapshot),
                 &mut named,
-            )
+            ))
             .await?;
         }
         EntryReadMode::PlainWithReviewDate if is_live => {
@@ -1640,23 +1640,23 @@ async fn enrich_live_entry(
     let parties = HashMap::from([(pair, party.clone())]);
     let marks_by_entry = group_marks_by_entry(&marks);
     let entry_marks = marks_by_entry.get(&entry.id).map_or(&[][..], Vec::as_slice);
-    let summaries = load_mark_summaries(
+    let summaries = Box::pin(load_mark_summaries(
         tx,
         ((entry.tenant_id, entry.space_id), caller, state.settings()),
         &marks_by_entry,
         &parties,
-    )
+    ))
     .await?;
     if let Some(provenance) = named.provenance.as_mut() {
         provenance.marked_up_to_date = summaries.get(&pair).cloned();
     }
     if !caller.is_agent() {
-        enrich_person_health(
+        Box::pin(enrich_person_health(
             (state, caller),
             (tx, role),
             (entry, version, entry_marks, &party),
             named,
-        )
+        ))
         .await?;
     }
     Ok(())

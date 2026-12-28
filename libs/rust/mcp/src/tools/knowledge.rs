@@ -819,6 +819,14 @@ pub(super) async fn mark_up_to_date(
                 .as_str()
                 .ok_or_else(ToolError::internal)?
                 .to_owned();
+            let extra_id = crate::arguments::id_only(extra_id);
+            if extra_id.is_empty() {
+                return Err(ToolError::validation_field(
+                    "entries",
+                    "invalid",
+                    "Pass each entry's canonical ID from read or list.",
+                ));
+            }
             let extra_version = extra["version"].as_i64().ok_or_else(ToolError::internal)?;
             items.push(lorebay_core::KnowledgeMarkTarget::new(
                 lorebay_core::KnowledgeTarget::from_reference(extra_id)?,

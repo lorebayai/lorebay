@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use super::KnowledgeError;
 use super::request_decide::live_database_now;
-use super::stored::{require_stored_id, stored_id, stored_time};
+use super::stored::{require_stored_id, stored_time};
 use crate::entity::space_knowledge_read as read;
 use crate::repository::{KnowledgeReadRepository, ReadKey, TaskRepository};
 use crate::{CallTarget, Caller, LibraryState, Write, WriteOperation};
@@ -176,19 +176,16 @@ async fn find_missing_today(
         .await
 }
 
-// Multiple held tasks leave attribution ambiguous; record nil instead of guessing by ID.
+/// Attributes reads to the lowest held task ID in the caller's session, or nil if none is held.
 async fn resolve_session_task_key(
     tx: &DatabaseTransaction,
     caller: &Caller,
     (space_id, agent_id): (Uuid, Uuid),
 ) -> Result<Uuid, KnowledgeError> {
-    let Some(person_id) = stored_id(&caller.person_id) else {
+    let Some(person_id) = Uuid::parse_str(&caller.person_id).ok() else {
         return Ok(Uuid::nil());
     };
-    let Some(sign_in_id) = caller.agent_sign_in_id.as_deref().and_then(stored_id) else {
-        return Ok(Uuid::nil());
-    };
-    let Some(session_key) = caller.agent_session_key.as_deref() else {
+    let Some((sign_in_id, session_key)) = caller.holding_session() else {
         return Ok(Uuid::nil());
     };
     let held = TaskRepository::builder()
@@ -196,11 +193,11 @@ async fn resolve_session_task_key(
         .build()
         .held_by_session((space_id, person_id), agent_id, (sign_in_id, session_key))
         .await?;
-    if held.len() == 1 {
-        Ok(held[0].id)
-    } else {
-        Ok(Uuid::nil())
-    }
+    Ok(held
+        .iter()
+        .map(|row| row.id)
+        .min()
+        .unwrap_or_else(Uuid::nil))
 }
 
 async fn insert_reads(

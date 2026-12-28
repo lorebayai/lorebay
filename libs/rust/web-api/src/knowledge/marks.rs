@@ -366,13 +366,15 @@ pub(crate) async fn up_to_date<S: WebApiState>(
     )?))
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 struct BoundMarkBatch<'a> {
     quote: Option<&'a str>,
     items: Vec<BoundMarkItem>,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 struct BoundMarkItem {
     entry_id: Option<String>,
     unresolved_ref: Option<String>,
@@ -404,11 +406,13 @@ fn mark_key_binding(
         if let Some(id) = bound_id {
             ids.push(id);
         }
-        bound.push(BoundMarkItem {
-            entry_id: bound_id.map(|id| id.to_string()),
-            unresolved_ref: bound_id.is_none().then(|| raw.clone()),
-            version: item.version,
-        });
+        bound.push(
+            BoundMarkItem::builder()
+                .entry_id(bound_id.map(|id| id.to_string()))
+                .unresolved_ref(bound_id.is_none().then(|| raw.clone()))
+                .version(item.version)
+                .build(),
+        );
     }
     Ok((ids, bound))
 }

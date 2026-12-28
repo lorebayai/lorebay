@@ -128,7 +128,7 @@ pub async fn not_me_knowledge(
         _ => {
             return Err(invalid(
                 "version",
-                message!(messages, "core-validation-failed-knowledge-target"),
+                message!(messages, "core-validation-failed-knowledge-not-me-target"),
             ));
         }
     };
@@ -268,23 +268,7 @@ async fn take_back_mark(
     let space_id = space_auth.space.id;
     let mark_id = Uuid::parse_str(raw_mark).map_err(|_| PersonRequestError::NotFound)?;
     let person_id = require_stored_id(caller.person_id())?;
-    let entries = KnowledgeRepository::builder()
-        .connection(write.transaction())
-        .build();
-    let raw_entry = entries
-        .target(&space_id.to_string(), target, false)
-        .await?
-        .ok_or(PersonRequestError::NotFound)?;
-    let entry_row = readable_entries(
-        write.state(),
-        write.transaction(),
-        Some(caller),
-        vec![raw_entry],
-    )
-    .await?
-    .into_iter()
-    .next()
-    .ok_or(PersonRequestError::NotFound)?;
+    let entry_row = lock_readable_mark_entry(write, caller, space_id, target).await?;
     let (mark_row, relay_row) = load_mark_for_take_back(
         write,
         (tenant_id, space_id, person_id),
@@ -319,6 +303,41 @@ async fn take_back_mark(
     apply_mark_take_back(write, caller, (&entry_row, &mark_row, relay_row), removed).await
 }
 
+async fn lock_readable_mark_entry(
+    write: &Write<'_>,
+    caller: &Caller,
+    space_id: Uuid,
+    target: &KnowledgeTarget,
+) -> Result<entry::Model, PersonRequestError> {
+    let entries = KnowledgeRepository::builder()
+        .connection(write.transaction())
+        .build();
+    let raw_entry = entries
+        .target(&space_id.to_string(), target, false)
+        .await?
+        .ok_or(PersonRequestError::NotFound)?;
+    let locked_entry = entries
+        .lock_space_ids(
+            raw_entry.tenant_id,
+            raw_entry.space_id,
+            &BTreeSet::from([raw_entry.id]),
+        )
+        .await?
+        .into_iter()
+        .find(|row| row.id == raw_entry.id)
+        .ok_or(PersonRequestError::NotFound)?;
+    readable_entries(
+        write.state(),
+        write.transaction(),
+        Some(caller),
+        vec![locked_entry],
+    )
+    .await?
+    .into_iter()
+    .next()
+    .ok_or(PersonRequestError::NotFound)
+}
+
 async fn load_mark_for_take_back(
     write: &Write<'_>,
     (tenant_id, space_id, person_id): (Uuid, Uuid, Uuid),
@@ -335,10 +354,8 @@ async fn load_mark_for_take_back(
     let relay_row = RequestRelayRepository::builder()
         .connection(write.transaction())
         .build()
-        .by_ids(&[mark_id])
-        .await?
-        .into_iter()
-        .next();
+        .locked_by_id(mark_id)
+        .await?;
     let relay_row = match relay_row {
         Some(relay)
             if relay.operation == "up_to_date_knowledge"
@@ -380,18 +397,7 @@ async fn mark_take_back_preview(
             KnowledgeFlagCode::ChangedSinceMarkedUpToDate => {
                 message!(messages, "knowledge-take-back-mark-raises-changed")
             }
-            KnowledgeFlagCode::ChangeWaiting => {
-                message!(messages, "knowledge-take-back-mark-raises-change-waiting")
-            }
-            KnowledgeFlagCode::BrokenLink => {
-                message!(messages, "knowledge-take-back-mark-raises-broken-link")
-            }
-            KnowledgeFlagCode::Orphaned => {
-                message!(messages, "knowledge-take-back-mark-raises-orphaned")
-            }
-            KnowledgeFlagCode::Unused => {
-                message!(messages, "knowledge-take-back-mark-raises-unused")
-            }
+            _ => continue,
         };
         lines.push(line);
     }
@@ -461,31 +467,18 @@ async fn flags_raised_without_mark(
 async fn apply_mark_take_back(
     write: &mut Write<'_>,
     caller: &Caller,
-    (entry_row, mark_row, _peeked): (&entry::Model, &mark::Model, relay::Model),
+    (entry_row, mark_row, locked_relay): (&entry::Model, &mark::Model, relay::Model),
     removed: Vec<String>,
 ) -> Result<KnowledgeTakenBack, PersonRequestError> {
-    KnowledgeRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .lock_space_ids(
-            entry_row.tenant_id,
-            entry_row.space_id,
-            &BTreeSet::from([entry_row.id]),
-        )
-        .await?;
     let relays = RequestRelayRepository::builder()
         .connection(write.transaction())
         .build();
-    let locked_relay = relays
-        .locked_by_id(mark_row.id)
-        .await?
-        .ok_or(PersonRequestError::NotFound)?;
     if locked_relay.voided_at.is_some() {
         return Err(PersonRequestError::NotFound);
     }
     let actor = require_stored_id(caller.person_id())?;
     let now = write.now_millis()?;
-    relays.void(locked_relay.clone(), actor, now).await?;
+    relays.void(locked_relay, actor, now).await?;
     let mut knowledge_ref = object_refs("knowledge", entry_row.id, Some(entry_row.space_id));
     knowledge_ref.version = Some(mark_row.version);
     let metadata = BTreeMap::from([

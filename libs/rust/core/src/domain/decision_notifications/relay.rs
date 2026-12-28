@@ -60,18 +60,18 @@ pub(super) async fn relay_not_me(
             Some((row.id, target))
         })
         .collect();
-    let states = read_not_me_states(
+    let states = Box::pin(read_not_me_states(
         tx,
         tenant,
         person,
         &targets.values().copied().collect::<Vec<_>>(),
         settings,
-    )
+    ))
     .await?;
     Ok(targets
         .into_iter()
         .filter_map(|(id, target)| match states.get(&target) {
-            Some(NotMeRead::State(state)) => Some((id, state.clone())),
+            Some(NotMeRead::State(state)) => Some((id, (**state).clone())),
             _ => None,
         })
         .collect())
@@ -170,6 +170,14 @@ async fn relay_events(
     Ok(out)
 }
 
+struct RelayErasedTargets<'a> {
+    requests: &'a [request::Model],
+    proposals: &'a [proposal::Model],
+    entries: &'a [entry::Model],
+    task_ids: &'a [Uuid],
+    goal_ids: &'a [Uuid],
+}
+
 async fn relay_targets(
     tx: &DatabaseTransaction,
     (tenant, caller, policy): (Uuid, &Caller, &dyn CallerPolicy),
@@ -199,12 +207,14 @@ async fn relay_targets(
         load_goals(tx, tenant, &goal_ids).await?,
     )
     .await?;
-    let erased = relay_erased_ids(
-        tx,
-        (caller, policy),
-        (&requests, &proposals, &entries, &task_ids, &goal_ids),
-    )
-    .await?;
+    let erased_targets = RelayErasedTargets {
+        requests: &requests,
+        proposals: &proposals,
+        entries: &entries,
+        task_ids: &task_ids,
+        goal_ids: &goal_ids,
+    };
+    let erased = relay_erased_ids(tx, (caller, policy), erased_targets).await?;
     let namespace = namespace_slugs_in(tx, &[tenant])
         .await?
         .remove(&tenant)
@@ -233,25 +243,20 @@ async fn relay_targets(
 async fn relay_erased_ids(
     tx: &DatabaseTransaction,
     (caller, policy): (&Caller, &dyn CallerPolicy),
-    (requests, proposals, entries, task_ids, goal_ids): (
-        &[request::Model],
-        &[proposal::Model],
-        &[entry::Model],
-        &[Uuid],
-        &[Uuid],
-    ),
+    targets: RelayErasedTargets<'_>,
 ) -> Result<HashSet<Uuid>> {
-    let scopes: Vec<_> = requests
+    let scopes: Vec<_> = targets
+        .requests
         .iter()
         .map(|row| row.id)
-        .chain(proposals.iter().map(|row| row.id))
-        .chain(entries.iter().map(|row| row.id))
-        .chain(task_ids.iter().copied())
-        .chain(goal_ids.iter().copied())
+        .chain(targets.proposals.iter().map(|row| row.id))
+        .chain(targets.entries.iter().map(|row| row.id))
+        .chain(targets.task_ids.iter().copied())
+        .chain(targets.goal_ids.iter().copied())
         .map(|id| Scope::builder().kind(Record).id(id).build())
         .collect();
     let mut erased = tombstoned_ids(tx, &scopes).await?;
-    erased.extend(unreadable_entries(tx, (policy, caller), entries).await?);
+    erased.extend(unreadable_entries(tx, (policy, caller), targets.entries).await?);
     Ok(erased)
 }
 

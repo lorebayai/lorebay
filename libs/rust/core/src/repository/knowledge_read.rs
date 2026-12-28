@@ -9,7 +9,8 @@ use uuid::Uuid;
 use crate::entity::space_knowledge_read as read;
 
 /// Aggregated agent read counts for one entry inside the configured reads window.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(crate) struct AgentReadCounts {
     pub reads: u64,
     pub tasks: u64,
@@ -22,7 +23,8 @@ pub(crate) struct KnowledgeReadRepository<'a, C> {
 }
 
 /// Identifying key for one `(day, reader_id, task_key)` read record lookup.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(crate) struct ReadKey {
     pub day: NaiveDate,
     pub reader_id: Uuid,

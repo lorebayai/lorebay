@@ -2868,6 +2868,7 @@ async fn contributor_vs_owner_knowledge(fixture: &Fixture) -> anyhow::Result<()>
         obj.remove("review_date");
         obj.remove("can_mark");
         obj.remove("linked_from");
+        obj.remove("agent_reads");
     }
     assert_eq!(current_json, waiting);
     let current_deleted = read_knowledge_entry(

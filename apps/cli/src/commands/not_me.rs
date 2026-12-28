@@ -82,13 +82,13 @@ async fn named_knowledge(
         .await?;
     let key = required_text(&current, "key")?;
     match (version, mark) {
-        (Some(version), None) => approval(space, &current, (&current["id"], key), version),
-        (None, Some(mark)) => knowledge_mark(space, &current, (&current["id"], key), mark),
+        (Some(version), None) => approval(space, &current, (&current["id"], key), version).await,
+        (None, Some(mark)) => knowledge_mark(space, &current, (&current["id"], key), mark).await,
         _ => Err(invalid_response()),
     }
 }
 
-fn knowledge_mark(
+async fn knowledge_mark(
     space: Space,
     current: &Value,
     (id, key): (&Value, &str),
@@ -98,7 +98,9 @@ fn knowledge_mark(
         .as_str()
         .and_then(|id| Uuid::parse_str(id).ok())
         .ok_or_else(invalid_response)?;
-    let path = by_id(space, current)?.knowledge_path(&id.to_string(), Some(NOT_ME))?;
+    let path = by_id(space, current)
+        .await?
+        .knowledge_path(&id.to_string(), Some(NOT_ME))?;
     let target = WriteTarget::builder()
         .id(id)
         .mark(Some(mark))
@@ -139,7 +141,7 @@ async fn offered(
         let entry = &not_me["entry"];
         let version = not_me["version"].as_i64().ok_or_else(invalid_response)?;
         let entry = (&entry["id"], required_text(entry, "key")?);
-        return approval(space, &current, entry, version);
+        return approval(space, &current, entry, version).await;
     }
     let offered = not_me["decision"]
         .as_str()
@@ -152,7 +154,7 @@ async fn offered(
     } else {
         format!("Decision {decision}")
     };
-    let space = by_id(space, &current)?;
+    let space = by_id(space, &current).await?;
     let id = required_text(&current, "id")?;
     let path = space.path(&[REQUESTS, id, NOT_ME])?;
     let target = WriteTarget::builder()
@@ -174,7 +176,7 @@ async fn offered(
 }
 
 /// The relayed approval of one version, which always lists what it undoes first.
-fn approval(
+async fn approval(
     space: Space,
     current: &Value,
     (id, key): (&Value, &str),
@@ -184,7 +186,9 @@ fn approval(
         .as_str()
         .and_then(|id| Uuid::parse_str(id).ok())
         .ok_or_else(invalid_response)?;
-    let path = by_id(space, current)?.knowledge_path(&id.to_string(), Some(NOT_ME))?;
+    let path = by_id(space, current)
+        .await?
+        .knowledge_path(&id.to_string(), Some(NOT_ME))?;
     let target = WriteTarget::builder()
         .id(id)
         .version(Some(version))
@@ -198,10 +202,10 @@ fn approval(
         .build())
 }
 
-/// The space by its ID, so a resend keeps its path after another space claims the slug.
-fn by_id(mut space: Space, record: &Value) -> Result<Space> {
-    space.id = Some(required_text(&record["space"], "id")?.to_owned());
-    Ok(space)
+/// The namespace and space by their IDs, so a resend keeps its path after a slug changes.
+async fn by_id(space: Space, record: &Value) -> Result<Space> {
+    let space_id = required_text(&record["space"], "id")?;
+    super::knowledge_health::space_by_ids(&Http::new()?, &space, space_id).await
 }
 
 fn noun(request: &Value) -> &'static str {

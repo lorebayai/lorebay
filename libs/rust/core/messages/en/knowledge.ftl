@@ -10,6 +10,7 @@ core-validation-failed-knowledge-path-change = Move an entry to change its path.
 core-validation-failed-knowledge-reserved-name = Choose a path whose first level isn't health, proposals, propose or rules.
 core-validation-failed-knowledge-rollback-version = Choose an existing content version to roll back to.
 core-validation-failed-knowledge-target = Provide exactly one of path and key.
+core-validation-failed-knowledge-not-me-target = Provide exactly one of version and mark.
 core-validation-failed-knowledge-too-many-chars =
     { $field ->
         [path] The path is { $actual } characters; the limit is { $limit }.
@@ -57,10 +58,6 @@ knowledge-mark-self-relay = { $name } isn't marked up to date yet. { $agent } wr
 knowledge-take-back-mark = Takes the mark off { $name }.
 knowledge-take-back-mark-raises-review-date = Raises Review date passed again.
 knowledge-take-back-mark-raises-changed = Raises Changed since marked up to date again.
-knowledge-take-back-mark-raises-change-waiting = Raises Change waiting again.
-knowledge-take-back-mark-raises-broken-link = Raises Broken link again.
-knowledge-take-back-mark-raises-orphaned = Raises Orphaned again.
-knowledge-take-back-mark-raises-unused = Raises Unused again.
 
 core-access-role-not-allowed-personal-context-viewer = Viewer in { $space } · set by { $space }. You can only read Personal context.
 core-not-found-generic-personal-context-proposal = This private proposal doesn't exist or you don't have access.

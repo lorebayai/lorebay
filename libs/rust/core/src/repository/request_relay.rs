@@ -24,6 +24,16 @@ impl<C: ConnectionTrait> RequestRelayRepository<'_, C> {
         model.insert(self.connection).await
     }
 
+    pub async fn insert_many(&self, models: Vec<ActiveModel>) -> Result<(), DbErr> {
+        if models.is_empty() {
+            return Ok(());
+        }
+        Entity::insert_many(models)
+            .exec_without_returning(self.connection)
+            .await?;
+        Ok(())
+    }
+
     pub async fn peek(&self, request: Uuid, id: Uuid) -> Result<Option<Model>, DbErr> {
         Entity::find_by_id(id)
             .filter(Column::RequestId.eq(request))

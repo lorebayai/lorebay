@@ -46,8 +46,18 @@ pub(super) async fn run(command: Command, store: &Store, mode: OutputMode) -> Re
             space,
             flag,
             folder,
+            limit,
+            cursor,
             page,
-        } => knowledge_health::health(store, space.as_deref(), (flag, folder), page).await,
+        } => {
+            knowledge_health::health(
+                store,
+                space.as_deref(),
+                (flag, folder),
+                (limit, cursor, page),
+            )
+            .await
+        }
         Command::NotMe {
             space,
             entry,

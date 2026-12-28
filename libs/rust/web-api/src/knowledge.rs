@@ -171,7 +171,7 @@ pub(crate) struct KnowledgeMarkSummaryResponse {
     relayed_by: Option<KnowledgeMarkRelayAgent>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
-    not_me: Option<lorebay_core::NotMe>,
+    not_me: Option<Box<lorebay_core::NotMe>>,
 }
 
 impl TryFrom<KnowledgeMarkSummary> for KnowledgeMarkSummaryResponse {
@@ -712,7 +712,24 @@ pub(crate) async fn read<S: WebApiState>(
     ApiQuery(query): ApiQuery<ReadQuery>,
     language: RequestLanguage,
 ) -> Result<(HeaderMap, Json<KnowledgeEntryResponse>), ApiProblem> {
-    read_entry_with_mode(state, caller, path, query, language, true).await
+    read_entry_with_mode(
+        state,
+        caller,
+        path,
+        query,
+        ReadMode {
+            language,
+            record_read: true,
+        },
+    )
+    .await
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct ReadMode {
+    language: RequestLanguage,
+    record_read: bool,
 }
 
 async fn read_entry_with_mode<S: WebApiState>(
@@ -720,9 +737,12 @@ async fn read_entry_with_mode<S: WebApiState>(
     caller: Caller,
     path: EntryPath,
     query: ReadQuery,
-    language: RequestLanguage,
-    record_read: bool,
+    mode: ReadMode,
 ) -> Result<(HeaderMap, Json<KnowledgeEntryResponse>), ApiProblem> {
+    let ReadMode {
+        language,
+        record_read,
+    } = mode;
     let target = path.target()?;
     let mut entry = match query.r {
         Some(version) => {
@@ -1442,8 +1462,10 @@ async fn dispatch_entry<S: WebApiState>(
             caller,
             (path, EntryAction::UpToDate),
             (prepared, key),
-            language,
-            false,
+            ReadMode {
+                language,
+                record_read: false,
+            },
         )
         .await;
     }
@@ -1463,8 +1485,10 @@ async fn dispatch_entry<S: WebApiState>(
         caller,
         (path, action),
         (prepared, key),
-        language,
-        record_read,
+        ReadMode {
+            language,
+            record_read,
+        },
     )
     .await
 }
@@ -1474,24 +1498,21 @@ async fn execute_operation<S: WebApiState>(
     caller: lorebay_core::Caller,
     (path, action): (EntryPath, EntryAction),
     (prepared, key): (PreparedInput, Option<IdempotencyKey>),
-    language: RequestLanguage,
-    record_read: bool,
+    mode: ReadMode,
 ) -> Result<Response, ApiProblem> {
     let state_extract = State(state.clone());
     let caller = NamespaceCaller(caller);
     let path = ApiPath(path);
     match (action, prepared) {
-        (EntryAction::Read, PreparedInput::Read(ApiQuery(query))) => {
-            Ok(
-                read_entry_with_mode(state, caller.0, path.0, query, language, record_read)
-                    .await?
-                    .into_response(),
-            )
-        }
+        (EntryAction::Read, PreparedInput::Read(ApiQuery(query))) => Ok(Box::pin(
+            read_entry_with_mode(state, caller.0, path.0, query, mode),
+        )
+        .await?
+        .into_response()),
         (EntryAction::Read, PreparedInput::HistoryOrRead { read_query, .. }) => {
             let ApiQuery(query) = read_query?;
             Ok(
-                read_entry_with_mode(state, caller.0, path.0, query, language, record_read)
+                Box::pin(read_entry_with_mode(state, caller.0, path.0, query, mode))
                     .await?
                     .into_response(),
             )

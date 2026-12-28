@@ -555,50 +555,75 @@ async fn request_subject(
 }
 
 impl RelayContext {
-    pub async fn record(
+    pub(super) fn active_model(
         &self,
         write: &Write<'_>,
         caller: &Caller,
         target: RelayTarget<'_>,
         (proposal, decision, act, approved, mapped): RelayedDecision,
-    ) -> Result<(), PersonRequestError> {
+    ) -> Result<space_request_relay::ActiveModel, PersonRequestError> {
         let at = stored_time(write.now_millis()?)?;
+        Ok(space_request_relay::ActiveModel {
+            id: Set(decision),
+            tenant_id: Set(target.tenant()),
+            space_id: Set(target.space()?),
+            request_id: Set(target.request().map(|row| row.id)),
+            proposal_id: Set(proposal),
+            operation: Set(act
+                .operation()
+                .ok_or_else(|| anyhow::anyhow!("Take back records no relay"))?
+                .into()),
+            knowledge_id: Set(approved.map(|(entry, _)| entry)),
+            version: Set(approved.map(|(_, version)| version)),
+            mapped_option_id: Set(mapped),
+            person_id: Set(require_stored_id(caller.person_id())?),
+            agent_id: Set(caller.agent_id().ok_or(CallerError::AgentNotFound)?),
+            sign_in_id: Set(require_stored_id(
+                caller
+                    .agent_sign_in_id
+                    .as_deref()
+                    .ok_or(CallerError::AgentNotFound)?,
+            )?),
+            tool_name: Set(self.sign_in.tool_name.clone()),
+            tool_version: Set(self.sign_in.tool_version.clone()),
+            vendor_code: Set(self.sign_in.vendor.code.clone()),
+            vendor_name: Set(self.sign_in.vendor.name.clone()),
+            vendor_strength: Set(self.sign_in.vendor.strength.clone()),
+            via_chat: Set(caller.channel == Some(ActorChannel::Mcp)),
+            quote: Set(self.quote.clone()),
+            voided_by: Set(None),
+            voided_at: Set(None),
+            created_at: Set(at),
+            updated_at: Set(at),
+        })
+    }
+
+    pub async fn record(
+        &self,
+        write: &Write<'_>,
+        caller: &Caller,
+        target: RelayTarget<'_>,
+        decision: RelayedDecision,
+    ) -> Result<(), PersonRequestError> {
+        let model = self.active_model(write, caller, target, decision)?;
         RequestRelayRepository::builder()
             .connection(write.transaction())
             .build()
-            .insert(space_request_relay::ActiveModel {
-                id: Set(decision),
-                tenant_id: Set(target.tenant()),
-                space_id: Set(target.space()?),
-                request_id: Set(target.request().map(|row| row.id)),
-                proposal_id: Set(proposal),
-                operation: Set(act
-                    .operation()
-                    .ok_or_else(|| anyhow::anyhow!("Take back records no relay"))?
-                    .into()),
-                knowledge_id: Set(approved.map(|(entry, _)| entry)),
-                version: Set(approved.map(|(_, version)| version)),
-                mapped_option_id: Set(mapped),
-                person_id: Set(require_stored_id(caller.person_id())?),
-                agent_id: Set(caller.agent_id().ok_or(CallerError::AgentNotFound)?),
-                sign_in_id: Set(require_stored_id(
-                    caller
-                        .agent_sign_in_id
-                        .as_deref()
-                        .ok_or(CallerError::AgentNotFound)?,
-                )?),
-                tool_name: Set(self.sign_in.tool_name.clone()),
-                tool_version: Set(self.sign_in.tool_version.clone()),
-                vendor_code: Set(self.sign_in.vendor.code.clone()),
-                vendor_name: Set(self.sign_in.vendor.name.clone()),
-                vendor_strength: Set(self.sign_in.vendor.strength.clone()),
-                via_chat: Set(caller.channel == Some(ActorChannel::Mcp)),
-                quote: Set(self.quote.clone()),
-                voided_by: Set(None),
-                voided_at: Set(None),
-                created_at: Set(at),
-                updated_at: Set(at),
-            })
+            .insert(model)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn record_many(
+        &self,
+        write: &Write<'_>,
+        models: Vec<space_request_relay::ActiveModel>,
+    ) -> Result<(), PersonRequestError> {
+        let _ = self;
+        RequestRelayRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .insert_many(models)
             .await?;
         Ok(())
     }

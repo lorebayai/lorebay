@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::{DateTime, Duration, NaiveDate, Utc};
 use lorebay_types::{CursorBinding, SortKey, sha256_hex};
 use sea_orm::DatabaseTransaction;
 use serde::Serialize;
@@ -21,9 +21,7 @@ use super::knowledge_proposals::{KnowledgeProposalWaits, build_waits};
 use super::knowledge_provenance::{
     KnowledgeMarkSummary, ProvenanceSource, VersionParty, version_parties,
 };
-use super::knowledge_reads::{
-    AgentReadsSummary, is_unused_eligible, load_agent_reads, window_start_day,
-};
+use super::knowledge_reads::{AgentReadsSummary, is_unused_eligible, load_agent_reads};
 use super::live::{ReadRecord, readable_records};
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::request_decide::live_database_now;
@@ -378,7 +376,7 @@ async fn load_health_reads(
         .read_since(
             tenant_id,
             entry_ids,
-            window_start_day(today_utc, unused_days),
+            today_utc - Duration::days(i64::from(unused_days)),
         )
         .await?;
     let agent_reads =

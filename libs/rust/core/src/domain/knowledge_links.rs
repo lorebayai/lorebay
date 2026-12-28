@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use lorebay_types::{ParsedAddress, ParsedLink, parse_link_on_server};
+use lorebay_types::{ParsedAddress, ParsedLink, Reference, parse_link_on_server};
 use percent_encoding::percent_decode_str;
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 use sea_orm::DatabaseTransaction;
@@ -295,19 +295,17 @@ fn broken_dedupe_key(target: &LinkTarget) -> Option<String> {
     match target {
         LinkTarget::Entry(raw) => {
             let decoded = decode_percent(raw).unwrap_or_else(|| raw.clone());
-            let folded: Vec<_> = decoded.split('/').map(dedupe_segment).collect();
-            Some(format!("e:{}", folded.join("/")))
+            let key = if matches!(Reference::parse(&decoded), Reference::Id(_))
+                || is_key_shaped(KeyKind::Knowledge, &decoded)
+            {
+                decoded
+            } else {
+                decoded.to_lowercase()
+            };
+            Some(format!("e:{key}"))
         }
         LinkTarget::Short(token) => Some(format!("s:{token}")),
         LinkTarget::Page { .. } => None,
-    }
-}
-
-fn dedupe_segment(segment: &str) -> String {
-    if Uuid::parse_str(segment).is_ok() || is_key_shaped(KeyKind::Knowledge, segment) {
-        segment.to_owned()
-    } else {
-        segment.to_lowercase()
     }
 }
 

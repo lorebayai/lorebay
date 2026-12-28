@@ -496,7 +496,7 @@ async fn assert_broken_case_dedupe(fixture: &Fixture) {
         &fixture.state,
         &fixture.person,
         "notes",
-        "See [one](entry:guides/Release-1) and [two](entry:guides/release-1).",
+        "See [one](entry:guides/Release-1), [two](entry:guides/release-1), [three](entry:guides/K-1), and [four](entry:guides/k-1).",
     )
     .await;
     let report = health(
@@ -512,7 +512,7 @@ async fn assert_broken_case_dedupe(fixture: &Fixture) {
         .find(|item| item.id == source.id)
         .unwrap();
     assert_eq!(item.flags[0].flag, KnowledgeFlagCode::BrokenLink);
-    assert_eq!(item.flags[0].count, Some(1));
+    assert_eq!(item.flags[0].count, Some(2));
 }
 
 #[tokio::test]
@@ -634,8 +634,8 @@ async fn assert_unused_boundaries(fixture: &Fixture) {
     backdate_entry_created_at(fixture, &boundary_old.id, 90).await;
     backdate_entry_created_at(fixture, &read_stale.id, 120).await;
     backdate_entry_created_at(fixture, &read_recent.id, 120).await;
-    seed_read_days_ago(fixture, space_id, &read_stale.id, 90).await;
-    seed_read_days_ago(fixture, space_id, &read_recent.id, 89).await;
+    seed_read_days_ago(fixture, space_id, &read_stale.id, 91).await;
+    seed_read_days_ago(fixture, space_id, &read_recent.id, 90).await;
     let report = health(
         &fixture.state,
         &fixture.person,
@@ -690,8 +690,13 @@ async fn assert_agent_reads_ranking(fixture: &Fixture) {
     member(fixture, "bob", SpaceRole::Contributor)
         .await
         .unwrap();
-    let popular = seed_entry(&fixture.state, &fixture.person, "popular", "A").await;
-    let quiet = seed_entry(&fixture.state, &fixture.person, "quiet", "B").await;
+    let first = seed_entry(&fixture.state, &fixture.person, "first", "A").await;
+    let second = seed_entry(&fixture.state, &fixture.person, "second", "B").await;
+    let (quiet, popular) = if first.id < second.id {
+        (first, second)
+    } else {
+        (second, first)
+    };
     let space_id = uuid::Uuid::parse_str(popular.space.as_ref().unwrap().id.as_str()).unwrap();
     let pop_id = uuid::Uuid::parse_str(&popular.id).unwrap();
     // Repeated reads by the same agent on the same day count once.
@@ -715,6 +720,8 @@ async fn assert_agent_reads_ranking(fixture: &Fixture) {
     assert_eq!(report.page.items[0].agent_reads.reads, 1);
     assert_eq!(report.page.items[0].agent_reads.tasks, 0);
     assert_eq!(report.page.items[0].agent_reads.days, 14);
+    assert_eq!(report.page.items[1].id, quiet.id);
+    assert_eq!(report.page.items[1].agent_reads.reads, 0);
     let single = read_knowledge_entry_by_id(&fixture.state, &fixture.person, &popular.id)
         .await
         .unwrap();

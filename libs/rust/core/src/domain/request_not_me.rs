@@ -64,7 +64,7 @@ pub enum DecisionTarget {
 pub enum NotMeRead {
     Hidden,
     NotFound,
-    State(NotMe),
+    State(Box<NotMe>),
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
@@ -337,7 +337,7 @@ async fn task_not_me_states(
                 .get(&decision_id)
                 .filter(|row| row.space_id == task.space_id)?;
             let state = if relay.person_id == reader.id {
-                NotMeRead::State(task_not_me_state(task, relay, reader))
+                NotMeRead::State(Box::new(task_not_me_state(task, relay, reader)))
             } else {
                 NotMeRead::Hidden
             };
@@ -630,7 +630,11 @@ impl NotMeReadContext {
         if relay.person_id != self.reader.id {
             return NotMeRead::Hidden;
         }
-        NotMeRead::State(not_me_mark_state(relay, entry, (&self.reader, settings)))
+        NotMeRead::State(Box::new(not_me_mark_state(
+            relay,
+            entry,
+            (&self.reader, settings),
+        )))
     }
 
     fn resolve_target(
@@ -644,11 +648,8 @@ impl NotMeReadContext {
             } => {
                 let request = self.requests.get(&request_id).ok_or(NotMeRead::NotFound)?;
                 let Some(relay) = self.relays.get(&(request_id, decision_id)) else {
-                    let hidden = request.decision_id == Some(decision_id)
-                        || self.decisions.contains(&(request_id, decision_id));
-                    return Err(hidden
-                        .then_some(NotMeRead::Hidden)
-                        .unwrap_or(NotMeRead::NotFound));
+                    let in_decisions = self.decisions.contains(&(request_id, decision_id));
+                    return Err(missing_relay_error(request, decision_id, in_decisions));
                 };
                 Ok((relay, request))
             }
@@ -703,7 +704,7 @@ impl NotMeReadContext {
         if let Some(pick) = self.holds.get(&relay.id) {
             self.read_hold(&mut state, pick);
         }
-        Ok(NotMeRead::State(state))
+        Ok(NotMeRead::State(Box::new(state)))
     }
 
     /// A counting hold reads `held`; one past its deadline has voided the decision.
@@ -825,7 +826,27 @@ fn unique_uuids(ids: impl IntoIterator<Item = Uuid>) -> Vec<Uuid> {
         .collect()
 }
 
-fn not_me_mark_state(
+pub(super) fn not_me_mark_entry(
+    mark_id: Uuid,
+    entry: &entry::Model,
+    settings: &LibrarySettings,
+) -> NotMe {
+    NotMe {
+        state: "available".into(),
+        operation: "not_me_knowledge".into(),
+        request: None,
+        decision: None,
+        mode: None,
+        entry: Some(Box::new(not_me_entry(entry, settings))),
+        task: None,
+        version: None,
+        mark: Some(mark_id.to_string()),
+        voided_by: None,
+        hold: None,
+    }
+}
+
+pub(super) fn not_me_mark_state(
     relay: &relay::Model,
     entry: &entry::Model,
     (reader, settings): (&space_person::Model, &LibrarySettings),
@@ -2136,6 +2157,18 @@ async fn restore_create(
     Ok(())
 }
 
+fn missing_relay_error(
+    request: &request::Model,
+    decision_id: Uuid,
+    in_decisions: bool,
+) -> NotMeRead {
+    if request.decision_id == Some(decision_id) || in_decisions {
+        NotMeRead::Hidden
+    } else {
+        NotMeRead::NotFound
+    }
+}
+
 pub(super) async fn not_me_space(
     write: &crate::Write<'_>,
     caller: &crate::Caller,
@@ -2143,6 +2176,11 @@ pub(super) async fn not_me_space(
 ) -> Result<super::space_access::AuthorizedSpace, PersonRequestError> {
     use super::space_access::{WRITE_ROLES, check_space_membership};
     let space = check_space_membership(write.access(), caller, space, WRITE_ROLES, false).await?;
+    MemberRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .share_space(&space.space.id.to_string())
+        .await?;
     crate::open_space(write, space.space.id, crate::SpaceEntry::Target(space.role)).await?;
     Ok(space)
 }

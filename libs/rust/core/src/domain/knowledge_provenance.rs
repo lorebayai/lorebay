@@ -77,7 +77,7 @@ pub struct KnowledgeMarkSummary {
     pub relayed_by: Option<KnowledgeMarkRelayAgent>,
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub not_me: Option<NotMe>,
+    pub not_me: Option<Box<NotMe>>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, ToSchema)]
