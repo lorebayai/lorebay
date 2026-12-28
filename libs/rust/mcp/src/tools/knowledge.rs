@@ -255,6 +255,7 @@ pub(super) async fn revise(
     let summary = arguments.optional_string("summary");
     let content = arguments.optional_string("content");
     let rule = arguments.optional_bool("rule")?;
+    let rationale = arguments.optional_string("rationale");
     let changes = if path.is_none()
         && name == lorebay_core::DisplayNameChange::Keep
         && summary.is_none()
@@ -278,6 +279,7 @@ pub(super) async fn revise(
             PersonRequestRevision {
                 proposal_id: proposal_id.clone(),
                 changes,
+                rationale,
             },
         )
         .await?;
@@ -290,7 +292,7 @@ pub(super) async fn revise(
             let say = rule_words(state.settings(), &request.person_request);
             request_result(with_say(value(request)?, say), Some(space))
         }
-        // No earlier revision is kept, so a repeat can't say whether the request was outdated.
+        // The write's record holds no outdated mark, so a repeat can't say whether the request was outdated.
         Written::Repeated(outcome) => {
             let id = first_id(&outcome)?;
             let (request, space) =

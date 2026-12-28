@@ -1,6 +1,6 @@
 use super::{
-    Server, assert_success, assert_usage, knowledge_json, knowledge_key, request_key,
-    request_proposal_id,
+    Server, assert_success, assert_usage, create_entry, knowledge_json, knowledge_key,
+    person_request_json, request_key, request_proposal_id,
 };
 use serde_json::{Value, from_slice};
 
@@ -134,4 +134,34 @@ pub async fn assert_revised_approval(server: &Server, space: &str, key: &str) {
             .contains("Version: 1\n")
     );
     refuse_stale_knowledge(server, space).await;
+}
+
+pub async fn prepare_outdated_proposal(server: &Server, space: &str) {
+    create_entry(server, space, "Guide", "Original", "Old").await;
+    person_request_json(
+        server,
+        &[
+            "change",
+            &knowledge_key(1),
+            "--version",
+            "1",
+            "--space",
+            space,
+            "--content",
+            "Proposal",
+        ],
+    )
+    .await;
+    knowledge_json(
+        server,
+        &[
+            "edit",
+            &knowledge_key(1),
+            "--space",
+            space,
+            "--content",
+            "Person's edit",
+        ],
+    )
+    .await;
 }

@@ -2,7 +2,8 @@ use serde_json::{Value, from_slice};
 
 use crate::helpers::{
     Server, assert_revised_approval, assert_success, body, create_person_request,
-    knowledge_context, parent_submission, request_key, require_seen_versions,
+    knowledge_context, parent_submission, person_request_json, prepare_outdated_proposal,
+    request_key, require_seen_versions, show_person_request,
 };
 
 #[tokio::test]
@@ -87,4 +88,57 @@ async fn assert_revision_blocks(server: &Server, space: &str, first: &Value) {
     }
     let hints = String::from_utf8(output.stderr).unwrap();
     assert!(!hints.contains("Next page"), "{hints}");
+}
+
+#[tokio::test]
+async fn request_list_marks_only_outdated_proposals() {
+    let (server, space) = knowledge_context().await;
+    prepare_outdated_proposal(&server, &space).await;
+    create_person_request(&server, &space, "Available", "Current", "Content").await;
+    create_person_request(&server, &space, "Decided", "Withdrawn", "Content").await;
+    person_request_json(
+        &server,
+        &[
+            "decline",
+            &request_key(3),
+            "--space",
+            &space,
+            "--reason",
+            "Withdrawn",
+        ],
+    )
+    .await;
+    let output = server.run(&["request", "list", "--space", &space]).await;
+    assert_success(&output);
+    assert!(output.stderr.is_empty());
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(
+        text,
+        format!(
+            "Key\tStatus\tWaits on\tAsk\tProposals\nR-3\tresolved\t{}\tcreate Decided\t{} K-3 Decided revision 1 rejected create Withdrawn\nR-2\tpending\t{}\tcreate Available\t{} K-2 Available revision 1 pending create Current\nR-1\tpending\t{}\tchange Guide\t{} K-1 Guide revision 1 pending change (needs redoing) \n",
+            server.username,
+            show_person_request(&server, &space, "R-3").await["proposals"][0]["id"]
+                .as_str()
+                .unwrap(),
+            server.username,
+            show_person_request(&server, &space, "R-2").await["proposals"][0]["id"]
+                .as_str()
+                .unwrap(),
+            server.username,
+            show_person_request(&server, &space, "R-1").await["proposals"][0]["id"]
+                .as_str()
+                .unwrap()
+        )
+    );
+    let listed = person_request_json(&server, &["list", "--space", &space]).await;
+    assert!(listed[0]["proposals"][0].get("outdated").is_none());
+    assert_eq!(listed[1]["proposals"][0]["outdated"], false);
+    assert_eq!(listed[2]["proposals"][0]["outdated"], true);
+    assert!(
+        listed
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|row| row.get("was_outdated").is_none())
+    );
 }

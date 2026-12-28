@@ -13,9 +13,10 @@ use crate::helpers::{
     assert_request_command_failure, assert_success, body, contributor, create,
     create_contributor_request, create_entry, create_person_request, create_task, done_body,
     knowledge_context, knowledge_json, knowledge_key, list_items, output_args, parent_submission,
-    person_request_json, propose_rollback, read_entry_version, request_key, rule_request,
-    rule_request_on, server_without_step_up, show_entry, show_person_request, space_path,
-    step_up_line, submit_agent_person_request, team, while_waiting, without_health_fields,
+    person_request_json, propose_rollback, read_entry_version, request_key, request_proposal_id,
+    rule_request, rule_request_on, server_without_step_up, show_entry, show_person_request,
+    space_path, step_up_line, submit_agent_person_request, team, while_waiting,
+    without_health_fields,
 };
 use tokio::time::timeout;
 
@@ -798,6 +799,103 @@ fn waiting_table(waiting: &Value) -> String {
         ));
     }
     table
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "The scenarios require the spawned CLI output and created record fields."
+)]
+async fn setup_rationale_agent(session: &str) -> (Server, String, String, Vec<(String, String)>) {
+    let (server, space) = knowledge_context().await;
+    let entry = create_entry(&server, &space, "guide.md", "Summary", "Initial").await;
+    let key = entry["key"].as_str().unwrap().to_owned();
+    let tokens = server.agent("Harbor").await;
+    let agent_id = find_agent_id(&server, "Harbor").await;
+    let env = agent_shell(
+        &server,
+        Some(&tokens),
+        (Some(&agent_id), Some(&space)),
+        session,
+    )
+    .await;
+    (server, space, key, env)
+}
+
+fn rationale_commands<'a>(
+    space: &'a str,
+    key: &'a str,
+    path: &'a str,
+    rationale: Option<&'a str>,
+) -> [Vec<&'a str>; 3] {
+    let mut create_cmd = vec![
+        "request",
+        "create",
+        path,
+        "--space",
+        space,
+        "--summary",
+        "S",
+        "--content",
+        "C",
+        "--json",
+    ];
+    let mut change_cmd = vec![
+        "request",
+        "change",
+        key,
+        "--space",
+        space,
+        "--version",
+        "1",
+        "--content",
+        "C2",
+        "--json",
+    ];
+    let mut delete_cmd = vec![
+        "request",
+        "delete",
+        key,
+        "--space",
+        space,
+        "--version",
+        "1",
+        "--json",
+    ];
+    if let Some(text) = rationale {
+        for cmd in [&mut create_cmd, &mut change_cmd, &mut delete_cmd] {
+            cmd.extend(["--rationale", text]);
+        }
+    }
+    [create_cmd, change_cmd, delete_cmd]
+}
+
+#[tokio::test]
+async fn request_show_names_the_agent_that_revised() {
+    let (server, space, _, env) = setup_rationale_agent("revised-by").await;
+    let [create, ..] = rationale_commands(&space, "K-1", "a.md", Some("Why"));
+    assert_success(&run_shell(&server, &env, &create).await);
+    let proposal = request_proposal_id(&server, &space, "R-1").await;
+    let revise = [
+        "request",
+        "revise",
+        "R-1",
+        "--proposal-id",
+        &proposal,
+        "--space",
+        &space,
+        "--content",
+        "C2",
+        "--json",
+    ];
+    assert_success(&run_shell(&server, &env, &revise).await);
+
+    let shown = server
+        .run(&["request", "show", "R-1", "--space", &space])
+        .await;
+
+    assert_success(&shown);
+    let text = String::from_utf8_lossy(&shown.stdout);
+    assert!(text.contains("\nRevised by: Harbor\n"), "{text}");
 }
 
 #[tokio::test]

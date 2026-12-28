@@ -7,9 +7,9 @@ use lorebay_core::{Actor, ActorChannel, ActorKind, Event, RecordRef, Refs};
 use lorebay_live::InProcessLiveBus;
 use lorebay_messages::Value as MessageValue;
 use lorebay_notifications::{
-    Action, EmailClass, InboxUpdate, NotificationConsumer, NotificationReader, RecipientDirectory,
-    RenderContext, RenderedText, TypeRegistry, core_types, list_deliveries, list_inbox,
-    with_moment_facts,
+    Action, DecisionFacts, EmailClass, Fields, InboxUpdate, NotificationConsumer,
+    NotificationReader, RecipientDirectory, RenderContext, RenderedText, TypeRegistry, core_types,
+    list_deliveries, list_inbox, with_moment_facts,
 };
 use serde_json::{Value, json};
 use url::Url;
@@ -17,7 +17,8 @@ use uuid::Uuid;
 
 use crate::delivery::email_consumer;
 use crate::helpers::{
-    AT, TestClock, TestDatabase, moment, released, render_context, seed_directory, with_database,
+    AT, TestClock, TestDatabase, moment, released, render_context, seed_directory, values,
+    with_database,
 };
 use crate::inbox::{inbox_query, only_update, project};
 use crate::pipeline::Directory;
@@ -113,6 +114,47 @@ async fn agents_new_sign_in_writes_update_and_one_intent() -> Result<()> {
         Ok(())
     })
     .await
+}
+
+#[test]
+fn relayed_update_names_an_agent_named_after_its_tool_once() -> Result<()> {
+    let registry = TypeRegistry::new(core_types())?;
+    let mut context = context(&directory_names())?;
+    context.decision = Some(Box::new(
+        DecisionFacts::builder()
+            .agent_id(Some(HARBOR))
+            .vendor_name(Some(String::from("Harbor")))
+            .decider_id(Some(SAM))
+            .decision(Some("answer_request".into()))
+            .request_kind("question")
+            .target_key(Some("T-59".into()))
+            .target_title(Some("Refunds batch 3".into()))
+            .words(Some("Refund $500".into()))
+            .space_id(Some(SPACE))
+            .decided_at(None)
+            .link(None)
+            .build(),
+    ));
+    let fields = Fields(BTreeMap::from([
+        ("tenant_id".into(), json!(TENANT)),
+        ("space_id".into(), json!(SPACE)),
+        ("agent_id".into(), json!(HARBOR)),
+    ]));
+
+    let rendered = registry
+        .render("decisions.recorded", &fields, &context)
+        .context("Relayed decision")?;
+
+    let subject = rendered.subject.english();
+    assert!(
+        subject.starts_with("Harbor recorded your answer"),
+        "{subject}"
+    );
+    Ok(())
+}
+
+fn directory_names() -> BTreeMap<Uuid, MessageValue> {
+    values(stored_directory_names())
 }
 
 fn stored_directory_names() -> BTreeMap<Uuid, String> {

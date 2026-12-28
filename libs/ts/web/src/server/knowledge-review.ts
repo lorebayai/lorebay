@@ -877,6 +877,7 @@ export async function readKnowledgeReviewData({
             }
           : {}),
         ...(item.revised_at ? { revisedAt: item.revised_at } : {}),
+        ...(item.rationale ? { rationale: item.rationale } : {}),
         ...(rights(item).mayTakeBack ? { mayTakeBack: true } : {}),
         ...(item.rule_change
           ? stepUpReleased && req.short_link
@@ -911,7 +912,11 @@ export async function readKnowledgeReviewData({
       harness: harnessOf(req),
       sponsor: req.requested_by,
       ...(person ? { person } : {}),
-      rationale: first?.rationale ?? "",
+      rationale: req.proposals.every(
+        (item) => item.rationale === first?.rationale,
+      )
+        ? (first?.rationale ?? "")
+        : "",
       group: readerGroup(req, viewerPersonId),
       ...(mine ? { mine } : {}),
       ...(req.proposals.some((item) => rights(item).leftToAdmin)

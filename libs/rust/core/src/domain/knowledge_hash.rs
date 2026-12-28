@@ -50,7 +50,7 @@ pub(super) fn proposal_hash(
     let title = resolved_proposal_title(proposal, entry, base);
     let name_explicit = proposal_author_name(proposal).is_some();
     let path = proposal.base_path.as_deref().unwrap_or(&entry.path);
-    let value = if proposal.action == "delete" {
+    let mut value = if proposal.action == "delete" {
         json!({"action":"delete", "base_version":proposal.base_version,
             "name":title, "path":path, "rule":entry.rule})
     } else {
@@ -65,12 +65,7 @@ pub(super) fn proposal_hash(
             .as_deref()
             .or_else(|| base.and_then(|v| v.content.as_deref()))
             .ok_or_else(|| anyhow::anyhow!("Proposal has no content"))?;
-        let mut value = if proposal.action == "change" {
-            // Revising a change must change its approval hash even when the text repeats.
-            json!({"body":body,"name":title,"name_explicit":name_explicit,"path":path,"revision":proposal.revision,"rule":proposal.new_rule.unwrap_or(entry.rule),"summary":summary})
-        } else {
-            json!({"body":body,"name":title,"name_explicit":name_explicit,"path":path,"rule":proposal.new_rule.unwrap_or(entry.rule),"summary":summary})
-        };
+        let mut value = json!({"body":body,"name":title,"name_explicit":name_explicit,"path":path,"rule":proposal.new_rule.unwrap_or(entry.rule),"summary":summary});
         if proposal.edited
             && let Some(object) = value.as_object_mut()
         {
@@ -81,6 +76,13 @@ pub(super) fn proposal_hash(
         }
         value
     };
+    // A revision must change the approval hash even when the text repeats; an unrevised create or
+    // delete keeps the hash an earlier release gave it.
+    if (proposal.action == "change" || proposal.revision > 1)
+        && let Some(object) = value.as_object_mut()
+    {
+        object.insert("revision".to_owned(), json!(proposal.revision));
+    }
     Ok(sha256_hex(
         &canonical_json(&value).map_err(anyhow::Error::from)?,
     ))
