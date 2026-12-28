@@ -316,6 +316,7 @@ export function SpaceMembersClient({
         space: space.id,
         ...member,
         role: "viewer",
+        confirm: false,
         idempotencyKey: newIdempotencyKey(),
       });
       if (!answer.ok) {
@@ -476,22 +477,6 @@ export function SpaceMembersClient({
     const subject = roleSubject(target.id);
     if (!subject || target.role === role || inFlightRef.current) return;
     if (role === "Viewer") {
-      if (subject.member.sponsor !== undefined) {
-        confirmKeyRef.current = undefined;
-        setConfirmPending(false);
-        setConfirmError(undefined);
-        setReceipt(undefined);
-        setRefusal(undefined);
-        setRemoval({
-          agents: subject.person.agents.map((agent) => ({
-            agent,
-            effects: [],
-          })),
-          goals: [],
-        });
-        setDialog({ kind: "viewer", id: subject.person.id });
-        return;
-      }
       void openViewerDialog(subject.person, subject.member);
       return;
     }

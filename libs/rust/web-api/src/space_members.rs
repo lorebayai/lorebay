@@ -10,10 +10,10 @@ use lorebay_core::{
     LibraryState, RemovalConfirmation, SpaceMember, SpaceMemberAgent, SpaceMemberAgentState,
     SpaceMemberCounts, SpaceMemberFilters, SpaceMemberFormer, SpaceMemberGroup, SpaceMemberKind,
     SpaceRole, SpaceVisibility, TaskKeyword, add_space_member_at_in, add_space_member_in,
-    change_agent_member_role_in, change_space_member_role_in, leave_space_in, list_space_members,
-    read_space_agent_member, read_space_member, remove_space_member_in, resolve_add_member_space,
-    resolve_control_member_ask, resolve_leave_space, resolve_space_agent_member,
-    resolve_tenant_person_id, retry_stale_plan, write_add_member_once,
+    change_agent_member_role_confirmed_in, change_space_member_role_in, leave_space_in,
+    list_space_members, read_space_agent_member, read_space_member, remove_space_member_in,
+    resolve_add_member_space, resolve_control_member_ask, resolve_leave_space,
+    resolve_space_agent_member, resolve_tenant_person_id, retry_stale_plan, write_add_member_once,
 };
 use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, write_once};
 use lorebay_http::OutcomeResponse;
@@ -60,7 +60,7 @@ pub(crate) struct AddMemberRequest {
 #[serde(deny_unknown_fields)]
 pub(crate) struct RoleRequest {
     role: String,
-    /// True confirms making a person a Viewer; other role changes ignore it. An agent leaves it out.
+    /// False previews making a member a Viewer. True confirms it. An agent leaves it out.
     #[builder(default = None)]
     #[serde(
         default,
@@ -664,7 +664,10 @@ async fn change_agent(
         target: CallTarget::Space(&space),
     };
     let written = write_once(library, call, async |write| {
-        let member = change_agent_member_role_in(write, caller, &space, target, role).await?;
+        let confirm = request.confirm.unwrap_or(true);
+        let member =
+            change_agent_member_role_confirmed_in(write, caller, &space, target, (role, confirm))
+                .await?;
         Ok::<_, ApiProblem>((
             member,
             RecordedOutcome {

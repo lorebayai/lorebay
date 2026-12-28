@@ -993,7 +993,7 @@ async fn approve_role_change(
             .sponsor(person.as_str())
             .resolved(Some((stored.person, agent)))
             .build();
-        change_agent_role(write, approver, &space, target, role).await?;
+        change_agent_role(write, approver, &space, target, (role, true)).await?;
     } else {
         let target = (person.as_str(), Some(stored.person));
         change_member_role(write, approver, &space, target, (role, true)).await?;

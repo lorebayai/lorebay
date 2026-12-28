@@ -44,7 +44,8 @@ use crate::{
     SpaceVisibility, TargetSpace, TaskKeyword, TenantError, TenantKind, Write, WriteAsk,
     WriteOperation, WriteSubject, agent_work_reason, end_agent_work,
     end_locked_space_sponsored_agent_work, folded_words, lock_tenant_for_person_change,
-    lock_tenant_for_write, open_space, require_live_tenant, resolve_space, retry_stale_plan,
+    lock_tenant_for_write, open_space, preview_agent_departure, require_live_tenant, resolve_space,
+    retry_stale_plan,
 };
 
 /// Names a sponsored agent, optionally bound to sponsor and agent IDs for a keyed write.
@@ -1166,6 +1167,17 @@ pub async fn change_agent_member_role_in(
     target: AgentMemberTarget<'_>,
     role: SpaceRole,
 ) -> Result<SpaceMember, SpaceMemberError> {
+    change_agent_member_role_confirmed_in(write, caller, slug, target, (role, true)).await
+}
+
+/// A Viewer change with `confirm: false` returns its effects without changing the agent.
+pub async fn change_agent_member_role_confirmed_in(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    slug: &str,
+    target: AgentMemberTarget<'_>,
+    change: (SpaceRole, bool),
+) -> Result<SpaceMember, SpaceMemberError> {
     caller.person()?;
     write
         .begin_operation(
@@ -1174,7 +1186,7 @@ pub async fn change_agent_member_role_in(
             CallTarget::Space(slug),
         )
         .await??;
-    change_agent_role(write, caller, slug, target, role).await
+    change_agent_role(write, caller, slug, target, change).await
 }
 
 /// The agent's role change in the current write, shared as `change_member_role` is.
@@ -1183,7 +1195,7 @@ pub(crate) async fn change_agent_role(
     caller: &Caller,
     slug: &str,
     target: AgentMemberTarget<'_>,
-    role: SpaceRole,
+    (role, confirm): (SpaceRole, bool),
 ) -> Result<SpaceMember, SpaceMemberError> {
     let operation = WriteOperation::ChangeMember;
     validate_agent_member_target(target)?;
@@ -1200,30 +1212,34 @@ pub(crate) async fn change_agent_role(
     let member = find_agent_member(tx, space_id, sponsor.id, target).await?;
     check_agent_role_cap(role, sponsor_role)?;
     let now = now_millis().map_err(anyhow::Error::from)?;
+    let (agent_id, agent_name) = agent_member_identity(&member)?;
+    let agent_name = agent_name.to_owned();
+    let departure = (role == SpaceRole::Viewer).then(|| AgentDepartureInput {
+        agent_id: agent_id.to_string(),
+        space_id: Some(space_id.to_string()),
+        cause: "agent_role_changed".into(),
+        reason: agent_work_reason(
+            &agent_name,
+            Some(&space.name),
+            write.state().settings().core.texts.reason,
+        ),
+        actor_id: Some(caller.person_id.clone()),
+        now,
+        membership: AgentMembershipEffect::Keep,
+    });
+    if let Some(input) = departure.as_ref().filter(|_| !confirm) {
+        return preview_agent_viewer(tx, caller, input, (agent_name, space.name)).await;
+    }
     let mut model = member.into_active_model();
     model.role = Set(role.as_str().to_owned());
     model.own_role = model.role.clone();
     model.updated_at = Set(stored_time(now)?);
-    let member = MemberRepository::builder()
+    MemberRepository::builder()
         .connection(tx)
         .build()
         .update(model)
         .await?;
-    let (agent_id, agent_name) = agent_member_identity(&member)?;
-    let effects = if role == SpaceRole::Viewer {
-        let input = AgentDepartureInput {
-            agent_id: agent_id.to_string(),
-            space_id: Some(space_id.to_string()),
-            cause: "agent_role_changed".into(),
-            reason: agent_work_reason(
-                agent_name,
-                Some(&space.name),
-                write.state().settings().core.texts.reason,
-            ),
-            actor_id: Some(caller.person_id.clone()),
-            now,
-            membership: AgentMembershipEffect::Keep,
-        };
+    let effects = if let Some(input) = departure {
         end_agent_work(write, &caller.tenant_id, &input)
             .await
             .map_err(agent_member_error)?
@@ -1236,7 +1252,34 @@ pub(crate) async fn change_agent_role(
         vec![object_refs("agent", agent_id, Some(space_id))],
     );
     write.record_departure(&effects)?;
-    Ok(agent_member(sponsor, agent_id, agent_name, role))
+    Ok(agent_member(sponsor, agent_id, &agent_name, role))
+}
+
+async fn preview_agent_viewer(
+    tx: &DatabaseTransaction,
+    caller: &Caller,
+    input: &AgentDepartureInput,
+    (agent_name, space_name): (String, String),
+) -> Result<SpaceMember, SpaceMemberError> {
+    let effects = preview_agent_departure(tx, &caller.tenant_id, input)
+        .await
+        .map_err(agent_member_error)?;
+    Err(SpaceMemberError::ConfirmViewerPreview(Box::new(
+        MemberRemovalPreview {
+            person_name: agent_name.clone(),
+            space_name,
+            goals: Vec::new(),
+            agents: vec![AgentRemovalPreview {
+                agent_id: input.agent_id.clone(),
+                agent_name,
+                tasks_canceled: effects.working_tasks,
+                planned_tasks_returned: effects.planned_assignments,
+                requests_withdrawn: effects.requests,
+                goals_released: effects.released_goals,
+            }],
+            requests: Vec::new(),
+        },
+    )))
 }
 
 pub(crate) fn check_agent_role_cap(
