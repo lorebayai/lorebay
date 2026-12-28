@@ -13,7 +13,7 @@ import { WebApiError } from "../../server/caller";
 import { startDevice } from "../../server/device";
 import { readAccountDiscovery, readDiscovery } from "../../server/discovery";
 import { clearFreshChallenge } from "../../server/fresh-challenge";
-import { gateConfirmation } from "../../server/gate";
+import { gateConfirmation, getAcceptedViewer } from "../../server/gate";
 import { heldRecovery, holdRecovery } from "../../server/held-recovery";
 import { sessionRefusalAddress } from "../../server/session";
 import {
@@ -56,9 +56,11 @@ export async function newPasswordAction(
   form: FormData,
 ): Promise<NewPasswordResult> {
   const mode = await readAuthPreamble(async () => {
+    if (!(await getAcceptedViewer())) return "ended" as const;
     if (await authAccess("new_password", true))
       return (await readDiscovery()).capabilities.flow_modes.recovery;
   });
+  if (mode === "ended") return { ok: false, code: "session.ended" };
   if (!mode) return { ok: false, code: "unavailable", key: previous?.key };
   const input = await passwordPair(form, mode);
   if (!input.success)

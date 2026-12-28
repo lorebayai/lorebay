@@ -35,7 +35,7 @@ import {
   passwordResumeCookie,
 } from "../../server/fresh-challenge";
 import { signOutChanges } from "../../server/sign-out";
-import { gate } from "../../server/gate";
+import { gate, getAcceptedViewer } from "../../server/gate";
 import { requireViewer } from "../../server/session";
 import {
   newIdempotencyKey,
@@ -391,7 +391,10 @@ export async function changePasswordAction(raw: {
       | { done: z.output<typeof changePassword.answer> }
       | { refused: WebApiError }
     > => {
-      const viewer = await requireViewer(await inPageNamespace(returnPath));
+      const viewer = await getAcceptedViewer();
+      if (!viewer) {
+        return { refused: new WebApiError(401, "session.ended", "problem") };
+      }
       if (viewer.userId !== viewerId) {
         refusalKey = "web.account.profile.saved.viewerChanged";
         throw new WebApiError(409, "viewer.changed", "problem");
@@ -424,7 +427,9 @@ export async function changePasswordAction(raw: {
       } catch (error) {
         if (
           error instanceof WebApiError &&
-          error.code === "session.fresh_sign_in_required"
+          (error.code === "session.fresh_sign_in_required" ||
+            error.code === "session.ended" ||
+            error.code === "auth.unauthorized")
         ) {
           return { refused: error };
         }
@@ -462,6 +467,14 @@ export async function changePasswordAction(raw: {
   if ("done" in result.value) {
     clearResume();
     return { ok: true, value: result.value.done };
+  }
+  if (result.value.refused.code !== "session.fresh_sign_in_required") {
+    clearResume();
+    return {
+      ok: false,
+      code: result.value.refused.code,
+      messageKey: "web.account.security.password.sessionEnded",
+    };
   }
   const challenge = freshChallengeCookie(result.value.refused);
   if (challenge) store.set(challenge);
