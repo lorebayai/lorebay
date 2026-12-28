@@ -1,5 +1,6 @@
 {
   "event": {
+    "agentJoined": "[qaa] Joined the organization",
     "personSetupLinkGiven": "[qaa] Gave a setup link"
   }
 }

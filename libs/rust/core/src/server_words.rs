@@ -2,16 +2,18 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
 
+use lorebay_types::{Released, Surface};
 use typed_builder::TypedBuilder;
 
 type Renderer = Arc<dyn Fn(&ServerWordsInput) -> Option<String> + Send + Sync>;
 
 /// A host's replacements for Core's agent instructions; an empty entry suppresses the words.
 #[derive(Clone, Default)]
-pub struct ServerWords(BTreeMap<ServerWordPlace, Renderer>);
+pub struct ServerWords(BTreeMap<ServerWordPlace, (Option<Surface>, Renderer)>);
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum ServerWordPlace {
+    AccountJoinPrompt,
     AgentNoSpace,
     DepartedSponsorBringBack,
     FirstSpaceNextStep,
@@ -75,6 +77,10 @@ pub struct ServerWordsInput {
     pub awaiting_first_space: bool,
     #[builder(default = false)]
     pub sponsor_can_create_spaces: bool,
+    #[builder(default = String::new())]
+    pub mcp_address: String,
+    #[builder(default = false)]
+    pub in_space: bool,
 }
 
 impl ServerWords {
@@ -83,15 +89,46 @@ impl ServerWords {
         place: ServerWordPlace,
         words: impl Fn(&ServerWordsInput) -> Option<String> + Send + Sync + 'static,
     ) -> Self {
-        self.0.insert(place, Arc::new(words));
+        self.0.insert(place, (None, Arc::new(words)));
         self
     }
 
+    /// The surface gates account join prompts; other places render regardless of release.
+    pub fn entry_with_surface(
+        mut self,
+        place: ServerWordPlace,
+        surface: Surface,
+        words: impl Fn(&ServerWordsInput) -> Option<String> + Send + Sync + 'static,
+    ) -> Self {
+        self.0.insert(place, (Some(surface), Arc::new(words)));
+        self
+    }
+
+    pub fn offers(&self, place: ServerWordPlace, released: &Released) -> bool {
+        self.0
+            .get(&place)
+            .is_some_and(|(surface, _)| surface.is_none_or(|surface| released.contains(surface)))
+    }
+
+    /// Outer none uses Core's words; inner none leaves the place empty.
+    pub fn entry_words(
+        &self,
+        place: ServerWordPlace,
+        input: &ServerWordsInput,
+        released: &Released,
+    ) -> Option<Option<String>> {
+        self.0
+            .get(&place)
+            .filter(|(surface, _)| surface.is_none_or(|surface| released.contains(surface)))
+            .map(|(_, words)| words(input))
+    }
+
     pub fn render(&self, place: ServerWordPlace, input: &ServerWordsInput) -> String {
-        if let Some(renderer) = self.0.get(&place) {
+        if let Some((_, renderer)) = self.0.get(&place) {
             return renderer(input).unwrap_or_default();
         }
         match place {
+            ServerWordPlace::AccountJoinPrompt => String::new(),
             ServerWordPlace::AgentNoSpace => format!(
                 "{} isn't in a space yet. {} can bring it into one with that space's join prompt.",
                 input.agent, input.sponsor
