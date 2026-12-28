@@ -661,6 +661,11 @@ export function ReviewSheet({ view }: { view: TaskView }) {
     "result-decline",
     blankReason,
   );
+  const [duplicateKey, setDuplicateKey] = useKeptDraft(
+    keptAs,
+    "result-duplicate",
+    "",
+  );
   if (!open) return null;
   // The phone sheet covers the result, so its failed checks lead.
   const covering = view.phone
@@ -722,6 +727,7 @@ export function ReviewSheet({ view }: { view: TaskView }) {
           ),
           changes,
           decline,
+          duplicateKey,
         };
   const partIds = resultReadPartIds(view);
   const unreadPart = partIds
@@ -752,6 +758,7 @@ export function ReviewSheet({ view }: { view: TaskView }) {
       onDraftChange={(next) => {
         setChanges(next.changes);
         setDecline(next.decline);
+        setDuplicateKey(next.duplicateKey);
         view.setReviewDraft(next);
       }}
       mayAccept={view.canAccept}
@@ -788,6 +795,7 @@ export function ReviewSheet({ view }: { view: TaskView }) {
       onCancel={() => {
         setChanges(blankReason);
         setDecline(blankReason);
+        setDuplicateKey("");
         view.closeVerdictDialog();
       }}
     />
