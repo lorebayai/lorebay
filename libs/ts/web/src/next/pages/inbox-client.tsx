@@ -523,6 +523,7 @@ function sameSubmission(left: InboxIntent, right: InboxIntent) {
         left.operation === right.operation &&
         left.targetId === right.targetId &&
         Boolean(left.undo) === Boolean(right.undo) &&
+        left.deadline === right.deadline &&
         samePayload(left.bound, right.bound) &&
         samePayload(left.fields, right.fields)
       );
@@ -736,12 +737,22 @@ export function InboxClient({
     samePayload(decidedOn(focus.source), decidedOn(selected))
       ? focus.detail
       : undefined;
+  const listHeld = heldNotMe(
+    selected &&
+      ("row" in selected
+        ? selected.row.resolution?.not_me
+        : selected.update.not_me),
+  );
   const cachedHold = detailHold(cachedDetail, undefined, 0);
   const stale =
-    cachedHold &&
+    cachedDetail &&
     focus &&
     focus.receivedAt <= listReadAt &&
-    !holdOf(holds, cachedHold.requestId, cachedHold.deadline);
+    ((cachedHold &&
+      !holdOf(holds, cachedHold.requestId, cachedHold.deadline)) ||
+      (listHeld &&
+        (!cachedHold?.target ||
+          cachedHold.deadline !== listHeld.hold.deadline)));
   if (stale) {
     setFocus(undefined);
     setFocusAttempt((before) => before + 1);
@@ -820,7 +831,15 @@ export function InboxClient({
                 ? b
                 : { ...b, [holdKey(rec.requestId, rec.deadline)]: rec },
             );
-          if (result.value.kind === "request") settleFocused(result.value.row);
+          if (result.value.kind === "request") {
+            const { id, hold } = result.value.row;
+            if (hold?.kind === "pick" && hold.state === "taken_back")
+              setHolds((b) => ({
+                ...b,
+                [holdKey(id, hold.deadline)]: { state: "undone" },
+              }));
+            settleFocused(result.value.row);
+          }
         } else {
           setFocus(undefined);
           const missing =
@@ -1009,11 +1028,11 @@ export function InboxClient({
     space === null ||
     (permissions.has("read_content") &&
       (!spacesComplete || frame.spaces.some(({ id }) => id === space.id)));
-  const latestHold = (requestId: string, notMe: boolean) =>
+  const latestHold = (requestId: string) =>
     Object.values(holds).reduce<HoldRecord | undefined>(
       (best, e) =>
         e.state !== "undone" &&
-        Boolean(e.target) === notMe &&
+        !e.target &&
         e.requestId === requestId &&
         canReadSpace(e.space) &&
         (!best || Date.parse(e.deadline) > Date.parse(best.deadline))
@@ -1051,7 +1070,7 @@ export function InboxClient({
         : undefined;
     const record = serverHold
       ? holdOf(holds, row.id, serverHold.deadline)
-      : latestHold(row.id, false);
+      : latestHold(row.id);
     if (!record || record.state === "undone") continue;
     if (!serverHold && isPickEnded(row, record.deadline)) continue;
     const outcome: Outcome | undefined = serverHold
@@ -1132,17 +1151,19 @@ export function InboxClient({
   });
 
   const focusedUpdate = detail?.kind === "update" ? detail : undefined;
-  const notMeHoldFor = (
-    shown: NotMe | null | undefined,
-    reqId: string | undefined,
-    isFocused: boolean,
-  ) => {
-    const held = heldNotMe(shown);
+  const notMeHoldFor = (list?: NotMe | null, open?: NotMe | null) => {
+    const held = heldNotMe(list) ?? heldNotMe(open);
     if (held) return holdOf(holds, held.request.id, held.hold.deadline);
-    const candidate = reqId ? latestHold(reqId, true) : undefined;
-    return isFocused && candidate?.acceptedAt === undefined
-      ? undefined
-      : candidate;
+    const shown = open ?? list;
+    return shown
+      ? Object.values(holds).find(
+          (e) =>
+            e.state !== "undone" &&
+            e.acceptedAt !== undefined &&
+            e.target &&
+            sameReversal(e.target, shown),
+        )
+      : undefined;
   };
   const nextHoldUntil = Object.values(holds).reduce<number | undefined>(
     (soonest, entry) =>
@@ -1437,6 +1458,7 @@ export function InboxClient({
     binding: InboxDecisionBinding,
     fields: Extract<InboxIntent, { kind: "decision" }>["fields"],
     undo?: boolean,
+    deadline?: string,
   ) {
     const focusedMatches = focusedRequest?.row.id === subject.id;
     const row = focusedMatches
@@ -1461,6 +1483,7 @@ export function InboxClient({
       bound: decision.bound,
       fields,
       undo,
+      deadline,
     };
   }
 
@@ -1952,9 +1975,9 @@ export function InboxClient({
   }
 
   async function undo(subject: InboxSubject, binding: InboxDecisionBinding) {
-    const intent = decisionIntent(subject, binding, {}, true);
-    if (!intent) throw new Error("The held choice is unavailable");
     const deadline = heldEntries.get(subject.id)?.deadline;
+    const intent = decisionIntent(subject, binding, {}, true, deadline);
+    if (!intent) throw new Error("The held choice is unavailable");
     const ok = await accept(intent, subject.id, () => {
       if (deadline) setHold(subject.id, deadline, { state: "undone" });
       void refresh(latest.current.filters);
@@ -2051,15 +2074,7 @@ export function InboxClient({
   ) {
     const show =
       focusedUpdate?.update.id === update.id ? focusedUpdate : undefined;
-    const shown = show?.update.not_me ?? update.not_me;
-    const hold = notMeHoldFor(
-      shown,
-      heldNotMe(shown)?.request.id ??
-        show?.update.record_id ??
-        update.record_id ??
-        undefined,
-      Boolean(show),
-    );
+    const hold = notMeHoldFor(update.not_me, show?.update.not_me);
     return applyHold(
       updateActivity(
         update,
@@ -2081,7 +2096,10 @@ export function InboxClient({
   function showRequest(row: InboxRequest) {
     const actual = actualRow(row);
     const isFocused = focusedRequest?.row.id === row.id;
-    const hold = notMeHoldFor(actual.resolution?.not_me, row.id, isFocused);
+    const hold = notMeHoldFor(
+      row.resolution?.not_me,
+      isFocused ? focusedRequest.row.resolution?.not_me : undefined,
+    );
     const canReverse = isFocused
       ? focusedRequest.canDecide
       : hold?.state === "held";
