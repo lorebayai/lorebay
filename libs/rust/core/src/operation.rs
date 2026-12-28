@@ -1645,6 +1645,7 @@ pub struct MembershipPage<'a> {
 }
 
 pub struct Write<'a> {
+    pub(crate) keyed_write: Option<KeyedWrite>,
     rate_limit_reservation: Option<AgentWriteReservation>,
     rate_limit_savepoint: Option<DatabaseTransaction>,
     deferred_agent_write_limit: Option<CallerError>,
@@ -1830,6 +1831,7 @@ impl<'a> Write<'a> {
         Self {
             state,
             transaction,
+            keyed_write: None,
             operations: 0,
             created_spaces: HashSet::new(),
             opened_spaces: Mutex::new(BTreeSet::new()),
@@ -2349,6 +2351,11 @@ impl<'a> Write<'a> {
             self.person_removal_allowed = Some((caller.clone(), id.to_owned()));
         }
         Ok(allowed)
+    }
+
+    /// The key claimed for this write, if its caller supplied one.
+    pub fn keyed_write(&self) -> Option<&KeyedWrite> {
+        self.keyed_write.as_ref()
     }
 
     /// Asks the policy whether this removal needs a fresh sign-in, on this write's transaction.

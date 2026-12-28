@@ -57,6 +57,7 @@ use crate::listeners::{configure, serve};
 
 mod approval_erasure;
 mod person_requests;
+mod removal_freshness;
 mod request_departure;
 
 const POLICY_REFUSED_DETAIL: &str = "Policy refused this write.";

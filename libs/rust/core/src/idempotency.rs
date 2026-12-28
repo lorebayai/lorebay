@@ -145,7 +145,10 @@ where
             .map_err(E::from)
             .map_err(Exit::Failed)?
         {
-            Claim::Fresh(run) => Some(run),
+            Claim::Fresh(run) => {
+                context.keyed_write = Some(keyed.clone());
+                Some(run)
+            }
             Claim::Recorded(outcome) => return Err(Exit::Repeated(outcome)),
         },
         None => None,

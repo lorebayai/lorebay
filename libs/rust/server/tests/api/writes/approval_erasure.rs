@@ -197,7 +197,11 @@ async fn journal_library(
     (library, database, alice, bob, streams, journal)
 }
 
-async fn admit_asking_agent(library: &LibraryState, alice: &Caller, space: &str) -> Caller {
+pub(super) async fn admit_asking_agent(
+    library: &LibraryState,
+    alice: &Caller,
+    space: &str,
+) -> Caller {
     let agent = Caller {
         agent: Some(AgentIdentity {
             id: Uuid::now_v7().to_string(),

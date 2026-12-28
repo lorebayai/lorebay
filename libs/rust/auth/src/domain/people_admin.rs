@@ -586,14 +586,6 @@ struct AuthorizedTarget {
     target_person: Person,
 }
 
-#[derive(Clone, Copy, Debug, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
-struct RemovalAsk<'a> {
-    caller: &'a Caller,
-    target: &'a AuthorizedTarget,
-    keyed: Option<&'a KeyedWrite>,
-}
-
 fn build_keyed_write(
     state: &AuthState,
     context: &WriteContext,
@@ -857,12 +849,14 @@ async fn end_removal_credentials(
         None
     };
     let held_refusal = if needs_fresh {
-        let ask = RemovalAsk::builder()
-            .caller(&locked_caller)
-            .target(locked)
-            .keyed(keyed)
-            .build();
-        removal_fresh_ask(write.transaction(), state, context, ask).await?
+        removal_fresh_ask(
+            write,
+            &locked_caller,
+            &locked.target_person,
+            &locked.tenant.name,
+            keyed,
+        )
+        .await?
     } else {
         None
     };
@@ -908,14 +902,14 @@ fn removal_agent_ending(context: &WriteContext, caller: &Caller, now: i64) -> Ag
 }
 
 fn removal_fresh_action<'a>(
-    context: &WriteContext,
+    caller: &Caller,
+    person: &'a Person,
     tenant_name: &'a str,
-    person_name: &'a str,
 ) -> FreshAction<'a> {
-    let (step, target) = if context.target_id == context.actor_person_id {
+    let (step, target) = if person.id == caller.person_id {
         ("step.leave_org", tenant_name)
     } else {
-        ("step.remove_person", person_name)
+        ("step.remove_person", person.name.as_str())
     };
     FreshAction {
         operation: "remove_person",
@@ -924,26 +918,23 @@ fn removal_fresh_action<'a>(
     }
 }
 
-async fn removal_fresh_ask(
-    transaction: &DatabaseTransaction,
-    state: &AuthState,
-    context: &WriteContext,
-    ask: RemovalAsk<'_>,
+pub(super) async fn removal_fresh_ask(
+    write: &Write<'_>,
+    caller: &Caller,
+    person: &Person,
+    tenant_name: &str,
+    keyed: Option<&KeyedWrite>,
 ) -> Result<Option<PeopleError>, PeopleError> {
-    let Some(keyed) = ask.keyed else {
+    let Some(keyed) = keyed else {
         return Ok(Some(PeopleError::MissingKey));
     };
-    let action = removal_fresh_action(
-        context,
-        &ask.target.tenant.name,
-        &ask.target.target_person.name,
-    );
+    let action = removal_fresh_action(caller, person, tenant_name);
     // Bind both the caller's request digest and this membership's start time without changing the receipt digest.
     let challenge_digest = RequestDigest::of(
         &keyed.call,
         &RemovalChallengeBinding {
             request_digest: keyed.digest.as_bytes(),
-            member_added_at: ask.target.target_person.created_at,
+            member_added_at: person.created_at,
         },
     )
     .map_err(|error| PeopleError::Internal(error.into()))?;
@@ -955,9 +946,9 @@ async fn removal_fresh_ask(
         need: FreshNeed::Write(&challenge_keyed),
         action,
     };
-    match state
-        .library
-        .require_fresh_sign_in(transaction, ask.caller, fresh_ask)
+    match write
+        .state()
+        .require_fresh_sign_in(write.transaction(), caller, fresh_ask)
         .await
     {
         Ok(()) => Ok(None),

@@ -132,6 +132,16 @@ pub trait ControlOperation: Send + Sync {
         row: &'a ControlRequest,
     ) -> BoxFuture<'a, Result<Verdict, PersonRequestError>>;
 
+    /// Checks freshness after rights, a ready verdict and write allowance, before resolution.
+    fn require_fresh_sign_in<'a>(
+        &'a self,
+        _write: &'a Write<'_>,
+        _approver: &'a Caller,
+        _request: &'a ControlRequest,
+    ) -> BoxFuture<'a, Result<(), PersonRequestError>> {
+        ready(Ok(())).boxed()
+    }
+
     /// Makes the change in the current write.
     fn change<'a>(
         &'a self,
@@ -587,6 +597,9 @@ pub(super) fn prepare_change<'a>(
                 subject.as_ref().map(OwnSubject::subject),
             )
             .await??;
+        control
+            .require_fresh_sign_in(write, &approver, &ControlRequest::from(row))
+            .await?;
         Ok(Prepared::Change(control, approver))
     }
     .boxed()

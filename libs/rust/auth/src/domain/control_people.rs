@@ -23,7 +23,7 @@ use super::control_operations::{gone, invalid_arguments, stored};
 use super::people_admin::{
     OrgPersonChange, PeopleError, PersonRemovalPreview, WriteMode, approved_person_change,
     approved_person_removal, check_removal_source, lock_person_control, person_control_preview,
-    refuse_deleting_role_target, validate_person_name,
+    refuse_deleting_role_target, removal_fresh_ask, validate_person_name,
 };
 use super::stored::require_stored_id;
 use crate::problem::{name_or_role_message, org_role_field_message};
@@ -301,6 +301,39 @@ impl ControlOperation for PersonOperation {
         }
         .boxed()
     }
+    fn require_fresh_sign_in<'a>(
+        &'a self,
+        write: &'a Write<'_>,
+        approver: &'a Caller,
+        request: &'a ControlRequest,
+    ) -> BoxFuture<'a, Result<(), PersonRequestError>> {
+        async move {
+            if self.mode != WriteMode::Remove {
+                return Ok(());
+            }
+            let person = read_person(write.transaction(), request)
+                .await?
+                .ok_or(PersonRequestError::NotFound)?;
+            if !write
+                .removal_needs_fresh_sign_in(approver, &person.id)
+                .await?
+            {
+                return Ok(());
+            }
+            let tenant = resolve_tenant(write.transaction(), &approver.tenant_id)
+                .await
+                .map_err(tenant_error)?;
+            if let Some(error) =
+                removal_fresh_ask(write, approver, &person, &tenant.name, write.keyed_write())
+                    .await
+                    .map_err(people_error)?
+            {
+                return Err(people_error(error));
+            }
+            Ok(())
+        }
+        .boxed()
+    }
     fn change<'a>(
         &'a self,
         write: &'a mut Write<'_>,
@@ -383,6 +416,7 @@ fn people_error(error: PeopleError) -> PersonRequestError {
         PeopleError::Database(error) => error.into(),
         PeopleError::Internal(error) => error.into(),
         PeopleError::NotFound => PersonRequestError::NotFound,
+        PeopleError::MissingKey => invalid("Idempotency-Key", error.message()),
         PeopleError::PersonalNamespace { .. } | PeopleError::UsersFile { .. } => {
             let code = if matches!(error, PeopleError::UsersFile { .. }) {
                 "person.users_file"
