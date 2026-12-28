@@ -32,6 +32,7 @@ import {
   type NotMe,
 } from "../../api/requests";
 import { routePath } from "../../routes";
+import { isAgentJoinRequest } from "../../tables/request-name";
 import type { FrameData } from "../../server/frame";
 import {
   connectionMissingKey,
@@ -1044,6 +1045,12 @@ export function InboxClient({
     [detail, settledProposals],
   );
   const canDecide = focusedRequest?.canDecide;
+  const joinWaitsOn =
+    focusedRequest?.row.state === "open" &&
+    !focusedRequest.row.decisions.length &&
+    isAgentJoinRequest(focusedRequest.row)
+      ? focusedRequest.row.waits_on?.name
+      : undefined;
   const decisionPolicy =
     canDecide && focusedRequest.row.state === "open"
       ? decisionActions(
@@ -2630,6 +2637,7 @@ export function InboxClient({
       )}
       inboxBanner={combinedBanner}
       hasBanner={hasOpenBanner}
+      joinWaitsOn={joinWaitsOn}
       emptyCardIsOffer={offer}
       emptyCardSaysNothingWaiting={
         connect !== undefined &&
@@ -2646,7 +2654,7 @@ export function InboxClient({
             restrictedTo={frame.restrictedTo}
             phone={phone}
             route="inbox"
-            emptyTitle={inboxEmptyTitle(t, frame.namespace.name)}
+            emptyTitle={inboxEmptyTitle(t, frame.namespace.name, joinWaitsOn)}
             line={inboxEmpty}
             secondary={hasOpenBanner}
           />

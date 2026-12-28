@@ -61,9 +61,10 @@ use crate::operation::OperationAccess;
 use crate::repository::pending_attachments;
 use crate::repository::{
     AgentApprovalRepository, GoalPursuitRepository, GoalRepository, KnowledgeProposalRepository,
-    KnowledgeRepository, KnowledgeVersionRepository, PersonRequestAfter, PersonRequestListRequest,
-    PersonRequestRepository, RequestAssignmentRepository, RequestHoldRepository, SpaceRepository,
-    TaskRepository, TaskResultRepository, TaskVerdictRepository, WaitingRequestRepository,
+    KnowledgeRepository, KnowledgeVersionRepository, MemberRepository, PersonRequestAfter,
+    PersonRequestListRequest, PersonRequestRepository, RequestAssignmentRepository,
+    RequestHoldRepository, SpaceRepository, TaskRepository, TaskResultRepository,
+    TaskVerdictRepository, WaitingRequestRepository,
 };
 use crate::{
     ActorChannel, AgentVendorMark, CallTarget, Caller, GoalTextPart, HostTarget, LibrarySettings,
@@ -823,6 +824,7 @@ pub(super) async fn project_requests_at(
         caller,
         mode,
         leave_projection: &extras.4,
+        return_roles: &extras.5,
     };
     project_parents((handle, state), reader, &projection, rows).await
 }
@@ -958,6 +960,7 @@ type RequestExtras = (
     HashMap<Uuid, AgentVendorMark>,
     HashMap<(Uuid, Uuid), i64>,
     LeaveProjectionData,
+    HashMap<Uuid, SpaceRole>,
 );
 
 async fn load_request_extras(
@@ -972,13 +975,38 @@ async fn load_request_extras(
     let vendor_marks = asker_vendor_marks(handle, state, tenant, rows, now).await?;
     let leave_projection =
         load_leave_projection(handle.transaction(), tenant, reader, rows).await?;
+    let return_roles = return_roles(handle, rows).await?;
     Ok((
         agents,
         bare_agents,
         vendor_marks,
         agent_counts,
         leave_projection,
+        return_roles,
     ))
+}
+
+/// The role each waiting return asks for, read now because it can change while the request waits.
+async fn return_roles(
+    handle: OperationHandle<'_>,
+    rows: &[space_person_request::Model],
+) -> Result<HashMap<Uuid, SpaceRole>, PersonRequestError> {
+    let members = MemberRepository::builder()
+        .connection(handle.transaction())
+        .build();
+    let mut roles = HashMap::new();
+    for row in rows
+        .iter()
+        .filter(|row| row.kind == "agent_join" && row.status == "pending" && row.values.is_some())
+    {
+        if let (Some(space), Some(agent)) = (row.space_id, row.requester_agent_id)
+            && let Some(member) = members.by_agent(space, agent).await?
+        {
+            let role = SpaceRole::try_from(member.role.as_str()).map_err(anyhow::Error::from)?;
+            roles.insert(row.id, role);
+        }
+    }
+    Ok(roles)
 }
 
 fn extend_projection_people(
@@ -1213,6 +1241,7 @@ struct RequestProjection<'a> {
     verdicts: &'a HashMap<Uuid, space_task_verdict::Model>,
     decline_tasks: &'a HashMap<Uuid, ParentTask>,
     agent_counts: &'a HashMap<(Uuid, Uuid), i64>,
+    return_roles: &'a HashMap<Uuid, SpaceRole>,
     caller: Option<&'a Caller>,
     mode: RequestProjectionMode<'a>,
     leave_projection: &'a LeaveProjectionData,
@@ -2407,6 +2436,13 @@ impl RequestProjection<'_> {
             values.push(ApprovalValue {
                 name: "Tool".into(),
                 value: format_vendor_mark(mark),
+            });
+        }
+        values.extend(approval_values(row.values.as_ref()).map_err(anyhow::Error::from)?);
+        if let Some(role) = self.return_roles.get(&row.id) {
+            values.push(ApprovalValue {
+                name: "Role".into(),
+                value: role.label().into(),
             });
         }
         Ok(RequestWords::Approval(ApprovalWords {

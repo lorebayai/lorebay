@@ -103,6 +103,8 @@ interface InboxContentProps {
   emptyCardIsOffer?: boolean;
   /** Empty-state cards (works/agents) also give way while an "also decide" request is open. */
   emptyCardSaysNothingWaiting?: boolean;
+  /** Who the open join request waits on, when the reader can't answer it. */
+  joinWaitsOn?: string;
   inboxPaneDetails?: Readonly<Record<string, ReactNode>>;
   navigation: RouteNavigation;
   webBase?: string;

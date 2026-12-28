@@ -18,7 +18,9 @@ use super::agent_only;
 use super::connect_tool::{last_named_tool, name_connect_tool};
 use super::join_prompt_connect::{self, ConnectGoal, ConnectMessage};
 use super::key::{KeyKind, format_key};
+use super::notification_reads::format_month_day;
 use super::people::people_names;
+use super::person_request_list::approval_values;
 use super::request_arrivals::NewArrival;
 use super::short_links::{LinkKind, request_short_link, reserve_link_token};
 use super::space_access::tenant_space;
@@ -34,12 +36,14 @@ use crate::repository::{
     SpaceRepository,
 };
 use crate::{
-    ActorChannel, AgentIdentity, CallContext, CallTarget, Caller, CallerError, HeldJoin,
-    HostTarget, LibrarySettings, LibraryState, MEMBER_JOINED, RequestForm, RouteAsk,
+    ActorChannel, AgentIdentity, ApprovalValue, CallContext, CallTarget, Caller, CallerError,
+    HeldJoin, HostTarget, LibrarySettings, LibraryState, MEMBER_JOINED, RequestForm, RouteAsk,
     SHORT_LINKS_SURFACE, SpaceAccessError, SpaceIdentity, SpaceInputError, SpaceRole, Write,
     WriteOperation, fold_letters, lock_tenant_for_write, messages, person_by_id, read_role,
     require_live_tenant,
 };
+
+const REMOVED_ON: &str = "Removed on";
 
 /// Longest agent name, in characters.
 pub const AGENT_NAME_MAX_CHARS: usize = 100;
@@ -1856,6 +1860,8 @@ async fn admit_membership(
     if returning.is_some() && lead_waiter.is_none() {
         return Err(AgentMembershipError::PermissionRequired);
     }
+    let removal =
+        returning.and_then(|member| Some((member.removed_actor_name.clone()?, member.removed_at)));
     let role = if let Some(member) = returning {
         let prior = SpaceRole::try_from(member.own_role.as_str()).map_err(anyhow::Error::from)?;
         role.capped(Some(prior))
@@ -1880,7 +1886,7 @@ async fn admit_membership(
     open_pending_join_requests(
         write,
         caller,
-        (&identity, agent, &member, input.now),
+        (&identity, agent, (&member, removal), input.now),
         lead_waiter,
         held_join,
     )
@@ -1897,12 +1903,24 @@ async fn admit_membership(
 async fn open_pending_join_requests(
     write: &mut Write<'_>,
     caller: &Caller,
-    (identity, agent, member, now): (&AgentIdentity, Uuid, &member::Model, i64),
+    (identity, agent, (member, removal), now): (
+        &AgentIdentity,
+        Uuid,
+        (&member::Model, Option<Removal>),
+        i64,
+    ),
     lead_waiter: Option<Uuid>,
     held_join: Option<(HeldJoin, Uuid, Option<space_person_request::Model>)>,
 ) -> Result<(), AgentMembershipError> {
     if let Some(lead_waiter) = lead_waiter {
-        Box::pin(open_join_request(write, caller, member, lead_waiter, now)).await?;
+        Box::pin(open_join_request(
+            write,
+            caller,
+            (member, removal),
+            lead_waiter,
+            now,
+        ))
+        .await?;
     }
     if let Some((held, host_waiter, existing_r)) = held_join {
         Box::pin(attach_or_open_host_request(
@@ -2170,11 +2188,15 @@ async fn validate_join_waiters(
 async fn open_join_request(
     write: &mut Write<'_>,
     caller: &Caller,
-    membership: &member::Model,
+    (membership, removal): (&member::Model, Option<Removal>),
     lead_waiter: Uuid,
     now: i64,
 ) -> Result<(), AgentMembershipError> {
     let transaction = write.transaction();
+    let removal_values = match removal {
+        Some(removal) => Some(removal_values(transaction, membership, removal).await?),
+        None => None,
+    };
     let id = Uuid::now_v7();
     let number = SpaceRepository::builder()
         .connection(transaction)
@@ -2193,12 +2215,13 @@ async fn open_join_request(
         write.state().settings().core.short_link_tries,
     )
     .await?;
-    let row = join_request_model(
+    let mut row = join_request_model(
         (id, tenant_id, requester_id, lead_waiter),
         membership,
         (number, time),
         link_token,
     );
+    row.values = removal_values;
     PersonRequestRepository::builder()
         .connection(transaction)
         .build()
@@ -2220,6 +2243,42 @@ async fn open_join_request(
         NewArrival::request(Some(membership.space_id), lead_waiter, id, None, time),
     );
     Ok(())
+}
+
+/// Who removed a returning agent, and when it left.
+type Removal = (String, Option<DateTimeWithTimeZone>);
+
+async fn removal_values(
+    transaction: &DatabaseTransaction,
+    membership: &member::Model,
+    (actor, removed_at): Removal,
+) -> Result<JsonValue, AgentMembershipError> {
+    // A declined return leaves the member undated, so the request it declined holds the date.
+    let removed_on = match removed_at {
+        Some(at) => Some(format_month_day(at)),
+        None => {
+            let asked = PersonRequestRepository::builder()
+                .connection(transaction)
+                .build()
+                .latest_join_ask(membership.space_id, membership.agent_id)
+                .await?;
+            approval_values(asked.and_then(|row| row.values).as_ref())
+                .map_err(anyhow::Error::from)?
+                .into_iter()
+                .find(|value| value.name == REMOVED_ON)
+                .map(|value| value.value)
+        }
+    };
+    let values: Vec<_> = [("Removed by", Some(actor)), (REMOVED_ON, removed_on)]
+        .into_iter()
+        .filter_map(|(name, value)| {
+            value.map(|value| ApprovalValue {
+                name: name.into(),
+                value,
+            })
+        })
+        .collect();
+    Ok(serde_json::to_value(values).map_err(anyhow::Error::from)?)
 }
 
 fn join_request_model(

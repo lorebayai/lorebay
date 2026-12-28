@@ -507,6 +507,20 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         Entity::find_by_id(id).one(self.connection).await
     }
 
+    pub async fn latest_join_ask(
+        &self,
+        space: Uuid,
+        agent: Option<Uuid>,
+    ) -> Result<Option<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::SpaceId.eq(space))
+            .filter(Column::RequesterAgentId.eq(agent))
+            .filter(Column::Kind.eq("agent_join"))
+            .order_by_desc(Column::Number)
+            .one(self.connection)
+            .await
+    }
+
     pub async fn by_link_token(&self, token: &str) -> Result<Option<Model>, DbErr> {
         Entity::find()
             .filter(Column::LinkToken.eq(token))

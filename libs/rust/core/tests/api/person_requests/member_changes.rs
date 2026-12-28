@@ -1,6 +1,7 @@
 use std::io::{Cursor, Read};
 use std::sync::Arc;
 
+use anyhow::Context as _;
 use lorebay_core::{
     AllowAll, ApproveRequestOutcome, AskQuestion, Caller, Event, ExportScope, FeedFilters,
     FeedPosition, InboxPlace, InboxRequestFilters, LibraryState, NewSpace, PageOptions,
@@ -8,11 +9,11 @@ use lorebay_core::{
     PersonRequestStatus, PersonRequestTarget, RemovalConfirmation, RequestDecline, SpaceChanges,
     SpaceHoldScope, SpaceMemberError, SpaceMemberFilters, SpaceRole, WaitingRequestFilters,
     WriteOperation, add_space_member, ask_question, change_agent_member_role, change_person,
-    change_space, create_space_as_owner, decline_request, get_goal, list_arrivals, list_feed,
-    list_inbox_requests, list_person_requests, list_space_members, list_waiting_requests,
-    read_export_content, read_person_request, read_person_request_by_id, read_space,
-    read_space_agent_member, read_space_member, remove_agent, remove_space_member,
-    resolve_tenant_person_id, set_goal, withdraw_person_request,
+    change_space, create_space_as_owner, decide_agent_join, decline_request, get_goal,
+    list_arrivals, list_feed, list_inbox_requests, list_person_requests, list_space_members,
+    list_waiting_requests, read_agent_admissions, read_export_content, read_person_request,
+    read_person_request_by_id, read_space, read_space_agent_member, read_space_member,
+    remove_agent, remove_space_member, resolve_tenant_person_id, set_goal, withdraw_person_request,
 };
 use lorebay_http::PageSizes;
 use serde_json::{Value, json};
@@ -400,6 +401,37 @@ async fn changes_agent(fixture: &Fixture) -> anyhow::Result<()> {
     };
     let reason = decided.request.details.reason.as_deref();
     assert_eq!(reason, Some("The member is no longer in this space."));
+    Ok(())
+}
+
+#[tokio::test]
+async fn return_request_says_who_removed_agent_and_its_role() {
+    with_postgres(async |fixture| shows_removal(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| shows_removal(fixture).await.unwrap()).await;
+}
+
+async fn shows_removal(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let (state, person, agent) = (&fixture.state, &fixture.person, fixture.agent.agent()?);
+    let pending = async || anyhow::Ok(read_agent_admissions(state, person, agent).await?);
+    remove_agent(state, person, SPACE, agent, true).await?;
+    fixture.join_agent(&fixture.agent, SPACE).await;
+    let asked = pending().await?.remove(0).request.context("first ask")?;
+    decide_agent_join(state, &browser(person), &asked, false).await?;
+    fixture.join_agent(&fixture.agent, SPACE).await;
+    let (owner, viewer) = (browser(person), SpaceRole::Viewer);
+    change_agent_member_role(state, &owner, SPACE, agent, person.person_id(), viewer).await?;
+
+    let id = pending().await?.remove(0).request.context("second ask")?;
+    let (read, _) = read_person_request_by_id(state, person, &id).await?;
+    let words = serde_json::to_value(read.details.words)?;
+    let value = |name: &str| {
+        let rows = words["values"].as_array().unwrap();
+        rows.iter().find(|row| row["name"] == name).unwrap()["value"].clone()
+    };
+    assert_eq!(value("Removed by"), value("Sponsor"));
+    assert!(value("Removed on").is_string());
+    assert_eq!(value("Role"), "Viewer");
     Ok(())
 }
 
