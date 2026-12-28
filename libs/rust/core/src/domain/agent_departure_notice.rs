@@ -401,7 +401,7 @@ fn departure_sentence(row: &agent_departure_notice::Model, space: &str) -> Strin
     let (agent, sponsor) = (&row.agent_name, &row.sponsor_name);
     match row.cause.as_str() {
         "space_archived" => format!(
-            "{space} was archived, so {agent} was disconnected. To come back, paste its join prompt again."
+            "{space} was archived, so {agent} isn't in it. To join, paste its join prompt again."
         ),
         "sponsor_left" => ask_a_lead((agent, sponsor, "left", space)),
         "sponsor_removed" => ask_a_lead((agent, sponsor, "was removed from", space)),

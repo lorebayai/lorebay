@@ -2,9 +2,9 @@ use std::slice::from_ref;
 
 use lorebay_core::{
     ActorChannel, AgentAdmission, AgentIdentity, ArrivalsList, CallTarget, Caller, CallerError,
-    DeliveryAgentSource, DeliveryMode, DeliveryRequest, Page, PageOptions, Person, SessionDelivery,
-    SessionNamespace, SessionStart, Space, TOLD_ARRIVALS_LIMIT, and_list, deliver_session,
-    person_by_id, read_agent_session_start_spaces, read_agent_session_start_tasks,
+    ConsumedDeparture, DeliveryAgentSource, DeliveryMode, DeliveryRequest, Page, PageOptions,
+    Person, SessionDelivery, SessionNamespace, SessionStart, Space, TOLD_ARRIVALS_LIMIT, and_list,
+    deliver_session, person_by_id, read_agent_session_start_spaces, read_agent_session_start_tasks,
     read_agent_waiting, resolve_space, session_namespace,
 };
 use lorebay_types::{Reference, is_id_shaped};
@@ -184,7 +184,7 @@ async fn start_session(
             &connection,
             (selected, selection),
             (session, space, news),
-            &row,
+            (&row, notice.as_ref()),
         )
         .await
         .map_err(|error| departure_error(error, notice.as_ref()))?;
@@ -412,7 +412,7 @@ async fn named_start(
     connection: &AgentCaller,
     (agent, selection): (AgentIdentity, DeliveryAgentSource),
     (session, space, news): (Option<&str>, Option<&str>, bool),
-    row: &agent_sign_in::Model,
+    (row, departure): (&agent_sign_in::Model, Option<&ConsumedDeparture>),
 ) -> Result<Value, NamedAgentError> {
     let generic = !is_personal_tool(row);
     let mut caller = VerifiedCaller::Agent(connection.clone()).library_caller();
@@ -451,7 +451,7 @@ async fn named_start(
     let binding = json!({"connection":connection.agent_sign_in_id,"session":session.unwrap_or(&connection.agent_sign_in_id),"agent":agent.id});
     if without_active_memberships {
         let parts = (&agent, &sponsor, &namespace, &binding);
-        return no_space_start_response(state, &caller, parts, generic).await;
+        return no_space_start_response(state, &caller, parts, generic, departure).await;
     }
     if spaces.items.len() == 1
         && spaces.next_cursor.is_none()
@@ -491,13 +491,13 @@ async fn no_space_start_response(
     caller: &Caller,
     (agent, sponsor, namespace, binding): (&AgentIdentity, &Person, &SessionNamespace, &Value),
     generic: bool,
+    departure: Option<&ConsumedDeparture>,
 ) -> Result<Value, NamedAgentError> {
     let waiting = read_agent_waiting(&state.library, caller, generic).await?;
     let floor = waiting.arrival_floor_seq;
     lorebay_core::record_session_start_floor(&state.library, caller, floor, &[]).await?;
     let mut words = lorebay_core::agent_space_words(&state.library, caller).await?;
     // Offering a new space after a restore would invite a second one beside the restored one.
-    let departure = lorebay_core::read_departure_notice(&state.library, caller).await?;
     if departure.is_some_and(|departure| departure.archive_restored) {
         words.sponsor_can_create_spaces = false;
     }
