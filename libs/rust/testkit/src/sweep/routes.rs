@@ -13,6 +13,10 @@ use super::{Ledger, record, text};
 // The dynamic OpenAPI gate below catches documented additions missing from this table.
 pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
     (
+        "DELETE",
+        "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/history",
+    ),
+    (
         "GET",
         "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/bearings",
     ),
@@ -79,6 +83,10 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
     (
         "POST",
         "/v1/namespaces/{namespace}/spaces/{space}/goals/propose",
+    ),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/changes",
     ),
     (
         "POST",
@@ -1045,6 +1053,8 @@ fn namespace_payload(
         request.json(&round_body())
     } else if *method == Method::POST && template.ends_with("/goals/propose") {
         request.json(&proposal_body())
+    } else if *method == Method::POST && template.ends_with("/goals/{goal}/changes") {
+        request.json(&json!({"version":1,"title":"Updated launch","rationale":"The scope changed"}))
     } else if *method == Method::POST
         && (template.ends_with("/goals/{goal}/approve")
             || template.ends_with("/files/{file}/restore"))
@@ -1353,7 +1363,8 @@ fn namespace_problem(
     if template.ends_with("/sign-ins/current/claim-renewals") {
         return Some((StatusCode::UNAUTHORIZED, "auth.unauthorized"));
     }
-    if template.ends_with("/changes") || template.ends_with("/viewers") {
+    if *method == Method::GET && (template.ends_with("/changes") || template.ends_with("/viewers"))
+    {
         return Some(
             if public || matches!(kind, AuthKind::BrowserSession | AuthKind::AgentSignIn) {
                 (StatusCode::NOT_FOUND, "not_found.generic")

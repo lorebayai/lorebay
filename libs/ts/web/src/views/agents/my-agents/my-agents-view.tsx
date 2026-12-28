@@ -29,7 +29,7 @@ import { IconButton } from "@lorebay/ui/icon-button";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@lorebay/ui/menu";
 import {
   ReturnedAndFailed,
-  type ReturnedAndFailedProps,
+  type ReturnedAndFailedAgentProps,
 } from "@lorebay/ui/returned-and-failed";
 import { Link } from "@lorebay/ui/link";
 import { OutcomeLine } from "@lorebay/ui/request-pane";
@@ -155,7 +155,7 @@ export interface MyAgentsViewProps {
   otherNamespaces?: readonly { slug: string; name: string; count: number }[];
   agentSpend?: Omit<AgentSpendProps, "size">;
   connectedTools?: Omit<ConnectedToolsProps, "size">;
-  returnedAndFailed?: Omit<ReturnedAndFailedProps, "size">;
+  returnedAndFailed?: Omit<ReturnedAndFailedAgentProps, "size">;
   spaces: readonly AgentSpace[];
   state?:
     | "ready"
@@ -796,9 +796,11 @@ export function MyAgentsView({
   };
   const canOpenAgent = routeIsVisible(navigation, "agent");
   const myAgentsHref = basedRouteHref(webBase, "my_agents");
-  const returnedWidget = isReleased("returned_failed", frame.released)
-    ? returnedAndFailed
-    : undefined;
+  const returnedWidget =
+    isReleased("figures", frame.released) &&
+    isReleased("returned_failed", frame.released)
+      ? returnedAndFailed
+      : undefined;
   const inboxHref = allowedRouteHref(
     webBase,
     navigation,

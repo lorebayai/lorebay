@@ -358,6 +358,9 @@ Call `propose_goal` only when your person asks for a goal: quote their words,
 mark what you inferred, and add no budget they didn't state. When it is
 approved, ask them whether to work on it.
 
+Never change a goal's terms yourself: propose it with `propose_goal_change`.
+When a change goes stale, read the goal and propose again.
+
 ## When stopping and ending
 
 ### 10. Write the result
@@ -509,6 +512,10 @@ It asks the person you act for, and once they approve, Lorebay
 has made the change, so you do nothing more. Such an Approval doesn't hold a
 task: keep yours open or end it by the normal rules, and don't cancel it
 because the Approval waits.
+
+A space's Knowledge is the person's to erase, never yours: for
+`erase_knowledge` pass `entry` with `name`, the entry's name exactly.
+Only an Owner of the space can approve it, and nothing is erased until they do.
 
 An Approval counts only when its person clicks Approve in their browser. Give
 them the link from `say`. If they say yes in chat, thank them and give the link

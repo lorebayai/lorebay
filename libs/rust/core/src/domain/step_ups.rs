@@ -92,6 +92,7 @@ impl CreateStepUpInput<'_> {
 #[derive(Clone, Copy, Debug)]
 pub enum StepUpTarget<'a> {
     Goal,
+    GoalChange { version: i64 },
     Proposal { proposal: Uuid, hash: &'a str },
 }
 
@@ -99,7 +100,7 @@ impl StepUpTarget<'_> {
     pub fn decision(self) -> &'static str {
         match self {
             Self::Goal => "confirm",
-            Self::Proposal { .. } => STEP_UP_APPROVE_DECISION,
+            Self::GoalChange { .. } | Self::Proposal { .. } => STEP_UP_APPROVE_DECISION,
         }
     }
 }
@@ -145,6 +146,24 @@ pub fn check_step_up_target(
 ) -> Result<(), PersonRequestError> {
     if !step_up_served(settings) || request.details.status != PersonRequestStatus::Pending {
         return Err(PersonRequestError::NotFound);
+    }
+    if let StepUpTarget::GoalChange { version } = target {
+        let current = request
+            .details
+            .decisions
+            .iter()
+            .find_map(|decision| match decision.bound {
+                DecisionBound::GoalVersion { version, .. }
+                    if decision.operation == "approve_goal" && decision.requires_step_up =>
+                {
+                    Some(version)
+                }
+                _ => None,
+            })
+            .ok_or(PersonRequestError::NotFound)?;
+        return (current == version)
+            .then_some(())
+            .ok_or(PersonRequestError::GoalVersionChanged { current });
     }
     let StepUpTarget::Proposal { proposal, hash } = target else {
         return request
@@ -399,7 +418,7 @@ async fn insert_step_up(
     let id = primary_key();
     let tenant_id = require_stored_id(&caller.tenant_id)?;
     let (proposal_id, hash) = match target {
-        StepUpTarget::Goal => (None, None),
+        StepUpTarget::Goal | StepUpTarget::GoalChange { .. } => (None, None),
         StepUpTarget::Proposal { proposal, hash } => (Some(proposal), Some(hash.to_owned())),
     };
     space_step_up::Entity::insert(space_step_up::ActiveModel {
@@ -411,6 +430,10 @@ async fn insert_step_up(
         decision: Set(target.decision().to_owned()),
         proposal_id: Set(proposal_id),
         proposal_hash: Set(hash),
+        goal_version: Set(match target {
+            StepUpTarget::GoalChange { version } => Some(version),
+            _ => None,
+        }),
         expires_at: Set(expires_at.fixed_offset()),
         spent_at: Set(None),
         created_at: Set(now.fixed_offset()),
@@ -496,6 +519,19 @@ pub(super) async fn spend_step_up(
     if let StepUpTarget::Proposal { proposal, hash } = target.target {
         pick.and_where(space_step_up::Column::ProposalId.eq(proposal))
             .and_where(space_step_up::Column::ProposalHash.eq(hash));
+    }
+    match target.target {
+        StepUpTarget::Goal => {
+            pick.and_where(space_step_up::Column::GoalVersion.is_null())
+                .and_where(space_step_up::Column::ProposalId.is_null());
+        }
+        StepUpTarget::GoalChange { version } => {
+            pick.and_where(space_step_up::Column::GoalVersion.eq(version))
+                .and_where(space_step_up::Column::ProposalId.is_null());
+        }
+        StepUpTarget::Proposal { .. } => {
+            pick.and_where(space_step_up::Column::GoalVersion.is_null());
+        }
     }
     let result = space_step_up::Entity::update_many()
         .col_expr(

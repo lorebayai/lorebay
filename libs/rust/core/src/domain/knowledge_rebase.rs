@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use futures_util::{FutureExt, future::BoxFuture};
 use lorebay_messages::{Value as MessageValue, message};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{ActiveModelTrait, DatabaseTransaction, IntoActiveModel, Set};
@@ -192,6 +193,21 @@ async fn record_out_of_date(
     Ok(())
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(super) enum ProposalEnd {
+    Stale,
+    Withdrawn { cause: &'static str },
+}
+
+impl ProposalEnd {
+    fn status(self) -> &'static str {
+        match self {
+            Self::Stale => "stale",
+            Self::Withdrawn { .. } => "withdrawn",
+        }
+    }
+}
+
 fn record_proposal_notice(
     write: &mut Write<'_>,
     caller: &Caller,
@@ -226,7 +242,7 @@ pub(super) async fn stale_open_proposals(
     write: &mut Write<'_>,
     caller: &Caller,
     operation: WriteOperation,
-    entry: &entry::Model,
+    (entry, end): (&entry::Model, ProposalEnd),
     exclude: Option<(Uuid, Uuid)>,
 ) -> Result<(), KnowledgeError> {
     let parents = lock_entry_parents(write, entry.id).await?;
@@ -252,19 +268,22 @@ pub(super) async fn stale_open_proposals(
         .stale_ids(
             &children.iter().map(|child| child.id).collect::<Vec<_>>(),
             now_ms,
+            end.status(),
         )
         .await?;
     let history = proposals
         .children(&affected.iter().copied().collect::<Vec<_>>())
         .await?;
-    record_removal_notices(write, caller, operation, entry, (&parents, &children));
-    queue_stale_agent_arrivals(write, caller, entry, (&parents, &children), now_at);
+    if matches!(end, ProposalEnd::Stale) {
+        record_removal_notices(write, caller, operation, entry, (&parents, &children));
+        queue_stale_agent_arrivals(write, caller, entry, (&parents, &children), now_at);
+    }
     // Parents keep distinct states, deciders and decision times after their children settle.
     for parent in parents {
         if !affected.contains(&parent.id) || exclude.is_some_and(|(_, id)| parent.id == id) {
             continue;
         }
-        settle_stale_parent(write, caller, (operation, entry), parent, &history).await?;
+        settle_stale_parent(write, caller, (operation, entry), (parent, end), &history).await?;
     }
     Ok(())
 }
@@ -351,7 +370,7 @@ fn queue_stale_agent_arrivals(
                 (child.request_id, task_id),
                 Some(child.id),
                 actor,
-                at,
+                (at, None),
             ))
         })
         .collect();
@@ -383,59 +402,89 @@ fn entry_removed_reason(entry: &entry::Model) -> StoredReason {
     )
 }
 
-async fn settle_stale_parent(
+fn settle_stale_parent<'a>(
+    write: &'a mut Write<'_>,
+    caller: &'a Caller,
+    (operation, entry): (WriteOperation, &'a entry::Model),
+    (parent, end): (request::Model, ProposalEnd),
+    history: &'a [(proposal::Model, Option<entry::Model>)],
+) -> BoxFuture<'a, Result<(), KnowledgeError>> {
+    async move {
+        let children = history
+            .iter()
+            .map(|(child, _)| child)
+            .filter(|child| child.request_id == parent.id)
+            .collect::<Vec<_>>();
+        if children.iter().any(|child| child.status == "pending") {
+            return Ok(());
+        }
+        let last = children
+            .iter()
+            .copied()
+            .filter(|child| matches!(child.status.as_str(), "approved" | "rejected"))
+            .max_by_key(|child| (child.decided_at, child.id));
+        if last.is_none()
+            && let ProposalEnd::Withdrawn { cause } = end
+        {
+            return withdraw_erased_parent(write, caller, parent, cause).await;
+        }
+        let kind = if last.is_some() {
+            REQUEST_RESOLVED
+        } else {
+            REQUEST_STALE
+        };
+        let mut metadata = request_event_metadata(&parent, kind, false);
+        if let Some(decision) = last.and_then(|child| child.decision_id) {
+            metadata.insert("decision".into(), json!(decision));
+        }
+        let refs = vec![object_refs("request", parent.id, parent.space_id)];
+        let mut model = parent.into_active_model();
+        model.decision_id = Set(last.and_then(|child| child.decision_id));
+        keep_channel(&mut model, last);
+        model.status = Set(if last.is_some() { "resolved" } else { "stale" }.into());
+        if last.is_none() {
+            let (words, code, values) = entry_removed_reason(entry).columns();
+            model.reason = Set(words);
+            model.reason_code = Set(code);
+            model.reason_values = Set(values);
+        }
+        model.open_task_id = Set(None);
+        model.waits_on = Set(None);
+        model.decided_by = Set(last.and_then(|child| child.decided_by));
+        model.decided_at = Set(Some(
+            last.and_then(|child| child.decided_at)
+                .unwrap_or(stored_time(now_millis()?)?),
+        ));
+        PersonRequestRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .update(model)
+            .await?;
+        write.record_kind_metadata(operation, kind, &caller.tenant_id, (refs, metadata));
+        Ok(())
+    }
+    .boxed()
+}
+
+async fn withdraw_erased_parent(
     write: &mut Write<'_>,
     caller: &Caller,
-    (operation, entry): (WriteOperation, &entry::Model),
     parent: request::Model,
-    history: &[(proposal::Model, Option<entry::Model>)],
+    cause: &str,
 ) -> Result<(), KnowledgeError> {
-    let children = history
-        .iter()
-        .map(|(child, _)| child)
-        .filter(|child| child.request_id == parent.id)
-        .collect::<Vec<_>>();
-    if children.iter().any(|child| child.status == "pending") {
-        return Ok(());
-    }
-    let last = children
-        .iter()
-        .copied()
-        .filter(|child| matches!(child.status.as_str(), "approved" | "rejected"))
-        .max_by_key(|child| (child.decided_at, child.id));
-    let kind = if last.is_some() {
-        REQUEST_RESOLVED
-    } else {
-        REQUEST_STALE
-    };
-    let mut metadata = request_event_metadata(&parent, kind, false);
-    if let Some(decision) = last.and_then(|child| child.decision_id) {
-        metadata.insert("decision".into(), json!(decision));
-    }
-    let refs = vec![object_refs("request", parent.id, parent.space_id)];
-    let mut model = parent.into_active_model();
-    model.decision_id = Set(last.and_then(|child| child.decision_id));
-    keep_channel(&mut model, last);
-    model.status = Set(if last.is_some() { "resolved" } else { "stale" }.into());
-    if last.is_none() {
-        let (words, code, values) = entry_removed_reason(entry).columns();
-        model.reason = Set(words);
-        model.reason_code = Set(code);
-        model.reason_values = Set(values);
-    }
-    model.open_task_id = Set(None);
-    model.waits_on = Set(None);
-    model.decided_by = Set(last.and_then(|child| child.decided_by));
-    model.decided_at = Set(Some(
-        last.and_then(|child| child.decided_at)
-            .unwrap_or(stored_time(now_millis()?)?),
-    ));
-    PersonRequestRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .update(model)
-        .await?;
-    write.record_kind_metadata(operation, kind, &caller.tenant_id, (refs, metadata));
+    super::person_request_withdraw::apply_withdrawal(
+        write,
+        &caller.tenant_id,
+        parent,
+        (
+            cause,
+            &super::knowledge_erase::erased_reason(),
+            Some(super::stored::require_stored_id(caller.person_id())?),
+        ),
+        chrono::Utc::now(),
+    )
+    .await
+    .map_err(settle_error)?;
     Ok(())
 }
 

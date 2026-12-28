@@ -1,3 +1,4 @@
+use crate::request_reads::RequestReadExt;
 use std::env;
 use std::fmt::Debug;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -30,6 +31,14 @@ use super::helpers::{
     with_postgres, with_sqlite,
 };
 use super::isolation::other_tenant;
+
+#[derive(DeriveIden)]
+enum SpaceGoalProposalVersion {
+    AuthorPersonId,
+    RequestId,
+    Table,
+    TenantId,
+}
 
 #[derive(DeriveIden)]
 enum SpaceGoalPursuit {
@@ -676,6 +685,7 @@ async fn task_and_file_composite_foreign_keys_refuse_cross_tenant_links() {
 
 async fn verify_task_and_file_foreign_keys(fixture: &Fixture) {
     let refs = seed_task_and_file_refs(fixture).await;
+    verify_goal_change_version_links(fixture, &refs).await;
     verify_task_and_file_updates_and_no_action(fixture, &refs).await;
     verify_task_and_file_inserts(fixture, &refs).await;
     verify_verdict_foreign_keys_and_delete(fixture, &refs).await;
@@ -4926,4 +4936,49 @@ async fn verify_task_delete_no_action(fixture: &Fixture, refs: &MkrRefs) {
         "space_task raw delete refused by space_person_request NO ACTION",
     )
     .await;
+}
+
+async fn verify_goal_change_version_links(fixture: &Fixture, refs: &TaskFileRefs) {
+    let input = serde_json::from_value(
+        json!({"version":1,"title":"Proposed launch","rationale":"Clarify the scope"}),
+    )
+    .unwrap();
+    let goal = fixture
+        .state
+        .run_write(async |write| {
+            lorebay_core::propose_goal_change(
+                write,
+                &fixture.agent,
+                lorebay_core::PursuitTarget {
+                    path_space: Some(SPACE),
+                    goal_id: &refs.goal_a.to_string(),
+                },
+                input,
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let request = goal
+        .waiting
+        .iter()
+        .map(RequestReadExt::expect_full)
+        .find(|r| r.kind == "proposal")
+        .unwrap()
+        .request
+        .id;
+    for (column, value) in [
+        (SpaceGoalProposalVersion::AuthorPersonId, refs.person_b),
+        (SpaceGoalProposalVersion::TenantId, refs.tenant_b),
+    ] {
+        exec_fk_error(
+            fixture,
+            Query::update()
+                .table(SpaceGoalProposalVersion::Table)
+                .value(column, value)
+                .and_where(Expr::col(SpaceGoalProposalVersion::RequestId).eq(request)),
+            "space_goal_proposal_version cross-tenant link",
+        )
+        .await;
+    }
 }

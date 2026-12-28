@@ -521,6 +521,7 @@ fn creates_space(operation: WriteOperation) -> bool {
         | WriteOperation::ApproveGoal
         | WriteOperation::DeclineGoal
         | WriteOperation::ProposeGoal
+        | WriteOperation::ProposeGoalChange
         | WriteOperation::ConfirmGoal
         | WriteOperation::NotYetGoal
         | WriteOperation::AddFinding
@@ -541,6 +542,7 @@ fn creates_space(operation: WriteOperation) -> bool {
         | WriteOperation::RestoreSpaceLayout
         | WriteOperation::HideSetupCard
         | WriteOperation::DismissSetupCard
+        | WriteOperation::EraseKnowledge
         | WriteOperation::RemoveComment
         | WriteOperation::DeleteComment
         | WriteOperation::EditComment

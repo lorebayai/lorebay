@@ -128,7 +128,7 @@ pub async fn not_me_knowledge(
     )
     .await?;
     let preview = vec![take_back_preview(write, caller, &context).await?];
-    let noun = decision_noun("knowledge", Some("approve_request"));
+    let noun = decision_noun(("knowledge", None), Some("approve_request"));
     if !input.confirm {
         return Err(PersonRequestError::ConfirmRequired { noun, preview });
     }
@@ -503,7 +503,7 @@ async fn restore_in_force(
             write,
             caller,
             WriteOperation::NotMeKnowledge,
-            &entry,
+            (&entry, super::knowledge_rebase::ProposalEnd::Stale),
             Some((locked.proposal.id, locked.parent.id)),
         )
         .await?;
@@ -748,7 +748,7 @@ async fn observed_approval(
             relay
         }
         None if Some(version.applied_by) == super::stored::stored_id(caller.person_id()) => {
-            let noun = Value::Message(decision_noun("knowledge", Some("approve_request")));
+            let noun = Value::Message(decision_noun(("knowledge", None), Some("approve_request")));
             return Err(invalid(
                 "version",
                 message!(messages, "core-validation-failed-own-decision", noun = noun),

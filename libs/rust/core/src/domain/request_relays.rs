@@ -53,10 +53,19 @@ pub(super) enum RelayAct {
 }
 
 impl RelayAct {
+    fn dismisses(self, target: RelayTarget<'_>) -> bool {
+        let request = match target {
+            RelayTarget::Request(row) => Some(row),
+            RelayTarget::Goal { request, .. } => request,
+            _ => None,
+        };
+        request.is_some_and(|row| {
+            (self == Self::DeclineRequest && row.kind == "question")
+                || (self == Self::DeclineGoal && row.reverses_decision.is_some())
+        })
+    }
     pub(super) fn does(self, target: RelayTarget<'_>) -> &'static str {
-        if self == Self::DeclineRequest
-            && matches!(target, RelayTarget::Request(row) if row.kind == "question")
-        {
+        if self.dismisses(target) {
             return "dismisses it";
         }
         match self {
@@ -73,9 +82,7 @@ impl RelayAct {
         }
     }
     fn verb(self, target: RelayTarget<'_>) -> &'static str {
-        if self == Self::DeclineRequest
-            && matches!(target, RelayTarget::Request(row) if row.kind == "question")
-        {
+        if self.dismisses(target) {
             return "dismissed";
         }
         match self {

@@ -408,7 +408,7 @@ pub(super) struct RelayTeam {
     dana: Caller,
 }
 
-fn sign_in(resolver: &TestCallerResolver, agent: Caller, posts: bool) -> Caller {
+pub(super) fn sign_in(resolver: &TestCallerResolver, agent: Caller, posts: bool) -> Caller {
     sign_in_with(resolver, agent, (posts, false))
 }
 
@@ -521,7 +521,7 @@ fn decision_key(agent: &Caller, route: &str, goal_id: &str, body: Value) -> Keye
         .build()
 }
 
-fn void_input(decision: &str) -> NotMeRequestInput {
+pub(super) fn void_input(decision: &str) -> NotMeRequestInput {
     NotMeRequestInput {
         decision: Some(decision.into()),
         quote: None,

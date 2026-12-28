@@ -1,7 +1,7 @@
 "use client";
 
 import { useTranslations } from "#translator";
-import type { CSSProperties, ReactNode } from "react";
+import type { CSSProperties, MouseEvent, ReactNode } from "react";
 import type { Translate } from "../../../messages";
 import { useFormats } from "../../format";
 import { cx } from "../../styles/cx";
@@ -29,7 +29,10 @@ export interface BarListRow {
   /** Finite, nonnegative amount. Defaults to the sum of the segments. */
   value?: number;
   segments?: readonly BarListSegment[];
-  previousValue?: number;
+  /** `null` shows an en dash with no bar when no earlier period exists. */
+  previousValue?: number | null;
+  href?: string;
+  onNavigate?: (event: MouseEvent<HTMLAnchorElement>) => void;
 }
 
 export type BarListUnit =
@@ -89,7 +92,7 @@ export function barListTable(
   },
 ): FigureTableData {
   const format = tableFormatter(t, unit);
-  const paired = rows.some(({ previousValue }) => previousValue != null);
+  const paired = rows.some(({ previousValue }) => previousValue !== undefined);
   const parts = new Map<string, string>();
   for (const row of rows) {
     for (const part of row.segments ?? []) {
@@ -117,7 +120,12 @@ export function barListTable(
         cells: {
           name: rowLabel(row),
           value: format(total(row)),
-          previous: row.previousValue == null ? "" : format(row.previousValue),
+          previous:
+            row.previousValue === undefined
+              ? ""
+              : row.previousValue === null
+                ? "–"
+                : format(row.previousValue),
           ...Object.fromEntries(
             Array.from(parts.keys(), (id) => [
               `segment:${id}`,
@@ -139,7 +147,13 @@ function barWidth(value: number, scale: number) {
 function RowName({ row }: { row: BarListRow }) {
   return (
     <p className={styles.name} data-slot="bar-list-name">
-      {row.label}
+      {row.href ? (
+        <a className={styles.link} href={row.href} onClick={row.onNavigate}>
+          {row.label}
+        </a>
+      ) : (
+        row.label
+      )}
       {row.sublabel && <span className={styles.sublabel}> {row.sublabel}</span>}
       {row.detail && (
         <span data-slot="bar-list-detail"> {row.detail.content}</span>
@@ -190,6 +204,35 @@ function TrackLine({
       </span>
       <RowValue value={value} formatted={formatted} previous={previous} />
     </div>
+  );
+}
+
+function PreviousSlot({
+  previous,
+  scale,
+  format,
+}: {
+  previous: number | null;
+  scale: number;
+  format: (value: number) => string;
+}) {
+  if (previous === null) {
+    return (
+      <div className={styles.line}>
+        <span aria-hidden="true" />
+        <span className={styles.amount} data-muted="true">
+          –
+        </span>
+      </div>
+    );
+  }
+  return (
+    <TrackLine
+      value={previous}
+      formatted={format(previous)}
+      scale={scale}
+      previous
+    />
   );
 }
 
@@ -301,11 +344,15 @@ export function BarList({
     valueWidth = Math.max(
       valueWidth,
       Array.from(formatted).length,
-      previous == null ? 0 : Array.from(format(previous)).length,
+      previous === undefined
+        ? 0
+        : previous === null
+          ? 1
+          : Array.from(format(previous)).length,
     );
   }
   const scale = max != null && max > 0 ? max : inferredScale;
-  const paired = items.some(({ previous }) => previous != null);
+  const paired = items.some(({ previous }) => previous !== undefined);
 
   return (
     <FigureMarks
@@ -333,12 +380,14 @@ export function BarList({
       >
         {items.map(({ row, value, formatted, previous, parts }) => {
           const previousLabel =
-            previous == null
+            previous === undefined
               ? undefined
-              : t("ui.patterns.barList.previous", {
-                  label: legend[1],
-                  value: format(previous),
-                });
+              : previous === null
+                ? t("ui.patterns.barList.noPrevious", { label: legend[1] })
+                : t("ui.patterns.barList.previous", {
+                    label: legend[1],
+                    value: format(previous),
+                  });
           const label = rowLabel(row);
           const rowKey = `${String(row.id.length)}:${row.id}`;
           return (
@@ -371,13 +420,43 @@ export function BarList({
                     </FigureMark>
                   )}
                 </div>
+              ) : row.href && !tint ? (
+                <div
+                  className={styles.row}
+                  data-slot="bar-list-linked-row"
+                  data-paired={previous !== undefined || undefined}
+                >
+                  <RowName row={row} />
+                  <FigureMark
+                    value={rowKey}
+                    label={
+                      previousLabel ? `${label} · ${previousLabel}` : label
+                    }
+                    detail={formatted}
+                    className={styles.rowMark}
+                    data-paired={previous !== undefined || undefined}
+                  >
+                    <TrackLine
+                      value={value}
+                      formatted={formatted}
+                      scale={scale}
+                    />
+                    {previous !== undefined && (
+                      <PreviousSlot
+                        previous={previous}
+                        scale={scale}
+                        format={format}
+                      />
+                    )}
+                  </FigureMark>
+                </div>
               ) : (
                 <FigureMark
                   value={rowKey}
                   label={previousLabel ? `${label} · ${previousLabel}` : label}
                   detail={formatted}
                   className={cx(styles.row, styles.rowMark)}
-                  data-paired={previous != null || undefined}
+                  data-paired={previous !== undefined || undefined}
                 >
                   {tint ? (
                     <>
@@ -401,12 +480,11 @@ export function BarList({
                         formatted={formatted}
                         scale={scale}
                       />
-                      {previous != null && (
-                        <TrackLine
-                          value={previous}
-                          formatted={format(previous)}
+                      {previous !== undefined && (
+                        <PreviousSlot
+                          previous={previous}
                           scale={scale}
-                          previous
+                          format={format}
                         />
                       )}
                     </>

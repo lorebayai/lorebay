@@ -149,7 +149,7 @@ mod search_name;
 pub(crate) use search_name::{
     KnowledgeName, NameRows, SearchNames, SearchRow, SearchSpaces, current_name,
 };
-use search_name::{NameKind, SearchNameRepository};
+pub(crate) use search_name::{NameKind, SearchNameRepository};
 mod short_link;
 mod space;
 mod space_agent_delivery;
@@ -357,7 +357,9 @@ pub(crate) use goal_round_decision::GoalRoundDecisionRepository;
 pub(crate) use goal_round_found::GoalRoundFoundRepository;
 pub(crate) use goal_spend_report::GoalSpendReportRepository;
 
+mod goal_proposal_version;
 mod goal_terms;
+pub(crate) use goal_proposal_version::GoalProposalVersionRepository;
 pub(crate) use goal_terms::GoalTermsRepository;
 
 mod goal_term_check;

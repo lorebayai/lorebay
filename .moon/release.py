@@ -82,9 +82,10 @@ def setup():
 
 def notices(project):
     target = os.environ["RELEASE_TARGET"]
-    if target not in TARGETS:
+    renderer = project == "libs/rust/renderer"
+    if target not in TARGETS and not (renderer and target in ("x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu")):
         raise SystemExit(f"Unsupported release target: {target}")
-    executable = EXECUTABLES[project]
+    executable = "lorebay-renderer" if renderer else EXECUTABLES[project]
     tools = install_tools()
     directory = ROOT / "target" / "release-archives" / target / executable
     directory.mkdir(parents=True, exist_ok=True)
@@ -94,7 +95,8 @@ def notices(project):
     template = directory / "notices.hbs"
     template.write_text("# Third-party notices\n\n{{#each licenses}}\n## {{{name}}}\n\n{{#each used_by}}- {{crate.name}} {{crate.version}}\n{{/each}}\n{{{text}}}\n\n{{/each}}")
     notices = directory / "THIRD-PARTY-NOTICES.txt"
-    run(tools["cargo-about"], "generate", "--locked", "--fail", "--manifest-path", str(ROOT / project / "Cargo.toml"), "--target", target, "--config", str(config), "--output-file", str(notices), str(template))
+    features = ["--features", "sidecar"] if renderer else []
+    run(tools["cargo-about"], "generate", "--locked", "--fail", "--manifest-path", str(ROOT / project / "Cargo.toml"), *features, "--target", target, "--config", str(config), "--output-file", str(notices), str(template))
     if project == "services/daemon":
         # The server's binary holds these fonts and syntax definitions, whose licenses `cargo about` can't see.
         previews = ROOT / "libs/rust/core/src/domain/previews"
