@@ -44,18 +44,25 @@ export function clearFreshChallenge() {
   return cookieChange(name, "", 0);
 }
 
+const freshReturn = (viewerId: string, next: string) =>
+  JSON.stringify([viewerId, next]);
+
 /**
- * Keeps where a fresh sign-in under way returns to, since a provider or second-step return can't say it
- * was fresh. Without an address it expires the cookie.
+ * Keeps who is signing in again and where to, since a provider or second-step return can't say it was
+ * fresh. Without them it expires the cookie.
  */
-export function freshReturnCookie(next: string | undefined) {
-  return next === undefined
-    ? cookieChange(returnName, "", 0)
-    : cookieChange(returnName, next, lifetime);
+export function freshReturnCookie(kept?: { viewerId: string; next: string }) {
+  return kept
+    ? cookieChange(returnName, freshReturn(kept.viewerId, kept.next), lifetime)
+    : cookieChange(returnName, "", 0);
 }
 
-export function isFreshReturn(cookies: SessionCookies, next: string): boolean {
-  return cookies[returnName] === next;
+export function isFreshReturn(
+  cookies: SessionCookies,
+  viewerId: string,
+  next: string,
+): boolean {
+  return cookies[returnName] === freshReturn(viewerId, next);
 }
 
 /** Binds one Settings password return key to its outgoing account and start time. */

@@ -207,7 +207,7 @@ export async function signedInAddress(
     target.searchParams.delete("resume");
   }
   // The step comes first; the next ordinary sign-in asks for the username.
-  if (isFreshReturn(heldCookies, returnPath(next))) {
+  if (isFreshReturn(heldCookies, session.userId, returnPath(next))) {
     return afterAuthAddress(target);
   }
   const cleanedNext = `${target.pathname}${target.search}${target.hash}`;

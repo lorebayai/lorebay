@@ -14,7 +14,7 @@ import {
   freshReturnCookie,
   takeFreshChallenge,
 } from "../../server/fresh-challenge";
-import { readsAsSignedIn } from "../../server/gate";
+import { getReadingViewer } from "../../server/gate";
 import { signInLanguages } from "../../server/sign-in-languages";
 import {
   emailInput,
@@ -95,9 +95,13 @@ export async function signInAction(
   const intent = requested ?? (methods.password ? "password" : "email_link");
   const store = await cookies();
   // The second-step page's way back sends `fresh` too, on a sign-in that reads nothing yet.
-  const again = fresh && next !== undefined && (await readsAsSignedIn());
+  const viewer = fresh && next !== undefined ? await getReadingViewer() : null;
   // Every attempt writes it, so an ordinary one forgets an abandoned step.
-  store.set(freshReturnCookie(again ? nextPath : undefined));
+  store.set(
+    freshReturnCookie(
+      viewer ? { viewerId: viewer.userId, next: nextPath } : undefined,
+    ),
+  );
   const snapshot = Object.fromEntries(
     store.getAll().map(({ name, value }) => [name, value]),
   );
