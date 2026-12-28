@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::helpers::{approve, body, creation, read, requests_path, submit, web_post};
-use super::knowledge_proposals::authorize_claude_agent;
+use super::knowledge_proposals::{authorize_claude_agent, submit_batch};
 use crate::exports::browser_request;
 use crate::helpers::{
     DEVICE_A, NEWEST_VERSION, REDIRECT_URI, Server, assert_problem, authorize_for,
@@ -265,15 +265,18 @@ async fn get_request_reads_key_from_arrival() {
 #[tokio::test]
 async fn approval_arrival_names_decided_change_in_open_request() {
     let (server, owner, agent) = fixture().await;
-    let task = session_task(&server, &agent, "sess-a").await;
-    let mut submitted = Value::Null;
-    for path in ["First guide", "Second guide"] {
-        let mut args = creation(path);
-        args["task_id"] = task["task_id"].clone();
-        args["rationale"] = json!("Improve the guides");
-        submitted = call(&server, &agent, "propose_knowledge", args).await;
-    }
-    let decided = approve(&server, &owner, submitted["key"].as_str().unwrap()).await;
+    list_arrivals_mcp(&server, &agent, "sess-a", None).await;
+    let proposals = ["First guide", "Second guide"]
+        .into_iter()
+        .map(|path| {
+            let mut proposal = creation(path);
+            proposal["rationale"] = json!("Improve the guides");
+            proposal
+        })
+        .collect();
+    let submitted = submit_batch(&server, &agent, proposals).await;
+    let key = submitted["requests"][0]["key"].as_str().unwrap();
+    let decided = approve(&server, &owner, key).await;
     assert_eq!(decided["status"], "pending");
     let arrived = list_arrivals_mcp(&server, &agent, "sess-a", None).await;
     let words = arrived["items"][0]["words"].as_str().unwrap();

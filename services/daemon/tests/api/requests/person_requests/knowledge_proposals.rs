@@ -33,7 +33,7 @@ pub(crate) async fn authorize_claude_agent(server: &Server, owner: &Value, name:
     authorize_for_client(server, &client_id, owner).await.tokens
 }
 
-async fn submit_batch(server: &Server, caller: &Value, proposals: Vec<Value>) -> Value {
+pub(super) async fn submit_batch(server: &Server, caller: &Value, proposals: Vec<Value>) -> Value {
     let response = request(
         server,
         caller,

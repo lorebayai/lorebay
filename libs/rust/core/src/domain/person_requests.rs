@@ -508,6 +508,25 @@ pub(super) async fn reads_archive_approval(
     )
 }
 
+pub(crate) async fn reads_archive_target(
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    target: CallTarget<'_>,
+) -> anyhow::Result<bool> {
+    let CallTarget::Object(TargetKind::Request, id) = target else {
+        return Ok(false);
+    };
+    let row = PersonRequestRepository::builder()
+        .connection(handle.transaction())
+        .build()
+        .read_in_tenant(&caller.tenant_id, id)
+        .await?;
+    match row {
+        Some(row) => Ok(reads_archive_approval(handle, caller, &row).await?),
+        None => Ok(false),
+    }
+}
+
 pub(super) async fn read_request_in_tenant(
     (handle, state): (OperationHandle<'_>, &LibraryState),
     caller: &Caller,

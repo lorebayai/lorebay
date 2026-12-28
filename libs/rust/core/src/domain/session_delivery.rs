@@ -519,6 +519,9 @@ async fn read_delivery_snapshot(
                 Err(error) => return Err(error.into()),
             }
             if let Some(error) = crate::archived_agent_refusal(tx, caller, target).await? {
+                if super::reads_archive_target(handle, caller, target).await? {
+                    return Ok(None);
+                }
                 return Err(DeliveryError::Caller(error));
             }
             let Some((space_uuid, inferred)) =

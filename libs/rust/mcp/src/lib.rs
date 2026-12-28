@@ -651,7 +651,7 @@ impl McpServer {
         if origin == ToolOrigin::Core
             && !matches!(
                 request.name.as_ref(),
-                "get_link" | "list_arrivals" | "withdraw_request"
+                "get_link" | "get_request" | "list_arrivals" | "withdraw_request"
             )
             && let Some(ref notice) = notice
         {
