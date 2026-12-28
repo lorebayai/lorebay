@@ -107,7 +107,9 @@ async fn space_export_names_who_asked_and_answered_a_question() {
             .await
             .unwrap();
         let resolution = decided.request.details.resolution.unwrap();
-        let markdown = export_request_markdown(store, &state, &owner, &asked.id).await;
+        let markdown =
+            export_request_markdown(store, &state, &owner, ExportScope::Space(SPACE), &asked.id)
+                .await;
         assert!(markdown.contains("Requested by research at "));
         assert!(markdown.contains("Options:\n\n- East\n- West\n"));
         assert!(markdown.contains("Answer: West\n"));
@@ -148,20 +150,23 @@ async fn space_export_names_the_verdict_on_a_review_request() {
             .await
             .unwrap();
 
-        let markdown = export_request_markdown(store, &state, &owner, &review.id).await;
+        let markdown =
+            export_request_markdown(store, &state, &owner, ExportScope::Space(SPACE), &review.id)
+                .await;
         assert!(markdown.contains(&format!("Reviews: {}, result version 1\n", task.key)));
         assert!(markdown.contains("Decision: Accepted\n"));
     })
     .await;
 }
 
-async fn export_request_markdown(
+pub(super) async fn export_request_markdown(
     store: &StoreFixture,
     state: &LibraryState,
     owner: &Caller,
+    scope: ExportScope<'_>,
     id: &str,
 ) -> String {
-    let export = build_export(store, state, owner, ExportScope::Space(SPACE)).await;
+    let export = build_export(store, state, owner, scope).await;
     let content = read_export_content(state, &store.streams, owner, &export.id.to_string(), None)
         .await
         .unwrap();

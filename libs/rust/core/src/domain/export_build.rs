@@ -40,7 +40,6 @@ use zip::{CompressionMethod, DateTime as ZipDateTime, ZipWriter};
 
 use super::ApprovalValue;
 use super::agent_file_stores::{content_bytes, version_location, version_scopes};
-use super::agent_names::agent_names_by_space;
 use super::export_comments::{ExportCommentTarget, read_record_comments};
 use super::export_revocation::revoke;
 use super::export_storage::{lapse_exports, location};
@@ -50,7 +49,8 @@ use super::key::{KeyKind, format_key};
 use super::knowledge_hash::resolved_proposal_title;
 use super::people::people_names;
 use super::person_request_list::{
-    approval_values, duplicate_entries, format_decline_reason, knowledge_decision_outcome,
+    RequestAgentNames, approval_values, duplicate_entries, format_decline_reason,
+    knowledge_decision_outcome, request_agents,
 };
 use super::person_requests::{person_is_party, withhold_change_words};
 use super::request_decide::{database_now, decision_outcome, live_database_now};
@@ -1375,7 +1375,7 @@ async fn read_requests(
         .collect();
     let goals = goal_names(tx, &rows).await?;
     let proposals = knowledge_request_proposals(state, tx, &rows).await?;
-    let names = RequestNames::load(tx, last.tenant_id, &rows, &proposals).await?;
+    let names = RequestNames::load(handle, last.tenant_id, &rows, &proposals).await?;
     let catalogs = handle.catalogs();
     let entries = rows
         .into_iter()
@@ -1761,28 +1761,25 @@ fn task_markdown(
 
 struct RequestNames {
     people: HashMap<String, String>,
-    agents: HashMap<(Uuid, Uuid), String>,
+    agents: RequestAgentNames,
 }
 
 impl RequestNames {
     async fn load(
-        tx: &DatabaseTransaction,
+        handle: OperationHandle<'_>,
         tenant: Uuid,
         rows: &[request::Model],
         proposals: &HashMap<Uuid, Vec<KnowledgeRequestProposal>>,
     ) -> Result<Self> {
         let tenant = tenant.to_string();
-        let deciders = proposals.values().flatten().filter_map(|p| p.decided_by);
         let ids = rows
             .iter()
-            .flat_map(|row| [Some(row.requested_by), row.decided_by])
-            .flatten()
-            .chain(deciders)
+            .flat_map(|row| once(row.requested_by).chain(row.decided_by))
+            .chain(proposals.values().flatten().filter_map(|p| p.decided_by))
             .map(|id| id.to_string())
             .collect::<Vec<_>>();
-        let spaces: Vec<_> = rows.iter().filter_map(|row| row.space_id).collect();
-        let people = people_names(tx, &tenant, &ids).await?;
-        let agents = agent_names_by_space(tx, &tenant, &spaces, None).await?;
+        let people = people_names(handle.transaction(), &tenant, &ids).await?;
+        let agents = request_agents(handle, &tenant, None, (rows, &HashMap::new())).await?;
         Ok(Self { people, agents })
     }
 
@@ -1791,10 +1788,10 @@ impl RequestNames {
     }
 
     fn requester(&self, row: &request::Model) -> Option<&str> {
-        row.space_id
-            .zip(row.requester_agent_id)
-            .and_then(|key| self.agents.get(&key).map(String::as_str))
-            .or_else(|| self.person(row.requested_by))
+        match row.requester_agent_id {
+            Some(id) => self.agents.get(row.space_id, id).map(String::as_str),
+            None => self.person(row.requested_by),
+        }
     }
 }
 
@@ -1813,7 +1810,7 @@ fn request_entry(
     catalogs: &lorebay_messages::Catalogs,
     (proposals, names): (&[KnowledgeRequestProposal], &RequestNames),
 ) -> Result<Entry> {
-    let approval = (row.kind == "approval")
+    let values = (row.kind == "approval")
         .then(|| approval_values(row.values.as_ref()))
         .transpose()?;
     let title = match (row.kind.as_str(), proposals) {
@@ -1828,7 +1825,7 @@ fn request_entry(
         .from_task_id
         .and_then(|task| task_keys.get(&task))
         .map(String::as_str);
-    let values = approval.as_deref();
+    let values = values.as_deref();
     let markdown = request_markdown(&row, (&title, task_key), values, (proposals, names))?;
     let mut data = request_data(&row, (&key, &title), values, task_key, catalogs);
     let decisions: Vec<_> = proposals
@@ -1908,10 +1905,9 @@ fn request_markdown(
         writeln!(markdown)?;
     }
     if row.status == "resolved" && row.resolution_decision.is_some() && row.kind != "knowledge" {
-        let label = if row.resolution_decision.as_deref() == Some("answer_request") {
-            "Answer"
-        } else {
-            "Decision"
+        let label = match row.resolution_decision.as_deref() {
+            Some("answer_request") => "Answer",
+            _ => "Decision",
         };
         writeln!(markdown, "{label}: {}\n", decision_outcome(row))?;
     } else if let Some(text) = &row.resolution_text {
@@ -1921,10 +1917,10 @@ fn request_markdown(
         proposal.write_markdown(&mut markdown, names)?;
     }
     if let Some(at) = row.decided_at {
-        match row
+        let decider = row
             .decided_by
-            .map_or(Some("the server"), |id| names.person(id))
-        {
+            .map_or(Some("the server"), |id| names.person(id));
+        match decider {
             Some(name) => writeln!(markdown, "Decided by {name} at {at}.")?,
             None => writeln!(markdown, "Decided at {at}.")?,
         }
