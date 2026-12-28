@@ -94,7 +94,8 @@
   transform: translateX(calc(-50% * var(--inline-direction-sign)));
 }
 
-.column[data-zero] .value {
+.column[data-zero] .value,
+.column[data-negative] .value {
   color: var(--color-on-surface-muted);
 }
 
@@ -222,6 +223,7 @@
   );
 }
 
+.series .column[data-negative] .bar,
 .series .column[data-zero]:not([data-unallocated]) .bar {
   block-size: 0;
   border: 0;

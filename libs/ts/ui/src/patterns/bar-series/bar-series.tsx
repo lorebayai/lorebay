@@ -219,8 +219,11 @@ export function BarSeries({
   const axisRef = useRef<HTMLDivElement>(null);
   const word = size === "word";
   const hasPositiveValue = points.some(({ value }) => value > 0);
+  const hasNegativeValue = points.some(({ value }) => value < 0);
   const draft =
-    !hasPositiveValue && !points.some(({ unallocated }) => unallocated);
+    !hasPositiveValue &&
+    !hasNegativeValue &&
+    !points.some(({ unallocated }) => unallocated);
   const last = points.length - 1;
   const peak = points.reduce(
     (high, point, index) =>
@@ -260,7 +263,13 @@ export function BarSeries({
   const averageText =
     reference === undefined
       ? undefined
-      : t("ui.charts.barSeries.average", { value: formatValue(reference) });
+      : t("ui.charts.barSeries.average", {
+          value: formatValue(
+            Math.abs(reference) >= 0.01
+              ? Math.round(reference * 100) / 100
+              : reference,
+          ),
+        });
 
   const chart = draft ? (
     <div className={styles.columns} dir="ltr">
@@ -292,12 +301,14 @@ export function BarSeries({
       >
         {points.map((point, index) => {
           const isLast = index === last;
+          const isNegative = point.value < 0;
           const isZero = point.value <= 0;
           const value = formatValue(point.value);
           const printed =
             !word &&
-            hasPositiveValue &&
-            (values === "all" ||
+            (hasPositiveValue || hasNegativeValue) &&
+            (isNegative ||
+              values === "all" ||
               (values === "peak" && index === peak) ||
               (isLast && (values === "last" || values === "peak")));
           return (
@@ -312,6 +323,7 @@ export function BarSeries({
                   "--bar-height": percentage(Math.max(0, point.value), top),
                 } as CSSProperties
               }
+              data-negative={isNegative || undefined}
               data-zero={isZero || undefined}
               data-unallocated={point.unallocated || undefined}
               data-soft={(variant === "latest" && !isLast) || undefined}
@@ -322,6 +334,7 @@ export function BarSeries({
               <span
                 className={styles.bar}
                 data-figure-anchor=""
+                data-negative={isNegative || undefined}
                 data-zero={isZero || undefined}
                 aria-hidden="true"
               />

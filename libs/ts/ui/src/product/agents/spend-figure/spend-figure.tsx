@@ -51,7 +51,7 @@ export type SpendReport =
       goal?: string;
     }
   | { kind: "subscription" }
-  | { kind: "stopped"; lastReported: string; age: string };
+  | { kind: "stopped"; lastReported: string; age: string; unit?: string };
 
 export type SpendFigureProps = Omit<PartProps<"div">, "children"> & {
   agent: SpendFigureAgent;
@@ -74,11 +74,11 @@ export function formatSpendAmount(
   unit?: string,
   options?: NumberFormatOptions,
 ) {
-  if (!unit || unit.trim().toLowerCase() === "usd") {
+  if (!unit || unit.toLowerCase() === "usd") {
     return format.money(amount, options);
   }
   return t("ui.agentWidgets.spendFigure.unitAmount", {
-    amount: format.number(amount, { maximumFractionDigits: 2, ...options }),
+    amount: format.number(amount, { maximumFractionDigits: 6, ...options }),
     unit: `\u2068${unit}\u2069`,
   });
 }
@@ -95,10 +95,16 @@ function reportingExplanation(
   const tool = vendor || harness;
   const agent = `\u2068${name}\u2069`;
   if (report.kind === "stopped") {
-    return t("ui.agentWidgets.spendFigure.lastReportedOn", {
-      agent,
-      date: report.lastReported,
-    });
+    return report.unit
+      ? t("ui.agentWidgets.spendFigure.lastReportedUnitOn", {
+          agent,
+          unit: `\u2068${report.unit}\u2069`,
+          date: report.lastReported,
+        })
+      : t("ui.agentWidgets.spendFigure.lastReportedOn", {
+          agent,
+          date: report.lastReported,
+        });
   }
   if (report.kind === "subscription") {
     return t("ui.agentWidgets.spendFigure.noDailySpend", {
@@ -213,12 +219,14 @@ function ReportsStopped({
   name,
   age,
   lastReported,
+  unit,
   href,
   onAgentClick,
 }: {
   name: string;
   age: string;
   lastReported?: string;
+  unit?: string;
   href?: string;
   onAgentClick?: (event: MouseEvent<HTMLAnchorElement>) => void;
 }) {
@@ -229,9 +237,14 @@ function ReportsStopped({
         <Icon className={styles.clock} icon={Clock} />
         <span>
           {lastReported
-            ? t("ui.agentWidgets.spendFigure.lastReported", {
-                date: lastReported,
-              })
+            ? unit
+              ? t("ui.agentWidgets.spendFigure.lastReportedUnit", {
+                  date: lastReported,
+                  unit: `\u2068${unit}\u2069`,
+                })
+              : t("ui.agentWidgets.spendFigure.lastReported", {
+                  date: lastReported,
+                })
             : t("ui.agentWidgets.spendFigure.stopped", { age })}
         </span>
       </span>
@@ -394,6 +407,7 @@ export function SpendFigure({
                   lastReported={
                     showLastReported ? report.lastReported : undefined
                   }
+                  unit={report.unit}
                   href={agentHref}
                   onAgentClick={onAgentClick}
                 />
