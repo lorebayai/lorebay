@@ -92,6 +92,20 @@ struct QuestionBody {
 #[serde(deny_unknown_fields)]
 pub(crate) struct AskSponsorBody {
     words: String,
+    /// The sponsor and agent shown when the person started writing the question.
+    #[builder(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    expected: Option<SponsorSnapshot>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
+struct SponsorSnapshot {
+    #[schema(value_type = String, format = "uuid")]
+    person_id: Uuid,
+    #[schema(value_type = String, format = "uuid")]
+    agent_id: Uuid,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -210,13 +224,14 @@ pub(crate) async fn offer<S: WebApiState>(
     request_body = AskSponsorBody, responses(
         (status = 201, body = WriteResult<ActionResponse>),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 401, description = "auth.unauthorized", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; cli_sign_in.ended", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "caller.person_only; access.role_not_allowed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 409, description = "task.state_invalid; space.held; space.archived", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json")
     ))]
 pub(crate) async fn ask_sponsor<S: WebApiState>(
@@ -229,7 +244,7 @@ pub(crate) async fn ask_sponsor<S: WebApiState>(
     caller.person()?;
     let (space, task, ids) = resolve_task_write(&state, &caller, &path, key).await?;
     let hash_body = serde_json::to_value(&body).map_err(anyhow::Error::from)?;
-    let action = Action::AskSponsor(Secret::from(task), body.words);
+    let action = Action::AskSponsor(Secret::from(task), body);
     let route = "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/ask-sponsor";
     perform_prepared(
         state.library(),
@@ -662,7 +677,7 @@ enum Action {
     Ask(AskQuestion),
     AskApproval(AskApproval),
     AskControl(AskControlOperation),
-    AskSponsor(Secret<String>, String),
+    AskSponsor(Secret<String>, AskSponsorBody),
     Decline(RequestDecline),
     NotMe(NotMeRequestInput),
     Offer(OfferTask),
@@ -744,8 +759,11 @@ impl Action {
             (Self::Ask(input), Some(space)) => {
                 return asked(ask_question(write, caller, space, input).await);
             }
-            (Self::AskSponsor(task, words), Some(space)) => {
-                return asked(ask_task_sponsor(write, caller, space, &task, words).await);
+            (Self::AskSponsor(task, body), Some(space)) => {
+                let expected = body.expected.map(|ids| (ids.person_id, ids.agent_id));
+                return asked(
+                    ask_task_sponsor(write, caller, space, &task, (body.words, expected)).await,
+                );
             }
             (Self::AskApproval(input), Some(space)) => {
                 return asked(lorebay_core::ask_approval(write, caller, space, input).await);

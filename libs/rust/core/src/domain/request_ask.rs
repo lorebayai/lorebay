@@ -231,7 +231,7 @@ pub async fn ask_request(
                 write,
                 caller,
                 space,
-                (Some(input.to.as_str()), input.task_id.as_ref()),
+                (AskRecipient::Named(Some(&input.to)), input.task_id.as_ref()),
                 kind.form().as_str(),
             )
             .await?
@@ -269,19 +269,14 @@ pub async fn ask_question(
     space: &str,
     input: AskQuestion,
 ) -> Result<AskedRequest, PersonRequestError> {
-    let operation = WriteOperation::AskQuestion;
-    write
-        .begin_operation(caller, operation, CallTarget::Space(space))
-        .await??;
-    let (row, task) = opening(
+    write_question(
         write,
         caller,
         space,
-        (input.to.as_deref(), input.task_id.as_ref()),
-        "question",
+        input,
+        (WriteOperation::AskQuestion, None),
     )
-    .await?;
-    write_question(write, caller, (row, task), input, operation).await
+    .await
 }
 
 /// Opens a non-blocking question for the current sponsor of a quiet task.
@@ -290,47 +285,21 @@ pub async fn ask_task_sponsor(
     caller: &Caller,
     space: &str,
     task: &Secret<String>,
-    words: String,
+    (words, expected): (String, Option<(Uuid, Uuid)>),
 ) -> Result<AskedRequest, PersonRequestError> {
     caller.person()?;
-    let operation = WriteOperation::AskSponsor;
-    write
-        .begin_operation(caller, operation, CallTarget::Space(space))
-        .await??;
-    let authorized = lock_request_space(write, caller, space, WRITE_ROLES).await?;
-    let (_, task) = lock_ask_task_and_goal(write, caller, &authorized.space, task).await?;
-    let task = task.ok_or(TaskAccessError::NotFound)?;
-    open_space(
+    let input = AskQuestion::builder()
+        .question(words)
+        .task_id(Some(task.clone()))
+        .build();
+    write_question(
         write,
-        authorized.space.id,
-        SpaceEntry::Target(authorized.role),
-    )
-    .await?;
-    if task.state != "working" || !task.quiet {
-        return Err(
-            TaskAccessError::StateRefused(message!(messages, "task-sponsor-not-quiet")).into(),
-        );
-    }
-    if task.agent_id.is_none() {
-        return Err(
-            TaskAccessError::StateRefused(message!(messages, "task-sponsor-unavailable")).into(),
-        );
-    }
-    let sponsor = task.person_id.to_string();
-    if sponsor == caller.person_id() {
-        return Err(TaskAccessError::PermissionRequired.into());
-    }
-    let space_id = authorized.space.id;
-    let to = resolve_recipient(
-        write.transaction(),
         caller,
-        &space_id.to_string(),
-        Some(&sponsor),
+        space,
+        input,
+        (WriteOperation::AskSponsor, expected),
     )
-    .await?;
-    let input = AskQuestion::builder().question(words).build();
-    let row = opening_row(write, caller, space_id, ("question", Some(&task)), to).await?;
-    write_question(write, caller, (row, Some(task)), input, operation).await
+    .await
 }
 
 /// Offers a task to another active contributor or above, putting down the caller's claim first.
@@ -357,7 +326,7 @@ pub async fn offer_task(
         write,
         caller,
         space,
-        (Some(&input.to), Some(&input.task_id)),
+        (AskRecipient::Named(Some(&input.to)), Some(&input.task_id)),
     )
     .await?;
     let mut task = task.ok_or(TaskAccessError::NotFound)?;
@@ -486,7 +455,10 @@ pub async fn ask_approval(
         write,
         caller,
         space,
-        (input.to.as_deref(), input.task_id.as_ref()),
+        (
+            AskRecipient::Named(input.to.as_deref()),
+            input.task_id.as_ref(),
+        ),
         "approval",
     )
     .await?;
@@ -1395,11 +1367,16 @@ async fn carry_kind(
     Ok(())
 }
 
+enum AskRecipient<'a> {
+    Named(Option<&'a str>),
+    QuietSponsor(Option<(Uuid, Uuid)>),
+}
+
 async fn open_ask(
     write: &mut Write<'_>,
     caller: &Caller,
     space: &str,
-    (to, task): (Option<&str>, Option<&Secret<String>>),
+    (to, task): (AskRecipient<'_>, Option<&Secret<String>>),
 ) -> Result<
     (
         AuthorizedSpace,
@@ -1411,7 +1388,13 @@ async fn open_ask(
 > {
     let authorized = lock_request_space(write, caller, space, WRITE_ROLES).await?;
     let space_id = authorized.space.id.to_string();
-    let recipient = resolve_recipient(write.transaction(), caller, &space_id, to).await?;
+    let (named, expected) = match to {
+        AskRecipient::Named(to) => (
+            Some(resolve_recipient(write.transaction(), caller, &space_id, to).await?),
+            None,
+        ),
+        AskRecipient::QuietSponsor(expected) => (None, expected),
+    };
     let (goal, task) = if let Some(task) = task {
         lock_ask_task_and_goal(write, caller, &authorized.space, task).await?
     } else {
@@ -1423,7 +1406,41 @@ async fn open_ask(
         SpaceEntry::Target(authorized.role),
     )
     .await?;
+    let recipient = if let Some(person) = named {
+        person
+    } else {
+        let task = task.as_ref().ok_or(TaskAccessError::NotFound)?;
+        let sponsor = quiet_sponsor(task, caller, expected)?;
+        resolve_recipient(write.transaction(), caller, &space_id, Some(&sponsor)).await?
+    };
     Ok((authorized, recipient, goal, task))
+}
+
+fn quiet_sponsor(
+    task: &space_task::Model,
+    caller: &Caller,
+    expected: Option<(Uuid, Uuid)>,
+) -> Result<String, TaskAccessError> {
+    if task.state != "working" || !task.quiet {
+        return Err(TaskAccessError::StateRefused(message!(
+            messages,
+            "task-sponsor-not-quiet"
+        )));
+    }
+    if task.agent_id.is_none()
+        || expected
+            .is_some_and(|(person, agent)| task.person_id != person || task.agent_id != Some(agent))
+    {
+        return Err(TaskAccessError::StateRefused(message!(
+            messages,
+            "task-sponsor-unavailable"
+        )));
+    }
+    let sponsor = task.person_id.to_string();
+    if sponsor == caller.person_id() {
+        return Err(TaskAccessError::PermissionRequired);
+    }
+    Ok(sponsor)
 }
 
 async fn lock_ask_task_and_goal(
@@ -1464,39 +1481,23 @@ async fn opening(
     write: &mut Write<'_>,
     caller: &Caller,
     space: &str,
-    (to, task): (Option<&str>, Option<&Secret<String>>),
+    (to, task): (AskRecipient<'_>, Option<&Secret<String>>),
     kind: &str,
 ) -> Result<(space_person_request::Model, Option<space_task::Model>), PersonRequestError> {
     let (authorized, recipient, _, mut task) = open_ask(write, caller, space, (to, task)).await?;
+    let space_id = authorized.space.id.to_string();
     if let Some(task) = task.as_mut() {
         super::task_leases::renew(write, caller, task).await?;
     }
-    let row = opening_row(
-        write,
+    let (number, link_token) = next_identifiers(write, &space_id).await?;
+    let row = new_request(
         caller,
-        authorized.space.id,
+        (Some(authorized.space.id), Some(number), link_token),
         (kind, task.as_ref()),
         recipient,
-    )
-    .await?;
-    Ok((row, task))
-}
-
-async fn opening_row(
-    write: &Write<'_>,
-    caller: &Caller,
-    space: Uuid,
-    target: (&str, Option<&space_task::Model>),
-    recipient: Uuid,
-) -> Result<space_person_request::Model, PersonRequestError> {
-    let (number, link_token) = next_identifiers(write, &space.to_string()).await?;
-    new_request(
-        caller,
-        (Some(space), Some(number), link_token),
-        target,
-        recipient,
         stored_time(write.now_millis()?)?.with_timezone(&chrono::Utc),
-    )
+    )?;
+    Ok((row, task))
 }
 
 const MAX_LISTED_PEOPLE: usize = 10;
@@ -1809,15 +1810,26 @@ fn check_why_line(why: Option<&str>, field: &'static str) -> Result<(), PersonRe
 async fn write_question(
     write: &mut Write<'_>,
     caller: &Caller,
-    (mut row, task): (space_person_request::Model, Option<space_task::Model>),
+    space: &str,
     input: AskQuestion,
-    operation: WriteOperation,
+    (operation, expected): (WriteOperation, Option<(Uuid, Uuid)>),
 ) -> Result<AskedRequest, PersonRequestError> {
-    let field = if operation == WriteOperation::AskSponsor {
-        "words"
+    write
+        .begin_operation(caller, operation, CallTarget::Space(space))
+        .await??;
+    let (to, field) = if operation == WriteOperation::AskSponsor {
+        (AskRecipient::QuietSponsor(expected), "words")
     } else {
-        "question"
+        (AskRecipient::Named(input.to.as_deref()), "question")
     };
+    let (mut row, task) = opening(
+        write,
+        caller,
+        space,
+        (to, input.task_id.as_ref()),
+        "question",
+    )
+    .await?;
     let cleaner = prepare_question(&mut row, input, field, &write.state().settings().core.texts)?;
     row.blocking &= task
         .as_ref()

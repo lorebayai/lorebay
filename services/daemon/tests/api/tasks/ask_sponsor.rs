@@ -4,6 +4,7 @@ use reqwest::{Method, Response, StatusCode};
 use sea_orm::sea_query::{Expr, ExprTrait, Query};
 use sea_orm::{ConnectionTrait, DeriveIden};
 use serde_json::{Value, json};
+use uuid::Uuid;
 
 use super::helpers::{SPACE, append, create, setup, space_member, tasks_path};
 use crate::helpers::{Server, assert_problem, list_page, login, namespace_space_path, request};
@@ -67,7 +68,30 @@ async fn ask_sponsor_sends_question_to_quiet_tasks_sponsor() {
         .await;
         assert_eq!(problem["errors"][0]["field"], "words");
     }
-    let response = ask(&server, &bob, &task, "task_id").await;
+    let detail_path = format!("{}/{}", tasks_path(), task["task_id"].as_str().unwrap());
+    let detail = list_page(&server, &bob, &detail_path, &[]).await;
+    let expected = json!({"person_id": detail["person_id"], "agent_id": detail["agent_id"]});
+    for field in ["person_id", "agent_id"] {
+        let mut stale = expected.clone();
+        stale[field] = json!(Uuid::nil());
+        let response = request(
+            &server,
+            &bob,
+            Method::POST,
+            &path,
+            json!({"words": WORDS, "expected": stale}),
+        )
+        .await;
+        assert_problem(response, StatusCode::CONFLICT, "task.state_invalid").await;
+    }
+    let response = request(
+        &server,
+        &bob,
+        Method::POST,
+        &path,
+        json!({"words": WORDS, "expected": expected}),
+    )
+    .await;
     assert_eq!(response.status(), StatusCode::CREATED);
     let queued: Value = response.json().await.unwrap();
     assert_eq!(queued["outcome"], "done");
