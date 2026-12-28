@@ -490,7 +490,10 @@ pub(crate) struct GoalCheck {
     pub note: Option<String>,
     #[arg(long, help = "File to attach as evidence; from a person only")]
     pub file: Option<PathBuf>,
-    #[arg(long, help = "Wording version of the check you read")]
+    #[arg(
+        long,
+        help = "Wording version that goal show prints for the check; a person must give it"
+    )]
     pub wording_version: Option<i64>,
 }
 
