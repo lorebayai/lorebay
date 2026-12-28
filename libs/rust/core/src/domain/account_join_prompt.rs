@@ -3,7 +3,7 @@ use std::slice::from_ref;
 use typed_builder::TypedBuilder;
 
 use super::connect_tool::{last_named_tool, name_connect_tool};
-use super::join_prompt_connect::{self, ConnectGoal, ConnectMessage, SpacePrompt};
+use super::join_prompt_connect::{self, ConnectGoal, ConnectMessage, SpaceOrder, SpacePrompt};
 use crate::domain::stored::require_stored_id;
 use crate::repository::{MemberRepository, SpaceRepository};
 use crate::{
@@ -92,14 +92,18 @@ fn space_words(
     tool: Option<&str>,
     in_space: bool,
 ) -> (Option<String>, Option<String>) {
-    let first = !in_space;
+    let order = if in_space {
+        SpaceOrder::Additional
+    } else {
+        SpaceOrder::First
+    };
     let prompt = join_prompt_connect::create_space_prompt(
         state,
         &SpacePrompt {
             namespace_id: &namespace.id,
             namespace_slug: &namespace.slug,
             address,
-            first,
+            order,
         },
     );
     let message = tool.and_then(|tool| {
@@ -107,7 +111,7 @@ fn space_words(
             state,
             tool,
             &ConnectMessage {
-                goal: ConnectGoal::CreateSpace { first },
+                goal: ConnectGoal::CreateSpace(order),
                 namespace_id: &namespace.id,
                 namespace_slug: &namespace.slug,
                 address,
