@@ -61,7 +61,6 @@ use super::helpers::{
     org_member, target, uid, wait_for_events, with_postgres, with_sqlite,
 };
 use super::isolation::other_tenant;
-use super::task_claims::StepClock;
 
 const GROUPED_WITHIN: Duration = Duration::from_secs(30 * 60);
 
