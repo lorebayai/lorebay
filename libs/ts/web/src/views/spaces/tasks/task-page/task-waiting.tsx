@@ -61,7 +61,11 @@ function RequestKeyLink({
 }
 
 function retryLine({ content, scene }: TaskView) {
-  return content.failed?.retrySummary ?? content.failed?.needs ?? scene.title;
+  return (
+    <span className={css.barLine}>
+      {content.failed?.retrySummary ?? content.failed?.needs ?? scene.title}
+    </span>
+  );
 }
 
 export function AskSponsor({
