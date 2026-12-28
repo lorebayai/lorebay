@@ -23,20 +23,20 @@ Follow these playbook fragments:
   skill, each command skill setting `disable-model-invocation: true` with
   `agents/openai.yaml` `allow_implicit_invocation: false`, and all `SKILL.md`
   files staying harness-neutral) and `hooks` at `./hooks/hooks.json` with
-  executable scripts, that Claude Code's manifest carries
-  `<workspace version>+<UTC yyyymmddhhmm>.<8-hex hash>` (stamped with
-  `bash .moon/check-skill-plugin.sh --stamp`) beside an `icon.png` and Codex's
+  executable scripts, that Claude Code's manifest carries a version shaped
+  `<x.y.z>+<UTC yyyymmddhhmm>.<8-hex hash>` beside an `icon.png` and Codex's
   none, that neither carries
   `mcpServers` or `userConfig`, and that no file under `skill/`,
   `.claude-plugin/` or `.agents/` (outside `skill/tests/`) embeds a server URL
-  or MCP endpoint path. Two plugin changes conflict on that line: start the
-  merge first, replace the conflict block with `"version": "",`, stage the
-  resolution, then run `--stamp` after the later input's UTC minute has passed
-  and stage the result; never pick a side by hand. It also checks that Antigravity's manifest
+  or MCP endpoint path. It also checks that Antigravity's manifest
   `.antigravity-plugin/plugin.json` shares that metadata and those skills and
   has no `hooks`, `mcpServers`, `userConfig` or `version`, and that every
   command in `hooks.json`, which Antigravity reads, names an executable `./`
   file and ends in `antigravity`.
+- Never edit that `version` line in a pull request, and if a merge conflicts
+  on it, take `main`'s. After a merge,
+  `.github/workflows/stamp-skill-plugin.yml` runs
+  `bash .moon/check-skill-plugin.sh --stamp` on `main` and pushes the result.
 - Every skill sits under `skills/`: `agy` names one by its path from there, so
   a skill outside it gets `..` in its command.
 - Plugin files stay out of `skills/lorebay/`.

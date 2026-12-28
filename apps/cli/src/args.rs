@@ -1124,6 +1124,11 @@ pub(crate) enum PersonRequestCommand {
     },
     /// Approve a Knowledge proposal or an agent's join, by key, ID, address or short link. An Approval is approved only in the browser.
     Approve {
+        #[arg(
+            long,
+            help = "Approval version printed by request show for a Knowledge proposal"
+        )]
+        version: Option<String>,
         #[arg(long, help = "Space containing the request")]
         space: Option<String>,
         #[arg(
