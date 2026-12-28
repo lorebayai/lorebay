@@ -77,7 +77,7 @@ pub(crate) async fn login(
             let detail = if cancel(&http, &metadata, &request, end_limit).await {
                 "Sign-in cancelled."
             } else {
-                "Sign-in cancelled, but the server wasn't told; don't confirm the link in your browser."
+                "Stopped waiting for sign-in. The server didn't confirm cancellation. Don't confirm the link in your browser."
             };
             return Err(Failure::local(CLI_CANCELLED, detail));
         }

@@ -276,19 +276,21 @@ pub async fn check_hand_off_space(
         .await?
         .filter(|space| space.tenant_id.to_string() == caller.tenant_id)
         .ok_or(AgentMembershipError::NotFound)?;
-    let id = space.id.to_string();
-    let membership = MemberRepository::builder()
-        .connection(transaction)
-        .build()
-        .any_by_space_and_account(&id, caller.person_id())
-        .await?;
-    let member = membership.as_ref().is_some_and(|row| {
-        row.removed_at.is_none() || row.removed_cause.as_deref() == Some("space_archived")
-    });
-    if !member && !sponsor_may_join_open(transaction, caller, &space, membership.as_ref()).await? {
-        return Err(AgentMembershipError::NotFound);
-    }
     if space.state == "archived" {
+        let id = space.id.to_string();
+        let membership = MemberRepository::builder()
+            .connection(transaction)
+            .build()
+            .any_by_space_and_account(&id, caller.person_id())
+            .await?;
+        let member = membership
+            .as_ref()
+            .is_some_and(|row| row.removed_at.is_none());
+        if !member
+            && !sponsor_may_join_open(transaction, caller, &space, membership.as_ref()).await?
+        {
+            return Err(AgentMembershipError::NotFound);
+        }
         return Err(SpaceAccessError::Archived { space: space.name }.into());
     }
     if join_code.is_some_and(|code| space.join_code != code) {

@@ -36,7 +36,7 @@ use crate::domain::authorization::{
 use crate::domain::caller::VerifiedCaller;
 use crate::domain::client_document::document_host;
 use crate::domain::named_agents::{
-    self, HandOffDecisionError, HandOffDecisionInput, HandOffReadError,
+    self, HandOffDecisionError, HandOffDecisionInput, HandOffReadError, NamedAgentError,
 };
 use crate::domain::stored::wire_time;
 use crate::entity::hand_off;
@@ -315,6 +315,9 @@ async fn decide_link_request(
     .await
     .map_err(|error| match error {
         HandOffDecisionError::AlreadyUsed => AuthProblem::already_used(),
+        HandOffDecisionError::Archived(error) => {
+            super::agents::named_problem(NamedAgentError::Space(error))
+        }
         HandOffDecisionError::FixedPosts => {
             let detail = message!(messages, "auth-validation-failed-posts-connection");
             field_problem("posts", "fixed", detail).into()

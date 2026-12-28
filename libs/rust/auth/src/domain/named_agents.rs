@@ -2109,17 +2109,16 @@ pub(super) async fn live_agent_in_connection(
     Ok(agent)
 }
 
-#[derive(Debug)]
+#[derive(Debug, Error)]
 pub(crate) enum HandOffReadError {
+    #[error("This sign-in link was already used.")]
     AlreadyUsed,
-    Named(NamedAgentError),
+    #[error(transparent)]
+    Named(#[from] NamedAgentError),
 }
 
-impl<E: Into<NamedAgentError>> From<E> for HandOffReadError {
-    fn from(error: E) -> Self {
-        Self::Named(error.into())
-    }
-}
+const HAND_OFF_CONNECT: &str = "connect";
+const HAND_OFF_CANCEL: &str = "cancel";
 
 pub(crate) async fn resolve_hand_off(
     state: &AuthState,
@@ -2142,9 +2141,14 @@ pub(crate) async fn resolve_hand_off_for_consent(
     let person = caller
         .person()
         .map_err(|_| NamedAgentError::SponsorRequired)?;
-    let transaction = state.database.connection().begin().await?;
+    let transaction = state
+        .database
+        .connection()
+        .begin()
+        .await
+        .map_err(NamedAgentError::from)?;
     let row = find_hand_off(&transaction, person, token, state.clock.now(), None).await?;
-    transaction.commit().await?;
+    transaction.commit().await.map_err(NamedAgentError::from)?;
     Ok(row)
 }
 
@@ -2155,12 +2159,14 @@ async fn find_hand_off(
     now_time: SystemTime,
     expected_tenant: Option<&str>,
 ) -> Result<hand_off::Model, HandOffReadError> {
-    let now = unix_millis(now_time).map_err(anyhow::Error::from)?;
+    let now = unix_millis(now_time)
+        .map_err(anyhow::Error::from)
+        .map_err(NamedAgentError::from)?;
     let repo = HandOffRepository::builder().connection(transaction).build();
     let row = if let Ok(id) = Uuid::parse_str(token) {
-        repo.by_id(id).await?
+        repo.by_id(id).await.map_err(NamedAgentError::from)?
     } else if valid_link_token(token) {
-        repo.by_token(token).await?
+        repo.by_token(token).await.map_err(NamedAgentError::from)?
     } else {
         return Err(NamedAgentError::NotFound.into());
     }
@@ -2176,10 +2182,11 @@ async fn find_hand_off(
     }
     super::access::linked_person(transaction, row.account_id, &row.tenant_id.to_string())
         .await
-        .map_err(anyhow::Error::from)?
+        .map_err(anyhow::Error::from)
+        .map_err(NamedAgentError::from)?
         .ok_or(NamedAgentError::NotFound)?;
     if row.taken_at.is_some() {
-        return Err(if row.decision.as_deref() == Some("connect") {
+        return Err(if row.decision.as_deref() == Some(HAND_OFF_CONNECT) {
             HandOffReadError::AlreadyUsed
         } else {
             NamedAgentError::NotFound.into()
@@ -2225,6 +2232,7 @@ impl Debug for HandOffDecisionInput<'_> {
 #[derive(Debug)]
 pub(crate) enum HandOffDecisionError {
     AlreadyUsed,
+    Archived(lorebay_core::SpaceAccessError),
     FixedPosts,
     Named(NamedAgentError),
 }
@@ -2268,7 +2276,7 @@ pub async fn decide_hand_off(
         AuthorizationDecision::Decline
     };
     let tenant_id = caller.library_caller().tenant_id;
-    let (_, join) = decide_hand_off_keyed(
+    let result = decide_hand_off_keyed(
         state,
         caller,
         HandOffDecisionInput::builder()
@@ -2280,12 +2288,26 @@ pub async fn decide_hand_off(
     .await
     .map_err(|error| match error {
         HandOffDecisionError::AlreadyUsed => NamedAgentError::NotFound,
+        HandOffDecisionError::Archived(_) => {
+            NamedAgentError::Membership(lorebay_core::AgentMembershipError::InvalidCode)
+        }
         HandOffDecisionError::FixedPosts => {
             NamedAgentError::Internal(anyhow::anyhow!("unexpected posts constraint"))
         }
         HandOffDecisionError::Named(error) => error,
-    })?;
-    Ok(join)
+    });
+    match result {
+        Err(NamedAgentError::Membership(lorebay_core::AgentMembershipError::InvalidCode)) => {
+            let kind = caller.library_caller().tenant_kind;
+            Err(name_org_in_refusal(
+                state,
+                (tenant_id.as_str(), kind),
+                NamedAgentError::Membership(lorebay_core::AgentMembershipError::InvalidCode),
+            )
+            .await?)
+        }
+        other => other.map(|(_, join)| join),
+    }
 }
 
 pub(crate) async fn decide_hand_off_keyed(
@@ -2510,14 +2532,7 @@ async fn hand_off_allowance(
     lock_join_link(write, agent_caller).await?;
     let library_caller = VerifiedCaller::Agent(agent_caller.clone()).library_caller();
     let space_id = discovered.space_id.ok_or(NamedAgentError::NotFound)?;
-    lorebay_core::check_hand_off_space(
-        write.transaction(),
-        &library_caller,
-        space_id,
-        discovered.join_code.as_deref(),
-    )
-    .await
-    .map_err(NamedAgentError::from)?;
+    check_hand_off_allowance_space(write, &library_caller, space_id, discovered).await?;
     let space = space_id.to_string();
     confirm_join_space(
         state,
@@ -2549,6 +2564,28 @@ async fn hand_off_allowance(
         .begin_agent_join(&library_caller, &space, &join_input.name, new_agent)
         .await
         .map_err(|error| NamedAgentError::from(error).into())
+}
+
+async fn check_hand_off_allowance_space(
+    write: &Write<'_>,
+    caller: &Caller,
+    space_id: Uuid,
+    discovered: &hand_off::Model,
+) -> Result<(), HandOffDecisionError> {
+    match lorebay_core::check_hand_off_space(
+        write.transaction(),
+        caller,
+        space_id,
+        discovered.join_code.as_deref(),
+    )
+    .await
+    {
+        Ok(()) => Ok(()),
+        Err(lorebay_core::AgentMembershipError::Space(
+            archived @ lorebay_core::SpaceAccessError::Archived { .. },
+        )) => Err(HandOffDecisionError::Archived(archived)),
+        Err(error) => Err(NamedAgentError::from(error).into()),
+    }
 }
 
 fn check_space_less_allowance(
@@ -3501,8 +3538,8 @@ async fn consume_hand_off(
 ) -> Result<(), NamedAgentError> {
     let mut row = row.into_active_model();
     let label = match decision {
-        AuthorizationDecision::Approve => "connect",
-        AuthorizationDecision::Decline => "cancel",
+        AuthorizationDecision::Approve => HAND_OFF_CONNECT,
+        AuthorizationDecision::Decline => HAND_OFF_CANCEL,
     };
     row.decision = Set(Some(label.into()));
     row.taken_at = Set(Some(stored_time(now)?));

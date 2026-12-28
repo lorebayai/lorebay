@@ -684,7 +684,10 @@ pub(crate) async fn cancel_device_code(
     match lock_device_request(state, &transaction, &hash).await {
         Ok(row)
             if row.fresh_challenge.is_none()
-                && matches!(row.status.as_str(), "pending" | "approved") =>
+                && matches!(
+                    DeviceStatus::try_from(row.status.as_str())?,
+                    DeviceStatus::Pending | DeviceStatus::Approved
+                ) =>
         {
             let mut model: ActiveModel = row.into();
             model.status = Set(DeviceStatus::Declined.as_str().to_owned());
