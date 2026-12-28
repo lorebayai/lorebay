@@ -53,7 +53,7 @@ use super::person_request_list::{
     knowledge_decision_outcome, request_agents,
 };
 use super::person_requests::{person_is_party, withhold_change_words};
-use super::request_decide::{database_now, decision_outcome, live_database_now};
+use super::request_decide::{database_now, decision_label, decision_outcome, live_database_now};
 use crate::StoredReason;
 use crate::entity::{
     event, export, space, space_agent_file as file, space_agent_file_version as version,
@@ -1904,15 +1904,7 @@ fn request_markdown(
         }
         writeln!(markdown)?;
     }
-    if row.status == "resolved" && row.resolution_decision.is_some() && row.kind != "knowledge" {
-        let label = match row.resolution_decision.as_deref() {
-            Some("answer_request") => "Answer",
-            _ => "Decision",
-        };
-        writeln!(markdown, "{label}: {}\n", decision_outcome(row))?;
-    } else if let Some(text) = &row.resolution_text {
-        writeln!(markdown, "{text}\n")?;
-    }
+    write_request_resolution(&mut markdown, row)?;
     for proposal in proposals {
         proposal.write_markdown(&mut markdown, names)?;
     }
@@ -1926,6 +1918,29 @@ fn request_markdown(
         }
     }
     Ok(markdown)
+}
+
+fn write_request_resolution(markdown: &mut String, row: &request::Model) -> Result<()> {
+    let decision = row
+        .resolution_decision
+        .as_deref()
+        .filter(|_| row.status == "resolved" && row.kind != "knowledge");
+    match decision {
+        Some("answer_request") => writeln!(markdown, "Answer: {}\n", decision_outcome(row))?,
+        Some(_) => {
+            write!(markdown, "Decision: {}", decision_label(row))?;
+            if let Some(text) = &row.resolution_text {
+                write!(markdown, " — {text}")?;
+            }
+            writeln!(markdown, "\n")?;
+        }
+        None => {
+            if let Some(text) = &row.resolution_text {
+                writeln!(markdown, "{text}\n")?;
+            }
+        }
+    }
+    Ok(())
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
