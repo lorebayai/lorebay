@@ -610,12 +610,18 @@ async fn decide_change(
     Ok(super::ConfirmGoalOutcome::Done(Box::new(saved)))
 }
 
-async fn recheck_draft_people(
+async fn recheck_draft(
     write: &Write<'_>,
     caller: &Caller,
     space: &AuthorizedSpace,
     (goal, draft): (&space_goal::Model, &super::change::Draft),
 ) -> Result<(), GoalError> {
+    if draft.checks.is_empty() {
+        return Err(super::input::invalid(
+            "checks",
+            lorebay_messages::message!(messages, "core-validation-failed-goal-keep-check"),
+        ));
+    }
     let base = super::change::draft(write, goal).await?;
     let checks = draft
         .checks
@@ -806,7 +812,7 @@ async fn apply_change(
         let mut draft: super::change::Draft =
             serde_json::from_value(version.draft.ok_or(GoalError::NotFound)?)
                 .map_err(anyhow::Error::from)?;
-        recheck_draft_people(write, caller, space, (goal, &draft)).await?;
+        recheck_draft(write, caller, space, (goal, &draft)).await?;
         super::change::next_version(write, caller, goal, &mut draft).await?;
         let mut facts = goal.clone();
         facts.terms_version = draft.terms.version;

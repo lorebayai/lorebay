@@ -2680,3 +2680,62 @@ async fn goal_updates_repeat_the_original_answer_after_more_work() {
     assert_eq!(read["health"]["health"], "off_track");
     server.stop().await;
 }
+
+#[tokio::test]
+async fn reversing_goal_change_cannot_remove_the_last_check() {
+    let (server, person, agent) = setup().await;
+    let juno = setup_juno_relay(&server, &person).await;
+    let goal: Value = request(&server, &person, Method::POST, GOALS, input())
+        .await
+        .json()
+        .await
+        .unwrap();
+    let proposed = call(
+        &server,
+        &agent,
+        "propose_goal_change",
+        json!({
+            "goal_id":goal["id"],"version":1,"rationale":"Add a release check",
+            "checks":[{"wording":{"parts":[{"quoted":"The export opens"}]}}]
+        }),
+    )
+    .await;
+    let req_id = proposed["waiting"][0]["request"]["id"].as_str().unwrap();
+    call(
+        &server,
+        &juno,
+        "approve_goal",
+        json!({"goal_id":goal["id"],"version":1,"quote":"Approved"}),
+    )
+    .await;
+    request(
+        &server,
+        &person,
+        Method::PATCH,
+        &format!("{GOALS}/G-1"),
+        json!({"version":2,"remove":["C-1"]}),
+    )
+    .await
+    .error_for_status()
+    .unwrap();
+    take_back_proposal_via_agent(&server, &person, &juno, req_id).await;
+    let path = format!("{GOALS}/G-1");
+    let current = list_page(&server, &person, &path, &[]).await;
+    let reversal = &current["waiting"][0]["request"]["key"];
+    let refused = request(
+        &server,
+        &person,
+        Method::POST,
+        &format!("{path}/approve"),
+        json!({"version":1,"request":reversal}),
+    )
+    .await;
+    assert_eq!(refused.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let problem: Value = refused.json().await.unwrap();
+    assert_eq!(problem["code"], "validation.failed");
+    let kept = list_page(&server, &person, &path, &[]).await;
+    assert_eq!(kept["terms"]["version"], 3);
+    assert_eq!(kept["terms"]["checks"].as_array().unwrap().len(), 1);
+    assert_eq!(kept["waiting"], current["waiting"]);
+    server.stop().await;
+}
