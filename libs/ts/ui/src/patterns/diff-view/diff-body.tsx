@@ -338,9 +338,14 @@ function Redline({
       </Fragment>
     ));
   if (block.kind === "table") {
+    let renamed = false;
     if (row.kind === "changed") {
       const before = parseMarkdown(row.before.source)[0];
       const after = parseMarkdown(row.after.source)[0];
+      renamed =
+        before?.kind === "table" &&
+        after?.kind === "table" &&
+        JSON.stringify(before.columns) !== JSON.stringify(after.columns);
       if (
         before?.kind === "table" &&
         after?.kind === "table" &&
@@ -358,6 +363,7 @@ function Redline({
               {...(side === "before" ? before : after)}
               entries={entries}
               review
+              keepHeader={renamed}
               renderCell={(_text, column, line) => {
                 const left =
                   line === undefined
@@ -397,6 +403,11 @@ function Redline({
               {...table}
               entries={entries}
               review
+              // Only the header can show a rename, or any mark when every cell is blank.
+              keepHeader={
+                renamed ||
+                table.rows.every(({ cells }) => cells.every(drawsNothing))
+              }
               renderCell={(text) => (
                 <DiffMark kind={mark}>{render(text, true)}</DiffMark>
               )}

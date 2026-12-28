@@ -144,7 +144,7 @@
     "erasedBy": "Erased by {person}",
     "written": "Written",
     "writtenBy": "Written by {person}",
-    "approved": "Approved{channel, select, web { on the web} stepUp { on the step-up page} stepUpTool { on the step-up page, opened from {tool}} cli { on the CLI} cliDevice { on the CLI ({device})} chatRelay { in chat, relayed by {agent} ({vendor})} cliRelay { relayed by {agent} ({vendor})} other { {custom}} none {}}{written, select, for { · Written by {writer} for {forWhom}} self { · Written by {writer}} other {}}",
+    "approved": "Approved{channel, select, web { on the web} stepUp { on the step-up page} stepUpTool { on the step-up page, opened from {tool}} cli { on the CLI} cliDevice { on the CLI ({device})} chatRelay { in chat, relayed by {agent}} cliRelay { relayed by {agent}} other { {custom}} none {}}{written, select, for { · Written by {writer} for {forWhom}} self { · Written by {writer}} other {}}",
     "proposeRestore": "Propose restore",
     "restore": "Restore",
     "notMe": "Not me",

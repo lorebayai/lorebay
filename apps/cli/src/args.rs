@@ -1324,6 +1324,12 @@ pub(crate) enum PersonRequestCommand {
         proposal_id: String,
         #[command(flatten)]
         changes: KnowledgeChanges,
+        #[arg(
+            long,
+            value_name = "TEXT",
+            help = "One-line reason for the revised proposal (agents only; a new value without one drops the earlier reason)"
+        )]
+        rationale: Option<String>,
     },
     /// List one page of a proposal's revisions, newest first, each in full.
     Revisions {

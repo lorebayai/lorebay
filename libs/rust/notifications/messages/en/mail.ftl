@@ -6,6 +6,7 @@ notifications-removed-tasks-canceled = { $count ->
         [one] Your agent's task { $tasks } was canceled.
        *[other] Your agents' tasks { $tasks } were canceled.
     }
+notifications-task-in-space = { $task } in { $space }
 
 # Inbox update kinds.
 notifications-kind-answer = Reply

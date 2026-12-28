@@ -1588,11 +1588,15 @@ export function FocusedReview({
       )}
     </>
   );
-  const rationale = proposal.rationale ? (
-    <p className={css.rationale}>
-      <q>{proposal.rationale}</q>
-    </p>
-  ) : null;
+  const quoted = (reason?: string) =>
+    reason ? (
+      <p className={css.rationale}>
+        <q>{reason}</q>
+      </p>
+    ) : null;
+  const rationale = quoted(proposal.rationale);
+  const whyOf = (change: Change) =>
+    change.rationale || proposal.rationale || undefined;
   const closingApproval = !single && !proposal.approvalRelay?.changeId;
   const relay = proposal.approvalRelay && (
     <ApprovalRelay
@@ -1607,7 +1611,6 @@ export function FocusedReview({
       startNotMe={onNotMe}
     />
   );
-  const why = proposal.rationale || undefined;
   const header = (
     <header className={css.requestHead}>
       <Heading {...headingProps}>
@@ -1752,6 +1755,7 @@ export function FocusedReview({
                       })}
                     </p>
                   ) : null}
+                  {!proposal.rationale && quoted(change.rationale)}
                 </Fragment>
               );
             })}
@@ -1879,7 +1883,7 @@ export function FocusedReview({
           textKey={changeKeys[phoneChange.id]}
           titleLevel={2}
           layout="inline"
-          why={why}
+          why={whyOf(phoneChange)}
           detailsOpen={opening.preview}
           decisions={decisions}
           drafts={ruleDrafts}
@@ -1936,7 +1940,7 @@ export function FocusedReview({
               textKey={changeKeys[current.id]}
               titleLevel={2}
               layout={layout}
-              why={why}
+              why={whyOf(current)}
               tools={textChanges(current) && layoutControl}
               detailsOpen={opening.preview}
               decisions={decisions}
@@ -2038,6 +2042,7 @@ export function FocusedReview({
                         textKey={changeKeys[change.id]}
                         markRule
                         layout={phone ? "inline" : layout}
+                        why={proposal.rationale ? undefined : change.rationale}
                         detailsOpen={opening.preview}
                         decisions={decisions}
                         drafts={ruleDrafts}
