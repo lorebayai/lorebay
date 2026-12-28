@@ -726,7 +726,9 @@ function MembersScenario({
           ? `${person.name} left ${space.name}`
           : `${person.name} became a Viewer in ${space.name}`;
     const departureReason =
-      change.kind === "viewer" ? reason : "disconnected by Lorebay";
+      change.kind === "remove"
+        ? `${person.name} was removed from ${space.name} by ${receivingLead.name}`
+        : reason;
     const departedAt = Date.now();
     const goalTransfers = removal.goals.flatMap(({ id }) => {
       if (!defaultOwner) return [];
