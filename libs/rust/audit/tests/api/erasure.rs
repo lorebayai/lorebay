@@ -360,21 +360,16 @@ async fn version_deletion_records_no_entry_when_owner_fact_missing() -> Result<(
     let tenant = Uuid::now_v7();
     let scenario = Scenario::new(&[tenant]).await?;
     let (space, version) = (Uuid::now_v7(), Uuid::now_v7());
-    let deletions = [
-        version_deleted(tenant, space, None),
-        version_deleted(tenant, space, Some(false)),
-    ];
-    scenario
-        .erase_and_append(
-            &[erasure(
-                ScopeKind::Version,
-                version,
-                tenant,
-                ErasureCause::Deletion,
-            )],
-            &deletions,
-        )
-        .await?;
+    let mut by_admin = version_deleted(tenant, space, Some(false));
+    by_admin.operation = "DeleteAgentFile".into();
+    by_admin.refs.version = None;
+    let task_ref = RecordRef::builder().kind("task").id(Uuid::now_v7());
+    by_admin.refs.outermost = Some(task_ref.build());
+    let file = by_admin.refs.record.as_ref().unwrap().id;
+    let erasures = [(ScopeKind::Version, version), (ScopeKind::File, file)]
+        .map(|(kind, id)| erasure(kind, id, tenant, ErasureCause::Deletion));
+    let deletions = [version_deleted(tenant, space, None), by_admin];
+    scenario.erase_and_append(&erasures, &deletions).await?;
     let witness = in_space(task(TASK_CREATED, "CreateTask", tenant), Uuid::now_v7());
     scenario.append_and_run(&[], &witness).await?;
 

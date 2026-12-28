@@ -176,13 +176,11 @@ const PLAYS: [PlaysCase; 2] = [
 const PLAYS_MP4: &str = "ffmpeg -nostdin -v error -f lavfi -i testsrc2=size=320x180:rate=25:duration=3 \
     -f lavfi -i sine=frequency=440:duration=3 -c:v libx264 -preset veryfast -pix_fmt yuv420p \
     -c:a aac -shortest -movflags +faststart v.mp4 && cat v.mp4";
-// One second of 8K looped by stream copy to 3 minutes: cheap to build, about 95 s to transcode.
 const TONE_FLAC: &str = "ffmpeg -nostdin -v error -f lavfi -i sine=frequency=440:duration=2 \
     -c:a flac -f flac a.flac && cat a.flac";
 const TONE_MP3: &str = "ffmpeg -nostdin -v error -f lavfi -i sine=frequency=440:duration=2 \
     -c:a libmp3lame -f mp3 a.mp3 && cat a.mp3";
 const TONE_ROUTE: &str = "/render-sources/tone-mp3";
-// The converter's limit on each tool, which the library keeps to itself.
 const TRANSCODE_AVI: &str = "ffmpeg -nostdin -v error -f lavfi -i testsrc2=size=320x180:rate=25:duration=3 \
     -f lavfi -i sine=frequency=440:duration=3 -c:v mpeg4 -q:v 8 -c:a libmp3lame -shortest -f avi v.avi \
     && cat v.avi";

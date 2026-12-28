@@ -1,10 +1,16 @@
 use anyhow::{Context, Result};
 use image::{Rgb, load_from_memory};
-use lorebay_renderer::{Facts, FileKind, PreviewKind, RenditionKind, SIDECAR_KINDS, read_pack};
+use lorebay_config::DurationText;
+use lorebay_renderer::{
+    Facts, FileKind, LimitsConfig, PreviewKind, RenditionKind, SIDECAR_KINDS, SidecarConfig,
+    read_pack,
+};
+use reqwest::Client;
 use wiremock::MockServer;
 
 use crate::helpers::{
-    RENDERER_IMAGE, TEST_CONCURRENCY, Target, TestSidecar, pack_part, render_target, serve_source,
+    RENDERER_IMAGE, TEST_CONCURRENCY, Target, TestSidecar, assert_unrenderable, pack_part,
+    post_render, render_request, render_target, serve_source,
 };
 
 #[tokio::test]
@@ -73,6 +79,26 @@ async fn render_page_strips_active_content_from_scriptless() -> Result<()> {
     app.stop().await
 }
 
+#[tokio::test]
+async fn render_page_refuses_script_that_outlasts_page_time() -> Result<()> {
+    let limits = LimitsConfig::builder().page_time(DurationText::from("1s"));
+    let config = SidecarConfig::builder()
+        .sandbox(TestSidecar::sandbox(RENDERER_IMAGE, TEST_CONCURRENCY).await?)
+        .limits(limits.build())
+        .build();
+    let app = TestSidecar::configured(config).await?;
+    let source = MockServer::start().await;
+    serve_source(&source, BUSY_ROUTE, BUSY_PAGE.to_vec()).await;
+    let target = page_target(BUSY_ROUTE, RenditionKind::Still);
+    let bound = target.rendition_kind.bound_limit();
+    let request = render_request(&source, target, BUSY_PAGE.len(), bound)?;
+
+    let response = post_render(&Client::new(), &app.base, &request).await?;
+
+    assert_unrenderable(response, "failed").await?;
+    app.stop().await
+}
+
 fn page_target(route: &'static str, rendition_kind: RenditionKind) -> Target {
     Target::builder()
         .route(route)
@@ -109,6 +135,10 @@ fn assert_page_still(pack: &[u8]) -> Result<()> {
     Ok(())
 }
 
+// The script ends, so a converter that let it run past `page_time` would still give its screenshot.
+const BUSY_PAGE: &[u8] =
+    b"<!doctype html><script>const end = Date.now() + 3000; while (Date.now() < end) {}</script>";
+const BUSY_ROUTE: &str = "/render-sources/busy-page";
 const DROPPED: [(&str, &str); 8] = [
     ("<script", "no script runs, inline or external"),
     ("<link", "no link loads a stylesheet or any other resource"),
