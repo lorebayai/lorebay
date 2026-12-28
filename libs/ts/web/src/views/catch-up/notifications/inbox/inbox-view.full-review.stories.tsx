@@ -1,10 +1,12 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { expect, within } from "storybook/test";
+import { createRef } from "react";
+import { expect, userEvent, waitFor, within } from "storybook/test";
 import { InboxStory, type Scenario } from "../../../../sample/inbox-story";
 import {
   goalConfirmations,
   reviewRequests,
 } from "../../../../sample/review-evidence";
+import { requiredFixture } from "../../../../sample/required-fixture";
 
 const meta = {
   title: "Spaces/Requests/Waiting on you/Full review",
@@ -125,6 +127,46 @@ export const KnowledgeChanges = {
 export const KnowledgeChangesPhone = {
   ...review("knowledge-review", "severalChanges", true),
   name: "Several Knowledge changes · phone",
+};
+
+export const DeclineReasonKeptWhenWithdrawn: Story = {
+  ...review("knowledge-review", "oneChange"),
+  name: "One Knowledge change, decline reason kept when withdrawn",
+  async play({ args, mount, canvasElement }) {
+    const withdraw = createRef<() => void>();
+    await mount(<InboxStory {...args} withdraw={withdraw} />);
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      await page.findByRole("button", { name: "Decline…" }),
+    );
+    const change = requiredFixture(
+      reviewRequests.oneChange.review.proposals[0],
+      "proposal",
+    );
+    const words = "Refunds still wait for finance to approve them.";
+    await userEvent.type(await page.findByRole("textbox"), words);
+    withdraw.current?.();
+    await expect(
+      await page.findByText("Not sent from this page"),
+    ).toBeVisible();
+    await expect(page.getByText(words)).toBeVisible();
+    await expect(page.getByText(change.title)).toBeVisible();
+    await expect(
+      page.getByText("This request is no longer open."),
+    ).toBeVisible();
+    await expect(page.getByRole("button", { name: "Copy" })).toBeVisible();
+    await userEvent.click(page.getByRole("button", { name: "Dismiss" }));
+    await waitFor(async () => {
+      await expect(page.queryByText(words)).not.toBeInTheDocument();
+    });
+  },
+};
+
+export const DeclineReasonKeptWhenWithdrawnPhone: Story = {
+  ...DeclineReasonKeptWhenWithdrawn,
+  name: "One Knowledge change, decline reason kept when withdrawn · phone",
+  args: { ...DeclineReasonKeptWhenWithdrawn.args, phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
 };
 
 async function assertNoOverlap(canvasElement: HTMLElement) {
