@@ -114,10 +114,19 @@ pub async fn read_person_request_in_namespace(
     caller: &Caller,
     request_ref: &str,
 ) -> Result<PersonRequest, PersonRequestError> {
+    read_person_request_in_namespace_with_space(state, caller, request_ref)
+        .await
+        .map(|(request, _)| request)
+}
+
+/// Reads an ID or a key unique among the caller's readable requests, with its space.
+pub async fn read_person_request_in_namespace_with_space(
+    state: &LibraryState,
+    caller: &Caller,
+    request_ref: &str,
+) -> Result<(PersonRequest, Option<SpaceIdentity>), PersonRequestError> {
     let ItemRef::Key(number) = ItemRef::parse(KeyKind::Request, request_ref) else {
-        return read_person_request_by_id(state, caller, request_ref)
-            .await
-            .map(|(request, _)| request);
+        return read_person_request_by_id(state, caller, request_ref).await;
     };
     let request_id = state
         .run_server_read(async |handle| {
@@ -139,9 +148,7 @@ pub async fn read_person_request_in_namespace(
             }
         })
         .await?;
-    read_person_request_by_id(state, caller, &request_id)
-        .await
-        .map(|(request, _)| request)
+    read_person_request_by_id(state, caller, &request_id).await
 }
 
 pub async fn read_person_request(

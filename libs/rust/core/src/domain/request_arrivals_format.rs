@@ -971,6 +971,18 @@ fn knowledge_answer_words(
         };
         return format!("{label} {verb} by {decider} at {time}");
     }
+    let named_change = exact.map(|proposal| {
+        let path = proposal
+            .new_path
+            .as_deref()
+            .or(proposal.base_path.as_deref());
+        let id = proposal.id;
+        match path {
+            Some(path) => format!("{label} change to {path} (proposal {id})"),
+            None => format!("{label} proposal {id}"),
+        }
+    });
+    let label = named_change.as_deref().unwrap_or(label);
     let proposal = exact.or_else(|| {
         lookups
             .proposals

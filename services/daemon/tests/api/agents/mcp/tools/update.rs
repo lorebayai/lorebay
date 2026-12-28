@@ -116,16 +116,6 @@ async fn call_finish_task_fails_when_task_is_outside_writable_party() {
         call_error(&server, &bob_agent, "finish_task", alice_close.clone()).await,
         unknown
     );
-    assert_eq!(
-        call_error(
-            &server,
-            &owner_agent,
-            "finish_task",
-            json!({"task_id":task_key(1), "state":"done", "result":{"headline":"Done"}})
-        )
-        .await,
-        unknown
-    );
     tasks::space_member(&server, &person, Method::POST, "contributor").await;
     join_agent_in_space(&server, &bob, &bob_agent, server.space_id(), "Bob agent").await;
     assert_eq!(
@@ -161,6 +151,24 @@ async fn call_finish_task_fails_when_task_is_outside_writable_party() {
     assert_eq!(stopped["state"], "canceled");
     assert_eq!(stopped["state_reason"], "bob became a Viewer of Team");
     assert!(stopped["holder_id"].is_null());
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn task_tools_tell_agent_to_replace_task_key_with_id() {
+    let (server, _, agent) = tasks::setup().await;
+    for (tool, input) in [
+        ("get_task", json!({"task_id":"T-1"})),
+        ("finish_task", json!({"task_id":"T-1", "state":"done"})),
+        ("accept_task", json!({"task_id":"T-1", "version":1})),
+    ] {
+        let refusal = call_error(&server, &agent, tool, input).await;
+        assert_eq!(refusal["errors"][0]["field"], "task_id");
+        assert_eq!(
+            refusal["errors"][0]["detail"],
+            "Pass the task's task_id from list_tasks."
+        );
+    }
     server.stop().await;
 }
 

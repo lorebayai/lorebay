@@ -426,11 +426,11 @@ async fn finish(
     caller: &Caller,
     (arguments, offer_hint): (&Arguments, Option<&TaskPluginOfferHint>),
 ) -> Result<CallToolResult, ToolError> {
+    let task_id = arguments.task_id()?;
     let mut input = arguments.finish_task()?;
     input.validate()?;
     let call = (arguments, WriteOperation::FinishTask);
     resolve_if_fresh((state, streams), caller, call, input.result.as_mut()).await?;
-    let task_id = arguments.string("task_id")?;
     let call = arguments.write_call(caller, WriteOperation::FinishTask, target(&task_id));
     let (read, changed) = match write_once(state, call, async |write| {
         let (read, changed) = Box::pin(finish_task_transition(
@@ -496,7 +496,7 @@ async fn task(
         read_task_by_id(
             state,
             caller,
-            &arguments.string("task_id")?,
+            &arguments.task_id()?,
             arguments.include(caller)?,
         )
         .await?,

@@ -241,6 +241,47 @@ async fn list_arrivals_replays_approval_until_seen() {
 }
 
 #[tokio::test]
+async fn get_request_reads_key_from_arrival() {
+    let (server, owner, agent) = fixture().await;
+    list_arrivals_mcp(&server, &agent, "sess-a", None).await;
+    let mut proposal = creation("Arrived guide");
+    proposal["rationale"] = json!("Improve the guide");
+    let proposed = submit(&server, &agent, proposal).await;
+    approve(&server, &owner, proposed["key"].as_str().unwrap()).await;
+    let arrived = list_arrivals_mcp(&server, &agent, "sess-a", None).await;
+    let read = call(
+        &server,
+        &agent,
+        "get_request",
+        json!({"request_id":arrived["items"][0]["key"]}),
+    )
+    .await;
+    assert_eq!(read["id"], proposed["id"]);
+    assert_eq!(read["space"]["id"], server.space_id());
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn approval_arrival_names_decided_change_in_open_request() {
+    let (server, owner, agent) = fixture().await;
+    let task = session_task(&server, &agent, "sess-a").await;
+    let mut submitted = Value::Null;
+    for path in ["First guide", "Second guide"] {
+        let mut args = creation(path);
+        args["task_id"] = task["task_id"].clone();
+        args["rationale"] = json!("Improve the guides");
+        submitted = call(&server, &agent, "propose_knowledge", args).await;
+    }
+    let decided = approve(&server, &owner, submitted["key"].as_str().unwrap()).await;
+    assert_eq!(decided["status"], "pending");
+    let arrived = list_arrivals_mcp(&server, &agent, "sess-a", None).await;
+    let words = arrived["items"][0]["words"].as_str().unwrap();
+    assert!(words.contains("First guide"), "{words}");
+    assert!(!words.contains("Second guide"), "{words}");
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn list_arrivals_refuses_other_agent_person_and_malformed_seen() {
     let (server, owner, agent) = fixture().await;
     let other = authorize_for(&server, &owner, "Other agent").await;
