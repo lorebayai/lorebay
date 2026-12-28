@@ -819,7 +819,16 @@ pub(super) async fn project_requests_at(
         mode,
         leave_projection: &extras.4,
     };
-    let mut items = project_parents((handle, state), reader, &projection, rows).await?;
+    project_and_read_changes((handle, state), reader, &projection, rows).await
+}
+
+async fn project_and_read_changes(
+    (handle, state): (OperationHandle<'_>, &LibraryState),
+    reader: Option<&Caller>,
+    projection: &RequestProjection<'_>,
+    rows: &[space_person_request::Model],
+) -> Result<Vec<PersonRequestListItem>, PersonRequestError> {
+    let mut items = project_parents((handle, state), reader, projection, rows).await?;
     // Per row: each change reads its own effects, and few are pending at once.
     for row in rows.iter().filter(|row| projection.reads_change(row)) {
         let Some(item) = items.iter_mut().find(|item| item.id == row.id.to_string()) else {
