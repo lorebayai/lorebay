@@ -3942,6 +3942,8 @@ async fn session_start_after_space_restore_tells_why_agent_was_disconnected() ->
             lorebay_auth::get_session_start(&auth, &caller, Some(&agent), None, None).await?;
 
         assert!(start["notice"].is_string(), "{start}");
+        let next_step = start["next_step"].as_str().unwrap_or("create_space");
+        assert!(!next_step.contains("create_space"), "{start}");
         Ok(())
     })
     .await

@@ -495,7 +495,12 @@ async fn no_space_start_response(
     let waiting = read_agent_waiting(&state.library, caller, generic).await?;
     let floor = waiting.arrival_floor_seq;
     lorebay_core::record_session_start_floor(&state.library, caller, floor, &[]).await?;
-    let words = lorebay_core::agent_space_words(&state.library, caller).await?;
+    let mut words = lorebay_core::agent_space_words(&state.library, caller).await?;
+    // Offering a new space after a restore would invite a second one beside the restored one.
+    let departure = lorebay_core::read_departure_notice(&state.library, caller).await?;
+    if departure.is_some_and(|departure| departure.archive_restored) {
+        words.sponsor_can_create_spaces = false;
+    }
     let next_step = state
         .library
         .settings()

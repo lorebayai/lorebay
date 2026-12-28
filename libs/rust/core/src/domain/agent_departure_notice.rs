@@ -27,6 +27,8 @@ pub struct ConsumedDeparture {
     pub code: &'static str,
     pub sentence: String,
     pub space_id: String,
+    /// The departure was an archive, and the space takes agents again.
+    pub archive_restored: bool,
 }
 
 impl ConsumedDeparture {
@@ -85,14 +87,12 @@ pub async fn read_departure_notice_in(
         return Ok(None);
     }
     let memberships = agent_memberships(transaction, caller).await?;
-    // While the space stays archived, its own refusals answer the agent; a restore clears the cause.
-    let still_archived = |member: &member::Model| {
-        member.space_id == row.space_id && member.removed_cause.as_deref() == Some("space_archived")
-    };
-    if memberships
-        .iter()
-        .any(|member| member.state == "active" || still_archived(member))
-    {
+    if memberships.iter().any(|member| member.state == "active") {
+        return Ok(None);
+    }
+    // While the space is archived, its own refusals answer the agent.
+    let archive_restored = row.cause == "space_archived";
+    if archive_restored && !is_open(transaction, row.space_id).await? {
         return Ok(None);
     }
     let space = departed_space_name(&row, &memberships);
@@ -121,7 +121,17 @@ pub async fn read_departure_notice_in(
         },
         sentence: way_back.unwrap_or_else(|| departure_sentence(&row, space)),
         space_id: row.space_id.to_string(),
+        archive_restored,
     }))
+}
+
+async fn is_open(transaction: &DatabaseTransaction, space_id: Uuid) -> Result<bool, DbErr> {
+    let space = SpaceRepository::builder()
+        .connection(transaction)
+        .build()
+        .live_by_id(&space_id.to_string())
+        .await?;
+    Ok(space.is_some_and(|space| space.state != "archived"))
 }
 
 fn departed_space_name<'a>(
