@@ -1444,7 +1444,7 @@ async fn removed_sponsor_cannot_join_or_confirm_before_host_check() -> Result<()
         assert_eq!(denied["exit_code"], 1);
         let detail = denied["detail"].as_str().context("sponsor recovery")?;
         assert_eq!(detail.matches("eve was removed from the space.").count(), 1);
-        assert!(detail.contains("can add eve back."));
+        assert!(detail.contains("about adding eve back."));
         assert_eq!(calls.load(Ordering::SeqCst), 0);
         let bearer = token(&tool)?;
         let first = start(&auth, bearer, "").await?;

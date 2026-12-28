@@ -32,7 +32,9 @@ use super::super::helpers::{
 };
 use super::super::space_hold::hold_for_review;
 use super::super::task_claims::StepClock;
-use super::control_changes::{OneMore, approve, ask_on, assert_resolved, lead_with_agent, request};
+use super::control_changes::{
+    OneMore, approve, ask_on, assert_resolved, disconnect, lead_with_agent, request,
+};
 use super::writes::{member, person};
 
 #[tokio::test]
@@ -461,7 +463,7 @@ async fn row(fixture: &Fixture, id: &str, name: &str) -> anyhow::Result<Value> {
 }
 
 #[tokio::test]
-async fn return_request_keeps_removal_date_after_archive_and_restore() {
+async fn return_request_keeps_removal_date_after_interrupted_returns() {
     with_postgres(async |fixture| keeps_date(fixture).await.unwrap()).await;
     with_sqlite(async |fixture, _| keeps_date(fixture).await.unwrap()).await;
 }
@@ -477,6 +479,10 @@ async fn keeps_date(fixture: &Fixture) -> anyhow::Result<()> {
     };
     remove_agent(state, owner, SPACE, agent, true).await?;
     let removed_on = row(fixture, &ask().await?, "Removed on").await?;
+
+    let later = lorebay_types::now_millis()? + 3 * 24 * 60 * 60 * 1000;
+    disconnect(fixture, &bob_agent, later).await?;
+    assert_eq!(row(fixture, &ask().await?, "Removed on").await?, removed_on);
 
     let clock = Arc::new(StepClock::at(SystemTime::now()));
     clock.advance(3 * 24 * 60 * 60);

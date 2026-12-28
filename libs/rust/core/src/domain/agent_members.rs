@@ -46,9 +46,6 @@ use crate::{
     require_live_tenant,
 };
 
-const REMOVED_BY: &str = "Removed by";
-const REMOVED_ON: &str = "Removed on";
-
 /// Longest agent name, in characters.
 pub const AGENT_NAME_MAX_CHARS: usize = 100;
 
@@ -1904,7 +1901,12 @@ async fn admit_membership(
     if returning.is_some() && lead_waiter.is_none() {
         return Err(AgentMembershipError::PermissionRequired);
     }
-    let (role, removal) = returning_terms(returning, role)?;
+    let role = if let Some(member) = returning {
+        let prior = SpaceRole::try_from(member.own_role.as_str()).map_err(anyhow::Error::from)?;
+        role.capped(Some(prior))
+    } else {
+        role
+    };
     let mut waiters: Vec<String> = lead_waiter.iter().map(ToString::to_string).collect();
     if let Some((_, host_waiter, _)) = &held_join {
         waiters.push(host_waiter.to_string());
@@ -1923,7 +1925,7 @@ async fn admit_membership(
     open_pending_join_requests(
         write,
         caller,
-        (&identity, agent, (&member, removal), input.now),
+        (&identity, agent, &member, input.now),
         lead_waiter,
         held_join,
     )
@@ -1943,49 +1945,15 @@ async fn admit_membership(
     .await
 }
 
-/// A returning agent gets at most the role it had; its request says who removed it.
-fn returning_terms(
-    returning: Option<&member::Model>,
-    role: SpaceRole,
-) -> Result<(SpaceRole, Option<Removal>), AgentMembershipError> {
-    let Some(member) = returning else {
-        return Ok((role, None));
-    };
-    let prior = SpaceRole::try_from(member.own_role.as_str()).map_err(anyhow::Error::from)?;
-    let removal = member.removed_actor_name.clone();
-    // Removing a waiting join sets no leave date, so its last update is when that happened.
-    let removed_waiting =
-        member.state == "removed" && member.removed_cause.as_deref() == Some("agent_removed");
-    Ok((
-        role.capped(Some(prior)),
-        removal.map(|actor| {
-            let waited = removed_waiting.then_some(member.updated_at);
-            (actor, member.removed_at, waited)
-        }),
-    ))
-}
-
 async fn open_pending_join_requests(
     write: &mut Write<'_>,
     caller: &Caller,
-    (identity, agent, (member, removal), now): (
-        &AgentIdentity,
-        Uuid,
-        (&member::Model, Option<Removal>),
-        i64,
-    ),
+    (identity, agent, member, now): (&AgentIdentity, Uuid, &member::Model, i64),
     lead_waiter: Option<Uuid>,
     held_join: Option<(HeldJoin, Uuid, Option<space_person_request::Model>)>,
 ) -> Result<(), AgentMembershipError> {
     if let Some(lead_waiter) = lead_waiter {
-        Box::pin(open_join_request(
-            write,
-            caller,
-            (member, removal),
-            lead_waiter,
-            now,
-        ))
-        .await?;
+        Box::pin(open_join_request(write, caller, member, lead_waiter, now)).await?;
     }
     if let Some((held, host_waiter, existing_r)) = held_join {
         Box::pin(attach_or_open_host_request(
@@ -2253,15 +2221,11 @@ async fn validate_join_waiters(
 async fn open_join_request(
     write: &mut Write<'_>,
     caller: &Caller,
-    (membership, removal): (&member::Model, Option<Removal>),
+    membership: &member::Model,
     lead_waiter: Uuid,
     now: i64,
 ) -> Result<(), AgentMembershipError> {
     let transaction = write.transaction();
-    let removal_values = match removal {
-        Some(removal) => Some(removal_values(transaction, membership, removal).await?),
-        None => None,
-    };
     let id = Uuid::now_v7();
     let number = SpaceRepository::builder()
         .connection(transaction)
@@ -2286,7 +2250,7 @@ async fn open_join_request(
         (number, time),
         link_token,
     );
-    row.values = removal_values;
+    row.values = removal_values(membership)?;
     PersonRequestRepository::builder()
         .connection(transaction)
         .build()
@@ -2310,53 +2274,19 @@ async fn open_join_request(
     Ok(())
 }
 
-/// Who removed a returning agent, and when it left.
-/// The actor, the leave date, and when a join that was still waiting got removed.
-type Removal = (
-    String,
-    Option<DateTimeWithTimeZone>,
-    Option<DateTimeWithTimeZone>,
-);
-
-async fn removal_values(
-    transaction: &DatabaseTransaction,
-    membership: &member::Model,
-    (actor, left, waited): Removal,
-) -> Result<JsonValue, AgentMembershipError> {
-    // A declined or withdrawn return leaves the member undated, so that request holds the date.
-    let (actor, removed_on) = match left {
-        Some(at) => (actor, Some(format_month_day(at))),
-        None => {
-            let asked = PersonRequestRepository::builder()
-                .connection(transaction)
-                .build()
-                .latest_join_ask(
-                    membership.tenant_id,
-                    membership.space_id,
-                    membership.agent_id,
-                )
-                .await?;
-            let archived = asked
-                .as_ref()
-                .is_some_and(|row| row.cause.as_deref() == Some("space_archived"));
-            let shown = approval_values(asked.and_then(|row| row.values).as_ref())
-                .map_err(anyhow::Error::from)?;
-            let shown = |name: &str| {
-                let value = shown.iter().find(|value| value.name == name);
-                value.map(|value| value.value.clone())
-            };
-            match (waited, shown(REMOVED_ON)) {
-                // An archive ends a waiting return without removing the agent again.
-                (_, Some(on)) if archived => (shown(REMOVED_BY).unwrap_or(actor), Some(on)),
-                (Some(at), _) => (actor, Some(format_month_day(at))),
-                (None, on) => (actor, on),
-            }
-        }
+/// A returning agent's request says who removed it and when, and the role it comes back with.
+fn removal_values(membership: &member::Model) -> Result<Option<JsonValue>, AgentMembershipError> {
+    let actor = membership.removed_actor_name.clone();
+    let Some(actor) = actor.filter(|_| membership.return_needs_ok) else {
+        return Ok(None);
     };
     let role = SpaceRole::try_from(membership.role.as_str()).map_err(anyhow::Error::from)?;
     let values: Vec<_> = [
-        (REMOVED_BY, Some(actor)),
-        (REMOVED_ON, removed_on),
+        ("Removed by", Some(actor)),
+        (
+            "Removed on",
+            membership.removed_actor_at.map(format_month_day),
+        ),
         ("Role", Some(role.label().to_owned())),
     ]
     .into_iter()
@@ -2367,7 +2297,9 @@ async fn removal_values(
         })
     })
     .collect();
-    Ok(serde_json::to_value(values).map_err(anyhow::Error::from)?)
+    Ok(Some(
+        serde_json::to_value(values).map_err(anyhow::Error::from)?,
+    ))
 }
 
 fn join_request_model(
@@ -2879,6 +2811,7 @@ pub(super) async fn apply_agent_join_outcome(
             active.return_needs_ok = Set(false);
             active.own_role = Set(member.role.clone());
             active.removed_actor_name = Set(None);
+            active.removed_actor_at = Set(None);
         }
         if was_pending {
             active.agent_admission = Set(Some(Uuid::now_v7()));
@@ -3014,6 +2947,7 @@ async fn save_agent_membership(
         updated_at: Set(now),
         removed_cause: Set(None),
         removed_actor_name: Set(returning.and_then(|member| member.removed_actor_name.clone())),
+        removed_actor_at: Set(returning.and_then(|member| member.removed_actor_at)),
         return_needs_ok: Set(returning.is_some()),
         removed_at: Set(None),
         admitted_at: Set((state == "active").then_some(now).or(admitted_at)),

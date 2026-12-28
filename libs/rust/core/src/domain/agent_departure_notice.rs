@@ -358,9 +358,7 @@ pub(super) async fn removed_member_error(
         let target = (member.space_id, member.return_needs_ok);
         match Box::pin(way_back(transaction, caller, target, names)).await {
             Ok(Some(sentence)) => SpaceAccessError::SponsorRemoved(sentence),
-            Ok(None) => SpaceAccessError::SponsorRemoved(format!(
-                "{sponsor} {action} {shown}. {agent} can't work there now; an owner or admin of {shown} can add {sponsor} back."
-            )),
+            Ok(None) => SpaceAccessError::SponsorRemoved(ask_a_lead(names)),
             Err(error) => error,
         }
     } else {
@@ -375,15 +373,18 @@ pub(super) async fn removed_member_error(
     }
 }
 
+// A held or archived space takes no one back, and a sponsor who is out learns neither.
+fn ask_a_lead((agent, sponsor, departed, space): (&str, &str, &str, &str)) -> String {
+    format!(
+        "{sponsor} {departed} {space}. {agent} can't work there now; ask an owner or admin of {space} about adding {sponsor} back."
+    )
+}
+
 fn departure_sentence(row: &agent_departure_notice::Model, space: &str) -> String {
     let (agent, sponsor) = (&row.agent_name, &row.sponsor_name);
     match row.cause.as_str() {
-        "sponsor_left" => format!(
-            "{sponsor} left {space}. {agent} can't work there now; an owner or admin of {space} can add {sponsor} back."
-        ),
-        "sponsor_removed" => format!(
-            "{sponsor} was removed from {space}. {agent} can't work there now; an owner or admin of {space} can add {sponsor} back."
-        ),
+        "sponsor_left" => ask_a_lead((agent, sponsor, "left", space)),
+        "sponsor_removed" => ask_a_lead((agent, sponsor, "was removed from", space)),
         "agent_removed" if row.actor_name.is_some() => SpaceAccessError::AgentDisconnected {
             agent: agent.clone(),
             space: space.to_owned(),

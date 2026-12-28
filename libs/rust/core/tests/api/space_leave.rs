@@ -224,6 +224,7 @@ async fn shut_notice(fixture: &Fixture) -> anyhow::Result<()> {
     hold_for_review(state, &owner.tenant_id, scope).await?;
     let held = notice().await?;
     assert!(!held.contains("join prompt"), "{held}");
+    assert!(!held.contains("can add"), "{held}");
     change_space_hold(state, &owner.tenant_id, scope, None).await?;
     archive_space(state, owner, SPACE, true).await?;
     let archived = notice().await?;
