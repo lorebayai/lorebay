@@ -127,13 +127,13 @@ for (const [size, viewport] of Object.entries(sizes)) {
         ).toBeDisabled();
         await writer.keyboard.press("Escape");
         await expect(publishing).toBeVisible();
+        releasePublish.resolve(undefined);
+        await expect(knowledge.entryMoreButton("Drop notes")).toBeVisible();
+        await knowledge.expectEntryText(written);
       } finally {
         releasePublish.resolve(undefined);
-        await writer.unroute(publishRoute, holdPublish);
+        await writer.unrouteAll({ behavior: "wait" });
       }
-      // The confirmation's diff shows the text too; only the entry's own page has its menu.
-      await expect(knowledge.entryMoreButton("Drop notes")).toBeVisible();
-      await knowledge.expectEntryText(written);
 
       // The server restarts behind a proxy, which answers 530 for it meanwhile.
       await context.route("**/*", answerForServer);
