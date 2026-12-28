@@ -30,6 +30,7 @@ use crate::domain::person_request_list::{
 };
 use crate::domain::person_requests::{is_party, withhold_change_words};
 use crate::domain::request_decide::{decision_outcome, option_label};
+use crate::domain::request_not_me::decision_noun;
 use crate::domain::request_notifications::{QuestionKey, question_key};
 use crate::domain::short_links::{LinkKind, request_short_link, short_link};
 use crate::domain::stored::stored_id;
@@ -656,6 +657,15 @@ impl Records {
             "goal_achieved" => message!(messages, "core-feed-goal-achieved").english(),
             "goal_dropped" => message!(messages, "core-feed-goal-dropped").english(),
             "goal_reopened" => message!(messages, "core-feed-goal-reopened").english(),
+            "goal_terms_changed" => {
+                let version = row.values.get("to_version").and_then(Value::as_i64)?;
+                message!(
+                    messages,
+                    "core-feed-goal-terms-changed",
+                    version = MessageValue::Count(version)
+                )
+                .english()
+            }
             "goal_started" => message!(
                 messages,
                 "core-feed-goal-started",
@@ -871,17 +881,26 @@ impl Records {
         access: &FeedAccess<'_>,
         rows: impl Iterator<Item = &'a change::Model>,
     ) -> Result<(), FeedError> {
-        let (rows, others): (Vec<_>, Vec<_>) =
-            rows.filter(|row| row.subkind == "answer").partition(|row| {
+        let (rows, others): (Vec<_>, Vec<_>) = rows
+            .filter(|row| matches!(row.subkind.as_str(), "answer" | "decision_voided"))
+            .partition(|row| {
                 self.requests
                     .get(&row.record_id)
                     .is_some_and(|request| request.kind == "knowledge")
             });
-        let voided = voided_decisions(&self.requests, &others);
         let ids = rows
             .iter()
             .filter_map(|row| stored_decision(row))
             .collect::<BTreeSet<_>>();
+        let other_decisions = others.iter().filter_map(|row| {
+            let id = stored_decision(row)?;
+            let keep = row.subkind == "decision_voided"
+                || self
+                    .requests
+                    .get(&row.record_id)
+                    .is_some_and(|request| request.decision_id != Some(id));
+            keep.then_some(id)
+        });
         let proposals = load!(
             access.tx,
             access.tenant,
@@ -897,7 +916,9 @@ impl Records {
         let missed = ids
             .into_iter()
             .filter(|id| !self.proposals_by_decision.contains_key(id))
-            .chain(voided)
+            .chain(other_decisions)
+            .collect::<BTreeSet<_>>()
+            .into_iter()
             .collect::<Vec<_>>();
         self.relays_by_decision = RequestRelayRepository::builder()
             .connection(access.tx)
@@ -1124,12 +1145,17 @@ impl Records {
         if !self.web || removed || kind != "request_opened" {
             return None;
         }
-        let request = self
-            .requests
-            .get(&row.record_id)
-            .filter(|request| request.status == "pending")?;
+        let request = self.requests.get(&row.record_id)?;
+        if request.status != "pending" {
+            return None;
+        }
+        let ask_kind = if request.kind == "goal_proposal" {
+            "goal_proposal"
+        } else {
+            request_wire_kind(request)
+        };
         Some(FeedAsk {
-            kind: request_wire_kind(request).into(),
+            kind: ask_kind.into(),
             blocking: request_blocking(request),
         })
     }
@@ -1334,25 +1360,29 @@ impl Records {
         record.short_link = (!removed)
             .then(|| request_short_link(settings, &request.link_token))
             .flatten();
-        let kind = if row.subkind == "answer" {
-            "answer"
-        } else {
-            "request_opened"
+        let kind = match row.subkind.as_str() {
+            "answer" => "answer",
+            "decision_voided" => "decision_voided",
+            _ => "request_opened",
         };
         let join_action = (!removed && request.kind == "agent_join")
             .then(|| self.join_action(request))
             .flatten();
         let named_agent = join_action.as_ref().and(request.requester_agent_id);
         let words = if removed {
-            if kind == "answer" {
-                "Answered a removed request".into()
-            } else {
-                "Opened a removed request".into()
+            match kind {
+                "decision_voided" => {
+                    message!(messages, "core-feed-decision-voided-removed").english()
+                }
+                "answer" => "Answered a removed request".into(),
+                _ => "Opened a removed request".into(),
             }
-        } else if kind == "answer" {
-            self.answer_sentence(row, request, join_action.as_deref())
         } else {
-            self.request_opened_sentence(request, join_action.as_deref())
+            match kind {
+                "decision_voided" => self.decision_voided_sentence(row, request),
+                "answer" => self.answer_sentence(row, request, join_action.as_deref()),
+                _ => self.request_opened_sentence(request, join_action.as_deref()),
+            }
         };
         Some((kind, words, named_agent))
     }
@@ -1385,6 +1415,12 @@ impl Records {
             .and_then(|id| self.goals.get(&id))
             .filter(|goal| self.words.cause([record_scope(goal.id)]).is_none())
             .map(|goal| goal.title.as_str());
+        if request.kind == "goal_proposal" {
+            return format!(
+                "Proposed {}{suffix}",
+                goal_title.or(prompt).unwrap_or("a goal")
+            );
+        }
         match request_wire_kind(request) {
             "result" => format!("Asked for review of v{}{suffix}", request.target_version),
             "question" => match (goal_title, prompt) {
@@ -1401,10 +1437,6 @@ impl Records {
                 (Some(goal), None) => format!("Asked to approve {goal}{suffix}"),
                 (None, None) => format!("Asked for approval{suffix}"),
             },
-            "goal_proposal" => format!(
-                "Proposed {}{suffix}",
-                goal_title.or(prompt).unwrap_or("a goal")
-            ),
             "achievement" => match (goal_title, prompt) {
                 (Some(goal), Some(prompt)) => {
                     format!("Asked to confirm {goal} · {prompt}{suffix}")
@@ -1520,6 +1552,7 @@ impl Records {
                 Some(prompt) => format!("{answer} “{prompt}”"),
                 None => format!("{answer} a request"),
             },
+            "goal_proposal" => self.goal_proposal_answer_sentence(row, request, (&answer, prompt)),
             _ => {
                 let goal = request
                     .goal_id
@@ -1532,6 +1565,94 @@ impl Records {
                     None => format!("{answer} a request"),
                 }
             }
+        }
+    }
+
+    fn goal_proposal_answer_sentence(
+        &self,
+        row: &change::Model,
+        request: &request::Model,
+        (answer, prompt): (&str, Option<&str>),
+    ) -> String {
+        let title = self.request_goal_title(request).or(prompt);
+        let voided = stored_decision(row).is_some_and(|id| request.decision_id != Some(id));
+        let declined = !voided && request.resolution_decision.as_deref() == Some("decline_goal");
+        let reason = declined
+            .then_some(request.resolution_text.as_deref())
+            .flatten()
+            .filter(|text| !text.trim().is_empty());
+        match (title, declined, reason) {
+            (Some(title), true, Some(reason)) => message!(
+                messages,
+                "core-feed-goal-declined-reason",
+                title = MessageValue::Text(title.to_owned()),
+                reason = MessageValue::Text(reason.to_owned())
+            )
+            .english(),
+            (Some(title), true, None) => message!(
+                messages,
+                "core-feed-goal-declined",
+                title = MessageValue::Text(title.to_owned())
+            )
+            .english(),
+            (None, true, _) => message!(messages, "core-feed-goal-declined-plain").english(),
+            (Some(title), false, _) => message!(
+                messages,
+                "core-feed-request-answered",
+                verb = MessageValue::Text(answer.to_owned()),
+                title = MessageValue::Text(title.to_owned())
+            )
+            .english(),
+            (None, false, _) => message!(
+                messages,
+                "core-feed-request-answered-plain",
+                verb = MessageValue::Text(answer.to_owned())
+            )
+            .english(),
+        }
+    }
+
+    fn request_goal_title(&self, request: &request::Model) -> Option<&str> {
+        request
+            .goal_id
+            .and_then(|id| self.goals.get(&id))
+            .filter(|goal| self.words.cause([record_scope(goal.id)]).is_none())
+            .map(|goal| goal.title.as_str())
+    }
+
+    fn decision_voided_sentence(&self, row: &change::Model, request: &request::Model) -> String {
+        let operation = stored_decision(row)
+            .and_then(|id| self.relays_by_decision.get(&id))
+            .filter(|relay| {
+                relay.tenant_id == request.tenant_id && relay.request_id == Some(request.id)
+            })
+            .map(|relay| relay.operation.as_str());
+        let noun = decision_noun(&request.kind, operation).english();
+        let knowledge_title = (request.kind == "knowledge")
+            .then(|| self.proposal_title(row, request))
+            .flatten();
+        let prompt = request
+            .prompt
+            .as_deref()
+            .filter(|text| !text.trim().is_empty());
+        let title = knowledge_title
+            .as_deref()
+            .or_else(|| self.request_goal_title(request))
+            .or(prompt);
+        match title {
+            Some(title) => message!(
+                messages,
+                "core-feed-decision-voided",
+                noun = MessageValue::Text(noun),
+                title = MessageValue::Text(title.to_owned())
+            )
+            .english(),
+            None => message!(
+                messages,
+                "core-feed-decision-voided-plain",
+                noun = MessageValue::Text(noun)
+            )
+            .english(),
         }
     }
 
@@ -1577,6 +1698,7 @@ impl Records {
             return knowledge_decision_outcome(&proposal.status, reason.as_deref()).1;
         }
         decision
+            .filter(|id| request.decision_id != Some(*id))
             .and_then(|id| self.relays_by_decision.get(&id))
             .filter(|relay| {
                 relay.tenant_id == request.tenant_id && relay.request_id == Some(request.id)
@@ -1586,24 +1708,6 @@ impl Records {
                 |relay| relay_outcome(request, relay),
             )
     }
-}
-
-/// A decision its request no longer carries was taken back.
-fn voided_decisions(
-    requests: &HashMap<Uuid, request::Model>,
-    rows: &[&change::Model],
-) -> Vec<Uuid> {
-    rows.iter()
-        .filter_map(|row| {
-            let request = requests.get(&row.record_id)?;
-            stored_decision(row).filter(|id| {
-                matches!(
-                    request.kind.as_str(),
-                    "achievement" | "goal_proposal" | "approval" | "question" | "result"
-                ) && request.decision_id != Some(*id)
-            })
-        })
-        .collect()
 }
 
 /// Words a relayed decision from its relay, which outlives the request's own outcome.
@@ -1996,7 +2100,7 @@ fn fold_approvals(pairs: Vec<(&change::Model, FeedLine)>, reader: ReaderKind) ->
                 continue;
             }
             by_decision.insert(decision, lines.len());
-        } else if line.kind == "answer"
+        } else if row.subkind == "answer"
             && let Some(decision) = stored_decision(row)
             && answer_decisions.contains(&decision)
         {
