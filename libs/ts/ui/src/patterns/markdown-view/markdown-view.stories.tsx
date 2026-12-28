@@ -47,6 +47,13 @@ export const UnclosedParenthesis: Story = {
   },
 };
 
+export const HiddenInEmphasis: Story = {
+  args: { variant: "review", markdown: "**\u00AD**" },
+  play: async ({ canvas }) => {
+    await expect(canvas.getByText("**[U+00AD]**")).toBeVisible();
+  },
+};
+
 export const CompactPreview = {
   args: { variant: "compact" },
 } satisfies Story;

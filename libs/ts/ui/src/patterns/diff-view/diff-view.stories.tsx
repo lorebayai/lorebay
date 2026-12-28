@@ -305,6 +305,22 @@ export const AddressOnly: Story = {
   },
 };
 
+export const UnclosedAddressChange: Story = {
+  ...reviewBody(
+    handbook(reviewAddresses.unclosed),
+    handbook(reviewAddresses.unclosedNext),
+  ),
+  play: async ({ canvas, canvasElement }) => {
+    await expect(canvas.getAllByText("Refund handbook")).toHaveLength(1);
+    await expect(canvasElement.querySelector("del bdi")?.textContent).toBe(
+      reviewAddresses.unclosed,
+    );
+    await expect(canvasElement.querySelector("ins bdi")?.textContent).toBe(
+      reviewAddresses.unclosedNext,
+    );
+  },
+};
+
 export const NewLink: Story = {
   ...reviewBody(
     "Ask a lead.",
@@ -479,6 +495,35 @@ export const HiddenJoiner: Story = {
     );
     await expect(canvas.getByText(/💻/u, { selector: "p" }).textContent).toBe(
       reviewTextExamples.joined,
+    );
+  },
+};
+
+export const HiddenInEmphasis: Story = {
+  ...reviewBody(
+    reviewTextExamples.instruction,
+    `${reviewTextExamples.instruction} ${reviewTextExamples.hiddenInBold}`,
+  ),
+  play: async ({ canvasElement }) => {
+    await expect(canvasElement.querySelector("ins")).toHaveTextContent(
+      "**[U+00AD]**",
+    );
+  },
+};
+
+export const SourceTable: Story = {
+  ...reviewBody("", reviewTextExamples.sourceTable),
+  play: async ({ canvasElement }) => {
+    const addresses = [...canvasElement.querySelectorAll('bdi[dir="ltr"]')].map(
+      (address) => address.textContent,
+    );
+    await expect(addresses).toEqual([
+      "entry:Help[U+0020]א/ב",
+      "HTTPS://example.org/\\[U+200E]",
+    ]);
+    const [first, second] = canvasElement.querySelectorAll("ins bdi");
+    await expect(first?.getBoundingClientRect().left).toBeLessThan(
+      second?.getBoundingClientRect().left ?? 0,
     );
   },
 };

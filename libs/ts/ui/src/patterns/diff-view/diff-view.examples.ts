@@ -68,6 +68,8 @@ export const reviewAddresses = {
   literalCode: `${handbook}/refunds[U+200E]`,
   hiddenCode: `${handbook}/refunds\u200E\u2800`,
   reference: `${handbook}/אב/גד`,
+  unclosed: `${handbook}/returns(v2`,
+  unclosedNext: `${handbook}/returns(v3`,
 };
 
 const columns = [
@@ -118,6 +120,10 @@ export const reviewTextExamples = {
   // An emoji joiner, a Persian non-joiner and a no-break space, all part of ordinary writing.
   joined: "👩\u200D💻 می\u200Cشود 30\u00A0€",
   joiner: "pay\u200Cpal",
+  hiddenInBold: "**\u00AD**",
+  // Right-to-left cells, a spaced entry path, an uppercase scheme and a literal code.
+  sourceTable:
+    "| אבג | דהו |\n|---|---|\n| [Guide](entry:Help א/ב) | HTTPS://example.org/[U+200E] \\| |",
 };
 
 const pendingTable = [
