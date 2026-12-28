@@ -115,11 +115,9 @@ fn core_route_released(path: &str, method: &str, released: &Released) -> bool {
     }
     if matches!(
         path,
-        "/v1/me/account"
-            | "/v1/me/account/confirmation-links"
-            | "/v1/me/bot-checks"
-            | "/v1/me/password"
-    ) {
+        "/v1/me/account/confirmation-links" | "/v1/me/bot-checks" | "/v1/me/password"
+    ) || (path == "/v1/me/account" && method != "delete")
+    {
         return core_surfaces(path, method)
             .iter()
             .any(|surface| released.contains(Surface(surface)));
@@ -403,7 +401,7 @@ fn me_surfaces(path: &str, method: &str) -> &'static [&'static str] {
         "/v1/me/email-changes/confirm" => &["profile"],
         "/v1/me/account" => {
             if method == "delete" {
-                &["account_deletion"]
+                &["web_api", "account_deletion"]
             } else {
                 &["sign_in", "sign_up"]
             }

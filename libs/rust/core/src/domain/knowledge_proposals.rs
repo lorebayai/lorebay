@@ -27,7 +27,7 @@ use super::knowledge_input::{
 use super::knowledge_rules::{rules_effect, usage};
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::people::people_names;
-use super::person_request_list::{proposal_decision, proposal_outdated};
+use super::person_request_list::{open_proposal_outdated, proposal_decision, proposal_outdated};
 use super::request_decide::live_database_now;
 use super::short_links::{LinkKind, request_short_link, short_link};
 use super::space_access::{READ_ROLES, SpaceRole, check_space};
@@ -535,13 +535,19 @@ fn classify_rows(
     role: SpaceRole,
     now: DateTime<Utc>,
 ) -> ClassifiedSummary {
-    let waits = build_waits(&rows, now);
+    let waiting: Vec<_> = rows
+        .iter()
+        .filter(|meta| !open_proposal_outdated(meta))
+        .cloned()
+        .collect();
+    let waits = build_waits(&waiting, now);
     let mut other_people = 0_u64;
     let mut hidden_rules = 0_u64;
     let mut visible = Vec::new();
     let mut hidden_rules_by_request: HashMap<Uuid, u64> = HashMap::new();
     let mut hidden_rules_by_folder: HashMap<String, u64> = HashMap::new();
     for meta in rows {
+        let outdated = open_proposal_outdated(&meta);
         let dest_path = meta.new_path.as_deref().unwrap_or(&meta.entry_path);
         let dest_folder_display = parent_folder(dest_path).map(str::to_owned);
         let dest_folder_key = dest_folder_display
@@ -555,12 +561,13 @@ fn classify_rows(
             waits_on_reader: meta.request_waits_on == Some(reader_id),
         };
         match classify_role(role, flags) {
-            RowVisibility::HiddenOtherPeople => other_people += 1,
-            RowVisibility::HiddenRule => {
+            RowVisibility::HiddenOtherPeople => other_people += u64::from(!outdated),
+            RowVisibility::HiddenRule if !outdated => {
                 hidden_rules += 1;
                 *hidden_rules_by_request.entry(meta.request_id).or_default() += 1;
                 *hidden_rules_by_folder.entry(dest_folder_key).or_default() += 1;
             }
+            RowVisibility::HiddenRule => {}
             RowVisibility::Visible {
                 section,
                 can_approve,
@@ -1228,14 +1235,14 @@ fn build_review(
     assemble_review(row, child, entry, parts, (settings, lookups))
 }
 
-// Approving a reversal that no longer fits is refused, and it never reads as out of date.
+// Approving a reversal that no longer fits or an outdated proposal is refused.
 fn approval_rights(
     row: &ClassifiedRow,
     child: &proposal::Model,
     entry: &entry::Model,
     rule_change: bool,
 ) -> ApprovalRights {
-    if row.can_approve && !unfit_reversal(row, child, entry) {
+    if row.can_approve && !unfit_reversal(row, child, entry) && !open_proposal_outdated(&row.meta) {
         ApprovalRights::Approvable { rule_change }
     } else {
         ApprovalRights::DeclineOnly
@@ -1291,7 +1298,7 @@ fn assemble_review(
         rationale: child.rationale.clone(),
         written_for: child.base_version,
         state: "open".to_owned(),
-        out_of_date: row.meta.reverses_decision.is_none() && proposal_outdated(child, entry),
+        out_of_date: open_proposal_outdated(&row.meta),
         rule_change: parts.rule_change,
         viewed: parts.viewed,
         similar: None,

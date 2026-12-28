@@ -1093,6 +1093,9 @@ async fn assert_departure_preview(
                 "recipient":{"id":ids["alice"],"username":"alice","name":"alice"}},
             {"kind":"requests","space_id":unassigned.0,"space_name":"Unassigned","count":1,"recipient":null},
             {"kind":"private_requests","count":1,"unassigned":0,"spaces":1},
+            {"kind":"space_owners","space_id":handoff.0,"space_name":"Handoff",
+                "owners":[{"id":ids["alice"],"username":"alice","name":"alice"}]},
+            {"kind":"private_space_owners","spaces":1,"yours":0},
             {"kind":"credentials","cli_sign_ins":1},
         ])
     );
@@ -1118,7 +1121,7 @@ async fn departure_handoff(
     let space = expect_json(
         router,
         (Method::POST, "/api/v1/namespaces/team/spaces"),
-        Some(json!({"name":name})),
+        Some(json!({"name":name,"visibility":if visible { "open" } else { "private" }})),
         (Some(callers.bob), None),
         StatusCode::CREATED,
     )

@@ -40,9 +40,9 @@ use crate::repository::{
     MemberRepository, PersonRequestRepository, SpaceRepository, SpaceSlugRepository,
 };
 use crate::{
-    ActorChannel, CallContext, CallTarget, Caller, CallerError, LibrarySettings,
-    PersonRequestEntry, TenantKind, TextSanitizer, Write, WriteOperation, WriteSubject,
-    space_of_target,
+    ActorChannel, CallContext, CallTarget, Caller, CallerError, LibrarySettings, LibraryState,
+    PersonAddVia, PersonRequestEntry, TenantKind, TextSanitizer, Write, WriteOperation,
+    WriteSubject, space_of_target,
 };
 
 /// An operation an agent only asks for, which its person's approval makes.
@@ -122,6 +122,31 @@ pub trait ControlOperation: Send + Sync {
         _approver: &'a Caller,
         _space: Option<&'a str>,
         _arguments: &'a Value,
+    ) -> BoxFuture<'a, Result<(), PersonRequestError>> {
+        ready(Ok(())).boxed()
+    }
+
+    /// Whether the approval needs `before_write` ahead of the decision's write.
+    fn needs_before_write(&self, _row: &ControlRequest) -> bool {
+        false
+    }
+
+    /// Judges `rights` without locks, ahead of `before_write`.
+    fn check_rights_read<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        _approver: &'a Caller,
+        _row: &'a ControlRequest,
+    ) -> BoxFuture<'a, Result<(), PersonRequestError>> {
+        ready(Ok(())).boxed()
+    }
+
+    /// Commits, in its own write, what the change needs first; a repeat must succeed.
+    fn before_write<'a>(
+        &'a self,
+        _state: &'a LibraryState,
+        _approver: &'a Caller,
+        _row: &'a ControlRequest,
     ) -> BoxFuture<'a, Result<(), PersonRequestError>> {
         ready(Ok(())).boxed()
     }
@@ -502,12 +527,18 @@ pub(super) async fn authorize(
         .operation(control.operation())
         .target(target)
         .space(named.as_ref())
+        .person_add(person_add_via(control))
         .build();
     write
         .state()
         .allow_caller_policy(write.transaction(), &call)
         .await??;
     Ok(current)
+}
+
+/// An approved add is the caller adding a person, so a Host's policy judges it as one.
+pub(super) fn person_add_via(control: &dyn ControlOperation) -> Option<PersonAddVia> {
+    (control.operation() == WriteOperation::AddPerson).then_some(PersonAddVia::Caller)
 }
 
 /// Locks a control Approval its decider approves in a browser, whatever its status, and gives their role.
@@ -520,7 +551,7 @@ pub(super) async fn lock_for_click(
         return Ok(None);
     }
     // Picks the lock path only; everything is judged on the locked row.
-    let Some(observed) = observe(write, caller, target).await? else {
+    let Some(observed) = observe(write.transaction(), caller, target).await? else {
         return Ok(None);
     };
     let Some(control) = of(write.state().settings(), &observed)?
@@ -642,20 +673,20 @@ pub(super) async fn lock_request_and_space(
     Ok(row)
 }
 
-async fn observe(
-    write: &Write<'_>,
+pub(super) async fn observe(
+    transaction: &DatabaseTransaction,
     caller: &Caller,
     target: PersonRequestTarget<'_>,
 ) -> Result<Option<space_person_request::Model>, PersonRequestError> {
     let requests = PersonRequestRepository::builder()
-        .connection(write.transaction())
+        .connection(transaction)
         .build();
     Ok(match target {
         PersonRequestTarget::Id(request) => {
             requests.read_in_tenant(&caller.tenant_id, request).await?
         }
         PersonRequestTarget::Space { space, request } => {
-            let (space, _) = tenant_space(write.transaction(), caller, space)
+            let (space, _) = tenant_space(transaction, caller, space)
                 .await
                 .map_err(|error| unknown_request(error.into()))?;
             requests

@@ -241,7 +241,7 @@ async fn refresh_proposal(
     KnowledgeProposalRevisionRepository::builder()
         .connection(write.transaction())
         .build()
-        .insert(revision_of(&proposal))
+        .insert_many(vec![revision_of(&proposal)])
         .await?;
     let was_outdated = proposal_outdated(&proposal, entry);
     if proposal.action != "create" {
