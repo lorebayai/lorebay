@@ -363,6 +363,10 @@ pub(crate) struct RequestHandOffResponse {
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is an independent field of the answer"
+)]
 pub(crate) struct KnowledgeProposalResponse {
     id: String,
     action: ApiPersonRequestAction,
@@ -407,6 +411,9 @@ pub(crate) struct KnowledgeProposalResponse {
     base_path: Option<String>,
     #[schema(required = true)]
     decided_by: Option<String>,
+    /// Present only when the decider has left or was removed from the tenant.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    decided_by_former: bool,
     #[schema(required = true)]
     decided_at: Option<ApiTime>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -889,6 +896,7 @@ impl TryFrom<KnowledgeProposal> for KnowledgeProposalResponse {
             base_name_explicit: proposal.base_name_explicit,
             base_path: proposal.base_path,
             decided_by: proposal.decided_by,
+            decided_by_former: proposal.decided_by_former,
             decided_at: optional_time(proposal.decided_at)?,
             approval_mark: proposal.approval_mark,
             reject_reason: proposal.reject_reason,

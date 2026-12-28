@@ -21,7 +21,9 @@ use crate::output::{self, Outcome, Render};
 use crate::writes::{WriteKey, bound_elsewhere};
 
 use super::records::{self, RecordKind, Target};
-use super::{Listing, agent_files, next_page, read_page, shown_of_total, space_members};
+use super::{
+    Listing, agent_files, next_page, person_name, read_page, shown_of_total, space_members,
+};
 
 const COMMENTS: &str = "comments";
 
@@ -560,7 +562,7 @@ fn line(comment: &Value) -> String {
 }
 
 fn name(person: &Value) -> String {
-    output::safe(person["name"].as_str().unwrap_or_default())
+    output::safe(&person_name(&person["name"], person["former"] == true))
 }
 
 fn local_time(value: &Value, format: &str) -> String {

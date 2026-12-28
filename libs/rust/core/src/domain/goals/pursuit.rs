@@ -26,7 +26,7 @@ use crate::domain::agent_names::{
 };
 use crate::domain::id::primary_key;
 use crate::domain::notification_reads::format_month_day;
-use crate::domain::people::people_names;
+use crate::domain::people::{people_names, people_with_former};
 use crate::domain::request_arrivals::NewArrival;
 use crate::domain::space_access::{
     AuthorizedSpace, READ_ROLES, WRITE_ROLES, check_space_membership, local_viewer_refusal,
@@ -77,6 +77,7 @@ pub(super) struct Pursuit {
     bare_name: String,
     pub(super) addressed_name: String,
     sponsor: String,
+    sponsor_former: bool,
 }
 
 impl GoalAgent {
@@ -95,6 +96,7 @@ impl Pursuit {
         PersonRef {
             id: self.row.sponsor_person_id,
             name: self.sponsor.clone(),
+            former: self.sponsor_former,
         }
     }
 
@@ -148,6 +150,7 @@ impl Pursuit {
             agent: PersonRef {
                 id: self.agent.id,
                 name: self.bare_name.clone(),
+                former: false,
             },
             sponsor: self.sponsor_ref(),
             words: format!(
@@ -220,7 +223,7 @@ async fn with_names(
         .iter()
         .map(Uuid::to_string)
         .collect();
-    let sponsors = people_names(tx, tenant, &sponsors).await?;
+    let sponsors = people_with_former(tx, tenant, &sponsors).await?;
     let reader_person = stored_id(caller.person_id());
     rows.into_iter()
         .map(|row| {
@@ -231,7 +234,7 @@ async fn with_names(
                 Some(names) => agent_name(names, row.agent_id)?,
                 None => agent.name.clone(),
             };
-            let sponsor = sponsors
+            let (sponsor, sponsor_former) = sponsors
                 .get(&row.sponsor_person_id.to_string())
                 .cloned()
                 .ok_or_else(|| anyhow::anyhow!("Missing pursuit sponsor"))?;
@@ -247,6 +250,7 @@ async fn with_names(
                 bare_name,
                 addressed_name,
                 sponsor,
+                sponsor_former,
                 row,
             };
             Ok(pursuit)

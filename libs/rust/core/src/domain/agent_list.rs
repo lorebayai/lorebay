@@ -1082,7 +1082,7 @@ fn map_resolved_agent_request(
                 .unwrap_or_default(),
             sponsor,
         },
-        RequestAsker::Person { id, name } => ResolvedRequestAsker::Person { id, name },
+        RequestAsker::Person { id, name, .. } => ResolvedRequestAsker::Person { id, name },
     };
     Ok(ResolvedAgentRequest {
         id: item.id,

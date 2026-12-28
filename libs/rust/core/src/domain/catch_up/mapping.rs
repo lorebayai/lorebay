@@ -33,6 +33,7 @@ const IGNORED: &[&str] = &[
     "file.version_deleted",
     "file_version.preview_changed",
     "goal.not_yet",
+    "goal.ready_to_confirm",
     "goal.update_missed",
     "goal.verifier_joined",
     "goal.terms_changed",

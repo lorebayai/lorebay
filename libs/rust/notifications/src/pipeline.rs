@@ -53,6 +53,7 @@ const NOTIFICATIONS_HANDLER_CHANGES: &[&str] = &[
     "export-ready-email",
     "goal-health-and-org-departure-updates",
     "goal-health-recovery-notices-on-track",
+    "goal-ready-to-confirm-updates",
     "knowledge-proposal-ended-on-removal",
     "knowledge-review-wait-and-redo",
     "named-agents-apart-from-tool-connections",

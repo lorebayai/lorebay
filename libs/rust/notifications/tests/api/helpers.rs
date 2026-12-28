@@ -1199,8 +1199,8 @@ fn map_dir_decisions(
             NotificationReadDecision::Ready {
                 mut names,
                 proposal,
+                goal,
                 unresolved_ids,
-                ..
             } => {
                 for uid in unresolved_ids {
                     if let Some(name) = extra.get(&uid) {
@@ -1208,12 +1208,19 @@ fn map_dir_decisions(
                     }
                 }
                 let names = values(names);
+                let goal = goal.map(|(title, token)| {
+                    Box::new(lorebay_notifications::GoalNoticeFacts {
+                        title,
+                        short_link: Some(format!("https://lorebay.example.com/g/{token}")),
+                    })
+                });
                 (
                     id,
                     CurrentNotification::Ready(
                         NotificationFacts::builder()
                             .names(names)
                             .proposal(proposal)
+                            .goal(goal)
                             .build(),
                     ),
                 )

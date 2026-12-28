@@ -157,6 +157,11 @@ pub const GOAL_OWNER_CHANGED: EventKind = EventKind {
     name: "goal.owner_changed",
     version: 1,
 };
+/// A goal became ready for its owner to confirm without an Achievement request.
+pub const GOAL_READY_TO_CONFIRM: EventKind = EventKind {
+    name: "goal.ready_to_confirm",
+    version: 1,
+};
 
 /// A person started an export.
 pub const EXPORT_CREATED: EventKind = EventKind {
@@ -585,6 +590,7 @@ const CORE_KINDS: &[EventKind] = &[
     GOAL_APPROVED,
     GOAL_DECLINED,
     GOAL_OWNER_CHANGED,
+    GOAL_READY_TO_CONFIRM,
     KNOWLEDGE_DISMISSED,
     KNOWLEDGE_MARKED_UP_TO_DATE,
     KNOWLEDGE_REVIEW_DATE_SET,
@@ -1349,6 +1355,7 @@ async fn complete(
         | EXPORT_READY
         | FILE_RESTORED
         | GOAL_HEALTH_CHANGED
+        | GOAL_READY_TO_CONFIRM
         | KNOWLEDGE_APPROVED
         | KNOWLEDGE_DECLINED
         | KNOWLEDGE_OUT_OF_DATE

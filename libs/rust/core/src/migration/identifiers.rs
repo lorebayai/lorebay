@@ -1036,6 +1036,7 @@ pub(super) enum SpaceGoal {
     ConfirmationHead,
     ConfirmationIndependent,
     ConfirmationState,
+    ConfirmationSupersededRequestId,
     ConfirmationVersion,
     CreatedAt,
     DropReason,

@@ -6,7 +6,7 @@ import { ActorMark } from "@lorebay/ui/actor-mark";
 import { AgentMark } from "@lorebay/ui/agent-mark";
 import { Link } from "@lorebay/ui/link";
 import { Notice } from "@lorebay/ui/notice";
-import { OutcomeLine } from "@lorebay/ui/outcome-line";
+import { OutcomeLine, OutcomeRefresh } from "@lorebay/ui/outcome-line";
 import { RelativeTime } from "@lorebay/ui/relative-time";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import {
@@ -170,27 +170,29 @@ export function StepOutcome({
   }, [visibleOutcome]);
   return (
     <div ref={line} className={css.outcome}>
-      <OutcomeLine
-        outcome={visibleOutcome}
-        onRetry={
-          canRetry && visibleOutcome?.retry
-            ? (onRetry ?? visibleOutcome.retry)
-            : undefined
-        }
-        action={
-          visibleOutcome?.readAgain
-            ? {
-                label: t("web.library.personalContext.readAgain"),
-                onClick: onReadAgain ?? readAgain,
-              }
-            : visibleOutcome?.kind === "unknown" && onReload
-              ? {
-                  label: t("web.library.personalContext.reload"),
-                  onClick: onReload,
-                }
+      <OutcomeRefresh.Provider value={session.checkAgain}>
+        <OutcomeLine
+          outcome={visibleOutcome}
+          onRetry={
+            canRetry && visibleOutcome?.retry
+              ? (onRetry ?? visibleOutcome.retry)
               : undefined
-        }
-      />
+          }
+          action={
+            visibleOutcome?.readAgain
+              ? {
+                  label: t("web.library.personalContext.readAgain"),
+                  onClick: onReadAgain ?? readAgain,
+                }
+              : visibleOutcome?.kind === "unknown" && onReload
+                ? {
+                    label: t("web.library.personalContext.reload"),
+                    onClick: onReload,
+                  }
+                : undefined
+          }
+        />
+      </OutcomeRefresh.Provider>
       <OutcomeLine outcome={readFailure} onRetry={readAgain} />
     </div>
   );
