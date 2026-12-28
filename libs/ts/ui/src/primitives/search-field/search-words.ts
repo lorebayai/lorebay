@@ -1,12 +1,22 @@
 import { foldLetters, matchesFoldedTerm } from "../../format/search-text";
 
+const wordSegmenter = new Intl.Segmenter(undefined, { granularity: "word" });
+
+function segmentedWords(folded: string): string[] {
+  const words: string[] = [];
+  for (const { segment, isWordLike } of wordSegmenter.segment(folded)) {
+    if (isWordLike) words.push(segment);
+  }
+  return words;
+}
+
 export function foldSearchText(value: string) {
   return foldLetters(value);
 }
 
 /** Splits folded text into searchable words for matching and highlighting. */
 export function searchWords(value: string): string[] {
-  return foldLetters(value).match(/[\p{L}\p{N}][\p{L}\p{N}\p{M}]*/gu) ?? [];
+  return segmentedWords(foldLetters(value));
 }
 
 /** Every query word must start a word in the candidate, or match anywhere in an unspaced script. */
@@ -15,7 +25,7 @@ export function matchesSearchWords(
   queryWords: readonly string[],
 ): boolean {
   const foldedText = foldLetters(text);
-  const candidates = foldedText.match(/[\p{L}\p{N}][\p{L}\p{N}\p{M}]*/gu) ?? [];
+  const candidates = segmentedWords(foldedText);
   return queryWords.every((term) =>
     matchesFoldedTerm(candidates, foldedText, term),
   );
