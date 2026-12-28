@@ -259,6 +259,14 @@ fn page_texts(
     (json.len() <= budget).then_some(json)
 }
 
+fn displayed_page_bounds(page: &PdfPage<'_>) -> Option<PdfRect> {
+    // PDFium uses the intersection of the media and crop boxes for display.
+    let bounds = page.boundaries().bounding().ok()?.bounds;
+    let width = bounds.width().value;
+    let height = bounds.height().value;
+    (width.is_finite() && height.is_finite() && width > 0.0 && height > 0.0).then_some(bounds)
+}
+
 fn extract_page_text(
     page: &PdfPage<'_>,
     (text_budget, min_font_pt): (usize, f32),
@@ -268,12 +276,7 @@ fn extract_page_text(
     if Instant::now() >= deadline {
         return None;
     }
-    let visible_box = page
-        .boundaries()
-        .crop()
-        .or_else(|_| page.boundaries().media())
-        .ok()
-        .map(|boundary| boundary.bounds);
+    let visible_box = displayed_page_bounds(page);
     let Ok(text_page) = page.text() else {
         return Some(PageText::builder().text(String::new()).unread(true).build());
     };
@@ -281,7 +284,7 @@ fn extract_page_text(
     let mut hidden_runs: Vec<ExtractedRun> = Vec::new();
     let mut unread = false;
     let mut pending_high: Option<(u16, Option<HiddenKind>)> = None;
-    let white = white_canvas && plain_text_page(page);
+    let white = visible_box.is_some() && white_canvas && plain_text_page(page);
     let mut painted = white.then(Vec::new);
     for (seen, ch) in text_page.chars().iter().enumerate() {
         // Check periodically to keep the per-character overhead negligible.
