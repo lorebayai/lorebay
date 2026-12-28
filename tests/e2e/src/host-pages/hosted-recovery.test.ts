@@ -216,6 +216,40 @@ test("web/account/accounts: Forget a held reset link on sign-out", async ({
   expect(await held(page)).toEqual([]);
 });
 
+test("web/account/accounts: Keep the outcome unknown when a password retry loses its recovery proof", async ({
+  page,
+  discovery,
+  hostRun,
+}) => {
+  const web = discovery.bases.web;
+  await page.goto(`${web}/auth/confirm?code=reset&kind=recovery`);
+  await save(page, "held-at-second-step");
+  await expect(page).toHaveURL(
+    web + "/sign-in/second-step?next=%2Fforgot-password%2Fnew-password",
+  );
+  await page.goto(web + "/forgot-password/new-password");
+  await save(page, "answer-lost");
+  await expect(
+    recoveryAlert(page, "We don't know yet whether your password was saved."),
+  ).toBeVisible();
+
+  const name = "__Host-lorebay-recovery";
+  await expect
+    .poll(async () =>
+      (await page.context().cookies()).some((c) => c.name === name),
+    )
+    .toBe(true);
+  await page.context().clearCookies({ name });
+  await page.getByRole("button", { name: "Save password" }).click();
+  await expect(
+    page.getByText("This link expired, or was used already"),
+  ).toBeVisible();
+  await expect(
+    page.getByText(/We don’t know whether your password was saved/u),
+  ).toBeVisible();
+  expect(changes(hostRun.backend.calls)).toHaveLength(2);
+});
+
 test("web/account/accounts: End another sign-in before a reset link's next press", async ({
   browser,
   page,
