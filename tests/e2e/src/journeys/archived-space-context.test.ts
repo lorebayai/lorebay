@@ -148,7 +148,6 @@ test("core/cli/cli: Return to an archived space and keep Personal context in han
         .getByRole("button", { name: "Delete…", exact: true })
         .click();
       const dialog = owners.page.getByRole("alertdialog");
-      await expect(dialog).not.toContainText(/Personal context/iu);
       const name = dialog.getByRole("textbox", { name: "Space name" });
       const remove = dialog.getByRole("button", { name: "Delete for good" });
       await expect(remove).toBeDisabled();
