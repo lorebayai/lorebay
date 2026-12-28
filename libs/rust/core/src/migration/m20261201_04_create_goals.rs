@@ -875,7 +875,7 @@ async fn create_spend_reports(manager: &SchemaManager<'_>) -> Result<(), DbErr> 
 
 fn period() -> TableCreateStatement {
     use SpaceGoalPeriod::*;
-    TableBuilder::create()
+    let mut table = TableBuilder::create()
         .table(Table)
         .col(uuid(Id).primary_key())
         .col(uuid(TenantId))
@@ -901,13 +901,6 @@ fn period() -> TableCreateStatement {
                 .col(GoalId)
                 .col(Number),
         )
-        .foreign_key(&mut composite_fk(
-            "space_goal_period_tenant_id_goal_id_fkey",
-            Table,
-            (TenantId, GoalId),
-            SpaceGoal::Table,
-            (SpaceGoal::TenantId, SpaceGoal::Id),
-        ))
         .check(("space_goal_period_number_check", Expr::col(Number).gte(1)))
         .check((
             "space_goal_period_due_day_check",
@@ -932,7 +925,28 @@ fn period() -> TableCreateStatement {
                 "proposed",
             ]),
         ))
-        .to_owned()
+        .to_owned();
+    period_references(&mut table);
+    table
+}
+
+fn period_references(table: &mut TableCreateStatement) {
+    use SpaceGoalPeriod::*;
+    table
+        .foreign_key(&mut composite_fk(
+            "space_goal_period_tenant_id_goal_id_fkey",
+            Table,
+            (TenantId, GoalId),
+            SpaceGoal::Table,
+            (SpaceGoal::TenantId, SpaceGoal::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_goal_period_tenant_id_finished_by_person_id_fkey",
+            Table,
+            (TenantId, FinishedByPersonId),
+            SpacePerson::Table,
+            (SpacePerson::TenantId, SpacePerson::Id),
+        ));
 }
 fn goal_update() -> TableCreateStatement {
     use SpaceGoalUpdate::*;
