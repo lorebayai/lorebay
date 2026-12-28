@@ -89,6 +89,10 @@ pub struct RequestAnswer {
     /// The person's own words, from their agent relaying their decision.
     #[builder(default = None)]
     pub quote: Option<String>,
+    /// An approval's `mark`, which only an approval's body carries.
+    #[serde(skip)]
+    #[builder(default = None)]
+    pub mark: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, TypedBuilder)]
@@ -97,6 +101,9 @@ pub struct RequestAnswer {
 pub struct RequestApproval {
     #[builder(default = None)]
     pub version: Option<i64>,
+    /// The `mark` of a change as the person read it; a pending change is approved only with one.
+    #[builder(default = None)]
+    pub mark: Option<String>,
     /// The person's own words, from their agent relaying their decision.
     #[builder(default = None)]
     pub quote: Option<String>,
@@ -246,6 +253,7 @@ pub async fn approve_request(
         RequestAnswer {
             version: input.version,
             quote: input.quote,
+            mark: input.mark,
             ..RequestAnswer::default()
         },
     )
@@ -271,6 +279,7 @@ pub async fn approve_request_in_namespace(
         RequestAnswer {
             version: input.version,
             quote: input.quote,
+            mark: input.mark,
             ..RequestAnswer::default()
         },
     )
@@ -2611,7 +2620,7 @@ async fn resolve_immediate(
 ) -> Result<(), PersonRequestError> {
     let change = if operation == WriteOperation::ApproveRequest {
         ask_policy_about_kind(write, caller, row).await?;
-        control_operations::prepare_change(write, caller, row).await?
+        control_operations::prepare_change(write, caller, row, input.mark.as_deref()).await?
     } else {
         Prepared::Nothing
     };

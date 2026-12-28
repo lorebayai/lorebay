@@ -38,14 +38,7 @@ pub(crate) async fn pass_ineligible_goals_with_targets(
     (person, departing): (Uuid, Option<Uuid>),
     (cause, removing_lead, targets): (&str, Option<Uuid>, &BTreeMap<Uuid, Uuid>),
 ) -> Result<(), SpaceAccessError> {
-    let roster = goal_departure_roster(
-        write.state(),
-        write.transaction(),
-        tenant,
-        spaces,
-        (departing, None),
-    )
-    .await?;
+    let roster = goal_departure_roster(write, tenant, spaces, (departing, None)).await?;
     let eligible: HashSet<_> = roster
         .iter()
         .filter(|member| member.account_id == person && member.role != "viewer")
@@ -116,19 +109,23 @@ pub(crate) async fn preview_passing_goals_with_targets(
 ) -> Result<Vec<PassingGoalPreview>, SpaceAccessError> {
     let transaction = write.transaction();
     let planned = (None, Some((person, change)));
-    let roster =
-        goal_departure_roster(write.state(), transaction, tenant, &[space], planned).await?;
+    let roster = goal_departure_roster(write, tenant, &[space], planned).await?;
     if roster
         .iter()
         .any(|member| member.account_id == person && member.role != "viewer")
     {
         return Ok(Vec::new());
     }
-    let goals = GoalRepository::builder()
-        .connection(transaction)
-        .build()
-        .owned_in_spaces(&[space], from_ref(&person))
-        .await?;
+    let repository = GoalRepository::builder().connection(transaction).build();
+    let goals = if write.is_preview() {
+        repository
+            .owned_in_spaces_read(&[space], from_ref(&person))
+            .await?
+    } else {
+        repository
+            .owned_in_spaces(&[space], from_ref(&person))
+            .await?
+    };
     if goals.is_empty() {
         return Ok(Vec::new());
     }

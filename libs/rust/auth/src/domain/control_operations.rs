@@ -6,10 +6,10 @@ use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
 use lorebay_core::{
     AgentMembershipError, ApprovalValue, CallTarget, Caller, CallerError, ChangeReading,
-    ControlOperation, ControlRequest, PersonRequestEntry, PersonRequestError, Refusal, RefusalKind,
-    ResolveAsk, ResolvedAsk, ServerWordPlace, ServerWordsInput, StoredReason, TextSanitizer,
-    Verdict, Write, WriteOperation, agent_departure_approval_values, change_holds,
-    lock_agent_control_departure, qualified_agent_name,
+    ControlOperation, ControlRequest, PersonRequestEntry, PersonRequestError, ReadingLine, Refusal,
+    RefusalKind, ResolveAsk, ResolvedAsk, ServerWordPlace, ServerWordsInput, StoredReason,
+    TextSanitizer, Verdict, Write, WriteOperation, agent_departure_approval_values,
+    agent_departure_reading, change_holds, lock_agent_control_departure, qualified_agent_name,
 };
 use lorebay_types::{Clock, Parts, unix_millis};
 use sea_orm::DatabaseTransaction;
@@ -232,15 +232,10 @@ impl ControlOperation for AgentOperation {
                 return Ok(None);
             };
             let action = format!("Disconnect {}", entry.title);
-            let mut lines = vec![
-                ApprovalValue::builder()
-                    .name("Target")
-                    .value(entry.title)
-                    .build(),
-            ];
+            let mut lines = vec![ReadingLine::stated("Target", entry.title)];
             if matches!(self.kind, ControlKind::Agent) {
                 let departure = self.departure(write, viewer, stored(request)?.id).await?;
-                let effects = agent_departure_approval_values(write, viewer, &departure).await;
+                let effects = agent_departure_reading(write, viewer, &departure).await;
                 lines.extend(effects.map_err(membership_error)?);
             }
             Ok(Some(

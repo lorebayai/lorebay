@@ -5,7 +5,7 @@ use uuid::Uuid;
 
 use crate::exports::browser_request;
 use crate::helpers::{
-    DEVICE_A, Server, TEST_PASSWORD, TEST_USERNAME, assert_problem, authorize_for, call,
+    DEVICE_A, Server, TEST_PASSWORD, TEST_USERNAME, approval, assert_problem, authorize_for, call,
     call_error, create_password_session_for, create_password_session_ok, create_space, list_page,
     named_agent_id, namespace_space_path, request, two_people, two_people_with_personal_spaces,
 };
@@ -179,7 +179,8 @@ async fn approve_request_repeat_checks_access_after_its_change() {
         let session = create_password_session_ok(&server, DEVICE_A).await;
         let path = approve_path(&id);
         let key = Uuid::now_v7().to_string();
-        let approve = || send(&server, &session, (Method::POST, &path, &key), json!({}));
+        let body = approval(&server, &session, &by_key(&id)).await;
+        let approve = || send(&server, &session, (Method::POST, &path, &key), body.clone());
         assert_eq!(approve().await.status(), StatusCode::OK);
         assert_eq!(approve().await.status(), repeat);
         server.stop().await;

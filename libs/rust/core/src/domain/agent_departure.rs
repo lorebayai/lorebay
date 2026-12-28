@@ -243,17 +243,20 @@ pub async fn agent_departure_approval_values(
     approver: &Caller,
     input: &AgentDepartureInput,
 ) -> Result<Vec<crate::ApprovalValue>, AgentMembershipError> {
+    let lines = agent_departure_reading(write, approver, input).await?;
+    Ok(lines.into_iter().map(|line| line.value).collect())
+}
+
+/// `agent_departure_approval_values`, with what approving each line agrees to.
+pub async fn agent_departure_reading(
+    write: &Write<'_>,
+    approver: &Caller,
+    input: &AgentDepartureInput,
+) -> Result<Vec<crate::ReadingLine>, AgentMembershipError> {
     let effects = preview_agent_departure(write.transaction(), &approver.tenant_id, input).await?;
     let effects =
         readable_agent_departure_in(write.state(), write.transaction(), approver, effects).await?;
-    let summary = format!(
-        "{} spaces, {} goals released, {} tasks canceled, {} planned tasks returned, {} requests withdrawn.",
-        effects.spaces,
-        effects.released_goals,
-        effects.working_tasks,
-        effects.planned_assignments,
-        effects.requests
-    );
+    let mut lines = vec![effects_line(&effects)];
     let groups = [
         ("Tasks canceled", effects.canceled_task_keys),
         ("Planned tasks returned", effects.returned_task_keys),
@@ -274,30 +277,40 @@ pub async fn agent_departure_approval_values(
             &write.state().settings().catalogs,
         )
         .await?;
-    let mut values = vec![
-        crate::ApprovalValue::builder()
-            .name("Effects")
-            .value(summary)
-            .build(),
-    ];
     for (name, keys) in groups {
-        let named = keys
+        let (named, claims): (Vec<_>, Vec<_>) = keys
             .iter()
             .filter_map(|key| {
                 let space = spaces.get(&require_stored_id(&key.space_id).ok()?)?;
-                Some(format!("{} in {}", key.key, space.name))
+                let claim = (format!("{} {}", key.space_id, key.key), 1);
+                Some((format!("{} in {}", key.key, space.name), claim))
             })
-            .collect::<Vec<_>>();
+            .unzip();
         if !named.is_empty() {
-            values.push(
-                crate::ApprovalValue::builder()
-                    .name(name)
-                    .value(named.join(", "))
-                    .build(),
-            );
+            lines.push(crate::ReadingLine::counted(name, named.join(", "), claims));
         }
     }
-    Ok(values)
+    Ok(lines)
+}
+
+fn effects_line(effects: &AgentDeparture) -> crate::ReadingLine {
+    let summary = format!(
+        "{} spaces, {} goals released, {} tasks canceled, {} planned tasks returned, {} requests withdrawn.",
+        effects.spaces,
+        effects.released_goals,
+        effects.working_tasks,
+        effects.planned_assignments,
+        effects.requests
+    );
+    let counts = [
+        ("", 1),
+        ("spaces", effects.spaces),
+        ("goals", effects.released_goals),
+        ("tasks", effects.working_tasks),
+        ("planned", effects.planned_assignments),
+        ("requests", effects.requests),
+    ];
+    crate::ReadingLine::counted("Effects", summary, counts)
 }
 
 fn departure_key(space: Uuid, kind: KeyKind, number: i64) -> AgentDepartureKey {

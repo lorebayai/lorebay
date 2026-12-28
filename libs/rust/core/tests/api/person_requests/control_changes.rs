@@ -5,15 +5,17 @@ use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
 use lorebay_core::{
     ActorChannel, AgentDepartureInput, AgentMembershipEffect, AllowAll, Allowance,
-    ApproveRequestOutcome, AskApproval, AskControlOperation, AskedRequest, Caller, Entitlements,
-    EntitlementsCapabilities, Event, FreedBytes, LibraryState, Limit, LimitSubject, NewSpace,
-    NewTask, PageOptions, PersonRequest, PersonRequestError, PersonRequestFilters,
-    PersonRequestStatus, Preview, Refusal, RefusalKind, RequestApproval, RequestDecline,
-    SpaceAccessError, SpaceChanges, SpaceError, SpaceHoldScope, SpaceInputError, SpaceRole,
-    SpaceVisibility, StorageOrigin, StoreAsk, StoredReason, TaskState, TenantKind, WriteAsk,
-    WriteOperation, WriteSubject, agent_join_code, approve_request_in_namespace, ask_approval,
-    ask_control_operation, change_space, claim_task, create_space, decline_request, end_agent_work,
-    list_arrivals, list_person_requests, plan_task, read_person_request_by_id, read_space,
+    ApproveRequestOutcome, AskApproval, AskControlOperation, AskedRequest, Caller, CancelTaskInput,
+    DecisionBound, Entitlements, EntitlementsCapabilities, Event, FreedBytes, LibraryState, Limit,
+    LimitSubject, NewSpace, NewTask, PageOptions, PersonRequest, PersonRequestError,
+    PersonRequestFilters, PersonRequestStatus, Preview, Refusal, RefusalKind, RequestApproval,
+    RequestDecline, SpaceAccessError, SpaceChanges, SpaceError, SpaceHoldScope, SpaceInputError,
+    SpaceRole, SpaceVisibility, StorageOrigin, StoreAsk, StoredReason, TaskCancelCode,
+    TaskCancelReason, TaskState, TenantKind, WaitingRequestFilters, WriteAsk, WriteOperation,
+    WriteSubject, agent_join_code, approve_request_in_namespace, ask_approval,
+    ask_control_operation, cancel_task, change_space, claim_task, create_space, decline_request,
+    end_agent_work, list_arrivals, list_person_requests, list_waiting_requests, plan_task,
+    read_person_request_by_id, read_space,
 };
 use lorebay_http::PageSizes;
 use lorebay_messages::Message;
@@ -514,6 +516,88 @@ async fn withdraws_made(fixture: &Fixture) -> anyhow::Result<()> {
 }
 
 #[tokio::test]
+async fn approve_request_is_refused_when_setting_changed_since_read() {
+    with_postgres(async |fixture| refuses_new_setting(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| refuses_new_setting(fixture).await.unwrap()).await;
+}
+
+async fn refuses_new_setting(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let id = ask_change(fixture, &fixture.agent, json!({"name": "Crew"})).await?;
+    let person = browser(&fixture.person);
+    let mark = read_mark(&fixture.state, &person, &id).await;
+    let changes = SpaceChanges::new(Some("Squad".into()), None, None, None, None)?;
+    fixture
+        .state
+        .run_write(async |w| change_space(w, &person, SPACE, changes).await)
+        .await?;
+
+    let error = approve_as_read(&fixture.state, &person, (&id, mark))
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "request.preview_changed");
+    assert!(error.to_string().contains("Name: Squad → Crew"), "{error}");
+    let space = read_space(&fixture.state, &fixture.person, SPACE).await?;
+    assert_eq!(space.name, "Squad");
+    Ok(())
+}
+
+#[tokio::test]
+async fn approve_request_is_refused_when_work_started_since_read() {
+    with_postgres(async |fixture| refuses_new_work(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| refuses_new_work(fixture).await.unwrap()).await;
+}
+
+async fn refuses_new_work(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let asked = ask(fixture, &fixture.agent, "archive_space", json!({})).await?;
+    let id = asked.request.details.id;
+    let person = browser(&fixture.person);
+    let mark = read_mark(&fixture.state, &person, &id).await;
+    fixture.task("Draft the release note").await;
+
+    let error = approve_as_read(&fixture.state, &person, (&id, mark))
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "request.preview_changed");
+    assert!(error.to_string().contains("Tasks to cancel: 1"), "{error}");
+    let space = read_space(&fixture.state, &fixture.person, SPACE).await?;
+    assert_eq!(space.state, "active");
+    Ok(())
+}
+
+#[tokio::test]
+async fn approve_request_archives_space_when_work_ended_since_read() {
+    with_postgres(async |fixture| archives_less(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| archives_less(fixture).await.unwrap()).await;
+}
+
+async fn archives_less(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let task = fixture.task("Draft the release note").await;
+    let asked = ask(fixture, &fixture.agent, "archive_space", json!({})).await?;
+    let id = asked.request.details.id;
+    let person = browser(&fixture.person);
+    let mark = read_mark(&fixture.state, &person, &id).await;
+    let cancel = CancelTaskInput {
+        reason: TaskCancelReason::Agent {
+            code: TaskCancelCode::Stopped,
+            words: "Stopped".to_owned().try_into()?,
+            of: None,
+        },
+        side_effects: None,
+        confirm: true,
+    };
+    fixture
+        .state
+        .run_write(async |w| cancel_task(w, &fixture.agent, target(&task), cancel).await)
+        .await?;
+
+    assert_resolved(&approve_as_read(&fixture.state, &person, (&id, mark)).await?);
+    Ok(())
+}
+
+#[tokio::test]
 async fn read_request_shows_settings_as_they_are_and_would_be() {
     with_postgres(async |fixture| shows_settings(fixture).await.unwrap()).await;
     with_sqlite(async |fixture, _| shows_settings(fixture).await.unwrap()).await;
@@ -641,10 +725,40 @@ pub(super) async fn approve(
     caller: &Caller,
     id: &str,
 ) -> Result<ApproveRequestOutcome, PersonRequestError> {
-    let input = RequestApproval::default();
+    let mark = read_mark(state, caller, id).await;
+    approve_as_read(state, caller, (id, mark)).await
+}
+
+/// Approves as a page that read `mark` earlier would.
+pub(super) async fn approve_as_read(
+    state: &LibraryState,
+    caller: &Caller,
+    (id, mark): (&str, Option<String>),
+) -> Result<ApproveRequestOutcome, PersonRequestError> {
+    let input = RequestApproval {
+        mark,
+        ..RequestApproval::default()
+    };
     state
         .run_write(async |write| approve_request_in_namespace(write, caller, id, input).await)
         .await
+}
+
+/// The mark of the change as `caller`'s waiting list words it now.
+pub(super) async fn read_mark(state: &LibraryState, caller: &Caller, id: &str) -> Option<String> {
+    let page = PageOptions::new(None, None, PageSizes::default()).ok()?;
+    let filters = WaitingRequestFilters::default();
+    let waiting = list_waiting_requests(state, caller, page, filters, None)
+        .await
+        .ok()?;
+    let item = waiting.items.into_iter().find(|item| item.id == id)?;
+    item.decisions.into_iter().find_map(|decision| {
+        if let DecisionBound::Reading { mark, .. } = decision.bound {
+            Some(mark)
+        } else {
+            None
+        }
+    })
 }
 
 pub(super) fn assert_resolved(outcome: &ApproveRequestOutcome) {

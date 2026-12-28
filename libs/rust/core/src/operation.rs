@@ -1782,6 +1782,7 @@ pub struct Write<'a> {
     pick_clock: OnceCell<(DateTime<Utc>, i64)>,
     first_authorized_caller: Option<Caller>,
     unchanged_person: Option<(String, String)>,
+    preview: bool,
     pub(crate) join_new_agent: bool,
     /// The tenant of the approval whose effect may give a setup link.
     pub(crate) setup_link_tenant: Option<String>,
@@ -1939,7 +1940,14 @@ enum JoinPass {
 impl<'a> Write<'a> {
     /// Lets a read run the previews a write runs; nothing is recorded or committed.
     pub(crate) fn preview(state: &'a LibraryState, transaction: &'a DatabaseTransaction) -> Self {
-        Self::new(state, transaction)
+        let mut write = Self::new(state, transaction);
+        write.preview = true;
+        write
+    }
+
+    /// A preview runs in a read-only transaction, where Postgres refuses a row lock.
+    pub(crate) fn is_preview(&self) -> bool {
+        self.preview
     }
 
     fn new(state: &'a LibraryState, transaction: &'a DatabaseTransaction) -> Self {
@@ -1970,6 +1978,7 @@ impl<'a> Write<'a> {
             rate_limit_savepoint: None,
             deferred_agent_write_limit: None,
             unchanged_person: None,
+            preview: false,
             write_limit_charged: false,
             join_new_agent: false,
             setup_link_tenant: None,

@@ -33,7 +33,8 @@ use super::super::helpers::{
 use super::super::space_hold::hold_for_review;
 use super::super::task_claims::StepClock;
 use super::control_changes::{
-    OneMore, approve, ask_on, assert_resolved, disconnect, lead_with_agent, request,
+    OneMore, approve, approve_as_read, ask_on, assert_resolved, disconnect, lead_with_agent,
+    read_mark, request,
 };
 use super::writes::{member, person};
 
@@ -548,6 +549,38 @@ async fn two_additions(fixture: &Fixture) -> anyhow::Result<[String; 2]> {
     let first = ask(fixture, "add_member", json!({"person": "lee"})).await?;
     let second = ask(fixture, "add_member", json!({"person": "sam"})).await?;
     Ok([first, second])
+}
+
+#[tokio::test]
+async fn approve_request_is_refused_when_account_renamed_since_read() {
+    with_postgres(async |fixture| refuses_new_name(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| refuses_new_name(fixture).await.unwrap()).await;
+}
+
+async fn refuses_new_name(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let lee = person(fixture, "lee").await?;
+    member(fixture, "lee", SpaceRole::Contributor).await?;
+    let wanted = json!({"member": "lee", "role": "admin"});
+    let id = ask(fixture, "change_member", wanted).await?;
+    let approver = browser(&fixture.person);
+    let mark = read_mark(&fixture.state, &approver, &id).await;
+    let renamed = PersonDetails::new("old-lee".into(), "old-lee".into())?;
+    fixture
+        .state
+        .run_write(async |w| change_person(w, TENANT_ID, &lee.person_id, renamed).await)
+        .await?;
+
+    let error = approve_as_read(&fixture.state, &approver, (&id, mark))
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "request.preview_changed");
+    assert!(error.to_string().contains("old-lee (@old-lee)"), "{error}");
+    assert_eq!(
+        role_of(fixture, "old-lee").await?,
+        Some(SpaceRole::Contributor)
+    );
+    Ok(())
 }
 
 #[tokio::test]

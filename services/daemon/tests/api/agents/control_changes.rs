@@ -4,9 +4,9 @@ use uuid::Uuid;
 
 use crate::accounts::database_accounts::restart_on_database_accounts_with;
 use crate::helpers::{
-    DEVICE_A, Server, TEST_USERNAME, agents_path, assert_problem, authorize_for, call, call_error,
-    confirm_agent_join, create_password_session_ok, create_space, list_page, login, named_agent_id,
-    namespace_path, namespace_space_path, request, two_people,
+    DEVICE_A, Server, TEST_USERNAME, agents_path, approval, assert_problem, authorize_for, call,
+    call_error, confirm_agent_join, create_password_session_ok, create_space, list_page, login,
+    named_agent_id, namespace_path, namespace_space_path, request, two_people,
 };
 use crate::idempotency::send;
 
@@ -263,12 +263,11 @@ async fn waiting(response: reqwest::Response) -> Value {
 }
 
 async fn approve(server: &Server, raised: &Value) {
+    let session = create_password_session_ok(server, DEVICE_A).await;
+    let path = request_path(raised);
+    let body = approval(server, &session, &path).await;
     let response = server
-        .browser_post(
-            "alice",
-            &format!("{}/approve", request_path(raised)),
-            &json!({}),
-        )
+        .browser_post("alice", &format!("{path}/approve"), &body)
         .await;
     let status = response.status();
     let body = response.json::<Value>().await.unwrap();

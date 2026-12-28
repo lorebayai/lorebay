@@ -155,6 +155,8 @@ struct AnswerBody {
 #[builder(field_defaults(setter(into)))]
 struct ApproveBody {
     version: Option<i64>,
+    /// The `mark` of a change as it was read; a pending change is approved only with one.
+    mark: Option<String>,
     /// The person's own words, from their agent relaying their decision.
     quote: Option<String>,
 }
