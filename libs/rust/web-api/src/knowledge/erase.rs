@@ -1,16 +1,12 @@
 use axum::Json;
-use axum::body::{Body, Bytes};
-use axum::extract::{DefaultBodyLimit, FromRequest, Request, State};
-use axum::http::StatusCode;
+use axum::extract::State;
 use axum::response::{IntoResponse, Response};
 use lorebay_core::{
     CallOperation, CallTarget, Caller, EraseKnowledgeInput, KnowledgeError, WriteCall,
     WriteOperation, erase_knowledge, find_matching_repeat, read_space,
     resolve_readable_knowledge_target_id, write_once,
 };
-use lorebay_http::{
-    HttpLimits, IdempotencyKey, RecordedOutcome, WriteOutcome, malformed, payload_too_large,
-};
+use lorebay_http::{IdempotencyKey, RecordedOutcome, WriteOutcome};
 use lorebay_problem::ProblemDocument;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -124,59 +120,37 @@ pub(super) async fn prepare_repeat<S: WebApiState>(
     (path, key): (&EntryPath, Option<IdempotencyKey>),
     prepared: PreparedInput,
 ) -> Result<(PreparedInput, Option<EntryPath>), ApiProblem> {
-    let PreparedInput::RemoveOrErase(request) = prepared else {
+    let PreparedInput::RemoveOrErase {
+        erase: Ok(ApiJson(request)),
+        ..
+    } = &prepared
+    else {
         return Ok((prepared, None));
     };
     let Some(key) = key.filter(|_| !caller.is_agent()) else {
-        return Ok((PreparedInput::RemoveOrErase(request), None));
+        return Ok((prepared, None));
     };
     let Some((prefix, _)) = suffix_pair(&path.entry) else {
-        return Ok((PreparedInput::RemoveOrErase(request), None));
+        return Ok((prepared, None));
     };
     let path = EntryPath {
         space: path.space.clone(),
         entry: prefix.to_owned(),
     };
-    let mut request = request;
-    let limit = HttpLimits::of(request.extensions()).body_limit;
-    DefaultBodyLimit::max(limit).apply(&mut request);
-    let (parts, body) = request.into_parts();
-    let bytes = Bytes::from_request(Request::from_parts(parts.clone(), body), state)
-        .await
-        .map_err(|error| {
-            ApiProblem::from(if error.status() == StatusCode::PAYLOAD_TOO_LARGE {
-                payload_too_large(limit)
-            } else {
-                malformed()
-            })
-        })?;
-    let repeat = matches_repeat(state, caller, (&path, key), &bytes).await?;
-    let prepared = PreparedInput::RemoveOrErase(Request::from_parts(parts, Body::from(bytes)));
-    Ok((prepared, repeat.then_some(path)))
-}
-
-async fn matches_repeat<S: WebApiState>(
-    state: &S,
-    caller: &Caller,
-    (path, key): (&EntryPath, IdempotencyKey),
-    bytes: &[u8],
-) -> Result<bool, ApiProblem> {
-    let Ok(request) = serde_json::from_slice::<EraseKnowledgeRequest>(bytes) else {
-        return Ok(false);
-    };
-    let (_, ids) = target_ids(state, caller, path).await?;
+    let (_, ids) = target_ids(state, caller, &path).await?;
     let candidate = keyed_write(
         caller,
         Some(key),
         ("DELETE", ROUTE, ids),
-        Some(&(&path.entry, &request)),
+        Some(&(&path.entry, request)),
     )?;
-    Ok(find_matching_repeat::<ApiProblem>(
+    let repeat = find_matching_repeat::<ApiProblem>(
         state.library(),
         &candidate.into_iter().collect::<Vec<_>>(),
     )
     .await?
-    .is_some())
+    .is_some();
+    Ok((prepared, repeat.then_some(path)))
 }
 
 async fn target_ids<S: WebApiState>(

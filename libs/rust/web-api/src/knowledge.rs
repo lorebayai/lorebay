@@ -1212,7 +1212,10 @@ enum PreparedInput {
     NotMe(ApiJson<lorebay_core::NotMeKnowledgeInput>),
     Read(ApiQuery<ReadQuery>),
     Remove(ApiQuery<RemoveQuery>),
-    RemoveOrErase(Request),
+    RemoveOrErase {
+        remove: Result<ApiQuery<RemoveQuery>, ApiProblem>,
+        erase: Result<ApiJson<EraseKnowledgeRequest>, ApiProblem>,
+    },
     Restore(ApiJson<RestoreRequest>),
     ReviewDate(ApiJson<marks::ReviewDateRequest>),
     Rule(ApiJson<rules::RuleRequest>),
@@ -1270,7 +1273,18 @@ async fn prepare_input<S: WebApiState>(
         (primary_action, secondary_action),
         (Some(EntryAction::Remove), Some(EntryAction::EraseEntry))
     ) {
-        return Ok((PreparedInput::RemoveOrErase(request), false));
+        let (mut parts, body) = request.into_parts();
+        let remove = ApiQuery::<RemoveQuery>::from_request_parts(&mut parts, state)
+            .await
+            .map_err(ApiProblem::from);
+        let erase =
+            ApiJson::<EraseKnowledgeRequest>::from_request(Request::from_parts(parts, body), state)
+                .await
+                .map_err(ApiProblem::from);
+        return match remove {
+            Err(error) if erase.is_err() => Err(error),
+            remove => Ok((PreparedInput::RemoveOrErase { remove, erase }, false)),
+        };
     }
     if matches!(
         (primary_action, secondary_action),
@@ -1489,11 +1503,11 @@ async fn execute_write_action<S: WebApiState>(
     (prepared, key): (PreparedInput, Option<IdempotencyKey>),
 ) -> Result<Response, ApiProblem> {
     let prepared = match prepared {
-        PreparedInput::RemoveOrErase(request) => {
-            prepare_action_input(&state_extract.0, action, request)
-                .await?
-                .0
-        }
+        PreparedInput::RemoveOrErase { remove, erase } => match action {
+            EntryAction::Remove => PreparedInput::Remove(remove?),
+            EntryAction::EraseEntry => PreparedInput::Erase(erase?),
+            _ => return Err(ApiProblem::not_found()),
+        },
         prepared => prepared,
     };
     match (action, prepared) {
