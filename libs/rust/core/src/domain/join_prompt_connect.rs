@@ -30,8 +30,8 @@ pub(crate) enum ConnectGoal<'a> {
     JoinSpace { slug: &'a str, code: &'a str },
 }
 
-/// Everything a pasted message holds is a slug, an ID, an address or a code: other people's free
-/// text could tell the agent what to do.
+/// Besides the Host's own words, a pasted message holds only slugs, IDs, addresses and codes:
+/// other people's free text could tell the agent what to do.
 pub(crate) struct ConnectMessage<'a> {
     pub goal: ConnectGoal<'a>,
     pub namespace_id: &'a str,
