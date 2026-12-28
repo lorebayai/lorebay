@@ -11,7 +11,7 @@ use uuid::Uuid;
 use crate::addressing::{Space, resolve_sign_in, valid_username};
 use crate::args::{
     GoalChange, GoalCheck, GoalCommand, GoalFilters, GoalGate, GoalPlan, GoalReference, GoalRound,
-    GoalSet, GoalSpendOptions, OutputMode, Page,
+    GoalSet, GoalSpendOptions, GoalUpdateOptions, OutputMode, Page,
 };
 use crate::constants::{
     CLI_USAGE, GOAL_GROUP, GOAL_STATE_INVALID, NAMESPACES, OUTCOME_WAITING, USAGE_EXIT,
@@ -24,7 +24,7 @@ use crate::output::{self, Outcome, Render};
 use crate::writes::{WriteKey, bound_elsewhere};
 
 use super::context::confirm_or_preview;
-use super::pages::parse_date;
+use super::pages::{parse_date, person_name};
 use super::records::{self, RecordKind};
 use super::space_members;
 use super::{Listing, api_path, content, display_time, display_value, page_outcome, read_page};
@@ -133,6 +133,7 @@ async fn run_existing(
         GoalCommand::Reopen(target) => reopen(store, &target).await,
         GoalCommand::Round(options) => round(store, options).await,
         GoalCommand::Spend(options) => spend(store, options).await,
+        GoalCommand::Update(options) => update(store, options).await,
         GoalCommand::List {
             space,
             filters,
@@ -1084,7 +1085,10 @@ fn terms_line(body: &Value, attribution: Option<&str>) -> String {
     if let Some(attribution) = attribution {
         line.push_str(&format!(
             " · {attribution} by {} · {}",
-            display_value(&terms["made"]["by"]["name"]),
+            person_name(
+                &terms["made"]["by"]["name"],
+                terms["made"]["by"]["former"] == true
+            ),
             display_time(&terms["made"]["at"])
         ));
     }
@@ -1102,7 +1106,7 @@ fn gate_lines(body: &Value) -> Vec<String> {
                 "{}. {} · asks {}",
                 index + 1,
                 attributed_text(&gate["wording"]),
-                display_value(&gate["person"]["name"])
+                person_name(&gate["person"]["name"], gate["person"]["former"] == true)
             )
         })
         .collect()
@@ -1576,7 +1580,7 @@ pub(super) fn goal_lines(body: &Value) -> Vec<String> {
         let finished = &body["finished"];
         lines.push(format!(
             "Finished by {} · {}",
-            display_value(&finished["by"]["name"]),
+            person_name(&finished["by"]["name"], finished["by"]["former"] == true),
             display_time(&finished["at"])
         ));
         if let Some(reason) = finished["reason"].as_str() {
@@ -1843,6 +1847,53 @@ async fn spend(store: &Store, options: GoalSpendOptions) -> Result<Outcome> {
         display_value(&body["unit"]),
         display_value(&body["basis"])
     )];
+    Ok(Outcome::new(
+        body,
+        GoalLines::builder().lines(lines).build(),
+    ))
+}
+
+async fn update(store: &Store, options: GoalUpdateOptions) -> Result<Outcome> {
+    let (mut request, digest) = match options.body_file {
+        Some(path) => content::read_json_object(&path, "Give the update body as a JSON object.")?,
+        None => (serde_json::Map::new(), None),
+    };
+    request.insert("headline".into(), json!(options.headline));
+    request.insert("health".into(), json!(options.health));
+    request.insert("done".into(), json!(options.done));
+    if let Some(reason) = options.stopped {
+        request.insert("stopped".into(), json!(reason));
+    }
+    if let Some(spend) = super::spend::report(options.spend) {
+        request.insert("spend".into(), spend);
+    }
+    let (space, goal) = goal_named(store, &options.target).await?;
+    let path = space.path(&[GOALS, &goal, "updates"])?;
+    let body = super::spend::send(
+        &space.session,
+        (Method::POST, &path),
+        Value::Object(request),
+        digest.as_deref(),
+    )
+    .await?;
+    let mut lines = vec![format!(
+        "Update recorded · period {}",
+        display_value(&body["period"])
+    )];
+    let counts = &body["counts"];
+    lines.push(format!(
+        "{} results · {} tasks ended · {} findings · {} rounds",
+        display_value(&counts["results"]),
+        display_value(&counts["tasks_ended"]),
+        display_value(&counts["findings"]),
+        display_value(&counts["rounds"])
+    ));
+    for rule in body["fired"].as_array().into_iter().flatten() {
+        lines.push(health_line(rule));
+    }
+    if let Some(due) = body["next_update_due"].as_str() {
+        lines.push(format!("Next update due {}", display_time(&json!(due))));
+    }
     Ok(Outcome::new(
         body,
         GoalLines::builder().lines(lines).build(),

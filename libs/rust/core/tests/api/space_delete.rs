@@ -6,15 +6,17 @@ use chrono::{DateTime, FixedOffset, Utc};
 use futures_util::future::BoxFuture;
 use lorebay_core::{
     ActorChannel, AgentIdentity, AgentListFactsRequest, AgentStorage, Caller, ChangeConsumer,
-    DecisionInput, Entitlements, Event, EventLog, EventWake, GoalChanges, GoalDrop, GoalVerdict,
-    KnowledgeMarkTarget, KnowledgeTarget, KnowledgeWriteOutcome, LibraryState, LinkAddress,
-    NewAgentFileLink, NewFinding, NewKnowledgeEntry, NewPlanItem, NewPlanMilestone,
-    NewPlanRevision, NewRound, NewRoundFinding, NewRoundFound, NewSpace, NewTask,
-    PersonRequestRevision, PersonStorage, PursuitTarget, RecordedPlanRevision, SPACE_DELETED,
-    Space, SpaceAccessError, SpaceChanges, SpaceError, SpaceHoldScope, SpaceInputError,
-    StorageTotals, TaskAccessError, TaskError, TaskTarget, add_finding, add_round, archive_space,
-    change_goal, change_space, change_space_template, claim_task, create_knowledge_entry,
-    create_space_as_owner, create_task, decide_agent_join, delete_space, drop_goal,
+    CreatedTask, DecisionInput, Entitlements, Event, EventLog, EventWake, GoalChanges, GoalDrop,
+    GoalHealthValue, GoalVerdict, KnowledgeMarkTarget, KnowledgeTarget, KnowledgeWriteOutcome,
+    LibraryState, LinkAddress, NewAgentFileLink, NewFinding, NewGoalUpdate, NewKnowledgeEntry,
+    NewPlanItem, NewPlanMilestone, NewPlanRevision, NewRound, NewRoundFinding, NewRoundFound,
+    NewRoundUsed, NewSpace, NewTask, PersonRequestRevision, PersonStorage, PursuitTarget,
+    RecordedPlanRevision, SPACE_DELETED, Space, SpaceAccessError, SpaceChanges, SpaceError,
+    SpaceHoldScope, SpaceInputError, StorageTotals, TaskAccessError, TaskEnding, TaskError,
+    TaskFinishInput, TaskResultDraft, TaskResultInput, TaskTarget, VersionedKnowledgeTarget,
+    add_finding, add_goal_update, add_round, archive_space, change_goal, change_space,
+    change_space_template, claim_task, create_knowledge_entry, create_space_as_owner, create_task,
+    decide_agent_join, delete_knowledge_entry, delete_space, drop_goal, finish_task,
     get_personal_context, join_goal, link_agent_file, list_namespace_tasks, load_agent_list_facts,
     mark_knowledge_up_to_date, plan_task, pursue_goal, read_agent_admissions, read_person_request,
     read_plan_revision, read_space, read_space_link, read_task, remove_agent, restore_space,
@@ -799,7 +801,8 @@ async fn seed_goal_task_and_arrivals(f: &Fixture) {
         .title(title("Filed under goal"))
         .goal(Some("G-1".to_owned()))
         .build();
-    f.state
+    let task = f
+        .state
         .run_write(async |write| create_task(write, &f.agent, SPACE, goal_task).await)
         .await
         .unwrap();
@@ -813,6 +816,7 @@ async fn seed_goal_task_and_arrivals(f: &Fixture) {
         .unwrap();
     seed_round(f, at).await;
     seed_plan(f, at).await;
+    seed_goal_update(f, at, &task).await;
     let verifier = f.agent_named(&f.person, "Scout").await;
     f.state
         .run_write(async |write| join_goal(write, &verifier, at).await)
@@ -1235,9 +1239,11 @@ async fn delete_space_refuses_non_owner() {
 
 #[tokio::test]
 async fn delete_space_preview_counts_match_space_contents() {
-    databases(async |f| {
+    with_local_blob_stores(async |store| {
+        let f = &store.fixture;
         f.space().await;
         let task = f.task("Count the task").await;
+        seed_file_versions(store, &task, 1).await;
         f.state
             .run_write(async |write| {
                 let input = NewAgentFileLink::builder()
@@ -1248,6 +1254,14 @@ async fn delete_space_preview_counts_match_space_contents() {
             .await
             .unwrap();
         seed_goal_and_knowledge(f).await;
+        let removed = create_entry(f, "Old notes").await;
+        let removed =
+            VersionedKnowledgeTarget::new(KnowledgeTarget::new(None, Some(removed.id)).unwrap(), 1)
+                .unwrap();
+        f.state
+            .run_write(async |write| delete_knowledge_entry(write, &f.person, SPACE, removed).await)
+            .await
+            .unwrap();
         archive(f).await;
         let Err(SpaceError::DeleteConfirm(preview)) =
             delete_space(&f.state, &f.person, SPACE, false, None).await
@@ -1641,6 +1655,43 @@ impl ChangeConsumer for Settlement {
             Ok(())
         })
     }
+}
+
+async fn seed_goal_update(f: &Fixture, goal: PursuitTarget<'_>, task: &CreatedTask) {
+    let result = TaskResultInput::try_new(
+        TaskResultDraft::builder()
+            .headline(Some("Launch preparation delivered".to_owned()))
+            .build(),
+    )
+    .unwrap();
+    f.state
+        .run_write(async |w| {
+            finish_task(
+                w,
+                &f.agent,
+                target(task),
+                TaskFinishInput::builder()
+                    .ending(TaskEnding::Done)
+                    .result(Some(result))
+                    .build(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let input = NewGoalUpdate {
+        headline: Some("Launch preparation ready".into()),
+        health: Some(GoalHealthValue::OnTrack),
+        results: vec![NewRoundUsed {
+            task: task.task_id.expose().to_owned(),
+            version: 1,
+        }],
+        ..NewGoalUpdate::default()
+    };
+    f.state
+        .run_write(async |w| add_goal_update(w, &f.agent, goal, input).await)
+        .await
+        .unwrap();
 }
 
 #[tokio::test]

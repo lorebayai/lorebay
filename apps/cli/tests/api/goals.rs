@@ -2044,6 +2044,58 @@ async fn task_finish_ignores_null_spend_and_refuses_non_object_spend() {
 }
 
 #[tokio::test]
+async fn goal_update_from_the_terminal_links_its_body_and_prints_the_answer() {
+    let (server, space, token) = task_context().await;
+    assert_success(&set(&server, &space, &["--check", "The launch opens"]).await);
+    let id = find_agent_id(&server, "Task agent").await;
+    let env = agent_shell(&server, Some(&token), (Some(&id), Some(&space)), "update").await;
+    assert_success(&spend_shell(&server, &env, &["goal", "pursue", "G-1"]).await);
+    let file = server.directory.path().join("update.json");
+    fs::write(&file,json!({"plan":"Review the rollout","verified":[{"check":"C-1","text":"The launch opens in the browser"}],"remaining":"Peer review","next":"Ask for review","results":[]}).to_string()).unwrap();
+    let path = file.to_string_lossy();
+    let output = spend_shell(
+        &server,
+        &env,
+        &[
+            "goal",
+            "update",
+            "G-1",
+            "--headline",
+            "Launch ready",
+            "--health",
+            "on_track",
+            "--body-file",
+            path.as_ref(),
+            "--json",
+        ],
+    )
+    .await;
+    assert_success(&output);
+    let answer = body(&output);
+    assert_eq!(answer["period"], 1);
+    assert_eq!(answer["counts"]["rounds"], 0);
+    let goal = get(&server, &format!("{}/goals/G-1", space_path(&space))).await;
+    assert_eq!(goal["latest_update"]["plan"], "Review the rollout");
+    assert_eq!(goal["next_update_due"], answer["next_update_due"]);
+    let shown = spend_shell(
+        &server,
+        &env,
+        &[
+            "goal",
+            "update",
+            "G-1",
+            "--headline",
+            "Review complete",
+            "--health",
+            "on_track",
+        ],
+    )
+    .await;
+    assert_success(&shown);
+    assert!(String::from_utf8_lossy(&shown.stdout).contains("Update recorded"));
+}
+
+#[tokio::test]
 async fn goal_check_attaches_file_shows_attached_to_and_removes() {
     let (server, space) = knowledge_context().await;
     assert_success(&set(&server, &space, &["--check", "Sign-off attached"]).await);

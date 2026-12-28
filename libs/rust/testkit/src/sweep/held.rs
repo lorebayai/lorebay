@@ -158,6 +158,7 @@ async fn refused_person_writes(
         if !matches!(
             operation,
             "ChangeSpace"
+                | "AskSponsor"
                 | "RotateJoinCode"
                 | "AddPin"
                 | "MovePin"
@@ -252,6 +253,7 @@ async fn refused_mcp(
         ("add_finding", "AddFinding"),
         ("add_round", "AddRound"),
         ("add_spend_report", "AddSpendReport"),
+        ("add_goal_update", "AddGoalUpdate"),
         ("revise_plan", "RevisePlan"),
         ("approve_goal", "ApproveGoal"),
         ("decline_goal", "DeclineGoal"),

@@ -7,6 +7,7 @@ import { cookieChange, type SessionCookies } from "./session-cookie";
 
 const name = "__Host-lorebay-fresh";
 const passwordResumePrefix = "__Host-lorebay-password-resume.";
+const returnName = "__Host-lorebay-fresh-next";
 const lifetime = 600;
 const passwordResumeSchema = z.object({
   viewerId: z.string().min(1),
@@ -41,6 +42,27 @@ export function takeFreshChallenge(
 
 export function clearFreshChallenge() {
   return cookieChange(name, "", 0);
+}
+
+const freshReturn = (viewerId: string, next: string) =>
+  JSON.stringify([viewerId, next]);
+
+/**
+ * Keeps who is signing in again and where to, since a provider or second-step return can't say it was
+ * fresh. Without them it expires the cookie.
+ */
+export function freshReturnCookie(kept?: { viewerId: string; next: string }) {
+  return kept
+    ? cookieChange(returnName, freshReturn(kept.viewerId, kept.next), lifetime)
+    : cookieChange(returnName, "", 0);
+}
+
+export function isFreshReturn(
+  cookies: SessionCookies,
+  viewerId: string,
+  next: string,
+): boolean {
+  return cookies[returnName] === freshReturn(viewerId, next);
 }
 
 /** Binds one Settings password return key to its outgoing account and start time. */

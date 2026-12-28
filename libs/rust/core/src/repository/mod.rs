@@ -66,6 +66,7 @@ pub(crate) use agent_file::{
     listed_file_condition, live_version_condition, task_file_rank, visible_files_query,
 };
 pub(crate) use agent_file_version::{AgentFileVersionRepository, NamedVersion, live_versions};
+pub(crate) use agent_org_join::AgentOrgJoinRepository;
 pub(crate) use checkpoint::CheckpointRepository;
 pub(crate) use comment::{CommentRecordKey, CommentRepository, CommentThreadSize, CommentVersions};
 pub(crate) use comment_target::{CommentTargetRepository, lock_comments};
@@ -117,6 +118,7 @@ mod agent_activity;
 mod agent_approval;
 mod agent_arrival;
 mod agent_departure_notice;
+mod agent_org_join;
 pub(crate) use agent_departure_notice::AgentDepartureNoticeRepository;
 mod render_job;
 pub(crate) use render_job::RenderJobRepository;
@@ -126,6 +128,7 @@ mod checkpoint;
 mod comment;
 mod comment_target;
 mod export;
+pub(crate) mod file_text;
 pub(crate) use export::{ExportContent, ExportRepository, contents_match, export_read_guard};
 mod knowledge;
 mod knowledge_mark;
@@ -362,3 +365,12 @@ pub(crate) use goal_term_check::GoalTermCheckRepository;
 
 mod goal_verifier;
 pub(crate) use goal_verifier::GoalVerifierRepository;
+
+mod goal_period;
+pub(crate) use goal_period::GoalPeriodRepository;
+
+mod goal_update;
+pub(crate) use goal_update::GoalUpdateRepository;
+
+mod goal_update_result;
+pub(crate) use goal_update_result::GoalUpdateResultRepository;

@@ -457,6 +457,7 @@ fn creates_space(operation: WriteOperation) -> bool {
         | WriteOperation::ApproveRequest
         | WriteOperation::AskApproval
         | WriteOperation::AskQuestion
+        | WriteOperation::AskSponsor
         | WriteOperation::DeclineRequest
         | WriteOperation::RecordRequestPickup
         | WriteOperation::MarkRequestOpened
@@ -470,6 +471,7 @@ fn creates_space(operation: WriteOperation) -> bool {
         | WriteOperation::DeleteExpiredHandOffs
         | WriteOperation::DisconnectAgent
         | WriteOperation::DisconnectSignIn
+        | WriteOperation::JoinOrg
         | WriteOperation::JoinSpace
         | WriteOperation::JoinSpaceAsOwner
         | WriteOperation::LeaveSpace
@@ -512,6 +514,7 @@ fn creates_space(operation: WriteOperation) -> bool {
         | WriteOperation::AddPin
         | WriteOperation::ChangeGoal
         | WriteOperation::ChangeGoalGates
+        | WriteOperation::AddFileTexts
         | WriteOperation::AddRenditions
         | WriteOperation::ChangeGoalHealth
         | WriteOperation::DropGoal
@@ -522,6 +525,7 @@ fn creates_space(operation: WriteOperation) -> bool {
         | WriteOperation::NotYetGoal
         | WriteOperation::AddFinding
         | WriteOperation::AddRound
+        | WriteOperation::AddGoalUpdate
         | WriteOperation::AddSpendReport
         | WriteOperation::RevisePlan
         | WriteOperation::JoinGoal

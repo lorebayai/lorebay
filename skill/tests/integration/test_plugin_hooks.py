@@ -739,9 +739,119 @@ def _append_turn_transcript(
     return str(path)
 
 
+def _copy_plugin(root):
+    for rel in (".claude-plugin", ".agents", ".moon", "skill"):
+        shutil.copytree(REPO_ROOT / rel, root / rel, symlinks=True)
+    shutil.copy2(REPO_ROOT / "Cargo.toml", root)
+
+
+def _git(repo, *args):
+    return subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, text=True).stdout.strip()
+
+
+def _stamp_repository(root):
+    repo = _init_git_repo(root / "repo")
+    _git(repo, "branch", "-M", "main")
+    _copy_plugin(repo)
+    (repo / "ci").mkdir()
+    shutil.copy2(REPO_ROOT / "ci/stamp-skill-plugin.sh", repo / "ci")
+    skill = repo / "skill/skills/lorebay/SKILL.md"
+    skill.write_text(skill.read_text() + "\nFirst plugin change.\n")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", "Change plugin")
+    _git(root, "init", "--bare", "--initial-branch=main", str(root / "origin.git"))
+    _git(repo, "remote", "add", "origin", str(root / "origin.git"))
+    _git(repo, "push", "origin", "main")
+    env = dict(os.environ, GIT_AUTHOR_NAME="Stamp Bot", GIT_AUTHOR_EMAIL="stamp@lorebay.example.com",
+               GIT_COMMITTER_NAME="Stamp Bot", GIT_COMMITTER_EMAIL="stamp@lorebay.example.com")
+    return repo, env
+
+
 class PluginHooksIntegrationTest(unittest.TestCase):
     def setUp(self):
         _test_server_urls.clear()
+
+    def test_plugin_check_compares_version_only_for_stamp_and_check_version(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _copy_plugin(root)
+            skill = root / "skill/skills/lorebay/SKILL.md"
+            skill.write_text(skill.read_text() + "\nIndependent plugin change.\n")
+            cargo = root / "Cargo.toml"
+            release = tomllib.loads(cargo.read_text())["workspace"]["package"]["version"]
+            bumped = f"{int(release.split('.')[0]) + 1}.0.0"
+            cargo.write_text(cargo.read_text().replace(f'version = "{release}"', f'version = "{bumped}"', 1))
+            script = root / ".moon/check-skill-plugin.sh"
+            manifest = root / "skill/.claude-plugin/plugin.json"
+            original = manifest.read_bytes()
+            check = subprocess.run(["bash", str(script)], capture_output=True, text=True)
+            self.assertEqual(check.returncode, 0, check.stderr)
+            self.assertEqual(manifest.read_bytes(), original)
+            stale = subprocess.run(["bash", str(script), "--check-version"], capture_output=True, text=True)
+            self.assertNotEqual(stale.returncode, 0)
+            self.assertIn("main's stamp workflow writes it with --stamp", stale.stderr)
+            subprocess.run(["bash", str(script), "--stamp"], check=True)
+            stamped = manifest.read_bytes()
+            self.assertNotEqual(stamped, original)
+            subprocess.run(["bash", str(script), "--check-version"], check=True)
+            subprocess.run(["bash", str(script), "--stamp"], check=True)
+            self.assertEqual(manifest.read_bytes(), stamped)
+            data = json.loads(stamped)
+            data["version"] = ""
+            manifest.write_text(json.dumps(data))
+            empty = subprocess.run(["bash", str(script)], capture_output=True, text=True)
+            self.assertNotEqual(empty.returncode, 0)
+            self.assertIn("keep main's version line", empty.stderr)
+
+    def test_plugin_check_refuses_unknown_flags(self):
+        for flag in ("--check_version", "--check"):
+            with self.subTest(flag=flag):
+                result = subprocess.run(["bash", str(CHECK_SCRIPT), flag], capture_output=True, text=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(flag, result.stderr)
+
+    def test_stamp_script_pushes_one_bot_commit_after_a_refused_push(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            repo, env = _stamp_repository(root)
+            base = _git(repo, "rev-parse", "HEAD")
+            concurrent = _init_git_repo(root / "concurrent")
+            _git(concurrent, "fetch", str(root / "origin.git"), "main")
+            _git(concurrent, "checkout", "--detach", "FETCH_HEAD")
+            skill = concurrent / "skill/skills/lorebay/SKILL.md"
+            skill.write_text(skill.read_text() + "\nConcurrent plugin change.\n")
+            _git(concurrent, "commit", "-am", "Concurrent plugin change")
+            other_head = _git(concurrent, "rev-parse", "HEAD")
+            hook = root / "origin.git/hooks/pre-receive"
+            marker = shlex.quote(str(root / "refused"))
+            hook.write_text(f'#!/usr/bin/env bash\nset -eu\nif [[ ! -e {marker} ]]; then\n'
+                            f'  touch {marker}\n  unset GIT_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_QUARANTINE_PATH\n'
+                            f'  git -C {shlex.quote(str(concurrent))} push {shlex.quote(str(root / "origin.git"))} HEAD:refs/heads/main\n'
+                            '  echo "Concurrent main update; refuse first stamp." >&2\n  exit 1\nfi\n')
+            hook.chmod(0o755)
+            result = subprocess.run(["bash", "ci/stamp-skill-plugin.sh"], cwd=repo, env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("Concurrent main update; refuse first stamp.", result.stderr)
+            origin = root / "origin.git"
+            self.assertEqual(_git(origin, "rev-list", "--count", f"{base}..main"), "2")
+            self.assertEqual(_git(origin, "rev-parse", "main^"), other_head)
+            self.assertEqual(_git(origin, "log", "-1", "--format=%an <%ae>"), "Stamp Bot <stamp@lorebay.example.com>")
+            self.assertEqual(_git(origin, "diff-tree", "--no-commit-id", "--name-only", "-r", "main"), "skill/.claude-plugin/plugin.json")
+            subprocess.run(["bash", ".moon/check-skill-plugin.sh", "--check-version"], cwd=repo, check=True)
+            stamped = _git(origin, "rev-parse", "main")
+            subprocess.run(["bash", "ci/stamp-skill-plugin.sh"], cwd=repo, env=env, check=True)
+            self.assertEqual(_git(origin, "rev-parse", "main"), stamped)
+
+    def test_stamp_script_refuses_to_stamp_over_a_stale_bot_commit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, env = _stamp_repository(Path(tmp))
+            subprocess.run(["git", "commit", "--allow-empty", "-m", "Bot stamp"], cwd=repo, env=env, check=True, capture_output=True)
+            _git(repo, "push", "origin", "main")
+            before = _git(repo, "ls-remote", "origin", "main")
+            result = subprocess.run(["bash", "ci/stamp-skill-plugin.sh"], cwd=repo, env=env, capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("not stamping again", result.stderr)
+            self.assertEqual(_git(repo, "ls-remote", "origin", "main"), before)
 
     def test_plugin_check_accepts_hooks_and_rejects_embedded_address(self):
         proc = subprocess.run(["bash", str(CHECK_SCRIPT)], cwd=REPO_ROOT, capture_output=True, text=True, check=False)
@@ -766,9 +876,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             tmp_root = Path(tmp)
-            for rel in (".claude-plugin", ".agents", ".moon", "skill"):
-                shutil.copytree(REPO_ROOT / rel, tmp_root / rel, symlinks=True)
-            shutil.copy2(REPO_ROOT / "Cargo.toml", tmp_root)
+            _copy_plugin(tmp_root)
 
             # Reject an address of the plugin's own.
             claude_manifest = tmp_root / "skill" / ".claude-plugin" / "plugin.json"
@@ -6098,9 +6206,14 @@ class ChatOrganizationTest(unittest.TestCase):
                 _connect(t.env, t.urls)
                 said = "This chat works in beta (lorebay-beta). Say so once, in one short sentence. Also connected: acme (lorebay-acme)."
                 self.assertIn(said, _start(t.env, "2", t.tmp))
-                self.assertIn("This chat works in beta", _start(t.env, "3", t.tmp, "clear"))
-                use = subprocess.run([str(RUN_SH), "use", "claude", "3", "acme"], text=True, capture_output=True, env=t.env, check=True)
+                briefing = _start(t.env, "3", t.tmp, "clear")
+                self.assertIn("This chat works in beta", briefing)
+                self.assertRegex(briefing, r"run `.+ <organization>` and say what it prints\.")
+                command = re.search(r"run `(.+) <organization>` and say what it prints\.", briefing).group(1)
+                _hook(t.env, "user-prompt-submit", "3", t.tmp, prompt="Use acme next time.")
+                use = subprocess.run([*shlex.split(command), "acme"], text=True, capture_output=True, env=t.env, check=True)
                 self.assertEqual(use.stdout, f"New chats use acme ({ACME_ID}) from now on. This chat stays in beta.\n")
+                self.assertEqual(_call(t.env, "3", t.tmp, "mcp__lorebay-acme__get_task"), _switch_line("beta", "acme"))
                 self.assertIn("This chat works in acme", _start(t.env, "4", t.tmp))
 
     def test_new_chat_after_removal_says_so_once(self):
@@ -6133,7 +6246,7 @@ class ChatOrganizationTest(unittest.TestCase):
             asked = len(t.beta.state["requests"])
             said = _start(t.env, "3", t.tmp)
             self.assertIn(f"acme is no longer connected. {order}", said)
-            self.assertIn("To choose the organization of new chats, run: `env ", said)
+            self.assertIn('When your person says "use <organization> next time", run `env ', said)
             self.assertEqual(len(t.beta.state["requests"]), asked)
             self.assertEqual(_call(t.env, "3", t.tmp, "mcp__lorebay-beta__get_task"), _start(t.env, "3", t.tmp, "resume").split("\n")[1])
             self.assertNotIn("acme is no longer", _start(t.env, "4", t.tmp))
@@ -6144,7 +6257,7 @@ class ChatOrganizationTest(unittest.TestCase):
             _connect(t.env, {"lorebay-acme": t.urls["lorebay-acme"], "lorebay-twin": twin})
             said = _start(t.env, "1", t.tmp)
             self.assertNotIn("Also connected", said)
-            self.assertNotIn("To choose the organization", said)
+            self.assertNotIn('When your person says "use <organization> next time"', said)
             self.assertEqual(_call(t.env, "1", t.tmp, "mcp__lorebay-twin__get_task"), "")
 
     def test_call_outside_chats_organization_is_refused(self):
@@ -6304,7 +6417,7 @@ def _codex_two_sign_ins():
 
 def _codex_use(t: SimpleNamespace, briefing: str, name: str) -> str:
     """Runs the command session start gave, with a name, as the agent does."""
-    command = re.search(r"run: `(.+)` with its name\.", briefing).group(1)
+    command = re.search(r"run `(.+) <organization>` and say what it prints\.", briefing).group(1)
     ran = subprocess.run([*shlex.split(command), name], text=True, capture_output=True, env={"PATH": t.env["PATH"], "HOME": t.tmp}, check=True)
     return ran.stdout.strip()
 
@@ -6523,7 +6636,7 @@ class PluginUpdateOfferTests(unittest.TestCase):
             payload = {"session_id": "s1", "cwd": tmp, "source": "startup"}
             said = _context(self._run_installed(root, "session-start", [], payload, env).stdout)
             self.assertIn("This chat works in acme (lorebay-acme). Say so once", said)
-            self.assertIn("To choose the organization of new chats, run: `env ", said)
+            self.assertIn('When your person says "use <organization> next time", run `env ', said)
             self.assertIn("A newer Lorebay plugin is ready; shall I update it?", said)
 
     def test_session_start_offers_once_when_plugin_stays_behind(self):

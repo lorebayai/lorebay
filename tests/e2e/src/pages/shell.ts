@@ -1,6 +1,7 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 
 import { isSignInFor } from "../address";
+import { linkNotice } from "./notices";
 
 const yourAccount = /^\S+ \u2068(.+)\u2069: your account$/;
 
@@ -10,6 +11,17 @@ export class Shell {
     private readonly page: Page,
     private readonly web: string,
   ) {}
+
+  /** Waits for a signed-in page: the shell at either width, or the notice where it isn't released. */
+  async expectLoaded(): Promise<void> {
+    const phone = this.page.getByRole("navigation", {
+      name: "Phone navigation",
+      exact: true,
+    });
+    await expect(
+      this.areas().or(phone).or(linkNotice(this.page)).first(),
+    ).toBeVisible({ timeout: 60_000 });
+  }
 
   /** Expects the area rail to name the namespace the page is in. */
   async expectNamespace(name: string): Promise<void> {

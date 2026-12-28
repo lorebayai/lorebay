@@ -157,6 +157,15 @@ pub(crate) enum AgentFileCommand {
         #[arg(long, value_name = "N", value_parser = parse_file_version_selector)]
         version: i64,
     },
+    /// Find a task's files by name, description or text in a space.
+    Search {
+        #[arg(required = true, num_args = 1.., help = "Words to find")]
+        words: Vec<String>,
+        #[arg(long, help = SPACE_HELP)]
+        space: Option<String>,
+        #[command(flatten)]
+        options: FileSearchOptions,
+    },
     /// Show a file's record and versions.
     Show {
         #[arg(long, help = "Space containing the file")]
@@ -169,6 +178,21 @@ pub(crate) enum AgentFileCommand {
         #[arg(long, help = SPACE_HELP)]
         space: Option<String>,
     },
+}
+
+#[derive(Args, Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct FileSearchOptions {
+    #[arg(long, help = "Search one task, by key or ID")]
+    pub task: Option<String>,
+    #[arg(long, help = "Search one file, by ID or task and name")]
+    pub name: Option<String>,
+    #[arg(long, value_parser = ["best", "newest"], default_value = "best")]
+    pub sort: String,
+    #[arg(long, help = "Maximum task groups per page")]
+    pub limit: Option<u64>,
+    #[command(flatten)]
+    pub page: Page,
 }
 
 #[derive(Clone, Debug, ValueEnum)]
@@ -350,6 +374,8 @@ pub(crate) enum GoalCommand {
     },
     /// Report your own cumulative spending on a goal.
     Spend(GoalSpendOptions),
+    /// Post a periodic update as the goal's pursuing agent
+    Update(GoalUpdateOptions),
 }
 
 #[derive(Clone, Debug, Args, TypedBuilder)]
@@ -1122,6 +1148,11 @@ pub(crate) enum PersonRequestCommand {
     },
     /// Approve a Knowledge proposal or an agent's join, by key, ID, address or short link. An Approval is approved only in the browser.
     Approve {
+        #[arg(
+            long,
+            help = "Approval version printed by request show for a Knowledge proposal"
+        )]
+        version: Option<String>,
         #[arg(long, help = "Space containing the request")]
         space: Option<String>,
         #[arg(
@@ -1610,6 +1641,15 @@ pub(crate) enum CommentCommand {
 
 #[derive(Clone, Debug, Subcommand)]
 pub(crate) enum NamespaceCommand {
+    /// Copy the account join prompt and the tool's connect steps.
+    JoinPrompt {
+        #[arg(value_name = "NAMESPACE", help = "Namespace slug or ID")]
+        name: String,
+        #[arg(long, value_parser = JOIN_PROMPT_TOOLS)]
+        tool: Option<String>,
+        #[arg(long)]
+        prompt_only: bool,
+    },
     /// List one page of your namespaces, Personal first.
     List(Page),
     /// Show a namespace's address, your role and what it allows.
@@ -1754,6 +1794,15 @@ pub(crate) enum TaskCommand {
             help = "Latest review revision you read (defaults to 0)"
         )]
         after: i64,
+    },
+    /// Ask a quiet task's agent sponsor a question.
+    AskSponsor {
+        #[arg(long, help = "Space containing the task")]
+        space: Option<String>,
+        #[arg(help = "Task key, ID, text reference, address or short link")]
+        task: String,
+        #[arg(long, help = "Question for the sponsor")]
+        words: String,
     },
     /// Cancel a task with a one-line reason.
     Cancel {
@@ -2219,4 +2268,31 @@ pub(crate) struct TaskFinishOptions {
     pub body_file: Option<PathBuf>,
     #[command(flatten)]
     pub spend: SpendOptions,
+}
+
+#[derive(Clone, Debug, Args, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct GoalUpdateOptions {
+    #[command(flatten)]
+    pub target: GoalReference,
+    #[command(flatten)]
+    pub spend: SpendOptions,
+    #[arg(long, help = "One-line progress headline")]
+    pub headline: String,
+    #[arg(long,value_parser=["on_track","at_risk","off_track"],help="Your stated goal health")]
+    pub health: String,
+    #[arg(
+        long,
+        conflicts_with = "stopped",
+        help = "Report done without achieving the goal"
+    )]
+    pub done: bool,
+    #[arg(long, help = "Stop pursuing, with a one-line reason")]
+    pub stopped: Option<String>,
+    #[arg(
+        long,
+        value_name = "PATH|-",
+        help = "JSON file with plan, verified, remaining, next and results"
+    )]
+    pub body_file: Option<PathBuf>,
 }

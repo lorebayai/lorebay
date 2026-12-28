@@ -11,6 +11,8 @@ pub use agent_files::*;
 pub use file_compare::*;
 pub use file_restore::*;
 mod file_gone;
+mod file_search;
+mod file_text_index;
 pub use agent_list::*;
 pub use agent_members::*;
 pub use agent_prompts::*;
@@ -21,6 +23,9 @@ pub use agent_waiting::*;
 pub use agent_waiting_list::*;
 pub use audit::*;
 pub use comment_notification_reads::*;
+pub use file_search::*;
+pub use file_text_index::FILE_SEARCH_SURFACE;
+pub(crate) use file_text_index::IndexFileTextsJob;
 mod comment_notification_reads;
 mod control_members;
 mod control_operations;
@@ -583,3 +588,6 @@ mod verdict_not_me;
 
 mod stored_reason;
 pub use stored_reason::StoredReason;
+
+mod agent_org_join;
+pub use agent_org_join::*;

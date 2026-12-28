@@ -29,7 +29,7 @@ use super::knowledge_held_edit as held_edit;
 use super::knowledge_proposals::review_entry_links;
 use super::live::{readable_live_goals, readable_live_tasks};
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
-use super::people::people_names;
+use super::people::names_and_former;
 use super::person_requests::{is_party, withhold_change_words};
 use super::request_decide::{decision_outcome, live_database_now, option_label, own_words};
 use super::request_not_me::{
@@ -471,6 +471,10 @@ impl Serialize for ProposalEditState {
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is an independent field of the answer"
+)]
 pub struct KnowledgeProposal {
     pub id: String,
     pub action: PersonRequestAction,
@@ -502,6 +506,10 @@ pub struct KnowledgeProposal {
     pub base_name: Option<String>,
     pub base_name_explicit: bool,
     pub decided_by: Option<String>,
+    /// Present only when the decider has left or was removed from the tenant.
+    #[builder(default = false)]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub decided_by_former: bool,
     pub decided_at: Option<i64>,
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -539,6 +547,8 @@ pub enum RequestAsker {
     Person {
         id: String,
         name: String,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        former: bool,
     },
 }
 
@@ -814,8 +824,7 @@ pub(super) async fn project_requests_at(
     let rows = &computed_requests(handle.transaction(), rows, &holds, &picks).await?;
     let reader = mode.reader(caller);
     let (mut children, assignments, approvals, versions, duplicates, linkable_entries) =
-        projection_history((handle, state), reader, rows, &ids).await?;
-    reopen_voided_proposals(&mut children, &holds, &picks)?;
+        projection_history((handle, state), reader, rows, (&ids, &holds, &picks)).await?;
     apply_held_edits(mode, reader, &mut children);
     let (children, versions, differences) =
         compare_proposals((children, versions), state.settings().core.spaces).await?;
@@ -824,7 +833,7 @@ pub(super) async fn project_requests_at(
         projection_relays((handle, state), tenant, caller, (rows, &holds)).await?;
     let mut people = projection_people(rows, &children, &assignments, &approvals);
     extend_projection_people(&mut people, rows, &holds, &verdicts, &relays);
-    let names = people_names(handle.transaction(), tenant, &people).await?;
+    let (names, former) = names_and_former(handle.transaction(), tenant, &people).await?;
     let ((spaces, private), roles, tasks, attached) =
         projection_context(handle, caller, rows, mode).await?;
     let goals = request_goals(handle, rows).await?;
@@ -846,6 +855,7 @@ pub(super) async fn project_requests_at(
         linkable_entries: &linkable_entries,
         assignments: &assignments,
         names: &names,
+        former: &former,
         roles: &roles,
         spaces: &spaces,
         private: &private,
@@ -879,6 +889,7 @@ struct ProjectionData<'a> {
     linkable_entries: &'a HashSet<Uuid>,
     assignments: &'a [assignment::Model],
     names: &'a HashMap<String, String>,
+    former: &'a HashSet<String>,
     roles: &'a HashMap<Uuid, Option<SpaceRole>>,
     spaces: &'a HashMap<Uuid, SpaceIdentity>,
     private: &'a HashSet<Uuid>,
@@ -914,6 +925,7 @@ impl<'a> ProjectionData<'a> {
             linkable_entries: self.linkable_entries,
             assignments: self.assignments,
             names: self.names,
+            former: self.former,
             roles: self.roles,
             spaces: self.spaces,
             private: self.private,
@@ -1329,6 +1341,7 @@ struct RequestProjection<'a> {
     linkable_entries: &'a HashSet<Uuid>,
     assignments: &'a [assignment::Model],
     names: &'a HashMap<String, String>,
+    former: &'a HashSet<String>,
     roles: &'a HashMap<Uuid, Option<SpaceRole>>,
     spaces: &'a HashMap<Uuid, SpaceIdentity>,
     private: &'a HashSet<Uuid>,
@@ -1443,6 +1456,12 @@ impl RequestProjection<'_> {
         })
     }
 
+    fn marked_person(&self, id: Uuid) -> Result<PersonRequestPerson, PersonRequestError> {
+        let mut person = person(self.names, id)?;
+        person.former = self.former.contains(&person.id);
+        Ok(person)
+    }
+
     fn may_decide_join(&self, admission: Option<&crate::AgentAdmission>) -> bool {
         admission.is_some_and(|join| {
             self.caller.is_some_and(|caller| {
@@ -1458,7 +1477,7 @@ impl RequestProjection<'_> {
                 RequestAsker::Agent {
                     id: id.to_string(),
                     name: name.cloned().unwrap_or_default(),
-                    sponsor: person(self.names, row.requested_by)?,
+                    sponsor: self.marked_person(row.requested_by)?,
                     vendor: name
                         .and_then(|_| self.vendor_marks.get(&id))
                         .map(KnowledgeProposalVendor::from),
@@ -1467,6 +1486,7 @@ impl RequestProjection<'_> {
             None => RequestAsker::Person {
                 id: row.requested_by.to_string(),
                 name: person_name(self.names, row.requested_by)?,
+                former: self.former.contains(&row.requested_by.to_string()),
             },
         })
     }
@@ -1864,7 +1884,7 @@ impl RequestProjection<'_> {
         Ok(Some(RequestResolution {
             by: row
                 .decided_by
-                .map(|by| person(self.names, by))
+                .map(|by| self.marked_person(by))
                 .transpose()?,
             resolved_at: ApiTime(at.with_timezone(&Utc)),
             channel: channel
@@ -2131,7 +2151,7 @@ impl RequestProjection<'_> {
             .map(|id| {
                 let channel = self.beaten_channel(row, hold)?;
                 Ok::<_, PersonRequestError>(RequestBeaten {
-                    by: person(self.names, id)?,
+                    by: self.marked_person(id)?,
                     channel: channel.message().english(),
                     channel_code: Some(channel.code().to_owned()),
                     channel_values: channel.values(),
@@ -2366,6 +2386,9 @@ impl RequestProjection<'_> {
             base_name: proposal_base_name(child, entry),
             base_name_explicit: child.base_display_name.is_some(),
             decided_by,
+            decided_by_former: child
+                .decided_by
+                .is_some_and(|id| self.former.contains(&id.to_string())),
             decided_at: child.decided_at.map(wire_time),
             approval_mark,
             edited: if child.edited {
@@ -3236,9 +3259,13 @@ async fn projection_history(
     (handle, state): (OperationHandle<'_>, &LibraryState),
     reader: Option<&Caller>,
     rows: &[space_person_request::Model],
-    ids: &[Uuid],
+    (ids, holds, picks): (
+        &[Uuid],
+        &[space_request_hold::Model],
+        &HashMap<Uuid, EffectivePick>,
+    ),
 ) -> Result<RequestHistory, PersonRequestError> {
-    let children = KnowledgeProposalRepository::builder()
+    let mut children = KnowledgeProposalRepository::builder()
         .connection(handle.transaction())
         .build()
         .children(ids)
@@ -3276,6 +3303,7 @@ async fn projection_history(
             .chain(duplicates.iter()),
     )
     .await?;
+    reopen_voided_proposals(&mut children, holds, picks)?;
     Ok((
         children,
         assignments,

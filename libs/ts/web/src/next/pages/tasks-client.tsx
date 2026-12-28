@@ -30,6 +30,7 @@ import { useSpacePanelKept } from "../layouts/space-panel";
 import { peopleFind } from "../../views/spaces/tasks/tasks-list/people-find";
 import type { Translate } from "@lorebay/ui/messages";
 import { taskStatusLabel } from "../../views/spaces/tasks/tasks-list/task-appearance";
+import { PromptCopyAction } from "../../views/spaces/prompt-copy-action";
 import type { TaskGroup } from "../../views/spaces/tasks/tasks-list/tasks-list-model";
 import {
   TasksListView,
@@ -44,6 +45,7 @@ import {
   type TasksQuery,
 } from "./tasks-data";
 import { findSpacePeople } from "./tasks-people";
+import { useTaskSponsorQuestion } from "./task-sponsor-question";
 import { usePhone } from "./use-phone";
 
 type Paging = { kind: "loading" | "failed" | "offline"; group: TaskGroup };
@@ -354,6 +356,20 @@ export function TasksClient({
         taskRow(locale, summary, scene.spaceId, now, t, readerId),
       ),
   ];
+  const summaries = new Map(
+    [...rows, ...unopened].map((task) => [task.task_id, task]),
+  );
+  const actingReader = canConnect && !readOnly ? readerId : undefined;
+  const sponsorQuestion = useTaskSponsorQuestion(
+    phone,
+    {
+      namespace: scene.navigation.namespaceId ?? scene.namespace,
+      space: scene.spaceId,
+    },
+    actingReader,
+    (id) => summaries.get(id),
+    first,
+  );
   const inboxBase = moreUnopened && basedRouteHref(webBase, "inbox");
   const inbox = inboxBase
     ? allowedRouteHref(
@@ -394,11 +410,12 @@ export function TasksClient({
             },
           }
         : undefined;
-  return (
+  const list = (
     <TasksListView
       {...scene}
       webBase={webBase}
       spaceBanner={spaceBanner}
+      receipt={sponsorQuestion.receipt}
       readOnly={readOnly}
       phone={phone}
       presentation="page"
@@ -411,6 +428,31 @@ export function TasksClient({
       onDecision={noop}
       prompt={prompt}
       tasks={tasks}
+      renderRowControls={({ id }) => {
+        const task = summaries.get(id);
+        if (!task) return undefined;
+        if (task.person_id !== actingReader)
+          return sponsorQuestion.action(task);
+        const link = allowedRouteHref(
+          webBase,
+          scene.navigation,
+          task.short_link ?? undefined,
+          "task_link",
+          { spaceId: scene.spaceId },
+        );
+        const text = sponsorQuestion.prompt(task, link);
+        if (!text || !task.agent_name) return undefined;
+        return (
+          <PromptCopyAction
+            size={phone ? "touch" : "md"}
+            label={t("web.tasks.taskReview.copyPromptForAgent", {
+              agent: task.agent_name,
+            })}
+            text={text}
+            fallbackLabel={t("web.tasks.taskPage.continuePromptCopyFallback")}
+          />
+        );
+      }}
       served={{
         counts,
         moreUnopened: inbox || undefined,
@@ -435,5 +477,11 @@ export function TasksClient({
       onOpen={onOpen}
       onRetry={refresh}
     />
+  );
+  return (
+    <>
+      {sponsorQuestion.dialog}
+      {list}
+    </>
   );
 }

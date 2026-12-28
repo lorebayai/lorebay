@@ -5,7 +5,7 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
 use axum::response::Response;
-use chrono::Utc;
+use chrono::{TimeDelta, Utc};
 use lorebay_auth::{
     AccountInbound, AccountStore, AuthState, NewAccount, NewSetupLink, SetupLinkAcceptance,
     SetupLinkAccepted, SetupLinkError, SetupLinkGiven, VerifiedCaller,
@@ -321,31 +321,33 @@ async fn setup_link_gives_no_default_space_when_space_turned_private() -> Result
 }
 
 #[tokio::test]
-async fn setup_link_gives_no_space_when_lead_removed_person_and_offerer_does_not_lead() -> Result<()>
-{
+async fn setup_link_brings_back_removed_person_only_on_newer_offer_that_stands() -> Result<()> {
     with_database(async |db| {
         let team = Team::new(db).await?;
-        let members = [
-            ("bob", SpaceRole::Contributor),
-            ("carol", SpaceRole::Contributor),
-        ];
+        let role = SpaceRole::Contributor;
+        let members = [("bob", role), ("carol", role)];
         let design = team.space("design", &members).await?;
-        team.change_access("design", (None, None, Some(SpaceAdders::Contributors)))
+        let ops = team.space("ops", &members).await?;
+        let launch = team.space("launch", &members).await?;
+        team.change_access("ops", (None, None, Some(SpaceAdders::Contributors)))
             .await?;
-        let confirmed = RemovalConfirmation::Confirmed;
-        remove_space_member(
-            &team.state.library,
-            &team.alice,
-            "design",
-            "carol",
-            confirmed,
-        )
-        .await?;
+        let alice = Uuid::parse_str(&team.alice.person_id)?;
         let bob = team.person("bob").await?;
-        let link = team
-            .give(&[offer(design, SpaceRole::Contributor, Some(bob))])
-            .await?;
-        team.assert_gives_no_space("carol", &link).await
+        let mut earlier = offer(design, role, Some(alice));
+        earlier.given_at = Some(Utc::now() - TimeDelta::hours(1));
+        let confirmed = RemovalConfirmation::Confirmed;
+        for slug in ["design", "ops", "launch"] {
+            remove_space_member(&team.state.library, &team.alice, slug, "carol", confirmed).await?;
+        }
+        let mut permitted = offer(ops, role, Some(bob));
+        let mut refused = offer(launch, role, Some(bob));
+        permitted.given_at = Some(Utc::now() + TimeDelta::hours(1));
+        refused.given_at = permitted.given_at;
+        let link = team.give(&[earlier, permitted, refused]).await?;
+
+        let accepted = team.accept("carol", &link).await?;
+        assert_eq!(held(&accepted.spaces), [("ops", role)]);
+        Ok(())
     })
     .await
 }
@@ -759,6 +761,7 @@ fn offer(space: Uuid, role: SpaceRole, given_by: Option<Uuid>) -> SetupLinkSpace
         .space_id(space)
         .role(role)
         .given_by(given_by)
+        .given_at(None)
         .build()
 }
 

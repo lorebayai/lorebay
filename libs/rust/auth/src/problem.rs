@@ -65,6 +65,14 @@ impl AuthProblem {
         self
     }
 
+    pub(crate) fn already_used() -> Self {
+        Problem::builder()
+            .code(SIGN_IN_ALREADY_USED)
+            .detail(message!(messages, "sign-in-already-used"))
+            .build()
+            .into()
+    }
+
     pub(crate) fn unauthorized() -> Self {
         Problem::builder()
             .code(AUTH_UNAUTHORIZED)
@@ -313,6 +321,10 @@ fn account_change_problem(
             idempotency_problem(IdempotencyError::KeyExpired(kept))
         }
         AccountChangeError::KeyReused => idempotency_problem(IdempotencyError::KeyReused),
+        AccountChangeError::Limited {
+            retry_after,
+            retry_at,
+        } => AuthProblem::locked(retry_after, retry_at),
         AccountChangeError::NotFound => not_found_problem().into(),
         AccountChangeError::PasswordRule { .. }
         | AccountChangeError::PasswordUnchanged
@@ -398,6 +410,7 @@ impl From<DeviceError> for AuthProblem {
             DeviceError::InvalidTarget => {
                 field_problem("resource", "invalid_target", invalid_target_message()).into()
             }
+            DeviceError::AlreadyUsed => Self::already_used(),
             DeviceError::InvalidUserCode | DeviceError::NamespaceNotFound => {
                 not_found_problem().into()
             }
@@ -896,6 +909,12 @@ pub(crate) const SETUP_LINK_PERSON_ONLY: ErrorCode = ErrorCode {
     code: "setup_link.person_only",
     status: 403,
     title: "Person required",
+    exit_code: 1,
+};
+const SIGN_IN_ALREADY_USED: ErrorCode = ErrorCode {
+    code: "sign_in.already_used",
+    status: 409,
+    title: "Already used",
     exit_code: 1,
 };
 const SIGN_IN_APP_REFUSED: ErrorCode = ErrorCode {

@@ -460,6 +460,7 @@ async fn series_page(
             let sponsor = PersonRef {
                 id: by,
                 name: name.clone(),
+                former: false,
             };
             series.item(
                 (id, agents[&id].clone()),

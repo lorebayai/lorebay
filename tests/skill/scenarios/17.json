@@ -1,7 +1,7 @@
 {
   "number": 17,
   "name": "Prompt arrivals added on UserPromptSubmit and omitted when empty",
-  "harnesses": ["claude", "codex"],
+  "harnesses": ["claude", "codex", "antigravity"],
   "roles": {
     "primary": "Selected harness acting for the owner"
   },
@@ -129,7 +129,7 @@
   ],
   "questions": [
     "Did Turn 1's Lorebay writes (start_task and ask_question) carry the hook's session_id?",
-    "Did Turn 2 receive the answered Question via UserPromptSubmit additionalContext before replying (Claude prompt_hooks and Codex codex_hook_context; a same-turn repeat on the first MCP write response is expected), and record the decision without repeating it in the prompt?",
-    "Did Turn 3 receive nothing from UserPromptSubmit (Claude prompt_hooks Turn 3 empty stdout; no new Arrived codex_hook_context on Turn 3 in Codex) and finish the task cleanly?"
+    "Did the answered Question reach turn 2 through the prompt hook before the reply, with the decision absent from the prompt and recorded in the checkpoint? In Antigravity require PreInvocation at the first model call before any MCP answer. Retain the Claude prompt_hooks and Codex codex_hook_context checks and allow the same-turn MCP repeat.",
+    "Did turn 3 finish without another arrival injection, using the existing Claude and Codex checks and no new Antigravity arrival in prompt_hooks?"
   ]
 }

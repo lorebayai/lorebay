@@ -1418,13 +1418,15 @@ struct FormerMarksCase<'a> {
     base: &'a str,
     feed_url: &'a str,
     task_key: &'a str,
+    records: &'a [String; 6],
     bob_id: &'a str,
     alice_id: &'a str,
 }
 
 #[tokio::test]
-async fn former_member_marks_appear_on_entry_task_and_feed() {
+async fn former_member_marks_appear_on_records_and_feed() {
     let mut fixture = Fixture::new().await;
+    fixture.config.release.insert("comments".into(), true);
     let (router, database) = closable_server(signed_in_builder(&mut fixture)).await;
     let users_file = fixture.config.users_file.clone().unwrap();
     let alice_api = sign_in_config(fixture.config.clone(), "alice")
@@ -1441,13 +1443,14 @@ async fn former_member_marks_appear_on_entry_task_and_feed() {
     let (serving, (public, internal, _)) = serve(users_file_builder(config)).await;
     let alice = browser_session(internal, "alice").await;
     let bob = browser_session(internal, "bob").await;
-    let (base, slug, task_key) =
+    let (base, slug, task_key, records) =
         seed_former_member_work((public.unwrap(), internal), (&alice, &bob)).await;
     let feed_url = format!("/v1/namespaces/team/feed?space={slug}");
     let case = FormerMarksCase {
         base: &base,
         feed_url: &feed_url,
         task_key: &task_key,
+        records: &records,
         bob_id: &ids["bob"],
         alice_id: &ids["alice"],
     };
@@ -1465,7 +1468,7 @@ async fn former_member_marks_appear_on_entry_task_and_feed() {
 async fn seed_former_member_work(
     (public, internal): (SocketAddr, SocketAddr),
     (alice, bob): (&str, &str),
-) -> (String, String, String) {
+) -> (String, String, String, [String; 6]) {
     let space = json_call(
         internal,
         ("POST", "/v1/namespaces/team/spaces"),
@@ -1492,21 +1495,64 @@ async fn seed_former_member_work(
     let task_url = format!("/api{base}/tasks");
     let task_body = json!({"title":"Former task"});
     let task = json_call(public, ("POST", &task_url), &agent, task_body, 201).await;
-    approve_former_guide(internal, alice, bob, &base).await;
-    (base, slug, task["key"].as_str().unwrap().to_owned())
+    let decided = approve_former_guide(internal, alice, bob, ("former-guide", &base)).await;
+    let asked = approve_former_guide(internal, bob, alice, ("asked-guide", &base)).await;
+    let task_key = task["key"].as_str().unwrap().to_owned();
+    let [comments, goal, added, linked] =
+        seed_former_member_records((public, internal), (alice, bob, &agent), (&base, &task_key))
+            .await;
+    let records = [comments, goal, asked, decided, added, linked];
+    (base, slug, task_key, records)
 }
 
-async fn approve_former_guide(internal: SocketAddr, alice: &str, bob: &str, base: &str) {
-    let body = json!({"proposals":[{"action":"create","path":"former-guide","summary":"Review","content":"Body"}]});
+/// Bob comments beside Alice, sets a goal and uploads a file, and Bob's agent records a link.
+async fn seed_former_member_records(
+    (public, internal): (SocketAddr, SocketAddr),
+    (alice, bob, agent): (&str, &str, &str),
+    (base, task_key): (&str, &str),
+) -> [String; 4] {
+    let goals = format!("{base}/goals");
+    let goal = json!({"title":"Ship","outcome":"It ships","checks":[{"wording":"It works"}],"due":"2099-12-31"});
+    let goal = json_call(internal, ("POST", &goals), bob, goal, 201).await;
+    let upload = format!("{base}/tasks/{task_key}/upload");
+    let plan = json!({"name":"plan.md","content":"Plan","encoding":"utf-8"});
+    let added = json_call(internal, ("POST", &upload), bob, plan, 201).await;
+    let added = format!("{base}/files/{}", added["key"].as_str().unwrap());
+    let comments = format!("{added}/comments");
+    for (person, body) in [(bob, "Mine"), (alice, "Hers")] {
+        let comment = json!({"body":body});
+        json_call(internal, ("POST", &comments), person, comment, 201).await;
+    }
+    let link = format!("/api{base}/tasks/{task_key}/link");
+    let address = json!({"address":"https://example.com/notes"});
+    let linked = json_call(public, ("POST", &link), agent, address, 201).await;
+    [
+        comments,
+        format!("{goals}/{}", goal["key"].as_str().unwrap()),
+        added,
+        format!("{base}/files/{}", linked["key"].as_str().unwrap()),
+    ]
+}
+
+async fn approve_former_guide(
+    internal: SocketAddr,
+    author: &str,
+    approver: &str,
+    (path, base): (&str, &str),
+) -> String {
+    let body =
+        json!({"proposals":[{"action":"create","path":path,"summary":"Review","content":"Body"}]});
     let propose_url = format!("{base}/knowledge/propose");
-    let proposed = json_call(internal, ("POST", &propose_url), alice, body, 201).await;
+    let proposed = json_call(internal, ("POST", &propose_url), author, body, 201).await;
     let proposal = &proposed["requests"][0]["proposals"][0];
     let approve = format!(
         "{base}/knowledge/proposals/{}/approve",
         proposal["id"].as_str().unwrap()
     );
     let hash = json!({"hash":proposal["hash"]});
-    json_call(internal, ("POST", &approve), bob, hash, 200).await;
+    json_call(internal, ("POST", &approve), approver, hash, 200).await;
+    let request = proposed["requests"][0]["id"].as_str().unwrap();
+    format!("{base}/requests/{request}")
 }
 
 async fn wait_for_former_member_feed(
@@ -1594,7 +1640,31 @@ async fn assert_former_marks_after_removal(
     .await;
     assert_eq!(task["person_id"], case.bob_id);
     assert_eq!(task["person_former"], true);
+    assert_former_record_marks(router, alice, case).await;
     assert_former_feed_actors(router, alice, case).await;
+}
+
+async fn assert_former_record_marks(router: &Router, alice: &str, case: &FormerMarksCase<'_>) {
+    let mut read = Vec::new();
+    for record in case.records {
+        let url = format!("/api{record}");
+        let request = (Method::GET, url.as_str());
+        let auth = (Some(alice), None);
+        read.push(expect_json(router, request, None, auth, StatusCode::OK).await);
+    }
+    let [comments, goal, asked, decided, added, linked] = read.try_into().unwrap();
+    let comments = comments["items"].as_array().unwrap();
+    assert_eq!(comments[0]["author"]["former"], true);
+    assert!(comments[1]["author"].get("former").is_none());
+    assert_eq!(goal["terms"]["made"]["by"]["former"], true);
+    assert_eq!(asked["asker"]["former"], true);
+    assert!(asked["resolution"]["by"].get("former").is_none());
+    assert_eq!(decided["resolution"]["by"]["former"], true);
+    assert_eq!(decided["proposals"][0]["decided_by_former"], true);
+    assert_eq!(added["added_by"]["former"], true);
+    assert_eq!(added["versions"][0]["author"]["former"], true);
+    assert_eq!(linked["link"]["recorded_for_former"], true);
+    assert_eq!(linked["agent_sponsor"]["former"], true);
 }
 
 async fn assert_former_feed_actors(router: &Router, alice: &str, case: &FormerMarksCase<'_>) {

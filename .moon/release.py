@@ -33,6 +33,7 @@ def version():
         raise SystemExit(f"Invalid release tag: {tag}")
     if tag != f"v{number}":
         raise SystemExit(f"Tag {tag} does not match workspace version {number}")
+    run("bash", ".moon/check-skill-plugin.sh", "--check-version")
     print(f"Release version: {number}")
     return number
 

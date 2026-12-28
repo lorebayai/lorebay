@@ -35,7 +35,7 @@ where
     );
     let device = post_route(
         DEVICE_AUTHORIZATION_PATH,
-        post(device::request),
+        post(device::request).delete(device::cancel),
         route_limits(quick, FORM_MEDIA_TYPE, None),
         OAuthError::InvalidDeviceRequest,
     );

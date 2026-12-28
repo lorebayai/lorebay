@@ -22,6 +22,7 @@ import { routePath } from "../../routes";
 import { newIdempotencyKey, refusalText } from "../../shell/action-result";
 import { basedRouteHref } from "../../shell/route-navigation";
 import { FrameContext } from "../../shell/frame-context";
+import { FrameOfflineRetry } from "../../shell/offline-retry";
 import { waitForTaskOpenings } from "../../shell/opening";
 import { useWebSettings } from "../../shell/web-settings";
 import {
@@ -54,6 +55,7 @@ import {
   holdDelay,
   holdFromResult,
   holdOutcome,
+  pickHoldState,
   refreshErrorCodes,
   requestUnavailable,
   sendDecision,
@@ -159,6 +161,7 @@ function MyAgentsClientInNamespace({
   const format = useFormats();
   const searchDelayMs = useWebSettings().forms.searchDelayMs;
   const frameContext = useContext(FrameContext);
+  const frameOffline = useContext(FrameOfflineRetry) !== null;
   if (!frameContext) {
     throw new Error("MyAgentsClient requires FrameContext from FrameRoute.");
   }
@@ -231,6 +234,7 @@ function MyAgentsClientInNamespace({
   const [decisions, setDecisions] = useState<Record<string, AgentDecision>>({});
   const holdTimers = useRef(new Map<string, number>());
   const seededDecisions = useRef(new Set<string>());
+  const decisionKeys = useRef(new Map<string, { sig: string; key: string }>());
   const scheduledHolds = useRef(new Map<string, string>());
   useEffect(
     () => () => {
@@ -555,13 +559,21 @@ function MyAgentsClientInNamespace({
     model: FocusedRequestModel,
     version: number,
   ) => {
+    const sig = JSON.stringify({ kind: "undo", version });
+    const previous = decisionKeys.current.get(id);
+    const idempotencyKey =
+      previous?.sig === sig ? previous.key : newIdempotencyKey();
+    decisionKeys.current.set(id, { sig, key: idempotencyKey });
     const undone = await networkResult(() =>
       sendDecision(
         model.writeTarget,
         { kind: "undo", version },
-        newIdempotencyKey(),
+        idempotencyKey,
       ),
     );
+    if (undone.ok || undone.code !== "unavailable") {
+      decisionKeys.current.delete(id);
+    }
     if (!undone.ok) {
       setReceipt(refusalText(t, undone) ?? requestUnavailable(t));
       if (refreshErrorCodes.has(undone.code)) void reloadAll();
@@ -622,6 +634,9 @@ function MyAgentsClientInNamespace({
       return changed ? next : current;
     });
     seededDecisions.current = seededIds;
+    for (const id of holdKeys.keys()) {
+      decisionKeys.current.delete(id);
+    }
     for (const [id, key] of holdKeys) {
       if (scheduledHolds.current.get(id) === key) continue;
       const hold = held.get(id);
@@ -651,15 +666,29 @@ function MyAgentsClientInNamespace({
     if (!model || roster.offline) return;
     const intent = decisionIntent(model, verb, answer, details);
     if (!intent) return;
+    const sig = JSON.stringify(intent);
+    const previous = decisionKeys.current.get(id);
+    const idempotencyKey =
+      previous?.sig === sig ? previous.key : newIdempotencyKey();
+    decisionKeys.current.set(id, { sig, key: idempotencyKey });
     const result = await networkResult(() =>
-      sendDecision(model.writeTarget, intent, newIdempotencyKey()),
+      sendDecision(model.writeTarget, intent, idempotencyKey),
     );
+    if (result.ok || result.code !== "unavailable") {
+      decisionKeys.current.delete(id);
+    }
     if (!result.ok) {
       setReceipt(refusalText(t, result) ?? requestUnavailable(t));
       if (refreshErrorCodes.has(result.code)) void reloadAll();
       return;
     }
     if (intent.kind === "option") {
+      const state = pickHoldState(result.value);
+      if (state === "beaten" || state === "taken_back") {
+        setReceipt(requestUnavailable(t));
+        void reloadAll();
+        return;
+      }
       const hold = holdFromResult(result.value);
       if (hold) {
         recordDecision(id, {
@@ -742,8 +771,15 @@ function MyAgentsClientInNamespace({
       state={viewState}
       selection={effectiveSelection}
       onSelection={onSelection}
-      join={join}
-      joinFlow={joinFlow}
+      join={initialJoin?.account && frameOffline ? undefined : join}
+      joinFlow={
+        joinFlow && {
+          ...joinFlow,
+          title: initialJoin?.account
+            ? t("web.agents.myAgents.setUpWithAgent")
+            : undefined,
+        }
+      }
       canAnswer={canAnswer}
       decisions={decisions}
       onDecision={onDecision}
@@ -769,6 +805,7 @@ function MyAgentsClientInNamespace({
           !openSpaces && canCreateSpace
             ? frameContext.frame.onCreateSpace
             : undefined,
+        accountJoin: initialJoin?.account,
         openSpaces: openSpaces ? namespace.name : undefined,
         connect: connect && (
           <ConnectAi

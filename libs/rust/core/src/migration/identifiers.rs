@@ -126,9 +126,11 @@ pub(super) enum SpaceAgentFileVersion {
     TaskId,
     TenantId,
     Text,
+    TextIndexedAt,
     TextLines,
     TextSize,
     TextStorageKey,
+    TextVisibilityVerified,
     TombstoneCode,
     VersionNumber,
 }
@@ -166,6 +168,21 @@ pub(super) enum SpaceSearchName {
     SpaceId,
     Table,
     TenantId,
+}
+
+#[derive(DeriveIden)]
+pub(super) enum SpaceFileText {
+    CreatedAt,
+    FileId,
+    LimitBytes,
+    SearchedBytes,
+    SpaceId,
+    Table,
+    TenantId,
+    Text,
+    TextFolded,
+    UpdatedAt,
+    VersionId,
 }
 
 #[derive(DeriveIden)]
@@ -1021,6 +1038,7 @@ pub(super) enum SpaceGoal {
     ConfirmationHead,
     ConfirmationIndependent,
     ConfirmationState,
+    ConfirmationSupersededRequestId,
     ConfirmationVersion,
     CreatedAt,
     DropReason,
@@ -1310,4 +1328,53 @@ pub(super) enum SpaceGoalSpendReport {
     TenantId,
     Unit,
     UnitKey,
+}
+
+#[derive(DeriveIden)]
+pub(super) enum SpaceGoalPeriod {
+    CreatedAt,
+    DueAt,
+    DueDay,
+    EndedAt,
+    GoalId,
+    Health,
+    HealthReason,
+    Id,
+    MissingAt,
+    Number,
+    Outcome,
+    StartsAt,
+    Table,
+    TenantId,
+    Zone,
+}
+#[derive(DeriveIden)]
+pub(super) enum SpaceGoalUpdate {
+    AgentId,
+    Answer,
+    CreatedAt,
+    Done,
+    GoalId,
+    Headline,
+    Health,
+    Id,
+    Next,
+    PeriodId,
+    Plan,
+    PursuitId,
+    Remaining,
+    SpaceId,
+    SpendReportId,
+    SponsorPersonId,
+    StoppedReason,
+    Table,
+    TenantId,
+    Verified,
+}
+#[derive(DeriveIden)]
+pub(super) enum SpaceGoalUpdateResult {
+    Table,
+    TaskId,
+    UpdateId,
+    Version,
 }

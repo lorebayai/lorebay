@@ -160,6 +160,7 @@ fn figures(
             PersonRef {
                 id: agent.id,
                 name: agent.name.clone(),
+                former: false,
             },
         );
         figures.entry(row.goal_id).or_default().push(figure);
@@ -322,7 +323,9 @@ pub(super) async fn preview(
         .remove(&goal.id)
         .ok_or_else(|| anyhow::anyhow!("Missing goal spend"))?;
     let mut lines = vec![spend.words];
-    lines.extend(spend.other_units.into_iter().map(|unit| unit.words));
+    if spend.budget.is_some() {
+        lines.extend(spend.other_units.into_iter().map(|unit| unit.words));
+    }
     lines.extend(
         spend
             .figures

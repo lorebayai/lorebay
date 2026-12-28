@@ -90,15 +90,15 @@ export function TakeBack({
         const raw = await onTakeBack().catch(thrownWrite);
         if (!raw) return;
         const refused =
-          raw.kind === "refused"
+          "messageKey" in raw
             ? {
-                kind: "refused" as const,
+                kind: raw.kind,
                 message: refusalText(t, raw) ?? raw.message,
               }
             : raw;
         setOutcome(refused);
         // A rejected action keeps the dialog open over its outcome.
-        throw new Error(refused.message);
+        throw new Error("message" in refused ? refused.message : undefined);
       }}
     >
       <OutcomeLine outcome={outcome} />
@@ -137,6 +137,7 @@ export function ReviewChangeActions({
   onTakeBack,
   textKey,
   onShowRest,
+  held,
 }: {
   change: ReviewChange;
   decisions: Decisions;
@@ -169,6 +170,8 @@ export function ReviewChangeActions({
   onShowRest?: () => void;
   /** Takes back a change the reader wrote, before anyone decides it. */
   onTakeBack?: (changeId: string) => Promise<GoalDecisionResult>;
+  /** The text shown is older than the change, so nothing is decided. */
+  held?: boolean;
 }) {
   const t = useTranslations();
   const { id, kind, stale, withdrawn } = change;
@@ -241,7 +244,7 @@ export function ReviewChangeActions({
       <div className={css.declineForm}>
         <ReasonForm
           key={id}
-          readOnly={readOnlyDecline}
+          readOnly={readOnlyDecline || held}
           form={{
             label: t("web.knowledge.reviewActions.whyDecline"),
             variant: "optional",
@@ -280,6 +283,7 @@ export function ReviewChangeActions({
     <TakeBack
       phone={phone}
       size={actionSize}
+      disabled={held}
       onTakeBack={() => onTakeBack(id)}
     />
   );
@@ -290,6 +294,7 @@ export function ReviewChangeActions({
       ref={declineTrigger}
       variant={ownParty ? "ghost" : "secondary"}
       size={actionSize}
+      disabled={held}
       onClick={() => {
         onOpenForm("decline");
       }}
@@ -331,6 +336,7 @@ export function ReviewChangeActions({
         folders={folders}
         phone={phone}
         rule={rule}
+        disabled={held}
         focusOnOpen={draft.focus}
         onValueChange={(edit) => {
           onDraftChange({ ...draft, edit });
@@ -366,7 +372,7 @@ export function ReviewChangeActions({
               size={actionSize}
               variant={single || phone ? "primary" : "secondary"}
               data-dialog-submit=""
-              disabled={mustView}
+              disabled={mustView || held}
               onClick={(event) => {
                 if (!isTextRead(textKey) || tooSoon(event.detail > 0)) return;
                 if (rule) onConfirm(change);
@@ -382,7 +388,7 @@ export function ReviewChangeActions({
             <Button
               ref={editTrigger}
               size={actionSize}
-              disabled={mustView}
+              disabled={mustView || held}
               onClick={() => {
                 onOpenForm("edit");
               }}

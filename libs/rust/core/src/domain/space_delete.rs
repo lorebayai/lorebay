@@ -135,11 +135,14 @@ async fn space_content_counts_in(
     let knowledge_entries = knowledge::Entity::find()
         .filter(knowledge::Column::SpaceId.eq(id))
         .filter(knowledge::Column::LatestVersion.is_not_null())
+        .filter(knowledge::Column::DeletedAt.is_null())
         .filter(live_record(knowledge::Column::Id))
         .count(tx)
         .await?;
     let files = visible_files_query()
         .filter(file::Column::SpaceId.eq(id))
+        // The Files screens count a link apart from the files.
+        .filter(file::Column::LinkAddress.is_null())
         .count(tx)
         .await?;
     Ok(DeletePreview::builder()

@@ -172,6 +172,16 @@ pub(crate) fn display_value(value: &Value) -> String {
     }
 }
 
+/// A person's name, marked when the read says they left the organization.
+pub(crate) fn person_name(name: &Value, left: bool) -> String {
+    let name = display_value(name);
+    if left {
+        format!("{name} · former member")
+    } else {
+        name
+    }
+}
+
 pub(super) fn parse_date(text: &str) -> Option<NaiveDate> {
     NaiveDate::parse_from_str(text, "%Y-%m-%d")
         .ok()

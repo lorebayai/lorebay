@@ -14,6 +14,8 @@ const count = z.int().nonnegative();
 const positive = z.int().positive();
 const verb = z.enum(["answer", "approve", "review", "decide"]);
 const named = z.object({ id, name: z.string() });
+const former = z.boolean().optional();
+const member = named.extend({ former });
 const space = z.object({ id, slug: z.string().min(1), name: z.string() });
 const keyed = z.object({ id, key: z.string() });
 const ref = keyed.extend({ key: z.string().nullable() });
@@ -53,7 +55,7 @@ export const requestHold = z.union([
   }),
   pickHold.safeExtend({
     state: z.literal("beaten"),
-    beaten_by: z.object({ by: named, ...decisionChannel, at: time }),
+    beaten_by: z.object({ by: member, ...decisionChannel, at: time }),
   }),
 ]);
 
@@ -240,14 +242,22 @@ const previewOnly = notMe.refine(
   (target) =>
     target.operation === "not_me_request" && target.mode === "preview",
 );
-export const asker = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("person"), id, name: z.string().optional() }),
-  named.extend({
-    kind: z.literal("agent"),
-    sponsor: named,
-    vendor: vendor.optional(),
-  }),
-]);
+const askerWith = <Sponsor extends z.ZodType>(sponsor: Sponsor) =>
+  z.discriminatedUnion("kind", [
+    z.object({
+      kind: z.literal("person"),
+      id,
+      name: z.string().optional(),
+      former,
+    }),
+    named.extend({
+      kind: z.literal("agent"),
+      sponsor,
+      vendor: vendor.optional(),
+    }),
+  ]);
+// Lists drop the sponsor's flag, so they name a former member bare.
+export const asker = askerWith(named);
 const row = ref.extend({
   kind: z.string().min(1),
   verb,
@@ -476,6 +486,9 @@ const detailRow = z.discriminatedUnion("state", [
   resolved.extend({ words: detailWords }),
 ]);
 const details = z.object({ deciders: z.array(named).optional() });
+const inboxDetail = z.intersection(detailRow, details);
+/** A withdrawn or stale request answers its state and no record. */
+const closedRequest = z.object({ state: z.enum(["stale", "withdrawn"]) });
 export const getInboxRequest = {
   ...listRequests,
   path: "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}",
@@ -485,7 +498,7 @@ export const getInboxRequest = {
     request: id,
     inbox: z.literal(true).optional(),
   }),
-  answer: z.intersection(detailRow, details),
+  answer: z.union([inboxDetail, closedRequest]),
   surface: "inbox",
 } as const;
 
@@ -498,15 +511,10 @@ export const getInboxNamespaceRequest = {
 /** A link's read: a withdrawn or stale request answers as nothing, so the Inbox opens without it. */
 export const getLinkedInboxRequest = {
   ...getInboxNamespaceRequest,
-  answer: z.union([
-    getInboxNamespaceRequest.answer,
-    z
-      .object({ state: z.enum(["stale", "withdrawn"]) })
-      .transform(() => undefined),
-  ]),
+  answer: z.union([inboxDetail, closedRequest.transform(() => undefined)]),
 } as const;
 
-export type InboxRequestDetail = z.output<typeof getInboxRequest.answer>;
+export type InboxRequestDetail = z.output<typeof inboxDetail>;
 
 export type InboxRequest = InboxRequestDetail;
 
@@ -526,7 +534,7 @@ const requestAssignment = z.object({
   at: time,
 });
 export const requestDetailResolution = resolution.extend({
-  by: personRef.nullable(),
+  by: personRef.extend({ former }).nullable(),
 });
 
 const stepUpOpener = z.discriminatedUnion("kind", [
@@ -580,6 +588,7 @@ const requestKnowledgeProposal = z.object({
   base_name_explicit: z.boolean(),
   base_path: z.string().nullable(),
   decided_by: z.string().nullable(),
+  decided_by_former: former,
   decided_at: time.nullable(),
   approval_mark: z.string().optional(),
   edited: z.boolean().optional(),
@@ -641,7 +650,7 @@ export const requestDetail = z.object({
   requested_by: z.string(),
   requester_agent_id: z.string().nullable(),
   requester_agent_name: z.string().nullable(),
-  asker: asker.optional(),
+  asker: askerWith(member).optional(),
   waits_on: personRef.nullable(),
   created_at: time,
   target: requestTarget.nullable(),

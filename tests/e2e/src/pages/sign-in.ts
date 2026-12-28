@@ -1,6 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 
 import { at, isSignInFor } from "../address";
+import { Shell } from "./shell";
 
 /** The shared sign-in page, which takes a password and an email or, on some servers, a username. */
 export class SignInPage {
@@ -11,9 +12,10 @@ export class SignInPage {
     private readonly web: string,
   ) {}
 
-  async open(next?: string): Promise<void> {
+  async open(next?: string, fresh = false): Promise<void> {
     const address = at(this.web, "sign-in");
     if (next !== undefined) address.searchParams.set("next", next);
+    if (fresh) address.searchParams.set("fresh", "1");
     await this.page.goto(address.href);
   }
 
@@ -32,11 +34,21 @@ export class SignInPage {
     this.submittedIdentifier = login.includes("@") ? "email" : "username";
   }
 
-  /** Signs in and waits until the page leaves sign-in. */
+  /** Signs in, confirming a suggested username if asked, and waits for the signed-in page. */
   async signIn(login: string, password: string): Promise<void> {
     await this.open();
     await this.submit(login, password);
     await this.page.waitForURL((url) => !url.pathname.endsWith("/sign-in"));
+    if (new URL(this.page.url()).pathname.endsWith("/sign-in/username")) {
+      await this.page
+        .getByRole("button", { name: "Confirm", exact: true })
+        .click();
+      await this.page.waitForURL(
+        (url) => !url.pathname.endsWith("/sign-in/username"),
+      );
+    }
+    // The address leaves sign-in before the new document loads, which would abort a `goto`.
+    await new Shell(this.page, this.web).expectLoaded();
   }
 
   async expectWrongCredentials(): Promise<void> {

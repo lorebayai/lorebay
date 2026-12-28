@@ -18,39 +18,26 @@ impl MigrationTrait for Migration {
         manager.create_table(term_check()).await?;
         manager.create_table(pursuit()).await?;
         create_pursuit_indexes(manager).await?;
+        manager
+            .create_index(index(
+                "space_goal_pursuit_tenant_id_agent_id_sponsor_person_id_idx",
+                SpaceGoalPursuit::Table,
+                [
+                    SpaceGoalPursuit::TenantId,
+                    SpaceGoalPursuit::AgentId,
+                    SpaceGoalPursuit::SponsorPersonId,
+                ],
+            ))
+            .await?;
         manager.create_table(round()).await?;
         manager.create_table(round_decision()).await?;
         manager.create_table(round_found()).await?;
         manager.create_table(verifier()).await?;
         create_spend_reports(manager).await?;
-        manager
-            .create_index(index(
-                "space_goal_round_pursuit_id_number_idx",
-                SpaceGoalRound::Table,
-                [SpaceGoalRound::PursuitId, SpaceGoalRound::Number],
-            ))
-            .await?;
-        manager
-            .create_index(index(
-                "space_goal_tenant_id_owner_person_id_idx",
-                SpaceGoal::Table,
-                [SpaceGoal::TenantId, SpaceGoal::OwnerPersonId],
-            ))
-            .await?;
-        manager
-            .create_index(index(
-                "space_goal_space_id_state_idx",
-                SpaceGoal::Table,
-                [SpaceGoal::SpaceId, SpaceGoal::State],
-            ))
-            .await?;
-        manager
-            .create_index(index(
-                "space_goal_health_due_at_id_idx",
-                SpaceGoal::Table,
-                [SpaceGoal::HealthDueAt, SpaceGoal::Id],
-            ))
-            .await?;
+        manager.create_table(period()).await?;
+        manager.create_table(goal_update()).await?;
+        manager.create_table(update_result()).await?;
+        create_goal_indexes(manager).await?;
         Ok(())
     }
 }
@@ -77,6 +64,7 @@ fn goal() -> TableCreateStatement {
         .col(json_binary_null(ConfirmationChecks))
         .col(big_integer_null(ConfirmationVersion))
         .col(boolean(ConfirmationIndependent).default(false))
+        .col(uuid_null(ConfirmationSupersededRequestId))
         .col(text_null(NotYetReason))
         .col(timestamp_with_time_zone_null(NotYetAt))
         .col(uuid_null(NotYetBy))
@@ -883,4 +871,205 @@ async fn create_spend_reports(manager: &SchemaManager<'_>) -> Result<(), DbErr> 
         ))
         .await?;
     Ok(())
+}
+
+fn period() -> TableCreateStatement {
+    use SpaceGoalPeriod::*;
+    TableBuilder::create()
+        .table(Table)
+        .col(uuid(Id).primary_key())
+        .col(uuid(TenantId))
+        .col(uuid(GoalId))
+        .col(big_integer(Number))
+        .col(timestamp_with_time_zone(StartsAt))
+        .col(timestamp_with_time_zone(DueAt))
+        .col(timestamp_with_time_zone(MissingAt))
+        .col(text(Zone))
+        .col(integer(DueDay))
+        .col(text_null(Outcome))
+        .col(timestamp_with_time_zone_null(EndedAt))
+        .col(text_null(Health))
+        .col(text_null(HealthReason))
+        .col(timestamp_with_time_zone(CreatedAt))
+        .index(
+            Index::create()
+                .name("space_goal_period_goal_id_number_key")
+                .unique()
+                .col(GoalId)
+                .col(Number),
+        )
+        .foreign_key(&mut composite_fk(
+            "space_goal_period_tenant_id_goal_id_fkey",
+            Table,
+            (TenantId, GoalId),
+            SpaceGoal::Table,
+            (SpaceGoal::TenantId, SpaceGoal::Id),
+        ))
+        .check(("space_goal_period_number_check", Expr::col(Number).gte(1)))
+        .check((
+            "space_goal_period_due_day_check",
+            Expr::col(DueDay).between(1, 31),
+        ))
+        .check((
+            "space_goal_period_outcome_check",
+            Expr::col(Outcome).is_in(["closed", "missing", "skipped", "ended"]),
+        ))
+        .check((
+            "space_goal_period_health_check",
+            Expr::col(Health).is_in([
+                "off_track",
+                "blocked_goal",
+                "at_risk",
+                "update_missing",
+                "on_track",
+                "proposed",
+            ]),
+        ))
+        .to_owned()
+}
+fn goal_update() -> TableCreateStatement {
+    use SpaceGoalUpdate::*;
+    let mut table = TableBuilder::create()
+        .table(Table)
+        .col(uuid(Id).primary_key())
+        .col(uuid(TenantId))
+        .col(uuid(SpaceId))
+        .col(uuid(GoalId))
+        .col(uuid(PursuitId))
+        .col(uuid(AgentId))
+        .col(uuid(SponsorPersonId))
+        .col(uuid(PeriodId))
+        .col(text(Headline))
+        .col(text(Health))
+        .col(text_null(Plan))
+        .col(json_binary(Verified))
+        .col(text_null(Remaining))
+        .col(text_null(Next))
+        .col(boolean(Done))
+        .col(text_null(StoppedReason))
+        .col(uuid_null(SpendReportId))
+        .col(json_binary(Answer))
+        .col(timestamp_with_time_zone(CreatedAt))
+        .to_owned();
+    goal_update_constraints(&mut table);
+    table
+        .check((
+            "space_goal_update_headline_check",
+            length(Headline).between(1, LINE_CEILING),
+        ))
+        .check((
+            "space_goal_update_health_check",
+            Expr::col(Health).is_in(["on_track", "at_risk", "off_track"]),
+        ))
+        .check((
+            "space_goal_update_stopped_reason_check",
+            length(StoppedReason).between(1, TEXT_CEILING),
+        ))
+        .check((
+            "space_goal_update_done_stopped_check",
+            Expr::col(Done)
+                .eq(false)
+                .or(Expr::col(StoppedReason).is_null()),
+        ));
+    for (name, col) in [("plan", Plan), ("remaining", Remaining), ("next", Next)] {
+        table.check((
+            format!("space_goal_update_{name}_check"),
+            length(col).between(1, TEXT_CEILING),
+        ));
+    }
+    table
+}
+fn update_result() -> TableCreateStatement {
+    use SpaceGoalUpdateResult::*;
+    TableBuilder::create()
+        .table(Table)
+        .col(uuid(UpdateId))
+        .col(uuid(TaskId))
+        .col(big_integer(Version))
+        .primary_key(
+            Index::create()
+                .name("space_goal_update_result_pkey")
+                .col(UpdateId)
+                .col(TaskId)
+                .col(Version),
+        )
+        .foreign_key(
+            ForeignKey::create()
+                .name("space_goal_update_result_update_id_fkey")
+                .from(Table, UpdateId)
+                .to(SpaceGoalUpdate::Table, SpaceGoalUpdate::Id),
+        )
+        .check((
+            "space_goal_update_result_version_check",
+            Expr::col(Version).gte(1),
+        ))
+        .to_owned()
+}
+
+async fn create_goal_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    manager
+        .create_index(index(
+            "space_goal_update_goal_id_created_at_id_idx",
+            SpaceGoalUpdate::Table,
+            [
+                SpaceGoalUpdate::GoalId,
+                SpaceGoalUpdate::CreatedAt,
+                SpaceGoalUpdate::Id,
+            ],
+        ))
+        .await?;
+    manager
+        .create_index(index(
+            "space_goal_round_pursuit_id_number_idx",
+            SpaceGoalRound::Table,
+            [SpaceGoalRound::PursuitId, SpaceGoalRound::Number],
+        ))
+        .await?;
+    manager
+        .create_index(index(
+            "space_goal_tenant_id_owner_person_id_idx",
+            SpaceGoal::Table,
+            [SpaceGoal::TenantId, SpaceGoal::OwnerPersonId],
+        ))
+        .await?;
+    manager
+        .create_index(index(
+            "space_goal_space_id_state_idx",
+            SpaceGoal::Table,
+            [SpaceGoal::SpaceId, SpaceGoal::State],
+        ))
+        .await?;
+    manager
+        .create_index(index(
+            "space_goal_health_due_at_id_idx",
+            SpaceGoal::Table,
+            [SpaceGoal::HealthDueAt, SpaceGoal::Id],
+        ))
+        .await?;
+    Ok(())
+}
+
+fn goal_update_constraints(table: &mut TableCreateStatement) {
+    use SpaceGoalUpdate::*;
+    table
+        .foreign_key(&mut composite_fk(
+            "space_goal_update_tenant_id_goal_id_fkey",
+            Table,
+            (TenantId, GoalId),
+            SpaceGoal::Table,
+            (SpaceGoal::TenantId, SpaceGoal::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_goal_update_tenant_id_pursuit_id_fkey",
+            Table,
+            (TenantId, PursuitId),
+            SpaceGoalPursuit::Table,
+            (SpaceGoalPursuit::TenantId, SpaceGoalPursuit::Id),
+        ))
+        .foreign_key(
+            ForeignKey::create()
+                .name("space_goal_update_period_id_fkey")
+                .from(Table, PeriodId)
+                .to(SpaceGoalPeriod::Table, SpaceGoalPeriod::Id),
+        );
 }

@@ -40,6 +40,7 @@ export function ReviewEdit({
   onValueChange,
   onSubmit,
   onCancel,
+  disabled,
 }: {
   change: ReviewChange;
   value: EditDraft;
@@ -50,6 +51,7 @@ export function ReviewEdit({
   onValueChange: (value: EditDraft) => void;
   onSubmit: (edits: ReviewEdits) => void;
   onCancel: () => void;
+  disabled?: boolean;
 }) {
   const t = useTranslations();
   const labelId = useId();
@@ -59,7 +61,8 @@ export function ReviewEdit({
   const destination = folders.find(
     (folder) => `/${folder.path.join("/")}` === path,
   );
-  const ready = move ? Boolean(destination) : Boolean(words.trim());
+  const ready =
+    !disabled && (move ? Boolean(destination) : Boolean(words.trim()));
 
   useEffect(() => {
     if (!focusOnOpen) return;

@@ -10,7 +10,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use crate::domain::stored::stored_id;
-use crate::entity::space_task_result::{ActiveModel, Column, Entity, Model};
+use crate::entity::space_task_result::{ActiveModel, Column, Entity, Model, Relation};
 use crate::search_text::folded_text;
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -20,6 +20,43 @@ pub(crate) struct TaskResultRepository<'a, C> {
 }
 
 impl<C: ConnectionTrait> TaskResultRepository<'_, C> {
+    pub async fn counts_since_goals(
+        &self,
+        tenant: Uuid,
+        goals: &[(Uuid, DateTimeWithTimeZone)],
+    ) -> Result<HashMap<Uuid, u64>, DbErr> {
+        use crate::entity::space_task as task;
+        use sea_orm::sea_query::ExprTrait;
+        use sea_orm::{Condition, JoinType, RelationTrait};
+        if goals.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let filter = goals.iter().fold(Condition::any(), |any, (goal, since)| {
+            any.add(
+                task::Column::GoalId
+                    .eq(*goal)
+                    .and(Column::CreatedAt.gt(*since)),
+            )
+        });
+        let rows: Vec<(Uuid, i64)> = Entity::find()
+            .select_only()
+            .column(task::Column::GoalId)
+            .column_as(Expr::col((Entity, Column::Id)).count(), "count")
+            .join(JoinType::InnerJoin, Relation::SpaceTask.def())
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::Version.gte(1))
+            .filter(Column::CheckpointId.is_null())
+            .filter(filter)
+            .group_by(task::Column::GoalId)
+            .into_tuple()
+            .all(self.connection)
+            .await?;
+        Ok(rows
+            .into_iter()
+            .map(|(goal, count)| (goal, u64::try_from(count).unwrap_or(0)))
+            .collect())
+    }
+
     pub async fn by_id(&self, id: Uuid) -> Result<Option<Model>, DbErr> {
         Entity::find_by_id(id).one(self.connection).await
     }

@@ -3,8 +3,9 @@ use std::time::{Duration, UNIX_EPOCH};
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
 use axum::response::Response;
+use chrono::DateTime;
 use lorebay_auth::{AccountInbound, ClaimsConfig, EmailChangeReason, FlowMode};
-use lorebay_http::IdempotencyKey;
+use lorebay_http::{ApiTime, IdempotencyKey};
 use lorebay_types::Secret;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -248,6 +249,37 @@ async fn change_profile_returns_email_unavailable_when_another_account_holds_it(
             get_profile(&driver, bearer.expose()).await?["email_change"],
             Value::Null
         );
+        driver.finish().await
+    })
+    .await
+}
+
+#[tokio::test]
+async fn change_profile_returns_locked_when_the_store_limits_email_changes() -> Result<()> {
+    with_database(async |db| {
+        let driver = hosted_driver(db).await?;
+        let (bearer, _, _) = sign_in_hosted(&driver, "alice").await?;
+        let retry_at = DateTime::from_timestamp(1_800_003_600, 0).context("retry_at")?;
+        driver
+            .recording_store()
+            .limit_email_changes(Duration::from_secs(3600), ApiTime(retry_at));
+        // A claim the first try left would answer the second `idempotency.in_progress`.
+        for _ in 0..2 {
+            let answer = patch_email(
+                &driver,
+                bearer.expose(),
+                json!({"email": "new@example.com"}),
+                new_key(),
+            )
+            .await?;
+            assert_eq!(answer.headers()["retry-after"], "3600");
+            let refused = response_json(answer, StatusCode::TOO_MANY_REQUESTS).await?;
+            assert_eq!(refused["code"], "sign_in.locked");
+            assert_eq!(refused["retry_at"], "2027-01-15T09:00:00.000Z");
+        }
+        let profile = get_profile(&driver, bearer.expose()).await?;
+        assert_eq!(profile["email"], "alice@example.com");
+        assert_eq!(profile["email_change"], Value::Null);
         driver.finish().await
     })
     .await

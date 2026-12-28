@@ -447,9 +447,10 @@ async fn open_outside_requests(
     let joins: BTreeSet<_> = AgentApprovalRepository::builder()
         .connection(transaction)
         .build()
-        .for_requests(&ids)
+        .live_for_requests(&ids)
         .await?
         .into_iter()
+        .filter(|row| row.state == "pending")
         .map(|row| row.request_id)
         .collect();
     rows.retain(|row| !joins.contains(&row.id));
@@ -497,6 +498,11 @@ pub(crate) async fn withdraw_outside_requests(
         .await?;
     take_back_departure_holds(write, &mut rows).await?;
     let ids: Vec<_> = rows.iter().map(|row| row.id).collect();
+    crate::repository::AgentOrgJoinRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .delete_pending(&ids, None)
+        .await?;
     let actor = write
         .caller()
         .and_then(|caller| stored_id(caller.person_id()));
@@ -676,7 +682,16 @@ async fn withdraw_departing_host_joins(
         return Ok(());
     }
     sync_request_attachments(write, &check_requests).await?;
-    close_unblocked_host_requests(write, tenant, check_requests, input, actor).await?;
+    let departing: Vec<_> = rows
+        .members
+        .iter()
+        .filter(|_| disconnects(input))
+        .filter_map(|row| row.agent_id)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    close_unblocked_host_requests(write, tenant, check_requests, (input, &departing), actor)
+        .await?;
     Ok(())
 }
 
@@ -684,7 +699,7 @@ async fn close_unblocked_host_requests(
     write: &mut Write<'_>,
     tenant: &str,
     check_requests: Vec<Uuid>,
-    input: &AgentDepartureInput,
+    (input, departing): (&AgentDepartureInput, &[Uuid]),
     actor: Option<Uuid>,
 ) -> Result<(), AgentMembershipError> {
     let host_requests = PersonRequestRepository::builder()
@@ -692,17 +707,22 @@ async fn close_unblocked_host_requests(
         .build()
         .locked_ids(&check_requests)
         .await?;
+    crate::repository::AgentOrgJoinRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .delete_pending(&check_requests, Some(departing))
+        .await?;
     let now = stored_time(write.now_millis()?)?.with_timezone(&Utc);
+    let pending = super::agent_org_join::host_requests_with_pending_joins(
+        write.transaction(),
+        &check_requests,
+    )
+    .await?;
     for mut host_req in host_requests {
         if host_req.status != "pending" || host_req.space_id.is_some() {
             continue;
         }
-        let remaining = crate::repository::AgentApprovalRepository::builder()
-            .connection(write.transaction())
-            .build()
-            .live_in_request(host_req.id)
-            .await?;
-        if pending_attachment_survives(&remaining, &BTreeSet::new()) {
+        if pending.contains(&host_req.id) {
             continue;
         }
         super::request_decide::settle_or_take_back(
@@ -716,33 +736,44 @@ async fn close_unblocked_host_requests(
         if host_req.status != "pending" {
             continue;
         }
-        PersonRequestRepository::builder()
-            .connection(write.transaction())
-            .build()
-            .withdraw_with_reasons(
-                &BTreeMap::from([(&input.reason, vec![host_req.id])]),
-                actor,
-                input.now,
-                &input.cause,
-            )
-            .await?;
-        host_req.status = "withdrawn".into();
-        host_req.cause = Some(input.cause.clone());
-        (
-            host_req.reason,
-            host_req.reason_code,
-            host_req.reason_values,
-        ) = input.reason.columns();
-        let (refs, mut metadata) = super::request_decide::event_parts(&host_req, "pending");
-        metadata.insert("cause".into(), serde_json::json!(input.cause));
-        metadata.insert("recipients".into(), serde_json::json!([]));
-        write.record_kind_metadata(
-            WriteOperation::WithdrawRequest,
-            crate::REQUEST_WITHDRAWN,
-            tenant,
-            (refs, metadata),
-        );
+        withdraw_unblocked_host_request(write, tenant, host_req, input, actor).await?;
     }
+    Ok(())
+}
+
+async fn withdraw_unblocked_host_request(
+    write: &mut Write<'_>,
+    tenant: &str,
+    mut host_req: space_person_request::Model,
+    input: &AgentDepartureInput,
+    actor: Option<Uuid>,
+) -> Result<(), AgentMembershipError> {
+    PersonRequestRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .withdraw_with_reasons(
+            &BTreeMap::from([(&input.reason, vec![host_req.id])]),
+            actor,
+            input.now,
+            &input.cause,
+        )
+        .await?;
+    host_req.status = "withdrawn".into();
+    host_req.cause = Some(input.cause.clone());
+    (
+        host_req.reason,
+        host_req.reason_code,
+        host_req.reason_values,
+    ) = input.reason.columns();
+    let (refs, mut metadata) = super::request_decide::event_parts(&host_req, "pending");
+    metadata.insert("cause".into(), serde_json::json!(input.cause));
+    metadata.insert("recipients".into(), serde_json::json!([]));
+    write.record_kind_metadata(
+        WriteOperation::WithdrawRequest,
+        crate::REQUEST_WITHDRAWN,
+        tenant,
+        (refs, metadata),
+    );
     Ok(())
 }
 

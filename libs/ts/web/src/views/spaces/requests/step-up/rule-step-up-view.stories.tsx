@@ -101,6 +101,15 @@ export const PasswordStepPhone: Story = {
   args: { cards: passwordCard, phone: true },
 };
 
+export const HandbookChange: Story = {
+  args: { model: sampleRuleStepUp.handbookChange, cards: passwordCard },
+};
+
+export const HandbookChangePhone: Story = {
+  globals: phoneViewport,
+  args: { ...HandbookChange.args, phone: true },
+};
+
 export const WrongPassword: Story = {
   args: { cards: wrongPasswordCard },
 };

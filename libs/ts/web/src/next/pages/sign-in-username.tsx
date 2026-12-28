@@ -3,7 +3,7 @@ import { host } from "@host";
 import { getProfile } from "../../api/accounts";
 import { call, WebApiError } from "../../server/caller";
 import { gate } from "../../server/gate";
-import { endSessionOnRefusal } from "../../server/session";
+import { endSessionOnRefusal, requireViewer } from "../../server/session";
 import { acceptUsernameAction } from "../actions/sign-in-username";
 import { redirectAfterAuth, returnPath } from "../auth/auth-action";
 import {
@@ -35,6 +35,7 @@ const Page = withAuthPageRetry(async function SignInUsernamePage() {
   });
   // An unreadable profile must not stop a sign-in either.
   if (!profile || profile.username_confirmed) redirectAfterAuth(next);
+  const viewer = access.viewer ?? (await requireViewer(path));
   // The server numbers `person` where it could make no username, and the person types one.
   const unnamed =
     /^person(-\d+)?$/u.test(profile.username) &&
@@ -42,11 +43,12 @@ const Page = withAuthPageRetry(async function SignInUsernamePage() {
       !/[a-z0-9]/iu.test(profile.name.normalize("NFKD")));
   return (
     <SignInUsernameClient
+      key={viewer.userId}
       suggestion={unnamed ? "" : profile.username}
       webBase={host.bases.web}
-      reader={access.viewer?.userId}
+      reader={viewer.userId}
       returnPath={path}
-      action={acceptUsernameAction.bind(null, next)}
+      action={acceptUsernameAction.bind(null, next, viewer.userId)}
     />
   );
 });

@@ -44,6 +44,7 @@ const inboxUpdate = update.extend({
   read: z.boolean(),
   record_title: z.string().nullable(),
   task_activity: z.string().optional(),
+  not_me: notMe.optional(),
 });
 export type InboxUpdate = z.output<typeof inboxUpdate>;
 

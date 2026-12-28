@@ -18,7 +18,7 @@ import { RequestChip } from "@lorebay/ui/request-chip";
 import { StateChip } from "@lorebay/ui/state-chip";
 import { isReleased } from "../../../../capabilities";
 import { FrameWebBase } from "../../../../shell/app-frame";
-import { HoldMove } from "../../../../shell/hold-move";
+import { useDraftMoveHold } from "../../../../shell/hold-move";
 import {
   allowedRouteHref,
   followRouteLink,
@@ -35,7 +35,6 @@ import { UnsentWords } from "@lorebay/ui/unsent-words";
 import { WaitingHint } from "@lorebay/ui/waiting-card";
 import {
   useContext,
-  useEffect,
   useRef,
   useState,
   type ReactNode,
@@ -49,7 +48,7 @@ import {
 import { OwnAgentApprovalView } from "../own-agent-approval/own-agent-approval-view";
 import { ChangeActions, KnowledgeReview } from "./knowledge-review";
 import { emptyReason } from "./decision-reason";
-import type { ReasonFieldValue } from "@lorebay/ui/reason-field";
+import { DeclineRemaining } from "./decline-remaining";
 import { markedRevision, textChange } from "./marked-difference";
 import {
   DecisionActions,
@@ -68,15 +67,17 @@ import type {
 } from "../request";
 import {
   SelectedReview,
+  type DeclineReasons,
   type KnowledgeDeclineDrafts,
   type KnowledgeReviewActions,
 } from "./review-evidence";
 import { knowledgeChangeReadKey, requestReadKey } from "../read-first-keys";
+import { useHeldRequest } from "../use-held";
 import { usePressHold } from "../use-press-hold";
 import css from "./request-detail.module.css";
 
 export function RequestDetail({
-  request,
+  request: latestRequest,
   shortcuts,
   answerScope,
   actor,
@@ -107,6 +108,7 @@ export function RequestDetail({
   initialWriteAnswer,
   written,
   onWrite,
+  declineReasons,
   answerSent,
   answerMayHaveArrived,
   sending,
@@ -154,6 +156,8 @@ export function RequestDetail({
   /** A half-written answer to start the box with. */
   written?: string;
   onWrite?: (text: string) => void;
+  /** A host that keeps decline reasons; without one the detail keeps them while it stays. */
+  declineReasons?: DeclineReasons;
   /** Whether a send from this component was accepted. */
   answerSent?: boolean;
   /** Its reply was lost, so the written words can't be called unsent. */
@@ -172,6 +176,7 @@ export function RequestDetail({
   readOnlyHint?: string;
 }) {
   const t = useTranslations();
+  const { request, revised } = useHeldRequest(latestRequest);
   const ownAnswer = {
     id: "own",
     label: t("web.requests.inlineDecision.writeOwnAnswer"),
@@ -200,47 +205,67 @@ export function RequestDetail({
   // Held here because the box leaves the page while the answer is being sent.
   const [draft, setDraft] = useState(written ?? "");
   const [declineDraft, setDeclineDraft] = useState(emptyReason);
-  const [knowledgeDrafts, setKnowledgeDrafts] = useState<
+  const [ownReasons, setOwnReasons] = useState<
     Readonly<
-      Record<
-        string,
-        { requestId: string; title: string; value: ReasonFieldValue }
-      >
+      Record<string, DeclineReasons["entries"][number] & { requestId: string }>
     >
   >({});
-  const knowledgeKey = (id: string, hash: string) =>
-    viewStateKey(request.id, id, hash);
-  const drop = (key: string) => (c: typeof knowledgeDrafts) =>
+  const drop = (key: string) => (c: typeof ownReasons) =>
     Object.fromEntries(Object.entries(c).filter(([k]) => k !== key));
-  const declineDrafts: KnowledgeDeclineDrafts = {
-    get: (id, hash) =>
-      knowledgeDrafts[knowledgeKey(id, hash)]?.value ?? emptyReason,
-    set: (id, hash, value, title) => {
-      const key = knowledgeKey(id, hash);
-      setKnowledgeDrafts(
+  const reasons: DeclineReasons = declineReasons ?? {
+    entries: Object.values(ownReasons).filter(
+      (entry) => entry.requestId === request.id,
+    ),
+    set: (proposalId, value, title) => {
+      setOwnReasons(
         value.text || value.selectedId
-          ? (c) => ({ ...c, [key]: { requestId: request.id, title, value } })
-          : drop(key),
+          ? (c) => ({
+              ...c,
+              [proposalId]: {
+                requestId: request.id,
+                proposalId,
+                title,
+                value,
+              },
+            })
+          : drop(proposalId),
       );
     },
-    clear: (id, hash) => {
-      setKnowledgeDrafts(drop(knowledgeKey(id, hash)));
+    clear: (proposalId) => {
+      setOwnReasons(drop(proposalId));
     },
   };
-  const shownProposals = new Set(
-    request.review?.kind === "knowledge" && !request.reviewError
+  // A host's reason follows a revised proposal; the detail's own stays with the one it was typed on.
+  const reasonId = (id: string, hash: string) =>
+    declineReasons ? id : viewStateKey(request.id, id, hash);
+  const declineDrafts: KnowledgeDeclineDrafts = {
+    get: (id, hash) =>
+      reasons.entries.find((entry) => entry.proposalId === reasonId(id, hash))
+        ?.value ?? emptyReason,
+    set: (id, hash, value, title) => {
+      reasons.set(reasonId(id, hash), value, title);
+    },
+    clear: (id, hash) => {
+      reasons.clear(reasonId(id, hash));
+    },
+    keeps: Boolean(declineReasons),
+    pending: (id) =>
+      reasons.entries.some((entry) => entry.proposalId === id && entry.pending),
+  };
+  const listedReasons = new Set(
+    request.review?.kind === "knowledge" &&
+      !request.reviewError &&
+      !outcome?.knowledgeDecisions
       ? request.review.proposals.map((item) =>
-          knowledgeKey(item.id, item.change.hash),
+          reasonId(item.id, item.change.hash),
         )
       : [],
   );
-  const goneKnowledgeDrafts = Object.entries(knowledgeDrafts).flatMap(
-    ([key, entry]) =>
-      entry.requestId === request.id &&
+  const goneReasons = reasons.entries.filter(
+    (entry) =>
+      !entry.pending &&
       entry.value.text.trim() &&
-      !shownProposals.has(key)
-        ? [{ key, ...entry }]
-        : [],
+      !listedReasons.has(entry.proposalId),
   );
   // Clear only once a send from this component was accepted.
   if (draft && answerSent) setDraft("");
@@ -262,7 +287,6 @@ export function RequestDetail({
   const keptDecline = Boolean(
     writesClosed && approval && declineDraft.text && !recovery,
   );
-  const holdMove = useContext(HoldMove);
   const hasDraft =
     draft !== "" &&
     !stepUp &&
@@ -272,15 +296,9 @@ export function RequestDetail({
   const keepingDraft =
     hasDraft ||
     keptAnswer ||
-    goneKnowledgeDrafts.length > 0 ||
-    Object.values(knowledgeDrafts).some(
-      (entry) => entry.requestId === request.id && entry.value.text.trim(),
-    ) ||
+    reasons.entries.some((entry) => entry.value.text.trim()) ||
     (approval && Boolean(declineDraft.text));
-  useEffect(
-    () => (keepingDraft ? holdMove() : undefined),
-    [keepingDraft, holdMove],
-  );
+  useDraftMoveHold(keepingDraft);
   const blocked =
     waiting && !actionOverride && confirmBlocked(request, navigation, base);
   const changes = request.changes;
@@ -479,7 +497,9 @@ export function RequestDetail({
           )}
         </div>
       )
-    ) : !stepUp && declining ? null : !stepUp && changes ? (
+    ) : !stepUp &&
+      (declining || request.review?.kind === "knowledge") ? null : !stepUp &&
+      changes ? (
       <ChangeActions
         changes={changes}
         viewed={viewed}
@@ -493,6 +513,7 @@ export function RequestDetail({
         }
       />
     ) : (
+      !request.reviewError &&
       (keptDecline ||
         hasDecisionActions({
           t,
@@ -528,6 +549,18 @@ export function RequestDetail({
         </div>
       )
     ));
+  const declineRemaining = !actionOverride &&
+    request.review?.kind === "knowledge" && (
+      <DeclineRemaining
+        key={request.id}
+        proposals={request.review.proposals}
+        knowledge={canAct ? knowledgeReview : undefined}
+        settled={settled}
+        phone={phone}
+      />
+    );
+  // An Approval's action is approved as written, so a long value in it wraps.
+  const wrapValues = Boolean(request.approval);
   const why = request.why && (
     <p className={css.subdued} dir="auto">
       {isolateValues(request.why)}
@@ -549,7 +582,7 @@ export function RequestDetail({
     );
   const footer =
     (!declining || actionOverride || currentReceipt || outcome) &&
-    (error || blocked || shownActions || afterActions) ? (
+    (error || blocked || shownActions || declineRemaining || afterActions) ? (
       <>
         {error && (
           <Notice tone="danger" role="alert">
@@ -568,6 +601,7 @@ export function RequestDetail({
         )}
         {keptDecline && resolved}
         {shownActions}
+        {declineRemaining}
         {afterActions}
         {chat}
       </>
@@ -622,10 +656,10 @@ export function RequestDetail({
         dir="auto"
       >
         {request.person ? (
-          isolateValues(request.question)
+          isolateValues(request.question, "", wrapValues)
         ) : (
           <>
-            “<bdi>{isolateValues(request.question)}</bdi>”
+            “<bdi>{isolateValues(request.question, "", wrapValues)}</bdi>”
           </>
         )}
       </h2>
@@ -701,6 +735,7 @@ export function RequestDetail({
           phone={phone}
           knowledge={waiting && !actionOverride ? knowledgeReview : undefined}
           knowledgeSuspended={actionsSuspended}
+          revised={revised}
           declineDrafts={declineDrafts}
           headShown
           sheet={{ why }}
@@ -746,14 +781,14 @@ export function RequestDetail({
           sheet={{ why }}
         />
       )}
-      {goneKnowledgeDrafts.map(({ key, title, value }) => (
+      {goneReasons.map(({ proposalId, title, value }) => (
         <UnsentWords
-          key={key}
+          key={proposalId}
           title={title}
           words={value.text}
           phone={phone}
           onDismiss={() => {
-            setKnowledgeDrafts(drop(key));
+            reasons.clear(proposalId);
           }}
         />
       ))}
@@ -765,20 +800,20 @@ export function RequestDetail({
               facts={request.approval.values.map(({ name, value }, index) => ({
                 id: String(index),
                 label: name,
-                value: <span dir="auto">{isolateValues(value)}</span>,
+                value: <span dir="auto">{isolateValues(value, "", true)}</span>,
               }))}
             />
           )}
           {request.approval.gate && (
             <p className={css.subdued} dir="auto">
-              {isolateValues(request.approval.gate)}
+              {isolateValues(request.approval.gate, "", true)}
             </p>
           )}
           {!!request.approval.preview?.length && (
             <ul>
               {request.approval.preview.map((line, index) => (
                 <li key={index}>
-                  <bdi>{isolateValues(line)}</bdi>
+                  <bdi>{isolateValues(line, "", true)}</bdi>
                 </li>
               ))}
             </ul>

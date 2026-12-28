@@ -24,6 +24,7 @@ import {
 } from "../../views/spaces/requests/take-back-dialog";
 import { refreshErrorCodes } from "./request-decision";
 import { standingVerdict } from "./task-review";
+import { useTaskSponsorQuestion } from "./task-sponsor-question";
 import { OpenedSignal, Opening } from "../../shell/opening";
 import {
   allowedRouteHref,
@@ -237,12 +238,12 @@ export function TaskClient({
       document.removeEventListener("visibilitychange", mark);
     };
   }, [finished, first, namespaceId, onScreen, refresh, task.task_id]);
-  const source = {
-    webBase,
+  const target = {
     namespace: namespaceId,
     space: scene.spaceId,
     task: task.task_id,
   };
+  const source = { ...target, webBase };
   const { checkpoints, historyPage } = useTaskOutline(source, task, setChapter);
   const {
     version,
@@ -588,10 +589,21 @@ export function TaskClient({
     reader !== undefined && resultReview?.waits_on?.id === reader
       ? resultReview.id
       : undefined;
+  const ready = fileData !== undefined;
+  const displayedRequest =
+    ready && !focusedRequest && chapter === undefined
+      ? projected.scene.ask?.id
+      : undefined;
   const inlineRequest =
-    !focusedRequest && chapter === undefined
+    displayedRequest === (heldRequest ?? reviewRequest)
       ? (heldRequest ?? reviewRequest)
       : undefined;
+  const sponsorQuestion = useTaskSponsorQuestion(
+    phone,
+    target,
+    canAct ? reader : undefined,
+    (id) => (id === task.task_id ? task : undefined),
+  );
   const sponsorsFailure =
     task.state === "failed" &&
     task.agent_id !== null &&
@@ -774,8 +786,8 @@ export function TaskClient({
             object={{ kind: "task", id: task.task_id }}
             request={
               focusedRequest?.id ??
-              (!completed && chapter === undefined
-                ? activeWaitingRequest?.id
+              (!completed && displayedRequest === activeWaitingRequest?.id
+                ? displayedRequest
                 : undefined)
             }
           />
@@ -802,7 +814,9 @@ export function TaskClient({
           }}
         />
       )}
+      {onScreen && sponsorQuestion.dialog}
       <TaskPageView
+        resultParts={shownResult ?? undefined}
         {...scene}
         {...projected}
         adding={adding}
@@ -813,7 +827,15 @@ export function TaskClient({
         taskHref={taskHref}
         layout={layout}
         device={phone ? "phone" : "desktop"}
-        availability={fileData === undefined ? "loading" : "ready"}
+        availability={ready ? "ready" : "loading"}
+        spaceBanner={
+          onScreen &&
+          sponsorQuestion.receipt && (
+            <Notice tone="success" role="status">
+              {sponsorQuestion.receipt}
+            </Notice>
+          )
+        }
         version={version}
         latestVersion={latestVersion}
         resultVersions={
@@ -847,6 +869,8 @@ export function TaskClient({
         onChapterChange={setChapter}
         historyPage={historyPage}
         canAct={canAct}
+        quietPrompt={sponsorQuestion.prompt(task, shortLink)}
+        quietSponsor={sponsorQuestion.action(task)}
         readOnly={Boolean(space.closed)}
         canCancelTask={canCancel}
         offer={{
