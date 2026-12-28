@@ -7,13 +7,14 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::key::{KeyKind, format_key};
+use super::knowledge::{check_version, readable_entries};
 use super::knowledge_input::KNOWLEDGE_CONTENT_MAX_CHARACTERS;
 use super::person_request_apply::{keep_channel, told};
 use super::person_request_events::request_event_metadata;
 use super::request_decide::{HoldAction, settle_held_voids};
 use super::stored::stored_time;
 use super::time::now_millis;
-use super::{KnowledgeError, PersonRequestError};
+use super::{DisplayNameChange, KnowledgeChanges, KnowledgeError, PersonRequestError};
 use crate::entity::{
     space_knowledge as entry, space_knowledge_proposal as proposal, space_person_request as request,
 };
@@ -25,7 +26,7 @@ use crate::repository::{
     KnowledgeProposalRepository, KnowledgeVersionRepository, PersonRequestRepository,
     RequestHoldRepository,
 };
-use crate::{Caller, RecordRef, Refs, Write, WriteOperation};
+use crate::{Caller, RecordRef, Refs, TextSanitizer, Write, WriteOperation};
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -365,6 +366,65 @@ async fn settle_stale_parent(
         .await?;
     write.record_kind_metadata(operation, kind, &caller.tenant_id, (refs, metadata));
     Ok(())
+}
+
+pub(super) async fn check_edit_version(
+    write: &Write<'_>,
+    entry: &entry::Model,
+    version: i64,
+    changes: &KnowledgeChanges,
+) -> Result<(), KnowledgeError> {
+    let (error, current_version) = match check_version(entry, version) {
+        Err(error @ KnowledgeError::VersionChanged { current_version }) => (error, current_version),
+        result => return result,
+    };
+    let Some(caller) = write.caller() else {
+        return Err(error);
+    };
+    let tx = write.transaction();
+    if entry.deleted_at.is_some()
+        || readable_entries(write.state(), tx, Some(caller), vec![entry.clone()])
+            .await?
+            .is_empty()
+    {
+        return Err(error);
+    }
+    let repo = KnowledgeVersionRepository::builder().connection(tx).build();
+    let id = entry.id.to_string();
+    let Some(base) = repo.find_by_number(&id, version).await? else {
+        return Err(error);
+    };
+    let current = repo.by_number(&id, current_version).await?;
+    if (changes.path.is_some() && base.path != current.path)
+        || (changes.display_name != DisplayNameChange::Keep
+            && base.display_name != current.display_name)
+        || (changes.summary.is_some() && base.summary != current.summary)
+        || (changes.rule.is_some() && base.rule != current.rule)
+    {
+        return Err(error);
+    }
+    let (Some(base), Some(current)) = (base.content, current.content) else {
+        return Err(error);
+    };
+    let merge_words = write.state().settings().core.spaces.merge_words;
+    let merged = match changes.content {
+        Some(ref draft) if base != current => {
+            merge_body_passages(&base, &current, draft, merge_words)
+        }
+        Some(ref draft) => Some(draft.clone()),
+        None => Some(current),
+    };
+    let Some(merged) =
+        merged.filter(|text| text.chars().count() <= KNOWLEDGE_CONTENT_MAX_CHARACTERS)
+    else {
+        return Err(error);
+    };
+    let mut cleaned = merged.clone();
+    TextSanitizer::new().clean(&mut cleaned, &entry.path);
+    if cleaned != merged {
+        return Err(error);
+    }
+    Err(KnowledgeError::MergeAvailable(current_version, merged))
 }
 
 fn merge_body_passages(

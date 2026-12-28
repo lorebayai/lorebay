@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::TwoTenants;
-use crate::{AuthKind, PersonHandle, RunningServer, TokenHandle};
+use crate::{AuthKind, OrgHandle, PersonHandle, RunningServer, TokenHandle};
 
 use super::routes::{Target, discovery, problem, read};
 use super::{Ledger, record, text};
@@ -14,11 +14,12 @@ use super::{Ledger, record, text};
 pub async fn accounts(
     server: &RunningServer,
     fixture: &TwoTenants,
+    carol_org: Option<&OrgHandle>,
     ledger: &mut Ledger,
 ) -> Result<()> {
     let alice_before = read(server, "/v1/me/profile", &fixture.alice.browser).await?;
     profile_sessions(server, fixture, ledger).await?;
-    let (alice_cli, bob_cli, carol_cli) = profiles(server, fixture).await?;
+    let (alice_cli, bob_cli, carol_cli) = profiles(server, fixture, carol_org).await?;
     record(ledger, "GET", "/v1/me/profile");
     record(ledger, "GET", "/v1/namespaces");
     let response = server
@@ -389,17 +390,19 @@ async fn settings_with_email(
 async fn profiles(
     server: &RunningServer,
     fixture: &TwoTenants,
+    carol_org: Option<&OrgHandle>,
 ) -> Result<(TokenHandle, TokenHandle, TokenHandle)> {
-    let alice = profile_for(server, fixture, &fixture.alice).await?;
-    let bob = profile_for(server, fixture, &fixture.bob).await?;
-    let carol = profile_for(server, fixture, &fixture.carol).await?;
+    let alice = profile_for(server, fixture, &fixture.alice, fixture.org_a.as_ref()).await?;
+    let bob = profile_for(server, fixture, &fixture.bob, fixture.org_a.as_ref()).await?;
+    let carol = profile_for(server, fixture, &fixture.carol, carol_org).await?;
     Ok((alice, bob, carol))
 }
 
 async fn profile_for(
     server: &RunningServer,
-    fixture: &TwoTenants,
+    _fixture: &TwoTenants,
     person: &PersonHandle,
+    expected: Option<&OrgHandle>,
 ) -> Result<TokenHandle> {
     let cli = server
         .host
@@ -412,11 +415,6 @@ async fn profile_for(
             "foreign profile returned"
         );
         let page = read(server, "/v1/namespaces", token).await?;
-        let expected = if person.account_id != fixture.carol.account_id {
-            fixture.org_a.as_ref()
-        } else {
-            None
-        };
         let mut ids: Vec<_> = page["items"]
             .as_array()
             .ok_or_else(|| anyhow::anyhow!("namespace items"))?
