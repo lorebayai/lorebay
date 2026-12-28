@@ -6719,16 +6719,17 @@ async fn assert_cli_expiry_and_idle(
     let cli_exp_lookup = person_lookup(org, bob, cli_exp_id, Some(ActorChannel::Cli));
     // Seed an expired CLI sign-in whose `last_used_at` stays inside `cli_idle` when checked at t0 + 6m.
     let exp_at = DateTime::<chrono::Utc>::from(t0 + Duration::from_secs(5 * 60));
-    auth.database
-        .connection()
+    let tx = auth.database.begin_write().await?;
+    let res = tx
         .execute(
-            &Query::update()
+            Query::update()
                 .table(Alias::new("person_sign_in"))
                 .value(Alias::new("expires_at"), exp_at)
-                .and_where(Expr::col(Alias::new("id")).eq(cli_exp_id))
-                .to_owned(),
+                .and_where(Expr::col(Alias::new("id")).eq(cli_exp_id)),
         )
         .await?;
+    auth.database.commit_write(tx).await?;
+    assert_eq!(res.rows_affected(), 1);
     harness.clock.set(t0 + Duration::from_secs(6 * 60));
     let (exp_u, _, exp_l) = probe_lookup(auth, resolver, cli_exp_lookup).await?;
     assert!(exp_u.is_none() && exp_l.is_none());
