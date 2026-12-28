@@ -14,6 +14,7 @@ import { firstRetryMs, nextRetryMs } from "../live/page-reads";
 import { routePath } from "../routes";
 import { navigationTarget } from "../routes/web-address";
 import { isUnansweredStatus } from "./action-result";
+import { useWebSettings } from "./web-settings";
 
 let senderId: string | undefined;
 
@@ -98,6 +99,7 @@ export function useSessionWatch({
   const lookEvent = useEffectEvent(onLook);
   const hideEvent = useEffectEvent(onHide);
   const stoppedEvent = useEffectEvent(stopped);
+  const sessionCheckMs = useWebSettings().live.sessionCheckMs;
   const retryRef = useRef<() => void>(() => {});
   const retry = useCallback(() => {
     retryRef.current();
@@ -119,28 +121,16 @@ export function useSessionWatch({
       active = undefined;
     }
 
-    function schedule() {
-      if (
-        isStopped() ||
-        !shouldRetry ||
-        document.visibilityState === "hidden" ||
-        timer !== undefined ||
-        active !== undefined
-      )
-        return;
+    function schedule(wait: number) {
+      if (isStopped() || timer !== undefined || active !== undefined) return;
       timer = setTimeout(() => {
         timer = undefined;
-        void probe(true);
-      }, delay);
+        void probe(shouldRetry);
+      }, wait);
     }
 
     async function probe(fromRetry: boolean) {
-      if (
-        isStopped() ||
-        document.visibilityState === "hidden" ||
-        active !== undefined
-      )
-        return;
+      if (isStopped() || active !== undefined) return;
       clearTimeout(timer);
       timer = undefined;
       const controller = new AbortController();
@@ -148,9 +138,12 @@ export function useSessionWatch({
       const answered = await lookEvent(controller.signal, fromRetry);
       if (active === controller) active = undefined;
       if (controller.signal.aborted || isStopped()) return;
-      if (!answered) {
+      if (answered) {
+        delay = firstRetryMs();
+        schedule(sessionCheckMs);
+      } else {
         delay = nextRetryMs(delay);
-        schedule();
+        schedule(shouldRetry ? delay : sessionCheckMs);
       }
     }
 
@@ -161,7 +154,6 @@ export function useSessionWatch({
     retryRef.current = handleLook;
     const handleVisibility = () => {
       if (document.visibilityState === "visible") handleLook();
-      else cancel();
     };
     const handlePageHide = (event: PageTransitionEvent) => {
       cancel();
@@ -174,7 +166,7 @@ export function useSessionWatch({
     };
 
     if (checkOnMount && !shouldRetry) void probe(false);
-    else schedule();
+    else schedule(shouldRetry ? delay : sessionCheckMs);
     window.addEventListener("focus", handleLook);
     if (watchPopstate) window.addEventListener("popstate", handleLook);
     window.addEventListener("pagehide", handlePageHide);
@@ -190,7 +182,7 @@ export function useSessionWatch({
       window.removeEventListener("pageshow", handlePageShow);
       document.removeEventListener("visibilitychange", handleVisibility);
     };
-  }, [checkOnMount, enabled, shouldRetry, watchPopstate]);
+  }, [checkOnMount, enabled, sessionCheckMs, shouldRetry, watchPopstate]);
 
   return retry;
 }
