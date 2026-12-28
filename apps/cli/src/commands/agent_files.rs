@@ -36,11 +36,10 @@ pub(super) async fn run(
             from,
             to,
         } => {
-            let (space, file, link_version) = locate(store, space.as_deref(), &file).await?;
+            let (space, file, _) = locate(store, space.as_deref(), &file).await?;
             if let Credential::Agent(agent) = &space.session.sign_in.credential {
                 return agent_shell::refuse_person_only(store, agent, "file compare", None).await;
             }
-            records::merge_version(link_version, Some(from))?;
             compare(&space, &file, from, to).await
         }
         AgentFileCommand::Download {
@@ -138,12 +137,18 @@ async fn restore(space: &Space, store: &Store, file: &str, version: i64) -> Resu
     let http = Http::new()?;
     let write = WriteKey::begin_with_target(store, &space.session.sign_in).await?;
     let result = async {
-        let target = restore_target(&http, space, store, &write, (file, version)).await?;
-        let path = target.path.as_deref().ok_or_else(invalid_response)?;
+        let path = if matches!(&space.session.sign_in.credential, Credential::Agent(_)) {
+            space.path(&[FILES, file, "restore"])?
+        } else {
+            restore_target(&http, space, store, &write, (file, version))
+                .await?
+                .path
+                .ok_or_else(invalid_response)?
+        };
         let body = http
             .authorized_write(
                 &space.session,
-                (Method::POST, path),
+                (Method::POST, &path),
                 &json!({"version": version}),
                 &write,
             )
@@ -177,14 +182,20 @@ async fn restore_target(
         .namespace_id()
         .ok_or_else(invalid_response)?;
     let lookup = space.path(&[FILES, file])?;
-    let current = http
-        .authorized(
+    let latest = http
+        .authorized(&space.session, Method::GET, &lookup, None)
+        .await?;
+    let current = if latest["tombstone"].is_string() {
+        http.authorized(
             &space.session,
             Method::GET,
             &format!("{lookup}?v={version}"),
             None,
         )
-        .await?;
+        .await?
+    } else {
+        latest
+    };
     if let Some(tombstone) = current["tombstone"].as_str() {
         return Err(Failure::server(json!({
             "code": "file.version_deleted", "status": 409, "exit_code": 1, "detail": tombstone,

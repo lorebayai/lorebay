@@ -187,7 +187,7 @@ async fn restore_names_leads_when_agent_asks() {
             .await
             .unwrap_err();
         assert_eq!(error.code(), "caller.person_only");
-        assert!(error.to_string().contains("Who can"));
+        assert!(error.to_string().contains("alice"));
     })
     .await;
 }

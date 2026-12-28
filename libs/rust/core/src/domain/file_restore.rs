@@ -33,7 +33,8 @@ use crate::entity::{
 };
 use crate::operation::OperationAccess;
 use crate::repository::{
-    AgentFileRepository, AgentFileVersionRepository, MemberRepository, TaskRepository,
+    AgentFileRepository, AgentFileVersionRepository, MemberRepository, SpaceRepository,
+    TaskRepository,
 };
 use crate::{
     AgentFileCompleted, AgentFileError, CallContext, CallTarget, Caller, CallerError, FileStreams,
@@ -419,7 +420,13 @@ async fn lock_restore_target(
         .ok_or(AgentFileError::NotFound)?;
     let role = SpaceRole::try_from(member.role.as_str()).map_err(anyhow::Error::from)?;
     if !CHANGE_ROLES.contains(&role) {
-        return Err(TaskAccessError::PermissionRequired.into());
+        let space = SpaceRepository::builder()
+            .connection(tx)
+            .build()
+            .live_by_id(&source.space_id.to_string())
+            .await?
+            .ok_or(AgentFileError::NotFound)?;
+        return Err(restore_role_refusal(tx, caller, &space).await?);
     }
     let task = source.task_id.ok_or(AgentFileError::NotTaskFile)?;
     let task = TaskRepository::builder()

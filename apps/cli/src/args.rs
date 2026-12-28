@@ -107,9 +107,9 @@ pub(crate) enum AgentFileCommand {
         space: Option<String>,
         #[arg(help = "File key, ID, text reference, address or short link")]
         file: String,
-        #[arg(value_parser = parse_positive_version, help = "First version")]
+        #[arg(value_parser = parse_file_version_selector, help = "First version")]
         from: i64,
-        #[arg(value_parser = parse_positive_version, help = "Second version")]
+        #[arg(value_parser = parse_file_version_selector, help = "Second version")]
         to: i64,
     },
     /// Download a file into a directory.
@@ -154,7 +154,7 @@ pub(crate) enum AgentFileCommand {
         space: Option<String>,
         #[arg(help = "File key, ID, text reference, address or short link")]
         file: String,
-        #[arg(long, value_name = "N", value_parser = parse_positive_version)]
+        #[arg(long, value_name = "N", value_parser = parse_file_version_selector)]
         version: i64,
     },
     /// Show a file's record and versions.
@@ -1726,6 +1726,10 @@ pub(crate) enum PinKind {
 fn parse_positive_version(text: &str) -> Result<i64, String> {
     parse_file_version(text)
         .ok_or_else(|| "Choose a positive file version up to 9223372036854775807.".to_owned())
+}
+
+fn parse_file_version_selector(text: &str) -> Result<i64, String> {
+    parse_positive_version(text.strip_prefix('v').unwrap_or(text))
 }
 
 #[derive(Clone, Debug, Subcommand)]
