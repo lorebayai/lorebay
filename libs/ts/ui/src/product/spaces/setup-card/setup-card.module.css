@@ -200,18 +200,15 @@
   overflow-wrap: anywhere;
 }
 
-.quiet:not([data-open]) {
+.contents:not([data-size="S"]) .quiet:not([data-open]) {
   flex-wrap: wrap;
-}
-
-.contents[data-size="S"] .quiet {
-  flex-wrap: nowrap;
+  column-gap: var(--space-xs);
 }
 
 .quietEnd {
   display: inline-flex;
   align-items: center;
-  gap: inherit;
+  gap: var(--space-2xs);
   min-inline-size: 0;
 }
 
