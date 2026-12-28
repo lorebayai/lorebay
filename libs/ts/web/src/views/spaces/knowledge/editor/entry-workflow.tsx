@@ -11,6 +11,7 @@ import {
 import { AddressStateView } from "../../../../shell/not-found/address-state-view";
 import {
   allowedRouteHref,
+  isPlainLinkClick,
   sceneScopeKey,
   viewStateKey,
   type SceneNavigation,
@@ -802,6 +803,10 @@ export function EntryEditorActions({
 export type EntryConfirmationProps = SceneNavigation & {
   presence?: ConfirmationPresence;
   dialog: EntryDialog;
+  publish?: {
+    outcome: GoalDecisionResult;
+    submit: (run: () => Promise<GoalDecisionResult>) => void;
+  };
   waitingChanges?: number;
   spaceName: string;
   creating?: boolean;
@@ -840,6 +845,7 @@ export type EntryConfirmationProps = SceneNavigation & {
 export function EntryConfirmation({
   presence,
   dialog,
+  publish,
   waitingChanges = 0,
   spaceName,
   creating = false,
@@ -879,19 +885,28 @@ export function EntryConfirmation({
   const collisionId = useId();
   const [renaming, setPath] = useState<{ key: string; path: string }>();
   const path = renaming?.key === key ? renaming.path : "";
+  const publishing = dialog === "publish";
+  const publishesDirectly = publishing && (!contributor || Boolean(publish));
+  const currentSubmission = publishesDirectly && publish ? publish : submission;
+  const { outcome, submit } = currentSubmission;
+  const sendingPublish = publishesDirectly && outcome?.kind === "pending";
   const erasing =
     dialog === "erase" ||
     dialog === "erase-version" ||
     dialog === "erase-proposal";
   const versionAction = dialog === "erase-version" || dialog === "restore";
   const allowed =
-    (dialog === "discard" ||
+    (sendingPublish ||
+      dialog === "discard" ||
       navigation.permissions?.has("write_content") === true) &&
     (!erasing || canErase === true) &&
     (!versionAction || version?.kind !== "erased") &&
     (dialog !== "erase-version" || !!version);
   const cannotSubmit =
-    !allowed || disabled || submission.pending || presence?.open === false;
+    !allowed ||
+    disabled ||
+    (outcome !== undefined && outcome.kind !== "refused") ||
+    presence?.open === false;
   if (!allowed || !recordId || !knowledgeAddress({ ...scope, webBase }))
     return null;
   function confirm(nextPath?: string) {
@@ -908,7 +923,7 @@ export function EntryConfirmation({
       });
       return;
     }
-    submission.submit(async () => {
+    submit(async () => {
       try {
         return (
           (await onConfirm(nextPath, {
@@ -934,7 +949,6 @@ export function EntryConfirmation({
       }
     });
   }
-  const outcome = submission.outcome;
   const close = (open: boolean) => {
     if (!open) onClose();
   };
@@ -1064,7 +1078,6 @@ export function EntryConfirmation({
     );
   }
 
-  const publishing = dialog === "publish";
   const restoring = dialog === "restore";
   const target = restoring ? (version?.draft ?? draft) : draft;
   const impact = ruleImpact(
@@ -1115,7 +1128,12 @@ export function EntryConfirmation({
 
   const size = phone ? "touch" : "lg";
   const cancel = (
-    <Button variant="ghost" size={size} onClick={onClose}>
+    <Button
+      variant="ghost"
+      size={size}
+      disabled={sendingPublish}
+      onClick={onClose}
+    >
       {t("web.library.confirm.cancel")}
     </Button>
   );
@@ -1124,6 +1142,10 @@ export function EntryConfirmation({
       variant="primary"
       data-decision=""
       size={size}
+      loading={sendingPublish}
+      loadingLabel={
+        publishesDirectly ? t("web.library.confirm.publishing") : undefined
+      }
       disabled={
         cannotSubmit ||
         Boolean(impact.restriction) ||
@@ -1150,6 +1172,15 @@ export function EntryConfirmation({
     <form
       id={formId}
       className={css.confirmationForm}
+      onClick={(event) => {
+        if (
+          sendingPublish &&
+          isPlainLinkClick(event) &&
+          event.target instanceof Element &&
+          event.target.closest("a[href]:not([target]):not([download])")
+        )
+          event.preventDefault();
+      }}
       onSubmit={(event) => {
         event.preventDefault();
         if (impact.restriction || (pathTaken && (!normalizedPath || collision)))
@@ -1237,7 +1268,7 @@ export function EntryConfirmation({
       title={title}
       description={description}
       action={action}
-      onClose={onClose}
+      onClose={sendingPublish ? undefined : onClose}
     >
       {details}
     </Modal>
@@ -1246,7 +1277,7 @@ export function EntryConfirmation({
       title={title}
       description={description}
       action={action}
-      onClose={onClose}
+      onClose={sendingPublish ? undefined : onClose}
     >
       {details}
     </InlineConfirmation>
@@ -1263,7 +1294,7 @@ function InlineConfirmation({
   title: string;
   description: ReactNode;
   action: ReactNode;
-  onClose: () => void;
+  onClose?: () => void;
   children: ReactNode;
 }) {
   const t = useTranslations();
@@ -1279,7 +1310,7 @@ function InlineConfirmation({
       onKeyDown={(event) => {
         if (event.key === "Escape" && !event.defaultPrevented) {
           event.stopPropagation();
-          onClose();
+          onClose?.();
         }
       }}
     >
@@ -1290,6 +1321,7 @@ function InlineConfirmation({
         <IconButton
           label={t("web.library.confirm.close")}
           icon={X}
+          disabled={!onClose}
           onClick={onClose}
         />
       </div>

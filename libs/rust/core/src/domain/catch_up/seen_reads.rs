@@ -20,7 +20,7 @@ use super::feed::{
     CHANGE_KINDS, FeedError, FeedFilters, FeedKey, FeedPageRequest, FeedPosition, wire_time,
 };
 use super::feed_query::{
-    BATCH, ChangeAccess, FeedAccess, FeedSpace, ObjectIds, RecordRead, allow_targets,
+    ChangeAccess, FeedAccess, FeedSpace, ObjectIds, QUERY_PART, RecordRead, allow_targets,
     allowed_records, col, feed_access, first_permitted_change, goal_key, has_peer_change,
     live_cards, readable_changes, requested_cards, resolved_card, task_key, unseen,
 };
@@ -320,7 +320,7 @@ async fn resolve_spaces(
     }
     let mut ids = HashSet::new();
     let spaces = SpaceRepository::builder().connection(access.tx).build();
-    for chunk in id_tokens.chunks(BATCH as usize) {
+    for chunk in id_tokens.chunks(QUERY_PART as usize) {
         let rows = spaces.live_by_ids(chunk.to_vec()).await?;
         if rows.len() != chunk.len() || rows.iter().any(|row| row.tenant_id != access.tenant) {
             return Err(FeedError::NotFound);
@@ -328,7 +328,7 @@ async fn resolve_spaces(
         ids.extend(rows.into_iter().map(|row| row.id));
     }
     let repo = SpaceSlugRepository::builder().connection(access.tx).build();
-    for chunk in slug_tokens.chunks(BATCH as usize) {
+    for chunk in slug_tokens.chunks(QUERY_PART as usize) {
         let rows = repo.by_slugs(&access.caller.tenant_id, chunk).await?;
         if rows.len() != chunk.len() {
             return Err(FeedError::NotFound);
@@ -473,7 +473,11 @@ impl Reader<'_> {
         let Some(query) = self.change_query(space, cards, extra, mode) else {
             return Ok(());
         };
-        let mut size = if probe { 1 } else { BATCH };
+        let mut size = if probe {
+            1
+        } else {
+            self.access.state.settings().core.feed_batch
+        };
         let mut after = None;
         loop {
             let (rows, next) = self.page(query.clone(), after, size, false).await?;
@@ -486,7 +490,7 @@ impl Reader<'_> {
                 return Ok(());
             }
             after = next;
-            size = BATCH;
+            size = self.access.state.settings().core.feed_batch;
         }
     }
 

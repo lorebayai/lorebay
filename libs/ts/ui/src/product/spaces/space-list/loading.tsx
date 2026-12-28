@@ -37,8 +37,8 @@ function RowSkeletons({
           <div className={css.lines}>
             <Skeleton className={css.rowTitle} />
             <Skeleton className={css.byline} />
+            {role && <Skeleton className={css.role} />}
           </div>
-          {role && <Skeleton className={css.role} />}
         </div>
       ))}
     </div>
@@ -189,7 +189,7 @@ export function SpacePageLoading({
             <Skeleton shape="block" className={css.search} />
             <Skeleton shape="block" className={css.filters} />
           </div>
-          <RowSkeletons role={!phone} />
+          <RowSkeletons role />
         </Delayed>
       ) : (
         <RowSkeletons />

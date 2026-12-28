@@ -853,7 +853,7 @@ function OverviewStory({
     if (!hasFeedAuthor(card.author)) {
       const joined = card.changes.some(
         ({ kind, status }) =>
-          kind === "People and live views" && status === "Joined",
+          kind === "Member and work changes" && status === "Joined",
       );
       return joined ? "Space membership changed" : undefined;
     }

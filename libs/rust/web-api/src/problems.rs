@@ -664,6 +664,9 @@ impl From<TaskError> for ApiProblem {
             TaskError::GoalNotInForce(_) => Self::new(TASK_GOAL_NOT_IN_FORCE, error.message()),
             TaskError::OtherSponsor(_) => Self::new(TASK_OTHER_SPONSOR, error.message()),
             TaskError::Taken(_) => Self::new(TASK_TAKEN, error.message()),
+            TaskError::NeedsClick(_) => {
+                Self::new(lorebay_http::CALLER_BROWSER_ONLY, error.message())
+            }
             TaskError::OwnPartyAccept(_) => Self::new(ACCESS_ROLE_NOT_ALLOWED, error.message()),
             TaskError::RelayNotAllowed(_) => Self::new(REQUEST_RELAY_NOT_ALLOWED, error.message()),
             TaskError::ResultChanged { .. } => Self::new(TASK_RESULT_CHANGED, error.message()),

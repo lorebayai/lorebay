@@ -88,7 +88,7 @@ export default withAreas(
     "ui.fileWidgets",
     "ui.goals",
     "ui.knowledge",
-    "requests",
+    "web.requests",
     "spaces",
     "web.tasks",
     "ui.widgetPatterns",

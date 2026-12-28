@@ -319,7 +319,7 @@ pub(super) async fn ask_task_review(
             .await?;
         return Ok((ReviewAskOutcome::NoReviewerYet, reviewer_note));
     };
-    let row = insert_result_request(write.transaction(), caller, task, reviewer_id, now).await?;
+    let row = insert_result_request(write, caller, task, reviewer_id, now).await?;
     write.queue_arrival(
         row.tenant_id,
         super::request_arrivals::NewArrival::request(
@@ -686,15 +686,15 @@ async fn rotate_outside_lead(
 }
 
 async fn insert_result_request(
-    transaction: &DatabaseTransaction,
+    write: &Write<'_>,
     caller: &Caller,
     task: &space_task::Model,
     reviewer_id: Uuid,
     now: i64,
 ) -> Result<space_person_request::Model, TaskError> {
-    let row = new_result_request(transaction, caller, task, reviewer_id, now).await?;
+    let row = new_result_request(write, caller, task, reviewer_id, now).await?;
     PersonRequestRepository::builder()
-        .connection(transaction)
+        .connection(write.transaction())
         .build()
         .insert_many(vec![row.clone().into_active_model()])
         .await?;
@@ -702,13 +702,13 @@ async fn insert_result_request(
 }
 
 async fn new_result_request(
-    transaction: &DatabaseTransaction,
+    write: &Write<'_>,
     caller: &Caller,
     task: &space_task::Model,
     reviewer_id: Uuid,
     now: i64,
 ) -> Result<space_person_request::Model, TaskError> {
-    let (number, link_token) = next_identifiers(transaction, &task.space_id.to_string()).await?;
+    let (number, link_token) = next_identifiers(write, &task.space_id.to_string()).await?;
     Ok(space_person_request::Model {
         text_folded: String::new(),
         id: primary_key(),

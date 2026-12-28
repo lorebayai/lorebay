@@ -67,7 +67,8 @@ impl PurgeFunction for LayoutPurge {
                 Ok(deleted.rows_affected())
             };
             let steps = if self.0 == ScopeKind::Account { 1 } else { 3 };
-            let last_key = remove_next_batch(request.from, steps, remove).await?;
+            let last_key =
+                remove_next_batch(request.from, steps, request.row_ceiling(), remove).await?;
             Ok(PurgeStep {
                 done: last_key.is_none(),
                 last_key,
