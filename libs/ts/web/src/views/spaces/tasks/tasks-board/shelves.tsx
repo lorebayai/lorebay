@@ -298,6 +298,9 @@ export function Shelves({
   const agents = [
     ...new Map(atWork.map((task) => [taskActorKey(task), task.agent])),
   ].sort((a, b) => format.compare(a[1], b[1]));
+  const workingAgentCount = new Set(
+    atWork.filter(({ status }) => status !== "quiet").map(taskActorKey),
+  ).size;
   const idle = agentNames
     .filter(
       (name) =>
@@ -661,7 +664,7 @@ export function Shelves({
         <section className={css.band} aria-labelledby="task-agents">
           <h2 id="task-agents">
             {t.rich("web.taskBoard.board.shelves.agentsHeading", {
-              count: agents.length,
+              count: workingAgentCount,
               s: (chunks) => <small>{chunks}</small>,
             })}
           </h2>
