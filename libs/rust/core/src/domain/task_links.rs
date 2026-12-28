@@ -41,7 +41,7 @@ pub struct TaskLink {
     pub title: String,
     pub state: TaskState,
     /// Whether the linked task is working without recent writes.
-    #[builder(default)]
+    #[builder(default = false)]
     #[serde(skip)]
     pub quiet: bool,
     /// A blocker's holder or else planner; a sub-task's current or last holder, none while Planned.
