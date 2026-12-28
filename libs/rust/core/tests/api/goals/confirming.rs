@@ -1,3 +1,5 @@
+use crate::catch_up::shared_channel_state;
+use crate::request_reads::RequestReadExt;
 use std::sync::Arc;
 use std::time::SystemTime;
 
@@ -95,7 +97,7 @@ async fn waiting(f: &Fixture) -> Team {
 }
 
 fn request_key(goal: &Goal) -> &str {
-    &goal.waiting[0].request.key
+    &goal.waiting[0].expect_full().request.key
 }
 
 fn label(goal: &Goal) -> &str {
@@ -129,7 +131,7 @@ async fn last_pass_opens_achievement_for_goal_owner() {
         let owners = "All 2 checks pass · confirm it's achieved";
         assert_eq!(label(&read_by_owner), owners);
         assert_eq!(read_by_owner.health.reason, owners);
-        assert_eq!(read_by_owner.waiting[0].kind, "achievement");
+        assert_eq!(read_by_owner.waiting[0].expect_full().kind, "achievement");
         assert_eq!(
             label(&read(&t.state, &t.dana, "G-1").await),
             format!(
@@ -573,7 +575,7 @@ async fn relay_preview_rev(state: &LibraryState, caller: &Caller) -> i64 {
 
 async fn relay_confirm(r: &RelayTeam, caller: &Caller, quote: &str) -> (Goal, String, Uuid) {
     let g = read(&r.state, &r.sam, "G-1").await;
-    let req_key = g.waiting[0].request.key.clone();
+    let req_key = g.waiting[0].expect_full().request.key.clone();
     let revision = relay_preview_rev(&r.state, caller).await;
     let input = GoalConfirm {
         quote: Some(quote.into()),
@@ -748,6 +750,7 @@ async fn pursuing_agent_relays_not_yet() {
     databases(async |f| {
         let r = relay_setup(f, vec![pass_fail("The release is usable")], (true, true)).await;
         let req_key = read(&r.state, &r.sam, "G-1").await.waiting[0]
+            .expect_full()
             .request
             .key
             .clone();
@@ -885,6 +888,7 @@ async fn already_answered_still_runs_quote_and_relay_gate() {
     databases(async |f| {
         let r = relay_setup(f, vec![pass_fail("The release is usable")], (false, true)).await;
         let req1 = read(&r.state, &r.sam, "G-1").await.waiting[0]
+            .expect_full()
             .request
             .key
             .clone();
@@ -914,7 +918,7 @@ async fn already_answered_still_runs_quote_and_relay_gate() {
             .unwrap();
         let g2 = read(&r.state, &r.sam, "G-1").await;
         let confirm = GoalConfirm {
-            request: Some(g2.waiting[0].request.key.clone()),
+            request: Some(g2.waiting[0].expect_full().request.key.clone()),
             ..confirming(g2.revision)
         };
         r.state
@@ -1133,7 +1137,7 @@ async fn step_up_confirms_claimed_passes_as_the_owners_own() {
     databases(async |f| {
         let (mut t, owner) = stepped_goal(f).await;
         let reviewed = preview(&t, &owner).await;
-        let request_id = goal(f, &t).await.waiting[0].request.id;
+        let request_id = goal(f, &t).await.waiting[0].expect_full().request.id;
         step_up_goal(&t, &owner, request_id).await;
         let records = Records::default();
         t.state = f.state_with(Gates {
@@ -1206,7 +1210,7 @@ async fn changed_checks_leave_the_step_up_unspent() {
     databases(async |f| {
         let (t, owner) = stepped_goal(f).await;
         let revision = preview(&t, &owner).await["revision"].as_i64().unwrap();
-        let request_id = goal(f, &t).await.waiting[0].request.id;
+        let request_id = goal(f, &t).await.waiting[0].expect_full().request.id;
         step_up_goal(&t, &owner, request_id).await;
         record(&t, &t.quill, "C-1", pass()).await;
         assert_refused(
@@ -1285,4 +1289,22 @@ async fn assert_achievement_found(f: &Fixture, t: &Team, keyword: &str, expected
         .filter_map(|row| row.key.as_deref())
         .collect();
     assert_eq!(keys, expected.into_iter().collect::<Vec<_>>());
+}
+
+#[tokio::test]
+async fn shared_goal_confirmation_hides_waiter_and_not_yet_reason() {
+    databases(async |f| {
+        let t = waiting(f).await;
+        let state = shared_channel_state(f);
+        let goal = read(&state, &t.quill, "G-1").await;
+        let notice = serde_json::to_value(&goal.waiting[0]).unwrap();
+        assert_eq!(label(&goal), notice["say"].as_str().unwrap());
+        not_yet(&t, &f.person).await.unwrap();
+        assert!(read(&state, &t.quill, "G-1").await.confirmation.is_none());
+        assert!(matches!(
+            read(&t.state, &t.quill, "G-1").await.confirmation,
+            Some(GoalConfirmation::NotYet { .. })
+        ));
+    })
+    .await;
 }

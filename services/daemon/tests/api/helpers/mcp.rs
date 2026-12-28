@@ -190,7 +190,7 @@ pub async fn invoke_at(
 
 fn assert_request_spaces(name: &str, structured_record: &Value) {
     if matches!(name, "propose_knowledge" | "get_request" | "revise_request")
-        && !(name == "get_request" && structured_record["address"].is_string())
+        && !structured_record["address"].is_string()
     {
         assert!(structured_record["space"].is_object());
     }

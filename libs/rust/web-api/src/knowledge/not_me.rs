@@ -1,5 +1,6 @@
 use lorebay_core::{
-    KnowledgeTakenBack, NotMeKnowledgeInput, not_me_knowledge, read_knowledge_taken_back,
+    KnowledgeTakenBack, NotMeKnowledgeInput, RequestRead, not_me_knowledge,
+    read_knowledge_taken_back,
 };
 use lorebay_http::KeyedWrite;
 
@@ -11,7 +12,7 @@ use crate::person_requests::PersonRequestResponse;
 pub(crate) struct KnowledgeTakenBackResponse {
     outcome: WriteOutcome,
     entry: KnowledgeEntryResponse,
-    request: PersonRequestResponse,
+    request: RequestRead<PersonRequestResponse>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     removed: Vec<String>,
 }
@@ -22,7 +23,7 @@ impl TryFrom<KnowledgeTakenBack> for KnowledgeTakenBackResponse {
         Ok(Self {
             outcome: WriteOutcome::Done,
             entry: result.entry.try_into()?,
-            request: result.request.try_into()?,
+            request: result.request.try_map(TryInto::try_into)?,
             removed: result.removed,
         })
     }
@@ -84,7 +85,14 @@ pub(crate) async fn not_me<S: WebApiState>(
             .status(200_u16)
             .result_ids(vec![
                 entry_id,
-                Uuid::parse_str(&result.request.details.id).map_err(anyhow::Error::from)?,
+                match &result.request {
+                    RequestRead::Full(request) => {
+                        Uuid::parse_str(&request.details.id).map_err(anyhow::Error::from)?
+                    }
+                    RequestRead::Waiting { .. } => {
+                        return Err(ApiProblem::from(anyhow::anyhow!("Missing first request")));
+                    }
+                },
             ])
             .build();
         Ok::<_, ApiProblem>((result, outcome))

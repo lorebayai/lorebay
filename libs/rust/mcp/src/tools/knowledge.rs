@@ -2,10 +2,10 @@ use lorebay_core::{
     AskApproval, AskControlOperation, AskQuestion, AskedRequest, CallTarget, Caller,
     DecidedRequest, KnowledgeChanges, LibraryState, OfferTask, PersonRequest, PersonRequestError,
     PersonRequestRevision, PersonRequestSource, PersonRequestTarget, RequestAnswer, RequestDecline,
-    SpaceIdentity, SubmittedPersonRequest, TargetKind, Write, WriteOperation,
+    RequestRead, SpaceIdentity, SubmittedPersonRequest, TargetKind, Write, WriteOperation,
     answer_request_in_namespace, approval_words, ask_approval, ask_control_operation, ask_question,
     control_wait, decline_request_in_namespace, list_knowledge, list_request_reads, offer_task,
-    question_words, read_knowledge_entry, read_knowledge_entry_by_id,
+    present_person_request, question_words, read_knowledge_entry, read_knowledge_entry_by_id,
     read_person_request_after_withdrawal, read_person_request_by_id,
     read_person_request_by_proposal_id, read_task_by_id, resent_approval_words,
     revise_person_request_by_id, rule_words, submit_person_request_with_space,
@@ -45,6 +45,16 @@ pub(super) async fn ask(
     })
     .await?;
     let asked = settle_asked(state, caller, waits, written).await?;
+    let RequestRead::Full(asked) = asked else {
+        return Ok(CallToolResult::structured(value(WriteResult {
+            outcome: if waits {
+                WriteOutcome::Waiting
+            } else {
+                WriteOutcome::Done
+            },
+            result: asked,
+        })?));
+    };
     let space = asked.request.details.space.clone();
     let mut body = if waits {
         waiting_body(state, caller, asked.request).await?
@@ -94,25 +104,32 @@ async fn settle_asked(
     caller: &Caller,
     waits: bool,
     written: Written<AskedRequest>,
-) -> Result<AskedRequest, ToolError> {
+) -> Result<RequestRead<AskedRequest>, ToolError> {
     match written {
-        Written::First(asked) => Ok(asked),
+        Written::First(asked) => Ok(RequestRead::Full(asked)),
         Written::Repeated(outcome) => {
             let (request, _) =
                 read_person_request_by_id(state, caller, &first_id(&outcome)?.to_string()).await?;
+            let request = present_person_request(state, caller, request).await?;
+            let request = match request {
+                RequestRead::Full(request) => request,
+                RequestRead::Waiting { say, address } => {
+                    return Ok(RequestRead::Waiting { say, address });
+                }
+            };
             // A control operation's answer words itself in `waiting_body`.
             let say = if waits {
                 None
             } else {
                 resent_approval_words(state, caller, &request).await?
             };
-            Ok(AskedRequest {
+            Ok(RequestRead::Full(AskedRequest {
                 request,
                 say,
                 address: None,
                 inbox: None,
                 removed: Vec::new(),
-            })
+            }))
         }
     }
 }
@@ -178,9 +195,15 @@ pub(super) async fn propose(
         Written::First(written) => written,
         Written::Repeated(outcome) => {
             let id = first_id(&outcome)?;
-            let read = read_task_by_id(state, caller, &task_id, None).await?;
             let (request, space) =
                 read_person_request_by_proposal_id(state, caller, &id.to_string()).await?;
+            let request = present_person_request(state, caller, request).await?;
+            let RequestRead::Full(request) = request else {
+                let mut body = value(request)?;
+                body["proposal_ids"] = json!([id.to_string()]);
+                return Ok(CallToolResult::structured(body));
+            };
+            let read = read_task_by_id(state, caller, &task_id, None).await?;
             (
                 SubmittedPersonRequest {
                     say: rule_words(state.settings(), &request).map(str::to_owned),
@@ -288,6 +311,12 @@ pub(super) async fn revise(
             let id = first_id(&outcome)?;
             let (request, space) =
                 read_person_request_by_proposal_id(state, caller, &id.to_string()).await?;
+            let request = present_person_request(state, caller, request).await?;
+            let RequestRead::Full(request) = request else {
+                let mut body = value(request)?;
+                body["proposal_id"] = json!(id.to_string());
+                return Ok(CallToolResult::structured(body));
+            };
             let say = rule_words(state.settings(), &request);
             let mut request = value(request)?;
             request["proposal_id"] = json!(id.to_string());
@@ -317,10 +346,15 @@ pub(super) async fn withdraw(
     })
     .await?;
     let request = match written {
-        Written::First(request) => request,
+        Written::First(request) => RequestRead::Full(request),
         Written::Repeated(outcome) => {
-            read_person_request_after_withdrawal(state, caller, &first_id(&outcome)?.to_string())
-                .await?
+            let request = read_person_request_after_withdrawal(
+                state,
+                caller,
+                &first_id(&outcome)?.to_string(),
+            )
+            .await?;
+            present_person_request(state, caller, request).await?
         }
     };
     let mut result = value(request)?;
@@ -460,17 +494,31 @@ pub(super) async fn decline(
         Ok::<_, ToolError>((result, recorded(id)))
     })
     .await?;
-    let result = settle_proposal_written(state, caller, written).await?;
-    let say = lorebay_core::relay_copy_say(
+    finish_proposal(
         state,
         caller,
-        WriteOperation::RejectPersonRequest,
-        &proposal,
+        (WriteOperation::RejectPersonRequest, &proposal),
+        written,
     )
-    .await?;
-    let mut body = value(WriteResult::done(result.request))?;
-    if !result.removed.is_empty() {
-        body["removed"] = json!(result.removed);
+    .await
+}
+
+async fn finish_proposal(
+    state: &LibraryState,
+    caller: &Caller,
+    (operation, proposal): (WriteOperation, &str),
+    written: Written<lorebay_core::PersonRequestWrite>,
+) -> Result<CallToolResult, ToolError> {
+    let (result, removed) = settle_proposal_written(state, caller, written).await?;
+    let RequestRead::Full(result) = result else {
+        return Ok(CallToolResult::structured(value(WriteResult::done(
+            result,
+        ))?));
+    };
+    let say = lorebay_core::relay_copy_say(state, caller, operation, proposal).await?;
+    let mut body = value(WriteResult::done(result))?;
+    if !removed.is_empty() {
+        body["removed"] = json!(removed);
     }
     request_result(with_say(body, say.as_deref()), None)
 }
@@ -479,17 +527,17 @@ async fn settle_proposal_written(
     state: &LibraryState,
     caller: &Caller,
     written: Written<lorebay_core::PersonRequestWrite>,
-) -> Result<lorebay_core::PersonRequestWrite, ToolError> {
+) -> Result<(RequestRead<PersonRequest>, Vec<String>), ToolError> {
     match written {
-        Written::First(result) => Ok(result),
+        Written::First(result) => Ok((RequestRead::Full(result.request), result.removed)),
         Written::Repeated(outcome) => {
             let (request, _) =
                 read_person_request_by_proposal_id(state, caller, &first_id(&outcome)?.to_string())
                     .await?;
-            Ok(lorebay_core::PersonRequestWrite {
-                request,
-                removed: Vec::new(),
-            })
+            Ok((
+                present_person_request(state, caller, request).await?,
+                Vec::new(),
+            ))
         }
     }
 }
@@ -595,6 +643,12 @@ async fn decided(
         Written::Repeated(outcome) => {
             let (request, _) =
                 read_person_request_by_id(state, caller, &first_id(&outcome)?.to_string()).await?;
+            let request = present_person_request(state, caller, request).await?;
+            let RequestRead::Full(request) = request else {
+                return Ok(CallToolResult::structured(value(WriteResult::done(
+                    request,
+                ))?));
+            };
             DecidedRequest {
                 request,
                 removed: Vec::new(),
@@ -702,19 +756,13 @@ pub(super) async fn approve(
         }
         Err(ApproveExit::Tool(error)) => return Err(error),
     };
-    let result = settle_proposal_written(state, caller, written).await?;
-    let say = lorebay_core::relay_copy_say(
+    finish_proposal(
         state,
         caller,
-        WriteOperation::ApprovePersonRequest,
-        &proposal,
+        (WriteOperation::ApprovePersonRequest, &proposal),
+        written,
     )
-    .await?;
-    let mut body = value(WriteResult::done(result.request))?;
-    if !result.removed.is_empty() {
-        body["removed"] = json!(result.removed);
-    }
-    request_result(with_say(body, say.as_deref()), None)
+    .await
 }
 
 pub(super) async fn take_back(
@@ -741,9 +789,10 @@ pub(super) async fn take_back(
         let target = lorebay_core::KnowledgeTarget::from_reference(entry)?;
         let result = lorebay_core::not_me_knowledge(write, caller, &space, target, input).await?;
         let mut outcome = recorded(record_id(&result.entry.id)?);
-        outcome
-            .result_ids
-            .push(record_id(&result.request.details.id)?);
+        outcome.result_ids.push(match &result.request {
+            RequestRead::Full(request) => record_id(&request.details.id)?,
+            RequestRead::Waiting { .. } => return Err(ToolError::internal()),
+        });
         Ok::<_, ToolError>((result, outcome))
     })
     .await?;

@@ -1,3 +1,5 @@
+use crate::catch_up::shared_channel_state;
+use crate::request_reads::RequestReadExt;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -714,14 +716,14 @@ async fn approval_events(fixture: &Fixture) {
 
 async fn assert_dismissal_events(fixture: &Fixture, state: &LibraryState, agent: &Caller) {
     let reversal = reversing_approval(fixture, state, agent).await;
-    let request_id = &reversal.request.details.id;
+    let request_id = &reversal.request.expect_full().details.id;
     state
         .run_write(async |write| {
             lorebay_core::dismiss_person_request(
                 write,
                 &fixture.person,
                 SPACE,
-                &reversal.request.details.proposals[0].id,
+                &reversal.request.expect_full().details.proposals[0].id,
             )
             .await
         })
@@ -966,15 +968,14 @@ async fn take_back_restored_entry(fixture: &Fixture) {
     let taken_back = take_back_approval(&state, &fixture.person, entry, 3).await;
     assert_eq!(taken_back.entry.version, Some(4));
     assert_eq!(taken_back.entry.kind, Some(KnowledgeVersionKind::Deletion));
-    assert_eq!(taken_back.request.details.status.as_str(), "pending");
+    let request = taken_back.request.expect_full();
+    assert_eq!(request.details.status.as_str(), "pending");
     assert_eq!(
-        taken_back.request.details.waits_on.as_ref().unwrap().id,
+        request.details.waits_on.as_ref().unwrap().id,
         fixture.person.person_id
     );
-    assert_eq!(
-        taken_back.request.details.proposals[0].status.as_str(),
-        "pending"
-    );
+    assert_eq!(request.details.proposals[0].status.as_str(), "pending");
+    assert_take_back_readback(fixture, entry, &request.details.id).await;
     let current = lorebay_core::read_knowledge_entry(
         &state,
         &fixture.person,
@@ -989,8 +990,22 @@ async fn take_back_restored_entry(fixture: &Fixture) {
         channel: Some(ActorChannel::Web),
         ..fixture.person.clone()
     };
-    let reopened = relay_approval(&state, &web, &taken_back.request, 0).await;
+    let reopened = relay_approval(&state, &web, request, 0).await;
     assert_eq!(reopened.details.status.as_str(), "resolved");
+}
+
+async fn assert_take_back_readback(fixture: &Fixture, entry: &str, request_id: &str) {
+    let shared = shared_channel_state(fixture);
+    for (state, concealed) in [(&shared, true), (&fixture.state, false)] {
+        let read =
+            lorebay_core::read_knowledge_taken_back(state, &fixture.agent, entry, request_id)
+                .await
+                .unwrap();
+        assert_eq!(
+            matches!(read.request, lorebay_core::RequestRead::Waiting { .. }),
+            concealed
+        );
+    }
 }
 
 async fn not_me_latest(

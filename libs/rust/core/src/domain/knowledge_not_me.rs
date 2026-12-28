@@ -66,7 +66,7 @@ pub struct NotMeKnowledgeInput {
 #[builder(field_defaults(setter(into)))]
 pub struct KnowledgeTakenBack {
     pub entry: KnowledgeEntry,
-    pub request: PersonRequest,
+    pub request: crate::RequestRead<PersonRequest>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub removed: Vec<String>,
 }
@@ -190,6 +190,14 @@ pub async fn read_knowledge_taken_back(
                     ItemRef::Id(request_id),
                 )
                 .await?;
+                let words =
+                    super::request_reads::task_request_words((state, handle.transaction()), caller)
+                        .await
+                        .map_err(super::agent_waiting_list::audience_refusal)?;
+                let request = match &words {
+                    Some(words) => super::request_reads::waiting_read(&request.details, words),
+                    None => request.into(),
+                };
                 Ok(KnowledgeTakenBack {
                     entry,
                     request,
@@ -464,7 +472,7 @@ async fn apply_take_back(
     .await?;
     Ok(KnowledgeTakenBack {
         entry,
-        request,
+        request: request.into(),
         removed,
     })
 }
