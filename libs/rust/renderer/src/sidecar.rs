@@ -64,6 +64,7 @@ pub async fn serve_sidecar(
         api::router(state),
         shutdown,
         lorebay_http::HttpLimits::default().accept_retry,
+        lorebay_http::ConnectionLimits::default(),
     )
     .await;
     stop.cancel();

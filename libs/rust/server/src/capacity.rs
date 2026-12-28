@@ -10,6 +10,10 @@ use typed_builder::TypedBuilder;
 #[serde(default)]
 #[builder(field_defaults(default = Default::default(), setter(into)))]
 pub struct Capacity {
+    /// Open connections per listener, 64 to 65,536; 2,048 by default.
+    pub connections_at_once: Option<i64>,
+    /// Requests answered per process, 4 to 10,000; 512 by default.
+    pub requests_at_once: Option<i64>,
     /// The database pool's size, 1 to 1,000: 10 by default, and 1 on SQLite, which takes no other.
     pub database_connections: Option<i64>,
     /// The time to answer a call, counted from the end of its body, `1s` to `10m`; `30s` by default.
@@ -334,6 +338,9 @@ impl Capacity {
     pub(crate) fn http(&self) -> lorebay_http::CapacityConfig {
         let advanced = &self.advanced;
         lorebay_http::CapacityConfig::builder()
+            .connections_at_once(self.connections_at_once)
+            .requests_at_once(self.requests_at_once)
+            .ipv6_group(advanced.ipv6_group)
             .accept_retry(self.advanced.paces.accept_retry.clone())
             .request_timeout(self.request_timeout.clone())
             .quick_request_timeout(advanced.quick_request_timeout.clone())
@@ -369,7 +376,6 @@ impl Capacity {
             .key_rotation_tries(self.advanced.tries.key_rotation)
             .account_changes(self.advanced.paces.account_changes.clone())
             .sign_in_clean_up(self.advanced.paces.sign_in_clean_up.clone())
-            .ipv6_group(self.advanced.ipv6_group)
             .account_changes_at_once(self.advanced.account_changes_at_once)
             .build()
     }

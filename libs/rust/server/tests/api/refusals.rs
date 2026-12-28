@@ -1061,6 +1061,8 @@ async fn load_refuses_wrong_capacity_numbers() {
             "identity": {"hash_key": TEST_HASH_KEY},
             "capacity": {
                 "database_connections": 2,
+                "connections_at_once": 63,
+                "requests_at_once": 10001,
                 "advanced": {
                     "database": {"write_time": "30s"},
                     "ipv6_group": 128,
@@ -1081,6 +1083,8 @@ async fn load_refuses_wrong_capacity_numbers() {
     let message = ServerConfig::load(&sources).unwrap_err().to_string();
     for line in [
         "capacity.database_connections is 2. Allowed: 1 on SQLite.",
+        "capacity.connections_at_once is 63. Allowed: 64 to 65536.",
+        "capacity.requests_at_once is 10001. Allowed: 4 to 10000.",
         "capacity.advanced.database.write_time is \"30s\". Allowed: 100ms to 5s.",
         "capacity.advanced.ipv6_group is 128. Allowed: 48 to 64.",
         "capacity.advanced.pages.largest is 50. Allowed: 100 to 500.",

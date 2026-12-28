@@ -3,7 +3,16 @@
 import { useTranslations } from "#translator";
 import { Button, type ButtonProps } from "@lorebay/ui/button";
 import { isTextRead, ReadFirstButton } from "@lorebay/ui/read-first";
-import { useRef, useState, type ComponentType, type ReactNode } from "react";
+import type { ReasonFieldValue } from "@lorebay/ui/reason-field";
+import {
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  type ComponentType,
+  type ReactNode,
+} from "react";
+import { useKeptDraft } from "../../../../shell/kept-draft";
 import {
   ActionRow,
   type DialogPlacement,
@@ -12,6 +21,7 @@ import {
 import {
   changeTags,
   declineResult,
+  emptyReason,
   ReasonForm,
   type FocusedReason,
 } from "./decision-reason";
@@ -38,6 +48,8 @@ interface ResultVerdictProps extends DialogPlacement {
   canAccept?: boolean;
   /** Key of the text marker that must be shown before Accept unlocks. */
   textKey?: string;
+  /** The ID a typed reason is kept by across a reload. */
+  keptAs?: string;
   /** Takes Accept’s place when accepting needs a fresh sign-in. */
   handoff?: ReactNode;
   acceptLabel?: string;
@@ -78,6 +90,7 @@ export function ResultVerdictActions({
   focused,
   canAccept = true,
   textKey,
+  keptAs,
   handoff,
   acceptLabel,
   canRequestChanges = true,
@@ -98,17 +111,60 @@ export function ResultVerdictActions({
   onDecide,
 }: ResultVerdictProps) {
   const t = useTranslations();
-  const [draft, setDraft] = useState<ResultVerdictForm | null>(
-    initialMode ?? null,
+  const [picked, setPicked] = useState<ResultVerdictForm | null | undefined>(
+    initialMode,
   );
-  const mode = modeProp === undefined ? draft : modeProp;
-  const setMode = onModeChange ?? setDraft;
+  const [changes, setChanges, changesKept] = useKeptDraft(
+    keptAs,
+    "changes",
+    emptyReason,
+  );
+  const [decline, setDecline, declineKept] = useKeptDraft(
+    keptAs,
+    "result-decline",
+    emptyReason,
+  );
+  const reopened = changesKept
+    ? "changes"
+    : declineKept
+      ? "decline"
+      : undefined;
+  const mode =
+    modeProp === undefined
+      ? picked === undefined
+        ? (reopened ?? null)
+        : picked
+      : modeProp;
+  // A page that holds the open form hears of a reason kept from before a reload.
+  const reopen = useEffectEvent((form: ResultVerdictForm) => {
+    onModeChange?.(form);
+  });
+  useEffect(() => {
+    if (reopened) reopen(reopened);
+  }, [reopened]);
+  const setMode = (form: ResultVerdictForm | null) => {
+    setPicked(form);
+    onModeChange?.(form);
+  };
+  const keptDraft = (
+    value: ReasonFieldValue,
+    onValueChange: (value: ReasonFieldValue) => void,
+  ) =>
+    keptAs
+      ? {
+          value,
+          onValueChange,
+          focus:
+            (Boolean(picked) || !reopened) && (focused?.focusOnOpen ?? true),
+        }
+      : undefined;
   const actions = useRef<HTMLElement>(null);
   const size = actionSize ?? (phone ? "touch" : "lg");
   const actionsDisabled = Boolean(disabled || focused?.disabled);
   const boundDecline = editorKeys?.decline !== undefined;
 
   function cancel(form: ResultVerdictForm) {
+    (form === "changes" ? setChanges : setDecline)(emptyReason);
     if (onCancel) {
       onCancel();
       return;
@@ -125,6 +181,7 @@ export function ResultVerdictActions({
     return (
       <ReasonForm
         key={editorKeys?.changes ?? "changes"}
+        draft={keptDraft(changes, setChanges)}
         form={{
           label: t(
             compactTaskKey
@@ -186,6 +243,7 @@ export function ResultVerdictActions({
     return (
       <ReasonForm
         key={editorKeys?.decline ?? "decline"}
+        draft={keptDraft(decline, setDecline)}
         form={{
           label: t(
             compactTaskKey
