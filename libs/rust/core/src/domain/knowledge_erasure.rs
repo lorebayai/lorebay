@@ -9,8 +9,8 @@ use lorebay_storage::{
 };
 use sea_orm::sea_query::{Expr, ExprTrait};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, DatabaseTransaction, DbErr, EntityTrait, IntoActiveModel,
-    QueryFilter, QuerySelect, Set,
+    ColumnTrait, DatabaseTransaction, DbErr, EntityTrait, IntoActiveModel, QueryFilter,
+    QuerySelect, Set,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -143,15 +143,12 @@ impl KnowledgeErasure {
             .filter(proposal::Column::KnowledgeId.ne(self.entry))
             .all(tx)
             .await?;
-        let requests = PersonRequestRepository::builder()
-            .connection(tx)
-            .build()
-            .locked_ids(&parents)
-            .await?;
+        let repository = PersonRequestRepository::builder().connection(tx).build();
+        let requests = repository.locked_ids(&parents).await?;
         // Each request keeps its own surviving decision and pending siblings.
         for parent in requests {
             if let Some(model) = replayed_request(parent, &siblings) {
-                model.update(tx).await?;
+                repository.update(model).await?;
             }
         }
         Ok(())
