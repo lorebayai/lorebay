@@ -303,6 +303,11 @@ pub const KNOWLEDGE_EDITED: EventKind = EventKind {
     name: "knowledge.edited",
     version: 1,
 };
+/// `EraseKnowledge`; metadata contains only the erased entry’s short-link token.
+pub const KNOWLEDGE_ERASED: EventKind = EventKind {
+    name: "knowledge.erased",
+    version: 1,
+};
 /// A new version left an open proposal that no longer applies.
 pub const KNOWLEDGE_OUT_OF_DATE: EventKind = EventKind {
     name: "knowledge.out_of_date",
@@ -615,6 +620,7 @@ const CORE_KINDS: &[EventKind] = &[
     KNOWLEDGE_APPROVED,
     KNOWLEDGE_DECLINED,
     KNOWLEDGE_EDITED,
+    KNOWLEDGE_ERASED,
     KNOWLEDGE_OUT_OF_DATE,
     KNOWLEDGE_PROPOSAL_ENDED,
     KNOWLEDGE_PROPOSED,
@@ -798,6 +804,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::DisconnectAgent => "DisconnectAgent",
         WriteOperation::DisconnectSignIn => "DisconnectSignIn",
         WriteOperation::EditComment => "EditComment",
+        WriteOperation::EraseKnowledge => "EraseKnowledge",
         WriteOperation::RemoveComment => "RemoveComment",
         WriteOperation::EndAbandonedStores => "EndAbandonedStores",
         WriteOperation::FinishTask => "FinishTask",
@@ -955,6 +962,7 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::DisconnectAgent => None,
         WriteOperation::DisconnectSignIn => None,
         WriteOperation::EditComment => Some(COMMENT_EDITED),
+        WriteOperation::EraseKnowledge => Some(KNOWLEDGE_ERASED),
         WriteOperation::RemoveComment => Some(COMMENT_REMOVED),
         WriteOperation::EndAbandonedStores => Some(FILE_STORE_ENDED),
         WriteOperation::FinishTask => Some(TASK_FINISHED),
@@ -1227,6 +1235,7 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::DisconnectAgent
         | WriteOperation::DisconnectSignIn
         | WriteOperation::EditComment
+        | WriteOperation::EraseKnowledge
         | WriteOperation::RemoveComment
         | WriteOperation::EndAbandonedStores
         | WriteOperation::AddExportContents

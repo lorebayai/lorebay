@@ -17,6 +17,7 @@ mod exports;
 mod feed;
 mod goals;
 mod knowledge;
+mod knowledge_erase;
 mod knowledge_proposals;
 mod knowledge_rules;
 mod logout;

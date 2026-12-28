@@ -351,6 +351,7 @@ impl Entitlements for AllowAll {
             | WriteOperation::RestoreSpaceLayout
             | WriteOperation::HideSetupCard
             | WriteOperation::DismissSetupCard
+            | WriteOperation::EraseKnowledge
             | WriteOperation::RemoveComment
             | WriteOperation::DeleteComment
             | WriteOperation::EditComment

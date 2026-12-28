@@ -613,6 +613,22 @@ async fn read_file_by_id_returns_not_found_after_name_is_reused() {
     .await;
 }
 
+#[tokio::test]
+async fn upload_of_svg_reports_it_scanned_without_reading_its_source() {
+    with_local_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        fixture.space().await;
+        let task = fixture.task("Draw chart").await;
+        let svg = br#"<svg xmlns="http://www.w3.org/2000/svg"><text>Signups</text></svg>"#;
+        let target = (&fixture.agent, SPACE);
+        let file = uploaded_as(store, target, &task, "chart.svg", svg).await;
+        let read = read_store_file(store, &fixture.state, &file.file_id).await;
+        let read = live(read.unwrap().detail).file.file;
+        assert_eq!((read.scanned, read.text), (Some(true), None));
+    })
+    .await;
+}
+
 pub(super) async fn uploaded_as(
     store: &StoreFixture,
     target: (&Caller, &str),

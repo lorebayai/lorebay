@@ -9,7 +9,8 @@ use tokio::time::timeout;
 
 use crate::agent_shell::{find_agent_id, run_shell};
 use crate::helpers::{
-    Server, WAIT, assert_json_error, assert_success, at_terminal, create, list_items,
+    Server, WAIT, assert_json_error, assert_success, at_terminal, body, create, create_entry,
+    list_items, show_entry,
 };
 
 const RUN_AGENT: &str = "Claude Code";
@@ -239,4 +240,38 @@ async fn add_run_asks_for_space_and_prints_code_once() {
     assert!(shown.contains("Tool: unattended run"), "{shown}");
     assert!(shown.contains("\nSpace: Dev\n"), "{shown}");
     assert!(shown.contains("\nPosting: false\n"), "{shown}");
+}
+
+#[tokio::test]
+async fn knowledge_erase_agent_exits_waiting_without_erasing_entry() {
+    let server = Server::signed_in_with(settings()).await;
+    let run = run_of(&server, &server.url, &["Ops"], json!({})).await;
+    let entry = create_entry(&server, "ops", "Discounts", "Summary", "Pricing").await;
+    let result = run_shell(
+        &server,
+        &run.env,
+        &[
+            "knowledge",
+            "erase",
+            entry["key"].as_str().unwrap(),
+            "--space",
+            "ops",
+            "--name",
+            "Discounts",
+            "--yes",
+            "--json",
+        ],
+    )
+    .await;
+    assert_eq!(
+        result.status.code(),
+        Some(5),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert_eq!(body(&result)["outcome"], "waiting");
+    assert_eq!(
+        show_entry(&server, "ops", entry["key"].as_str().unwrap()).await["content"],
+        "Pricing"
+    );
 }
