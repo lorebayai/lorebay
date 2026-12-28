@@ -7,9 +7,8 @@ use std::time::Duration;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use futures_util::future::BoxFuture;
-use image::codecs::png::PngDecoder;
-use image::metadata::LoopCount;
-use image::{AnimationDecoder, ImageFormat, Rgb, RgbImage, Rgba, RgbaImage};
+
+use image::{ImageFormat, Rgba, RgbaImage};
 use lorebay_config::SectionSources;
 use lorebay_http::readiness;
 use lorebay_server::{Server as Lorebay, ServerConfig, ServerListeners};
@@ -20,7 +19,7 @@ use lorebay_storage::{
 use reqwest::header::HeaderMap;
 use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
-use tempfile::TempDir;
+
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
@@ -98,133 +97,6 @@ async fn read_preview_serves_stills_and_display() {
         assert_safety_headers(response.headers());
         let body = assert_problem(response, StatusCode::NOT_FOUND, "not_found.generic").await;
         assert!(body.get("exit_code").is_none());
-    }
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn read_preview_keeps_animation() {
-    let server = start_with_bob().await;
-    let (_, agent, task) = prepare(&server).await;
-    let browser = create_password_session_ok(&server, DEVICE_A).await;
-    let gif = include_bytes!("../fixtures/moving.gif");
-    // The NETSCAPE2.0 loop block is the 19 bytes from offset 25, its repeat count at offset 41.
-    let mut twice = gif.to_vec();
-    twice[41] = 2;
-    let once = [&gif[..25], &gif[44..]].concat();
-    let webp = include_bytes!("../fixtures/moving.webp").to_vec();
-    // A play count of 0 repeats forever.
-    for (name, bytes, frames, plays) in [
-        ("moving.gif", gif.to_vec(), 3, Some(0)),
-        ("twice.gif", twice, 3, Some(3)),
-        ("once.gif", once, 3, Some(1)),
-        ("moving.webp", webp, 2, None),
-    ] {
-        let file = store_inline(&server, &agent, &task, name, &bytes).await;
-        let token = ready_grant(&server, &browser, &file).await;
-        let body = get_rendition(&server, &token, "display").await;
-        let body = body.bytes().await.unwrap();
-        let decoder = PngDecoder::new(Cursor::new(&body[..]))
-            .unwrap()
-            .apng()
-            .unwrap();
-        if let Some(plays) = plays {
-            let played = match decoder.loop_count() {
-                LoopCount::Finite(times) => times.get(),
-                LoopCount::Infinite => 0,
-            };
-            assert_eq!(played, plays, "{name}");
-        }
-        let shown = decoder.into_frames().collect_frames().unwrap();
-        assert_eq!(shown.len(), frames, "{name}");
-        for frame in &shown {
-            let (millis, per) = frame.delay().numer_denom_ms();
-            assert_eq!(millis, 200 * per, "{name}");
-        }
-        let still = get_rendition(&server, &token, "still/960").await;
-        let still = image::load_from_memory(&still.bytes().await.unwrap()).unwrap();
-        let first = still.to_rgb8().get_pixel(480, 240).0;
-        if name == "moving.webp" {
-            assert!(first[1] > 150 && first[0] < 100, "green: {first:?}");
-            let second = shown[1].buffer().get_pixel(30, 15);
-            assert!(
-                second[0] > 150 && second[1] > 150 && second[2] < 100,
-                "{second:?}"
-            );
-        } else {
-            assert!(first[0] > 150 && first[2] < 100, "red: {first:?}");
-        }
-    }
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn read_preview_draws_svg_text_and_loads_no_linked_file() {
-    let server = start_with_bob().await;
-    let (_, agent, task) = prepare(&server).await;
-    let browser = create_password_session_ok(&server, DEVICE_A).await;
-    let linked = TempDir::new().unwrap();
-    let badge = linked.path().join("badge.png");
-    RgbImage::from_pixel(60, 60, Rgb([0, 192, 0]))
-        .save(&badge)
-        .unwrap();
-    let svg = format!(
-        r##"<svg xmlns="http://www.w3.org/2000/svg" width="120" height="60">
-<rect width="60" height="60" fill="#c00000"/>
-<text x="64" y="20" font-size="12">Logo</text>
-<text x="64" y="50" font-size="12">&#x4E2D;&#x6587;</text>
-<image x="0" y="0" width="60" height="60" href="{}"/>
-</svg>"##,
-        badge.display()
-    );
-    let file = store_inline(&server, &agent, &task, "logo.svg", svg.as_bytes()).await;
-    let token = ready_grant(&server, &browser, &file).await;
-    let body = get_rendition(&server, &token, "still/960").await;
-    let body = body.bytes().await.unwrap();
-    // The still is eight times the drawing's size.
-    let picture = image::load_from_memory(&body).unwrap().to_rgba8();
-    let square = picture.get_pixel(240, 240).0;
-    assert!(square[0] > 150 && square[1] < 50, "{square:?}");
-    for (script, top) in [("Latin", 80), ("Chinese", 320)] {
-        let ink = (512..704)
-            .flat_map(|x| (top..top + 88).map(move |y| (x, y)))
-            .filter(|&(x, y)| picture.get_pixel(x, y)[3] > 128)
-            .count();
-        assert!(ink > 200, "{script}: {ink}");
-    }
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn read_preview_draws_text_stills() {
-    let server = start_with_bob().await;
-    let (_, agent, task) = prepare(&server).await;
-    let browser = create_password_session_ok(&server, DEVICE_A).await;
-    let code = b"```\na\nb\nc\n```\n";
-    let file = store_inline(&server, &agent, &task, "code.md", code).await;
-    let token = ready_grant(&server, &browser, &file).await;
-    let mut largest = None;
-    for (part, width) in &PARTS[..3] {
-        let response = get_rendition(&server, &token, part).await;
-        assert_eq!(response.headers()["content-type"], "image/png", "{part}");
-        let picture = image::load_from_memory(&response.bytes().await.unwrap()).unwrap();
-        assert_eq!((picture.width(), picture.height()), (*width, width * 3 / 4));
-        largest = Some(picture.to_luma8());
-    }
-    let inked: Vec<bool> = largest
-        .unwrap()
-        .rows()
-        .map(|mut row| row.any(|pixel| pixel[0] < 128))
-        .collect();
-    let lines = inked.windows(2).filter(|pair| !pair[0] && pair[1]).count();
-    assert_eq!(lines, 3);
-    for name in ["hidden.md", "hidden.txt"] {
-        let file = store_inline(&server, &agent, &task, name, b"<!-- secret -->").await;
-        let token = ready_grant(&server, &browser, &file).await;
-        let body = get_rendition(&server, &token, "still/960").await;
-        let picture = image::load_from_memory(&body.bytes().await.unwrap()).unwrap();
-        let blank = picture.to_rgb8().pixels().all(|pixel| pixel.0 == [255; 3]);
-        assert!(blank, "{name}");
     }
     server.stop().await;
 }

@@ -16,7 +16,7 @@ use lorebay_http::{
     invalid_limit, server_internal, server_timeout, validation_failed,
 };
 use lorebay_messages::{Message, Value as MessageValue, message};
-use lorebay_problem::{ErrorCode, InvalidField, PreviewItem, Problem};
+use lorebay_problem::{ErrorCode, InvalidField, PreviewItem, Problem, ProblemMembers};
 
 use crate::messages;
 
@@ -760,6 +760,18 @@ impl From<KnowledgeError> for ApiProblem {
             KnowledgeError::VersionChanged { .. } => {
                 Self::new(KNOWLEDGE_VERSION_CHANGED, error.message())
             }
+            KnowledgeError::MergeAvailable(current_version, ref merged) => Problem::builder()
+                .code(KNOWLEDGE_VERSION_CHANGED)
+                .detail(error.message())
+                .members(
+                    ProblemMembers::try_from(serde_json::Map::from_iter([
+                        ("merged".into(), serde_json::json!(merged)),
+                        ("current_version".into(), serde_json::json!(current_version)),
+                    ]))
+                    .unwrap_or_default(),
+                )
+                .build()
+                .into(),
             error => Self::internal(&error),
         }
     }

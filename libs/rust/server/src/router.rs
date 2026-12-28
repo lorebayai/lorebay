@@ -16,8 +16,9 @@ use lorebay_core::{
     STEP_UP_SURFACE,
 };
 use lorebay_http::{
-    Config, ListenerKind, NOT_FOUND_GENERIC, ProblemResponse, apply_deadlines, apply_limits,
-    apply_listener, apply_problems, omit_exit_codes, openapi_route, without_exit_codes,
+    AdmissionCount, Config, HttpSettings, ListenerKind, NOT_FOUND_GENERIC, ProblemResponse,
+    admit_requests, apply_deadlines, apply_limits, apply_listener, apply_problems,
+    count_open_answers, omit_exit_codes, openapi_route, without_exit_codes,
 };
 use lorebay_jobs::ProcessRole;
 use lorebay_messages::message;
@@ -50,46 +51,47 @@ impl Routers {
         state: AppState,
         host_routes: Vec<HostRoute>,
         ready: Arc<AtomicBool>,
-        http: &Config,
+        http: (&Config, &HttpSettings),
         roles: &[ProcessRole],
     ) -> Self {
-        let public = public_routes(&state, host_routes.clone(), http);
+        let requests = AdmissionCount::new(http.1.requests_at_once, "capacity.requests_at_once");
+        let public = public_routes(&state, host_routes.clone(), http, &requests);
+        let answers = |router, kind| {
+            count_open_answers(
+                router,
+                AdmissionCount::new(http.1.connections_at_once, "capacity.connections_at_once"),
+                kind,
+                http.0.trusted_proxies.clone().into(),
+                http.1.ipv6_group,
+            )
+        };
         let internal = internal_routes(&state, host_routes);
         Self {
-            public: private_headers(problems(finish(public, ready.clone()), &state)),
+            public: private_headers(problems(
+                finish(answers(public, ListenerKind::Public), ready.clone()),
+                &state,
+            )),
             internal: private_headers(problems(
                 finish(
-                    listener(
-                        application(if roles.contains(&ProcessRole::Serve) {
-                            internal
-                        } else {
-                            Router::new()
-                        }),
+                    answers(
+                        listener(
+                            application(if roles.contains(&ProcessRole::Serve) {
+                                internal
+                            } else {
+                                Router::new()
+                            }),
+                            ListenerKind::Internal,
+                            http,
+                            None,
+                            Some(&requests),
+                        ),
                         ListenerKind::Internal,
-                        http,
-                        None,
                     ),
                     ready,
                 ),
                 &state,
             )),
-            render: problems(
-                listener(
-                    application(
-                        without_exit_codes(gate(
-                            previews::render_routes(),
-                            &state,
-                            PREVIEWS_SURFACE,
-                            None,
-                        ))
-                        .with_state(state.clone()),
-                    ),
-                    ListenerKind::Render,
-                    http,
-                    None,
-                ),
-                &state,
-            ),
+            render: render_routes(&state, http),
         }
     }
 }
@@ -164,7 +166,12 @@ pub(crate) const CORE_NAMESPACE_AREAS: &[&str] = &[
     "views",
 ];
 
-fn public_routes(state: &AppState, host_routes: Vec<HostRoute>, http: &Config) -> Router {
+fn public_routes(
+    state: &AppState,
+    host_routes: Vec<HostRoute>,
+    http: (&Config, &HttpSettings),
+    requests: &AdmissionCount,
+) -> Router {
     let origins: Vec<_> = origin_routes(state, host_routes)
         .into_iter()
         .map(|(base, routes)| {
@@ -175,6 +182,7 @@ fn public_routes(state: &AppState, host_routes: Vec<HostRoute>, http: &Config) -
                 (base.origin() == state.bases.web.origin())
                     .then(|| state.web_proxy.clone())
                     .flatten(),
+                Some(requests),
             );
             (base, router)
         })
@@ -705,11 +713,25 @@ async fn private_route_headers(request: Request, next: Next) -> Response {
     response
 }
 
-fn listener(router: Router, kind: ListenerKind, http: &Config, proxy: Option<WebProxy>) -> Router {
-    public_web(
-        apply_listener(router, kind, http.trusted_proxies.clone()),
-        proxy,
-    )
+fn listener(
+    router: Router,
+    kind: ListenerKind,
+    http: (&Config, &HttpSettings),
+    proxy: Option<WebProxy>,
+    requests: Option<&AdmissionCount>,
+) -> Router {
+    let router = apply_listener(router, kind, http.0.trusted_proxies.clone());
+    let router = match requests {
+        Some(count) => admit_requests(
+            router,
+            count.clone(),
+            kind,
+            http.0.trusted_proxies.clone().into(),
+            http.1.ipv6_group,
+        ),
+        None => router,
+    };
+    public_web(router, proxy)
 }
 
 fn problems(router: Router, state: &AppState) -> Router {
@@ -902,5 +924,26 @@ fn identity_routes(state: &AppState, listener: Listener) -> Router<AppState> {
                 .build(),
         ],
         Some(WEB_API_SURFACE),
+    )
+}
+
+fn render_routes(state: &AppState, http: (&Config, &HttpSettings)) -> Router {
+    problems(
+        listener(
+            application(
+                without_exit_codes(gate(
+                    previews::render_routes(),
+                    state,
+                    PREVIEWS_SURFACE,
+                    None,
+                ))
+                .with_state(state.clone()),
+            ),
+            ListenerKind::Render,
+            http,
+            None,
+            None,
+        ),
+        state,
     )
 }

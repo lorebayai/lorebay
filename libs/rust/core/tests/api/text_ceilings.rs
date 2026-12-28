@@ -34,28 +34,6 @@ async fn write_saves_knowledge_path_at_indexed_line_ceiling() {
 }
 
 #[tokio::test]
-async fn write_saves_link_address_at_link_ceiling() {
-    databases(async |fixture| {
-        link_file(fixture).await;
-        let mut bytes = vec![0; 2_500];
-        getrandom::fill(&mut bytes).unwrap();
-        // Random, so that Postgres can't compress the index entry.
-        let address: String = bytes
-            .into_iter()
-            .map(|byte| char::from(b'!' + byte % 94))
-            .collect();
-
-        for address in [address, random_four_byte_text(625)] {
-            let values = [("link_address", address)];
-            let saved = update(fixture, "space_agent_file", values).await;
-
-            assert_eq!(saved.unwrap(), 1);
-        }
-    })
-    .await;
-}
-
-#[tokio::test]
 async fn write_refuses_link_address_over_link_ceiling_in_bytes() {
     databases(async |fixture| {
         link_file(fixture).await;

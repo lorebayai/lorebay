@@ -7,7 +7,11 @@ operations by path and method, repairs local references, and drops unreachable
 components. `without_exit_codes`, or `omit_exit_codes` on one method, leaves
 `exit_code` out of the problems of routes only the web calls. Hosts use
 `idempotency_layer` to read idempotency headers and `claim_write` to record or
-replay committed writes.
+replay committed writes. `serve` takes `ConnectionLimits`: open connections,
+health-only places, and request-head deadlines. `admit_requests` counts until
+the answer begins; `count_open_answers` until its last byte. Each refuses
+`server.timeout` past the number or a client share. Reserve health-only places
+only with `count_open_answers`, and merge health routes outside both layers.
 The `RateLimitStore` port supports fixed windows and optional doubling waits.
 The default `MemoryRateLimitStore` shares counters among clones, and
 `DatabaseRateLimitStore` shares counts and waits across processes.

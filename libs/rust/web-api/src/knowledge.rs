@@ -1487,6 +1487,7 @@ async fn execute_operation<S: WebApiState>(
                 .into_response())
         }
         (other, input) => {
+            // Keep the large write future out of every enclosing dispatcher future.
             Box::pin(execute_write_action(
                 (state_extract, caller),
                 (path, other),

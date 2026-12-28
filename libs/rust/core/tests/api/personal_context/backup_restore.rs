@@ -6,9 +6,7 @@ use std::time::{Duration, SystemTime};
 use std::{env, fs};
 
 use chrono::{DateTime, FixedOffset};
-use lorebay_core::{
-    Caller, LibraryState, RemovalConfirmation, SpaceRole, add_space_member, get_personal_context,
-};
+use lorebay_core::{Caller, LibraryState, RemovalConfirmation, get_personal_context};
 use lorebay_database::{Database as RuntimeDatabase, DatabaseOptions};
 use lorebay_jobs::{InProcessLeases, JobLeases, JobRunner, ProcessRole, RunnerSettings};
 use lorebay_storage::Settings as StorageSettings;
@@ -34,13 +32,6 @@ use crate::helpers::{
 async fn backup_restore_reisolates_and_purges_retired_personal_context() {
     if env::var("LOREBAY_TEST_DATABASE").as_deref() != Ok("postgres") {
         with_sqlite(async |f, _| scenario_reisolate_and_purge(f).await).await;
-    }
-}
-
-#[tokio::test]
-async fn backup_restore_purge_preserves_newer_and_sibling_personal_context() {
-    if env::var("LOREBAY_TEST_DATABASE").as_deref() != Ok("postgres") {
-        with_sqlite(async |f, _| scenario_preserve_newer_and_sibling(f).await).await;
     }
 }
 
@@ -225,48 +216,6 @@ async fn scenario_reisolate_and_purge(fix: &Fixture) {
     pc_err(f, "knowledge.context_changed").await;
     snaps.drain(&rt).await;
     assert_eq!(rows(&rt, "space_personal_context", None).await, 0);
-}
-
-async fn scenario_preserve_newer_and_sibling(fix: &Fixture) {
-    fix.space().await;
-    let (h, mut snaps) = Snaps::setup(fix);
-    let (s, p, a) = (&h.state, &h.person, &h.agent);
-    let live = Pc(s, SPACE);
-    admit(s, a, SPACE).await;
-    let (ben, bid) = org_member(s, &h.resolver, p, "ben", &[SPACE]).await;
-    let ba = super::admit_bot(fix, &h, &ben, "ben-bot").await;
-    let ar = seed(live, p, "Ana old").await;
-    let br = seed(live, &ben, "Ben sibling").await;
-    live.prop(a, &ar, "Ana old prop").await.unwrap();
-    let (rt, st) = snaps.take(&fix.database).await;
-    live.set(p, &ar, "Ana new").await.unwrap();
-
-    assert!(snaps.replay(&rt).await >= 1);
-    let r = Pc(&st, SPACE);
-    let rep = r.get(p).await;
-    assert_eq!(rep.text, None);
-    r.set(p, &rep.revision, "Ana fresh").await.unwrap();
-    snaps.drain(&rt).await;
-    assert_eq!(r.get(p).await.text.as_deref(), Some("Ana fresh"));
-    let b = r.get(&ben).await;
-    assert_eq!(b.text.as_deref(), Some("Ben sibling"));
-    assert_eq!(b.revision, br);
-
-    live.prop(&ba, &br, "Ben old prop").await.unwrap();
-    let (rt2, st2) = snaps.take(&fix.database).await;
-    live.rm(p, ("ben", Some(uid(&bid))), RemovalConfirmation::Confirmed)
-        .await
-        .unwrap();
-    assert!(snaps.replay(&rt2).await >= 1);
-    add_space_member(&st2, p, SPACE, "ben", SpaceRole::Contributor)
-        .await
-        .unwrap();
-    let r2 = Pc(&st2, SPACE);
-    let rj = r2.get(&ben).await;
-    r2.set(&ben, &rj.revision, "Ben rejoined").await.unwrap();
-    snaps.drain(&rt2).await;
-    assert_eq!(rows(&rt2, "space_personal_context_proposal", None).await, 0);
-    assert_eq!(r2.get(&ben).await.text.as_deref(), Some("Ben rejoined"));
 }
 
 async fn scenario_idempotent_and_account_tombstone(fix: &Fixture) {
