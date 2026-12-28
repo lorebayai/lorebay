@@ -67,5 +67,5 @@ export function wholeLink(text: string) {
 
 // An address also ends where a link or an image opens.
 export const bareAddress =
-  /https?:\/\/(?:(?!!?\[[^\[\]]+\]\((?:entry:[^\r\n]*|[^\s)]*)\))[^\s<>()]|\([^\s<>()]*\))+/
+  /https?:\/\/(?:(?!!?\[[^\[\]]+\]\((?:entry:[^\r\n]*|[^\s)]+)\))[^\s<>()]|\([^\s<>()]*\))+/
     .source;
