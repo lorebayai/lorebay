@@ -57,6 +57,8 @@ import {
 import { ConfirmDialogPresence } from "../../shell/confirm-dialog-presence";
 import { copyText } from "../../shell/copy-text";
 import { useAppNavigate } from "../../shell/navigation";
+import { isReleased } from "../../capabilities";
+import { useKnowledgeSearch } from "./use-knowledge-search";
 import { FrameOfflineRetry } from "../../shell/offline-retry";
 import { OfflineNotice } from "../../shell/state-view";
 import {
@@ -525,7 +527,14 @@ function KnowledgeWorkspace({
         : undefined,
     [personalContext, router, scene.namespaceId, scene.spaceId, webBase],
   );
-  const [query, setQuery] = useState("");
+  const { query, onQuery, search } = useKnowledgeSearch({
+    base: webBase,
+    namespaceId: scene.namespaceId,
+    spaceId: scene.spaceId,
+    folder: resolved.path,
+    revision: resolved.root,
+    released: isReleased("knowledge_search", scene.navigation.released),
+  });
   const [order, setOrder] = useState<KnowledgeOrder>("name");
   const [dialog, setDialog] = useState<EntryDialog | undefined>(undefined);
   const [takeBackDialog, setTakeBackDialog] = useState<
@@ -822,7 +831,8 @@ function KnowledgeWorkspace({
     const sameTarget =
       next.path.join("/") === resolved.path.join("/") &&
       next.entryId === currentEntry?.id;
-    if (sameTarget) {
+    // A renamed entry keeps its folder and ID but has a new address to load.
+    if (sameTarget && !next.entryHref) {
       if (editor) {
         setEditor(undefined);
         if (next.order !== undefined) setOrder(next.order);
@@ -839,13 +849,14 @@ function KnowledgeWorkspace({
     leaveEditorFor(() => {
       setLeaving("away");
       navigate(
-        target
-          ? knowledgeHref(
-              knowledgeBase,
-              levelsAt(resolved.root, target.canonicalPath ?? next.path),
-              target,
-            )
-          : knowledgeHref(knowledgeBase, levelsAt(resolved.root, next.path)),
+        next.entryHref ??
+          (target
+            ? knowledgeHref(
+                knowledgeBase,
+                levelsAt(resolved.root, target.canonicalPath ?? next.path),
+                target,
+              )
+            : knowledgeHref(knowledgeBase, levelsAt(resolved.root, next.path))),
       );
     });
   }
@@ -2307,6 +2318,7 @@ function KnowledgeWorkspace({
           order,
         }}
         query={query}
+        search={search}
         phone={phone}
         canReview={canWrite && Boolean(review)}
         waiting={review?.waiting}
@@ -2539,7 +2551,7 @@ function KnowledgeWorkspace({
           ) : undefined
         }
         onLocation={handleLocation}
-        onQuery={setQuery}
+        onQuery={onQuery}
         onAction={handleAction}
         onReview={openReview}
         onHealth={() => {}}
