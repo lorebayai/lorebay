@@ -229,6 +229,17 @@ pub(super) fn record_change(
         ("from".into(), json!(before.health)),
         ("to".into(), json!(derived.health())),
     ]);
+    let failed: Vec<String> = derived
+        .rules
+        .iter()
+        .filter_map(|rule| match rule {
+            HealthRule::CheckFailed { number, .. } => Some(format_key(KeyKind::Check, *number)),
+            _ => None,
+        })
+        .collect();
+    if !failed.is_empty() {
+        metadata.insert("failed_checks".into(), json!(failed));
+    }
     // Only active goals notify health changes; ending, returning to proposed, or activating/reactivating one does not.
     if before.state == "active"
         && !matches!(

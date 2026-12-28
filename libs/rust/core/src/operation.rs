@@ -44,6 +44,7 @@ use crate::domain::stored::{require_stored_id, stored_id};
 use crate::domain::validate_agent_session_key;
 use crate::domain::{
     ArchiveRule, NewArrival, archive_rule, arrival_active_model, live_archived_space,
+    reads_archive_target,
 };
 use crate::entity::{agent_arrival, space_task};
 use crate::rate_limit::{AGENT_WRITE_PREFIX, counts_toward_agent_write_limit};
@@ -151,6 +152,16 @@ pub enum PersonalContextAccess {
     Person,
     /// A tool sign-in that posts only to its person.
     PersonalTool,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct PersonSignInLookup {
+    pub tenant_id: Uuid,
+    pub sign_in: Uuid,
+    pub person: Uuid,
+    #[builder(default = None)]
+    pub channel: Option<crate::ActorChannel>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
@@ -377,6 +388,34 @@ pub trait CallerResolver: Send + Sync {
         _sign_in: Uuid,
         _agent: Uuid,
     ) -> BoxFuture<'a, InterfaceResult<Option<Caller>>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    /// Reads the person caller under `lookup` without locking rows, for pre-settlement reconstruction.
+    fn signed_in_person_in_transaction<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        _lookup: PersonSignInLookup,
+    ) -> BoxFuture<'a, InterfaceResult<Option<Caller>>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    /// Locks and verifies the person's account, tenant, and `account_person` link before Host Entitlements.
+    fn lock_person_authority_in_transaction<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        _lookup: PersonSignInLookup,
+    ) -> BoxFuture<'a, InterfaceResult<Option<Caller>>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    /// Locks and verifies the person's matching browser session or CLI sign-in after Host Entitlements.
+    fn lock_person_sign_in_in_transaction<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        _account_id: Uuid,
+        _lookup: PersonSignInLookup,
+    ) -> BoxFuture<'a, InterfaceResult<Option<Option<String>>>> {
         Box::pin(async { Ok(None) })
     }
 
@@ -888,6 +927,37 @@ impl LibraryState {
             .await
     }
 
+    pub(crate) async fn signed_in_person(
+        &self,
+        transaction: &DatabaseTransaction,
+        lookup: PersonSignInLookup,
+    ) -> InterfaceResult<Option<Caller>> {
+        self.caller
+            .signed_in_person_in_transaction(transaction, lookup)
+            .await
+    }
+
+    pub(crate) async fn lock_person_authority(
+        &self,
+        transaction: &DatabaseTransaction,
+        lookup: PersonSignInLookup,
+    ) -> InterfaceResult<Option<Caller>> {
+        self.caller
+            .lock_person_authority_in_transaction(transaction, lookup)
+            .await
+    }
+
+    pub(crate) async fn lock_person_sign_in(
+        &self,
+        transaction: &DatabaseTransaction,
+        account_id: Uuid,
+        lookup: PersonSignInLookup,
+    ) -> InterfaceResult<Option<Option<String>>> {
+        self.caller
+            .lock_person_sign_in_in_transaction(transaction, account_id, lookup)
+            .await
+    }
+
     pub fn settings(&self) -> &LibrarySettings {
         &self.settings
     }
@@ -1335,10 +1405,20 @@ impl LibraryState {
                     new_agent: false,
                     host_kind: None,
                 };
-                self.allow_call(handle.transaction(), &call)
-                    .await?
-                    .map_err(ReadFailure::Caller)?;
-                read(handle, prepared).await.map_err(ReadFailure::Operation)
+                let archive_read = operation == CallOperation::Read("get_request")
+                    && caller.is_agent()
+                    && reads_archive_target(handle, caller, target).await?;
+                let allowed = if archive_read {
+                    self.allow_caller_policy(handle.transaction(), &call)
+                        .await?
+                } else {
+                    self.allow_call(handle.transaction(), &call).await?
+                };
+                allowed.map_err(ReadFailure::Caller)?;
+                read(handle, prepared)
+                    .await
+                    .map(|value| (value, archive_read))
+                    .map_err(ReadFailure::Operation)
             })
             .await;
         if self.departures == Departures::Deliver
@@ -1346,7 +1426,7 @@ impl LibraryState {
             && !no_space_exempt(operation)
             && matches!(
                 &result,
-                Ok(_)
+                Ok((_, false))
                     | Err(ReadFailure::Operation(_))
                     | Err(ReadFailure::Caller(CallerError::AgentNoSpace(_)))
             )
@@ -1355,7 +1435,7 @@ impl LibraryState {
             return Err(notice.into_refusal().into());
         }
         match result {
-            Ok(value) => Ok(value),
+            Ok((value, _)) => Ok(value),
             Err(ReadFailure::Operation(error)) => Err(error),
             Err(ReadFailure::Caller(error)) => Err(error.into()),
             Err(ReadFailure::Internal(error)) => Err(error.into()),
@@ -1739,6 +1819,10 @@ pub(crate) fn route_arrival(task: Option<&space_task::Model>, item: &NewArrival)
     {
         return ArrivalRoute::Session(sign_in, session);
     }
+    // A take-back concerns the delivered result, even when the next attempt is unheld.
+    if item.kind == "not_me" && item.request_id.is_none() {
+        return ArrivalRoute::Agent;
+    }
     if task.holder.is_none() && matches!(task.state.as_str(), "planned" | "working" | "waiting") {
         return ArrivalRoute::Task;
     }
@@ -1853,6 +1937,11 @@ enum JoinPass {
 }
 
 impl<'a> Write<'a> {
+    /// Lets a read run the previews a write runs; nothing is recorded or committed.
+    pub(crate) fn preview(state: &'a LibraryState, transaction: &'a DatabaseTransaction) -> Self {
+        Self::new(state, transaction)
+    }
+
     fn new(state: &'a LibraryState, transaction: &'a DatabaseTransaction) -> Self {
         Self {
             state,
@@ -2036,7 +2125,28 @@ impl<'a> Write<'a> {
         target: CallTarget<'_>,
         subject: Option<WriteSubject<'_>>,
     ) -> InterfaceResult<Result<(), CallerError>> {
-        boxed(|| self.begin_operation_with_space(caller, operation, (target, None), subject)).await
+        boxed(|| {
+            self.begin_operation_with_space(caller, (operation, false), (target, None), subject)
+        })
+        .await
+    }
+
+    /// Begins a target-aware write after caller policy and space planning while deferring `allow_write`
+    /// so locked authority and role refresh can run before Host Entitlements.
+    pub(crate) async fn begin_operation_deferring_allowance(
+        &mut self,
+        caller: &Caller,
+        operation: WriteOperation,
+        target: CallTarget<'_>,
+    ) -> InterfaceResult<Result<Option<String>, CallerError>> {
+        match boxed(|| {
+            self.begin_operation_with_space(caller, (operation, true), (target, None), None)
+        })
+        .await?
+        {
+            Ok(()) => Ok(Ok(self.planned_space.flatten().map(|id| id.to_string()))),
+            Err(refused) => Ok(Err(refused)),
+        }
     }
 
     pub(crate) async fn begin_add_member(
@@ -2047,7 +2157,7 @@ impl<'a> Write<'a> {
     ) -> InterfaceResult<Result<(), CallerError>> {
         self.begin_operation_with_space(
             caller,
-            WriteOperation::AddMember,
+            (WriteOperation::AddMember, false),
             (CallTarget::Space(reference), Some(checked)),
             None,
         )
@@ -2057,7 +2167,7 @@ impl<'a> Write<'a> {
     async fn begin_operation_with_space(
         &mut self,
         caller: &Caller,
-        operation: WriteOperation,
+        (operation, defer_explicit): (WriteOperation, bool),
         (target, checked): (CallTarget<'_>, Option<&TargetSpace>),
         subject: Option<WriteSubject<'_>>,
     ) -> InterfaceResult<Result<(), CallerError>> {
@@ -2097,7 +2207,7 @@ impl<'a> Write<'a> {
         {
             return Ok(Err(refused));
         }
-        let defer_allowance = preapproved || defers_allowance(operation, subject);
+        let defer_allowance = defer_explicit || preapproved || defers_allowance(operation, subject);
         let space_id = space.map(|space| space.id.as_str());
         if !defer_allowance
             && let Err(refused) = self
@@ -3551,6 +3661,7 @@ pub enum WriteOperation {
     MovePin,
     NotMeKnowledge,
     NotMeRequest,
+    NotMeTask,
     NotYetGoal,
     OkAgent,
     PassPersonRequest,

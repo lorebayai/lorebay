@@ -22,11 +22,12 @@ use super::decision_channel::DecisionChannel;
 use super::key::{ItemRef, KeyKind, format_key};
 use super::people::people_names;
 use super::person_request_apply::StepUpWait;
+use super::person_request_list::knowledge_decision_outcome;
 use super::person_request_withdraw::PersonRequestTarget;
 use super::person_request_withdraw::apply_withdrawal;
 use super::person_requests::{
-    is_asking_agent, is_party, person_request_result, project_request_result, unknown_request,
-    withhold_change_words,
+    is_asking_agent, is_party, person_request_result, project_request_result,
+    reads_archive_approval, unknown_request, withhold_change_words,
 };
 use super::record_deletion::DeletedOfferOutcome;
 use super::request_arrivals::queue_withdrawal;
@@ -50,7 +51,9 @@ use super::{
 };
 use crate::StoredReason;
 use crate::TextSettings;
-use crate::entity::{agent_org_join, space_person_request, space_request_hold, space_task};
+use crate::entity::{
+    agent_org_join, space_person_request, space_request_hold, space_request_relay, space_task,
+};
 use crate::events::{
     MEMBER_CHANGED, REQUEST_ASKER, REQUEST_ASKER_AGENT, REQUEST_STALE, REQUEST_WAITS_ON_AFTER,
     REQUEST_WITHDRAWN,
@@ -116,7 +119,7 @@ pub struct RequestDecline {
 pub enum ApproveRequestOutcome {
     Done(Box<DecidedRequest>),
     Waiting(StepUpWait),
-    /// The change asked for can never be made, so the approval only withdrew the request.
+    /// The change asked for cannot or need not be made, so the approval only withdrew the request.
     Withdrawn(Box<DecidedRequest>),
 }
 
@@ -826,6 +829,12 @@ pub async fn record_request_pickup(
         .read_in_tenant(&caller.tenant_id, request)
         .await?
         .ok_or(PersonRequestError::NotFound)?;
+    if reads_archive_approval(write.handle(), caller, &discovered).await? {
+        open_request_spaces(write, &discovered, SpaceEntry::Other, None).await?;
+        let mut row = lock_request_in_tenant(write, &caller.tenant_id, request).await?;
+        let now = stored_time(write.now_millis()?)?.with_timezone(&Utc);
+        return save_pickup(write, caller, &mut row, now).await;
+    }
     let (mut row, role) =
         lock_for_reader(write, caller, (&discovered, request), ReaderWrite::Pickup).await?;
     if row.requester_agent_id != caller.agent_id() || caller.agent_id().is_none() {
@@ -850,9 +859,18 @@ pub async fn record_request_pickup(
     {
         super::task_leases::reconcile_request(write, &row).await?;
     }
+    save_pickup(write, caller, &mut row, now).await
+}
+
+async fn save_pickup(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    row: &mut space_person_request::Model,
+    now: DateTime<Utc>,
+) -> Result<Option<ApiTime>, PersonRequestError> {
     if row.status == "resolved" && row.picked_up_at.is_none() {
         row.picked_up_at = Some(now.fixed_offset());
-        save_request(write, &row).await?;
+        save_request(write, row).await?;
         write.record(
             WriteOperation::RecordRequestPickup,
             &caller.tenant_id,
@@ -2484,15 +2502,51 @@ fn relay_act(operation: WriteOperation) -> RelayAct {
 }
 
 pub(super) fn decision_outcome(row: &space_person_request::Model) -> String {
-    own_words(row).unwrap_or_else(|| match row.resolution_decision.as_deref() {
-        Some("approve_goal" | "approve_request" | "ok_agent") => "Approved".into(),
-        Some("accept_task") => "Accepted".into(),
-        Some("confirm_goal") => "Confirmed".into(),
-        Some("not_yet_goal") => "Not yet".into(),
-        Some("return_task") => "Returned".into(),
-        Some("decline_request") if row.kind == "question" => "Dismissed".into(),
+    own_words(row).unwrap_or_else(|| decision_label(row).to_owned())
+}
+
+pub(super) fn decision_label(row: &space_person_request::Model) -> &'static str {
+    match row.resolution_decision.as_deref() {
+        Some("approve_goal" | "approve_request" | "ok_agent") => "Approved",
+        Some("accept_task") => "Accepted",
+        Some("answer_goal") => "Answered",
+        Some("confirm_goal") => "Confirmed",
+        Some("not_yet_goal") => "Not yet",
+        Some("return_task") => "Returned",
+        Some("decline_request") if row.kind == "question" => "Dismissed",
+        _ => "Declined",
+    }
+}
+
+/// Words a relayed decision from its relay, which outlives the request's own outcome.
+pub(super) fn relay_outcome(
+    request: &space_person_request::Model,
+    relay: &space_request_relay::Model,
+) -> String {
+    match relay.operation.as_str() {
+        "accept_task" => "Accepted".into(),
+        "answer_goal" => "Answered".into(),
+        "answer_request" if relay.mapped_option_id.is_none() && request.kind == "question" => {
+            message!(
+                messages,
+                "request-relayed-answer-quote",
+                quote = Value::Text(relay.quote.clone())
+            )
+            .english()
+        }
+        "answer_request" => relay
+            .mapped_option_id
+            .and_then(|id| option_label(request, &id.to_string()))
+            .unwrap_or_else(|| "Answered".into()),
+        "approve_knowledge" => knowledge_decision_outcome("approved", None).1,
+        "approve_request" | "approve_goal" => "Approved".into(),
+        "confirm_goal" => "Confirmed".into(),
+        "decline_knowledge" => knowledge_decision_outcome("rejected", None).1,
+        "not_yet_goal" => "Not yet".into(),
+        "return_task" => "Returned".into(),
+        "decline_request" if request.kind == "question" => "Dismissed".into(),
         _ => "Declined".into(),
-    })
+    }
 }
 
 pub(super) fn option_label(row: &space_person_request::Model, option: &str) -> Option<String> {

@@ -53,6 +53,21 @@ import type {
 } from "./inbox-data";
 
 const minute = 60_000;
+
+function projectTakenBackDecisions(
+  t: Translate,
+  decisions: InboxRequest["taken_back_decisions"],
+) {
+  return decisions?.map(({ id, outcome, voided_by }) => ({
+    id,
+    words: t("web.catchUp.inbox.earlierDecision", {
+      outcome: `\u2068${outcome}\u2069`,
+      takenBack: t("web.catchUp.inbox.takenBackBy", {
+        name: `\u2068${voided_by.name}\u2069`,
+      }),
+    }),
+  }));
+}
 const verbs = {
   answer_request: "Answered",
   approve_request: "Approved",
@@ -260,8 +275,26 @@ function isAgentJoin(row: InboxRequest) {
 function shownTitle(t: Translate, row: InboxRequest, reader?: string) {
   if (row.target) return row.target.title;
   if (isAgentJoin(row)) return agentJoinName(t, row, reader);
-  if (row.kind === "proposal")
-    return knowledgeProposalName(t, { ...row, target: null }, reader);
+  if (row.kind === "proposal") {
+    const remaining = waitingProposals(row);
+    const single = remaining.length === 1 ? remaining[0] : undefined;
+    const singleTarget =
+      row.state === "open" &&
+      typeof single === "object" &&
+      single !== null &&
+      "target" in single &&
+      typeof single.target === "object" &&
+      single.target !== null &&
+      "path" in single.target &&
+      typeof single.target.path === "string"
+        ? { path: single.target.path }
+        : null;
+    return knowledgeProposalName(
+      t,
+      { ...row, target: singleTarget, proposals: remaining },
+      reader,
+    );
+  }
   return undefined;
 }
 
@@ -340,7 +373,7 @@ export function requestView(
       decide: "Goal decision",
     } as const
   )[row.verb];
-  const question =
+  const asked =
     "question" in words
       ? words.question
       : "action" in words
@@ -351,7 +384,7 @@ export function requestView(
             ? words.ask
             : "needs" in words
               ? words.needs
-              : (shownTitle(t, row, reader) ?? "");
+              : undefined;
   const minutes = (now - Date.parse(row.asked_at)) / minute;
   const focusTarget = focus?.target;
   const space = row.space;
@@ -416,11 +449,13 @@ export function requestView(
     assignedTo: row.waits_on?.name ?? "",
     age: formats(locale).age(minutes),
     minutes,
-    question,
+    question: asked ?? shownTitle(t, row, reader) ?? "",
+    composed: asked === undefined || undefined,
     target,
     targetRequestId: row.key ?? undefined,
     blocking: row.blocking,
     taskFinished: row.task?.state === "done" || undefined,
+    takenBackDecisions: projectTakenBackDecisions(t, row.taken_back_decisions),
     meanwhile: words.meanwhile,
     options: "options" in words ? words.options : undefined,
     optionOnly:
@@ -502,7 +537,7 @@ export function resolutionOutcome(
       reason: outcome,
       showChannelSeparately: Boolean(resolution.relay?.attribution),
     });
-  const batch = knowledgeBatchOutcome(t, row, decision);
+  const batch = knowledgeBatchOutcome(t, row, resolution);
   if (batch)
     return {
       verb: "Resolved",
@@ -593,6 +628,31 @@ function receiptReversal(target: NotMe | null | undefined) {
   };
 }
 
+export function waitingProposals<
+  T extends Pick<InboxRequest, "state" | "proposals">,
+>(row: T): T["proposals"] {
+  if (row.state !== "open") return row.proposals;
+  const hasFields = row.proposals.some(
+    (item) =>
+      typeof item === "object" &&
+      item !== null &&
+      ("status" in item || "outdated" in item),
+  );
+  if (!hasFields) return row.proposals;
+  return row.proposals.filter((item) => {
+    if (typeof item !== "object" || item === null) return false;
+    if ("status" in item && item.status !== "pending") return false;
+    if ("outdated" in item && item.outdated === true) return false;
+    return true;
+  });
+}
+
+export function openProposalCount(
+  row: Pick<InboxRequest, "state" | "proposals">,
+): number {
+  return waitingProposals(row).length;
+}
+
 export function requestRowActivity(
   row: InboxRequest,
   request: Request,
@@ -609,13 +669,14 @@ export function requestRowActivity(
       : request.asker;
   item.spaceName = row.space?.name;
   if (row.task?.title) {
+    const openCount = openProposalCount(row);
     item.taskRequest = {
       title: row.task.title,
       asker,
       words:
-        row.kind === "proposal" && !row.target
+        row.kind === "proposal" && !row.target && openCount > 0
           ? t("web.catchUp.inbox.knowledgeChangeCount", {
-              count: row.proposals.length,
+              count: openCount,
             })
           : request.question,
     };
@@ -635,7 +696,9 @@ export function requestRowActivity(
     attribution &&
     relayProvenance(item.receipt.channel, attribution);
   const taken =
-    target?.state === "voided" && !row.resolution.outcome_names_take_back
+    target?.state === "voided" &&
+    !row.resolution.outcome_names_take_back &&
+    !outcome?.closingKnowledgeDecision
       ? t("web.catchUp.inbox.takenBackBy", {
           name: `\u2068${target.voided_by.name}\u2069`,
         })
@@ -720,6 +783,8 @@ export function updateActivity(
   return {
     ...baseActivity,
     text: show?.text ?? baseActivity.text,
+    approvedText:
+      target?.state === "available" ? detail?.approvedText : undefined,
     href:
       link(detail?.destination, ["task", "file", "knowledge", "request"]) ??
       link(show?.short_link, [

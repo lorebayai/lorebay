@@ -355,14 +355,21 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         task_id: Uuid,
         version: i64,
     ) -> Result<Option<Model>, DbErr> {
-        Entity::find()
-            .filter(Column::FromTaskId.eq(task_id))
-            .filter(Column::Kind.eq("result"))
-            .filter(Column::TargetVersion.eq(version))
-            .order_by_desc(Column::CreatedAt)
-            .order_by_desc(Column::Id)
+        latest_result_for_task_version(task_id, version)
             .one(self.connection)
             .await
+    }
+
+    pub async fn lock_latest_result_for_task_version(
+        &self,
+        task_id: Uuid,
+        version: i64,
+    ) -> Result<Option<Model>, DbErr> {
+        let mut query = latest_result_for_task_version(task_id, version);
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            query = query.lock(LockType::NoKeyUpdate);
+        }
+        query.one(self.connection).await
     }
 
     pub async fn open_results_for_tasks(&self, task_ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
@@ -606,18 +613,30 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
 
     pub async fn namespace_key(
         &self,
-        tenant: &str,
-        person: &str,
+        (tenant, person): (&str, &str),
         agent: Option<Uuid>,
         number: i64,
+        archive_receipts: bool,
     ) -> Result<Vec<Model>, DbErr> {
         if stored_id(person).is_none() {
             return Ok(Vec::new());
         }
+        let mut readable = Condition::any()
+            .add(Column::SpaceId.in_subquery(readable_spaces_subquery(person, agent)));
+        if let Some(agent) = agent.filter(|_| archive_receipts) {
+            readable = readable.add(
+                Condition::all()
+                    .add(Column::RequesterAgentId.eq(agent))
+                    .add(Column::RequestedBy.eq(stored_id(person)))
+                    .add(Column::Operation.eq("archive_space"))
+                    .add(Column::ResolutionDecision.eq("approve_request"))
+                    .add(Column::SpaceId.in_subquery(readable_spaces_subquery(person, None))),
+            );
+        }
         Entity::find()
             .filter(Column::TenantId.eq(stored_id(tenant)))
             .filter(Column::Number.eq(number))
-            .filter(Column::SpaceId.in_subquery(readable_spaces_subquery(person, agent)))
+            .filter(readable)
             .limit(2)
             .all(self.connection)
             .await
@@ -1545,4 +1564,13 @@ fn goal_proposal_text(values: Option<&Value>) -> Vec<String> {
         .filter_map(Value::as_str)
         .map(str::to_owned)
         .collect()
+}
+
+fn latest_result_for_task_version(task_id: Uuid, version: i64) -> sea_orm::Select<Entity> {
+    Entity::find()
+        .filter(Column::FromTaskId.eq(task_id))
+        .filter(Column::Kind.eq("result"))
+        .filter(Column::TargetVersion.eq(version))
+        .order_by_desc(Column::CreatedAt)
+        .order_by_desc(Column::Id)
 }

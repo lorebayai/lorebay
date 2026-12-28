@@ -1234,13 +1234,13 @@ async fn assert_cli_solo_no_reviewer(server: &Server) {
     assert_success(&shown);
     let out = String::from_utf8_lossy(&shown.stdout);
     assert!(out.contains("No reviewer yet"));
-    assert!(out.contains("No reviewer besides"));
+    assert!(out.contains("No reviewer has been assigned."));
 
     let asked = server.run(&["task", "review", key, "--space", &solo]).await;
     assert_success(&asked);
     let asked_out = String::from_utf8_lossy(&asked.stdout);
     assert!(asked_out.contains("No reviewer yet"));
-    assert!(asked_out.contains("No reviewer besides"));
+    assert!(asked_out.contains("No reviewer has been assigned."));
 }
 
 #[tokio::test]
@@ -1880,5 +1880,5 @@ async fn task_show_results_keeps_relayed_verdict_words_bare_for_cli_reader() {
         verdict["relay"]["agent"]["name"],
         format!("{sponsor}'s Harbor")
     );
-    assert_eq!(verdict["channel"], "relayed by Harbor (Harbor)");
+    assert_eq!(verdict["channel"], "relayed by Harbor");
 }

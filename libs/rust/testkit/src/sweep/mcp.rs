@@ -9,6 +9,7 @@ use super::{Ledger, text};
 
 pub const TOOLS: &[&str] = &[
     "accept_task",
+    "not_me_task",
     "add_checkpoint",
     "add_finding",
     "add_round",
@@ -244,6 +245,9 @@ pub(super) fn arguments(name: &str, target: &Target) -> Value {
             "description":"foreign file", "size":1, "content":"x", "encoding":"utf-8"}),
         "review_task" => {
             json!({"task_id":target.task["task_id"], "reviewer":target.goal["owner"]["id"]})
+        }
+        "not_me_task" => {
+            json!({"task_id":target.task["task_id"], "decision":"01900000-0000-7000-8000-000000000001"})
         }
         "accept_task" => {
             json!({"task_id":target.task["task_id"], "version":1})

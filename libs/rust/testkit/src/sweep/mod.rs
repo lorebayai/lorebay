@@ -410,6 +410,7 @@ macro_rules! isolation_sweep {
             NotMeKnowledge => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/not-me"),
             DismissKnowledge => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/dismiss"),
             NotMeRequest => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/not-me"),
+            NotMeTask => $crate::IsolationWriteDriver::Tool("not_me_task"),
             RejectPersonRequest => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/decline"),
             RemoveAgent => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api"),
             RemoveMember => $crate::IsolationWriteDriver::Http("DELETE", "/v1/namespaces/{namespace}/spaces/{space}/members/{member}"),

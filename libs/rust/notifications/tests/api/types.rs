@@ -1172,6 +1172,43 @@ fn relayed_goal_proposal_decisions_name_approval_and_decline() -> Result<()> {
 }
 
 #[test]
+fn relayed_update_names_an_agent_named_after_its_tool_once() -> Result<()> {
+    let registry = TypeRegistry::new(core_types())?;
+    let mut context = context(&directory_names())?;
+    context.decision = Some(Box::new(
+        DecisionFacts::builder()
+            .agent_id(Some(HARBOR))
+            .vendor_name(Some(String::from("Harbor")))
+            .decider_id(Some(SAM))
+            .decision(Some("answer_request".into()))
+            .request_kind("question")
+            .target_key(Some("T-59".into()))
+            .target_title(Some("Refunds batch 3".into()))
+            .words(Some("Refund $500".into()))
+            .space_id(Some(SPACE))
+            .decided_at(None)
+            .link(None)
+            .build(),
+    ));
+    let fields = Fields(BTreeMap::from([
+        ("tenant_id".into(), json!(TENANT)),
+        ("space_id".into(), json!(SPACE)),
+        ("agent_id".into(), json!(HARBOR)),
+    ]));
+
+    let rendered = registry
+        .render("decisions.recorded", &fields, &context)
+        .context("Relayed decision")?;
+
+    let subject = rendered.subject.english();
+    assert!(
+        subject.starts_with("Harbor recorded your answer"),
+        "{subject}"
+    );
+    Ok(())
+}
+
+#[test]
 fn erased_agent_keeps_relayed_update_with_reply_fallback_name() -> Result<()> {
     let registry = TypeRegistry::new(core_types())?;
     let mut context = context(&directory_names())?;
@@ -1205,6 +1242,21 @@ fn erased_agent_keeps_relayed_update_with_reply_fallback_name() -> Result<()> {
         "{subject}"
     );
     assert!(subject.ends_with(" (taken back)"), "{subject}");
+    let approval = context
+        .decision
+        .as_deref_mut()
+        .context("missing approval facts")?;
+    approval.decision = Some("approve_knowledge".into());
+    approval.voided_by = Some("Sam".into());
+    let subject = registry
+        .render("decisions.recorded", &fields, &context)
+        .context("Recorded approval remains visible")?
+        .subject
+        .english();
+    assert!(
+        subject.ends_with(" · taken back by Sam (Not me)"),
+        "{subject}"
+    );
     Ok(())
 }
 

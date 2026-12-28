@@ -135,6 +135,11 @@
   grid-area: space;
 }
 
+/* The held line's last words say where Undo is, so they are never cut off. */
+.activitySpace[data-wraps] {
+  white-space: normal;
+}
+
 .activityState {
   grid-area: state;
 }

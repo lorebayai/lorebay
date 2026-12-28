@@ -28,7 +28,10 @@ use super::task_access::{TaskAccessError, TaskAction, check_task, resolve_task};
 use super::task_endings::{clean_task_text, resolve_duplicate_task};
 use super::task_review::TaskReviewState;
 use super::tasks::{ParentTask, TaskError, TaskTarget, readable_task, readable_tasks};
-use super::{PersonRequestError, PersonRequestPerson, RequestRelay};
+use super::{
+    DecisionTarget, NotMe, NotMeRead, PersonRequestError, PersonRequestPerson, RequestRelay,
+    read_not_me_states,
+};
 use crate::entity::{
     space_person_request, space_request_relay, space_task, space_task_result, space_task_verdict,
 };
@@ -191,6 +194,8 @@ pub struct TaskVerdict {
     pub decline_of: Option<ParentTask>,
     pub relay: Option<RequestRelay>,
     pub voided_by: Option<TaskVerdictPerson>,
+    #[builder(default = None)]
+    pub not_me: Option<NotMe>,
 }
 
 impl TaskVerdict {
@@ -385,7 +390,7 @@ async fn decide_task_verdict(
     write
         .begin_operation(caller, request.operation(), target.into())
         .await??;
-    let space_id = reachability_precheck(write, caller, target).await?;
+    let (_, space_id) = reachability_precheck(write, caller, target).await?;
     lock_tenant_for_write(write.transaction(), &caller.tenant_id)
         .await
         .map_err(SpaceAccessError::from)?;
@@ -437,11 +442,11 @@ fn validate_verdict_request(caller: &Caller, request: &VerdictRequest) -> Result
     Ok(())
 }
 
-async fn reachability_precheck(
+pub(super) async fn reachability_precheck(
     write: &Write<'_>,
     caller: &Caller,
     target: TaskTarget<'_>,
-) -> Result<Uuid, TaskError> {
+) -> Result<(Uuid, Uuid), TaskAccessError> {
     write
         .handle()
         .check_live_tenant(&caller.tenant_id)
@@ -459,7 +464,7 @@ async fn reachability_precheck(
         .await
         .map_err(TaskAccessError::from)?
         .ok_or(TaskAccessError::NotFound)?;
-    Ok(task.space_id)
+    Ok((task.id, task.space_id))
 }
 
 struct StandingVerdicts {
@@ -482,7 +487,7 @@ async fn apply_verdict(
         .await?
         .ok_or_else(|| anyhow::anyhow!("Done task missing latest result"))?;
     let (open_request, standing) =
-        lock_request_and_verdicts(write.transaction(), task.id, result_row.id).await?;
+        lock_request_and_verdicts(write.transaction(), task, result_row.id).await?;
     let caller_person_id = require_stored_id(caller.person_id())?;
     let same_party = result_row.person_id == caller_person_id;
     let relay = prepare_relay_verdict(
@@ -609,6 +614,7 @@ async fn prepare_relay_verdict(
 
 pub(super) async fn standing_verdicts_for_result(
     transaction: &DatabaseTransaction,
+    tenant: Uuid,
     result_id: Uuid,
 ) -> Result<(Vec<space_task_verdict::Model>, i64), DbErr> {
     let all = TaskVerdictRepository::builder()
@@ -621,7 +627,7 @@ pub(super) async fn standing_verdicts_for_result(
     let voided: HashSet<Uuid> = RequestRelayRepository::builder()
         .connection(transaction)
         .build()
-        .by_ids(&ids)
+        .by_ids(tenant, &ids)
         .await?
         .into_iter()
         .filter(|relay| relay.voided_at.is_some())
@@ -636,16 +642,16 @@ pub(super) async fn standing_verdicts_for_result(
 
 async fn lock_request_and_verdicts(
     transaction: &DatabaseTransaction,
-    task_id: Uuid,
+    task: &space_task::Model,
     result_id: Uuid,
 ) -> Result<(Option<space_person_request::Model>, StandingVerdicts), TaskError> {
     let open_request = PersonRequestRepository::builder()
         .connection(transaction)
         .build()
-        .lock_open_result_for_task(task_id)
+        .lock_open_result_for_task(task.id)
         .await?;
     let (mut standing, highest_sequence) =
-        standing_verdicts_for_result(transaction, result_id).await?;
+        standing_verdicts_for_result(transaction, task.tenant_id, result_id).await?;
     let latest = standing.pop();
     let previous_revision = standing.last().map_or(0, |row| row.sequence);
     Ok((
@@ -1269,11 +1275,7 @@ fn record_verdict_event(
     ),
     (request, resolved_request_id, is_relay): (&VerdictRequest, Option<Uuid>, bool),
 ) {
-    let mut reference = object_refs("task", task.id, Some(task.space_id));
-    reference.version = Some(result_row.version);
-    if let Some(record) = reference.record.as_mut() {
-        record.key = Some(format_key(KeyKind::Task, task.number));
-    }
+    let reference = verdict_task_ref(task, result_row.version);
     let recipients = vec![result_row.person_id];
     let mut metadata = BTreeMap::from([
         ("before".into(), json!(result_row.review_state)),
@@ -1321,6 +1323,15 @@ fn record_verdict_event(
     );
 }
 
+pub(super) fn verdict_task_ref(task: &space_task::Model, version: i64) -> crate::Refs {
+    let mut reference = object_refs("task", task.id, Some(task.space_id));
+    reference.version = Some(version);
+    if let Some(record) = reference.record.as_mut() {
+        record.key = Some(format_key(KeyKind::Task, task.number));
+    }
+    reference
+}
+
 async fn build_verdict_outcome(
     transaction: &DatabaseTransaction,
     (state, caller): (&LibraryState, &Caller),
@@ -1331,6 +1342,7 @@ async fn build_verdict_outcome(
         (state, Some(caller)),
         (transaction, &caller.tenant_id),
         VerdictResultMeta {
+            task_id: task.id,
             version: result_row.version,
             agent_id: result_row.agent_id,
             task_key: format_key(KeyKind::Task, task.number),
@@ -1362,6 +1374,7 @@ async fn build_verdict_outcome(
 
 #[derive(Clone, Debug)]
 pub(super) struct VerdictResultMeta {
+    pub task_id: Uuid,
     pub version: i64,
     pub agent_id: Uuid,
     pub task_key: String,
@@ -1428,11 +1441,46 @@ pub(super) async fn build_verdicts_by_result(
     let relays: HashMap<Uuid, space_request_relay::Model> = RequestRelayRepository::builder()
         .connection(transaction)
         .build()
-        .by_ids(&verdict_ids)
+        .by_ids(require_stored_id(tenant)?, &verdict_ids)
         .await?
         .into_iter()
         .map(|row| (row.id, row))
         .collect();
+    let (agents, bare_agents) = verdict_agent_names(transaction, caller, &relays).await?;
+    let mut not_me = verdict_not_me(
+        (state, caller),
+        (transaction, tenant),
+        result_meta,
+        rows,
+        &relays,
+    )
+    .await?;
+    let names = verdict_people_names(transaction, tenant, rows, &relays).await?;
+    let tasks = readable_duplicates(state, transaction, caller, rows).await?;
+    let mut by_result: HashMap<Uuid, Vec<TaskVerdict>> = HashMap::new();
+    for row in rows {
+        let meta = result_meta
+            .get(&row.task_result_id)
+            .ok_or_else(|| anyhow::anyhow!("Missing result metadata for verdict"))?;
+        let relay = relays
+            .get(&row.id)
+            .map(|relay| build_verdict_relay(relay, meta, &names, (&agents, &bare_agents)))
+            .transpose()?;
+        let result_id = row.task_result_id;
+        let mut built = verdict_from_row(row, meta.version, &names, &tasks, relay)?;
+        built.not_me = not_me.remove(&row.id);
+        by_result.entry(result_id).or_default().push(built);
+    }
+    Ok(by_result)
+}
+
+type AgentNames = HashMap<Uuid, String>;
+
+async fn verdict_agent_names(
+    transaction: &DatabaseTransaction,
+    caller: Option<&Caller>,
+    relays: &HashMap<Uuid, space_request_relay::Model>,
+) -> Result<(AgentNames, AgentNames), DbErr> {
     let space_ids: Vec<Uuid> = relays
         .values()
         .map(|row| row.space_id)
@@ -1449,22 +1497,59 @@ pub(super) async fn build_verdicts_by_result(
     } else {
         agents.clone()
     };
-    let names = verdict_people_names(transaction, tenant, rows, &relays).await?;
-    let tasks = readable_duplicates(state, transaction, caller, rows).await?;
-    let mut by_result: HashMap<Uuid, Vec<TaskVerdict>> = HashMap::new();
-    for row in rows {
-        let meta = result_meta
-            .get(&row.task_result_id)
-            .ok_or_else(|| anyhow::anyhow!("Missing result metadata for verdict"))?;
-        let relay = relays
-            .get(&row.id)
-            .map(|relay| build_verdict_relay(relay, meta, &names, (&agents, &bare_agents)))
-            .transpose()?;
-        let result_id = row.task_result_id;
-        let built = verdict_from_row(row, meta.version, &names, &tasks, relay)?;
-        by_result.entry(result_id).or_default().push(built);
-    }
-    Ok(by_result)
+    Ok((agents, bare_agents))
+}
+
+async fn verdict_not_me(
+    (state, caller): (&LibraryState, Option<&Caller>),
+    (transaction, tenant): (&DatabaseTransaction, &str),
+    result_meta: &HashMap<Uuid, VerdictResultMeta>,
+    rows: &[space_task_verdict::Model],
+    relays: &HashMap<Uuid, space_request_relay::Model>,
+) -> Result<HashMap<Uuid, NotMe>, TaskError> {
+    let Some(caller) = caller.filter(|caller| !caller.is_agent()) else {
+        return Ok(HashMap::new());
+    };
+    let pairs: Vec<_> = rows
+        .iter()
+        .filter_map(|row| {
+            let relay = relays.get(&row.id)?;
+            if caller.person_id() != relay.person_id.to_string() {
+                return None;
+            }
+            let decision_id = row.id;
+            let target = if let Some(request_id) = relay.request_id {
+                DecisionTarget::Request {
+                    request_id,
+                    decision_id,
+                }
+            } else {
+                let task_id = result_meta.get(&row.task_result_id)?.task_id;
+                DecisionTarget::Task {
+                    task_id,
+                    decision_id,
+                }
+            };
+            Some((row.id, target))
+        })
+        .collect();
+    let targets: Vec<_> = pairs.iter().map(|(_, target)| *target).collect();
+    let mut states = read_not_me_states(
+        transaction,
+        require_stored_id(tenant)?,
+        require_stored_id(caller.person_id())?,
+        &targets,
+        state.settings(),
+    )
+    .await
+    .map_err(|error| TaskError::Internal(error.into()))?;
+    Ok(pairs
+        .into_iter()
+        .filter_map(|(id, target)| match states.remove(&target) {
+            Some(NotMeRead::State(state)) => Some((id, state)),
+            _ => None,
+        })
+        .collect())
 }
 
 async fn verdict_people_names(
@@ -1591,6 +1676,7 @@ pub(super) fn verdict_from_row(
         decline_of,
         relay: relay.map(|relay| relay.built),
         voided_by,
+        not_me: None,
     })
 }
 

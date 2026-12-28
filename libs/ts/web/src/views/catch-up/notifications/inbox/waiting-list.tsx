@@ -93,6 +93,7 @@ export function WaitingList({
   function queueRow(row: Request, otherwise: ReactNode) {
     const outcome = outcomes[row.id];
     const error = errors?.[row.id];
+    const held = undo(row);
     return (
       <QueueRow
         key={row.id}
@@ -107,9 +108,11 @@ export function WaitingList({
         }
         detail={
           error ??
-          (outcome
-            ? quietOutcome(t, outcome)
-            : (unavailable?.[row.id]?.words ?? otherwise))
+          (phone && held
+            ? t("web.catchUp.inbox.openToUndo")
+            : outcome
+              ? quietOutcome(t, outcome)
+              : (unavailable?.[row.id]?.words ?? otherwise))
         }
         detailError={!!error}
         pressed={!phone && selected === row.id}
@@ -117,7 +120,7 @@ export function WaitingList({
           pick(row.id, "queue", keyboard);
         }}
         outcomeCue={view.recentOutcomes.has(row.id) && cues.has(row.id)}
-        onUndo={phone ? undefined : undo(row)}
+        onUndo={phone ? undefined : held}
       />
     );
   }

@@ -75,17 +75,7 @@ impl MigrationTrait for Migration {
         manager.create_table(agent_approval()).await?;
         manager.create_table(assignment()).await?;
         manager.create_table(rotation()).await?;
-        manager.create_table(knowledge_version()).await?;
-        manager
-            .create_index(index(
-                "space_knowledge_version_tenant_id_path_key_idx",
-                SpaceKnowledgeVersion::Table,
-                [
-                    SpaceKnowledgeVersion::TenantId,
-                    SpaceKnowledgeVersion::PathKey,
-                ],
-            ))
-            .await?;
+        create_knowledge_versions(manager).await?;
         manager.create_table(arrival_counter()).await?;
         manager.create_table(arrival()).await?;
         manager.create_table(arrival_ack()).await?;
@@ -1976,6 +1966,7 @@ fn request_relay_foreign_keys(table: &mut TableCreateStatement) {
 }
 
 async fn create_request_relay(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    use SpaceRequestRelay as Relay;
     manager.create_table(request_relay()).await?;
     manager
         .create_index(index(
@@ -1984,7 +1975,39 @@ async fn create_request_relay(manager: &SchemaManager<'_>) -> Result<(), DbErr> 
             [SpaceRequestRelay::RequestId],
         ))
         .await?;
-    Ok(())
+    manager
+        .create_index(index(
+            "space_request_relay_tenant_request_void_idx",
+            Relay::Table,
+            [Relay::TenantId, Relay::RequestId, Relay::VoidedAt],
+        ))
+        .await
+}
+
+async fn create_knowledge_versions(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    use SpaceKnowledgeVersion as V;
+    manager.create_table(knowledge_version()).await?;
+    manager
+        .create_index(index(
+            "space_knowledge_version_tenant_id_path_key_idx",
+            V::Table,
+            [V::TenantId, V::PathKey],
+        ))
+        .await?;
+    manager
+        .create_index(index(
+            "space_knowledge_version_tenant_entry_time_idx",
+            V::Table,
+            [V::TenantId, V::KnowledgeId, V::CreatedAt, V::Version],
+        ))
+        .await?;
+    manager
+        .create_index(index(
+            "space_knowledge_version_tenant_entry_version_idx",
+            V::Table,
+            [V::TenantId, V::KnowledgeId, V::Version],
+        ))
+        .await
 }
 
 fn request_relay_checks(table: &mut TableCreateStatement) {

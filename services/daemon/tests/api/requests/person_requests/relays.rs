@@ -40,6 +40,51 @@ async fn relay(server: &Server, sam: &Value, juno: &Value, pending: &Value) -> V
 }
 
 #[tokio::test]
+async fn historical_knowledge_arrivals_keep_proposal_id_after_revision() {
+    let (server, sam, juno, harbor, _) = setup_team().await;
+    let session = "revising";
+    call(
+        &server,
+        &harbor,
+        "list_arrivals",
+        json!({"session_id":session}),
+    )
+    .await;
+    let mut input = creation("Original guide");
+    input["rationale"] = json!("Improve the guide");
+    let pending = submit(&server, &harbor, input).await;
+    let declined = relay(&server, &sam, &juno, &pending).await;
+    let path = format!("{}/not-me", by_key(pending["id"].as_str().unwrap()));
+    let undo = json!({"decision":declined["resolution"]["not_me"]["decision"]});
+    body(
+        request(&server, &sam, Method::POST, &path, undo).await,
+        StatusCode::OK,
+    )
+    .await;
+
+    let proposal = pending["proposals"][0]["id"].as_str().unwrap();
+    let revised = call(
+        &server,
+        &harbor,
+        "revise_request",
+        json!({
+            "request_id":pending["id"], "proposal_id":proposal,
+            "path":"Revised guide", "session_id":session
+        }),
+    )
+    .await;
+    assert_eq!(revised["proposals"][0]["new_path"], "Revised guide");
+    let items = revised["arrived"]["items"].as_array().unwrap();
+    for kind in ["answer", "not_me"] {
+        let item = items.iter().find(|item| item["kind"] == kind).unwrap();
+        let words = item["words"].as_str().unwrap();
+        assert!(words.contains(proposal), "{words}");
+        assert!(!words.contains("Revised guide"), "{words}");
+    }
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn get_request_gives_not_me_only_to_sam() {
     let (server, sam, juno, pending) = setup_relay().await;
     let current = relay(&server, &sam, &juno, &pending).await;
@@ -82,7 +127,7 @@ async fn get_request_gives_not_me_only_to_sam() {
     assert_eq!(after["resolution"]["relay"], current["resolution"]["relay"]);
     assert_eq!(
         after["resolution"]["channel"],
-        "in chat, relayed by Juno (Claude)"
+        "in chat, relayed by alice's Juno (Claude)"
     );
 }
 

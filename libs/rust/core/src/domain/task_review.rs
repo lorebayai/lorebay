@@ -27,8 +27,7 @@ use crate::entity::{
 use crate::events::REQUEST_CREATED;
 use crate::operation::object_refs;
 use crate::repository::{
-    MemberRepository, PersonRequestRepository, SpaceRepository, TaskResultRepository,
-    TaskVerdictRepository,
+    MemberRepository, PersonRequestRepository, TaskResultRepository, TaskVerdictRepository,
 };
 use crate::{
     AgentIdentity, CallTarget, Caller, EventKind, LibrarySettings, LibraryState, RequestWordClass,
@@ -222,20 +221,10 @@ pub async fn read_review_outcome(
                         Some((request, request_id, None)),
                     ));
                 }
-                let (person, space) = review_reason_context(
-                    handle.transaction(),
-                    &caller.tenant_id,
-                    task.person_id,
-                    task.space_id,
-                )
-                .await?;
                 Ok(review_task_result(
                     settings,
                     &task,
-                    (
-                        "No reviewer yet".into(),
-                        Some(no_reviewer_yet_reason(&person, &space)),
-                    ),
+                    ("No reviewer yet".into(), Some(no_reviewer_yet_reason())),
                     None,
                     None,
                 ))
@@ -369,7 +358,6 @@ pub(super) struct TaskReviewContext<'a> {
     pub latest_verdict: Option<&'a space_task_verdict::Model>,
     pub last_accepted_version: Option<i64>,
     pub used_by: Option<&'a str>,
-    pub space_name: Option<&'a str>,
     pub settings: &'a LibrarySettings,
 }
 
@@ -469,10 +457,9 @@ fn apply_unreviewed_review(
     grouped: bool,
 ) -> Result<(), DbErr> {
     let no_reviewer_yet = context.result_row.is_some_and(|row| row.no_reviewer_yet);
-    let (last_accepted, used_by, space_name, settings) = (
+    let (last_accepted, used_by, settings) = (
         context.last_accepted_version,
         context.used_by,
-        context.space_name,
         context.settings,
     );
     if let Some(request) = open_result {
@@ -488,10 +475,8 @@ fn apply_unreviewed_review(
             request, names, settings,
         )?);
     } else if no_reviewer_yet {
-        let space = space_name
-            .ok_or_else(|| DbErr::Type("Missing space name for No reviewer yet".into()))?;
         task.review_words = Some(append_used_by("No reviewer yet".to_owned(), used_by));
-        task.review_reason = Some(no_reviewer_yet_reason(&task.person, space));
+        task.review_reason = Some(no_reviewer_yet_reason());
         task.review_request = None;
     } else if let Some(planner) = task
         .planner_agent_name
@@ -835,25 +820,13 @@ async fn build_review_result(
             result.say = say;
             Ok(result)
         }
-        ReviewAskOutcome::NoReviewerYet => {
-            let (person, space) = review_reason_context(
-                write.transaction(),
-                &caller.tenant_id,
-                task.person_id,
-                task.space_id,
-            )
-            .await?;
-            Ok(review_task_result(
-                settings,
-                task,
-                (
-                    "No reviewer yet".into(),
-                    Some(no_reviewer_yet_reason(&person, &space)),
-                ),
-                reviewer_note,
-                None,
-            ))
-        }
+        ReviewAskOutcome::NoReviewerYet => Ok(review_task_result(
+            settings,
+            task,
+            ("No reviewer yet".into(), Some(no_reviewer_yet_reason())),
+            reviewer_note,
+            None,
+        )),
     }
 }
 
@@ -889,25 +862,6 @@ fn review_task_result(
         .build()
 }
 
-async fn review_reason_context(
-    transaction: &DatabaseTransaction,
-    tenant: &str,
-    person_id: Uuid,
-    space_id: Uuid,
-) -> Result<(String, String), TaskError> {
-    let person = people_names(transaction, tenant, &[person_id.to_string()])
-        .await?
-        .remove(&person_id.to_string())
-        .ok_or_else(|| anyhow::anyhow!("Missing task person name"))?;
-    let space = SpaceRepository::builder()
-        .connection(transaction)
-        .build()
-        .live_by_id(&space_id.to_string())
-        .await?
-        .ok_or(TaskError::NotFound)?;
-    Ok((person, space.name))
-}
-
 async fn open_review_words(
     transaction: &DatabaseTransaction,
     task: &space_task::Model,
@@ -928,8 +882,8 @@ async fn open_review_words(
     ))
 }
 
-fn no_reviewer_yet_reason(person: &str, space: &str) -> String {
-    format!("No reviewer besides {person} · ask an owner or admin of {space}")
+fn no_reviewer_yet_reason() -> String {
+    message!(messages, "task-review-unassigned").english()
 }
 
 fn invalid_reviewer() -> TaskError {

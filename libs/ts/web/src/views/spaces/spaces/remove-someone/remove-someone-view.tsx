@@ -325,12 +325,21 @@ export function RemoveSomeoneView({
                       <span className={css.agentRoleOutcome}>
                         {demoting
                           ? t("web.spaceManage.removeSomeone.readsOnly")
-                          : t("web.spaceManage.removeSomeone.disconnects")}
+                          : leaving
+                            ? t("web.spaceManage.removeSomeone.leavesSpace")
+                            : t(
+                                "web.spaceManage.removeSomeone.removedFromSpace",
+                              )}
                       </span>
                     </div>
                   )}
-                  {effects.length > 0 && (
+                  {(effects.length > 0 || (!agent && !demoting)) && (
                     <div className={css.agentEffects}>
+                      {!agent && !demoting && (
+                        <p className={css.effectLine}>
+                          {t("web.spaceManage.removeSomeone.otherSpacesStay")}
+                        </p>
+                      )}
                       {effects.map(({ label, records }, index) =>
                         records?.length ? (
                           <ConsequenceGroup key={index} label={label}>

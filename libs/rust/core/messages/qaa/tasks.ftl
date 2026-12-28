@@ -1,6 +1,9 @@
 # The refusals lorebay-core words for tasks.
 
 work-end-became-viewer = [qaa] { $name } became a Viewer of { $space }
+work-end-member-left = [qaa] { $name } left { $place }
+work-end-member-removed = [qaa] { $name } was removed from { $place }
+work-end-member-removed-by = [qaa] { $name } was removed from { $place } by { $actor }
 work-end-nothing-recorded = [qaa] Ended without a result: nothing recorded for { $count } { $unit }
 work-end-disconnected = [qaa] disconnected by { $name }
 work-end-dropped-from-plan = [qaa] dropped from { $agent }'s plan

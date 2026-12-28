@@ -168,9 +168,9 @@ if stamp:
             version = stamped
 if exact_version:
     pattern, expected = version_pattern, f"{release}+<yyyymmddhhmm>.{content_hash}"
-    hint = "main's stamp workflow writes it with --stamp"
+    hint = "bash .moon/check-skill-plugin.sh --stamp writes it"
 else:
-    # A pull request leaves the version alone; main is stamped after the merge.
+    # An ordinary pull request leaves the version alone, so two plugin changes don't conflict on it.
     pattern = r"^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?\+\d{12}\.[0-9a-f]{8}$"
     expected, hint = "<x.y.z>+<yyyymmddhhmm>.<8-hex>", "keep main's version line"
 if not isinstance(version, str) or not re.fullmatch(pattern, version):

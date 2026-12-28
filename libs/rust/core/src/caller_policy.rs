@@ -410,6 +410,7 @@ impl Entitlements for AllowAll {
             | WriteOperation::DismissKnowledge
             | WriteOperation::NotMeKnowledge
             | WriteOperation::NotMeRequest
+            | WriteOperation::NotMeTask
             | WriteOperation::RemoveMember
             | WriteOperation::RemovePerson
             | WriteOperation::AcceptTask
