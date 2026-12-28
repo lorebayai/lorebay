@@ -14,9 +14,9 @@ use lorebay_core::{
 use serde_json::json;
 use uuid::Uuid;
 
-use super::super::catch_up::{flat_lines, index_feed};
+use super::super::catch_up::{flat_lines, index_feed, mark};
 use super::super::helpers::{
-    Fixture, Gates, SPACE, TestCallerResolver, target as task_target, wait_for_events,
+    Fixture, Gates, RefuseRead, SPACE, TestCallerResolver, target as task_target, wait_for_events,
     with_postgres, with_sqlite,
 };
 use super::{questions, writes};
@@ -698,6 +698,189 @@ async fn assert_feed_approval_actor(fixture: &Fixture) {
 }
 
 #[tokio::test]
+async fn answers_feed_respects_knowledge_history_policy() {
+    with_sqlite(async |fixture, _| assert_answers_history_policy(fixture).await).await;
+    with_postgres(assert_answers_history_policy).await;
+}
+
+async fn assert_answers_history_policy(fixture: &Fixture) {
+    let (state, agent) = setup(fixture).await;
+    let pending = super::submit(&state, &fixture.person, "Original title")
+        .await
+        .unwrap()
+        .person_request;
+    relay_approval(&state, &agent, &pending, 0).await;
+    let entry = pending.details.proposals[0].target.id.clone();
+    let target =
+        VersionedKnowledgeTarget::new(KnowledgeTarget::from_reference(entry).unwrap(), 1).unwrap();
+    let rename = KnowledgeChanges::new(
+        None,
+        lorebay_core::DisplayNameChange::Set("Current title".into()),
+        None,
+        None,
+        None,
+    )
+    .unwrap();
+    state
+        .run_write(async |write| {
+            lorebay_core::change_knowledge_entry(write, &fixture.person, SPACE, target, rename)
+                .await
+        })
+        .await
+        .unwrap();
+    let request = pending.details.id.parse::<Uuid>().unwrap();
+    index_feed(fixture, 2, |record| record.id == request).await;
+
+    let allowed = feed_lines(fixture, &state, "answers").await;
+    assert!(
+        allowed
+            .iter()
+            .any(|line| line.kind == "answer" && line.text.starts_with("Approved Original title")),
+        "{allowed:?}"
+    );
+    let denied = fixture.state_with(Gates {
+        caller_policy: Some(Arc::new(RefuseRead {
+            operation: "get_knowledge_history",
+            space_id: None,
+        })),
+        ..Gates::default()
+    });
+    let lines = feed_lines(fixture, &denied, "answers").await;
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.kind == "answer"
+                && line.text.starts_with("Approved a Knowledge proposal")),
+        "{lines:?}"
+    );
+    assert!(
+        lines
+            .iter()
+            .all(|line| !line.text.contains("Original title"))
+    );
+    assert_erased_answer_title(fixture, &state, &pending.details.id).await;
+}
+
+async fn assert_erased_answer_title(fixture: &Fixture, state: &LibraryState, request: &str) {
+    use lorebay_storage::{ErasureCause, Scope, ScopeKind};
+
+    let approved =
+        |event: &Event| event.kind == "knowledge.approved" && event.metadata["request"] == request;
+    let events = wait_for_events(&fixture.database, 1, approved)
+        .await
+        .unwrap();
+    let event = events.iter().find(|event| approved(event)).unwrap();
+    let id = serde_json::from_value(event.metadata["version_id"].clone()).unwrap();
+    mark(
+        fixture,
+        event,
+        Scope {
+            kind: ScopeKind::Version,
+            id,
+        },
+        ErasureCause::Removal,
+    )
+    .await;
+    let lines = feed_lines(fixture, state, "answers").await;
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.kind == "answer"
+                && line.text.starts_with("Approved a Knowledge proposal")),
+        "{lines:?}"
+    );
+    assert!(
+        lines
+            .iter()
+            .all(|line| !line.text.contains("Original title"))
+    );
+}
+
+#[tokio::test]
+async fn knowledge_feed_marks_taken_back_relayed_removal() {
+    with_sqlite(async |fixture, _| assert_taken_back_removal(fixture).await).await;
+    with_postgres(assert_taken_back_removal).await;
+}
+
+async fn assert_taken_back_removal(fixture: &Fixture) {
+    let (state, agent) = setup(fixture).await;
+    let create = super::submit(&state, &fixture.person, "Retired guide")
+        .await
+        .unwrap()
+        .person_request;
+    relay_approval(&state, &fixture.person, &create, 0).await;
+    let entry = &create.details.proposals[0].target.id;
+    let target =
+        VersionedKnowledgeTarget::new(KnowledgeTarget::from_reference(entry.clone()).unwrap(), 1)
+            .unwrap();
+    let proposer = fixture.agent_named(&fixture.person, "Harbor").await;
+    let remove = state
+        .run_write(async |write| {
+            submit_person_request(
+                write,
+                &proposer,
+                PersonRequestSource::Space(SPACE),
+                PersonRequestContent::Delete {
+                    target,
+                    rationale: Some("The replacement guide is available.".into()),
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap()
+        .person_request;
+    relay_approval(&state, &agent, &remove, 0).await;
+    take_back_approval(&state, &fixture.person, entry, 2).await;
+    let entry = entry.parse::<Uuid>().unwrap();
+    index_feed(fixture, 4, |record| record.id == entry).await;
+
+    let lines = feed_lines(fixture, &state, "knowledge").await;
+    let line = lines
+        .iter()
+        .find(|line| {
+            line.counts.contains_key("knowledge_removed") && line.text.starts_with("Removed ")
+        })
+        .unwrap();
+    assert!(
+        line.text.starts_with("Removed Retired guide, relayed by "),
+        "{line:?}"
+    );
+    assert!(line.text.contains("taken back by"), "{line:?}");
+    assert_eq!(
+        line.actor.as_ref().unwrap().id.to_string(),
+        fixture.person.person_id()
+    );
+}
+
+async fn feed_lines(
+    fixture: &Fixture,
+    state: &LibraryState,
+    kind: &str,
+) -> Vec<lorebay_core::FeedLine> {
+    use lorebay_core::{FeedFilters, FeedPosition, list_feed};
+
+    let filters = FeedFilters {
+        kinds: [kind.to_owned()].into(),
+        ..FeedFilters::default()
+    };
+    list_feed(
+        state,
+        &fixture.person,
+        "team",
+        filters,
+        FeedPosition::default(),
+    )
+    .await
+    .unwrap()
+    .items
+    .iter()
+    .flat_map(|card| flat_lines(&card.lines))
+    .cloned()
+    .collect()
+}
+
+#[tokio::test]
 async fn taken_back_approval_marks_reopened_proposal_and_approval_notice() {
     with_sqlite(async |fixture, _| assert_taken_back_approval_notice(fixture).await).await;
     with_postgres(assert_taken_back_approval_notice).await;
@@ -1103,6 +1286,9 @@ async fn assert_taken_back_answer(fixture: &Fixture) {
     let mark = &open.details.taken_back_decisions[0];
     assert_eq!(mark.id, first);
     assert_eq!(mark.voided_by.id, fixture.person.person_id());
+    let before = answer_feed_words(fixture, &state, &bob, &id, 1).await;
+    assert_eq!(before.len(), 1, "{before:?}");
+    assert!(before[0].contains("taken back by"), "{before:?}");
     let browser = super::super::helpers::browser(&fixture.person);
     let answer = RequestAnswer {
         text: Some("West".into()),
@@ -1115,19 +1301,23 @@ async fn assert_taken_back_answer(fixture: &Fixture) {
     let closed = read_person_request(&state, &bob, SPACE, &id).await.unwrap();
     assert_eq!(closed.details.taken_back_decisions[0].id, first);
     assert_eq!(closed.details.resolution.unwrap().outcome, "West");
-    assert_taken_back_answer_feed(fixture, &state, &bob, &id).await;
+    let after = answer_feed_words(fixture, &state, &bob, &id, 2).await;
+    assert_eq!(after.len(), 2, "{after:?}");
+    assert!(after[0].ends_with("West"), "{after:?}");
+    assert_eq!(after[1], before[0]);
 }
 
-async fn assert_taken_back_answer_feed(
+async fn answer_feed_words(
     fixture: &Fixture,
     state: &LibraryState,
     reader: &Caller,
     id: &str,
-) {
+    answers: usize,
+) -> Vec<String> {
     use lorebay_core::{FeedFilters, FeedPosition, list_feed};
 
     let request = id.parse::<Uuid>().unwrap();
-    wait_for_events(&fixture.database, 2, |event| {
+    wait_for_events(&fixture.database, answers, |event| {
         event.kind == "request.resolved"
             && event
                 .refs
@@ -1147,15 +1337,12 @@ async fn assert_taken_back_answer_feed(
     )
     .await
     .unwrap();
-    let lines: Vec<_> = feed
-        .items
+    feed.items
         .iter()
         .flat_map(|card| flat_lines(&card.lines))
         .filter(|line| line.kind == "answer")
-        .collect();
-    assert_eq!(lines.len(), 2, "{lines:?}");
-    assert!(lines.iter().any(|line| line.text.contains("taken back by")));
-    assert!(lines.iter().any(|line| line.text.ends_with("West")));
+        .map(|line| line.text.clone())
+        .collect()
 }
 
 #[tokio::test]

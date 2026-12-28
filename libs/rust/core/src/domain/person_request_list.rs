@@ -1188,7 +1188,9 @@ async fn projection_relays(
     let mut history = repository.by_ids(&relay_ids).await?;
     if matches!(
         mode,
-        RequestProjectionMode::Full | RequestProjectionMode::Inbox
+        RequestProjectionMode::Full
+            | RequestProjectionMode::FullWithHeldEdits
+            | RequestProjectionMode::Inbox
     ) {
         let requests: Vec<_> = rows.iter().map(|row| row.id).collect();
         let tenant = stored_id(tenant).ok_or(PersonRequestError::NotFound)?;

@@ -242,7 +242,12 @@ fn version(event: &Event) -> Uuid {
         .unwrap()
 }
 
-async fn mark(fixture: &Fixture, event: &Event, scope: ErasureScope, cause: ErasureCause) {
+pub(super) async fn mark(
+    fixture: &Fixture,
+    event: &Event,
+    scope: ErasureScope,
+    cause: ErasureCause,
+) {
     let registry = lorebay_storage::ErasureRegistry::new(
         [purge_functions(), catch_up_purge_functions()].concat(),
         Vec::new(),

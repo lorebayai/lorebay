@@ -4,7 +4,10 @@ use std::mem;
 
 use chrono::DateTime;
 use lorebay_messages::{Value as MessageValue, message};
-use sea_orm::{ColumnTrait, DbErr, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
+use sea_orm::prelude::DateTimeWithTimeZone;
+use sea_orm::{
+    ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
+};
 use uuid::Uuid;
 
 use super::feed::{
@@ -48,13 +51,15 @@ use crate::entity::{
     space_task_verdict as verdict,
 };
 use crate::messages;
-use crate::repository::{GoalTermsRepository, RequestRelayRepository, TaskVerdictRepository};
+use crate::repository::{
+    GoalTermsRepository, RESULT_BATCH, RequestRelayRepository, TaskVerdictRepository,
+};
 use crate::{
     ActorChannel, AgentVendorMark, KnowledgeProposalVendor, LibrarySettings, LibraryState,
     NamespaceIdentity, qualified_agent_name,
 };
 use lorebay_storage::{ErasureCause, Scope, ScopeKind, covering_tombstones};
-use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
+use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, Order, Query, SelectStatement, UnionType};
 use serde_json::Value;
 
 pub(super) struct Hydrated {
@@ -193,7 +198,9 @@ struct Records {
     entries: HashMap<Uuid, knowledge::Model>,
     proposal_entries: HashMap<Uuid, knowledge::Model>,
     versions: HashMap<Uuid, VersionIdentity>,
-    history: HashMap<Uuid, Vec<VersionIdentity>>,
+    history_spaces: HashSet<Uuid>,
+    request_titles: HashMap<(Uuid, Uuid), Uuid>,
+    deletion_titles: HashMap<Uuid, Uuid>,
     results: HashMap<Uuid, result::Model>,
     requests: HashMap<Uuid, request::Model>,
     request_proposals: HashMap<Uuid, Vec<Uuid>>,
@@ -295,12 +302,21 @@ struct VersionIdentity {
     id: Uuid,
     knowledge_id: Uuid,
     version: i64,
-    created_at: chrono::DateTime<chrono::FixedOffset>,
     kind: String,
     path: String,
     display_name: Option<String>,
     content: Option<String>,
 }
+
+#[derive(Clone, Copy, Eq, Hash, PartialEq)]
+enum TitleVersion {
+    At(DateTimeWithTimeZone),
+    Exact(i64),
+    BeforeDeletion(i64),
+}
+
+type TitlePick = (Uuid, TitleVersion);
+type RequestTitleKey = (Uuid, Uuid);
 
 macro_rules! load {
     ($tx:expr, $tenant:expr, $ids:expr, $table:ident, $column:ident $(, $select:expr)?) => {{
@@ -374,7 +390,7 @@ impl Records {
         };
         records.load_proposals(access, rows.clone()).await?;
         records
-            .load_title_history(access, refs("knowledge"))
+            .load_title_history(access, page_spaces, refs("request"))
             .await?;
         records
             .load_goals(access, rows.clone(), cards.clone())
@@ -813,35 +829,97 @@ impl Records {
     async fn load_title_history<'a>(
         &mut self,
         access: &FeedAccess<'_>,
+        spaces: &[FeedSpace],
         rows: impl Iterator<Item = &'a change::Model>,
     ) -> Result<(), FeedError> {
-        let ids = self.request_proposals.values().flatten().copied().chain(
-            rows.filter(|row| {
-                row.subkind == "knowledge_removed" || row.subkind == "knowledge_approved"
-            })
-            .filter(|row| {
-                self.versions
-                    .get(&row.version_id.unwrap_or_default())
-                    .is_some_and(|version| version.kind == "deletion")
-            })
-            .map(|row| row.record_id),
+        self.history_spaces = spaces
+            .iter()
+            .filter(|space| space.history)
+            .map(|space| space.identity.id)
+            .collect();
+        let requests = rows
+            .filter(|row| self.history_spaces.contains(&row.space_id))
+            .flat_map(|row| self.request_title_picks(row))
+            .collect::<Vec<_>>();
+        let selected = title_version_ids(access, requests.iter().map(|(_, pick)| *pick)).await?;
+        self.request_titles.extend(
+            requests
+                .into_iter()
+                .filter_map(|(key, pick)| selected.get(&pick).map(|id| (key, *id))),
         );
-        let ids = ids
-            .filter(|id| self.entries.contains_key(id) || self.proposal_entries.contains_key(id));
-        for version in load!(
-            access.tx,
-            access.tenant,
-            ids,
-            version,
-            KnowledgeId,
-            version_identities
-        ) {
-            self.history
-                .entry(version.knowledge_id)
-                .or_default()
-                .push(version);
-        }
+        self.load_selected_versions(access, selected.into_values())
+            .await?;
+
+        let deletions = self.versions.values().filter(|version| {
+            version.kind == "deletion"
+                && self
+                    .title_entry(version.knowledge_id)
+                    .is_some_and(|entry| self.history_spaces.contains(&entry.space_id))
+        });
+        let selected =
+            title_version_ids(access, deletions.clone().map(deletion_title_pick)).await?;
+        self.deletion_titles = deletions
+            .filter_map(|version| {
+                selected
+                    .get(&deletion_title_pick(version))
+                    .map(|previous| (version.id, *previous))
+            })
+            .collect();
+        self.load_selected_versions(access, selected.into_values())
+            .await
+    }
+
+    async fn load_selected_versions(
+        &mut self,
+        access: &FeedAccess<'_>,
+        ids: impl Iterator<Item = Uuid>,
+    ) -> Result<(), FeedError> {
+        self.versions.extend(
+            load!(
+                access.tx,
+                access.tenant,
+                ids,
+                version,
+                Id,
+                version_identities
+            )
+            .into_iter()
+            .map(|row| (row.id, row)),
+        );
         Ok(())
+    }
+
+    fn request_title_picks(&self, row: &change::Model) -> Vec<(RequestTitleKey, TitlePick)> {
+        let Some(request) = self
+            .requests
+            .get(&row.record_id)
+            .filter(|item| item.kind == "knowledge")
+        else {
+            return Vec::new();
+        };
+        let at_event = TitleVersion::At(row.event_time);
+        let picks = match row.subkind.as_str() {
+            "answer" | "decision_voided" => self
+                .proposal_title_target(row, request)
+                .map(|(id, version)| (id, version.map_or(at_event, TitleVersion::Exact)))
+                .into_iter()
+                .collect(),
+            _ => self
+                .request_proposals
+                .get(&row.record_id)
+                .into_iter()
+                .flatten()
+                .map(|id| (*id, at_event))
+                .collect::<Vec<_>>(),
+        };
+        picks
+            .into_iter()
+            .filter(|(id, _)| {
+                self.title_entry(*id)
+                    .is_some_and(|entry| entry.space_id == row.space_id)
+            })
+            .map(|pick| ((row.change_id, pick.0), pick))
+            .collect()
     }
 
     fn scopes<'a>(
@@ -860,6 +938,7 @@ impl Records {
             )
             .chain(self.agents.keys().map(|(_, id)| record_scope(*id)))
             .chain(self.people.keys().copied().map(record_scope))
+            .chain(self.versions.keys().copied().map(version_scope))
             .chain(cards.flat_map(|row| {
                 [
                     Some(tenant_scope(row.tenant_id)),
@@ -935,7 +1014,7 @@ impl Records {
             .filter(|row| {
                 matches!(
                     row.subkind.as_str(),
-                    "answer" | "knowledge_approved" | "decision_voided"
+                    "answer" | "knowledge_approved" | "knowledge_removed" | "decision_voided"
                 ) || verdict_kind(row).is_some()
             })
             .filter_map(stored_decision)
@@ -1103,6 +1182,7 @@ impl Records {
             return (None, text);
         }
         let approval = row.subkind == "knowledge_approved"
+            || (row.subkind == "knowledge_removed" && self.entry_approval_relay(row).is_some())
             || (row.subkind == "answer"
                 && text.starts_with("Approved ")
                 && self
@@ -1402,7 +1482,9 @@ impl Records {
         if tombstoned || (removed && self.reader_kind == ReaderKind::SharedAgent) {
             return Some(removed_knowledge_sentence(&row.subkind).into());
         }
-        let title = self.effective_title(version);
+        let Some(title) = self.effective_title(version) else {
+            return Some(removed_knowledge_sentence(&row.subkind).into());
+        };
         Some(match row.subkind.as_str() {
             "knowledge_removed" => format!("Removed {title}"),
             "knowledge_written" => format!("Wrote {title}"),
@@ -1472,6 +1554,15 @@ impl Records {
         Some((kind, words, named_agent))
     }
 
+    fn entry_approval_relay(&self, row: &change::Model) -> Option<&relay::Model> {
+        let relay = self.relays_by_decision.get(&stored_decision(row)?)?;
+        (relay.tenant_id == row.tenant_id
+            && relay.space_id == row.space_id
+            && relay.operation == "approve_knowledge"
+            && relay.knowledge_id == Some(row.record_id))
+        .then_some(relay)
+    }
+
     fn voider(&self, row: &change::Model) -> Option<Uuid> {
         let id = stored_decision(row)?;
         let relay = self.relays_by_decision.get(&id)?;
@@ -1479,7 +1570,9 @@ impl Records {
             && relay.space_id == row.space_id
             && match row.subkind.as_str() {
                 "answer" => relay.request_id == Some(row.record_id),
-                "knowledge_approved" => relay.knowledge_id == Some(row.record_id),
+                "knowledge_approved" | "knowledge_removed" => {
+                    self.entry_approval_relay(row).is_some()
+                }
                 _ => verdict_kind(row).is_some(),
             })
         .then(|| {
@@ -1530,7 +1623,7 @@ impl Records {
             .as_deref()
             .filter(|text| !text.trim().is_empty());
         if request.kind == "knowledge" {
-            return self.proposal_opened_sentence(row, prompt, suffix);
+            return self.proposal_opened_sentence(row, suffix);
         }
         let goal_title = request
             .goal_id
@@ -1574,12 +1667,7 @@ impl Records {
         }
     }
 
-    fn proposal_opened_sentence(
-        &self,
-        row: &change::Model,
-        prompt: Option<&str>,
-        suffix: &str,
-    ) -> String {
+    fn proposal_opened_sentence(&self, row: &change::Model, suffix: &str) -> String {
         let mut titles = Vec::new();
         for id in self
             .request_proposals
@@ -1587,7 +1675,7 @@ impl Records {
             .into_iter()
             .flatten()
         {
-            if let Some(title) = self.entry_title(*id, row, None)
+            if let Some(title) = self.entry_title(*id, row)
                 && !titles.contains(&title)
             {
                 titles.push(title);
@@ -1601,8 +1689,6 @@ impl Records {
                 titles[0],
                 titles.len() - 1
             )
-        } else if let Some(prompt) = prompt {
-            format!("Proposed “{prompt}”{suffix}")
         } else {
             format!("Proposed a Knowledge change{suffix}")
         }
@@ -1619,17 +1705,16 @@ impl Records {
         Some(join_approval_action(&agent, &space))
     }
 
-    fn entry_title(
-        &self,
-        knowledge_id: Uuid,
-        row: &change::Model,
-        number: Option<i64>,
-    ) -> Option<String> {
-        let entry = self
-            .proposal_entries
+    fn title_entry(&self, knowledge_id: Uuid) -> Option<&knowledge::Model> {
+        self.proposal_entries
             .get(&knowledge_id)
-            .or_else(|| self.entries.get(&knowledge_id))?;
+            .or_else(|| self.entries.get(&knowledge_id))
+    }
+
+    fn entry_title(&self, knowledge_id: Uuid, row: &change::Model) -> Option<String> {
+        let entry = self.title_entry(knowledge_id)?;
         if entry.space_id != row.space_id
+            || !self.history_spaces.contains(&row.space_id)
             || (entry.deleted_at.is_some() && self.reader_kind == ReaderKind::SharedAgent)
         {
             return None;
@@ -1642,18 +1727,10 @@ impl Records {
                     record_scope(entry.id),
                 ],
                 || {
-                    let history = self.history.get(&entry.id).into_iter().flatten();
-                    let version = history
-                        .clone()
-                        .filter(|version| {
-                            number.map_or(version.created_at <= row.event_time, |number| {
-                                number == version.version
-                            })
-                        })
-                        .max_by_key(|version| version.version)
-                        .or_else(|| history.min_by_key(|version| version.version));
-                    version
-                        .map(|version| self.effective_title(version))
+                    self.request_titles
+                        .get(&(row.change_id, entry.id))
+                        .and_then(|id| self.versions.get(id))
+                        .and_then(|version| self.effective_title(version))
                         .or_else(|| {
                             entry
                                 .latest_version
@@ -1665,24 +1742,18 @@ impl Records {
             .flatten()
     }
 
-    fn effective_title(&self, version: &VersionIdentity) -> String {
+    fn effective_title(&self, version: &VersionIdentity) -> Option<String> {
         let named = if version.kind == "deletion" {
-            self.history
-                .get(&version.knowledge_id)
-                .into_iter()
-                .flatten()
-                .filter(|previous| {
-                    previous.version < version.version && previous.kind != "deletion"
-                })
-                .max_by_key(|previous| previous.version)
-                .unwrap_or(version)
+            self.versions.get(self.deletion_titles.get(&version.id)?)?
         } else {
             version
         };
-        named
-            .display_name
-            .clone()
-            .unwrap_or_else(|| derive_knowledge_title(&named.path, named.content.as_deref()))
+        self.words
+            .visible([version_scope(version.id), version_scope(named.id)], || {
+                named.display_name.clone().unwrap_or_else(|| {
+                    derive_knowledge_title(&named.path, named.content.as_deref())
+                })
+            })
     }
 
     fn answer_sentence(
@@ -1702,7 +1773,7 @@ impl Records {
                 None => format!("Answered a question · {answer}"),
             },
             "result" => format!("{answer} v{}", request.target_version),
-            "knowledge" => match self.proposal_title(row, request).as_deref().or(prompt) {
+            "knowledge" => match self.proposal_title(row, request).as_deref() {
                 Some(title) if answer == "Approved" || answer == "Dismissed" => {
                     format!("{answer} {title}")
                 }
@@ -1805,10 +1876,11 @@ impl Records {
             .prompt
             .as_deref()
             .filter(|text| !text.trim().is_empty());
-        let title = knowledge_title
-            .as_deref()
-            .or_else(|| self.request_goal_title(request))
-            .or(prompt);
+        let title = if request.kind == "knowledge" {
+            knowledge_title.as_deref()
+        } else {
+            self.request_goal_title(request).or(prompt)
+        };
         match title {
             Some(title) => message!(
                 messages,
@@ -1827,25 +1899,31 @@ impl Records {
     }
 
     fn proposal_title(&self, row: &change::Model, request: &request::Model) -> Option<String> {
+        let (knowledge_id, _) = self.proposal_title_target(row, request)?;
+        self.entry_title(knowledge_id, row)
+    }
+
+    fn proposal_title_target(
+        &self,
+        row: &change::Model,
+        request: &request::Model,
+    ) -> Option<(Uuid, Option<i64>)> {
         let id = stored_decision(row)?;
+        let relay = self.relays_by_decision.get(&id).filter(|relay| {
+            relay.tenant_id == request.tenant_id && relay.request_id == Some(request.id)
+        });
         let knowledge_id = self
             .proposals_by_decision
             .get(&id)
             .filter(|proposal| proposal.request_id == request.id)
             .map(|proposal| proposal.knowledge_id)
             .or_else(|| {
-                let relay = self.relays_by_decision.get(&id).filter(|relay| {
-                    relay.tenant_id == request.tenant_id && relay.request_id == Some(request.id)
-                })?;
+                let relay = relay?;
                 relay
                     .knowledge_id
                     .or_else(|| self.relay_proposals.get(&relay.proposal_id?).copied())
             })?;
-        let version = self
-            .relays_by_decision
-            .get(&id)
-            .and_then(|relay| relay.version);
-        self.entry_title(knowledge_id, row, version)
+        Some((knowledge_id, relay.and_then(|relay| relay.version)))
     }
 
     fn answer(&self, row: &change::Model, request: &request::Model) -> String {
@@ -1917,13 +1995,86 @@ fn version_identities(
             V::Id,
             V::KnowledgeId,
             V::Version,
-            V::CreatedAt,
             V::Kind,
             V::Path,
             V::DisplayName,
             V::Content,
         ])
         .into_model()
+}
+
+fn deletion_title_pick(version: &VersionIdentity) -> TitlePick {
+    (
+        version.knowledge_id,
+        TitleVersion::BeforeDeletion(version.version),
+    )
+}
+
+async fn title_version_ids(
+    access: &FeedAccess<'_>,
+    picks: impl Iterator<Item = TitlePick>,
+) -> Result<HashMap<TitlePick, Uuid>, FeedError> {
+    let picks = picks
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>();
+    let mut ids = HashMap::new();
+    for chunk in picks.chunks(RESULT_BATCH) {
+        let position = Alias::new("pick");
+        let mut queries = (0_i64..).zip(chunk).map(|(index, &pick)| {
+            Query::select()
+                .expr_as(Expr::val(index), position.clone())
+                .expr(title_version_query(access.tenant, pick))
+                .take()
+        });
+        let Some(mut query) = queries.next() else {
+            continue;
+        };
+        query
+            .unions(queries.map(|query| (UnionType::All, query)))
+            .order_by(position, Order::Asc);
+        for (pick, row) in chunk.iter().zip(access.tx.query_all(&query).await?) {
+            if let Some(id) = row.try_get_by_index::<Option<Uuid>>(1)? {
+                ids.insert(*pick, id);
+            }
+        }
+    }
+    Ok(ids)
+}
+
+fn title_version_query(tenant: Uuid, (entry, pick): TitlePick) -> Expr {
+    use version::Column as V;
+    let mut query = Query::select();
+    query
+        .column(V::Id)
+        .from(version::Entity)
+        .and_where(V::TenantId.eq(tenant))
+        .and_where(V::KnowledgeId.eq(entry))
+        .limit(1);
+    let scalar = |query: SelectStatement| Expr::SubQuery(None, Box::new(query.into()));
+    match pick {
+        TitleVersion::At(at) => {
+            let first = query
+                .clone()
+                .order_by(V::CreatedAt, Order::Asc)
+                .order_by(V::Version, Order::Asc)
+                .take();
+            let latest = query
+                .and_where(V::CreatedAt.lte(at))
+                .order_by(V::CreatedAt, Order::Desc)
+                .order_by(V::Version, Order::Desc)
+                .take();
+            Func::coalesce([scalar(latest), scalar(first)]).into()
+        }
+        TitleVersion::Exact(number) => scalar(query.and_where(V::Version.eq(number)).take()),
+        TitleVersion::BeforeDeletion(number) => scalar(
+            query
+                .and_where(V::Version.lt(number))
+                .and_where(V::Kind.eq("content"))
+                .order_by(V::Version, Order::Desc)
+                .take(),
+        ),
+    }
 }
 
 type FeedRequests = (HashMap<Uuid, request::Model>, HashMap<Uuid, Uuid>);
@@ -2090,6 +2241,13 @@ fn proposal_scopes(row: &ProposalDecision) -> [Scope; 2] {
 fn record_scope(id: Uuid) -> Scope {
     Scope {
         kind: ScopeKind::Record,
+        id,
+    }
+}
+
+fn version_scope(id: Uuid) -> Scope {
+    Scope {
+        kind: ScopeKind::Version,
         id,
     }
 }
