@@ -115,6 +115,7 @@ const words = z.intersection(
       preview: maybePreview.optional(),
     }),
     z.object({
+      erased_at: time.optional(),
       proposals: z.array(
         z.object({
           id,

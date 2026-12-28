@@ -18,6 +18,7 @@ use api_helpers::{
 
 use helpers::*;
 
+mod erase;
 mod health;
 pub(crate) mod helpers;
 mod identification;

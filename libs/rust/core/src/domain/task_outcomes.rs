@@ -1,4 +1,5 @@
 use std::cmp::Reverse;
+use std::slice::from_ref;
 
 use chrono::{DateTime, FixedOffset, Utc};
 use lorebay_database::cursor_timestamp;
@@ -248,11 +249,12 @@ async fn append_visible(
     if batch.is_empty() {
         return Ok(());
     }
+    let (tenant, space) = scope;
     let records: Vec<_> = batch
         .iter()
-        .map(|row| (row.goal, Some((row.task, row.task_random_id))))
+        .map(|row| (space, row.goal, Some((row.task, row.task_random_id))))
         .collect();
-    let readable = Readable::load(tx, scope, caller, &records).await?;
+    let readable = Readable::load(tx, tenant, caller, &records).await?;
     for row in batch {
         if readable
             .goal_of(row.goal, Some(row.task), row.agent)
@@ -320,7 +322,7 @@ async fn verdict_rows(
 ) -> Result<Vec<VerdictRow>, AgentFileError> {
     let at_col = Expr::col((verdict::Entity, verdict::Column::CreatedAt));
     let id_col = Expr::col((verdict::Entity, verdict::Column::Id));
-    let mut query = returned_verdicts(tenant, space)
+    let mut query = returned_verdicts(tenant, from_ref(&space))
         .select_only()
         .column_as(id_col.clone(), "id")
         .column_as(at_col.clone(), "at")
@@ -359,7 +361,7 @@ async fn failed_rows(
     let reason = CaseStatement::new()
         .case(decider.is_null(), "failed_by_rule")
         .finally("failed_by_agent");
-    let mut query = failed_tasks(tenant, space)
+    let mut query = failed_tasks(tenant, from_ref(&space))
         .select_only()
         .column_as(task::Column::Id, "id")
         .column_as(task::Column::EndedAt, "at")

@@ -1,3 +1,4 @@
+use lorebay_core::{ServerWordPlace, ServerWords};
 use serde_json::{Value, json};
 
 use crate::helpers::{
@@ -7,6 +8,37 @@ use crate::helpers::{
 use crate::listeners::{configure, request_headers, serve};
 
 const ACCOUNT_PROMPT: &str = "/v1/namespaces/team/join-prompt";
+
+#[tokio::test]
+async fn get_account_join_prompt_uses_host_goal_in_connection_message() {
+    let mut fixture = Fixture::new().await;
+    configure(&mut fixture.config);
+    fixture.config.users_file = Some(write_users_file(
+        fixture.directory.path(),
+        "users.json",
+        &["alice"],
+    ));
+    let words = ServerWords::default().entry(ServerWordPlace::AccountJoinPrompt, |input| {
+        Some(format!(
+            "Call join_org with namespace {}.",
+            input.namespace_id
+        ))
+    });
+    let builder = users_file_builder(fixture.config.clone()).server_words(words);
+    let (serving, (_, internal, _)) = serve(builder).await;
+    let alice = browser_session(internal, "alice").await;
+    let path = format!("{ACCOUNT_PROMPT}?tool=codex");
+    let answer = json_call(internal, ("GET", &path), &alice, Value::Null, 200).await;
+    let message = answer["connect_message"].as_str().unwrap();
+    assert!(
+        message.contains(answer["prompt"].as_str().unwrap()),
+        "{message}"
+    );
+    assert!(!message.contains("create_space"), "{message}");
+    serving.abort();
+    let _ = serving.await;
+    fixture.close().await;
+}
 
 #[tokio::test]
 async fn get_account_join_prompt_asks_for_first_space_with_namespace_id() {

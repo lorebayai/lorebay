@@ -27,6 +27,8 @@ pub struct ConsumedDeparture {
     pub code: &'static str,
     pub sentence: String,
     pub space_id: String,
+    /// The departure was an archive, and the space takes agents again.
+    pub archive_restored: bool,
 }
 
 impl ConsumedDeparture {
@@ -85,7 +87,12 @@ pub async fn read_departure_notice_in(
         return Ok(None);
     }
     let memberships = agent_memberships(transaction, caller).await?;
-    if memberships.iter().any(|row| row.state == "active") {
+    if memberships.iter().any(|member| member.state == "active") {
+        return Ok(None);
+    }
+    // Telling of a restore must not show a shut space's state, or any state to a sponsor who is out.
+    let archive_restored = row.cause == "space_archived";
+    if archive_restored && !may_join_again(transaction, caller, row.space_id).await? {
         return Ok(None);
     }
     let space = departed_space_name(&row, &memberships);
@@ -107,14 +114,38 @@ pub async fn read_departure_notice_in(
         None => None,
     };
     Ok(Some(ConsumedDeparture {
-        code: if row.cause == "agent_removed" {
-            "agent.disconnected"
-        } else {
+        code: if matches!(row.cause.as_str(), "sponsor_left" | "sponsor_removed") {
             "space.sponsor_removed"
+        } else {
+            "agent.disconnected"
         },
         sentence: way_back.unwrap_or_else(|| departure_sentence(&row, space)),
         space_id: row.space_id.to_string(),
+        archive_restored,
     }))
+}
+
+async fn may_join_again(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    space_id: Uuid,
+) -> Result<bool, SpaceAccessError> {
+    let id = space_id.to_string();
+    if read_role(transaction, caller.person_id(), &id)
+        .await?
+        .is_none()
+    {
+        return Ok(false);
+    }
+    let Some(space) = SpaceRepository::builder()
+        .connection(transaction)
+        .build()
+        .live_by_id(&id)
+        .await?
+    else {
+        return Ok(false);
+    };
+    Ok(shut_state(transaction, &space).await?.is_none())
 }
 
 fn departed_space_name<'a>(
@@ -383,6 +414,9 @@ fn ask_a_lead((agent, sponsor, departed, space): (&str, &str, &str, &str)) -> St
 fn departure_sentence(row: &agent_departure_notice::Model, space: &str) -> String {
     let (agent, sponsor) = (&row.agent_name, &row.sponsor_name);
     match row.cause.as_str() {
+        "space_archived" => format!(
+            "{agent} isn't in {space} since it was archived. To join, paste its join prompt again."
+        ),
         "sponsor_left" => ask_a_lead((agent, sponsor, "left", space)),
         "sponsor_removed" => ask_a_lead((agent, sponsor, "was removed from", space)),
         "agent_removed" if row.actor_name.is_some() => SpaceAccessError::AgentDisconnected {
