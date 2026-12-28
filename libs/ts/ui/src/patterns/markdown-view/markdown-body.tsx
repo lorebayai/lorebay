@@ -138,9 +138,10 @@ export function renderMarkdownInline(
   const words = (text: string) =>
     !review ? text : reveal ? reviewText(text) : reviewProse(text);
   const nodes: ReactNode[] = [];
+  // A review shows an address whatever its case; the reader links only lowercase ones.
   const marks = new RegExp(
     `${/`([^`]+)`|\*\*(.+?)\*\*|(!?)\[([^\[\]]*)\]\(|\*([^*\s](?:[^*]*[^*\s])?)\*|(?<!\w)_([^_\s](?:[^_]*[^_\s])?)_(?!\w)/.source}|(${bareAddress})`,
-    "g",
+    showAddress ? "gi" : "g",
   );
   const findLinkEnd = linkDestinationEnd(text);
   let offset = 0;

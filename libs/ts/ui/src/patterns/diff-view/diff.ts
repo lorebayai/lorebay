@@ -5,9 +5,9 @@ import {
 } from "../markdown-view/link-destination";
 import { parseMarkdown } from "../markdown-view/parse-markdown";
 import {
-  destination,
   fenceMetadata,
   hasFenceMetadata,
+  sourceParts,
   sourceSyntax,
 } from "../markdown-view/review-text";
 
@@ -224,12 +224,16 @@ type Span =
 const word =
   /!?\[[^\[\]]*\]\([^()[\]\s]*\)|\*\*[^*]+\*\*|\*[^*\n]+\*|`[^`]+`|[$#@]?[\p{L}\p{N}]+(?:['’.,:/-][\p{L}\p{N}]+)*%?|\s+|\S/gu;
 // A source run keeps each address whole, so it can be drawn left to right.
-const sourceWord = new RegExp(`${destination}|${word.source}`, "gimu");
+function sourceWords(text: string) {
+  return sourceParts(text).flatMap((part, index) =>
+    index % 2 ? [part] : (part.match(word) ?? []),
+  );
+}
 const proseWord = `(!?)\\[[^\\[\\]]*\\]\\(|${bareAddress}|${word.source}`;
 
 // A link is one token, ending where the reader ends it.
 function markdownWords(text: string) {
-  const words = new RegExp(proseWord, "gu");
+  const words = new RegExp(proseWord, "giu");
   const findEnd = linkDestinationEnd(text);
   const tokens: string[] = [];
   for (let match = words.exec(text); match; match = words.exec(text)) {
@@ -445,7 +449,7 @@ export function diffMarkdown(
             right.text,
             budget,
             left.kind === "source"
-              ? (text) => text.match(sourceWord) ?? []
+              ? sourceWords
               : left.kind === "code" || left.kind === "table"
                 ? undefined
                 : markdownWords,

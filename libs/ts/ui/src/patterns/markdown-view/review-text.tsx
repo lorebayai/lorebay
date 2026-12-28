@@ -1,9 +1,10 @@
-import { bareAddress } from "./link-destination";
+import { bareAddress, linkDestinationEnd } from "./link-destination";
 import styles from "./markdown-view.module.css";
 
 const unseen = /[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\p{Z}\u2800]/u
   .source;
-const escapes = new RegExp(`\\\\|\\[U\\+[\\dA-F]{4,6}\\]|${unseen}`, "gu");
+// The reader ends a bare address before a closing `]`, so a literal code may arrive without it.
+const escapes = new RegExp(`\\\\|\\[U\\+[\\dA-F]{4,6}\\]?|${unseen}`, "gu");
 const invisible = new RegExp(`\\s|${unseen}`, "gu");
 
 const codePoint = (value: string) =>
@@ -17,8 +18,13 @@ const formatting =
   /`([^`]+)`|\*\*(.+?)\*\*|\*([^*\s](?:[^*]*[^*\s])?)\*|(?<!\w)_([^_\s](?:[^_]*[^_\s])?)_(?!\w)/g;
 
 export function drawsNothing(text: string): boolean {
-  const inner = text.replace(formatting, "$1$2$3$4");
-  return inner === text ? !drawnText(text) : drawsNothing(inner);
+  // Each span is read by itself, as the renderer reads it: joined contents would lose their edges.
+  return (
+    !drawnText(text.replace(formatting, "")) &&
+    [...text.matchAll(formatting)].every(([, ...held]) =>
+      drawsNothing(held.join("")),
+    )
+  );
 }
 
 /** Prose keeps joiners, selectors and spaces as written; only direction controls read as codes. */
@@ -45,13 +51,49 @@ export function reviewAddress(address: string) {
   );
 }
 
-// An entry path holds spaces where it is a whole destination; matched without regard to case.
-export const destination = `(?<=\\(|:[ \\t]*<?|^)entry:(?:(?![ \\t]+(?:["']|$))[^()<>\\r\\n]|\\([^()<>\\r\\n]*\\))+|entry:[^\\s<>)]+|${bareAddress}`;
-const destinations = new RegExp(`(${destination})`, "imu");
+// Where an address starts; an entry path after `(`, a colon or a line start may hold spaces.
+const addresses = new RegExp(
+  `(?<=\\(|:[ \\t]*<?|^)entry:|entry:[^\\s<>)]+|${bareAddress}`,
+  "gimu",
+);
+
+// A path with no link around it ends at its first unmatched ")" or with its line.
+function pathEnd(text: string, start: number) {
+  let depth = 0;
+  for (let at = start; at < text.length; at++) {
+    const mark = text[at];
+    if (mark === "\n" || (mark === ")" && !depth)) return at;
+    if (mark === "(") depth++;
+    else if (mark === ")") depth--;
+  }
+  return text.length;
+}
+
+/** Markdown source cut at its addresses: every odd part is one whole address. */
+export function sourceParts(text: string) {
+  const findEnd = linkDestinationEnd(text);
+  const parts: string[] = [];
+  let offset = 0;
+  for (const { 0: address, index } of text.matchAll(addresses)) {
+    if (index < offset) continue;
+    const close = text[index - 1] === "(" ? findEnd(index) : -1;
+    const spaced = address.toLowerCase() === "entry:";
+    const end =
+      close >= 0
+        ? close
+        : spaced
+          ? pathEnd(text, index)
+          : index + address.length;
+    parts.push(text.slice(offset, index), text.slice(index, end));
+    offset = end;
+  }
+  parts.push(text.slice(offset));
+  return parts;
+}
 
 /** Markdown source reads in its own direction, except each address, which reads left to right. */
 export function reviewSource(text: string, escapeWhitespace = false) {
-  return text.split(destinations).map((part, index) =>
+  return sourceParts(text).map((part, index) =>
     index % 2 ? (
       <bdi className={styles.destination} dir="ltr" key={index}>
         {reviewText(part, true)}
