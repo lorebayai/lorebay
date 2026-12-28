@@ -295,6 +295,9 @@ export function RuleStepUpView({
                       </figure>
                     ),
                     details: openerDetails,
+                    notice: change.edited
+                      ? t("web.requestStepUp.dialog.heldEditNotice")
+                      : undefined,
                   }}
                   navigation={navigation}
                   spaceId={model.spaceId}

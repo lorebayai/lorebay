@@ -308,3 +308,27 @@ export const PasswordEnterBlocked: Story = {
     await expect(args.onApprove).not.toHaveBeenCalled();
   },
 };
+
+const heldEditModel = {
+  ...sampleRuleStepUp.oneChange,
+  changes: sampleRuleStepUp.oneChange.changes.map((change) =>
+    change.kind === "open" ? { ...change, edited: true } : change,
+  ),
+};
+
+export const HeldEdit: Story = {
+  args: { model: heldEditModel },
+  async play({ canvasElement }) {
+    const canvas = within(canvasElement);
+    await expect(
+      canvas.getByText(
+        "This is your edit of the proposal. Approving puts your text in force.",
+      ),
+    ).toBeInTheDocument();
+  },
+};
+
+export const HeldEditPhone: Story = {
+  globals: phoneViewport,
+  args: { model: heldEditModel, phone: true },
+};

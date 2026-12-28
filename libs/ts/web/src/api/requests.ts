@@ -582,6 +582,7 @@ const requestKnowledgeProposal = z.object({
   decided_by: z.string().nullable(),
   decided_at: time.nullable(),
   approval_mark: z.string().optional(),
+  edited: z.boolean().optional(),
   reject_reason: z.string().nullable(),
   decline_reason: z
     .enum(["duplicate", "not_needed", "not_true", "wrong_place"])
