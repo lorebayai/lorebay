@@ -501,7 +501,6 @@ const refundSteps: NowContent = {
 const supportMacros: NowContent = {
   headline: supportMacrosHeadline,
   brief: "Draft support replies for the questions that come up most often.",
-  elapsed: "6 h 40 min",
   quietPrompt: `Continue T-46 or end it with a reason: ${taskShortLink("T-46")}`,
   chapters: [
     { number: 1, when: "3:30 AM", headline: "Read the support notes" },
