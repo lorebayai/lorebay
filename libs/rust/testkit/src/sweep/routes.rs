@@ -274,6 +274,14 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
         "GET",
         "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/content",
     ),
+    (
+        "GET",
+        "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/compare",
+    ),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/restore",
+    ),
     ("GET", "/v1/namespaces/{namespace}/spaces/{space}/knowledge"),
     (
         "GET",
@@ -809,6 +817,9 @@ pub async fn namespace_routes(
         if template.ends_with("/search") {
             path.push_str("?q=Private");
         }
+        if template.ends_with("/files/{file}/compare") {
+            path.push_str("?from=1&to=1");
+        }
         if template.ends_with("/since-you-looked") {
             path.push_str("?read=changed_spaces");
         }
@@ -969,7 +980,10 @@ fn namespace_payload(
         request.json(&round_body())
     } else if *method == Method::POST && template.ends_with("/goals/propose") {
         request.json(&proposal_body())
-    } else if *method == Method::POST && template.ends_with("/goals/{goal}/approve") {
+    } else if *method == Method::POST
+        && (template.ends_with("/goals/{goal}/approve")
+            || template.ends_with("/files/{file}/restore"))
+    {
         request.json(&json!({"version":1}))
     } else if *method == Method::POST && template.ends_with("/goals/{goal}/decline") {
         request.json(&json!({"version":1,"reason":"Not needed"}))

@@ -3511,6 +3511,7 @@ pub enum WriteOperation {
     RemovePerson,
     RemovePin,
     ReopenGoal,
+    RestoreFile,
     RestoreHomeLayout,
     RestoreSpace,
     RestoreSpaceLayout,
