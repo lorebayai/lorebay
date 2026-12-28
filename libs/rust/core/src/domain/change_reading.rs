@@ -43,8 +43,9 @@ pub(super) async fn read_change(
     let why = match control.check(transaction, &request).await? {
         Verdict::Ready(_) => None,
         Verdict::Refused(_) => return Ok(None),
-        Verdict::AlreadyHolds(why) => Some(why),
-        Verdict::Gone { words, .. } => Some(words.message(&state.settings().catalogs).english()),
+        Verdict::AlreadyHolds(words) | Verdict::Gone { words, .. } => {
+            Some(words.message(&state.settings().catalogs).english())
+        }
     };
     if why.is_some() {
         // Stored effects would read as what is still to come.
@@ -91,15 +92,24 @@ pub(super) fn drop_work_lines(values: &mut Vec<ApprovalValue>) {
     values.retain(|value| matches!(value.name.as_str(), "Effects" | "Target"));
 }
 
+/// The words of a change that holds already: `holds` names a variant of `work-end-no-change`.
+pub fn change_holds(holds: &str, name: &str, space: &str, role: &str) -> StoredReason {
+    let text = |value: &str| MessageValue::Text(value.to_owned());
+    let words = message!(
+        messages,
+        "work-end-no-change",
+        holds = text(holds),
+        name = text(name),
+        space = text(space),
+        role = text(role)
+    );
+    StoredReason::coded("work_end.no_change", words)
+}
+
 /// Why the request of a change that need not, or can not, be made closes.
 pub(super) fn closing(verdict: Verdict) -> Option<(&'static str, StoredReason)> {
     match verdict {
-        Verdict::AlreadyHolds(why) => {
-            let why = MessageValue::Text(why);
-            let words = message!(messages, "work-end-no-change", why = why);
-            let words = StoredReason::coded("work_end.no_change", words);
-            Some(("request.no_longer_needed", words))
-        }
+        Verdict::AlreadyHolds(words) => Some(("request.no_longer_needed", words)),
         Verdict::Gone { cause, words } => Some((cause, words)),
         Verdict::Ready(_) | Verdict::Refused(_) => None,
     }

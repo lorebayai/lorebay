@@ -263,7 +263,15 @@ work-end-space-archived = { $space } was archived
 work-end-target-gone = The member is no longer in this space.
 work-end-agent-gone = The agent no longer exists.
 work-end-person-left = No change was made. { $name } has left the organization.
-work-end-no-change = No change was made. { $why }
+work-end-no-change = No change was made. { $holds ->
+    [agent] The agent is already disconnected.
+    [member] { $name } is already a member of { $space }.
+    [not-member] { $name } is no longer a member of { $space }.
+    [out] The agent is already out of this space.
+    [role] { $name } already has the { $role } role in { $space }.
+    [settings] { $name } already has these settings.
+   *[sign-in] The sign-in is already disconnected.
+}
 work-end-control-target-gone = The target no longer exists.
 
 request-stale-goal-dropped = { $goal } was dropped

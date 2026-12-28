@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 use super::agent_members::renew_join_code;
 use super::agent_only;
-use super::change_reading::{ChangeReading, closing};
+use super::change_reading::{ChangeReading, change_holds, closing};
 use super::control_agents::RemoveAgent;
 use super::control_members::{LeaveSpace, MemberChange};
 use super::key::{ItemRef, KeyKind};
@@ -198,7 +198,8 @@ impl OwnSubject {
 }
 
 pub enum Verdict {
-    AlreadyHolds(String),
+    /// Nothing is left to change. The words close the request, so they say no change was made.
+    AlreadyHolds(crate::StoredReason),
     /// The change can never be made, so approving withdraws the request.
     Gone {
         cause: &'static str,
@@ -273,9 +274,7 @@ impl ControlOperation for ChangeSpace {
             let subject = changes.limit_subject().map(OwnSubject::Fixed);
             Ok(match planned_change(&space, &slug, changes)? {
                 Some(_) => Verdict::Ready(subject),
-                None => {
-                    Verdict::AlreadyHolds(format!("{} already has these settings.", space.name))
-                }
+                None => Verdict::AlreadyHolds(change_holds("settings", &space.name, "", "")),
             })
         }
         .boxed()

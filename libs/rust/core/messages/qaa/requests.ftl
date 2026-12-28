@@ -6,7 +6,15 @@ work-end-agent-gone = [qaa] The agent no longer exists.
 work-end-person-left = [qaa] No change was made. { $name } has left the organization.
 request-change-open-space-role = [qaa] Anyone in the organization can find this space and join it. Those who join get the role the space gives when they join, now { $role }.
 request-change-space-prompt = [qaa] Change { $space }
-work-end-no-change = [qaa] No change was made. { $why }
+work-end-no-change = [qaa] No change was made. { $holds ->
+    [agent] [qaa] The agent is already disconnected.
+    [member] [qaa] { $name } is already a member of { $space }.
+    [not-member] [qaa] { $name } is no longer a member of { $space }.
+    [out] [qaa] The agent is already out of this space.
+    [role] [qaa] { $name } already has the { $role } role in { $space }.
+    [settings] [qaa] { $name } already has these settings.
+   *[sign-in] [qaa] The sign-in is already disconnected.
+}
 work-end-control-target-gone = [qaa] The target no longer exists.
 
 request-withdrawn-task-claimed = [qaa] { $task } was claimed by { $agent }

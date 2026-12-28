@@ -17,7 +17,7 @@ use super::agent_names::{
     stored_agent_names,
 };
 use super::agent_only;
-use super::change_reading::ChangeReading;
+use super::change_reading::{ChangeReading, change_holds};
 use super::control_operations::{
     ControlOperation, ControlRequest, OwnSubject, ResolveAsk, ResolvedAsk, Verdict, current_space,
     lock_request_and_space, parse, row_space,
@@ -900,9 +900,9 @@ impl ControlOperation for MemberChange {
             let name = member_name(transaction, row, None).await?;
             let space = current_space(transaction, space).await?.0.name;
             let holds = match self {
-                Self::Add => format!("{name} is already a member of {space}."),
-                Self::Change => format!("{name} is already {} of {space}.", a_role(stored.role()?)),
-                Self::Remove => format!("{name} is no longer a member of {space}."),
+                Self::Add => change_holds("member", &name, &space, ""),
+                Self::Change => change_holds("role", &name, &space, stored.role()?.label()),
+                Self::Remove => change_holds("not-member", &name, &space, ""),
             };
             Ok(Verdict::AlreadyHolds(holds))
         }

@@ -8,8 +8,8 @@ use lorebay_core::{
     AgentMembershipError, ApprovalValue, CallTarget, Caller, CallerError, ChangeReading,
     ControlOperation, ControlRequest, PersonRequestEntry, PersonRequestError, Refusal, RefusalKind,
     ResolveAsk, ResolvedAsk, ServerWordPlace, ServerWordsInput, StoredReason, TextSanitizer,
-    Verdict, Write, WriteOperation, agent_departure_approval_values, lock_agent_control_departure,
-    qualified_agent_name,
+    Verdict, Write, WriteOperation, agent_departure_approval_values, change_holds,
+    lock_agent_control_departure, qualified_agent_name,
 };
 use lorebay_types::{Clock, Parts, unix_millis};
 use sea_orm::DatabaseTransaction;
@@ -352,9 +352,7 @@ impl ControlOperation for AgentOperation {
                         return Ok(gone());
                     };
                     if agent.disconnected_at.is_some() {
-                        return Ok(Verdict::AlreadyHolds(
-                            "The agent is already disconnected.".into(),
-                        ));
+                        return Ok(Verdict::AlreadyHolds(change_holds("agent", "", "", "")));
                     }
                     match refuse_deleted_account(tx, target.account_id).await {
                         Ok(()) => {}
@@ -371,9 +369,7 @@ impl ControlOperation for AgentOperation {
                         return Ok(gone());
                     }
                     if row.ended_at.is_some() {
-                        return Ok(Verdict::AlreadyHolds(
-                            "The sign-in is already disconnected.".into(),
-                        ));
+                        return Ok(Verdict::AlreadyHolds(change_holds("sign-in", "", "", "")));
                     }
                     let rows = AgentSignInRepository::builder()
                         .connection(tx)

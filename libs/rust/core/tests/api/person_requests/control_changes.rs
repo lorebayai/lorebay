@@ -681,6 +681,20 @@ async fn withdraws_made(fixture: &Fixture) -> anyhow::Result<()> {
     let reason = decided.request.details.reason.as_deref();
     let made_none = "No change was made. Crew already has these settings.";
     assert_eq!(reason, Some(made_none));
+    let details = &decided.request.details;
+    let Some((code, serde_json::Value::Object(values))) = details
+        .reason_code
+        .as_deref()
+        .zip(details.reason_values.as_ref())
+    else {
+        panic!("{details:?}");
+    };
+    let catalogs = &fixture.state.settings().catalogs;
+    let locale = catalogs.negotiate(["qaa"].into_iter(), 1).unwrap();
+    assert_eq!(
+        catalogs.stored(code, values).render(&locale).unwrap(),
+        "[qaa] No change was made. [qaa] Crew already has these settings."
+    );
     Ok(())
 }
 

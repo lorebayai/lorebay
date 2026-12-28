@@ -8,7 +8,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::agent_departure::{apply_agent_removal, removal_input};
-use super::change_reading::ChangeReading;
+use super::change_reading::{ChangeReading, change_holds};
 use super::control_members::find_person;
 use super::control_operations::{current_space, lock_request_and_space, parse, row_space};
 use super::request_routing::lock_control_caller;
@@ -305,7 +305,7 @@ impl ControlOperation for RemoveAgent {
                 Some(member) if matches!(member.state.as_str(), "active" | "pending") => {
                     Verdict::Ready(None)
                 }
-                Some(_) => Verdict::AlreadyHolds("The agent is already out of this space.".into()),
+                Some(_) => Verdict::AlreadyHolds(change_holds("out", "", "", "")),
                 None => Verdict::Gone {
                     cause: "not_found.generic",
                     words: StoredReason::coded(
