@@ -205,7 +205,8 @@ export function InboxView(view: InboxViewProps) {
 type AcceptedAction = {
   key: string;
   row: string;
-  run: () => void | Promise<void>;
+  run: () => void | Promise<boolean | void>;
+  done?: (ok: boolean) => void;
 };
 
 type FoldSelection = {
@@ -522,8 +523,9 @@ function InboxContent(projection: InboxViewProps) {
   const flush = useCallback(function flushAccepted() {
     for (const action of accepted.current.splice(0)) {
       async function run() {
+        let ok = false;
         try {
-          await action.run();
+          ok = (await action.run()) !== false;
         } catch {
           if (active.current)
             setErrors((previous) => ({
@@ -532,6 +534,7 @@ function InboxContent(projection: InboxViewProps) {
             }));
         } finally {
           pending.current.delete(action.key);
+          action.done?.(ok);
           if (active.current)
             setBusy(
               (previous) =>
@@ -565,12 +568,14 @@ function InboxContent(projection: InboxViewProps) {
   }
 
   function accept(action: AcceptedAction) {
-    if (pending.current.has(action.key)) return;
+    if (pending.current.has(action.key)) return Promise.resolve(false);
     pending.current.add(action.key);
-    accepted.current.push(action);
-    setBusy((previous) => new Set(previous).add(action.key));
-    dropError(action.row);
-    queueMicrotask(flush);
+    return new Promise<boolean>((done) => {
+      accepted.current.push({ ...action, done });
+      setBusy((previous) => new Set(previous).add(action.key));
+      dropError(action.row);
+      queueMicrotask(flush);
+    });
   }
 
   const requests = view.requests;
@@ -894,18 +899,26 @@ function InboxContent(projection: InboxViewProps) {
     details?: DecisionDetails,
     willHold = Boolean(details?.pickedOptionId),
   ) {
-    if (view.canDecide && !view.canDecide(request)) return;
-    if (view.unavailable?.[request.id] || (view.offline && !willHold)) return;
+    if (view.canDecide && !view.canDecide(request))
+      return Promise.resolve(false);
+    if (view.unavailable?.[request.id] || (view.offline && !willHold))
+      return Promise.resolve(false);
     const subject = requestSubject(namespaceId, request, binding);
     const key = requestKey(request);
     const action = { ...binding };
     const send = view.onDecision;
-    accept({
+    return accept({
       key: `decision:${subject.id}`,
       row: subject.id,
       run: async () => {
         const result = await send(subject, action, answer, details);
-        if (!active.current || !result) return;
+        if (!active.current || !result) return false;
+        if (
+          action.operation === "approve_knowledge" ||
+          action.operation === "decline_knowledge" ||
+          action.operation === "dismiss_knowledge"
+        )
+          return true;
         if (!willHold && action.operation === "answer_request") {
           dropWritten(subject.id);
           setSentDrafts((prior) => new Set(prior).add(subject.id));

@@ -506,7 +506,7 @@ export function FocusedRequestClient({
               },
             }));
           router.refresh();
-          return;
+          return true;
         }
       }
     } finally {
@@ -520,7 +520,7 @@ export function FocusedRequestClient({
       failedWrite && sameWriteIntent(failedWrite.intent, intent)
         ? failedWrite.idempotencyKey
         : newIdempotencyKey();
-    void runWrite(intent, key);
+    return runWrite(intent, key);
   }
 
   function handleUndo() {
@@ -730,7 +730,7 @@ export function FocusedRequestClient({
             return hash
               ? (_reason, details) => {
                   if (!busy)
-                    submitIntent({
+                    return submitIntent({
                       kind: "decline_knowledge",
                       proposal: id,
                       hash,

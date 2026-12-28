@@ -49,6 +49,7 @@ import {
 import { OwnAgentApprovalView } from "../own-agent-approval/own-agent-approval-view";
 import { ChangeActions, KnowledgeReview } from "./knowledge-review";
 import { emptyReason } from "./decision-reason";
+import { DeclineRemaining } from "./decline-remaining";
 import type { ReasonFieldValue } from "@lorebay/ui/reason-field";
 import { markedRevision, textChange } from "./marked-difference";
 import {
@@ -479,6 +480,14 @@ export function RequestDetail({
           )}
         </div>
       )
+    ) : !stepUp && request.review?.kind === "knowledge" ? (
+      <DeclineRemaining
+        key={request.id}
+        proposals={request.review.proposals}
+        knowledge={canAct ? knowledgeReview : undefined}
+        settled={settled}
+        phone={phone}
+      />
     ) : !stepUp && declining ? null : !stepUp && changes ? (
       <ChangeActions
         changes={changes}

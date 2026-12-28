@@ -178,7 +178,7 @@ export function InboxRecord({
     answer: string,
     pointer?: boolean,
     details?: DecisionDetails,
-  ) => void;
+  ) => Promise<boolean>;
 }) {
   const t = useTranslations();
   const [mode, setMode] = useState<ManagementMode>(
@@ -666,16 +666,19 @@ export function InboxRecord({
                     ? () => takeBack(change)
                     : undefined;
                 },
+                canBatchDecline: (id) =>
+                  editorCallbacks.changes?.[id]?.decline?.operation ===
+                  "decline_knowledge",
                 decline: (id) => {
                   const binding = editorCallbacks.changes?.[id]?.decline;
                   return (
                     binding &&
                     ((reason, details) => {
-                      if (!suspended)
-                        decide(current, binding, "", false, {
-                          ...details,
-                          reason,
-                        });
+                      if (suspended) return Promise.resolve(false);
+                      return decide(current, binding, "", false, {
+                        ...details,
+                        reason,
+                      });
                     })
                   );
                 },

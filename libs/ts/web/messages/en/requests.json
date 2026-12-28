@@ -93,6 +93,7 @@
     "seeResult": "See the result"
   },
   "knowledgeReview": {
+    "declineRemaining": "{count, plural, one {Decline # change} other {Decline # changes}}",
     "viewed": "Viewed",
     "notViewed": "Not viewed",
     "settledOutcome": "{verb, select, Approved {Approved} Declined {Declined} other {{verb}}}{hasReason, select, yes { · <v>{reason}</v>} other {}}",

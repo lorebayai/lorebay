@@ -1723,6 +1723,7 @@ export function InboxClient({
           intent.operation === "decline_knowledge" ||
           intent.operation === "dismiss_knowledge"
         ) {
+          applied = terminal;
           const state =
             intent.operation === "approve_knowledge"
               ? "approved"
