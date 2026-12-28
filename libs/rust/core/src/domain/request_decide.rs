@@ -847,9 +847,15 @@ pub async fn record_request_pickup(
     .await?;
     let now = stored_time(write.now_millis()?)?.with_timezone(&chrono::Utc);
     let before_status = row.status.clone();
-    settle_or_take_back(write, &mut row, now, HoldAction::Keep).await?;
+    let settled = settle_or_take_back(write, &mut row, now, HoldAction::Keep).await?;
     super::goals::refresh_if_reopened(write, &before_status, &row).await?;
-    super::task_leases::reconcile_request(write, &row).await?;
+    // A settled Not me already reconciled the task; an unsettled pickup has no task operation.
+    if settled
+        .as_ref()
+        .is_some_and(|hold| hold.kind == "pick" && hold.state == "settled")
+    {
+        super::task_leases::reconcile_request(write, &row).await?;
+    }
     save_pickup(write, caller, &mut row, now).await
 }
 
