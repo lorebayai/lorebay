@@ -333,14 +333,11 @@ async fn assert_marked_proposal_action(
     let proposed = submit(server, person, input).await;
     let path = format!("{}/{}", knowledge_path(), knowledge_key(1));
     let marked = mark(server, person, &path, true).await;
+    let before = entry(server, person, &knowledge_key(1)).await;
     let proposal_id = proposed["proposals"][0]["id"].as_str().unwrap();
     let request_key = proposed["key"].as_str().unwrap();
     let approve_path = format!("{}/proposals/{proposal_id}/approve", knowledge_path());
     if action == "delete" {
-        assert_eq!(
-            entry(server, person, &knowledge_key(1)).await["flags"][0]["count"],
-            1
-        );
         assert_approve_conflict(
             server,
             person,
@@ -350,7 +347,6 @@ async fn assert_marked_proposal_action(
         .await;
         revise(server, person, request_key, json!({})).await;
     }
-    let before = entry(server, person, &knowledge_key(1)).await;
     let updated_hash = assert_marked_proposal_read(server, person, request_key).await;
     let stale =
         assert_approve_conflict(server, person, &approve_path, "knowledge.proposal_changed").await;

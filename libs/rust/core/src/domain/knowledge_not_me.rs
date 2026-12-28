@@ -593,8 +593,6 @@ async fn open_reversal(
         &[PreparedBatch {
             parent: parent.clone(),
             proposals: vec![proposal],
-            replaced: Vec::new(),
-            revisions: Vec::new(),
             removed: Vec::new(),
             opened: true,
             rule_change: false,

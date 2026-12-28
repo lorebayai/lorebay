@@ -1002,45 +1002,6 @@ async fn not_me_knowledge_removes_relayed_restore_of_deleted_entry() {
     with_postgres(take_back_restored_entry).await;
 }
 
-#[tokio::test]
-async fn reopened_create_returns_proposal_conflict_instead_of_deleted_error() {
-    with_sqlite(async |fixture, _| assert_reopened_create_conflict(fixture).await).await;
-    with_postgres(assert_reopened_create_conflict).await;
-}
-
-async fn assert_reopened_create_conflict(fixture: &Fixture) {
-    let (state, agent) = setup(fixture).await;
-    let pending = super::submit(&state, &fixture.person, "Reopened guide")
-        .await
-        .unwrap()
-        .person_request;
-    let approved = relay_approval(&state, &agent, &pending, 0).await;
-    let entry_id = &approved.details.proposals[0].target.id;
-    let taken_back = take_back_approval(&state, &fixture.person, entry_id, 1).await;
-    assert_eq!(taken_back.entry.kind, Some(KnowledgeVersionKind::Deletion));
-    let conflict = state
-        .run_write(async |write| {
-            lorebay_core::create_knowledge_entry(
-                write,
-                &fixture.person,
-                SPACE,
-                super::writes::new_entry("Reopened guide").unwrap(),
-            )
-            .await
-        })
-        .await
-        .unwrap_err();
-    assert!(
-        matches!(
-            &conflict,
-            lorebay_core::KnowledgeError::NameTakenByProposal { request_key, request_id }
-                if Some(request_key.as_str()) == pending.details.key.as_deref()
-                    && request_id == &pending.details.id
-        ),
-        "{conflict:?}"
-    );
-}
-
 async fn relayed_restore(fixture: &Fixture, state: &LibraryState, agent: &Caller) -> PersonRequest {
     let pending = super::submit(state, &fixture.person, "Restored guide")
         .await

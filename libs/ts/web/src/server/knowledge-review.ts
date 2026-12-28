@@ -475,46 +475,22 @@ export async function readWayToChange({
 }) {
   const here = (p: KnowledgeProposalItem) =>
     p.status === "pending" && p.target.id === entryId;
-  const hereWaiting = (p: KnowledgeProposalItem) => here(p) && !p.outdated;
   const open = (await readPendingChanges(namespace, space)).filter((row) =>
     row.proposals.some(here),
   );
   const approvable = open.filter((row) =>
-    row.proposals.some((p) => hereWaiting(p) && canApproveProposal(p)),
+    row.proposals.some((p) => here(p) && !p.outdated && canApproveProposal(p)),
   );
   const shown = approvable.length
     ? approvable
     : open.filter((row) => whoseChange(row, viewerPersonId));
   const [first] = shown;
-  const t = await getTranslations();
-  const seenAuthors = new Map<string, string>();
-  for (const row of open) {
-    if (!row.proposals.some(hereWaiting)) continue;
-    const isReversal = Boolean(row.words?.note);
-    const authorKey = isReversal
-      ? `lorebay:${row.asker.id}`
-      : `${row.asker.kind}:${row.asker.id}`;
-    if (!seenAuthors.has(authorKey)) {
-      const baseName = requestAskerName(t, row, viewerPersonId);
-      const name = isReversal
-        ? baseName
-          ? t("web.knowledgeServer.server.lorebayFor", {
-              brand: t("brand"),
-              name: baseName,
-            })
-          : t("brand")
-        : baseName;
-      if (name) seenAuthors.set(authorKey, name);
-    }
-  }
-  const authors = Array.from(seenAuthors.values());
   return {
     entryId,
     count: open.reduce(
-      (count, row) => count + row.proposals.filter(hereWaiting).length,
+      (count, row) => count + row.proposals.filter(here).length,
       0,
     ),
-    authors,
     link: first && {
       approves: approvable.length > 0,
       ...(opensRequest && shown.length === 1

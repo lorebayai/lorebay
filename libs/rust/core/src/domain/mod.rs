@@ -481,7 +481,6 @@ mod person_request_apply;
 mod person_request_events;
 mod person_request_input;
 mod person_request_list;
-pub(crate) use person_request_list::open_proposal_outdated;
 mod person_request_revise;
 mod person_request_revisions;
 mod person_request_withdraw;

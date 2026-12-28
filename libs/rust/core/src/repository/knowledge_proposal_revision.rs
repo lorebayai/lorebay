@@ -15,11 +15,8 @@ pub(crate) struct KnowledgeProposalRevisionRepository<'a, C> {
 }
 
 impl<C: ConnectionTrait> KnowledgeProposalRevisionRepository<'_, C> {
-    pub async fn insert_many(&self, rows: Vec<revision::Model>) -> Result<(), DbErr> {
-        if rows.is_empty() {
-            return Ok(());
-        }
-        revision::Entity::insert_many(rows.into_iter().map(IntoActiveModel::into_active_model))
+    pub async fn insert(&self, row: revision::Model) -> Result<(), DbErr> {
+        revision::Entity::insert(row.into_active_model())
             .exec_without_returning(self.connection)
             .await?;
         Ok(())

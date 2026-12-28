@@ -9,7 +9,6 @@
     "taskEnded": "{hasKey, select, yes {{key} ended.} other {Task ended.}}",
     "unknownCause": "This request was withdrawn.",
     "reviewChanges": "Review changes",
-    "movesToLeaf": "Moves to {folder} / {leaf}.",
-    "lorebayFor": "{brand} for {name}"
+    "movesToLeaf": "Moves to {folder} / {leaf}."
   }
 }
