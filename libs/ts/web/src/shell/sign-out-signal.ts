@@ -212,6 +212,7 @@ export function useSignOutRedirect(
     held,
     hold,
     resume,
+    readGuard,
   } = useDraftSession(keepDraft ? hasDraftText : undefined);
   const signedOutRef = useRef(false);
   const [signedOut, setSignedOut] = useState(false);
@@ -246,13 +247,23 @@ export function useSignOutRedirect(
       base,
       reader,
       hasDraft: () => draftSession.current.held || hasDraftText(),
+      readGuard,
       onEnded: (changed) => leave(changed ? returnHref : signInHref, !changed),
     });
     return () => {
       unbind();
       forgetTypedText();
     };
-  }, [base, reader, draftSession, keepDraft, leave, returnHref, signInHref]);
+  }, [
+    base,
+    reader,
+    draftSession,
+    keepDraft,
+    leave,
+    readGuard,
+    returnHref,
+    signInHref,
+  ]);
 
   const retry = useSessionWatch({
     enabled: reader !== undefined && !signedOut,

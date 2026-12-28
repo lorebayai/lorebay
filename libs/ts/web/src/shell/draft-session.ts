@@ -20,5 +20,10 @@ export function useDraftSession(hasDraft?: () => boolean) {
     current.current.held = false;
     setHeld(false);
   }, []);
-  return { current, held, hold, resume };
+  const readGuard = useCallback(() => {
+    const { generation } = current.current;
+    return () =>
+      !current.current.held && generation === current.current.generation;
+  }, []);
+  return { current, held, hold, resume, readGuard };
 }

@@ -477,6 +477,7 @@ export default function FrameRoute({
     held: draftHeld,
     hold,
     resume,
+    readGuard,
   } = useDraftSession(hasDraft);
   const leaveSignedOut = useCallback(
     (destination: "sign_in" | "reload", keepDraft = true) => {
@@ -503,9 +504,10 @@ export default function FrameRoute({
         base,
         reader,
         hasDraft: () => draftSession.current.held || hasDraft(),
+        readGuard,
         onEnded: (changed) => leaveSignedOut("reload", !changed),
       }),
-    [base, reader, draftSession, hasDraft, leaveSignedOut],
+    [base, reader, draftSession, hasDraft, readGuard, leaveSignedOut],
   );
   useLayoutEffect(() => forgetTypedText, [reader]);
   const [offline, setOffline] = useState<false | "offline" | "away">(false);
@@ -552,9 +554,11 @@ export default function FrameRoute({
   // A refresh also drops the pages Next keeps for Back and Forward, so only a later hint ages one.
   const hinted = useRef(false);
   const reread = useCallback(() => {
+    // A refresh may return a sign-in redirect before the draft sees the sign-out.
+    if (draftSession.current.held || hasDraft()) return;
     hinted.current = false;
     router.refresh();
-  }, [router]);
+  }, [draftSession, hasDraft, router]);
   const refresh = useCallback(() => {
     const change = noteChange();
     void askServer(countsAddress(base, namespaceId, reader)).then(

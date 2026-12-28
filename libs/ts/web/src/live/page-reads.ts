@@ -12,6 +12,7 @@ let signedInPage:
       base: string;
       reader: string;
       hasDraft: () => boolean;
+      readGuard?: () => () => boolean;
       onEnded: (changed: boolean) => boolean;
     }
   | undefined;
@@ -124,6 +125,12 @@ export function holdPageReads(): void {
     const { pathname } = new URL(url, window.location.href);
     let redirectedBefore = false;
     for (let delay = firstRetryMs(); ; delay = nextRetryMs(delay)) {
+      if (init?.signal?.aborted) throw init.signal.reason;
+      const readStillAllowed = page?.readGuard?.();
+      if (readStillAllowed?.() === false) {
+        await pause(delay);
+        continue;
+      }
       let response: Response | undefined;
       try {
         response = await send(input, init);
@@ -133,7 +140,8 @@ export function holdPageReads(): void {
             pathname === latestNavigation().to &&
             pathname !== window.location.pathname;
           await (arriving ? rootRow(response) : response.clone().arrayBuffer());
-          return response;
+          if (readStillAllowed?.() !== false) return response;
+          void response.body?.cancel();
         }
       } catch (error) {
         if (init?.signal?.aborted) throw error;
