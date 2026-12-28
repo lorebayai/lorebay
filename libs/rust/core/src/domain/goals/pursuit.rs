@@ -737,11 +737,13 @@ pub(super) async fn apply_health(
     active.revision = Set(before.revision + 1);
     active.updated_at = Set(now.fixed_offset());
     health::apply(write, before, &mut active, derived)?;
-    Ok(GoalRepository::builder()
+    let updated = GoalRepository::builder()
         .connection(write.transaction())
         .build()
         .update(active)
-        .await?)
+        .await?;
+    super::update_reads::capture(write, &updated, now).await?;
+    Ok(updated)
 }
 
 /// Queues what the pursuing agent reads at its next call.

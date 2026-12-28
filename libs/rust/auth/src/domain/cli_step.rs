@@ -12,7 +12,7 @@ use uuid::Uuid;
 use super::access::lock_account_link;
 use super::device_sign_in::{
     CLI_DEVICE_NAME, DeviceDecision, DeviceError, DeviceStatus, DeviceVerification,
-    check_device_code_limit, mint_device_codes,
+    check_device_code_limit, is_approved_or_used, mint_device_codes,
 };
 use super::person_sign_in::cli_sign_in_is_live;
 use super::primary_key;
@@ -221,8 +221,13 @@ pub(super) async fn decide_step(
     let row = requests
         .lock_by_id(row.id)
         .await?
-        .filter(|row| row.status == DeviceStatus::Pending.as_str())
         .ok_or(DeviceError::InvalidUserCode)?;
+    if row.account_id == Some(caller.account_id) && is_approved_or_used(&row.status) {
+        return Err(DeviceError::AlreadyUsed);
+    }
+    if row.status != DeviceStatus::Pending.as_str() {
+        return Err(DeviceError::InvalidUserCode);
+    }
     step_challenge(state, &row, caller.account_id)?;
     if let Freshness::Stale(error) = proof {
         return Err(DeviceError::Caller(error));
