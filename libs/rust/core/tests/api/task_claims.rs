@@ -1,3 +1,4 @@
+use chrono::DateTime;
 use futures_util::future::BoxFuture;
 use lorebay_http::PageSizes;
 use lorebay_types::Clock;
@@ -23,7 +24,7 @@ use super::add_space_admin;
 use super::declined_duplicates::refused_state;
 use super::helpers::{
     Fixture, Gates, Pause, SPACE, change_space_member_role, new_task, next_pid, target,
-    wait_for_database_lock_waiters, with_postgres,
+    wait_for_database_lock_waiters, with_postgres, with_sqlite,
 };
 
 #[tokio::test]
@@ -1676,7 +1677,7 @@ async fn lapse_beats_renewal(
 #[tokio::test]
 async fn canceled_task_refusal_uses_the_agents_sponsor_zone() {
     with_postgres(assert_canceled_time).await;
-    super::helpers::with_sqlite(async |fixture, _| assert_canceled_time(fixture).await).await;
+    with_sqlite(async |fixture, _| assert_canceled_time(fixture).await).await;
 }
 
 struct BerlinSponsor(Uuid);
@@ -1710,7 +1711,7 @@ async fn assert_canceled_time(fixture: &Fixture) {
         ..fixture.person.clone()
     };
     let other = fixture.agent_named(&bob, "Bob worker").await;
-    let canceled_at = chrono::DateTime::parse_from_rfc3339("2026-12-04T23:30:00Z").unwrap();
+    let canceled_at = DateTime::parse_from_rfc3339("2026-12-04T23:30:00Z").unwrap();
     let state = fixture.state_with(Gates {
         clock: Some(Arc::new(StepClock::at(SystemTime::from(canceled_at)))),
         person_time_zones: Some(Arc::new(BerlinSponsor(bob.person_id.parse().unwrap()))),
