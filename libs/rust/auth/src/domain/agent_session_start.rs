@@ -204,7 +204,7 @@ async fn start_session(
     .await?;
     transaction.commit().await?;
     if carried.is_empty() {
-        return zero_start_response(state, caller, &connection).await;
+        return Ok(zero_start_response(&connection));
     }
     let agents = carried.into_iter().map(|row| identity(&row)).collect();
     selection_start_response(state, caller, agents).await
@@ -223,7 +223,7 @@ pub async fn check_session_start(
         CheckAgent::Selection(agents) => {
             return selection_start_response(state, caller, agents).await;
         }
-        CheckAgent::Zero => return zero_start_response(state, caller, &connection).await,
+        CheckAgent::Zero => return Ok(zero_start_response(&connection)),
     };
     connection.agent = Some(selected.clone());
     let selected_caller = VerifiedCaller::Agent(connection.clone()).library_caller();
@@ -813,21 +813,11 @@ async fn read_sponsor(state: &AuthState, caller: &Caller) -> Result<Person, Name
     Ok(sponsor)
 }
 
-async fn zero_start_response(
-    state: &AuthState,
-    caller: &Caller,
-    connection: &AgentCaller,
-) -> Result<Value, NamedAgentError> {
-    let words = lorebay_core::agent_space_words(&state.library, caller).await?;
-    let next_step = state
-        .library
-        .settings()
-        .server_words
-        .render(lorebay_core::ServerWordPlace::FirstSpaceNextStep, &words);
-    Ok(json!({
+fn zero_start_response(connection: &AgentCaller) -> Value {
+    json!({
         "connection": connection.agent_sign_in_id,
-        "next_step": next_step,
-    }))
+        "next_step": message!(messages, "session-start-join-first-space").english(),
+    })
 }
 
 async fn selection_start_response(

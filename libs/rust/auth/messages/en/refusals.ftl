@@ -164,6 +164,7 @@ sign-in-email-unconfirmed = Confirm your email first.
 
 step-change-email = Confirm changing your email address from the Lorebay CLI on { $device }? Code { $code }
 session-start-lost-space = To work in another space, ask your person for its join prompt.
+session-start-join-first-space = This tool is connected, so ask your person for a space's join prompt and use it to join.
 departed-sponsor-no-access =
     { $left ->
         [yes] { $sponsor } left the organization, so { $agent } can't work there now.

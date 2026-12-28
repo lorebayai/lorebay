@@ -58,6 +58,8 @@ async fn first_join_requires_name_and_reuses_identity_across_case() -> Result<()
         let prompt = team_prompt(&auth, &alice).await?;
         let tool = connection(&auth, token(&alice)?, "Workbench").await?;
         let bearer = token(&tool)?;
+        let start = start_query(&auth, bearer, "", StatusCode::OK).await?;
+        assert!(start["next_step"].as_str().unwrap_or_default().contains("join prompt"));
         let refused = join_body(
             &auth,
             bearer,

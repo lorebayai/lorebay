@@ -99,6 +99,7 @@
     "toolFilter": "Tool",
     "connectionFilter": "Connection",
     "connectionConnected": "Connected",
+    "connectedWithoutAgent": "{tool} is connected and can join a space with its join prompt.",
     "connectionWaitingForOk": "Waiting for OK",
     "connectionUnused": "Unused",
     "connectionDisconnected": "Disconnected",

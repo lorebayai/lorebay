@@ -27,6 +27,7 @@ import {
 import { HarnessLogo } from "@lorebay/ui/harness-logo";
 import { IconButton } from "@lorebay/ui/icon-button";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@lorebay/ui/menu";
+import { Notice } from "@lorebay/ui/notice";
 import {
   ReturnedAndFailed,
   type ReturnedAndFailedAgentProps,
@@ -144,6 +145,7 @@ export interface MyAgentsViewProps {
   phone: boolean;
   /** With a page, the loaded records in server order for the current search and filters. */
   records: readonly AgentRecord[];
+  unjoinedTools?: readonly { id: string; name: string }[];
   page?: AgentRosterPage & {
     /** Authorized choices and known counts across the roster, independent of the loaded rows. */
     filters: readonly FilterField[];
@@ -644,6 +646,7 @@ export function MyAgentsView({
   otherNamespaces,
   agentSpend,
   connectedTools,
+  unjoinedTools,
   returnedAndFailed,
   spaces,
   state = "ready",
@@ -1502,6 +1505,13 @@ export function MyAgentsView({
             </Link>
           </p>
         )}
+        {unjoinedTools?.map(({ id, name }) => (
+          <Notice key={id}>
+            {t("web.agents.myAgents.connectedWithoutAgent", {
+              tool: `\u2068${name}\u2069`,
+            })}
+          </Notice>
+        ))}
         {noAgents ? (
           <AgentSetup
             namespace={namespace}
