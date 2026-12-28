@@ -24,13 +24,15 @@ export function LanguageSwitch({
   options,
   selected,
   holdsCode = false,
+  header = false,
   children,
 }: {
   show?: boolean;
   options: readonly LanguageOption[];
   selected: string;
   holdsCode?: boolean;
-  children: ReactNode;
+  header?: boolean;
+  children?: ReactNode;
 }) {
   const t = useTranslations();
   const locale = useLocale();
@@ -56,6 +58,7 @@ export function LanguageSwitch({
   const refusal = state && !state.ok ? state : undefined;
   const picker = show ? (
     <LanguageForm
+      header={header}
       options={options}
       selected={refusal?.submitted ?? selected}
       action={action}
@@ -69,6 +72,8 @@ export function LanguageSwitch({
       }
     />
   ) : null;
+
+  if (header) return picker;
 
   return (
     <LanguageSlotContext.Provider value={picker}>

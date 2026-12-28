@@ -11,13 +11,11 @@ use super::input::invalid;
 use super::{GoalError, NewPlanItem, NewPlanMilestone, NewPlanRevision};
 use crate::domain::live::readable_live_tasks;
 use crate::domain::stored::stored_id;
-use crate::domain::task_input::{TASK_REASON_MAX_CHARACTERS, validate_one_line};
+use crate::domain::task_input::validate_one_line_form;
 use crate::domain::task_links::{check_brief, check_link_counts, tasks_by_reference};
 use crate::entity::{space_goal, space_goal_check, space_task};
 use crate::repository::{MemberRepository, PersonRepository, unique_uuids};
-use crate::{
-    Caller, LibraryState, TITLE_MAX_CHARACTERS, TaskSettings, TaskTitle, TextSanitizer, messages,
-};
+use crate::{Caller, LibraryState, TaskSettings, TaskTitle, TextSanitizer, messages};
 
 #[derive(Clone, Copy, Debug)]
 pub(super) enum BlockerRef {
@@ -54,8 +52,9 @@ pub(super) async fn clean_plan_input(
     reader: (&DatabaseTransaction, &LibraryState, &Caller),
     row: &space_goal::Model,
     (draft, identities, used_milestones): (&Draft, &[space_goal_check::Model], &[i64]),
-    input: NewPlanRevision,
+    mut input: NewPlanRevision,
 ) -> Result<CleanedPlanRevision, GoalError> {
+    check_plan_texts((reader.0, &reader.1.settings().core.texts), row, &mut input).await?;
     let reason = clean_reason(input.reason)?;
     if input.round_cap.is_some_and(|cap| cap < 1) {
         return Err(invalid(
@@ -120,7 +119,7 @@ fn clean_reason(mut reason: String) -> Result<String, GoalError> {
         ));
     }
     TextSanitizer::new().clean(&mut reason, "reason");
-    validate_one_line(&reason, TASK_REASON_MAX_CHARACTERS).map_err(|_| {
+    validate_one_line_form(&reason).map_err(|_| {
         invalid(
             "reason",
             message!(messages, "core-validation-failed-goal-reason-line"),
@@ -176,7 +175,7 @@ fn clean_milestones(
             ));
         }
         TextSanitizer::new().clean(&mut name, &format!("milestones.{idx}.name"));
-        validate_one_line(&name, TITLE_MAX_CHARACTERS).map_err(|_| {
+        validate_one_line_form(&name).map_err(|_| {
             invalid(
                 format!("milestones.{idx}.name"),
                 message!(messages, "core-validation-failed-goal-plan-milestone-name"),
@@ -552,7 +551,7 @@ fn clean_new_blockers(
 fn validate_brief_text(mut brief: String, idx: usize) -> Result<String, GoalError> {
     let field = format!("items.{idx}.brief");
     TextSanitizer::new().clean(&mut brief, &field);
-    check_brief(&brief).map_err(|error| invalid(field, error.message()))?;
+    check_brief(&brief, usize::MAX).map_err(|error| invalid(field, error.message()))?;
     Ok(brief)
 }
 
@@ -613,4 +612,60 @@ fn parse_place(reference: &str) -> Option<usize> {
     let rest = reference.strip_prefix('#')?;
     let number = rest.parse::<usize>().ok()?;
     (number >= 1 && format!("#{number}") == reference).then_some(number)
+}
+
+async fn check_plan_texts(
+    (tx, limits): (&DatabaseTransaction, &crate::TextSettings),
+    row: &space_goal::Model,
+    input: &mut NewPlanRevision,
+) -> Result<(), GoalError> {
+    super::input::clean_line(
+        &mut input.reason,
+        "reason",
+        limits.reason,
+        message!(messages, "core-validation-failed-goal-reason-line"),
+    )?;
+    let base = crate::repository::GoalPlanRepository::builder()
+        .connection(tx)
+        .build()
+        .at_number(row.id, input.base)
+        .await?;
+    let milestones = match base {
+        Some(base) => {
+            crate::repository::GoalPlanMilestoneRepository::builder()
+                .connection(tx)
+                .build()
+                .for_plan(base.id)
+                .await?
+        }
+        None => Vec::new(),
+    };
+    for (idx, milestone) in input.milestones.iter_mut().enumerate() {
+        let stored = milestone
+            .key
+            .as_deref()
+            .and_then(parse_milestone_key)
+            .and_then(|number| milestones.iter().find(|row| row.number == number))
+            .map(|row| row.name.as_str());
+        super::input::clean_line(
+            &mut milestone.name,
+            "milestones.name",
+            usize::MAX,
+            message!(messages, "core-validation-failed-goal-plan-milestone-name"),
+        )
+        .map_err(|error| remap_check_error(error, &format!("milestones.{idx}.name")))?;
+        super::input::clean_changed(&mut milestone.name, "milestones.name", limits.title, stored)
+            .map_err(|error| remap_check_error(error, &format!("milestones.{idx}.name")))?;
+    }
+    for (idx, item) in input.items.iter_mut().enumerate() {
+        if let Some(title) = &mut item.title {
+            super::input::clean(title, "items.title", limits.title)
+                .map_err(|error| remap_check_error(error, &format!("items.{idx}.title")))?;
+        }
+        if let Some(brief) = &mut item.brief {
+            super::input::clean(brief, "items.brief", limits.brief)
+                .map_err(|error| remap_check_error(error, &format!("items.{idx}.brief")))?;
+        }
+    }
+    Ok(())
 }

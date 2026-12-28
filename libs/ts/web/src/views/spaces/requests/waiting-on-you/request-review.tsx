@@ -1,5 +1,6 @@
 "use client";
 
+import { isTextRead, TextEnd } from "@lorebay/ui/read-first";
 import { useRef, useState, type ReactNode } from "react";
 import type { RouteNavigation } from "../../../../shell/route-navigation";
 import {
@@ -8,6 +9,7 @@ import {
   type Request,
   type Settled,
 } from "../request";
+import { knowledgeChangeReadKey, requestReadKey } from "../read-first-keys";
 import { DecisionActions, DecisionEvidence } from "./decision-view";
 import css from "./decision-view.module.css";
 import { ChangeActions, KnowledgeReview } from "./knowledge-review";
@@ -51,6 +53,15 @@ export function RequestReview({
   render,
 }: RequestReviewProps) {
   const changes = request.changes;
+  const readKey = requestReadKey(request);
+  const changeKeys = changes
+    ? Object.fromEntries(
+        changes.map((change) => [
+          change.id,
+          knowledgeChangeReadKey(request.recordId ?? request.id, change),
+        ]),
+      )
+    : undefined;
   const dialog = dialogCancel !== undefined;
   const [open, setOpen] = useState(changes?.[0]?.id ?? "");
   const [viewed, setViewed] = useState<readonly string[]>([]);
@@ -84,6 +95,7 @@ export function RequestReview({
           );
         }}
         settled={settled}
+        textKeys={changeKeys}
         approve={decisions?.approve ?? (() => undefined)}
         decline={decisions?.decline ?? (() => undefined)}
         declining={declining}
@@ -96,6 +108,7 @@ export function RequestReview({
     return (
       <DecisionActions
         request={request}
+        textKey={readKey}
         phone={phone}
         stacked
         decide={decide}
@@ -133,6 +146,7 @@ export function RequestReview({
                   ))
                 )}
                 {fields}
+                <TextEnd textKey={readKey} />
               </>
             ),
             actions: dialog ? (
@@ -160,10 +174,13 @@ export function RequestReview({
         actionSize={phone ? "touch" : "lg"}
         viewed={viewed}
         settled={settled}
+        textKeys={changeKeys}
+        openKey={changeKeys?.[open]}
         nextChange={() => {
-          const next = changes.find(
-            ({ id }) => !settled[id] && !viewed.includes(id),
-          );
+          const next =
+            changes.find(
+              ({ id }) => !settled[id] && !isTextRead(changeKeys?.[id]),
+            ) ?? changes.find(({ id }) => !settled[id] && !viewed.includes(id));
           if (next) takeNext(next.id);
         }}
         onReviewReady={focusChange}

@@ -96,6 +96,31 @@ export async function readKnowledgeBatch(
 
 export const entryLinkPattern = /\]\(entry:/u;
 
+/** True when any proposal's difference in `words` holds an `entry:` link. */
+export function hasProposalEntryLink(
+  words:
+    | { readonly proposals: readonly { readonly difference?: unknown }[] }
+    | { readonly [key: string]: unknown }
+    | null,
+): boolean {
+  return Boolean(
+    words &&
+    "proposals" in words &&
+    Array.isArray(words.proposals) &&
+    words.proposals.some(
+      (item: unknown) =>
+        item &&
+        typeof item === "object" &&
+        "difference" in item &&
+        Array.isArray(item.difference) &&
+        item.difference.some(
+          (line: unknown) =>
+            typeof line === "string" && entryLinkPattern.test(line),
+        ),
+    ),
+  );
+}
+
 function hasEntryLinks(
   review: Extract<DecisionReview, { kind: "knowledge" }>,
 ): boolean {

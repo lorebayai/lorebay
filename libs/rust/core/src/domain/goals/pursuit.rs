@@ -32,16 +32,14 @@ use crate::domain::space_access::{
     AuthorizedSpace, READ_ROLES, WRITE_ROLES, check_space_membership, local_viewer_refusal,
 };
 use crate::domain::stored::{require_stored_id, stored_id, stored_time};
-use crate::domain::task_input::{
-    TASK_REASON_MAX_CHARACTERS, TITLE_MAX_CHARACTERS, validate_one_line,
-};
+use crate::domain::task_input::validate_one_line_form;
 use crate::entity::{space_goal, space_goal_pursuit, space_person_request};
 use crate::operation::object_refs;
 use crate::repository::{GoalPursuitRepository, GoalRepository, MemberRepository, unique_uuids};
 use crate::{
     CallTarget, Caller, GOAL_PURSUIT_RELEASED, LibraryState, PersonRef, PersonRequestError,
-    SpaceAccessError, SpaceEntry, SpaceRole, TargetKind, TextSanitizer, Write, WriteOperation,
-    messages, open_space,
+    SpaceAccessError, SpaceEntry, SpaceRole, TargetKind, TaskTextError, TextSanitizer, Write,
+    WriteOperation, check_changed, messages, open_space,
 };
 
 /// Names a goal by its ID, or by its key in a space.
@@ -449,13 +447,12 @@ pub async fn release_goal(
     let (space, row) = enter(write, caller, target, WriteOperation::ReleaseGoal).await?;
     let current = require_release(write, caller, &row).await?;
     let mut reason = reason.to_owned();
-    TextSanitizer::new().clean(&mut reason, "reason");
-    validate_one_line(&reason, TASK_REASON_MAX_CHARACTERS).map_err(|_| {
-        invalid(
-            "reason",
-            message!(messages, "core-validation-failed-goal-reason-line"),
-        )
-    })?;
+    super::input::clean_line(
+        &mut reason,
+        "reason",
+        write.state().settings().core.texts.reason,
+        message!(messages, "core-validation-failed-goal-reason-line"),
+    )?;
     let now = health::now(write)?;
     let reason = StoredReason::Words(reason);
     let groups = BTreeMap::from([(&reason, vec![&current])]);
@@ -477,16 +474,26 @@ pub async fn release_goal(
     .await
 }
 
+/// Checks caller policy for a goal write before any storage reservation or row lock.
+pub(super) async fn begin_goal_operation(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    target: PursuitTarget<'_>,
+    operation: WriteOperation,
+) -> Result<(), GoalError> {
+    write
+        .begin_operation(caller, operation, target.into())
+        .await??;
+    Ok(())
+}
+
 /// Locks the caller's membership and the goal, then refuses callers who can't write here.
-pub(super) async fn enter(
+pub(super) async fn lock_and_authorize_goal(
     write: &mut Write<'_>,
     caller: &Caller,
     target: PursuitTarget<'_>,
     operation: WriteOperation,
 ) -> Result<(AuthorizedSpace, space_goal::Model), GoalError> {
-    write
-        .begin_operation(caller, operation, target.into())
-        .await??;
     let space = match target.path_space {
         Some(space) => space.to_owned(),
         None => GoalRepository::builder()
@@ -530,6 +537,17 @@ pub(super) async fn enter(
     )
     .await?;
     Ok((authorized, row))
+}
+
+/// Checks caller policy, locks the caller's membership and the goal, then refuses callers who can't write here.
+pub(super) async fn enter(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    target: PursuitTarget<'_>,
+    operation: WriteOperation,
+) -> Result<(AuthorizedSpace, space_goal::Model), GoalError> {
+    begin_goal_operation(write, caller, target, operation).await?;
+    lock_and_authorize_goal(write, caller, target, operation).await
 }
 
 /// Refuses a person on the operations only an agent runs.
@@ -920,8 +938,14 @@ pub async fn bind_goal(
     let mut pursuit = require_mode_pursuer(write, caller, &row).await?;
     let mut mode = goal_mode.to_owned();
     TextSanitizer::new().clean(&mut mode, "goal_mode");
-    validate_one_line(&mode, TITLE_MAX_CHARACTERS)
+    validate_one_line_form(&mode)
         .map_err(|_| invalid("goal_mode", message!(messages, "goal-mode-one-line")))?;
+    check_changed(
+        &mode,
+        pursuit.row.goal_mode.as_deref(),
+        write.state().settings().core.texts.title,
+    )
+    .map_err(|length| invalid("goal_mode", TaskTextError::TooLong(length).message()))?;
     let mut active = pursuit.row.clone().into_active_model();
     active.goal_mode = Set(Some(mode));
     let now = health::now(write)?.fixed_offset();

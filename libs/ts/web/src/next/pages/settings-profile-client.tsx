@@ -42,6 +42,7 @@ import {
   consumeDeletedAccountOrgs,
   saveDeletedAccountOrgs,
 } from "../../shell/deleted-account-notice";
+import { useFrameSessionLeave } from "../../shell/frame-context";
 import { useAppRefresh } from "../../shell/navigation";
 import {
   clearResumesWhere,
@@ -142,6 +143,27 @@ const downloadNotices = new Map<string, DownloadRefusal>([
   ["export.voided", "voided"],
 ]);
 
+type EmailChangeResume = ResumeEntryBase & {
+  readonly action: "change-email";
+  readonly viewerId: string;
+  readonly email: string;
+};
+
+function isEmailChangeResume(
+  raw: unknown,
+  key: string,
+): raw is EmailChangeResume {
+  if (!raw || typeof raw !== "object") return false;
+  const entry = raw as Partial<EmailChangeResume>;
+  return (
+    entry.action === "change-email" &&
+    entry.key === key &&
+    typeof entry.viewerId === "string" &&
+    typeof entry.email === "string" &&
+    typeof entry.made === "number"
+  );
+}
+
 type DeleteAccountResume = ResumeEntryBase & {
   readonly action: "delete-account";
   readonly viewerId: string;
@@ -181,6 +203,13 @@ function isDeleteAccountResume(
   );
 }
 
+function isProfileResume(
+  raw: unknown,
+  key: string,
+): raw is DeleteAccountResume | EmailChangeResume {
+  return isDeleteAccountResume(raw, key) || isEmailChangeResume(raw, key);
+}
+
 export function SettingsProfileClient({
   viewerId,
   title,
@@ -218,6 +247,7 @@ export function SettingsProfileClient({
   const resumeParam = searchParams.get("resume");
   const downloadRefusal = downloadNotices.get(notice);
   const refresh = useAppRefresh();
+  const leaveFrameSession = useFrameSessionLeave();
   const [account, setAccount] = useState(initialAccount);
   const [prevInitial, setPrevInitial] = useState(initialAccount);
   const [emailChange, setEmailChange] = useState(initialEmailChange);
@@ -225,6 +255,7 @@ export function SettingsProfileClient({
     viewerId,
     change: initialEmailChange,
   });
+  const [resumedEmailDraft, setResumedEmailDraft] = useState<string>();
   if (
     prevInitial !== initialAccount ||
     prevInitialEmail.viewerId !== viewerId ||
@@ -239,6 +270,9 @@ export function SettingsProfileClient({
         ? mergeEmailChange(current, initialEmailChange)
         : initialEmailChange,
     );
+    if (!sameViewer) {
+      setResumedEmailDraft(undefined);
+    }
   }
   const [panel, setPanel] = useState<ProfilePanel | null>(null);
   const [save, setSave] = useState<ProfileSaveState>();
@@ -268,6 +302,7 @@ export function SettingsProfileClient({
   const [deleteError, setDeleteError] = useState<string>();
   const [deleting, setDeleting] = useState(false);
   const basePathRef = useRef("");
+  const webBaseRef = useRef("");
 
   const deviceZone = useSyncExternalStore(
     emptySubscribe,
@@ -345,6 +380,8 @@ export function SettingsProfileClient({
           name,
         })),
       });
+      // Hold the frame's sign-out reload so a 401 from the revoked session can't cancel navigation to Account deleted.
+      const restoreSession = leaveFrameSession();
       void networkResult(() =>
         deleteAccountAction({
           viewerId,
@@ -354,6 +391,7 @@ export function SettingsProfileClient({
         }),
       )
         .then((result) => {
+          restoreSession();
           if (result.ok) {
             clearHeldDeletion();
             return;
@@ -415,9 +453,11 @@ export function SettingsProfileClient({
               window.location.replace(`${base}${routePath("account_deleted")}`);
               return;
             }
+            restoreSession();
             consumeDeletedAccountOrgs(viewerId);
             throw error;
           }
+          restoreSession();
           consumeDeletedAccountOrgs(viewerId);
           pendingDeleteRetry.current = {
             confirm,
@@ -432,14 +472,15 @@ export function SettingsProfileClient({
           setDeleting(false);
         });
     },
-    [clearHeldDeletion, returnPath, t, viewerId],
+    [clearHeldDeletion, leaveFrameSession, returnPath, t, viewerId],
   );
 
   useEffect(() => {
     pruneResumes();
     if (!resumeParam || resumedKeyRef.current === resumeParam) return;
     resumedKeyRef.current = resumeParam;
-    const entry = readResume(resumeParam, isDeleteAccountResume);
+    const entry = readResume(resumeParam, isProfileResume);
+    if (entry?.action === "change-email") return;
     if (!entry) {
       stripResumeParam();
       return;
@@ -472,10 +513,176 @@ export function SettingsProfileClient({
   );
   const timeZones = useMemo(() => supportedTimeZones(), []);
 
+  const sendProfile = useCallback(
+    (field: ProfileField, value: string, resume?: EmailChangeResume) => {
+      if (submittingRef.current) return;
+      if (!editableFields.includes(field)) return;
+      if (!resume && value === account[field]) {
+        pendingRetry.current = null;
+        setPanel(null);
+        setSave(undefined);
+        return;
+      }
+      const previousUsername = account.username;
+      const patch =
+        field === "name"
+          ? { name: value }
+          : field === "username"
+            ? { username: value }
+            : field === "email"
+              ? { email: value }
+              : { time_zone: value };
+      const signature = JSON.stringify(patch);
+      const idempotencyKey =
+        resume?.key ??
+        (pendingRetry.current?.signature === signature
+          ? pendingRetry.current.key
+          : newIdempotencyKey());
+
+      submittingRef.current = true;
+      setSave({ field, state: "saving" });
+      void networkResult(() =>
+        updateProfileAction({
+          viewerId,
+          idempotencyKey,
+          returnPath,
+          ...patch,
+        }),
+      )
+        .then((result) => {
+          if (result.ok) {
+            pendingRetry.current = null;
+            setAccount({
+              id: result.value.id,
+              name: result.value.name,
+              username: result.value.username,
+              email: result.value.email ?? "",
+              zone: result.value.time_zone,
+              photo: undefined,
+            });
+            const nextEmailChange = toEmailChange(
+              result.value.email_change,
+              result.value.email,
+            );
+            setEmailChange((current) =>
+              mergeEmailChange(current, nextEmailChange),
+            );
+            setPanel(null);
+            setResumedEmailDraft(undefined);
+            setSave({
+              field,
+              state: "saved",
+              linksSentCount:
+                result.value.email_change?.links_sent?.length ?? 0,
+            });
+            if (field === "zone") {
+              const answered = deviceZone || result.value.time_zone;
+              setAnsweredOverride({ viewerId, zone: answered });
+              recordOfferedZone(answered);
+            }
+            const currentUrl = new URL(window.location.href);
+            if (
+              result.value.username !== previousUsername &&
+              currentUrl.searchParams.get("namespace") === previousUsername
+            ) {
+              const target = new URL(currentUrl.href);
+              target.search = "";
+              target.searchParams.set("namespace", result.value.username);
+              const href = withPageQuery(
+                webBaseRef.current,
+                target.href,
+                currentUrl.searchParams,
+              );
+              router.replace(href);
+            } else {
+              router.refresh();
+            }
+            return;
+          }
+          if (
+            field === "email" &&
+            result.code === "session.fresh_sign_in_required" &&
+            !resume
+          ) {
+            const entry: EmailChangeResume = {
+              action: "change-email",
+              key: idempotencyKey,
+              viewerId,
+              email: value,
+              made: Date.now(),
+            };
+            if (saveResume(entry)) {
+              window.location.assign(
+                freshSignInUrl(webBaseRef.current, {
+                  resumeKey: idempotencyKey,
+                }),
+              );
+              return;
+            }
+          }
+          if (result.code === "unavailable") {
+            pendingRetry.current = { signature, key: idempotencyKey };
+          } else {
+            pendingRetry.current = null;
+          }
+          if (resume) {
+            setResumedEmailDraft(resume.email);
+            setPanel("email");
+          }
+          setSave({
+            field,
+            state: "error",
+            messageKey: result.messageKey,
+            detail: result.messageKey ? undefined : result.detail,
+            scope,
+            suggestion: "suggestion" in result ? result.suggestion : undefined,
+          });
+        })
+        .catch(() => {
+          pendingRetry.current = { signature, key: idempotencyKey };
+          if (resume) {
+            setResumedEmailDraft(resume.email);
+            setPanel("email");
+          }
+          setSave({
+            field,
+            state: "error",
+            messageKey: "web.account.profile.saved.failed",
+          });
+        })
+        .finally(() => {
+          submittingRef.current = false;
+        });
+    },
+    [
+      account,
+      deviceZone,
+      editableFields,
+      recordOfferedZone,
+      returnPath,
+      router,
+      scope,
+      viewerId,
+    ],
+  );
+
+  useEffect(() => {
+    if (!resumeParam) return;
+    const entry = readResume(resumeParam, isProfileResume);
+    if (entry?.action !== "change-email") return;
+    dropResume(entry.key);
+    stripResumeParam();
+    if (entry.viewerId === viewerId)
+      queueMicrotask(() => {
+        sendProfile("email", entry.email, entry);
+      });
+  }, [resumeParam, sendProfile, viewerId]);
+
   return (
     <PersonalSection title={title}>
       {({ compact, offline, frame, guardChange, webBase }) => {
         basePathRef.current = signOutTarget(webBase).basePath;
+        webBaseRef.current = webBase;
         const handlePanelChange = (next: ProfilePanel | null) => {
           if (offline && next !== null) {
             guardChange(() => {})();
@@ -483,6 +690,7 @@ export function SettingsProfileClient({
           }
           if (next !== panel) {
             pendingRetry.current = null;
+            if (next !== "email") setResumedEmailDraft(undefined);
             if (panel === "delete" && next !== "delete") {
               clearHeldDeletion();
               setDeleteError(undefined);
@@ -500,115 +708,7 @@ export function SettingsProfileClient({
 
         const handleSaveField = guardChange(
           (field: ProfileField, value: string) => {
-            if (submittingRef.current) return;
-            if (!editableFields.includes(field)) return;
-            if (value === account[field]) {
-              pendingRetry.current = null;
-              setPanel(null);
-              setSave(undefined);
-              return;
-            }
-            const previousUsername = account.username;
-            const patch =
-              field === "name"
-                ? { name: value }
-                : field === "username"
-                  ? { username: value }
-                  : field === "email"
-                    ? { email: value }
-                    : { time_zone: value };
-            const signature = JSON.stringify(patch);
-            const idempotencyKey =
-              pendingRetry.current?.signature === signature
-                ? pendingRetry.current.key
-                : newIdempotencyKey();
-
-            submittingRef.current = true;
-            setSave({ field, state: "saving" });
-            void networkResult(() =>
-              updateProfileAction({
-                viewerId,
-                idempotencyKey,
-                returnPath,
-                ...patch,
-              }),
-            )
-              .then((result) => {
-                if (result.ok) {
-                  pendingRetry.current = null;
-                  setAccount({
-                    id: result.value.id,
-                    name: result.value.name,
-                    username: result.value.username,
-                    email: result.value.email ?? "",
-                    zone: result.value.time_zone,
-                    photo: undefined,
-                  });
-                  const nextEmailChange = toEmailChange(
-                    result.value.email_change,
-                    result.value.email,
-                  );
-                  setEmailChange((current) =>
-                    mergeEmailChange(current, nextEmailChange),
-                  );
-                  setPanel(null);
-                  setSave({
-                    field,
-                    state: "saved",
-                    linksSentCount:
-                      result.value.email_change?.links_sent?.length ?? 0,
-                  });
-                  if (field === "zone") {
-                    const answered = deviceZone || result.value.time_zone;
-                    setAnsweredOverride({ viewerId, zone: answered });
-                    recordOfferedZone(answered);
-                  }
-                  const currentUrl = new URL(window.location.href);
-                  if (
-                    result.value.username !== previousUsername &&
-                    currentUrl.searchParams.get("namespace") ===
-                      previousUsername
-                  ) {
-                    const target = new URL(currentUrl.href);
-                    target.search = "";
-                    target.searchParams.set("namespace", result.value.username);
-                    const href = withPageQuery(
-                      webBase,
-                      target.href,
-                      currentUrl.searchParams,
-                    );
-                    router.replace(href);
-                  } else {
-                    router.refresh();
-                  }
-                  return;
-                }
-                if (result.code === "unavailable") {
-                  pendingRetry.current = { signature, key: idempotencyKey };
-                } else {
-                  pendingRetry.current = null;
-                }
-                setSave({
-                  field,
-                  state: "error",
-                  messageKey: result.messageKey,
-                  detail: result.messageKey ? undefined : result.detail,
-                  scope,
-                  suggestion:
-                    "suggestion" in result ? result.suggestion : undefined,
-                });
-              })
-              .catch(() => {
-                pendingRetry.current = { signature, key: idempotencyKey };
-                setSave({
-                  field,
-                  state: "error",
-                  messageKey: "web.account.profile.saved.failed",
-                });
-              })
-              .finally(() => {
-                submittingRef.current = false;
-              });
+            sendProfile(field, value);
           },
         );
 
@@ -625,6 +725,7 @@ export function SettingsProfileClient({
             save={profileSaveText(t, save)}
             panel={panel}
             onPanelChange={handlePanelChange}
+            initialDraft={panel === "email" ? resumedEmailDraft : undefined}
             timeZones={timeZones}
             deviceZone={deviceZone || undefined}
             deviceZoneOffer={deviceZoneOffer}

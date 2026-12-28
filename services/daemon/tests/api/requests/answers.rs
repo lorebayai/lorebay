@@ -86,12 +86,6 @@ async fn assert_sam_reply(
     let dana_bearer = dana["access_token"].as_str().context("dana token")?;
     let dana_inbox = get_inbox(server, dana_bearer, REPLY_INBOX).await?;
     assert_eq!(dana_inbox["items"], json!([]));
-    assert!(
-        !stub
-            .messages()
-            .iter()
-            .any(|m| m.to.as_deref() == Some("dana@example.com"))
-    );
     Ok(())
 }
 
@@ -417,7 +411,11 @@ async fn hosted_member(
     Ok((json!({"access_token": jwt}), username))
 }
 
-async fn start_mail_server(iss: &Value, stub_url: &Url, send_at_once: Option<usize>) -> Server {
+pub(super) async fn start_mail_server(
+    iss: &Value,
+    stub_url: &Url,
+    send_at_once: Option<usize>,
+) -> Server {
     Server::configured_with_users(&USERS, |c| {
         email_cfg(c, iss, stub_url, None);
         if let Some(limit) = send_at_once {

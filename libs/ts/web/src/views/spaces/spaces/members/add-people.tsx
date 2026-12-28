@@ -31,6 +31,7 @@ import {
 import { filled, type AddPeopleForm } from "../../../../slots";
 import { AddPeopleHostContext } from "./add-people-form";
 import {
+  roles,
   spaceRoleName,
   withinCap,
   type AddPersonCandidate,
@@ -166,13 +167,13 @@ export function AddPeople({
   const form = useId();
   const searchInput = useRef<HTMLInputElement>(null);
   const hadFill = useRef(false);
-  const [{ revision, id, note, pickedByHost }, setPerson] = useState({
+  const [{ revision, id, note, pickedByHost, role }, setPerson] = useState({
     revision: 0,
     id: initialId ?? "",
     note: undefined as string | undefined,
     pickedByHost: false,
+    role: undefined as SpaceRole | undefined,
   });
-  const [role, setRole] = useState<SpaceRole>();
   const [actionSlot, setActionSlot] = useState<HTMLElement | null>(null);
   const [actionsTaken, setActionsTaken] = useState(0);
   const takeAction = useCallback(() => {
@@ -182,10 +183,17 @@ export function AddPeople({
     };
   }, []);
   const pick = useCallback<AddPeopleForm["pick"]>(
-    (personId, note) => {
+    (personId, note, pickedRole) => {
+      const nextRole = roles.find((option) => option === pickedRole);
       setPerson((current) =>
         current.revision === revision
-          ? { ...current, id: personId, note, pickedByHost: true }
+          ? {
+              ...current,
+              id: personId,
+              note,
+              pickedByHost: true,
+              ...(nextRole ? { role: nextRole } : {}),
+            }
           : current,
       );
     },
@@ -309,8 +317,8 @@ export function AddPeople({
                 id: "",
                 note: undefined,
                 pickedByHost: false,
+                role: undefined,
               }));
-              setRole(undefined);
             }}
             placeholder={
               (!hasFill && searchLabel) ||
@@ -328,8 +336,8 @@ export function AddPeople({
                 id: next,
                 note: undefined,
                 pickedByHost: false,
+                role: undefined,
               }));
-              setRole(undefined);
             }}
             phone={phone}
             placeholder={t("web.spaceManage.addPeople.choosePerson")}
@@ -393,9 +401,11 @@ export function AddPeople({
                     (option) => option === next,
                   );
                   if (selectedRole)
-                    setRole(
-                      selectedRole === defaultRole ? undefined : selectedRole,
-                    );
+                    setPerson((current) => ({
+                      ...current,
+                      role:
+                        selectedRole === defaultRole ? undefined : selectedRole,
+                    }));
                 }}
                 options={available.map((value) => ({
                   value,

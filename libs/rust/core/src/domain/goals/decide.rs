@@ -79,8 +79,9 @@ pub async fn decline_goal(
     input: GoalDecline,
 ) -> Result<GoalWrite, GoalError> {
     let mut reason = input.reason;
-    super::input::clean(&mut reason, "reason", crate::TASK_REASON_MAX_CHARACTERS)?;
-    validate_one_line(&reason, crate::TASK_REASON_MAX_CHARACTERS).map_err(|_| {
+    let reason_limit = write.state().settings().core.texts.reason;
+    super::input::clean(&mut reason, "reason", reason_limit)?;
+    validate_one_line(&reason, reason_limit).map_err(|_| {
         super::input::invalid(
             "reason",
             lorebay_messages::message!(messages, "core-validation-failed-goal-reason-line"),

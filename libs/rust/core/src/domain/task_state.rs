@@ -1,10 +1,9 @@
-use lorebay_messages::{Message, Value, message};
+use lorebay_messages::{Message, message};
 use sea_orm::DbErr;
 use serde::Serialize;
 use thiserror::Error;
 use utoipa::ToSchema;
 
-use super::TASK_REASON_MAX_CHARACTERS;
 use super::task_access::{TaskAccessError, TaskStateHint, invalid_state_hint};
 use super::tasks::TaskError;
 use crate::StoredReason;
@@ -149,10 +148,7 @@ fn validate_reason(state: TaskState, reason: Option<&StoredReason>) -> Result<()
     let valid = match reason {
         Some(StoredReason::Coded { .. }) => required,
         Some(StoredReason::Words(value)) => {
-            required
-                && !value.trim().is_empty()
-                && value.chars().count() <= TASK_REASON_MAX_CHARACTERS
-                && !value.contains(['\r', '\n', '\0'])
+            required && !value.trim().is_empty() && !value.contains(['\r', '\n', '\0'])
         }
         None => !required,
     };
@@ -162,11 +158,7 @@ fn validate_reason(state: TaskState, reason: Option<&StoredReason>) -> Result<()
         Err(TaskError::Validation {
             field: "reason",
             code: "invalid",
-            detail: message!(
-                messages,
-                "core-validation-failed-reason-rule",
-                max = Value::Count(TASK_REASON_MAX_CHARACTERS as i64)
-            ),
+            detail: message!(messages, "core-validation-failed-reason-rule"),
         })
     }
 }

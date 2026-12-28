@@ -9,11 +9,11 @@ use axum::middleware::{Next, from_fn, from_fn_with_state, map_response};
 use axum::response::{IntoResponse, Response};
 use axum::routing::any;
 use axum::{Extension, Router};
-use lorebay_auth::{MCP_SURFACE, SecondStepRoute, WEB_API_SURFACE};
+use lorebay_auth::{MCP_SURFACE, SecondStepRoute, WEB_API_SURFACE, confirm_email_change_route};
 use lorebay_core::{
-    ACHIEVEMENT_REQUESTS_SURFACE, FIGURES_SURFACE, HOME_SURFACE, LIVE_VIEW_SURFACE,
-    OVERVIEW_SURFACE, PINS_SURFACE, PREVIEWS_SURFACE, SEARCH_BY_KEY_SURFACE,
-    SEARCH_BY_NAME_SURFACE, SEEN_STATE_SURFACE, STEP_UP_SURFACE,
+    FIGURES_SURFACE, HOME_SURFACE, LIVE_VIEW_SURFACE, OVERVIEW_SURFACE, PINS_SURFACE,
+    PREVIEWS_SURFACE, SEARCH_BY_KEY_SURFACE, SEARCH_BY_NAME_SURFACE, SEEN_STATE_SURFACE,
+    STEP_UP_SURFACE,
 };
 use lorebay_http::{
     Config, ListenerKind, NOT_FOUND_GENERIC, ProblemResponse, apply_deadlines, apply_limits,
@@ -111,6 +111,7 @@ pub(crate) const OSS_ROUTES: &[&str] = &[
     "/v1/me/identities",
     "/v1/me/password",
     "/v1/me/recovery-links",
+    "/v1/me/email-changes",
     "/v1/me/sessions",
     "/v1/me/sign-in-attempts",
     "/v1/me/cli-steps",
@@ -477,7 +478,7 @@ fn v1_core_routes(state: &AppState, listener: Listener) -> Router<AppState> {
 
 fn web_api_routes(state: &AppState, listener: Listener) -> Router<AppState> {
     let mut bounded = lorebay_auth::routes()
-        .merge(document_routes(state, listener))
+        .merge(gate_entry_comments(lorebay_web_api::routes(), state))
         .merge(gate_feed(lorebay_web_api::feed_routes(), state))
         .merge(cli_step_routes(state))
         .merge(server_account_routes(state))
@@ -529,31 +530,6 @@ fn web_api_routes(state: &AppState, listener: Listener) -> Router<AppState> {
     let delivery = from_fn_with_state(state.clone(), delivery::attach_delivery);
     let routes = apply_deadlines(bounded.layer(delivery.clone())).merge(own_limits.layer(delivery));
     gate(routes, state, WEB_API_SURFACE, Some(WEB_API_SURFACE))
-}
-
-/// The shared document routes, without those of surfaces that are off.
-fn document_routes(state: &AppState, listener: Listener) -> Router<AppState> {
-    let mounted = match listener {
-        Listener::Internal => "/v1".to_owned(),
-        Listener::Public => join(&state.bases.api, "/v1"),
-    };
-    let decision = |path| {
-        MethodSurface::builder()
-            .method(Method::POST)
-            .path(path)
-            .surface(ACHIEVEMENT_REQUESTS_SURFACE)
-            .build()
-    };
-    gate_methods(
-        gate_entry_comments(lorebay_web_api::routes(), state),
-        state,
-        &mounted,
-        vec![
-            decision("/namespaces/{namespace}/spaces/{space}/goals/{goal}/confirm"),
-            decision("/namespaces/{namespace}/spaces/{space}/goals/{goal}/not-yet"),
-        ],
-        Some(WEB_API_SURFACE),
-    )
 }
 
 fn internal_web_api_routes(state: &AppState) -> Router<AppState> {
@@ -772,6 +748,7 @@ fn internal_auth_routes(state: &AppState) -> Router<AppState> {
         )
         .route("/v1/me/password", lorebay_auth::password_route())
         .route("/v1/me/recovery-links", lorebay_auth::recovery_link_route())
+        .route("/v1/me/email-changes/confirm", confirm_email_change_route())
         .route(
             "/v1/me/account/confirmation-links",
             lorebay_auth::confirmation_link_route(),

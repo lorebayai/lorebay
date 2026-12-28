@@ -76,10 +76,17 @@ export function LiveRequest({
   const view = useTask({ ...unused, ...props }, useDecisionCapture());
   const t = useTranslations();
   const receipt = decisionReceipt(view);
-  const draft =
-    view.readOnlyRequestDrafts.length > 0 ? (
-      <ReadOnlyRequestDrafts view={view} hideQuestion />
+  const draftFor = (id?: string, hide = false) => {
+    const list = view.readOnlyRequestDrafts.filter((d) =>
+      hide ? d.id === id : d.id !== id,
+    );
+    return list.length ? (
+      <ReadOnlyRequestDrafts
+        view={{ ...view, readOnlyRequestDrafts: list }}
+        hideQuestion={hide}
+      />
     ) : null;
+  };
   // What the reader decided here stays theirs to read, and their own reply may
   // still be on its way when the request leaves.
   if (closed && !view.requestPending && !view.answerRecord && !receipt) {
@@ -105,7 +112,7 @@ export function LiveRequest({
       openLabel: t("web.tasks.taskPage.viewAction"),
       actions: (
         <>
-          {draft}
+          {draftFor(closed.id, true)}
           {variant === "dock" && (
             <Button size="touch" onClick={closed.close}>
               {t("web.tasks.taskPage.closeAction")}
@@ -114,32 +121,42 @@ export function LiveRequest({
         </>
       ),
     };
-    return variant === "dock" ? (
-      <Dock
-        action={notice}
-        open={props.decisionOpen ?? false}
-        onOpenChange={(open) => {
-          if (open) props.onDecisionOpenChange(true);
-          else closed.close();
-        }}
-      />
-    ) : (
-      // The control that had focus is gone with the request.
-      <div ref={takeFocus} tabIndex={-1} role="group" aria-label={said}>
-        <WaitingCard action={notice} />
-      </div>
+    const closedCard =
+      variant === "dock" ? (
+        <Dock
+          action={notice}
+          open={props.decisionOpen ?? false}
+          onOpenChange={(open) => {
+            if (open) props.onDecisionOpenChange(true);
+            else closed.close();
+          }}
+        />
+      ) : (
+        // The control that had focus is gone with the request.
+        <div ref={takeFocus} tabIndex={-1} role="group" aria-label={said}>
+          <WaitingCard action={notice} />
+        </div>
+      );
+    return (
+      <>
+        {closedCard}
+        {draftFor(closed.id)}
+      </>
     );
   }
   const action = currentAction(view, t);
   const readOnly = !action && !receipt ? readOnlyRequest(view, t) : undefined;
+  const cardId = (action ?? readOnly)?.id;
+  const matched = cardId ? draftFor(cardId, true) : null;
+  const unmatched = draftFor(cardId);
   const waiting =
-    readOnly && draft
+    readOnly && matched
       ? {
           ...readOnly,
           actions: (
             <>
               {readOnly.actions}
-              {draft}
+              {matched}
             </>
           ),
         }
@@ -149,12 +166,17 @@ export function LiveRequest({
       <TaskRequestPager {...view.requestPager} phone={view.phone} />
     ) : undefined;
   if (!waiting && !receipt)
-    return variant === "card" && requestHref ? (
-      <p>
-        <PageLink href={requestHref} navigate={props.navigate}>
-          {t("web.tasks.taskPage.openRequestOnTask")}
-        </PageLink>
-      </p>
+    return unmatched || (variant === "card" && requestHref) ? (
+      <>
+        {unmatched}
+        {variant === "card" && requestHref && (
+          <p>
+            <PageLink href={requestHref} navigate={props.navigate}>
+              {t("web.tasks.taskPage.openRequestOnTask")}
+            </PageLink>
+          </p>
+        )}
+      </>
     ) : null;
   return (
     <>
@@ -177,6 +199,7 @@ export function LiveRequest({
       ) : (
         <WaitingCard action={waiting} receipt={receipt} pager={pager} />
       )}
+      {unmatched}
     </>
   );
 }

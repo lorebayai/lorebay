@@ -2,6 +2,7 @@ import { flushSync } from "react-dom";
 import { Button } from "@lorebay/ui/button";
 import { useRef, useState } from "react";
 import { sampleNavigation, sharedFrame } from "../../../../sample/frame";
+import { world } from "@lorebay/ui/story-data";
 import { fileFixtures } from "../../../../sample/space-files";
 import type { FileAction } from "./file-record";
 import { requiredFixture } from "../../../../sample/required-fixture";
@@ -346,7 +347,9 @@ function FileActionLifetime({
         phone={false}
         address={address}
         files={sampleFiles.map((file) => session.records[file.href] ?? file)}
+        namespaceId={world.org.id}
         viewer={sharedFrame.viewer.name}
+        viewerId={world.me.personal}
         permissions={{ restore: true }}
         dialog={dialog}
         onAddress={setAddress}

@@ -2,10 +2,11 @@ use std::time::Duration;
 
 use super::request_hold::{PickDeadlines, effective_request_status, expired_holds};
 use crate::entity::space_task::{Column, Entity};
+use crate::entity::space_task_result as result;
 use crate::entity::{space_person_request as request, space_request_hold as hold};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, Order, Query, SelectStatement};
-use sea_orm::{ColumnTrait, DbBackend, Iterable};
+use sea_orm::{ColumnTrait, Condition, DbBackend, Iterable};
 use uuid::Uuid;
 
 enum EndFact {
@@ -16,11 +17,18 @@ enum EndFact {
     Person,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SnapshotTimes {
+    Resume,
+    WaitAndResume,
+}
+
 pub(super) fn snapshot(
     now: DateTimeWithTimeZone,
     lease: Duration,
     backend: DbBackend,
     picks: &PickDeadlines,
+    times: SnapshotTimes,
 ) -> SelectStatement {
     let active = Expr::exists(holding(now, picks));
     let resumed = Column::State.eq("waiting").and(active.clone().not());
@@ -34,27 +42,18 @@ pub(super) fn snapshot(
     )
     .case(Column::State.eq("waiting"), "working")
     .finally(Expr::col(Column::State));
+    let waiting = Expr::expr(state.clone()).eq("waiting");
     let mut query = Query::select();
     query.columns(Column::iter().filter(stored_column));
-    let resumed_values: [(Column, Expr); 4] = [
-        (Column::StateReason, Expr::val(Option::<String>::None)),
-        (Column::StateChangedAt, end.clone()),
-        (
-            Column::StateChangedBy,
-            last_end(now, EndFact::Person, backend, picks).into(),
+    query.expr_as(
+        state_changed_at(
+            (now, picks, times),
+            (resumed.clone(), waiting.clone()),
+            end.clone(),
         ),
-        (
-            Column::StateChangedAgentId,
-            last_end(now, EndFact::Agent, backend, picks).into(),
-        ),
-    ];
-    for (column, field) in resumed_values {
-        query.expr_as(
-            Expr::case(resumed.clone(), field).finally(Expr::col(column)),
-            column,
-        );
-    }
-    let waiting = Expr::expr(state.clone()).eq("waiting");
+        Column::StateChangedAt,
+    );
+    project_resumed_facts(&mut query, resumed.clone(), now, backend, picks);
     project_lease(
         &mut query,
         resumed.clone(),
@@ -80,6 +79,55 @@ pub(super) fn snapshot(
         )
         .from(Entity)
         .to_owned()
+}
+
+fn project_resumed_facts(
+    query: &mut SelectStatement,
+    resumed: Expr,
+    now: DateTimeWithTimeZone,
+    backend: DbBackend,
+    picks: &PickDeadlines,
+) {
+    let resumed_values: [(Column, Expr); 3] = [
+        (Column::StateReason, Expr::val(Option::<String>::None)),
+        (
+            Column::StateChangedBy,
+            last_end(now, EndFact::Person, backend, picks).into(),
+        ),
+        (
+            Column::StateChangedAgentId,
+            last_end(now, EndFact::Agent, backend, picks).into(),
+        ),
+    ];
+    for (column, field) in resumed_values {
+        query.expr_as(
+            Expr::case(resumed.clone(), field).finally(Expr::col(column)),
+            column,
+        );
+    }
+}
+
+fn state_changed_at(
+    (now, picks, times): (DateTimeWithTimeZone, &PickDeadlines, SnapshotTimes),
+    (resumed, waiting): (Expr, Expr),
+    end: Expr,
+) -> Expr {
+    let stored_change = Expr::col(Column::StateChangedAt);
+    let mut changed_at = Expr::case(resumed, end);
+    if times == SnapshotTimes::WaitAndResume {
+        let reopened = Expr::from(reopened_wait(now, picks));
+        let covered = Expr::exists(blocking_before(now, picks, reopened.clone()));
+        changed_at = changed_at.case(
+            waiting.and(
+                Column::State.eq("working").or(reopened
+                    .clone()
+                    .gt(stored_change.clone())
+                    .and(covered.not())),
+            ),
+            Func::coalesce([reopened, stored_change.clone()]),
+        );
+    }
+    changed_at.finally(stored_change).into()
 }
 
 fn project_lease(
@@ -122,6 +170,28 @@ fn holding(now: DateTimeWithTimeZone, picks: &PickDeadlines) -> SelectStatement 
     query
         .expr(Expr::val(1))
         .and_where(effective_request_status(now.to_utc(), picks).eq("pending"))
+        // A due Not me closes an answer its task has moved past, so the task waits on nothing.
+        .and_where(
+            Expr::col((request::Entity, request::Column::Status))
+                .ne("resolved")
+                .or(Expr::col((request::Entity, request::Column::TargetVersion))
+                    .gte(Expr::col((Entity, Column::ResultRevision)))
+                    .and(Expr::exists(finished_since_answer()).not())),
+        )
+        .to_owned()
+}
+
+fn finished_since_answer() -> SelectStatement {
+    Query::select()
+        .expr(Expr::val(1))
+        .from(result::Entity)
+        .and_where(Expr::col((result::Entity, result::Column::TaskId)).equals((Entity, Column::Id)))
+        .and_where(result::Column::CheckpointId.is_null())
+        .and_where(result::Column::Version.gt(0))
+        .and_where(
+            Expr::col((result::Entity, result::Column::CreatedAt))
+                .gte(Expr::col((request::Entity, request::Column::DecidedAt))),
+        )
         .to_owned()
 }
 
@@ -137,6 +207,51 @@ fn linked() -> SelectStatement {
         )
         .and_where(request::Column::Kind.is_in(["question", "approval"]))
         .and_where(request::Column::Blocking.eq(true))
+        .to_owned()
+}
+
+fn reopened_wait(now: DateTimeWithTimeZone, picks: &PickDeadlines) -> SelectStatement {
+    let deadline = Expr::expr(picks.deadline_sql());
+    linked()
+        .expr(deadline.clone())
+        .inner_join(
+            hold::Entity,
+            Expr::col((hold::Entity, hold::Column::RequestId))
+                .equals((request::Entity, request::Column::Id)),
+        )
+        .and_where(request::Column::Status.eq("resolved"))
+        .and_where(request::Column::TakeOptionId.is_null())
+        .and_where(hold::Column::State.eq("held"))
+        .and_where(hold::Column::Kind.eq("not_me"))
+        .and_where(deadline.clone().lte(now))
+        .order_by_expr(deadline, Order::Asc)
+        .limit(1)
+        .to_owned()
+}
+
+fn blocking_before(
+    now: DateTimeWithTimeZone,
+    picks: &PickDeadlines,
+    reopened: Expr,
+) -> SelectStatement {
+    // A pick and reopening at the same deadline leave no gap.
+    let picked = expired_holds(now.to_utc(), picks, "pick")
+        .and_where(Expr::expr(picks.deadline_sql()).lt(reopened.clone()))
+        .to_owned();
+    linked()
+        .expr(Expr::val(1))
+        .and_where(Expr::col((request::Entity, request::Column::CreatedAt)).lt(reopened.clone()))
+        .cond_where(
+            Condition::any()
+                .add(
+                    request::Column::Status.eq("pending").and(
+                        request::Column::HostKind
+                            .is_not_null()
+                            .or(request::Column::Id.not_in_subquery(picked)),
+                    ),
+                )
+                .add(Expr::col((request::Entity, request::Column::DecidedAt)).gte(reopened)),
+        )
         .to_owned()
 }
 

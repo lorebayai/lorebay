@@ -359,11 +359,12 @@ async fn call_upload_agent_file_refuses_publication_when_task_is_done() {
         json!({"task_id":task["task_id"],"name":"rejected.txt","description":"Rejected","size":0}),
     )
     .await;
-    assert_eq!(error["code"], "task.state_invalid");
-    assert_eq!(
-        error["detail"],
-        "Operation is not allowed while the task is done; create a new task"
+    let expected = format!(
+        "{} is Done. Store new versions in its next attempt or in a follow-up task.",
+        task_key(1)
     );
+    assert_eq!(error["code"], "task.state_invalid");
+    assert_eq!(error["detail"], expected);
     upload_ok(&server, &agent, &store, "Pending").await;
     let refused = call_error(
         &server,
@@ -373,10 +374,34 @@ async fn call_upload_agent_file_refuses_publication_when_task_is_done() {
     )
     .await;
     assert_eq!(refused["code"], "task.state_invalid");
+    assert_eq!(refused["detail"], expected);
     let after = read_task(&server, &agent, &task).await;
     assert_eq!(after["state"], "done");
     assert_eq!(after["ended_at"], ended["ended_at"]);
     assert_eq!(after["files"], json!([]));
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn call_upload_agent_file_refuses_planned_task_naming_it() {
+    let (server, _person, agent) = tasks::setup().await;
+    let parent = tasks::create(&server, &agent, SPACE, "Planning").await;
+    let planned = call(
+        &server,
+        &agent,
+        "create_task",
+        json!({"space_id":server.space_id(),"title":"Planned","parent":parent["task_id"]}),
+    )
+    .await;
+    let error = call_error(
+        &server,
+        &agent,
+        "upload_file",
+        json!({"task_id":planned["task_id"],"name":"note.txt","description":"Note","size":0}),
+    )
+    .await;
+    assert_eq!(error["code"], "task.state_invalid");
+    assert_eq!(error["detail"], format!("Claim {} first.", task_key(2)));
     server.stop().await;
 }
 

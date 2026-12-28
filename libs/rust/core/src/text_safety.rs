@@ -14,7 +14,7 @@ use crate::LibraryState;
 use crate::config::{DEFAULT_REMOVED_ITEMS_NAMED, DEFAULT_SCAN_BYTES_PER_CHARACTER};
 use crate::domain::{KNOWLEDGE_SUMMARY_MAX_CHARACTERS, encode_personal_context_json_string};
 use crate::messages;
-use lorebay_types::{HiddenTextKind, hidden_chars, html_comment_length, is_unseen, is_visible};
+use lorebay_types::{HiddenTextKind, hidden_chars, html_comment_length, shown_characters};
 
 pub const PERSONAL_CONTEXT_MAX_CHARACTERS: usize = 2_000;
 
@@ -543,30 +543,6 @@ pub(crate) fn quote_for_agent(text: &str) -> String {
     encode_personal_context_json_string(&shown_characters(spaced))
 }
 
-/// The characters without what shows as nothing: unseen ones, variation selectors other than one
-/// that picks how a visible character is drawn, and joiners that join no letters or emoji.
-pub(crate) fn shown_characters(characters: impl Iterator<Item = char>) -> String {
-    let mut kept = String::new();
-    let mut selectable = false;
-    for character in characters.filter(|&character| !is_unseen(character)) {
-        match character {
-            '\u{FE0E}' | '\u{FE0F}' if selectable => kept.push(character),
-            '\u{180B}'..='\u{180D}'
-            | '\u{180F}'
-            | '\u{FE00}'..='\u{FE0F}'
-            | '\u{E0100}'..='\u{E01EF}' => {}
-            _ => kept.push(character),
-        }
-        selectable = is_visible(character);
-    }
-    // Judged after the removals, which can leave a joiner with nothing to join.
-    let hidden: Vec<_> = hidden_chars(&kept).map(|(range, _)| range).collect();
-    for range in hidden.into_iter().rev() {
-        kept.replace_range(range, "");
-    }
-    kept
-}
-
 #[derive(Clone, Debug, Default, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct RemovalCounts {
@@ -651,6 +627,10 @@ fn merged_secret_ranges(text: &str) -> Vec<(Range<usize>, usize)> {
         }
     });
     ranges
+}
+
+pub(crate) fn strip_hidden_text(text: &mut String) {
+    strip_hidden_chars(text, &mut RemovalCounts::default());
 }
 
 fn strip_hidden_chars(text: &mut String, counts: &mut RemovalCounts) {
@@ -1280,6 +1260,24 @@ mod tests {
                 "Hidden text removed from record: 2 bidirectional controls, 2 zero-width characters, 2 HTML comments.",
             ],
         ),
+        (
+            &["Ship<!-->\u{FE00}<!-->\u{FE01}<!-->\u{FE02}"],
+            "Ship",
+            &["Hidden text removed from record: 3 zero-width characters, 3 HTML comments."],
+        ),
+        (
+            &["<!<!-->\u{FE00}-- text -->"],
+            "",
+            &["Hidden text removed from record: 1 zero-width character, 2 HTML comments."],
+        ),
+        (
+            &["sk-proj-123456<!-->\u{FE00}7890abcdefghijkl"],
+            PLACEHOLDER,
+            &[
+                "1 secret removed from record; rotate it.",
+                "Hidden text removed from record: 1 zero-width character, 1 HTML comment.",
+            ],
+        ),
     ];
 
     #[test]
@@ -1446,5 +1444,8 @@ mod tests {
             assert_eq!(err, expected_err);
             assert_eq!(err.message().english(), expected_msg);
         }
+        let cleaned =
+            sanitize_personal_context("Ship<!-->\u{FE00}<!-->\u{FE01}<!-->\u{FE02}").unwrap();
+        assert_eq!(cleaned.text, "Ship");
     }
 }

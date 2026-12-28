@@ -692,6 +692,9 @@ pub(crate) struct VerdictTaskResponse {
     review_words: String,
     review_revision: i64,
     verdict: TaskVerdictResponse,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    say: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, ToSchema)]
@@ -3876,7 +3879,11 @@ async fn run_task_verdict<S: WebApiState, R: Serialize>(
             read_task_verdict(state.library(), caller, &task_id, recorded.result_ids[0]).await?
         }
     };
-    Ok(Json(outcome.try_into()?))
+    let say = lorebay_core::relay_copy_say(state.library(), caller, operation, &outcome.verdict.id)
+        .await?;
+    let mut response = VerdictTaskResponse::try_from(outcome)?;
+    response.say = say;
+    Ok(Json(response))
 }
 
 #[utoipa::path(

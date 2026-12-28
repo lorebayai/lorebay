@@ -6,6 +6,7 @@ use super::key::{ItemRef, KeyKind, format_key};
 use super::knowledge::{clean_changes, ensure_path_available};
 use super::knowledge_input::stored_derived_display_name;
 use super::person_request_apply::{LockedProposalChild, lock_parent_child};
+use super::person_request_list::proposal_outdated;
 use super::person_request_revisions::revision_of;
 use super::person_requests::{person_request_result, unknown_request};
 use super::time::now_millis;
@@ -120,7 +121,7 @@ async fn revise_in_space(
         (&proposal_id, WriteOperation::RevisePersonRequest, None),
     )
     .await?;
-    check_revision_target(caller, &parent, (&proposal, changes.as_ref()))?;
+    check_revision_target(caller, &parent, (&proposal, &entry), changes.as_ref())?;
     let (parent_space_id, number) = parent_space_and_number(&parent)?;
     let mut sanitizer = TextSanitizer::new();
     let location = format!("{}'s proposal", format_key(KeyKind::Request, number));
@@ -200,7 +201,8 @@ fn parent_space_and_number(
 fn check_revision_target(
     caller: &Caller,
     parent: &space_person_request::Model,
-    (proposal, changes): (&space_knowledge_proposal::Model, Option<&KnowledgeChanges>),
+    (proposal, entry): (&space_knowledge_proposal::Model, &space_knowledge::Model),
+    changes: Option<&KnowledgeChanges>,
 ) -> Result<(), PersonRequestError> {
     if parent.reverses_decision.is_some() {
         return Err(SpaceAccessError::PermissionRequired.into());
@@ -215,6 +217,16 @@ fn check_revision_target(
     }
     if proposal.action == "create" && changes.is_some_and(|changes| changes.rule.is_some()) {
         return Err(super::KnowledgeInputError::NotAccepted("rule").into());
+    }
+    // Re-aiming a stale change without new content would let approval undo unseen edits.
+    if proposal.action == "change"
+        && proposal_outdated(proposal, entry)
+        && changes.is_none_or(|changes| changes.content.is_none())
+    {
+        let current_version = entry
+            .latest_version
+            .ok_or_else(|| anyhow::anyhow!("Changed entry has no version"))?;
+        return Err(PersonRequestError::RevisionNeedsContent { current_version });
     }
     Ok(())
 }
@@ -231,10 +243,7 @@ async fn refresh_proposal(
         .build()
         .insert(revision_of(&proposal))
         .await?;
-    let was_outdated = proposal.action != "create"
-        && (proposal.base_version != entry.latest_version
-            || proposal.base_path.as_ref() != Some(&entry.path)
-            || proposal.base_display_name != entry.display_name);
+    let was_outdated = proposal_outdated(&proposal, entry);
     if proposal.action != "create" {
         proposal.base_version = entry.latest_version;
         proposal.base_path = Some(entry.path.clone());

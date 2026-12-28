@@ -98,7 +98,7 @@ const Page = withAuthPageRetry(async function SignInPage() {
         emailOnly={emailSignInOnly(discovery)}
         providers={providers}
         newAccountNotice={
-          providers.length
+          !fresh && providers.length
             ? host.slots.newAccountNotice?.(
                 slotContext(
                   await readDiscovery(),
@@ -113,7 +113,9 @@ const Page = withAuthPageRetry(async function SignInPage() {
         botCheck={botCheck}
         delivery={botCheck ? await challengeDelivery() : undefined}
         signUpHref={
-          signUpOffered(discovery, false) && signUpDrawn(discovery, false)
+          !fresh &&
+          signUpOffered(discovery, false) &&
+          signUpDrawn(discovery, false)
             ? releasedEntryAddress("sign_up", released, next)
             : undefined
         }

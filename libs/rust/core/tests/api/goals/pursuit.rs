@@ -29,6 +29,7 @@ pub(super) fn clocked(f: &Fixture) -> (LibraryState, Arc<StepClock>) {
     let clock = clock();
     let state = f.state_with(Gates {
         clock: Some(clock.clone()),
+        personal_context_erasure: Some(f.personal_context_erasure.clone()),
         ..Gates::default()
     });
     (state, clock)
@@ -504,7 +505,11 @@ pub(super) async fn disconnect(f: &Fixture, agent: &str) {
         .agent_id(agent)
         .space_id(None)
         .cause("agent_disconnected")
-        .reason(lorebay_core::agent_work_reason("alice", None))
+        .reason(lorebay_core::agent_work_reason(
+            "alice",
+            None,
+            lorebay_core::TextSettings::default().reason,
+        ))
         .actor_id(Some(f.person.person_id().to_owned()))
         .now(chrono::Utc::now().timestamp_millis())
         .membership(AgentMembershipEffect::Remove)

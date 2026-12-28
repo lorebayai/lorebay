@@ -89,6 +89,7 @@
     "knowledgeApproved": "Approved a Knowledge change",
     "knowledgeDeclined": "Declined a Knowledge change",
     "knowledgeOutOfDate": "A Knowledge change went out of date",
+    "knowledgeProposalEnded": "A Knowledge change ended when its entry was removed",
     "knowledgeRemoved": "Removed a Knowledge entry",
     "knowledgeRestored": "Restored a Knowledge entry",
     "knowledgeRuleChanged": "Changed a Knowledge rule",
