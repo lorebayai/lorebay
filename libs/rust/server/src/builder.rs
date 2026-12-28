@@ -42,7 +42,7 @@ use lorebay_jobs::{
 };
 use lorebay_live::{Hub, LiveOutboxJob, default_live_bus};
 use lorebay_mcp::McpTool;
-use lorebay_messages::{Catalogs, HostCatalogs};
+use lorebay_messages::{Catalogs, HostCatalogs, Value, message};
 use lorebay_notifications::{
     EmailClass, EmailSettings, NotificationType, Notifier, RecipientDirectory, TypeRegistry,
     UnsubscribeKeys, confirm_link_type, core_types, default_notifier, notification_instances,
@@ -85,7 +85,7 @@ use crate::refusals::{
 };
 use crate::release_gates::released;
 use crate::router::Routers;
-use crate::server_admins;
+use crate::{messages, server_admins};
 use crate::{
     AllowlistAction, AppState, HostExtension, HostRoute, MigrationRefusal, OrgDirectory,
     OssMigrator, ServerCommand, ServerConfig, ServerError, ServerListeners, catalogs,
@@ -1376,16 +1376,9 @@ fn decision_pages(serves_pages: bool, released: &Released) -> DecisionPages {
         .build()
 }
 
-/// Names who adds a departed person back: the Server admins, or the org's where none is listed.
+/// Names the Server admins provisioned from a users file.
 fn default_server_words(config: &ServerConfig) -> ServerWords {
-    if config.server_admins.is_empty() {
-        return ServerWords::default().entry(ServerWordPlace::DepartedSponsorBringBack, |input| {
-            let (org, person) = (&input.tenant, &input.sponsor);
-            Some(format!("an admin of {org} can add {person} back."))
-        });
-    }
-    // Only a users file's admins are named; elsewhere Core's words say "a Server admin".
-    if config.users_file.is_none() {
+    if config.users_file.is_none() || config.server_admins.is_empty() {
         return ServerWords::default();
     }
     let names: Vec<_> = config
@@ -1395,8 +1388,12 @@ fn default_server_words(config: &ServerConfig) -> ServerWords {
         .collect();
     let names = or_list(&names);
     ServerWords::default().entry(ServerWordPlace::DepartedSponsorBringBack, move |input| {
-        let person = &input.sponsor;
-        Some(format!("a Server admin, {names}, can add {person} back."))
+        Some(message!(
+            messages,
+            "server-departed-sponsor-bring-back",
+            admins = Value::Text(names.clone()),
+            sponsor = Value::Text(input.sponsor.clone()),
+        ).english())
     })
 }
 

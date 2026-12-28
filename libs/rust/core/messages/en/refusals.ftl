@@ -71,6 +71,7 @@ core-access-role-not-allowed-viewer = You can only read { $space }, as a Viewer.
 core-access-role-not-allowed-member-leads = Only Owners and Admins of { $space } can make this change.
 core-access-role-not-allowed-member-owners = Only Owners of { $space } can make this change.
 core-agent-not-named = Choose an agent with get_session_start, then pass its agent_id and your session_id on this call.
+departed-sponsor-bring-back = An Owner or Admin of the organization can invite { $sponsor } back.
 core-caller-account-deleted = This account was deleted.
 core-caller-account-stopped = This account was stopped on this server.
 core-caller-browser-only-request-pick = Open this request in a browser to hold or undo a pick.

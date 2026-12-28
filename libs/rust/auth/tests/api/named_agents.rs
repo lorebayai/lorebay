@@ -1621,14 +1621,19 @@ async fn ended_sign_in_says_a_sponsor_added_back_to_the_org_is_back() -> Result<
         )
         .await?;
         response_json(removed, StatusCode::OK).await?;
+        let path = "/namespaces/org-a/session-start";
+        let bearer = Some(token(&tool)?);
+        let refused = auth_request(&auth, Method::GET, path, Value::Null, bearer).await?;
+        let refused = response_json(refused, StatusCode::UNAUTHORIZED).await?;
+        let detail = refused["detail"].as_str().context("ended sign-in")?;
+        assert!(detail.ends_with("An Owner or Admin of the organization can invite eve back."));
+
         let details = PersonDetails::new("eve".into(), "eve".into())?;
         auth.library
             .run_write(async |write| {
                 add_person(write, org, TenantKind::Org, eve, details.clone()).await
             })
             .await?;
-        let path = "/namespaces/org-a/session-start";
-        let bearer = Some(token(&tool)?);
         let refused = auth_request(&auth, Method::GET, path, Value::Null, bearer).await?;
         let refused = response_json(refused, StatusCode::UNAUTHORIZED).await?;
         let detail = refused["detail"].as_str().context("ended sign-in")?;
