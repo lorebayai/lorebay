@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 use super::agent_members::renew_join_code;
 use super::agent_only;
-use super::change_reading::{ChangeReading, ReadingLine};
+use super::change_reading::{ChangeReading, ReadingLine, closing};
 use super::control_agents::RemoveAgent;
 use super::control_members::{LeaveSpace, MemberChange};
 use super::key::{ItemRef, KeyKind};
@@ -591,9 +591,12 @@ pub(super) fn prepare_change<'a>(
             .await?
         {
             Verdict::Ready(subject) => subject,
-            Verdict::AlreadyHolds(_) => return Ok(Prepared::Nothing),
             Verdict::Refused(refusal) => return Err(refusal),
-            Verdict::Gone { cause, words } => return Ok(Prepared::Withdraw { cause, words }),
+            unneeded => {
+                let (cause, words) = closing(unneeded)
+                    .ok_or_else(|| anyhow::anyhow!("Unneeded change gives no reason"))?;
+                return Ok(Prepared::Withdraw { cause, words });
+            }
         };
         write
             .allow_write(

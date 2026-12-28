@@ -9,7 +9,8 @@ use uuid::Uuid;
 
 use lorebay_types::Secret;
 
-use super::control_operations::{self, ControlRequest, Verdict};
+use super::change_reading::close_unneeded;
+use super::control_operations::{self, ControlRequest};
 use super::id::{encode_task_id, primary_key};
 use super::key::{ItemRef, KeyKind, format_key};
 use super::knowledge::{
@@ -150,6 +151,19 @@ pub async fn read_person_request(
     space: &str,
     key: &str,
 ) -> Result<PersonRequest, PersonRequestError> {
+    let request = read_in_space(state, caller, space, key).await?;
+    if close_unneeded(state, caller, &request).await? {
+        return read_in_space(state, caller, space, key).await;
+    }
+    Ok(request)
+}
+
+async fn read_in_space(
+    state: &LibraryState,
+    caller: &Caller,
+    space: &str,
+    key: &str,
+) -> Result<PersonRequest, PersonRequestError> {
     state
         .run_read(
             caller,
@@ -168,6 +182,18 @@ pub async fn read_person_request(
 
 /// Reads a request by its ID alone, with its space, as `read_person_request` would; one in no space the caller can read is `NotFound`.
 pub async fn read_person_request_by_id(
+    state: &LibraryState,
+    caller: &Caller,
+    request_id: &str,
+) -> Result<(PersonRequest, Option<SpaceIdentity>), PersonRequestError> {
+    let read = read_by_id(state, caller, request_id).await?;
+    if close_unneeded(state, caller, &read.0).await? {
+        return read_by_id(state, caller, request_id).await;
+    }
+    Ok(read)
+}
+
+async fn read_by_id(
     state: &LibraryState,
     caller: &Caller,
     request_id: &str,
@@ -392,14 +418,7 @@ async fn add_approval_details(
     if !is_party(caller, &row) {
         return Ok(());
     }
-    if let Some(control) = control_operations::of(state.settings(), &row)? {
-        if decider
-            && let Verdict::AlreadyHolds(words) = control
-                .check(handle.transaction(), &ControlRequest::from(&row))
-                .await?
-        {
-            details.already_holds = Some(words);
-        }
+    if row.operation.is_some() {
         add_control_target((handle.transaction(), state), caller, &row, request).await?;
         return Ok(());
     }

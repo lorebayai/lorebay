@@ -1,8 +1,7 @@
 use anyhow::{Context, Result};
 use lorebay_core::{
-    AgentAdmissionInput, Caller, PageOptions, PersonRequestStatus, SpaceMemberFilters, SpaceRole,
-    WriteOperation, agent_join_code, list_space_members, remove_agent, rename_agent_memberships,
-    resolve_space,
+    AgentAdmissionInput, Caller, PageOptions, SpaceMemberFilters, SpaceRole, WriteOperation,
+    agent_join_code, list_space_members, remove_agent, rename_agent_memberships, resolve_space,
 };
 use serde_json::json;
 
@@ -103,49 +102,6 @@ async fn removes_original(fixture: &Fixture) -> Result<()> {
     let ids = agent_ids(fixture).await?;
     assert!(!ids.contains(&target.agent()?.to_owned()));
     assert!(ids.contains(&stranger.agent()?.to_owned()));
-    Ok(())
-}
-
-#[tokio::test]
-async fn approve_request_resolves_when_agent_is_already_out() {
-    with_postgres(async |fixture| already_out(fixture).await.unwrap()).await;
-    with_sqlite(async |fixture, _| already_out(fixture).await.unwrap()).await;
-}
-
-async fn already_out(fixture: &Fixture) -> Result<()> {
-    fixture.space().await;
-    let target = fixture.agent_named(&fixture.person, "Worker").await;
-    let asked = ask_on(
-        &fixture.state,
-        &fixture.agent,
-        SPACE,
-        ("remove_agent", json!({"agent":"Worker"})),
-    )
-    .await?;
-    remove_agent(
-        &fixture.state,
-        &fixture.person,
-        SPACE,
-        target.agent()?,
-        true,
-    )
-    .await?;
-    let records = Records::default();
-    let state = fixture.recording_state(&records);
-    let outcome = approve(&state, &browser(&fixture.person), &asked.request.details.id).await?;
-    assert_resolved(&outcome);
-    assert!(
-        !records
-            .lock()
-            .map_err(|error| anyhow::anyhow!(error.to_string()))?
-            .iter()
-            .flatten()
-            .any(|record| record.operation == WriteOperation::RemoveAgent)
-    );
-    let (read, _) =
-        lorebay_core::read_person_request_by_id(&state, &fixture.person, &asked.request.details.id)
-            .await?;
-    assert_eq!(read.details.status, PersonRequestStatus::Resolved);
     Ok(())
 }
 

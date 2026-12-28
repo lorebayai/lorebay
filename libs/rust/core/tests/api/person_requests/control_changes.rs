@@ -659,14 +659,13 @@ async fn refuses_asks(fixture: &Fixture) -> anyhow::Result<()> {
 }
 
 #[tokio::test]
-async fn approve_request_resolves_when_space_already_changed() {
-    with_postgres(async |fixture| resolves_held(fixture).await.unwrap()).await;
-    with_sqlite(async |fixture, _| resolves_held(fixture).await.unwrap()).await;
+async fn approve_request_withdraws_change_already_made() {
+    with_postgres(async |fixture| withdraws_made(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| withdraws_made(fixture).await.unwrap()).await;
 }
 
-async fn resolves_held(fixture: &Fixture) -> anyhow::Result<()> {
+async fn withdraws_made(fixture: &Fixture) -> anyhow::Result<()> {
     fixture.space().await;
-    let (bob, _) = lead_with_agent(fixture, "bob").await?;
     let id = ask_change(fixture, &fixture.agent, json!({"name": "Crew"})).await?;
     let person = browser(&fixture.person);
     let changes = SpaceChanges::new(Some("Crew".into()), None, None, None, None)?;
@@ -674,13 +673,14 @@ async fn resolves_held(fixture: &Fixture) -> anyhow::Result<()> {
         .state
         .run_write(async |w| change_space(w, &person, SPACE, changes).await)
         .await?;
-    let decider = request(fixture, &id).await?.details.already_holds;
-    assert_eq!(decider.as_deref(), Some("Crew already has these settings."));
-    let (other, _) = read_person_request_by_id(&fixture.state, &bob, &id).await?;
-    assert_eq!(other.details.already_holds, None);
-    assert_eq!(open_requests(fixture).await?, [None]);
-    assert_resolved(&approve(&fixture.state, &person, &id).await?);
-    assert_eq!(space_changes(fixture, 1).await?.len(), 1);
+
+    let outcome = approve(&fixture.state, &person, &id).await?;
+    let ApproveRequestOutcome::Withdrawn(decided) = outcome else {
+        panic!("{outcome:?}");
+    };
+    let reason = decided.request.details.reason.as_deref();
+    let made_none = "No change was made. Crew already has these settings.";
+    assert_eq!(reason, Some(made_none));
     Ok(())
 }
 

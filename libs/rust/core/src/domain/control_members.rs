@@ -843,7 +843,8 @@ impl ControlOperation for MemberChange {
                 let tenant = row.tenant_id.to_string();
                 let person = read_person(transaction, &tenant, stored.person).await?;
                 if person.removed_at.is_some() {
-                    return Ok(Verdict::Refused(SpaceMemberError::UserNotFound.into()));
+                    let why = format!("{} has left the organization.", person.name);
+                    return Ok(Verdict::AlreadyHolds(why));
                 }
             }
             let held = match stored.agent {

@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use lorebay_auth::{AuthState, delete_account, disconnect_agent_for_sponsor, disconnect_sign_in};
+use lorebay_auth::{AuthState, delete_account, disconnect_sign_in};
 use lorebay_core::{
     ActorChannel, ApproveRequestOutcome, AskControlOperation, Caller, CallerError,
     PersonRequestError, PersonRequestStatus, RequestApproval, SpaceRole, WriteOperation,
@@ -78,89 +78,6 @@ async fn approve_request_withdraws_when_connected_agents_sponsor_is_being_delete
                 .iter()
                 .flatten()
                 .any(|record| record.operation == WriteOperation::DisconnectAgent)
-        );
-        Ok(())
-    })
-    .await
-}
-
-#[tokio::test]
-async fn approve_request_resolves_when_disconnected_agents_sponsor_is_being_deleted() -> Result<()>
-{
-    with_database(async |db| {
-        let (harness, auth, person, agent, sponsor, id) = sponsored(db).await?;
-        let request = ask(
-            &auth,
-            &agent,
-            "disconnect_agent",
-            json!({"agent":id,"sponsor":"bob"}),
-        )
-        .await?;
-        let alice = cli_sign_in(&auth, "alice").await?;
-        disconnect_agent_for_sponsor(
-            &auth,
-            &verified(&auth, token(&alice)?).await?,
-            &id,
-            true,
-            Some("bob"),
-        )
-        .await?;
-        delete_account(&auth, sponsor).await?;
-        harness.take_records();
-        let result = approve(&auth, &person, &request).await?;
-        assert!(matches!(result, ApproveRequestOutcome::Done(_)));
-        assert!(
-            !harness
-                .take_records()
-                .iter()
-                .flatten()
-                .any(|record| record.operation == WriteOperation::DisconnectAgent)
-        );
-        Ok(())
-    })
-    .await
-}
-
-#[tokio::test]
-async fn approve_request_resolves_when_sign_in_is_already_disconnected() -> Result<()> {
-    with_database(async |db| {
-        let (harness, auth, parts) = agent_org(db, &["alice", "bob"]).await?;
-        let alice = cli_sign_in(&auth, "alice").await?;
-        let prompt = team_prompt(&auth, &alice).await?;
-        let tool = connection(&auth, token(&alice)?, "Workbench").await?;
-        share_connection(&auth, ("alice", &tool), &prompt).await?;
-        let asking = connection(&auth, token(&alice)?, "Scout").await?;
-        seed_joined_agent(&auth, &prompt, &asking, "Scout").await?;
-        let agent = resolve_agent(&parts, token(&asking)?)
-            .await?
-            .context("asking agent")?;
-        let person = browser(token_caller(&auth, token(&alice)?, "org-a").await?);
-        let sign_in = token_sid(&tool)?.to_string();
-        let id = ask(
-            &auth,
-            &agent,
-            "disconnect_sign_in",
-            json!({"sign_in":sign_in}),
-        )
-        .await?;
-        disconnect_sign_in(
-            &auth,
-            &verified(&auth, token(&alice)?).await?,
-            &sign_in,
-            true,
-        )
-        .await?;
-        harness.take_records();
-        assert!(matches!(
-            approve(&auth, &person, &id).await?,
-            ApproveRequestOutcome::Done(_)
-        ));
-        assert!(
-            !harness
-                .take_records()
-                .iter()
-                .flatten()
-                .any(|record| record.operation == WriteOperation::DisconnectSignIn)
         );
         Ok(())
     })

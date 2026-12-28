@@ -3,6 +3,7 @@
 work-end-space-archived = [qaa] { $space } was archived
 work-end-target-gone = [qaa] The member is no longer in this space.
 work-end-agent-gone = [qaa] The agent no longer exists.
+work-end-no-change = [qaa] No change was made. { $why }
 work-end-control-target-gone = [qaa] The target no longer exists.
 
 request-withdrawn-task-claimed = [qaa] { $task } was claimed by { $agent }

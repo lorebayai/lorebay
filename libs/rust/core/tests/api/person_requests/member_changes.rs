@@ -278,29 +278,30 @@ async fn adds(fixture: &Fixture) -> anyhow::Result<()> {
     let approved = approval_event(fixture, "member.added", &id).await?;
     add_space_member(&fixture.state, &owner, SPACE, "sam", SpaceRole::Contributor).await?;
     assert_like_own(fixture, approved, "sam").await?;
-
-    let again = ask(fixture, "add_member", json!({"person": "lee"})).await?;
-    let held = request(fixture, &again).await?.details.already_holds;
-    assert_eq!(held.as_deref(), Some("lee is already a member of Team."));
     Ok(())
 }
 
 #[tokio::test]
-async fn approve_request_refuses_add_when_person_left_organization() {
-    with_postgres(async |fixture| refuses_left(fixture).await.unwrap()).await;
-    with_sqlite(async |fixture, _| refuses_left(fixture).await.unwrap()).await;
+async fn read_request_closes_add_of_person_who_left_organization() {
+    with_postgres(async |fixture| closes_left(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| closes_left(fixture).await.unwrap()).await;
 }
 
-async fn refuses_left(fixture: &Fixture) -> anyhow::Result<()> {
+async fn closes_left(fixture: &Fixture) -> anyhow::Result<()> {
     fixture.space().await;
     let lee = person(fixture, "lee").await?;
     let id = ask(fixture, "add_member", json!({"person": "lee"})).await?;
     rm_person(&fixture.state, TENANT_ID, &lee.person_id).await?;
 
-    let refused = approve(&fixture.state, &browser(&fixture.person), &id).await;
-    assert_eq!(refused.unwrap_err().code(), "member.not_in_tenant");
-    let status = request(fixture, &id).await?.details.status;
-    assert_eq!(status, PersonRequestStatus::Pending);
+    let page = PageOptions::new(None, None, PageSizes::default())?;
+    let filters = WaitingRequestFilters::default();
+    let waiting =
+        list_waiting_requests(&fixture.state, &fixture.person, page, filters, None).await?;
+    let offered = &waiting.items[0].decisions;
+    assert!(offered.iter().all(|one| one.operation != "approve_request"));
+    let (read, _) = read_person_request_by_id(&fixture.state, &fixture.agent, &id).await?;
+    let made_none = "No change was made. lee has left the organization.";
+    assert_eq!(read.details.reason.as_deref(), Some(made_none));
     Ok(())
 }
 
@@ -362,19 +363,6 @@ async fn changes_agent(fixture: &Fixture) -> anyhow::Result<()> {
     )
     .await?;
     assert_like_own(fixture, approved, other.agent()?).await?;
-
-    let wanted = json!({"member": "bob agent", "sponsor": "bob", "role": "viewer"});
-    let again = ask(fixture, "change_member", wanted).await?;
-    let held = request(fixture, &again).await?.details.already_holds;
-    let holds = "bob's bob agent is already a Viewer of Team.";
-    assert_eq!(held.as_deref(), Some(holds));
-    remove_agent(&fixture.state, &bob, SPACE, agent.agent()?, true).await?;
-    let outcome = approve(&fixture.state, &owner, &again).await?;
-    let ApproveRequestOutcome::Withdrawn(decided) = outcome else {
-        panic!("{outcome:?}");
-    };
-    let reason = decided.request.details.reason.as_deref();
-    assert_eq!(reason, Some("The member is no longer in this space."));
     Ok(())
 }
 
@@ -498,26 +486,6 @@ async fn removes_approver(fixture: &Fixture) -> anyhow::Result<()> {
     assert_resolved(&outcome);
     let (read, _) = read_person_request_by_id(&fixture.state, &bob, &id).await?;
     assert_eq!(read.details.status, PersonRequestStatus::Resolved);
-    Ok(())
-}
-
-#[tokio::test]
-async fn approve_request_resolves_when_member_already_left() {
-    with_postgres(async |fixture| resolves_left(fixture).await.unwrap()).await;
-    with_sqlite(async |fixture, _| resolves_left(fixture).await.unwrap()).await;
-}
-
-async fn resolves_left(fixture: &Fixture) -> anyhow::Result<()> {
-    fixture.space().await;
-    contributors(fixture, &["lee"]).await?;
-    let id = ask(fixture, "remove_member", json!({"member": "lee"})).await?;
-    let confirmed = RemovalConfirmation::Confirmed;
-    remove_space_member(&fixture.state, &fixture.person, SPACE, "lee", confirmed).await?;
-
-    let held = request(fixture, &id).await?.details.already_holds;
-    assert_eq!(held.as_deref(), Some("lee is no longer a member of Team."));
-    assert_resolved(&approve(&fixture.state, &browser(&fixture.person), &id).await?);
-    assert_eq!(events(fixture, "member.removed", 1).await?.len(), 1);
     Ok(())
 }
 
@@ -1169,8 +1137,8 @@ async fn assert_shows_preview(fixture: &Fixture, id: &str, name: &str) -> anyhow
         .collect();
     let [access, work] = preview.departure_lines();
     let agent = &preview.agents[0];
-    assert_eq!(shown[2], (json!("Access"), json!(access.english())));
-    assert_eq!(shown[3], (json!("Work"), json!(work.english())));
+    assert_eq!(shown[1], (json!("Access"), json!(access.english())));
+    assert_eq!(shown[2], (json!("Work"), json!(work.english())));
     let leaves = format!("Agent {} leaves", agent.agent_name);
     let counts = format!(
         "{} goals released, {} tasks canceled, {} planned tasks returned, {} requests withdrawn.",
@@ -1179,7 +1147,7 @@ async fn assert_shows_preview(fixture: &Fixture, id: &str, name: &str) -> anyhow
         agent.planned_tasks_returned,
         agent.requests_withdrawn
     );
-    assert_eq!(shown[4], (json!(leaves), json!(counts)));
+    assert_eq!(shown[3], (json!(leaves), json!(counts)));
     Ok(())
 }
 

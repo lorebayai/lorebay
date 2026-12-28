@@ -822,11 +822,16 @@ pub(super) async fn project_requests_at(
     let mut items = project_parents((handle, state), reader, &projection, rows).await?;
     // Per row: each change reads its own effects, and few are pending at once.
     for row in rows.iter().filter(|row| projection.reads_change(row)) {
-        let item = items.iter_mut().find(|item| item.id == row.id.to_string());
+        let Some(item) = items.iter_mut().find(|item| item.id == row.id.to_string()) else {
+            continue;
+        };
         if let Some(reader) = reader
-            && let Some(RequestWords::Approval(words)) = item.and_then(|item| item.words.as_mut())
+            && let Some(RequestWords::Approval(words)) = &mut item.words
+            && let Some(why) = read_change((handle, state), reader, row, words).await?
         {
-            read_change((handle, state), reader, row, words).await?;
+            item.already_holds = Some(why);
+            item.decisions
+                .retain(|decision| decision.operation != "approve_request");
         }
     }
     Ok(items)
