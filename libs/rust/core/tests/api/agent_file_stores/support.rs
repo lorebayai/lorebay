@@ -545,7 +545,7 @@ pub fn store_registry(entitlements: Arc<dyn Entitlements>, events: EventLog) -> 
         [
             purge_functions(),
             comment_purge_functions(),
-            file_purge_functions(entitlements, events, &lorebay_core::Settings::default()),
+            file_purge_functions(entitlements, events),
             render_job_purge_functions(),
         ]
         .concat(),

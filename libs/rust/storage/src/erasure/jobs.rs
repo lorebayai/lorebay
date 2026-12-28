@@ -32,8 +32,6 @@ use crate::{
 
 // A claim outlasts the delete and the write it covers, so no second process takes live work.
 const LEAST_CLAIM_TIME: Duration = Duration::from_secs(20);
-const SPLIT_ROWS: u64 = 10_000;
-const ROUND_CHUNKS: usize = 1_000;
 
 /// Polls due rows every second in each work process after purge functions and owners are registered.
 #[derive(Clone)]
@@ -44,8 +42,7 @@ pub struct PurgeJob {
     late: DeletionLate,
     overdue: Counter<u64>,
     alerted: Arc<Mutex<HashSet<Uuid>>>,
-    storage_timeout: Duration,
-    pace: Duration,
+    settings: Settings,
 }
 
 impl PurgeJob {
@@ -65,8 +62,7 @@ impl PurgeJob {
             late,
             overdue: meter.u64_counter("lorebay.storage.purge.overdue").build(),
             alerted: Arc::new(Mutex::new(HashSet::new())),
-            storage_timeout: settings.storage_timeout,
-            pace: settings.purge,
+            settings: *settings,
         }
     }
 }
@@ -88,7 +84,7 @@ impl Job for PurgeJob {
         let tick_context = context.clone();
         async move {
             let mut journal_after = None;
-            every(context, self.pace, async move || {
+            every(context, self.settings.purge, async move || {
                 let context = tick_context.clone();
                 let job = job.clone();
                 job.run_round(&context, &mut journal_after)
@@ -136,7 +132,7 @@ struct FunctionOutcome {
 
 impl PurgeJob {
     fn claim_time(&self, context: &JobContext) -> Duration {
-        let call = self.storage_timeout + context.database().write_time();
+        let call = self.settings.storage_timeout + context.database().write_time();
         LEAST_CLAIM_TIME.max(call * 2)
     }
 
@@ -151,7 +147,7 @@ impl PurgeJob {
         let mut active: Option<Model> = None;
         let mut parked = Vec::new();
         let mut blocked = HashSet::new();
-        for _ in 0..ROUND_CHUNKS {
+        for _ in 0..self.settings.deletion_chunks {
             if context.is_stopping() {
                 break;
             }
@@ -208,8 +204,15 @@ impl PurgeJob {
             .step(self.alert(context.database().connection()))
             .await?;
         let store = self.store.as_ref();
-        let store = (store, self.storage_timeout);
-        journal_pending(context, store, self.clock.as_ref(), journal_after).await?;
+        let store = (store, self.settings.storage_timeout);
+        journal_pending(
+            context,
+            store,
+            self.clock.as_ref(),
+            journal_after,
+            self.settings.deletion_journal,
+        )
+        .await?;
         if context.is_stopping() {
             return Ok(false);
         }
@@ -324,7 +327,10 @@ impl PurgeJob {
     async fn chunk(&self, context: &JobContext, row: &Model) -> Result<Outcome, StorageError> {
         if let Some(location) = &row.location {
             context
-                .step(timeout(self.storage_timeout, self.store.delete(location)))
+                .step(timeout(
+                    self.settings.storage_timeout,
+                    self.store.delete(location),
+                ))
                 .await
                 .map_err(|_| anyhow::anyhow!("purge bytes delete timed out"))??;
         }
@@ -413,6 +419,8 @@ impl PurgeJob {
             let function = functions.get(*name).ok_or(StorageError::Corrupt)?;
             let target = PurgeTarget {
                 scope: &scope,
+                step_rows: self.settings.purge_step,
+                split_rows: self.settings.deletion_split,
                 function: function.as_ref(),
                 part: parts.as_ref().and_then(|map| map.get(*name)),
             };
@@ -615,6 +623,8 @@ fn timestamp(time: SystemTime) -> DateTimeWithTimeZone {
 
 #[derive(Clone, Copy)]
 struct PurgeTarget<'a> {
+    step_rows: u64,
+    split_rows: u64,
     scope: &'a Scope,
     function: &'a dyn PurgeFunction,
     part: Option<&'a Value>,
@@ -668,7 +678,7 @@ async fn plan(
 ) -> Result<FunctionOutcome, StorageError> {
     let ranges = target
         .function
-        .split(tx, target.scope, after, SPLIT_ROWS)
+        .split(tx, target.scope, after, target.split_rows)
         .await?;
     if !ranges.is_empty() {
         let progress = insert_children(tx, row, target.function.name(), ranges, after).await?;
@@ -696,6 +706,7 @@ async fn purge(
 ) -> Result<FunctionOutcome, StorageError> {
     let request = PurgeRequest {
         scope: target.scope,
+        step_rows: target.step_rows,
         from: last_key.or(row.key_from.as_deref()),
         to: row.key_to.as_deref(),
         class: PurgeClass::parse(&row.class)?,

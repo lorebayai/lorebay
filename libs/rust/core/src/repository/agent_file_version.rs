@@ -36,6 +36,7 @@ pub(crate) struct FileVersionHistoryRow {
     pub content_hash: Option<String>,
     pub scanned: Option<bool>,
     pub state: Option<String>,
+    pub restored_from: Option<i64>,
 }
 
 /// A live version of a named file, without the columns that can be long.
@@ -170,6 +171,7 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
                 Column::ContentHash,
                 Column::Scanned,
                 Column::State,
+                Column::RestoredFrom,
             ])
             .filter(Column::FileId.eq(file))
             .filter(Column::VersionNumber.lte(latest))
@@ -455,6 +457,8 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
         row.refused_at = sea_orm::Set(None);
         row.end_code = sea_orm::Set(None);
         row.end_values = sea_orm::Set(None);
+        row.restored_from = sea_orm::Set(None);
+        row.restored_agent_id = sea_orm::Set(None);
         self.update(row).await?;
         Ok(())
     }
@@ -567,11 +571,14 @@ fn live_drafts() -> Condition {
 }
 
 fn supersedable_versions() -> Condition {
-    Condition::all().add(Column::ErasedAt.is_null()).add(
-        Column::State
-            .eq(FileVersionState::Draft.as_str())
-            .or(Column::AgentId.is_null()),
-    )
+    Condition::all()
+        .add(Column::ErasedAt.is_null())
+        .add(Column::RestoredFrom.is_null())
+        .add(
+            Column::State
+                .eq(FileVersionState::Draft.as_str())
+                .or(Column::AgentId.is_null()),
+        )
 }
 
 pub(crate) fn live_file_versions(file: Uuid) -> Select<Entity> {
