@@ -2115,38 +2115,10 @@ async fn assert_attempt_two_claim_and_v2_isolation(
     assert_eq!(finished_v2["result_version"], 2);
     assert_eq!(finished_v2["attempt"], 2);
     assert_two_attempt_structured_sections(server, alice, task_path, (cp1_id, &cp2_id)).await;
-    assert_v2_review_and_stale_v1_verdict(server, (alice, carol), task_path).await;
+    assert_stale_v1_verdict(server, carol, task_path).await;
 }
 
-async fn assert_v2_review_and_stale_v1_verdict(
-    server: &Server,
-    (alice, carol): (&Value, &Value),
-    task_path: &str,
-) {
-    let review_key = uuid::Uuid::now_v7().to_string();
-    let review_path = format!("{task_path}/review");
-    let first_review = idempotency::send(
-        server,
-        alice,
-        (Method::POST, &review_path, &review_key),
-        json!({"reviewer": "carol"}),
-    )
-    .await;
-    assert_eq!(first_review.status(), StatusCode::OK);
-    let first_review_json = first_review.json::<Value>().await.unwrap();
-    assert_eq!(first_review_json["review_words"], "v2 to review");
-    let replay_review = idempotency::send(
-        server,
-        alice,
-        (Method::POST, &review_path, &review_key),
-        json!({"reviewer": "carol"}),
-    )
-    .await;
-    assert_eq!(replay_review.status(), StatusCode::OK);
-    assert_eq!(
-        replay_review.json::<Value>().await.unwrap()["review_words"],
-        "v2 to review"
-    );
+async fn assert_stale_v1_verdict(server: &Server, carol: &Value, task_path: &str) {
     let stale_ver = assert_problem(
         request(
             server,

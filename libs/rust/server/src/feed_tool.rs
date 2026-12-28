@@ -78,6 +78,9 @@ struct RecordItem {
     key: Option<String>,
     title: String,
     state: Option<String>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    review: Option<String>,
     link: String,
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -388,6 +391,7 @@ fn shape_spaces(cards: &[FeedCard], ctx: &ShapeContext<'_>) -> Vec<SpaceItem> {
             key: card.record.key.clone(),
             title: card.record.title.clone(),
             state: card.record.state.clone(),
+            review: card.record.review.clone(),
             link: item_link(card, &space_link, ctx.activity_released),
             short_link: card.record.short_link.clone(),
             more_changes: 0,
@@ -675,6 +679,7 @@ mod tests {
                 key: None,
                 title: "Alpha".into(),
                 state: None,
+                review: None,
                 short_link: None,
             },
             newest_at: "2026-10-25T01:15:00.000Z".into(),

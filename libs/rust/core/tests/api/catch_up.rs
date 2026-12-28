@@ -2560,6 +2560,51 @@ async fn shared_channel_omits_requests_and_reasons_and_keeps_failure_words() {
     with_sqlite(async |fixture, _| check_shared_channel_feed(fixture).await).await;
 }
 
+#[tokio::test]
+async fn list_feed_marks_cards_of_returned_and_declined_tasks() {
+    with_postgres(check_sent_back_cards).await;
+    with_sqlite(async |fixture, _| check_sent_back_cards(fixture).await).await;
+}
+
+async fn check_sent_back_cards(fixture: &Fixture) {
+    let cards = seeded_task_cards(fixture).await;
+    let review = |title: &str| {
+        let card = cards.iter().find(|card| card.record.title == title);
+        serde_json::to_value(&card.unwrap().record).unwrap()["review"].clone()
+    };
+    assert_eq!(review("Returned work"), "changes_requested");
+    assert_eq!(review("Declined work"), "declined");
+}
+
+#[tokio::test]
+async fn list_feed_quotes_failure_reason_on_its_own_line() {
+    with_postgres(check_failed_card).await;
+    with_sqlite(async |fixture, _| check_failed_card(fixture).await).await;
+}
+
+async fn check_failed_card(fixture: &Fixture) {
+    let cards = seeded_task_cards(fixture).await;
+    let card = cards.iter().find(|card| card.record.title == "Failed work");
+    let texts: Vec<_> = card.unwrap().lines.iter().map(|line| &line.text).collect();
+    assert!(
+        texts.iter().any(|text| *text == "Failed · Failed step"),
+        "{texts:?}"
+    );
+}
+
+async fn seeded_task_cards(fixture: &Fixture) -> Vec<lorebay_core::FeedCard> {
+    fixture.space().await;
+    fixture.join_agent(&fixture.agent, SPACE).await;
+    let count = seed_shared_channel_events(fixture).await;
+    index_feed(fixture, count, |record| {
+        matches!(record.kind.as_str(), "task" | "request")
+    })
+    .await;
+    read_feed(fixture, &fixture.state, FeedFilters::default())
+        .await
+        .items
+}
+
 async fn check_shared_channel_feed(fixture: &Fixture) {
     fixture.space().await;
     fixture.join_agent(&fixture.agent, SPACE).await;
@@ -2707,7 +2752,7 @@ async fn assert_shared_channel_redaction(fixture: &Fixture) {
         assert!(!dumped.contains(secret), "{dumped}");
     }
     for kept in [
-        "KEEP-FAILURE-WORDS",
+        "Failed · Failed step",
         "Returned v1",
         "Declined v1",
         "Canceled",

@@ -34,6 +34,7 @@ use crate::domain::request_not_me::decision_noun;
 use crate::domain::request_notifications::{QuestionKey, question_key};
 use crate::domain::short_links::{LinkKind, request_short_link, short_link};
 use crate::domain::stored::stored_id;
+use crate::domain::{StoredReason, TaskState, is_sent_back};
 use crate::encode_task_id;
 use crate::entity::{
     change_card as card, indexed_change as change, member, space_goal as goal,
@@ -45,7 +46,9 @@ use crate::entity::{
     space_task_verdict as verdict,
 };
 use crate::messages;
-use crate::repository::{GoalTermsRepository, RequestRelayRepository, TaskVerdictRepository};
+use crate::repository::{
+    GoalTermsRepository, RequestRelayRepository, TaskResultRepository, TaskVerdictRepository,
+};
 use crate::{
     ActorChannel, AgentVendorMark, KnowledgeProposalVendor, LibrarySettings, LibraryState,
     NamespaceIdentity, qualified_agent_name,
@@ -211,6 +214,8 @@ struct Records {
     relays_by_decision: HashMap<Uuid, relay::Model>,
     relay_proposals: HashMap<Uuid, Uuid>,
     duplicates: HashMap<Uuid, String>,
+    /// Each anchored task whose current result was sent back, with its review state.
+    sent_back: HashMap<Uuid, String>,
     /// The reading person, whose own agents lines name alone.
     reader: Option<Uuid>,
     reader_kind: ReaderKind,
@@ -370,10 +375,32 @@ impl Records {
             .await?;
         records.load_goal_states(access).await?;
         records.load_update_notes(access).await?;
+        records.load_sent_back(access, cards.clone()).await?;
         let mut scopes = records.scopes(rows, cards, explicit_space);
         scopes.push(tenant_scope(tenant));
         records.words = Words::load(access, &scopes).await?;
         Ok(records)
+    }
+
+    async fn load_sent_back<'a>(
+        &mut self,
+        access: &FeedAccess<'_>,
+        cards: impl Iterator<Item = &'a card::Model>,
+    ) -> Result<(), FeedError> {
+        let ids: Vec<_> = cards
+            .filter(|card| card.anchor_kind == "task")
+            .map(|card| card.anchor_id)
+            .collect();
+        self.sent_back = TaskResultRepository::builder()
+            .connection(access.tx)
+            .build()
+            .latest_for_tasks(&ids)
+            .await?
+            .into_iter()
+            .filter(|(_, result)| is_sent_back(&result.review_state))
+            .map(|(task, result)| (task, result.review_state))
+            .collect();
+        Ok(())
     }
 
     async fn load_people<'a>(
@@ -585,6 +612,7 @@ impl Records {
                 .is_none()
                 .then(|| self.goal_states.get(&goal.id).cloned())
                 .flatten(),
+            review: None,
             short_link: cause
                 .is_none()
                 .then_some(self.settings.as_ref())
@@ -1017,6 +1045,11 @@ impl Records {
                 task.title.clone()
             },
             state: cause.is_none().then(|| task.state.clone()),
+            review: self
+                .sent_back
+                .get(&task.id)
+                .filter(|_| cause.is_none() && task.state == TaskState::Done.as_str())
+                .cloned(),
             short_link: cause
                 .is_none()
                 .then_some(self.settings.as_ref())
@@ -1250,11 +1283,16 @@ impl Records {
         match row.subkind.as_str() {
             "task_started" => "Started working".into(),
             "task_ended" => "Stopped working".into(),
-            "task_failed" => task
-                .failure_tried
-                .as_deref()
-                .filter(|text| !text.trim().is_empty())
-                .map_or_else(|| "Task failed".into(), |tried| format!("Failed · {tried}")),
+            "task_failed" => self
+                .settings
+                .as_ref()
+                .zip(StoredReason::task(task))
+                .map_or_else(
+                    || "Task failed".into(),
+                    |(settings, reason)| {
+                        format!("Failed · {}", reason.message(&settings.catalogs).english())
+                    },
+                ),
             "task_canceled" if self.reader_kind == ReaderKind::SharedAgent => "Canceled".into(),
             "task_canceled" => task
                 .cancel_words
@@ -2032,6 +2070,7 @@ fn render_card(
             key: None,
             title: identity.name.clone(),
             state: None,
+            review: None,
             short_link: records
                 .words
                 .cause(scopes)
@@ -2170,7 +2209,7 @@ fn fold(records: &Records, lines: Vec<FeedLine>) -> Vec<FeedLine> {
     group(
         lines,
         |line| {
-            if line.kind == "goal_update" || line.counts.contains_key("check_reading") {
+            if keeps_words(line) {
                 return None;
             }
             line.actor
@@ -2192,6 +2231,13 @@ fn fold(records: &Records, lines: Vec<FeedLine>) -> Vec<FeedLine> {
             )]
         },
     )
+}
+
+// A change count would hide these lines' words.
+fn keeps_words(line: &FeedLine) -> bool {
+    line.kind == "goal_update"
+        || line.counts.contains_key("check_reading")
+        || (line.counts.contains_key("task_failed") && line.text.starts_with("Failed · "))
 }
 
 fn fold_readings(lines: Vec<FeedLine>) -> Vec<FeedLine> {

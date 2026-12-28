@@ -410,6 +410,36 @@ async fn assert_feed_surface_closed(server: &mut Server) {
     );
 }
 
+#[tokio::test]
+async fn feed_list_prints_returned_task_as_returned() {
+    let server = Server::signed_in().await;
+    let space = create(&server, "Team work").await;
+    let agent = server.agent("Harbor").await;
+    let task = create_task(&server, &space, &agent, "Launch report").await;
+    finish_attempts(&server, &space, &task, &[&agent]).await;
+    wait_for_cards(&server, &["--kind", "results"], 1).await;
+    let key = task["key"].as_str().unwrap();
+    let returned = server
+        .run(&[
+            "task",
+            "return",
+            key,
+            "--version",
+            "v1",
+            "--reason",
+            "Too short",
+            "--space",
+            &space,
+        ])
+        .await;
+    assert_success(&returned);
+
+    let output = server.run(&["feed", "list", "--space", &space]).await;
+
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.contains("Launch report · returned · "), "{text}");
+}
+
 async fn wait_for_cards(server: &Server, options: &[&str], count: usize) -> Vec<Value> {
     let deadline = Instant::now() + WAIT;
     loop {

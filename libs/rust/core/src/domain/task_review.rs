@@ -83,6 +83,14 @@ impl TryFrom<&str> for TaskReviewState {
     }
 }
 
+/// Whether a result's reviewer sent it back instead of accepting it.
+pub(super) fn is_sent_back(review_state: &str) -> bool {
+    matches!(
+        TaskReviewState::try_from(review_state),
+        Ok(TaskReviewState::ChangesRequested | TaskReviewState::Declined)
+    )
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ReviewerRef {
     Id(String),
@@ -172,7 +180,7 @@ pub async fn review_task(
     let (outcome, reviewer_note) = ask_task_review(
         write,
         caller,
-        (&task, input.reviewer.as_ref()),
+        (&task, input.reviewer.as_ref(), None),
         WriteOperation::ReviewTask,
         now,
     )
@@ -296,15 +304,45 @@ pub(super) async fn prelock_review_space(
     Ok(())
 }
 
+/// Who sent back the current result version, which the attempt now ending replaces.
+pub(super) async fn returned_by(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    target: TaskTarget<'_>,
+) -> Result<Option<Uuid>, TaskError> {
+    let space = match target.path_space {
+        Some(space) => Some(tenant_space(transaction, caller, space).await?.0),
+        None => None,
+    };
+    let task = resolve_task(transaction, caller, space.as_ref(), target.task_id).await?;
+    let Some(task) = task else {
+        return Ok(None);
+    };
+    let result = TaskResultRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_task_version(task.id, task.result_version)
+        .await?;
+    let Some(result) = result.filter(|row| row.review_state == "changes_requested") else {
+        return Ok(None);
+    };
+    let verdict = TaskVerdictRepository::builder()
+        .connection(transaction)
+        .build()
+        .latest_for_result(result.id)
+        .await?;
+    Ok(verdict.map(|verdict| verdict.decided_by))
+}
+
 pub(super) async fn ask_task_review(
     write: &mut Write<'_>,
     caller: &Caller,
-    (task, reviewer): (&space_task::Model, Option<&ReviewerRef>),
+    (task, reviewer, returner): (&space_task::Model, Option<&ReviewerRef>, Option<Uuid>),
     operation: WriteOperation,
     now: i64,
 ) -> Result<(ReviewAskOutcome, Option<String>), TaskError> {
     let (chosen, swapped) =
-        resolve_review_target(write.transaction(), caller, task, reviewer).await?;
+        resolve_review_target(write.transaction(), caller, task, (reviewer, returner)).await?;
     let reviewer_note = match swapped {
         Some(named) => {
             Some(review_swap_words(write.transaction(), &caller.tenant_id, named, chosen).await?)
@@ -597,13 +635,25 @@ async fn resolve_review_target(
     transaction: &DatabaseTransaction,
     caller: &Caller,
     task: &space_task::Model,
-    reviewer: Option<&ReviewerRef>,
+    (reviewer, returner): (Option<&ReviewerRef>, Option<Uuid>),
 ) -> Result<(Option<Uuid>, Option<Uuid>), TaskError> {
     let members = MemberRepository::builder()
         .connection(transaction)
         .build()
         .active_in_space(&caller.tenant_id, &task.space_id.to_string())
         .await?;
+    let may_review = |member: &member::Model| {
+        member.role != "viewer"
+            && (matches!(member.role.as_str(), "owner" | "admin")
+                || member.account_id != task.person_id)
+    };
+    if let Some(returner) = returner
+        && members
+            .iter()
+            .any(|member| member.account_id == returner && may_review(member))
+    {
+        return Ok((Some(returner), None));
+    }
     let Some(reviewer) = reviewer else {
         return Ok((
             rotate_outside_lead(transaction, &caller.tenant_id, task).await?,

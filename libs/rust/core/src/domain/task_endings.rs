@@ -21,7 +21,7 @@ use super::task_result_sections::prepare_result_sections;
 use super::task_results::{promote_draft_to_done, upsert_draft_result};
 use super::task_review::{
     ReviewAskOutcome, ReviewerRef, ask_task_review, direct_delivery_say, prelock_review_space,
-    validate_reviewer_ref,
+    returned_by, validate_reviewer_ref,
 };
 use super::task_state::change_state;
 use super::tasks::{settle_task_requests, task_write_response};
@@ -169,7 +169,11 @@ pub async fn finish_task_transition(
     write
         .begin_operation(caller, WriteOperation::FinishTask, target.into())
         .await??;
-    if input.review == Some(true) || input.reviewer.is_some() {
+    let returner = match input.ending {
+        TaskEnding::Done => returned_by(write.transaction(), caller, target).await?,
+        TaskEnding::Failed(_) => None,
+    };
+    if returner.is_some() || input.review == Some(true) || input.reviewer.is_some() {
         prelock_review_space(write, caller, target).await?;
     }
     let (mut task, goal) = super::task_access::check_task_spend(
@@ -206,7 +210,7 @@ pub async fn finish_task_transition(
         )
         .await?;
     }
-    let response = boxed(|| finish_active_task(write, caller, task, input)).await?;
+    let response = boxed(|| finish_active_task(write, caller, task, input, returner)).await?;
     Ok((response, true))
 }
 
@@ -248,6 +252,7 @@ async fn finish_active_task(
     caller: &Caller,
     mut task: task::Model,
     input: TaskFinishInput,
+    returner: Option<Uuid>,
 ) -> Result<TaskWrite, TaskError> {
     let before_state = task.state.clone();
     let now = write.now_millis()?;
@@ -278,7 +283,7 @@ async fn finish_active_task(
         )
         .await?;
     }
-    let review_asked = input.review == Some(true) || input.reviewer.is_some();
+    let review_asked = returner.is_some() || input.review == Some(true) || input.reviewer.is_some();
     let version = apply_ending(
         write,
         caller,
@@ -299,7 +304,7 @@ async fn finish_active_task(
             caller,
             task,
             (before_state, now, sanitizer),
-            (version, review_asked, input.reviewer),
+            (version, review_asked, (input.reviewer, returner)),
         )
     })
     .await
@@ -310,13 +315,17 @@ async fn finish_review_and_events(
     caller: &Caller,
     task: task::Model,
     (before_state, now, sanitizer): (String, i64, TextSanitizer),
-    (version, review_asked, reviewer): (Option<Uuid>, bool, Option<ReviewerRef>),
+    (version, review_asked, (reviewer, returner)): (
+        Option<Uuid>,
+        bool,
+        (Option<ReviewerRef>, Option<Uuid>),
+    ),
 ) -> Result<TaskWrite, TaskError> {
     let (delivery, (mut say, address), reviewer_note) = if version.is_some() && review_asked {
         let (outcome, reviewer_note) = ask_task_review(
             write,
             caller,
-            (&task, reviewer.as_ref()),
+            (&task, reviewer.as_ref(), returner),
             WriteOperation::FinishTask,
             now,
         )

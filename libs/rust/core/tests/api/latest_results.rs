@@ -6,11 +6,12 @@ use lorebay_core::{
     AcceptTaskInput, Caller, DoneLatelyGoals, DoneLatelySeries, LinkAddress, NamedSpace,
     NewAgentFileLink, NewSpace, NewTask, ResultDeliverable, ReturnTaskInput, ReviewerRef,
     TaskEnding, TaskFailureInput, TaskFinishInput, TaskReason, TaskResultDraft, TaskResultInput,
-    TaskTarget, TaskTitle, accept_task, archive_space, create_space, create_task, finish_task,
-    link_agent_file, list_latest_results, list_task_outcomes, read_done_lately,
-    read_returned_failed, read_space, return_task, set_goal,
+    TaskTarget, TaskTitle, accept_task, archive_space, claim_task, create_space, create_task,
+    finish_task, inbox_records, inbox_task_record, link_agent_file, list_latest_results,
+    list_task_outcomes, read_done_lately, read_returned_failed, read_space, return_task, set_goal,
 };
 use lorebay_storage::{Scope, ScopeKind};
+use uuid::Uuid;
 
 use super::goals::input as goal_input;
 use super::helpers::{
@@ -165,6 +166,22 @@ async fn returned_failed_counts_an_agent_failure_under_unfiled() {
     .await;
 }
 
+async fn send_back(fixture: &Fixture, id: &str) {
+    let input = ReturnTaskInput::builder()
+        .version(1)
+        .reason(TaskReason::try_from("Check the totals".to_owned()).unwrap())
+        .build();
+    let target = TaskTarget {
+        path_space: None,
+        task_id: id,
+    };
+    fixture
+        .state
+        .run_write(async |write| return_task(write, &fixture.person, target, input).await)
+        .await
+        .unwrap();
+}
+
 async fn returned_on_goal(fixture: &Fixture) -> String {
     let goal = fixture
         .state
@@ -176,26 +193,7 @@ async fn returned_on_goal(fixture: &Fixture) -> String {
         .goal(goal.key)
         .build();
     let id = finished_by(fixture, &fixture.agent, SPACE, (task, None)).await;
-    let input = ReturnTaskInput::builder()
-        .version(1)
-        .reason(TaskReason::try_from("Check the totals".to_owned()).unwrap())
-        .build();
-    fixture
-        .state
-        .run_write(async |write| {
-            return_task(
-                write,
-                &fixture.person,
-                TaskTarget {
-                    path_space: None,
-                    task_id: &id,
-                },
-                input,
-            )
-            .await
-        })
-        .await
-        .unwrap();
+    send_back(fixture, &id).await;
     id
 }
 
@@ -433,6 +431,54 @@ async fn finish(fixture: &Fixture, agent: &Caller, task: &str, reviewer: Option<
         .run_write(async |write| finish_task(write, agent, target, ending).await)
         .await
         .unwrap();
+}
+
+#[tokio::test]
+async fn finish_task_asks_returner_to_review_redone_result_when_agent_asks_no_review() {
+    databases(async |fixture| {
+        fixture.space().await;
+        let id = finished(fixture, "team", "Report").await;
+        send_back(fixture, &id).await;
+        let target = TaskTarget {
+            path_space: None,
+            task_id: &id,
+        };
+        fixture
+            .state
+            .run_write(async |write| claim_task(write, &fixture.agent, target).await)
+            .await
+            .unwrap();
+
+        finish(fixture, &fixture.agent, &id, None).await;
+
+        let latest =
+            list_latest_results(&fixture.state, &fixture.person, named(None, None), page())
+                .await
+                .unwrap();
+        assert!(latest.items[0].waits_on_you);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn inbox_records_leaves_returned_task_out_of_new_work() {
+    databases(async |fixture| {
+        fixture.space().await;
+        let id = finished(fixture, "team", "Report").await;
+        send_back(fixture, &id).await;
+        let connection = &fixture.database;
+        let tenant = fixture.person.tenant_id.parse().unwrap();
+        let person = Uuid::parse_str(fixture.person.person_id()).unwrap();
+        let task = inbox_task_record(connection, tenant, &id)
+            .await
+            .unwrap()
+            .unwrap();
+
+        let records = inbox_records(connection, person, &[task]).await.unwrap();
+
+        assert!(!records.tasks[&task].new_for_reader);
+    })
+    .await;
 }
 
 #[tokio::test]
