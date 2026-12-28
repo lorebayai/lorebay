@@ -2925,10 +2925,10 @@ async fn lowering_knowledge_entry_applies_waiting_proposal_and_allows_rollbacks(
 async fn lowering_knowledge_entry_keeps_merged_proposal_over_limit() {
     let (server, owner) = setup().await;
     let mid = "middle\n".repeat(12);
-    let initial = format!("{}\n{mid}{}", "a".repeat(600), "z".repeat(600));
+    let initial = format!("{}\n{mid}{}", "a".repeat(400), "z".repeat(400));
     create(&server, &owner, "Doc", "Doc", &initial).await;
     let doc = resource(&knowledge_path(), "Doc");
-    let proposed = format!("{}\n{mid}{}", "a".repeat(600), "Z".repeat(600));
+    let proposed = format!("{}\n{mid}{}", "a".repeat(400), "Z".repeat(650));
     let waiting = request_helpers::submit(
         &server,
         &owner,
@@ -2936,8 +2936,7 @@ async fn lowering_knowledge_entry_keeps_merged_proposal_over_limit() {
     )
     .await;
     let key = waiting["key"].as_str().unwrap().to_owned();
-    let edited = format!("{}\n{mid}{}", "A".repeat(600), "z".repeat(600));
-    change(&server, &owner, &doc, json!({"content": edited})).await;
+    let edited = format!("{}\n{mid}{}", "A".repeat(500), "z".repeat(400));
     let directory = server.stop().await;
     let server = Server::restart_with_users_configured(
         directory,
@@ -2947,7 +2946,8 @@ async fn lowering_knowledge_entry_keeps_merged_proposal_over_limit() {
         },
     )
     .await;
-    let merged = format!("{}\n{mid}{}", "A".repeat(600), "Z".repeat(600));
+    change(&server, &owner, &doc, json!({"content": edited})).await;
+    let merged = format!("{}\n{mid}{}", "A".repeat(500), "Z".repeat(650));
     let review = request_helpers::read(&server, &owner, &key).await;
     assert_eq!(review["proposals"][0]["outdated"], false);
     assert_eq!(review["proposals"][0]["new_content"], merged);
