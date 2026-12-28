@@ -17,7 +17,7 @@ import {
   type FeedCard,
 } from "../../api/catch-up";
 import { listInbox } from "../../api/notifications";
-import { openProposalCount } from "./inbox-projection";
+import { waitingProposals } from "./inbox-projection";
 import { listWaitingFirst, type InboxRequest } from "../../api/requests";
 import { isReleased } from "../../capabilities";
 import { call } from "../../server/caller";
@@ -186,17 +186,32 @@ function knowledgeBatch(
           id: row.asker.id,
           name: row.asker.name ?? "",
         };
+  const remaining = waitingProposals(row);
+  const changeCount =
+    row.proposals.length > 0 ? remaining.length : words.proposals.length;
+  if (changeCount === 0) return undefined;
+  const remainingIds =
+    row.proposals.length > 0
+      ? new Set(
+          remaining.flatMap((proposal) =>
+            typeof proposal === "object" &&
+            proposal !== null &&
+            "id" in proposal &&
+            typeof proposal.id === "string"
+              ? [proposal.id]
+              : [],
+          ),
+        )
+      : undefined;
   return {
     id: row.id,
     requestId: row.id,
     proposer,
     space: { id: row.space.id, name: row.space.name },
     waitingOn,
-    changeCount:
-      row.proposals.length > 0
-        ? openProposalCount(row)
-        : words.proposals.length,
+    changeCount,
     entryTitles: words.proposals.flatMap((proposal) =>
+      (!remainingIds || ("id" in proposal && remainingIds.has(proposal.id))) &&
       "target" in proposal &&
       typeof proposal.target === "object" &&
       "key" in proposal.target

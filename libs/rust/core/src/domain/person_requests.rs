@@ -803,9 +803,12 @@ async fn persist_proposal_rows(
     if !proposals.is_empty() {
         proposals_repo.insert_many(proposals).await?;
     }
-    for revision in batches.iter().flat_map(|batch| &batch.revisions) {
-        revisions_repo.insert(revision.clone()).await?;
-    }
+    let revisions: Vec<_> = batches
+        .iter()
+        .flat_map(|batch| batch.revisions.iter().cloned())
+        .collect();
+    revisions_repo.insert_many(revisions).await?;
+    // Each replaced proposal carries its own updated revision, base and content columns.
     for replaced in batches.iter().flat_map(|batch| &batch.replaced) {
         proposals_repo
             .update(replaced.clone().into_active_model().reset_all())

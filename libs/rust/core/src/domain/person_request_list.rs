@@ -3237,10 +3237,50 @@ fn proposal_target(
 }
 
 pub(super) fn proposal_outdated(child: &proposal::Model, entry: &entry::Model) -> bool {
-    child.action != "create"
-        && (entry.latest_version != child.base_version
-            || Some(&entry.path) != child.base_path.as_ref()
-            || entry.display_name != child.base_display_name)
+    proposal_basis_outdated(
+        &child.action,
+        (
+            child.base_version,
+            child.base_path.as_deref(),
+            child.base_display_name.as_deref(),
+        ),
+        (
+            entry.latest_version,
+            &entry.path,
+            entry.display_name.as_deref(),
+        ),
+    )
+}
+
+pub(crate) fn proposal_basis_outdated(
+    action: &str,
+    (base_version, base_path, base_display_name): (Option<i64>, Option<&str>, Option<&str>),
+    (latest_version, entry_path, entry_display_name): (Option<i64>, &str, Option<&str>),
+) -> bool {
+    action != "create"
+        && (latest_version != base_version
+            || Some(entry_path) != base_path
+            || entry_display_name != base_display_name)
+}
+
+pub(crate) fn open_proposal_outdated(meta: &crate::repository::OpenProposalMeta) -> bool {
+    // Effectively reopened proposals from a due Not me keep their pre-approval base until settled.
+    meta.status == "pending"
+        && meta.request_status == "pending"
+        && meta.reverses_decision.is_none()
+        && proposal_basis_outdated(
+            &meta.action,
+            (
+                meta.base_version,
+                meta.base_path.as_deref(),
+                meta.base_display_name.as_deref(),
+            ),
+            (
+                meta.entry_latest_version,
+                &meta.entry_path,
+                meta.entry_display_name.as_deref(),
+            ),
+        )
 }
 
 pub(super) fn proposal_decision(

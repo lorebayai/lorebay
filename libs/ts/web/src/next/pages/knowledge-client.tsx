@@ -1398,28 +1398,30 @@ function KnowledgeWorkspace({
         version={historySelection}
         phone={phone}
         contributor={contributor}
+        refusalAction={
+          publishProposalKey
+            ? {
+                label: t("web.library.confirm.openProposal", {
+                  request: publishProposalKey,
+                }),
+                onClick: () => {
+                  const href = basedRouteHref(webBase, "request", {
+                    namespace: scene.namespace,
+                    space: scene.spaceSlug,
+                    key: publishProposalKey,
+                  });
+                  if (!href) return;
+                  setDialog(undefined);
+                  setPublishProposalKey(undefined);
+                  navigate(href);
+                },
+              }
+            : undefined
+        }
         publish={
           !contributor || sendingPublish
             ? {
                 outcome: publishOutcome,
-                action: publishProposalKey
-                  ? {
-                      label: t("web.library.confirm.openProposal", {
-                        request: publishProposalKey,
-                      }),
-                      onClick: () => {
-                        const href = basedRouteHref(webBase, "request", {
-                          namespace: scene.namespace,
-                          space: scene.spaceSlug,
-                          key: publishProposalKey,
-                        });
-                        if (!href) return;
-                        setDialog(undefined);
-                        setPublishProposalKey(undefined);
-                        navigate(href);
-                      },
-                    }
-                  : undefined,
                 submit: (run) => {
                   void submitPublish(run);
                 },
@@ -1716,7 +1718,8 @@ function KnowledgeWorkspace({
               let tries = 1;
               tries < maxRecoveryPathAttempts &&
               !result.ok &&
-              result.code === "knowledge.path_taken";
+              result.code === "knowledge.path_taken" &&
+              !result.requestKey;
               tries += 1
             ) {
               if (!isSameSession(latestEditorRef.current, submitted)) {

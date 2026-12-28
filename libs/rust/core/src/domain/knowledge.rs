@@ -884,8 +884,7 @@ pub(super) async fn ensure_path_available(
         .into_iter()
         .find(|holder| Some(holder.id.to_string().as_str()) != own_id)
     {
-        if holder.deleted_at.is_none()
-            && holder.latest_version.is_none()
+        if (holder.latest_version.is_none() || holder.deleted_at.is_some())
             && let Some((request_key, request_id)) =
                 waiting_create_request(transaction, holder.id).await?
         {
@@ -905,12 +904,12 @@ async fn waiting_create_request(
     transaction: &DatabaseTransaction,
     entry_id: Uuid,
 ) -> Result<Option<(String, String)>, KnowledgeError> {
-    let parent_ids = KnowledgeProposalRepository::builder()
+    let Some(parent_id) = KnowledgeProposalRepository::builder()
         .connection(transaction)
         .build()
-        .pending_parent_ids_for_entry(entry_id)
-        .await?;
-    let Some(parent_id) = parent_ids.into_iter().next() else {
+        .pending_create_parent_id_for_entry(entry_id)
+        .await?
+    else {
         return Ok(None);
     };
     let parent = PersonRequestRepository::builder()

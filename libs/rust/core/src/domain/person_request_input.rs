@@ -509,9 +509,7 @@ impl From<SpaceMemberError> for PersonRequestError {
 impl From<KnowledgeError> for PersonRequestError {
     fn from(error: KnowledgeError) -> Self {
         match error {
-            KnowledgeError::NameTaken { .. } | KnowledgeError::NameTakenByProposal { .. } => {
-                Self::NameTaken
-            }
+            KnowledgeError::NameTaken { .. } => Self::NameTaken,
             error => Self::Knowledge(error),
         }
     }

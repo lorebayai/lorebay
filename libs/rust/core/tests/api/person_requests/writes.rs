@@ -484,16 +484,30 @@ async fn assert_name_taken_by_proposal(
     fixture: &Fixture,
     parent: &SubmittedPersonRequest,
 ) -> anyhow::Result<()> {
-    let taken = fixture
-        .state
-        .run_write(async |write| {
-            create_knowledge_entry(write, &fixture.person, SPACE, new_entry("GUIDE")?).await
-        })
-        .await
-        .unwrap_err();
-    assert_eq!(taken.code(), "knowledge.name_taken");
     let request_key = parent.person_request.details.key.as_deref().unwrap();
-    assert!(taken.to_string().contains(request_key), "{taken}");
+    let request_id = parent.person_request.details.id.as_str();
+    let bob = person(fixture, "bob").await?;
+    member(fixture, "bob", SpaceRole::Contributor).await?;
+    for caller in [&fixture.person, &bob] {
+        let taken = fixture
+            .state
+            .run_write(async |write| {
+                create_knowledge_entry(write, caller, SPACE, new_entry("GUIDE")?).await
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(taken.code(), "knowledge.name_taken");
+        assert!(
+            matches!(
+                &taken,
+                lorebay_core::KnowledgeError::NameTakenByProposal {
+                    request_key: key,
+                    request_id: id,
+                } if key == request_key && id == request_id
+            ),
+            "{taken:?}"
+        );
+    }
     Ok(())
 }
 

@@ -803,6 +803,7 @@ export function EntryEditorActions({
 export type EntryConfirmationProps = SceneNavigation & {
   presence?: ConfirmationPresence;
   dialog: EntryDialog;
+  refusalAction?: { label: string; onClick: () => void };
   publish?: {
     outcome: GoalDecisionResult;
     submit: (run: () => Promise<GoalDecisionResult>) => void;
@@ -847,6 +848,7 @@ export type EntryConfirmationProps = SceneNavigation & {
 export function EntryConfirmation({
   presence,
   dialog,
+  refusalAction,
   publish,
   waitingChanges = 0,
   waitingAuthors = [],
@@ -1269,7 +1271,7 @@ export function EntryConfirmation({
       )}
       <OutcomeLine
         outcome={outcome}
-        action={publishing ? publish?.action : undefined}
+        action={publishing ? (publish?.action ?? refusalAction) : undefined}
       />
     </form>
   );
