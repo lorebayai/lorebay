@@ -116,7 +116,7 @@ function reportingExplanation(
     });
   }
   if (report.basis === "subscription_share") {
-    return t("ui.agentWidgets.spendFigure.subscriptionShare", {
+    return t("ui.agentWidgets.spendFigure.usageShare", {
       agent,
       tool: tool
         ? `\u2068${tool}\u2069`

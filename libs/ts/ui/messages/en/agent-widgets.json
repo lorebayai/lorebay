@@ -98,7 +98,7 @@
     "itsTool": "its tool",
     "estimated": "{agent} estimates this from its own runs at {tool}.",
     "metered": "{agent} reports what {tool} meters for it.",
-    "subscriptionShare": "{agent} reports a share of {tool}'s cost.",
+    "usageShare": "{agent} reports a share of {tool}'s cost.",
     "mixed": "{agent} reported this amount from more than one kind of record.",
     "latestGoal": "Latest report is on <v>{goal}</v>.",
     "unitAmount": "{amount} {unit}",

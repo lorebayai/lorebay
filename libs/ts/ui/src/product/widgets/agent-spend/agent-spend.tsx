@@ -610,7 +610,7 @@ export function AgentSpend({
   const stoppedAgentIds = new Set(
     visibleRecords.map(agentKey).filter((id) => !liveAgentIds.has(id)),
   );
-  const subscriptionAgentIds = new Set(
+  const usageIncludedIds = new Set(
     visibleRecords
       .filter(({ report }) => report.kind === "subscription")
       .map(agentKey),
@@ -642,9 +642,9 @@ export function AgentSpend({
       return !stoppedAgentIds.has(key) || newestStopped.get(key) === record;
     })
     .sort((a, b) => compareReports(a, b, activeOrder));
-  const subscriptionText = subscriptionAgentIds.size
+  const usageIncludedText = usageIncludedIds.size
     ? t("ui.agentWidgets.agentSpend.onSubscription", {
-        count: subscriptionAgentIds.size,
+        count: usageIncludedIds.size,
       })
     : "";
   const stoppedText = stoppedAgentIds.size
@@ -653,12 +653,12 @@ export function AgentSpend({
       })
     : "";
   const comparison =
-    subscriptionText && stoppedText
+    usageIncludedText && stoppedText
       ? t("ui.agentWidgets.agentSpend.summaryBothWide", {
-          subscriptions: subscriptionText,
+          subscriptions: usageIncludedText,
           stopped: stoppedText,
         })
-      : subscriptionText || stoppedText;
+      : usageIncludedText || stoppedText;
   const amount = fmtHeadline(todayTotal);
   const phone = size === "phone";
   const small = size === "S";
