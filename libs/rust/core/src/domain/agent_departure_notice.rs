@@ -5,6 +5,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::agent_space_access::agent_memberships;
+use super::space_access::SpaceRole;
 use super::stored::{require_stored_id, stored_time};
 use crate::entity::{agent_departure_notice, member, space};
 use crate::members::{read_role, sponsor_may_join_open};
@@ -125,6 +126,9 @@ async fn way_back(
     };
     let name = &space.name;
     match read_role(transaction, caller.person_id(), &id).await? {
+        Some(SpaceRole::Viewer) => Ok(Some(format!(
+            "{sponsor} is back in {name} as a Viewer, so {agent} can only read there. Pasting the space's join prompt again brings it back."
+        ))),
         Some(_) => Ok(Some(format!(
             "{sponsor} is back in {name}. Pasting the space's join prompt again brings {agent} back."
         ))),

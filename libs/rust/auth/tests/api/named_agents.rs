@@ -27,13 +27,14 @@ use lorebay_core::{
     CallOperation, CallTarget, Caller, CallerError, CallerPolicy, ChangeConsumer,
     CreatedAgentSpace, DecidedRequest, Event, HeldJoin, HostRequestKind, HostRequestWords,
     IneligibleReason, KindDecision, KindDecisionAsk, KindOperation, KnowledgeTarget,
-    NewKnowledgeEntry, NewSpace, OrgRole, PageOptions, PersonRequestContent, PersonRequestSource,
-    PersonRequestStatus, PersonalContextAccess, RequestApproval, RequestForm, RequestKinds,
-    RouteAsk, SpaceAccessError, SpaceJoinPrompt, SpaceRole, SpaceVisibility,
-    VersionedKnowledgeTarget, WaitingRequestFilters, Write, WriteOperation, WriteScope,
-    approve_request_in_namespace, ask_request, create_knowledge_entry, create_space_as_owner,
-    get_space_join_prompt, join_space_in, list_waiting_requests, read_person_request_by_id,
-    read_space, remove_person, rotate_space_join_code, rule_knowledge, submit_person_request,
+    NewKnowledgeEntry, NewSpace, OrgRole, PageOptions, PersonDetails, PersonRequestContent,
+    PersonRequestSource, PersonRequestStatus, PersonalContextAccess, RequestApproval, RequestForm,
+    RequestKinds, RouteAsk, SpaceAccessError, SpaceJoinPrompt, SpaceRole, SpaceVisibility,
+    TenantKind, VersionedKnowledgeTarget, WaitingRequestFilters, Write, WriteOperation, WriteScope,
+    add_person, approve_request_in_namespace, ask_request, create_knowledge_entry,
+    create_space_as_owner, get_space_join_prompt, join_space_in, list_waiting_requests,
+    read_person_request_by_id, read_space, remove_person, rotate_space_join_code, rule_knowledge,
+    submit_person_request,
 };
 use lorebay_jobs::{JobRunner, jobs};
 use lorebay_messages::{Value as MessageValue, message};
@@ -3150,6 +3151,45 @@ async fn departure_notice_follows_a_sponsor_who_can_or_did_return() -> Result<()
         let back = start(&auth, token(&tool)?, "").await?;
         let back = back["notice"].as_str().context("departure notice")?;
         assert!(back.starts_with("eve is back in Team."), "{back}");
+        let owner = token_caller(&auth, token(&alice)?, "org-a").await?;
+        change_space_member_role(&auth.library, &owner, space, "eve", SpaceRole::Viewer).await?;
+        let reads = start(&auth, token(&tool)?, "").await?;
+        let reads = reads["notice"].as_str().context("departure notice")?;
+        assert!(reads.contains("as a Viewer"), "{reads}");
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn ended_sign_in_says_a_sponsor_added_back_to_the_org_is_back() -> Result<()> {
+    with_database(async |db| {
+        let (harness, auth, alice, sponsor, tool) = nonmember_sponsor(db).await?;
+        let (org, eve) = (&sponsor.tenant_id, sponsor.person_id());
+        let admin = token_caller(&auth, token(&alice)?, "org-a").await?;
+        seed_org_admin(&harness, &admin.person_id).await?;
+        let session = create_browser_session(&auth, "alice").await?;
+        let removed = auth_request_with_headers(
+            &auth,
+            (Method::DELETE, &format!("/namespaces/org-a/people/{eve}")),
+            json!({"confirm": true}),
+            Some(token(&session)?),
+            &[("idempotency-key", &Uuid::now_v7().to_string())],
+        )
+        .await?;
+        response_json(removed, StatusCode::OK).await?;
+        let details = PersonDetails::new("eve".into(), "eve".into())?;
+        auth.library
+            .run_write(async |write| {
+                add_person(write, org, TenantKind::Org, eve, details.clone()).await
+            })
+            .await?;
+        let path = "/namespaces/org-a/session-start";
+        let bearer = Some(token(&tool)?);
+        let refused = auth_request(&auth, Method::GET, path, Value::Null, bearer).await?;
+        let refused = response_json(refused, StatusCode::UNAUTHORIZED).await?;
+        let detail = refused["detail"].as_str().context("ended sign-in")?;
+        assert!(detail.starts_with("eve is back in "), "{detail}");
         Ok(())
     })
     .await
