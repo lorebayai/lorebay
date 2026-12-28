@@ -2,10 +2,11 @@ use std::env;
 
 use lorebay_core::{
     ActorChannel, Caller, DeclineReason, DisplayNameChange, EraseKnowledgeInput, KnowledgeChanges,
-    KnowledgeTarget, NewKnowledgeEntry, PersonRequest, PersonRequestContent,
+    KnowledgeMarkTarget, KnowledgeTarget, NewKnowledgeEntry, PersonRequest, PersonRequestContent,
     PersonRequestRejection, PersonRequestSource, PersonRequestStatus, PersonRequestTarget,
     SubmittedPersonRequest, VersionedKnowledgeTarget, approve_person_request, erase_knowledge,
-    not_me_request, read_person_request, reject_person_request, submit_person_requests,
+    mark_knowledge_up_to_date, not_me_request, read_person_request, reject_person_request,
+    submit_person_requests,
 };
 
 use chrono::{Duration, Utc};
@@ -33,6 +34,22 @@ async fn clears_references(f: &Fixture) {
     let pending = submit(f, vec![change(&entry.key)]).await;
     let (state, agent) = relay_state(f, Default::default());
     decline(&state, &agent, SPACE, &pending.person_request.details.id).await;
+    state
+        .run_write(async |write| {
+            mark_knowledge_up_to_date(
+                write,
+                &agent,
+                SPACE,
+                vec![KnowledgeMarkTarget::new(
+                    KnowledgeTarget::from_reference(entry.key.clone()).unwrap(),
+                    1,
+                )],
+                Some("Please mark guide up to date.".to_owned()),
+            )
+            .await
+        })
+        .await
+        .unwrap();
     let duplicate = submit(
         f,
         vec![PersonRequestContent::Create {
@@ -68,6 +85,18 @@ async fn clears_references(f: &Fixture) {
         PersonRequestStatus::Rejected
     );
     assert!(kept.details.proposals[0].decline_duplicate_of.is_none());
+    let mark_relays = f
+        .database
+        .query_all(
+            &Query::select()
+                .expr(Expr::val(1))
+                .from(Alias::new("space_request_relay"))
+                .and_where(Expr::col(Alias::new("operation")).eq("up_to_date_knowledge"))
+                .to_owned(),
+        )
+        .await
+        .unwrap();
+    assert!(mark_relays.is_empty());
 }
 
 #[tokio::test]

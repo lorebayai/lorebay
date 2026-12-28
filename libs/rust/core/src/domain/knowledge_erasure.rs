@@ -177,12 +177,21 @@ impl KnowledgeErasure {
                 .exec(tx)
                 .await?;
         }
+        let mark_ids = mark::Entity::find()
+            .select_only()
+            .column(mark::Column::Id)
+            .filter(mark::Column::TenantId.eq(self.tenant))
+            .filter(mark::Column::KnowledgeId.eq(self.entry))
+            .into_query();
         let relay_filter = if self.proposals.is_empty() {
-            relay::Column::KnowledgeId.eq(self.entry)
+            relay::Column::KnowledgeId
+                .eq(self.entry)
+                .or(relay::Column::Id.in_subquery(mark_ids))
         } else {
             relay::Column::KnowledgeId
                 .eq(self.entry)
                 .or(relay::Column::ProposalId.is_in(self.proposals.iter().copied()))
+                .or(relay::Column::Id.in_subquery(mark_ids))
         };
         let decisions = relay::Entity::find()
             .select_only()

@@ -763,7 +763,8 @@ async fn apply_take_back(
         stored_time(now)?,
     );
     let version = super::knowledge::latest(write.transaction(), &entry).await?;
-    let entry = named_entry((write.state(), caller), write.handle(), entry, version).await?;
+    let mut entry = named_entry((write.state(), caller), write.handle(), entry, version).await?;
+    redact_removed_for_agent(caller, &mut entry);
     let request = person_request_result(
         &caller.tenant_id,
         Some(caller),

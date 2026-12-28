@@ -1494,7 +1494,39 @@ async fn dispatch_entry<S: WebApiState>(
     let (prepared, repeat_path) =
         erase::prepare_repeat(&state, &caller, (&entry_path, key), prepared).await?;
     // Marking several entries up to date lets a later item succeed when the first entry is missing.
-    let direct = repeat_path
+    let (path, action) =
+        if let Some(direct) = direct_entry_action(&entry_path, repeat_path, secondary_action) {
+            direct
+        } else {
+            let (path, operation) = resolve_operation(
+                &state,
+                &caller,
+                (&method, has_version, key.is_some()),
+                entry_path,
+            )
+            .await?;
+            let Some(action) = EntryAction::resolve(operation, &method) else {
+                return Ok(method_refusal(&request_path, &method, operation.allow()));
+            };
+            (path, action)
+        };
+    let mode = ReadMode {
+        language,
+        recording: if method == Method::GET {
+            ReadRecording::Record
+        } else {
+            ReadRecording::Skip
+        },
+    };
+    execute_operation(state, caller, (path, action), (prepared, key), mode).await
+}
+
+fn direct_entry_action(
+    entry_path: &EntryPath,
+    repeat_path: Option<EntryPath>,
+    secondary_action: Option<EntryAction>,
+) -> Option<(EntryPath, EntryAction)> {
+    repeat_path
         .map(|path| (path, EntryAction::EraseEntry))
         .or_else(|| {
             if !matches!(secondary_action, Some(EntryAction::UpToDate)) {
@@ -1509,31 +1541,7 @@ async fn dispatch_entry<S: WebApiState>(
                     EntryAction::UpToDate,
                 )
             })
-        });
-    let (path, action) = if let Some(direct) = direct {
-        direct
-    } else {
-        let (path, operation) = resolve_operation(
-            &state,
-            &caller,
-            (&method, has_version, key.is_some()),
-            entry_path,
-        )
-        .await?;
-        let Some(action) = EntryAction::resolve(operation, &method) else {
-            return Ok(method_refusal(&request_path, &method, operation.allow()));
-        };
-        (path, action)
-    };
-    let mode = ReadMode {
-        language,
-        recording: if method == Method::GET {
-            ReadRecording::Record
-        } else {
-            ReadRecording::Skip
-        },
-    };
-    execute_operation(state, caller, (path, action), (prepared, key), mode).await
+        })
 }
 
 fn request_language(request: &Request) -> RequestLanguage {
