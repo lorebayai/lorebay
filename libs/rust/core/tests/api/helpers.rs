@@ -11,6 +11,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
 use bytes::Bytes;
+use chrono::{DateTime, Utc};
 use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
 use http::{Extensions, HeaderMap};
@@ -27,11 +28,11 @@ use lorebay_core::{
     PersonalContextError, PersonalContextJournal, ProposePersonalContextInput,
     ProposePersonalContextResult, Refusal, RefusalKind, RemovalConfirmation,
     SetPersonalContextInput, SetPersonalContextResult, Space, SpaceError, SpaceMemberError,
-    SpaceReference, SpaceRole, StorePart, StoreReport, TaskFilters, TaskInclude, TaskRead,
-    TaskTarget, TaskTitle, Tenant, TenantDetails, TenantError, TenantKind, Write, WriteOperation,
-    WriteRecord, WriteScope, add_checkpoint, add_comment, add_person, add_space_member,
-    approve_personal_context_proposal, comment_purge_functions, create_space, create_task,
-    create_tenant, decline_personal_context_proposal, delete_personal_context,
+    SpaceReference, SpaceRole, SponsoredAgent, StorePart, StoreReport, TaskFilters, TaskInclude,
+    TaskRead, TaskTarget, TaskTitle, Tenant, TenantDetails, TenantError, TenantKind, Write,
+    WriteOperation, WriteRecord, WriteScope, add_checkpoint, add_comment, add_person,
+    add_space_member, approve_personal_context_proposal, comment_purge_functions, create_space,
+    create_task, create_tenant, decline_personal_context_proposal, delete_personal_context,
     get_personal_context, list_comments, personal_context_purge_function, pin_purge_functions,
     prepare_comment_call, propose_personal_context, put_agent_file_part, read_space, read_task,
     record_deletion_purge_functions, remove_person, remove_space_member_in, report_agent_file,
@@ -973,11 +974,15 @@ pub async fn org_member(
     (c, id)
 }
 
+type SponsoredKey = (uuid::Uuid, uuid::Uuid);
+type SponsoredEntry = (Option<uuid::Uuid>, SponsoredAgent);
+
 #[derive(Default)]
 pub struct TestCallerResolver {
     relays: Mutex<HashMap<String, lorebay_core::RelaySignIn>>,
     access: Mutex<HashMap<String, PersonalContextAccess>>,
     agents: Mutex<HashMap<uuid::Uuid, PersonalContextAgentWriter>>,
+    sponsored: Mutex<HashMap<SponsoredKey, Vec<SponsoredEntry>>>,
     pub deleting: Vec<uuid::Uuid>,
 }
 
@@ -995,6 +1000,31 @@ impl TestCallerResolver {
 
     pub fn set_agent_writer(&self, agent_id: uuid::Uuid, writer: PersonalContextAgentWriter) {
         self.agents.lock().unwrap().insert(agent_id, writer);
+    }
+
+    pub fn add_sponsored_agent(
+        &self,
+        tenant: &str,
+        sponsor_person: &str,
+        account: Option<&str>,
+        agent: SponsoredAgent,
+    ) {
+        let key = (tenant.parse().unwrap(), sponsor_person.parse().unwrap());
+        let account = account.map(|id| id.parse().unwrap());
+        self.sponsored
+            .lock()
+            .unwrap()
+            .entry(key)
+            .or_default()
+            .push((account, agent));
+    }
+
+    pub fn sponsored_now(id: &str, name: &str, created_at: DateTime<Utc>) -> SponsoredAgent {
+        SponsoredAgent::builder()
+            .id(id.parse::<uuid::Uuid>().unwrap())
+            .name(name)
+            .created_at(created_at)
+            .build()
     }
 }
 
@@ -1053,6 +1083,26 @@ impl CallerResolver for TestCallerResolver {
         _tenant_id: uuid::Uuid,
     ) -> BoxFuture<'a, Result<Vec<uuid::Uuid>>> {
         Box::pin(async { Ok(self.deleting.clone()) })
+    }
+
+    fn sponsored_agents<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        tenant_id: uuid::Uuid,
+        (account_id, sponsor_person_id): (Option<uuid::Uuid>, uuid::Uuid),
+    ) -> BoxFuture<'a, Result<Vec<SponsoredAgent>>> {
+        let mut agents: Vec<_> = self
+            .sponsored
+            .lock()
+            .unwrap()
+            .get(&(tenant_id, sponsor_person_id))
+            .into_iter()
+            .flatten()
+            .filter(|(account, _)| account_id.is_none_or(|id| *account == Some(id)))
+            .map(|(_, agent)| agent.clone())
+            .collect();
+        agents.sort_by_key(|agent| (agent.name.to_lowercase(), agent.id));
+        Box::pin(async move { Ok(agents) })
     }
 }
 

@@ -11,7 +11,7 @@ use lorebay_core::{
     ActorChannel, AgentIdentity, AgentVendorMark, Caller, CallerError, CallerResolver,
     DeliveryAgentCheck, FreshAsk, FreshNeed, PersonIdentities, PersonSignInLookup,
     PersonalContextAccess, PersonalContextAgentWriter, PersonalContextVendor, RequestAudience,
-    ServerWords, TaskPluginOfferHint, VendorStrength, VerifiedDeliveryCaller,
+    ServerWords, SponsoredAgent, TaskPluginOfferHint, VendorStrength, VerifiedDeliveryCaller,
 };
 use lorebay_database::Database;
 use lorebay_http::{ListenerKind, TargetNamespace};
@@ -43,6 +43,7 @@ use crate::notification_reads::{
     raise_display_revision_in,
 };
 use crate::repository::account_person::{AccountPersonRepository, tenant_roles_select};
+use crate::repository::agent::AgentRepository;
 use crate::repository::session::SessionRepository;
 use crate::token_verifier::{
     AGENT_SIGN_IN_METHOD, CLI_SIGN_IN_METHOD, PASSKEY_METHOD, TokenVerifier, Verified,
@@ -640,6 +641,33 @@ impl CallerResolver for SignInResolver {
             Ok(agents
                 .into_iter()
                 .map(|agent| (agent.id, agent.name))
+                .collect())
+        })
+    }
+
+    fn sponsored_agents<'a>(
+        &'a self,
+        tx: &'a DatabaseTransaction,
+        tenant_id: Uuid,
+        (account_id, sponsor_person_id): (Option<Uuid>, Uuid),
+    ) -> BoxFuture<'a, Result<Vec<SponsoredAgent>>> {
+        Box::pin(async move {
+            let agents = AgentRepository::builder()
+                .connection(tx)
+                .build()
+                .in_sponsor(tenant_id, sponsor_person_id)
+                .await?;
+            Ok(agents
+                .into_iter()
+                .filter(|agent| agent.disconnected_at.is_none())
+                .filter(|agent| account_id.is_none_or(|id| agent.account_id == id))
+                .map(|agent| {
+                    SponsoredAgent::builder()
+                        .id(agent.id)
+                        .name(agent.name)
+                        .created_at(agent.created_at.to_utc())
+                        .build()
+                })
                 .collect())
         })
     }
