@@ -228,6 +228,7 @@ function FocusedReasonFields({
             )}
           </FieldLabel>
           <Input
+            aria-describedby={countId}
             required
             disabled={disabled}
             placeholder={
@@ -339,6 +340,7 @@ export function ReasonForm({
   const formDisabled = Boolean(disabled || focused?.disabled);
   const duplicate = value.selectedId === "duplicate";
   const count = Array.from(value.text).length;
+  const showCount = !duplicate && count >= REASON_LIMIT * 0.8;
   const text = value.text.trim();
   const { filled, value: resolved } = resolveReasonField(value, form.options);
   const label = form.options.find(({ id }) => id === value.selectedId)?.label;
@@ -591,14 +593,24 @@ export function ReasonForm({
           }}
         />
       )}
-      {!readOnly && !duplicate && (
-        <p className={css.evidence} id={countId}>
-          {t("web.requests.reasonForm.characterCount", {
-            count,
-            limit: REASON_LIMIT,
-          })}
+      {!readOnly && (
+        <p
+          className={css.evidence}
+          id={countId}
+          hidden={!showCount && !tooLong}
+        >
+          {showCount &&
+            t("web.requests.reasonForm.characterCount", {
+              count,
+              limit: REASON_LIMIT,
+            })}
           <span aria-live="polite">
-            {tooLong && <> {t("web.requests.reasonForm.editTooLong")}</>}
+            {tooLong && (
+              <>
+                {showCount && " "}
+                {t("web.requests.reasonForm.editTooLong")}
+              </>
+            )}
           </span>
         </p>
       )}

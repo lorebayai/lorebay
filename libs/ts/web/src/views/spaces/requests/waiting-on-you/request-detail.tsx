@@ -480,15 +480,9 @@ export function RequestDetail({
           )}
         </div>
       )
-    ) : !stepUp && request.review?.kind === "knowledge" ? (
-      <DeclineRemaining
-        key={request.id}
-        proposals={request.review.proposals}
-        knowledge={canAct ? knowledgeReview : undefined}
-        settled={settled}
-        phone={phone}
-      />
-    ) : !stepUp && declining ? null : !stepUp && changes ? (
+    ) : !stepUp &&
+      (declining || request.review?.kind === "knowledge") ? null : !stepUp &&
+      changes ? (
       <ChangeActions
         changes={changes}
         viewed={viewed}
@@ -502,6 +496,7 @@ export function RequestDetail({
         }
       />
     ) : (
+      !request.reviewError &&
       (keptDecline ||
         hasDecisionActions({
           t,
@@ -537,6 +532,16 @@ export function RequestDetail({
         </div>
       )
     ));
+  const declineRemaining = !actionOverride &&
+    request.review?.kind === "knowledge" && (
+      <DeclineRemaining
+        key={request.id}
+        proposals={request.review.proposals}
+        knowledge={canAct ? knowledgeReview : undefined}
+        settled={settled}
+        phone={phone}
+      />
+    );
   const why = request.why && (
     <p className={css.subdued} dir="auto">
       {isolateValues(request.why)}
@@ -558,7 +563,7 @@ export function RequestDetail({
     );
   const footer =
     (!declining || actionOverride || currentReceipt || outcome) &&
-    (error || blocked || shownActions || afterActions) ? (
+    (error || blocked || shownActions || declineRemaining || afterActions) ? (
       <>
         {error && (
           <Notice tone="danger" role="alert">
@@ -577,6 +582,7 @@ export function RequestDetail({
         )}
         {keptDecline && resolved}
         {shownActions}
+        {declineRemaining}
         {afterActions}
         {chat}
       </>
