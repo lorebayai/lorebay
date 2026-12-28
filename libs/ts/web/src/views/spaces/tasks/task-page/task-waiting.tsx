@@ -247,14 +247,9 @@ export function AcceptanceAuthorityNotice({ view }: { view: TaskView }) {
   );
 }
 
-export function NoReviewerCard({ view }: { view: TaskView }) {
-  const t = useTranslations();
+export function NoReviewerNotice({ view }: { view: TaskView }) {
   if (!view.scene.noReviewerReason) return null;
-  return (
-    <WaitingNotice heading={t("web.tasks.taskReview.statusNoReviewer")}>
-      <p>{view.scene.noReviewerReason}</p>
-    </WaitingNotice>
-  );
+  return <p className={css.noReview}>{view.scene.noReviewerReason}</p>;
 }
 
 export function decisionReceipt(view: TaskView): DecisionReceipt | undefined {
@@ -671,7 +666,7 @@ export function ReviewStrip({
         variant={bar ? "bar" : "card"}
       />
       {retry}
-      <NoReviewerCard view={view} />
+      <NoReviewerNotice view={view} />
       <DeliveredActs view={view} />
       <AcceptanceAuthorityNotice view={view} />
     </section>
@@ -747,7 +742,7 @@ export function Side({
         </div>
       )}
       {retry}
-      <NoReviewerCard view={view} />
+      <NoReviewerNotice view={view} />
       <DeliveredActs view={view} />
       <AcceptanceAuthorityNotice view={view} />
       <Facts view={view} />

@@ -1,15 +1,19 @@
 use std::env;
+#[cfg(feature = "postgres")]
 use std::future::poll_fn;
+#[cfg(feature = "postgres")]
 use std::pin::Pin;
+#[cfg(feature = "postgres")]
 use std::str::from_utf8;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
+#[cfg(feature = "postgres")]
 use axum::body::{Body, HttpBody};
+use futures_util::StreamExt;
 use futures_util::future::{BoxFuture, ready};
 use futures_util::stream::BoxStream;
-use futures_util::{FutureExt, StreamExt};
 use lorebay_core::{Hint, LiveBus, LiveMessage, Scope};
 use lorebay_database::{Backend, Database, DatabaseOptions, HostMigrations, migrate};
 use lorebay_jobs::{InProcessLeases, JobLeases, PostgresLeases, ProcessRole, RunnerSettings};
@@ -21,7 +25,6 @@ use lorebay_types::Secret;
 use sea_orm::DatabaseConnection;
 use sea_orm_migration::{MigrationTrait, MigratorTrait, async_trait};
 use thiserror::Error;
-use tokio::task::yield_now;
 use tokio::time::timeout;
 
 pub const WAIT: Duration = Duration::from_secs(60);
@@ -76,8 +79,6 @@ impl TestDatabase {
 pub enum PublishError {
     #[error(transparent)]
     Publish(#[from] anyhow::Error),
-    #[error("the publisher chose to roll its transaction back")]
-    Rollback,
 }
 
 pub fn backend() -> Backend {
@@ -104,13 +105,6 @@ pub async fn message(stream: &mut BoxStream<'static, LiveMessage>) -> Result<Liv
         .context("the live subscription closed before the next message")
 }
 
-/// Asserts that no frame waits, including one held for a fresh access check.
-pub async fn assert_no_frame(stream: &mut LiveStream) {
-    assert!(stream.next().now_or_never().is_none());
-    yield_now().await;
-    assert!(stream.next().now_or_never().is_none());
-}
-
 #[expect(
     clippy::expect_used,
     reason = "The shared deadline and EOF diagnostics identify a failed scenario"
@@ -122,6 +116,7 @@ pub async fn next_frame(stream: &mut LiveStream) -> Frame {
         .expect("the live stream closed before the next frame")
 }
 
+#[cfg(feature = "postgres")]
 pub async fn sse_event(body: &mut Body) -> Result<(String, serde_json::Value)> {
     let wire = sse_frame(body)
         .await?
@@ -138,6 +133,7 @@ pub async fn sse_event(body: &mut Body) -> Result<(String, serde_json::Value)> {
     Ok((event.to_owned(), serde_json::from_str(data)?))
 }
 
+#[cfg(feature = "postgres")]
 pub async fn sse_frame(body: &mut Body) -> Result<Option<String>> {
     let Some(frame) = timeout(WAIT, poll_fn(|cx| Pin::new(&mut *body).poll_frame(cx))).await?
     else {

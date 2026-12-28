@@ -850,8 +850,6 @@ async fn assert_solo_no_reviewer_and_idempotency(server: &Server, alice: &Value,
     )
     .await;
     assert_eq!(replayed["review"], "unreviewed");
-    assert_eq!(replayed["review_words"], "No reviewer yet");
-    assert_eq!(replayed["review_reason"], "No reviewer has been assigned.");
     assert!(replayed["review_request"].is_null());
     let readback = request(
         server,
@@ -868,7 +866,7 @@ async fn assert_solo_no_reviewer_and_idempotency(server: &Server, alice: &Value,
     .json::<Value>()
     .await
     .unwrap();
-    assert_eq!(readback["review_words"], "No reviewer yet");
+    assert!(readback["review_request"].is_null());
     assert_named_reviewer_finds_no_reviewer(server, alice, harbor, &solo).await;
 }
 
@@ -893,6 +891,8 @@ async fn assert_named_reviewer_finds_no_reviewer(
     )
     .await;
     assert_eq!(finished.status(), StatusCode::OK);
+    let delivery = finished.json::<Value>().await.unwrap();
+    let sponsor_id = delivery["person_id"].as_str().unwrap();
     demote_space_owners(server, solo["id"].as_str().unwrap()).await;
     let (replayed, _) = idempotency::replay(
         server,
@@ -903,8 +903,7 @@ async fn assert_named_reviewer_finds_no_reviewer(
     )
     .await;
     assert_eq!(replayed["review"], "unreviewed");
-    assert_eq!(replayed["review_words"], "No reviewer yet");
-    assert_eq!(replayed["review_reason"], "No reviewer has been assigned.");
+    assert_eq!(replayed["person_id"], sponsor_id);
     assert!(replayed["request"].is_null());
 }
 
@@ -2108,6 +2107,7 @@ async fn assert_attempt_two_claim_and_v2_isolation(
     .await;
     assert_eq!(finished_v2["result_version"], 2);
     assert_eq!(finished_v2["attempt"], 2);
+    assert_eq!(finished_v2["review_request"]["waits_on"]["name"], "carol");
     assert_two_attempt_structured_sections(server, alice, task_path, (cp1_id, &cp2_id)).await;
     assert_stale_v1_verdict(server, carol, task_path).await;
 }
