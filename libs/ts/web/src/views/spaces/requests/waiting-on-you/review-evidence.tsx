@@ -1553,6 +1553,10 @@ function TermDifference({
   );
 }
 
+function figure(format: Formats, value: number) {
+  return format.number(value, { maximumSignificantDigits: 15 });
+}
+
 function budgetAmount(
   locale: string,
   format: Formats,
@@ -1671,6 +1675,25 @@ export function GoalProposal({
                       <span>
                         <TermWords value={check.wording} />
                       </span>
+                      {check.target && (
+                        <p className={css.muted}>
+                          {t("web.requestReview.evidence.goal.target", {
+                            name: `\u2068${check.target.name}\u2069`,
+                            direction: check.target.direction,
+                            target: figure(format, check.target.target),
+                            baseline: figure(format, check.target.baseline),
+                            unit: `\u2068${check.target.unit}\u2069`,
+                          })}
+                        </p>
+                      )}
+                      {check.decider && (
+                        <p className={css.muted}>
+                          {check.decider.in_place?.words ??
+                            t("web.requestReview.evidence.goal.decides", {
+                              name: `\u2068${check.decider.name}\u2069`,
+                            })}
+                        </p>
+                      )}
                       <p className={css.muted}>
                         {check.evidence_needed?.parts.length
                           ? t.rich("web.requestReview.evidence.goal.evidence", {

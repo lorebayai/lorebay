@@ -172,7 +172,9 @@ async fn settle_hold(
     let settled = settle_or_take_back_hold(write, &mut row, now, HoldAction::Keep, current).await?;
     // A settled Not me has already put the task back to waiting at its deadline.
     if hold.kind == "pick" {
-        super::task_leases::reconcile_request(write, &row).await?;
+        if settled.state == "settled" {
+            super::task_leases::reconcile_request(write, &row).await?;
+        }
     } else {
         super::goals::refresh_if_reopened(write, &before_status, &row).await?;
     }

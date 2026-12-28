@@ -185,6 +185,21 @@ export const goalTerms = z.object({
         key: z.string(),
         wording: goalText,
         evidence_needed: goalText.nullable(),
+        target: z
+          .object({
+            name: z.string(),
+            direction: z.enum(["at_least", "at_most"]),
+            target: z.number(),
+            baseline: z.number(),
+            unit: z.string(),
+          })
+          .nullable(),
+        decider: z
+          .object({
+            name: z.string(),
+            in_place: z.object({ words: z.string() }).nullable(),
+          })
+          .nullable(),
       }),
     )
     .min(1),

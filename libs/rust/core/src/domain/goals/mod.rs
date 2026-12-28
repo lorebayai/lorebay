@@ -38,7 +38,7 @@ pub use findings::{
     start_finding_file,
 };
 pub(in crate::domain) use findings::{
-    complete_goal_file, preflight_goal_file_report, read_finding_in_tx,
+    complete_goal_file, complete_goal_file_fenced, preflight_goal_file_report, read_finding_in_tx,
     refuse_goal_store_if_pending,
 };
 pub use finish::{drop_goal, reopen_goal};

@@ -559,6 +559,8 @@ pub struct Gates {
     pub clock: Option<Arc<dyn lorebay_types::Clock>>,
     pub person_time_zones: Option<Arc<dyn lorebay_core::PersonTimeZones>>,
     pub task_timers: Option<lorebay_core::TaskSettings>,
+    pub report_wait: Option<Duration>,
+    pub paces: Option<lorebay_core::Paces>,
     pub core: Option<lorebay_core::Settings>,
     pub texts: Option<lorebay_core::TextSettings>,
     pub request_reminder: Option<Duration>,
@@ -1522,12 +1524,14 @@ fn test_settings(gates: &mut Gates) -> LibrarySettings {
     if let Some(texts) = gates.texts.take() {
         core.texts = texts;
     }
+    core.paces = gates.paces.take().unwrap_or(core.paces);
     if let Some(reminder) = gates.request_reminder.take() {
         core.requests.remind_after = reminder;
     }
     if let Some(kept) = gates.changes_kept.take() {
         core.changes_kept = kept;
     }
+    core.report_wait = gates.report_wait.take().unwrap_or(core.report_wait);
     let mut surfaces = HashSet::from([
         lorebay_core::SHORT_LINKS_SURFACE,
         lorebay_core::COMMENTS_SURFACE,

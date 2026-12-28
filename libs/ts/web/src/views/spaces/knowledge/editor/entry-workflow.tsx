@@ -817,11 +817,14 @@ export function EntryEditorActions({
 export type EntryConfirmationProps = SceneNavigation & {
   presence?: ConfirmationPresence;
   dialog: EntryDialog;
+  refusalAction?: { label: string; onClick: () => void };
   publish?: {
     outcome: GoalDecisionResult;
     submit: (run: () => Promise<GoalDecisionResult>) => void;
+    action?: { label: string; onClick: () => void };
   };
   waitingChanges?: number;
+  waitingAuthors?: readonly string[];
   spaceName: string;
   creating?: boolean;
   entryLinks?: Readonly<Record<string, MarkdownEntryLink>>;
@@ -859,8 +862,10 @@ export type EntryConfirmationProps = SceneNavigation & {
 export function EntryConfirmation({
   presence,
   dialog,
+  refusalAction,
   publish,
   waitingChanges = 0,
+  waitingAuthors = [],
   spaceName,
   creating = false,
   entryLinks,
@@ -1047,6 +1052,13 @@ export function EntryConfirmation({
           removing
             ? t("web.library.confirm.removeDescription", {
                 count: waitingChanges,
+                hasAuthors: waitingAuthors.length > 0 ? "yes" : "no",
+                authors: waitingAuthors.length
+                  ? format.list(
+                      waitingAuthors.map((author) => `\u2068${author}\u2069`),
+                      "and",
+                    )
+                  : "",
               })
             : t("web.library.confirm.discardDescription")
         }
@@ -1278,7 +1290,10 @@ export function EntryConfirmation({
           />
         </EntryFold>
       )}
-      <OutcomeLine outcome={outcome} />
+      <OutcomeLine
+        outcome={outcome}
+        action={publishing ? (publish?.action ?? refusalAction) : undefined}
+      />
     </form>
   );
 

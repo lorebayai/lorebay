@@ -49,6 +49,7 @@ pub(super) struct ArrivalLookups<'a> {
     pub requests: &'a HashMap<Uuid, space_person_request::Model>,
     pub assignments: &'a HashMap<Uuid, space_request_assignment::Model>,
     pub proposals: &'a HashMap<Uuid, Vec<space_knowledge_proposal::Model>>,
+    pub stale_entries: &'a HashMap<Uuid, String>,
     pub duplicates: &'a HashMap<Uuid, String>,
     pub relays: &'a HashMap<Uuid, space_request_relay::Model>,
     pub verdicts: &'a HashMap<Uuid, space_task_verdict::Model>,
@@ -975,12 +976,71 @@ fn answer_words(
     }
 }
 
+fn stale_knowledge_words(
+    row: &agent_arrival::Model,
+    request: &space_person_request::Model,
+    label: &str,
+    lookups: &ArrivalLookups<'_>,
+) -> Option<String> {
+    let list = lookups.proposals.get(&request.id)?;
+    let item = row.source_id.and_then(|id| {
+        list.iter()
+            .find(|proposal| proposal.id == id && proposal.status == "stale")
+    })?;
+    let decider = person_name(lookups.names, row.actor_person_id.or(request.decided_by));
+    let time = decided_clock(item.decided_at, row.created_at);
+    let entry_ref = lookups.stale_entries.get(&item.knowledge_id).map_or_else(
+        || item.knowledge_id.to_string(),
+        |key| format!("{key} ({})", item.knowledge_id),
+    );
+    if list.len() > 1 {
+        return Some(format!(
+            "Proposal for entry {entry_ref} in {label} ({}) ended by {decider} at {time}: the entry was removed",
+            request.id
+        ));
+    }
+    Some(format!(
+        "{label} ({}) ended by {decider} at {time}: entry {entry_ref} was removed",
+        request.id
+    ))
+}
+
+fn relayed_knowledge_answer_words(
+    row: &agent_arrival::Model,
+    request: &space_person_request::Model,
+    label: &str,
+    lookups: &ArrivalLookups<'_>,
+) -> Option<String> {
+    let relay = row
+        .source_id
+        .and_then(|id| lookups.relays.get(&id))
+        .filter(|relay| {
+            relay.tenant_id == request.tenant_id
+                && relay.request_id == Some(request.id)
+                && matches!(
+                    relay.operation.as_str(),
+                    "decline_knowledge" | "approve_knowledge"
+                )
+        })?;
+    let decider = person_name(lookups.names, row.actor_person_id.or(Some(relay.person_id)));
+    let time = english_clock(row.created_at.with_timezone(&Utc));
+    let verb = if relay.operation == "approve_knowledge" {
+        "approved"
+    } else {
+        "declined"
+    };
+    Some(format!("{label} {verb} by {decider} at {time}"))
+}
+
 fn knowledge_answer_words(
     row: &agent_arrival::Model,
     request: &space_person_request::Model,
     label: &str,
     lookups: &ArrivalLookups<'_>,
 ) -> String {
+    if let Some(words) = stale_knowledge_words(row, request, label, lookups) {
+        return words;
+    }
     let exact = row.source_id.and_then(|id| {
         lookups.proposals.get(&request.id).and_then(|list| {
             list.iter()
@@ -988,26 +1048,9 @@ fn knowledge_answer_words(
         })
     });
     if exact.is_none()
-        && let Some(relay) = row
-            .source_id
-            .and_then(|id| lookups.relays.get(&id))
-            .filter(|relay| {
-                relay.tenant_id == request.tenant_id
-                    && relay.request_id == Some(request.id)
-                    && matches!(
-                        relay.operation.as_str(),
-                        "decline_knowledge" | "approve_knowledge"
-                    )
-            })
+        && let Some(words) = relayed_knowledge_answer_words(row, request, label, lookups)
     {
-        let decider = person_name(lookups.names, row.actor_person_id.or(Some(relay.person_id)));
-        let time = english_clock(row.created_at.with_timezone(&Utc));
-        let verb = if relay.operation == "approve_knowledge" {
-            "approved"
-        } else {
-            "declined"
-        };
-        return format!("{label} {verb} by {decider} at {time}");
+        return words;
     }
     let proposal = exact.or_else(|| {
         lookups
@@ -1357,7 +1400,8 @@ mod tests {
         let pursuits = HashMap::from([(pursuit.id, pursuit)]);
         let goals = HashMap::from([(goal.id, goal)]);
         let (names, tasks, plans, flips, requests) = Default::default();
-        let (assignments, proposals, duplicates, relays, verdicts) = Default::default();
+        let (assignments, proposals, stale_entries, duplicates, relays, verdicts) =
+            Default::default();
         let (headlines, agents, plan_agents) = Default::default();
         let lookups = ArrivalLookups {
             settings: &settings,
@@ -1371,6 +1415,7 @@ mod tests {
             requests: &requests,
             assignments: &assignments,
             proposals: &proposals,
+            stale_entries: &stale_entries,
             duplicates: &duplicates,
             relays: &relays,
             verdicts: &verdicts,

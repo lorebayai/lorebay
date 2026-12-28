@@ -3,7 +3,7 @@ use std::slice::from_ref;
 use std::time::{Duration, SystemTime};
 
 use chrono::{DateTime, FixedOffset};
-use lorebay_http::ApiTime;
+use lorebay_http::{ApiTime, IDEMPOTENCY_IN_PROGRESS, IdempotencyError};
 use lorebay_messages::{Message, Value as MessageValue, message};
 use lorebay_storage::{PurgeClass, Scope, ScopeKind, StorageError};
 use lorebay_types::{Secret, shown_characters};
@@ -70,6 +70,8 @@ pub enum AgentFileError {
     FileTooLarge { name: String, size: u64, limit: u64 },
     #[error("{}", detail.english())]
     GoalRefused { code: String, detail: Message },
+    #[error("{}", self.message().english())]
+    InProgress,
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
     #[error("{}", self.message().english())]
@@ -420,6 +422,7 @@ impl AgentFileError {
             }
             Self::FileTooLarge { .. } => "file.too_large",
             Self::GoalRefused { .. } => "validation.failed",
+            Self::InProgress => IDEMPOTENCY_IN_PROGRESS.code,
             Self::LargerThanDeclared => "file.larger_than_declared",
             Self::InvalidVersion(_)
             | Self::NotCheckFile
@@ -462,6 +465,7 @@ impl AgentFileError {
                 limit = MessageValue::Size(*limit)
             ),
             Self::GoalRefused { detail, .. } => detail.clone(),
+            Self::InProgress => IdempotencyError::InProgress.message(),
             Self::InvalidCursor => message!(messages, "request-invalid-query-invalid-cursor"),
             Self::InvalidFilter(field) => match *field {
                 "task" => message!(messages, "core-validation-failed-file-filter-task"),

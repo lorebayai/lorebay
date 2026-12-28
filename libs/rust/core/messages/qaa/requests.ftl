@@ -12,6 +12,7 @@ request-withdrawn-offered-again = [qaa] { $task } was offered again
 request-withdrawn-offerer-is-next-owner = [qaa] it would have passed back to { $name }, who offered it
 
 request-stale-goal-dropped = [qaa] { $goal } was dropped
+request-stale-entry-removed = [qaa] { $entry } was removed
 request-stale-check-lost-pass = [qaa] { $goal }'s { $check } lost its pass
 request-stale-check-has-no-pass = [qaa] { $goal }'s { $check } has no pass
 core-request-already-stale-reason = [qaa] Nothing was recorded. { $request } went stale: { $reason }.
