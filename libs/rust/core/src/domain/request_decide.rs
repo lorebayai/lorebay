@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::slice::from_ref;
 use std::sync::Arc;
 
+use anyhow::Context as _;
 use chrono::{DateTime, Utc};
 use sea_orm::sea_query::{Alias, Expr, Func, Query};
 use sea_orm::{
@@ -540,7 +541,7 @@ async fn approve_join_request(
             .is_some_and(|resolution| resolution.decision == "ok_agent");
     if !approved_repeat {
         return Err(PersonRequestError::AlreadyDecided(
-            closed_join_message(write, caller, &prepared.parent).await?,
+            closed_join_message(write, &prepared.parent).await?,
         ));
     }
     Ok(ApproveRequestOutcome::Done(Box::new(DecidedRequest {
@@ -580,7 +581,7 @@ async fn non_web_join_approve(
         })));
     }
     Err(PersonRequestError::AlreadyDecided(
-        closed_join_message(write, caller, parent).await?,
+        closed_join_message(write, parent).await?,
     ))
 }
 
@@ -674,7 +675,6 @@ async fn rebuild_join_request(
 
 async fn closed_join_message(
     write: &Write<'_>,
-    caller: &Caller,
     row: &space_person_request::Model,
 ) -> Result<Message, PersonRequestError> {
     if row.status != "resolved" {
@@ -690,13 +690,12 @@ async fn closed_join_message(
         "decline_request"
     };
     let channel = DecisionChannel::of_request(row);
-    decided_receipt(write, caller, row, (decision, channel)).await
+    decided_receipt(write, row, (decision, channel)).await
 }
 
 /// Says who decided a request, how, when and to what.
 async fn decided_receipt(
     write: &Write<'_>,
-    caller: &Caller,
     row: &space_person_request::Model,
     (decision, channel): (&str, DecisionChannel),
 ) -> Result<Message, PersonRequestError> {
@@ -707,7 +706,7 @@ async fn decided_receipt(
         decision = Value::Text(receipt_decision(row, decision).to_owned()),
         decider = decision_name(write, row.decided_by).await?,
         channel = Value::Message(channel.message()),
-        time = decided_time(write, caller, row).await?,
+        time = decided_time(write, row).await?,
         words = outcome_words(row)
     ))
 }
@@ -722,12 +721,12 @@ fn receipt_decision<'a>(row: &space_person_request::Model, decision: &'a str) ->
 
 async fn decided_time(
     write: &Write<'_>,
-    caller: &Caller,
     row: &space_person_request::Model,
 ) -> Result<Value, PersonRequestError> {
     let Some(at) = row.decided_at else {
         return Ok(Value::Text(String::new()));
     };
+    let caller = write.caller().context("Missing request decision caller")?;
     Ok(write
         .state()
         .reader_time(write.transaction(), caller, at.to_utc(), TimeStyle::Time)
@@ -2433,13 +2432,13 @@ async fn check_state(
         let mut read = row.clone();
         withhold_change_words(&mut read, is_party(caller, row));
         if row.decided_by.is_none() {
-            let time = decided_time(write, caller, &read).await?;
+            let time = decided_time(write, &read).await?;
             let detail = server_approved_words(&read, time);
             return Err(PersonRequestError::AlreadyDecided(detail));
         }
         let decision = row.resolution_decision.as_deref().unwrap_or_default();
         let channel = row_channel(write, row).await?;
-        let detail = decided_receipt(write, caller, &read, (decision, channel)).await?;
+        let detail = decided_receipt(write, &read, (decision, channel)).await?;
         return Err(PersonRequestError::AlreadyDecided(detail));
     }
     Ok(false)

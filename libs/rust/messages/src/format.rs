@@ -307,14 +307,12 @@ pub fn english_clock(at: impl Timelike) -> String {
 
 /// Words an agent's time in English using an offset style.
 pub fn agent_time(at: DateTime<Utc>, zone: &TimeZone, style: TimeStyle) -> String {
-    time(at, Some(zone), style, Locale::ENGLISH).unwrap_or_else(|| {
-        let shape = match style {
-            TimeStyle::DateOffset => "%b %-d, %-I:%M %p UTC",
-            TimeStyle::DayOffset => "%b %-d %-I:%M %p UTC",
-            _ => "%-I:%M %p UTC",
-        };
-        at.format(shape).to_string()
-    })
+    let utc_shape = match style {
+        TimeStyle::DateOffset => "%b %-d, %-I:%M %p UTC",
+        TimeStyle::DayOffset => "%b %-d %-I:%M %p UTC",
+        _ => "%-I:%M %p UTC",
+    };
+    time(at, Some(zone), style, Locale::ENGLISH).unwrap_or_else(|| at.format(utc_shape).to_string())
 }
 
 fn offset_clock(local: &ZonedDateTime, locale: Locale) -> Option<String> {

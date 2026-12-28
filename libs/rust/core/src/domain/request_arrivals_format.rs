@@ -1176,6 +1176,7 @@ fn approval_answer_words(
 ) -> String {
     let decided_by = request.decided_by.or(row.actor_person_id);
     let decided_at = request.decided_at.unwrap_or(row.created_at);
+    let time = arrival_time(decided_at, lookups);
     let approved = request.resolution_decision.as_deref() == Some("approve_request");
     // A server's own approval has no person or channel to name.
     if approved && decided_by.is_none() {
@@ -1183,16 +1184,11 @@ fn approval_answer_words(
             messages,
             "request-approved-without-decider",
             request = Value::Text(label.to_owned()),
-            time = Value::Time {
-                at: decided_at.to_utc(),
-                zone: Some(lookups.zone.clone()),
-                style: TimeStyle::Offset,
-            },
+            time = Value::Text(time),
             words = Value::Text(request.resolution_text.clone().unwrap_or_default())
         )
         .english();
     }
-    let time = arrival_time(decided_at, lookups);
     let decider = person_name(lookups.names, decided_by);
     let channel = channel_words(request, lookups);
     if approved {

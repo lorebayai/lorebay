@@ -323,10 +323,7 @@ fn build_notes(
     if page.next_cursor.is_some()
         && let Some(at) = last_card_at.and_then(ApiTime::parse_utc)
     {
-        let zone = ctx
-            .time_zone
-            .and_then(|name| TimeZone::get(name).ok())
-            .unwrap_or(TimeZone::UTC);
+        let zone = TimeZone::get(ctx.time_zone.unwrap_or("UTC")).unwrap_or(TimeZone::UTC);
         let local = agent_time(at.0, &zone, TimeStyle::DateOffset);
         notes.push(format!(
             "There is more in this period. Call list_feed again with next_cursor, or say that you covered only changes since {local}."

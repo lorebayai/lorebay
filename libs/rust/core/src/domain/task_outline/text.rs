@@ -144,7 +144,7 @@ struct LoadedOutline {
     checkpoints: HashMap<Uuid, Checkpoint>,
     child_checkpoints: HashMap<Uuid, Vec<(String, i64)>>,
     slugs: (String, String),
-    /// Every agent as `<person>'s <agent>`, so readers' texts differ only in their own marks.
+    /// The same names for every reader, before marking their own agent.
     agent_names: HashMap<Uuid, String>,
 }
 
@@ -202,11 +202,11 @@ async fn serve_outline_text(
     let zone_name = zone.iana_name().unwrap_or("UTC");
     let (rebuilt, rev) = match query.revision.as_deref() {
         Some(token) => {
-            let changes = open_and_read_changes(read, token, zone_name).await?;
+            let changes = open_and_read_changes((read, zone_name), token).await?;
             let r = changes.revision.clone();
             (Some(changes), r)
         }
-        None => (None, issue_revision(read, zone_name).await?),
+        None => (None, issue_revision((read, zone_name)).await?),
     };
     let mut loaded = load_outline(read).await?;
     let mut task_state = loaded.header.summary.state;

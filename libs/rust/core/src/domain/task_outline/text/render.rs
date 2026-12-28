@@ -45,9 +45,10 @@ impl AgentForms<'_> {
         self.viewer == Some(id)
     }
 
-    fn time(&self, millis: i64) -> String {
+    fn time(&self, prefix: &str, millis: i64) -> Marked {
         let at = DateTime::from_timestamp_millis(millis).unwrap_or_default();
-        agent_time(at, self.zone, TimeStyle::Offset)
+        let clock = agent_time(at, self.zone, TimeStyle::Offset);
+        Marked::from(prefix).then(Marked::mark(clock, "", false))
     }
 }
 
@@ -83,7 +84,7 @@ pub(super) fn format_end_line(
         TaskState::Done => {
             let time = task
                 .ended_at
-                .map(|at| format!(" · {}", agents.time(at.timestamp_millis())))
+                .map(|at| agents.time(" · ", at.timestamp_millis()).written())
                 .unwrap_or_default();
             Some(format!("Ended: Done · v{}{time}", task.result_version))
         }
@@ -564,7 +565,8 @@ fn format_checkpoint(cp: &Checkpoint, agents: AgentForms<'_>) -> Marked {
         .unwrap_or_default();
     Marked::from("Checkpoint by ")
         .then(author)
-        .then(format!(" · {}{steps}{body}", agents.time(cp.at)))
+        .then(agents.time(" · ", cp.at))
+        .then(format!("{steps}{body}"))
 }
 
 fn format_result_line(res: &TaskResultVersion, agents: AgentForms<'_>) -> Marked {
@@ -572,7 +574,7 @@ fn format_result_line(res: &TaskResultVersion, agents: AgentForms<'_>) -> Marked
     let headline = res.result.headline.as_deref().unwrap_or_default();
     Marked::from(format!("Result v{}: {headline} — ", res.version))
         .then(author)
-        .then(format!(" · {}", agents.time(res.created_at)))
+        .then(agents.time(" · ", res.created_at))
 }
 
 fn format_verdict_line(verdict: &TaskVerdict, agents: AgentForms<'_>) -> Marked {
@@ -586,17 +588,17 @@ fn format_verdict_line(verdict: &TaskVerdict, agents: AgentForms<'_>) -> Marked 
         "Verdict on v{}: {} by ",
         verdict.version, verdict.words
     ));
-    let mut parts = vec![agents.time(verdict.at)];
+    let mut parts = vec![agents.time("", verdict.at)];
     if let Some(reason) = &verdict.reason {
-        parts.push(format!("reason: {reason}"));
+        parts.push(format!("reason: {reason}").into());
     }
     if let Some(decline_of) = &verdict.decline_of {
-        parts.push(format!("of {}", decline_of.key));
+        parts.push(format!("of {}", decline_of.key).into());
     }
     if let Some(voided) = &verdict.voided_by {
-        parts.push(format!("voided by {}", voided.name));
+        parts.push(format!("voided by {}", voided.name).into());
     }
-    head.then(by).then(" · ").then(parts.join(" · "))
+    head.then(by).then(" · ").then(Marked::join(parts, " · "))
 }
 
 fn format_child_in_chapter(
@@ -700,8 +702,9 @@ fn format_waiting_request_whole(req: &PersonRequest, agents: AgentForms<'_>) -> 
     );
     let head = Marked::from(format!("- {key} · waiting on {waits_on} · asked by "))
         .then(author)
-        .then(format!(" · {}", agents.time(req.details.created_at)));
+        .then(agents.time(" · ", req.details.created_at));
     let mut lines = Vec::new();
+    let mut deadline = Marked::default();
     match req.details.words.as_ref() {
         Some(RequestWords::Question(q)) => {
             lines.push(format!("  Question: {}", q.question));
@@ -715,13 +718,11 @@ fn format_waiting_request_whole(req: &PersonRequest, agents: AgentForms<'_>) -> 
             }));
             lines.extend(q.why.as_ref().map(|w| format!("  Why: {w}")));
             lines.extend(q.meanwhile.as_ref().map(|m| format!("  Meanwhile: {m}")));
-            lines.extend(q.if_no_answer.as_ref().map(|f| {
-                format!(
-                    "  If no answer by {}: {}",
-                    agents.time(f.by.0.timestamp_millis()),
-                    f.text
-                )
-            }));
+            if let Some(f) = &q.if_no_answer {
+                deadline = agents
+                    .time("\n  If no answer by ", f.by.0.timestamp_millis())
+                    .then(format!(": {}", f.text));
+            }
         }
         Some(RequestWords::Approval(a)) => {
             lines.push(format!("  Approval: {}", a.action));
@@ -740,6 +741,7 @@ fn format_waiting_request_whole(req: &PersonRequest, agents: AgentForms<'_>) -> 
     lines
         .into_iter()
         .fold(head, |all, line| all.then("\n").then(line))
+        .then(deadline)
 }
 
 fn format_asked_request_line(req: &PersonRequest, agents: AgentForms<'_>) -> Marked {
@@ -758,12 +760,15 @@ fn format_asked_request_line(req: &PersonRequest, agents: AgentForms<'_>) -> Mar
     };
     Marked::from(format!("- {key} · {summary} · asked by "))
         .then(author)
-        .then(format!(" · {}", agents.time(req.details.created_at)))
+        .then(agents.time(" · ", req.details.created_at))
 }
 
 fn format_outcome_line(req: &PersonRequest, agents: AgentForms<'_>) -> Marked {
     let key = req.details.key.as_deref().unwrap_or(&req.details.id);
-    let time = req.decided_at.map(|at| agents.time(at)).unwrap_or_default();
+    let time = req
+        .decided_at
+        .map(|at| agents.time("", at))
+        .unwrap_or_default();
     if let Some(res) = &req.details.resolution {
         let decider = match (&res.by, &res.relay) {
             (Some(by), Some(relay)) => Marked::from(format!("{} (relayed by ", by.name))
@@ -777,7 +782,8 @@ fn format_outcome_line(req: &PersonRequest, agents: AgentForms<'_>) -> Marked {
         };
         return Marked::from(format!("- {key} resolved by "))
             .then(decider)
-            .then(format!(": {} · {time}", res.outcome));
+            .then(format!(": {} · ", res.outcome))
+            .then(time);
     }
     let status = match req.details.status {
         PersonRequestStatus::Withdrawn => "withdrawn",
@@ -788,7 +794,7 @@ fn format_outcome_line(req: &PersonRequest, agents: AgentForms<'_>) -> Marked {
         _ => "decided",
     };
     let decider = req.decided_by.as_deref().unwrap_or("system");
-    Marked::from(format!("- {key} {status} by {decider} · {time}"))
+    Marked::from(format!("- {key} {status} by {decider} · ")).then(time)
 }
 
 fn format_proposal_line(
@@ -963,7 +969,8 @@ fn format_check_outcome(
         .unwrap_or_default();
     Marked::from(format!("- {key} (v{ver}) outcome: {verdict} by "))
         .then(by)
-        .then(format!(" · {evidence}{note} · {}", agents.time(o.at)))
+        .then(format!(" · {evidence}{note}"))
+        .then(agents.time(" · ", o.at))
 }
 
 pub(super) fn pre_start_text(
@@ -1054,7 +1061,7 @@ fn format_link_status_line(summary: &SpaceFileSummary, agents: AgentForms<'_>) -
     let status = link.and_then(|l| l.status.as_deref()).unwrap_or_default();
     let time = link
         .and_then(|l| l.status_at)
-        .map(|at| format!(" · {}", agents.time(at)))
+        .map(|at| agents.time(" · ", at))
         .unwrap_or_default();
     Marked::from(format!(
         "- {} link status: {status} · by ",
@@ -1172,7 +1179,7 @@ fn marked_name(name: &str, agent_id: Option<&str>, agents: AgentForms<'_>) -> Ma
 
 fn chapter_base_name(ch: &Chapter, agents: AgentForms<'_>) -> String {
     if ch.heading.number == 1 {
-        format!("Starting · since {}", agents.time(ch.heading.at))
+        agents.time("Starting · since ", ch.heading.at).written()
     } else {
         truncate_chars(&ch.heading.headline, BOUNDED_TITLE_CHARS)
     }

@@ -53,10 +53,9 @@ pub(super) fn reset_revision() -> TaskError {
     reset_for("revision")
 }
 
-pub(super) async fn issue_revision(
-    read: &OutlineRead<'_>,
-    zone: &str,
-) -> Result<String, TaskError> {
+type RevisionScope<'a> = (&'a OutlineRead<'a>, &'a str);
+
+pub(super) async fn issue_revision((read, zone): RevisionScope<'_>) -> Result<String, TaskError> {
     let tx = read.handle.transaction();
     let head = head_event(tx).await.map_err(anyhow::Error::from)?;
     let floor = lorebay_storage::tombstone_window_start(tx)
@@ -73,15 +72,14 @@ pub(super) async fn issue_revision(
         uncommitted: has_uncommitted_space_event(tx, read.task.tenant_id, read.task.space_id)
             .await?,
     };
-    seal_token(read, &token, zone)
+    seal_token((read, zone), &token)
 }
 
 pub(super) async fn open_and_read_changes(
-    read: &OutlineRead<'_>,
+    (read, zone): RevisionScope<'_>,
     encoded: &str,
-    zone: &str,
 ) -> Result<RebuiltChanges, TaskError> {
-    let token = open_token(read, encoded, zone)?;
+    let token = open_token((read, zone), encoded)?;
     let tx = read.handle.transaction();
     if token.uncommitted
         || has_uncommitted_space_event(tx, read.task.tenant_id, read.task.space_id).await?
@@ -422,7 +420,7 @@ struct RevisionToken {
     uncommitted: bool,
 }
 
-fn cipher_for(read: &OutlineRead<'_>, zone: &str) -> Result<(LessSafeKey, String), TaskError> {
+fn cipher_for((read, zone): RevisionScope<'_>) -> Result<(LessSafeKey, String), TaskError> {
     let key = UnboundKey::new(&AES_256_GCM_SIV, &read.state.task_outline_text_key())
         .map_err(|_| anyhow::anyhow!("Could not initialize outline text revision key"))?;
     // A change in the reader's zone can move records between parts.
@@ -433,12 +431,8 @@ fn cipher_for(read: &OutlineRead<'_>, zone: &str) -> Result<(LessSafeKey, String
     Ok((LessSafeKey::new(key), aad))
 }
 
-fn seal_token(
-    read: &OutlineRead<'_>,
-    token: &RevisionToken,
-    zone: &str,
-) -> Result<String, TaskError> {
-    let (cipher, aad) = cipher_for(read, zone)?;
+fn seal_token(scope: RevisionScope<'_>, token: &RevisionToken) -> Result<String, TaskError> {
+    let (cipher, aad) = cipher_for(scope)?;
     let mut bytes = Vec::with_capacity(TOKEN_LEN + AES_256_GCM_SIV.tag_len());
     bytes.push(TEXT_REVISION_VERSION);
     bytes.extend_from_slice(token.event_id.as_bytes());
@@ -458,15 +452,11 @@ fn seal_token(
     Ok(URL_SAFE_NO_PAD.encode(bytes))
 }
 
-fn open_token(
-    read: &OutlineRead<'_>,
-    encoded: &str,
-    zone: &str,
-) -> Result<RevisionToken, TaskError> {
+fn open_token(scope: RevisionScope<'_>, encoded: &str) -> Result<RevisionToken, TaskError> {
     let mut bytes = URL_SAFE_NO_PAD
         .decode(encoded)
         .map_err(|_| reset_revision())?;
-    let (cipher, aad) = cipher_for(read, zone)?;
+    let (cipher, aad) = cipher_for(scope)?;
     let body = cipher
         .open_in_place(
             Nonce::assume_unique_for_key([0_u8; NONCE_LEN]),
