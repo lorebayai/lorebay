@@ -405,6 +405,7 @@ async fn get_request_reads_archive_during_rejoin() {
     )
     .await;
     assert_eq!(joined["join"], "pending");
+    assert_eq!(joined["agent"]["id"], asked["requester_agent_id"]);
     let args = json!({"request_id":asked["id"], "session_id":"reading"});
     let pending = call(&server, &agent, "get_request", args.clone()).await;
     let picked_up = &pending["receipts"]["picked_up_at"];

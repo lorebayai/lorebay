@@ -73,6 +73,7 @@ async fn historical_knowledge_arrivals_keep_proposal_id_after_revision() {
         }),
     )
     .await;
+    assert_eq!(revised["proposals"][0]["new_path"], "Revised guide");
     let items = revised["arrived"]["items"].as_array().unwrap();
     for kind in ["answer", "not_me"] {
         let item = items.iter().find(|item| item["kind"] == kind).unwrap();
