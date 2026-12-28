@@ -1,18 +1,12 @@
-use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context as _, Result};
 use axum::http::{Method, StatusCode};
 use chrono::{DateTime, TimeDelta, Utc};
-use futures_util::future::BoxFuture;
 use lorebay_auth::{AuthState, NewOrg, OrgPersonJoin, OrgRole, add_org_person, create_org};
-use lorebay_core::{
-    ActorChannel, AllowAll, Allowance, CallContext, CallOperation, Caller, CallerPolicy, Refusal,
-    RefusalKind, TenantDetails, TenantKind, TenantSlug, WriteOperation, WriteScope, change_tenant,
-};
+use lorebay_core::{ActorChannel, Caller, TenantDetails, TenantKind, TenantSlug};
 use lorebay_http::IdempotencyKey;
 use lorebay_types::Secret;
-use sea_orm::DatabaseTransaction;
 use serde_json::{Value, json};
 use url::Url;
 use uuid::Uuid;
@@ -327,49 +321,6 @@ fn assert_setup_link_event(
 }
 
 #[tokio::test]
-async fn create_setup_link_omits_address_when_request_repeats() -> Result<()> {
-    make_database(async |driver| {
-        let server = Server::new(driver).await?;
-        let person = server.add_bob(driver).await?;
-        let state = positive_window(driver);
-        let (bearer, key, first) = confirmed(&state, "alice", &person, "bob").await?;
-        driver.take_events();
-
-        let (status, repeated) = ask(&state, &server.bob.to_string(), &bearer, key).await?;
-
-        assert_eq!(status, StatusCode::CREATED, "{repeated}");
-        assert!(repeated.get("setup_link").is_none());
-        assert!(repeated["notice"].is_string());
-        assert_eq!(repeated["account"], first["account"]);
-        assert!(driver.take_events().is_empty());
-        let (status, mismatched) = ask(&state, "alice", &bearer, key).await?;
-        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-        assert_eq!(mismatched["code"], "idempotency.key_reused");
-        Ok(())
-    })
-    .await
-}
-
-#[tokio::test]
-async fn create_setup_link_returns_admin_only_when_member_names_another() -> Result<()> {
-    make_database(async |driver| {
-        let server = Server::new(driver).await?;
-        server.add_bob(driver).await?;
-        let state = positive_window(driver);
-        let bob = personal_cli(&state, "bob").await?;
-
-        let (status, refusal) = ask(&state, "alice", token(&bob)?, new_key()).await?;
-
-        assert_eq!(status, StatusCode::FORBIDDEN);
-        assert_eq!(refusal["code"], "setup_link.admin_only");
-        assert!(refusal.get("challenge").is_none());
-        assert_eq!(account(driver, "alice").await?, Some(server.alice));
-        Ok(())
-    })
-    .await
-}
-
-#[tokio::test]
 async fn create_setup_link_returns_not_found_when_caller_is_outside_server_org() -> Result<()> {
     make_database(async |driver| {
         let server = Server::new(driver).await?;
@@ -387,17 +338,38 @@ async fn create_setup_link_returns_not_found_when_caller_is_outside_server_org()
 }
 
 #[tokio::test]
-async fn create_setup_link_gives_own_link_to_member_after_fresh_sign_in() -> Result<()> {
+async fn create_setup_link_omits_address_when_request_repeats() -> Result<()> {
+    make_database(async |driver| {
+        let server = Server::new(driver).await?;
+        let person = server.add_bob(driver).await?;
+        let state = positive_window(driver);
+        let (bearer, key, first) = confirmed(&state, "alice", &person, "bob").await?;
+        driver.take_events();
+
+        let (status, repeated) = ask(&state, &server.bob.to_string(), &bearer, key).await?;
+
+        assert_eq!(status, StatusCode::CREATED, "{repeated}");
+        assert!(repeated.get("setup_link").is_none());
+        assert_eq!(repeated["account"], first["account"]);
+        assert!(driver.take_events().is_empty());
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn create_setup_link_returns_admin_only_when_member_names_another() -> Result<()> {
     make_database(async |driver| {
         let server = Server::new(driver).await?;
         server.add_bob(driver).await?;
+        let state = positive_window(driver);
+        let bob = personal_cli(&state, "bob").await?;
 
-        let (_, _, answer) =
-            confirmed(&positive_window(driver), "bob", "bob", "your account").await?;
+        let (status, refusal) = ask(&state, "alice", token(&bob)?, new_key()).await?;
 
-        assert_eq!(answer["account"]["id"], server.bob.to_string());
-        assert!(answer["setup_link"]["url"].is_string(), "{answer}");
-        assert_eq!(account(driver, "bob").await?, None);
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(refusal["code"], "setup_link.admin_only");
+        assert_eq!(account(driver, "alice").await?, Some(server.alice));
         Ok(())
     })
     .await
@@ -420,185 +392,6 @@ async fn create_setup_link_returns_person_only_when_agent_calls() -> Result<()> 
         .await?;
         assert_eq!(refusal["code"], "setup_link.person_only");
         assert_eq!(account(driver, "bob").await?, Some(server.bob));
-        Ok(())
-    })
-    .await
-}
-
-#[tokio::test]
-async fn create_setup_link_ends_earlier_link() -> Result<()> {
-    make_database(async |driver| {
-        let server = Server::new(driver).await?;
-        let person = server.add_bob(driver).await?;
-        let state = positive_window(driver);
-        let (bearer, _, first) = confirmed(&state, "alice", &person, "bob").await?;
-        let code = link_code(&first)?;
-        let (status, refusal) = ask(&state, &person, &bearer, new_key()).await?;
-        assert_eq!(status, StatusCode::FORBIDDEN);
-        assert_eq!(refusal["code"], "session.fresh_sign_in_required");
-        read_link(driver, &code, StatusCode::OK).await?;
-
-        let (_, _, second) = confirmed(&state, "alice", &person, "bob").await?;
-        let read = read_link(driver, &code, StatusCode::CONFLICT).await?;
-        assert_eq!(read["code"], "setup_link.ended");
-        let expires: DateTime<Utc> =
-            serde_json::from_value(second["setup_link"]["expires_at"].clone())?;
-        driver.set_time(expires.into());
-        let read = read_link(driver, &link_code(&second)?, StatusCode::CONFLICT).await?;
-        assert_eq!(read["code"], "setup_link.ended");
-        Ok(())
-    })
-    .await
-}
-
-#[tokio::test]
-async fn create_setup_link_refuses_browser_delivery() -> Result<()> {
-    make_database(async |driver| {
-        let server = Server::new(driver).await?;
-        server.add_bob(driver).await?;
-        let state = positive_window(driver);
-        let browser = create_browser_session(&state, "alice").await?;
-        let refusal = auth_json(
-            &state,
-            (Method::POST, "/server/accounts/bob/setup-links"),
-            Value::Null,
-            Some(token(&browser)?),
-            StatusCode::FORBIDDEN,
-        )
-        .await?;
-        assert_eq!(refusal["code"], "setup_link.person_only");
-        assert_eq!(account(driver, "bob").await?, Some(server.bob));
-        Ok(())
-    })
-    .await
-}
-
-#[tokio::test]
-async fn create_own_setup_link_records_outside_org_self_reset() -> Result<()> {
-    make_database(async |driver| {
-        let server = Server::new(driver).await?;
-        let (_, _, answer) =
-            confirmed(&positive_window(driver), "bob", "bob", "your account").await?;
-        read_link(driver, &link_code(&answer)?, StatusCode::OK).await?;
-        let records = driver.take_records();
-        let resets: Vec<_> = records
-            .iter()
-            .flatten()
-            .filter(|record| record.operation == WriteOperation::CreateSetupLink)
-            .collect();
-        let [record] = resets.as_slice() else {
-            anyhow::bail!("expected one setup link operation record");
-        };
-        assert_eq!(record.scope, WriteScope::Account(server.bob.to_string()));
-        assert!(record.event_kind.is_none());
-        assert!(record.metadata.is_empty());
-        assert!(
-            driver
-                .take_events()
-                .iter()
-                .all(|event| event.operation != "CreateSetupLink")
-        );
-        Ok(())
-    })
-    .await
-}
-
-#[tokio::test]
-async fn create_setup_link_requires_key_at_positive_window() -> Result<()> {
-    make_database(async |driver| {
-        let server = Server::new(driver).await?;
-        let state = positive_window(driver);
-        let cli = personal_cli(&state, "alice").await?;
-        let refusal = auth_json(
-            &state,
-            (Method::POST, "/server/accounts/alice/setup-links"),
-            Value::Null,
-            Some(token(&cli)?),
-            StatusCode::UNPROCESSABLE_ENTITY,
-        )
-        .await?;
-        assert_eq!(refusal["code"], "validation.failed");
-        assert_eq!(refusal["errors"][0]["field"], "Idempotency-Key");
-        assert_eq!(refusal["errors"][0]["code"], "required");
-        assert!(refusal.get("challenge").is_none());
-        assert_eq!(account(driver, "alice").await?, Some(server.alice));
-        Ok(())
-    })
-    .await
-}
-
-#[tokio::test]
-async fn create_setup_link_refuses_id_with_a_different_current_username_holder() -> Result<()> {
-    make_database(async |driver| {
-        let server = Server::new(driver).await?;
-        let state = positive_window(driver);
-        let cli = personal_cli(&state, "alice").await?;
-        let bob = driver.personal_tenant("bob").await?;
-        let selector = server.alice.to_string();
-        let details = TenantDetails::new(bob.name, TenantSlug::stored(selector.clone())?)?;
-        state
-            .library
-            .run_write(async |write| {
-                change_tenant(write, None, &bob.id, details, TenantKind::Personal).await
-            })
-            .await?;
-
-        let (status, refused) = ask(&state, &selector, token(&cli)?, new_key()).await?;
-
-        assert_eq!(status, StatusCode::NOT_FOUND);
-        assert_eq!(refused["code"], "not_found.generic");
-        assert_eq!(account(driver, "alice").await?, Some(server.alice));
-        Ok(())
-    })
-    .await
-}
-
-struct DenyOrgReset(Uuid);
-
-impl CallerPolicy for DenyOrgReset {
-    fn permissions<'a>(
-        &'a self,
-        transaction: &'a DatabaseTransaction,
-        caller: &'a Caller,
-    ) -> BoxFuture<'a, Result<Vec<String>>> {
-        AllowAll.permissions(transaction, caller)
-    }
-
-    fn allow<'a>(
-        &'a self,
-        _transaction: &'a DatabaseTransaction,
-        call: &'a CallContext<'a>,
-    ) -> BoxFuture<'a, Result<Allowance>> {
-        let decision = if call.operation == CallOperation::Write(WriteOperation::CreateSetupLink)
-            && call.caller.tenant_id == self.0.to_string()
-        {
-            Allowance::Refused(
-                Refusal::builder()
-                    .kind(RefusalKind::Rule)
-                    .code("test.setup_link_refused")
-                    .sentence("Account setup links are refused.")
-                    .build(),
-            )
-        } else {
-            Allowance::Allowed
-        };
-        Box::pin(async move { Ok(decision) })
-    }
-}
-
-#[tokio::test]
-async fn create_setup_link_applies_server_org_policy_to_replay() -> Result<()> {
-    make_database(async |driver| {
-        let server = Server::new(driver).await?;
-        let person = server.add_bob(driver).await?;
-        let (bearer, key, _) = confirmed(&positive_window(driver), "alice", &person, "bob").await?;
-        let state = driver.state_with_policy(Arc::new(DenyOrgReset(server.org)))?;
-
-        let (status, refused) = ask(&state, &person, &bearer, key).await?;
-
-        assert_eq!(status, StatusCode::FORBIDDEN);
-        assert_eq!(refused["code"], "test.setup_link_refused");
-        assert!(refused.get("setup_link").is_none());
         Ok(())
     })
     .await

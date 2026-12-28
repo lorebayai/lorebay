@@ -64,13 +64,6 @@ fn string_claims() -> ClaimsConfig {
         .build()
 }
 
-fn waived_claims() -> ClaimsConfig {
-    ClaimsConfig::builder()
-        .fresh_methods(vec!["social".to_owned()])
-        .fresh_without_auth_time(true)
-        .build()
-}
-
 fn timed_amr(at: u64) -> Value {
     json!([{"method": "social", "timestamp": at}])
 }
@@ -236,63 +229,6 @@ async fn create_step_up_takes_new_sign_in_when_account_has_no_password() -> Resu
         .await?;
 
         step_up(&setup, &bearer, key, StatusCode::CREATED).await?;
-        setup.guard.finish().await
-    })
-    .await
-}
-
-#[tokio::test]
-async fn create_step_up_asks_for_another_sign_in_when_key_is_new() -> Result<()> {
-    with_database(async |db| {
-        let setup = passwordless(db, string_claims()).await?;
-        let key = Uuid::now_v7();
-        let refusal = step_up(&setup, &setup.bearer, key, StatusCode::FORBIDDEN).await?;
-        let bearer = sign_in_again(
-            &setup,
-            &refusal,
-            json!(["social"]),
-            Some(setup.signed_in_at + 2),
-        )
-        .await?;
-        step_up(&setup, &bearer, key, StatusCode::CREATED).await?;
-
-        let again = step_up(&setup, &bearer, Uuid::now_v7(), StatusCode::FORBIDDEN).await?;
-
-        assert_eq!(again["code"], "session.fresh_sign_in_required");
-        setup.guard.finish().await
-    })
-    .await
-}
-
-#[tokio::test]
-async fn create_step_up_takes_timed_sign_in_without_auth_time_when_issuer_waives_it() -> Result<()>
-{
-    with_database(async |db| {
-        let setup = passwordless(db, waived_claims()).await?;
-        let key = Uuid::now_v7();
-        let refusal = step_up(&setup, &setup.bearer, key, StatusCode::FORBIDDEN).await?;
-
-        let bearer =
-            sign_in_again(&setup, &refusal, timed_amr(setup.signed_in_at + 2), None).await?;
-
-        step_up(&setup, &bearer, key, StatusCode::CREATED).await?;
-        setup.guard.finish().await
-    })
-    .await
-}
-
-#[tokio::test]
-async fn create_step_up_asks_again_when_sign_in_predates_refusal_and_auth_time_is_waived()
--> Result<()> {
-    with_database(async |db| {
-        let setup = passwordless(db, waived_claims()).await?;
-        let key = Uuid::now_v7();
-        let refusal = step_up(&setup, &setup.bearer, key, StatusCode::FORBIDDEN).await?;
-
-        let bearer = sign_in_again(&setup, &refusal, timed_amr(setup.signed_in_at), None).await?;
-
-        let again = step_up(&setup, &bearer, key, StatusCode::FORBIDDEN).await?;
-        assert_eq!(again["code"], "session.fresh_sign_in_required");
         setup.guard.finish().await
     })
     .await

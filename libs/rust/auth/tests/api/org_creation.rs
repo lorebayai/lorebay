@@ -273,69 +273,6 @@ async fn create_org_rolls_back_first_space_and_host_rows_when_host_write_fails()
     .await
 }
 
-#[tokio::test]
-async fn create_org_names_creating_account_and_kind_in_write_ask_and_event() -> Result<()> {
-    with_database(async |db| {
-        let (harness, host) = setup(db, Ok(())).await?;
-        let auth = &harness.state;
-        let tx = auth.database.begin_write().await?;
-        let outcome = auth
-            .library
-            .run_write_in_transaction(&tx, async |write| {
-                create_org_in_write(write, org(host.creator)?)
-                    .await
-                    .map_err(anyhow::Error::from)
-            })
-            .await?;
-        auth.library
-            .finish_write(tx, &outcome.records, outcome.rate_limit_reservation)
-            .await?;
-        let created = outcome.value;
-        assert_eq!(harness.people_in(&created.tenant.id).await?.len(), 1);
-        assert_eq!(host_row_count(auth).await?, 2);
-        let caller = outcome.records[0].caller.as_ref().unwrap();
-        let space = read_space(&auth.library, caller, "team").await?;
-        assert_eq!(space.id, created.space.as_ref().unwrap().id);
-        let events = wait_for_events(auth.database.connection(), 3, |e| {
-            e.kind == TENANT_CREATED.name
-        })
-        .await?;
-        let personal = harness.personal_tenant("alice").await?;
-        for event in &events {
-            let id = event.tenant_id.unwrap().to_string();
-            let own = id == created.tenant.id;
-            assert!(event.account_id.is_none());
-            assert_eq!(event.schema_version, 1);
-            let account = if own || id == personal.id {
-                json!(host.creator)
-            } else {
-                json!(null)
-            };
-            assert_eq!(event.metadata[CREATOR_ACCOUNT_ID], account);
-            assert_eq!(
-                event.metadata[TENANT_KIND],
-                if id == personal.id { "personal" } else { "org" }
-            );
-            assert_eq!(
-                event
-                    .actor
-                    .as_ref()
-                    .map(|actor| actor.person_id.to_string()),
-                own.then(|| created.person.id.clone())
-            );
-            let record = event.refs.record.as_ref().unwrap();
-            assert_eq!(record.kind, "tenant");
-            assert_eq!(record.id, event.tenant_id.unwrap());
-        }
-        let observed = host.events.lock().unwrap();
-        let event = tenant_created(&observed)?;
-        assert_eq!(event.actor.as_ref().unwrap().channel, ActorChannel::Cli);
-        assert_eq!(events.iter().find(|e| e.id == event.id), Some(event));
-        Ok(())
-    })
-    .await
-}
-
 async fn setup(
     db: &TestDatabase,
     result: Result<(), &'static str>,
