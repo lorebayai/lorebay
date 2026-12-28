@@ -822,12 +822,19 @@ fn browser_session_routes(state: &AppState, listener: Listener) -> Router<AppSta
             ),
         )
     } else {
-        Router::new().merge(gate(
-            Router::new().route("/me/sessions", session_list),
-            state,
-            Surface("sign_in_security"),
-            Some(WEB_API_SURFACE),
-        ))
+        Router::new()
+            .merge(gate(
+                Router::new().route("/me/sessions", session_list),
+                state,
+                Surface("sign_in_security"),
+                Some(WEB_API_SURFACE),
+            ))
+            .merge(gate(
+                Router::new().route("/me/account", lorebay_auth::delete_account_route()),
+                state,
+                Surface("account_deletion"),
+                Some(WEB_API_SURFACE),
+            ))
     };
     routes
         .merge(identity_routes(state, listener))

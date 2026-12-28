@@ -10052,6 +10052,160 @@ async fn expired_hand_off_of_deleted_account_is_removed() -> Result<()> {
     .await
 }
 
+async fn issue_step_up_token(auth: &AuthState, bearer: &str) -> Result<String> {
+    let body = auth_json(
+        auth,
+        (Method::DELETE, "/me/account"),
+        json!({}),
+        Some(bearer),
+        StatusCode::ACCEPTED,
+    )
+    .await?;
+    Ok(body["short_link"]
+        .as_str()
+        .and_then(|s| s.rsplit('/').next())
+        .context("step-up token")?
+        .to_owned())
+}
+
+async fn mark_hand_off_taken(auth: &AuthState, at: SystemTime, tok: &str) -> Result<()> {
+    let tx = auth.database.begin_write().await?;
+    tx.execute(
+        Query::update()
+            .table(Alias::new("hand_off"))
+            .value(
+                Alias::new("taken_at"),
+                DateTime::<Utc>::from(at).fixed_offset(),
+            )
+            .and_where(Expr::col(Alias::new("token")).eq(tok)),
+    )
+    .await?;
+    auth.database.commit_write(tx).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn expired_hand_offs_are_removed_step_up() -> Result<()> {
+    with_database(async |db| {
+        let (harness, auth, _) = agent_org(db, &["alice"]).await?;
+        let auth = harness.with_step_up(&auth)?;
+        let cli = cli_sign_in(&auth, "alice").await?;
+        let bearer = token(&cli)?;
+        let t0 = harness.clock.now();
+        let tok1 = issue_step_up_token(&auth, bearer).await?;
+        mark_hand_off_taken(&auth, t0, &tok1).await?;
+        harness.clock.set(t0 + Duration::from_secs(60));
+        let tok2 = issue_step_up_token(&auth, bearer).await?;
+        harness
+            .clock
+            .set(t0 + auth.settings.step + Duration::from_secs(1));
+        let personal = harness.personal_tenant("alice").await?;
+        let account = harness.account_id_from_records(&personal.id)?;
+        harness.take_records();
+        assert_eq!(run_cleanup(&auth).await?.hand_offs, 1);
+        let operation = WriteOperation::DeleteExpiredHandOffs;
+        let mut records = harness.take_records();
+        records.retain(|batch| batch.iter().any(|row| row.operation == operation));
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].len(), 1);
+        assert_eq!(
+            records[0][0].scope,
+            WriteScope::Account(account.to_string())
+        );
+        assert_eq!(
+            records[0][0].refs[0]
+                .record
+                .as_ref()
+                .context("hand-off ref")?
+                .kind,
+            "hand_off"
+        );
+        let read = auth_json(
+            &auth,
+            (Method::GET, &format!("/namespaces/org-a/links/{tok2}")),
+            Value::Null,
+            Some(bearer),
+            StatusCode::OK,
+        )
+        .await?;
+        assert_eq!(read["kind"], "step_up_hand_off");
+        assert_eq!(read["decision"], "delete_account");
+        auth_json(
+            &auth,
+            (Method::GET, &format!("/namespaces/org-a/links/{tok1}")),
+            Value::Null,
+            Some(bearer),
+            StatusCode::NOT_FOUND,
+        )
+        .await?;
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn step_up_link_opens_only_for_its_account() -> Result<()> {
+    with_database(async |db| {
+        let (harness, auth, _) = agent_org(db, &["alice", "bob"]).await?;
+        let auth = harness.with_step_up(&auth)?;
+        let alice_cli = cli_sign_in(&auth, "alice").await?;
+        let alice_browser = create_browser_session(&auth, "alice").await?;
+        let bob_browser = create_browser_session(&auth, "bob").await?;
+        let personal = harness.personal_tenant("alice").await?;
+        let tok1 = issue_step_up_token(&auth, token(&alice_cli)?).await?;
+        for (bearer, ns, query) in [
+            (token(&alice_cli)?, "org-a", ""),
+            (token(&alice_cli)?, "org-a", "?expect=u"),
+            (token(&alice_browser)?, personal.slug.as_str(), ""),
+            (token(&alice_browser)?, "org-a", "?expect=u"),
+        ] {
+            let path = format!("/namespaces/{ns}/links/{tok1}{query}");
+            let read = auth_json(
+                &auth,
+                (Method::GET, &path),
+                Value::Null,
+                Some(bearer),
+                StatusCode::OK,
+            )
+            .await?;
+            assert_eq!(read["kind"], "step_up_hand_off");
+            assert_eq!(read["decision"], "delete_account");
+        }
+        let path1 = format!("/namespaces/org-a/links/{tok1}");
+        auth_json(
+            &auth,
+            (Method::GET, &path1),
+            Value::Null,
+            Some(token(&bob_browser)?),
+            StatusCode::NOT_FOUND,
+        )
+        .await?;
+        mark_hand_off_taken(&auth, harness.clock.now(), &tok1).await?;
+        auth_json(
+            &auth,
+            (Method::GET, &path1),
+            Value::Null,
+            Some(token(&alice_cli)?),
+            StatusCode::NOT_FOUND,
+        )
+        .await?;
+        let tok2 = issue_step_up_token(&auth, token(&alice_cli)?).await?;
+        harness
+            .clock
+            .set(harness.clock.now() + auth.settings.step + Duration::from_secs(1));
+        auth_json(
+            &auth,
+            (Method::GET, &format!("/namespaces/org-a/links/{tok2}")),
+            Value::Null,
+            Some(token(&alice_cli)?),
+            StatusCode::NOT_FOUND,
+        )
+        .await?;
+        Ok(())
+    })
+    .await
+}
+
 #[tokio::test]
 async fn held_org_admission_waits_before_calls_and_admits_before_space_creation() -> Result<()> {
     with_database(async |db| {
