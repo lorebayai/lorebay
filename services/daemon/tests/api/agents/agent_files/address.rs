@@ -1,3 +1,4 @@
+use chrono::{TimeDelta, Utc};
 use reqwest::{Method, Response, StatusCode};
 
 use serde_json::{Value, json};
@@ -16,13 +17,42 @@ async fn upload_file_content_takes_part_by_address_without_token() {
     let (server, _, agent) = setup().await;
     let task = create(&server, &agent, SPACE, "Tokenless parts").await;
     let store = register(&server, &agent, &task, 4).await;
-    let response = part(&server, store["upload"].as_str().unwrap()).await;
+    let address = store["upload"].as_str().unwrap();
+    let response = part(&server, address).await;
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(response.json::<Value>().await.unwrap()["received"], 4);
+    let key_only = server
+        .client
+        .post(format!("{address}&sent=4"))
+        .send()
+        .await
+        .unwrap();
+    assert_refused(key_only).await;
     assert_eq!(
         complete(&server, &agent, &store).await.status(),
         StatusCode::CREATED
     );
+    assert_refused(part(&server, address).await).await;
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn upload_file_content_refuses_expired_address() {
+    let (server, _, agent) = setup().await;
+    let task = create(&server, &agent, SPACE, "Expired upload").await;
+    let store = register(&server, &agent, &task, 4).await;
+    let address = store["upload"].as_str().unwrap();
+    assert_eq!(part(&server, address).await.status(), StatusCode::OK);
+    let id = Uuid::parse_str(store["id"].as_str().unwrap()).unwrap();
+    server
+        .set_timestamp_by_id(
+            ("space_agent_file_version", "expires_at"),
+            id,
+            (Utc::now() - TimeDelta::minutes(1)).fixed_offset(),
+        )
+        .await;
+
+    assert_refused(part(&server, address).await).await;
     server.stop().await;
 }
 

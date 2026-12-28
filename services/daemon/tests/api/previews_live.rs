@@ -6,7 +6,7 @@ use crate::agents::agent_files::helpers::prepare;
 use crate::agents::agent_files::records::erase_version;
 use crate::helpers::{
     DEVICE_A, Server, TEST_PASSWORD, TEST_USERNAME, assert_problem, create_password_session_for,
-    namespace_space_path, request,
+    create_password_session_ok, namespace_space_path, request,
 };
 use crate::preview_grants::{KEY_1, add_viewer, assert_refused_item, issue_ok, renew_ok};
 use crate::previews::{large_image, preview, ready_state, store_inline};
@@ -70,6 +70,39 @@ async fn live_page_refuses_other_paths_and_ended_access() {
     server.stop().await;
 }
 
+#[tokio::test]
+async fn live_preview_on_web_origin_refuses_scripts_with_browser_hints() {
+    let server = Server::configured(|config| config["previews"]["grant_key"] = json!(KEY_1)).await;
+    let (_, agent, task) = prepare(&server).await;
+    let svg = store_inline(&server, &agent, &task, "logo.svg", SVG_BYTES).await;
+    let browser = create_password_session_ok(&server, DEVICE_A).await;
+    let preview = ready_state(&server, &browser, svg["id"].as_str().unwrap()).await;
+    let version = preview["version_id"].as_str().unwrap();
+
+    let grant = chrome_frame_grant(&server, &browser, version).await;
+    assert_eq!(grant["scripts"], "off");
+    let hints = HintCase {
+        ua: vec![CHROME_152_UA.into()],
+        ua_platform: vec![r#""Linux""#.into()],
+    };
+    let frame = live_request(
+        &server,
+        None,
+        grant["token"].as_str().unwrap(),
+        Some("iframe"),
+        &hints,
+    )
+    .await;
+    assert_eq!(frame.status(), StatusCode::OK);
+    let policy = frame.headers()["content-security-policy"].to_str().unwrap();
+    assert!(
+        policy
+            .split(';')
+            .any(|part| part.trim() == "script-src 'none'")
+    );
+    server.stop().await;
+}
+
 pub(crate) async fn start_bob_preview_server() -> Server {
     Server::restart_with_users_configured(
         TempDir::new().unwrap(),
@@ -114,6 +147,12 @@ async fn live_request(
 }
 
 async fn issue_chrome_frame(server: &Server, browser: &Value, version: &str) -> String {
+    let grant = chrome_frame_grant(server, browser, version).await;
+    assert_eq!(grant["scripts"], "on");
+    grant["token"].as_str().unwrap().to_owned()
+}
+
+async fn chrome_frame_grant(server: &Server, browser: &Value, version: &str) -> Value {
     let response = server
         .internal(
             Method::POST,
@@ -130,9 +169,7 @@ async fn issue_chrome_frame(server: &Server, browser: &Value, version: &str) -> 
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
     let body: Value = response.json().await.unwrap();
-    let grant = &body["items"][0]["grant"];
-    assert_eq!(grant["scripts"], "on");
-    grant["token"].as_str().unwrap().to_owned()
+    body["items"][0]["grant"].clone()
 }
 
 async fn assert_sec_fetch_order(server: &Server) {

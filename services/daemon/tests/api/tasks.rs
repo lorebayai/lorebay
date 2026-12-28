@@ -559,9 +559,10 @@ async fn read_task_fails_when_task_is_in_another_space() {
 
 #[tokio::test]
 async fn list_namespace_tasks_returns_own_active_tasks_across_readable_spaces() {
-    let (server, person, agent) = setup().await;
+    let (server, person, reader) = setup().await;
+    let agent = authorize_for(&server, &person, "Worker").await;
     create_space(&server, &person, "Other").await;
-    join_agent_in_space(&server, &person, &agent, "other", "Research agent").await;
+    join_agent_in_space(&server, &person, &agent, "other", "Worker").await;
     let team_task = create(&server, &agent, SPACE, "Team work").await;
     let other_task = create(&server, &agent, "other", "Other work").await;
 
@@ -576,6 +577,10 @@ async fn list_namespace_tasks_returns_own_active_tasks_across_readable_spaces() 
     for task in [&team_task, &other_task] {
         assert!(items.iter().any(|item| item["task_id"] == task["task_id"]));
     }
+    let visible = list_page(&server, &reader, &namespace_path("/tasks"), &[]).await;
+    let visible = visible["items"].as_array().unwrap();
+    assert_eq!(visible.len(), 1);
+    assert_eq!(visible[0]["task_id"], team_task["task_id"]);
     server.stop().await;
 }
 

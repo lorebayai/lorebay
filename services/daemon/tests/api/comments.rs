@@ -4,9 +4,11 @@ use uuid::Uuid;
 
 use crate::helpers::{
     DEVICE_A, Server, assert_problem, authorize_for, create_password_session_ok, create_space,
-    grant_org_admin, list_page, login, namespace_space_path, request,
+    grant_org_admin, list_page, login, namespace_path, namespace_space_path, request,
 };
 use crate::idempotency::send;
+use crate::knowledge::helpers::{by_key, mark, seed};
+use crate::requests::inbox::wait_for_inbox_update;
 
 use crate::space_members::helpers::USERS;
 use crate::tasks::helpers::{SPACE, create, space_member};
@@ -62,6 +64,100 @@ async fn comment_threads_page_and_serialize_concurrent_adds() {
     assert_eq!(file["version"], Value::Null);
     assert_thread_pages(&server, &owner, &path).await;
     assert_deleted_rows(&server, &owner, &path).await;
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn comment_retry_refuses_author_demoted_to_viewer() {
+    let (server, owner) = server_with_comments().await;
+    let agent = authorize_for(&server, &owner, "Report agent").await;
+    let task = create(&server, &agent, SPACE, "Review totals").await;
+    let task_path = format!(
+        "{}/tasks/{}",
+        namespace_space_path(SPACE),
+        task["key"].as_str().unwrap()
+    );
+    let finished = request(
+        &server,
+        &agent,
+        Method::POST,
+        &format!("{task_path}/finish"),
+        json!({"state":"done","result":{"headline":"Totals checked"}}),
+    )
+    .await;
+    assert_eq!(finished.status(), StatusCode::OK);
+    let path = format!("{task_path}/comments");
+    let bob = login(&server, "bob").await;
+    space_member(&server, &owner, Method::POST, "contributor").await;
+    let body = json!({"body":"Check the totals."});
+    let key = Uuid::now_v7().to_string();
+    let posted = send(&server, &bob, (Method::POST, &path, &key), body.clone()).await;
+    assert_eq!(posted.status(), StatusCode::CREATED);
+
+    space_member(&server, &owner, Method::PATCH, "viewer").await;
+    let replay = send(&server, &bob, (Method::POST, &path, &key), body).await;
+    assert_problem(replay, StatusCode::FORBIDDEN, "access.role_not_allowed").await;
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn proposal_comment_mention_is_hidden_after_recipient_demotion() {
+    let (server, owner) = server_with_comments().await;
+    let entry = seed(&server, &owner, "guide").await;
+    let key = entry["key"].as_str().unwrap();
+    let path = by_key(key);
+    let marked = mark(&server, &owner, &path, true).await;
+    let bob = login(&server, "bob").await;
+    space_member(&server, &owner, Method::POST, "contributor").await;
+    let proposal = request(
+        &server,
+        &bob,
+        Method::POST,
+        &format!("{path}/rule"),
+        json!({"rule":false, "version":marked["version"]}),
+    )
+    .await;
+    assert_eq!(proposal.status(), StatusCode::CREATED);
+    let proposal: Value = proposal.json().await.unwrap();
+    let child = proposal["requests"][0]["proposals"][0]["id"]
+        .as_str()
+        .unwrap();
+    let path = format!(
+        "{}/knowledge/proposals/{child}/comments",
+        namespace_space_path(SPACE)
+    );
+    space_member(&server, &owner, Method::PATCH, "admin").await;
+    add(
+        &server,
+        &owner,
+        &path,
+        json!({"body":"@bob Check the rule."}),
+    )
+    .await;
+
+    let inbox = namespace_path("/inbox");
+    let mentions_entry = |row: &Value| row["kind"] == "comment" && row["record_key"] == key;
+    let page = wait_for_inbox_update(
+        &server,
+        bob["access_token"].as_str().unwrap(),
+        &format!("{inbox}?kind=people_and_spaces"),
+        mentions_entry,
+    )
+    .await
+    .unwrap();
+    let item = page["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| mentions_entry(row))
+        .unwrap();
+    let detail = format!("{inbox}/{}", item["id"].as_str().unwrap());
+    let shown = request(&server, &bob, Method::GET, &detail, Value::Null).await;
+    assert_eq!(shown.status(), StatusCode::OK);
+
+    space_member(&server, &owner, Method::PATCH, "contributor").await;
+    let hidden = request(&server, &bob, Method::GET, &detail, Value::Null).await;
+    assert_problem(hidden, StatusCode::NOT_FOUND, "not_found.generic").await;
     server.stop().await;
 }
 
