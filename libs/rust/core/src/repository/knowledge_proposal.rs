@@ -30,7 +30,6 @@ pub(crate) struct OpenProposalMeta {
     pub knowledge_id: Uuid,
     pub action: String,
     pub status: String,
-    pub request_status: String,
     pub base_version: Option<i64>,
     pub base_path: Option<String>,
     pub base_display_name: Option<String>,
@@ -367,7 +366,6 @@ fn proposals_in_space(space: Uuid) -> Select<proposal::Entity> {
             proposal::Column::CreatedAt,
         ])
         .column_as(request::Column::ReversesDecision, "reverses_decision")
-        .column_as(request::Column::Status, "request_status")
         .column_as(request::Column::Number, "request_number")
         .column_as(request::Column::LinkToken, "request_link_token")
         .column_as(request::Column::CreatedAt, "request_created_at")

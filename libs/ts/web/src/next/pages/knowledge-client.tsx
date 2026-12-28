@@ -1558,6 +1558,7 @@ function KnowledgeWorkspace({
           )
             return undefined;
 
+          setPublishProposalKey(undefined);
           const submitted = editor;
           const isSameSession = (
             current: EditorSession | undefined,

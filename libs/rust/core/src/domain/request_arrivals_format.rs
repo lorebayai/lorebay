@@ -901,11 +901,10 @@ fn stale_knowledge_words(
     label: &str,
     lookups: &ArrivalLookups<'_>,
 ) -> Option<String> {
+    let list = lookups.proposals.get(&request.id)?;
     let item = row.source_id.and_then(|id| {
-        lookups.proposals.get(&request.id).and_then(|list| {
-            list.iter()
-                .find(|proposal| proposal.id == id && proposal.status == "stale")
-        })
+        list.iter()
+            .find(|proposal| proposal.id == id && proposal.status == "stale")
     })?;
     let decider = person_name(lookups.names, row.actor_person_id.or(request.decided_by));
     let time = decided_clock(item.decided_at, row.created_at);
@@ -913,6 +912,15 @@ fn stale_knowledge_words(
         || item.knowledge_id.to_string(),
         |key| format!("{key} ({})", item.knowledge_id),
     );
+    let has_pending_sibling = list
+        .iter()
+        .any(|proposal| proposal.id != item.id && proposal.status == "pending");
+    if has_pending_sibling {
+        return Some(format!(
+            "Proposal for entry {entry_ref} in {label} ({}) ended by {decider} at {time}: the entry was removed",
+            request.id
+        ));
+    }
     Some(format!(
         "{label} ({}) ended by {decider} at {time}: entry {entry_ref} was removed",
         request.id

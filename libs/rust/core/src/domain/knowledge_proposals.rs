@@ -543,6 +543,7 @@ fn classify_rows(
     let mut hidden_rules_by_request: HashMap<Uuid, u64> = HashMap::new();
     let mut hidden_rules_by_folder: HashMap<String, u64> = HashMap::new();
     for meta in rows {
+        let outdated = open_proposal_outdated(&meta);
         let dest_path = meta.new_path.as_deref().unwrap_or(&meta.entry_path);
         let dest_folder_display = parent_folder(dest_path).map(str::to_owned);
         let dest_folder_key = dest_folder_display
@@ -556,12 +557,13 @@ fn classify_rows(
             waits_on_reader: meta.request_waits_on == Some(reader_id),
         };
         match classify_role(role, flags) {
-            RowVisibility::HiddenOtherPeople => other_people += 1,
-            RowVisibility::HiddenRule => {
+            RowVisibility::HiddenOtherPeople => other_people += u64::from(!outdated),
+            RowVisibility::HiddenRule if !outdated => {
                 hidden_rules += 1;
                 *hidden_rules_by_request.entry(meta.request_id).or_default() += 1;
                 *hidden_rules_by_folder.entry(dest_folder_key).or_default() += 1;
             }
+            RowVisibility::HiddenRule => {}
             RowVisibility::Visible {
                 section,
                 can_approve,

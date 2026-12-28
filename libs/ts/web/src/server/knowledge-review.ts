@@ -490,9 +490,20 @@ export async function readWayToChange({
   const seenAuthors = new Map<string, string>();
   for (const row of open) {
     if (!row.proposals.some(hereWaiting)) continue;
-    const authorKey = `${row.asker.kind}:${row.asker.id}`;
+    const isReversal = Boolean(row.words?.note);
+    const authorKey = isReversal
+      ? `lorebay:${row.asker.id}`
+      : `${row.asker.kind}:${row.asker.id}`;
     if (!seenAuthors.has(authorKey)) {
-      const name = requestAskerName(t, row, viewerPersonId);
+      const baseName = requestAskerName(t, row, viewerPersonId);
+      const name = isReversal
+        ? baseName
+          ? t("web.knowledgeServer.server.lorebayFor", {
+              brand: t("brand"),
+              name: baseName,
+            })
+          : t("brand")
+        : baseName;
       if (name) seenAuthors.set(authorKey, name);
     }
   }

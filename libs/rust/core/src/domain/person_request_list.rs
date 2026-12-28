@@ -2264,10 +2264,11 @@ impl RequestProjection<'_> {
                     Some(SpaceRole::Owner | SpaceRole::Admin | SpaceRole::Contributor)
                 )
             };
-        // Approving a reversal that no longer fits is refused, and it never reads as out of date.
-        let unfit_reversal = reverses.is_some() && proposal_outdated(child, entry);
+        // Approving a reversal that no longer fits or an outdated pending proposal is refused.
+        let blocked_outdated =
+            proposal_outdated(child, entry) && (reverses.is_some() || child.status == "pending");
         let can_approve = can_decide
-            && !unfit_reversal
+            && !blocked_outdated
             && (role != Some(SpaceRole::Contributor)
                 || reverses.is_some()
                 || child.requested_by.to_string() != caller.person_id);
@@ -3265,9 +3266,9 @@ pub(crate) fn proposal_basis_outdated(
 }
 
 pub(crate) fn open_proposal_outdated(meta: &OpenProposalMeta) -> bool {
-    // Effectively reopened proposals from a due Not me keep their pre-approval base until settled.
-    meta.status == "pending"
-        && meta.request_status == "pending"
+    // Only an effectively reopened approval resets its base on settle; pending proposals and
+    // effectively reopened declines keep their stored base and must still match the entry.
+    meta.status != "approved"
         && meta.reverses_decision.is_none()
         && proposal_basis_outdated(
             &meta.action,

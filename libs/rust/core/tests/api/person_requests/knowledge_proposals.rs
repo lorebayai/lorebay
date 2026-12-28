@@ -7,9 +7,9 @@ use lorebay_core::{
     SubmittedPersonRequest, TaskSettings, TaskTitle, TenantKind, VersionedKnowledgeTarget,
     approve_person_request, change_knowledge_entry, change_lapsed_claims, claim_task,
     create_knowledge_entry, delete_knowledge_entry, delete_tenant, list_arrivals, list_knowledge,
-    list_knowledge_proposals, list_knowledge_versions, list_person_requests, plan_task,
-    read_knowledge_entry, read_knowledge_health, read_person_request, revise_person_request,
-    submit_person_request, submit_person_requests,
+    list_knowledge_proposals, list_knowledge_versions, list_person_requests, list_waiting_requests,
+    plan_task, read_knowledge_entry, read_knowledge_health, read_person_request,
+    revise_person_request, submit_person_request, submit_person_requests,
 };
 use lorebay_http::PageSizes;
 use sea_orm::sea_query::{Alias, Expr, Query};
@@ -464,7 +464,7 @@ async fn assert_removal_notices(fixture: &Fixture) -> anyhow::Result<()> {
             .all(|event| event.actor.as_ref().unwrap().person_id.to_string() == remover.person_id)
     );
     assert_removed_request_reason(fixture, &batch[0].person_request.details.id, &key).await?;
-    assert_removal_arrival(fixture, &batch[0].person_request.details.id, &key).await?;
+    assert_removal_arrival(fixture, &batch[0].person_request.details.id, &key, false).await?;
     assert_sponsor_removal_arrival(fixture, &task).await?;
     Ok(())
 }
@@ -473,6 +473,7 @@ async fn assert_removal_arrival(
     fixture: &Fixture,
     request_id: &str,
     entry_key: &str,
+    has_pending_sibling: bool,
 ) -> anyhow::Result<()> {
     let items = list_arrivals(&fixture.state, &fixture.agent, None)
         .await?
@@ -480,10 +481,15 @@ async fn assert_removal_arrival(
     let arrival = items
         .iter()
         .find(|item| item.kind == "answer" && item.request_id.as_deref() == Some(request_id))
-        .expect("expected stale-removal arrival for proposing agent");
+        .ok_or_else(|| anyhow::anyhow!("expected stale-removal arrival for proposing agent"))?;
     let words = arrival.words.as_deref().unwrap_or_default();
     assert!(words.contains(entry_key), "{words}");
     assert!(words.contains("removed"), "{words}");
+    assert_eq!(
+        words.starts_with("Proposal for entry "),
+        has_pending_sibling,
+        "{words}"
+    );
     Ok(())
 }
 
@@ -516,7 +522,13 @@ async fn assert_sponsor_removal_arrival(
             delete_knowledge_entry(write, &fixture.person, SPACE, removal).await
         })
         .await?;
-    assert_removal_arrival(fixture, &batch[0].person_request.details.id, &second.key).await?;
+    assert_removal_arrival(
+        fixture,
+        &batch[0].person_request.details.id,
+        &second.key,
+        true,
+    )
+    .await?;
     let still_open = read_person_request(
         &fixture.state,
         &fixture.person,
@@ -1047,6 +1059,8 @@ async fn redone_proposal_replaces_outdated_one_and_hides_dead_waiting_flag() {
 
 async fn assert_redone_replaces_outdated(fixture: &Fixture) -> anyhow::Result<()> {
     fixture.space().await;
+    let viewer = person(fixture, "viewer").await?;
+    member(fixture, "viewer", SpaceRole::Viewer).await?;
     let entry = create_entry(&fixture.state, &fixture.person, "Guide", "Original", "Body").await?;
     let task = fixture.task("Update guide").await;
     let first = submit_task_summary(fixture, &task, (&entry.key, 1), "Agent first").await?;
@@ -1054,7 +1068,7 @@ async fn assert_redone_replaces_outdated(fixture: &Fixture) -> anyhow::Result<()
     let first_proposal_id = first.proposal_ids[0].clone();
     edit_entry_summary(fixture, &entry.key, 1, "Person edit").await?;
     assert!(!has_change_waiting(fixture, &entry.key).await?);
-    assert_outdated_in_health_and_proposals(fixture, false).await?;
+    assert_outdated_in_health_and_proposals(fixture, &viewer, false).await?;
 
     let second = submit_task_summary(fixture, &task, (&entry.key, 2), "Agent redo").await?;
     assert_eq!(second.person_request.details.id, request_id);
@@ -1065,15 +1079,25 @@ async fn assert_redone_replaces_outdated(fixture: &Fixture) -> anyhow::Result<()
     assert_eq!(proposals[0].new_summary.as_deref(), Some("Agent redo"));
     assert_eq!(proposals[0].outdated, Some(false));
     assert!(has_change_waiting(fixture, &entry.key).await?);
-    assert_outdated_in_health_and_proposals(fixture, true).await?;
+    assert_outdated_in_health_and_proposals(fixture, &viewer, true).await?;
     Ok(())
 }
 
 async fn assert_outdated_in_health_and_proposals(
     fixture: &Fixture,
+    viewer: &Caller,
     approvable: bool,
 ) -> anyhow::Result<()> {
     let expected = u64::from(approvable);
+    let waiting = list_waiting_requests(
+        &fixture.state,
+        &fixture.person,
+        page(),
+        lorebay_core::WaitingRequestFilters::default(),
+        None,
+    )
+    .await?;
+    assert_eq!(waiting.items.len(), usize::from(approvable));
     let health = read_knowledge_health(
         &fixture.state,
         &fixture.person,
@@ -1102,6 +1126,15 @@ async fn assert_outdated_in_health_and_proposals(
             .any(|decision| decision.operation == "approve_knowledge"),
         approvable
     );
+    let viewer_listed = list_knowledge_proposals(
+        &fixture.state,
+        viewer,
+        SPACE,
+        page(),
+        KnowledgeProposalFilters::default(),
+    )
+    .await?;
+    assert_eq!(viewer_listed.other_people, expected);
     Ok(())
 }
 
