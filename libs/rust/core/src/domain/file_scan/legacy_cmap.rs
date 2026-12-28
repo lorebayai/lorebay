@@ -372,10 +372,9 @@ impl<'a> CMap<'a> {
         if text.chars().any(broken) {
             return None;
         }
-        // Adobe's half-width glyph here is the national currency sign, not the ASCII one.
+        // Adobe's half-width glyph for this ASCII byte is a yuan sign.
         Some(match self.stem {
             b"GB-EUC" | b"GBK-EUC" => text.replace('$', "¥").into(),
-            b"KSC-EUC" | b"KSCms-UHC-HW" => text.replace('\\', "₩").into(),
             _ => text,
         })
     }
@@ -394,8 +393,12 @@ impl<'a> CMap<'a> {
     /// Old and new forms of one kanji count as the same character.
     fn reassigns(self, code: &[u8]) -> bool {
         match *code {
-            // The Japanese CMaps read the backslash byte as a yen sign.
-            [0x5C] => self.charset == SHIFT_JIS || self.charset == EUC_JP,
+            // The backslash byte is a yen or won sign in these CMaps.
+            [0x5C] => {
+                self.charset == SHIFT_JIS
+                    || self.charset == EUC_JP
+                    || matches!(self.stem, b"KSC-EUC" | b"KSCms-UHC-HW")
+            }
             // These read the tilde byte as an overline.
             [0x7E] => matches!(
                 self.stem,
