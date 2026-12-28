@@ -36,7 +36,7 @@ use crate::domain::authorization::{
 use crate::domain::caller::VerifiedCaller;
 use crate::domain::client_document::document_host;
 use crate::domain::named_agents::{
-    self, HandOffDecisionError, HandOffDecisionInput, NamedAgentError,
+    self, HandOffDecisionError, HandOffDecisionInput, HandOffRefusal, NamedAgentError,
 };
 use crate::domain::stored::wire_time;
 use crate::entity::hand_off;
@@ -186,7 +186,7 @@ pub(crate) async fn create_sign_in(
     let tenant = match read_namespace(&state.library, &caller.library_caller(), &namespace).await {
         Ok(tenant) => tenant,
         Err(TenantError::NotFound) => {
-            return Err(refuse_namespace(&state, account.account_id, request).await);
+            return Err(refuse_namespace(&state, &caller, account.account_id, request).await);
         }
         Err(error) => return Err(error.into()),
     };
@@ -230,22 +230,34 @@ pub(crate) async fn create_sign_in(
         .into_response())
 }
 
-/// A first sign-in for another organization names the account, where any other request stays not found.
-async fn refuse_namespace(state: &AuthState, account_id: Uuid, request: Request) -> AuthProblem {
-    let Ok(SignInDecisionRequest {
-        request: SignInRequestInput::Authorization(input),
-        ..
-    }) = read_json(request, state).await
-    else {
+/// A sign-in request for another account or organization names the signed-in account, where any other request stays not found.
+async fn refuse_namespace(
+    state: &AuthState,
+    caller: &VerifiedCaller,
+    account_id: Uuid,
+    request: Request,
+) -> AuthProblem {
+    let Ok(input) = read_json::<SignInDecisionRequest>(request, state).await else {
         return not_found_problem().into();
     };
-    // A malformed request stays not found, as it is when read.
-    let Some(resource) = input.validate().ok().and_then(|input| input.resource) else {
-        return not_found_problem().into();
-    };
-    match authorization::check_resource_account(state, account_id, &resource).await {
-        Ok(()) | Err(AuthorizationError::InvalidTarget) => not_found_problem().into(),
-        Err(error) => error.into(),
+    match input.request {
+        SignInRequestInput::HandOff(request_id) => {
+            match named_agents::hand_off_refusal(state, caller, &request_id, None).await {
+                Ok(Some(HandOffRefusal::WrongAccount(error))) => error.into(),
+                Ok(Some(HandOffRefusal::AlreadyUsed) | None) => not_found_problem().into(),
+                Err(error) => error.into(),
+            }
+        }
+        SignInRequestInput::Authorization(input) => {
+            // A malformed request stays not found, as it is when read.
+            let Some(resource) = input.validate().ok().and_then(|input| input.resource) else {
+                return not_found_problem().into();
+            };
+            match authorization::check_resource_account(state, account_id, &resource).await {
+                Ok(()) | Err(AuthorizationError::InvalidTarget) => not_found_problem().into(),
+                Err(error) => error.into(),
+            }
+        }
     }
 }
 
@@ -318,10 +330,16 @@ async fn decide_link_request(
     .await
     {
         Ok(pair) => pair,
-        Err(HandOffDecisionError::Named(NamedAgentError::NotFound))
-            if named_agents::hand_off_used(state, caller, request_id, Some(tenant_id)).await =>
-        {
-            return Err(AuthProblem::already_used());
+        Err(HandOffDecisionError::Named(NamedAgentError::NotFound)) => {
+            return Err(
+                match named_agents::hand_off_refusal(state, caller, request_id, Some(tenant_id))
+                    .await?
+                {
+                    Some(HandOffRefusal::WrongAccount(error)) => error.into(),
+                    Some(HandOffRefusal::AlreadyUsed) => AuthProblem::already_used(),
+                    None => super::agents::named_problem(NamedAgentError::NotFound),
+                },
+            );
         }
         Err(HandOffDecisionError::FixedPosts) => {
             let detail = message!(messages, "auth-validation-failed-posts-connection");
@@ -527,7 +545,7 @@ impl From<SignInRequestDetails> for SignInRequestResponse {
     params(("request" = String, Path)),
     responses(
         (status = 200, body = SignInRequestResponse),
-        (status = 403, description = "caller.browser_only", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "caller.browser_only; sign_in.wrong_account", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 409, description = "sign_in.already_used", body = ProblemDocument, content_type = "application/problem+json"),
     ),
     extensions(("x-internal" = json!(true))),
@@ -540,10 +558,14 @@ pub(crate) async fn get_hand_off_request(
 ) -> Result<Response, AuthProblem> {
     let row = match named_agents::resolve_hand_off(&state, &caller, &request).await {
         Ok(row) => row,
-        Err(NamedAgentError::NotFound)
-            if named_agents::hand_off_used(&state, &caller, &request, None).await =>
-        {
-            return Err(AuthProblem::already_used());
+        Err(NamedAgentError::NotFound) => {
+            return Err(
+                match named_agents::hand_off_refusal(&state, &caller, &request, None).await? {
+                    Some(HandOffRefusal::WrongAccount(error)) => error.into(),
+                    Some(HandOffRefusal::AlreadyUsed) => AuthProblem::already_used(),
+                    None => super::agents::named_problem(NamedAgentError::NotFound),
+                },
+            );
         }
         Err(error) => return Err(super::agents::named_problem(error)),
     };

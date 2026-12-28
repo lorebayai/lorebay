@@ -774,7 +774,7 @@ fn assert_knowledge_states(
     .unwrap();
     let (entry_id, version) = match targets[0] {
         DecisionTarget::Knowledge { entry_id, version } => Some((entry_id, version)),
-        DecisionTarget::Request { .. } => None,
+        DecisionTarget::Request { .. } | DecisionTarget::Task { .. } => None,
     }
     .unwrap();
     assert_eq!(state.operation, "not_me_knowledge");

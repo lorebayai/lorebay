@@ -201,6 +201,7 @@
     "noRequestsMatch": "No requests match",
     "nothingWaiting": "Nothing is waiting on you in <v>{name}</v>.",
     "nothingWaitingWithoutNamespace": "Nothing is waiting on you",
+    "waitingOnName": "Waiting on <v>{name}</v>.",
     "nothingWaitingLine": "Questions, approvals, and reviews will appear here when they need you.",
     "markAllRead": "Mark all read",
     "markAsRead": "Mark as read",

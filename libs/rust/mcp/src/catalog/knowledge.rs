@@ -124,8 +124,8 @@ pub(super) fn list_person_requests() -> (ToolName, Tool) {
 pub(super) fn get_person_request() -> (ToolName, Tool) {
     with_request_card(tool(
         ToolName::GetPersonRequest,
-        "Read one request by request_id (Question, Approval, Knowledge proposal, or Result review), including who it asks (waits_on), status, resolution/answer, assignment history, and each proposal target, content, revision, hash, decisions and actors. For a waiting Approval, say holds the link where its person approves it.",
-        json!({"request_id":request_id()}),
+        "Read one request by ID or by a key unique across your spaces (Question, Approval, Knowledge proposal, or Result review), including who it asks (waits_on), status, resolution/answer, assignment history, and each proposal target, content, revision, hash, decisions and actors. For a waiting Approval, say holds the link where its person approves it.",
+        json!({"request_id":{"type":"string", "description":"Request ID or key from an arrival or list_requests. Use the ID when the key is ambiguous."}}),
         &["request_id"],
         true,
     ))

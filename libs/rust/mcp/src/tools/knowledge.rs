@@ -7,9 +7,9 @@ use lorebay_core::{
     control_wait, decline_request_in_namespace, list_knowledge, list_request_reads, offer_task,
     question_words, read_knowledge_entry, read_knowledge_entry_by_id,
     read_person_request_after_withdrawal, read_person_request_by_id,
-    read_person_request_by_proposal_id, read_task_by_id, resent_approval_words,
-    revise_person_request_by_id, rule_words, submit_person_request_with_space,
-    withdraw_person_request,
+    read_person_request_by_proposal_id, read_person_request_in_namespace_with_space,
+    read_task_by_id, resent_approval_words, revise_person_request_by_id, rule_words,
+    submit_person_request_with_space, withdraw_person_request,
 };
 use lorebay_http::{WriteOutcome, WriteResult};
 use lorebay_messages::Message;
@@ -18,6 +18,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use super::{Arguments, ToolError, ToolName, page_response, target, value};
+use crate::catalog::OwnedCallTarget;
 use crate::idempotency::{Written, first_id, record_id, recorded, write_once};
 
 pub(super) async fn ask(
@@ -218,9 +219,15 @@ pub(super) async fn person_request(
     state: &LibraryState,
     caller: &Caller,
     arguments: &Arguments,
+    delivery_target: &mut Option<OwnedCallTarget>,
 ) -> Result<CallToolResult, ToolError> {
+    let request_ref = arguments.string("request_id")?;
     let (request, space) =
-        read_person_request_by_id(state, caller, &arguments.string("request_id")?).await?;
+        read_person_request_in_namespace_with_space(state, caller, &request_ref, true).await?;
+    *delivery_target = Some(OwnedCallTarget::Object(
+        TargetKind::Request,
+        request.details.id.clone(),
+    ));
     let mut request = match lorebay_core::present_person_request(state, caller, request).await? {
         lorebay_core::RequestRead::Full(request) => request,
         waiting => return Ok(CallToolResult::structured(value(waiting)?)),
