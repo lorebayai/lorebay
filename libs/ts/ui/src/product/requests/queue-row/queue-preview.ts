@@ -11,21 +11,16 @@ export function useQueuePreview(
   words: string,
   waitingWords: readonly string[] | undefined,
 ) {
-  const [preview, setPreview] = useState<string>();
+  const [preview, setPreview] = useState<{ words: string; excerpt: string }>();
+  const hasComparison = waitingWords?.some((other) => other !== words);
 
   useLayoutEffect(() => {
     const label = original.current;
-    if (!label || !waitingWords?.length) {
-      setPreview(undefined);
-      return;
-    }
+    if (!label || !waitingWords?.length) return;
     const differences = waitingWords
       .filter((other) => other !== words)
       .map((other) => firstDifference(words, other));
-    if (!differences.length) {
-      setPreview(undefined);
-      return;
-    }
+    if (!differences.length) return;
 
     function measure(label: HTMLElement) {
       if (label.scrollHeight <= label.clientHeight) {
@@ -64,14 +59,18 @@ export function useQueuePreview(
       const tail = graphemes[end + 14]?.index;
       const difference = words.slice(context, tail).trim();
       const plain = (text: string) => text.replace(/[\u2066-\u2069]/gu, "");
-      setPreview(
-        `${plain(opening)} … ${plain(difference)}${tail === undefined ? "" : "…"}`,
+      const excerpt = `${plain(opening)} … ${plain(difference)}${tail === undefined ? "" : "…"}`;
+      setPreview((current) =>
+        current?.words === words && current.excerpt === excerpt
+          ? current
+          : { words, excerpt },
       );
     }
 
-    const update = () => measure(label);
+    const update = () => {
+      measure(label);
+    };
     const resize = new ResizeObserver(update);
-    update();
     resize.observe(label);
     document.fonts.addEventListener("loadingdone", update);
     return () => {
@@ -80,5 +79,7 @@ export function useQueuePreview(
     };
   }, [original, waitingWords, words]);
 
-  return preview;
+  return hasComparison && preview?.words === words
+    ? preview.excerpt
+    : undefined;
 }
