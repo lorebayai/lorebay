@@ -433,9 +433,12 @@ export function FocusedReview({
       (formChange.stale
         ? reviewChangeKey(proposal.id, formChange)
         : undefined));
+  // A change can drop out for a render, as when it is withdrawn; its reason waits for it.
+  const [reasonFor, setReasonFor] = useState(formChange?.id);
+  if (formChange && formChange.id !== reasonFor) setReasonFor(formChange.id);
   // A reason stays with its change until a decision on it is recorded.
   const [reason, setReason, reasonRestored] = useKeptDraft(
-    formChange?.id,
+    reasonFor,
     "review",
     emptyReason,
   );
