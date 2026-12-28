@@ -274,12 +274,9 @@ pub(super) async fn stale_open_proposals(
         .iter()
         .map(|child| child.request_id)
         .collect::<BTreeSet<_>>();
+    let proposal_ids = children.iter().map(|child| child.id).collect::<Vec<_>>();
     proposals
-        .stale_ids(
-            &children.iter().map(|child| child.id).collect::<Vec<_>>(),
-            now_millis()?,
-            end.status(),
-        )
+        .stale_ids(&proposal_ids, now_millis()?, end.status())
         .await?;
     let history = proposals
         .children(&affected.iter().copied().collect::<Vec<_>>())
