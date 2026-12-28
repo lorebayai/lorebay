@@ -9,7 +9,9 @@ use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::agent_names::{agent_names, agent_names_for_caller, qualifies_for_caller};
+use super::agent_names::{
+    agent_names, agent_names_for_caller, qualified_agent_name, qualifies_for_caller,
+};
 use super::decision_channel::DecisionChannel;
 use super::people::people_with_former;
 use super::person_request_list::own_party_approval_mark;
@@ -526,8 +528,12 @@ impl Lookups {
         let worded = |channel: DecisionChannel| (channel.message().english(), channel);
         if let Some(relay) = self.relay(source) {
             let agent = self.bare_agents.get(&relay.agent_id);
-            let agent = agent.map_or("an agent", String::as_str);
-            return Some(worded(DecisionChannel::relayed(relay, agent)));
+            let person = self.person(relay.person_id).ok();
+            let agent = qualified_agent_name(
+                agent.map_or("an agent", String::as_str),
+                person.as_ref().map(|person| person.name.as_str()),
+            );
+            return Some(worded(DecisionChannel::relayed(relay, &agent)));
         }
         let applied = self.applied(request.id, source);
         let stored = applied.first().and_then(|first| {

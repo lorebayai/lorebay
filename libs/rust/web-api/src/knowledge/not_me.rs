@@ -97,28 +97,33 @@ pub(crate) async fn not_me<S: WebApiState>(
         Ok::<_, ApiProblem>((result, outcome))
     })
     .await?;
-    let result = match written {
-        Written::First(result) => result,
-        Written::Repeated(outcome) if is_mark => {
-            read_knowledge_mark_taken_back(
-                state.library(),
-                &caller,
-                &outcome.result_ids[0].to_string(),
-                &outcome.result_ids[1].to_string(),
-            )
-            .await?
-        }
-        Written::Repeated(outcome) => {
-            read_knowledge_taken_back(
-                state.library(),
-                &caller,
-                &outcome.result_ids[0].to_string(),
-                &outcome.result_ids[1].to_string(),
-            )
-            .await?
-        }
-    };
+    let result = resolve_not_me_result(&state, &caller, written, is_mark).await?;
     Ok(Json(result.try_into()?))
+}
+
+async fn resolve_not_me_result<S: WebApiState>(
+    state: &S,
+    caller: &Caller,
+    written: Written<KnowledgeTakenBack>,
+    is_mark: bool,
+) -> Result<KnowledgeTakenBack, ApiProblem> {
+    match written {
+        Written::First(result) => Ok(result),
+        Written::Repeated(outcome) if is_mark => Ok(read_knowledge_mark_taken_back(
+            state.library(),
+            caller,
+            &outcome.result_ids[0].to_string(),
+            &outcome.result_ids[1].to_string(),
+        )
+        .await?),
+        Written::Repeated(outcome) => Ok(read_knowledge_taken_back(
+            state.library(),
+            caller,
+            &outcome.result_ids[0].to_string(),
+            &outcome.result_ids[1].to_string(),
+        )
+        .await?),
+    }
 }
 
 fn not_me_key(

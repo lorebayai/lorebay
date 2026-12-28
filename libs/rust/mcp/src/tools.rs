@@ -254,10 +254,16 @@ async fn spaces(
     )?;
     if let Some(items) = page["items"].as_array_mut() {
         for item in items {
-            item["caller_person_id"] = json!(caller.person_id());
+            describe_caller(item, caller);
         }
     }
     Ok(page)
+}
+
+fn describe_caller(space: &mut Value, caller: &Caller) {
+    space["caller_person_id"] = json!(caller.person_id());
+    // An agent reads `agent_role` as its own role; the space's setting stays in `settings`.
+    space["agent_role"] = space["role"].clone();
 }
 
 async fn members(
@@ -283,7 +289,7 @@ async fn space(
     arguments: &Arguments,
 ) -> Result<Value, ToolError> {
     let mut result = value(read_space(state, caller, &arguments.space_id()?).await?)?;
-    result["caller_person_id"] = json!(caller.person_id());
+    describe_caller(&mut result, caller);
     Ok(result)
 }
 

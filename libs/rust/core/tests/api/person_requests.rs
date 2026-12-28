@@ -324,6 +324,7 @@ async fn refresh_deletion(
                 PersonRequestRevision {
                     proposal_id: proposal.to_owned(),
                     changes: None,
+                    rationale: None,
                 },
             )
             .await

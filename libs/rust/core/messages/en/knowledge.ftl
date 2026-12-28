@@ -124,3 +124,5 @@ knowledge-removed-summary-secret =
 knowledge-sentences = { $first } { $rest }
 token-personal-context-not-allowed = Personal tokens can't use Personal context. Use your own CLI sign-in.
     .title = Not allowed
+
+core-feed-approval-relay = { $approval }, relayed by { $agent }

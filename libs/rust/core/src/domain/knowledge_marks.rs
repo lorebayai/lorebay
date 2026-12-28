@@ -1569,7 +1569,7 @@ async fn load_mark_relay_map(
     Ok(RequestRelayRepository::builder()
         .connection(tx)
         .build()
-        .by_ids(mark_ids)
+        .by_ids(tenant_id, mark_ids)
         .await?
         .into_iter()
         .filter(|row| row.tenant_id == tenant_id && row.operation == "up_to_date_knowledge")

@@ -18,6 +18,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use super::{Arguments, ToolError, ToolName, page_response, target, value};
+use crate::arguments::id_only;
 use crate::catalog::OwnedCallTarget;
 use crate::idempotency::{Written, first_id, record_id, recorded, write_once};
 
@@ -267,6 +268,7 @@ pub(super) async fn revise(
     let summary = arguments.optional_string("summary");
     let content = arguments.optional_string("content");
     let rule = arguments.optional_bool("rule")?;
+    let rationale = arguments.optional_string("rationale");
     let changes = if path.is_none()
         && name == lorebay_core::DisplayNameChange::Keep
         && summary.is_none()
@@ -290,6 +292,7 @@ pub(super) async fn revise(
             PersonRequestRevision {
                 proposal_id: proposal_id.clone(),
                 changes,
+                rationale,
             },
         )
         .await?;
@@ -302,7 +305,7 @@ pub(super) async fn revise(
             let say = rule_words(state.settings(), &request.person_request);
             request_result(with_say(value(request)?, say), Some(space))
         }
-        // No earlier revision is kept, so a repeat can't say whether the request was outdated.
+        // The write's record holds no outdated mark, so a repeat can't say whether the request was outdated.
         Written::Repeated(outcome) => {
             let id = first_id(&outcome)?;
             let (request, space) =
@@ -798,28 +801,24 @@ pub(super) async fn take_back(
     request_result(WriteResult::done(result), None)
 }
 
-pub(super) async fn mark_up_to_date(
-    state: &LibraryState,
-    caller: &Caller,
+fn parse_mark_items(
     arguments: &Arguments,
-) -> Result<CallToolResult, ToolError> {
-    let space = arguments.space_id()?;
+) -> Result<Vec<lorebay_core::KnowledgeMarkTarget>, ToolError> {
     let entry = arguments.id("entry_id")?;
     let version = arguments
         .optional_i64("version")
         .ok_or_else(ToolError::internal)?;
-    let quote = arguments.optional_string("quote");
     let mut items = vec![lorebay_core::KnowledgeMarkTarget::new(
         lorebay_core::KnowledgeTarget::from_reference(entry)?,
         version,
     )];
-    if let Some(serde_json::Value::Array(extras)) = arguments.value("entries") {
+    if let Some(Value::Array(extras)) = arguments.value("entries") {
         for extra in extras {
             let extra_id = extra["entry"]
                 .as_str()
                 .ok_or_else(ToolError::internal)?
                 .to_owned();
-            let extra_id = crate::arguments::id_only(extra_id);
+            let extra_id = id_only(extra_id);
             if extra_id.is_empty() {
                 return Err(ToolError::validation_field(
                     "entries",
@@ -834,6 +833,17 @@ pub(super) async fn mark_up_to_date(
             ));
         }
     }
+    Ok(items)
+}
+
+pub(super) async fn mark_up_to_date(
+    state: &LibraryState,
+    caller: &Caller,
+    arguments: &Arguments,
+) -> Result<CallToolResult, ToolError> {
+    let space = arguments.space_id()?;
+    let items = parse_mark_items(arguments)?;
+    let quote = arguments.optional_string("quote");
     let call = arguments.write_call(
         caller,
         WriteOperation::UpToDateKnowledge,

@@ -81,7 +81,7 @@
     "proposedRemoval": "Proposed removal of {title}.",
     "changesInBatch": "Changes in this batch",
     "viewEveryChange": "View every change you can approve to approve them together.",
-    "positionWithStatus": "{position} of {total} · {status, select, needsRedoing {needs redoing} withdrawn {withdrawn} declined {declined} editedAndApproved {edited and approved} approved {approved} viewed {viewed} other {not viewed}}",
+    "positionWithStatus": "{position} of {total} · {status, select, needsRedoing {needs redoing} withdrawn {withdrawn} declined {declined} editedAndApproved {edited and approved} approved {approved} takenBack {taken back} viewed {viewed} other {not viewed}}",
     "next": "Next",
     "finishReview": "Finish review"
   },

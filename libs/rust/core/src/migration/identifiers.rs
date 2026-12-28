@@ -822,6 +822,7 @@ pub(super) enum Member {
     CreatedAt,
     Id,
     OwnRole,
+    RemovedActorAt,
     RemovedActorName,
     RemovedAt,
     RemovedCause,

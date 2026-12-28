@@ -42,6 +42,16 @@ pub(super) async fn run(command: Command, store: &Store, mode: OutputMode) -> Re
             decide_proposal(&space, &id, "dismiss", json!({})).await
         }
         Command::Proposals(options) => knowledge_proposals::list(store, options).await,
+        Command::Health { .. }
+        | Command::NotMe { .. }
+        | Command::ReviewDate { .. }
+        | Command::UpToDate { .. } => run_health_command(command, store, mode).await,
+        command => run_entry_command(command, store).await,
+    }
+}
+
+async fn run_health_command(command: Command, store: &Store, mode: OutputMode) -> Result<Outcome> {
+    match command {
         Command::Health {
             space,
             flag,
@@ -80,7 +90,7 @@ pub(super) async fn run(command: Command, store: &Store, mode: OutputMode) -> Re
             version,
             quote,
         } => knowledge_health::up_to_date(store, space.as_deref(), &entry, (version, quote)).await,
-        command => run_entry_command(command, store).await,
+        _ => Err(Failure::local(CLI_USAGE, "Unexpected knowledge command.")),
     }
 }
 

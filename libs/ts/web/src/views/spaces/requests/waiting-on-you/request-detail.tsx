@@ -178,7 +178,7 @@ export function RequestDetail({
   afterActions?: ReactNode;
   recovery?: ReactNode;
   details?: ReactNode;
-  readOnlyHint?: string;
+  readOnlyHint?: ReactNode;
 }) {
   const t = useTranslations();
   const { request, revised } = useHeldRequest(latestRequest);
@@ -673,7 +673,7 @@ export function RequestDetail({
         className={request.question.length > 140 ? css.longWords : css.question}
         dir="auto"
       >
-        {request.person ? (
+        {request.person || request.composed ? (
           isolateValues(request.question, "", wrapValues)
         ) : (
           <>
@@ -682,6 +682,9 @@ export function RequestDetail({
         )}
       </h2>
       {request.heldSpaceDetail && <Notice>{request.heldSpaceDetail}</Notice>}
+      {request.takenBackDecisions?.map(({ id, words }) => (
+        <Notice key={id}>{words}</Notice>
+      ))}
       {outcome?.knowledgeDecisions ? (
         <>
           {why}
@@ -700,7 +703,12 @@ export function RequestDetail({
                   !handled && difference
                     ? difference
                         .filter((line) => !markedRevision(line).marked)
-                        .map((line) => markedRevision(line).after)
+                        .map((line) => {
+                          const text = markedRevision(line).after;
+                          return text.startsWith("Summary: ")
+                            ? text.slice("Summary: ".length)
+                            : text;
+                        })
                     : [];
                 return (
                   <li key={id} dir="auto">
@@ -818,7 +826,11 @@ export function RequestDetail({
               facts={request.approval.values.map(({ name, value }, index) => ({
                 id: String(index),
                 label: name,
-                value: <span dir="auto">{isolateValues(value, "", true)}</span>,
+                value: (
+                  <span className={css.asWritten} dir="auto">
+                    {isolateValues(value, "", true)}
+                  </span>
+                ),
               }))}
             />
           )}

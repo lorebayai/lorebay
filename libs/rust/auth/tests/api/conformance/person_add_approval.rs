@@ -668,7 +668,7 @@ async fn approve_add_person_restores_former_member_as_member() -> Result<()> {
 }
 
 #[tokio::test]
-async fn approve_add_person_resolves_when_person_is_already_in() -> Result<()> {
+async fn read_add_person_request_closes_when_person_is_already_in() -> Result<()> {
     with_database(async |db| {
         let orgs = TwoOrgs::setup(db).await?;
         let state = orgs.state();
@@ -676,17 +676,11 @@ async fn approve_add_person_resolves_when_person_is_already_in() -> Result<()> {
         let body = json!({"name": "alice", "id": "alice"});
         add_to_studio(state, bob.bearer()?, body, StatusCode::CREATED).await?;
         let id = bob.asked(state, json!({"name": "alice"})).await?;
+
         let shown = read_request((&orgs, state), bob.bearer()?, &id).await?;
-        assert_eq!(
-            shown["already_holds"], "alice is already in Studio.",
-            "{shown}"
-        );
-        let before = listed_people(state, "studio", bob.bearer()?).await?;
 
-        approve((&orgs, state), bob.bearer()?, &id, StatusCode::OK).await?;
-
-        let after = listed_people(state, "studio", bob.bearer()?).await?;
-        assert_eq!(after, before);
+        let made_none = "No change was made. alice is already in Studio.";
+        assert_eq!(shown["reason"], made_none, "{shown}");
         Ok(())
     })
     .await

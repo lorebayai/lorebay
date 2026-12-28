@@ -1431,11 +1431,7 @@ async fn dispatch_entry<S: WebApiState>(
         entry: path.rest,
     };
     let method = request.method().clone();
-    let language = request
-        .extensions()
-        .get::<RequestLanguage>()
-        .copied()
-        .unwrap_or(RequestLanguage { asked: None });
+    let language = request_language(&request);
     let request_path = request.uri().path().to_owned();
     let primary_action = EntryAction::resolve(EntryOperation::Entry, &method);
     let suffix = suffix_pair(&entry_path.entry).map(|(_, op)| op);
@@ -1453,19 +1449,12 @@ async fn dispatch_entry<S: WebApiState>(
     if let (Some(EntryAction::UpToDate), Some((prefix, _))) =
         (secondary_action, suffix_pair(&entry_path.entry))
     {
-        let path = EntryPath {
-            space: entry_path.space,
-            entry: prefix.to_owned(),
-        };
-        return execute_operation(
+        return execute_up_to_date(
             state,
             caller,
-            (path, EntryAction::UpToDate),
+            (entry_path.space, prefix),
             (prepared, key),
-            ReadMode {
-                language,
-                record_read: false,
-            },
+            language,
         )
         .await;
     }
@@ -1479,16 +1468,42 @@ async fn dispatch_entry<S: WebApiState>(
     let Some(action) = EntryAction::resolve(operation, &method) else {
         return Ok(method_refusal(&request_path, &method, operation.allow()));
     };
-    let record_read = method == Method::GET;
+    let mode = ReadMode {
+        language,
+        record_read: method == Method::GET,
+    };
+    execute_operation(state, caller, (path, action), (prepared, key), mode).await
+}
+
+fn request_language(request: &Request) -> RequestLanguage {
+    request
+        .extensions()
+        .get::<RequestLanguage>()
+        .copied()
+        .unwrap_or(RequestLanguage { asked: None })
+}
+
+async fn execute_up_to_date<S: WebApiState>(
+    state: S,
+    caller: lorebay_core::Caller,
+    (space, prefix): (String, &str),
+    (prepared, key): (PreparedInput, Option<IdempotencyKey>),
+    language: RequestLanguage,
+) -> Result<Response, ApiProblem> {
+    let path = EntryPath {
+        space,
+        entry: prefix.to_owned(),
+    };
+    let mode = ReadMode {
+        language,
+        record_read: false,
+    };
     execute_operation(
         state,
         caller,
-        (path, action),
+        (path, EntryAction::UpToDate),
         (prepared, key),
-        ReadMode {
-            language,
-            record_read,
-        },
+        mode,
     )
     .await
 }

@@ -73,7 +73,7 @@ server or asks. Commands use the namespace last signed in to or set by
 `space use`, kept by ID; `--namespace <slug or ID>` selects another once, or preselects one on `login`.
 Fresh sign-in opens the browser; signing in again ends that device's prior
 sign-in. In Claude Code, Codex, and Antigravity outside its sandbox, commands
-act as the agent (`--rationale` on `request create`/`change`/`delete`).
+act as the agent (`--rationale` on `request create`/`change`/`delete`, optional on `revise`).
 `--json` prints JSON lines, including counts for `task history` and `pin list`, and `next` when more results are available.
 `member list` nests agents. `--space` takes a slug or `<namespace>/<space>`.
 `request approve` uses the last review or the `approval_version` from `request show --json` passed as `--version`.

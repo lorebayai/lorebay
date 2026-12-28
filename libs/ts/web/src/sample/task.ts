@@ -410,8 +410,7 @@ Object.assign(variants, {
     why: "No reviewer yet",
     role: "viewer",
     ask: undefined,
-    noReviewerReason:
-      "No reviewer besides Miles · ask an owner or admin of Crew launch.",
+    noReviewerReason: "No reviewer has been assigned.",
   },
   "already-answered": {
     ...scenes.waiting,

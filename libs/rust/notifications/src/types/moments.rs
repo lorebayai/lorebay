@@ -32,6 +32,8 @@ pub(super) const AGENT: &str = "agent";
 pub(super) const AGENTS: &str = "agents";
 /// The task keys a removal canceled.
 pub(super) const CANCELED_TASKS: &str = "canceled_tasks";
+/// The canceled task keys paired with their space IDs for an org removal.
+pub(super) const CANCELED_TASK_SPACES: &str = "canceled_task_spaces";
 /// When an unused sign-in will disconnect.
 pub(super) const DISCONNECTS_AT: &str = "disconnects_at";
 /// A disconnect's or a stopped token's reason code.
