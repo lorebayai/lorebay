@@ -1167,7 +1167,12 @@ export function useTaskDecision(
           error: formatBeatenBy(t, locale, hold.beaten_by, timeZone, reader),
         };
       }
-      if (hold && hold.kind === "pick" && hold.state === "taken_back") {
+      if (
+        optionId !== undefined &&
+        hold &&
+        hold.kind === "pick" &&
+        hold.state === "taken_back"
+      ) {
         onDone();
         return {
           ok: false,
@@ -1281,14 +1286,6 @@ export function useTaskDecision(
           ok: false,
           code: "request.already_decided",
           error: formatBeatenBy(t, locale, hold.beaten_by, timeZone, reader),
-        };
-      }
-      if (hold && hold.kind === "pick" && hold.state === "taken_back") {
-        onDone();
-        return {
-          ok: false,
-          code: "request.taken_back",
-          error: t("web.tasks.taskPage.saveAnswerFailed", { brand }),
         };
       }
       const clearedKey = entries[ask.id]?.syncedKey;

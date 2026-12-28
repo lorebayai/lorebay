@@ -719,6 +719,10 @@ export function SpaceMembersClient({
       });
       if (answer.ok) {
         roleKeysRef.current.delete(person.id);
+        const prefix = `${space.id}|${person.id}|`;
+        for (const key of addKeysRef.current.keys()) {
+          if (key.startsWith(prefix)) addKeysRef.current.delete(key);
+        }
         clearConfirmationState();
         setRecord(undefined);
         setRefusal(undefined);

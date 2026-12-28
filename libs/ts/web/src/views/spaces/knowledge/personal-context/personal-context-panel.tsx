@@ -14,7 +14,7 @@ import {
   FieldError,
   FieldLabel,
 } from "@lorebay/ui/field";
-import { OutcomeLine } from "@lorebay/ui/outcome-line";
+import { OutcomeLine, OutcomeRefresh } from "@lorebay/ui/outcome-line";
 import { SidePanel, SidePanelActions } from "@lorebay/ui/side-panel";
 import { Skeleton } from "@lorebay/ui/skeleton";
 import { Textarea } from "@lorebay/ui/textarea";
@@ -359,6 +359,9 @@ function EditStep({
   const heading = useRef<HTMLHeadingElement>(null);
   const latestHeading = useRef<HTMLHeadingElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
+  const attempted = useRef<{ revision: string; text: string } | undefined>(
+    undefined,
+  );
   const { document, pending, run, readAgain } = session;
   const current = document ?? start;
   const changed = current.revision !== start.revision;
@@ -382,14 +385,18 @@ function EditStep({
       field.current?.focus();
       return;
     }
+    const text = normalizeText(draft);
     const revision =
-      session.outcome?.kind === "unknown" ? start.revision : current.revision;
+      session.outcome?.kind === "unknown" && attempted.current?.text === text
+        ? attempted.current.revision
+        : current.revision;
+    attempted.current = { revision, text };
     void run(
       "save",
       () =>
         source.save({
           revision,
-          text: normalizeText(draft),
+          text,
         }),
       ({ removed }) => {
         onDone(removed);
@@ -843,7 +850,9 @@ export function PersonalContextPanel({
             }}
           >
             {presence.open && (
-              <OutcomeLine outcome={outcome} onRetry={outcome?.retry} />
+              <OutcomeRefresh.Provider value={session.checkAgain}>
+                <OutcomeLine outcome={outcome} onRetry={outcome?.retry} />
+              </OutcomeRefresh.Provider>
             )}
           </ConfirmDialog>
         )}
