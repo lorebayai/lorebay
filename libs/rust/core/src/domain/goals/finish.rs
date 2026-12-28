@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::slice::from_ref;
 
+use chrono::{DateTime, Utc};
 use lorebay_messages::{Message, Value as MessageValue, message};
 use sea_orm::{DatabaseTransaction, DbErr, Set};
 use serde_json::json;
@@ -494,19 +495,7 @@ pub async fn reopen_goal(
         .build()
         .update(active)
         .await?;
-    let latest = latest_row(write, row.id).await?;
-    if let Some(pursuit) = latest.as_ref() {
-        let version = Some(updated.terms_version);
-        queue_pursuer_notice(write, caller, "goal_changed", (pursuit, version), now)?;
-    }
-    queue_goal_agent_notices(
-        write,
-        caller,
-        &updated,
-        latest.as_ref().map(|pursuit| pursuit.agent_id),
-        (updated.terms_version, now),
-    )
-    .await?;
+    notify_reopened(write, caller, &updated, now).await?;
     write.record_metadata(
         WriteOperation::ReopenGoal,
         &caller.tenant_id,
@@ -522,6 +511,27 @@ pub async fn reopen_goal(
         updated,
         &authorized,
         None,
+    )
+    .await
+}
+
+async fn notify_reopened(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    updated: &space_goal::Model,
+    now: DateTime<Utc>,
+) -> Result<(), GoalError> {
+    let latest = latest_row(write, updated.id).await?;
+    if let Some(pursuit) = latest.as_ref() {
+        let version = Some(updated.terms_version);
+        queue_pursuer_notice(write, caller, "goal_changed", (pursuit, version), now)?;
+    }
+    queue_goal_agent_notices(
+        write,
+        caller,
+        updated,
+        latest.as_ref().map(|pursuit| pursuit.agent_id),
+        (updated.terms_version, now),
     )
     .await
 }

@@ -4977,34 +4977,7 @@ async fn feed_shows_declined_proposal_and_take_back_and_terms_change() {
     with_sqlite(async |f, _| {
         f.space().await;
         let (state, juno) = super::person_requests::relay_state(f, Gates::default());
-        let proposer = f.agent_named(&f.person, "Proposer").await;
-        f.join_agent(&proposer, SPACE).await;
-        let input: lorebay_core::ProposedGoal = serde_json::from_value(json!({
-            "title": "Launch plan",
-            "outcome": {"parts": [{"quoted": "Ship the release"}]},
-            "checks": [{"wording": {"parts": [{"inferred": "The release is usable"}]}}],
-            "due": "2099-12-31"
-        }))
-        .unwrap();
-        let proposed = state
-            .run_write(async |w| lorebay_core::propose_goal(w, &proposer, SPACE, input).await)
-            .await
-            .unwrap();
-        let created_ev = latest_event(&f.database, "request.created").await;
-        let decline = lorebay_core::GoalDecline {
-            from_step_up_page: false,
-            request: None,
-            version: 1,
-            reason: "Too narrow".into(),
-            quote: Some("Too narrow".into()),
-        };
-        state
-            .run_write(async |w| {
-                lorebay_core::decline_goal(w, &juno, feed_goal_at(&proposed.key), decline).await
-            })
-            .await
-            .unwrap();
-        let resolved_ev = latest_event(&f.database, "request.resolved").await;
+        let (key, created_ev, resolved_ev) = propose_and_decline(f, &state, &juno).await;
         let req_id = resolved_ev.refs.record.as_ref().unwrap().id.to_string();
         let decision = resolved_ev.metadata["decision"]
             .as_str()
@@ -5023,32 +4996,19 @@ async fn feed_shows_declined_proposal_and_take_back_and_terms_change() {
         )
         .await
         .unwrap();
-        let page = goal_feed_page(f, &state, &proposed.key).await;
+        let page = goal_feed_page(f, &state, &key).await;
+        let texts: Vec<_> = page.items[0]
+            .lines
+            .iter()
+            .map(|l| l.text.as_str())
+            .collect();
         assert_eq!(page.items[0].record.state.as_deref(), Some("Declined"));
         assert!(
-            page.items[0]
-                .lines
-                .iter()
-                .any(|line| line.text == "Declined Launch plan · Too narrow"),
-            "{:?}",
-            page.items[0].lines
+            texts.contains(&"Declined Launch plan · Too narrow"),
+            "{texts:?}"
         );
-        assert!(
-            page.items[0]
-                .lines
-                .iter()
-                .any(|line| line.text == "Proposed Launch plan"),
-            "{:?}",
-            page.items[0].lines
-        );
-        assert!(
-            page.items[0]
-                .lines
-                .iter()
-                .all(|line| line.request.is_none()),
-            "{:?}",
-            page.items[0].lines
-        );
+        assert!(texts.contains(&"Proposed Launch plan"), "{texts:?}");
+        assert!(page.items[0].lines.iter().all(|l| l.request.is_none()));
         void_relayed_decision(f, &state, &req_id, decision, true).await;
         let voided_ev = latest_event(&f.database, "request.decision_voided").await;
         apply_batch(
@@ -5058,17 +5018,53 @@ async fn feed_shows_declined_proposal_and_take_back_and_terms_change() {
         )
         .await
         .unwrap();
-        let after = goal_feed_page(f, &state, &proposed.key).await;
+        let after = goal_feed_page(f, &state, &key).await;
         assert!(
             after.items[0]
                 .lines
                 .iter()
-                .any(|line| line.text == "Took back decline on Launch plan (Not me)"),
+                .any(|l| l.text == "Took back decline on Launch plan (Not me)"),
             "{:?}",
             after.items[0].lines
         );
     })
     .await;
+}
+
+async fn propose_and_decline(
+    f: &Fixture,
+    state: &LibraryState,
+    juno: &Caller,
+) -> (String, Event, Event) {
+    let proposer = f.agent_named(&f.person, "Proposer").await;
+    f.join_agent(&proposer, SPACE).await;
+    let input: lorebay_core::ProposedGoal = serde_json::from_value(json!({
+        "title": "Launch plan",
+        "outcome": {"parts": [{"quoted": "Ship the release"}]},
+        "checks": [{"wording": {"parts": [{"inferred": "The release is usable"}]}}],
+        "due": "2099-12-31"
+    }))
+    .unwrap();
+    let proposed = state
+        .run_write(async |w| lorebay_core::propose_goal(w, &proposer, SPACE, input).await)
+        .await
+        .unwrap();
+    let created_ev = latest_event(&f.database, "request.created").await;
+    let decline = lorebay_core::GoalDecline {
+        from_step_up_page: false,
+        request: None,
+        version: 1,
+        reason: "Too narrow".into(),
+        quote: Some("Too narrow".into()),
+    };
+    state
+        .run_write(async |w| {
+            lorebay_core::decline_goal(w, juno, feed_goal_at(&proposed.key), decline).await
+        })
+        .await
+        .unwrap();
+    let resolved_ev = latest_event(&f.database, "request.resolved").await;
+    (proposed.key, created_ev, resolved_ev)
 }
 
 #[tokio::test]

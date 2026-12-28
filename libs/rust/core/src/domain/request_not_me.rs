@@ -1256,25 +1256,7 @@ pub(super) async fn settle_void(
     let knowledge = relay.operation == "decline_knowledge";
     // Reopening clears the decision time used to detect a gap between blockers.
     let wait_started_at = Box::pin(reopened_wait_start(write, row)).await?;
-    let parent = if knowledge {
-        let (proposal, entry) = declined_child(write, &relay).await?;
-        reopen_decline(
-            write,
-            (before.clone(), proposal, entry),
-            relay.person_id,
-            at,
-        )
-        .await?
-    } else if before.kind == "achievement" {
-        Box::pin(super::goals::reopen_achievement(
-            write,
-            before.clone(),
-            relay.person_id,
-        ))
-        .await?
-    } else {
-        reopen_request(write, before.clone(), relay.person_id, at).await?
-    };
+    let parent = reopen_for_void(write, &before, &relay, (knowledge, at)).await?;
     RequestRelayRepository::builder()
         .connection(write.transaction())
         .build()
@@ -1300,6 +1282,33 @@ pub(super) async fn settle_void(
     }
     *row = parent;
     Ok(())
+}
+
+async fn reopen_for_void(
+    write: &mut crate::Write<'_>,
+    before: &request::Model,
+    relay: &relay::Model,
+    (knowledge, at): (bool, i64),
+) -> Result<request::Model, PersonRequestError> {
+    if knowledge {
+        let (proposal, entry) = declined_child(write, relay).await?;
+        reopen_decline(
+            write,
+            (before.clone(), proposal, entry),
+            relay.person_id,
+            at,
+        )
+        .await
+    } else if before.kind == "achievement" {
+        Box::pin(super::goals::reopen_achievement(
+            write,
+            before.clone(),
+            relay.person_id,
+        ))
+        .await
+    } else {
+        reopen_request(write, before.clone(), relay.person_id, at).await
+    }
 }
 
 async fn declined_child(

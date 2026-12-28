@@ -850,45 +850,7 @@ async fn changing_terms_and_reopening_tell_verifiers_and_last_pursuer() {
                     k == "goal_changed" && words.contains("G-1 is at terms v2 now")
                 })
         );
-        let pass = lorebay_core::NewFinding {
-            verdict: Some(lorebay_core::GoalVerdict::Pass),
-            evidence: Some("https://ci.example.com/1".into()),
-            wording_version: Some(2),
-            ..Default::default()
-        };
-        state
-            .run_write(async |w| {
-                lorebay_core::add_finding(w, &checker, at("G-1"), "C-1", pass).await
-            })
-            .await
-            .unwrap();
-        let preview = state
-            .run_write(async |w| {
-                lorebay_core::confirm_goal(
-                    w,
-                    &f.person,
-                    at("G-1"),
-                    lorebay_core::GoalConfirm::default(),
-                )
-                .await
-            })
-            .await
-            .unwrap_err();
-        let rev = match preview {
-            GoalError::ConfirmPreview { preview, .. } => preview["revision"].as_i64().unwrap(),
-            other => panic!("{other:?}"),
-        };
-        state
-            .run_write(async |w| {
-                let input = lorebay_core::GoalConfirm {
-                    revision: Some(rev),
-                    confirm: true,
-                    ..lorebay_core::GoalConfirm::default()
-                };
-                lorebay_core::confirm_goal(w, &f.person, at("G-1"), input).await
-            })
-            .await
-            .unwrap();
+        pass_and_confirm(&state, &f.person, &checker, 2).await;
         clock.advance(1);
         state
             .run_write(async |w| reopen_goal(w, &f.person, SPACE, "G-1").await)
@@ -907,6 +869,41 @@ async fn changing_terms_and_reopening_tell_verifiers_and_last_pursuer() {
         );
     })
     .await;
+}
+
+async fn pass_and_confirm(state: &LibraryState, owner: &Caller, checker: &Caller, version: i64) {
+    let pass = lorebay_core::NewFinding {
+        verdict: Some(lorebay_core::GoalVerdict::Pass),
+        evidence: Some("https://ci.example.com/1".into()),
+        wording_version: Some(version),
+        ..Default::default()
+    };
+    state
+        .run_write(async |w| lorebay_core::add_finding(w, checker, at("G-1"), "C-1", pass).await)
+        .await
+        .unwrap();
+    let preview = state
+        .run_write(async |w| {
+            lorebay_core::confirm_goal(w, owner, at("G-1"), lorebay_core::GoalConfirm::default())
+                .await
+        })
+        .await
+        .unwrap_err();
+    let rev = match preview {
+        GoalError::ConfirmPreview { preview, .. } => preview["revision"].as_i64().unwrap(),
+        other => panic!("{other:?}"),
+    };
+    state
+        .run_write(async |w| {
+            let input = lorebay_core::GoalConfirm {
+                revision: Some(rev),
+                confirm: true,
+                ..lorebay_core::GoalConfirm::default()
+            };
+            lorebay_core::confirm_goal(w, owner, at("G-1"), input).await
+        })
+        .await
+        .unwrap();
 }
 
 async fn arrivals_in(state: &LibraryState, caller: &Caller) -> Vec<(String, String)> {
