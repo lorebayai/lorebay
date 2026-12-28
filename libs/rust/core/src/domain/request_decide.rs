@@ -25,8 +25,8 @@ use super::person_request_apply::StepUpWait;
 use super::person_request_withdraw::PersonRequestTarget;
 use super::person_request_withdraw::apply_withdrawal;
 use super::person_requests::{
-    is_asking_agent, is_party, person_request_result, project_request_result, unknown_request,
-    withhold_change_words,
+    is_asking_agent, is_party, person_request_result, project_request_result,
+    reads_archive_approval, unknown_request, withhold_change_words,
 };
 use super::record_deletion::DeletedOfferOutcome;
 use super::request_arrivals::queue_withdrawal;
@@ -116,7 +116,7 @@ pub struct RequestDecline {
 pub enum ApproveRequestOutcome {
     Done(Box<DecidedRequest>),
     Waiting(StepUpWait),
-    /// The change asked for can never be made, so the approval only withdrew the request.
+    /// The change asked for cannot or need not be made, so the approval only withdrew the request.
     Withdrawn(Box<DecidedRequest>),
 }
 
@@ -826,6 +826,12 @@ pub async fn record_request_pickup(
         .read_in_tenant(&caller.tenant_id, request)
         .await?
         .ok_or(PersonRequestError::NotFound)?;
+    if reads_archive_approval(write.handle(), caller, &discovered).await? {
+        open_request_spaces(write, &discovered, SpaceEntry::Other, None).await?;
+        let mut row = lock_request_in_tenant(write, &caller.tenant_id, request).await?;
+        let now = stored_time(write.now_millis()?)?.with_timezone(&Utc);
+        return save_pickup(write, caller, &mut row, now).await;
+    }
     let (mut row, role) =
         lock_for_reader(write, caller, (&discovered, request), ReaderWrite::Pickup).await?;
     if row.requester_agent_id != caller.agent_id() || caller.agent_id().is_none() {
@@ -850,9 +856,18 @@ pub async fn record_request_pickup(
     {
         super::task_leases::reconcile_request(write, &row).await?;
     }
+    save_pickup(write, caller, &mut row, now).await
+}
+
+async fn save_pickup(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    row: &mut space_person_request::Model,
+    now: DateTime<Utc>,
+) -> Result<Option<ApiTime>, PersonRequestError> {
     if row.status == "resolved" && row.picked_up_at.is_none() {
         row.picked_up_at = Some(now.fixed_offset());
-        save_request(write, &row).await?;
+        save_request(write, row).await?;
         write.record(
             WriteOperation::RecordRequestPickup,
             &caller.tenant_id,

@@ -293,7 +293,7 @@ async fn goal_health_change_notifies_owner_only_when_caused_by_another_member() 
     let items = page["items"].as_array().context("items")?;
     ensure!(items.len() == 1 && items[0]["kind"] == "goal", "{items:?}");
     ensure!(
-        items[0]["text"] == "G-1 Launch plan is Off track · Annual plans",
+        items[0]["text"] == "G-1 Launch plan is Off track · C-1 failed · Annual plans",
         "{items:?}"
     );
     let code = items[0]["id"].as_str().context("update code")?;

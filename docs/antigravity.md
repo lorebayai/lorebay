@@ -44,8 +44,8 @@ its `skill/` folder must hold `.antigravity-plugin/`.
 
 Start `agy` with `SSL_CERT_FILE` set to a bundle of the system's certificate
 authorities and yours, such as the `bundle.pem` that
-[the skill's README](../skill/README.md#usage) builds. It covers both `agy`'s
-connection and the plugin's hooks.
+[the skill's README](../skill/README.md#configuration) builds. It covers both
+`agy`'s connection and the plugin's hooks.
 
 ```bash
 SSL_CERT_FILE=/path/to/bundle.pem agy

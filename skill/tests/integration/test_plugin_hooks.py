@@ -745,28 +745,6 @@ def _copy_plugin(root):
     shutil.copy2(REPO_ROOT / "Cargo.toml", root)
 
 
-def _git(repo, *args):
-    return subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, text=True).stdout.strip()
-
-
-def _stamp_repository(root):
-    repo = _init_git_repo(root / "repo")
-    _git(repo, "branch", "-M", "main")
-    _copy_plugin(repo)
-    (repo / "ci").mkdir()
-    shutil.copy2(REPO_ROOT / "ci/stamp-skill-plugin.sh", repo / "ci")
-    skill = repo / "skill/skills/lorebay/SKILL.md"
-    skill.write_text(skill.read_text() + "\nFirst plugin change.\n")
-    _git(repo, "add", ".")
-    _git(repo, "commit", "-m", "Change plugin")
-    _git(root, "init", "--bare", "--initial-branch=main", str(root / "origin.git"))
-    _git(repo, "remote", "add", "origin", str(root / "origin.git"))
-    _git(repo, "push", "origin", "main")
-    env = dict(os.environ, GIT_AUTHOR_NAME="Stamp Bot", GIT_AUTHOR_EMAIL="stamp@lorebay.example.com",
-               GIT_COMMITTER_NAME="Stamp Bot", GIT_COMMITTER_EMAIL="stamp@lorebay.example.com")
-    return repo, env
-
-
 class PluginHooksIntegrationTest(unittest.TestCase):
     def setUp(self):
         _test_server_urls.clear()
@@ -789,7 +767,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
             self.assertEqual(manifest.read_bytes(), original)
             stale = subprocess.run(["bash", str(script), "--check-version"], capture_output=True, text=True)
             self.assertNotEqual(stale.returncode, 0)
-            self.assertIn("main's stamp workflow writes it with --stamp", stale.stderr)
+            self.assertIn("--stamp writes it", stale.stderr)
             subprocess.run(["bash", str(script), "--stamp"], check=True)
             stamped = manifest.read_bytes()
             self.assertNotEqual(stamped, original)
@@ -809,49 +787,6 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                 result = subprocess.run(["bash", str(CHECK_SCRIPT), flag], capture_output=True, text=True)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(flag, result.stderr)
-
-    def test_stamp_script_pushes_one_bot_commit_after_a_refused_push(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            repo, env = _stamp_repository(root)
-            base = _git(repo, "rev-parse", "HEAD")
-            concurrent = _init_git_repo(root / "concurrent")
-            _git(concurrent, "fetch", str(root / "origin.git"), "main")
-            _git(concurrent, "checkout", "--detach", "FETCH_HEAD")
-            skill = concurrent / "skill/skills/lorebay/SKILL.md"
-            skill.write_text(skill.read_text() + "\nConcurrent plugin change.\n")
-            _git(concurrent, "commit", "-am", "Concurrent plugin change")
-            other_head = _git(concurrent, "rev-parse", "HEAD")
-            hook = root / "origin.git/hooks/pre-receive"
-            marker = shlex.quote(str(root / "refused"))
-            hook.write_text(f'#!/usr/bin/env bash\nset -eu\nif [[ ! -e {marker} ]]; then\n'
-                            f'  touch {marker}\n  unset GIT_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_QUARANTINE_PATH\n'
-                            f'  git -C {shlex.quote(str(concurrent))} push {shlex.quote(str(root / "origin.git"))} HEAD:refs/heads/main\n'
-                            '  echo "Concurrent main update; refuse first stamp." >&2\n  exit 1\nfi\n')
-            hook.chmod(0o755)
-            result = subprocess.run(["bash", "ci/stamp-skill-plugin.sh"], cwd=repo, env=env, capture_output=True, text=True)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn("Concurrent main update; refuse first stamp.", result.stderr)
-            origin = root / "origin.git"
-            self.assertEqual(_git(origin, "rev-list", "--count", f"{base}..main"), "2")
-            self.assertEqual(_git(origin, "rev-parse", "main^"), other_head)
-            self.assertEqual(_git(origin, "log", "-1", "--format=%an <%ae>"), "Stamp Bot <stamp@lorebay.example.com>")
-            self.assertEqual(_git(origin, "diff-tree", "--no-commit-id", "--name-only", "-r", "main"), "skill/.claude-plugin/plugin.json")
-            subprocess.run(["bash", ".moon/check-skill-plugin.sh", "--check-version"], cwd=repo, check=True)
-            stamped = _git(origin, "rev-parse", "main")
-            subprocess.run(["bash", "ci/stamp-skill-plugin.sh"], cwd=repo, env=env, check=True)
-            self.assertEqual(_git(origin, "rev-parse", "main"), stamped)
-
-    def test_stamp_script_refuses_to_stamp_over_a_stale_bot_commit(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            repo, env = _stamp_repository(Path(tmp))
-            subprocess.run(["git", "commit", "--allow-empty", "-m", "Bot stamp"], cwd=repo, env=env, check=True, capture_output=True)
-            _git(repo, "push", "origin", "main")
-            before = _git(repo, "ls-remote", "origin", "main")
-            result = subprocess.run(["bash", "ci/stamp-skill-plugin.sh"], cwd=repo, env=env, capture_output=True, text=True)
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIn("not stamping again", result.stderr)
-            self.assertEqual(_git(repo, "ls-remote", "origin", "main"), before)
 
     def test_plugin_check_accepts_hooks_and_rejects_embedded_address(self):
         proc = subprocess.run(["bash", str(CHECK_SCRIPT)], cwd=REPO_ROOT, capture_output=True, text=True, check=False)

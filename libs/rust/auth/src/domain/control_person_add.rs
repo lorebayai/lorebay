@@ -7,7 +7,8 @@ use lorebay_core::{
     ApprovalValue, CallTarget, Caller, ControlOperation, ControlRequest, LibraryState, OrgRole,
     OwnSubject, PersonAddOffer, PersonAddVia, PersonRequestEntry, PersonRequestError, ResolveAsk,
     ResolvedAsk, Settings, Tenant, TenantKind, TenantSlug, TextSanitizer, Verdict, Write,
-    WriteOperation, WriteSubject, lock_tenant_for_person_change, person_by_id, resolve_tenant,
+    WriteOperation, WriteSubject, change_holds, lock_tenant_for_person_change, person_by_id,
+    resolve_tenant,
 };
 use lorebay_http::validation_failed;
 use lorebay_types::{Clock, Parts};
@@ -369,8 +370,8 @@ async fn check_existing(
             .map_err(anyhow::Error::from)?
             .filter(|person| person.removed_at.is_none())
     {
-        let words = format!("{} is already in {}.", person.name, org.name);
-        return Ok(Verdict::AlreadyHolds(words));
+        let holds = change_holds("in-org", &person.name, &org.name, "");
+        return Ok(Verdict::AlreadyHolds(holds));
     }
     Ok(Verdict::Ready(Some(add_offer(account.id))))
 }

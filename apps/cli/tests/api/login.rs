@@ -188,6 +188,31 @@ async fn login_preserves_cli_sign_in_when_new_sign_in_fails() {
 }
 
 #[tokio::test]
+async fn login_includes_namespace_in_verification_link() {
+    let server = Server::start().await;
+    let args = [
+        "login",
+        "--server",
+        &server.url,
+        "--namespace",
+        "team",
+        "--no-browser",
+    ];
+    let login = DeviceSigningIn::start(server.cli(&args).spawn().unwrap()).await;
+    assert_eq!(login.link.path(), "/sign-in/code");
+    let picked = login
+        .complete
+        .query_pairs()
+        .find(|(key, _)| key == "namespace");
+    assert_eq!(
+        picked.map(|(_, value)| value.into_owned()).as_deref(),
+        Some("team")
+    );
+    server.decide_device(&login, "decline").await;
+    assert_eq!(login.finish().await.status.code(), Some(1));
+}
+
+#[tokio::test]
 async fn login_continues_when_browser_cannot_open() {
     let server = Server::start().await;
     let login = DeviceSigningIn::start(

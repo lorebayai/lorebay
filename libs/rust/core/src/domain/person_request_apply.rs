@@ -1711,7 +1711,7 @@ async fn save_edited_target(
     KnowledgeProposalRevisionRepository::builder()
         .connection(write.transaction())
         .build()
-        .insert(revision_of(stored))
+        .insert_many(vec![revision_of(stored)])
         .await?;
     target.revision = stored
         .revision

@@ -575,9 +575,8 @@ export function projectFocusedRequest(
   const kind = knowledgeProposal ? "Review" : requestKind(req.kind);
   const words = req.words;
 
-  const questionText = knowledgeProposal
-    ? knowledgeProposalName(t, req, ctx.reader)
-    : words && "question" in words
+  const asked =
+    words && "question" in words
       ? words.question
       : words && "action" in words
         ? words.action
@@ -587,7 +586,11 @@ export function projectFocusedRequest(
             ? words.needs
             : words && "headline" in words
               ? words.headline
-              : (req.target?.title ?? t("web.requests.name.request"));
+              : undefined;
+  const composed = knowledgeProposal || asked === undefined;
+  const questionText = knowledgeProposal
+    ? knowledgeProposalName(t, req, ctx.reader)
+    : (asked ?? req.target?.title ?? t("web.requests.name.request"));
 
   const options =
     words && "options" in words
@@ -759,6 +762,7 @@ export function projectFocusedRequest(
     taskFinished: req.task?.state === "done" || undefined,
     target,
     question: questionText,
+    composed: composed || undefined,
     options,
     optionOnly,
     why,
