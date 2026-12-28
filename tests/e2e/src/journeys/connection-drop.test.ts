@@ -97,7 +97,12 @@ for (const [size, viewport] of Object.entries(sizes)) {
         .getByRole("button", { name: "Try again" })
         .click({ trial: true });
       const confirm = await knowledge.submit("Publish");
-      await expect(confirm).toContainText("You appear to be offline.");
+      await expect(confirm).toContainText(
+        "No answer came back. It may have been saved.",
+      );
+      await expect(
+        confirm.getByRole("button", { name: "Check again" }),
+      ).toBeVisible();
       await confirm.getByRole("button", { name: "Cancel" }).click();
       await knowledge.write();
       await expect(body).toHaveValue(written);
@@ -132,3 +137,61 @@ for (const [size, viewport] of Object.entries(sizes)) {
     }
   });
 }
+
+test("web/shell/not-found: Retrying a publish whose reply was dropped finishes as done", async ({
+  target,
+  discovery,
+  page,
+  signIn,
+}) => {
+  const org = await target.makeOrg(1);
+  const web = org.web ?? discovery.bases.web;
+  if (
+    !(await needsWithRefusals(
+      { discovery, page, org },
+      ...signInNeeds,
+      "surface.web_api",
+    )) ||
+    !test.needs("surface.space_pages")
+  ) {
+    return;
+  }
+  const person = personAt(org, 0);
+  const session = await signIn(org, person);
+  const space = await spaceWith(session, `Lost reply ${person.username}`);
+  const knowledge = new KnowledgePage(session.page, web);
+  await knowledge.openLanding(org.slug, space.slug);
+  const written = "Saved by the server before the reply was dropped.";
+  await knowledge.startEntry("Lost reply notes", written);
+
+  let dropped = false;
+  const dropOnce = async (route: Route) => {
+    const request = route.request();
+    if (
+      !dropped &&
+      request.method() === "POST" &&
+      "next-action" in request.headers()
+    ) {
+      dropped = true;
+      await route.fetch();
+      await route.abort("connectionreset");
+      return;
+    }
+    await route.continue();
+  };
+  await session.page.route("**/*", dropOnce);
+  const confirm = await knowledge.submit("Publish");
+  await expect(confirm).toContainText(
+    "No answer came back. It may have been saved.",
+  );
+  await expect(
+    confirm.getByRole("button", { name: "Check again" }),
+  ).toBeVisible();
+  await session.page.unroute("**/*", dropOnce);
+
+  // Canceling back to the editor after the page refreshed must still allow retrying the same title.
+  await confirm.getByRole("button", { name: "Cancel" }).click();
+  await knowledge.submit("Publish");
+  await expect(knowledge.entryMoreButton("Lost reply notes")).toBeVisible();
+  await knowledge.expectEntryText(written);
+});
