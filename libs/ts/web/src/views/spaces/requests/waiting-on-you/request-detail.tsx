@@ -542,6 +542,8 @@ export function RequestDetail({
         phone={phone}
       />
     );
+  // An Approval's action is approved as written, so a long value in it wraps.
+  const wrapValues = Boolean(request.approval);
   const why = request.why && (
     <p className={css.subdued} dir="auto">
       {isolateValues(request.why)}
@@ -637,10 +639,10 @@ export function RequestDetail({
         dir="auto"
       >
         {request.person ? (
-          isolateValues(request.question)
+          isolateValues(request.question, "", wrapValues)
         ) : (
           <>
-            “<bdi>{isolateValues(request.question)}</bdi>”
+            “<bdi>{isolateValues(request.question, "", wrapValues)}</bdi>”
           </>
         )}
       </h2>
@@ -780,20 +782,20 @@ export function RequestDetail({
               facts={request.approval.values.map(({ name, value }, index) => ({
                 id: String(index),
                 label: name,
-                value: <span dir="auto">{isolateValues(value)}</span>,
+                value: <span dir="auto">{isolateValues(value, "", true)}</span>,
               }))}
             />
           )}
           {request.approval.gate && (
             <p className={css.subdued} dir="auto">
-              {isolateValues(request.approval.gate)}
+              {isolateValues(request.approval.gate, "", true)}
             </p>
           )}
           {!!request.approval.preview?.length && (
             <ul>
               {request.approval.preview.map((line, index) => (
                 <li key={index}>
-                  <bdi>{isolateValues(line)}</bdi>
+                  <bdi>{isolateValues(line, "", true)}</bdi>
                 </li>
               ))}
             </ul>

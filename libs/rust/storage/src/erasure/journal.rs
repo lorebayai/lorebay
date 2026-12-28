@@ -33,7 +33,6 @@ use crate::{
     JOURNAL_ENTRY_MAX_BYTES, JournalEntry, PurgeClass, Scope, ScopeKind, StorageError,
 };
 
-const JOURNAL_BATCH: u64 = 100;
 // Fixed for correct restores: an entry keeps the lock it was written under, at least 42 days.
 const MARK_MAX_AGE: Duration = Duration::from_secs(41 * 24 * 60 * 60);
 const MARK_MARGIN: Duration = Duration::from_secs(24 * 60 * 60);
@@ -348,13 +347,14 @@ pub(super) async fn journal_pending(
     (store, storage_timeout): (&dyn BlobStore, Duration),
     clock: &dyn Clock,
     after: &mut Option<(DateTimeWithTimeZone, Uuid)>,
+    limit: u64,
 ) -> Result<(), StorageError> {
     if store.capabilities().erasure_journal.is_none() {
         return Ok(());
     }
     let from = after.take();
     let batch = context
-        .step(pending_batch(context.database().connection(), from))
+        .step(pending_batch(context.database().connection(), from, limit))
         .await?;
     if batch.is_empty() {
         return Ok(());
@@ -384,7 +384,7 @@ pub(super) async fn journal_pending(
         written.push(id);
     }
     // An outage costs one append a round, and no entry holds up the ones behind it.
-    let full = batch.len() as u64 == JOURNAL_BATCH;
+    let full = batch.len() as u64 == limit;
     let next = failed.or_else(|| batch.last().filter(|_| full));
     *after = if context.is_stopping() {
         from
@@ -407,6 +407,7 @@ pub(super) async fn journal_pending(
 async fn pending_batch<C: ConnectionTrait>(
     db: &C,
     after: Option<(DateTimeWithTimeZone, Uuid)>,
+    limit: u64,
 ) -> Result<Vec<entries::Model>, StorageError> {
     let mut query = entries::Entity::find().filter(entries::Column::JournaledAt.is_null());
     if let Some((created_at, id)) = after {
@@ -422,7 +423,7 @@ async fn pending_batch<C: ConnectionTrait>(
     query
         .order_by_asc(entries::Column::CreatedAt)
         .order_by_asc(entries::Column::Id)
-        .limit(JOURNAL_BATCH)
+        .limit(limit)
         .all(db)
         .await
         .map_err(database_error)

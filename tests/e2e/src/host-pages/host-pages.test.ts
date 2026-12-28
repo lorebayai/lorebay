@@ -586,6 +586,14 @@ prefixTest.describe("mounted web base", () => {
       await expect(page).toHaveURL(
         `${discovery.bases.web}/settings/working-hours?namespace=${org.slug}`,
       );
+      const stripped = new URL(
+        "/settings/working-hours?tag=one&tag=two",
+        discovery.bases.web,
+      );
+      await page.goto(stripped.href);
+      await expect(page).toHaveURL(
+        `${discovery.bases.web}/settings/working-hours?tag=one&tag=two&namespace=${org.slug}`,
+      );
       await expect(
         page.getByRole("heading", {
           name: "Working hours",

@@ -28,6 +28,8 @@
 .approval {
   display: grid;
   gap: var(--space-xs);
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
 }
 
 .approvalTerms {
@@ -145,6 +147,8 @@
 .excerpt {
   max-inline-size: 34rem;
   margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 
 .objectWords {
