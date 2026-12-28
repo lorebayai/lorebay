@@ -46,9 +46,11 @@ import {
 import { consentRefusalKeys } from "../../../tables/consent";
 import { OrgPick, type OrgOption } from "./org-pick";
 import styles from "./consent-view.module.css";
+import { reportedToolNameLabel } from "../../../shell/oauth-tool-words";
 
 export type ConsentTool = {
   name: string;
+  reportedName?: string;
   mark?: string;
   verified: boolean;
   returnsTo?: { kind: "web"; domain: string } | { kind: "computer" };
@@ -228,11 +230,12 @@ function ConsentParties({
 }) {
   const t = useTranslations();
   const toolParty = {
-    name: tool.verified
-      ? tool.name
-      : t("web.accountAccess.consent.prompt.unverifiedName", {
-          tool: isolate(tool.name),
-        }),
+    name:
+      tool.verified || tool.reportedName
+        ? tool.name
+        : t("web.accountAccess.consent.prompt.unverifiedName", {
+            tool: isolate(tool.name),
+          }),
     markLabel: tool.verified
       ? t("web.accountAccess.consent.prompt.verified", {
           tool: isolate(tool.name),
@@ -647,6 +650,14 @@ function Permissions({
         <DisclosurePanel>
           <FocusedPageFacts
             rows={[
+              ...(tool.reportedName
+                ? ([
+                    [
+                      reportedToolNameLabel(t),
+                      <bdi key="reported-name">{tool.reportedName}</bdi>,
+                    ],
+                  ] as const)
+                : []),
               ...(person
                 ? ([
                     [

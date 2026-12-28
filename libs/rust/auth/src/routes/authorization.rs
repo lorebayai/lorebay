@@ -38,6 +38,7 @@ use crate::domain::client_document::document_host;
 use crate::domain::named_agents::{
     self, HandOffDecisionError, HandOffDecisionInput, HandOffRefusal, NamedAgentError,
 };
+use crate::domain::oauth_tool_name;
 use crate::domain::stored::wire_time;
 use crate::entity::hand_off;
 use crate::entity::{agent, agent_sign_in, oauth_client};
@@ -419,6 +420,9 @@ struct SignInRequestResponse {
 #[builder(field_defaults(setter(into)))]
 struct ToolResponse {
     name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    reported_name: Option<String>,
     #[schema(required = true)]
     software_id: Option<String>,
     #[schema(required = true)]
@@ -447,7 +451,7 @@ impl From<VendorMark> for VendorResponse {
     fn from(vendor: VendorMark) -> Self {
         Self::builder()
             .code(vendor.code.map(str::to_owned))
-            .name(vendor.name)
+            .name(oauth_tool_name(&vendor.name))
             .strength(vendor.strength.as_str().to_owned())
             .build()
     }
@@ -487,6 +491,9 @@ fn in_server_form(redirect_uri: String) -> String {
 
 impl From<SignInRequestDetails> for SignInRequestResponse {
     fn from(details: SignInRequestDetails) -> Self {
+        let reported_name = details.authorization.client_name;
+        let name = oauth_tool_name(&reported_name).to_owned();
+        let reported_name = (name != reported_name).then_some(reported_name);
         let posts = details.authorization.posts;
         let data_terms = details.authorization.vendor.data_terms;
         // Without a named org, each entry of `namespaces` answers for itself.
@@ -514,7 +521,8 @@ impl From<SignInRequestDetails> for SignInRequestResponse {
             .name(None)
             .tool(
                 ToolResponse::builder()
-                    .name(details.authorization.client_name)
+                    .name(name)
+                    .reported_name(reported_name)
                     .software_id(details.authorization.software_id)
                     .version(details.authorization.software_version)
                     .vendor(VendorResponse::from(details.authorization.vendor))
@@ -689,7 +697,7 @@ async fn hand_off_existing_tool(
         .max_by_key(|sign_in| (sign_in.ended_at.is_none(), sign_in.created_at, sign_in.id))
         .map(|sign_in| PersonResponse {
             id: sign_in.id.to_string(),
-            name: sign_in.tool_name,
+            name: oauth_tool_name(&sign_in.tool_name).to_owned(),
         }))
 }
 
@@ -726,6 +734,7 @@ fn hand_off_details(
     agent: AgentResponse,
     existing_tool: Option<PersonResponse>,
 ) -> SignInRequestResponse {
+    let name = oauth_tool_name(&sign_in.tool_name).to_owned();
     SignInRequestResponse {
         kind: if row.decision == "second_sign_in" {
             "second_sign_in"
@@ -733,12 +742,13 @@ fn hand_off_details(
             "second_agent"
         },
         tool: ToolResponse {
-            name: sign_in.tool_name,
+            reported_name: (name != sign_in.tool_name).then_some(sign_in.tool_name),
+            name,
             software_id: sign_in.tool_code,
             version: sign_in.software_version,
             vendor: VendorResponse {
                 code: sign_in.vendor_code,
-                name: sign_in.vendor_name,
+                name: oauth_tool_name(&sign_in.vendor_name).to_owned(),
                 strength: sign_in.vendor_strength,
             },
             document_host: client.as_ref().and_then(document_host),

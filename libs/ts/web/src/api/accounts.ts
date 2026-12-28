@@ -447,6 +447,7 @@ export const getSignInRequest = {
     kind: z.enum(["first_sign_in", "second_sign_in", "second_agent"]),
     tool: z.object({
       name: z.string(),
+      reported_name: z.string().optional(),
       document_host: z.string().optional(),
       redirect_uri: z.string().optional(),
       vendor: z.object({

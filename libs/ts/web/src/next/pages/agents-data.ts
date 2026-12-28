@@ -22,6 +22,7 @@ import {
 } from "../../api/agents";
 import type { Person } from "../../api/people";
 import { requestDetail } from "../../api/requests";
+import { oauthToolLabel } from "../../shell/oauth-tool-words";
 import { basedRouteHref } from "../../shell/route-navigation";
 import { spaceOnlyTarget } from "../../views/spaces/requests/request";
 import type { PluginTool } from "../../views/agents/join-prompt/join-view";
@@ -886,7 +887,8 @@ export function agentRow(
       : undefined,
     signsIn: item.sign_ins.map((signIn) => ({
       id: signIn.id,
-      tool: signIn.tool.name,
+      tool: oauthToolLabel(signIn.tool, t),
+      reportedName: signIn.tool.reported_name,
       used:
         t && format
           ? signIn.last_used_at
@@ -1218,7 +1220,8 @@ export function agentDetail(
     const sharedList = format.list(sharedWith, "and");
     return {
       id: signIn.id,
-      name: signIn.tool.name,
+      name: oauthToolLabel(signIn.tool, t),
+      reportedName: signIn.tool.reported_name,
       harness: harnessForSignIn(signIn, identity.harness),
       summary: used,
       detail: posts,
@@ -1227,7 +1230,8 @@ export function agentDetail(
       pluginTool: signIn.plugin_request
         ? pluginToolForSignIn(signIn)
         : undefined,
-      unverified: signIn.vendor.strength !== "verified",
+      unverified:
+        !signIn.tool.reported_name && signIn.vendor.strength !== "verified",
       strength: signIn.vendor.strength,
       ...(sharedWith.length > 0
         ? {
@@ -1255,7 +1259,8 @@ export function agentDetail(
       : "";
     return {
       id: signIn.id,
-      name: signIn.tool.name,
+      name: oauthToolLabel(signIn.tool, t),
+      reportedName: signIn.tool.reported_name,
       detail: t("web.agents.myAgents.signInHistoryDetail", {
         actor: actor?.reasonCode ?? "unknown",
         name: actor?.name ? `\u2068${actor.name}\u2069` : "",

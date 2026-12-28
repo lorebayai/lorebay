@@ -53,6 +53,7 @@ import { AgentFocusedRequest, inlineAgentRequest } from "./agent-request";
 import { useBlockedTaskLabel } from "./agent-status-task";
 import type { AgentActions, AgentRecord, AgentStatus as Status } from "./model";
 import styles from "./agent-detail.module.css";
+import { reportedToolNameLabel } from "../../../shell/oauth-tool-words";
 
 export const statusTones: Partial<Record<Status, AgentStatusTone>> = {
   "Waiting on you": "waiting",
@@ -194,6 +195,7 @@ export type AgentViewRecord = {
   signIns: readonly {
     id: string;
     name: string;
+    reportedName?: string;
     harness?: string;
     summary: string;
     detail: string;
@@ -211,7 +213,12 @@ export type AgentViewRecord = {
     openLabel?: string;
   }[];
   signInCount: string;
-  signInHistory?: readonly { id: string; name: string; detail: string }[];
+  signInHistory?: readonly {
+    id: string;
+    name: string;
+    detail: string;
+    reportedName?: string;
+  }[];
   prompts?: readonly Command[];
   options?: readonly Command[];
   followUpPrompt?: string;
@@ -646,6 +653,13 @@ function AgentRecordCards({
                   detail={
                     <>
                       {signInDetail(t, tool.detail, tool.personalContext)}
+                      {tool.reportedName && (
+                        <span>
+                          {" · "}
+                          {reportedToolNameLabel(t)}{" "}
+                          <bdi>{tool.reportedName}</bdi>
+                        </span>
+                      )}
                       {tool.pluginRequest && (
                         <span className={styles.signInPlugin}>
                           <PluginHint
@@ -741,11 +755,19 @@ function AgentRecordCards({
                 <summary>
                   {t("web.agents.myAgents.disconnectedSignIns")}
                 </summary>
-                {record.signInHistory.map(({ id, name, detail }) => (
-                  <p key={id}>
-                    {name} · {detail}
-                  </p>
-                ))}
+                {record.signInHistory.map(
+                  ({ id, name, detail, reportedName }) => (
+                    <p key={id}>
+                      {name} · {detail}
+                      {reportedName && (
+                        <>
+                          {" · "}
+                          {reportedToolNameLabel(t)} <bdi>{reportedName}</bdi>
+                        </>
+                      )}
+                    </p>
+                  ),
+                )}
               </details>
             ) : null}
             {record.unattended && (
@@ -1098,6 +1120,12 @@ function AgentRecordFacts({
                 <small>
                   {t("web.agents.myAgents.usedLabel", { used: item.used })}
                 </small>
+                {item.reportedName && (
+                  <small>
+                    {" · "}
+                    {reportedToolNameLabel(t)} <bdi>{item.reportedName}</bdi>
+                  </small>
+                )}
                 {personalContextLabel(t, item.personalContext) && (
                   <small>
                     {" · "}

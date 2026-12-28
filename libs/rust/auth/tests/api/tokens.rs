@@ -245,6 +245,32 @@ const API_BASE: &str = "http://127.0.0.1:8080/api";
 const MCP_BASE: &str = "http://127.0.0.1:8080/mcp";
 
 #[tokio::test]
+async fn consent_labels_external_tools_using_the_lorebay_name_as_unverified() -> Result<()> {
+    with_database(async |db| {
+        let harness = AuthHarness::new(db).await?;
+        let org = past_org_id(1);
+        harness.create_org(org, "org-a").await?;
+        let (auth, _) = harness.apply_org(org, "org-a", &["alice"]).await?;
+        let browser = create_browser_session(&auth, "alice").await?;
+        for (name, expected) in [
+            ("  lOrE\u{200d}bAy Workspace  ", "Unverified tool"),
+            ("Claude Code (lorebay-acme)", "Claude Code (lorebay-acme)"),
+        ] {
+            let client = register_named_client(&auth, name).await?;
+            let input = auth_input_for(&auth, "org-a", &client)?;
+            let consent = read_sign_in_request(&auth, token(&browser)?, &input).await?;
+            assert_eq!(consent["tool"]["name"], expected);
+            assert_eq!(
+                consent["tool"].get("reported_name"),
+                (name != expected).then(|| json!(name)).as_ref()
+            );
+        }
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
 async fn web_session_refuses_cli_sign_in() -> Result<()> {
     with_database(async |db| {
         let harness = AuthHarness::new(db).await?;
