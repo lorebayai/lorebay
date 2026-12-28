@@ -304,27 +304,33 @@ function FlaggedEntries({
             <span className={styles.book} aria-hidden="true">
               <Icon icon={BookOpen} size="sm" />
             </span>
-            <p className={styles.path} title={entry.path}>
-              {entry.path}
-            </p>
-            <StatusLabel
-              className={styles.status}
-              object="flag"
-              state={entry.flag}
-              count={
-                entry.flag === "broken"
-                  ? format.number(entry.linkCount)
-                  : undefined
-              }
-              since={
-                entry.flag === "review-passed" ? entry.reviewSince : undefined
-              }
-            />
-            <span className={styles.reads}>
-              {t("ui.spaceOverview.knowledgeHealth.readCount", {
-                count: entry.reads,
-              })}
-            </span>
+            <div className={styles.rowContent}>
+              <p className={styles.path} title={entry.path}>
+                {entry.path}
+              </p>
+              <span className={styles.facts}>
+                <StatusLabel
+                  className={styles.status}
+                  object="flag"
+                  state={entry.flag}
+                  count={
+                    entry.flag === "broken"
+                      ? format.number(entry.linkCount)
+                      : undefined
+                  }
+                  since={
+                    entry.flag === "review-passed"
+                      ? entry.reviewSince
+                      : undefined
+                  }
+                />
+                <span className={styles.reads}>
+                  {t("ui.spaceOverview.knowledgeHealth.readCount", {
+                    count: entry.reads,
+                  })}
+                </span>
+              </span>
+            </div>
           </li>
         ))}
       </ul>

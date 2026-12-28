@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { type FilterSelections } from "@lorebay/ui/filter-bar";
 import {
   agent,
@@ -21,6 +22,7 @@ import {
   Undo2,
 } from "lucide-react";
 import { useState } from "react";
+import { agentName } from "../agent-name";
 import { routePath } from "../routes";
 import type { Request } from "../views/spaces/requests/request";
 import { countPeopleRequestVerbs } from "../views/spaces/requests/waiting-on-people/waiting-on-people-view";
@@ -125,7 +127,10 @@ export function SpaceDataStory({
   phone = false,
 }: SpaceDataStoryProps) {
   const [recovered, setRecovered] = useState(false);
-  const [open, setOpen] = useState(panel);
+  const t = useTranslations();
+  const [open, setOpen] = useState<"waiting" | "deadlines" | undefined>(
+    panel ? "waiting" : undefined,
+  );
   const [group, setGroup] = useState("Person");
   const [filters, setFilters] = useState<FilterSelections>({});
   const [, setAddress] = useState("");
@@ -170,6 +175,22 @@ export function SpaceDataStory({
     name: tool.name,
     tone: "tint-1" as const,
   });
+  const creditOf = ({ id }: { id: string }) => {
+    const long = people === "long-names";
+    const actor = long ? world.worstCase.agent : tool(id);
+    const sponsor = long ? world.worstCase.long : priya;
+    return {
+      kind: "agent" as const,
+      agent: {
+        ...actorOf(actor),
+        name: agentName(t, actor.name, sponsor, elena.id),
+        letter: Array.from(actor.name)[0],
+        harness: actor.harness,
+      },
+    };
+  };
+  const deadlineRecords = records.slice(0, 3);
+  const deadlineTitle = "Deadlines";
   const seeFeed = {
     onClick: () => {
       setAddress(spaceHref);
@@ -231,7 +252,7 @@ export function SpaceDataStory({
         hasReceipt: false,
       },
       () => {
-        setOpen(true);
+        setOpen("waiting");
       },
     ),
     agents: shows("At work now", Activity, {
@@ -268,15 +289,21 @@ export function SpaceDataStory({
       type: "returned",
       data: { records: [] },
     }),
-    deadlines: shows("Deadlines", Hourglass, {
-      type: "deadlines",
-      today: overviewDay,
-      viewer: elena.name,
-      viewerId: elena.id,
-      rows: [],
-      records: records
-        .slice(0, 3)
-        .map(({ request, recipient, agent }, day) => ({
+    deadlines: shows(
+      deadlineTitle,
+      Hourglass,
+      {
+        type: "deadlines",
+        today: overviewDay,
+        viewer: elena.name,
+        viewerId: elena.id,
+        rows: deadlineRecords.map(({ request, agent }) => ({
+          id: request.id,
+          title: request.question,
+          note: request.age,
+          credit: creditOf(agent),
+        })),
+        records: deadlineRecords.map(({ request, recipient, agent }, day) => ({
           kind: "request",
           id: request.id,
           title: request.question,
@@ -287,7 +314,11 @@ export function SpaceDataStory({
           due: ["2026-11-26", "2026-11-29", "2026-12-02"][day] ?? overviewDay,
           time: "17:00",
         })),
-    }),
+      },
+      () => {
+        setOpen("deadlines");
+      },
+    ),
     results: shows("Latest results", Folder, {
       type: "results",
       data: {
@@ -342,7 +373,7 @@ export function SpaceDataStory({
       rows: records.slice(0, 3).map(({ request, agent }) => ({
         id: request.id,
         title: request.question,
-        note: agent.name,
+        credit: creditOf(agent),
       })),
     }),
     knowledge: shows("Knowledge health", BookOpen, { type: "knowledge" }),
@@ -416,7 +447,7 @@ export function SpaceDataStory({
         layout={{ items }}
         widgets={widgets}
         record={
-          open
+          open === "waiting"
             ? {
                 title: "Waiting on people",
                 widgetKind: "waiting",
@@ -446,10 +477,12 @@ export function SpaceDataStory({
                   },
                 },
               }
-            : undefined
+            : open === "deadlines"
+              ? { title: deadlineTitle, widgetKind: "deadlines" }
+              : undefined
         }
         onCloseRecord={() => {
-          setOpen(false);
+          setOpen(undefined);
         }}
       />
     </SampleAppFrame>

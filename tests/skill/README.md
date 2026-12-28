@@ -48,16 +48,16 @@ renewal. Homes and remote work survive the run; temporary projects are removed
 afterward. Before a set of real sessions, reset each harness home while keeping
 its authorization and model sign-in; after a wipe, external scripts restore it.
 
-Every expectation prints pass or fail. Sessions compare tools with the server's
-paginated catalog and record the installed skill path and SHA-256. Reading the
-exact installed skill path or a Claude Skill call proves loading; installation
-alone does not. Claude's init, Codex's read-only app-server inventory and
-Antigravity's per-conversation inventory list tools without model turns;
-transcripts are private and sanitized. Failed automation retries once with fresh
-state and the same turns, keeping both attempts; success says `pass on rerun`.
-Interruption stops without retrying; timeout keeps partial events and retries
-once. A scenario that disconnects its agent (19) runs last; once disconnected,
-it is not retried and needs that agent authorized again.
+Sessions print pass or fail, compare tools with the server's paginated catalog,
+and record the installed skill path and SHA-256. Reading the exact path or a
+Claude Skill call proves loading; installation alone does not. SKIP reports a
+missed optional load; FAIL marks a required miss. Claude's init, Codex's
+read-only app-server and Antigravity's per-conversation inventories list tools
+without model turns; transcripts are private and sanitized. Failed automation
+retries once with fresh state and the same turns, keeping both attempts; success
+says `pass on rerun`. Interruption stops without retrying; timeout keeps partial
+events and retries once. Scenario 19 disconnects its agent and runs last; after
+disconnect it is never retried and needs that agent authorized again.
 Automation exits 1 on failure or 2 pending the person's verdict. Read each
 `transcript.json`, answer every `verdict.json` question with JSON `true` or
 `false`, then run:

@@ -4,6 +4,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value};
 use typed_builder::TypedBuilder;
 
+use crate::fresh_sign_in::AuthTimeProof;
 use crate::token_verifier::{AGENT_SIGN_IN_METHOD, CLI_SIGN_IN_METHOD};
 use crate::{ClaimsConfig, IssuerConfig};
 
@@ -35,7 +36,7 @@ pub(crate) struct OutsideToken {
     pub(crate) method: Option<String>,
     /// The primary entry's time, else `auth_time`.
     pub(crate) signed_in_at: Option<DateTime<Utc>>,
-    pub(crate) auth_time: Option<i64>,
+    pub(crate) auth_time: AuthTimeProof,
     pub(crate) qualifying: Option<(String, DateTime<Utc>)>,
     pub(crate) email: Option<String>,
     pub(crate) email_verified: bool,
@@ -73,6 +74,11 @@ impl OutsideToken {
             .or(auth_time)
             .and_then(DateTime::from_timestamp_secs);
         let qualifying = qualifying_amr(&entries, names, auth_time);
+        let auth_time_proof = if names.fresh_without_auth_time {
+            AuthTimeProof::Waived
+        } else {
+            AuthTimeProof::Claim(auth_time)
+        };
         let email_verified = claims
             .get("email_verified")
             .map_or(config.emails_verified, |claim| claim == &Value::Bool(true));
@@ -84,7 +90,7 @@ impl OutsideToken {
                 .session_key(session_key)
                 .method(method)
                 .signed_in_at(signed_in_at)
-                .auth_time(auth_time)
+                .auth_time(auth_time_proof)
                 .qualifying(qualifying)
                 .email(string("email").map(str::to_owned))
                 .email_verified(email_verified)

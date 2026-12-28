@@ -53,8 +53,6 @@ pub const TASK_FINISHED: EventKind = EventKind {
 /// Position in a sweep of tasks whose claims may have lapsed.
 pub type LapseCursor = (Option<DateTime<Utc>>, Uuid);
 
-const LAPSE_PAGE_SIZE: u64 = 32;
-
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct TaskClaim {
@@ -912,7 +910,7 @@ async fn next_lapse_candidate(
             (stored_time(now)?, db_now),
             timers.lapse,
             after,
-            LAPSE_PAGE_SIZE,
+            write.state().settings().core.lapse_batch,
         )
         .await?;
     if candidates.is_empty() {

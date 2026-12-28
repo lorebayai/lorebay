@@ -1,4 +1,3 @@
-use std::num::NonZeroU32;
 use std::sync::Arc;
 
 use chrono::Utc;
@@ -22,19 +21,18 @@ use crate::entity::{
 };
 
 /// Registers the purge of Home rows naming a deleted or erased namespace, space, record or account.
-pub fn home_purge_functions(batch_rows: NonZeroU32) -> Vec<Arc<dyn PurgeFunction>> {
-    let batch = u64::from(batch_rows.get());
+pub fn home_purge_functions() -> Vec<Arc<dyn PurgeFunction>> {
     [ErasureCause::Deletion, ErasureCause::Erasure]
         .into_iter()
         .flat_map(|cause| {
             [ScopeKind::Tenant, ScopeKind::Space, ScopeKind::Record].map(|kind| (kind, cause))
         })
         .chain([(ScopeKind::Account, ErasureCause::Deletion)])
-        .map(|(kind, cause)| Arc::new(HomePurge(kind, cause, batch)) as Arc<dyn PurgeFunction>)
+        .map(|(kind, cause)| Arc::new(HomePurge(kind, cause)) as Arc<dyn PurgeFunction>)
         .collect()
 }
 
-struct HomePurge(ScopeKind, ErasureCause, u64);
+struct HomePurge(ScopeKind, ErasureCause);
 
 /// Rows that name a space or record, as one step of its purge.
 #[derive(Clone, Copy)]
@@ -94,9 +92,9 @@ impl PurgeFunction for HomePurge {
                     let deleted = tx.execute(&delete).await.map_err(anyhow::Error::from)?;
                     Ok(deleted.rows_affected())
                 };
-                remove_next_batch(request.from, 4, remove).await?
+                remove_next_batch(request.from, 4, request.row_ceiling(), remove).await?
             } else {
-                remove_naming(tx, id, naming, request.from, self.2).await?
+                remove_naming(tx, id, naming, request.from, request.row_ceiling()).await?
             };
             Ok(PurgeStep {
                 done: last_key.is_none(),

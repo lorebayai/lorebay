@@ -17,8 +17,6 @@ use crate::entity::{export, export_contents as contents};
 use crate::repository::ExportRepository;
 use crate::{Write, WriteOperation, operation::object_refs};
 
-const PURGE_LIMIT: u64 = 1000;
-const EXPIRY_BATCH: u64 = 100;
 const CONTENTS_KEY: [contents::Column; 4] = [
     contents::Column::ExportId,
     contents::Column::ScopeKind,
@@ -130,7 +128,7 @@ impl PurgeFunction for ExportPurge {
     ) -> BoxFuture<'a, Result<PurgeStep, StorageError>> {
         async move {
             let mut query = self.1.range(request.scope, request.from, request.to)?;
-            query.limit(PURGE_LIMIT);
+            query.limit(request.row_ceiling());
             if matches!(self.1, PurgeTable::Exports)
                 && tx.get_database_backend() == DbBackend::Postgres
             {
@@ -142,7 +140,7 @@ impl PurgeFunction for ExportPurge {
                 self.1.remove(tx, request, &rows, last).await?;
             }
             Ok(PurgeStep {
-                done: rows.len() < PURGE_LIMIT as usize,
+                done: rows.len() < request.row_ceiling() as usize,
                 last_key,
             })
         }
@@ -295,7 +293,9 @@ pub(super) async fn lapse_exports(write: &mut Write<'_>) -> anyhow::Result<bool>
         let tx = write.transaction();
         let now = database_now(tx).await?;
         let repo = ExportRepository::builder().connection(tx).build();
-        let rows = repo.expired(now, EXPIRY_BATCH).await?;
+        let rows = repo
+            .expired(now, write.state().settings().core.export_batch)
+            .await?;
         if rows.is_empty() {
             write.finish_without_record();
             return Ok(false);
@@ -315,7 +315,7 @@ pub(super) async fn lapse_exports(write: &mut Write<'_>) -> anyhow::Result<bool>
             vec![object_refs("export", row.id, row.space_id)],
         );
     }
-    Ok(rows.len() == EXPIRY_BATCH as usize)
+    Ok(rows.len() == write.state().settings().core.export_batch as usize)
 }
 
 pub(super) fn location(key: &str) -> Result<Location, StorageError> {

@@ -956,7 +956,11 @@ def attempt(config, scenario, selected, directory, evidence, callers_for_attempt
                         checks.results.append({"label": "tools " + name, "passed": bool(tools_pass)})
                         print(f'{"PASS" if tools_pass else "FAIL"} tools {name}', flush=True)
                     loaded = bool(session.loaded)
-                    optional = name in skip_tools_sessions or session not in work_sessions
+                    optional = (
+                        not scenario.get("require_skill_load", True)
+                        or name in skip_tools_sessions
+                        or session not in work_sessions
+                    )
                     row = {"label": "loaded SKILL.md " + name, "passed": loaded}
                     if optional:
                         row["required"] = False

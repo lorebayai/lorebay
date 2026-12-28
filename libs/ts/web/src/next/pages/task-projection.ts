@@ -33,7 +33,12 @@ import {
   projectCompletedReview,
   returnTagLabel,
 } from "./task-review";
-import { quietWords, taskAgent, taskOwnerSponsor } from "./tasks-data";
+import {
+  isQuietTask,
+  quietWords,
+  taskAgent,
+  taskOwnerSponsor,
+} from "./tasks-data";
 
 export { taskAgent } from "./tasks-data";
 
@@ -369,16 +374,18 @@ function taskStatus(
       };
     }
     case "working": {
-      const quiet = quietWords(task);
+      const quiet = isQuietTask(task);
       return {
         kind: "now",
         tone: quiet ? "quiet" : "live",
-        word: taskStatusLabel(t, "working"),
-        why:
-          quiet ??
-          t("web.tasks.taskPage.updatedAgo", {
-            age: age(task.last_activity_at, clock),
-          }),
+        word: quiet
+          ? (quietWords(task) ?? taskStatusLabel(t, "quiet"))
+          : taskStatusLabel(t, "working"),
+        why: quiet
+          ? ""
+          : t("web.tasks.taskPage.updatedAgo", {
+              age: age(task.last_activity_at, clock),
+            }),
       };
     }
     case "waiting":
@@ -731,7 +738,7 @@ function taskReference(
       ? agentName(t, link.agent_name, link.agent_sponsor, reader)
       : undefined,
     harness: link.agent_vendor?.name,
-    state: taskStatusLabel(t, link.state),
+    state: taskStatusLabel(t, link.quiet ? "quiet" : link.state),
   };
 }
 

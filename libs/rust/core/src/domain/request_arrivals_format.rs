@@ -212,7 +212,12 @@ pub(super) fn format_taken_back(
         let label = label.as_deref().unwrap_or("The request");
         let noun = decision_noun(&request.kind, Some(&relay.operation)).english();
         let actor = person_name(lookups.names, row.actor_person_id);
-        format!("{label}'s {noun} was taken back by {actor} (Not me).")
+        match address.as_deref() {
+            Some(address) => format!(
+                "{label}'s {noun} was taken back by {actor} (Not me) · open in Lorebay: {address}"
+            ),
+            None => format!("{label}'s {noun} was taken back by {actor} (Not me)."),
+        }
     };
     Some(
         ArrivalItem::builder()
