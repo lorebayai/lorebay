@@ -18,6 +18,7 @@
     "mismatch": "Passwords don't match.",
     "unconfirmed": "We don't know yet whether your password was saved. Press Save password again in a moment.",
     "notSaved": "Your password wasn’t saved.",
+    "endedUnconfirmed": "We don’t know whether your password was saved before your sign-in ended.",
     "title": "Set a new password",
     "submit": "Save password",
     "loading": "Saving your password…",

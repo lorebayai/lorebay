@@ -49,6 +49,10 @@ function signInRefusal(
       return { kind: "unfinished" };
     case "session.ended":
       return { kind: "ended" };
+    case "password.not_saved":
+      return { kind: "ended", passwordSave: "refused" };
+    case "password.save_unconfirmed":
+      return { kind: "ended", passwordSave: "unconfirmed" };
     default:
       return callback && !code ? { kind: "unfinished" } : undefined;
   }

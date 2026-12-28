@@ -7,13 +7,17 @@ import { getLocale } from "next-intl/server";
 import { z } from "zod";
 
 import { routePath } from "../../routes";
-import { requestAddress } from "../../server/address";
+import { requestAddress, webAddress } from "../../server/address";
 import type { RecoveryForm } from "../../server/auth";
 import { WebApiError } from "../../server/caller";
 import { startDevice } from "../../server/device";
 import { readAccountDiscovery, readDiscovery } from "../../server/discovery";
 import { clearFreshChallenge } from "../../server/fresh-challenge";
-import { gateConfirmation, getAcceptedViewer } from "../../server/gate";
+import {
+  gateConfirmation,
+  getAcceptedViewer,
+  isDeletedSignIn,
+} from "../../server/gate";
 import { heldRecovery, holdRecovery } from "../../server/held-recovery";
 import { sessionRefusalAddress } from "../../server/session";
 import {
@@ -47,21 +51,28 @@ import { submissionKey } from "../auth/setup-link-submission";
 /** A save's answer, with the key to send again while its outcome is unknown. */
 export type NewPasswordResult = AuthState<AuthFlow> & {
   key?: string;
+  outcomeUnconfirmed?: true;
   /** True when other open tabs should drop the previous sign-in. */
   sessionEnded?: true;
 };
 
 export async function newPasswordAction(
+  reader: string,
   previous: NewPasswordResult | null,
   form: FormData,
 ): Promise<NewPasswordResult> {
+  const key = submissionKey(form);
+  const pendingKey = previous?.key === key ? key : undefined;
   const mode = await readAuthPreamble(async () => {
-    if (!(await getAcceptedViewer())) return "ended" as const;
+    const viewer = await getAcceptedViewer();
+    if (!viewer && (await isDeletedSignIn()))
+      redirect(webAddress(host.bases, routePath("account_deleted")).href);
+    if (viewer?.userId !== reader) return "ended" as const;
     if (await authAccess("new_password", true))
       return (await readDiscovery()).capabilities.flow_modes.recovery;
   });
-  if (mode === "ended") return { ok: false, code: "session.ended" };
-  if (!mode) return { ok: false, code: "unavailable", key: previous?.key };
+  if (mode === "ended") return recoveryEnded("session.ended", pendingKey);
+  if (!mode) return { ok: false, code: "unavailable", key: pendingKey };
   const input = await passwordPair(form, mode);
   if (!input.success)
     return { ...validationFailure(input.error), key: previous?.key };
@@ -69,6 +80,7 @@ export async function newPasswordAction(
     form,
     input.data.password,
     await requestAddress(),
+    pendingKey,
     mode === "run" ? input.data.password : undefined,
   );
   return result.ok ? { ...result, sessionEnded: true } : result;
@@ -92,6 +104,8 @@ export async function recoveryLinkAction(
   const input = await passwordPair(form, mode);
   if (!input.success)
     return { ...validationFailure(input.error), key: previous?.key };
+  const pendingKey =
+    previous?.key === submissionKey(form) ? previous.key : undefined;
 
   // A refused password leaves the link used, so an earlier press's session serves again.
   let opened: readonly CookieChange[] | undefined = heldRecovery(
@@ -100,7 +114,10 @@ export async function recoveryLinkAction(
   );
   if (!opened) {
     const used = await openRecoveryLink(link.data);
-    if ("failure" in used) return used.failure;
+    if ("failure" in used)
+      return !used.failure.ok && deadLink.has(used.failure.code)
+        ? { ...used.failure, ...recoveryEnded(used.failure.code, pendingKey) }
+        : used.failure;
     opened = used.opened;
   }
   // Dated before the save: dating it afterwards would outlast the proof's own end.
@@ -123,6 +140,7 @@ export async function recoveryLinkAction(
       input.data.password,
       // A second step goes on to the page that saves with the session it has.
       routePath("new_password"),
+      pendingKey,
     );
   } catch (error) {
     // A redirect has already settled which session stays.
@@ -208,15 +226,14 @@ async function savePassword(
   form: FormData,
   password: string,
   returnTo: string,
+  pendingKey?: string,
   builtInPassword?: string,
 ): Promise<NewPasswordResult> {
   const recoveryReference = await host.auth.readRecoveryReference(
     await readCookies(),
   );
-  if (!recoveryReference) {
-    await expireRecovery();
-    return { ok: false, code: "session.fresh_sign_in_required" };
-  }
+  if (!recoveryReference)
+    return recoveryEnded("session.fresh_sign_in_required", pendingKey);
   // Only the client knows whether the state's key went with this password.
   const key = submissionKey(form);
   const result = await localAuthAction(
@@ -243,8 +260,9 @@ async function savePassword(
     };
   }
   if (endedRecovery.has(result.code)) {
-    await expireRecovery();
-    return result;
+    if (result.code !== "session.ended" && result.code !== "auth.unauthorized")
+      await expireRecovery();
+    return { ...result, ...recoveryEnded(result.code, pendingKey) };
   }
   const address = sessionRefusalAddress(
     host.bases,
@@ -259,6 +277,14 @@ async function savePassword(
       store.set(change);
   }
   redirect(address.href, RedirectType.replace);
+}
+
+function recoveryEnded(code: string, pendingKey: string | undefined) {
+  return {
+    ok: false as const,
+    code,
+    ...(pendingKey && { outcomeUnconfirmed: true as const }),
+  };
 }
 
 async function expireRecovery() {

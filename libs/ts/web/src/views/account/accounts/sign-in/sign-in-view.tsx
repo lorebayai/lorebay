@@ -36,7 +36,7 @@ export type SignInRefusal =
   | ProviderRefusal
   | { kind: "wrong-credentials"; login?: string }
   | { kind: "unconfirmed-email" }
-  | { kind: "ended" }
+  | { kind: "ended"; passwordSave?: "refused" | "unconfirmed" }
   | { kind: "locked"; retryTime: string };
 
 function SignInNoticeText({
@@ -55,6 +55,10 @@ function SignInNoticeText({
   const t = useTranslations();
   switch (refusal.kind) {
     case "ended":
+      if (refusal.passwordSave === "refused")
+        return t("web.account.security.password.sessionEnded");
+      if (refusal.passwordSave === "unconfirmed")
+        return t("web.account.newPassword.endedUnconfirmed");
       return t("web.account.signIn.ended");
     case "wrong-credentials":
       return t(

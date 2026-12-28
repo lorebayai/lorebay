@@ -261,6 +261,7 @@ export function SettingsSecurityClient({
         idempotencyKey,
         returnPath,
         password,
+        retryUnconfirmed: uncertain?.key === idempotencyKey,
       }),
     )
       .then((result) => {

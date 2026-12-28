@@ -55,6 +55,7 @@ export function NewPasswordClient({
     webBase: string;
     /** True when the action replaces or clears the sign-in before redirecting. */
     replacesSession?: boolean;
+    expired?: boolean;
   };
 }) {
   const t = useTranslations();
@@ -137,10 +138,26 @@ export function NewPasswordClient({
         <ExpiredEmailLinkView
           href={recovery.forgotPasswordHref}
           newerEmail={recovery.newerEmail}
-          detail={t("web.account.newPassword.notSaved")}
+          detail={t(
+            result.outcomeUnconfirmed
+              ? "web.account.newPassword.endedUnconfirmed"
+              : "web.account.newPassword.notSaved",
+          )}
         />
       );
   }
+  if (recovery?.expired && !pending)
+    return (
+      <ExpiredEmailLinkView
+        href={recovery.forgotPasswordHref}
+        newerEmail={recovery.newerEmail}
+        detail={
+          result?.key
+            ? t("web.account.newPassword.endedUnconfirmed")
+            : undefined
+        }
+      />
+    );
   return (
     <>
       <DocumentContinuation

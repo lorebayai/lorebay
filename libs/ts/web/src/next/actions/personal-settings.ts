@@ -35,8 +35,8 @@ import {
   passwordResumeCookie,
 } from "../../server/fresh-challenge";
 import { signOutChanges } from "../../server/sign-out";
-import { gate, getAcceptedViewer } from "../../server/gate";
-import { requireViewer } from "../../server/session";
+import { gate, getAcceptedViewer, isDeletedSignIn } from "../../server/gate";
+import { endedSignInAddress, requireViewer } from "../../server/session";
 import {
   newIdempotencyKey,
   type ActionResult,
@@ -129,6 +129,7 @@ const changePasswordInput = z
     idempotencyKey: z.uuidv7(),
     returnPath: z.literal(routePath("settings_security")),
     password: z.string(),
+    retryUnconfirmed: z.boolean().optional(),
   })
   .strict();
 
@@ -374,6 +375,7 @@ export async function changePasswordAction(raw: {
   idempotencyKey: string;
   returnPath: string;
   password: string;
+  retryUnconfirmed?: boolean;
 }): Promise<ChangePasswordActionResult> {
   const parsed = changePasswordInput.safeParse(raw);
   if (!parsed.success) {
@@ -383,7 +385,8 @@ export async function changePasswordAction(raw: {
       messageKey: "web.account.security.password.checkInput",
     };
   }
-  const { viewerId, idempotencyKey, password } = parsed.data;
+  const { viewerId, idempotencyKey, returnPath, password, retryUnconfirmed } =
+    parsed.data;
   let refusalKey: WebMessageKey | undefined;
   const storeMode = { hosted: false };
   const result = await answerAction(
@@ -393,6 +396,8 @@ export async function changePasswordAction(raw: {
     > => {
       const viewer = await getAcceptedViewer();
       if (!viewer) {
+        if (await isDeletedSignIn())
+          redirect(webAddress(host.bases, routePath("account_deleted")).href);
         return { refused: new WebApiError(401, "session.ended", "problem") };
       }
       if (viewer.userId !== viewerId) {
@@ -442,7 +447,7 @@ export async function changePasswordAction(raw: {
   const store = await cookies();
   const clearResume = () => {
     const cleared = clearPasswordResume(idempotencyKey);
-    if (cleared) store.set(cleared);
+    if (cleared && store.has(cleared.name)) store.set(cleared);
   };
   if (!result.ok) {
     const keepForRetry =
@@ -470,11 +475,15 @@ export async function changePasswordAction(raw: {
   }
   if (result.value.refused.code !== "session.fresh_sign_in_required") {
     clearResume();
-    return {
-      ok: false,
-      code: result.value.refused.code,
-      messageKey: "web.account.security.password.sessionEnded",
-    };
+    const signIn = endedSignInAddress(
+      host.bases,
+      await inPageNamespace(returnPath),
+    );
+    signIn.searchParams.set(
+      "notice",
+      retryUnconfirmed ? "password.save_unconfirmed" : "password.not_saved",
+    );
+    redirect(signIn.href, RedirectType.replace);
   }
   const challenge = freshChallengeCookie(result.value.refused);
   if (challenge) store.set(challenge);
