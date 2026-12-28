@@ -7,9 +7,9 @@ use base64::prelude::BASE64_STANDARD;
 use futures_util::{StreamExt, stream};
 use lorebay_core::{
     AgentFileCompleted, AgentFileName, AgentFileRole, AgentFileStore, AgentFileSummary,
-    AgentFileText, AgentFileTextError, FileAdder, FileAt, NewAgentFile, NewAgentFileStore,
-    StartedAgentFile, StorePart, StoreReport, TaskTarget, put_agent_file_part,
-    read_started_agent_file, report_agent_file, start_agent_file_store, store_start_upload_refusal,
+    AgentFileText, FileAdder, FileAt, NewAgentFile, NewAgentFileStore, StartedAgentFile, StorePart,
+    StoreReport, TaskTarget, put_agent_file_part, read_started_agent_file, report_agent_file,
+    start_agent_file_store, store_start_upload_refusal,
 };
 use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, write_once};
 use lorebay_http::WriteOutcome;
@@ -210,7 +210,7 @@ impl StartRequest {
         let file = NewAgentFile::builder()
             .file_name(
                 AgentFileName::try_from(self.name)
-                    .map_err(|error| file_name_problem("name", &error))?,
+                    .map_err(|error| ApiProblem::invalid("name", "invalid", error.message()))?,
             )
             .summary(
                 self.description
@@ -389,17 +389,6 @@ pub(crate) fn decode_inline_content(
         ));
     }
     Ok(Some(bytes))
-}
-
-/// The refusal of a file's name, which names the file where Core's words name no subject.
-pub(crate) fn file_name_problem(field: &str, error: &AgentFileTextError) -> ApiProblem {
-    let detail = match error {
-        AgentFileTextError::HiddenCharacters => {
-            message!(messages, "web-api-file-name-hidden-characters")
-        }
-        _ => error.message(),
-    };
-    ApiProblem::invalid(field, "invalid", detail)
 }
 
 async fn complete_start<S: WebApiState>(
