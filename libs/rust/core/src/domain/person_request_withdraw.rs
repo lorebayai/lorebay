@@ -359,7 +359,7 @@ pub async fn withdraw_person_request(
                 "request-already-decided"
             )));
         }
-        if parent.status == "stale" {
+        if parent.status == "stale" && parent.kind == "goal_change" {
             return Err(PersonRequestError::AlreadyStale(message!(
                 messages,
                 "core-request-already-stale"

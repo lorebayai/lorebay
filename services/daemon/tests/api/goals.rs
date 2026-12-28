@@ -2198,3 +2198,39 @@ async fn finding_inline_file_returns_attached_to_in_web_and_mcp_and_remove_previ
     assert!(ev_file["removed"].as_str().unwrap().contains("removed by"));
     server.stop().await;
 }
+
+#[tokio::test]
+async fn stale_goal_change_withdrawal_is_refused() {
+    let (server, person, agent) = setup().await;
+    request(&server, &person, Method::POST, GOALS, input())
+        .await
+        .error_for_status()
+        .unwrap();
+    let path = format!("{GOALS}/G-1");
+    let goal = list_page(&server, &person, &path, &[]).await;
+    let proposed = call(&server, &agent, "propose_goal_change", json!({"goal_id":goal["id"],"version":1,"title":"Small launch","rationale":"Keep the launch focused"})).await;
+    let key = proposed["waiting"][0]["request"]["key"].as_str().unwrap();
+    request(
+        &server,
+        &person,
+        Method::PATCH,
+        &path,
+        json!({"version":1,"cadence":"monthly"}),
+    )
+    .await
+    .error_for_status()
+    .unwrap();
+    let request_path = format!("/v1/namespaces/team/spaces/team/requests/{key}");
+    let response = request(
+        &server,
+        &agent,
+        Method::POST,
+        &format!("{request_path}/withdraw"),
+        json!({}),
+    )
+    .await;
+    assert_problem(response, StatusCode::CONFLICT, "request.already_stale").await;
+    let saved = list_page(&server, &person, &request_path, &[]).await;
+    assert_eq!(saved["status"], "stale");
+    server.stop().await;
+}
