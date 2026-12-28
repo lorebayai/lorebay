@@ -564,6 +564,8 @@ struct RankedHit {
     text: HitText,
 }
 
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 struct HitText {
     latest: Option<Uuid>,
     matched: Option<Uuid>,

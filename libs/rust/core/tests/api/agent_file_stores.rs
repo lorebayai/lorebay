@@ -279,8 +279,8 @@ async fn search_files_finds_link_fields() {
         let hits = &key.items[0].files;
         assert_eq!(hits[0].file.file.id, file.file_id);
         assert_eq!(hits[1].file.file.id, linked.file.id);
-        let combined = search(&state, &fixture.person, "F-1 manifest").await;
-        assert_eq!(combined.items[0].files[0].file.file.id, file.file_id);
+        let combined = search(&state, &fixture.person, "F-2 checklist").await;
+        assert_eq!(combined.items[0].files[0].file.file.id, linked.file.id);
     })
     .await;
 }
