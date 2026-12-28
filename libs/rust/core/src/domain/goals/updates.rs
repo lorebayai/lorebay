@@ -407,9 +407,14 @@ async fn write_report(
     }
     let mut base = row.clone();
     if let Some(spend) = input.spend.take() {
-        let (report, spent) =
-            super::spend::record(write, caller, row, spend, super::spend::SpendSource::Update)
-                .await?;
+        let (report, spent) = super::spend::record(
+            write,
+            caller,
+            (row, None),
+            spend,
+            super::spend::SpendSource::Update,
+        )
+        .await?;
         base = spent;
         let mut active = update.clone().into_active_model();
         active.spend_report_id = Set(Some(report.id));

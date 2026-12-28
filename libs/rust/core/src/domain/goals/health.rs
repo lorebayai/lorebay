@@ -391,7 +391,7 @@ pub(super) async fn load_facts(
         terms,
         standings,
         totals,
-        waiting: super::confirmation::waiting_goals(write, &ids).await?,
+        waiting: super::confirmation::waiting_goals(write, goals).await?,
     })
 }
 

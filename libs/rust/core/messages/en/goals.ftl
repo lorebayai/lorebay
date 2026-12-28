@@ -236,6 +236,9 @@ core-feed-goal-health =
 core-feed-plan-changed = Plan changed · { $diff } · "{ $reason }"
 core-feed-readings = { $check } · { $count } readings · latest { $reading } · { $day }
 
+goal-decision-wait = Review { $goal } and confirm it or answer Not yet at { $link }.
+goal-decision-wait-no-link = { $goal } waits for you to confirm it's achieved or answer Not yet.
+
 goal-take-back-proposal = Returns { $goal } to Proposed and cancels { $count } planned { $count ->
     [one] task
    *[other] tasks

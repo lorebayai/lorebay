@@ -22,6 +22,8 @@ pub struct Model {
     pub task_id: Option<Uuid>,
     pub source_id: Option<Uuid>,
     pub actor_person_id: Option<Uuid>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub not_yet_reason: Option<String>,
     pub version: Option<i64>,
     pub target_sign_in_id: Option<Uuid>,
     #[sea_orm(column_type = "Text", nullable)]

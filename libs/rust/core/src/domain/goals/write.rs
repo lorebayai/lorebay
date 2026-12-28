@@ -160,6 +160,7 @@ pub(super) async fn insert_goal(
             passed_at: Set(None),
             created_at: Set(now),
             updated_at: Set(now),
+            ..Default::default()
         })
         .await?)
 }

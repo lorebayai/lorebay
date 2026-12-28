@@ -83,6 +83,13 @@ async fn not_yet(t: &Team, caller: &Caller) -> Result<Goal, GoalError> {
     t.state
         .run_write(async |write| not_yet_goal(write, caller, at("G-1"), input.clone()).await)
         .await
+        .map(|outcome| {
+            let done = match outcome {
+                ConfirmGoalOutcome::Done(goal) => Some(*goal),
+                ConfirmGoalOutcome::Waiting(_) => None,
+            };
+            done.unwrap()
+        })
 }
 
 /// G-1 with one check Dana passed, so it waits for its owner.
@@ -1810,7 +1817,8 @@ async fn step_up_goal(t: &Team, owner: &Caller, request: Uuid) {
                 write,
                 owner,
                 lorebay_core::CreateStepUpInput {
-                    request_id: request,
+                    request_id: Some(request),
+                    goal_id: None,
                     target: lorebay_core::StepUpTarget::Goal,
                 },
             )

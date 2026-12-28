@@ -596,6 +596,13 @@ pub(super) async fn confirm(
     (yes, quote, mode, no_wait): (bool, Option<&str>, OutputMode, bool),
 ) -> Result<Outcome> {
     let outcome = confirm_bound((space, goal), request, (yes, quote, mode)).await?;
+    if outcome.body["outcome"] == OUTCOME_WAITING && !outcome.body["request_id"].is_string() {
+        let line = outcome.body["detail"]
+            .as_str()
+            .ok_or_else(invalid_response)?
+            .to_owned();
+        return Ok(Outcome::sentence(outcome.body, line));
+    }
     if outcome.body["outcome"] == OUTCOME_WAITING && outcome.body["destination"].is_string() {
         return super::person_requests::hand_off_goal_step_up(
             &space.session,
@@ -768,6 +775,13 @@ pub(super) async fn not_yet(
     let body = Http::new()?
         .authorized(&space.session, Method::POST, &path, Some(&input))
         .await?;
+    if body["outcome"] == OUTCOME_WAITING {
+        let line = body["detail"]
+            .as_str()
+            .ok_or_else(invalid_response)?
+            .to_owned();
+        return Ok(Outcome::sentence(body, line));
+    }
     let mut lines = vec![record_line(&body)];
     lines.extend(not_yet_line(&body));
     Ok(goal_outcome(body, lines))

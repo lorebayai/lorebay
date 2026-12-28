@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::slice::from_ref;
 
 use lorebay_messages::{Message, Value as MessageValue, message};
-use sea_orm::{DatabaseTransaction, DbErr, IntoActiveModel, Set};
+use sea_orm::{DatabaseTransaction, DbErr, Set};
 use serde_json::json;
 use uuid::Uuid;
 
@@ -221,7 +221,7 @@ async fn update_ended_goal(
     now: chrono::DateTime<chrono::Utc>,
 ) -> Result<space_goal::Model, GoalError> {
     let period_due = super::periods::end(write, row, ending, now).await?;
-    let mut active = row.clone().into_active_model();
+    let mut active = confirmation::ConfirmationColumns::default().apply(row).1;
     active.state = Set(ending.state().into());
     active.finished_at =
         Set((!matches!(ending, Ending::ReturnedToProposed)).then_some(now.fixed_offset()));
@@ -471,12 +471,12 @@ pub async fn reopen_goal(
     facts.terms_version = draft.terms.version;
     facts.revision = row.revision + 1;
     let actor = (caller, &authorized);
-    confirmation::sync(write, actor, &facts, Touched::Terms(facts.revision)).await?;
+    let synced = confirmation::sync(write, actor, &facts, Touched::Terms(facts.revision)).await?;
     super::periods::open(write, &facts, &draft.terms).await?;
+    let (facts, mut active) = synced.columns.unwrap_or_default().apply(&facts);
     let loaded = health::load_facts(write, from_ref(&facts)).await?;
     let at = (now, write.task_settings().stalled_after);
     let derived = loaded.derive(&facts, None, at)?;
-    let mut active = row.clone().into_active_model();
     active.state = Set("active".into());
     active.active_since = Set(now.fixed_offset());
     active.terms_version = Set(draft.terms.version);

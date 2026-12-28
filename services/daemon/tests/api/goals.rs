@@ -1,3 +1,5 @@
+mod confirmation;
+
 use reqwest::header::CONTENT_TYPE;
 use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
@@ -438,7 +440,12 @@ async fn passed_checks_open_no_achievement_request_when_turned_off() {
         .unwrap();
     let goal = list_page(&server, &person, &format!("{GOALS}/G-1"), &[]).await;
     assert_eq!(goal["terms"]["checks"][0]["state"], "passed");
-    assert_eq!(goal["confirmation"], Value::Null);
+    assert!(
+        goal["confirmation"]["label"]
+            .as_str()
+            .unwrap()
+            .contains("confirm it's achieved")
+    );
     assert_eq!(goal["waiting"], json!([]));
     let requests = "/v1/namespaces/team/requests";
     let waiting = list_page(&server, &person, requests, &[("view", "waiting")]).await;
@@ -507,7 +514,7 @@ async fn goal_decisions_answer_the_same_through_web_api_and_mcp() {
         json!({"goal_id": Uuid::now_v7()}),
     )
     .await;
-    assert_eq!(denied["code"], "server.feature_unsupported");
+    assert_eq!(denied["code"], "caller.person_only");
     off.0.stop().await;
 
     let users = [(TEST_USERNAME, TEST_PASSWORD), ("bob", TEST_PASSWORD)];

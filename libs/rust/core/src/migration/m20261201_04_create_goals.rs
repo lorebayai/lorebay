@@ -58,6 +58,15 @@ fn goal() -> TableCreateStatement {
         .col(big_integer(TermsVersion))
         .col(big_integer(Revision))
         .col(big_integer(NextCheckNumber).default(1))
+        .col(text_null(ConfirmationState))
+        .col(text_null(ConfirmationHead))
+        .col(integer_null(ConfirmationClaimed))
+        .col(json_binary_null(ConfirmationChecks))
+        .col(big_integer_null(ConfirmationVersion))
+        .col(boolean(ConfirmationIndependent).default(false))
+        .col(text_null(NotYetReason))
+        .col(timestamp_with_time_zone_null(NotYetAt))
+        .col(uuid_null(NotYetBy))
         .col(text_null(Health))
         .col(json_binary_null(HealthRules))
         .col(timestamp_with_time_zone_null(HealthDueAt))
@@ -128,7 +137,27 @@ fn goal_constraints(table: &mut TableCreateStatement) {
         SpacePerson::Table,
         (SpacePerson::TenantId, SpacePerson::Id),
     ));
+    confirmation_constraints(table);
     goal_checks(table);
+}
+
+fn confirmation_constraints(table: &mut TableCreateStatement) {
+    use SpaceGoal::*;
+    table.foreign_key(&mut composite_fk(
+        "space_goal_tenant_id_not_yet_by_fkey",
+        SpaceGoal::Table,
+        (TenantId, NotYetBy),
+        SpacePerson::Table,
+        (SpacePerson::TenantId, SpacePerson::Id),
+    ));
+    table.check((
+        "space_goal_confirmation_state_check",
+        Expr::col(ConfirmationState).is_in(["waiting", "not_yet"]),
+    ));
+    table.check((
+        "space_goal_not_yet_reason_check",
+        length(NotYetReason).between(1, crate::TASK_REASON_MAX_CHARACTERS as i32),
+    ));
 }
 
 fn terms() -> TableCreateStatement {

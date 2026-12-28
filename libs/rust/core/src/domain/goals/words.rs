@@ -36,6 +36,7 @@ pub(super) async fn names<'a, C: ConnectionTrait>(
         .collect();
     for row in rows {
         ids.insert(row.owner_person_id.to_string());
+        ids.extend(row.not_yet_by.map(|id| id.to_string()));
         ids.extend(row.passed_from_person_id.map(|id| id.to_string()));
         ids.extend(row.finished_by_person_id.map(|id| id.to_string()));
     }

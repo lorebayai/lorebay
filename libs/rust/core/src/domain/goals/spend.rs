@@ -11,6 +11,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::change::{goal_key, require_state};
+use super::confirmation::ConfirmationColumns;
 use super::findings::readable_goal;
 use super::health;
 use super::input::{UNIT_LIMIT, clean, invalid};
@@ -84,9 +85,11 @@ pub async fn add_spend_report(
     input: SpendInput,
 ) -> Result<RecordedSpendReport, GoalError> {
     let (_, row) = enter(write, caller, target, WriteOperation::AddSpendReport).await?;
-    Ok(record(write, caller, &row, input, SpendSource::Standalone)
-        .await?
-        .0)
+    Ok(
+        record(write, caller, (&row, None), input, SpendSource::Standalone)
+            .await?
+            .0,
+    )
 }
 
 /// Reads the original report when a keyed write is repeated.
@@ -116,10 +119,10 @@ pub async fn read_spend_report(
         .await
 }
 
-pub(in crate::domain) async fn record(
+pub(super) async fn record(
     write: &mut Write<'_>,
     caller: &Caller,
-    goal: &space_goal::Model,
+    (goal, columns): (&space_goal::Model, Option<ConfirmationColumns>),
     input: SpendInput,
     source: SpendSource,
 ) -> Result<(RecordedSpendReport, space_goal::Model), GoalError> {
@@ -130,7 +133,14 @@ pub(in crate::domain) async fn record(
     let before = budget_total(write, goal).await?;
     let report = insert(write, caller, goal, input, source).await?;
     let latest = latest_row(write, goal.id).await?;
-    let updated = update_goal(write, goal, latest.as_ref(), now).await?;
+    let updated = match columns {
+        Some(columns) => {
+            let (facts, active) = columns.apply(goal);
+            super::pursuit::apply_health(write, (goal, active, &facts), latest.as_ref(), now)
+                .await?
+        }
+        None => update_goal(write, goal, latest.as_ref(), now).await?,
+    };
     let after = budget_total(write, goal).await?;
     let passed = before
         .zip(after)
@@ -348,6 +358,6 @@ pub(in crate::domain) async fn record_task_spend(
         code: "invalid",
         detail: message!(messages, "goal-spend-task-no-goal"),
     })?;
-    record(write, caller, goal, input, source).await?;
+    record(write, caller, (goal, None), input, source).await?;
     Ok(())
 }
