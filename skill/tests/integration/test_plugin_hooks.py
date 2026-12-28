@@ -872,9 +872,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             tmp_root = Path(tmp)
-            for rel in (".claude-plugin", ".agents", ".moon", "skill"):
-                shutil.copytree(REPO_ROOT / rel, tmp_root / rel, symlinks=True)
-            shutil.copy2(REPO_ROOT / "Cargo.toml", tmp_root)
+            _copy_plugin(tmp_root)
 
             # Reject an address of the plugin's own.
             claude_manifest = tmp_root / "skill" / ".claude-plugin" / "plugin.json"
