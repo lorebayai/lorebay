@@ -1263,7 +1263,7 @@ async fn draft_health(
                 budget,
             )
         });
-    let derived = super::health::for_goal(
+    let mut derived = super::health::for_goal(
         row,
         &draft.terms,
         (
@@ -1275,15 +1275,32 @@ async fn draft_health(
         (&standings, spend),
         (state.read_time(), state.settings().core.tasks.stalled_after),
     );
+    let updates = super::update_reads::load(tx, state, from_ref(row)).await?;
+    super::health::apply_periods(
+        (
+            updates.periods.get(&row.id).map_or(&[][..], Vec::as_slice),
+            updates.updates.get(&row.id),
+        ),
+        row,
+        latest.as_ref().map(|p| &p.row),
+        state.read_time(),
+        &mut derived,
+    );
     let mut facts = row.clone();
     facts.health = derived.health();
     facts.health_rules = derived.rules_json();
-    words::health(
+    let health = words::health(
         &facts,
         &draft.terms,
         (state.read_time().date_naive(), goal.pursuer.is_some()),
         None,
         &goal.spend.figures,
+    )?;
+    updates.health(
+        &facts,
+        goal.pursuer.as_ref(),
+        (health, None),
+        state.read_time(),
     )
 }
 async fn draft_standings(

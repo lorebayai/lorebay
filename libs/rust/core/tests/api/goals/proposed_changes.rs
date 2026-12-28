@@ -1,10 +1,10 @@
 use lorebay_core::{
     ActorChannel, Caller, ConfirmGoalOutcome, CreateStepUpInput, DecisionPages, Goal, GoalApproval,
-    GoalChanges, GoalCheckChange, GoalDecline, GoalError, GoalState, LibraryState, NewFinding,
-    NotMeRequestInput, PersonRequestError, PersonRequestStatus, PersonRequestTarget,
-    ProposedGoalChange, SpaceRole, StepUpTarget, add_finding, approve_goal, change_goal,
-    create_step_up, decline_goal, deliver_ordinary_arrivals, get_goal, not_me_request,
-    propose_goal_change, read_person_request, set_goal, withdraw_person_request,
+    GoalChanges, GoalCheckChange, GoalDecline, GoalError, GoalHealthValue, GoalState, LibraryState,
+    NewFinding, NewGoalUpdate, NotMeRequestInput, PersonRequestError, PersonRequestStatus,
+    PersonRequestTarget, ProposedGoalChange, SpaceRole, StepUpTarget, add_finding, add_goal_update,
+    approve_goal, change_goal, create_step_up, decline_goal, deliver_ordinary_arrivals, get_goal,
+    not_me_request, propose_goal_change, read_person_request, set_goal, withdraw_person_request,
 };
 use lorebay_types::Secret;
 use serde_json::{Value, json};
@@ -85,6 +85,65 @@ async fn approved_change_becomes_next_terms_version() {
         assert_eq!(saved.terms.deadline.as_deref(), Some("2099-12-30"));
         assert!(saved.changes_waiting.is_none());
     }).await;
+}
+
+#[tokio::test]
+async fn change_preview_keeps_update_derived_health() {
+    databases(async |f| {
+        f.space().await;
+        let clock = super::health::clock();
+        let state = f.state_with(Gates {
+            clock: Some(clock.clone()),
+            ..Gates::default()
+        });
+        let mut terms = input();
+        terms.cadence = Some("daily".into());
+        state
+            .run_write(async |w| set_goal(w, &f.person, SPACE, terms).await)
+            .await
+            .unwrap();
+        super::pursuit::pursue(&state, &f.agent, "G-1")
+            .await
+            .unwrap();
+        for (version, health) in [
+            (1, GoalHealthValue::UpdateMissing),
+            (2, GoalHealthValue::AtRisk),
+        ] {
+            if version == 1 {
+                clock.advance(3 * 24 * 3600);
+                super::health::tick(&state).await;
+            } else {
+                let update = NewGoalUpdate {
+                    headline: Some("The release needs another review".into()),
+                    health: Some(health),
+                    ..NewGoalUpdate::default()
+                };
+                state
+                    .run_write(async |w| add_goal_update(w, &f.agent, at("G-1"), update).await)
+                    .await
+                    .unwrap();
+            }
+            assert_eq!(read(&state, &f.person).await.health.health, Some(health));
+            let fields = json!({"title":format!("Launch scope {version}")});
+            let proposed = propose(&state, &f.agent, change(version, fields)).await;
+            let key = request(&proposed);
+            let detail = serde_json::to_value(
+                read_person_request(&state, &f.person, SPACE, &key)
+                    .await
+                    .unwrap(),
+            )
+            .unwrap();
+            let preview = &detail["words"]["proposals"][0]["preview"];
+            assert_eq!(preview["health"], serde_json::to_value(health).unwrap());
+            let ConfirmGoalOutcome::Done(saved) =
+                approve(&state, &f.person, &key, 1, None).await.unwrap()
+            else {
+                panic!("unexpected wait")
+            };
+            assert_eq!(*preview, serde_json::to_value(saved.health).unwrap());
+        }
+    })
+    .await;
 }
 
 #[tokio::test]
