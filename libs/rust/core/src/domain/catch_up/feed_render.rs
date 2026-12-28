@@ -30,7 +30,7 @@ use crate::domain::person_request_list::{
     knowledge_decision_outcome, request_blocking, request_wire_kind,
 };
 use crate::domain::person_requests::{is_party, withhold_change_words};
-use crate::domain::request_decide::{decision_outcome, option_label};
+use crate::domain::request_decide::{decision_outcome, relay_outcome};
 use crate::domain::request_notifications::{QuestionKey, question_key};
 use crate::domain::short_links::{LinkKind, request_short_link, short_link};
 use crate::domain::stored::stored_id;
@@ -1045,7 +1045,10 @@ impl Records {
         let approval = row.subkind == "knowledge_approved"
             || (row.subkind == "answer"
                 && text.starts_with("Approved ")
-                && self.requests.get(&row.record_id).is_some_and(|r| r.kind == "knowledge"));
+                && self
+                    .requests
+                    .get(&row.record_id)
+                    .is_some_and(|r| r.kind == "knowledge"));
         if approval
             && let (Some(agent), Some(person)) = (
                 row.actor_agent_id,
@@ -1058,17 +1061,21 @@ impl Records {
                     "core-feed-approval-relay",
                     approval = MessageValue::Text(text),
                     agent = MessageValue::Text(name)
-                ).english(),
+                )
+                .english(),
                 None => text,
             };
-            return (Some(FeedActor {
-                kind: "person",
-                id: person.id,
-                name: person.name,
-                former: person.former,
-                sponsor: None,
-                vendor: None,
-            }), text);
+            return (
+                Some(FeedActor {
+                    kind: "person",
+                    id: person.id,
+                    name: person.name,
+                    former: person.former,
+                    sponsor: None,
+                    vendor: None,
+                }),
+                text,
+            );
         }
         (self.actor(row), text)
     }
@@ -1394,11 +1401,31 @@ impl Records {
                 "Opened a removed request".into()
             }
         } else if kind == "answer" {
-            self.answer_sentence(row, request, join_action.as_deref())
+            let answer = self.answer_sentence(row, request, join_action.as_deref());
+            self.mark_voided_answer(row, answer)
         } else {
             self.request_opened_sentence(request, join_action.as_deref())
         };
         Some((kind, words, named_agent))
+    }
+
+    fn mark_voided_answer(&self, row: &change::Model, answer: String) -> String {
+        let by = stored_decision(row)
+            .and_then(|id| self.relays_by_decision.get(&id))
+            .filter(|relay| {
+                relay.request_id == Some(row.record_id) && relay.tenant_id == row.tenant_id
+            })
+            .and_then(|relay| self.person(relay.voided_by?));
+        match by {
+            Some(by) => message!(
+                messages,
+                "request-feed-taken-back",
+                answer = MessageValue::Text(answer),
+                name = MessageValue::Text(by.name)
+            )
+            .english(),
+            None => answer,
+        }
     }
 
     fn request_opened_sentence(
@@ -1648,25 +1675,6 @@ fn voided_decisions(
             })
         })
         .collect()
-}
-
-/// Words a relayed decision from its relay, which outlives the request's own outcome.
-fn relay_outcome(request: &request::Model, relay: &relay::Model) -> String {
-    match relay.operation.as_str() {
-        "accept_task" => "Accepted".into(),
-        "answer_request" => relay
-            .mapped_option_id
-            .and_then(|id| option_label(request, &id.to_string()))
-            .unwrap_or_else(|| "Answered".into()),
-        "approve_knowledge" => knowledge_decision_outcome("approved", None).1,
-        "approve_request" | "approve_goal" => "Approved".into(),
-        "confirm_goal" => "Confirmed".into(),
-        "decline_knowledge" => knowledge_decision_outcome("rejected", None).1,
-        "not_yet_goal" => "Not yet".into(),
-        "return_task" => "Returned".into(),
-        "decline_request" if request.kind == "question" => "Dismissed".into(),
-        _ => "Declined".into(),
-    }
 }
 
 fn stored_decision(row: &change::Model) -> Option<Uuid> {

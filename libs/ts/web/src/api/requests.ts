@@ -663,6 +663,9 @@ export const requestDetail = z.object({
     })
     .nullable(),
   resolution: requestDetailResolution.nullable(),
+  taken_back_decisions: z
+    .array(z.object({ id, outcome: z.string(), voided_by: named }))
+    .optional(),
   decisions: z.array(requestDecision),
   step_up: requestStepUp.optional(),
   space: z

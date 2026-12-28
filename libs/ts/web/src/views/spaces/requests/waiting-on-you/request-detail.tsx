@@ -665,6 +665,9 @@ export function RequestDetail({
         )}
       </h2>
       {request.heldSpaceDetail && <Notice>{request.heldSpaceDetail}</Notice>}
+      {request.takenBackDecisions?.map(({ id, words }) => (
+        <Notice key={id}>{words}</Notice>
+      ))}
       {outcome?.knowledgeDecisions ? (
         <>
           {why}

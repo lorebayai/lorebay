@@ -733,7 +733,11 @@ async fn assert_feed_approval_actor(fixture: &Fixture) {
         .unwrap()
         .person_request;
     relay_approval(&state, &agent, &pending, 0).await;
-    let entry = pending.details.proposals[0].target.id.parse::<Uuid>().unwrap();
+    let entry = pending.details.proposals[0]
+        .target
+        .id
+        .parse::<Uuid>()
+        .unwrap();
     crate::catch_up::index_feed(fixture, 1, |record| record.id == entry).await;
     let feed = list_feed(
         &state,
@@ -744,7 +748,10 @@ async fn assert_feed_approval_actor(fixture: &Fixture) {
     )
     .await
     .unwrap();
-    let line = feed.items.iter().flat_map(|card| &card.lines)
+    let line = feed
+        .items
+        .iter()
+        .flat_map(|card| &card.lines)
         .find(|line| line.counts.contains_key("knowledge_approved"))
         .unwrap();
     let actor = line.actor.as_ref().unwrap();
@@ -1352,6 +1359,71 @@ async fn answered_question_id(fixture: &Fixture, state: &LibraryState, agent: &C
         .await
         .unwrap();
     id
+}
+
+#[tokio::test]
+async fn taken_back_answer_stays_in_request_and_feed_after_new_answer() {
+    with_sqlite(async |fixture, _| assert_taken_back_answer(fixture).await).await;
+    with_postgres(assert_taken_back_answer).await;
+}
+
+async fn assert_taken_back_answer(fixture: &Fixture) {
+    let (state, agent) = setup(fixture).await;
+    let bob = writes::person(fixture, "bob").await.unwrap();
+    writes::member(fixture, "bob", SpaceRole::Contributor)
+        .await
+        .unwrap();
+    let id = answered_question_id(fixture, &state, &agent).await;
+    let first = decision(fixture, &id).await;
+    void(&state, &fixture.person, &id, first).await;
+
+    let open = read_person_request(&state, &bob, SPACE, &id).await.unwrap();
+    assert_eq!(open.details.status, PersonRequestStatus::Pending);
+    let mark = &open.details.taken_back_decisions[0];
+    assert_eq!(mark.id, first);
+    assert_eq!(mark.voided_by.id, fixture.person.person_id());
+    let answer = RequestAnswer {
+        text: Some("West".into()),
+        ..RequestAnswer::default()
+    };
+    state
+        .run_write(async |write| answer_request(write, &fixture.person, SPACE, &id, answer).await)
+        .await
+        .unwrap();
+    let closed = read_person_request(&state, &bob, SPACE, &id).await.unwrap();
+    assert_eq!(closed.details.taken_back_decisions[0].id, first);
+    assert_eq!(closed.details.resolution.unwrap().outcome, "West");
+    assert_taken_back_answer_feed(fixture, &state, &bob, &id).await;
+}
+
+async fn assert_taken_back_answer_feed(
+    fixture: &Fixture,
+    state: &LibraryState,
+    reader: &Caller,
+    id: &str,
+) {
+    use lorebay_core::{FeedFilters, FeedPosition, list_feed};
+
+    let request = id.parse::<Uuid>().unwrap();
+    crate::catch_up::index_feed(fixture, 4, |record| record.id == request).await;
+    let feed = list_feed(
+        state,
+        reader,
+        "team",
+        FeedFilters::default(),
+        FeedPosition::default(),
+    )
+    .await
+    .unwrap();
+    let lines: Vec<_> = feed
+        .items
+        .iter()
+        .flat_map(|card| &card.lines)
+        .filter(|line| line.kind == "answer")
+        .collect();
+    assert_eq!(lines.len(), 2);
+    assert!(lines.iter().any(|line| line.text.contains("taken back by")));
+    assert!(lines.iter().any(|line| line.text.ends_with("West")));
 }
 
 #[tokio::test]

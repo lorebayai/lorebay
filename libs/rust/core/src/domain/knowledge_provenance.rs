@@ -9,7 +9,9 @@ use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::agent_names::{qualified_agent_name, agent_names, agent_names_for_caller, qualifies_for_caller};
+use super::agent_names::{
+    agent_names, agent_names_for_caller, qualified_agent_name, qualifies_for_caller,
+};
 use super::decision_channel::DecisionChannel;
 use super::people::people_with_former;
 use super::person_request_list::own_party_approval_mark;

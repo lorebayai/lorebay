@@ -442,6 +442,8 @@ pub(crate) struct AgentJoinResponse {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct PersonRequestListItemResponse {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    taken_back_decisions: Vec<lorebay_core::TakenBackRequestDecision>,
     cause: Option<String>,
     reason: Option<String>,
     #[schema(required = true)]
@@ -1018,6 +1020,7 @@ impl TryFrom<PersonRequestListItem> for PersonRequestListItemResponse {
     type Error = ApiProblem;
     fn try_from(item: PersonRequestListItem) -> Result<Self, Self::Error> {
         Ok(Self {
+            taken_back_decisions: item.taken_back_decisions,
             cause: item.cause,
             reason: item.reason,
             reason_code: item.reason_code,

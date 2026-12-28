@@ -334,6 +334,25 @@ export const RelayedPagePhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
+export const TakenBackPage: Story = {
+  name: "Standalone request page · earlier answer taken back",
+  args: {
+    ...QuestionPage.args,
+    request: {
+      ...focusedStandaloneQuestion,
+      takenBackDecisions: [
+        {
+          id: focusedStandaloneQuestion.id,
+          words: `${focusedResolvedOutcome.answer} · Taken back by ${focusedStandaloneQuestion.askerSponsor} (Not me)`,
+        },
+      ],
+    },
+  },
+  play: async ({ canvas }) => {
+    await expect(canvas.getByText(/Taken back by/)).toBeVisible();
+  },
+};
+
 export const RelayedDrawer: Story = {
   name: "Request drawer · relayed decision with Not me",
   args: {

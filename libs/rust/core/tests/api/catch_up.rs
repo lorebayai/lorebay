@@ -3223,7 +3223,8 @@ async fn feed_wording_keeps_relayed_goal_decisions_after_not_me() {
             .iter()
             .map(|c| c.lines[0].text.as_str())
             .collect();
-        assert_eq!(texts, ["Confirmed Launch plan", "Not yet · Launch plan"]);
+        assert!(texts[0].starts_with("Confirmed Launch plan · taken back by "));
+        assert!(texts[1].starts_with("Not yet · Launch plan · taken back by "));
     })
     .await;
 }
@@ -3912,9 +3913,12 @@ async fn check_removed_knowledge_title(fixture: &Fixture) {
     ));
     index_feed(fixture, 2, |record| record.kind == "knowledge").await;
     let page = read_feed(fixture, &fixture.state, FeedFilters::default()).await;
-    assert!(page.items.iter().flat_map(|card| flat_lines(&card.lines)).any(|line| {
-        line.text == "Wrote Launch guide"
-    }));
+    assert!(
+        page.items
+            .iter()
+            .flat_map(|card| flat_lines(&card.lines))
+            .any(|line| { line.text == "Wrote Launch guide" })
+    );
     let person_line = removed_knowledge_line(&fixture.state, &fixture.person).await;
     assert_eq!(person_line.text, "Removed Launch guide");
     assert_eq!(person_line.records[0].path.as_deref(), Some("Launch guide"));

@@ -29,7 +29,9 @@ use super::live::{readable_live_goals, readable_live_tasks};
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::people::names_and_former;
 use super::person_requests::{is_party, withhold_change_words};
-use super::request_decide::{decision_outcome, live_database_now, option_label, own_words};
+use super::request_decide::{
+    decision_outcome, live_database_now, option_label, own_words, relay_outcome,
+};
 use super::request_not_me::{
     apply_due_void, apply_offer_void_meta, close_void, closing_voids, reopened_proposal,
 };
@@ -62,8 +64,9 @@ use crate::repository::pending_attachments;
 use crate::repository::{
     AgentApprovalRepository, GoalPursuitRepository, GoalRepository, KnowledgeProposalRepository,
     KnowledgeRepository, KnowledgeVersionRepository, PersonRequestAfter, PersonRequestListRequest,
-    PersonRequestRepository, RequestAssignmentRepository, RequestHoldRepository, SpaceRepository,
-    TaskRepository, TaskResultRepository, TaskVerdictRepository, WaitingRequestRepository,
+    PersonRequestRepository, RequestAssignmentRepository, RequestHoldRepository,
+    RequestRelayRepository, SpaceRepository, TaskRepository, TaskResultRepository,
+    TaskVerdictRepository, WaitingRequestRepository,
 };
 use crate::{
     ActorChannel, AgentVendorMark, CallTarget, Caller, GoalTextPart, HostTarget, LibrarySettings,
@@ -509,9 +512,20 @@ pub enum RequestAsker {
     },
 }
 
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct TakenBackRequestDecision {
+    pub id: Uuid,
+    pub outcome: String,
+    pub voided_by: PersonRequestPerson,
+}
+
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct PersonRequestListItem {
+    #[builder(default)]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub taken_back_decisions: Vec<TakenBackRequestDecision>,
     pub cause: Option<String>,
     pub reason: Option<String>,
     pub reason_code: Option<String>,
@@ -780,7 +794,7 @@ pub(super) async fn project_requests_at(
         compare_proposals((children, versions), state.settings().core.spaces).await?;
     let (verdicts, results, decline_tasks) = result_verdicts((handle, state), caller, rows).await?;
     let (relays, not_me) =
-        projection_relays((handle, state), tenant, caller, (rows, &holds)).await?;
+        projection_relays((handle, state), tenant, caller, (rows, &holds, mode)).await?;
     let mut people = projection_people(rows, &children, &assignments, &approvals);
     extend_projection_people(&mut people, rows, &holds, &verdicts, &relays);
     let (names, former) = names_and_former(handle.transaction(), tenant, &people).await?;
@@ -1008,7 +1022,11 @@ async fn projection_relays(
     (handle, state): (OperationHandle<'_>, &LibraryState),
     tenant: &str,
     caller: Option<&Caller>,
-    (rows, holds): (&[space_person_request::Model], &[space_request_hold::Model]),
+    (rows, holds, mode): (
+        &[space_person_request::Model],
+        &[space_request_hold::Model],
+        RequestProjectionMode<'_>,
+    ),
 ) -> Result<RelayedRequests, PersonRequestError> {
     let relay_ids: Vec<_> = rows
         .iter()
@@ -1019,14 +1037,19 @@ async fn projection_relays(
                 .filter(|_| hold.beaten_channel.as_deref() == Some("relay"))
         }))
         .collect();
-    let relays: HashMap<_, _> = crate::repository::RequestRelayRepository::builder()
+    let repository = RequestRelayRepository::builder()
         .connection(handle.transaction())
-        .build()
-        .by_ids(&relay_ids)
-        .await?
-        .into_iter()
-        .map(|relay| (relay.id, relay))
-        .collect();
+        .build();
+    let mut history = repository.by_ids(&relay_ids).await?;
+    if mode == RequestProjectionMode::Full {
+        let requests: Vec<_> = rows
+            .iter()
+            .filter(|row| row.kind != "knowledge")
+            .map(|row| row.id)
+            .collect();
+        history.extend(repository.voided_for_requests(&requests).await?);
+    }
+    let relays: HashMap<_, _> = history.into_iter().map(|relay| (relay.id, relay)).collect();
     let not_me = if let Some(reader) = caller.filter(|caller| !caller.is_agent()) {
         let targets: Vec<_> = relays
             .values()
@@ -1261,6 +1284,7 @@ impl RequestProjection<'_> {
         let may_decide = self.may_decide_join(admission.as_ref());
         let (reason, reason_code, reason_values) = self.effective_reason(row)?;
         Ok(PersonRequestListItem {
+            taken_back_decisions: self.taken_back_decisions(row),
             cause: row.cause.clone(),
             reason,
             reason_code,
@@ -1314,6 +1338,45 @@ impl RequestProjection<'_> {
             opened_by: row.opened_by,
             achievement_title: self.achievement_title(row),
         })
+    }
+
+    fn taken_back_decisions(
+        &self,
+        row: &space_person_request::Model,
+    ) -> Vec<TakenBackRequestDecision> {
+        if row.kind == "knowledge" {
+            return Vec::new();
+        }
+        let mut decisions: Vec<_> = self
+            .relays
+            .values()
+            .filter_map(|relay| {
+                if relay.request_id != Some(row.id) || relay.tenant_id != row.tenant_id {
+                    return None;
+                }
+                let by = self.marked_person(relay.voided_by?).ok()?;
+                Some((
+                    relay.created_at,
+                    TakenBackRequestDecision {
+                        id: relay.id,
+                        outcome: if relay.operation == "answer_request"
+                            && relay.mapped_option_id.is_none()
+                            && row.details.is_none()
+                        {
+                            relay.quote.clone()
+                        } else {
+                            relay_outcome(row, relay)
+                        },
+                        voided_by: by,
+                    },
+                ))
+            })
+            .collect();
+        decisions.sort_unstable_by_key(|(at, decision)| (*at, decision.id));
+        decisions
+            .into_iter()
+            .map(|(_, decision)| decision)
+            .collect()
     }
 
     fn marked_person(&self, id: Uuid) -> Result<PersonRequestPerson, PersonRequestError> {
