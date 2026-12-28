@@ -131,7 +131,9 @@ first and Cancel under it.
 Story: Delete a space.
 
 Only an archived space can be deleted. The dialog names what
-goes and asks for the space's name. After the space is deleted,
+goes, that Personal context goes with it and is in no export, and that exports
+of the space stop working; below, it holds the space's Export row, and asks for
+the space's name. After the space is deleted,
 the page its owner lands on shows
 [After a deletion](../../../shell/app-shell/wireframes.md#after-a-deletion),
 such as “Fall webinars is deleted.” once, and it is gone after a reload.

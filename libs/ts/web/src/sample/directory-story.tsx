@@ -135,9 +135,11 @@ export function DirectoryStory({
   onRoutedNavigate,
   onRoutedJoin,
   emptyNamespace,
+  privateSpaceReach,
 }: {
   state: string;
   phone?: boolean;
+  privateSpaceReach?: string;
 
   access?: SpaceAccess;
   memberSession?: MemberSession;
@@ -721,6 +723,7 @@ export function DirectoryStory({
           dialog={dialog}
           canJoin={served ? false : !held}
           canJoinAsOwner={served ? false : owner}
+          privateSpaceReach={privateSpaceReach}
           restorable={
             served || !owner || held
               ? undefined
