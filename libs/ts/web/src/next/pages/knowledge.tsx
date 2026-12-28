@@ -11,7 +11,10 @@ import { routePath } from "../../routes";
 import { decodeSegment } from "../../routes/web-address";
 import { requestAddress, webAddress } from "../../server/address";
 import { readDiscovery } from "../../server/discovery";
-import { redirectWithPageQuery } from "../../server/page-routes";
+import {
+  readPageRoutes,
+  redirectWithPageQuery,
+} from "../../server/page-routes";
 import { call, WebApiError } from "../../server/caller";
 import { readFrameProjection, readFrameTimeZone } from "../../server/frame";
 import { gate } from "../../server/gate";
@@ -131,6 +134,9 @@ async function readKnowledgePage(params: Params, search: Search) {
     requestedVersion,
     timeZone,
   });
+  if (resolvedBase?.mode === "redirect") {
+    return { kind: "redirect", ...page, redirect: resolvedBase } as const;
+  }
   if (!resolvedBase && requestKey) {
     await redirectUnpublishedProposal(
       scope,
@@ -270,6 +276,26 @@ async function KnowledgePage({
     return <SpacePageFailure address={address} detail={result.detail} />;
   }
   if (result.value.kind === "notice") return <LinkNoticePage />;
+  if (result.value.kind === "redirect") {
+    const path = [
+      ...result.value.redirect.path,
+      ...(result.value.redirect.history ? ["history"] : []),
+    ].join("/");
+    const target = webAddress(
+      host.bases,
+      routePath(
+        "knowledge",
+        {
+          namespace: result.value.namespace.slug,
+          space: result.value.space.slug,
+          path,
+        },
+        readPageRoutes(),
+      ),
+    );
+    noteMovedSpace(target, resolvedParams.space, result.value.space);
+    redirectWithPageQuery(host.bases.web, target.href, address);
+  }
 
   const {
     namespace,

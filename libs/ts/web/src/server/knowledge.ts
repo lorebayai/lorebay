@@ -61,8 +61,18 @@ export interface ResolvedKnowledgeHistory {
   selected: number;
 }
 
+export interface ResolvedKnowledgeRedirect {
+  mode: "redirect";
+  path: readonly string[];
+  history?: boolean;
+  movedNotice?: string;
+}
+
 export type ResolvedKnowledge =
   ResolvedKnowledgeLanding | ResolvedKnowledgeEntry | ResolvedKnowledgeHistory;
+
+export type ResolvedKnowledgeAddress =
+  ResolvedKnowledge | ResolvedKnowledgeRedirect;
 
 export function parseVersionQuery(
   raw: string | string[] | undefined,
@@ -498,7 +508,7 @@ export async function resolveKnowledgeAddress({
   segments: readonly string[];
   requestedVersion: number | undefined;
   timeZone: string;
-}): Promise<ResolvedKnowledge | undefined> {
+}): Promise<ResolvedKnowledgeAddress | undefined> {
   const scope = { namespace, space };
   // A decoded `%2F` would otherwise serve a nested entry at a second address.
   if (
@@ -535,6 +545,18 @@ export async function resolveKnowledgeAddress({
   }
 }
 
+function movedRedirect(
+  entry: KnowledgeEntry,
+  history = false,
+): ResolvedKnowledgeRedirect {
+  return {
+    mode: "redirect",
+    path: entry.path.split("/").filter(Boolean),
+    ...(history ? { history: true } : {}),
+    movedNotice: entry.moved_notice,
+  };
+}
+
 /** Answers `undefined` when no entry is at the address. */
 async function resolveEntryAddress(
   scope: SpaceScope,
@@ -542,7 +564,7 @@ async function resolveEntryAddress(
   segments: readonly string[],
   requestedVersion: number | undefined,
   timeZone: string,
-): Promise<ResolvedKnowledge | undefined> {
+): Promise<ResolvedKnowledgeAddress | undefined> {
   const [locale, t] = await Promise.all([getLocale(), getTranslations()]);
   if (segments.length >= 2 && segments.at(-1) === "history") {
     const parentSegments = segments.slice(0, -1);
@@ -557,7 +579,10 @@ async function resolveEntryAddress(
     const current = !exactHistoryEntry
       ? await readEntryIfPresent(scope, entryPath)
       : undefined;
-    if (current && current.path.toLowerCase() === entryPath.toLowerCase()) {
+    if (current && current.path.toLowerCase() !== entryPath.toLowerCase()) {
+      return movedRedirect(current, true);
+    }
+    if (current) {
       const historyItems = await collectPages((cursor) =>
         call(readKnowledgeHistory, {
           ...scope,
@@ -652,7 +677,7 @@ async function resolveEntryAddress(
       requestedEntry.path.toLowerCase() !== entryPath.toLowerCase() ||
       latestEntry.path.toLowerCase() !== entryPath.toLowerCase()
     ) {
-      return undefined;
+      return movedRedirect(latestEntry);
     }
     const viewing = requestedEntry.version ?? undefined;
     const latest = latestEntry.version ?? undefined;
@@ -699,7 +724,9 @@ async function resolveEntryAddress(
   }
 
   const current = await call(readKnowledge, { ...scope, entry: entryPath });
-  if (current.path.toLowerCase() !== entryPath.toLowerCase()) return undefined;
+  if (current.path.toLowerCase() !== entryPath.toLowerCase()) {
+    return movedRedirect(current);
+  }
   const { root, entry } = mergeEntry(
     tree,
     projectEntry(t, locale, current, timeZone),
