@@ -353,15 +353,14 @@ impl NewArrival {
     /// Tells the pursuing agent that every check passes independently and the goal is ready to confirm.
     pub(super) fn goal_ready(
         pursuit: (Uuid, Uuid),
-        (pursuit_id, check_count): (Uuid, usize),
+        pursuit_id: Uuid,
         actor_person_id: Uuid,
         created_at: DateTimeWithTimeZone,
     ) -> Self {
-        let count = i64::try_from(check_count).ok();
         Self::pursuit_notice(
             "goal_ready",
             pursuit,
-            (pursuit_id, count),
+            (pursuit_id, None),
             actor_person_id,
             created_at,
         )

@@ -935,7 +935,7 @@ async fn sync_goal_wait(
     }
     let mut independent = goal.confirmation_independent;
     if values.claimed == 0 && !independent {
-        tell_pursuer_goal_ready(write, goal, checks.len()).await?;
+        tell_pursuer_goal_ready(write, goal).await?;
         independent = true;
     }
     Ok(Synced {
@@ -998,7 +998,6 @@ fn record_ready_to_confirm(
 async fn tell_pursuer_goal_ready(
     write: &mut Write<'_>,
     goal: &space_goal::Model,
-    check_count: usize,
 ) -> Result<(), GoalError> {
     let Some(pursuit) = super::pursuit::latest_row(write, goal.id)
         .await?
@@ -1008,7 +1007,7 @@ async fn tell_pursuer_goal_ready(
     };
     let arrival = NewArrival::goal_ready(
         (pursuit.space_id, pursuit.agent_id),
-        (pursuit.id, check_count),
+        pursuit.id,
         goal.owner_person_id,
         stored_time(write.now_millis()?)?,
     );
