@@ -93,7 +93,7 @@ struct QuestionBody {
 pub(crate) struct AskSponsorBody {
     words: String,
     /// The sponsor and agent shown when the person started writing the question.
-    #[builder(default)]
+    #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     expected: Option<SponsorSnapshot>,
 }
@@ -224,7 +224,8 @@ pub(crate) async fn offer<S: WebApiState>(
     request_body = AskSponsorBody, responses(
         (status = 201, body = WriteResult<ActionResponse>),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 401, description = "auth.unauthorized; cli_sign_in.ended", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; agent_sign_in.ended; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
+            headers(("WWW-Authenticate" = String, description = "Bearer"))),
         (status = 403, description = "caller.person_only; access.role_not_allowed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 409, description = "task.state_invalid; space.held; space.archived", body = ProblemDocument, content_type = "application/problem+json"),
