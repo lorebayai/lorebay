@@ -450,7 +450,7 @@ async fn load_space_catalog(
     })
 }
 
-async fn load_findable_ids(
+pub(crate) async fn load_findable_ids(
     tx: &DatabaseTransaction,
     tenant: &str,
     (reader_id, reader_ids): (Uuid, &HashSet<Uuid>),

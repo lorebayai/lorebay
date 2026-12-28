@@ -79,12 +79,7 @@ async fn ask(
     let refusal = items(&preview).find(|item| item["kind"] == "refusal");
     // A refusal carries the list itself, so a failure stays one object on standard error.
     let asking = !yes && refusal.is_none();
-    print_list(
-        &preview,
-        mode,
-        asking,
-        &format!("Removing {name} from {org}:"),
-    )?;
+    print_list(&preview, mode, asking, &labels)?;
     if let Some(refusal) = refusal {
         let mut body = json!({
             "code": refusal["code"],
@@ -114,6 +109,7 @@ struct Labels {
     org: String,
     name: String,
     actor: String,
+    actor_id: String,
 }
 
 async fn labels(session: &Session, id: &str) -> Result<Labels> {
@@ -124,6 +120,7 @@ async fn labels(session: &Session, id: &str) -> Result<Labels> {
         org: required_text(&namespace, "name")?.to_owned(),
         name: person_name(&http, session, id).await?,
         actor: person_name(&http, session, actor).await?,
+        actor_id: actor.to_owned(),
     })
 }
 
@@ -131,7 +128,9 @@ async fn confirmed(
     session: &Session,
     id: &str,
     write: &WriteKey,
-    Labels { org, name, actor }: &Labels,
+    Labels {
+        org, name, actor, ..
+    }: &Labels,
     (preview, note): (Value, &str),
 ) -> Result<Outcome> {
     let http = Http::new()?;
@@ -266,20 +265,90 @@ fn items(list: &Value) -> impl Iterator<Item = &Value> {
     list.as_array().into_iter().flatten()
 }
 
-fn print_list(preview: &Value, mode: OutputMode, asking: bool, heading: &str) -> Result<()> {
+fn print_list(preview: &Value, mode: OutputMode, asking: bool, labels: &Labels) -> Result<()> {
     if matches!(mode, OutputMode::Json) {
         if asking && io::stdin().is_terminal() {
             writeln!(io::stderr().lock(), "{}", json!({"preview": preview}))?;
         }
         return Ok(());
     }
-    output::hint(heading)?;
+    output::hint(&format!("Removing {} from {}:", labels.name, labels.org))?;
+    let mut ownership = owner_lines(preview, &labels.actor_id);
     for item in items(preview).filter(|item| item["kind"] != "refusal") {
-        if let Some(line) = describe(item) {
+        if item["kind"] == "space_owners" {
+            for line in ownership.drain(..) {
+                output::hint(&format!("  {line}"))?;
+            }
+        } else if let Some(line) = describe(item) {
             output::hint(&format!("  {line}"))?;
         }
     }
     Ok(())
+}
+
+struct OwnerGroup<'a> {
+    owners: Vec<(&'a str, &'a str)>,
+    spaces: Vec<String>,
+}
+
+fn owner_lines(preview: &Value, viewer: &str) -> Vec<String> {
+    let mut groups: Vec<OwnerGroup<'_>> = Vec::new();
+    for item in items(preview).filter(|item| item["kind"] == "space_owners") {
+        let mut owners: Vec<_> = items(&item["owners"])
+            .filter_map(|owner| Some((owner["id"].as_str()?, owner["name"].as_str()?)))
+            .collect();
+        owners.sort_unstable_by_key(|&(id, _)| id);
+        let Some(space) = item["space_name"].as_str().filter(|_| !owners.is_empty()) else {
+            continue;
+        };
+        if let Some(group) = groups.iter_mut().find(|group| {
+            group
+                .owners
+                .iter()
+                .map(|&(id, _)| id)
+                .eq(owners.iter().map(|&(id, _)| id))
+        }) {
+            group.spaces.push(output::safe(space));
+        } else {
+            groups.push(OwnerGroup {
+                owners,
+                spaces: vec![output::safe(space)],
+            });
+        }
+    }
+    groups
+        .into_iter()
+        .map(|group| owner_line(group, viewer))
+        .collect()
+}
+
+fn owner_line(group: OwnerGroup<'_>, viewer: &str) -> String {
+    let spaces = and_list(&group.spaces);
+    let yours = group.owners.iter().any(|&(id, _)| id == viewer);
+    let others: Vec<_> = group
+        .owners
+        .into_iter()
+        .filter(|&(id, _)| id != viewer)
+        .map(|(_, name)| output::safe(name))
+        .collect();
+    match (yours, others.as_slice()) {
+        (true, []) => format!("You become the owner of {spaces}"),
+        (true, names) => format!(
+            "You become an owner of {spaces}, along with {}",
+            and_list(names)
+        ),
+        (false, [name]) => format!("{name} becomes the owner of {spaces}"),
+        (false, names) => format!("{} become owners of {spaces}", and_list(names)),
+    }
+}
+
+fn and_list(names: &[String]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => one.clone(),
+        [first, last] => format!("{first} and {last}"),
+        [first @ .., last] => format!("{}, and {last}", first.join(", ")),
+    }
 }
 
 fn describe(item: &Value) -> Option<String> {
@@ -314,6 +383,7 @@ fn describe(item: &Value) -> Option<String> {
         }
         Some("requests") => passing(item, count, &space),
         Some("private_requests") => private_requests(item, count),
+        Some("private_space_owners") => return private_owner_lines(item),
         Some("credentials") => {
             format!(
                 "{} ended",
@@ -323,6 +393,24 @@ fn describe(item: &Value) -> Option<String> {
         Some(_) => output::safe(&item.to_string()),
     };
     Some(line)
+}
+
+fn private_owner_lines(item: &Value) -> Option<String> {
+    let yours = number(item, "yours");
+    let others = number(item, "spaces").saturating_sub(yours);
+    let mut lines = Vec::new();
+    if yours > 0 {
+        lines.push(format!(
+            "You become the owner of {}",
+            many(yours, "private space")
+        ));
+    }
+    if others == 1 {
+        lines.push("1 private space gets a new owner".to_owned());
+    } else if others > 0 {
+        lines.push(format!("{others} private spaces get new owners"));
+    }
+    (!lines.is_empty()).then(|| lines.join(" · "))
 }
 
 fn passing(item: &Value, count: u64, space: &str) -> String {

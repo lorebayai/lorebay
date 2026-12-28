@@ -351,6 +351,16 @@ fn render_removal_preview(preview: PersonRemovalPreview) -> Vec<PreviewItem> {
             ],
         ));
     }
+    items.extend(departure.space_owners.into_iter().map(space_owners_preview));
+    if let Some(private) = departure.private_space_owners {
+        items.push(record(
+            "private_space_owners",
+            [
+                ("spaces", json!(private.spaces)),
+                ("yours", json!(private.yours)),
+            ],
+        ));
+    }
     if cli_sign_ins > 0 {
         items.push(record(
             "credentials",
@@ -362,6 +372,20 @@ fn render_removal_preview(preview: PersonRemovalPreview) -> Vec<PreviewItem> {
         items.push(refusal.preview_item());
     }
     items
+}
+
+fn space_owners_preview(space: lorebay_core::SpaceOwnersPreview) -> PreviewItem {
+    let owners: Vec<_> = space.owners.into_iter().map(|person| {
+        json!({"id": person.id, "username": person.username, "name": person.name})
+    }).collect();
+    record(
+        "space_owners",
+        [
+            ("space_id", json!(space.space_id)),
+            ("space_name", json!(space.space_name)),
+            ("owners", json!(owners)),
+        ],
+    )
 }
 
 fn agent_preview(agent: lorebay_core::AgentRemovalPreview) -> PreviewItem {
