@@ -168,7 +168,7 @@ impl TenantCleanup {
                 PersonalTokenRepository::builder()
                     .connection(connection)
                     .build()
-                    .expired_page(cutoff, after, CLEANUP_BATCH_SIZE)
+                    .expired_page(cutoff, after, target.batch)
                     .await
             }
             Self::Codes => {
