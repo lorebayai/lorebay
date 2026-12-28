@@ -2552,6 +2552,35 @@ async fn run_rationale_step(
 }
 
 #[tokio::test]
+async fn request_show_names_the_agent_that_revised() {
+    let (server, space, _, env) = setup_rationale_agent("revised-by").await;
+    let [create, ..] = rationale_commands(&space, "K-1", "a.md", Some("Why"));
+    assert_success(&run_shell(&server, &env, &create).await);
+    let proposal = request_proposal_id(&server, &space, "R-1").await;
+    let revise = [
+        "request",
+        "revise",
+        "R-1",
+        "--proposal-id",
+        &proposal,
+        "--space",
+        &space,
+        "--content",
+        "C2",
+        "--json",
+    ];
+    assert_success(&run_shell(&server, &env, &revise).await);
+
+    let shown = server
+        .run(&["request", "show", "R-1", "--space", &space])
+        .await;
+
+    assert_success(&shown);
+    let text = String::from_utf8_lossy(&shown.stdout);
+    assert!(text.contains("\nRevised by: Harbor\n"), "{text}");
+}
+
+#[tokio::test]
 async fn request_rationale_is_required_for_agents_and_refused_for_people() {
     let (server, space, key, env) = setup_rationale_agent("rat").await;
     for args in rationale_commands(&space, &key, "a.md", None) {

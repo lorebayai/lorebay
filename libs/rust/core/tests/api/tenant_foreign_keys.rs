@@ -3445,6 +3445,7 @@ async fn seed_proposal_and_version(
                         None,
                         None,
                     )?),
+                    rationale: None,
                 },
             )
             .await

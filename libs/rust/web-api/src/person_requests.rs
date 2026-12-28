@@ -296,6 +296,10 @@ pub(crate) struct ReviseRequest {
     #[serde(default, deserialize_with = "present")]
     #[schema(nullable = false)]
     rule: Option<bool>,
+    #[serde(default, deserialize_with = "present")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    rationale: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, ToSchema)]
@@ -2503,6 +2507,7 @@ impl TryFrom<ReviseRequest> for PersonRequestRevision {
         Ok(Self {
             proposal_id: request.proposal_id,
             changes,
+            rationale: request.rationale,
         })
     }
 }

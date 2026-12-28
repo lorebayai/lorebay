@@ -248,6 +248,7 @@ pub(super) async fn revise(
     let summary = arguments.optional_string("summary");
     let content = arguments.optional_string("content");
     let rule = arguments.optional_bool("rule")?;
+    let rationale = arguments.optional_string("rationale");
     let changes = if path.is_none()
         && name == lorebay_core::DisplayNameChange::Keep
         && summary.is_none()
@@ -271,6 +272,7 @@ pub(super) async fn revise(
             PersonRequestRevision {
                 proposal_id: proposal_id.clone(),
                 changes,
+                rationale,
             },
         )
         .await?;

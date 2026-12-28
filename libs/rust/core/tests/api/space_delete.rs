@@ -425,6 +425,7 @@ async fn revise_once(f: &Fixture, request: &str) {
             let revision = PersonRequestRevision {
                 proposal_id: proposal,
                 changes: None,
+                rationale: None,
             };
             revise_person_request(write, &f.agent, SPACE, request, revision).await
         })

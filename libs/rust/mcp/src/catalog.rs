@@ -440,7 +440,7 @@ fn unsized_tools(settings: &LibrarySettings) -> Vec<(ToolName, Tool)> {
         knowledge::propose_knowledge(texts),
         knowledge::list_person_requests(),
         knowledge::get_person_request(),
-        knowledge::revise_person_request(),
+        knowledge::revise_person_request(texts),
         knowledge::withdraw_request(),
         knowledge::approve_knowledge(texts),
         knowledge::not_me_knowledge(texts),
