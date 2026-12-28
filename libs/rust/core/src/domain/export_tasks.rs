@@ -14,7 +14,6 @@ use super::key::{KeyKind, format_key};
 use super::live_database_now;
 use super::people::people_names;
 use super::space_hold::HoldEpisodes;
-use super::spaces::space_identity;
 use super::task_leases::{agent_silent_flag, task_episodes_since};
 use super::task_links::load_task_links;
 use super::task_results::{ResultVersionContext, hydrate_results_for_tasks, result_version};
@@ -100,7 +99,6 @@ async fn project_tasks(
     );
     let parents = parents_for((state, None), handle, &rows).await?;
     let goals = goals_for(handle, &rows).await?;
-    let space_name = space_identity(handle, &space.to_string()).await?.name;
     let last_calls = load_holder_activity(tx, tenant, &rows).await?;
     let episodes = task_episodes_since(tx, &rows, last_calls.values().copied().min())
         .await?
@@ -110,7 +108,6 @@ async fn project_tasks(
         names,
         parents,
         goals,
-        space_name,
         now,
         episodes,
         timers: &state.settings().core.tasks,
@@ -200,7 +197,6 @@ struct TaskContext<'a> {
     names: HashMap<String, String>,
     parents: HashMap<Uuid, ParentTask>,
     goals: HashMap<Uuid, TaskGoal>,
-    space_name: String,
     now: i64,
     episodes: HoldEpisodes,
     timers: &'a TaskSettings,
@@ -413,7 +409,6 @@ impl TaskResults {
                     latest_verdict: latest,
                     last_accepted_version: last_accepted,
                     used_by,
-                    space_name: Some(&context.space_name),
                     settings: context.settings,
                 },
                 &context.names,

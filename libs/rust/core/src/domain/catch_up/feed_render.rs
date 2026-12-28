@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::Hash;
+use std::mem;
 
 use chrono::DateTime;
 use lorebay_messages::{Value as MessageValue, message};
@@ -1334,9 +1335,6 @@ impl Records {
             .then_some(self.settings.as_ref())
             .flatten()
             .and_then(|settings| short_link(settings, LinkKind::Knowledge, &entry.link_token));
-        if names_removal {
-            return Some(format!("Removed {}", resolved_display_name(entry)));
-        }
         if tombstoned || (removed && self.reader_kind == ReaderKind::SharedAgent) {
             return Some(removed_knowledge_sentence(&row.subkind).into());
         }
@@ -1345,6 +1343,7 @@ impl Records {
             .clone()
             .unwrap_or_else(|| derive_knowledge_title(&version.path, version.content.as_deref()));
         Some(match row.subkind.as_str() {
+            "knowledge_removed" => format!("Removed {title}"),
             "knowledge_written" => format!("Wrote {title}"),
             "knowledge_edited" => format!("Edited {title}"),
             "knowledge_restored" => format!("Restored {title}"),
@@ -1997,7 +1996,7 @@ fn render_card(
     if pairs.is_empty() {
         return None;
     }
-    let lines = fold_approvals(pairs);
+    let lines = fold_decisions(pairs);
     let mut lines = fold(records, lines);
     lines.sort_by_key(|line| line.kind != "goal_update");
     if records.latest_goal_cards.get(&card.anchor_id) == Some(&card.id)
@@ -2030,7 +2029,7 @@ fn render_card(
     })
 }
 
-fn fold_approvals(pairs: Vec<(&change::Model, FeedLine)>) -> Vec<FeedLine> {
+fn fold_decisions(pairs: Vec<(&change::Model, FeedLine)>) -> Vec<FeedLine> {
     let answer_decisions = pairs
         .iter()
         .filter(|(row, line)| line.kind == "answer" && row.subkind == "answer")
@@ -2039,13 +2038,21 @@ fn fold_approvals(pairs: Vec<(&change::Model, FeedLine)>) -> Vec<FeedLine> {
     let mut lines: Vec<FeedLine> = Vec::with_capacity(pairs.len());
     let mut by_decision: HashMap<Uuid, usize> = HashMap::new();
     for (row, line) in pairs {
-        if row.subkind == "knowledge_approved"
-            && let Some(decision) = stored_decision(row)
+        if matches!(
+            row.subkind.as_str(),
+            "knowledge_approved" | "verdict_accepted"
+        ) && let Some(decision) = stored_decision(row)
             && answer_decisions.contains(&decision)
         {
             if let Some(&idx) = by_decision.get(&decision) {
-                lines[idx].text.clone_from(&line.text);
-                merge_into(&mut lines[idx], line);
+                if row.subkind == "verdict_accepted" {
+                    let answer = mem::replace(&mut lines[idx], line);
+                    lines[idx].text.clone_from(&answer.text);
+                    merge_into(&mut lines[idx], answer);
+                } else {
+                    lines[idx].text.clone_from(&line.text);
+                    merge_into(&mut lines[idx], line);
+                }
                 continue;
             }
             by_decision.insert(decision, lines.len());
@@ -2054,6 +2061,11 @@ fn fold_approvals(pairs: Vec<(&change::Model, FeedLine)>) -> Vec<FeedLine> {
             && answer_decisions.contains(&decision)
         {
             if let Some(&idx) = by_decision.get(&decision) {
+                if lines[idx].counts.contains_key("verdict_accepted") {
+                    lines[idx].text.clone_from(&line.text);
+                    merge_into(&mut lines[idx], line);
+                    continue;
+                }
                 let mut merged = line;
                 merged.text.clone_from(&lines[idx].text);
                 merge_into(&mut merged, lines[idx].clone());

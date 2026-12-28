@@ -959,6 +959,68 @@ async fn check_feed_pages(
     );
 }
 
+#[tokio::test]
+async fn feed_merges_acceptance_and_review_request_resolution() {
+    with_sqlite(async |fixture, _| assert_single_acceptance(fixture).await).await;
+    with_postgres(assert_single_acceptance).await;
+}
+
+async fn assert_single_acceptance(fixture: &Fixture) {
+    use lorebay_core::{AcceptTaskInput, ReviewTaskInput, ReviewerRef, accept_task, review_task};
+
+    fixture.space().await;
+    let task = fixture.task("Deliver the checklist").await;
+    fixture
+        .state
+        .run_write(async |write| {
+            finish_task(write, &fixture.agent, target(&task), super::ended()).await
+        })
+        .await
+        .unwrap();
+    fixture
+        .state
+        .run_write(async |write| {
+            review_task(
+                write,
+                &fixture.agent,
+                target(&task),
+                ReviewTaskInput {
+                    reviewer: Some(ReviewerRef::Id(fixture.person.person_id().to_owned())),
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    fixture
+        .state
+        .run_write(async |write| {
+            accept_task(
+                write,
+                &fixture.person,
+                target(&task),
+                AcceptTaskInput::builder().version(1).build(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+
+    let wanted =
+        |event: &Event| matches!(event.kind.as_str(), "task.accepted" | "request.resolved");
+    let events = wait_for_events(&fixture.database, 2, wanted).await.unwrap();
+    let indexed: Vec<_> = events.into_iter().filter(wanted).collect();
+    let consumer = change_index_consumer(Arc::new(Hints::default()), [], GROUPED_WITHIN);
+    apply_batch(&fixture.runtime, consumer.after_commit().unwrap(), &indexed)
+        .await
+        .unwrap();
+    let feed = read_feed(fixture, &fixture.state, FeedFilters::default()).await;
+    let lines: Vec<_> = feed.items.iter().flat_map(|card| &card.lines).collect();
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0].changes.len(), 2);
+    assert!(lines[0].text.starts_with("Accepted "));
+}
+
 async fn check_result_card(
     fixture: &Fixture,
     handler: &dyn LogHandler,

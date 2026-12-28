@@ -633,6 +633,13 @@ export function RequestDetail({
             kind={request.kind}
             blocking={!receipt && (!outcome || !!onUndo) && request.blocking}
           />
+          {request.resultTaskState && (
+            <StateChip tone="neutral">
+              {t("web.requests.resultTaskState", {
+                state: request.resultTaskState,
+              })}
+            </StateChip>
+          )}
           {request.taskFinished && (
             <StateChip tone="neutral">
               {t("web.requests.taskFinished")}

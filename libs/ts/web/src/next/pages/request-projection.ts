@@ -757,6 +757,10 @@ export function projectFocusedRequest(
     minutes,
     blocking: req.blocking,
     taskFinished: req.task?.state === "done" || undefined,
+    resultTaskState:
+      req.kind === "result" && req.task?.state !== "done"
+        ? req.task?.state
+        : undefined,
     takenBackDecisions: req.taken_back_decisions?.map((decision) => ({
       id: decision.id,
       words: t("web.requestProjection.notice.earlierDecision", {

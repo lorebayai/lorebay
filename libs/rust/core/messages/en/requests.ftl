@@ -221,8 +221,8 @@ request-take-back-returns-agent = Returns { $agent } to { $goal }
 request-take-back-returns-pursuer = Returns the pursuing agent to { $goal }
 request-take-back-reverses = Keeps v{ $latest } of { $name } and opens a Proposal reversing v{ $version }'s change
 request-take-back-reverses-withdrawn = Keeps v{ $latest } of { $name } and opens a Proposal reversing it, since { $request } was withdrawn
-request-take-back-stale-state = Marks { $request } stale, since { $task } is { $state }
-request-take-back-stale-version = Marks { $request } stale, since { $task } is at v{ $version }
+request-take-back-stale-state = { $request } is out of date then: { $task } is { $state }.
+request-take-back-stale-version = { $request } is out of date then: { $task } already has a newer result.
 request-take-back-unreviews = Makes { $task }'s v{ $version } unreviewed again
 request-take-back-withdraws-offer = Withdraws { $request } instead of reopening it; the offer can no longer be taken or declined
 # What names a request that has no key, inside another sentence.

@@ -160,8 +160,7 @@ fn request_line(
             messages,
             "request-take-back-stale-version",
             request = request,
-            task = task_key(plan),
-            version = Value::Count(plan.task.result_version)
+            task = task_key(plan)
         ),
         RequestAfter::Stale => message!(
             messages,

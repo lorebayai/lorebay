@@ -265,6 +265,7 @@ export function FocusedReview({
   onDeclineDraftChange?: (written: boolean) => void;
 }) {
   const t = useTranslations();
+  const notMeWords = useNotMeMessages();
   const format = useFormats();
   const revisionsOf = (of: Proposal) => of.changes.map(changeRevision).join();
   // An entry edit keeps the revision and can leave a move's words alone; only the hash moves.
@@ -1251,9 +1252,7 @@ export function FocusedReview({
           segments={[
             {
               kind: "text",
-              text: t("web.requests.notMe.takenBackBy", {
-                name: isolate(change.takenBackBy),
-              }),
+              text: notMeWords.takenBackBy(change.takenBackBy),
             },
           ]}
         />

@@ -518,6 +518,7 @@ pub enum RequestAsker {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct TakenBackRequestDecision {
+    #[schema(value_type = String)]
     pub id: Uuid,
     pub outcome: String,
     pub voided_by: PersonRequestPerson,
