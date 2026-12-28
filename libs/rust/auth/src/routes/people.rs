@@ -375,9 +375,11 @@ fn render_removal_preview(preview: PersonRemovalPreview) -> Vec<PreviewItem> {
 }
 
 fn space_owners_preview(space: lorebay_core::SpaceOwnersPreview) -> PreviewItem {
-    let owners: Vec<_> = space.owners.into_iter().map(|person| {
-        json!({"id": person.id, "username": person.username, "name": person.name})
-    }).collect();
+    let owners: Vec<_> = space
+        .owners
+        .into_iter()
+        .map(|person| json!({"id": person.id, "username": person.username, "name": person.name}))
+        .collect();
     record(
         "space_owners",
         [

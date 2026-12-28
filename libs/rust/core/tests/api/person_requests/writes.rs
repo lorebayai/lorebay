@@ -1561,7 +1561,8 @@ async fn assert_departure_owner_preview(
 ) -> anyhow::Result<()> {
     let tx = fixture.database.begin().await?;
     let preview =
-        preview_person_departure(&fixture.state, &tx, &fixture.person, &departing.person_id).await?;
+        preview_person_departure(&fixture.state, &tx, &fixture.person, &departing.person_id)
+            .await?;
     tx.commit().await?;
     let [named] = preview.space_owners.as_slice() else {
         panic!("Expected one named space")
