@@ -1,3 +1,4 @@
+use sea_orm::ExprTrait;
 use std::net::{IpAddr, Ipv4Addr};
 
 use anyhow::{Result, ensure};
@@ -7,8 +8,8 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use lorebay_types::sha256_hex;
 use reqwest::{Method, RequestBuilder, Response, StatusCode};
+use sea_orm::ConnectionTrait;
 use sea_orm::sea_query::{Alias, Expr, Query, SimpleExpr};
-use sea_orm::{ConnectionTrait, ExprTrait};
 use serde_json::{Value, json};
 use typed_builder::TypedBuilder;
 use url::{Url, form_urlencoded};
@@ -146,19 +147,6 @@ impl Server {
     pub async fn log_out(&self, token: Option<&str>) -> Response {
         self.json(Method::DELETE, &api("/sign-in"), Value::Null, token)
             .await
-    }
-
-    pub async fn expire_person_sign_ins(&self) {
-        let database = self.open_database().await;
-        let statement = Query::update()
-            .table(Alias::new("person_sign_in"))
-            .value(
-                Alias::new("expires_at"),
-                Expr::value(DateTime::UNIX_EPOCH.fixed_offset()),
-            )
-            .to_owned();
-        database.execute(&statement).await.unwrap();
-        database.close().await.unwrap();
     }
 
     pub async fn assert_token_issuer(&self, tokens: &Value) {
