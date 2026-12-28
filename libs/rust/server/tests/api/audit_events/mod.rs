@@ -259,7 +259,7 @@ async fn export_audit_events_obeys_host_commit_boundary() {
         let serving = tokio::spawn(async move {
             axum::serve(
                 listener,
-                lorebay_audit::routes()
+                lorebay_audit::routes(Default::default())
                     .with_state(auth)
                     .layer(Extension(ListenerKind::Internal)),
             )

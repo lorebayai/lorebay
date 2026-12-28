@@ -50,8 +50,7 @@ pub fn purge_functions(bus: Arc<dyn LiveBus>) -> Vec<Arc<dyn PurgeFunction>> {
 }
 
 const NAME: &str = "notifications.rows";
-// Retention's batch: every ID list a step binds stays below SQLite's 999 parameters.
-const STEP_ROWS: u64 = 250;
+// At 1,000 rows, three-column keys fit bundled SQLite's 32,766 bind parameters.
 const ACCOUNT_STAGES: u8 = 7;
 const SCOPE_STAGES: u8 = 2;
 const TENANT_STAGES: u8 = 4;
@@ -331,7 +330,7 @@ async fn advance(
     request: &PurgeRequest<'_>,
 ) -> Result<PurgeStep, StorageError> {
     let mut at = resume(request.from, stages.last())?;
-    let mut room = STEP_ROWS;
+    let mut room = request.step_rows;
     loop {
         match stages.remove(tx, request.scope.id, at, room).await? {
             Removed::Until(key) => return Ok(pending(format!("{}:{key}", at.stage))),

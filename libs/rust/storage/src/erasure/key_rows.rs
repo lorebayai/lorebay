@@ -14,7 +14,6 @@ use crate::{
     ErasureCause, KeyRange, PurgeFunction, PurgeRequest, PurgeStep, Scope, ScopeKind, StorageError,
 };
 
-const CHUNK_ROWS: u64 = 1_000;
 const DEPTHS: [(u8, ScopeKind); 7] = [
     (0, ScopeKind::Version),
     (1, ScopeKind::File),
@@ -68,7 +67,14 @@ impl PurgeFunction for KeyPurge {
         request: &'a PurgeRequest<'a>,
     ) -> BoxFuture<'a, Result<PurgeStep, StorageError>> {
         async move {
-            let rows = ranged(tx, request.scope, request.from, request.to, CHUNK_ROWS).await?;
+            let rows = ranged(
+                tx,
+                request.scope,
+                request.from,
+                request.to,
+                request.row_ceiling(),
+            )
+            .await?;
             if rows.is_empty() {
                 return Ok(PurgeStep {
                     done: true,

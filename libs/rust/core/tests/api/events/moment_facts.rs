@@ -188,6 +188,7 @@ async fn purge_fact_scope(
     let (mut steps, mut from) = (0, None);
     loop {
         let request = PurgeRequest {
+            step_rows: 250,
             scope: &scope,
             from: from.as_deref(),
             to: None,
@@ -231,6 +232,7 @@ async fn hold_fact_purge(
                 .purge(
                     tx,
                     &PurgeRequest {
+                        step_rows: 250,
                         scope: &scope,
                         from: None,
                         to: None,
@@ -268,6 +270,7 @@ async fn waiting_fact_purge(
                 .purge(
                     tx,
                     &PurgeRequest {
+                        step_rows: 250,
                         scope: &scope,
                         from: None,
                         to: None,

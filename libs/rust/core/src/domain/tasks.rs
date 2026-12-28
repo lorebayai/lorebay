@@ -2185,7 +2185,14 @@ pub(in crate::domain) async fn create_goal_planned_tasks(
     // Reserve tokens before take_numbers locks space to keep short_link -> space lock order.
     let mut tokens = Vec::with_capacity(planned.len());
     for _ in 0..planned.len() {
-        tokens.push(reserve_link_token(write.transaction(), LinkKind::Task).await?);
+        tokens.push(
+            reserve_link_token(
+                write.transaction(),
+                LinkKind::Task,
+                write.state().settings().core.short_link_tries,
+            )
+            .await?,
+        );
     }
     let first = SpaceRepository::builder()
         .connection(write.transaction())
@@ -2254,14 +2261,16 @@ async fn create_new_task(
     let reader = (write.state(), caller);
     let links = (&content.blockers[..], &content.knowledge[..]);
     let (blockers, entries) = checked_links(reader, write.transaction(), space_id, links).await?;
-    let link_token = reserve_link_token(write.transaction(), LinkKind::Task).await?;
+    let core = &write.state().settings().core;
+    let link_token =
+        reserve_link_token(write.transaction(), LinkKind::Task, core.short_link_tries).await?;
     let number = take_task_number(write.transaction(), space_id).await?;
     let mut sanitizer = TextSanitizer::new();
     let (title, brief) = clean_text(
         (content.title, content.brief),
         number,
         &mut sanitizer,
-        &write.state().settings().core.texts,
+        &core.texts,
     )?;
     let now = write.now_millis()?;
     let mut model = creation.model(
