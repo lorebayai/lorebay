@@ -8,12 +8,14 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::id::primary_key;
+use super::knowledge_held_edit::HeldEdits;
 use super::person_request_input::validate_proposal_hash;
-use super::person_request_list::DecisionBound;
-use super::person_requests::{PersonRequest, read_request_in_tenant};
+use super::person_request_list::{DecisionBound, proposal_difference_for};
+use super::person_requests::{PersonRequest, read_request_in_tenant_with_held_edits};
 use super::request_decide::{ReaderWrite, live_database_now, lock_for_reader, open_request_spaces};
 use super::request_openings::ends_quietly;
 use super::space_access::{READ_ROLES, check_space};
+use super::spaces::SpaceIdentity;
 use super::stored::{require_stored_id, stored_id};
 use super::{PersonRequestError, PersonRequestStatus, RequestDecision};
 use crate::entity::{space_goal, space_request_opener, space_step_up};
@@ -176,8 +178,10 @@ pub fn check_step_up_target(
         return Err(PersonRequestError::NotFound);
     };
     if current_hash != hash {
+        let difference = proposal_difference_for(&request.details, &proposal.id);
         return Err(PersonRequestError::ProposalChanged {
             proposal: Box::new(proposal.clone()),
+            difference,
         });
     }
     Ok(())
@@ -260,18 +264,15 @@ where
         .await
         .map_err(Into::into);
     }
-    let (request, space) =
-        read_request_in_tenant((write.handle(), write.state()), caller, &request_id_str).await?;
+    let (request, space) = read_request_in_tenant_with_held_edits(
+        (write.handle(), write.state()),
+        caller,
+        &request_id_str,
+        HeldEdits::Shown,
+    )
+    .await?;
     check_step_up_target(write.state().settings(), &request, input.target)?;
-    if let Some(space) = space {
-        let authorized = check_space(write.access(), caller, &space.id, READ_ROLES)
-            .await
-            .map_err(PersonRequestError::from)?;
-        let entry = SpaceEntry::Target(authorized.role);
-        open_space(write, authorized.space.id, entry)
-            .await
-            .map_err(PersonRequestError::from)?;
-    }
+    open_request_step_up_space(write, caller, space.as_ref()).await?;
     check(write.transaction()).await?;
     let row = PersonRequestRepository::builder()
         .connection(write.transaction())
@@ -288,6 +289,20 @@ where
     )
     .await
     .map_err(Into::into)
+}
+
+async fn open_request_step_up_space(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    space: Option<&SpaceIdentity>,
+) -> Result<(), PersonRequestError> {
+    let Some(space) = space else {
+        return Ok(());
+    };
+    let authorized = check_space(write.access(), caller, &space.id, READ_ROLES).await?;
+    let entry = SpaceEntry::Target(authorized.role);
+    open_space(write, authorized.space.id, entry).await?;
+    Ok(())
 }
 
 /// Returns current eligibility separately so Hosts can replay a recorded proof first.

@@ -50,6 +50,7 @@ pub(crate) struct ProposalRequester {
     pub requester_agent_id: Option<Uuid>,
     pub base_version: Option<i64>,
     pub status: String,
+    pub edited: bool,
     pub decided_channel: Option<String>,
     pub decided_tool: Option<String>,
 }
@@ -90,6 +91,14 @@ impl<C: ConnectionTrait> KnowledgeProposalRepository<'_, C> {
         proposal::Entity::update_many()
             .col_expr(proposal::Column::Status, Expr::value("stale"))
             .col_expr(proposal::Column::DecidedAt, Expr::value(stored_time(at)?))
+            .col_expr(
+                proposal::Column::HeldEdit,
+                Expr::value(Option::<serde_json::Value>::None),
+            )
+            .col_expr(
+                proposal::Column::HeldEditBy,
+                Expr::value(Option::<Uuid>::None),
+            )
             .filter(proposal::Column::Id.is_in(ids.iter().copied()))
             .exec(self.connection)
             .await?;
@@ -106,8 +115,83 @@ impl<C: ConnectionTrait> KnowledgeProposalRepository<'_, C> {
             .col_expr(proposal::Column::Status, Expr::value("withdrawn"))
             .col_expr(proposal::Column::DecidedBy, Expr::value(actor))
             .col_expr(proposal::Column::DecidedAt, Expr::value(stored_time(at)?))
+            .col_expr(
+                proposal::Column::HeldEdit,
+                Expr::value(Option::<serde_json::Value>::None),
+            )
+            .col_expr(
+                proposal::Column::HeldEditBy,
+                Expr::value(Option::<Uuid>::None),
+            )
             .filter(proposal::Column::RequestId.is_in(ids.iter().copied()))
             .filter(proposal::Column::Status.eq("pending"))
+            .exec(self.connection)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn clear_held_edits_in_spaces(
+        &self,
+        tenant: Uuid,
+        person: Uuid,
+        spaces: &[Uuid],
+    ) -> Result<(), DbErr> {
+        if spaces.is_empty() {
+            return Ok(());
+        }
+        proposal::Entity::update_many()
+            .col_expr(
+                proposal::Column::HeldEdit,
+                Expr::value(Option::<serde_json::Value>::None),
+            )
+            .col_expr(
+                proposal::Column::HeldEditBy,
+                Expr::value(Option::<Uuid>::None),
+            )
+            .filter(proposal::Column::TenantId.eq(tenant))
+            .filter(proposal::Column::HeldEditBy.eq(person))
+            .filter(proposal::Column::SpaceId.is_in(spaces.iter().copied()))
+            .exec(self.connection)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn clear_held_edits_in_tenant(
+        &self,
+        tenant: Uuid,
+        person: Uuid,
+    ) -> Result<(), DbErr> {
+        proposal::Entity::update_many()
+            .col_expr(
+                proposal::Column::HeldEdit,
+                Expr::value(Option::<serde_json::Value>::None),
+            )
+            .col_expr(
+                proposal::Column::HeldEditBy,
+                Expr::value(Option::<Uuid>::None),
+            )
+            .filter(proposal::Column::TenantId.eq(tenant))
+            .filter(proposal::Column::HeldEditBy.eq(person))
+            .exec(self.connection)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn clear_held_edits_for_ids(&self, ids: &[Uuid]) -> Result<(), DbErr> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        proposal::Entity::update_many()
+            .col_expr(
+                proposal::Column::HeldEdit,
+                Expr::value(Option::<serde_json::Value>::None),
+            )
+            .col_expr(
+                proposal::Column::HeldEditBy,
+                Expr::value(Option::<Uuid>::None),
+            )
+            .filter(proposal::Column::Id.is_in(ids.iter().copied()))
+            .filter(proposal::Column::HeldEditBy.is_not_null())
             .exec(self.connection)
             .await?;
         Ok(())
@@ -163,6 +247,7 @@ impl<C: ConnectionTrait> KnowledgeProposalRepository<'_, C> {
                         proposal::Column::RequesterAgentId,
                         proposal::Column::BaseVersion,
                         proposal::Column::Status,
+                        proposal::Column::Edited,
                         proposal::Column::DecidedChannel,
                         proposal::Column::DecidedTool,
                     ])

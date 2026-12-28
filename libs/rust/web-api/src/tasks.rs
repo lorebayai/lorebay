@@ -3852,7 +3852,7 @@ enum VerdictExit {
 impl From<TaskError> for VerdictExit {
     fn from(error: TaskError) -> Self {
         match error {
-            TaskError::NeedsClick(wait) => Self::Waiting(wait),
+            TaskError::NeedsClick(wait) => Self::Waiting(*wait),
             other => Self::Problem(other.into()),
         }
     }

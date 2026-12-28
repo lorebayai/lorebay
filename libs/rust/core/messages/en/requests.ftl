@@ -47,6 +47,7 @@ core-validation-failed-decision-id = Provide a decision UUID.
 core-validation-failed-decline-text = Provide nonempty text without NUL bytes.
 core-validation-failed-distinct-options = Option labels must be distinct.
 core-validation-failed-duplicate-of = Name a live published entry in this space.
+core-validation-failed-edit-restores-deleted-entry = A proposal restoring a deleted entry cannot be edited during approval.
 core-validation-failed-either-part = { $first } or { $second }
 core-validation-failed-field-too-long = { $field } has { $actual } characters; the limit is { $limit }.
 core-validation-failed-future-version = The answer names a future version.

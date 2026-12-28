@@ -1542,6 +1542,7 @@ async fn lock_not_me_target(
                 .to_string(),
             crate::WriteOperation::NotMeRequest,
             None,
+            false,
         ),
     )
     .await?;
@@ -1613,6 +1614,9 @@ pub(super) fn reopened_proposal(model: proposal::Model) -> proposal::ActiveModel
     proposal.decline_reason = Set(None);
     proposal.decline_duplicate_of = Set(None);
     proposal.reject_reason = Set(None);
+    proposal.edited = Set(false);
+    proposal.held_edit = Set(None);
+    proposal.held_edit_by = Set(None);
     proposal
 }
 

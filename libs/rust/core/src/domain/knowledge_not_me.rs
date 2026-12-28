@@ -767,6 +767,7 @@ async fn lock_approval_target(
                 .to_string(),
             WriteOperation::NotMeKnowledge,
             None,
+            false,
         ),
     )
     .await?;
