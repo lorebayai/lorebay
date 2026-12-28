@@ -8,6 +8,7 @@ use super::control_operations::{
     ControlOperation, ControlRequest, ResolveAsk, ResolvedAsk, Verdict, lock_request_and_space,
     parse, row_space,
 };
+use super::knowledge::readable_entry;
 use super::knowledge_erase::{
     confirm_name, erase_knowledge_locked, erase_preview, erased_reason, require_erase_owner,
 };
@@ -74,10 +75,19 @@ impl ControlOperation for EraseKnowledge {
             let args: EraseArguments = parse(ask.arguments)?;
             let target = KnowledgeTarget::from_reference(args.entry.clone())
                 .map_err(KnowledgeError::from)?;
-            let entry = find_entry(write.transaction(), &space, &target)
-                .await?
-                .filter(|entry| entry.deleted_at.is_none())
-                .ok_or(KnowledgeError::NotFound)?;
+            let entries = KnowledgeRepository::builder()
+                .connection(write.transaction())
+                .build();
+            let entry = readable_entry(
+                &entries,
+                &ask.approver.tenant_id,
+                &space,
+                &target,
+                ask.approver,
+            )
+            .await?
+            .filter(|entry| entry.deleted_at.is_none() && entry.latest_version.is_some())
+            .ok_or(KnowledgeError::NotFound)?;
             confirm_name(&entry, Some(&args.name))?;
             let preview = erase_preview(write.transaction(), &entry).await?;
             let values: Vec<_> = preview
