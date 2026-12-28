@@ -1,9 +1,9 @@
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use icu_casemap::CaseMapper;
 use lorebay_database::begin_read;
-use lorebay_messages::{Message, Value as MessageValue, message};
-use lorebay_storage::{ErasureRegistry, PurgeClass};
+use lorebay_messages::{Catalogs, Message, Value as MessageValue, message};
+use lorebay_storage::{ErasureRegistry, PurgeClass, Scope, ScopeKind};
 use lorebay_types::{CursorBinding, SortKey, sha256_hex};
 use sea_orm::sea_query::SelectStatement;
 use sea_orm::{
@@ -20,10 +20,12 @@ use crate::members::{depart_memberships, may_add_people_to};
 use crate::operation::object_refs;
 use crate::repository::{
     KnowledgeProposalRepository, PeopleAfter, PeopleQuery, PersonListRow, PersonRepository,
+    SpaceRepository,
 };
 use crate::{
-    CallTarget, Caller, CallerError, LibraryState, OperationHandle, OrgRole, PersonAddOffer,
-    PersonAddVia, TenantKind, Write, WriteOperation, WriteSubject, fold_letters, messages,
+    AgentDeparture, CallTarget, Caller, CallerError, FactName, LibraryState, OperationHandle,
+    OrgRole, PersonAddOffer, PersonAddVia, TenantKind, Write, WriteOperation, WriteSubject,
+    fold_letters, messages,
 };
 
 use super::pagination::{PageOptions, PageSizeError, cursor_binding, decode_keyset, encode_keyset};
@@ -1173,14 +1175,72 @@ async fn remove_person_in_tenant(
         },
     )
     .await?;
-    write.record_metadata(
+    record_person_removal(write, tenant, model.id, &effects).await?;
+    Ok(model.into())
+}
+
+async fn record_person_removal(
+    write: &mut Write<'_>,
+    tenant: &str,
+    person_id: Uuid,
+    effects: &AgentDeparture,
+) -> Result<(), PersonError> {
+    let facts = removal_space_facts(
+        write.transaction(),
+        tenant,
+        effects,
+        &write.state().settings().catalogs,
+    )
+    .await?;
+    write.record_metadata_with_names(
         WriteOperation::RemovePerson,
         tenant,
-        vec![object_refs("person", model.id, None)],
-        effects.removal_metadata(),
+        (
+            vec![object_refs("person", person_id, None)],
+            effects.org_removal_metadata(),
+        ),
+        facts,
     );
-    write.record_departure(&effects)?;
-    Ok(model.into())
+    write.record_departure(effects)?;
+    Ok(())
+}
+
+async fn removal_space_facts(
+    transaction: &DatabaseTransaction,
+    tenant: &str,
+    effects: &AgentDeparture,
+    catalogs: &Catalogs,
+) -> Result<BTreeMap<Uuid, FactName>, PersonError> {
+    let ids: Vec<Uuid> = effects
+        .removal_task_keys
+        .iter()
+        .filter_map(|item| require_stored_id(&item.space_id).ok())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    if ids.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let spaces = SpaceRepository::builder()
+        .connection(transaction)
+        .build()
+        .identities(tenant, &ids, catalogs)
+        .await?;
+    Ok(spaces
+        .into_iter()
+        .map(|(id, space)| {
+            (
+                id,
+                FactName {
+                    name: space.name,
+                    scopes: vec![Scope {
+                        kind: ScopeKind::Space,
+                        id,
+                    }],
+                },
+            )
+        })
+        .collect())
 }
 
 async fn mark_person_removed(
