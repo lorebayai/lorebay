@@ -456,15 +456,6 @@ fn clean_link_input(
             texts.link_detail,
         ),
     )?;
-    let status_at = input
-        .status_at
-        .map(|millis| {
-            stored_time(millis).map_err(|_| AgentFileError::Text {
-                field: "status_at",
-                error: AgentFileTextError::InvalidTimestamp,
-            })
-        })
-        .transpose()?;
     let (audience, audience_people) = encode_audience(audience)?;
     Ok(CleanedLinkInput {
         fields: CleanedLinkFields {
@@ -476,7 +467,12 @@ fn clean_link_input(
             role: input.role.map(|role| role.as_str().to_owned()),
             version,
             status,
-            status_at,
+            status_at: input.status_at.map(stored_time).transpose().map_err(|_| {
+                AgentFileError::Text {
+                    field: "status_at",
+                    error: AgentFileTextError::InvalidTimestamp,
+                }
+            })?,
             audience,
             audience_people,
         },
