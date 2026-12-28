@@ -1,6 +1,7 @@
 "use client";
 
 import { useTranslations } from "#translator";
+import { OutcomeRefresh } from "@lorebay/ui/outcome-line";
 import { hasBasePath } from "next/dist/client/has-base-path";
 import { removeBasePath } from "next/dist/client/remove-base-path";
 import {
@@ -1402,27 +1403,29 @@ export default function FrameRoute({
         <PageRoutesContext.Provider value={pages}>
           <AppNavigateScope.Provider value={navigate}>
             <AppRefreshScope.Provider value={refresh}>
-              <StartMove value={startMove}>
-                <WatchLiveSpace value={watchSpace}>
-                  <RegisterLeaveGuard value={registerLeaveGuard}>
-                    <HoldMove value={holdMove}>
-                      <MoveHeld
-                        value={
-                          offline !== false ||
-                          following > 0 ||
-                          moving ||
-                          heldMoves > 0
-                        }
-                      >
-                        <DropMovedNotice />
-                        <ServerAway value={offline === "away"}>
-                          {shell}
-                        </ServerAway>
-                      </MoveHeld>
-                    </HoldMove>
-                  </RegisterLeaveGuard>
-                </WatchLiveSpace>
-              </StartMove>
+              <OutcomeRefresh.Provider value={refresh}>
+                <StartMove value={startMove}>
+                  <WatchLiveSpace value={watchSpace}>
+                    <RegisterLeaveGuard value={registerLeaveGuard}>
+                      <HoldMove value={holdMove}>
+                        <MoveHeld
+                          value={
+                            offline !== false ||
+                            following > 0 ||
+                            moving ||
+                            heldMoves > 0
+                          }
+                        >
+                          <DropMovedNotice />
+                          <ServerAway value={offline === "away"}>
+                            {shell}
+                          </ServerAway>
+                        </MoveHeld>
+                      </HoldMove>
+                    </RegisterLeaveGuard>
+                  </WatchLiveSpace>
+                </StartMove>
+              </OutcomeRefresh.Provider>
             </AppRefreshScope.Provider>
           </AppNavigateScope.Provider>
         </PageRoutesContext.Provider>

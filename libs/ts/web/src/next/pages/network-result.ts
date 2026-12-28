@@ -1,6 +1,5 @@
 import {
-  connectionMissing,
-  connectionMissingKey,
+  droppedWrite,
   isDroppedConnection,
   type ActionResult,
 } from "../../shell/action-result";
@@ -13,11 +12,12 @@ export async function networkResult<T extends ActionResult<unknown>>(
     return await run();
   } catch (error) {
     if (!isDroppedConnection(error)) throw error;
+    const dropped = droppedWrite();
     return {
       ok: false as const,
       code: "unavailable",
-      detail: connectionMissing,
-      messageKey: connectionMissingKey,
+      detail: dropped.message,
+      messageKey: dropped.messageKey,
     };
   }
 }

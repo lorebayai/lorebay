@@ -35,6 +35,9 @@ export const connectionMissing =
   "You appear to be offline. Reconnect and try again.";
 export const connectionMissingKey =
   "web.shell.actionResult.offline" as const satisfies WebMessageKey;
+export const noAnswer = "No answer came back. It may have been saved.";
+export const noAnswerKey =
+  "web.shell.actionResult.noAnswer" as const satisfies WebMessageKey;
 export const signInUnreachableKey =
   "web.shell.actionResult.signInUnreachable" as const satisfies WebMessageKey;
 
@@ -68,13 +71,29 @@ export function isDroppedConnection(error: unknown) {
   );
 }
 
-/** What a write that threw shows; only for writes that keep their idempotency key until answered. */
-export function thrownWrite(error: unknown) {
-  return isDroppedConnection(error)
+/** Whether the browser itself reports no network connection. */
+export function isBrowserOffline() {
+  return typeof navigator !== "undefined" && !navigator.onLine;
+}
+
+/** Answer for a dropped write: offline only when the browser reports no connection. */
+export function droppedWrite() {
+  return isBrowserOffline()
     ? {
         kind: "refused" as const,
         message: connectionMissing,
         messageKey: connectionMissingKey,
       }
+    : {
+        kind: "unknown" as const,
+        message: noAnswer,
+        messageKey: noAnswerKey,
+      };
+}
+
+/** What a write that threw shows; only for writes that keep their idempotency key until answered. */
+export function thrownWrite(error: unknown) {
+  return isDroppedConnection(error)
+    ? droppedWrite()
     : { kind: "unknown" as const };
 }
