@@ -54,15 +54,15 @@ import type {
 
 const minute = 60_000;
 
-export function projectTakenBackDecisions(
+function projectTakenBackDecisions(
   t: Translate,
   decisions: InboxRequest["taken_back_decisions"],
 ) {
   return decisions?.map(({ id, outcome, voided_by }) => ({
     id,
-    words: t("web.requestProjection.notice.earlierDecision", {
+    words: t("web.catchUp.inbox.earlierDecision", {
       outcome: `\u2068${outcome}\u2069`,
-      takenBack: t("web.requests.notMe.takenBackBy", {
+      takenBack: t("web.catchUp.inbox.takenBackBy", {
         name: `\u2068${voided_by.name}\u2069`,
       }),
     }),

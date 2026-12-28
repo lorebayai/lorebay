@@ -504,6 +504,16 @@ async fn not_me_knowledge_opens_reversing_proposal_when_later_version_followed()
     let original = read(&server, &sam, pending["id"].as_str().unwrap()).await;
     assert_eq!(original["state"], "resolved");
     assert_eq!(original["resolution"]["not_me"]["state"], "voided");
+    let bob = login(&server, "bob").await;
+    let original = read(&server, &bob, pending["id"].as_str().unwrap()).await;
+    assert!(original["resolution"]["not_me"].is_null());
+    assert_eq!(original["proposals"][0]["taken_back_by"], "alice");
+    assert!(
+        original["resolution"]["outcome"]
+            .as_str()
+            .unwrap()
+            .contains("taken back by alice")
+    );
 }
 
 #[tokio::test]
@@ -973,8 +983,27 @@ async fn feed_answer_lines_keep_approval_after_not_me_knowledge() {
         answers,
         vec![
             json!("Declined Historical guide"),
-            json!("Approved Historical guide"),
+            json!("Approved Historical guide, relayed by Juno · taken back by alice (Not me)"),
         ]
+    );
+    let knowledge = list_page(
+        &server,
+        &sam,
+        &namespace_path("/feed"),
+        &[("space", "team"), ("kind", "knowledge")],
+    )
+    .await;
+    let approval = knowledge["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|card| card["lines"].as_array().unwrap())
+        .flat_map(|line| once(line).chain(line["folded"].as_array().into_iter().flatten()))
+        .find(|line| line["counts"]["knowledge_approved"] == 1)
+        .expect("approval should remain in Knowledge activity");
+    assert_eq!(
+        approval["text"],
+        "Approved Historical guide, relayed by Juno · taken back by alice (Not me)"
     );
 }
 

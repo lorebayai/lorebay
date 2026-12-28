@@ -2837,13 +2837,17 @@ async fn check_removed_knowledge_title(fixture: &Fixture) {
         page.items
             .iter()
             .flat_map(|card| flat_lines(&card.lines))
-            .any(|line| { line.text == "Wrote Launch guide" })
+            .any(|line| { line.text == "Wrote Prices include VAT" })
     );
     let person_line = removed_knowledge_line(&fixture.state, &fixture.person).await;
-    assert_eq!(person_line.text, "Removed Launch guide");
-    assert_eq!(person_line.records[0].path.as_deref(), Some("Launch guide"));
+    assert_eq!(person_line.text, "Removed Prices include VAT");
+    assert_eq!(
+        person_line.records[0].path.as_deref(),
+        Some("prices-include-vat")
+    );
     assert!(person_line.records[0].short_link.is_none());
-    assert_removed_knowledge_line(&fixture.state, &fixture.agent, "Removed Launch guide").await;
+    assert_removed_knowledge_line(&fixture.state, &fixture.agent, "Removed Prices include VAT")
+        .await;
     let shared = shared_channel_state(fixture);
     assert_removed_knowledge_line(&shared, &fixture.agent, "Removed a Knowledge entry").await;
 }
@@ -2853,10 +2857,10 @@ async fn create_and_remove_guide(fixture: &Fixture) -> String {
         .state
         .run_write(async |write| {
             let entry = NewKnowledgeEntry::new(
-                "Launch guide".into(),
+                "prices-include-vat".into(),
                 None,
                 "Summary".into(),
-                "Details".into(),
+                "# Prices include VAT\nAll prices include tax.".into(),
             )?;
             create_knowledge_entry(write, &fixture.person, SPACE, entry).await
         })

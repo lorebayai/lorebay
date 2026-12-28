@@ -257,7 +257,7 @@ async fn feed_answer_lines_keep_their_own_decisions_after_not_me() {
         lines,
         vec![
             json!("Approved Historical guide"),
-            json!("Declined Historical guide"),
+            json!("Declined Historical guide · taken back by alice (Not me)"),
         ]
     );
     let feed = list_page(
@@ -292,7 +292,7 @@ async fn answer_lines(
                 server,
                 person,
                 &namespace_path("/feed"),
-                &[("space", "team")],
+                &[("space", "team"), ("kind", "answers")],
             )
             .await;
             let answers: Vec<_> = feed["items"]
@@ -345,7 +345,10 @@ async fn feed_keeps_outcomes_of_taken_back_question_and_approval_relays() {
         )
         .await;
         let lines = answer_lines(&server, &sam, &relayed["id"], 1).await;
-        assert_eq!(lines, vec![json!(expected)]);
+        assert_eq!(
+            lines,
+            vec![json!(format!("{expected} · taken back by alice (Not me)"))]
+        );
     }
     assert_voided_verdict_feed_outcome(&server, &sam, &juno, (&harbor, sam_id.as_str().unwrap()))
         .await;
@@ -405,7 +408,31 @@ async fn assert_voided_verdict_feed_outcome(
     )
     .await;
     let lines = answer_lines(server, sam, &json!(req_id), 1).await;
-    assert_eq!(lines, vec![json!("Accepted v1")]);
+    assert_eq!(
+        lines,
+        vec![json!("Accepted v1 · taken back by alice (Not me)")]
+    );
+    assert_voided_verdict_is_historical(server, sam).await;
+}
+
+async fn assert_voided_verdict_is_historical(server: &Server, sam: &Value) {
+    let feed = list_page(
+        server,
+        sam,
+        &namespace_path("/feed"),
+        &[("space", "team"), ("kind", "results")],
+    )
+    .await;
+    let line = feed["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|card| card["lines"].as_array().unwrap())
+        .flat_map(|line| once(line).chain(line["folded"].as_array().into_iter().flatten()))
+        .find(|line| line["counts"]["verdict_accepted"] == 1)
+        .expect("accepted verdict should remain in the Feed");
+    assert_eq!(line["text"], "Accepted v1 · taken back by alice (Not me)");
+    assert!(line["result"].is_null());
 }
 
 async fn setup_relay() -> (Server, Value, Value, Value) {

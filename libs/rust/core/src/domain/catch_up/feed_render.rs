@@ -372,7 +372,6 @@ impl Records {
             ..records
         };
         records.load_proposals(access, rows.clone()).await?;
-        records.load_proposal_entries(access).await?;
         records
             .load_title_history(access, refs("knowledge"))
             .await?;
@@ -960,7 +959,7 @@ impl Records {
                 .map(|person| (person.id, person)),
         );
         self.load_proposal_links(access).await?;
-        Ok(())
+        self.load_proposal_entries(access).await
     }
 
     async fn load_proposal_links(&mut self, access: &FeedAccess<'_>) -> Result<(), FeedError> {
@@ -1617,17 +1616,16 @@ impl Records {
                     record_scope(entry.id),
                 ],
                 || {
-                    let version = self
-                        .history
-                        .get(&entry.id)
-                        .into_iter()
-                        .flatten()
+                    let history = self.history.get(&entry.id).into_iter().flatten();
+                    let version = history
+                        .clone()
                         .filter(|version| {
                             number.map_or(version.created_at <= row.event_time, |number| {
                                 number == version.version
                             })
                         })
-                        .max_by_key(|version| version.version);
+                        .max_by_key(|version| version.version)
+                        .or_else(|| history.min_by_key(|version| version.version));
                     version
                         .map(|version| self.effective_title(version))
                         .or_else(|| {

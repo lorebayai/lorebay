@@ -291,6 +291,7 @@
     "seenBy": "by {day}",
     "relayed": "Relayed",
     "takenBackBy": "Taken back by {name} (Not me)",
+    "earlierDecision": "{outcome} · {takenBack}",
     "takenBackByShort": "by {name} (Not me)",
     "previewChanged": "What this undoes changed. Review it and take it back again.",
     "tookChangeBack": "You took this change back.",

@@ -32,12 +32,7 @@ import {
   type Target,
 } from "../../views/spaces/requests/request";
 import { decisionChannel } from "../../views/spaces/requests/goal-outcome";
-import {
-  activityTime,
-  ifNoAnswerBy,
-  projectTakenBackDecisions,
-  verbForRequest,
-} from "./inbox-projection";
+import { activityTime, ifNoAnswerBy, verbForRequest } from "./inbox-projection";
 import { knowledgeBatchOutcome } from "../../views/spaces/requests/knowledge-batch-receipt";
 
 const minute = 60_000;
@@ -762,7 +757,15 @@ export function projectFocusedRequest(
     minutes,
     blocking: req.blocking,
     taskFinished: req.task?.state === "done" || undefined,
-    takenBackDecisions: projectTakenBackDecisions(t, req.taken_back_decisions),
+    takenBackDecisions: req.taken_back_decisions?.map((decision) => ({
+      id: decision.id,
+      words: t("web.requestProjection.notice.earlierDecision", {
+        outcome: isolate(decision.outcome),
+        takenBack: t("web.requests.notMe.takenBackBy", {
+          name: isolate(decision.voided_by.name),
+        }),
+      }),
+    })),
     target,
     question: questionText,
     options,

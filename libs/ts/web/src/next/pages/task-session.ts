@@ -484,6 +484,7 @@ export function useResultVersions(
 
   async function onChoose(version: number | "current") {
     if (version === "current") {
+      setFailure(undefined);
       setChosen(undefined);
       return;
     }
