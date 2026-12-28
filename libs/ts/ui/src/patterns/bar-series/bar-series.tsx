@@ -170,27 +170,33 @@ function fixedLayout(
     const boundsAtIndex = bounds[index];
     if (!label || !boundsAtIndex) continue;
     const height = label.offsetHeight;
-    labelRoom = Math.max(labelRoom, height + 4);
     const over = label.offsetWidth > boundsAtIndex.width;
     label.toggleAttribute("data-start", over && index === 0);
     label.toggleAttribute("data-end", over && index > 0 && index === last);
     const { left, right } = label.getBoundingClientRect();
-    let lift = 0;
+    const ownHeight =
+      Number.parseFloat(
+        columns[index]?.style.getPropertyValue("--bar-height") ?? "0",
+      ) || 0;
+    let basePct = ownHeight;
     if (over) {
       // Keep a value wider than its slot clear of the bars it straddles.
-      lift = Math.max(
+      basePct = Math.max(
+        ownHeight,
         ...columns.map((neighbor, neighborIndex) => {
           const box = bounds[neighborIndex];
           return box && box.right > left && box.left < right
-            ? Number.parseFloat(neighbor.style.getPropertyValue("--bar-height"))
+            ? Number.parseFloat(
+                neighbor.style.getPropertyValue("--bar-height"),
+              ) || 0
             : 0;
         }),
       );
-      label.style.setProperty("--bar-value-lift", `${String(lift)}%`);
+      label.style.setProperty("--bar-value-lift", `${String(basePct)}%`);
     } else {
       label.style.removeProperty("--bar-value-lift");
     }
-    const base = (lift / 100) * plotHeight;
+    const base = (basePct / 100) * plotHeight;
     let extra = 0;
     const hits = () =>
       placed.find(
@@ -216,7 +222,7 @@ function fixedLayout(
       bottom: base + extra,
       top: base + extra + height,
     });
-    labelRoom = Math.max(labelRoom, base + extra + height + 4);
+    labelRoom = Math.max(labelRoom, base + extra + height + 8 - plotHeight);
   }
   root.style.setProperty("--bar-label-room", `${String(labelRoom)}px`);
 }

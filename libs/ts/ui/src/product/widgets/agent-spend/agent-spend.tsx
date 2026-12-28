@@ -139,7 +139,7 @@ const wholeMoney = (format: Formats, amount: number) =>
 const unitKey = (unit?: string) => (unit ? unit.toLowerCase() : "usd");
 const agentKey = (record: AgentSpendRecord) => record.agentId ?? record.id;
 const roundAmount = (value: number) =>
-  Math.round(value * 1_000_000) / 1_000_000 || 0;
+  Number.isFinite(value) ? Number(value.toFixed(6)) || 0 : value;
 const recordTimestamp = (record: AgentSpendRecord) =>
   record.asOf ? Date.parse(record.asOf) : Number.NaN;
 const recordToday = (record: AgentSpendRecord) =>
@@ -264,11 +264,11 @@ export function SpendHistory({
     ({ interval: { from, to } }) =>
       from.dayId < first.id || (to !== undefined && to.dayId > latest.id),
   );
-  const average = crossesWindow
-    ? undefined
-    : (points.reduce((sum, { value }) => sum + value, 0) +
-        intervals.reduce((sum, { interval }) => sum + interval.amount, 0)) /
-      points.length;
+  const windowSum = roundAmount(
+    points.reduce((sum, { value }) => sum + value, 0) +
+      intervals.reduce((sum, { interval }) => sum + interval.amount, 0),
+  );
+  const average = crossesWindow ? undefined : windowSum / points.length;
   const reference = average !== undefined && average >= 0 ? average : undefined;
   const averageWords =
     average === undefined
@@ -554,9 +554,12 @@ function groupByUnit(records: readonly AgentSpendRecord[]) {
       today: 0,
       records: [],
     };
-    group.today = roundAmount(group.today + recordToday(record));
+    group.today += recordToday(record);
     group.records.push(record);
     groups.set(key, group);
+  }
+  for (const group of groups.values()) {
+    group.today = roundAmount(group.today);
   }
   const all = [...groups.values()];
   const headline =
