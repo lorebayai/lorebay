@@ -656,3 +656,43 @@ pub(super) async fn propose_change(
     )
     .await
 }
+
+pub(super) async fn add_goal_update(
+    state: &LibraryState,
+    caller: &Caller,
+    args: &Arguments,
+) -> Result<Value, ToolError> {
+    let goal_id = args.id("goal_id")?;
+    let mut input = args.ask_input::<lorebay_core::NewGoalUpdate>()?;
+    for check in &mut input.verified {
+        check.check = id_only(take(&mut check.check));
+    }
+    for result in &mut input.results {
+        result.task = task_id_only(take(&mut result.task));
+    }
+    let target = CallTarget::Object(TargetKind::Goal, &goal_id);
+    let call = args.write_call(caller, WriteOperation::AddGoalUpdate, target);
+    let written = write_once(state, call, async |write| {
+        let goal = PursuitTarget {
+            path_space: None,
+            goal_id: &goal_id,
+        };
+        let report = Box::pin(lorebay_core::add_goal_update(
+            write,
+            caller,
+            goal,
+            input.clone(),
+        ))
+        .await?;
+        let outcome = recorded(report.id);
+        Ok::<_, ToolError>((report, outcome))
+    })
+    .await?;
+    let report = match written {
+        Written::First(report) => report,
+        Written::Repeated(outcome) => {
+            lorebay_core::read_goal_update(state, caller, &goal_id, first_id(&outcome)?).await?
+        }
+    };
+    value(WriteResult::done(report))
+}

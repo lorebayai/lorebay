@@ -4,10 +4,10 @@ import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
 import { Link } from "@lorebay/ui/link";
 import { useContext, type MouseEvent } from "react";
-import { isReleased } from "../../../capabilities";
 import { FrameWebBase } from "../../../shell/app-frame";
 import {
   allowedRouteHref,
+  basedRouteHref,
   followRouteLink,
   type RouteNavigation,
 } from "../../../shell/route-navigation";
@@ -21,7 +21,6 @@ export function inlineAgentRequest(request: Request) {
   if (needsStepUp(request)) return request;
   if (request.kind === "Question")
     return request.options ? request : { ...request, options: [] };
-  if (request.kind === "Approval") return request;
 }
 
 export function AgentFocusedRequest({
@@ -35,24 +34,21 @@ export function AgentFocusedRequest({
 }) {
   const t = useTranslations();
   const base = useContext(FrameWebBase);
-  const { target } = request;
-  const route =
-    target.section === "tasks"
-      ? "task"
-      : target.section === "goals"
-        ? "goal"
-        : "knowledge";
-  const href =
-    isReleased("focused_view", navigation.released) &&
-    allowedRouteHref(base, navigation, target.href, route, {
-      spaceId: target.spaceId,
-      params:
-        route !== "knowledge" && target.objectKey
-          ? { key: target.objectKey }
-          : undefined,
-    });
+  // The namespace's address finds any request and sends on to the page that draws its card.
+  const address =
+    navigation.namespace &&
+    allowedRouteHref(
+      base,
+      navigation,
+      basedRouteHref(base, "namespace", { namespace: navigation.namespace }),
+      "namespace",
+    );
   const focus =
-    href && requestHref({ ...request, target: { ...target, href } });
+    address &&
+    requestHref({
+      id: request.recordId ?? request.id,
+      target: { ...request.target, href: address },
+    });
   if (!focus) return null;
   const follow = (event: MouseEvent) => {
     followRouteLink(event, focus, navigation.onNavigate);

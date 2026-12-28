@@ -11,7 +11,7 @@ use uuid::Uuid;
 use crate::addressing::{Space, resolve_sign_in, valid_username};
 use crate::args::{
     GoalChange, GoalCheck, GoalCommand, GoalFilters, GoalGate, GoalPlan, GoalPropose,
-    GoalReference, GoalRound, GoalSet, GoalSpendOptions, OutputMode, Page,
+    GoalReference, GoalRound, GoalSet, GoalSpendOptions, GoalUpdateOptions, OutputMode, Page,
 };
 use crate::constants::{
     CLI_USAGE, GOAL_GROUP, GOAL_STATE_INVALID, NAMESPACES, OUTCOME_WAITING, USAGE_EXIT,
@@ -127,6 +127,7 @@ async fn run_existing(
         GoalCommand::Reopen(target) => reopen(store, &target).await,
         GoalCommand::Round(options) => round(store, options).await,
         GoalCommand::Spend(options) => spend(store, options).await,
+        GoalCommand::Update(options) => update(store, options).await,
         GoalCommand::List {
             space,
             filters,
@@ -2001,4 +2002,51 @@ async fn proposal_version(space: &Space, goal: &Value) -> Result<Option<i64>> {
         .flatten()
         .find(|d| d["operation"] == "approve_goal")
         .and_then(|d| d["bound"]["version"].as_i64()))
+}
+
+async fn update(store: &Store, options: GoalUpdateOptions) -> Result<Outcome> {
+    let (mut request, digest) = match options.body_file {
+        Some(path) => content::read_json_object(&path, "Give the update body as a JSON object.")?,
+        None => (serde_json::Map::new(), None),
+    };
+    request.insert("headline".into(), json!(options.headline));
+    request.insert("health".into(), json!(options.health));
+    request.insert("done".into(), json!(options.done));
+    if let Some(reason) = options.stopped {
+        request.insert("stopped".into(), json!(reason));
+    }
+    if let Some(spend) = super::spend::report(options.spend) {
+        request.insert("spend".into(), spend);
+    }
+    let (space, goal) = goal_named(store, &options.target).await?;
+    let path = space.path(&[GOALS, &goal, "updates"])?;
+    let body = super::spend::send(
+        &space.session,
+        (Method::POST, &path),
+        Value::Object(request),
+        digest.as_deref(),
+    )
+    .await?;
+    let mut lines = vec![format!(
+        "Update recorded · period {}",
+        display_value(&body["period"])
+    )];
+    let counts = &body["counts"];
+    lines.push(format!(
+        "{} results · {} tasks ended · {} findings · {} rounds",
+        display_value(&counts["results"]),
+        display_value(&counts["tasks_ended"]),
+        display_value(&counts["findings"]),
+        display_value(&counts["rounds"])
+    ));
+    for rule in body["fired"].as_array().into_iter().flatten() {
+        lines.push(health_line(rule));
+    }
+    if let Some(due) = body["next_update_due"].as_str() {
+        lines.push(format!("Next update due {}", display_time(&json!(due))));
+    }
+    Ok(Outcome::new(
+        body,
+        GoalLines::builder().lines(lines).build(),
+    ))
 }

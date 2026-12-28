@@ -129,6 +129,7 @@ goal-not-pursuer =
     .title = Not the pursuer
 goal-not-pursuer-nobody = No agent is working on { $goal }.
 goal-not-pursuer-only = { $action ->
+    [updates] { $agent } is working on { $goal }; only { $agent } posts { $goal }'s updates.
     [plan] { $agent } is working on { $goal }; only { $agent } revises its plan.
    *[rounds] { $agent } is working on { $goal }; only { $agent } records its rounds.
 }
@@ -223,10 +224,14 @@ core-feed-goal-ended = Stopped working on { $goal }
 core-feed-goal-health =
     { $direction ->
         [now] Now { $health ->
+            [on_track] On track
+            [update_missing] Update missing
             [at_risk] At risk
            *[off_track] Off track
         }
        *[ended] No longer { $health ->
+            [on_track] On track
+            [update_missing] Update missing
             [at_risk] At risk
            *[off_track] Off track
         }
@@ -313,3 +318,44 @@ goal-changes-waiting = { $count } { $count ->
     }
 
 goal-change-drop = Drop { $goal }: { $reason }
+
+core-validation-failed-goal-update-required = A goal update needs a headline and a health.
+
+core-validation-failed-goal-update-fields = Give on_track, at_risk or off_track health; done and stopped cannot be combined.
+
+core-validation-failed-goal-update-too-long = Goal update text is { $count } characters; the limit is { $limit }.
+
+core-validation-failed-goal-update-result = Link a delivered result version from a task under this goal in this space.
+
+core-feed-goal-update = "{ $headline }" · stated { $stated ->
+    [at_risk] At risk
+    [off_track] Off track
+   *[on_track] On track
+}{ $derived ->
+    [same] { "" }
+    [new] · goal New
+    [at_risk] · goal At risk
+    [off_track] · goal Off track
+    [update_missing] · goal Update missing
+   *[on_track] · goal On track
+}
+
+core-feed-goal-update-missing = No goal update since { $date }; { $results } results since
+
+goal-health-stated = { $agent } says { $health ->
+    [at_risk] at risk
+    [off_track] off track
+   *[on_track] on track
+} · { $headline }
+goal-health-no-agent = No agent yet
+goal-health-new-no-agent = New · no agent yet
+goal-health-first-due = New · first update due { $date }
+goal-health-update-due = Update due { $date }
+goal-health-update-missing = Update missing
+goal-update-done = { $agent } reports done · { $passed } of { $total } checked
+
+goal-health-ended = { $state ->
+    [achieved] Achieved
+    [proposed] Returned to proposed
+   *[dropped] Dropped
+}

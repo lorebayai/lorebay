@@ -4,14 +4,15 @@ use std::time::SystemTime;
 
 use lorebay_core::{
     AcceptTaskInput, Caller, CancelTaskInput, CreatedTask, DeclineTaskInput, DoneLatelyGoals,
-    DoneLatelySeries, FileAt, FileVersionState, LinkAddress, NamedSpace, NewAgentFileLink,
-    NewSpace, NewTask, PageOptions, ResultDeliverable, ReturnTaskInput, ReviewerRef,
-    SpaceFileFilters, SpaceVisibility, TaskCancelCode, TaskCancelReason, TaskChanges,
-    TaskDeclineReason, TaskEnding, TaskFailureInput, TaskFinishInput, TaskGoalChange, TaskReason,
-    TaskResultDraft, TaskResultInput, TaskTarget, TaskTitle, accept_task, archive_space,
-    cancel_task, change_task, claim_task, create_space, create_task, decline_task, finish_task,
-    link_agent_file, list_latest_results, list_space_files, list_task_outcomes, read_done_lately,
-    read_returned_failed, read_space, read_space_file, return_task, set_goal,
+    DoneLatelySeries, FILE_SEARCH_SURFACE, FileAt, FileSearchQuery, FileSearchSort,
+    FileVersionState, LinkAddress, NamedSpace, NewAgentFileLink, NewSpace, NewTask, PageOptions,
+    ResultDeliverable, ReturnTaskInput, ReviewerRef, SpaceFileFilters, SpaceVisibility,
+    TaskCancelCode, TaskCancelReason, TaskChanges, TaskDeclineReason, TaskEnding, TaskFailureInput,
+    TaskFinishInput, TaskGoalChange, TaskReason, TaskResultDraft, TaskResultInput, TaskTarget,
+    TaskTitle, accept_task, archive_space, cancel_task, change_task, claim_task, create_space,
+    create_task, decline_task, finish_task, link_agent_file, list_latest_results, list_space_files,
+    list_task_outcomes, read_done_lately, read_returned_failed, read_space, read_space_file,
+    return_task, search_space_files, set_goal,
 };
 use lorebay_storage::{Scope, ScopeKind};
 
@@ -708,6 +709,7 @@ async fn declined_work_leaves_latest_results_and_its_files_say_declined() {
         assert_eq!(states["Vendor refunds"].0, [turned_down, turned_down]);
         assert_eq!(states["Payroll"].0, [Some(FileVersionState::Final), None]);
         assert_eq!(states["Vendor refunds"].1, ["declined", "declined"]);
+        assert_search_file_states(fixture, FileVersionState::Declined).await;
     })
     .await;
 }
@@ -731,8 +733,31 @@ async fn canceled_work_leaves_latest_results_and_its_files_say_canceled() {
         );
         assert_eq!(states["Payroll"].0[0], Some(FileVersionState::Final));
         assert_eq!(states["Vendor refunds"].1, ["canceled", "canceled"]);
+        assert_search_file_states(fixture, FileVersionState::Canceled).await;
     })
     .await;
+}
+
+async fn assert_search_file_states(fixture: &Fixture, expected: FileVersionState) {
+    let state = fixture.state_with(Gates {
+        surfaces: vec![FILE_SEARCH_SURFACE],
+        ..Gates::default()
+    });
+    let query = FileSearchQuery::builder()
+        .q("Vendor refunds")
+        .filters(SpaceFileFilters::default())
+        .sort(FileSearchSort::Best)
+        .build();
+    let found = search_space_files(&state, &fixture.person, "team", page(), query)
+        .await
+        .unwrap();
+    assert_eq!(found.matches[0].count, 2);
+    assert!(
+        found.items[0]
+            .files
+            .iter()
+            .all(|hit| hit.file.file.state == Some(expected))
+    );
 }
 
 fn named<'a>(slug_or_id: Option<&'a str>, id: Option<&'a str>) -> NamedSpace<'a> {

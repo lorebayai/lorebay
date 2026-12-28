@@ -40,6 +40,7 @@ pub(super) fn tools(limits: &TaskSettings, texts: &TextSettings) -> Vec<(ToolNam
         add_finding(),
         add_round(texts),
         add_spend_report(texts),
+        add_goal_update(texts),
         revise_plan(limits, texts),
         confirm_goal(texts),
         not_yet_goal(texts),
@@ -305,6 +306,20 @@ fn propose_goal_change(texts: &TextSettings) -> (ToolName, Tool) {
         "Propose changes to a goal you pursue or whose owner is your person, including a drop with its reason. Preserve quoted and inferred words. Never edit or remove ask-first gates. Read a stale goal and propose again.",
         properties,
         &["goal_id", "version", "rationale"],
+        false,
+    )
+}
+
+fn add_goal_update(texts: &TextSettings) -> (ToolName, Tool) {
+    tool(
+        ToolName::AddGoalUpdate,
+        "Post a goal update as its pursuing agent. Links delivered results, reports health and returns counts and the next update due. done never achieves the goal; stopped ends your pursuit.",
+        json!({"goal_id":{"type":"string"},"headline":{"type":"string","minLength":1,"maxLength":texts.title},"health":{"type":"string","enum":["on_track","at_risk","off_track"]},
+            "plan":{"type":"string","maxLength":texts.note},"remaining":{"type":"string","maxLength":texts.note},"next":{"type":"string","maxLength":texts.note},"done":{"type":"boolean"},"stopped":{"type":"string","minLength":1,"maxLength":texts.reason},
+            "verified":{"type":"array","items":{"type":"object","properties":{"check":{"type":"string"},"text":{"type":"string","maxLength":texts.note}},"required":["check","text"],"additionalProperties":false}},
+            "results":{"type":"array","items":{"type":"object","properties":{"task":{"type":"string"},"version":{"type":"integer","minimum":1}},"required":["task","version"],"additionalProperties":false}},
+            "spend":spend_schema(texts)}),
+        &["goal_id", "headline", "health"],
         false,
     )
 }

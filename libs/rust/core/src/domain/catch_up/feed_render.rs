@@ -15,7 +15,10 @@ use super::feed_query::{
     live_cards, readable_changes,
 };
 use super::mapping::scopes;
-use crate::domain::goals::{GoalAgent, GoalConfirmation, compute_diff, state_words, summaries};
+use crate::domain::goals::{
+    GoalAgent, GoalConfirmation, compute_diff, load_goal_updates, missed_update_notes, state_words,
+    summaries_with_updates,
+};
 use crate::domain::key::{KeyKind, format_key};
 use crate::domain::knowledge::{readable_entries, resolved_display_name};
 use crate::domain::live_database_now;
@@ -47,7 +50,7 @@ use crate::{
     NamespaceIdentity, qualified_agent_name,
 };
 use lorebay_storage::{ErasureCause, Scope, ScopeKind, covering_tombstones};
-use sea_orm::sea_query::{Expr, ExprTrait};
+use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
 use serde_json::Value;
 
 pub(super) struct Hydrated {
@@ -191,6 +194,8 @@ struct Records {
     request_proposals: HashMap<Uuid, Vec<Uuid>>,
     goals: HashMap<Uuid, goal::Model>,
     goal_states: HashMap<Uuid, String>,
+    missed_updates: HashMap<Uuid, String>,
+    latest_goal_cards: HashMap<Uuid, Uuid>,
     checks: HashMap<Uuid, check::Model>,
     wordings: HashMap<(Uuid, i64), term_check::Model>,
     findings: HashMap<Uuid, finding::Model>,
@@ -363,6 +368,7 @@ impl Records {
             .check_anchors(access, refs("task"), cards.clone())
             .await?;
         records.load_goal_states(access).await?;
+        records.load_update_notes(access).await?;
         let mut scopes = records.scopes(rows, cards, explicit_space);
         scopes.push(tenant_scope(tenant));
         records.words = Words::load(access, &scopes).await?;
@@ -519,12 +525,18 @@ impl Records {
             .build()
             .current_for(&pairs)
             .await?;
-        let goals = summaries(
-            access.tx,
-            access.state,
-            access.caller,
-            self.goals.values().cloned().collect(),
+        let rows = self.goals.values().cloned().collect::<Vec<_>>();
+        let updates = load_goal_updates(access.tx, access.state, &rows)
+            .await
+            .map_err(anyhow::Error::from)?;
+        self.missed_updates = missed_update_notes(access.tx, &updates, &rows)
+            .await
+            .map_err(anyhow::Error::from)?;
+        let goals = summaries_with_updates(
+            (access.tx, access.state, access.caller),
+            rows,
             terms,
+            &updates,
         )
         .await
         .map_err(anyhow::Error::from)?;
@@ -594,6 +606,7 @@ impl Records {
             .and_then(|settings| short_link(settings, LinkKind::Goal, &goal.link_token));
         let kind = match row.subkind.as_str() {
             "plan_revision" => "plan_revision",
+            "goal_update" => "goal_update",
             "goal_started" | "goal_ended" => "live_view",
             _ => "goal_state",
         };
@@ -618,6 +631,24 @@ impl Records {
                     health = MessageValue::Text(health.into()),
                     direction =
                         MessageValue::Text(if to.is_some() { "now" } else { "ended" }.into())
+                )
+                .english()
+            }
+            "goal_update" => {
+                let stated = row.values.get("stated_health")?.as_str()?;
+                let derived = row
+                    .values
+                    .get("health")
+                    .and_then(Value::as_str)
+                    .unwrap_or("new");
+                message!(
+                    messages,
+                    "core-feed-goal-update",
+                    headline = MessageValue::Text(row.values.get("headline")?.as_str()?.to_owned()),
+                    stated = MessageValue::Text(stated.to_owned()),
+                    derived = MessageValue::Text(
+                        if stated == derived { "same" } else { derived }.to_owned()
+                    )
                 )
                 .english()
             }
@@ -1915,6 +1946,26 @@ fn render_card(
         return None;
     }
     let lines = fold_approvals(pairs, records.reader_kind);
+    let mut lines = fold(records, lines);
+    lines.sort_by_key(|line| line.kind != "goal_update");
+    if records.latest_goal_cards.get(&card.anchor_id) == Some(&card.id)
+        && let Some(text) = records.missed_updates.get(&card.anchor_id)
+    {
+        lines.push(FeedLine {
+            kind: "live_view",
+            actor: None,
+            text: text.clone(),
+            text_names_actor: None,
+            at: wire_time(card.last_at.to_utc()),
+            records: Vec::new(),
+            counts: BTreeMap::new(),
+            changes: Vec::new(),
+            folded: Vec::new(),
+            request: None,
+            result: None,
+            label_count: None,
+        });
+    }
     Some(FeedCard {
         id: card.id,
         requested_ids: Vec::new(),
@@ -1923,7 +1974,7 @@ fn render_card(
         newest_at: wire_time(rows.first()?.event_time.to_utc()),
         first_at: wire_time(rows.last()?.event_time.to_utc()),
         count: rows.len(),
-        lines: fold(records, lines),
+        lines,
     })
 }
 
@@ -2018,7 +2069,7 @@ fn fold(records: &Records, lines: Vec<FeedLine>) -> Vec<FeedLine> {
     group(
         lines,
         |line| {
-            if line.counts.contains_key("check_reading") {
+            if line.kind == "goal_update" || line.counts.contains_key("check_reading") {
                 return None;
             }
             line.actor
@@ -2158,6 +2209,49 @@ fn combine(
 
 fn value_id(row: &change::Model, field: &str) -> Option<Uuid> {
     row.values.get(field)?.as_str()?.parse().ok()
+}
+
+impl Records {
+    async fn load_update_notes(&mut self, access: &FeedAccess<'_>) -> Result<(), FeedError> {
+        let goals = self.goals.values().cloned().collect::<Vec<_>>();
+        if goals.is_empty() {
+            return Ok(());
+        }
+
+        let later = Alias::new("later_goal_card");
+        let other = |column| Expr::col((later.clone(), column));
+        let newer = Query::select()
+            .expr(Expr::val(1))
+            .from_as(card::Entity, later.clone())
+            .and_where(other(card::Column::TenantId).eq(access.tenant))
+            .and_where(
+                other(card::Column::InstanceNumber)
+                    .equals((card::Entity, card::Column::InstanceNumber)),
+            )
+            .and_where(other(card::Column::AnchorId).equals((card::Entity, card::Column::AnchorId)))
+            .and_where(other(card::Column::AnchorKind).eq("goal"))
+            .and_where(other(card::Column::MergedInto).is_null())
+            .and_where(
+                other(card::Column::LastAt)
+                    .gt(Expr::col((card::Entity, card::Column::LastAt)))
+                    .or(other(card::Column::LastAt)
+                        .eq(Expr::col((card::Entity, card::Column::LastAt)))
+                        .and(
+                            other(card::Column::Id).gt(Expr::col((card::Entity, card::Column::Id))),
+                        )),
+            )
+            .to_owned();
+        self.latest_goal_cards = live_cards(access.tenant)
+            .filter(card::Column::AnchorKind.eq("goal"))
+            .filter(card::Column::AnchorId.is_in(goals.iter().map(|g| g.id)))
+            .filter(Expr::exists(newer).not())
+            .all(access.tx)
+            .await?
+            .into_iter()
+            .map(|c| (c.anchor_id, c.id))
+            .collect();
+        Ok(())
+    }
 }
 
 #[cfg(test)]

@@ -13,3 +13,13 @@ export const consentRefusalKeys = {
   too_large: "web.accountAccess.consent.refused.causes.tooLarge",
   unreachable: "web.accountAccess.consent.refused.causes.unreachable",
 } satisfies Record<ConsentRefusalCause, WebMessageKey>;
+
+export function consentStopState(
+  code?: string,
+  submitted?: boolean,
+): "used" | "dead" | "lapsed" | undefined {
+  if (code === "sign_in.already_used") return "used";
+  if (code?.startsWith("space.") || (submitted && code === "not_found.generic"))
+    return "dead";
+  if (code === "not_found.generic") return "lapsed";
+}

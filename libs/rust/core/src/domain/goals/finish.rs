@@ -218,6 +218,7 @@ async fn update_ended_goal(
     ending: &Ending,
     now: chrono::DateTime<chrono::Utc>,
 ) -> Result<space_goal::Model, GoalError> {
+    let period_due = super::periods::end(write, row, ending, now).await?;
     let mut active = confirmation::ConfirmationColumns::default().apply(row).1;
     active.state = Set(ending.state().into());
     active.finished_at =
@@ -232,8 +233,9 @@ async fn update_ended_goal(
         row,
         &mut active,
         health::Derived {
+            fallback: None,
             rules: Vec::new(),
-            due_at: None,
+            due_at: period_due,
         },
     )?;
     Ok(GoalRepository::builder()
@@ -486,6 +488,7 @@ pub(super) async fn reopen_locked(
     facts.revision = row.revision + 1;
     let actor = (caller, authorized);
     let synced = confirmation::sync(write, actor, &facts, Touched::Terms(facts.revision)).await?;
+    super::periods::open(write, &facts, &draft.terms).await?;
     let (facts, mut active) = synced.columns.unwrap_or_default().apply(&facts);
     let loaded = health::load_facts(write, from_ref(&facts)).await?;
     let at = (now, write.task_settings().stalled_after);

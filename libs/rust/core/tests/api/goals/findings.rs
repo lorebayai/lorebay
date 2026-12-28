@@ -86,7 +86,7 @@ pub(super) fn pass() -> NewFinding {
     }
 }
 
-fn fail() -> NewFinding {
+pub(super) fn fail() -> NewFinding {
     NewFinding {
         verdict: Some(GoalVerdict::Fail),
         ..evidenced()

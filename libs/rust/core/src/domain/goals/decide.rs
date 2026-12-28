@@ -30,7 +30,7 @@ use crate::domain::request_relays::{
     RelayAct, RelayContext, RelayTarget, refusal_words, relay_gate, relay_words,
 };
 use crate::domain::space_access::AuthorizedSpace;
-use crate::domain::stored::{stored_id, stored_time};
+use crate::domain::stored::stored_id;
 use crate::domain::task_input::validate_one_line;
 use crate::entity::{space_goal, space_person_request};
 use crate::operation::object_refs;
@@ -385,19 +385,24 @@ async fn activate(
     row: &space_goal::Model,
     state: GoalState,
 ) -> Result<space_goal::Model, GoalError> {
+    let now = super::health::now(write)?;
     let mut updated = row.clone().into_active_model();
-    let now = stored_time(write.now_millis()?)?;
     updated.state = Set(enum_text(state)?);
-    if state == GoalState::Active {
-        updated.active_since = Set(now);
-    }
     let mut facts = row.clone();
     facts.state = enum_text(state)?;
     if state == GoalState::Active {
-        facts.active_since = now;
+        let active_since = now.fixed_offset();
+        updated.active_since = Set(active_since);
+        facts.active_since = active_since;
+        let terms = GoalTermsRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .at_version(row.id, row.terms_version)
+            .await?
+            .ok_or(GoalError::NotFound)?;
+        super::periods::open(write, &facts, &terms).await?;
     }
     let latest = latest_row(write, row.id).await?;
-    let now = super::health::now(write)?;
     apply_health(write, (row, updated, &facts), latest.as_ref(), now).await
 }
 

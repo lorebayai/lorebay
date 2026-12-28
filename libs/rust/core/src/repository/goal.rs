@@ -172,7 +172,7 @@ impl<C: ConnectionTrait> GoalRepository<'_, C> {
             .and_where(hold::Column::EndedAt.is_null())
             .to_owned();
         let mut query = Entity::find()
-            .filter(Column::State.eq("active"))
+            .filter(Column::State.is_in(["active", "achieved", "dropped"]))
             .filter(Column::HealthDueAt.lte(now))
             .filter(Column::TenantId.in_subquery(super::tenant::live_tenant_ids()))
             .filter(Column::SpaceId.in_subquery(super::space::active_space_ids()))
