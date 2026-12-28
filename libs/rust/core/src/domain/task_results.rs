@@ -17,19 +17,20 @@ use super::people::people_names;
 use super::task_marks::{add_agent_marks, result_slots};
 use super::task_passages::ResolvedPassage;
 use super::task_result_sections::{
-    ConfidenceLevel, PreparedResultSections, ResultConfidence, ResultDeliverableTombstone,
+    ConfidenceLevel, OpenNoteInput, PreparedResultSections, ResultConfidence,
+    ResultDeliverableTombstone, char_count, check_section_limit, decision_matches,
     empty_sections_for, insert_decisions, insert_open_notes, load_decisions_for_results,
-    load_deliverables_for_results, load_open_notes_for_results, place_passages,
+    load_deliverables_for_results, load_open_notes_for_results, open_note_matches, place_passages,
     resolve_decision_checkpoints, resolve_open_note_checkpoints, resolve_verified_checkpoints,
-    snapshot_deliverables,
+    snapshot_deliverables, verified_matches,
 };
 use super::task_review::{TaskReviewState, append_used_by, unreviewed_to_review_words};
 use super::task_verdicts::{TaskVerdict, VerdictResultMeta, build_verdicts_by_result};
 use super::task_verified::{VerifiedItem, insert_verified_items, load_verified_for_results};
 use super::tasks::task_in_space;
 use super::{
-    AgentMark, Checkpoint, CheckpointResult, CheckpointResultAdded, Page, PageOptions, TaskError,
-    TaskResult,
+    AgentMark, Checkpoint, CheckpointResult, CheckpointResultAdded, Page, PageOptions,
+    ResultSection, TaskError, TaskResult, TaskTextError,
 };
 use crate::domain::stored::{require_stored_id, stored_time, wire_time};
 use crate::entity::{
@@ -45,7 +46,8 @@ use crate::repository::{
 use crate::search_text::folded_text;
 use crate::{
     AgentFile, AgentIdentity, Allowance, CallContext, CallOperation, CallTarget, Caller,
-    LibraryState, OperationHandle, ResultDeliverable, TargetKind, fold_letters,
+    LibraryState, OperationHandle, ResultDeliverable, TargetKind, TextSettings, check_changed,
+    check_length, fold_letters,
 };
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -98,6 +100,13 @@ pub async fn read_task_results(
         )
         .await
 }
+
+type PriorResult<'a> = (
+    &'a space_task_result::Model,
+    &'a [space_task_result_decision::Model],
+    &'a [space_task_verified_item::Model],
+    &'a [space_task_result_open_note::Model],
+);
 
 pub(super) async fn filter_task_files<'a>(
     (state, caller): (&LibraryState, &Caller),
@@ -167,30 +176,38 @@ pub(super) async fn upsert_draft_result(
     transaction: &DatabaseTransaction,
     caller: &Caller,
     task: &space_task::Model,
-    (prepared, resolved_passages): (PreparedResultSections, Vec<Option<ResolvedPassage>>),
+    (prepared, resolved_passages, limits): (
+        PreparedResultSections,
+        Vec<Option<ResolvedPassage>>,
+        &crate::TextSettings,
+    ),
     now: i64,
 ) -> Result<(), TaskError> {
     let result_repo = TaskResultRepository::builder()
         .connection(transaction)
         .build();
+    let key = format_key(KeyKind::Task, task.number);
     let created_at = stored_time(now.max(wire_time(task.last_activity_at)))?;
     let latest_cp = CheckpointRepository::builder()
         .connection(transaction)
         .build()
         .latest_id_for_task(task.id)
         .await?;
+    let replacement = (
+        &prepared,
+        latest_cp,
+        created_at,
+        limits,
+        key.as_str(),
+        &resolved_passages[..],
+    );
     let (result_id, decision_cps, verified_cps, open_cps) =
         match result_repo.by_task_version(task.id, 0).await? {
             Some(existing) => {
-                replace_existing_draft(
-                    transaction,
-                    caller,
-                    existing,
-                    (&prepared, latest_cp, created_at),
-                )
-                .await?
+                replace_existing_draft(transaction, caller, existing, replacement).await?
             }
             None => {
+                check_result_lengths((&prepared, &resolved_passages), None, limits, &key)?;
                 let inserted =
                     insert_draft_row(transaction, caller, task, &prepared, created_at).await?;
                 (
@@ -210,21 +227,10 @@ pub(super) async fn upsert_draft_result(
         .zip(resolved_passages)
         .map(|((item, checkpoint_id), resolved)| (item, checkpoint_id, resolved))
         .collect();
-    insert_decisions(
-        transaction,
-        (task.tenant_id, result_id),
-        decisions,
-        created_at,
-    )
-    .await?;
-    insert_verified_items(
-        transaction,
-        (task.tenant_id, result_id),
-        verified,
-        created_at,
-    )
-    .await?;
-    insert_open_notes(transaction, (task.tenant_id, result_id), open, created_at).await?;
+    let target = (task.tenant_id, result_id);
+    insert_decisions(transaction, target, decisions, created_at).await?;
+    insert_verified_items(transaction, target, verified, created_at).await?;
+    insert_open_notes(transaction, target, open, created_at).await?;
     Ok(())
 }
 
@@ -489,10 +495,13 @@ async fn replace_existing_draft(
     transaction: &DatabaseTransaction,
     caller: &Caller,
     existing: space_task_result::Model,
-    (prepared, latest_cp, created_at): (
+    (prepared, latest_cp, created_at, limits, key, passages): (
         &PreparedResultSections,
         Option<Uuid>,
         DateTimeWithTimeZone,
+        &crate::TextSettings,
+        &str,
+        &[Option<ResolvedPassage>],
     ),
 ) -> Result<
     (
@@ -517,6 +526,12 @@ async fn replace_existing_draft(
     let prior_decisions = decision_repo.for_results(id_slice).await?;
     let prior_verified = verified_repo.for_results(id_slice).await?;
     let prior_open = open_repo.for_results(id_slice).await?;
+    check_result_lengths(
+        (prepared, passages),
+        Some((&existing, &prior_decisions, &prior_verified, &prior_open)),
+        limits,
+        key,
+    )?;
     let decision_cps =
         resolve_decision_checkpoints(&prepared.decisions, &prior_decisions, latest_cp);
     let verified_cps = resolve_verified_checkpoints(&prepared.verified, &prior_verified, latest_cp);
@@ -1106,4 +1121,154 @@ fn result_version_review_words(
             }
         }
     }
+}
+
+fn check_result_lengths(
+    (prepared, passages): (&PreparedResultSections, &[Option<ResolvedPassage>]),
+    prior: Option<PriorResult<'_>>,
+    limits: &TextSettings,
+    key: &str,
+) -> Result<(), TaskError> {
+    let (row, decisions, verified, open) = prior.map_or(
+        (None, &[][..], &[][..], &[][..]),
+        |(row, decisions, verified, open)| (Some(row), decisions, verified, open),
+    );
+    check_scalar_result_lengths(prepared, row, limits, key)?;
+    check_list_lengths(prepared, (decisions, verified), limits, key)?;
+    check_open_length((&prepared.open, passages), open, limits, key)
+}
+
+fn check_scalar_result_lengths(
+    prepared: &PreparedResultSections,
+    row: Option<&space_task_result::Model>,
+    limits: &TextSettings,
+    key: &str,
+) -> Result<(), TaskError> {
+    if let Some(headline) = &prepared.headline {
+        check_changed(
+            headline,
+            row.and_then(|row| row.headline.as_deref()),
+            limits.title,
+        )
+        .map_err(|length| TaskError::Text {
+            field: "result.headline",
+            error: TaskTextError::TooLong(length),
+        })?;
+    }
+    let confidence = prepared
+        .confidence
+        .as_ref()
+        .map(|value| value.reason.as_str());
+    for (text, stored, section) in [
+        (
+            prepared.next.as_deref(),
+            row.and_then(|row| row.next.as_deref()),
+            ResultSection::Next,
+        ),
+        (
+            confidence,
+            row.and_then(|row| row.confidence_reason.as_deref()),
+            ResultSection::Confidence,
+        ),
+    ] {
+        if let Some(text) = text {
+            check_changed(text, stored, limits.note).map_err(|length| {
+                TaskError::ResultSectionTooLong {
+                    key: key.to_owned(),
+                    section,
+                    actual: length.actual,
+                    limit: length.limit,
+                }
+            })?;
+        }
+    }
+    Ok(())
+}
+
+fn check_list_lengths(
+    prepared: &PreparedResultSections,
+    (decisions, verified): (
+        &[space_task_result_decision::Model],
+        &[space_task_verified_item::Model],
+    ),
+    limits: &TextSettings,
+    key: &str,
+) -> Result<(), TaskError> {
+    if prepared.decisions.len() != decisions.len()
+        || prepared
+            .decisions
+            .iter()
+            .zip(decisions)
+            .any(|(item, row)| !decision_matches(item, row))
+    {
+        let count = prepared
+            .decisions
+            .iter()
+            .map(|item| {
+                item.choice.chars().count()
+                    + char_count(item.reason.as_deref())
+                    + char_count(item.alternatives_ruled_out.as_deref())
+                    + char_count(item.dead_ends.as_deref())
+            })
+            .sum();
+        check_section_limit(key, ResultSection::Decisions, count, limits.note)?;
+    }
+    if prepared.verified.len() != verified.len()
+        || prepared
+            .verified
+            .iter()
+            .zip(verified)
+            .any(|(item, row)| !verified_matches(item, row))
+    {
+        let count = prepared
+            .verified
+            .iter()
+            .map(|item| item.what.chars().count() + char_count(item.evidence.as_deref()))
+            .sum();
+        check_section_limit(key, ResultSection::Verified, count, limits.note)?;
+    }
+    Ok(())
+}
+
+fn check_open_length(
+    (items, passages): (&[OpenNoteInput], &[Option<ResolvedPassage>]),
+    prior: &[space_task_result_open_note::Model],
+    limits: &TextSettings,
+    key: &str,
+) -> Result<(), TaskError> {
+    let unchanged = items.len() == prior.len()
+        && items
+            .iter()
+            .zip(passages)
+            .zip(prior)
+            .all(|((item, passage), row)| {
+                open_note_matches(item, row)
+                    && item.passage.as_ref().map(|passage| passage.quote.as_str())
+                        == row.passage_quote.as_deref()
+                    && passage.as_ref().map(|passage| passage.file_id) == row.passage_file_id
+                    && passage.as_ref().map(|passage| passage.version) == row.passage_version
+                    && passage.as_ref().map(|passage| passage.start) == row.passage_start
+                    && passage.as_ref().map(|passage| passage.end) == row.passage_end
+            });
+    if unchanged {
+        return Ok(());
+    }
+    for quote in items
+        .iter()
+        .filter_map(|item| item.passage.as_ref().map(|passage| passage.quote.as_str()))
+    {
+        check_length(quote, limits.passage).map_err(|length| TaskError::Text {
+            field: "result.open",
+            error: TaskTextError::TooLong(length),
+        })?;
+    }
+    let count = items
+        .iter()
+        .map(|item| {
+            item.text.chars().count()
+                + char_count(item.if_happens.as_deref())
+                + char_count(item.passage.as_ref().map(|passage| passage.quote.as_str()))
+        })
+        .sum();
+    check_section_limit(key, ResultSection::Open, count, limits.note)
 }
