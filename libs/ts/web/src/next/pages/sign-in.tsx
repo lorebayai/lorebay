@@ -4,6 +4,8 @@ import { redirect } from "next/navigation";
 import { getLocale } from "next-intl/server";
 
 import { releasedSurfaces, signUpOffered } from "../../capabilities";
+import { routePath } from "../../routes";
+import { webAddress } from "../../server/address";
 import {
   appearanceHeader,
   type AppearanceSnapshot,
@@ -55,6 +57,10 @@ function pageBefore(next: string | undefined): string | undefined {
   const address = returnAddress(next);
   // A download address is the refused step itself, not a page to go back to.
   if (isDownloadAddress(address)) return;
+  // The code page asks for the sign-in again while it holds a code.
+  const codePage = webAddress(host.bases, routePath("cli_code"));
+  if (address.pathname === codePage.pathname)
+    address.searchParams.delete("code");
   address.searchParams.delete("resume");
   return address.href;
 }

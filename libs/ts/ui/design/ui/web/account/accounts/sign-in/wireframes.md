@@ -24,7 +24,7 @@ change two-step sign-in, to create a token, to delete the organization, to
 leave the organization or to invite people. For any other step it is titled
 Sign in again to do this. It offers only signing in: no Sign up line and no
 `‹newAccountNotice›`. Under the button, Go back returns to the page the
-person came from and does nothing else; a sign-in asked for by a download
+person came from, or to code entry from a CLI code, and does nothing else; a sign-in asked for by a download
 address has no page to go back to and shows no Go back. Signing in again goes
 straight to the step, and the username page waits for the next ordinary
 sign-in.
