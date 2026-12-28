@@ -291,7 +291,7 @@ export function AskSponsorDialog({
   onClose,
   onSend,
   onSubmit,
-  unavailable,
+  unavailable: stale,
   finalFocus,
 }: {
   lifecycle?: OverlayLifecycle;
@@ -309,12 +309,15 @@ export function AskSponsorDialog({
 }) {
   const t = useTranslations();
   const [words, setWords] = useState("");
-  const [outcome, setOutcome] = useState<WriteOutcome>();
+  const [outcome, setOutcome] = useState<
+    WriteOutcome & { copyOnly?: boolean }
+  >();
   const [pending, setPending] = useState(false);
   const key = useRef<string>(undefined);
   const busy = useRef(false);
   const field = useRef<HTMLTextAreaElement>(null);
   const input = useId();
+  const unavailable = Boolean(stale || outcome?.copyOnly);
   async function submit() {
     if (busy.current || unavailable || !words.trim()) return;
     if (!onSubmit) return onSend?.(words.trim());
@@ -335,6 +338,7 @@ export function AskSponsorDialog({
       if (kind === "refused") key.current = undefined;
       setOutcome({
         kind,
+        copyOnly: result.code === "task.state_invalid",
         message:
           kind === "unknown"
             ? undefined
@@ -355,6 +359,13 @@ export function AskSponsorDialog({
   }
   const locked = outcome && outcome.kind !== "refused";
   const checkAgain = unavailable ? undefined : () => void submit();
+  const shownOutcome =
+    unavailable && outcome?.kind !== "refused"
+      ? ({
+          kind: "refused",
+          message: t("web.tasks.taskPage.sponsorQuestionUnavailable"),
+        } as const)
+      : outcome;
   return (
     <Dialog
       presentation={phone ? "sheet" : "dialog"}
@@ -407,24 +418,13 @@ export function AskSponsorDialog({
               />
             </div>
             <OutcomeLine
-              outcome={
-                unavailable
-                  ? {
-                      kind: "refused",
-                      message: t(
-                        "web.tasks.taskPage.sponsorQuestionUnavailable",
-                      ),
-                    }
-                  : pending
-                    ? undefined
-                    : outcome
-              }
+              outcome={pending ? undefined : shownOutcome}
               onRetry={checkAgain}
               action={
-                outcome?.kind === "pending" && !unavailable
+                outcome?.kind === "pending" && checkAgain
                   ? {
                       label: t("web.tasks.taskPage.sponsorQuestionCheck"),
-                      onClick: () => void submit(),
+                      onClick: checkAgain,
                     }
                   : undefined
               }

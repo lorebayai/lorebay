@@ -38,7 +38,6 @@ import {
   type TasksListAddress,
 } from "../../views/spaces/tasks/tasks-list/tasks-list-view";
 import {
-  isQuietTask,
   taskRow,
   tasksQuery,
   viewGroup,
@@ -360,13 +359,14 @@ export function TasksClient({
   const summaries = new Map(
     [...rows, ...unopened].map((task) => [task.task_id, task]),
   );
+  const actingReader = canConnect && !readOnly ? readerId : undefined;
   const sponsorQuestion = useTaskSponsorQuestion(
     phone,
     {
       namespace: scene.navigation.namespaceId ?? scene.namespace,
       space: scene.spaceId,
     },
-    canConnect && !readOnly ? readerId : undefined,
+    actingReader,
     (id) => summaries.get(id),
     first,
   );
@@ -414,7 +414,12 @@ export function TasksClient({
     <TasksListView
       {...scene}
       webBase={webBase}
-      spaceBanner={spaceBanner}
+      spaceBanner={
+        <>
+          {spaceBanner}
+          {sponsorQuestion.listReceipt}
+        </>
+      }
       readOnly={readOnly}
       phone={phone}
       presentation="page"
@@ -429,16 +434,9 @@ export function TasksClient({
       tasks={tasks}
       renderRowControls={({ id }) => {
         const task = summaries.get(id);
-        if (
-          !task ||
-          !canConnect ||
-          readOnly ||
-          !readerId ||
-          !task.agent_name ||
-          !isQuietTask(task)
-        )
-          return undefined;
-        if (task.person_id !== readerId) return sponsorQuestion.action(task);
+        if (!task) return undefined;
+        if (task.person_id !== actingReader)
+          return sponsorQuestion.action(task);
         const link = allowedRouteHref(
           webBase,
           scene.navigation,
@@ -446,17 +444,15 @@ export function TasksClient({
           "task_link",
           { spaceId: scene.spaceId },
         );
-        if (!link) return undefined;
+        const text = sponsorQuestion.prompt(task, link);
+        if (!text || !task.agent_name) return undefined;
         return (
           <PromptCopyAction
             size={phone ? "touch" : "md"}
             label={t("web.tasks.taskReview.copyPromptForAgent", {
               agent: task.agent_name,
             })}
-            text={t("web.tasks.taskPage.quietPrompt", {
-              task: task.key,
-              link,
-            })}
+            text={text}
             fallbackLabel={t("web.tasks.taskPage.continuePromptCopyFallback")}
           />
         );

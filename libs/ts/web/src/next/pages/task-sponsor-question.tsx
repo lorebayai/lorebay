@@ -1,6 +1,7 @@
 "use client";
 
 import { useTranslations } from "#translator";
+import { Notice } from "@lorebay/ui/notice";
 import { useEffect, useEffectEvent, useState } from "react";
 import type { SponsorQuestionTask } from "../../api/tasks";
 import {
@@ -17,6 +18,14 @@ type Draft = {
   unavailable?: boolean;
 };
 
+function refreshDraft(draft: Draft, task: SponsorQuestionTask | null): Draft {
+  if (draft.unavailable || task === draft.task) return draft;
+  return task?.person_id === draft.task.person_id &&
+    task.agent_id === draft.agentId
+    ? { ...draft, task }
+    : { ...draft, unavailable: true };
+}
+
 export function useTaskSponsorQuestion(
   phone: boolean,
   scope: { namespace: string; space: string },
@@ -27,29 +36,35 @@ export function useTaskSponsorQuestion(
   const t = useTranslations();
   const [draft, setDraft] = useState<Draft>();
   const [receipt, setReceipt] = useState<{ id: string; sponsor: string }>();
-  const [read, setRead] = useState<{
-    draft: Draft;
-    task: SponsorQuestionTask | null;
-  }>();
   const visible = draft && find(draft.task.task_id);
+  if (draft && visible && visible !== draft.task && !draft.unavailable)
+    setDraft(refreshDraft(draft, visible));
+
   // Refreshing the list can replace its loaded pages with only the first page.
-  const missing = listSnapshot && !visible && draft;
+  const missing =
+    listSnapshot && !visible && !draft?.unavailable
+      ? draft?.task.task_id
+      : undefined;
   const reread = useEffectEvent((task: string) =>
     readSponsorQuestionTask({ ...scope, task }),
   );
 
   useEffect(() => {
-    if (!missing || missing.unavailable) return;
+    if (!missing) return;
     let current = true;
-    void reread(missing.task.task_id).then(
+    void reread(missing).then(
       (answer) => {
         if (!current) return;
-        if (answer.ok) setRead({ draft: missing, task: answer.value });
-        else if (
+        if (
+          answer.ok ||
           answer.code === "not_found.generic" ||
           answer.code === "access.role_not_allowed"
         )
-          setRead({ draft: missing, task: null });
+          setDraft((value) =>
+            value?.task.task_id === missing
+              ? refreshDraft(value, answer.ok ? answer.value : null)
+              : value,
+          );
       },
       () => undefined,
     );
@@ -58,25 +73,11 @@ export function useTaskSponsorQuestion(
     };
   }, [missing, listSnapshot]);
 
-  const latest =
-    visible ?? (read && read.draft === draft ? read.task : undefined);
+  const quietAgent = (task: SponsorQuestionTask) =>
+    reader && isQuietTask(task) && task.agent_name;
   const eligible = (task: SponsorQuestionTask) =>
-    reader && task.person_id !== reader && task.agent_name && isQuietTask(task);
-  const changed =
-    draft &&
-    latest &&
-    (draft.task.person_id !== latest.person_id ||
-      draft.agentId !== latest.agent_id);
-  if (draft && latest) {
-    if (changed) {
-      if (!draft.unavailable) setDraft({ ...draft, unavailable: true });
-    } else if (
-      latest.person !== draft.task.person ||
-      latest.agent_name !== draft.task.agent_name
-    ) {
-      setDraft({ ...draft, task: latest });
-    }
-  }
+    task.person_id !== reader && quietAgent(task);
+  const sent = receipt && t("web.tasks.taskPage.questionSentTo", receipt);
 
   function label(task: SponsorQuestionTask) {
     return t("web.tasks.taskPage.askSponsorAboutAgent", {
@@ -85,40 +86,39 @@ export function useTaskSponsorQuestion(
     });
   }
 
-  const shown = draft && (changed ? draft.task : (latest ?? draft.task));
   return {
+    prompt: (task: SponsorQuestionTask & { key: string }, link?: string) =>
+      link && task.person_id === reader && quietAgent(task)
+        ? t("web.tasks.taskPage.quietPrompt", { task: task.key, link })
+        : undefined,
+    listReceipt: receipt && !find(receipt.id) && (
+      <Notice role="status" tone="success">
+        {sent}
+      </Notice>
+    ),
     action: (task: SponsorQuestionTask) => {
       const agentId = task.agent_id;
       return eligible(task) && agentId ? (
         <SponsorQuestionAction
           size={phone ? "touch" : "md"}
           label={label(task)}
-          receipt={
-            receipt?.id === task.task_id
-              ? t("web.tasks.taskPage.questionSentTo", receipt)
-              : undefined
-          }
+          receipt={receipt?.id === task.task_id ? sent : undefined}
           onClick={(event) => {
             setDraft({ task, agentId, trigger: event.currentTarget });
           }}
         />
       ) : undefined;
     },
-    dialog: draft && shown && (
+    dialog: draft && (
       <AskSponsorDialog
         phone={phone}
-        sponsor={shown.person}
-        subject={label(shown)}
+        sponsor={draft.task.person}
+        subject={label(draft.task)}
         finalFocus={() => (draft.trigger.isConnected ? draft.trigger : null)}
         onClose={() => {
           setDraft(undefined);
         }}
-        unavailable={
-          draft.unavailable ||
-          Boolean(changed) ||
-          latest === null ||
-          !eligible(shown)
-        }
+        unavailable={draft.unavailable || !eligible(draft.task)}
         onSubmit={async (words, idempotencyKey) => {
           const { task_id: task, person_id } = draft.task;
           const answer = await askTaskSponsorAction({
@@ -131,8 +131,6 @@ export function useTaskSponsorQuestion(
           if (answer.ok) {
             if (answer.value) setReceipt({ id: task, sponsor: answer.value });
             setDraft(undefined);
-          } else if (answer.code === "task.state_invalid") {
-            setDraft((current) => current && { ...current, unavailable: true });
           }
           return answer;
         }}

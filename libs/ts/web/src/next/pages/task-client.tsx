@@ -24,7 +24,6 @@ import {
 } from "../../views/spaces/requests/take-back-dialog";
 import { refreshErrorCodes } from "./request-decision";
 import { standingVerdict } from "./task-review";
-import { isQuietTask } from "./tasks-data";
 import { useTaskSponsorQuestion } from "./task-sponsor-question";
 import { OpenedSignal, Opening } from "../../shell/opening";
 import {
@@ -599,8 +598,6 @@ export function TaskClient({
     displayedRequest === (heldRequest ?? reviewRequest)
       ? (heldRequest ?? reviewRequest)
       : undefined;
-  const quietAgent =
-    canAct && reader && isQuietTask(task) ? task.agent_name : undefined;
   const sponsorQuestion = useTaskSponsorQuestion(
     phone,
     target,
@@ -863,14 +860,7 @@ export function TaskClient({
         onChapterChange={setChapter}
         historyPage={historyPage}
         canAct={canAct}
-        quietPrompt={
-          quietAgent && projected.isSponsor && shortLink
-            ? t("web.tasks.taskPage.quietPrompt", {
-                task: task.key,
-                link: shortLink,
-              })
-            : undefined
-        }
+        quietPrompt={sponsorQuestion.prompt(task, shortLink)}
         quietSponsor={sponsorQuestion.action(task)}
         readOnly={Boolean(space.closed)}
         canCancelTask={canCancel}
