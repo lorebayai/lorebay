@@ -67,7 +67,16 @@ export function useTaskSponsorQuestion(
     latest &&
     (draft.task.person_id !== latest.person_id ||
       draft.agentId !== latest.agent_id);
-  if (changed && !draft.unavailable) setDraft({ ...draft, unavailable: true });
+  if (draft && latest) {
+    if (changed) {
+      if (!draft.unavailable) setDraft({ ...draft, unavailable: true });
+    } else if (
+      latest.person !== draft.task.person ||
+      latest.agent_name !== draft.task.agent_name
+    ) {
+      setDraft({ ...draft, task: latest });
+    }
+  }
 
   function label(task: SponsorQuestionTask) {
     return t("web.tasks.taskPage.askSponsorAboutAgent", {
@@ -123,7 +132,7 @@ export function useTaskSponsorQuestion(
             if (answer.value) setReceipt({ id: task, sponsor: answer.value });
             setDraft(undefined);
           } else if (answer.code === "task.state_invalid") {
-            setDraft({ ...draft, unavailable: true });
+            setDraft((current) => current && { ...current, unavailable: true });
           }
           return answer;
         }}
