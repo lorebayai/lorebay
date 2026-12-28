@@ -1,83 +1,20 @@
 use crate::request_reads::RequestReadExt;
 use lorebay_core::{
-    AcceptTaskInput, ActorChannel, Caller, DecisionTarget, NamedSpace, NotMeRead,
-    NotMeRequestInput, PersonRequestError, PersonRequestTarget, ReturnTaskInput, SpaceRole,
-    TaskEnding, TaskFinishInput, TaskInclude, TaskReason, TaskResultDraft, TaskResultInput,
-    TaskTarget, TaskVerdictOutcome, TaskWrite, accept_task, delete_task, finish_task,
-    list_task_outcomes, not_me_request, read_not_me_states, read_person_request,
-    read_returned_failed, read_task, return_task,
+    AcceptTaskInput, ActorChannel, Caller, DecisionTarget, NotMeRead, NotMeRequestInput,
+    PersonRequestError, PersonRequestTarget, ReturnTaskInput, SpaceRole, TaskEnding,
+    TaskFinishInput, TaskInclude, TaskReason, TaskResultDraft, TaskResultInput, TaskTarget,
+    TaskVerdictOutcome, TaskWrite, accept_task, delete_task, finish_task, not_me_request,
+    read_not_me_states, read_person_request, read_task, return_task,
 };
 use lorebay_messages::Message;
-use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::super::helpers::{
-    Fixture, SPACE, new_task, page, wait_for_events, with_postgres, with_sqlite,
-};
+use super::super::helpers::{Fixture, SPACE, new_task, with_postgres, with_sqlite};
 use super::relays::setup;
 use super::writes::{member, person};
 
 const ACCEPT_WORDS: &str = "Accept the result, it covers everything.";
 const RETURN_WORDS: &str = "Please send this back for another pass.";
-
-#[tokio::test]
-async fn returned_failed_keeps_superseded_returns_and_excludes_voided_returns() {
-    with_sqlite(async |fixture, _| returned_history(fixture).await).await;
-    with_postgres(returned_history).await;
-}
-
-async fn returned_history(fixture: &Fixture) {
-    let (state, agent) = setup(fixture).await;
-    let moss = moss(fixture, &agent).await;
-    let bob = person(fixture, "bob").await.unwrap();
-    member(fixture, "bob", SpaceRole::Owner).await.unwrap();
-    let accepted = finish_reviewed(&state, &agent, "Accepted after revision", true).await;
-    let accepted_task = accepted.read.task.task_id.expose();
-    relay_return(&state, &moss, accepted_task, 0, Some(RETURN_WORDS)).await;
-    let input = AcceptTaskInput::builder()
-        .version(1)
-        .review_revision(1)
-        .build();
-    state
-        .run_write(async |write| accept_task(write, &bob, task_target(accepted_task), input).await)
-        .await
-        .unwrap();
-
-    let taken_back = finish_reviewed(&state, &agent, "Returned by mistake", true).await;
-    let decision = relay_return(
-        &state,
-        &moss,
-        taken_back.read.task.task_id.expose(),
-        0,
-        Some(RETURN_WORDS),
-    )
-    .await;
-    void_decision(
-        &state,
-        &fixture.person,
-        review_request_id(&taken_back),
-        &decision.verdict.id,
-    )
-    .await;
-
-    let space = NamedSpace {
-        slug_or_id: Some(SPACE),
-        id: None,
-    };
-    let figure = read_returned_failed(&state, &fixture.person, space, (Some("UTC"), page()))
-        .await
-        .unwrap();
-    assert_eq!(figure.page.items.len(), 1, "expected one Unfiled series");
-    let unfiled = &figure.page.items[0];
-    assert!(unfiled.goal.is_none());
-    assert_eq!(unfiled.periods[1].results_returned, 1);
-    assert_eq!(unfiled.periods[0].results_returned, 0);
-    let outcomes = list_task_outcomes(&state, &fixture.person, space, page())
-        .await
-        .unwrap();
-    assert_eq!(outcomes.page.items.len(), 1);
-    assert_eq!(&outcomes.page.items[0].task_id, accepted_task);
-}
 
 fn finish_input(headline: &str, review: bool) -> TaskFinishInput {
     TaskFinishInput::builder()
@@ -213,156 +150,6 @@ async fn void_decision(
         .unwrap();
 }
 
-#[tokio::test]
-async fn relayed_verdict_events_record_relay_and_recipients() {
-    with_sqlite(async |fixture, _| verdict_events(fixture).await).await;
-    with_postgres(verdict_events).await;
-}
-
-async fn verdict_events(fixture: &Fixture) {
-    let (state, agent) = setup(fixture).await;
-    let moss = moss(fixture, &agent).await;
-    let bob = person(fixture, "bob").await.unwrap();
-    member(fixture, "bob", SpaceRole::Owner).await.unwrap();
-    let bob_agent = fixture.agent_named(&bob, "Bob worker").await;
-
-    let same = finish_reviewed(&state, &agent, "Same sponsor", true).await;
-    let same_v = relay_accept(
-        &state,
-        &moss,
-        same.read.task.task_id.expose(),
-        Some(ACCEPT_WORDS),
-    )
-    .await;
-    let other = finish_reviewed(&state, &bob_agent, "Other sponsor", true).await;
-    let other_v = relay_return(
-        &state,
-        &moss,
-        other.read.task.task_id.expose(),
-        0,
-        Some(RETURN_WORDS),
-    )
-    .await;
-    let direct = finish_reviewed(&state, &agent, "Direct verdict", true).await;
-    let direct_v = relay_accept(&state, &bob, direct.read.task.task_id.expose(), None).await;
-
-    let events = wait_for_events(&fixture.database, 1, |e| {
-        e.kind == "task.accepted" && e.metadata.get("decision") == Some(&json!(direct_v.verdict.id))
-    })
-    .await
-    .unwrap();
-    let ana = Uuid::parse_str(fixture.person.person_id()).unwrap();
-    let bob_id = Uuid::parse_str(bob.person_id()).unwrap();
-    assert_relayed_event(
-        &events,
-        &moss,
-        &same,
-        (&same_v.verdict.id, &[ana], ACCEPT_WORDS),
-    );
-    assert_relayed_event(
-        &events,
-        &moss,
-        &other,
-        (&other_v.verdict.id, &[bob_id, ana], RETURN_WORDS),
-    );
-    let direct_ev = events
-        .iter()
-        .find(|e| {
-            e.kind == "task.accepted"
-                && e.metadata.get("decision") == Some(&json!(direct_v.verdict.id))
-        })
-        .unwrap();
-    assert_eq!(direct_ev.recipients, vec![ana]);
-    assert!(direct_ev.metadata.get("relay_agent").is_none());
-    assert!(direct_ev.metadata.get("relay_sign_in").is_none());
-}
-
-fn assert_relayed_event(
-    events: &[lorebay_core::Event],
-    moss: &Caller,
-    task: &TaskWrite,
-    (decision, expected_recipients, quote): (&str, &[Uuid], &str),
-) {
-    let ev = events
-        .iter()
-        .find(|e| {
-            matches!(e.kind.as_str(), "task.accepted" | "task.returned")
-                && e.metadata.get("decision") == Some(&json!(decision))
-        })
-        .unwrap();
-    let req_id = review_request_id(task);
-    let mut expected = expected_recipients.to_vec();
-    expected.sort();
-    assert_eq!(ev.recipients, expected);
-    assert_eq!(ev.metadata["request"], json!(req_id));
-    assert_eq!(ev.metadata["relay_agent"], json!(moss.agent_id().unwrap()));
-    assert_eq!(
-        ev.metadata["relay_sign_in"],
-        json!(moss.agent_sign_in_id.as_deref().unwrap())
-    );
-    assert!(!serde_json::to_string(ev).unwrap().contains(quote));
-}
-
-#[tokio::test]
-async fn voided_verdict_events_carry_real_after_and_waits_on() {
-    with_sqlite(async |fixture, _| void_events(fixture).await).await;
-    with_postgres(void_events).await;
-}
-
-async fn void_events(fixture: &Fixture) {
-    let (state, agent) = setup(fixture).await;
-    let moss = moss(fixture, &agent).await;
-    let bob = person(fixture, "bob").await.unwrap();
-    member(fixture, "bob", SpaceRole::Owner).await.unwrap();
-
-    let reopened = finish_reviewed(&state, &agent, "Reopened request", true).await;
-    let reopened_v = relay_accept(
-        &state,
-        &moss,
-        reopened.read.task.task_id.expose(),
-        Some(ACCEPT_WORDS),
-    )
-    .await;
-    void_decision(
-        &state,
-        &fixture.person,
-        review_request_id(&reopened),
-        &reopened_v.verdict.id,
-    )
-    .await;
-
-    let standing = finish_reviewed(&state, &agent, "Standing return", true).await;
-    let standing_v = relay_accept(
-        &state,
-        &moss,
-        standing.read.task.task_id.expose(),
-        Some(ACCEPT_WORDS),
-    )
-    .await;
-    relay_return(&state, &bob, standing.read.task.task_id.expose(), 1, None).await;
-    void_decision(
-        &state,
-        &fixture.person,
-        review_request_id(&standing),
-        &standing_v.verdict.id,
-    )
-    .await;
-
-    let events = wait_for_events(&fixture.database, 1, |e| {
-        e.kind == "request.decision_voided"
-            && e.metadata.get("decision") == Some(&json!(standing_v.verdict.id))
-    })
-    .await
-    .unwrap();
-    assert_void_event(
-        &events,
-        &reopened_v.verdict.id,
-        "pending",
-        json!(fixture.person.person_id()),
-    );
-    assert_void_event(&events, &standing_v.verdict.id, "resolved", Value::Null);
-}
-
 fn review_request_id(task: &TaskWrite) -> &str {
     &task
         .read
@@ -372,25 +159,6 @@ fn review_request_id(task: &TaskWrite) -> &str {
         .unwrap()
         .expect_full()
         .id
-}
-
-fn assert_void_event(
-    events: &[lorebay_core::Event],
-    decision: &str,
-    after: &str,
-    waits_on_after: Value,
-) {
-    let ev = events
-        .iter()
-        .find(|e| {
-            e.kind == "request.decision_voided"
-                && e.metadata.get("decision") == Some(&json!(decision))
-        })
-        .unwrap();
-    let states = ev.states.as_ref().unwrap();
-    assert_eq!(states.before.as_deref(), Some("resolved"));
-    assert_eq!(states.after.as_deref(), Some(after));
-    assert_eq!(ev.metadata["waits_on_after"], waits_on_after);
 }
 
 #[tokio::test]

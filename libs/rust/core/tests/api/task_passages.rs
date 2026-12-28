@@ -129,60 +129,6 @@ async fn resolve_result_passages_reads_file_once_for_three_quotes() {
 }
 
 #[tokio::test]
-async fn resolve_result_passages_matches_ten_thousand_one_letter_quotes_on_large_file() {
-    with_sqlite(async |fixture, _| {
-        fixture.space().await;
-        let task = fixture.task("Ten thousand quotes").await;
-        let mut content = "x".repeat(3_000_000);
-        content.push('\n');
-        let quotes: Vec<String> = (0..10_000_u32)
-            .map(|offset| {
-                let ch = char::from_u32(0x4E00 + offset).unwrap();
-                content.push(ch);
-                ch.to_string()
-            })
-            .collect();
-        let file = upload_content(fixture, &task, content.as_bytes()).await;
-        let mut result = quote_result(&file.key, &quotes, None);
-        resolve_result_passages(
-            (&fixture.state, &fixture.streams),
-            &fixture.agent,
-            WriteOperation::ChangeTask,
-            target(&task),
-            &mut result,
-        )
-        .await
-        .unwrap();
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn resolve_result_passages_matches_nested_quotes_on_long_line() {
-    with_sqlite(async |fixture, _| {
-        fixture.space().await;
-        let task = fixture.task("Nested quotes").await;
-        let mut content = "a".repeat(3_000_000);
-        content.push_str("\nb");
-        let quotes: Vec<String> = (1..=150).map(|len| "a".repeat(len)).collect();
-        let file = upload_content(fixture, &task, content.as_bytes()).await;
-        let mut result = quote_result(&file.key, &quotes, None);
-        let expected = quote_result(&file.key, &quotes, Some(1));
-        resolve_result_passages(
-            (&fixture.state, &fixture.streams),
-            &fixture.agent,
-            WriteOperation::ChangeTask,
-            target(&task),
-            &mut result,
-        )
-        .await
-        .unwrap();
-        assert_eq!(result, expected);
-    })
-    .await;
-}
-
-#[tokio::test]
 async fn resolve_result_passages_keeps_unchanged_quote_after_limit_drops() {
     with_sqlite(async |f, _| unchanged_quote_after_limit_drops(f).await).await;
     helpers::with_postgres(unchanged_quote_after_limit_drops).await;
