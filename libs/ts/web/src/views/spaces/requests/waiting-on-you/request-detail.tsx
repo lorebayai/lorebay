@@ -18,7 +18,7 @@ import { RequestChip } from "@lorebay/ui/request-chip";
 import { StateChip } from "@lorebay/ui/state-chip";
 import { isReleased } from "../../../../capabilities";
 import { FrameWebBase } from "../../../../shell/app-frame";
-import { HoldMove } from "../../../../shell/hold-move";
+import { useDraftMoveHold } from "../../../../shell/hold-move";
 import {
   allowedRouteHref,
   followRouteLink,
@@ -35,7 +35,6 @@ import { UnsentWords } from "@lorebay/ui/unsent-words";
 import { WaitingHint } from "@lorebay/ui/waiting-card";
 import {
   useContext,
-  useEffect,
   useRef,
   useState,
   type ReactNode,
@@ -288,7 +287,6 @@ export function RequestDetail({
   const keptDecline = Boolean(
     writesClosed && approval && declineDraft.text && !recovery,
   );
-  const holdMove = useContext(HoldMove);
   const hasDraft =
     draft !== "" &&
     !stepUp &&
@@ -300,10 +298,7 @@ export function RequestDetail({
     keptAnswer ||
     reasons.entries.some((entry) => entry.value.text.trim()) ||
     (approval && Boolean(declineDraft.text));
-  useEffect(
-    () => (keepingDraft ? holdMove() : undefined),
-    [keepingDraft, holdMove],
-  );
+  useDraftMoveHold(keepingDraft);
   const blocked =
     waiting && !actionOverride && confirmBlocked(request, navigation, base);
   const changes = request.changes;

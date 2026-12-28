@@ -55,7 +55,7 @@ import {
   leaveBackStep,
   useBackStep,
 } from "../../../../shell/back-step";
-import { HoldMove } from "../../../../shell/hold-move";
+import { useDraftMoveHold } from "../../../../shell/hold-move";
 import {
   ConfirmDialogPresence,
   fadesConfirmation,
@@ -72,6 +72,7 @@ import { FailedWrites } from "./failed-writes";
 import { InboxControls } from "./inbox-controls";
 import {
   countLabel,
+  isTakenBack,
   kindLabel,
   kindSelectKey,
   pagingStates,
@@ -474,9 +475,8 @@ function InboxContent(projection: InboxViewProps) {
     localRead,
   );
   const { outcomes, heldPicks, unread, recentOutcomes } = facts;
-  const holdMove = useContext(HoldMove);
   const holdDraft = Object.values(written).some(({ text }) => text !== "");
-  useEffect(() => (holdDraft ? holdMove() : undefined), [holdDraft, holdMove]);
+  useDraftMoveHold(holdDraft);
   useEffect(() => {
     if (!holdDraft) return;
     const ask = (event: BeforeUnloadEvent) => {
@@ -590,15 +590,14 @@ function InboxContent(projection: InboxViewProps) {
         } finally {
           pending.current.delete(action.key);
           action.done?.(ok);
-          if (active.current)
-            setBusy(
-              (previous) =>
-                new Set(
-                  [...previous].filter(
-                    (key) => key !== action.key && key !== action.reason,
-                  ),
+          setBusy(
+            (previous) =>
+              new Set(
+                [...previous].filter(
+                  (key) => key !== action.key && key !== action.reason,
                 ),
-            );
+              ),
+          );
           flushAccepted();
         }
       }
@@ -1850,10 +1849,11 @@ function InboxContent(projection: InboxViewProps) {
                               readChange(item, true);
                             pick(item.id, "all", keyboard);
                           }}
+                          takenBack={view.takenBack}
                           undos={Object.fromEntries(
                             allRows.map((item) => [
                               item.id,
-                              item.id === view.takenBack
+                              isTakenBack(view.takenBack, item.id)
                                 ? takeBack(item, true)
                                 : item.request && undo(item.request),
                             ]),
