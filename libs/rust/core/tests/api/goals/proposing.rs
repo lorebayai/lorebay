@@ -1,9 +1,9 @@
 use lorebay_core::{
-    Caller, CheckpointHeadline, CreatedTask, GOAL_HEALTH_CHANGED, Goal, GoalApproval, GoalChanges,
-    GoalDecline, GoalDrop, GoalError, GoalGateChanges, GoalHealthValue, GoalState, LibraryState,
-    NewCheckpoint, NewGoalGate, NewGoalUpdate, OfferTask, Position, ProposedGoal, TaskChanges,
-    TaskFlagKind, TaskGoalChange, TaskState, add_checkpoint, add_goal_update, approve_goal,
-    change_goal, change_goal_gates, change_task, claim_task, decline_goal,
+    ActorChannel, Caller, CheckpointHeadline, CreatedTask, GOAL_HEALTH_CHANGED, Goal, GoalApproval,
+    GoalChanges, GoalDecline, GoalDrop, GoalError, GoalGateChanges, GoalHealthValue, GoalState,
+    LibraryState, NewCheckpoint, NewGoalGate, NewGoalUpdate, OfferTask, Position, ProposedGoal,
+    TaskChanges, TaskFlagKind, TaskGoalChange, TaskState, add_checkpoint, add_goal_update,
+    approve_goal, change_goal, change_goal_gates, change_task, claim_task, decline_goal,
     deliver_ordinary_arrivals, drop_goal, get_goal, offer_task, propose_goal, pursue_goal,
     read_events, read_person_request, read_task, reopen_goal,
 };
@@ -441,8 +441,12 @@ async fn departure_cancels_claimed_work_with_current_proposal_reason() {
                     reason: "Not now".into(),
                     quote: None,
                 };
+                let sam_web = Caller {
+                    channel: Some(ActorChannel::Web),
+                    ..r.sam.clone()
+                };
                 r.state
-                    .run_write(async |w| decline_goal(w, &r.sam, at(&goal.key), input).await)
+                    .run_write(async |w| decline_goal(w, &sam_web, at(&goal.key), input).await)
                     .await
                     .unwrap();
             }

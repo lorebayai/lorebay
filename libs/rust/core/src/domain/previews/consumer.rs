@@ -80,7 +80,7 @@ impl ChangeConsumer for PreviewsConsumer {
 
 impl LogHandler for PreviewsConsumer {
     fn handler_version(&self) -> HandlerVersion {
-        HandlerVersion::builder().library(3).build()
+        HandlerVersion::builder().library(4).build()
     }
     fn lease_key(&self) -> LeaseKey {
         LeaseKey::new(22)
@@ -89,7 +89,7 @@ impl LogHandler for PreviewsConsumer {
         Start::Backfill
     }
     fn versions(&self, kind: &str) -> Option<&[i16]> {
-        (kind == "file.uploaded").then_some(&[1])
+        matches!(kind, "file.uploaded" | "file.restored").then_some(&[1])
     }
     fn read<'a>(
         &'a self,

@@ -1,4 +1,6 @@
 .review {
+  --sheet-pad: var(--space-lg);
+
   container: focused-review / inline-size;
   display: grid;
   grid-template-rows: minmax(0, auto) auto;
@@ -31,7 +33,7 @@
 .paneBody,
 .cardFoot {
   min-inline-size: 0;
-  padding: var(--space-lg);
+  padding: var(--space-lg) var(--sheet-pad);
 }
 
 .paneBody,
@@ -162,21 +164,27 @@
   font: var(--type-body-sm);
 }
 
-.actions,
-.footer {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-xs);
+.changePanel.changePanel {
+  max-inline-size: none;
+  padding-inline: 0;
 }
 
-/* A change its reader can do nothing with draws no row and no foot. */
-.actions:empty,
-.cardFoot:has(> .footScroll > .actions:empty:only-child) {
+.ruleLimitValue {
+  white-space: nowrap;
+}
+
+.batchFooter {
+  display: grid;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+}
+
+/* A change its reader can do nothing with draws no foot. */
+.cardFoot:not(:has(> .footScroll > *)) {
   display: none;
 }
 
-:is(.actions, .footer, .phoneStack) {
+:is(.cardFoot, .phoneStack, .article) {
   --duration-button-hover: 0ms;
 }
 
@@ -271,15 +279,7 @@
   font: var(--type-body-md);
 }
 
-.review[data-phone] :is(.actions, .footer),
-.sheetFoot :is(.actions, .footer) {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-}
-
-.review[data-phone] :is(.actions, .footer) > button,
 .review[data-phone] .formAction,
-.sheetFoot :is(.actions, .footer) > button,
 .sheetFoot .formAction {
   min-block-size: var(--space-2xl);
   inline-size: 100%;
@@ -288,13 +288,6 @@
 
 .review[data-phone] .changeTrigger {
   min-block-size: var(--space-target-touch);
-}
-
-.review[data-phone] .footer > .outcome,
-.sheetFoot .footer > .outcome {
-  order: -1;
-  justify-content: center;
-  text-align: center;
 }
 
 .phonePane[data-presentation="dialog"] {
@@ -326,6 +319,12 @@
 }
 
 .review[data-phone] {
+  --sheet-pad: max(
+    var(--space-md),
+    env(safe-area-inset-left),
+    env(safe-area-inset-right)
+  );
+
   grid-template-rows: minmax(0, 1fr) auto;
   block-size: 100%;
   max-block-size: none;
@@ -334,8 +333,8 @@
 }
 
 .review[data-phone] :is(.paneBody, .cardFoot) {
-  padding: var(--space-md) max(var(--space-md), env(safe-area-inset-right))
-    var(--space-md) max(var(--space-md), env(safe-area-inset-left));
+  padding-block: var(--space-md);
+  padding-inline: var(--sheet-pad);
 }
 
 .review[data-phone] .cardFoot {
@@ -426,16 +425,6 @@
 
 .declineForm {
   min-inline-size: 0;
-}
-
-.actions[data-confirmation] {
-  justify-content: end;
-}
-
-.review[data-phone] .actions[data-confirmation] > button,
-.sheetFoot .actions[data-confirmation] > button {
-  min-block-size: var(--space-2xl);
-  inline-size: 100%;
 }
 
 .ruleSnapshot,
