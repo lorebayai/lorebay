@@ -653,17 +653,21 @@ export function ReviewSheet({ view }: { view: TaskView }) {
       cancelAnimationFrame(frame);
     };
   }, [open, view.phone, version, view.verdictDialog, view.reviewChanged]);
-  // Read as the sheet opens, to show what the task page's own form last wrote.
+  // The page's own form lays its words out differently, so the sheet keeps its own.
   const keptAs = open ? `${view.scene.id}:${String(version)}` : undefined;
-  const [changes, setChanges] = useKeptDraft(keptAs, "changes", blankReason);
+  const [changes, setChanges] = useKeptDraft(
+    keptAs,
+    "sheet-changes",
+    blankReason,
+  );
   const [decline, setDecline] = useKeptDraft(
     keptAs,
-    "result-decline",
+    "sheet-decline",
     blankReason,
   );
   const [duplicateKey, setDuplicateKey] = useKeptDraft(
     keptAs,
-    "result-duplicate",
+    "sheet-duplicate",
     "",
   );
   if (!open) return null;
