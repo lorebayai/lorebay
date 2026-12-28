@@ -61,7 +61,7 @@ pub(super) use pursuit::{end_departed_pursuits, named_agents};
 pub(in crate::domain) use pursuit::{refresh_goals, refresh_request_goals, refresh_task_goals};
 pub use read::{get_goal, get_goal_by_id, list_goals, list_namespace_goals};
 pub use rounds::{add_round, read_round};
-pub(super) use spend::{AMOUNT_PRECISION, SPEND_REPORT_COVERAGE};
+pub(super) use spend::AMOUNT_PRECISION;
 pub use spend::{RecordedSpendReport, SpendInput, add_spend_report, read_spend_report};
 pub(in crate::domain) use spend::{SpendSource, finish_task_spend, record_task_spend};
 pub(super) use spend_words::amount as spend_amount;
