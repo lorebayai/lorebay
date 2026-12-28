@@ -25,18 +25,12 @@ use crate::domain::people_admin::{
 };
 use crate::domain::stored::stored_id;
 use crate::problem::{
-    ACCESS_ROLE_NOT_ALLOWED, AuthProblem, agent_only, api_time, confirm_removal_message,
-    field_problem, internal, name_or_role_message, not_found, org_role_field_message, person_only,
-    person_problem, personal_namespace_role_message, read_json, refused, tenant_problem,
+    ACCESS_ROLE_NOT_ALLOWED, AuthProblem, PERSON_USERS_FILE, TENANT_PERSONAL_NAMESPACE, agent_only,
+    api_time, confirm_removal_message, field_problem, internal, invalid_field,
+    name_or_role_message, not_found, org_role_field_message, person_only, person_problem,
+    personal_namespace_role_message, read_json, refused, tenant_problem,
 };
 use crate::{AuthState, OrgPersonError, OrgRole, messages};
-
-pub(crate) const TENANT_PERSONAL_NAMESPACE: ErrorCode = ErrorCode {
-    code: "tenant.personal_namespace",
-    status: 409,
-    title: "A person's own org",
-    exit_code: 1,
-};
 
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -451,13 +445,6 @@ pub(crate) const PERSON_MEMBERSHIP_CHANGED: ErrorCode = ErrorCode {
     exit_code: 1,
 };
 
-pub(crate) const PERSON_USERS_FILE: ErrorCode = ErrorCode {
-    code: "person.users_file",
-    status: 409,
-    title: "Users file",
-    exit_code: 1,
-};
-
 fn validate_patch_body(
     object: Map<String, Value>,
     kind: TenantKind,
@@ -527,18 +514,6 @@ fn parse_role(value: &Value, kind: TenantKind) -> Result<OrgRole, InvalidField> 
         Some("member") => Ok(OrgRole::Member),
         _ => Err(invalid_field("role", "invalid", org_role_field_message())),
     }
-}
-
-pub(super) fn invalid_field(
-    field: impl Into<String>,
-    code: impl Into<String>,
-    detail: impl Into<Message>,
-) -> InvalidField {
-    InvalidField::builder()
-        .field(field)
-        .code(code)
-        .detail(detail)
-        .build()
 }
 
 pub(super) fn person_response(

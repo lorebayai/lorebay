@@ -50,7 +50,7 @@ sponsor membership; `space_id` is optional with one space. `list_spaces` takes
 goal, multiple active or waiting spaces need `space_id`. Personal context
 and `list_goals` have separate space rules. With `operation`, `ask_approval`
 needs `space_id` for a space change, including `remove_agent`;
-`disconnect_agent`, `disconnect_sign_in`, `remove_person` and `change_person`
+`disconnect_agent`, `disconnect_sign_in`, `add_person`, `remove_person` and `change_person`
 take none. People operations take `person`; a change also takes `name`, `role`
 (`admin` or `member`), or both. Targets are stored by
 ID, and the person's browser approval makes the change. A Question with

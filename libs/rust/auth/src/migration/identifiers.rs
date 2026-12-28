@@ -414,6 +414,7 @@ pub(super) enum HandOff {
     AccountId,
     AgentId,
     AgentSignInId,
+    Answer,
     CreatedAt,
     Decision,
     ExpiresAt,

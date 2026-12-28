@@ -57,6 +57,7 @@ pub enum LinkKind {
     Knowledge,
     Request,
     Space,
+    StepUpHandOff,
     Task,
 }
 
@@ -83,6 +84,7 @@ pub enum FoundLink {
     Space {
         tenant_id: String,
     },
+    StepUpHandOff,
     Task {
         tenant_id: String,
         space_id: String,
@@ -157,6 +159,7 @@ pub async fn find_link<C: ConnectionTrait>(
         .build();
     match reservations.kind_of(token).await?.as_deref() {
         Some("c") => Ok(Some(FoundLink::ConsentHandOff)),
+        Some("u") => Ok(Some(FoundLink::StepUpHandOff)),
         Some(kind) => find_record_link(connection, kind, token).await,
         None => Ok(None),
     }
@@ -1202,13 +1205,14 @@ impl FoundLink {
                 | (Self::Knowledge { .. }, LinkKind::Knowledge)
                 | (Self::Request { .. }, LinkKind::Request)
                 | (Self::Space { .. }, LinkKind::Space)
+                | (Self::StepUpHandOff, LinkKind::StepUpHandOff)
                 | (Self::Task { .. }, LinkKind::Task)
         )
     }
 
     fn tenant_id(&self) -> Option<&str> {
         match self {
-            Self::ConsentHandOff => None,
+            Self::ConsentHandOff | Self::StepUpHandOff => None,
             Self::File { tenant_id, .. }
             | Self::Goal { tenant_id, .. }
             | Self::Knowledge { tenant_id, .. }
@@ -1228,6 +1232,7 @@ impl LinkKind {
             "k" => Some(Self::Knowledge),
             "r" => Some(Self::Request),
             "s" => Some(Self::Space),
+            "u" => Some(Self::StepUpHandOff),
             "t" => Some(Self::Task),
             _ => None,
         }
@@ -1241,6 +1246,7 @@ impl LinkKind {
             Self::Knowledge => "k",
             Self::Request => "r",
             Self::Space => "s",
+            Self::StepUpHandOff => "u",
             Self::Task => "t",
         }
     }

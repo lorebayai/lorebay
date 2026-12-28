@@ -558,6 +558,7 @@ function KnowledgeWorkspace({
   const [dialog, setDialog] = useState<EntryDialog | undefined>(undefined);
   const publishingRef = useRef(false);
   const [publishOutcome, setPublishOutcome] = useState<GoalDecisionResult>();
+  const [publishProposalKey, setPublishProposalKey] = useState<string>();
   const sendingPublish = publishOutcome?.kind === "pending";
   const [takeBackDialog, setTakeBackDialog] = useState<
     TakeBackSession | undefined
@@ -1374,6 +1375,7 @@ function KnowledgeWorkspace({
     if (publishingRef.current) return;
     publishingRef.current = true;
     setPublishOutcome({ kind: "pending" });
+    setPublishProposalKey(undefined);
     try {
       setPublishOutcome(await run());
     } catch {
@@ -1418,6 +1420,7 @@ function KnowledgeWorkspace({
         }
         dialog={dialog}
         waitingChanges={waitingChanges?.count}
+        waitingAuthors={waitingChanges?.authors}
         disabled={!canWrite && dialog !== "discard"}
         spaceName={spaceName}
         creating={editor?.creating}
@@ -1443,6 +1446,26 @@ function KnowledgeWorkspace({
         version={historySelection}
         phone={phone}
         contributor={contributor}
+        refusalAction={
+          publishProposalKey
+            ? {
+                label: t("web.library.confirm.openProposal", {
+                  request: publishProposalKey,
+                }),
+                onClick: () => {
+                  const href = basedRouteHref(webBase, "request", {
+                    namespace: scene.namespace,
+                    space: scene.spaceSlug,
+                    key: publishProposalKey,
+                  });
+                  if (!href) return;
+                  setDialog(undefined);
+                  setPublishProposalKey(undefined);
+                  navigate(href);
+                },
+              }
+            : undefined
+        }
         publish={
           !contributor || sendingPublish
             ? {
@@ -1462,6 +1485,7 @@ function KnowledgeWorkspace({
           setPendingLeave(undefined);
           if (dialog === "publish") {
             setPublishOutcome(undefined);
+            setPublishProposalKey(undefined);
             focusConfirmTrigger("publish");
           }
           if (dialog === "restore") {
@@ -1600,6 +1624,7 @@ function KnowledgeWorkspace({
           )
             return undefined;
 
+          setPublishProposalKey(undefined);
           const submitted = editor;
           const isSameSession = (
             current: EditorSession | undefined,
@@ -1747,6 +1772,7 @@ function KnowledgeWorkspace({
             isKeptCreate &&
             !result.ok &&
             result.code === "knowledge.path_taken" &&
+            !result.requestKey &&
             !hasAncestorConflict(writePath, takenPaths)
           ) {
             const refusedPaths = new Set(takenPaths);
@@ -1754,7 +1780,8 @@ function KnowledgeWorkspace({
               let tries = 1;
               tries < maxRecoveryPathAttempts &&
               !result.ok &&
-              result.code === "knowledge.path_taken";
+              result.code === "knowledge.path_taken" &&
+              !result.requestKey;
               tries += 1
             ) {
               if (!isSameSession(latestEditorRef.current, submitted)) {
@@ -1794,6 +1821,9 @@ function KnowledgeWorkspace({
             );
             if (!isSameSession(latestEditorRef.current, submitted)) {
               return undefined;
+            }
+            if (result.code === "knowledge.path_taken" && result.requestKey) {
+              setPublishProposalKey(result.requestKey);
             }
             return finishWriteFailure(
               result,
@@ -2616,7 +2646,10 @@ function KnowledgeWorkspace({
                     setEditor(undefined);
                     return;
                   }
-                  if (nextDialog === "publish") setPublishOutcome(undefined);
+                  if (nextDialog === "publish") {
+                    setPublishOutcome(undefined);
+                    setPublishProposalKey(undefined);
+                  }
                   setDialog(nextDialog);
                 }}
               />
