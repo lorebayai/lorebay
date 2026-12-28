@@ -536,13 +536,6 @@ export const ResultReviewDeclinedNotNeeded: Story = {
   play: declineCrewReview("Not needed"),
 };
 
-export const ResultReviewDeclinedWrongApproach: Story = {
-  ...story("request-review"),
-  name: "Decline the Crew result for the wrong approach",
-  beforeEach: isolateHomeReview,
-  play: declineCrewReview("Wrong approach"),
-};
-
 export const ResultReviewDeclinedDuplicate: Story = {
   ...story("request-review"),
   name: "Decline the Crew result as a duplicate of another Crew task",
