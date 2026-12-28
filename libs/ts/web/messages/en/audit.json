@@ -54,6 +54,7 @@
     "personGrantsChanged": "Changed a person’s access",
     "personSetupLinkGiven": "Gave a setup link",
     "memberAdded": "Added a member to a space",
+    "agentJoined": "Joined the organization",
     "memberJoined": "Joined a space",
     "memberChanged": "Changed a space role",
     "memberRemoved": "Removed a member from a space",

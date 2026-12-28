@@ -592,6 +592,18 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
             .await
     }
 
+    pub async fn for_agents_in_spaces(
+        &self,
+        spaces: &[Uuid],
+        agents: &[Uuid],
+    ) -> Result<Vec<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::SpaceId.is_in(spaces.iter().copied()))
+            .filter(Column::AgentId.is_in(agents.iter().copied()))
+            .all(self.connection)
+            .await
+    }
+
     pub async fn active_for_agents(
         &self,
         spaces: &[Uuid],

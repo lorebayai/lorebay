@@ -12,6 +12,7 @@ const eventKeys = new Map<string, Parameters<Translate>[0]>([
   ["member.changed", "web.audit.event.memberChanged"],
   ["member.removed", "web.audit.event.memberRemoved"],
   ["agent.ok_given", "web.audit.event.agentOkGiven"],
+  ["agent.joined", "web.audit.event.agentJoined"],
   ["agent.declined", "web.audit.event.agentDeclined"],
   ["agent.renamed", "web.audit.event.agentRenamed"],
   ["agent.removed_from_space", "web.audit.event.agentRemovedFromSpace"],

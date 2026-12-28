@@ -400,6 +400,16 @@ export async function readFocusedRequest(
         inbox,
       })
     : await call(getInboxNamespaceRequest, { namespace, request, inbox });
+  if (!("id" in row)) {
+    const closed = new WebApiError(
+      409,
+      `request.already_${row.state}`,
+      "problem",
+      "This request is no longer open.",
+    );
+    closed.messageKey = "web.catchUp.inbox.requestClosed";
+    throw closed;
+  }
   if (row.id !== request || (row.space?.id ?? null) !== (space?.id ?? null))
     invalidProjection();
   return row;

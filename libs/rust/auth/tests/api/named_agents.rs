@@ -3643,7 +3643,9 @@ impl CallerPolicy for JoinHold {
         Box::pin(async move {
             Ok(
                 if call.new_agent
-                    && matches!(call.target, CallTarget::AgentJoin { space, .. } if self.space.as_deref().is_none_or(|target| target == space))
+                    && (matches!(call.target, CallTarget::AgentJoin { space, .. } if self.space.as_deref().is_none_or(|target| target == space))
+                        || (self.space.is_none()
+                            && call.operation == CallOperation::Write(WriteOperation::JoinOrg)))
                 {
                     let line = MessageValue::Text(self.line.clone());
                     Allowance::Hold(HeldJoin {
@@ -9649,6 +9651,166 @@ async fn rename_without_code_refuses_when_agent_is_in_no_space() -> Result<()> {
 }
 
 #[tokio::test]
+async fn repeated_org_join_preserves_undelivered_request_arrivals() -> Result<()> {
+    with_database(async |db| {
+        let team = super::other_agent_tasks::Team::new(db, &["alice"]).await?;
+        let reader = team.chat(&team.alice, &team.prompt, "Reader").await?;
+        let writer = team.chat(&team.alice, &team.prompt, "Writer").await?;
+        let auth = &team.auth;
+        let bearer = token(&reader.tool)?;
+        let caller = agent_caller(auth, bearer).await?;
+        let input = lorebay_auth::JoinOrgInput::builder()
+            .name(Some("Reader".into()))
+            .build();
+        lorebay_auth::join_org(auth, &caller, input.clone(), None).await?;
+        let question = serde_json::from_value(json!({
+            "to": reader.caller.person_id, "question": "Publish the launch notes?"
+        }))?;
+        let asked = auth
+            .library
+            .run_write(async |write| {
+                lorebay_core::ask_question(write, &writer.caller, &team.prompt.space.id, question)
+                    .await
+            })
+            .await?;
+        let waiting = lorebay_core::read_agent_waiting(&auth.library, &reader.caller, true).await?;
+        assert!(
+            waiting
+                .items
+                .iter()
+                .any(|item| item.request_id == asked.request.details.id)
+        );
+        let joined = lorebay_auth::join_org(auth, &caller, input, None).await?;
+        assert_eq!(joined.join.as_deref(), Some("joined"));
+        let id = reader.caller.agent()?;
+        let arrivals = auth_json(
+            auth,
+            (
+                Method::GET,
+                &format!("/namespaces/org-a/agents/{id}/arrivals"),
+            ),
+            Value::Null,
+            Some(bearer),
+            StatusCode::OK,
+        )
+        .await?;
+        assert!(
+            arrivals["items"]
+                .as_array()
+                .context("arrival items")?
+                .iter()
+                .any(|item| item["request_id"] == asked.request.details.id),
+            "{arrivals}"
+        );
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn org_join_second_agent_needs_consent_and_admits_without_space() -> Result<()> {
+    with_database(async |db| {
+        let (_, auth, _) = agent_org(db, &["alice"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let tool = connection(&auth, token(&alice)?, "Workbench").await?;
+        let caller = agent_caller(&auth, token(&tool)?).await?;
+        let first = lorebay_auth::JoinOrgInput::builder()
+            .name(Some("Harbor".into()))
+            .build();
+        let joined = lorebay_auth::join_org(&auth, &caller, first, None).await?;
+        assert_eq!(joined.join.as_deref(), Some("joined"));
+        assert!(joined.space.is_none());
+        let input = lorebay_auth::JoinOrgInput::builder()
+            .name(Some("Lark".into()))
+            .new_agent(true)
+            .build();
+        let waiting = lorebay_auth::join_org(&auth, &caller, input.clone(), None).await?;
+        assert_eq!(waiting.outcome, "waiting");
+        let again = lorebay_auth::join_org(&auth, &caller, input, None).await?;
+        assert_eq!(again.short_link, waiting.short_link);
+        let browser = create_browser_session(&auth, "alice").await?;
+        let person = verified(&auth, token(&browser)?).await?;
+        let link = waiting.short_link.context("hand-off")?;
+        let confirmed = lorebay_auth::decide_hand_off(
+            &auth,
+            &person,
+            link.rsplit('/').next().context("token")?,
+            true,
+        )
+        .await?;
+        assert_eq!(confirmed.join.as_deref(), Some("joined"));
+        assert_eq!(confirmed.agent.context("agent")?.name, "Lark");
+        assert!(confirmed.space.is_none());
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn org_join_second_agent_hand_off_replay_keeps_pending_admission() -> Result<()> {
+    with_database(async |db| {
+        let (harness, mut auth, _) = agent_org(db, &["alice", "bob"]).await?;
+        let browser = create_browser_session(&auth, "alice").await?;
+        let bob = create_browser_session(&auth, "bob").await?;
+        let host = verified(&auth, token(&bob)?).await?.library_caller();
+        let bearer = token(&browser)?;
+        let tool = connection(&auth, bearer, "Workbench").await?;
+        let caller = agent_caller(&auth, token(&tool)?).await?;
+        let first_org = lorebay_auth::JoinOrgInput::builder()
+            .name(Some("Harbor".into()))
+            .build();
+        lorebay_auth::join_org(&auth, &caller, first_org, None).await?;
+        auth.library =
+            join_hold_state(&harness, &host.person_id, None, "Waiting for verification.")?;
+        let input = lorebay_auth::JoinOrgInput::builder()
+            .name(Some("Lark".into()))
+            .new_agent(true)
+            .build();
+        let waiting = lorebay_auth::join_org(&auth, &caller, input, None).await?;
+        let (_, req, _) = read_hand_off(&auth, bearer, &serde_json::to_value(&waiting)?).await?;
+        let key = Uuid::now_v7().to_string();
+        let body = json!({"request": req, "decision": "connect", "name": "Lark", "posts": false});
+        let first = confirm_org_hand_off(&auth, bearer, &key, body.clone()).await?;
+        assert_eq!(first["join"]["outcome"], "waiting");
+        assert_eq!(first["join"]["join"], "pending");
+        let request_id = first["join"]["request_id"]
+            .as_str()
+            .context("request_id")?
+            .to_owned();
+        let replay = confirm_org_hand_off(&auth, bearer, &key, body.clone()).await?;
+        assert_eq!(replay["join"], first["join"]);
+        auth.library
+            .run_write(async |w| {
+                approve_request_in_namespace(w, &host, &request_id, RequestApproval::default())
+                    .await
+            })
+            .await?;
+        let settled = confirm_org_hand_off(&auth, bearer, &key, body).await?;
+        assert_eq!(settled["join"]["outcome"], "done");
+        assert_eq!(settled["join"]["join"], "joined");
+        assert!(settled["join"].get("request_id").is_none());
+        Ok(())
+    })
+    .await
+}
+
+async fn confirm_org_hand_off(
+    auth: &AuthState,
+    bearer: &str,
+    key: &str,
+    body: Value,
+) -> Result<Value> {
+    post_keyed_json(
+        auth,
+        "/namespaces/org-a/sign-ins",
+        body,
+        (bearer, key),
+        StatusCode::CREATED,
+    )
+    .await
+}
+
+#[tokio::test]
 async fn expired_hand_offs_are_removed() -> Result<()> {
     with_database(async |db| {
         let (harness, auth, _) = agent_org(db, &["alice"]).await?;
@@ -9711,6 +9873,45 @@ async fn expired_hand_offs_are_removed() -> Result<()> {
 }
 
 #[tokio::test]
+async fn held_org_join_disconnect_closes_request_and_reconnection_starts_again() -> Result<()> {
+    with_database(async |db| {
+        let (harness, mut auth, _) = agent_org(db, &["alice", "bob"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let bob = cli_sign_in(&auth, "bob").await?;
+        let host = token_caller(&auth, token(&bob)?, "org-a").await?;
+        let tool = connection(&auth, token(&alice)?, "Workbench").await?;
+        let caller = agent_caller(&auth, token(&tool)?).await?;
+        let anchor = lorebay_auth::JoinOrgInput::builder()
+            .name(Some("Anchor".into()))
+            .build();
+        lorebay_auth::join_org(&auth, &caller, anchor, None).await?;
+        auth.library =
+            join_hold_state(&harness, &host.person_id, None, "Waiting for verification.")?;
+        let input = lorebay_auth::JoinOrgInput::builder()
+            .name(Some("Harbor".into()))
+            .new_agent(true)
+            .build();
+        let pending = confirmed_org_join(&auth, &caller, input.clone()).await?;
+        let id = pending.agent.context("agent")?.id;
+        let owner = verified(&auth, token(&alice)?).await?;
+        let preview = lorebay_auth::disconnect_agent(&auth, &owner, &id, false).await?;
+        assert_eq!(preview.effects.context("effects")?.requests, 1);
+        lorebay_auth::disconnect_agent(&auth, &owner, &id, true).await?;
+        assert_org_session_refusal(&auth, token(&tool)?, &id, "agent.disconnected").await?;
+        let request = pending.request_id.context("request")?;
+        let (read, _) = read_person_request_by_id(&auth.library, &host, &request).await?;
+        assert_eq!(read.details.status, PersonRequestStatus::Withdrawn);
+        let fresh = connection(&auth, token(&alice)?, "Workbench").await?;
+        let caller = agent_caller(&auth, token(&fresh)?).await?;
+        let restarted = confirmed_org_join(&auth, &caller, input).await?;
+        assert_eq!(restarted.join.as_deref(), Some("pending"));
+        assert_ne!(restarted.request_id, Some(request));
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
 async fn expired_hand_off_of_deleted_account_is_removed() -> Result<()> {
     with_database(async |db| {
         let (harness, auth, _) = agent_org(db, &["alice"]).await?;
@@ -9750,6 +9951,109 @@ async fn expired_hand_off_of_deleted_account_is_removed() -> Result<()> {
         Ok(())
     })
     .await
+}
+
+#[tokio::test]
+async fn held_org_admission_waits_before_calls_and_admits_before_space_creation() -> Result<()> {
+    with_database(async |db| {
+        let (harness, mut auth, _) = agent_org(db, &["alice", "bob"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let browser = create_browser_session(&auth, "bob").await?;
+        let host = verified(&auth, token(&browser)?).await?.library_caller();
+        let tool = connection(&auth, token(&alice)?, "Workbench").await?;
+        let caller = agent_caller(&auth, token(&tool)?).await?;
+        auth.library =
+            join_hold_state(&harness, &host.person_id, None, "Waiting for verification.")?;
+        let input = lorebay_auth::JoinOrgInput::builder()
+            .name(Some("Harbor".into()))
+            .build();
+        let pending = lorebay_auth::join_org(&auth, &caller, input.clone(), None).await?;
+        assert_eq!(pending.join.as_deref(), Some("pending"));
+        assert!(pending.plugin_suggestion.is_none());
+        let id = &pending.agent.as_ref().context("agent")?.id;
+        let record = auth_json(
+            &auth,
+            (Method::GET, &format!("/namespaces/org-a/agents/{id}")),
+            Value::Null,
+            Some(token(&alice)?),
+            StatusCode::OK,
+        )
+        .await?;
+        assert_eq!(record["connection"], "waiting_for_ok");
+        assert_org_session_refusal(&auth, token(&tool)?, id, "agent.join_waiting").await?;
+        let mut named = caller.clone();
+        named.agent = pending.agent;
+        let named = VerifiedCaller::Agent(named).library_caller();
+        let denied = lorebay_auth::create_space_for_agent(
+            &auth,
+            &named,
+            NewSpace::new("Launch room".into(), None)?,
+            None,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(problem_code(denied), "agent.join_waiting");
+        let request = pending.request_id.context("request")?;
+        auth.library
+            .run_write(async |write| {
+                approve_request_in_namespace(write, &host, &request, RequestApproval::default())
+                    .await
+            })
+            .await?;
+        let admitted = lorebay_auth::join_org(&auth, &caller, input, None).await?;
+        assert_eq!(admitted.join.as_deref(), Some("joined"));
+        lorebay_auth::create_space_for_agent(
+            &auth,
+            &named,
+            NewSpace::new("Launch room".into(), None)?,
+            None,
+        )
+        .await?;
+        Ok(())
+    })
+    .await
+}
+
+async fn assert_org_session_refusal(
+    auth: &AuthState,
+    bearer: &str,
+    agent: &str,
+    code: &str,
+) -> Result<()> {
+    let answer = auth_json(
+        auth,
+        (
+            Method::GET,
+            &format!("/namespaces/org-a/agents/{agent}/session-start"),
+        ),
+        Value::Null,
+        Some(bearer),
+        StatusCode::FORBIDDEN,
+    )
+    .await?;
+    assert_eq!(answer["code"], code);
+    Ok(())
+}
+
+async fn confirmed_org_join(
+    auth: &AuthState,
+    caller: &AgentCaller,
+    input: lorebay_auth::JoinOrgInput,
+) -> Result<lorebay_auth::NamedJoin> {
+    let waiting = lorebay_auth::join_org(auth, caller, input.clone(), None).await?;
+    let browser = create_browser_session(auth, "alice").await?;
+    let person = verified(auth, token(&browser)?).await?;
+    let link = waiting.short_link.context("hand-off")?;
+    lorebay_auth::decide_hand_off(
+        auth,
+        &person,
+        link.rsplit('/').next().context("token")?,
+        true,
+    )
+    .await?;
+    lorebay_auth::join_org(auth, caller, input, None)
+        .await
+        .map_err(Into::into)
 }
 
 #[tokio::test]

@@ -175,6 +175,10 @@ pub const AGENT_DECLINED: EventKind = EventKind {
     name: "agent.declined",
     version: 1,
 };
+pub const AGENT_JOINED: EventKind = EventKind {
+    name: "agent.joined",
+    version: 1,
+};
 /// One required OK for an agent join.
 pub const AGENT_OK_GIVEN: EventKind = EventKind {
     name: "agent.ok_given",
@@ -579,6 +583,7 @@ const CORE_KINDS: &[EventKind] = &[
     KNOWLEDGE_REVIEW_DATE_SET,
     KNOWLEDGE_TAKEN_BACK,
     AGENT_DECLINED,
+    AGENT_JOINED,
     AGENT_OK_GIVEN,
     AGENT_RENAMED,
     MEMBER_JOINED,
@@ -785,6 +790,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::RemoveComment => "RemoveComment",
         WriteOperation::EndAbandonedStores => "EndAbandonedStores",
         WriteOperation::FinishTask => "FinishTask",
+        WriteOperation::JoinOrg => "JoinOrg",
         WriteOperation::JoinSpace => "JoinSpace",
         WriteOperation::JoinSpaceAsOwner => "JoinSpaceAsOwner",
         WriteOperation::LeaveSpace => "LeaveSpace",
@@ -937,6 +943,7 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::RemoveComment => Some(COMMENT_REMOVED),
         WriteOperation::EndAbandonedStores => Some(FILE_STORE_ENDED),
         WriteOperation::FinishTask => Some(TASK_FINISHED),
+        WriteOperation::JoinOrg => None,
         WriteOperation::JoinSpace => None,
         WriteOperation::JoinSpaceAsOwner => None,
         WriteOperation::LeaveSpace => Some(MEMBER_LEFT),
@@ -1209,6 +1216,7 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::DeleteReadyExports
         | WriteOperation::RevokeExports
         | WriteOperation::FinishTask
+        | WriteOperation::JoinOrg
         | WriteOperation::JoinSpace
         | WriteOperation::JoinSpaceAsOwner
         | WriteOperation::LeaveSpace
@@ -1330,8 +1338,7 @@ async fn complete(
         FILE_VERSION_DELETED => mark_owner_authorized(transaction, record, event).await,
         SPACE_ARCHIVED => space_archive_moment(transaction, event).await,
         AGENT_DECLINED | AGENT_OK_GIVEN | AGENT_REMOVED => {
-            agent_removal_moment(members, record.operation, kind, event);
-            Ok(())
+            agent_removal_moment(members, record.operation, kind, event)
         }
         MEMBER_ADDED | MEMBER_REMOVED => {
             member_moment(event, record.operation);
@@ -1387,8 +1394,11 @@ fn agent_removal_moment(
     operation: WriteOperation,
     kind: EventKind,
     event: &mut Event,
-) {
+) -> Result<()> {
     let declined = kind == AGENT_DECLINED;
+    if declined && event.refs.space_id.is_none() {
+        return take_recipients(event);
+    }
     let ok_admitted = kind == AGENT_OK_GIVEN
         && event.metadata.get("member_state").and_then(Value::as_str) == Some("active");
     let direct = operation == WriteOperation::RemoveAgent
@@ -1400,6 +1410,7 @@ fn agent_removal_moment(
     {
         event.recipients = vec![account];
     }
+    Ok(())
 }
 
 async fn reach_join_moment(transaction: &DatabaseTransaction, event: &mut Event) -> Result<()> {

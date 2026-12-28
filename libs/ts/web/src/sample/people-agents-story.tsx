@@ -1,3 +1,4 @@
+import { useTranslations } from "#translator";
 import { formats } from "@lorebay/ui/format";
 import { retryAgentPrompt } from "./agent-status";
 import { AppFrame, FrameWebBase } from "../shell/app-frame";
@@ -444,6 +445,7 @@ export function PeopleAgentsStory({
   widgets,
   paged,
 }: StoryProps) {
+  const t = useTranslations();
   const mode = pluginStates[named] ?? named;
   const suggestsPlugin = mode !== named;
   const codexPlugin = named.startsWith("plugin-codex-");
@@ -668,7 +670,14 @@ export function PeopleAgentsStory({
       ? []
       : joinTargets(joinName).filter(inJoinedSpace);
   const target =
-    targets.find(({ id }) => id === spaceId) ?? targets[0] ?? namespaceTarget;
+    targets.find(({ id }) => id === spaceId) ??
+    targets[0] ??
+    (mode === "empty-account"
+      ? {
+          ...namespaceTarget,
+          prompt: `Please join ${namespace} with join_org of the Lorebay connection at ${agentServer}, then ask me what the first space is for.`,
+        }
+      : namespaceTarget);
   const mayJoin = (ownsOrganization || personalOnly) && canWrite;
   const subject =
     ownsOrganization && disconnect
@@ -1190,6 +1199,10 @@ export function PeopleAgentsStory({
       joinFlow={
         mayJoin
           ? {
+              title:
+                mode === "empty-account"
+                  ? t("web.agents.myAgents.setUpWithAgent")
+                  : undefined,
               view: joinView,
               tools,
               tool: tools.find(({ id }) => id === toolId),
@@ -1225,6 +1238,7 @@ export function PeopleAgentsStory({
           ? { connect, createSpaceHref, openSpaces }
           : ownsOrganization
             ? {
+                accountJoin: mode === "empty-account",
                 createSpaceHref:
                   signedIn && !canWrite ? undefined : createSpaceHref,
                 connectHref: routePath("my_agents"),

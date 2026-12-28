@@ -98,6 +98,8 @@ pub struct Model {
 pub enum Relation {
     #[sea_orm(has_many = "super::agent_arrival::Entity")]
     AgentArrival,
+    #[sea_orm(has_many = "super::agent_org_join::Entity")]
+    AgentOrgJoin,
     #[sea_orm(
         belongs_to = "super::space::Entity",
         from = "(Column::TenantId, Column::SpaceId)",
@@ -187,6 +189,12 @@ pub enum Relation {
 impl Related<super::agent_arrival::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::AgentArrival.def()
+    }
+}
+
+impl Related<super::agent_org_join::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::AgentOrgJoin.def()
     }
 }
 
