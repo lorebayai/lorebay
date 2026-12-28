@@ -833,14 +833,6 @@ async fn assert_mark_not_me_flow(
             .review_date_passed
     };
     assert_eq!(overdue().await, 0);
-    let relayed = lorebay_core::list_relayed_decisions(state, agent, SPACE, page())
-        .await
-        .unwrap();
-    assert_eq!(relayed.items.len(), 1);
-    assert_eq!(
-        relayed.items[0].not_me.mark.as_deref(),
-        Some(selector.as_str())
-    );
     assert!(matches!(
         not_me_mark_call(state, bob, entry_id, &selector, true).await,
         Err(lorebay_core::PersonRequestError::NotFound)
@@ -855,10 +847,6 @@ async fn assert_mark_not_me_flow(
         .unwrap();
     assert!(taken_back.request.is_none());
     assert_eq!(overdue().await, 1);
-    let relayed_after = lorebay_core::list_relayed_decisions(state, agent, SPACE, page())
-        .await
-        .unwrap();
-    assert!(relayed_after.items.is_empty());
 }
 
 #[tokio::test]

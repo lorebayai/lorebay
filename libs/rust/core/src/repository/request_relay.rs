@@ -1,6 +1,5 @@
 use std::collections::BTreeSet;
 
-use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{Expr, LockType, SimpleExpr};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
@@ -111,36 +110,6 @@ impl<C: ConnectionTrait> RequestRelayRepository<'_, C> {
             );
         }
         Ok(rows)
-    }
-
-    /// Lists one keyset batch of standing relayed Knowledge mark decisions for `person` in `space`.
-    pub async fn standing_marks_for_person(
-        &self,
-        (tenant, space, person): (Uuid, Uuid, Uuid),
-        after: Option<(DateTimeWithTimeZone, Uuid)>,
-        limit: u64,
-    ) -> Result<Vec<Model>, DbErr> {
-        let mut query = Entity::find()
-            .filter(Column::TenantId.eq(tenant))
-            .filter(Column::SpaceId.eq(space))
-            .filter(Column::PersonId.eq(person))
-            .filter(Column::Operation.eq("up_to_date_knowledge"))
-            .filter(Column::VoidedAt.is_null());
-        if let Some((after_at, after_id)) = after {
-            query = query.filter(
-                Condition::any().add(Column::CreatedAt.lt(after_at)).add(
-                    Condition::all()
-                        .add(Column::CreatedAt.eq(after_at))
-                        .add(Column::Id.lt(after_id)),
-                ),
-            );
-        }
-        query
-            .order_by_desc(Column::CreatedAt)
-            .order_by_desc(Column::Id)
-            .limit(limit)
-            .all(self.connection)
-            .await
     }
 
     pub async fn voided_for_requests(
