@@ -420,8 +420,12 @@ export function FocusedRequestClient({
       }
 
       setFailedWrite(undefined);
-      // A pick can still be undone, so its words stay until the request closes.
-      if (intent.kind !== "undo" && intent.kind !== "option")
+      // A pick can be undone and a Knowledge decision is one change's, so their request keeps its words.
+      if (
+        intent.kind === "text" ||
+        intent.kind === "approve" ||
+        intent.kind === "decline"
+      )
         forgetDraft(currentModel.request.recordId ?? currentModel.request.id);
       switch (intent.kind) {
         case "undo":

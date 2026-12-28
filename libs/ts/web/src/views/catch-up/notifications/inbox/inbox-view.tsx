@@ -1659,7 +1659,9 @@ function InboxContent(projection: InboxViewProps) {
                 words={text}
                 phone={phone}
                 onDismiss={() => {
-                  forgetDraft(written[id]?.requestId ?? id);
+                  // One Knowledge change's words leave the others under its request.
+                  if (!written[id]?.proposalId)
+                    forgetDraft(written[id]?.requestId ?? id);
                   dropWritten(id);
                 }}
               />
