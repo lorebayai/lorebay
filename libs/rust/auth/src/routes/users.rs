@@ -26,10 +26,11 @@ use crate::domain::stored::stored_id;
 use crate::me::namespaces::NamespaceListRole;
 use crate::messages;
 use crate::problem::{
-    name_or_role_message, not_found, org_role_field_message, person_problem, tenant_problem,
+    invalid_field, name_or_role_message, not_found, org_role_field_message, person_problem,
+    tenant_problem,
 };
 
-use super::people::{invalid_field, optional_time, required_time};
+use super::people::{optional_time, required_time};
 
 #[derive(Clone, Debug)]
 pub(crate) struct CanonicalUuidParam;

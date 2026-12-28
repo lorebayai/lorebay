@@ -24,15 +24,15 @@ use url::Url;
 use uuid::Uuid;
 
 use super::super::helpers::{
-    TestDatabase, agent_sign_in, auth_request, auth_request_on_listener, auth_request_with_headers,
-    cli_sign_in, create_browser_session, response_json, token, with_database,
+    TestDatabase, auth_request, auth_request_on_listener, auth_request_with_headers, cli_sign_in,
+    create_browser_session, response_json, token, with_database,
 };
 use super::driver::IdentityDriver;
 use super::password_change::patch_by_code;
 
 const PASSWORD: &str = "test-password";
 
-struct DirectAddHost {
+pub(super) struct DirectAddHost {
     fail_org: Option<Uuid>,
     fail_once: AtomicBool,
     policy_refusal: Option<Refusal>,
@@ -40,7 +40,7 @@ struct DirectAddHost {
 }
 
 impl DirectAddHost {
-    fn stop_once(org_id: Uuid) -> Self {
+    pub(super) fn stop_once(org_id: Uuid) -> Self {
         Self {
             fail_org: Some(org_id),
             fail_once: AtomicBool::new(true),
@@ -49,7 +49,7 @@ impl DirectAddHost {
         }
     }
 
-    fn refusing_policy(refusal: Refusal) -> Self {
+    pub(super) fn refusing_policy(refusal: Refusal) -> Self {
         Self {
             fail_org: None,
             fail_once: AtomicBool::new(false),
@@ -58,7 +58,7 @@ impl DirectAddHost {
         }
     }
 
-    fn refusing_entitlements(refusal: Refusal) -> Self {
+    pub(super) fn refusing_entitlements(refusal: Refusal) -> Self {
         Self {
             fail_org: None,
             fail_once: AtomicBool::new(false),
@@ -198,15 +198,15 @@ impl Entitlements for DirectAddHost {
     }
 }
 
-struct TwoOrgs {
-    driver: IdentityDriver,
+pub(super) struct TwoOrgs {
+    pub(super) driver: IdentityDriver,
     alice_id: Uuid,
-    bob_id: Uuid,
-    acme_id: Uuid,
+    pub(super) bob_id: Uuid,
+    pub(super) acme_id: Uuid,
 }
 
 impl TwoOrgs {
-    async fn setup(db: &TestDatabase) -> Result<Self> {
+    pub(super) async fn setup(db: &TestDatabase) -> Result<Self> {
         let driver = IdentityDriver::database(db).await?;
         let alice_id = account_id(driver.state(), "alice").await?;
         let bob_id = account_id(driver.state(), "bob").await?;
@@ -243,7 +243,7 @@ impl TwoOrgs {
         })
     }
 
-    fn state(&self) -> &AuthState {
+    pub(super) fn state(&self) -> &AuthState {
         self.driver.state()
     }
 }
@@ -267,7 +267,7 @@ async fn account_id(state: &AuthState, username: &str) -> Result<Uuid> {
     )?)
 }
 
-async fn create_account(
+pub(super) async fn create_account(
     orgs: &TwoOrgs,
     username: &str,
     name: &str,
@@ -303,7 +303,11 @@ async fn create_account(
     Ok(account)
 }
 
-async fn listed_people(state: &AuthState, org: &str, bearer: &str) -> Result<Vec<Value>> {
+pub(super) async fn listed_people(
+    state: &AuthState,
+    org: &str,
+    bearer: &str,
+) -> Result<Vec<Value>> {
     let response = auth_request(
         state,
         Method::GET,
@@ -316,7 +320,7 @@ async fn listed_people(state: &AuthState, org: &str, bearer: &str) -> Result<Vec
     Ok(body["items"].as_array().context("items")?.clone())
 }
 
-async fn add_to_studio(
+pub(super) async fn add_to_studio(
     state: &AuthState,
     bearer: &str,
     body: Value,
@@ -591,7 +595,7 @@ async fn join_remove_and_stop_cho(state: &AuthState, bearer: &str, account: Uuid
     stop_account(state, account).await
 }
 
-async fn stop_account(state: &AuthState, account: Uuid) -> Result<()> {
+pub(super) async fn stop_account(state: &AuthState, account: Uuid) -> Result<()> {
     state
         .library
         .run_write(async |write| change_account_stop(write, account, true).await)
@@ -1041,15 +1045,7 @@ async fn add_person_refuses_with_documented_code() -> Result<()> {
         for (path, body, status, code) in cases {
             assert_add_refusal(orgs.state(), (path, body, bearer), (status, code)).await?;
         }
-        let cli = cli_sign_in(orgs.state(), "bob").await?;
-        let (_, agent) = agent_sign_in(orgs.state(), token(&cli)?, "Scribe").await?;
-        let body = json!({"name": "Lee", "username": "lee"});
-        assert_add_refusal(
-            orgs.state(),
-            ("/namespaces/studio/people", body, token(&agent)?),
-            (StatusCode::FORBIDDEN, "caller.person_only"),
-        )
-        .await
+        Ok(())
     })
     .await
 }
