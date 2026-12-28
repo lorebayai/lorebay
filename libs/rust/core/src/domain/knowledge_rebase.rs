@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use lorebay_messages::{Value as MessageValue, message};
 use sea_orm::{ActiveModelTrait, DatabaseTransaction, IntoActiveModel, Set};
 use serde_json::json;
 use tokio::task::spawn_blocking;
@@ -12,6 +13,7 @@ use super::person_request_apply::{keep_channel, told};
 use super::person_request_events::request_event_metadata;
 use super::request_decide::{HoldAction, settle_held_voids};
 use super::stored::stored_time;
+use super::stored_reason::StoredReason;
 use super::time::now_millis;
 use super::{KnowledgeError, PersonRequestError};
 use crate::entity::{
@@ -20,6 +22,7 @@ use crate::entity::{
 use crate::events::{
     EventKind, KNOWLEDGE_OUT_OF_DATE, KNOWLEDGE_PROPOSAL_ENDED, REQUEST_RESOLVED, REQUEST_STALE,
 };
+use crate::messages;
 use crate::operation::object_refs;
 use crate::repository::{
     KnowledgeProposalRepository, KnowledgeVersionRepository, PersonRequestRepository,
@@ -274,7 +277,7 @@ pub(super) async fn stale_open_proposals(
         if !affected.contains(&parent.id) || exclude.is_some_and(|(_, id)| parent.id == id) {
             continue;
         }
-        settle_stale_parent(write, caller, operation, parent, &history).await?;
+        settle_stale_parent(write, caller, (operation, entry), parent, &history).await?;
     }
     Ok(())
 }
@@ -317,10 +320,22 @@ pub(super) fn settle_error(error: PersonRequestError) -> KnowledgeError {
     }
 }
 
+fn entry_removed_reason(entry: &entry::Model) -> StoredReason {
+    let entry_key = format_key(KeyKind::Knowledge, entry.number);
+    StoredReason::coded(
+        "request_stale.entry_removed",
+        message!(
+            messages,
+            "request-stale-entry-removed",
+            entry = MessageValue::Text(entry_key)
+        ),
+    )
+}
+
 async fn settle_stale_parent(
     write: &mut Write<'_>,
     caller: &Caller,
-    operation: WriteOperation,
+    (operation, entry): (WriteOperation, &entry::Model),
     parent: request::Model,
     history: &[(proposal::Model, Option<entry::Model>)],
 ) -> Result<(), KnowledgeError> {
@@ -351,6 +366,12 @@ async fn settle_stale_parent(
     model.decision_id = Set(last.and_then(|child| child.decision_id));
     keep_channel(&mut model, last);
     model.status = Set(if last.is_some() { "resolved" } else { "stale" }.into());
+    if last.is_none() {
+        let (words, code, values) = entry_removed_reason(entry).columns();
+        model.reason = Set(words);
+        model.reason_code = Set(code);
+        model.reason_values = Set(values);
+    }
     model.open_task_id = Set(None);
     model.waits_on = Set(None);
     model.decided_by = Set(last.and_then(|child| child.decided_by));

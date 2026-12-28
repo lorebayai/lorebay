@@ -1372,6 +1372,7 @@ function KnowledgeWorkspace({
         }
         dialog={dialog}
         waitingChanges={waitingChanges?.count}
+        waitingAuthors={waitingChanges?.authors}
         disabled={!canWrite && dialog !== "discard"}
         spaceName={spaceName}
         creating={editor?.creating}

@@ -485,12 +485,24 @@ export async function readWayToChange({
     ? approvable
     : open.filter((row) => whoseChange(row, viewerPersonId));
   const [first] = shown;
+  const authors = Array.from(
+    new Set(
+      open
+        .flatMap((row) =>
+          row.proposals
+            .filter(here)
+            .map((p) => p.requester_agent_name ?? p.requested_by),
+        )
+        .filter((name): name is string => Boolean(name)),
+    ),
+  );
   return {
     entryId,
     count: open.reduce(
       (count, row) => count + row.proposals.filter(here).length,
       0,
     ),
+    authors,
     link: first && {
       approves: approvable.length > 0,
       ...(opensRequest && shown.length === 1

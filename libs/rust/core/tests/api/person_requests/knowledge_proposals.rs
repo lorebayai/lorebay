@@ -461,6 +461,22 @@ async fn assert_removal_notices(fixture: &Fixture) -> anyhow::Result<()> {
             .iter()
             .all(|event| event.actor.as_ref().unwrap().person_id.to_string() == remover.person_id)
     );
+    let stale = read_person_request(
+        &fixture.state,
+        owner,
+        SPACE,
+        &batch[0].person_request.details.id,
+    )
+    .await?;
+    assert_eq!(stale.details.status, PersonRequestStatus::Stale);
+    assert_eq!(
+        stale.details.reason_code.as_deref(),
+        Some("request_stale.entry_removed")
+    );
+    assert_eq!(
+        stale.details.reason.as_deref(),
+        Some(format!("{key} was removed").as_str())
+    );
     Ok(())
 }
 
