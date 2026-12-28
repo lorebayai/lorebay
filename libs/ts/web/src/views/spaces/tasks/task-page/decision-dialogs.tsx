@@ -421,10 +421,10 @@ export function AskSponsorDialog({
               outcome={pending ? undefined : shownOutcome}
               onRetry={checkAgain}
               action={
-                outcome?.kind === "pending" && checkAgain
+                outcome?.kind === "pending" && !unavailable
                   ? {
                       label: t("web.tasks.taskPage.sponsorQuestionCheck"),
-                      onClick: checkAgain,
+                      onClick: () => void submit(),
                     }
                   : undefined
               }
