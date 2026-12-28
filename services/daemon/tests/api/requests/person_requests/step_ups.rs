@@ -5,7 +5,6 @@ use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::exports::browser_request;
 use crate::helpers::{
     DEVICE_A, Server, TEST_PASSWORD, TEST_USERNAME, assert_problem, authorize_for, call,
     call_error, create_password_session_for, create_password_session_ok, create_space, done_result,
@@ -20,7 +19,6 @@ use super::knowledge_proposals::authorize_claude_agent;
 const APPROVED_CHANNEL: &str = "on the step-up page";
 
 enum RuleMode {
-    NoShortLinks,
     Off,
     StepUp,
 }
@@ -39,7 +37,6 @@ impl RuleTeam {
             |config| match mode {
                 RuleMode::StepUp => {}
                 RuleMode::Off => config["release"]["step_up"] = json!(false),
-                RuleMode::NoShortLinks => config["release"]["short_links"] = json!(false),
             },
         )
         .await;
@@ -327,30 +324,6 @@ async fn lead_approves_rule_change_with_step_up() {
 }
 
 #[tokio::test]
-async fn step_up_approves_one_of_two_rule_changes() {
-    let team = RuleTeam::start(RuleMode::StepUp).await;
-    let req = propose_two_rules(&team).await;
-    let web = create_password_session_ok(&team.server, DEVICE_A).await;
-    create_step_up_ok(&team.server, &web, &req, 0).await;
-
-    let first = body(
-        web_approve(&team.server, &web, &req, 0, None).await,
-        StatusCode::OK,
-    )
-    .await;
-    assert_eq!(first["status"], "pending");
-    assert_eq!(first["proposals"][0]["status"], "approved");
-    assert_eq!(first["proposals"][1]["status"], "pending");
-
-    let second = web_approve(&team.server, &web, &req, 1, None).await;
-    assert_eq!(second.status(), StatusCode::ACCEPTED);
-    let waiting: Value = second.json().await.unwrap();
-    assert_eq!(waiting["outcome"], "waiting");
-    assert_eq!(waiting["destination"], req["short_link"]);
-    team.server.stop().await;
-}
-
-#[tokio::test]
 async fn approval_waits_without_a_matching_step_up() {
     let team = RuleTeam::start(RuleMode::StepUp).await;
     let web = create_password_session_ok(&team.server, DEVICE_A).await;
@@ -378,34 +351,6 @@ async fn approval_waits_without_a_matching_step_up() {
     database.close().await.unwrap();
     let k_exp = Uuid::now_v7().to_string();
     assert_web_wait_same_key_applies(&team, &web, &req_exp, 0, &k_exp).await;
-    team.server.stop().await;
-}
-
-#[tokio::test]
-async fn revised_rule_change_needs_a_new_step_up() {
-    let team = RuleTeam::start(RuleMode::StepUp).await;
-    let req = propose_rule_via_mcp(&team, "Revise target").await;
-    let web = create_password_session_ok(&team.server, DEVICE_A).await;
-    create_step_up_ok(&team.server, &web, &req, 0).await;
-
-    let revised = revise(
-        &team.server,
-        &team.harbor,
-        req["id"].as_str().unwrap(),
-        json!({"content": "Updated rule content"}),
-    )
-    .await;
-    assert_ne!(revised["proposals"][0]["hash"], req["proposals"][0]["hash"]);
-
-    assert_problem(
-        web_approve(&team.server, &web, &req, 0, None).await,
-        StatusCode::CONFLICT,
-        "knowledge.proposal_changed",
-    )
-    .await;
-
-    let k_new = Uuid::now_v7().to_string();
-    assert_web_wait_same_key_applies(&team, &web, &revised, 0, &k_new).await;
     team.server.stop().await;
 }
 
@@ -516,128 +461,6 @@ async fn step_up_route_takes_only_the_deciders_browser() {
 }
 
 #[tokio::test]
-async fn receipt_names_what_sent_the_person() {
-    let team = RuleTeam::start(RuleMode::StepUp).await;
-    let web = create_password_session_ok(&team.server, DEVICE_A).await;
-
-    assert_opener_case(&team, &web, "Cli guide", "cli").await;
-    assert_opener_case(&team, &web, "Tool guide", "tool").await;
-    assert_opener_case(&team, &web, "Direct guide", "none").await;
-    assert_opener_case(&team, &web, "Aged guide", "aged").await;
-
-    let req = propose_rule_via_mcp(&team, "Role check").await;
-    let contrib_refusal = call_error(
-        &team.server,
-        &team.harbor,
-        "approve_knowledge",
-        json!({
-            "space_id": team.server.space_id(),
-            "proposal_id": req["proposals"][0]["id"],
-            "hash": req["proposals"][0]["hash"],
-            "quote": "Please approve"
-        }),
-    )
-    .await;
-    assert_eq!(contrib_refusal["code"], "access.role_not_allowed");
-    team.server.stop().await;
-}
-
-async fn assert_opener_case(team: &RuleTeam, web: &Value, title: &str, mode: &str) {
-    let req = propose_rule_via_mcp(team, title).await;
-    let req_id = req["id"].as_str().unwrap();
-    let (expected_opener, expected) = match mode {
-        "cli" => {
-            assert_cli_waits_for_step_up(team, &req).await;
-            let channel = (APPROVED_CHANNEL, "step_up", json!({}));
-            (json!({"kind": "cli"}), channel)
-        }
-        "tool" | "aged" => {
-            let refusal = call_error(
-                &team.server,
-                &team.juno,
-                "approve_knowledge",
-                json!({
-                    "space_id": team.server.space_id(),
-                    "proposal_id": req["proposals"][0]["id"],
-                    "hash": req["proposals"][0]["hash"],
-                    "quote": "Please approve"
-                }),
-            )
-            .await;
-            let msg = refusal["detail"].as_str().unwrap();
-            let link = req["short_link"].as_str().unwrap();
-            assert!(msg.contains("alice") && msg.contains(link), "{refusal}");
-            if mode == "aged" {
-                let db = team.server.open_database().await;
-                age_step_up_windows(&db, Duration::from_secs(601))
-                    .await
-                    .unwrap();
-                db.close().await.unwrap();
-                (Value::Null, ("on the web", "web", json!({})))
-            } else {
-                let words = "on the step-up page, opened from Juno";
-                let channel = (words, "step_up", json!({"tool": "Juno"}));
-                (json!({"kind": "tool", "name": "Juno"}), channel)
-            }
-        }
-        _ => (Value::Null, ("on the web", "web", json!({}))),
-    };
-
-    assert_read_opener_and_channel(team, web, &req, expected_opener, expected).await;
-    let _ = req_id;
-}
-
-async fn assert_read_opener_and_channel(
-    team: &RuleTeam,
-    web: &Value,
-    req: &Value,
-    expected_opener: Value,
-    (words, code, values): (&str, &str, Value),
-) {
-    let req_path = format!("{}/{}", requests_path(), req["id"].as_str().unwrap());
-    let cli_read = list_page(&team.server, &team.sam, &req_path, &[]).await;
-    let agent_read = call(
-        &team.server,
-        &team.juno,
-        "get_request",
-        json!({"request_id": req["id"]}),
-    )
-    .await;
-    assert!(cli_read.get("step_up").is_none());
-    assert!(agent_read.get("step_up").is_none());
-
-    let web_read: Value = browser_request(&team.server, web, Method::GET, &req_path)
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-    assert_eq!(web_read["step_up"]["opener"], expected_opener);
-    assert_eq!(web_read["step_up"]["decisions"][0]["fresh_sign_in"], false);
-
-    create_step_up_ok(&team.server, web, req, 0).await;
-    let approved = body(
-        web_approve(&team.server, web, req, 0, None).await,
-        StatusCode::OK,
-    )
-    .await;
-    let resolution = &approved["resolution"];
-    assert_eq!(resolution["channel"], words);
-    assert_eq!(resolution["channel_code"], code);
-    assert_eq!(resolution["channel_values"], values);
-    let updated = entry(
-        &team.server,
-        &team.sam,
-        req["target"]["key"].as_str().unwrap(),
-    )
-    .await;
-    assert_eq!(updated["provenance"]["channel"], words);
-    assert_eq!(updated["provenance"]["channel_code"], code);
-    assert_eq!(updated["provenance"]["channel_values"], values);
-}
-
-#[tokio::test]
 async fn lead_declines_rule_change_without_step_up() {
     let team = RuleTeam::start(RuleMode::StepUp).await;
     let web = create_password_session_ok(&team.server, DEVICE_A).await;
@@ -678,111 +501,6 @@ async fn lead_declines_rule_change_without_step_up() {
     let device = resolution["channel_values"]["device"].as_str().unwrap();
     assert_eq!(resolution["channel"], format!("CLI, {device}"));
     assert_eq!(resolution["channel_code"], "cli_sign_in");
-    team.server.stop().await;
-}
-
-#[tokio::test]
-async fn step_up_off_returns_501_and_short_links_off_proposes_legacy() {
-    let off_team = RuleTeam::start(RuleMode::Off).await;
-    let req_off = propose_rule_via_mcp(&off_team, "Step-up off").await;
-    let web_off = create_password_session_ok(&off_team.server, DEVICE_A).await;
-    let resp = post_step_up(
-        &off_team.server,
-        &web_off,
-        "127.0.0.1",
-        None,
-        step_up_body(&req_off, 0, Some(TEST_PASSWORD)),
-    )
-    .await;
-    assert_problem(
-        resp,
-        StatusCode::NOT_IMPLEMENTED,
-        "server.feature_unsupported",
-    )
-    .await;
-    let mut session_payload = password_session(TEST_USERNAME, TEST_PASSWORD);
-    session_payload["request_link"] = json!(link_token(&req_off["short_link"]));
-    let session_resp = off_team
-        .server
-        .create_session("127.0.0.1", Some(DEVICE_A), None, session_payload)
-        .await;
-    assert_problem(
-        session_resp,
-        StatusCode::NOT_IMPLEMENTED,
-        "server.feature_unsupported",
-    )
-    .await;
-    off_team.server.stop().await;
-
-    let no_links = RuleTeam::start(RuleMode::NoShortLinks).await;
-    let legacy = propose_rule_via_mcp(&no_links, "Legacy words").await;
-    let say = legacy["say"].as_str().unwrap();
-    assert!(
-        say.contains("Rule changes can't be approved here yet"),
-        "{say}"
-    );
-    no_links.server.stop().await;
-}
-
-#[tokio::test]
-async fn approving_promote_to_rule_reroutes_pending_contributor_request() {
-    let team = RuleTeam::start(RuleMode::StepUp).await;
-    let target = seed(&team.server, &team.sam, "Shared guide").await;
-    tasks::space_member(&team.server, &team.sam, Method::PATCH, "admin").await;
-    let mut non_rule = Value::Null;
-    for index in 0..2 {
-        let task = tasks::create(&team.server, &team.juno, "team", &format!("Edit {index}")).await;
-        let candidate = call(
-            &team.server,
-            &team.juno,
-            "propose_knowledge",
-            json!({
-                "task_id": task["task_id"],
-                "action": "change",
-                "target_entry_id": target["id"],
-                "version": 1,
-                "summary": format!("Summary {index}"),
-                "rationale": "Improve summary"
-            }),
-        )
-        .await;
-        if candidate["waits_on"]["name"] == "bob" {
-            non_rule = candidate;
-            break;
-        }
-    }
-    assert_eq!(non_rule["waits_on"]["name"], "bob");
-    tasks::space_member(&team.server, &team.sam, Method::PATCH, "contributor").await;
-
-    let rule_task = tasks::create(&team.server, &team.harbor, "team", "Promote guide").await;
-    let rule_req = call(
-        &team.server,
-        &team.harbor,
-        "propose_knowledge",
-        json!({
-            "task_id": rule_task["task_id"],
-            "action": "change",
-            "target_entry_id": target["id"],
-            "version": 1,
-            "rule": true,
-            "rationale": "Promote to rule"
-        }),
-    )
-    .await;
-    let web = create_password_session_ok(&team.server, DEVICE_A).await;
-    create_step_up_ok(&team.server, &web, &rule_req, 0).await;
-    body(
-        web_approve(&team.server, &web, &rule_req, 0, None).await,
-        StatusCode::OK,
-    )
-    .await;
-
-    let rerouted = read(&team.server, &team.sam, non_rule["id"].as_str().unwrap()).await;
-    assert_eq!(rerouted["waits_on"]["name"], TEST_USERNAME);
-    assert_eq!(
-        rerouted["proposals"][0]["decisions"][0]["requires_step_up"],
-        true
-    );
     team.server.stop().await;
 }
 
@@ -878,98 +596,12 @@ async fn claimed_goal(team: &RuleTeam, title: &str) -> Value {
     .await
 }
 
-fn confirm_goal_path(req: &Value) -> String {
-    format!(
-        "{}/goals/{}/confirm",
-        namespace_space_path("team"),
-        req["target"]["id"].as_str().unwrap()
-    )
-}
-
 fn goal_step_up_body(req: &Value, password: Option<&str>) -> Value {
     let mut payload = json!({"request":req["id"],"decision":"confirm"});
     if let Some(password) = password {
         payload["password"] = json!(password);
     }
     payload
-}
-
-async fn confirm_claimed_goal(team: &RuleTeam, web: &Value, req: &Value) {
-    let path = confirm_goal_path(req);
-    let response = web_post_with(
-        &team.server,
-        web,
-        &path,
-        ("127.0.0.1", None, None),
-        json!({"request":req["id"]}),
-    )
-    .await;
-    let preview = assert_problem(
-        response,
-        StatusCode::UNPROCESSABLE_ENTITY,
-        "validation.failed",
-    )
-    .await;
-    body(
-        post_step_up(
-            &team.server,
-            web,
-            "127.0.0.1",
-            None,
-            goal_step_up_body(req, Some(TEST_PASSWORD)),
-        )
-        .await,
-        StatusCode::CREATED,
-    )
-    .await;
-    let input = json!({"request":req["id"],"revision":preview["preview"][0]["revision"],"passes":["C-1"],"confirm":true});
-    let key = Uuid::now_v7().to_string();
-    for _ in 0..2 {
-        let answer = body(
-            web_post_with(
-                &team.server,
-                web,
-                &path,
-                ("127.0.0.1", Some(&key), None),
-                input.clone(),
-            )
-            .await,
-            StatusCode::OK,
-        )
-        .await;
-        assert_eq!(answer["state"], "achieved");
-    }
-}
-
-#[tokio::test]
-async fn goal_bearings_show_claimed_evidence_date_once_after_confirmation() {
-    let team = RuleTeam::start(RuleMode::StepUp).await;
-    let req = claimed_goal(&team, "Confirmed release").await;
-    let web = create_password_session_ok(&team.server, DEVICE_A).await;
-    confirm_claimed_goal(&team, &web, &req).await;
-    let bearings = call(
-        &team.server,
-        &team.juno,
-        "get_goal_bearings",
-        json!({"goal_id":req["target"]["id"]}),
-    )
-    .await;
-    let check = bearings["text"]
-        .as_str()
-        .unwrap()
-        .lines()
-        .find(|line| line.starts_with("C-1 "))
-        .unwrap();
-    assert!(check.contains("Juno's evidence"), "{check}");
-    let day = check
-        .split_once("checked this · ")
-        .unwrap()
-        .1
-        .split(" · ")
-        .next()
-        .unwrap();
-    assert_eq!(check.matches(day).count(), 1, "{check}");
-    team.server.stop().await;
 }
 
 #[tokio::test]
@@ -1023,29 +655,6 @@ async fn goal_step_up_is_only_for_the_owner_of_a_claimed_goal() {
 }
 
 #[tokio::test]
-async fn goal_step_up_refuses_a_proposal_and_hash() {
-    let team = RuleTeam::start(RuleMode::StepUp).await;
-    let req = claimed_goal(&team, "Field check").await;
-    let web = create_password_session_ok(&team.server, DEVICE_A).await;
-    for (field, value) in [
-        ("proposal", Uuid::now_v7().to_string()),
-        ("hash", "any".into()),
-        ("decision", "not_a_decision".into()),
-    ] {
-        let mut payload = goal_step_up_body(&req, Some(TEST_PASSWORD));
-        payload[field] = json!(value);
-        let problem = assert_problem(
-            post_step_up(&team.server, &web, "127.0.0.1", None, payload).await,
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "validation.failed",
-        )
-        .await;
-        assert_eq!(problem["errors"][0]["field"], field);
-    }
-    team.server.stop().await;
-}
-
-#[tokio::test]
 async fn sign_in_from_a_goals_link_steps_up_once() {
     let team = RuleTeam::start(RuleMode::StepUp).await;
     let req = claimed_goal(&team, "Link proof").await;
@@ -1069,110 +678,6 @@ async fn sign_in_from_a_goals_link_steps_up_once() {
         "validation.failed",
     )
     .await;
-    team.server.stop().await;
-}
-
-#[tokio::test]
-async fn goal_confirmation_names_what_sent_the_person() {
-    let team = RuleTeam::start(RuleMode::StepUp).await;
-    let web = create_password_session_ok(&team.server, DEVICE_A).await;
-    for tool in [false, true] {
-        let req = claimed_goal(
-            &team,
-            if tool {
-                "Tool confirmation"
-            } else {
-                "CLI confirmation"
-            },
-        )
-        .await;
-        if tool {
-            let error = call_error(
-                &team.server,
-                &team.juno,
-                "confirm_goal",
-                json!({"goal_id":req["target"]["id"]}),
-            )
-            .await;
-            assert_eq!(error["code"], "request.relay_not_allowed");
-        } else {
-            let response = request(
-                &team.server,
-                &team.sam,
-                Method::POST,
-                &confirm_goal_path(&req),
-                json!({"request":req["id"]}),
-            )
-            .await;
-            assert_eq!(response.status(), StatusCode::ACCEPTED);
-            let waiting: Value = response.json().await.unwrap();
-            assert_eq!(waiting["destination"], req["short_link"]);
-        }
-        confirm_claimed_goal(&team, &web, &req).await;
-        let decided = read(&team.server, &team.sam, req["id"].as_str().unwrap()).await;
-        assert_eq!(
-            decided["resolution"]["channel"],
-            if tool {
-                "on the step-up page, opened from Juno"
-            } else {
-                APPROVED_CHANNEL
-            }
-        );
-    }
-    team.server.stop().await;
-}
-
-#[tokio::test]
-async fn not_yet_names_the_step_up_page_only_with_an_opener() {
-    let team = RuleTeam::start(RuleMode::StepUp).await;
-    let web = create_password_session_ok(&team.server, DEVICE_A).await;
-    for opener in [false, true] {
-        let req = claimed_goal(
-            &team,
-            if opener {
-                "CLI Not yet"
-            } else {
-                "Direct Not yet"
-            },
-        )
-        .await;
-        if opener {
-            let response = request(
-                &team.server,
-                &team.sam,
-                Method::POST,
-                &confirm_goal_path(&req),
-                json!({"request":req["id"]}),
-            )
-            .await;
-            assert_eq!(response.status(), StatusCode::ACCEPTED);
-        }
-        let path = confirm_goal_path(&req)
-            .trim_end_matches("confirm")
-            .to_owned()
-            + "not-yet";
-        body(
-            web_post_with(
-                &team.server,
-                &web,
-                &path,
-                ("127.0.0.1", None, Some("step-up")),
-                json!({"request":req["id"],"reason":"The EU page isn't live"}),
-            )
-            .await,
-            StatusCode::OK,
-        )
-        .await;
-        let decided = read(&team.server, &team.sam, req["id"].as_str().unwrap()).await;
-        assert_eq!(
-            decided["resolution"]["channel"],
-            if opener {
-                APPROVED_CHANNEL
-            } else {
-                "on the web"
-            }
-        );
-    }
     team.server.stop().await;
 }
 

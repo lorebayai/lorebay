@@ -44,7 +44,7 @@ lorebay-database = { workspace = true, features = ["postgres", "sqlite"] }
 lorebay-jobs.workspace = true
 lorebay-messages = { workspace = true, features = ["fixture-locale"] }
 lorebay-testkit.workspace = true
-tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "test-util"] }
 tower = { workspace = true, features = ["util"] }
 
 [[test]]

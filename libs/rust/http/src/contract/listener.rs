@@ -234,24 +234,33 @@ async fn prepare_request(
     next: Next,
 ) -> Response {
     request.extensions_mut().insert(kind);
-    if let Some(peer) = request.extensions().get::<SocketAddr>() {
-        let client = match kind {
-            ListenerKind::Internal => request
-                .headers()
-                .get(CLIENT_ADDRESS_HEADER)
-                .and_then(|value| parse_address(value.as_bytes()))
-                .unwrap_or_else(|| peer.ip()),
-            ListenerKind::Public => {
-                public_client_address(request.headers(), peer.ip(), &trusted_proxies)
-            }
-            ListenerKind::Render => peer.ip(),
-        };
+    if let Some((client, _)) = resolve_client(&request, kind, &trusted_proxies) {
         request.extensions_mut().insert(ClientIp(client));
     } else {
         request.extensions_mut().remove::<ClientIp>();
     }
     strip_headers(request.headers_mut());
     next.run(request).await
+}
+
+pub(crate) fn resolve_client(
+    request: &Request,
+    kind: ListenerKind,
+    trusted: &[IpNet],
+) -> Option<(IpAddr, bool)> {
+    let peer = request.extensions().get::<SocketAddr>()?.ip();
+    let forwarded = request
+        .headers()
+        .get(CLIENT_ADDRESS_HEADER)
+        .and_then(|value| parse_address(value.as_bytes()));
+    let client = match kind {
+        ListenerKind::Internal => forwarded.unwrap_or(peer),
+        ListenerKind::Public => public_client_address(request.headers(), peer, trusted),
+        ListenerKind::Render => peer,
+    };
+    let shared = trusted.iter().any(|network| network.contains(&client))
+        || (kind == ListenerKind::Internal && forwarded.is_none());
+    Some((client, shared))
 }
 
 /// Resolves the client for a Public request by walking back through trusted proxies.
@@ -446,7 +455,7 @@ async fn within(
     }
 }
 
-fn close_connection(mut response: Response, version: Version) -> Response {
+pub(crate) fn close_connection(mut response: Response, version: Version) -> Response {
     if version < Version::HTTP_2 {
         response
             .headers_mut()

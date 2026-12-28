@@ -1,5 +1,6 @@
 #![cfg(test)]
 
+mod admission;
 mod listeners;
 mod migrations;
 

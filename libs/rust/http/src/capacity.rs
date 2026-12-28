@@ -12,6 +12,10 @@ use crate::DEFAULT_WRITE_REPLAY;
 #[derive(Clone, Debug, Default, TypedBuilder)]
 #[builder(field_defaults(default = Default::default(), setter(into)))]
 pub struct CapacityConfig {
+    pub connections_at_once: Option<i64>,
+    pub requests_at_once: Option<i64>,
+    /// Leading IPv6 bits that name one client, 48 to 64; 64 by default.
+    pub ipv6_group: Option<i64>,
     pub accept_retry: Option<DurationText>,
     /// The time to answer a call, counted from the end of its body, `1s` to `10m`; `30s` by default.
     pub request_timeout: Option<DurationText>,
@@ -96,6 +100,9 @@ pub struct PageSizes {
 #[non_exhaustive]
 pub struct HttpSettings {
     pub limits: HttpLimits,
+    pub connections_at_once: usize,
+    pub requests_at_once: usize,
+    pub ipv6_group: u8,
     pub quick_request_timeout: Duration,
     pub readiness_timeout: Duration,
 }
@@ -110,6 +117,7 @@ impl CapacityConfig {
             DEFAULT_REQUEST_TIMEOUT,
             REQUEST_TIMEOUT_RANGE,
         );
+        let (connections, requests, ipv6) = self.check_admission(group);
         let mut advanced = group.group("advanced");
         let quick = advanced.duration(
             "quick_request_timeout",
@@ -150,10 +158,35 @@ impl CapacityConfig {
         self.check_paces(group, &mut limits);
         let settings = HttpSettings::builder()
             .limits(limits)
+            .connections_at_once(connections)
+            .requests_at_once(requests)
+            .ipv6_group(ipv6)
             .quick_request_timeout(quick.value)
             .readiness_timeout(readiness.value)
             .build();
         (settings, request)
+    }
+
+    fn check_admission(&self, group: &mut Group<'_>) -> (usize, usize, u8) {
+        let connections = group.count(
+            "connections_at_once",
+            self.connections_at_once,
+            DEFAULT_CONNECTIONS_AT_ONCE,
+            CONNECTIONS_AT_ONCE_RANGE,
+        );
+        let requests = group.count(
+            "requests_at_once",
+            self.requests_at_once,
+            DEFAULT_REQUESTS_AT_ONCE,
+            REQUESTS_AT_ONCE_RANGE,
+        );
+        let ipv6 = group.group("advanced").count(
+            "ipv6_group",
+            self.ipv6_group,
+            DEFAULT_IPV6_GROUP,
+            IPV6_GROUP_RANGE,
+        );
+        (connections.value, requests.value, ipv6.value)
     }
 
     /// The body's largest size, its longest wait and its whole time.
@@ -238,13 +271,13 @@ pub const DEFAULT_QUICK_REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const REQUEST_TIMEOUT_RANGE: RangeInclusive<Duration> =
     Duration::from_secs(1)..=Duration::from_secs(600);
-const DEFAULT_READINESS_TIMEOUT: Duration = Duration::from_secs(3);
+pub(crate) const DEFAULT_READINESS_TIMEOUT: Duration = Duration::from_secs(3);
 const READINESS_TIMEOUT_RANGE: RangeInclusive<Duration> =
     Duration::from_millis(500)..=Duration::from_secs(30);
 const DEFAULT_BODY_LIMIT: usize = 1 << 20;
 const BODY_LIMIT_RANGE: RangeInclusive<u64> = (64 << 10)..=(64 << 20);
 const DEFAULT_BODY_IDLE: Duration = Duration::from_secs(30);
-const DEFAULT_BODY_TIME: Duration = Duration::from_secs(120);
+pub(crate) const DEFAULT_BODY_TIME: Duration = Duration::from_secs(120);
 const BODY_TIME_RANGE: RangeInclusive<Duration> =
     Duration::from_secs(10)..=Duration::from_secs(1_800);
 const DEFAULT_PROXY_BODY: usize = 2 << 20;
@@ -270,3 +303,10 @@ impl CapacityConfig {
         )]);
     }
 }
+
+pub(crate) const DEFAULT_CONNECTIONS_AT_ONCE: usize = 2_048;
+const CONNECTIONS_AT_ONCE_RANGE: RangeInclusive<usize> = 64..=65_536;
+const DEFAULT_REQUESTS_AT_ONCE: usize = 512;
+const REQUESTS_AT_ONCE_RANGE: RangeInclusive<usize> = 4..=10_000;
+const DEFAULT_IPV6_GROUP: u8 = 64;
+const IPV6_GROUP_RANGE: RangeInclusive<u8> = 48..=64;

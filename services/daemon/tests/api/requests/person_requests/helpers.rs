@@ -1,5 +1,5 @@
 use crate::helpers::done_result;
-use crate::idempotency;
+
 use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
 
@@ -11,8 +11,6 @@ use crate::helpers::{
     Server, authorize_for, create_space, list_page, login, namespace_space_path, request,
     request_key, two_people,
 };
-
-pub const BODY_LIMIT: usize = 1024 * 1024;
 
 /// Sam and Juno, and Dana's agent Harbor holding a task in their space.
 pub async fn setup_team() -> (Server, Value, Value, Value, Value) {
@@ -128,11 +126,6 @@ pub async fn read(server: &Server, caller: &Value, key: &str) -> Value {
     list_page(server, caller, &by_key(key), &[]).await
 }
 
-pub async fn web_post(server: &Server, web: &Value, path: &str, payload: Value) -> Response {
-    let key = uuid::Uuid::now_v7().to_string();
-    idempotency::send(server, web, (Method::POST, path, &key), payload).await
-}
-
 pub async fn approve(server: &Server, caller: &Value, key: &str) -> Value {
     let current = read(server, caller, key).await;
     let proposal = current["proposals"][0]["id"].as_str().unwrap().to_owned();
@@ -199,18 +192,6 @@ pub async fn submit_from_task(server: &Server, agent: &Value, task: &Value) -> V
         StatusCode::CREATED,
     )
     .await
-}
-
-pub async fn raw(server: &Server, caller: &Value, path: &str, body: String) -> Response {
-    server
-        .client
-        .post(format!("{}{path}", server.api_base()))
-        .bearer_auth(caller["access_token"].as_str().unwrap())
-        .header("content-type", "application/json")
-        .body(body)
-        .send()
-        .await
-        .unwrap()
 }
 
 pub async fn submit_deleted_targets(server: &Server, owner: &Value, agent: &Value, task: &Value) {
