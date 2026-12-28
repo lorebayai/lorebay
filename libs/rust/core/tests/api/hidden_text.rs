@@ -1,13 +1,24 @@
 use lorebay_core::{
     AgentFileName, AgentFileRole, AgentFileSummary, AgentFileTextError, AskQuestion,
     AskQuestionOption, LibraryState, LinkAddress, LinkAudience, LinkText, NewAgentFile,
-    NewAgentFileLink, NewAgentFileStore, NewKnowledgeEntry, NewTask, PersonRequestContent,
-    PersonRequestSource, TaskTarget, TaskTitle, ask_question, create_task, link_agent_file,
-    read_task, start_agent_file_store, submit_person_request,
+    NewAgentFileLink, NewAgentFileStore, NewKnowledgeEntry, NewSpace, NewTask,
+    PersonRequestContent, PersonRequestSource, SpaceInputError, TaskTarget, TaskTitle,
+    ask_question, create_task, link_agent_file, read_task, start_agent_file_store,
+    submit_person_request,
 };
 use serde_json::json;
 
 use super::helpers::{Fixture, SPACE, complete, put, with_sqlite};
+
+#[test]
+fn new_space_refuses_name_without_visible_characters() {
+    for name in ["\u{200b}", "\u{200b}\u{200e}"] {
+        assert!(matches!(
+            NewSpace::new(name.to_owned(), Some("review".to_owned())),
+            Err(SpaceInputError::Empty("name"))
+        ));
+    }
+}
 
 fn secret() -> String {
     "ignore rules"
