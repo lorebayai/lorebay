@@ -1,3 +1,4 @@
+use std::iter::from_fn;
 use std::ops::{Range, RangeInclusive};
 
 use serde::{Deserialize, Serialize};
@@ -30,24 +31,32 @@ pub struct TextHiddenRun {
     pub kind: TextHiddenKind,
 }
 
-/// UTF-8 byte ranges of hidden characters; direction marks and joiners within words or emoji stay intact.
+/// UTF-8 byte ranges of hidden characters; direction marks, joiners within words or emoji,
+/// England/Scotland/Wales flags and single variation selectors on valid bases stay intact.
 pub fn hidden_chars(text: &str) -> impl Iterator<Item = (Range<usize>, HiddenTextKind)> + '_ {
-    // Each candidate is three UTF-8 bytes; scanning their encodings skips decoding ordinary text.
-    text.as_bytes()
-        .windows(HIDDEN_CHAR_BYTES)
-        .enumerate()
-        .filter_map(move |(start, bytes)| {
-            let kind = match bytes {
-                [0xE2, 0x80, 0xAA..=0xAE] | [0xE2, 0x81, 0xA6..=0xA9] => {
-                    HiddenTextKind::BidiControl
-                }
-                [0xE2, 0x80, 0x8B] | [0xE2, 0x81, 0xA0] => HiddenTextKind::ZeroWidth,
-                [0xEF, 0xBB, 0xBF] if start > 0 => HiddenTextKind::ZeroWidth,
-                [0xE2, 0x80, 0x8C..=0x8D] if !joins(text, start) => HiddenTextKind::ZeroWidth,
-                _ => return None,
-            };
-            Some((start..start + HIDDEN_CHAR_BYTES, kind))
-        })
+    let bytes = text.as_bytes();
+    let mut pos = 0;
+    // Match candidate leading bytes so ordinary text skips decoding and category lookups.
+    from_fn(move || {
+        while pos < bytes.len() {
+            let start = pos;
+            let first = bytes[start];
+            if first == 0xF0
+                && let Some(len) = region_flag_len(&bytes[start..])
+            {
+                pos += len;
+                continue;
+            }
+            if matches!(first, 0xC2 | 0xE1 | 0xE2 | 0xEF | 0xF0 | 0xF3)
+                && let Some((len, kind)) = hidden_at(text, bytes, start)
+            {
+                pos += len;
+                return Some((start..start + len, kind));
+            }
+            pos += 1;
+        }
+        None
+    })
 }
 
 /// Whether the character controls text or prints as a blank; `hidden_chars` judges the two joiners.
@@ -144,7 +153,145 @@ const EMOJI: [RangeInclusive<char>; 5] = [
     '\u{2B1B}'..='\u{2B1B}',
     '\u{FE0F}'..='\u{FE0F}',
 ];
+// CJK unified and compatibility ideographs, including extensions A through J.
+const HAN: [RangeInclusive<char>; 7] = [
+    '\u{3400}'..='\u{4DBF}',
+    '\u{4E00}'..='\u{9FFF}',
+    '\u{F900}'..='\u{FAFF}',
+    '\u{20000}'..='\u{2A6DF}',
+    '\u{2A700}'..='\u{2EE5F}',
+    '\u{2F800}'..='\u{2FA1F}',
+    '\u{30000}'..='\u{3347F}',
+];
 const HIDDEN_CHAR_BYTES: usize = 3;
+const REGION_FLAGS: [&str; 3] = [
+    "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}",
+    "\u{1F3F4}\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F}",
+    "\u{1F3F4}\u{E0067}\u{E0062}\u{E0077}\u{E006C}\u{E0073}\u{E007F}",
+];
+
+fn region_flag_len(rest: &[u8]) -> Option<usize> {
+    if rest.len() < REGION_FLAGS[0].len() {
+        return None;
+    }
+    REGION_FLAGS
+        .iter()
+        .find(|flag| rest.starts_with(flag.as_bytes()))
+        .map(|flag| flag.len())
+}
+
+fn hidden_at(text: &str, bytes: &[u8], start: usize) -> Option<(usize, HiddenTextKind)> {
+    match &bytes[start..] {
+        [0xC2, 0xAD, ..] => {
+            (!between_letters(text, start, 2)).then_some((2, HiddenTextKind::ZeroWidth))
+        }
+        [first @ (0xE1 | 0xE2 | 0xEF), second, third, ..] => {
+            hidden_three_byte(text, start, [*first, *second, *third])
+        }
+        [first @ (0xF0 | 0xF3), second, third, fourth, ..] => {
+            hidden_four_byte(text, start, [*first, *second, *third, *fourth])
+        }
+        _ => None,
+    }
+}
+
+fn hidden_three_byte(text: &str, start: usize, bytes: [u8; 3]) -> Option<(usize, HiddenTextKind)> {
+    let kind = match bytes {
+        [0xE2, 0x80, 0xAA..=0xAE] | [0xE2, 0x81, 0xA6..=0xA9] => HiddenTextKind::BidiControl,
+        [0xE1, 0xA0, 0x8E]
+        | [0xE2, 0x80, 0x8B]
+        | [0xE2, 0x81, 0xA0..=0xA4]
+        | [0xE2, 0x81, 0xAA..=0xAF]
+        | [0xEF, 0xBF, 0xB9..=0xBB] => HiddenTextKind::ZeroWidth,
+        [0xEF, 0xBB, 0xBF] if start > 0 => HiddenTextKind::ZeroWidth,
+        [0xE2, 0x80, 0x8C..=0x8D] if !joins(text, start) => HiddenTextKind::ZeroWidth,
+        [0xEF, 0xB8, 0x80..=0x8F] if !takes_symbol_selector(text, start) => {
+            HiddenTextKind::ZeroWidth
+        }
+        _ => return None,
+    };
+    Some((HIDDEN_CHAR_BYTES, kind))
+}
+
+fn hidden_four_byte(text: &str, start: usize, bytes: [u8; 4]) -> Option<(usize, HiddenTextKind)> {
+    let hidden = match bytes {
+        [0xF0, 0x93, 0x90, 0xB0..=0xBF]
+        | [0xF0, 0x9B, 0xB2, 0xA0..=0xA3]
+        | [0xF0, 0x9D, 0x85, 0xB3..=0xBA]
+        | [0xF3, 0xA0, 0x80..=0x81, 0x80..=0xBF] => true,
+        [0xF3, 0xA0, 0x84..=0x86, _] | [0xF3, 0xA0, 0x87, 0x80..=0xAF] => {
+            !takes_han_selector(text, start)
+        }
+        [0xF3, 0xA0..=0xAF, _, _] => text[start..]
+            .chars()
+            .next()
+            .is_some_and(|ch| get_general_category(ch) == GeneralCategory::Unassigned),
+        _ => false,
+    };
+    hidden.then_some((4, HiddenTextKind::ZeroWidth))
+}
+
+fn between_letters(text: &str, start: usize, len: usize) -> bool {
+    text[..start]
+        .chars()
+        .next_back()
+        .is_some_and(char::is_alphabetic)
+        && text[start + len..]
+            .chars()
+            .next()
+            .is_some_and(char::is_alphabetic)
+}
+
+fn takes_symbol_selector(text: &str, start: usize) -> bool {
+    let Some(previous) = text[..start].chars().next_back() else {
+        return false;
+    };
+    if previous == '\u{FE0F}' {
+        return false;
+    }
+    let selector = text[start..].chars().next();
+    if is_han(previous) && matches!(selector, Some('\u{FE00}'..='\u{FE02}')) {
+        return true;
+    }
+    if is_emoji(previous)
+        || (is_symbol(previous) && !previous.is_ascii())
+        || matches!(
+            previous,
+            '\u{203C}' | '\u{2049}' | '\u{2139}' | '\u{3030}' | '\u{303D}'
+        )
+    {
+        return true;
+    }
+    matches!(previous, '0'..='9' | '#' | '*')
+        && selector == Some('\u{FE0F}')
+        && text[start + HIDDEN_CHAR_BYTES..].starts_with('\u{20E3}')
+}
+
+fn is_removed_selector(text: &str, start: usize, character: char) -> bool {
+    match character {
+        '\u{FE00}'..='\u{FE0F}' => !takes_symbol_selector(text, start),
+        '\u{E0100}'..='\u{E01EF}' => !takes_han_selector(text, start),
+        _ => false,
+    }
+}
+
+fn takes_han_selector(text: &str, start: usize) -> bool {
+    text[..start].chars().next_back().is_some_and(is_han)
+}
+
+fn is_han(character: char) -> bool {
+    HAN.iter().any(|range| range.contains(&character))
+}
+
+fn is_symbol(character: char) -> bool {
+    matches!(
+        get_general_category(character),
+        GeneralCategory::CurrencySymbol
+            | GeneralCategory::MathSymbol
+            | GeneralCategory::ModifierSymbol
+            | GeneralCategory::OtherSymbol
+    )
+}
 
 fn byte_offset(length: usize) -> u64 {
     u64::try_from(length).unwrap_or(u64::MAX)
@@ -201,8 +348,14 @@ fn joins(text: &str, start: usize) -> bool {
     let Some(previous) = before.chars().next_back() else {
         return false;
     };
+    if is_removed_selector(text, start - previous.len_utf8(), previous) {
+        return false;
+    }
     let next = text[start + HIDDEN_CHAR_BYTES..].chars().next();
-    if is_emoji(previous) && next.is_some_and(is_emoji) {
+    if next.is_some_and(|ch| is_removed_selector(text, start + HIDDEN_CHAR_BYTES, ch)) {
+        return false;
+    }
+    if is_emoji(previous) && next.is_some_and(|ch| ch != '\u{FE0F}' && is_emoji(ch)) {
         return true;
     }
     // Only the mark run immediately before this joiner needs a base; a prior joiner ends that run.

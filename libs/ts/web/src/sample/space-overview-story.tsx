@@ -853,7 +853,7 @@ function OverviewStory({
     if (!hasFeedAuthor(card.author)) {
       const joined = card.changes.some(
         ({ kind, status }) =>
-          kind === "People and live views" && status === "Joined",
+          kind === "Member and work changes" && status === "Joined",
       );
       return joined ? "Space membership changed" : undefined;
     }
@@ -1054,10 +1054,11 @@ function OverviewStory({
         goals: href + "/goals",
         waiting: routePath("inbox") + "?space=" + spaceId,
         agents: href + "/members",
-        returned: routePath("tasks", {
-          namespace: world.org.slug,
-          space: spaceContext?.slug ?? spaceId,
-        }),
+        returned:
+          routePath("tasks", {
+            namespace: world.org.slug,
+            space: spaceContext?.slug ?? spaceId,
+          }) + "?view=outcomes",
         deadlines: href + "/goals?sort=deadline",
         changes: spaceActivityAddress(href),
         feed: spaceActivityAddress(href),
@@ -1070,10 +1071,11 @@ function OverviewStory({
           namespace: world.org.slug,
           space: spaceContext?.slug ?? spaceId,
         }),
-        returned: routePath("tasks", {
-          namespace: world.org.slug,
-          space: spaceContext?.slug ?? spaceId,
-        }),
+        returned:
+          routePath("tasks", {
+            namespace: world.org.slug,
+            space: spaceContext?.slug ?? spaceId,
+          }) + "?view=outcomes",
         deadlines: href + "/goals?sort=deadline",
         changes: spaceActivityAddress(href),
         feed: spaceActivityAddress(href),

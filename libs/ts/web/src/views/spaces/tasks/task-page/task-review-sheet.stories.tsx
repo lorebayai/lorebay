@@ -7,11 +7,12 @@ import {
   useState,
   type Ref,
 } from "react";
-import { expect, userEvent, within } from "storybook/test";
+import { expect, userEvent, waitFor, within } from "storybook/test";
 import { routePath, type RouteId } from "../../../../routes";
 import { sharedFrame } from "../../../../sample/frame";
 import { requests, stressRequests } from "../../../../sample/home";
 import { HomeTaskReview } from "../../../../sample/home-task-review";
+import { readToEnd } from "../../../../sample/story-read-first";
 import { requiredFixture } from "../../../../sample/required-fixture";
 import {
   intersectSampleRouteScope,
@@ -266,9 +267,14 @@ export const AcceptedReviewSurvivesRetirement: Story = {
     const sheet = within(
       await page.findByRole("dialog", { name: "Review result" }),
     );
-    await userEvent.click(
-      await sheet.findByRole("button", { name: "Accept version 2" }),
+    const decision = within(
+      await sheet.findByRole("region", { name: "Waiting on you" }),
     );
+    const accept = await waitFor(async () => {
+      await readToEnd(decision);
+      return decision.getByRole("button", { name: "Accept version 2" });
+    });
+    await userEvent.click(accept);
     requiredFixture(retire.current ?? undefined, "Current review scope")();
     await expect(
       page.getByLabelText("Recorded review decisions").textContent,

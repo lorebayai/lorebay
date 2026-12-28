@@ -39,6 +39,7 @@
   color: inherit;
   font: var(--type-body-md);
   text-align: start;
+  overflow-wrap: anywhere;
 }
 
 button.row {
@@ -56,16 +57,38 @@ button.row:focus-visible {
   outline-offset: 2px;
 }
 
+.rowLabel {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+}
+
 .rowWords {
   display: grid;
-  flex: 1 1 7rem;
+  flex: 1;
   gap: var(--space-3xs);
+  min-inline-size: 0;
+}
+
+.row:not(:has(> .rowMark)) > .rowLabel,
+.row:has(> .rowMark :is(button, a)) > .rowLabel {
+  flex: 1 1 7rem;
   min-inline-size: min(100%, 7rem);
 }
 
-.row:has(> .rowMark > svg:only-child) > .rowWords {
-  flex-basis: 0;
-  min-inline-size: 0;
+.row:not(:has(> .rowMark)) > .rowLabel {
+  flex-wrap: wrap;
+  row-gap: var(--space-2xs);
+}
+
+.row:not(:has(> .rowMark)) > .rowLabel > .rowWords {
+  flex: 1 1 7rem;
+  min-inline-size: min(100%, 7rem);
+}
+
+.row:has(> .rowMark > svg:only-child) > .rowLabel {
+  flex: 1 1 0;
 }
 
 .rowWords > strong {
@@ -506,6 +529,10 @@ button.nextDeadline:focus-visible {
   border: 1px solid var(--color-outline-subtle);
   border-radius: var(--radius-md);
   background: var(--color-surface-sunken);
+}
+
+.rows[data-tiles] .rowLabel {
+  display: contents;
 }
 
 .weekPicture {

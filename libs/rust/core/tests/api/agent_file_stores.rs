@@ -61,6 +61,7 @@ use support::{
 
 mod office_extract;
 mod previews;
+mod restore;
 pub(crate) mod support;
 
 const MIB: usize = 1024 * 1024;

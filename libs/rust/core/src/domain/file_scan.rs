@@ -508,7 +508,7 @@ pub fn classify_file_kind(file_name: &str) -> &'static str {
 const TENTH_MEGABYTE: u64 = 100_000;
 
 /// Allows backspace, tab, LF, form feed, CR and ESC alongside printable and non-ASCII UTF-8 bytes.
-fn is_text_byte(byte: u8) -> bool {
+pub(super) fn is_text_byte(byte: u8) -> bool {
     !matches!(byte, 0x00..=0x07 | 0x0B | 0x0E..=0x1A | 0x1C..=0x1F | 0x7F)
 }
 

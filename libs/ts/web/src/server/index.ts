@@ -2,6 +2,10 @@ import "server-only";
 
 export type { Capabilities } from "../api/discovery";
 export type { Bases, Slots } from "../host";
+export {
+  readSignedOutLanguage,
+  SignedOutLanguagePicker,
+} from "../next/auth/signed-out-language";
 export type * from "./auth";
 export { ossAuth } from "./auth";
 export {

@@ -82,6 +82,7 @@ import {
   type Location,
   type Waiting,
 } from "../views/spaces/knowledge/library/model";
+import { searchSample } from "./knowledge-search";
 import { ReviewView } from "../views/spaces/knowledge/review/review-view";
 import {
   changeRevision,
@@ -1120,9 +1121,7 @@ function KnowledgeRecordStory({
               savedDraft.body +
               "\n\nUse only the plan names shown on the approved plan sheet.",
             placement: `Stays in ${savedDraft.folder}.`,
-            effects: [
-              "Agents read the updated wording in full at the start of every session in this space.",
-            ],
+            effects: [],
           },
         ],
       }
@@ -1563,6 +1562,7 @@ function KnowledgeRecordStory({
 
   function open(location: Location) {
     setLocation(location);
+    setQuery("");
     const next = entriesIn(root).find(({ id }) => id === location.entryId);
     if (next && next.id !== active.id) {
       const saved = revisions[next.id];
@@ -2888,6 +2888,15 @@ function KnowledgeRecordStory({
             }}
             location={location}
             query={query}
+            search={{
+              state: "ready",
+              page: 1,
+              hits: searchSample(
+                levelsAt(projected, location.path).at(-1) ?? projected,
+                levelsAt(projected, location.path),
+                query,
+              ),
+            }}
             phone={phone}
 
             edge={edge}

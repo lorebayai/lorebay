@@ -337,9 +337,9 @@ export type SpaceId = keyof typeof streamSpaces;
 export const kinds = [
   "Goal updates",
   "Results",
-  "Answers",
+  "Requests",
   "Knowledge",
-  "People and live views",
+  "Member and work changes",
 ];
 export type Change = {
   kind: string;
@@ -406,7 +406,7 @@ export const cards: readonly StreamCard[] = [
         status: "Reported",
       },
       {
-        kind: "Answers",
+        kind: "Requests",
         author: "Quill",
         text: "Can I use the Crew Rule as written in the launch FAQ?",
         status: "Waiting on you",
@@ -493,14 +493,14 @@ export const cards: readonly StreamCard[] = [
       "The Crew email is ready. I’m holding the send until you pick a day.",
     changes: [
       {
-        kind: "Answers",
+        kind: "Requests",
         author: "Harbor",
         text: "Send on Dec 10 or Dec 12?",
         status: "Waiting on you",
         href: crew + "/tasks/T-22?request=R-32",
       },
       {
-        kind: "People and live views",
+        kind: "Member and work changes",
         author: "Harbor",
         text: "Watch Launch email schedule",
         status: "Live",
@@ -559,7 +559,7 @@ export const cards: readonly StreamCard[] = [
     author: "Cedar",
     changes: [
       {
-        kind: "People and live views",
+        kind: "Member and work changes",
         author: "Cedar",
         text: "Cedar joined Ops & support",
         status: "Joined",
@@ -652,7 +652,7 @@ export const cards: readonly StreamCard[] = [
     checks: ["passed", "pending", "pending"],
     changes: [
       {
-        kind: "Answers",
+        kind: "Requests",
         author: "Elena Ortiz",
         person: true,
         text: "Approved Terms, version 2",
@@ -672,7 +672,7 @@ export const cards: readonly StreamCard[] = [
     pending: true,
     changes: [
       {
-        kind: "People and live views",
+        kind: "Member and work changes",
         author: "Priya Nair",
         person: true,
         text: "Priya Nair joined Ops & support",
@@ -752,7 +752,7 @@ export const stressCards: StreamCard[] = Array.from({ length: 100 }, (_, i) => {
         status: "Published",
       },
       {
-        kind: "Answers",
+        kind: "Requests",
         author: "Alexandria-Cassandra Montemayor-Worthington",
         person: true,
         text: "Approved Terms, version 2",
@@ -795,9 +795,12 @@ export function foldedCounts(changes: readonly Change[]) {
   const nouns: Record<string, readonly [string, string]> = {
     "Goal updates": ["goal update", "goal updates"],
     Results: ["result", "results"],
-    Answers: ["answer", "answers"],
+    Requests: ["request", "requests"],
     Knowledge: ["Knowledge change", "Knowledge changes"],
-    "People and live views": ["change", "changes"],
+    "Member and work changes": [
+      "member and work change",
+      "member and work changes",
+    ],
   };
   const kinds = [...new Set(changes.map((change) => change.kind))];
   return kinds.map((kind) => {
