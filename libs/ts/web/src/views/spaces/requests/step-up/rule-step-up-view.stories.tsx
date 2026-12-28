@@ -321,7 +321,32 @@ export const PasswordEnterBlocked: Story = {
 const heldEditModel = {
   ...sampleRuleStepUp.oneChange,
   changes: sampleRuleStepUp.oneChange.changes.map((change) =>
-    change.kind === "open" ? { ...change, edited: true } : change,
+    change.kind === "open"
+      ? {
+          ...change,
+          edited: true,
+          proposal: {
+            ...change.proposal,
+            before: {
+              name:
+                change.proposal.change.entry?.name ??
+                change.proposal.entry.path,
+              path: change.proposal.entry.path,
+              summary: "",
+              rule: false,
+            },
+            change: {
+              ...change.proposal.change,
+              entry: change.proposal.change.entry
+                ? {
+                    ...change.proposal.change.entry,
+                    summary: ">= 100 units qualify for bulk orders",
+                  }
+                : null,
+            },
+          },
+        }
+      : change,
   ),
 };
 
