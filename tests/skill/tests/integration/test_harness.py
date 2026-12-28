@@ -171,8 +171,15 @@ if args[:2] == ["agent", "list"]:
     rows = (state / "agent-rows.json")
     agents = json.loads(rows.read_text()) if rows.exists() else [
         {{"name": name, "state": "connected", "connection": "connected"}} for name in ("A", "C", "O")]
+    pages_path = state / "agent-pages.json"
+    pages = json.loads(pages_path.read_text()) if pages_path.exists() else []
+    if pages:
+        index = int(args[args.index("--after") + 1]) if "--after" in args else 0
+        agents = pages[index]
     for agent in agents:
         print(json.dumps(agent))
+    if pages and index + 1 < len(pages):
+        print(json.dumps({{"next": f"lorebay agent list --namespace acme --after '{{index + 1}}' --json"}}))
 elif args[:2] == ["member", "list"]:
     with urllib.request.urlopen({origin!r} + "/members", timeout=3.0) as resp:
         for row in json.loads(resp.read()):

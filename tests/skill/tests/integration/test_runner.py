@@ -125,6 +125,11 @@ class RunnerTest(unittest.TestCase):
 
     def test_preflight_only_accepts_healthy_homes_without_running_scenario(self):
         with tempfile.TemporaryDirectory() as tmp, _preflight_deployment(Path(tmp)) as config:
+            (Path(tmp) / "agent-pages.json").write_text(json.dumps([
+                [{"name": "Unrelated", "state": "connected", "connection": "connected"}],
+                [{"name": "A", "state": "connected", "connection": "connected"}],
+                [{"name": "C", "state": "connected", "connection": "connected"}],
+            ]))
             with mock.patch.object(_run, "execute", side_effect=AssertionError("Scenario must not run")):
                 self.assertEqual(_run.run(config, preflight_only=True), 0)
 
