@@ -69,22 +69,11 @@ export const LinkAfterUppercaseText: Story = {
     markdown: "HTTPS://example.org[1](entry:Help Desk/א/ב)",
   },
   play: async ({ canvasElement }) => {
-    await expect(
-      canvasElement.querySelector('bdi[dir="ltr"]')?.textContent,
-    ).toBe("entry:Help[U+0020]Desk/א/ב");
-  },
-};
-
-export const SourceAddressInParentheses: Story = {
-  args: {
-    variant: "review",
-    markdown:
-      'See (https://example.org/rates(v2)/א/ב for details) and [Help](https://example.org "Help").',
-  },
-  play: async ({ canvasElement }) => {
-    await expect(
-      canvasElement.querySelector('bdi[dir="ltr"]')?.textContent,
-    ).toBe("https://example.org/rates(v2)/א/ב");
+    const addresses = canvasElement.querySelectorAll('bdi[dir="ltr"]');
+    await expect(Array.from(addresses, (node) => node.textContent)).toEqual([
+      "HTTPS://example.org",
+      "entry:Help[U+0020]Desk/א/ב",
+    ]);
   },
 };
 

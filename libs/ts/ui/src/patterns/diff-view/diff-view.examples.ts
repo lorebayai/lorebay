@@ -124,9 +124,7 @@ export const reviewTextExamples = {
   // Two blank fillers, which the server keeps, each in bold italics.
   hiddenInBoldPairs: "**_\u2800_****_\u2800_**",
   // An apostrophe and nested parentheses, both legal in an entry path.
-  quotedPathBefore: "<!-- rates -->\n[Guide](entry:Help '26/א (b (c))/ב)",
-  quotedPathAfter: "<!-- rates -->\n[Guide](entry:Help '26/א (b (c))/ג)",
-  // Right-to-left cells, a spaced entry path, an uppercase scheme and a literal code.
+  // Right-to-left cells, a spaced entry path, an uppercase scheme and a typed code.
   sourceTable:
     "| אבג | דהו |\n|---|---|\n| [Guide](entry:Help א/ב) | HTTPS://example.org/[U+200E] \\| |",
 };

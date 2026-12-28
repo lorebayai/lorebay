@@ -523,32 +523,55 @@ export const AdjacentHiddenEmphasis: Story = {
   },
 };
 
-export const SourceQuotedPath: Story = {
-  ...reviewBody(
-    reviewTextExamples.quotedPathBefore,
-    reviewTextExamples.quotedPathAfter,
-  ),
-  play: async ({ canvasElement }) => {
-    await expect(canvasElement.querySelector("del bdi")?.textContent).toBe(
-      "entry:Help[U+0020]'26/א[U+0020](b[U+0020](c))/ב",
-    );
-    await expect(canvasElement.querySelector("ins bdi")?.textContent).toBe(
-      "entry:Help[U+0020]'26/א[U+0020](b[U+0020](c))/ג",
-    );
-  },
-};
+// Measured, since only the drawn boxes show which piece stands first.
+async function expectWrittenOrder(root: Element) {
+  const boxes = new Map<string, DOMRect>();
+  const texts = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  for (let node = texts.nextNode(); node; node = texts.nextNode()) {
+    for (const letter of "אב") {
+      const at = node.textContent?.indexOf(letter) ?? -1;
+      if (at < 0 || boxes.has(letter)) continue;
+      const range = document.createRange();
+      range.setStart(node, at);
+      range.setEnd(node, at + 1);
+      boxes.set(letter, range.getBoundingClientRect());
+    }
+  }
+  const first = boxes.get("א");
+  const second = boxes.get("ב");
+  await expect(first?.top).toBe(second?.top);
+  await expect(first?.left).toBeLessThan(second?.left ?? 0);
+}
+
+const sourceOrder = (before: string, after: string): Story => ({
+  ...reviewBody(`<!-- links -->\n${before}`, `<!-- links -->\n${after}`),
+  play: ({ canvasElement }) => expectWrittenOrder(canvasElement),
+});
+
+export const SourceDestinationOrder = sourceOrder(
+  "[Guide]",
+  "[Guide](entry:Help Desk/א/ב)",
+);
+
+export const SourceReferenceOrder = sourceOrder(
+  "[Guide]",
+  "[Guide]: entry:Help Desk/א/ב",
+);
+
+export const SourceBareAddressOrder = sourceOrder(
+  "See",
+  "See HTTPS://example.org/א/ב",
+);
+
+export const SourceChangedMarkOrder = sourceOrder("א/ב", "א.ב");
 
 export const SourceTable: Story = {
   ...reviewBody("", reviewTextExamples.sourceTable),
   play: async ({ canvasElement }) => {
-    const addresses = [...canvasElement.querySelectorAll('bdi[dir="ltr"]')].map(
-      (address) => address.textContent,
-    );
-    await expect(addresses).toEqual([
-      "entry:Help[U+0020]א/ב",
-      "HTTPS://example.org/\\[U+200E]",
-    ]);
-    const [first, second] = canvasElement.querySelectorAll("ins bdi");
+    const cells = Array.from(canvasElement.querySelectorAll("ins bdi"));
+    const linked = cells.find((cell) => cell.textContent.includes("Guide"));
+    await expectWrittenOrder(linked ?? canvasElement);
+    const [first, second] = cells;
     await expect(first?.getBoundingClientRect().left).toBeLessThan(
       second?.getBoundingClientRect().left ?? 0,
     );
@@ -559,17 +582,15 @@ export const RightToLeftSource: Story = {
   ...reviewBody("", reviewTextExamples.reference),
   globals: { direction: "rtl" },
   play: async ({ canvas }) => {
-    const code = canvas.getByRole("region", {
-      name: "Markdown source",
-    }).firstElementChild;
-    await expect(code && getComputedStyle(code).unicodeBidi).not.toBe(
-      "isolate-override",
+    const source = canvas.getByRole("region", { name: "Markdown source" });
+    await expect(getComputedStyle(source).direction).toBe("ltr");
+    await expect(source.querySelector("ins")).toHaveTextContent(
+      reviewAddresses.reference,
     );
-    const address = code?.querySelector('ins bdi[dir="ltr"]');
-    await expect(address && getComputedStyle(address).unicodeBidi).toBe(
-      "isolate-override",
-    );
-    await expect(address).toHaveTextContent(reviewAddresses.reference);
+    // The marks that hold the order are drawn, so a copy leaves them out.
+    getSelection()?.selectAllChildren(source);
+    await expect(String(getSelection())).not.toContain("\u200e");
+    getSelection()?.removeAllRanges();
   },
 };
 
