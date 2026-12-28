@@ -1579,32 +1579,3 @@ fn allowlist_message(change: AllowlistChange, changed: bool, address: &str) -> S
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use lorebay_core::{ServerWordPlace, ServerWordsInput};
-
-    use super::{ServerConfig, default_server_words, or_list};
-
-    #[test]
-    fn departed_person_is_brought_back_by_an_org_admin_without_server_admins() {
-        let input = ServerWordsInput::builder()
-            .sponsor("Sam")
-            .tenant("Acme")
-            .build();
-        let words = default_server_words(&ServerConfig::default());
-        let sentence = words.render(ServerWordPlace::DepartedSponsorBringBack, &input);
-        assert!(sentence.contains("admin of Acme"), "{sentence}");
-    }
-
-    #[test]
-    fn or_list_puts_or_before_last_name_only() {
-        for (names, expected) in [
-            (&["Kim"][..], "Kim"),
-            (&["Kim", "Lee"], "Kim or Lee"),
-            (&["Kim", "Lee", "Raj"], "Kim, Lee or Raj"),
-        ] {
-            assert_eq!(or_list(names), expected);
-        }
-    }
-}

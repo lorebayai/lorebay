@@ -1,8 +1,9 @@
 use std::collections::HashMap;
 
 use chrono::Utc;
+use jiff::tz::TimeZone;
 use lorebay_http::ApiTime;
-use lorebay_messages::{TimeStyle, Value, english_clock, message};
+use lorebay_messages::{TimeStyle, Value, agent_time, message};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use uuid::Uuid;
 
@@ -60,6 +61,7 @@ pub(super) struct ArrivalLookups<'a> {
     pub plan_agents: &'a HashMap<Uuid, String>,
     pub words_input: &'a ServerWordsInput,
     pub audience: RequestAudience,
+    pub zone: TimeZone,
 }
 
 pub(super) fn format_handoff(
@@ -338,7 +340,7 @@ pub(super) fn format_cancellation(
             .or(task.state_changed_by)
             .map(|id| format!(" by {}", person_name(lookups.names, Some(id))))
             .unwrap_or_default();
-        let time = english_clock(row.created_at.with_timezone(&Utc));
+        let time = arrival_time(row.created_at, lookups);
         let reason = StoredReason::task(task)
             .map(|reason| reason.message(&lookups.settings.catalogs).english());
         let reason = reason
@@ -521,7 +523,7 @@ pub(super) fn format_acceptance(
             false,
             (None, None),
         );
-        let time = english_clock(row.created_at.with_timezone(&Utc));
+        let time = arrival_time(row.created_at, lookups);
         format!("{key} {verdict} at {time}")
     };
     Some(
@@ -558,7 +560,7 @@ pub(super) fn format_sent_back(
     } else {
         let actor = person_name(lookups.names, row.actor_person_id);
         let version = row.version?;
-        let time = english_clock(row.created_at.with_timezone(&Utc));
+        let time = arrival_time(row.created_at, lookups);
         format!("{key} {verb} v{version} by {actor} at {time}: {why}")
     };
     Some(
@@ -1001,7 +1003,7 @@ fn answer_words(
         }),
         "question" => voided_relay_words(row, request, label, lookups).unwrap_or_else(|| {
             let decider = person_name(lookups.names, request.decided_by.or(row.actor_person_id));
-            let time = decided_clock(request.decided_at, row.created_at);
+            let time = arrival_time(request.decided_at.unwrap_or(row.created_at), lookups);
             let channel = channel_words(request, lookups);
             if request.resolution_decision.as_deref() == Some("decline_request") {
                 match request.resolution_text.as_deref() {
@@ -1019,7 +1021,7 @@ fn answer_words(
             .unwrap_or_else(|| approval_answer_words(row, request, label, lookups)),
         "agent_join" => {
             let decider = person_name(lookups.names, request.decided_by.or(row.actor_person_id));
-            let time = decided_clock(request.decided_at, row.created_at);
+            let time = arrival_time(request.decided_at.unwrap_or(row.created_at), lookups);
             let verb = if request.resolution_decision.as_deref() == Some("ok_agent") {
                 "approved"
             } else {
@@ -1043,7 +1045,7 @@ fn stale_knowledge_words(
             .find(|proposal| proposal.id == id && proposal.status == "stale")
     })?;
     let decider = person_name(lookups.names, row.actor_person_id.or(request.decided_by));
-    let time = decided_clock(item.decided_at, row.created_at);
+    let time = arrival_time(item.decided_at.unwrap_or(row.created_at), lookups);
     let entry_ref = lookups.stale_entries.get(&item.knowledge_id).map_or_else(
         || item.knowledge_id.to_string(),
         |key| format!("{key} ({})", item.knowledge_id),
@@ -1078,7 +1080,7 @@ fn relayed_knowledge_answer_words(
                 )
         })?;
     let decider = person_name(lookups.names, row.actor_person_id.or(Some(relay.person_id)));
-    let time = english_clock(row.created_at.with_timezone(&Utc));
+    let time = arrival_time(row.created_at, lookups);
     let verb = if relay.operation == "approve_knowledge" {
         "approved"
     } else {
@@ -1124,12 +1126,11 @@ fn knowledge_answer_words(
         .or(request.decided_by)
         .or(row.actor_person_id);
     let decider = person_name(lookups.names, decider_id);
-    let time = decided_clock(
-        proposal
-            .and_then(|item| item.decided_at)
-            .or(request.decided_at),
-        row.created_at,
-    );
+    let decided_at = proposal
+        .and_then(|item| item.decided_at)
+        .or(request.decided_at)
+        .unwrap_or(row.created_at);
+    let time = arrival_time(decided_at, lookups);
     if approved {
         if proposal.is_some_and(|item| item.edited) {
             return format!(
@@ -1184,11 +1185,8 @@ fn approval_answer_words(
     lookups: &ArrivalLookups<'_>,
 ) -> String {
     let decided_by = request.decided_by.or(row.actor_person_id);
-    let decided_at = request
-        .decided_at
-        .unwrap_or(row.created_at)
-        .with_timezone(&Utc);
-    let time = english_clock(decided_at);
+    let decided_at = request.decided_at.unwrap_or(row.created_at);
+    let time = arrival_time(decided_at, lookups);
     let approved = request.resolution_decision.as_deref() == Some("approve_request");
     // A server's own approval has no person or channel to name.
     if approved && decided_by.is_none() {
@@ -1196,11 +1194,7 @@ fn approval_answer_words(
             messages,
             "request-approved-without-decider",
             request = Value::Text(label.to_owned()),
-            time = Value::Time {
-                at: decided_at,
-                zone: None,
-                style: TimeStyle::Time,
-            },
+            time = Value::Text(time),
             words = Value::Text(request.resolution_text.clone().unwrap_or_default())
         )
         .english();
@@ -1239,7 +1233,7 @@ fn voided_relay_words(
     };
     let decider = person_name(lookups.names, row.actor_person_id.or(Some(relay.person_id)));
     let channel = relayed_words(relay, lookups);
-    let time = english_clock(row.created_at.with_timezone(&Utc));
+    let time = arrival_time(row.created_at, lookups);
     Some(format!("{label} {verb} by {decider} {channel} at {time}"))
 }
 
@@ -1316,11 +1310,8 @@ fn person_name(names: &HashMap<String, String>, id: Option<Uuid>) -> String {
     )
 }
 
-fn decided_clock(
-    decided_at: Option<DateTimeWithTimeZone>,
-    fallback: DateTimeWithTimeZone,
-) -> String {
-    english_clock(decided_at.unwrap_or(fallback).with_timezone(&Utc))
+fn arrival_time(at: DateTimeWithTimeZone, lookups: &ArrivalLookups<'_>) -> String {
+    agent_time(at.to_utc(), &lookups.zone, TimeStyle::Offset)
 }
 
 fn goal_change_answer_words(
@@ -1379,6 +1370,7 @@ mod tests {
     use std::collections::HashMap;
 
     use chrono::{DateTime, FixedOffset};
+    use jiff::tz::TimeZone;
     use sea_orm::prelude::DateTimeWithTimeZone;
     use uuid::Uuid;
 
@@ -1553,6 +1545,7 @@ mod tests {
             plan_agents: &plan_agents,
             words_input: &words_input,
             audience: RequestAudience::SharedChannel,
+            zone: TimeZone::UTC,
         };
         format_goal_ready(&row, &lookups)
     }

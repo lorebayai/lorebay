@@ -1,6 +1,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
+use jiff::tz::TimeZone;
 use lorebay_http::ApiTime;
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{DatabaseTransaction, DbErr, Set};
@@ -1016,7 +1017,8 @@ async fn render_rows(
         (&context, &filtered, &lookups.requests),
     )
     .await?;
-    assemble_items(state.settings(), &context, &lookups, filtered)
+    let zone = state.reader_zone(handle.transaction(), caller).await?;
+    assemble_items(state.settings(), &context, &lookups, filtered, zone)
 }
 
 /// Unlinks a duplicate's target the agent cannot read, so that no decline names it.
@@ -2075,6 +2077,7 @@ fn assemble_items(
     context: &ArrivalContext,
     lookups: &LoadedLookups,
     filtered: Vec<agent_arrival::Model>,
+    zone: TimeZone,
 ) -> Result<RenderedArrivals, PersonRequestError> {
     let format_lookups = ArrivalLookups {
         settings,
@@ -2097,6 +2100,7 @@ fn assemble_items(
         plan_agents: &lookups.plan_agents,
         words_input: &context.words_input,
         audience: context.audience,
+        zone,
     };
     let mut unreadable_count = 0_u64;
     let mut last_unreadable: Option<agent_arrival::Model> = None;

@@ -15,8 +15,7 @@
 }
 
 .galleryCard,
-.question,
-.figure {
+.question {
   display: grid;
   gap: var(--space-xs);
 }

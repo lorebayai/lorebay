@@ -47,7 +47,8 @@ To change Lorebay, set up the tools as
 Every pull request must pass these jobs, then pass them again in the merge queue:
 
 - `format` runs `:format` and `typecheck` runs `:typecheck`.
-- `unit` runs workspace Rust unit tests outside the CLI when a Rust test task is affected.
+- `unit` runs library unit tests in the crates named in
+  [the workflow](.github/workflows/pull-request.yml) when a Rust test task is affected.
 - `build` runs web `:build` and `:build-storybook` tasks (`language!=rust`) and the action lockfile check.
 - `lint` passes when `lint-crates`, `lint-root`, `lint-web` and `entities` pass: `lint-crates`
   runs workspace Clippy and `ci/check-untranslated.sh` on Rust changes, plus `crate-layers` and `request-card`;
@@ -65,8 +66,7 @@ Every pull request must pass these jobs, then pass them again in the merge queue
   `needs`, job timeouts, matrices and `.moon/ci-jobs.toml`. Its summary lists each job's minutes, and
   it warns, without failing, about a job over 12 minutes and a test over 60 seconds.
 
-Run a job's checks locally with the command its step runs, such as `moon run root:integration-batch -- libs`
-or `cargo test --workspace --exclude lorebay-cli --lib --bins --locked --features lorebay-server/entity-generation`.
+Run a job's checks locally with the command its step runs, such as `moon run root:integration-batch -- libs`.
 
 ## Repository layout
 
