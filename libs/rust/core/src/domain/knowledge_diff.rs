@@ -78,10 +78,15 @@ pub(super) fn proposal_before(
         return None;
     }
     let old = change_baseline(child, entry, versions);
+    let summary = if is_restoring_deleted(child, entry, versions) {
+        String::new()
+    } else {
+        old.summary.to_owned()
+    };
     Some(KnowledgeProposalBefore {
         name: display_name_or_derived(old.path, old.display_name, old.derived_display_name),
         path: old.path.to_owned(),
-        summary: old.summary.to_owned(),
+        summary,
         rule: old.rule,
     })
 }
@@ -210,7 +215,7 @@ fn is_restoring_deleted(
         .find(|version| {
             version.knowledge_id == child.knowledge_id && version.version == base_version
         })
-        .is_some_and(|version| version.kind == "delete")
+        .is_some_and(|version| version.kind == "deletion")
 }
 
 fn change_rows(

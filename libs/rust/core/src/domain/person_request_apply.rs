@@ -385,7 +385,7 @@ async fn prepare_rejection(
     let number = parent
         .number
         .ok_or_else(|| anyhow::anyhow!("Proposal request has no key number"))?;
-    check_hash(write, caller, parent, &model, &rejection.hash).await?;
+    check_rejection_hash(write, caller, parent, &model, &rejection.hash).await?;
     let duplicate = validate_duplicate_entry(
         model.space_id,
         rejection.duplicate_of.as_ref(),
@@ -1314,14 +1314,13 @@ async fn lock_create_slot(
     Ok((entry, number))
 }
 
-async fn check_hash(
+async fn read_proposal_for_hash(
     write: &Write<'_>,
     caller: &Caller,
     parent: &person_request::Model,
     model: &proposal::Model,
-    hash: &str,
-) -> Result<(), PersonRequestError> {
-    validate_proposal_hash(hash)?;
+    held_edits: held_edit::HeldEdits,
+) -> Result<(super::KnowledgeProposal, Vec<String>), PersonRequestError> {
     let parent_space_id = parent
         .space_id
         .ok_or_else(|| anyhow::anyhow!("Proposal request has no space"))?;
@@ -1333,7 +1332,7 @@ async fn check_hash(
             Some(&parent_space_id.to_string()),
             ItemRef::Id(&parent.id.to_string()),
         ),
-        held_edit::HeldEdits::Shown,
+        held_edits,
     )
     .await?;
     let difference = proposal_difference_for(&current.details, &model.id.to_string());
@@ -1343,6 +1342,19 @@ async fn check_hash(
         .into_iter()
         .find(|child| child.id == model.id.to_string())
         .ok_or(PersonRequestError::NotFound)?;
+    Ok((proposal, difference))
+}
+
+async fn check_hash(
+    write: &Write<'_>,
+    caller: &Caller,
+    parent: &person_request::Model,
+    model: &proposal::Model,
+    hash: &str,
+) -> Result<(), PersonRequestError> {
+    validate_proposal_hash(hash)?;
+    let (proposal, difference) =
+        read_proposal_for_hash(write, caller, parent, model, held_edit::HeldEdits::Shown).await?;
     if proposal.hash != hash {
         return Err(PersonRequestError::ProposalChanged {
             proposal: Box::new(proposal),
@@ -1350,6 +1362,32 @@ async fn check_hash(
         });
     }
     Ok(())
+}
+
+async fn check_rejection_hash(
+    write: &Write<'_>,
+    caller: &Caller,
+    parent: &person_request::Model,
+    model: &proposal::Model,
+    hash: &str,
+) -> Result<(), PersonRequestError> {
+    match check_hash(write, caller, parent, model, hash).await {
+        Err(shown_err @ PersonRequestError::ProposalChanged { .. })
+            if !caller.is_agent()
+                && model.held_edit_by.is_some()
+                && model.held_edit_by == stored_id(&caller.person_id) =>
+        {
+            let (hidden, _) =
+                read_proposal_for_hash(write, caller, parent, model, held_edit::HeldEdits::Hidden)
+                    .await?;
+            if hidden.hash == hash {
+                Ok(())
+            } else {
+                Err(shown_err)
+            }
+        }
+        other => other,
+    }
 }
 
 async fn apply_delete(
@@ -1498,6 +1536,12 @@ async fn hold_after_click(
 ) -> Result<StepUpWait, PersonRequestError> {
     if !is_rule_change(entry, stored) {
         return Err(PersonRequestError::NeedsClick(Box::new(wait)));
+    }
+    if !super::step_ups::step_up_served(write.state().settings()) {
+        return Err(PersonRequestError::NoApprovalPage(message!(
+            messages,
+            "core-server-feature-unsupported-rule-step-up"
+        )));
     }
     if wait.destination.is_none() {
         return Err(PersonRequestError::NoApprovalPage(wait.detail));

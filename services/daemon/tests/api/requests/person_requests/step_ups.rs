@@ -1540,12 +1540,32 @@ async fn batch_proposal_item(team: &RuleTeam, req_id: &str, query: &str) -> Valu
     body["items"][0]["proposals"][0].clone()
 }
 
-#[tokio::test]
-async fn approve_knowledge_restoring_deleted_entry_shows_full_body_as_added() {
-    let team = RuleTeam::start(RuleMode::StepUp).await;
-    let entry = seed(&team.server, &team.sam, "Deleted rule").await;
+fn assert_restored_diff(diff: &[Value], entry_summary: &str, body: &str, label: &str) {
+    assert!(
+        diff.iter()
+            .any(|row| row.as_str().unwrap().starts_with("Restores ")),
+        "expected Restores row on {label} in {diff:?}"
+    );
+    assert!(
+        diff.iter()
+            .any(|row| row.as_str().unwrap() == format!("Summary: {entry_summary}")),
+        "expected Summary row on {label} in {diff:?}"
+    );
+    assert!(
+        diff.last()
+            .unwrap()
+            .as_str()
+            .unwrap()
+            .contains(&format!("{{+{body}+}}")),
+        "expected full restored body on {label} in {diff:?}"
+    );
+}
+
+async fn propose_deleted_rule_restore(team: &RuleTeam, title: &str) -> (String, Value) {
+    let entry = seed(&team.server, &team.sam, title).await;
     let entry_key = entry["key"].as_str().unwrap();
-    let entry_content = entry["content"].as_str().unwrap();
+    let entry_summary = entry["summary"].as_str().unwrap().to_owned();
+    assert!(!entry_summary.is_empty());
     delete_entry(&team.server, &team.sam, entry_key).await;
     let task = tasks::create(&team.server, &team.harbor, "team", "Restore").await;
     let req = call(
@@ -1562,6 +1582,13 @@ async fn approve_knowledge_restoring_deleted_entry_shows_full_body_as_added() {
         }),
     )
     .await;
+    (entry_summary, req)
+}
+
+#[tokio::test]
+async fn approve_knowledge_restoring_deleted_entry_shows_full_body_as_added() {
+    let team = RuleTeam::start(RuleMode::StepUp).await;
+    let (entry_summary, req) = propose_deleted_rule_restore(&team, "Deleted rule").await;
     let req_id = req["id"].as_str().unwrap();
     let prop_id = req["proposals"][0]["id"].as_str().unwrap();
     let hash = req["proposals"][0]["hash"].as_str().unwrap();
@@ -1571,25 +1598,39 @@ async fn approve_knowledge_restoring_deleted_entry_shows_full_body_as_added() {
         &sam_web,
         &approve_path(prop_id),
         ("127.0.0.1", None, Some("step-up")),
-        json!({"hash": hash, "edit": {"summary": "Restored rule summary"}}),
+        json!({"hash": hash, "edit": {"content": "Restored rule body"}}),
     )
     .await;
     assert_eq!(wait.status(), StatusCode::ACCEPTED);
     let proposal = batch_proposal_item(&team, req_id, "&include_held_edits=true").await;
+    assert_eq!(proposal["before"]["summary"], "");
+    assert_eq!(proposal["change"]["entry"]["summary"], entry_summary);
     assert_eq!(proposal["change"]["text_changed"], true);
     let diff = proposal["change"]["difference"].as_array().unwrap();
-    assert!(
-        diff.iter()
-            .any(|row| row.as_str().unwrap().starts_with("Restores ")),
-        "expected Restores row in {diff:?}"
-    );
-    assert!(
-        diff.last()
-            .unwrap()
-            .as_str()
-            .unwrap()
-            .contains(&format!("{{+{entry_content}+}}")),
-        "expected full restored body as added text in {diff:?}"
+    assert_restored_diff(diff, &entry_summary, "Restored rule body", "pending review");
+
+    let sam_view = read(&team.server, &team.sam, req_id).await;
+    let edited_hash = sam_view["proposals"][0]["hash"].as_str().unwrap();
+    create_step_up_ok(&team.server, &sam_web, &sam_view, 0).await;
+    let applied = web_post_with(
+        &team.server,
+        &sam_web,
+        &approve_path(prop_id),
+        ("127.0.0.1", None, Some("step-up")),
+        json!({"hash": edited_hash}),
+    )
+    .await;
+    let applied = body(applied, StatusCode::OK).await;
+    assert_eq!(applied["proposals"][0]["status"], "approved");
+    let decided = read(&team.server, &team.sam, req_id).await;
+    let decided_diff = decided["words"]["proposals"][0]["difference"]
+        .as_array()
+        .unwrap();
+    assert_restored_diff(
+        decided_diff,
+        &entry_summary,
+        "Restored rule body",
+        "decided request",
     );
     team.server.stop().await;
 }
@@ -1631,5 +1672,108 @@ async fn approve_knowledge_refuses_edit_when_step_up_is_not_served() {
     assert_eq!(wait.status(), StatusCode::ACCEPTED);
     let waiting: Value = wait.json().await.unwrap();
     assert_eq!(waiting["outcome"], "waiting");
+    team.server.stop().await;
+}
+
+#[tokio::test]
+async fn approve_knowledge_refuses_handoff_edit_when_step_up_is_not_served() {
+    let team = RuleTeam::start(RuleMode::Off).await;
+    let req = propose_rule_via_mcp(&team, "Off handoff edit").await;
+    let req_id = req["id"].as_str().unwrap();
+    let prop_id = req["proposals"][0]["id"].as_str().unwrap();
+    let hash = req["proposals"][0]["hash"].as_str().unwrap();
+    let decline_args = json!({"proposal_id": prop_id, "hash": hash, "quote": "Hold off"});
+    call(&team.server, &team.juno, "decline_knowledge", decline_args).await;
+    let reopened = not_me_reopen(&team.server, &team.sam, req_id).await;
+    let reopened_hash = reopened["proposals"][0]["hash"].as_str().unwrap();
+
+    assert_problem(
+        request(
+            &team.server,
+            &team.sam,
+            Method::POST,
+            &approve_path(prop_id),
+            json!({"hash": reopened_hash, "edit": {"content": "Must not hold"}}),
+        )
+        .await,
+        StatusCode::NOT_IMPLEMENTED,
+        "server.feature_unsupported",
+    )
+    .await;
+    let after = read(&team.server, &team.sam, req_id).await;
+    assert!(after["proposals"][0]["edited"].is_null());
+    assert_ne!(after["proposals"][0]["new_content"], "Must not hold");
+    team.server.stop().await;
+}
+
+async fn propose_and_hold_rule_edit(
+    team: &RuleTeam,
+    web: &Value,
+    title: &str,
+    content: &str,
+) -> (String, String, String) {
+    let req = propose_rule_via_mcp(team, title).await;
+    let req_id = req["id"].as_str().unwrap().to_owned();
+    let prop_id = req["proposals"][0]["id"].as_str().unwrap().to_owned();
+    let original_hash = req["proposals"][0]["hash"].as_str().unwrap().to_owned();
+    let wait = web_post_with(
+        &team.server,
+        web,
+        &approve_path(&prop_id),
+        ("127.0.0.1", None, Some("step-up")),
+        json!({"hash": original_hash, "edit": {"content": content}}),
+    )
+    .await;
+    assert_eq!(wait.status(), StatusCode::ACCEPTED);
+    (req_id, prop_id, original_hash)
+}
+
+#[tokio::test]
+async fn decline_knowledge_accepts_original_and_held_hashes_after_rule_edit() {
+    let team = RuleTeam::start(RuleMode::StepUp).await;
+    let sam_web = create_password_session_ok(&team.server, DEVICE_A).await;
+
+    let (first_id, first_prop, first_original_hash) =
+        propose_and_hold_rule_edit(&team, &sam_web, "Decline original hash", "Held edit one").await;
+    assert_problem(
+        web_post_with(
+            &team.server,
+            &sam_web,
+            &decline_path(&first_prop),
+            ("127.0.0.1", None, None),
+            json!({"hash": "0".repeat(64), "text": "Wrong hash"}),
+        )
+        .await,
+        StatusCode::CONFLICT,
+        "knowledge.proposal_changed",
+    )
+    .await;
+    let declined = web_post_with(
+        &team.server,
+        &sam_web,
+        &decline_path(&first_prop),
+        ("127.0.0.1", None, None),
+        json!({"hash": first_original_hash, "text": "Declined from inbox"}),
+    )
+    .await;
+    let declined = body(declined, StatusCode::OK).await;
+    assert_eq!(declined["proposals"][0]["status"], "rejected");
+    let after_first = read(&team.server, &team.sam, &first_id).await;
+    assert!(after_first["proposals"][0].get("edited").is_none());
+
+    let (second_id, second_prop, second_original_hash) =
+        propose_and_hold_rule_edit(&team, &sam_web, "Decline held hash", "Held edit two").await;
+    let second_held_hash = batch_proposal_hash(&team, &second_id, "&include_held_edits=true").await;
+    assert_ne!(second_held_hash, second_original_hash);
+    let declined = web_post_with(
+        &team.server,
+        &sam_web,
+        &decline_path(&second_prop),
+        ("127.0.0.1", None, Some("step-up")),
+        json!({"hash": second_held_hash, "text": "Declined from step-up"}),
+    )
+    .await;
+    let declined = body(declined, StatusCode::OK).await;
+    assert_eq!(declined["proposals"][0]["status"], "rejected");
     team.server.stop().await;
 }
