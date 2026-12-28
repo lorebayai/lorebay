@@ -564,9 +564,11 @@ async fn non_web_join_approve(
         return Ok(ApproveRequestOutcome::Waiting(StepUpWait {
             waiting_on,
             request_id: Some(parent.id.to_string()),
+            proposal_id: None,
             short_link: request_short_link(write.state().settings(), &parent.link_token),
             detail: message!(messages, "core-caller-browser-only-join-ok"),
             destination: None,
+            removed: Vec::new(),
         }));
     }
     if parent.status == "resolved" && parent.resolution_decision.as_deref() == Some("ok_agent") {
@@ -839,9 +841,15 @@ pub async fn record_request_pickup(
     .await?;
     let now = stored_time(write.now_millis()?)?.with_timezone(&chrono::Utc);
     let before_status = row.status.clone();
-    settle_or_take_back(write, &mut row, now, HoldAction::Keep).await?;
+    let settled = settle_or_take_back(write, &mut row, now, HoldAction::Keep).await?;
     super::goals::refresh_if_reopened(write, &before_status, &row).await?;
-    super::task_leases::reconcile_request(write, &row).await?;
+    // A settled Not me already reconciled the task; an unsettled pickup has no task operation.
+    if settled
+        .as_ref()
+        .is_some_and(|hold| hold.kind == "pick" && hold.state == "settled")
+    {
+        super::task_leases::reconcile_request(write, &row).await?;
+    }
     if row.status == "resolved" && row.picked_up_at.is_none() {
         row.picked_up_at = Some(now.fixed_offset());
         save_request(write, &row).await?;

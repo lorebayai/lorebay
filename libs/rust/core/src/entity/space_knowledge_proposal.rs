@@ -48,6 +48,10 @@ pub struct Model {
     pub decision_id: Option<Uuid>,
     pub decided_by: Option<Uuid>,
     pub decided_at: Option<DateTimeWithTimeZone>,
+    pub edited: bool,
+    #[sea_orm(column_type = "JsonBinary", nullable)]
+    pub held_edit: Option<Json>,
+    pub held_edit_by: Option<Uuid>,
     #[sea_orm(column_type = "Text", nullable)]
     pub decline_reason: Option<String>,
     pub decline_duplicate_of: Option<Uuid>,
@@ -93,6 +97,14 @@ pub enum Relation {
     #[sea_orm(
         belongs_to = "super::space_person::Entity",
         from = "(Column::TenantId, Column::DecidedBy)",
+        to = "(super::space_person::Column::TenantId, super::space_person::Column::Id)",
+        on_update = "NoAction",
+        on_delete = "NoAction"
+    )]
+    SpacePerson4,
+    #[sea_orm(
+        belongs_to = "super::space_person::Entity",
+        from = "(Column::TenantId, Column::HeldEditBy)",
         to = "(super::space_person::Column::TenantId, super::space_person::Column::Id)",
         on_update = "NoAction",
         on_delete = "NoAction"

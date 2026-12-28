@@ -49,6 +49,7 @@ pub(super) struct ArrivalLookups<'a> {
     pub requests: &'a HashMap<Uuid, space_person_request::Model>,
     pub assignments: &'a HashMap<Uuid, space_request_assignment::Model>,
     pub proposals: &'a HashMap<Uuid, Vec<space_knowledge_proposal::Model>>,
+    pub stale_entries: &'a HashMap<Uuid, String>,
     pub duplicates: &'a HashMap<Uuid, String>,
     pub relays: &'a HashMap<Uuid, space_request_relay::Model>,
     pub verdicts: &'a HashMap<Uuid, space_task_verdict::Model>,
@@ -547,6 +548,13 @@ pub(super) fn format_goal_changed(
     format_goal_notice(row, lookups, "goal_changed")
 }
 
+pub(super) fn format_goal_reopened(
+    row: &agent_arrival::Model,
+    lookups: &ArrivalLookups<'_>,
+) -> Option<ArrivalItem> {
+    format_goal_notice(row, lookups, "goal_reopened")
+}
+
 pub(super) fn format_goal_dropped(
     row: &agent_arrival::Model,
     lookups: &ArrivalLookups<'_>,
@@ -668,7 +676,13 @@ fn format_goal_notice(
     };
     let goal_id = match task {
         Some(_) => row.source_id?,
-        None => lookups.pursuits.get(&row.source_id?)?.goal_id,
+        None => {
+            let id = row.source_id?;
+            lookups
+                .pursuits
+                .get(&id)
+                .map_or(id, |pursuit| pursuit.goal_id)
+        }
     };
     let goal = lookups.goals.get(&goal_id)?;
     if kind == "goal_ready"
@@ -685,6 +699,7 @@ fn format_goal_notice(
             "goal_returned" => "A goal returned to Proposed",
             "goal_achieved" => "A goal was achieved",
             "goal_changed" => "A goal changed",
+            "goal_reopened" => "A goal was reopened",
             "goal_not_yet" => "A goal isn't achieved yet",
             "goal_ready" => "A goal is ready to confirm",
             _ => "A goal was dropped",
@@ -726,6 +741,14 @@ fn private_goal_notice_words(
             let version = row.version.unwrap_or(goal.terms_version);
             changed_words(goal_key, task_key, &actor, version)
         }
+        "goal_reopened" => {
+            let version = row.version.unwrap_or(goal.terms_version);
+            let ended_pursuer = row
+                .source_id
+                .and_then(|id| lookups.pursuits.get(&id))
+                .is_some_and(|pursuit| pursuit.ended_at.is_some());
+            reopened_words((goal_key, task_key), &actor, (version, ended_pursuer))
+        }
         "goal_not_yet" => {
             let reason = match row.request_id {
                 Some(id) => lookups.requests.get(&id)?.resolution_text.as_deref()?,
@@ -749,6 +772,22 @@ fn changed_words(goal_key: &str, task_key: Option<&str>, actor: &str, version: i
     let with_task = task_key.map_or_else(String::new, |key| format!(" with {key}"));
     format!(
         "{goal_key} is at terms v{version} now, changed by {actor}. Read {goal_key} before you go on{with_task}."
+    )
+}
+
+fn reopened_words(
+    (goal_key, task_key): (&str, Option<&str>),
+    actor: &str,
+    (version, ended_pursuer): (i64, bool),
+) -> String {
+    let with_task = task_key.map_or_else(String::new, |key| format!(" with {key}"));
+    let action = if ended_pursuer {
+        " and pursue it again"
+    } else {
+        ""
+    };
+    format!(
+        "{actor} reopened {goal_key} at terms v{version}. Read {goal_key}{action} before you go on{with_task}."
     )
 }
 
@@ -937,12 +976,71 @@ fn answer_words(
     }
 }
 
+fn stale_knowledge_words(
+    row: &agent_arrival::Model,
+    request: &space_person_request::Model,
+    label: &str,
+    lookups: &ArrivalLookups<'_>,
+) -> Option<String> {
+    let list = lookups.proposals.get(&request.id)?;
+    let item = row.source_id.and_then(|id| {
+        list.iter()
+            .find(|proposal| proposal.id == id && proposal.status == "stale")
+    })?;
+    let decider = person_name(lookups.names, row.actor_person_id.or(request.decided_by));
+    let time = decided_clock(item.decided_at, row.created_at);
+    let entry_ref = lookups.stale_entries.get(&item.knowledge_id).map_or_else(
+        || item.knowledge_id.to_string(),
+        |key| format!("{key} ({})", item.knowledge_id),
+    );
+    if list.len() > 1 {
+        return Some(format!(
+            "Proposal for entry {entry_ref} in {label} ({}) ended by {decider} at {time}: the entry was removed",
+            request.id
+        ));
+    }
+    Some(format!(
+        "{label} ({}) ended by {decider} at {time}: entry {entry_ref} was removed",
+        request.id
+    ))
+}
+
+fn relayed_knowledge_answer_words(
+    row: &agent_arrival::Model,
+    request: &space_person_request::Model,
+    label: &str,
+    lookups: &ArrivalLookups<'_>,
+) -> Option<String> {
+    let relay = row
+        .source_id
+        .and_then(|id| lookups.relays.get(&id))
+        .filter(|relay| {
+            relay.tenant_id == request.tenant_id
+                && relay.request_id == Some(request.id)
+                && matches!(
+                    relay.operation.as_str(),
+                    "decline_knowledge" | "approve_knowledge"
+                )
+        })?;
+    let decider = person_name(lookups.names, row.actor_person_id.or(Some(relay.person_id)));
+    let time = english_clock(row.created_at.with_timezone(&Utc));
+    let verb = if relay.operation == "approve_knowledge" {
+        "approved"
+    } else {
+        "declined"
+    };
+    Some(format!("{label} {verb} by {decider} at {time}"))
+}
+
 fn knowledge_answer_words(
     row: &agent_arrival::Model,
     request: &space_person_request::Model,
     label: &str,
     lookups: &ArrivalLookups<'_>,
 ) -> String {
+    if let Some(words) = stale_knowledge_words(row, request, label, lookups) {
+        return words;
+    }
     let exact = row.source_id.and_then(|id| {
         lookups.proposals.get(&request.id).and_then(|list| {
             list.iter()
@@ -950,26 +1048,9 @@ fn knowledge_answer_words(
         })
     });
     if exact.is_none()
-        && let Some(relay) = row
-            .source_id
-            .and_then(|id| lookups.relays.get(&id))
-            .filter(|relay| {
-                relay.tenant_id == request.tenant_id
-                    && relay.request_id == Some(request.id)
-                    && matches!(
-                        relay.operation.as_str(),
-                        "decline_knowledge" | "approve_knowledge"
-                    )
-            })
+        && let Some(words) = relayed_knowledge_answer_words(row, request, label, lookups)
     {
-        let decider = person_name(lookups.names, row.actor_person_id.or(Some(relay.person_id)));
-        let time = english_clock(row.created_at.with_timezone(&Utc));
-        let verb = if relay.operation == "approve_knowledge" {
-            "approved"
-        } else {
-            "declined"
-        };
-        return format!("{label} {verb} by {decider} at {time}");
+        return words;
     }
     let proposal = exact.or_else(|| {
         lookups
@@ -990,6 +1071,11 @@ fn knowledge_answer_words(
         row.created_at,
     );
     if approved {
+        if proposal.is_some_and(|item| item.edited) {
+            return format!(
+                "{label} approved by {decider} at {time}. {decider} changed its text before approving, so read the entry for what is in force."
+            );
+        }
         return format!("{label} approved by {decider} at {time}");
     }
     match proposal.and_then(|item| knowledge_decline_reason(item, lookups.duplicates)) {
@@ -1314,7 +1400,8 @@ mod tests {
         let pursuits = HashMap::from([(pursuit.id, pursuit)]);
         let goals = HashMap::from([(goal.id, goal)]);
         let (names, tasks, plans, flips, requests) = Default::default();
-        let (assignments, proposals, duplicates, relays, verdicts) = Default::default();
+        let (assignments, proposals, stale_entries, duplicates, relays, verdicts) =
+            Default::default();
         let (headlines, agents, plan_agents) = Default::default();
         let lookups = ArrivalLookups {
             settings: &settings,
@@ -1328,6 +1415,7 @@ mod tests {
             requests: &requests,
             assignments: &assignments,
             proposals: &proposals,
+            stale_entries: &stale_entries,
             duplicates: &duplicates,
             relays: &relays,
             verdicts: &verdicts,

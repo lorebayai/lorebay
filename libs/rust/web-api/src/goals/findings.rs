@@ -287,18 +287,20 @@ async fn complete_finding_start<S: WebApiState>(
         space: &store.space_id,
         file: &store.file_id,
     };
-    put_agent_file_part(
-        state.library(),
-        state.file_streams(),
-        caller,
-        StorePart {
-            at: at.clone(),
-            store: &store.id,
-            offset: 0,
-        },
-        stream::iter([Ok(content.into())]).boxed(),
-    )
-    .await?;
+    if store.received < store.declared_size {
+        put_agent_file_part(
+            state.library(),
+            state.file_streams(),
+            caller,
+            StorePart {
+                at: at.clone(),
+                store: &store.id,
+                offset: 0,
+            },
+            stream::iter([Ok(content.into())]).boxed(),
+        )
+        .await?;
+    }
     let prepared = prepare_agent_file_report(
         state.library(),
         state.file_streams(),

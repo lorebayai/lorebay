@@ -445,7 +445,13 @@ async fn apply_take_back(
         .void(relay.clone(), actor, now)
         .await?;
     record_take_back(write, caller, &context, &entry, &request);
-    queue_taken_back(write, &original, relay.id, actor, stored_time(now)?);
+    queue_taken_back(
+        write,
+        &original,
+        (relay.id, relay.agent_id),
+        actor,
+        stored_time(now)?,
+    );
     let version = super::knowledge::latest(write.transaction(), &entry).await?;
     let entry = named_entry((write.state(), caller), write.handle(), entry, version).await?;
     let request = person_request_result(
@@ -593,6 +599,8 @@ async fn open_reversal(
         &[PreparedBatch {
             parent: parent.clone(),
             proposals: vec![proposal],
+            replaced: Vec::new(),
+            revisions: Vec::new(),
             removed: Vec::new(),
             opened: true,
             rule_change: false,
@@ -761,6 +769,7 @@ async fn lock_approval_target(
                 .to_string(),
             WriteOperation::NotMeKnowledge,
             None,
+            false,
         ),
     )
     .await?;

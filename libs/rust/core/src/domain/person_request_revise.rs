@@ -241,7 +241,7 @@ async fn refresh_proposal(
     KnowledgeProposalRevisionRepository::builder()
         .connection(write.transaction())
         .build()
-        .insert(revision_of(&proposal))
+        .insert_many(vec![revision_of(&proposal)])
         .await?;
     let was_outdated = proposal_outdated(&proposal, entry);
     if proposal.action != "create" {
@@ -250,20 +250,7 @@ async fn refresh_proposal(
         proposal.base_display_name = entry.display_name.clone();
     }
     if let Some(changes) = changes {
-        proposal.new_path = changes.path.or(proposal.new_path);
-        match changes.display_name {
-            super::DisplayNameChange::Keep => {}
-            super::DisplayNameChange::Clear => {
-                proposal.clear_display_name = true;
-                proposal.new_display_name = None;
-            }
-            super::DisplayNameChange::Set(name) => {
-                proposal.clear_display_name = false;
-                proposal.new_display_name = Some(name);
-            }
-        }
-        proposal.new_summary = changes.summary.or(proposal.new_summary);
-        proposal.new_content = changes.content.or(proposal.new_content);
+        apply_text_changes(&mut proposal, &changes);
         proposal.new_rule = changes.rule.or(proposal.new_rule);
     }
     if proposal.action == "change" {
@@ -283,10 +270,38 @@ async fn refresh_proposal(
     proposal.revised_by = Some(require_stored_id(&caller.person_id)?);
     proposal.reviser_agent_id = caller.agent_id();
     proposal.revised_at = Some(stored_time(now_millis()?)?);
+    proposal.held_edit = None;
+    proposal.held_edit_by = None;
     Ok((proposal, was_outdated))
 }
 
-async fn refresh_reserved_entry(
+pub(super) fn apply_text_changes(
+    proposal: &mut space_knowledge_proposal::Model,
+    changes: &KnowledgeChanges,
+) {
+    if let Some(path) = &changes.path {
+        proposal.new_path = Some(path.clone());
+    }
+    match &changes.display_name {
+        super::DisplayNameChange::Keep => {}
+        super::DisplayNameChange::Clear => {
+            proposal.clear_display_name = true;
+            proposal.new_display_name = None;
+        }
+        super::DisplayNameChange::Set(name) => {
+            proposal.clear_display_name = false;
+            proposal.new_display_name = Some(name.clone());
+        }
+    }
+    if let Some(summary) = &changes.summary {
+        proposal.new_summary = Some(summary.clone());
+    }
+    if let Some(content) = &changes.content {
+        proposal.new_content = Some(content.clone());
+    }
+}
+
+pub(super) async fn refresh_reserved_entry(
     write: &Write<'_>,
     proposal: &space_knowledge_proposal::Model,
     entry: &space_knowledge::Model,

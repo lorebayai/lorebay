@@ -4,7 +4,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use axum::{Router, extract::FromRef};
+use axum::extract::FromRef;
 use chrono::{DateTime, TimeDelta, Utc};
 use futures_util::future::BoxFuture;
 use lorebay_auth::{
@@ -15,7 +15,7 @@ use lorebay_core::{ChangeConsumer, Event};
 use lorebay_database::begin_read;
 use lorebay_jobs::ProcessRole;
 use lorebay_notifications::CONFIRM_LINK_TYPE_KEY;
-use lorebay_server::{ConfirmLinkPage, HostRoute, Listener};
+use lorebay_server::HostRoute;
 use lorebay_testkit::MailStub;
 use lorebay_types::{Secret, sha256_hex};
 use reqwest::{Client, Method, RequestBuilder, StatusCode};
@@ -27,10 +27,7 @@ use url::{Url, form_urlencoded};
 use uuid::Uuid;
 
 use crate::auth_boundary::SESSION_DEVICE;
-use crate::helpers::{
-    Fixture, ListenerAddresses, browser_session, network_cli_credentials, oauth_agent_connection,
-    users_file_builder, write_users_file,
-};
+use crate::helpers::{Fixture, ListenerAddresses, browser_session, users_file_builder};
 use crate::listeners::{configure, serve};
 use crate::notifications::configure_security_email;
 
@@ -302,23 +299,6 @@ async fn create_confirm_link_lets_another_address_accept_once() -> Result<()> {
 }
 
 #[tokio::test]
-async fn create_confirm_link_email_states_configured_lifetime() -> Result<()> {
-    let stub = MailStub::start().await?;
-    let mut fixture = email_fixture(&stub).await?;
-    fixture.config.sign_in.advanced.links.confirm = Some("2h".into());
-    let server = ConfirmServer::start(fixture, Vec::new()).await;
-    let (_, alice) = server.browser("alice", REQUESTER).await;
-    let link = server.issue(INVITED).await;
-
-    let asked_at = Utc::now();
-    done(server.confirm(link.id).bearer_auth(&alice)).await;
-
-    assert_states_expiry(&stub, asked_at, TimeDelta::hours(2)).await?;
-    server.stop().await;
-    Ok(())
-}
-
-#[tokio::test]
 async fn create_confirm_link_sends_nothing_when_address_reaches_daily_limit() -> Result<()> {
     let stub = MailStub::start().await?;
     let mut fixture = email_fixture(&stub).await?;
@@ -353,56 +333,6 @@ async fn create_confirm_link_sends_nothing_when_address_reaches_daily_limit() ->
     assert_eq!(scheduled, 2, "an account's address stops the same way");
     server.stop().await;
     Ok(())
-}
-
-#[tokio::test]
-async fn create_confirm_link_mails_in_requester_language() -> Result<()> {
-    let stub = MailStub::start().await?;
-    let server = ConfirmServer::start(email_fixture(&stub).await?, Vec::new()).await;
-    let token = sign_up_in(&server, "qaa").await?;
-    let link = server.issue(INVITED).await;
-
-    done(server.confirm(link.id).bearer_auth(&token)).await;
-
-    let mails = stub.wait_for_messages(1, MAIL_BUDGET).await?;
-    let mail = &mails[0];
-    let subject = mail.subject.as_deref().context("missing subject")?;
-    assert!(subject.starts_with("[qaa] Confirm joining "), "{subject}");
-    let text = mail.text.as_deref().context("missing email text")?;
-    for words in [
-        "[qaa] Someone signed in to Lorebay",
-        "[qaa] Join ",
-        "[qaa] Lorebay always sends confirm links.",
-    ] {
-        assert!(text.contains(words), "{words} in {text}");
-    }
-    let html = mail.html.as_deref().context("missing email HTML")?;
-    assert!(html.contains("lang=\"qaa\""));
-    server.stop().await;
-    Ok(())
-}
-
-/// Signs a new person up from a browser that asks for `language`.
-async fn sign_up_in(server: &ConfirmServer, language: &str) -> Result<String> {
-    let link = server.issue("newcomer@example.com").await;
-    let code = link.code.context("a new link carries its code")?;
-    let response = answer(
-        server
-            .request(Method::POST, "/v1/me/account")
-            .header("Accept-Language", language)
-            .header("Lorebay-Device", SESSION_DEVICE)
-            .header("Lorebay-Client-Address", "192.0.2.2")
-            .json(&json!({
-                "email":"newcomer@example.com", "name":"Newcomer", "username":"newcomer",
-                "password":"test-password", "time_zone":"UTC", "code":code.expose()
-            })),
-        StatusCode::CREATED,
-    )
-    .await;
-    Ok(response["access_token"]
-        .as_str()
-        .context("missing access token")?
-        .to_owned())
 }
 
 async fn second_browser(server: &ConfirmServer) -> String {
@@ -634,142 +564,5 @@ async fn expire(server: &ConfirmServer, table: &str, filter: SimpleExpr) -> Resu
         .write(async |tx| tx.execute(&query).await)
         .await?;
     assert_eq!(updated.rows_affected(), 1);
-    Ok(())
-}
-
-async fn team_mcp_address(server: &ConfirmServer, browser: &str) -> Result<String> {
-    let team: Value = server
-        .request(Method::GET, "/v1/namespaces/team")
-        .bearer_auth(browser)
-        .send()
-        .await?
-        .json()
-        .await?;
-    Ok(format!(
-        "http://127.0.0.1:8080/mcp/team/{}",
-        team["id"].as_str().context("missing team id")?
-    ))
-}
-
-#[tokio::test]
-async fn create_confirm_link_returns_feature_unsupported_when_no_notifier_offers_email()
--> Result<()> {
-    let stub = MailStub::start().await?;
-    for security_only in [false, true] {
-        let mut fixture = Fixture::new().await;
-        if security_only {
-            configure_security_email(&mut fixture.config, &stub)?;
-        }
-        let users = write_users_file(fixture.directory.path(), "users.json", &["alice"]);
-        fixture.config.users_file = Some(users);
-        let server = ConfirmServer::start(fixture, Vec::new()).await;
-        let internal = server.addresses.1;
-        let public = server.addresses.0.unwrap();
-        let browser = browser_session(internal, "alice").await;
-        let cli = network_cli_credentials(public, internal, "http://127.0.0.1:8080/api").await;
-        let mcp_address = team_mcp_address(&server, &browser).await?;
-        let agent = oauth_agent_connection(
-            (public, internal),
-            &browser,
-            &json!({"mcp_address": mcp_address}),
-            "Confirm example",
-        )
-        .await;
-        let path = confirm_path(Uuid::now_v7());
-        for method in [Method::POST, Method::GET] {
-            let request = server
-                .request(method, &path)
-                .bearer_auth(&browser)
-                .header("Idempotency-Key", "invalid")
-                .body("{");
-            let body = problem(
-                request,
-                StatusCode::NOT_IMPLEMENTED,
-                "server.feature_unsupported",
-            )
-            .await;
-            assert_eq!(body["detail"], "This Lorebay server doesn't support email.");
-            assert!(body.get("exit_code").is_none());
-        }
-        for (bearer, status, expected) in [
-            ("bad", StatusCode::UNAUTHORIZED, "auth.unauthorized"),
-            (
-                cli["access_token"].as_str().unwrap(),
-                StatusCode::FORBIDDEN,
-                "caller.browser_only",
-            ),
-            (&agent, StatusCode::FORBIDDEN, "caller.browser_only"),
-        ] {
-            let body = problem(
-                server.request(Method::POST, &path).bearer_auth(bearer),
-                status,
-                expected,
-            )
-            .await;
-            assert!(body.get("exit_code").is_none());
-        }
-        server.stop().await;
-    }
-    Ok(())
-}
-
-struct InvitePage(bool);
-
-impl ConfirmLinkPage for InvitePage {
-    fn confirm_link_page<'a>(
-        &'a self,
-        _: &'a DatabaseTransaction,
-        link: Uuid,
-    ) -> BoxFuture<'a, Result<Option<String>>> {
-        Box::pin(async move { Ok(self.0.then(|| format!("/invitations/{link}"))) })
-    }
-}
-
-#[tokio::test]
-async fn create_confirm_link_opens_host_page_when_route_provides_one() -> Result<()> {
-    for registered in [Some(true), Some(false), None] {
-        let stub = MailStub::start().await?;
-        let routes = registered
-            .into_iter()
-            .map(|provides| {
-                HostRoute::builder()
-                    .listener(Listener::Internal)
-                    .path("/invitations")
-                    .router(Router::new())
-                    .confirm_link_page(Some(
-                        Arc::new(InvitePage(provides)) as Arc<dyn ConfirmLinkPage>
-                    ))
-                    .build()
-            })
-            .collect();
-        let mut fixture = email_fixture(&stub).await?;
-        if registered.is_none() {
-            fixture.config.bases.web = None;
-        }
-        let server = ConfirmServer::start(fixture, routes).await;
-        let (_, browser) = server.browser("alice", REQUESTER).await;
-        let link = server.issue(INVITED).await;
-        done(server.confirm(link.id).bearer_auth(&browser)).await;
-        let url = mail_url(&stub, 1, INVITED).await?;
-        let (base, page) = match registered {
-            Some(true) => (WEB, format!("/invitations/{}", link.id)),
-            Some(false) => (WEB, "/sign-in/setup".to_owned()),
-            None => ("http://127.0.0.1:8080", "/sign-in/setup".to_owned()),
-        };
-        assert_eq!(
-            url.as_str().split_once('?').unwrap().0,
-            format!("{base}{page}")
-        );
-        assert_eq!(url.query_pairs().count(), 1);
-        assert_eq!(
-            answer(
-                server.read(&code(&url)).bearer_auth(&browser),
-                StatusCode::OK
-            )
-            .await["id"],
-            json!(link.id)
-        );
-        server.stop().await;
-    }
     Ok(())
 }

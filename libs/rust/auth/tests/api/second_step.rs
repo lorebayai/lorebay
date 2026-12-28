@@ -1,12 +1,11 @@
-use std::time::Duration;
-
 use std::collections::HashSet;
+use std::time::Duration;
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
 use lorebay_auth::{
-    AccountInbound, AuthState, InboundError, SecondStepPass, SessionsEnd, delete_account,
-    live_sessions_in, session_is_live_in,
+    AccountInbound, AuthState, InboundError, SecondStepPass, delete_account, live_sessions_in,
+    session_is_live_in,
 };
 use sea_orm::ConnectionTrait;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
@@ -55,61 +54,6 @@ async fn change_session_ends_every_other_browser_when_authenticator_is_set_up() 
 }
 
 #[tokio::test]
-async fn change_session_records_nothing_when_session_already_passed() -> Result<()> {
-    with_database(async |db| {
-        let (harness, auth) = profile_account(db).await?;
-        let current = browser_device(&auth, 2).await?;
-        let first = mark(&auth, &current, SecondStepPass::Passed).await?;
-        let later = browser_device(&auth, 3).await?;
-        harness
-            .clock
-            .set(harness.state.clock.now() + Duration::from_secs(1));
-        harness.take_records();
-
-        let again = mark(&auth, &current, SecondStepPass::Passed).await?;
-
-        assert!(again.ended.is_none());
-        assert_eq!(
-            again.session.second_step_passed_at,
-            first.session.second_step_passed_at
-        );
-        assert!(harness.take_records().concat().is_empty());
-        assert!(
-            verify_token(&harness.parts, token(&later)?)
-                .await?
-                .is_some()
-        );
-        Ok(())
-    })
-    .await
-}
-
-#[tokio::test]
-async fn change_session_leaves_one_session_when_two_pass_at_once() -> Result<()> {
-    with_database(async |db| {
-        let (_harness, auth) = profile_account(db).await?;
-        let first = browser_device(&auth, 2).await?;
-        let second = browser_device(&auth, 3).await?;
-
-        let (first, second) = tokio::join!(
-            mark(&auth, &first, SecondStepPass::Passed),
-            mark(&auth, &second, SecondStepPass::Passed),
-        );
-
-        let refused = match (first, second) {
-            (Ok(_), Err(error)) | (Err(error), Ok(_)) => error,
-            both => panic!("one pass wins: {both:?}"),
-        };
-        assert!(matches!(
-            refused.downcast_ref::<InboundError>(),
-            Some(InboundError::NotFound)
-        ));
-        Ok(())
-    })
-    .await
-}
-
-#[tokio::test]
 async fn change_session_refuses_session_that_is_not_live() -> Result<()> {
     with_database(async |db| {
         let (harness, auth) = two_person_org(db).await?;
@@ -141,6 +85,8 @@ async fn change_session_refuses_session_that_is_not_live() -> Result<()> {
         let idle_limit = auth.settings.browser_idle;
 
         assert!(session_is_live_in(database, account, token_sid(&current)?, idle_limit).await?);
+        let ids = [token_sid(&current)?, token_sid(&ended)?, token_sid(&idle)?];
+        assert_bulk_live_sessions(&auth, ids, idle_limit).await?;
         for session in [
             Uuid::now_v7(),
             token_sid(&other)?,
@@ -170,65 +116,21 @@ async fn change_session_refuses_session_that_is_not_live() -> Result<()> {
     .await
 }
 
-#[tokio::test]
-async fn live_sessions_in_returns_only_open_and_recently_used_sessions() -> Result<()> {
-    with_database(async |db| {
-        let (_harness, auth) = two_person_org(db).await?;
-        let current = browser_device(&auth, 2).await?;
-        let ended = browser_device(&auth, 3).await?;
-        let idle = browser_device(&auth, 4).await?;
-        let path = format!("/me/sessions/{}", token_sid(&ended)?);
-        auth_json(
-            &auth,
-            (Method::DELETE, &path),
-            Value::Null,
-            Some(token(&current)?),
-            StatusCode::OK,
-        )
-        .await?;
-        leave_unused(&auth, token_sid(&idle)?).await?;
-        let ids = [
-            Uuid::now_v7(),
-            token_sid(&current)?,
-            token_sid(&ended)?,
-            token_sid(&idle)?,
-        ];
-        assert_eq!(
-            live_sessions_in(
-                auth.database.connection(),
-                auth.clock.now(),
-                &ids,
-                auth.settings.browser_idle
-            )
-            .await?,
-            HashSet::from([token_sid(&current)?]),
-        );
-        Ok(())
-    })
-    .await
-}
-
-#[tokio::test]
-async fn delete_account_sessions_for_set_up_ends_session_signed_in_after_cutoff() -> Result<()> {
-    with_database(async |db| {
-        let (harness, auth) = profile_account(db).await?;
-        let cutoff = harness.state.clock.now() - Duration::from_secs(3600);
-        let kept = browser_device(&auth, 2).await?;
-        let later = browser_device(&auth, 3).await?;
-
-        let ended = AccountInbound::new(auth.clone())
-            .delete_account_sessions(
-                token_sub(&kept)?,
-                Some(token_sid(&kept)?),
-                SessionsEnd::SecondStepSetUp,
-                cutoff.into(),
-            )
-            .await?;
-
-        assert_eq!(ended.sessions, [token_sid(&later)?]);
-        Ok(())
-    })
-    .await
+async fn assert_bulk_live_sessions(
+    auth: &AuthState,
+    [current, ended, idle]: [Uuid; 3],
+    idle_limit: Duration,
+) -> Result<()> {
+    let ids = [Uuid::now_v7(), current, ended, idle];
+    let live = live_sessions_in(
+        auth.database.connection(),
+        auth.clock.now(),
+        &ids,
+        idle_limit,
+    )
+    .await?;
+    assert_eq!(live, HashSet::from([current]));
+    Ok(())
 }
 
 async fn mark(

@@ -79,6 +79,7 @@ pub struct SigningIn {
 
 pub struct DeviceSigningIn {
     pub code: String,
+    pub complete: Url,
     pub link: Url,
     login: SigningIn,
 }
@@ -826,6 +827,7 @@ impl DeviceSigningIn {
         assert_eq!(link.origin(), complete.origin());
         Self {
             code,
+            complete,
             link: link.clone(),
             login: SigningIn {
                 child,

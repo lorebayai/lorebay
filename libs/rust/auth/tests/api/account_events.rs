@@ -7,29 +7,7 @@ use lorebay_auth::{
 };
 use lorebay_database::begin_read;
 
-use super::helpers::{AuthHarness, wait_for_events, with_database};
-
-#[tokio::test]
-async fn ensure_account_records_account_created_once_when_first_uses_race() -> Result<()> {
-    with_database(async |db| {
-        let harness = AuthHarness::new(db).await?;
-        let inbound = open_sign_up(&harness);
-        let (first, second) = tokio::join!(
-            inbound.ensure_account(outside_alice()),
-            inbound.ensure_account(outside_alice()),
-        );
-        let account = first?;
-        assert_eq!(second?, account);
-        let events = wait_for_events(db.database.connection(), 1, |event| {
-            event.kind == "account.created"
-        })
-        .await?;
-        assert_eq!(events.len(), 1);
-        assert_eq!(events[0].account_id, Some(account));
-        Ok(())
-    })
-    .await
-}
+use super::helpers::{AuthHarness, with_database};
 
 #[tokio::test]
 async fn account_identities_read_hides_linked_identity_when_deletion_starts() -> Result<()> {

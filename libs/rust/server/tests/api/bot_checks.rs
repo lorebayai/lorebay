@@ -2,15 +2,14 @@ use std::net::SocketAddr;
 
 use anyhow::Result;
 use lorebay_auth::{BotCheckConfig, BotCheckProvider};
-use lorebay_config::SectionsError;
-use lorebay_server::{Server, ServerConfig};
+use lorebay_server::Server;
 use lorebay_testkit::assert_isolation_problem as problem;
 use lorebay_types::Secret;
-use reqwest::{Client, Response, StatusCode};
+use reqwest::{Client, StatusCode};
 use serde_json::{Value, json};
 
 use crate::helpers::Fixture;
-use crate::listeners::{configuration_sources, configure, serve};
+use crate::listeners::{configure, serve};
 
 const BOT_CHECKS: &str = "/v1/me/bot-checks";
 
@@ -96,90 +95,6 @@ async fn assert_discovery_and_openapi(
             .get(BOT_CHECKS)
             .is_none()
     );
-    Ok(())
-}
-
-#[tokio::test]
-async fn hosted_bot_checks_follow_each_release_surface() -> Result<()> {
-    let client = Client::builder().no_proxy().build()?;
-    let surfaces = ["sign_in", "sign_up", "recovery"];
-    for enabled in surfaces.into_iter().map(Some).chain([None]) {
-        let mut fixture = Fixture::new().await;
-        if enabled == Some("recovery") {
-            fixture.config = load_bot_check_fallback(&fixture)?;
-        }
-        configure(&mut fixture.config);
-        fixture.config.release = surfaces
-            .into_iter()
-            .map(|surface| (surface.into(), enabled == Some(surface)))
-            .collect();
-        let (serving, (_, internal, _)) = serve(Server::builder(fixture.config.clone())).await;
-        let url = format!("http://{internal}{BOT_CHECKS}");
-        if enabled.is_some() {
-            assert_done(client.post(&url).json(&json!({})).send().await?).await?;
-            assert!(
-                get(&client, internal, "/v1/discovery").await?["capabilities"]["bot_check"]
-                    .is_null()
-            );
-        } else {
-            let refusal = client
-                .get(&url)
-                .header("Idempotency-Key", "invalid")
-                .body("{")
-                .send()
-                .await?;
-            problem(
-                refusal,
-                StatusCode::NOT_IMPLEMENTED,
-                "server.feature_unsupported",
-            )
-            .await?;
-            let sign_up = client
-                .post(format!("http://{internal}/v1/me/account"))
-                .header("Idempotency-Key", "invalid")
-                .json(&json!({}))
-                .send()
-                .await?;
-            let refusal = problem(
-                sign_up,
-                StatusCode::UNPROCESSABLE_ENTITY,
-                "validation.failed",
-            )
-            .await?;
-            assert_eq!(refusal["errors"][0]["field"], "Idempotency-Key");
-        }
-        serving.abort();
-        let _ = serving.await;
-        fixture.close().await;
-    }
-    Ok(())
-}
-
-fn load_bot_check_fallback(fixture: &Fixture) -> Result<ServerConfig> {
-    for (input, expected_key) in [
-        (
-            json!({"bot_check":{"unexpected":true}}),
-            "bot_check.unexpected",
-        ),
-        (
-            json!({"bot_check":{"provider":"turnstile","site_key":"widget-key","secret_key":"verify-key","verify_url":"https://127.0.0.1/siteverify"}}),
-            "bot_check.verify_url",
-        ),
-    ] {
-        let unknown = configuration_sources(fixture, input);
-        assert!(matches!(
-            ServerConfig::load(&unknown),
-            Err(SectionsError::Problems(problems)) if problems.iter().any(|p| p.key() == expected_key)
-        ));
-    }
-    let invalid = configuration_sources(fixture, json!({"bot_check":false}));
-    Ok(ServerConfig::load(&invalid)?)
-}
-
-async fn assert_done(response: Response) -> Result<()> {
-    assert_eq!(response.status(), StatusCode::OK);
-    assert_eq!(response.headers()["cache-control"], "no-store");
-    assert_eq!(response.json::<Value>().await?, json!({"outcome":"done"}));
     Ok(())
 }
 

@@ -23,8 +23,9 @@ use lorebay_http::{
 use lorebay_jobs::ProcessRole;
 use lorebay_messages::message;
 use lorebay_problem::{ExitCodes, Problem};
+use lorebay_renderer::PreviewKind;
 use lorebay_types::Surface;
-use lorebay_web_api::file_routes;
+use lorebay_web_api::{WebApiState, file_routes};
 use tower::{ServiceExt, service_fn};
 use url::Url;
 
@@ -97,6 +98,25 @@ impl Routers {
 }
 
 pub(crate) const NAMESPACES: &str = "/v1/namespaces";
+
+fn render_source_routes(state: &AppState) -> Router<AppState> {
+    let routes = gate(
+        previews::version_render_routes(),
+        state,
+        PREVIEWS_SURFACE,
+        None,
+    );
+    if state
+        .library()
+        .settings()
+        .preview_kinds
+        .contains(&PreviewKind::Office)
+    {
+        routes.merge(previews::store_render_routes())
+    } else {
+        routes
+    }
+}
 
 /// Logical OSS route families; edits to OSS or health routes must update this list.
 pub(crate) const OSS_ROUTES: &[&str] = &[
@@ -930,15 +950,7 @@ fn identity_routes(state: &AppState, listener: Listener) -> Router<AppState> {
 fn render_routes(state: &AppState, http: (&Config, &HttpSettings)) -> Router {
     problems(
         listener(
-            application(
-                without_exit_codes(gate(
-                    previews::render_routes(),
-                    state,
-                    PREVIEWS_SURFACE,
-                    None,
-                ))
-                .with_state(state.clone()),
-            ),
+            application(without_exit_codes(render_source_routes(state)).with_state(state.clone())),
             ListenerKind::Render,
             http,
             None,

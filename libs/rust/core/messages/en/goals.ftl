@@ -216,6 +216,15 @@ core-feed-removed = Removed
 core-feed-goal-achieved = Achieved
 core-feed-goal-dropped = Dropped
 core-feed-goal-reopened = Reopened
+core-feed-goal-terms-changed = Changed terms to v{ $version }
+core-feed-decision-voided = Took back { $noun } on { $title } (Not me)
+core-feed-decision-voided-plain = Took back { $noun } (Not me)
+core-feed-decision-voided-removed = Took back a decision on a removed request
+core-feed-goal-declined-reason = Declined { $title } · { $reason }
+core-feed-goal-declined = Declined { $title }
+core-feed-goal-declined-plain = Declined a request
+core-feed-request-answered = { $verb } { $title }
+core-feed-request-answered-plain = { $verb } a request
 core-feed-goal-started = Started working on { $goal }
 core-feed-goal-ended = Stopped working on { $goal }
 core-feed-goal-health =
@@ -263,7 +272,7 @@ goal-spend-time = Give an RFC 3339 time no more than five minutes ahead.
 goal-spend-task-no-goal = Spend needs a task filed under a goal.
 goal-spend-total = Spend { $total } of { $budget }
 goal-spend-nothing-budget = { $budget } budget · nothing reported
-goal-spend-nothing = Nothing reported yet
+goal-spend-nothing = No spend reported yet
 goal-spend-figure = { $amount } · { $basis } · { $age }
 agent-spend-series = Agent spend · { $agent } · { $days } days · { $amounts } · today incomplete
 goal-spend-over-budget = Spend { $percent }% of budget
@@ -313,6 +322,7 @@ goal-update-done = { $agent } reports done · { $passed } of { $total } checked
 
 goal-health-ended = { $state ->
     [achieved] Achieved
+    [declined] Declined
     [proposed] Returned to proposed
    *[dropped] Dropped
 }
