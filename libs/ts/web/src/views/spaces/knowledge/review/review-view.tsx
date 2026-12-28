@@ -108,7 +108,7 @@ export function ReviewView(props: ReviewViewProps) {
         try {
           const answer = await send();
           if (!answer) return;
-          if (answer.kind === "refused")
+          if (answer.kind === "refused" || answer.kind === "unknown")
             for (const key of keys) claimed.current.delete(key);
           setResults((current) => new Map(current).set(target, answer));
         } catch (error) {
@@ -119,9 +119,13 @@ export function ReviewView(props: ReviewViewProps) {
                   kind: "refused" as const,
                   message: refusalText(t, raw) ?? raw.message,
                 }
-              : raw;
-          if (answer.kind === "refused")
-            for (const key of keys) claimed.current.delete(key);
+              : "messageKey" in raw
+                ? {
+                    kind: "unknown" as const,
+                    message: refusalText(t, raw) ?? raw.message,
+                  }
+                : raw;
+          for (const key of keys) claimed.current.delete(key);
           setResults((current) => new Map(current).set(target, answer));
         }
       }
@@ -614,7 +618,7 @@ function KnowledgeReview({
             onTakeBack={onTakeBack && takeBack}
             onNotMe={onNotMe}
             // The phone's pane covers the page's line.
-            outcome={phone ? refusal : undefined}
+            outcome={phone ? (refusal ?? outcome) : undefined}
             onApproveAll={(results) => {
               if (selected === undefined) setSelected(current.id);
               settle(current, results);
