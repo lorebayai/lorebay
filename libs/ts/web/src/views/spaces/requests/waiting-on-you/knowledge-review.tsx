@@ -18,6 +18,7 @@ import {
 } from "@lorebay/ui/read-first";
 import { DiffView } from "@lorebay/ui/diff-view";
 import { useFormats } from "@lorebay/ui/format";
+import { SheetBand } from "@lorebay/ui/sheet-band";
 import {
   useEffect,
   useEffectEvent,
@@ -138,30 +139,32 @@ export function KnowledgeReview({
                   </span>
                 </AccordionTrigger>
               </AccordionHeader>
-              <AccordionPanel>
-                {id === openChange && (
-                  <span className={css.diffEnd} ref={startOfDiff} />
-                )}
-                <DiffView
-                  entries={entries}
-                  title={title}
-                  path={targetTitle}
-                  changes={[
-                    {
-                      byline: asker,
-                      body: { before, after },
-                    },
-                  ]}
-                  surface="embedded"
-                  context="full"
-                  header="legend"
-                />
-                {id === openChange && (
-                  <>
-                    <span className={css.diffEnd} ref={endOfDiff} />
-                    {textKey && <TextEnd textKey={textKey} />}
-                  </>
-                )}
+              <AccordionPanel className={css.changePanel}>
+                <SheetBand>
+                  {id === openChange && (
+                    <span className={css.diffEnd} ref={startOfDiff} />
+                  )}
+                  <DiffView
+                    entries={entries}
+                    title={title}
+                    path={targetTitle}
+                    changes={[
+                      {
+                        byline: asker,
+                        body: { before, after },
+                      },
+                    ]}
+                    surface="embedded"
+                    context="full"
+                    header="legend"
+                  />
+                  {id === openChange && (
+                    <>
+                      <span className={css.diffEnd} ref={endOfDiff} />
+                      {textKey && <TextEnd textKey={textKey} />}
+                    </>
+                  )}
+                </SheetBand>
                 {!locked &&
                   !outcome &&
                   (declining === id && reject ? (
@@ -193,45 +196,46 @@ export function KnowledgeReview({
                       }}
                     />
                   ) : (
-                    <div className={css.actions} data-change>
-                      {accept && (
-                        <ReadFirstButton
-                          textKey={textKey}
-                          size="sm"
-                          onClick={(event) => {
-                            if (
-                              !isTextRead(textKey) ||
-                              tooSoon(event.detail > 0)
-                            )
-                              return;
-                            accept();
-                          }}
-                        >
-                          {t("web.requests.knowledgeReview.approve")}
-                        </ReadFirstButton>
-                      )}
-                      {reject && (
-                        <Button
-                          size="sm"
-                          data-decline-change
-                          onClick={() => {
-                            setDeclining(id);
-                          }}
-                        >
-                          {t("web.requests.decisionView.declineEllipsis")}
-                        </Button>
-                      )}
-                      {!seen && (
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          onClick={() => {
-                            view(id);
-                          }}
-                        >
-                          {t("web.requests.knowledgeReview.markViewed")}
-                        </Button>
-                      )}
+                    <div className={css.changeActions}>
+                      <ActionRow>
+                        {accept && (
+                          <ReadFirstButton
+                            textKey={textKey}
+                            variant="primary"
+                            data-dialog-submit=""
+                            onClick={(event) => {
+                              if (
+                                !isTextRead(textKey) ||
+                                tooSoon(event.detail > 0)
+                              )
+                                return;
+                              accept();
+                            }}
+                          >
+                            {t("web.requests.knowledgeReview.approve")}
+                          </ReadFirstButton>
+                        )}
+                        {reject && (
+                          <Button
+                            data-decline-change
+                            onClick={() => {
+                              setDeclining(id);
+                            }}
+                          >
+                            {t("web.requests.decisionView.declineEllipsis")}
+                          </Button>
+                        )}
+                        {!seen && (
+                          <Button
+                            variant="ghost"
+                            onClick={() => {
+                              view(id);
+                            }}
+                          >
+                            {t("web.requests.knowledgeReview.markViewed")}
+                          </Button>
+                        )}
+                      </ActionRow>
                     </div>
                   ))}
               </AccordionPanel>

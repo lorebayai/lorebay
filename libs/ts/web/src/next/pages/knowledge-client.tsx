@@ -2236,7 +2236,6 @@ function KnowledgeWorkspace({
       context={buildReviewContext(focusedProposal)}
       phone={phone}
       focusOnOpen
-      arrangeConfirmation
       editOnApprove={false}
       approveAll={false}
       outcome={phone ? focusOutcome : undefined}
