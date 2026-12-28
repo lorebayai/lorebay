@@ -6,7 +6,9 @@ use std::slice::from_ref;
 use chrono::{DateTime, Utc};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::Func;
-use sea_orm::{ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, QueryFilter, QuerySelect};
+use sea_orm::{
+    ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, QueryFilter, QuerySelect,
+};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
@@ -21,8 +23,8 @@ use crate::domain::key::{KeyKind, format_key};
 use crate::domain::space_access::check_caller_namespace;
 use crate::domain::stored::require_stored_id;
 use crate::entity::{consumer_position, event, indexed_change, space_goal, space_task};
-use crate::repository::{GoalSpendReportRepository, GoalUpdateRepository};
 use crate::events::after_position;
+use crate::repository::{GoalSpendReportRepository, GoalUpdateRepository};
 use crate::{Caller, LibraryState, Position};
 
 const CONSUMER: &str = "catch_up";
@@ -142,7 +144,10 @@ async fn require_fresh(
         .column(E::Id);
     let tail = in_window
         .clone()
-        .filter(after_position(tx.get_database_backend(), Position { xid, seq }))
+        .filter(after_position(
+            tx.get_database_backend(),
+            Position { xid, seq },
+        ))
         .into_tuple::<Uuid>()
         .one(tx)
         .await?;

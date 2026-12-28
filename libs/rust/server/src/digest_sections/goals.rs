@@ -1,4 +1,6 @@
-use lorebay_core::{GoalDigestRow, GoalDigestSpace, read_goal_changes_in, space_address};
+use lorebay_core::{
+    ACTIVITY_SURFACE, GoalDigestRow, GoalDigestSpace, read_goal_changes_in, space_address,
+};
 use lorebay_messages::{Message, TimeStyle, Value, message};
 use lorebay_notifications::DigestSpace;
 
@@ -32,7 +34,13 @@ impl ServerDigestSections {
             &ask.tenant_id.to_string(),
             &space.id.to_string(),
         );
-        let activity = Url::parse(&format!("{address}/feed"))?;
+        let activity = self
+            .library
+            .settings()
+            .released
+            .contains(ACTIVITY_SURFACE)
+            .then(|| Url::parse(&format!("{address}/feed")))
+            .transpose()?;
         let more = (space.more > 0).then(|| {
             linked(
                 message!(
@@ -82,7 +90,7 @@ impl ServerDigestSections {
             title = Value::Text(goal.title.clone())
         );
         let link = Url::parse(&format!("{address}/goals/{}", goal.key))?;
-        let mut text = linked(title, link);
+        let mut text = linked(title, Some(link));
         text.lines = self.goal_lines(ask, &goal);
         Ok(text)
     }
@@ -101,10 +109,17 @@ impl ServerDigestSections {
                 health = Value::Message(health(goal.health.as_deref()))
             ));
         }
-        let recent = goal.update.as_ref().is_some_and(|update| update.at >= ask.window.start);
+        let recent = goal
+            .update
+            .as_ref()
+            .is_some_and(|update| update.at >= ask.window.start);
         let counts = activity_counts(goal, recent);
         if !counts.is_empty() {
-            lines.push(message!(messages, "server-digest-goals-counts", counts = Value::List(counts)));
+            lines.push(message!(
+                messages,
+                "server-digest-goals-counts",
+                counts = Value::List(counts)
+            ));
         }
         for (unit, amount) in &goal.spend {
             lines.push(message!(
@@ -117,12 +132,12 @@ impl ServerDigestSections {
     }
 }
 
-fn linked(subject: Message, url: Url) -> RenderedText {
+fn linked(subject: Message, url: Option<Url>) -> RenderedText {
     RenderedText {
         subject: subject.clone(),
         preheader: None,
         lines: Vec::new(),
-        action: Some(Action {
+        action: url.map(|url| Action {
             sentence: None,
             link: Some(Link {
                 label: subject,
@@ -186,8 +201,16 @@ fn activity_counts(goal: &GoalDigestRow, recent: bool) -> Vec<Value> {
         (if recent { goal.results } else { 0 }, "results"),
         (goal.answers, "answers"),
         (goal.knowledge, "knowledge"),
-    ].into_iter().filter(|(count, _)| *count > 0).map(|(count, kind)| {
-        Value::Message(message!(messages, "server-digest-goals-count",
-            count = Value::Count(count), kind = Value::Text(kind.into())))
-    }).collect()
+    ]
+    .into_iter()
+    .filter(|(count, _)| *count > 0)
+    .map(|(count, kind)| {
+        Value::Message(message!(
+            messages,
+            "server-digest-goals-count",
+            count = Value::Count(count),
+            kind = Value::Text(kind.into())
+        ))
+    })
+    .collect()
 }
