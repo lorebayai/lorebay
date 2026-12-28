@@ -144,7 +144,7 @@ pub async fn propose_goal_change(
     clean(
         &mut input.rationale,
         "rationale",
-        crate::TASK_REASON_MAX_CHARACTERS,
+        write.state().settings().core.texts.reason,
     )?;
     let result = proposed_draft(write, caller, (&space, &row), &mut input).await?;
     super::change_proposal::open(write, caller, (&space, &row), (&input, result, None)).await?;
@@ -236,20 +236,21 @@ async fn proposed_draft(
     input: &mut ProposedGoalChange,
 ) -> Result<super::change::Draft, GoalError> {
     input.validate()?;
+    let limits = &write.state().settings().core.texts;
     let mut result = draft(write, row).await?;
     let mut changes = input.joined();
     let today = super::health::now(write)?.date_naive();
     if input.gate.is_some() || input.drop.is_some() {
-        validate_term_fields(&mut changes, today)?;
+        validate_term_fields(&mut changes, today, limits, &result.terms)?;
     } else {
-        validate_terms(&mut changes, today)?;
+        validate_terms(&mut changes, today, limits, &result.terms)?;
     }
     change_terms(&mut result.terms, caller, &changes);
     change_checks(write, (caller, space), row, &mut result, changes).await?;
     input.mark(caller, &mut result)?;
     if let Some(gate) = &input.gate {
         let mut wording = gate.wording.joined();
-        clean(&mut wording, "gate.wording", super::input::TEXT_LIMIT)?;
+        clean(&mut wording, "gate.wording", limits.reason)?;
         let person =
             deciding_person(write.transaction(), caller, space, Some(&gate.person)).await?;
         result
@@ -262,7 +263,7 @@ async fn proposed_draft(
             }));
     }
     if let Some(reason) = &mut input.drop {
-        clean(reason, "drop", crate::TASK_REASON_MAX_CHARACTERS)?;
+        clean(reason, "drop", limits.reason)?;
         if reason.is_empty() {
             return Err(invalid(
                 "drop",

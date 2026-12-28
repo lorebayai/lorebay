@@ -2014,6 +2014,127 @@ async fn goal_change_answers_the_same_through_web_api_and_mcp() {
 }
 
 #[tokio::test]
+async fn finding_keeps_stored_unit_after_limit_is_lowered() {
+    let (server, person, agent) = setup().await;
+    let unit = "x".repeat(32);
+    let mut terms = input();
+    terms["checks"] = json!([{"kind":"target", "target": {
+        "name":"Latency", "unit":unit, "direction":"at_most", "baseline":180.0, "target":120.0
+    }}]);
+    let response = request(&server, &person, Method::POST, GOALS, terms).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let goal: Value = response.json().await.unwrap();
+    call(
+        &server,
+        &agent,
+        "pursue_goal",
+        json!({"goal_id":goal["id"]}),
+    )
+    .await;
+    let directory = server.stop().await;
+    let server = Server::restart_configured(directory, |config| {
+        config["texts"]["advanced"]["unit"] = json!(8);
+    })
+    .await;
+    let recorded = call(
+        &server,
+        &agent,
+        "add_finding",
+        json!({
+            "goal_id":goal["id"], "check_id":goal["terms"]["checks"][0]["id"],
+            "reading":{"value":118.0,"unit":unit}, "evidence":"https://ci.example.com/runs/1"
+        }),
+    )
+    .await;
+    assert_eq!(recorded["outcome"], "done", "{recorded}");
+    assert_eq!(recorded["check"]["state"], "claimed_pass");
+    let stored = list_page(&server, &person, &format!("{GOALS}/G-1"), &[]).await;
+    assert_eq!(stored["terms"]["checks"][0]["target"]["unit"], unit);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn bind_goal_reuses_stored_mode_after_title_length_is_lowered() {
+    let (server, person, agent) = setup().await;
+    let goal: Value = request(&server, &person, Method::POST, GOALS, input())
+        .await
+        .json()
+        .await
+        .unwrap();
+    let mode = "x".repeat(200);
+    call(
+        &server,
+        &agent,
+        "pursue_goal",
+        json!({"goal_id":goal["id"]}),
+    )
+    .await;
+    call(
+        &server,
+        &agent,
+        "bind_goal",
+        json!({"goal_id":goal["id"],"goal_mode":mode}),
+    )
+    .await;
+    let directory = server.stop().await;
+    let server = Server::restart_configured(directory, |config| {
+        config["texts"]["title"] = json!(20);
+    })
+    .await;
+    let rebound = call(
+        &server,
+        &agent,
+        "bind_goal",
+        json!({"goal_id":goal["id"],"goal_mode":mode}),
+    )
+    .await;
+    assert_eq!(rebound["outcome"], "done");
+    let refused = call_error(
+        &server,
+        &agent,
+        "bind_goal",
+        json!({"goal_id":goal["id"],"goal_mode":"x".repeat(21)}),
+    )
+    .await;
+    let detail = refused["errors"][0]["detail"].as_str().unwrap();
+    assert!(detail.contains("21") && detail.contains("20"), "{refused}");
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn spend_keeps_budget_unit_after_limit_is_lowered() {
+    let (server, person, agent) = setup().await;
+    let mut terms = input();
+    terms["budget"] = json!({"amount":400,"unit":"X".repeat(32)});
+    let response = request(&server, &person, Method::POST, GOALS, terms).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let goal: Value = response.json().await.unwrap();
+    call(
+        &server,
+        &agent,
+        "pursue_goal",
+        json!({"goal_id":goal["id"]}),
+    )
+    .await;
+    let directory = server.stop().await;
+    let server = Server::restart_configured(directory, |config| {
+        config["texts"]["advanced"]["unit"] = json!(8);
+    })
+    .await;
+    let mut arguments = json!({"goal_id":goal["id"],"amount":100,"unit":"x".repeat(32),
+        "basis":"metered","as_of":"2026-01-01T00:00:00Z"});
+    let reported = call(&server, &agent, "add_spend_report", arguments.clone()).await;
+    assert_eq!(reported["outcome"], "done", "{reported}");
+    let stored = list_page(&server, &person, &format!("{GOALS}/G-1"), &[]).await;
+    assert_eq!(stored["spend"]["total"]["amount"], 100.0);
+    arguments["unit"] = json!("y".repeat(9));
+    let refused = call_error(&server, &agent, "add_spend_report", arguments).await;
+    let detail = refused["errors"][0]["detail"].as_str().unwrap();
+    assert!(detail.contains('9') && detail.contains('8'), "{refused}");
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn finding_inline_file_returns_attached_to_in_web_and_mcp_and_remove_preview() {
     use base64::Engine;
     use base64::prelude::BASE64_STANDARD;

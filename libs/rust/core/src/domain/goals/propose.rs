@@ -190,7 +190,11 @@ async fn create(
 ) -> Result<GoalWrite, GoalError> {
     let now: DateTimeWithTimeZone = stored_time(write.now_millis()?)?;
     let mut joined = input.joined();
-    validate(&mut joined, now.with_timezone(&Utc).date_naive())?;
+    validate(
+        &mut joined,
+        now.with_timezone(&Utc).date_naive(),
+        &write.state().settings().core.texts,
+    )?;
     validate_parts(&input)?;
     let (deciders, mut gates) = resolve_people(write, caller, space, &joined).await?;
     if let Some(gates) = gates.as_array_mut() {

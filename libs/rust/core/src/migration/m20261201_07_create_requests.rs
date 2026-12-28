@@ -1515,7 +1515,7 @@ fn arrival() -> TableCreateStatement {
         .col(timestamp_with_time_zone(AgentArrival::CreatedAt))
         .check((
             "agent_arrival_not_yet_reason_check",
-            length(AgentArrival::NotYetReason).between(1, crate::TASK_REASON_MAX_CHARACTERS as i32),
+            length(AgentArrival::NotYetReason).between(1, TEXT_CEILING),
         ))
         .index(
             Index::create()

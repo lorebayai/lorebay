@@ -435,7 +435,7 @@ function ChapterStrip({
                   onSelect(number);
                 }}
               >
-                {headline}
+                <bdi>{headline}</bdi>
               </button>
             </li>
           ))}
