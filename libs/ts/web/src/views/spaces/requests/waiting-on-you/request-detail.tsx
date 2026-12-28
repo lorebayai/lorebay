@@ -673,7 +673,7 @@ export function RequestDetail({
         className={request.question.length > 140 ? css.longWords : css.question}
         dir="auto"
       >
-        {request.person ? (
+        {request.person || request.composed ? (
           isolateValues(request.question, "", wrapValues)
         ) : (
           <>
@@ -818,7 +818,11 @@ export function RequestDetail({
               facts={request.approval.values.map(({ name, value }, index) => ({
                 id: String(index),
                 label: name,
-                value: <span dir="auto">{isolateValues(value, "", true)}</span>,
+                value: (
+                  <span className={css.asWritten} dir="auto">
+                    {isolateValues(value, "", true)}
+                  </span>
+                ),
               }))}
             />
           )}

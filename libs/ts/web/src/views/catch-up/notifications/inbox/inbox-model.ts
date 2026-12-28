@@ -311,6 +311,7 @@ export function requestWords(
     request.fold ||
     request.person ||
     request.ownAgentApproval ||
+    (request.composed && !request.changes) ||
     (phone && request.changes)
   )
     return request.question;

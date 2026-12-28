@@ -237,10 +237,13 @@ export function MarkdownTable({
   rows,
   entries,
   review,
+  keepHeader,
   renderCell = (text) => renderMarkdownInline(text, entries, { review }),
 }: Extract<MarkdownBlock, { kind: "table" }> & {
   entries: Entries | undefined;
   review?: boolean;
+  /** Keeps the header over stacked rows when their labels can't stand in for it. */
+  keepHeader?: boolean;
   renderCell?: (text: string, column: number, row?: number) => ReactNode;
 }) {
   const t = useTranslations();
@@ -255,6 +258,7 @@ export function MarkdownTable({
             : "columns"
           : undefined
       }
+      data-header={keepHeader || rows.length === 0 ? "kept" : undefined}
       tabIndex={review ? undefined : 0}
       role={review ? undefined : "region"}
       aria-label={

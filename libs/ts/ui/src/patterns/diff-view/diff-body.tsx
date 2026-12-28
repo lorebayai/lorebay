@@ -358,6 +358,9 @@ function Redline({
               {...(side === "before" ? before : after)}
               entries={entries}
               review
+              keepHeader={before.columns.some(
+                (column, index) => column !== after.columns[index],
+              )}
               renderCell={(_text, column, line) => {
                 const left =
                   line === undefined
