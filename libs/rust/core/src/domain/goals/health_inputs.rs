@@ -8,7 +8,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::health::{Derived, HealthRule};
-use crate::domain::request_reminders::wait_timing;
+use crate::domain::request_reminders::question_wait_ms;
 use crate::entity::{
     space_goal, space_goal_pursuit, space_goal_spend_report, space_goal_terms,
     space_person_request, space_task,
@@ -417,16 +417,12 @@ async fn question_times(
         .iter()
         .filter_map(|q| {
             let space = q.space_id?;
-            let timing = wait_timing(
-                q.created_at,
-                state.read_time(),
-                episodes.get(&space)?,
-                typical
-                    .get(&space)
-                    .copied()
-                    .unwrap_or(settings.typical_wait_until_known.as_millis() as f64),
-            );
-            Some((q.id, timing))
+            let elapsed = question_wait_ms(q.created_at, state.read_time(), episodes.get(&space)?);
+            let typical = typical
+                .get(&space)
+                .copied()
+                .unwrap_or(settings.typical_wait_until_known.as_millis() as f64);
+            Some((q.id, (elapsed, typical)))
         })
         .collect();
     Ok(waits)

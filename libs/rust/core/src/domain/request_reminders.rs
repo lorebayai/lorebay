@@ -147,7 +147,7 @@ async fn is_reminder_due(
     let floor_ms = settings.remind_after.as_millis() as f64;
     let threshold_ms = (f64::from(settings.reminder_factor) * typical_wait_ms).max(floor_ms);
     let episodes = request_hold_episodes(write.transaction(), row).await?;
-    let (elapsed_ms, _) = wait_timing(row.created_at, now, &episodes, typical_wait_ms);
+    let elapsed_ms = question_wait_ms(row.created_at, now, &episodes);
     Ok(elapsed_ms > threshold_ms)
 }
 
@@ -232,14 +232,10 @@ async fn reminder_fact_names(
     Ok(names)
 }
 
-pub(super) fn wait_timing(
+pub(super) fn question_wait_ms(
     created_at: chrono::DateTime<chrono::FixedOffset>,
     now: DateTime<Utc>,
     episodes: &super::space_hold::HoldEpisodes,
-    typical: f64,
-) -> (f64, f64) {
-    (
-        episodes.active_elapsed(wire_time(created_at), now.timestamp_millis()) as f64,
-        typical,
-    )
+) -> f64 {
+    episodes.active_elapsed(wire_time(created_at), now.timestamp_millis()) as f64
 }
