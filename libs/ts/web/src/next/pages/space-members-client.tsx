@@ -125,6 +125,7 @@ export function SpaceMembersClient({
   const confirmKeyRef = useRef<{ scope: string; key: string } | undefined>(
     undefined,
   );
+  const roleKeysRef = useRef(new Map<string, { role: string; key: string }>());
 
   const showPhoneAddDock = Boolean(
     compact &&
@@ -478,13 +479,25 @@ export function SpaceMembersClient({
     setReceipt(undefined);
     setRefusal(undefined);
     try {
+      const targetKey = `${subject.member.member}|${subject.member.sponsor ?? ""}`;
+      const nextRole = apiRole(role);
+      const previous = roleKeysRef.current.get(targetKey);
+      const idempotencyKey =
+        previous?.role === nextRole ? previous.key : newIdempotencyKey();
+      roleKeysRef.current.set(targetKey, {
+        role: nextRole,
+        key: idempotencyKey,
+      });
       const answer = await changeMemberAction({
         namespace: namespace.id,
         space: space.id,
         ...subject.member,
-        role: apiRole(role),
-        idempotencyKey: newIdempotencyKey(),
+        role: nextRole,
+        idempotencyKey,
       });
+      if (answer.ok || answer.code !== "unavailable") {
+        roleKeysRef.current.delete(targetKey);
+      }
       if (!answer.ok) {
         setRefusal(
           memberActionRefusal(

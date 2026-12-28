@@ -5,8 +5,7 @@ import type { ReasonFieldValue } from "@lorebay/ui/reason-field";
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 
 import {
-  connectionMissing,
-  connectionMissingKey,
+  droppedWrite,
   isDroppedConnection,
   newIdempotencyKey,
   signInUnreachableKey,
@@ -362,11 +361,12 @@ export function RequestStepUpClient({
     } catch (error) {
       if (!isDroppedConnection(error)) throw error;
       droppedConnection = true;
+      const dropped = droppedWrite();
       result = {
         ok: false,
         code: "unavailable",
-        detail: connectionMissing,
-        messageKey: connectionMissingKey,
+        detail: dropped.message,
+        messageKey: dropped.messageKey,
       };
     }
     const unknownOutcome =

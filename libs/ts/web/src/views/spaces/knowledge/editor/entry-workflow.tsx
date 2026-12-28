@@ -544,6 +544,7 @@ export type EntryEditorPageProps = SceneNavigation & {
   canAttach?: boolean;
   canMarkRule?: boolean;
   namesFolder?: boolean;
+  skipDuplicateCheck?: boolean;
   impact: ReturnType<typeof ruleImpact>;
   blocked?: string;
   today: string;
@@ -578,6 +579,7 @@ export function EntryEditorPage({
   canAttach,
   canMarkRule = true,
   namesFolder,
+  skipDuplicateCheck,
   impact,
   blocked,
   today,
@@ -627,6 +629,7 @@ export function EntryEditorPage({
       canSetReviewDate={canSetReviewDate}
       canMarkRule={canMarkRule}
       namesFolder={namesFolder}
+      skipDuplicateCheck={skipDuplicateCheck}
       removedSecrets={removedSecrets}
       conflict={conflict}
       onResolveConflict={onResolveConflict}
@@ -905,7 +908,9 @@ export function EntryConfirmation({
   const cannotSubmit =
     !allowed ||
     disabled ||
-    (outcome !== undefined && outcome.kind !== "refused") ||
+    (outcome !== undefined &&
+      outcome.kind !== "refused" &&
+      outcome.kind !== "unknown") ||
     presence?.open === false;
   if (!allowed || !recordId || !knowledgeAddress({ ...scope, webBase }))
     return null;
@@ -940,9 +945,9 @@ export function EntryConfirmation({
         );
       } catch (error) {
         const answer = thrownWrite(error);
-        return answer.kind === "refused"
+        return "messageKey" in answer
           ? {
-              kind: "refused",
+              kind: answer.kind,
               message: refusalText(t, answer) ?? answer.message,
             }
           : answer;

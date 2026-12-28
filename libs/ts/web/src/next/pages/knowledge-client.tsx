@@ -203,6 +203,25 @@ type EditorSession = {
 
 type PendingLeave = Location | { href: string; proceed?: () => void };
 
+function publishMarker(
+  submitted: EditorSession,
+  builtPath: string,
+  isKeptCreate: boolean,
+) {
+  return [
+    submitted.creating
+      ? isKeptCreate
+        ? `create-kept:${submitted.replacedRemoved?.id ?? ""}`
+        : `create:${builtPath}`
+      : submitted.recordId,
+    submitted.version,
+    (submitted.draft.folderPath ?? [submitted.draft.folder]).join("/"),
+    submitted.draft.name,
+    submitted.draft.summary,
+    submitted.draft.body,
+  ].join("|");
+}
+
 type TakeBackSession = {
   namespace: string;
   space: string;
@@ -656,6 +675,17 @@ function KnowledgeWorkspace({
   const attemptRef = useRef<
     { marker: string; keys: Map<string, string>; keptPath?: string } | undefined
   >(undefined);
+  const [unansweredMarker, setUnansweredMarker] = useState<string>();
+  const currentPublishMarker = (() => {
+    if (!editor) return undefined;
+    if (editor.creating) {
+      if (editor.replacedRemoved) return publishMarker(editor, "", true);
+      const built = buildEntryPath(t, editor.draft);
+      if (!built.ok) return undefined;
+      return publishMarker(editor, built.path, false);
+    }
+    return publishMarker(editor, "", false);
+  })();
   const latestEditorRef = useRef(editor);
   useEffect(() => {
     latestEditorRef.current = editor;
@@ -1299,12 +1329,13 @@ function KnowledgeWorkspace({
     } catch (error) {
       const answer = thrownWrite(error);
       const message =
-        answer.kind === "refused"
+        "messageKey" in answer
           ? (refusalText(t, answer) ?? notMeMessages.unavailable)
           : notMeMessages.unavailable;
+      const kind = answer.kind === "unknown" ? "unknown" : "failed";
       setTakeBackDialog((state) =>
         state?.confirmKey === current.confirmKey
-          ? { ...state, pending: false, outcome: { kind: "failed", message } }
+          ? { ...state, pending: false, outcome: { kind, message } }
           : state,
       );
     } finally {
@@ -1426,6 +1457,7 @@ function KnowledgeWorkspace({
             setEditor(undefined);
             setDialog(undefined);
             attemptRef.current = undefined;
+            setUnansweredMarker(undefined);
             releaseLeaveGuard();
             if (nextLeave) {
               if ("href" in nextLeave) {
@@ -1583,18 +1615,7 @@ function KnowledgeWorkspace({
             builtPath = built.path;
           }
 
-          const marker = [
-            submitted.creating
-              ? isKeptCreate
-                ? `create-kept:${submitted.replacedRemoved?.id ?? ""}`
-                : `create:${builtPath}`
-              : submitted.recordId,
-            submitted.version,
-            (submitted.draft.folderPath ?? [submitted.draft.folder]).join("/"),
-            submitted.draft.name,
-            submitted.draft.summary,
-            submitted.draft.body,
-          ].join("|");
+          const marker = publishMarker(submitted, builtPath, isKeptCreate);
           if (attemptRef.current?.marker !== marker) {
             attemptRef.current = { marker, keys: new Map() };
           }
@@ -1646,41 +1667,47 @@ function KnowledgeWorkspace({
             ...(changed.body ? { content: submitted.draft.body } : {}),
           };
 
-          let result = submitted.creating
-            ? await writeEntryAction({
-                reader,
-                namespace: scene.namespaceId,
-                space: scene.spaceId,
-                path: writePath,
-                name: submitted.draft.name.trim(),
-                summary: submitted.draft.summary.trim(),
-                content: submitted.draft.body,
-                idempotencyKey,
-              })
-            : folderChanged
-              ? await moveEntryAction({
+          let result: Awaited<ReturnType<typeof writeEntryAction>>;
+          try {
+            result = submitted.creating
+              ? await writeEntryAction({
                   reader,
                   namespace: scene.namespaceId,
                   space: scene.spaceId,
-                  entry: submitted.recordId,
-                  targetKey: submitted.recordKey,
-                  targetPath: submitted.base.path,
-                  version: submitted.version,
-                  to: moveTo,
-                  contributor,
-                  ...fieldEdits,
+                  path: writePath,
+                  name: submitted.draft.name.trim(),
+                  summary: submitted.draft.summary.trim(),
+                  content: submitted.draft.body,
                   idempotencyKey,
-                  editIdempotencyKey: idempotencyKeyFor(marker, "edit"),
                 })
-              : await editEntryAction({
-                  reader,
-                  namespace: scene.namespaceId,
-                  space: scene.spaceId,
-                  entry: submitted.recordId,
-                  version: submitted.version,
-                  ...fieldEdits,
-                  idempotencyKey,
-                });
+              : folderChanged
+                ? await moveEntryAction({
+                    reader,
+                    namespace: scene.namespaceId,
+                    space: scene.spaceId,
+                    entry: submitted.recordId,
+                    targetKey: submitted.recordKey,
+                    targetPath: submitted.base.path,
+                    version: submitted.version,
+                    to: moveTo,
+                    contributor,
+                    ...fieldEdits,
+                    idempotencyKey,
+                    editIdempotencyKey: idempotencyKeyFor(marker, "edit"),
+                  })
+                : await editEntryAction({
+                    reader,
+                    namespace: scene.namespaceId,
+                    space: scene.spaceId,
+                    entry: submitted.recordId,
+                    version: submitted.version,
+                    ...fieldEdits,
+                    idempotencyKey,
+                  });
+          } catch (error) {
+            setUnansweredMarker(marker);
+            throw error;
+          }
 
           if (
             isKeptCreate &&
@@ -1720,6 +1747,9 @@ function KnowledgeWorkspace({
           setReceipt((shown) => (shown?.refusal ? undefined : shown));
 
           if (!result.ok) {
+            setUnansweredMarker(
+              result.code === "unavailable" ? marker : undefined,
+            );
             if (!isSameSession(latestEditorRef.current, submitted)) {
               return undefined;
             }
@@ -1730,6 +1760,7 @@ function KnowledgeWorkspace({
           }
 
           attemptRef.current = undefined;
+          setUnansweredMarker(undefined);
 
           if (result.value.kind === "moved-partial") {
             const current = latestEditorRef.current;
@@ -2294,9 +2325,9 @@ function KnowledgeWorkspace({
           .then(setFocusOutcome, (error: unknown) => {
             const answer = thrownWrite(error);
             setFocusOutcome(
-              answer.kind === "refused"
+              "messageKey" in answer
                 ? {
-                    kind: "refused",
+                    kind: answer.kind,
                     message: refusalText(t, answer) ?? answer.message,
                   }
                 : answer,
@@ -2409,6 +2440,10 @@ function KnowledgeWorkspace({
                 formId={formId}
                 spaceName={spaceName}
                 namesFolder={editor.namesFolder}
+                skipDuplicateCheck={
+                  unansweredMarker !== undefined &&
+                  unansweredMarker === currentPublishMarker
+                }
                 // The phone editor covers the page's own banners.
                 spaceBanner={
                   phone ? (
@@ -2506,6 +2541,7 @@ function KnowledgeWorkspace({
                     };
                   });
                   attemptRef.current = undefined;
+                  setUnansweredMarker(undefined);
                 }}
                 onUpdate={(draft) => {
                   setEditor((current) =>

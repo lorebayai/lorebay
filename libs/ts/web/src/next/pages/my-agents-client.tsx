@@ -233,6 +233,7 @@ function MyAgentsClientInNamespace({
   const [decisions, setDecisions] = useState<Record<string, AgentDecision>>({});
   const holdTimers = useRef(new Map<string, number>());
   const seededDecisions = useRef(new Set<string>());
+  const decisionKeys = useRef(new Map<string, { sig: string; key: string }>());
   const scheduledHolds = useRef(new Map<string, string>());
   useEffect(
     () => () => {
@@ -557,13 +558,21 @@ function MyAgentsClientInNamespace({
     model: FocusedRequestModel,
     version: number,
   ) => {
+    const sig = JSON.stringify({ kind: "undo", version });
+    const previous = decisionKeys.current.get(id);
+    const idempotencyKey =
+      previous?.sig === sig ? previous.key : newIdempotencyKey();
+    decisionKeys.current.set(id, { sig, key: idempotencyKey });
     const undone = await networkResult(() =>
       sendDecision(
         model.writeTarget,
         { kind: "undo", version },
-        newIdempotencyKey(),
+        idempotencyKey,
       ),
     );
+    if (undone.ok || undone.code !== "unavailable") {
+      decisionKeys.current.delete(id);
+    }
     if (!undone.ok) {
       setReceipt(refusalText(t, undone) ?? requestUnavailable(t));
       if (refreshErrorCodes.has(undone.code)) void reloadAll();
@@ -653,9 +662,17 @@ function MyAgentsClientInNamespace({
     if (!model || roster.offline) return;
     const intent = decisionIntent(model, verb, answer, details);
     if (!intent) return;
+    const sig = JSON.stringify(intent);
+    const previous = decisionKeys.current.get(id);
+    const idempotencyKey =
+      previous?.sig === sig ? previous.key : newIdempotencyKey();
+    decisionKeys.current.set(id, { sig, key: idempotencyKey });
     const result = await networkResult(() =>
-      sendDecision(model.writeTarget, intent, newIdempotencyKey()),
+      sendDecision(model.writeTarget, intent, idempotencyKey),
     );
+    if (result.ok || result.code !== "unavailable") {
+      decisionKeys.current.delete(id);
+    }
     if (!result.ok) {
       setReceipt(refusalText(t, result) ?? requestUnavailable(t));
       if (refreshErrorCodes.has(result.code)) void reloadAll();

@@ -114,9 +114,9 @@ export function ReviewView(props: ReviewViewProps) {
         } catch (error) {
           const raw = thrownWrite(error);
           const answer =
-            raw.kind === "refused"
+            "messageKey" in raw
               ? {
-                  kind: "refused" as const,
+                  kind: raw.kind,
                   message: refusalText(t, raw) ?? raw.message,
                 }
               : raw;

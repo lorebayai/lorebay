@@ -4,7 +4,7 @@ import { useTranslations } from "#translator";
 import type { WriteOutcome } from "@lorebay/ui/outcome-line";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import {
-  connectionMissingKey,
+  droppedWrite,
   isDroppedConnection,
   refusalText,
 } from "../../../../shell/action-result";
@@ -129,12 +129,17 @@ export function usePersonalContextSession(source: PersonalContextSource) {
           kind: "unknown",
           message: t("web.library.personalContext.shareUncertain"),
         });
+      } else if (dropped) {
+        const answer = droppedWrite();
+        setOutcome({
+          kind: answer.kind === "unknown" ? "unknown" : "failed",
+          message: refusalText(t, answer) ?? answer.message,
+          retry: () => void run(action, call, done),
+        });
       } else
         setOutcome({
           kind: "failed",
-          message: dropped
-            ? t(connectionMissingKey)
-            : t("web.library.personalContext.noAnswer"),
+          message: t("web.library.personalContext.noAnswer"),
           retry: () => void run(action, call, done),
         });
     } finally {
