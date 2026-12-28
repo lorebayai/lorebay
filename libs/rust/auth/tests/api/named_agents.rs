@@ -3142,20 +3142,32 @@ async fn departure_notice_follows_a_sponsor_who_can_or_did_return() -> Result<()
         join_agent_id(&auth, &prompt, &tool, "Alpha").await?;
         let (recipients, confirmed) = (Default::default(), RemovalConfirmation::Confirmed);
         lorebay_core::leave_space(&auth.library, &sponsor, space, &recipients, confirmed).await?;
+        let owner = token_caller(&auth, token(&alice)?, "org-a").await?;
+        let changes = SpaceChanges::new(Some("Planning".into()), None, None, Some(true), None)?;
+        auth.library
+            .run_write(async |write| change_space(write, &owner, space, changes).await)
+            .await?;
         let gone = start(&auth, token(&tool)?, "").await?;
         let gone = gone["notice"].as_str().context("departure notice")?;
         assert!(gone.contains("join prompt"), "{gone}");
+        assert!(gone.ends_with("A lead may have to OK it first."), "{gone}");
         auth.library
             .run_write(async |write| join_space_in(write, &sponsor, space).await)
             .await?;
         let back = start(&auth, token(&tool)?, "").await?;
         let back = back["notice"].as_str().context("departure notice")?;
         assert!(back.starts_with("eve is back in Team."), "{back}");
-        let owner = token_caller(&auth, token(&alice)?, "org-a").await?;
         change_space_member_role(&auth.library, &owner, space, "eve", SpaceRole::Viewer).await?;
         let reads = start(&auth, token(&tool)?, "").await?;
         let reads = reads["notice"].as_str().context("departure notice")?;
         assert!(reads.contains("as a Viewer"), "{reads}");
+        lorebay_core::archive_space(&auth.library, &owner, space, true).await?;
+        let shut = start(&auth, token(&tool)?, "").await?;
+        let shut = shut["notice"].as_str().context("departure notice")?;
+        assert!(
+            shut.ends_with("can't come back while it's archived."),
+            "{shut}"
+        );
         Ok(())
     })
     .await
