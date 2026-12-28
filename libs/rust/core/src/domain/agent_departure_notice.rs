@@ -203,10 +203,27 @@ fn departure_notices(
         .collect()
 }
 
-pub(crate) fn removed_member_error(
+pub(super) async fn departure_space_name(
+    transaction: &DatabaseTransaction,
+    member: &member::Model,
+) -> Result<Option<String>, DbErr> {
+    let Some(agent) = member.agent_id else {
+        return Ok(None);
+    };
+    let notices = AgentDepartureNoticeRepository::builder()
+        .connection(transaction)
+        .build();
+    let notice = notices.by_agent(agent, member.tenant_id).await?;
+    let departed_at = member.removed_at.unwrap_or(member.updated_at);
+    Ok(notice
+        .filter(|row| row.space_id == member.space_id && row.occurred_at == departed_at)
+        .map(|row| row.space_name))
+}
+
+pub(super) fn removed_member_error(
     member: &member::Model,
     agent: String,
-    space: String,
+    space: Option<String>,
     sponsor: String,
 ) -> SpaceAccessError {
     if matches!(
@@ -218,13 +235,14 @@ pub(crate) fn removed_member_error(
         } else {
             "was removed from"
         };
+        let space = space.as_deref().unwrap_or("the space");
         SpaceAccessError::SponsorRemoved(format!(
             "{sponsor} {action} {space}. {agent} can't work there now; an owner or admin of {space} can add {sponsor} back."
         ))
     } else {
         SpaceAccessError::AgentDisconnected {
             agent,
-            space,
+            space: space.unwrap_or_default(),
             removed_by: member
                 .removed_actor_name
                 .clone()

@@ -4,6 +4,7 @@ use lorebay_messages::Message;
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr};
 use uuid::Uuid;
 
+use super::agent_departure_notice::departure_space_name;
 use super::agent_members::pending_waiting_line;
 use super::person_request_withdraw::JOIN_WITHDRAWN_CAUSE;
 use super::request_arrivals_format::withdrawal_reason;
@@ -119,14 +120,17 @@ pub async fn archived_agent_refusal(
         CallerError::Refused(Refusal {
             kind: RefusalKind::Conflict,
             code: "space.archived",
-            sentence: SpaceAccessError::Archived { space: space.name }.message(),
+            sentence: SpaceAccessError::unnamed_archive().message(),
             members: Default::default(),
         })
     } else {
+        let space = departure_space_name(transaction, &member)
+            .await?
+            .unwrap_or_default();
         CallerError::AgentDisconnected(
             SpaceAccessError::AgentDisconnected {
                 agent: member.agent_name.unwrap_or_default(),
-                space: space.name,
+                space,
                 removed_by: member.removed_actor_name.filter(|_| member.return_needs_ok),
             }
             .message(),
@@ -301,7 +305,7 @@ pub(super) async fn ended_host_join(
     let Some(approval) = latest else {
         return Ok(None);
     };
-    let Some(space) = first_joined_space(transaction, &approval).await? else {
+    let Some((member, space)) = first_joined_space(transaction, &approval).await? else {
         return Ok(None);
     };
     let agent = caller
@@ -309,7 +313,7 @@ pub(super) async fn ended_host_join(
         .as_ref()
         .map(|agent| agent.name.clone())
         .unwrap_or_default();
-    let space = space.name;
+    let space = join_refusal_space_name(transaction, &member, space.name).await?;
     if approval.state == "declined" {
         return Ok(Some(SpaceAccessError::AgentDeclined { agent, space }));
     }
@@ -348,11 +352,22 @@ async fn latest_host_ending(
         .max_by_key(|row| (row.decided_at, row.id)))
 }
 
-/// The space of the first join that waited on the request this OK was asked in.
+pub(super) async fn join_refusal_space_name(
+    transaction: &DatabaseTransaction,
+    member: &member::Model,
+    name: String,
+) -> Result<String, SpaceAccessError> {
+    let (sponsor, space) = (member.account_id.to_string(), member.space_id.to_string());
+    if member.admitted_at.is_some() || read_role(transaction, &sponsor, &space).await?.is_none() {
+        return Ok(String::new());
+    }
+    Ok(name)
+}
+
 async fn first_joined_space(
     transaction: &DatabaseTransaction,
     approval: &space_agent_approval::Model,
-) -> Result<Option<space::Model>, DbErr> {
+) -> Result<Option<(member::Model, space::Model)>, DbErr> {
     let member_id = AgentApprovalRepository::builder()
         .connection(transaction)
         .build()
@@ -367,11 +382,12 @@ async fn first_joined_space(
     else {
         return Ok(None);
     };
-    SpaceRepository::builder()
+    let space = SpaceRepository::builder()
         .connection(transaction)
         .build()
         .live_by_id(&member.space_id.to_string())
-        .await
+        .await?;
+    Ok(space.map(|space| (member, space)))
 }
 
 async fn withdrawn_join_reason(
@@ -447,13 +463,11 @@ async fn inactive_agent_space_words(
     if let Some(pending) = memberships.iter().find(|row| row.state == "pending")
         && let Some(space) = spaces.live_by_id(&pending.space_id.to_string()).await?
     {
+        let space = join_refusal_space_name(transaction, pending, space.name).await?;
         let detail = pending_waiting_line(
             (transaction, &state.settings().catalogs),
             &caller.tenant_id,
-            (
-                pending.agent_name.as_deref().unwrap_or_default(),
-                &space.name,
-            ),
+            (pending.agent_name.as_deref().unwrap_or_default(), &space),
             pending.id,
         )
         .await?;
@@ -471,9 +485,7 @@ async fn inactive_agent_space_words(
             .await?
             .is_some()
     {
-        return Ok(Some(
-            SpaceAccessError::Archived { space: space.name }.message(),
-        ));
+        return Ok(Some(SpaceAccessError::unnamed_archive().message()));
     }
     Ok(None)
 }

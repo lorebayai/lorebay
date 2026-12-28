@@ -48,7 +48,7 @@ use crate::{
     CallerError, EventKind, FactName, LibraryState, OperationHandle, OrgRole, Refs, Refusal,
     RefusalKind, ServerWordPlace, ServerWordsInput, SpaceAccessError, SpaceEntry, SpaceReference,
     States, TARGET_PUBLIC_ID, TenantError, WorkTransition, Write, WriteOperation,
-    lock_tenant_for_write,
+    lock_tenant_for_write, read_role,
 };
 
 pub(super) const SPACE_ARCHIVED_REASON: &str = "work_end.space_archived";
@@ -2616,13 +2616,15 @@ async fn sponsored_removal_words(
         .await?
         .remove(&caller.tenant_id)
         .ok_or_else(|| anyhow::anyhow!("Missing removal tenant"))?;
+    let id = member.space_id.to_string();
+    let member_role = read_role(write.transaction(), caller.person_id(), &id).await?;
     Ok(write.state().settings().server_words.render(
         ServerWordPlace::SponsorOnlyAgentControl,
         &ServerWordsInput::builder()
             .agent(member.agent_name.clone().unwrap_or_default())
             .sponsor(sponsor)
             .tenant(namespace_name(caller.tenant_kind, tenant.name).name)
-            .space(Some(space))
+            .space(member_role.map(|_| space))
             .action("remove")
             .build(),
     ))

@@ -795,7 +795,7 @@ async fn assert_sponsor_departure_words(fixture: &Fixture, canceled: &[String]) 
         assert!(
             targeted
                 .to_string()
-                .contains(&format!("alice {verb} Team."))
+                .contains(&format!("alice {verb} the space."))
         );
         lorebay_core::add_space_member(
             state,
@@ -1908,13 +1908,11 @@ async fn archived_agent_targets(fixture: &Fixture) -> Result<()> {
         .await?;
     let hidden = opened.person_request.details.proposals[0].target.id.clone();
     archive_space(state, owner, SPACE, true).await?;
+    let archived = read_space(state, &agent, SPACE).await.unwrap_err();
+    assert_eq!(archived.code(), "space.archived");
     assert_eq!(
-        read_space(state, &agent, SPACE)
-            .await
-            .err()
-            .context("expected refusal")?
-            .code(),
-        "space.archived"
+        archived.to_string(),
+        "The space is archived. You can't do that here."
     );
     check_hidden_knowledge_target(state, &agent, &hidden).await?;
     rm_person(state, &sponsor.tenant_id, sponsor.person_id()).await?;
@@ -2113,6 +2111,43 @@ async fn run_removed_join_requests_refuse_access(fixture: &Fixture) -> Result<()
     fixture.space().await;
     require_join_approval(fixture).await?;
     removed_join_requests_refuse_access(fixture).await
+}
+
+#[tokio::test]
+async fn removed_agent_refusal_omits_renamed_space_without_departure_notice() {
+    super::with_postgres(async |fixture| removed_agent_refusal(fixture).await.unwrap()).await;
+    super::with_sqlite(async |fixture, _| removed_agent_refusal(fixture).await.unwrap()).await;
+}
+
+async fn removed_agent_refusal(fixture: &Fixture) -> Result<()> {
+    fixture.space().await;
+    let (state, owner, agent) = (&fixture.state, &fixture.person, &fixture.agent);
+    let other = create_space_as_owner(state, owner, NewSpace::new("Other".into(), None)?).await?;
+    fixture.join_agent(agent, &other.id).await;
+    remove_agent(state, owner, SPACE, agent.agent()?, true).await?;
+    let name = "Renamed after removal";
+    state
+        .run_write(async |write| {
+            change_space(
+                write,
+                owner,
+                SPACE,
+                SpaceChanges::new(Some(name.into()), None, None, None, None)?,
+            )
+            .await
+        })
+        .await?;
+
+    let refusal = lorebay_core::read_space(state, agent, SPACE)
+        .await
+        .unwrap_err();
+    assert_eq!(refusal.code(), "agent.disconnected");
+    assert!(refusal.to_string().contains("was removed from the space"));
+    assert_eq!(
+        lorebay_core::read_space(state, owner, SPACE).await?.name,
+        name
+    );
+    Ok(())
 }
 
 #[tokio::test]

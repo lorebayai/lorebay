@@ -3931,9 +3931,6 @@ async fn check_person_join_state(
     member: &Caller,
     space: &lorebay_core::Space,
 ) -> anyhow::Result<()> {
-    use lorebay_core::{
-        SpaceAccessError, SpaceHoldScope, SpaceMemberError, archive_space, change_space_hold,
-    };
     let (state, owner) = (&fixture.state, &fixture.person);
     let (outsider, _) = org_member(state, &Default::default(), owner, "late-joiner", &[]).await;
     for (scope, sentence) in [
@@ -3965,19 +3962,32 @@ async fn check_person_join_state(
         }
         change_space_hold(state, &owner.tenant_id, scope, None).await?;
     }
+    add_space_member(
+        state,
+        owner,
+        &space.id,
+        "late-joiner",
+        SpaceRole::Contributor,
+    )
+    .await?;
+    remove_space_member(
+        state,
+        &outsider,
+        &space.id,
+        "late-joiner",
+        RemovalConfirmation::Confirmed,
+    )
+    .await?;
     archive_space(state, owner, &space.id, true).await?;
-    for caller in [member, &outsider] {
-        let error = person_join(state, caller, &space.slug)
-            .await
-            .err()
-            .context("expected a state refusal")?;
+    for (caller, name) in [(member, "Joinable"), (&outsider, "The space")] {
+        let error = person_join(state, caller, &space.slug).await.unwrap_err();
         assert!(matches!(
             &error,
             SpaceMemberError::Access(SpaceAccessError::Archived { .. })
         ));
         assert_eq!(
             error.to_string(),
-            "Joinable is archived. You can't do that here."
+            format!("{name} is archived. You can't do that here.")
         );
     }
     Ok(())

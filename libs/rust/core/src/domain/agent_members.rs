@@ -10,7 +10,7 @@ use thiserror::Error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::agent_departure_notice::clear_departure;
+use super::agent_departure_notice::{clear_departure, departure_space_name, removed_member_error};
 use super::agent_names::{
     agent_name, agent_names_for, agent_names_for_caller, matches_agent_query,
 };
@@ -21,7 +21,7 @@ use super::key::{KeyKind, format_key};
 use super::people::people_names;
 use super::request_arrivals::NewArrival;
 use super::short_links::{LinkKind, request_short_link, reserve_link_token};
-use super::space_access::tenant_space;
+use super::space_access::{refusal_space, tenant_space};
 use crate::domain::request_routing::next_leads;
 use crate::domain::stored::{require_stored_id, stored_id, stored_time};
 use crate::entitlements::host_reason_values;
@@ -285,7 +285,11 @@ pub async fn check_join_target(
         id,
         role.map_or(crate::SpaceEntry::Other, crate::SpaceEntry::Target),
     )
-    .await?;
+    .await
+    .map_err(|error| match error {
+        SpaceAccessError::Archived { .. } => SpaceAccessError::unnamed_archive(),
+        other => other,
+    })?;
     Ok(())
 }
 
@@ -943,7 +947,8 @@ pub(super) async fn finish_join_decision(
         .ok_or(AgentMembershipError::NotFound)?;
     if prepared.parent.status != "pending" || (approve && target.state != "pending") {
         if !approve {
-            return refuse_closed_join(write.transaction(), &prepared.parent, &membership).await;
+            return refuse_closed_join(write.transaction(), caller, &prepared.parent, &membership)
+                .await;
         }
         write.finish_without_record();
         return admission_for_member(
@@ -1117,6 +1122,7 @@ async fn join_decision_target<'a>(
 
 async fn refuse_closed_join(
     transaction: &DatabaseTransaction,
+    caller: &Caller,
     parent: &space_person_request::Model,
     membership: &member::Model,
 ) -> Result<AgentAdmission, AgentMembershipError> {
@@ -1131,7 +1137,9 @@ async fn refuse_closed_join(
         .agent_name
         .as_deref()
         .ok_or(AgentMembershipError::NotFound)?;
-    Err(not_waiting(name, Some(&space.name)))
+    let id = space_id.to_string();
+    let role = read_role(transaction, caller.person_id(), &id).await?;
+    Err(not_waiting(name, role.map(|_| space.name.as_str())))
 }
 
 pub async fn agent_join_code(
@@ -1694,29 +1702,24 @@ fn waiting_join_refusal(
             own_host_approval(row, person)
                 && (member.state != "pending" || requests.contains_key(&row.request_id))
         });
-    if decider
-        && member.removed_cause.as_deref() == Some("space_archived")
-        && let Some(space) = scope.spaces.get(&member.space_id)
-    {
+    let has_role = scope.roles.contains_key(&member.space_id);
+    let space = scope.spaces.get(&member.space_id);
+    let visible_name = space.filter(|_| has_role).map(String::as_str);
+    if decider && member.removed_cause.as_deref() == Some("space_archived") && space.is_some() {
         return Some(
             SpaceAccessError::Archived {
-                space: space.clone(),
+                space: visible_name.unwrap_or_default().to_owned(),
             }
             .into(),
         );
     }
     if decider && named_by_id {
-        let space = scope
-            .named
-            .then(|| scope.spaces.get(&member.space_id))
-            .flatten();
         return Some(not_waiting(
             member.agent_name.as_deref()?,
-            space.map(String::as_str),
+            visible_name.filter(|_| scope.named),
         ));
     }
-    (scope.named && !decider && scope.roles.contains_key(&member.space_id))
-        .then_some(AgentMembershipError::PermissionRequired)
+    (scope.named && !decider && has_role).then_some(AgentMembershipError::PermissionRequired)
 }
 
 async fn matched_waiting_join(
@@ -1753,7 +1756,7 @@ async fn matched_waiting_join(
                     messages,
                     "core-validation-failed-several-waiting-entry",
                     request = Value::Text(key),
-                    space = Value::Text(space.clone())
+                    space = refusal_space(scope.roles.get(&member.space_id).map_or("", |_| space))
                 )))
             })
             .collect::<Result<Vec<_>, AgentMembershipError>>()?;
@@ -2474,7 +2477,7 @@ fn waiters(
         }
     }
     let lead = || {
-        let space = Value::Text(space_name.to_owned());
+        let space = refusal_space(space_name);
         Value::Message(message!(messages, "agent-join-waiting-lead", space = space))
     };
     let mut parts: Vec<_> = has_lead.then(lead).into_iter().collect();
@@ -2867,14 +2870,13 @@ async fn require_sponsor_member(
         let sponsor = members
             .any_by_space_and_account(&space.id.to_string(), caller.person_id())
             .await?;
-        return Err(sponsor_not_member_error(
+        return refuse_nonmember_sponsor(
             transaction,
             caller,
-            space,
             (existing.as_ref(), sponsor.as_ref()),
             agent_name,
         )
-        .await);
+        .await;
     }
     Ok(existing)
 }
@@ -2906,53 +2908,46 @@ async fn sponsor_standing(
     if sponsor_may_join_open(transaction, caller, space, row.as_ref()).await? {
         return Ok(SponsorStanding::Joins(row.map(Box::new)));
     }
-    Err(sponsor_not_member_error(
-        transaction,
-        caller,
-        space,
-        (agent_row, row.as_ref()),
-        agent_name,
-    )
-    .await)
+    refuse_nonmember_sponsor(transaction, caller, (agent_row, row.as_ref()), agent_name).await
 }
 
-async fn sponsor_not_member_error(
+async fn refuse_nonmember_sponsor<T>(
     transaction: &DatabaseTransaction,
     caller: &Caller,
-    space: &space::Model,
     (agent_row, sponsor_row): (Option<&member::Model>, Option<&member::Model>),
     agent_name: &str,
-) -> AgentMembershipError {
+) -> Result<T, AgentMembershipError> {
+    let departed_agent = agent_row.filter(|member| {
+        member.account_id.to_string() == caller.person_id()
+            && member.state == "removed"
+            && matches!(
+                member.removed_cause.as_deref(),
+                Some("sponsor_left" | "sponsor_removed")
+            )
+    });
     let removed = sponsor_row
         .filter(|row| row.removed_cause.as_deref() == Some("lead_removed"))
-        .or_else(|| {
-            agent_row.filter(|member| {
-                member.account_id.to_string() == caller.person_id()
-                    && member.state == "removed"
-                    && matches!(
-                        member.removed_cause.as_deref(),
-                        Some("sponsor_left" | "sponsor_removed")
-                    )
-            })
-        });
+        .or(departed_agent);
     if let Some(member) = removed {
-        let sponsor = match person_by_id(
+        let sponsor = person_by_id(
             transaction,
             &caller.tenant_id,
             &member.account_id.to_string(),
         )
         .await
-        {
-            Ok(Some(person)) => person.name,
-            Ok(None) => String::new(),
-            Err(error) => return AgentMembershipError::Internal(error.into()),
+        .map_err(anyhow::Error::from)?
+        .map(|person| person.name)
+        .unwrap_or_default();
+        let space = match departed_agent {
+            Some(agent) => departure_space_name(transaction, agent).await?,
+            None => None,
         };
-        return AgentMembershipError::Space(super::agent_departure_notice::removed_member_error(
+        return Err(AgentMembershipError::Space(removed_member_error(
             member,
             agent_name.to_owned(),
-            space.name.clone(),
+            space,
             sponsor,
-        ));
+        )));
     }
-    AgentMembershipError::SponsorNotMember
+    Err(AgentMembershipError::SponsorNotMember)
 }
