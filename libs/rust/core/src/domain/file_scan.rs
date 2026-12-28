@@ -496,9 +496,10 @@ pub(crate) fn reread_pdf(
 }
 
 fn reread_page(page: &mut PdfPage, candidate: &PageText) -> (bool, bool) {
+    let verified = candidate.visibility_verified && !candidate.unread;
     if page.gap != Gap::None {
         let recovered = apply_rendered_page(page, candidate);
-        return (recovered, recovered && !candidate.unread);
+        return (recovered, recovered && verified);
     }
     let prefix = page.text.trim_end();
     if !valid_page_text(candidate) || prefix != candidate.text.trim_end() {
@@ -515,7 +516,7 @@ fn reread_page(page: &mut PdfPage, candidate: &PageText) -> (bool, bool) {
                 ..run
             }),
     );
-    (page.hidden_runs.len() != count, !candidate.unread)
+    (page.hidden_runs.len() != count, verified)
 }
 
 fn scan_pdf(bytes: &[u8], files: &FileSettings) -> ScanOutcome {
@@ -918,7 +919,8 @@ fn compose(pages: &[PdfPage], text_limit: usize) -> Result<ExtractedText, Compos
         }
     }
     hidden_runs.extend(character_hidden_runs(&text));
-    hidden_runs.sort_by_key(|run| (run.start, run.end));
+    hidden_runs.sort_by_key(|run| (run.start, run.end, run.kind as u8));
+    hidden_runs.dedup();
     if let Some(secret) = find_first_secret(&text) {
         return Err(ComposeError::Secret(page_for(
             &page_starts,
@@ -1050,10 +1052,9 @@ fn map_renderer_runs(runs: &[ExtractedRun]) -> Vec<TextHiddenRun> {
             start: run.start,
             end: run.end,
             kind: match run.kind {
-                HiddenKind::BackgroundColor | HiddenKind::HiddenStyle => {
-                    TextHiddenKind::HiddenStyle
-                }
+                HiddenKind::BackgroundColor => TextHiddenKind::BackgroundColor,
                 HiddenKind::BidiControl => TextHiddenKind::BidiControl,
+                HiddenKind::HiddenStyle => TextHiddenKind::HiddenStyle,
                 HiddenKind::HtmlComment => TextHiddenKind::HtmlComment,
                 HiddenKind::OffPage => TextHiddenKind::OffPage,
                 HiddenKind::TinyFont => TextHiddenKind::TinyFont,

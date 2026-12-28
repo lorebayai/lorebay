@@ -43,6 +43,11 @@ defaults.
 | `office` | document, slides, spreadsheet | documents and slides: `still`, `pages` (slides with their hashes), `text`; spreadsheets: `text` (each sheet counted, first 200 rows); all three: `extract`, answered as JSON | LibreOffice, PDFium |
 | `pdf` | PDF | `still`: first page as PNG at 240, 480 and 960 px; `pages`: 1,600 px, or 1,000 px to fit the bound, with 160 px strips, and an optional `text` JSON part carrying each page's text, unread flag and hidden runs when it fits within the bound and time (count pages from `facts.pages`) | PDFium |
 
+The PDF text part marks a page `visibility_verified` when the converter can
+verify the canvas and glyph paint. It records text that blends into a verified
+white canvas as `background_color`. An omitted verification flag defaults to
+false. The `unread` flag reports character decoding problems.
+
 An office `text` or `extract` shows a date or time field that updates itself as
 `[date]` or `[time]`, and a cell whose formula calls `NOW()` or `TODAY()` as its
 formula, such as `=NOW()`.

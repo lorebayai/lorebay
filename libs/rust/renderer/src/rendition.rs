@@ -133,13 +133,17 @@ pub struct Extract {
 /// Name of the optional JSON part in a PDF `pages` pack that carries each page's text.
 pub const PAGE_TEXT_PART: &str = "text";
 
-/// A PDF page's text extracted by the renderer, whether any character could not be mapped, and its hidden runs.
+/// A PDF page's extracted text, mapping status, visibility check and hidden runs.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 #[cfg_attr(feature = "sidecar", derive(ToSchema))]
 pub struct PageText {
     pub text: String,
     pub unread: bool,
+    /// The renderer could establish the page background and check all of its text against it.
+    #[builder(default)]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub visibility_verified: bool,
     #[builder(default = Vec::new())]
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hidden_runs: Vec<ExtractedRun>,

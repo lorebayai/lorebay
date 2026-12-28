@@ -6,15 +6,18 @@ use std::time::Instant;
 use bytes::BufMut;
 use image::DynamicImage;
 use image::imageops::FilterType;
+use lopdf::content::Content;
+use lopdf::{Dictionary, Document, LoadOptions, Object, ObjectId};
 use pdfium_render::prelude::{
-    PdfDocument, PdfPage, PdfPageTextChar, PdfPageTextRenderMode, PdfRect, PdfRenderConfig, Pdfium,
-    PdfiumError, PdfiumInternalError,
+    PdfDocument, PdfPage, PdfPageObjectsCommon, PdfPageTextChar, PdfPageTextRenderMode, PdfRect,
+    PdfRenderConfig, Pdfium, PdfiumError, PdfiumInternalError,
 };
 
 use crate::config::OutputSettings;
 use crate::convert::{ConvertError, Converted, failed};
 use crate::hidden::push_merged;
 use crate::job::{CONVERT_BUDGET, SandboxJob};
+use crate::odf_style::{Rgb, WHITE};
 use crate::pack::{Pack, write_pack};
 use crate::raster::{STILL_WIDTH, add_still, encode, encode_png, fit_long_side};
 use crate::wire::JSON;
@@ -116,7 +119,13 @@ fn run_pdf_worker(
         && Instant::now() < deadline
     {
         let min_font_pt = job.limits.output.min_visible_font_pt as f32;
-        let _ = text_tx.send(page_texts(&document, (budget, min_font_pt), Some(deadline)));
+        let white = white_page_backgrounds(bytes, document.pages().len() as usize, deadline);
+        let _ = text_tx.send(page_texts(
+            &document,
+            (budget, min_font_pt),
+            &white,
+            deadline,
+        ));
     }
 }
 
@@ -211,20 +220,22 @@ fn attach_received_text(
 fn page_texts(
     document: &PdfDocument<'_>,
     (budget, min_font_pt): (usize, f32),
-    deadline: Option<Instant>,
+    white: &[bool],
+    deadline: Instant,
 ) -> Option<Vec<u8>> {
     let pages = document.pages();
     let mut entries = Vec::with_capacity(pages.len() as usize);
     let mut estimated = 2_usize;
     // PDFium's iterator treats a page-load error as the end of the document.
     for index in pages.as_range() {
-        if deadline.is_some_and(|limit| Instant::now() >= limit) {
+        if Instant::now() >= deadline {
             return None;
         }
         let page = match pages.get(index) {
             Ok(page) => extract_page_text(
                 &page,
                 (budget.saturating_sub(estimated), min_font_pt),
+                white.get(index as usize).copied().unwrap_or(false),
                 deadline,
             )?,
             Err(_) => PageText::builder().text(String::new()).unread(true).build(),
@@ -238,7 +249,7 @@ fn page_texts(
         }
         entries.push(page);
     }
-    if deadline.is_some_and(|limit| Instant::now() >= limit) {
+    if Instant::now() >= deadline {
         return None;
     }
     let mut writer = Vec::new().limit(budget.saturating_add(1)).writer();
@@ -250,9 +261,10 @@ fn page_texts(
 fn extract_page_text(
     page: &PdfPage<'_>,
     (text_budget, min_font_pt): (usize, f32),
-    deadline: Option<Instant>,
+    white_canvas: bool,
+    deadline: Instant,
 ) -> Option<PageText> {
-    if deadline.is_some_and(|limit| Instant::now() >= limit) {
+    if Instant::now() >= deadline {
         return None;
     }
     let visible_box = page
@@ -268,10 +280,11 @@ fn extract_page_text(
     let mut hidden_runs: Vec<ExtractedRun> = Vec::new();
     let mut unread = false;
     let mut pending_high: Option<(u16, Option<HiddenKind>)> = None;
+    let white = white_canvas && plain_text_page(page);
+    let mut painted = white.then(Vec::new);
     for (seen, ch) in text_page.chars().iter().enumerate() {
         // Check periodically to keep the per-character overhead negligible.
-        if seen & DEADLINE_CHECK_MASK == 0 && deadline.is_some_and(|limit| Instant::now() >= limit)
-        {
+        if seen & DEADLINE_CHECK_MASK == 0 && Instant::now() >= deadline {
             return None;
         }
         let mut state = TextState {
@@ -279,6 +292,7 @@ fn extract_page_text(
             hidden_runs: &mut hidden_runs,
             unread: &mut unread,
             pending_high: &mut pending_high,
+            painted: &mut painted,
         };
         push_pdf_char(&ch, (visible_box, min_font_pt), &mut state);
         if text.len() > text_budget {
@@ -288,10 +302,15 @@ fn extract_page_text(
     if pending_high.is_some() {
         unread = true;
     }
+    let visibility_verified = !unread && painted.is_some_and(|boxes| disjoint_ink(boxes, deadline));
+    if !visibility_verified {
+        hidden_runs.retain(|run| run.kind != HiddenKind::BackgroundColor);
+    }
     Some(
         PageText::builder()
             .text(text)
             .unread(unread)
+            .visibility_verified(visibility_verified)
             .hidden_runs(hidden_runs)
             .build(),
     )
@@ -302,6 +321,7 @@ struct TextState<'a> {
     hidden_runs: &'a mut Vec<ExtractedRun>,
     unread: &'a mut bool,
     pending_high: &'a mut Option<(u16, Option<HiddenKind>)>,
+    painted: &'a mut Option<Vec<PdfRect>>,
 }
 
 fn push_pdf_char(
@@ -329,7 +349,7 @@ fn push_pdf_char(
             return;
         };
         match char::decode_utf16([high, raw as u16]).next() {
-            Some(Ok(mapped)) => push_mapped(ch, mapped, high_hidden.or(hidden), state),
+            Some(Ok(mapped)) => push_mapped(ch, mapped, high_hidden.or(hidden), visible_box, state),
             _ => *state.unread = true,
         }
         return;
@@ -342,7 +362,7 @@ fn push_pdf_char(
         return;
     }
     match char::from_u32(raw) {
-        Some(mapped) => push_mapped(ch, mapped, hidden, state),
+        Some(mapped) => push_mapped(ch, mapped, hidden, visible_box, state),
         None => *state.unread = true,
     }
 }
@@ -351,15 +371,22 @@ fn push_mapped(
     ch: &PdfPageTextChar<'_>,
     mapped: char,
     hidden: Option<HiddenKind>,
+    visible_box: Option<PdfRect>,
     state: &mut TextState<'_>,
 ) {
+    let generated = ch.is_generated();
+    let background = check_white_paint(
+        (ch, mapped, generated.as_ref().ok().copied()),
+        visible_box,
+        state.painted,
+    );
     if mapped.is_control() && !matches!(mapped, '\n' | '\t') {
         return;
     }
     let start = state.text.len() as u64;
     state.text.push(mapped);
-    if !matches!(ch.is_generated(), Ok(true))
-        && let Some(kind) = hidden
+    if !matches!(generated, Ok(true))
+        && let Some(kind) = hidden.or(background)
     {
         push_merged(state.hidden_runs, start, state.text.len() as u64, kind);
     }
@@ -396,6 +423,177 @@ fn hidden_kind(
         return Some(HiddenKind::OffPage);
     }
     None
+}
+
+/// Only text and its graphics state can be present for the canvas to be proved white.
+fn white_page_backgrounds(source: &[u8], count: usize, deadline: Instant) -> Vec<bool> {
+    let options = LoadOptions::with_max_decompressed_size(MAX_PAGE_TEXT_BYTES);
+    let Ok(document) = Document::load_mem_with_options(source, options) else {
+        return Vec::new();
+    };
+    let pages = document.get_pages();
+    if pages.len() != count || document.is_encrypted() {
+        return Vec::new();
+    }
+    pages
+        .into_values()
+        .take_while(|_| Instant::now() < deadline)
+        .map(|page| text_only_content(&document, page).unwrap_or(false))
+        .collect()
+}
+
+fn text_only_content(document: &Document, page: ObjectId) -> Option<bool> {
+    let fonts = document.get_page_fonts(page).ok()?;
+    let page = document.get_dictionary(page).ok()?;
+    let source = page.get_deref(b"Contents", document).ok()?;
+    let streams = match source {
+        Object::Array(streams) => streams.as_slice(),
+        Object::Stream(_) => std::slice::from_ref(source),
+        _ => return None,
+    };
+    let mut contents = Vec::new();
+    for object in streams {
+        let (_, object) = document.dereference(object).ok()?;
+        let stream = object.as_stream().ok()?;
+        let remaining = MAX_PAGE_TEXT_BYTES.checked_sub(contents.len())?;
+        if stream.dict.has(b"Filter") {
+            contents.extend(stream.decompressed_content_with_limit(remaining).ok()?);
+        } else if stream.content.len() <= remaining {
+            contents.extend_from_slice(&stream.content);
+        } else {
+            return None;
+        }
+        contents.push(b'\n');
+    }
+    let content = Content::decode_strict(&contents).ok()?;
+    Some(
+        content.operations.iter().any(|op| op.operator == "Tf")
+            && content
+                .operations
+                .iter()
+                .all(|op| match op.operator.as_str() {
+                    "Tf" => op
+                        .operands
+                        .first()
+                        .and_then(|operand| operand.as_name().ok())
+                        .and_then(|name| fonts.get(name))
+                        .is_some_and(|font| ordinary_font(document, font).unwrap_or(false)),
+                    "BT" | "ET" | "Tj" | "TJ" | "Td" | "TD" | "Tm" | "T*" | "Tc" | "Tw" | "Tz"
+                    | "TL" | "Ts" | "Tr" | "'" | "\"" | "q" | "Q" | "cm" | "g" | "G" | "rg"
+                    | "RG" => true,
+                    _ => false,
+                }),
+    )
+}
+
+fn ordinary_font(document: &Document, font: &Dictionary) -> Option<bool> {
+    let kind = font.get(b"Subtype").ok()?.as_name().ok()?;
+    if kind != b"Type0" {
+        return Some(matches!(kind, b"Type1" | b"MMType1" | b"TrueType"));
+    }
+    let descendants = font
+        .get_deref(b"DescendantFonts", document)
+        .ok()?
+        .as_array()
+        .ok()?;
+    let [descendant] = descendants.as_slice() else {
+        return Some(false);
+    };
+    let (_, descendant) = document.dereference(descendant).ok()?;
+    let kind = descendant
+        .as_dict()
+        .ok()?
+        .get(b"Subtype")
+        .ok()?
+        .as_name()
+        .ok()?;
+    Some(matches!(kind, b"CIDFontType0" | b"CIDFontType2"))
+}
+
+fn plain_text_page(page: &PdfPage<'_>) -> bool {
+    let objects = page.objects();
+    !page.has_transparency()
+        && page.annotations().is_empty()
+        && objects.as_range().all(|index| {
+            objects.get(index).is_ok_and(|object| {
+                object.as_text_object().is_some()
+                    && object.get_clip_path().is_none_or(|path| path.is_empty())
+            })
+        })
+}
+
+fn check_white_paint(
+    (ch, mapped, generated): (&PdfPageTextChar<'_>, char, Option<bool>),
+    visible_box: Option<PdfRect>,
+    painted: &mut Option<Vec<PdfRect>>,
+) -> Option<HiddenKind> {
+    let boxes = painted.as_mut()?;
+    if generated == Some(true) && mapped.is_whitespace() {
+        return None;
+    }
+    if generated != Some(false) {
+        *painted = None;
+        return None;
+    }
+    let Some((hidden, bounds)) = visible_box.and_then(|page| white_paint(ch, mapped, page)) else {
+        *painted = None;
+        return None;
+    };
+    boxes.extend(bounds);
+    hidden
+}
+
+fn white_paint(
+    ch: &PdfPageTextChar<'_>,
+    mapped: char,
+    page: PdfRect,
+) -> Option<(Option<HiddenKind>, Option<PdfRect>)> {
+    use PdfPageTextRenderMode::*;
+    let paint = match ch.render_mode().ok()? {
+        Invisible => return Some((Some(HiddenKind::HiddenStyle), None)),
+        // A stroke can paint outside the tight glyph bounds.
+        FilledUnstroked => ch.fill_color().ok()?,
+        _ => return None,
+    };
+    let bounds = ch.tight_bounds().ok()?;
+    let width = bounds.width().value;
+    let height = bounds.height().value;
+    if !width.is_finite() || !height.is_finite() || width < 0.0 || height < 0.0 {
+        return None;
+    }
+    if width == 0.0 || height == 0.0 {
+        return mapped.is_whitespace().then_some((None, None));
+    }
+    if !bounds.does_overlap(&page) {
+        return Some((Some(HiddenKind::OffPage), None));
+    }
+    if !bounds.is_inside(&page) {
+        return None;
+    }
+    let hidden = if paint.alpha() == 0 {
+        Some(HiddenKind::HiddenStyle)
+    } else {
+        let color = Rgb([paint.red(), paint.green(), paint.blue()]);
+        let opacity = f32::from(paint.alpha()) / f32::from(u8::MAX);
+        WHITE
+            .under(color, opacity)
+            .near(WHITE)
+            .then_some(HiddenKind::BackgroundColor)
+    };
+    Some((hidden, (paint.alpha() > 0).then_some(bounds)))
+}
+
+fn disjoint_ink(mut boxes: Vec<PdfRect>, deadline: Instant) -> bool {
+    boxes.sort_unstable_by(|a, b| a.left().value.total_cmp(&b.left().value));
+    boxes.iter().enumerate().all(|(index, ink)| {
+        (index & DEADLINE_CHECK_MASK != 0 || Instant::now() < deadline)
+            && !boxes[index + 1..]
+                .iter()
+                .take_while(|other| other.left().value < ink.right().value)
+                .any(|other| {
+                    other.bottom().value < ink.top().value && ink.bottom().value < other.top().value
+                })
+    })
 }
 
 fn packed_pages(
