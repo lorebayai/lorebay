@@ -262,7 +262,14 @@ export function exportRow({
       value,
       hint: hintWithAlert(
         t,
-        t("web.dataExport.export.readyHint"),
+        scope.kind === "personal" ? (
+          <>
+            {t("web.dataExport.export.personalContents")}{" "}
+            {t("web.dataExport.export.readyHint")}
+          </>
+        ) : (
+          t("web.dataExport.export.readyHint")
+        ),
         error,
         conflict,
       ),
@@ -388,7 +395,7 @@ export function exportRow({
     scope.kind === "space"
       ? t("web.dataExport.export.idleSpace")
       : scope.kind === "personal"
-        ? t("web.dataExport.export.idlePersonal")
+        ? t("web.dataExport.export.personalContents")
         : t("web.dataExport.export.idleOrg");
   return {
     id: "export",
@@ -436,7 +443,7 @@ export function exportDialog({
     scope.kind === "space"
       ? t("web.dataExport.export.dialogDescriptionSpace")
       : scope.kind === "personal"
-        ? t("web.dataExport.export.dialogDescriptionPersonal")
+        ? t("web.dataExport.export.personalContents")
         : t("web.dataExport.export.dialogDescriptionOrg");
   return {
     intent: "export",

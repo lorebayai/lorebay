@@ -1,4 +1,10 @@
 {
+  "heldAnswer": {
+    "offline": "You’re offline. Your Undo hasn’t reached {brand} yet.",
+    "late": "Your Undo didn’t reach {brand} in time, so your answer stands.",
+    "lateNotMe": "Your Undo didn’t reach {brand} in time, so Not me stands.",
+    "unknown": "Not clear yet whether your answer reached {brand}. This page will check."
+  },
   "decisionView": {
     "reviewTested": "{totalNumber, plural, other {Tested · {checked} of {total} checked}}",
     "filesWithHiddenText": "{countNumber, plural, one {{count} file has hidden text.} other {{count} files have hidden text.}}",
