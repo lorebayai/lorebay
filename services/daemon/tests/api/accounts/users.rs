@@ -655,14 +655,24 @@ async fn assert_people_find_and_ids(
             );
         }
     }
-    refuse_long_person_name(server, &admin, &ids["user-03"]).await;
 }
 
-async fn refuse_long_person_name(server: &Server, admin: &Value, person_id: &str) {
+#[tokio::test]
+async fn admin_rename_refuses_name_over_limit() {
+    let server = Server::configured(|config| name_admin(config, "alice")).await;
+    let admin = server.tokens().await;
+    let people = list_page(
+        &server,
+        &admin,
+        &namespace_path("/people"),
+        &[("find", "alice")],
+    )
+    .await;
+    let person_id = people["items"][0]["id"].as_str().unwrap();
     let problem = assert_problem(
         request(
-            server,
-            admin,
+            &server,
+            &admin,
             Method::PATCH,
             &namespace_path(&format!("/people/{person_id}")),
             json!({"name": "n".repeat(101)}),
@@ -678,6 +688,7 @@ async fn refuse_long_person_name(server: &Server, admin: &Value, person_id: &str
         detail.contains("101") && detail.contains("100"),
         "{problem}"
     );
+    server.stop().await;
 }
 
 async fn assert_people_id_subsets(server: &Server, owner: &Value, ids: &BTreeMap<String, String>) {
