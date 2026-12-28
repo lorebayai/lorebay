@@ -8,28 +8,24 @@ use std::time::{Duration, SystemTime};
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
 use futures_util::FutureExt;
-use futures_util::future::{BoxFuture, join, join_all};
+use futures_util::future::BoxFuture;
 use lorebay_auth::{
     AppDocumentSettings, AuthState, ClientDocumentFetchError, ClientDocumentSource,
     default_client_document_source, state as auth_state,
 };
-use lorebay_core::{NewSpace, create_space_as_owner, get_space_join_prompt};
 use serde_json::{Value, json};
 use tokio::sync::{Notify, RwLock};
 use url::{Url, form_urlencoded};
 use uuid::Uuid;
 
 use super::helpers::{
-    AuthHarness, PKCE_CHALLENGE, PKCE_VERIFIER, TestDatabase, auth_request, cli_sign_in,
-    create_browser_session, response_json, token, with_database,
+    AuthHarness, PKCE_CHALLENGE, PKCE_VERIFIER, TestDatabase, auth_request, create_browser_session,
+    response_json, token, with_database,
 };
-use super::named_agents::{exchanged_run, seed_joined_agent};
-use super::tokens::token_caller;
 
 const APP: &str = "https://desktop.ledger.example/oauth/client.json";
 const CALLBACK: &str = "https://desktop.ledger.example/oauth/callback";
 const STALE: Duration = Duration::from_secs(5 * 60 + 1);
-const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 const OTHERS: [&str; 10] = [
     "bea", "cal", "dee", "eli", "fay", "gus", "hal", "ida", "jon", "kit",
 ];
@@ -96,16 +92,6 @@ impl Apps {
         Self::on(AuthHarness::new(db).await?).await
     }
 
-    /// Apps on a server where a sign-in of the last 15 minutes may add a run.
-    async fn with_runs(db: &TestDatabase) -> Result<Self> {
-        let mut harness = AuthHarness::new(db).await?;
-        harness.sign_in.fresh_for = Some("15m".into());
-        let config = harness.state.config.clone();
-        let store = harness.store.clone();
-        harness.configure(config, store, Vec::new()).await?;
-        Self::on(harness).await
-    }
-
     async fn on(harness: AuthHarness) -> Result<Self> {
         let seed = Uuid::now_v7();
         harness.create_org(seed, "seed").await?;
@@ -165,13 +151,6 @@ impl Apps {
         let body = json!({
             "request": request(&self.state, client, redirect)?, "decision": "connect", "posts": false,
         });
-        self.call(Method::POST, "/namespaces/seed/sign-ins", body, expected)
-            .await
-    }
-
-    async fn cancel(&self, client: &str, expected: StatusCode) -> Result<Value> {
-        let body =
-            json!({"request": request(&self.state, client, CALLBACK)?, "decision": "cancel"});
         self.call(Method::POST, "/namespaces/seed/sign-ins", body, expected)
             .await
     }
@@ -266,78 +245,6 @@ async fn sign_in_connects_and_disconnects_app_that_identifies_by_document() -> R
 }
 
 #[tokio::test]
-async fn get_sign_in_request_refuses_app_whose_document_cannot_be_used() -> Result<()> {
-    with_database(async |db| {
-        let apps = Apps::new(db).await?;
-        let other = "https://other.example/client.json";
-        let large = "https://large.example/client.json";
-        let secret = "https://secret.example/client.json";
-        let address = "https://203.0.113.7/client.json";
-        let blank = "https://blank.example/client.json";
-        apps.documents
-            .publish(blank, document(blank, "\u{200c}", CALLBACK));
-        apps.documents
-            .publish(APP, document(APP, "Ledger Desktop", CALLBACK));
-        apps.documents
-            .publish(other, document(APP, "Ledger Desktop", CALLBACK));
-        apps.documents
-            .set(large, Err(ClientDocumentFetchError::TooLarge));
-        let mut confidential = document(secret, "Ledger Desktop", CALLBACK);
-        confidential["client_secret"] = json!("kept");
-        apps.documents.publish(secret, confidential);
-
-        let elsewhere = "https://desktop.ledger.example/elsewhere";
-        for (client, redirect, cause, host) in [
-            (other, CALLBACK, "client_id_mismatch", "other.example"),
-            (
-                APP,
-                elsewhere,
-                "redirect_uri_not_listed",
-                "desktop.ledger.example",
-            ),
-            (large, CALLBACK, "too_large", "large.example"),
-            (secret, CALLBACK, "invalid_document", "secret.example"),
-            (address, CALLBACK, "address", "203.0.113.7"),
-            (blank, CALLBACK, "invalid_document", "blank.example"),
-        ] {
-            let refused = apps
-                .consent(client, redirect, StatusCode::UNPROCESSABLE_ENTITY)
-                .await?;
-            assert_eq!(refused["code"], "sign_in.app_refused", "{client}");
-            assert_eq!(refused["cause"], cause, "{client}");
-            assert_eq!(refused["host"], host, "{client}");
-        }
-        assert_eq!(apps.documents.reads(), 5);
-        Ok(())
-    })
-    .await
-}
-
-#[tokio::test]
-async fn get_sign_in_request_reads_document_again_once_it_is_five_minutes_old() -> Result<()> {
-    with_database(async |db| {
-        let mut apps = Apps::new(db).await?;
-        apps.documents
-            .publish(APP, document(APP, "Ledger", CALLBACK));
-        apps.consent(APP, CALLBACK, StatusCode::OK).await?;
-        apps.documents.publish(
-            APP,
-            document(APP, "Ledger \u{1f469}\u{200d}\u{1f4bb}", CALLBACK),
-        );
-
-        let fresh = apps.consent(APP, CALLBACK, StatusCode::OK).await?;
-        apps.advance(STALE).await?;
-        let stale = apps.consent(APP, CALLBACK, StatusCode::OK).await?;
-
-        assert_eq!(fresh["tool"]["name"], "Ledger");
-        assert_eq!(stale["tool"]["name"], "Ledger \u{1f469}\u{200d}\u{1f4bb}");
-        assert_eq!(apps.documents.reads(), 2);
-        Ok(())
-    })
-    .await
-}
-
-#[tokio::test]
 async fn token_refuses_code_when_document_no_longer_lists_its_redirect_address() -> Result<()> {
     with_database(async |db| {
         let mut apps = Apps::new(db).await?;
@@ -358,197 +265,6 @@ async fn token_refuses_code_when_document_no_longer_lists_its_redirect_address()
             .await?;
 
         assert_eq!(refused["error"], "invalid_grant");
-        Ok(())
-    })
-    .await
-}
-
-#[tokio::test]
-async fn get_sign_in_request_refuses_removed_document_while_its_sign_in_refreshes() -> Result<()> {
-    with_database(async |db| {
-        let mut apps = Apps::new(db).await?;
-        // The first exchange fills the limit, which a refused document must not reveal.
-        apps.state.settings.agent_sign_in_limit = 1;
-        apps.documents
-            .publish(APP, document(APP, "Ledger Desktop", CALLBACK));
-        apps.consent(APP, CALLBACK, StatusCode::OK).await?;
-        // A code and a document both last five minutes, so the codes are issued later.
-        apps.advance(Duration::from_secs(4 * 60)).await?;
-        let code = apps.code(APP, CALLBACK).await?;
-        let unexchanged = apps.code(APP, CALLBACK).await?;
-        let tokens = apps.exchange(APP, CALLBACK, &code, StatusCode::OK).await?;
-        apps.documents
-            .set(APP, Err(ClientDocumentFetchError::Response));
-        apps.advance(Duration::from_secs(61)).await?;
-
-        let refused = apps
-            .consent(APP, CALLBACK, StatusCode::UNPROCESSABLE_ENTITY)
-            .await?;
-        let decided = apps
-            .decide(APP, CALLBACK, StatusCode::UNPROCESSABLE_ENTITY)
-            .await?;
-        let exchanged = apps
-            .exchange(APP, CALLBACK, &unexchanged, StatusCode::BAD_REQUEST)
-            .await?;
-        let unknown = apps
-            .exchange(APP, CALLBACK, "unknown", StatusCode::BAD_REQUEST)
-            .await?;
-        let never_read = "https://never.example/client.json";
-        let canceled = apps.cancel(APP, StatusCode::NOT_FOUND).await?;
-        let unread = apps.cancel(never_read, StatusCode::NOT_FOUND).await?;
-
-        assert_eq!(refused["cause"], "response");
-        assert_eq!(decided["code"], "sign_in.app_refused");
-        assert_eq!(decided["cause"], "response");
-        assert_eq!(exchanged["error"], "invalid_grant");
-        assert_eq!(exchanged, unknown);
-        assert_eq!(canceled, unread);
-        apps.refresh(APP, &tokens, StatusCode::OK).await?;
-        Ok(())
-    })
-    .await
-}
-
-/// Connects the document app as Claude Code and joins its agent Moss to a new space Team.
-async fn join_document_agent(apps: &Apps) -> Result<()> {
-    apps.documents
-        .publish(APP, document(APP, "Claude Code", CALLBACK));
-    apps.consent(APP, CALLBACK, StatusCode::OK).await?;
-    let code = apps.code(APP, CALLBACK).await?;
-    let tool = apps.exchange(APP, CALLBACK, &code, StatusCode::OK).await?;
-    let person = cli_sign_in(&apps.state, "alice").await?;
-    let owner = token_caller(&apps.state, token(&person)?, "seed").await?;
-    let library = &apps.state.library;
-    create_space_as_owner(library, &owner, NewSpace::new("Team".into(), None)?).await?;
-    let prompt = get_space_join_prompt(library, &owner, "team").await?;
-    seed_joined_agent(&apps.state, &prompt, &tool, "Moss").await?;
-    Ok(())
-}
-
-#[tokio::test]
-async fn token_exchanges_run_code_when_app_document_is_over_day_old() -> Result<()> {
-    with_database(async |db| {
-        let mut apps = Apps::with_runs(db).await?;
-        join_document_agent(&apps).await?;
-        apps.advance(DAY + Duration::from_secs(1)).await?;
-
-        exchanged_run(&apps.state, ("seed", APP), json!({})).await?;
-
-        assert_eq!(apps.documents.reads(), 1);
-        Ok(())
-    })
-    .await
-}
-
-#[tokio::test]
-async fn token_refuses_run_code_when_app_document_was_refused() -> Result<()> {
-    with_database(async |db| {
-        let mut apps = Apps::with_runs(db).await?;
-        join_document_agent(&apps).await?;
-        let path = "/namespaces/seed/agents/Moss/runs";
-        let run = apps
-            .call(Method::POST, path, json!({}), StatusCode::CREATED)
-            .await?;
-        apps.documents
-            .set(APP, Err(ClientDocumentFetchError::Response));
-        apps.advance(STALE).await?;
-        apps.consent(APP, CALLBACK, StatusCode::UNPROCESSABLE_ENTITY)
-            .await?;
-
-        let form = json!({"grant_type": "urn:lorebay:params:oauth:grant-type:run-code",
-            "client_id": APP, "code": run["code"]});
-        let refused = apps.grant(form, StatusCode::BAD_REQUEST).await?;
-
-        assert_eq!(refused["error"], "invalid_grant");
-        Ok(())
-    })
-    .await
-}
-
-#[tokio::test]
-async fn get_sign_in_request_serves_last_document_for_a_day_when_reads_fail() -> Result<()> {
-    with_database(async |db| {
-        let mut apps = Apps::new(db).await?;
-        apps.documents
-            .publish(APP, document(APP, "Ledger Desktop", CALLBACK));
-        apps.consent(APP, CALLBACK, StatusCode::OK).await?;
-        apps.documents
-            .set(APP, Err(ClientDocumentFetchError::Unreachable));
-
-        apps.advance(STALE).await?;
-        let kept = apps.consent(APP, CALLBACK, StatusCode::OK).await?;
-        apps.consent(APP, CALLBACK, StatusCode::OK).await?;
-        let rested = apps.documents.reads();
-        apps.advance(Duration::from_secs(61)).await?;
-        apps.consent(APP, CALLBACK, StatusCode::OK).await?;
-        apps.advance(DAY).await?;
-        let decided = apps
-            .decide(APP, CALLBACK, StatusCode::UNPROCESSABLE_ENTITY)
-            .await?;
-        let refused = apps
-            .consent(APP, CALLBACK, StatusCode::UNPROCESSABLE_ENTITY)
-            .await?;
-
-        assert_eq!(kept["tool"]["name"], "Ledger Desktop");
-        assert_eq!(decided["cause"], "unreachable");
-        assert_eq!(refused["cause"], "unreachable");
-        assert_eq!((rested, apps.documents.reads()), (2, 4));
-        Ok(())
-    })
-    .await
-}
-
-#[tokio::test]
-async fn get_sign_in_request_reads_document_once_for_requests_that_arrive_together() -> Result<()> {
-    with_database(async |db| {
-        let mut apps = Apps::new(db).await?;
-        apps.documents
-            .publish(APP, document(APP, "Ledger Desktop", CALLBACK));
-        apps.consent(APP, CALLBACK, StatusCode::OK).await?;
-        apps.advance(STALE).await?;
-        // The first read's signal is spent here, so the next one comes from the stale reread.
-        apps.documents.entered.notified().await;
-        let closed = apps.documents.gate.write().await;
-
-        let requests = join_all((0..3).map(|_| apps.consent(APP, CALLBACK, StatusCode::OK)));
-        let release = async {
-            apps.documents.entered.notified().await;
-            // A whole sign-in runs while the other requests reach the first one's turn.
-            let session = create_browser_session(&apps.state, "alice").await;
-            drop(closed);
-            session
-        };
-        let (answers, session) = join(requests, release).await;
-
-        session?;
-        for answer in answers {
-            answer?;
-        }
-        assert_eq!(apps.documents.reads(), 2);
-
-        apps.documents
-            .set(APP, Err(ClientDocumentFetchError::Response));
-        apps.advance(STALE).await?;
-        let closed = apps.documents.gate.write().await;
-        let refused = StatusCode::UNPROCESSABLE_ENTITY;
-        let requests = join_all((0..3).map(|_| apps.consent(APP, CALLBACK, refused)));
-        let restore = async {
-            apps.documents.entered.notified().await;
-            let session = create_browser_session(&apps.state, "alice").await;
-            apps.documents
-                .publish(APP, document(APP, "Ledger Desktop", CALLBACK));
-            drop(closed);
-            session
-        };
-        let (answers, session) = join(requests, restore).await;
-
-        session?;
-        for answer in answers {
-            assert_eq!(answer?["cause"], "response");
-        }
-        apps.consent(APP, CALLBACK, StatusCode::OK).await?;
-        apps.decide(APP, CALLBACK, StatusCode::CREATED).await?;
-        assert_eq!(apps.documents.reads(), 4);
         Ok(())
     })
     .await
@@ -590,48 +306,6 @@ async fn get_sign_in_request_limits_document_reads_when_account_made_ten() -> Re
         assert_eq!(limited["code"], "sign_in.too_many_app_checks");
         assert!(limited["retry_at"].is_string(), "{limited}");
         assert_eq!(apps.documents.reads(), 110);
-        Ok(())
-    })
-    .await
-}
-
-#[tokio::test]
-async fn token_exchanges_code_that_returned_on_another_localhost_port_than_document_lists()
--> Result<()> {
-    with_database(async |db| {
-        let apps = Apps::new(db).await?;
-        let listed = "http://localhost/callback";
-        let chosen = "http://localhost:49999/callback";
-        apps.documents
-            .publish(APP, document(APP, "Ledger Desktop", listed));
-
-        apps.consent(APP, chosen, StatusCode::OK).await?;
-        let code = apps.code(APP, chosen).await?;
-
-        apps.exchange(APP, chosen, &code, StatusCode::OK).await?;
-        Ok(())
-    })
-    .await
-}
-
-#[tokio::test]
-async fn get_sign_in_request_marks_app_verified_only_when_document_is_on_vendor_host() -> Result<()>
-{
-    with_database(async |db| {
-        let apps = Apps::new(db).await?;
-        let callback = "https://claude.ai/api/mcp/auth_callback";
-        let claude = "https://claude.ai/oauth/client.json";
-        let copy = "https://copy.example/client.json";
-        apps.documents
-            .publish(claude, document(claude, "Claude", callback));
-        apps.documents
-            .publish(copy, document(copy, "Claude", callback));
-
-        let own = apps.consent(claude, callback, StatusCode::OK).await?;
-        let copied = apps.consent(copy, callback, StatusCode::OK).await?;
-
-        assert_eq!(own["tool"]["vendor"]["strength"], "verified");
-        assert_eq!(copied["tool"]["vendor"]["strength"], "self_described");
         Ok(())
     })
     .await

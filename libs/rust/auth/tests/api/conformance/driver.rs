@@ -262,11 +262,6 @@ impl IdentityDriver {
         &self.harness.state
     }
 
-    pub fn state_without_recovery(&self) -> Result<AuthState> {
-        let nothing = Released::builder().surfaces(HashSet::new()).build();
-        self.harness.with_released(self.state(), nothing)
-    }
-
     pub async fn start_account_job(&self, db: &TestDatabase) -> Result<RunningJobs> {
         self.harness.start_job(db).await
     }
@@ -275,10 +270,6 @@ impl IdentityDriver {
         let surfaces = HashSet::from_iter(surfaces.iter().copied().map(Surface));
         let released = Released::builder().surfaces(surfaces).build();
         self.harness.with_released(self.state(), released)
-    }
-
-    pub fn state_with_policy(&self, policy: Arc<dyn CallerPolicy>) -> Result<AuthState> {
-        self.harness.state_with_policy(policy)
     }
 
     pub fn state_with_kinds(

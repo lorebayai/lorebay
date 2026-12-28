@@ -8,13 +8,12 @@ use std::mem::take;
 use std::net::SocketAddr;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::pin::pin;
 use std::slice::from_ref;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result};
 use axum::Router;
 use axum::body::{Body, Bytes, to_bytes};
 use axum::http::{Extensions, HeaderMap, Method, Request, StatusCode};
@@ -51,8 +50,7 @@ use lorebay_http::{
     MemoryRateLimitStore, ProblemSettings, RateLimitStore, apply_problems,
 };
 use lorebay_jobs::{
-    InProcessLeases, Job, JobLeases, JobRunner, PostgresLeases, ProcessRole, RunMode,
-    RunnerSettings, RunningJobs,
+    InProcessLeases, JobLeases, JobRunner, PostgresLeases, ProcessRole, RunnerSettings, RunningJobs,
 };
 use lorebay_messages::{Catalogs, Locale, Value as MessageValue};
 use lorebay_problem::ExitCodes;
@@ -148,14 +146,6 @@ pub mod messages {
 }
 
 type CallHold = Option<(oneshot::Sender<()>, oneshot::Receiver<()>)>;
-
-/// The caller's end of a hold: told when the call arrives, and lets it go on.
-fn hold_next(hold: &Mutex<CallHold>) -> (oneshot::Receiver<()>, oneshot::Sender<()>) {
-    let (entered_tx, entered_rx) = oneshot::channel();
-    let (resume_tx, resume_rx) = oneshot::channel();
-    *hold.lock().unwrap_or_else(PoisonError::into_inner) = Some((entered_tx, resume_rx));
-    (entered_rx, resume_tx)
-}
 
 fn take_hold(hold: &Mutex<CallHold>) -> CallHold {
     hold.lock().unwrap_or_else(PoisonError::into_inner).take()
@@ -288,13 +278,6 @@ impl JournalingBlobStore {
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
     }
-
-    pub fn journal_attempts(&self) -> Vec<String> {
-        self.attempts
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
-    }
 }
 
 impl BlobStore for JournalingBlobStore {
@@ -421,42 +404,11 @@ impl RecordingAccountStore {
             .clone()
     }
 
-    pub fn fail_end_other_sessions(&self) {
-        self.fail_end_other_sessions.store(true, Ordering::Release);
-    }
-
-    pub fn ended_other_sessions(&self) -> Vec<(String, IdempotencyKey)> {
-        self.ended_other_sessions
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
-    }
-
     pub fn email_changes(&self) -> Vec<RecordedEmailChange> {
         self.email_changes
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
-    }
-
-    pub fn hold_next_email_change(&self) -> (oneshot::Receiver<()>, oneshot::Sender<()>) {
-        hold_next(&self.email_change_hold)
-    }
-
-    pub fn hold_next_password_change(&self) -> (oneshot::Receiver<()>, oneshot::Sender<()>) {
-        hold_next(&self.password_change_hold)
-    }
-
-    pub fn limit_email_changes(&self, retry_after: Duration, retry_at: ApiTime) {
-        *self
-            .email_change_limit
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = Some((retry_after, retry_at));
-    }
-
-    /// Holds the next password check after it has answered.
-    pub fn hold_next_password_check(&self) -> (oneshot::Receiver<()>, oneshot::Sender<()>) {
-        hold_next(&self.password_check_hold)
     }
 
     pub fn password_changes(&self) -> Vec<IdempotencyKey> {
@@ -483,13 +435,6 @@ impl RecordingAccountStore {
     /// Offers the second step and holds every session at it.
     pub fn require_second_step(&self) {
         self.requires_second_step.store(true, Ordering::Release);
-    }
-
-    pub fn set_email_change_mode(&self, mode: FlowMode) {
-        *self
-            .email_change_mode
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = Some(mode);
     }
 }
 
@@ -952,14 +897,6 @@ impl AuthHarness {
         )
     }
 
-    pub fn with_step_up(&self, state: &AuthState) -> Result<AuthState> {
-        let step_up = LibraryOverrides {
-            step_up: true,
-            ..Default::default()
-        };
-        self.with_overrides(state, step_up)
-    }
-
     pub fn with_personal_step_up(&self, state: &AuthState) -> Result<AuthState> {
         let step_up = LibraryOverrides {
             personal_spaces: true,
@@ -987,12 +924,6 @@ impl AuthHarness {
     ) -> Result<()> {
         self.configure_with_timers(config, agent_timers(), store, consumers)
             .await
-    }
-
-    pub fn set_rate_limits(&mut self, store: Arc<dyn RateLimitStore>) -> Result<()> {
-        let parts = Arc::get_mut(&mut self.parts).context("harness parts already shared")?;
-        parts.insert(store);
-        Ok(())
     }
 
     pub async fn configure_with_timers(
@@ -1177,7 +1108,10 @@ impl AuthHarness {
     }
 
     pub async fn start_job(&self, db: &TestDatabase) -> Result<RunningJobs> {
-        let job = account_changes_job(&self.state.settings)?;
+        let job = jobs(&self.state.settings)
+            .into_iter()
+            .find(|job| job.key() == "account_changes")
+            .context("missing account_changes job")?;
         Ok(JobRunner::start(db.runner_settings(self.parts.clone()), vec![job]).await?)
     }
 
@@ -1370,14 +1304,6 @@ impl AuthHarness {
 }
 
 impl CommitHold {
-    pub fn arm(&self, nth: usize) -> oneshot::Receiver<()> {
-        let (sender, receiver) = oneshot::channel();
-        *self.aborted.lock().unwrap_or_else(PoisonError::into_inner) = Some(sender);
-        self.count.store(0, Ordering::Release);
-        self.target.store(nth, Ordering::Release);
-        receiver
-    }
-
     pub fn reset_write_attempts(&self) {
         self.write_attempts.store(0, Ordering::Release);
     }
@@ -1391,12 +1317,6 @@ impl CommitHold {
         let (resume_tx, resume_rx) = oneshot::channel();
         *self.pause.lock().unwrap_or_else(PoisonError::into_inner) = Some((entered_tx, resume_rx));
         (entered_rx, resume_tx)
-    }
-
-    pub async fn wait_entered(&self) -> Result<()> {
-        timeout(Duration::from_secs(10), self.entered.notified())
-            .await
-            .context("timed out waiting for held commit")
     }
 }
 
@@ -1437,29 +1357,6 @@ impl TestDatabase {
             .roles(vec![ProcessRole::Work])
             .build()
     }
-
-    pub async fn wait_for_account_changes_lease(&self, wait: Duration) -> Result<()> {
-        let RunMode::Leased(key) = account_changes_job(&Settings::default())?.mode() else {
-            bail!("account_changes needs a lease");
-        };
-        let mut lease = self.leases.open().await?;
-        let acquired = timeout(wait, async {
-            while lease.try_take(&[key]).await?.is_empty() {
-                yield_now().await;
-            }
-            Result::Ok(())
-        })
-        .await;
-        lease.close().await?;
-        acquired.context("timed out waiting for the account_changes lease")?
-    }
-}
-
-fn account_changes_job(settings: &Settings) -> Result<Arc<dyn Job>> {
-    jobs(settings)
-        .into_iter()
-        .find(|job| job.key() == "account_changes")
-        .context("missing account_changes job")
 }
 
 pub(super) async fn with_database(
@@ -1534,13 +1431,6 @@ pub(super) async fn create_password_account(
     Ok(Uuid::parse_str(&store.create(None, account).await?)?)
 }
 
-pub(super) async fn with_observed_sqlite(
-    scenario: impl AsyncFnOnce(&TestDatabase) -> Result<()>,
-) -> Result<()> {
-    let guard = sqlite()?;
-    scenario(&open_sqlite_database(guard.path(), ObserverMode::Enabled).await?).await
-}
-
 pub(super) fn past_org_id(index: u64) -> Uuid {
     Uuid::new_v7(Timestamp::from_unix(NoContext, 1_700_000_000 + index, 0))
 }
@@ -1564,28 +1454,6 @@ pub(super) async fn wait_for_events(
         Ok((events.len() >= minimum).then_some(events))
     })
     .await
-}
-
-/// The answer to an ending, which must not arrive until `move_clock` has run.
-pub(super) async fn answer_after<T>(
-    ending: impl Future<Output = Result<T>>,
-    (database, event): (&DatabaseConnection, &str),
-    move_clock: impl FnOnce(),
-) -> Result<T> {
-    let mut ending = pin!(ending);
-    // The event shows the ending committed, so a slow write cannot use up the wait below.
-    tokio::select! {
-        biased;
-        _ = &mut ending => bail!("answered while the clock stood still"),
-        committed = wait_for_events(database, 1, |found| found.kind == event) => {
-            committed?;
-        }
-    }
-    // Waiting real time is safe: a correct server cannot answer while the clock stands still.
-    let early = timeout(Duration::from_millis(500), &mut ending).await;
-    ensure!(early.is_err(), "answered while the clock stood still");
-    move_clock();
-    ending.await
 }
 
 pub(super) async fn until<T, Fut>(wait: Duration, mut observe: impl FnMut() -> Fut) -> Result<T>
@@ -2347,32 +2215,6 @@ pub(super) async fn approved_device_code(
     Ok(device_code)
 }
 
-pub(super) async fn assert_device_code_requires_fresh_sign_in(
-    state: &AuthState,
-    path: &str,
-    bearer: &str,
-    namespace: &str,
-) -> Result<()> {
-    for (method, body) in [
-        (Method::GET, Value::Null),
-        (
-            Method::POST,
-            json!({"decision":"confirm", "namespace":namespace}),
-        ),
-    ] {
-        let refusal = auth_json(
-            state,
-            (method, path),
-            body,
-            Some(bearer),
-            StatusCode::FORBIDDEN,
-        )
-        .await?;
-        assert_eq!(refusal["code"], "session.fresh_sign_in_required");
-    }
-    Ok(())
-}
-
 pub(super) fn default_bases() -> Result<Bases> {
     Ok(Bases::builder()
         .web(Url::parse("http://127.0.0.1:8080/")?)
@@ -2887,26 +2729,6 @@ pub(super) fn aligned_now() -> Result<SystemTime> {
 pub(super) fn before_next_hour() -> Result<SystemTime> {
     let secs = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
     Ok(UNIX_EPOCH + Duration::from_secs(secs / 3600 * 3600 - 60))
-}
-
-/// Verifies `bearer` while another transaction holds the row its use is saved on.
-pub(super) async fn assert_verifies_without_waiting(
-    parts: &Parts,
-    bearer: &str,
-    observer: &DatabaseConnection,
-    (table, id): (&'static str, Uuid),
-) -> Result<()> {
-    let held = hold_row(observer, table, ("id", id), LockType::Update).await?;
-    // A save queued behind the held row shows as a lock waiter before the call returns.
-    tokio::select! {
-        verified = verify_token(parts, bearer) => assert!(verified?.is_some()),
-        waiting = wait_for_database_lock_waiters(observer, 1, |_| true) => {
-            waiting?;
-            bail!("the call waited for the held row");
-        }
-    }
-    held.rollback().await?;
-    Ok(())
 }
 
 pub(super) async fn read_sign_in_request(
