@@ -4,7 +4,7 @@ use axum::extract::rejection::PathRejection;
 use axum::extract::{DefaultBodyLimit, FromRequest, Path, Request, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use lorebay_core::{CallerError, Person, TenantKind, read_namespace};
+use lorebay_core::{CallerError, Person, SpaceOwnersPreview, TenantKind, read_namespace};
 use lorebay_http::OutcomeResponse;
 use lorebay_http::WriteOutcome;
 use lorebay_http::{
@@ -374,7 +374,7 @@ fn render_removal_preview(preview: PersonRemovalPreview) -> Vec<PreviewItem> {
     items
 }
 
-fn space_owners_preview(space: lorebay_core::SpaceOwnersPreview) -> PreviewItem {
+fn space_owners_preview(space: SpaceOwnersPreview) -> PreviewItem {
     let owners: Vec<_> = space
         .owners
         .into_iter()

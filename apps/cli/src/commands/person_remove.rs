@@ -3,6 +3,7 @@ use std::io::{self, IsTerminal, Write};
 use chrono::Local;
 use reqwest::Method;
 use serde_json::{Value, json};
+use typed_builder::TypedBuilder;
 use url::form_urlencoded;
 use uuid::Uuid;
 
@@ -73,36 +74,50 @@ async fn ask(
     id: &str,
     (yes, mode): (bool, OutputMode),
 ) -> Result<(Labels, Value)> {
-    let preview = preview(&Http::new()?, session, &person_path(session, id)?).await?;
-    let labels = labels(session, id).await?;
-    let (org, name) = (&labels.org, &labels.name);
-    let refusal = items(&preview).find(|item| item["kind"] == "refusal");
-    // A refusal carries the list itself, so a failure stays one object on standard error.
-    let asking = !yes && refusal.is_none();
-    print_list(&preview, mode, asking, &labels)?;
-    if let Some(refusal) = refusal {
-        let mut body = json!({
-            "code": refusal["code"],
-            "detail": refusal["sentence"],
-            "status": refusal["status"],
-            "exit_code": 1,
-            "preview": preview,
-        });
-        if !refusal["members"].is_null() {
-            body["members"] = refusal["members"].clone();
+    let http = Http::new()?;
+    let path = person_path(session, id)?;
+    let mut reviewed = preview(&http, session, &path).await?;
+    loop {
+        let labels = labels(session, id).await?;
+        let refusal = items(&reviewed).find(|item| item["kind"] == "refusal");
+        // A refusal carries the list itself, so a failure stays one object on standard error.
+        print_list(&reviewed, mode, !yes && refusal.is_none(), &labels)?;
+        if let Some(refusal) = refusal {
+            let mut body = json!({
+                "code": refusal["code"],
+                "detail": refusal["sentence"],
+                "status": refusal["status"],
+                "exit_code": 1,
+                "preview": reviewed,
+            });
+            if !refusal["members"].is_null() {
+                body["members"] = refusal["members"].clone();
+            }
+            return Err(Failure::server(body));
         }
-        return Err(Failure::server(body));
-    }
-    if !yes {
+        if yes {
+            return Ok((labels, reviewed));
+        }
+        let (org, name) = (&labels.org, &labels.name);
         output::confirm("Remove", &format!("{name} from {org}")).map_err(|error| {
             if matches!(mode, OutputMode::Json) {
-                error.local_with_preview(preview.clone())
+                error.local_with_preview(reviewed.clone())
             } else {
                 error
             }
         })?;
+        if WriteKey::saved_target(&session.store, &session.sign_in)
+            .await?
+            .is_some_and(|target| target.id.to_string() != id)
+        {
+            return Err(bound_elsewhere());
+        }
+        let current = preview(&http, session, &path).await?;
+        if current == reviewed {
+            return Ok((labels, current));
+        }
+        reviewed = current;
     }
-    Ok((labels, preview))
 }
 
 struct Labels {
@@ -286,6 +301,8 @@ fn print_list(preview: &Value, mode: OutputMode, asking: bool, labels: &Labels) 
     Ok(())
 }
 
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 struct OwnerGroup<'a> {
     owners: Vec<(&'a str, &'a str)>,
     spaces: Vec<String>,
@@ -310,10 +327,12 @@ fn owner_lines(preview: &Value, viewer: &str) -> Vec<String> {
         }) {
             group.spaces.push(output::safe(space));
         } else {
-            groups.push(OwnerGroup {
-                owners,
-                spaces: vec![output::safe(space)],
-            });
+            groups.push(
+                OwnerGroup::builder()
+                    .owners(owners)
+                    .spaces(vec![output::safe(space)])
+                    .build(),
+            );
         }
     }
     groups
