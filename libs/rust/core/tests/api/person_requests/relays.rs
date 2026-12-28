@@ -1130,17 +1130,46 @@ async fn resolved_batch_summary_marks_the_taken_back_approval_for_its_agent() {
 }
 
 async fn assert_batch_summary_take_back(fixture: &Fixture) {
-    use lorebay_core::{PageOptions, PersonRequestFilters, list_person_requests};
+    use lorebay_core::{
+        PageOptions, PersonRequestFilters, WaitingRequestFilters, list_agent_waiting_requests,
+        list_person_requests,
+    };
     use lorebay_http::PageSizes;
 
     let (state, relayer) = setup(fixture).await;
     let (request, proposer) = approval_batch(fixture, &state).await;
     relay_approval(&state, &relayer, &request, 0).await;
-    relay_approval(&state, &fixture.person, &request, 1).await;
     let entry = &request.details.proposals[0].target.id;
     edit_approved_entry(&state, &fixture.person, entry).await;
     take_back_approval(&state, &fixture.person, entry, 1).await;
 
+    let waiting = list_agent_waiting_requests(
+        &state,
+        &relayer,
+        PageOptions::new(None, None, PageSizes::default()).unwrap(),
+        WaitingRequestFilters::default(),
+    )
+    .await
+    .unwrap();
+    let waiting_batch = waiting
+        .items
+        .iter()
+        .find(|item| item.request_id == request.details.id)
+        .unwrap()
+        .request
+        .as_ref()
+        .unwrap();
+    assert!(
+        waiting_batch
+            .proposals
+            .iter()
+            .find(|item| &item.target.id == entry)
+            .unwrap()
+            .taken_back_by
+            .is_some()
+    );
+
+    relay_approval(&state, &fixture.person, &request, 1).await;
     let proposer = Caller {
         channel: Some(ActorChannel::Mcp),
         ..proposer

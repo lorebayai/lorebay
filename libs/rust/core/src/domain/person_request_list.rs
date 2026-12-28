@@ -1187,35 +1187,41 @@ async fn projection_relays(
         .build();
     let tenant = stored_id(tenant).ok_or(PersonRequestError::NotFound)?;
     let mut history = repository.by_ids(tenant, &relay_ids).await?;
-    let requests: Vec<_> =
-        rows.iter()
-            .filter(|row| match mode {
-                RequestProjectionMode::Full
-                | RequestProjectionMode::FullWithHeldEdits
-                | RequestProjectionMode::Inbox => true,
-                RequestProjectionMode::Summary => row.kind == "knowledge",
-                RequestProjectionMode::ActiveAgentSummary
-                | RequestProjectionMode::AgentSummary(_) => false,
-            })
-            .map(|row| row.id)
-            .collect();
+    let requests: Vec<_> = rows
+        .iter()
+        .filter(|row| match mode {
+            RequestProjectionMode::Full
+            | RequestProjectionMode::FullWithHeldEdits
+            | RequestProjectionMode::Inbox => true,
+            RequestProjectionMode::Summary | RequestProjectionMode::AgentSummary(_) => {
+                row.kind == "knowledge"
+            }
+            RequestProjectionMode::ActiveAgentSummary => false,
+        })
+        .map(|row| row.id)
+        .collect();
     history.extend(repository.voided_for_requests(tenant, &requests).await?);
     let relays: HashMap<_, _> = history.into_iter().map(|relay| (relay.id, relay)).collect();
     let not_me = if let Some(reader) = caller.filter(|caller| !caller.is_agent()) {
-        let targets: Vec<_> = relays
-            .values()
-            .filter(|relay| Some(relay.person_id) == stored_id(reader.person_id()))
-            .filter_map(|relay| {
-                Some(super::DecisionTarget::Request {
-                    request_id: relay.request_id?,
-                    decision_id: relay.id,
-                })
+        let reader = stored_id(reader.person_id()).ok_or(PersonRequestError::NotFound)?;
+        let targets: Vec<_> = rows
+            .iter()
+            .filter(|row| row.status == "resolved")
+            .filter_map(|row| {
+                let decision_id = row.decision_id?;
+                let relay = relays.get(&decision_id)?;
+                (relay.person_id == reader && relay.request_id == Some(row.id)).then_some(
+                    super::DecisionTarget::Request {
+                        request_id: row.id,
+                        decision_id,
+                    },
+                )
             })
             .collect();
         super::read_not_me_states(
             handle.transaction(),
             tenant,
-            stored_id(reader.person_id()).ok_or(PersonRequestError::NotFound)?,
+            reader,
             &targets,
             state.settings(),
         )
