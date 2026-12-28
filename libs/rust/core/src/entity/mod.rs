@@ -5,6 +5,7 @@ pub mod agent_arrival;
 pub mod agent_arrival_ack;
 pub mod agent_arrival_counter;
 pub mod agent_departure_notice;
+pub mod agent_org_join;
 pub mod change_card;
 pub mod change_index_instance;
 pub mod consumer_position;

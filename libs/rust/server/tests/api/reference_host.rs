@@ -299,6 +299,63 @@ async fn reference_host_serves_discovery_hosted_orgs_and_caller_policy() -> Resu
 }
 
 #[tokio::test]
+async fn reference_host_offers_org_join_prompt_and_tool() -> Result<()> {
+    let config = TestConfig::from_environment(NamespaceMode::OrgAndPersonal);
+    let (server, owner, _, _) = start_with_sign_up(config, None).await?;
+    let org = server.host.org(&owner).await?;
+    let published = discovery(&server).await?;
+    assert_eq!(published["capabilities"]["org_join_prompt"], true);
+    assert_eq!(published["capabilities"]["sign_up"], "invite_only");
+    let prompt = read(
+        &server,
+        &format!("/v1/namespaces/{}/join-prompt?tool=codex", org.slug),
+        &owner.browser,
+    )
+    .await?;
+    let words = text(&prompt, "prompt")?;
+    assert!(words.contains("Please join my organization"), "{words}");
+    assert!(words.contains("join_org"), "{words}");
+    assert!(words.contains(text(&published["bases"], "mcp")?), "{words}");
+    assert_eq!(prompt["join_code"], Value::Null);
+    assert!(!words.contains("code "), "{words}");
+    let token = server
+        .host
+        .mint_token(&owner, &org, AuthKind::AgentSignIn)
+        .await?;
+    let listed = server
+        .client
+        .post(format!("{}/{}/{}", server.mcp, org.slug, org.id))
+        .bearer_auth(&token.bearer)
+        .header("accept", "application/json, text/event-stream")
+        .header("mcp-protocol-version", "2026-07-28")
+        .header("mcp-method", "tools/list")
+        .json(
+            &json!({"jsonrpc":"2.0","id":1,"method":"tools/list","params":{
+            "_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28",
+            "io.modelcontextprotocol/clientInfo":{"name":"host-contract", "version":"1"},
+            "io.modelcontextprotocol/clientCapabilities":{}}}}),
+        )
+        .send()
+        .await?
+        .error_for_status()?
+        .json::<Value>()
+        .await?;
+    assert!(
+        listed["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|tool| tool["name"] == "join_org"),
+        "{listed}"
+    );
+    let args = json!({"name":"Harbor"});
+    let joined = call_isolation_tool(&server, &org, &token, "join_org", args).await?;
+    assert_eq!(joined["join"], "joined");
+    assert_eq!(joined["space"], Value::Null);
+    server.finish().await
+}
+
+#[tokio::test]
 async fn reference_host_closed_sign_up_refuses_new_and_restores_existing_accounts() -> Result<()> {
     let (server, owner, existing, provider) = start_with_sign_up(
         TestConfig::from_environment(NamespaceMode::OrgAndPersonal),

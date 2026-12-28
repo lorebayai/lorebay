@@ -27,6 +27,7 @@ export class CliCodePage {
 
   /** Waits until the page, opened here or by a redirect, takes a choice. */
   async ready(): Promise<void> {
+    await expect(this.page).toHaveURL(/\/sign-in\/code(\?|$)/);
     await expect(this.confirmButton()).toBeVisible();
     // Hydration replaces the native radios; a check made during the swap is lost.
     await expect(this.worksIn().locator('input[name="namespace"]')).toHaveCount(

@@ -50,6 +50,7 @@ pub const TOOLS: &[&str] = &[
     "get_task",
     "get_task_history",
     "get_task_outline",
+    "join_org",
     "join_space",
     "link_file",
     "list_arrivals",
@@ -135,8 +136,8 @@ pub async fn tool(
     )
 }
 
-/// Invokes foreign resource IDs on the caller's own authenticated transport.
-/// A transport refusal alone does not count as a tool isolation proof.
+/// Namespace-only joins are checked at the namespace transport boundary.
+/// Record tools must refuse foreign IDs on the caller's own authenticated transport.
 pub async fn tools(
     server: &RunningServer,
     target: &Target,
@@ -145,7 +146,16 @@ pub async fn tools(
     ledger: &mut Ledger,
 ) -> Result<()> {
     let before = target.snapshot(server).await?;
+    let org_join =
+        super::routes::discovery(server).await?["capabilities"]["org_join_prompt"] == true;
     for name in TOOLS {
+        if *name == "join_org" {
+            if org_join {
+                foreign_org_join(server, target, outsider).await?;
+                ledger.insert(format!("tool {name}"));
+            }
+            continue;
+        }
         let result = rpc(
             server,
             namespace,
@@ -358,6 +368,30 @@ fn check_tool_result(name: &str, target: &Target, result: &Value) -> Result<()> 
             "private tool content leaked"
         );
     }
+    Ok(())
+}
+
+async fn foreign_org_join(
+    server: &RunningServer,
+    target: &Target,
+    outsider: &TokenHandle,
+) -> Result<()> {
+    let response = server
+        .client
+        .post(format!(
+            "{}/{}/{}",
+            server.mcp, target.namespace.slug, target.namespace.id
+        ))
+        .bearer_auth(&outsider.bearer)
+        .header("accept", "application/json, text/event-stream")
+        .header("mcp-protocol-version", "2026-07-28")
+        .header("mcp-method", "tools/call")
+        .header("mcp-name", "join_org")
+        .json(&json!({"jsonrpc":"2.0", "id":1, "method":"tools/call",
+            "params":{"name":"join_org", "arguments":{"name":"Harbor"}}}))
+        .send()
+        .await?;
+    super::routes::problem(response, StatusCode::UNAUTHORIZED, "auth.unauthorized").await?;
     Ok(())
 }
 
