@@ -86,6 +86,7 @@ pub(super) fn agent_mark(
     let sponsor = PersonRef {
         id: found.sponsor_id,
         name: name.clone(),
+        former: false,
     };
     Ok(Some(Box::new(AgentMark {
         vendor: found.into(),

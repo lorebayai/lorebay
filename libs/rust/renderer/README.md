@@ -31,9 +31,8 @@ its facts in the `Lorebay-Facts` trailer. An `extract` answers
 sheet's start offset, and no trailer. A refusal is worded in the request's
 `Accept-Language`, in English without one.
 
-The sidecar image offers these kinds; each converter runs only in the sandbox.
-Entry, row and frame counts, the poster's time and page sizes are `output`
-defaults.
+Each converter runs in the sandbox. Counts, poster time and page sizes use
+the `output` defaults.
 
 | Kind | File kinds | Renditions | Converter |
 | --- | --- | --- | --- |
@@ -41,7 +40,7 @@ defaults.
 | `media` | video, audio | video: `still`, the frame at 1 s or the first frame, as JPEG, or PNG when the frame has transparency, at 240, 480 and 960 px; `sprite`, up to 200 frames that each fit inside 160 × 90, 10 a row; `playable`; audio: `playable`. `playable` is MP4 with H.264 and AAC, or M4A with AAC, and empty when the source plays | FFmpeg |
 | `page` | web page | `still`: 1,280 × 800 once loaded or after 5 s, with no network, as PNG at 240, 480 and 960 px; `scriptless`: parsed with scripting off, with `script`, `link`, `base` and `http-equiv` `meta` elements, comments, `noscript` wrappers, `srcdoc`, `target`, `ping`, animations that set a link's target and escape characters removed, and the text of a style or other raw-text element emptied when it could read as markup, so a style that quotes a tag in a CSS string loses that text; parsed again to check. Event handlers and `javascript:` URLs stay, so the copy is shown only with scripting off, as `text/html; charset=utf-8` | headless Chromium, html5ever |
 | `office` | document, slides, spreadsheet | documents and slides: `still`, `pages` (slides with their hashes), `text`; spreadsheets: `text` (each sheet counted, first 200 rows); all three: `extract`, answered as JSON | LibreOffice, PDFium |
-| `pdf` | PDF | `still`: first page as PNG at 240, 480 and 960 px; `pages`: 1,600 px, or 1,000 px to fit the bound, with 160 px strips, and an optional `text` JSON part carrying each page's text, unread flag and hidden runs when it fits within the bound and time (count pages from `facts.pages`) | PDFium |
+| `pdf` | PDF | `still` renders the first page as PNG at 240, 480 and 960 px. `pages` renders at 1,600 px, or 1,000 px to fit the bound, with 160 px strips. Count pages from `facts.pages`. When it fits within the bound and time, the `text` JSON part carries each page's text, unread flag, hidden runs and `visibility_verified` when the canvas and glyph paint could be verified. Text that blends into a verified white canvas has a `background_color` hidden run. | PDFium |
 
 An office `text` or `extract` shows a date or time field that updates itself as
 `[date]` or `[time]`, and a cell whose formula calls `NOW()` or `TODAY()` as its

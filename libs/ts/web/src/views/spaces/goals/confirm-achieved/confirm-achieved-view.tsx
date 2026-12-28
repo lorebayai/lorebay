@@ -75,7 +75,11 @@ type SubmitDecision = (
   run: () => GoalDecisionResult | Promise<GoalDecisionResult>,
 ) => void;
 
-export function useGoalDecisionSubmission(key: string) {
+export function useGoalDecisionSubmission(
+  key: string,
+  options?: { retryOnUnknown?: boolean },
+) {
+  const retryOnUnknown = options?.retryOnUnknown ?? false;
   const submitted = useRef(new Set<string>());
   const [outcomes, setOutcomes] = useState<
     ReadonlyMap<string, GoalDecisionOutcome>
@@ -90,16 +94,28 @@ export function useGoalDecisionSubmission(key: string) {
     async function send() {
       try {
         const response = await run();
-        if (response?.kind === "refused") submitted.current.delete(key);
+        if (
+          response?.kind === "refused" ||
+          (retryOnUnknown && response?.kind === "unknown")
+        )
+          submitted.current.delete(key);
         if (response) setOutcome(response);
       } catch {
+        if (retryOnUnknown) submitted.current.delete(key);
         setOutcome({ kind: "unknown" });
       }
     }
     void send();
   };
   const outcome = outcomes.get(key);
-  return { outcome, pending: !!outcome && outcome.kind !== "refused", submit };
+  return {
+    outcome,
+    pending:
+      !!outcome &&
+      outcome.kind !== "refused" &&
+      (!retryOnUnknown || outcome.kind !== "unknown"),
+    submit,
+  };
 }
 
 export function GoalDecisionNotice({

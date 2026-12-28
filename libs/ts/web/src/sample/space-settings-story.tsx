@@ -22,6 +22,7 @@ import {
 import {
   exportDialog,
   exportRow as buildExportRow,
+  ExportRowFrame,
 } from "../views/export/export-row";
 import {
   sampleExportNow,
@@ -1071,24 +1072,49 @@ function SpaceSettingsScenario({
           mismatchMessage: `Type ${space.name} exactly to confirm.`,
           confirmationDescription: `Type ${space.name} exactly to confirm.`,
           consequences: (
-            <ul>
-              <li>
-                {englishTranslator("web.spaceManage.archive.goalsAndTasks", {
-                  goals: personal ? 0 : spaceGoals.length,
-                  tasks: personal ? 0 : spaceTasks.length,
-                })}
-              </li>
-              <li>
-                {englishTranslator("web.spaceManage.archive.knowledgeEntries", {
-                  count: knowledgeEntries,
-                })}
-              </li>
-              <li>
-                {englishTranslator("web.spaceManage.archive.files", {
-                  count: personal ? 0 : files.length,
-                })}
-              </li>
-            </ul>
+            <>
+              <ul>
+                <li>
+                  {englishTranslator("web.spaceManage.archive.goalsAndTasks", {
+                    goals: personal ? 0 : spaceGoals.length,
+                    tasks: personal ? 0 : spaceTasks.length,
+                  })}
+                </li>
+                <li>
+                  {englishTranslator(
+                    "web.spaceManage.archive.knowledgeEntries",
+                    {
+                      count: knowledgeEntries,
+                    },
+                  )}
+                </li>
+                <li>
+                  {englishTranslator("web.spaceManage.archive.files", {
+                    count: personal ? 0 : files.length,
+                  })}
+                </li>
+                <li>
+                  {englishTranslator(
+                    "web.spaceManage.settingsClient.deleteContext",
+                  )}
+                </li>
+                <li>
+                  {englishTranslator(
+                    "web.spaceManage.settingsClient.deleteExports",
+                  )}
+                </li>
+              </ul>
+              <ExportRowFrame
+                row={{
+                  id: "export",
+                  label: "Export",
+                  value: exportRow.value,
+                  hint: exportRow.hint,
+                  action: exportRow.action,
+                }}
+                compact={phone}
+              />
+            </>
           ),
           onConfirm: () => {
             if (!ownsLifecycle() || !update({ deleted: true })) return;

@@ -13,14 +13,14 @@ use lorebay_core::{
     NewRoundUsed, NewSpace, NewTask, PersonRequestRevision, PersonStorage, PursuitTarget,
     RecordedPlanRevision, SPACE_DELETED, Space, SpaceAccessError, SpaceChanges, SpaceError,
     SpaceHoldScope, SpaceInputError, StorageTotals, TaskAccessError, TaskEnding, TaskError,
-    TaskFinishInput, TaskResultDraft, TaskResultInput, TaskTarget, add_finding, add_goal_update,
-    add_round, archive_space, change_goal, change_space, change_space_template, claim_task,
-    create_knowledge_entry, create_space_as_owner, create_task, decide_agent_join, delete_space,
-    drop_goal, finish_task, get_personal_context, join_goal, link_agent_file, list_namespace_tasks,
-    load_agent_list_facts, mark_knowledge_up_to_date, plan_task, pursue_goal,
-    read_agent_admissions, read_person_request, read_plan_revision, read_space, read_space_link,
-    read_task, remove_agent, restore_space, revise_person_request, revise_plan, set_goal,
-    space_storage_in,
+    TaskFinishInput, TaskResultDraft, TaskResultInput, TaskTarget, VersionedKnowledgeTarget,
+    add_finding, add_goal_update, add_round, archive_space, change_goal, change_space,
+    change_space_template, claim_task, create_knowledge_entry, create_space_as_owner, create_task,
+    decide_agent_join, delete_knowledge_entry, delete_space, drop_goal, finish_task,
+    get_personal_context, join_goal, link_agent_file, list_namespace_tasks, load_agent_list_facts,
+    mark_knowledge_up_to_date, plan_task, pursue_goal, read_agent_admissions, read_person_request,
+    read_plan_revision, read_space, read_space_link, read_task, remove_agent, restore_space,
+    revise_person_request, revise_plan, set_goal, space_storage_in,
 };
 use lorebay_core::{
     CommentRecordRef, CommentTarget, FILE_BYTES_FREED, FileSettings, applied_position,
@@ -1239,9 +1239,11 @@ async fn delete_space_refuses_non_owner() {
 
 #[tokio::test]
 async fn delete_space_preview_counts_match_space_contents() {
-    databases(async |f| {
+    with_local_blob_stores(async |store| {
+        let f = &store.fixture;
         f.space().await;
         let task = f.task("Count the task").await;
+        seed_file_versions(store, &task, 1).await;
         f.state
             .run_write(async |write| {
                 let input = NewAgentFileLink::builder()
@@ -1252,6 +1254,14 @@ async fn delete_space_preview_counts_match_space_contents() {
             .await
             .unwrap();
         seed_goal_and_knowledge(f).await;
+        let removed = create_entry(f, "Old notes").await;
+        let removed =
+            VersionedKnowledgeTarget::new(KnowledgeTarget::new(None, Some(removed.id)).unwrap(), 1)
+                .unwrap();
+        f.state
+            .run_write(async |write| delete_knowledge_entry(write, &f.person, SPACE, removed).await)
+            .await
+            .unwrap();
         archive(f).await;
         let Err(SpaceError::DeleteConfirm(preview)) =
             delete_space(&f.state, &f.person, SPACE, false, None).await

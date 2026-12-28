@@ -8,6 +8,7 @@ import { useEffect, useRef, useState, type RefObject } from "react";
 import type { ExportRecord } from "../../api/exports";
 import {
   connectionMissingKey,
+  noAnswerKey,
   newIdempotencyKey,
   refusalText,
 } from "../../shell/action-result";
@@ -352,7 +353,8 @@ export function useExport({
       const unanswered =
         !result.ok &&
         (("unanswered" in result && result.unanswered === true) ||
-          result.messageKey === connectionMissingKey);
+          result.messageKey === connectionMissingKey ||
+          result.messageKey === noAnswerKey);
       if (unanswered) {
         setUnansweredRetry(true);
         showStartFailure(result, resumeArg !== undefined, true);

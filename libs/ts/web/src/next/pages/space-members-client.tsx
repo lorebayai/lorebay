@@ -6,7 +6,12 @@ import { Opening } from "../../shell/opening";
 import { useRouter } from "next/navigation";
 import { startTransition, useRef, useState, type ReactNode } from "react";
 
-import { newIdempotencyKey, refusalText } from "../../shell/action-result";
+import {
+  droppedWrite,
+  newIdempotencyKey,
+  refusalText,
+  thrownWrite,
+} from "../../shell/action-result";
 import {
   PhoneWorkspaceFooter,
   useAppFrameCompact,
@@ -125,6 +130,8 @@ export function SpaceMembersClient({
   const confirmKeyRef = useRef<{ scope: string; key: string } | undefined>(
     undefined,
   );
+  const addKeysRef = useRef(new Map<string, string>());
+  const roleKeysRef = useRef(new Map<string, { role: string; key: string }>());
 
   const showPhoneAddDock = Boolean(
     compact &&
@@ -390,14 +397,22 @@ export function SpaceMembersClient({
     setReceipt(undefined);
     setRefusal(undefined);
     try {
+      const addKey = `${space.id}|${person.id}|${role ?? ""}`;
+      const idempotencyKey =
+        addKeysRef.current.get(addKey) ?? newIdempotencyKey();
+      addKeysRef.current.set(addKey, idempotencyKey);
       const answer = await addMemberAction({
         namespace: namespace.id,
         space: space.id,
         person: person.id,
         ...(role === undefined ? {} : { role: apiRole(role) }),
-        idempotencyKey: newIdempotencyKey(),
+        idempotencyKey,
       });
+      if (answer.ok || answer.code !== "unavailable") {
+        addKeysRef.current.delete(addKey);
+      }
       if (!answer.ok) {
+        if (answer.code === "unavailable") router.refresh();
         setRefusal(
           memberActionRefusal(
             t,
@@ -422,8 +437,12 @@ export function SpaceMembersClient({
       router.refresh();
     } catch (error) {
       if (isRedirect(error)) return;
+      const dropped = thrownWrite(error);
+      if (dropped.kind === "unknown") router.refresh();
       setRefusal(
-        t("web.spaceManage.membersClient.addError", { brand: t("brand") }),
+        "messageKey" in dropped
+          ? (refusalText(t, dropped) ?? dropped.message)
+          : t("web.spaceManage.membersClient.addError", { brand: t("brand") }),
       );
     } finally {
       inFlightRef.current = false;
@@ -480,45 +499,66 @@ export function SpaceMembersClient({
     setReceipt(undefined);
     setRefusal(undefined);
     try {
+      const targetKey = target.id;
+      const nextRole = apiRole(role);
+      const previous = roleKeysRef.current.get(targetKey);
+      const idempotencyKey =
+        previous?.role === nextRole ? previous.key : newIdempotencyKey();
+      roleKeysRef.current.set(targetKey, {
+        role: nextRole,
+        key: idempotencyKey,
+      });
       const answer = await changeMemberAction({
         namespace: namespace.id,
         space: space.id,
         ...subject.member,
-        role: apiRole(role),
-        idempotencyKey: newIdempotencyKey(),
+        role: nextRole,
+        idempotencyKey,
       });
+      if (answer.ok || answer.code !== "unavailable") {
+        roleKeysRef.current.delete(targetKey);
+      }
       if (!answer.ok) {
+        if (answer.code === "unavailable") router.refresh();
         setRefusal(
-          memberActionRefusal(
-            t,
-            answer,
-            t("web.spaceManage.membersClient.changeRoleError", {
-              brand: t("brand"),
-            }),
-            {
-              action: "changeRole",
-              targetName: target.name,
-              spaceName: space.name,
-              agent: isAgent(target.id),
-            },
-          ),
+          answer.code === "unavailable"
+            ? (refusalText(t, answer) ?? droppedWrite().message)
+            : memberActionRefusal(
+                t,
+                answer,
+                t("web.spaceManage.membersClient.changeRoleError", {
+                  brand: t("brand"),
+                }),
+                {
+                  action: "changeRole",
+                  targetName: target.name,
+                  spaceName: space.name,
+                  agent: isAgent(target.id),
+                },
+              ),
         );
         return;
       }
+      const actualRole =
+        answer.value.kind === "changed" ? answer.value.role : nextRole;
       setReceipt(
         t.rich("web.spaceManage.membersClient.nowRoleReceipt", {
           person: target.name,
-          role: spaceRoleName(t, apiRole(role)),
+          role: spaceRoleName(t, actualRole),
           bdi: (chunks) => <bdi>{chunks}</bdi>,
         }),
       );
       router.refresh();
     } catch (error) {
       if (isRedirect(error)) return;
+      const dropped = thrownWrite(error);
+      if (dropped.kind === "unknown") router.refresh();
       setRefusal(
-        t("web.spaceManage.membersClient.changeRoleError", {
-          brand: t("brand"),
-        }),
+        "messageKey" in dropped
+          ? (refusalText(t, dropped) ?? dropped.message)
+          : t("web.spaceManage.membersClient.changeRoleError", {
+              brand: t("brand"),
+            }),
       );
     } finally {
       inFlightRef.current = false;
@@ -629,6 +669,7 @@ export function SpaceMembersClient({
           idempotencyKey,
         });
         if (answer.ok) {
+          roleKeysRef.current.delete(person.id);
           clearConfirmationState();
           setRefusal(undefined);
           setReceipt(
@@ -680,6 +721,11 @@ export function SpaceMembersClient({
       });
       if (answer.ok) {
         keepPending = true;
+        roleKeysRef.current.delete(person.id);
+        const prefix = `${space.id}|${person.id}|`;
+        for (const key of addKeysRef.current.keys()) {
+          if (key.startsWith(prefix)) addKeysRef.current.delete(key);
+        }
         // The dialog and receipt wait for the reread, so no list shows the removed person.
         startTransition(() => {
           clearConfirmationState();

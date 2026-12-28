@@ -952,6 +952,11 @@ function Record({
               name: peopleText(t, agent.name),
             })),
           }}
+          nowContent={
+            roleReview.change.access?.length
+              ? peopleText(t, roleReview.change.access.join("\n"))
+              : undefined
+          }
           passesContent={<RoleChangeEffects change={roleReview.change} />}
           currentLabel={roleValue}
           option={selectedRole}

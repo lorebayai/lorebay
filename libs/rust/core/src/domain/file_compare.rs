@@ -132,7 +132,7 @@ async fn comparison_inputs(
                 caller.person()?;
                 let tx = handle.transaction();
                 let names = agent_names_for_caller(tx, &[parent.space_id], caller).await?;
-                let (history, _) = file_history(state, tx, (&parent, None), &names).await?;
+                let (history, _, _) = file_history(state, tx, (&parent, None), &names).await?;
                 let base = content_address(
                     handle,
                     caller,

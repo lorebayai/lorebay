@@ -1,4 +1,4 @@
-//! Re-reads scanned PDFs with the renderer's per-page text to fill gaps the store-time extractor could not read.
+//! Re-reads scanned PDFs with the renderer's per-page text and visibility.
 
 use std::time::SystemTime;
 
@@ -18,7 +18,7 @@ use crate::{FileStreams, LibraryState};
 
 const JSON_TYPES: [&str; 1] = ["application/json"];
 
-/// Prepares a replacement `texts` object when the just-stored `pages` pack recovers unread PDF pages.
+/// Prepares a replacement `texts` object from the just-stored `pages` pack.
 /// Never fails the preview; logs warnings with IDs and page numbers only.
 pub(super) async fn reread(
     (state, streams): (&LibraryState, &FileStreams),
@@ -53,7 +53,7 @@ pub(super) async fn reread(
     let outcome = spawn_blocking(move || file_scan::reread_pdf(&bytes, &pages, &files))
         .await
         .ok()??;
-    let extracted = match outcome {
+    let (extracted, verified) = match outcome {
         Ok(extracted) => extracted,
         Err(page) => {
             tracing::warn!(
@@ -65,7 +65,10 @@ pub(super) async fn reread(
         }
     };
     match store_text(state, streams, version, extracted).await {
-        Ok(prepared) => Some(prepared),
+        Ok(mut prepared) => {
+            prepared.visibility_verified = verified;
+            Some(prepared)
+        }
         Err(error) => {
             tracing::warn!(%error, version = %version.id, "could not store recovered PDF text");
             None

@@ -11,7 +11,7 @@ use super::pursuit::{PursuitTarget, enter, latest_row, named_agents};
 use super::read::render;
 use super::words::api_time;
 use super::{GoalError, GoalVerifier, GoalWrite};
-use crate::domain::people::people_names;
+use crate::domain::people::people_with_former;
 use crate::domain::stored::require_stored_id;
 use crate::entity::{space_goal, space_goal_verifier};
 use crate::operation::object_refs;
@@ -88,9 +88,13 @@ pub(super) async fn verifiers(
         .iter()
         .map(Uuid::to_string)
         .collect();
-    let sponsors = people_names(tx, tenant, &sponsors).await?;
+    let sponsors = people_with_former(tx, tenant, &sponsors).await?;
     rows.into_iter()
         .map(|row| {
+            let (name, former) = sponsors
+                .get(&row.sponsor_person_id.to_string())
+                .cloned()
+                .ok_or_else(|| anyhow::anyhow!("Missing verifier sponsor"))?;
             Ok(GoalVerifier {
                 agent: agents
                     .get(&row.agent_id)
@@ -98,10 +102,8 @@ pub(super) async fn verifiers(
                     .ok_or_else(|| anyhow::anyhow!("Missing verifying agent"))?,
                 sponsor: PersonRef {
                     id: row.sponsor_person_id,
-                    name: sponsors
-                        .get(&row.sponsor_person_id.to_string())
-                        .cloned()
-                        .ok_or_else(|| anyhow::anyhow!("Missing verifier sponsor"))?,
+                    name,
+                    former,
                 },
                 since: api_time(row.created_at),
             })

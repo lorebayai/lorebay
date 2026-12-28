@@ -129,5 +129,9 @@ pub(super) async fn person_ref(
         .await?
         .remove(&id)
         .ok_or_else(|| anyhow::anyhow!("Missing layout person"))?;
-    Ok(PersonRef { id: person, name })
+    Ok(PersonRef {
+        id: person,
+        name,
+        former: false,
+    })
 }

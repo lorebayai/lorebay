@@ -16,6 +16,7 @@ import {
 export async function answerAction<T, K extends string = never>(
   run: () => Promise<T>,
   unavailable: string | { detail?: string; messageKey: K },
+  keepProblemCode?: string,
 ): Promise<
   ActionResult<T, NoInfer<K> | WebMessageKey> & {
     fieldErrors?: WebApiFieldError[];
@@ -34,7 +35,10 @@ export async function answerAction<T, K extends string = never>(
         messageKey: signInUnreachableKey,
       };
     if (!(error instanceof WebApiError)) throw error;
-    if (error.kind !== "problem" || error.status >= 500)
+    if (
+      error.kind !== "problem" ||
+      (error.status >= 500 && error.code !== keepProblemCode)
+    )
       return {
         ok: false,
         code: "unavailable",
