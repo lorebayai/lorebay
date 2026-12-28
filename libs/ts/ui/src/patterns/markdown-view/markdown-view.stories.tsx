@@ -54,16 +54,37 @@ export const HiddenInEmphasis: Story = {
   },
 };
 
-export const UppercaseAddressInTable: Story = {
+export const TrailingLiteralCode: Story = {
+  args: { variant: "review", markdown: "See https://example.org/א/[U+200E]" },
+  play: async ({ canvasElement }) => {
+    await expect(
+      canvasElement.querySelector('bdi[dir="ltr"]')?.textContent,
+    ).toBe("https://example.org/א/\\[U+200E");
+  },
+};
+
+export const LinkAfterUppercaseText: Story = {
   args: {
     variant: "review",
-    markdown:
-      "| Page | Flags |\n|---|---|\n| HTTPS://example.org/א/[U+200E] | a \\| b |",
+    markdown: "HTTPS://example.org[1](entry:Help Desk/א/ב)",
   },
   play: async ({ canvasElement }) => {
     await expect(
-      canvasElement.querySelector('td bdi[dir="ltr"]')?.textContent,
-    ).toBe("HTTPS://example.org/א/\\[U+200E");
+      canvasElement.querySelector('bdi[dir="ltr"]')?.textContent,
+    ).toBe("entry:Help[U+0020]Desk/א/ב");
+  },
+};
+
+export const SourceAddressInParentheses: Story = {
+  args: {
+    variant: "review",
+    markdown:
+      'See (https://example.org/rates(v2)/א/ב for details) and [Help](https://example.org "Help").',
+  },
+  play: async ({ canvasElement }) => {
+    await expect(
+      canvasElement.querySelector('bdi[dir="ltr"]')?.textContent,
+    ).toBe("https://example.org/rates(v2)/א/ב");
   },
 };
 

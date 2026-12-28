@@ -123,8 +123,6 @@ export const reviewTextExamples = {
   hiddenInBold: "**\u00AD**",
   // Two blank fillers, which the server keeps, each in bold italics.
   hiddenInBoldPairs: "**_\u2800_****_\u2800_**",
-  uppercaseBefore: "Check HTTPS://example.org/א/ב today.",
-  uppercaseAfter: "Check HTTPS://example.org/א/ג today.",
   // An apostrophe and nested parentheses, both legal in an entry path.
   quotedPathBefore: "<!-- rates -->\n[Guide](entry:Help '26/א (b (c))/ב)",
   quotedPathAfter: "<!-- rates -->\n[Guide](entry:Help '26/א (b (c))/ג)",

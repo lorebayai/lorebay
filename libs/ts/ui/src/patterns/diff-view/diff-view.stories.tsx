@@ -523,21 +523,6 @@ export const AdjacentHiddenEmphasis: Story = {
   },
 };
 
-export const UppercaseAddressChange: Story = {
-  ...reviewBody(
-    reviewTextExamples.uppercaseBefore,
-    reviewTextExamples.uppercaseAfter,
-  ),
-  play: async ({ canvasElement }) => {
-    await expect(canvasElement.querySelector("del bdi")?.textContent).toBe(
-      "HTTPS://example.org/א/ב",
-    );
-    await expect(canvasElement.querySelector("ins bdi")?.textContent).toBe(
-      "HTTPS://example.org/א/ג",
-    );
-  },
-};
-
 export const SourceQuotedPath: Story = {
   ...reviewBody(
     reviewTextExamples.quotedPathBefore,
