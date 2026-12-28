@@ -210,6 +210,7 @@ pub(super) fn format_taken_back(
     } else {
         let label = request_name(request);
         let label = label.as_deref().unwrap_or("The request");
+        let label = relay_change_label(label, relay, lookups);
         let noun = decision_noun(&request.kind, Some(&relay.operation)).english();
         let actor = person_name(lookups.names, row.actor_person_id);
         match address.as_deref() {
@@ -943,11 +944,14 @@ fn knowledge_answer_words(
     label: &str,
     lookups: &ArrivalLookups<'_>,
 ) -> String {
+    let proposals = lookups
+        .proposals
+        .get(&request.id)
+        .map_or(&[][..], Vec::as_slice);
     let exact = row.source_id.and_then(|id| {
-        lookups.proposals.get(&request.id).and_then(|list| {
-            list.iter()
-                .find(|proposal| proposal.decision_id == Some(id))
-        })
+        proposals
+            .iter()
+            .find(|proposal| proposal.decision_id == Some(id))
     });
     if exact.is_none()
         && let Some(relay) = row
@@ -962,6 +966,7 @@ fn knowledge_answer_words(
                     )
             })
     {
+        let label = relay_change_label(label, relay, lookups);
         let decider = person_name(lookups.names, row.actor_person_id.or(Some(relay.person_id)));
         let time = english_clock(row.created_at.with_timezone(&Utc));
         let verb = if relay.operation == "approve_knowledge" {
@@ -974,10 +979,9 @@ fn knowledge_answer_words(
     let named_change = exact.map(|proposal| knowledge_change_label(label, proposal));
     let label = named_change.as_deref().unwrap_or(label);
     let proposal = exact.or_else(|| {
-        lookups
-            .proposals
-            .get(&request.id)
-            .and_then(|list| list.iter().find(|proposal| proposal.status != "pending"))
+        proposals
+            .iter()
+            .find(|proposal| proposal.status != "pending")
     });
     let approved = proposal.is_none_or(|item| item.status == "approved");
     let decider_id = proposal
@@ -998,6 +1002,24 @@ fn knowledge_answer_words(
         Some(reason) => format!("{label} declined by {decider} at {time}: '{reason}'"),
         None => format!("{label} declined by {decider} at {time}"),
     }
+}
+
+fn relay_change_label(
+    label: &str,
+    relay: &space_request_relay::Model,
+    lookups: &ArrivalLookups<'_>,
+) -> String {
+    let Some(id) = relay.proposal_id else {
+        return label.to_owned();
+    };
+    relay
+        .request_id
+        .and_then(|request| lookups.proposals.get(&request))
+        .and_then(|proposals| proposals.iter().find(|proposal| proposal.id == id))
+        .map_or_else(
+            || format!("{label} proposal {id}"),
+            |proposal| knowledge_change_label(label, proposal),
+        )
 }
 
 fn knowledge_change_label(label: &str, proposal: &space_knowledge_proposal::Model) -> String {

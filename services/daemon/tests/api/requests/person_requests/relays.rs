@@ -60,6 +60,8 @@ async fn asking_agent_hears_original_decline_after_not_me() {
     let taken_back = &first["items"][1];
     assert_eq!(taken_back["kind"], "not_me");
     let key = pending["key"].as_str().unwrap();
+    let proposal = pending["proposals"][0]["id"].as_str().unwrap();
+    let label = format!("{key} change to Historical guide (proposal {proposal})");
     let address = taken_back["address"].as_str().unwrap();
     assert!(
         address.ends_with(&format!("/requests/{key}")),
@@ -67,7 +69,7 @@ async fn asking_agent_hears_original_decline_after_not_me() {
     );
     assert_eq!(
         taken_back["words"],
-        format!("{key}'s decline was taken back by alice (Not me) · open in Lorebay: {address}")
+        format!("{label}'s decline was taken back by alice (Not me) · open in Lorebay: {address}")
     );
     let clock = DateTime::parse_from_rfc3339(item["at"].as_str().unwrap())
         .unwrap()
@@ -76,10 +78,7 @@ async fn asking_agent_hears_original_decline_after_not_me() {
     assert_eq!(item["key"], pending["key"]);
     assert_eq!(
         item["words"],
-        format!(
-            "{} declined by alice at {clock}",
-            pending["key"].as_str().unwrap()
-        )
+        format!("{label} declined by alice at {clock}")
     );
     web_decline(&server, &sam, pending["key"].as_str().unwrap()).await;
     let second = call(
@@ -97,10 +96,7 @@ async fn asking_agent_hears_original_decline_after_not_me() {
     assert_ne!(next["id"], item["id"]);
     assert_eq!(
         next["words"],
-        format!(
-            "{} declined by alice at {clock}: 'Superseded'",
-            pending["key"].as_str().unwrap()
-        )
+        format!("{label} declined by alice at {clock}: 'Superseded'")
     );
 }
 

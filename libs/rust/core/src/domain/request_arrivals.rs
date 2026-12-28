@@ -921,8 +921,7 @@ async fn acknowledge_session(
     let Some(seen) = repo.resolve_seen(key, person, id).await? else {
         return Ok(ack);
     };
-    if seen.seq <= ack.seen_seq && !is_archive_cancellation(&seen) {
-        repo.acknowledge_ids(key, &[id]).await?;
+    if seen.seq <= ack.seen_seq && !repo.is_pending_archive(key, id).await? {
         return Ok(ack);
     }
     repo.acknowledge_upto(key, (ack.seen_seq, seen.seq)).await?;
@@ -1665,7 +1664,7 @@ async fn load_proposals_by_request(
 ) -> Result<HashMap<Uuid, Vec<space_knowledge_proposal::Model>>, DbErr> {
     let ids: Vec<Uuid> = rows
         .iter()
-        .filter(|row| row.kind == "answer")
+        .filter(|row| matches!(row.kind.as_str(), "answer" | "not_me"))
         .filter_map(|row| row.request_id)
         .filter(|id| {
             requests

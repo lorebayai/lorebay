@@ -518,12 +518,6 @@ async fn read_delivery_snapshot(
                 Err(TenantError::NotFound) => return Err(DeliveryError::NotFound),
                 Err(error) => return Err(error.into()),
             }
-            if let Some(error) = crate::archived_agent_refusal(tx, caller, target).await? {
-                if super::reads_archive_target(handle, caller, target).await? {
-                    return Ok(None);
-                }
-                return Err(DeliveryError::Caller(error));
-            }
             let Some((space_uuid, inferred)) =
                 resolve_snapshot_space(state, handle, caller, target).await?
             else {
@@ -536,8 +530,26 @@ async fn read_delivery_snapshot(
                 &space_id_str,
                 READ_ROLES,
             )
-            .await
-            .map_err(map_space_access_error)?;
+            .await;
+            let authorized = match authorized {
+                Ok(authorized) => authorized,
+                Err(error) => {
+                    if matches!(
+                        error,
+                        SpaceAccessError::Archived { .. }
+                            | SpaceAccessError::AgentDisconnected { .. }
+                            | SpaceAccessError::NotFound
+                    ) && super::reads_archive_target(handle, caller, target).await?
+                    {
+                        return Ok(None);
+                    }
+                    if let Some(refusal) = crate::archived_agent_refusal(tx, caller, target).await?
+                    {
+                        return Err(DeliveryError::Caller(refusal));
+                    }
+                    return Err(map_space_access_error(error));
+                }
+            };
             allow_session_start_space(state, tx, caller, &space_id_str).await?;
             let Some(snapshot_admission) =
                 snapshot_missing_delivery(tx, (ids, tagged_key), space_uuid).await?

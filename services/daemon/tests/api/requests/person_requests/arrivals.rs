@@ -263,6 +263,39 @@ async fn get_request_reads_key_from_arrival() {
 }
 
 #[tokio::test]
+async fn get_request_key_delivers_context_when_switching_spaces() {
+    let (server, owner, agent) = fixture().await;
+    let reference = create_space_with_slug(&server, &owner, "Reference", "reference").await;
+    join_agent_in_space(
+        &server,
+        &owner,
+        &agent,
+        reference["id"].as_str().unwrap(),
+        "Arrival agent",
+    )
+    .await;
+    let to = person_id(&server, &agent, "alice").await;
+    let asked = call(&server, &agent, "ask_question", json!({"space_id":reference["id"], "to":to, "question":"Which guide should I update?", "wait":false, "session_id":"asking"})).await;
+    call(
+        &server,
+        &agent,
+        "get_session_start",
+        json!({"space_id":server.space_id(), "session_id":"reading"}),
+    )
+    .await;
+    let read = call(
+        &server,
+        &agent,
+        "get_request",
+        json!({"request_id":asked["key"], "session_id":"reading"}),
+    )
+    .await;
+    assert_eq!(read["id"], asked["id"]);
+    assert_eq!(read["space_context"]["space_id"], reference["id"]);
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn approval_arrival_names_decided_change_in_open_request() {
     let (server, owner, agent) = fixture().await;
     list_arrivals_mcp(&server, &agent, "sess-a", None).await;
@@ -816,7 +849,7 @@ async fn archive_cancellation_reaches_a_fresh_agent_session() {
 #[tokio::test]
 async fn archive_approval_reaches_asking_agent_once() {
     let (server, _, agent) = fixture().await;
-    let asked = approve_archive_ask(&server, &agent).await;
+    let asked = approve_archive_ask(&server, &agent, server.space_id()).await;
     let start = call(
         &server,
         &agent,
@@ -837,7 +870,7 @@ async fn archive_approval_reaches_asking_agent_once() {
 async fn get_request_reads_own_approved_archive() {
     let (server, owner, agent) = fixture().await;
     let other = authorize_for(&server, &owner, "Other helper").await;
-    let asked = approve_archive_ask(&server, &agent).await;
+    let asked = approve_archive_ask(&server, &agent, server.space_id()).await;
     for reference in [&asked["key"], &asked["id"]] {
         let args = json!({"request_id":reference});
         let read = call(&server, &agent, "get_request", args.clone()).await;
@@ -850,12 +883,76 @@ async fn get_request_reads_own_approved_archive() {
 }
 
 #[tokio::test]
+async fn get_request_reads_approved_archive_after_restore() {
+    let (server, owner, agent) = fixture().await;
+    let asked = approve_archive_ask(&server, &agent, server.space_id()).await;
+    post_json(
+        &server,
+        &owner,
+        &format!("{}/restore", namespace_space_path(server.space_id())),
+        json!({}),
+        StatusCode::OK,
+    )
+    .await;
+    let result = call(
+        &server,
+        &agent,
+        "get_request",
+        json!({"request_id":asked["id"], "session_id":"fresh"}),
+    )
+    .await;
+    assert_eq!(result["id"], asked["id"]);
+    assert_eq!(result["status"], "resolved");
+    assert!(result.get("space_context").is_none() && result.get("session_start").is_none());
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn seen_archive_answer_acknowledges_earlier_archive_answer() {
+    let (server, owner, agent) = fixture().await;
+    let second = create_space_with_slug(&server, &owner, "Reference", "reference").await;
+    let second = second["id"].as_str().unwrap();
+    join_agent_in_space(&server, &owner, &agent, second, "Arrival agent").await;
+    let first_ask = ask_to_archive(&server, &agent, server.space_id()).await;
+    let second_ask = ask_to_archive(&server, &agent, second).await;
+    approve_archive(&server, server.space_id(), &first_ask).await;
+    approve_archive(&server, second, &second_ask).await;
+    let arrived = list_arrivals_mcp(&server, &agent, "fresh", None).await;
+    let items = arrived["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2, "{arrived}");
+    let seen = items[1]["id"].as_str().unwrap();
+    assert_eq!(
+        list_arrivals_mcp(&server, &agent, "fresh", Some(seen)).await["items"],
+        json!([])
+    );
+    assert_eq!(
+        list_arrivals_mcp(&server, &agent, "another", None).await["items"],
+        json!([])
+    );
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn delete_space_ask_tells_agent_to_keep_space_archived() {
+    let (server, _, agent) = fixture().await;
+    approve_archive_ask(&server, &agent, server.space_id()).await;
+    let args = json!({"space_id":server.space_id(), "operation":"delete_space"});
+    let refused = call_error(&server, &agent, "ask_approval", args).await;
+    assert_eq!(refused["code"], "space.archived");
+    assert_eq!(
+        refused["detail"],
+        "Ask a space Owner to delete the space in Settings while it is archived."
+    );
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn archived_approval_is_not_found_in_another_namespace() {
     let server = two_people_with_personal_spaces().await;
     let owner = server.tokens().await;
     create_space(&server, &owner, "Team").await;
     let agent = authorize_for(&server, &owner, "Arrival agent").await;
-    let asked = approve_archive_ask(&server, &agent).await;
+    let asked = approve_archive_ask(&server, &agent, server.space_id()).await;
     let bob = create_password_session_for(&server, "bob", DEVICE_A).await;
     let path = format!(
         "/v1/namespaces/bob/requests/{}",
@@ -869,14 +966,22 @@ async fn archived_approval_is_not_found_in_another_namespace() {
     server.stop().await;
 }
 
-async fn approve_archive_ask(server: &Server, agent: &Value) -> Value {
-    let args =
-        json!({"space_id":server.space_id(), "operation":"archive_space", "session_id":"asking"});
+async fn approve_archive_ask(server: &Server, agent: &Value, space: &str) -> Value {
+    let request = ask_to_archive(server, agent, space).await;
+    approve_archive(server, space, &request).await;
+    request
+}
+
+async fn ask_to_archive(server: &Server, agent: &Value, space: &str) -> Value {
+    let args = json!({"space_id":space, "operation":"archive_space", "session_id":"asking"});
     let asked = call(server, agent, "ask_approval", args).await;
-    let request = &asked["request"];
+    asked["request"].clone()
+}
+
+async fn approve_archive(server: &Server, space: &str, request: &Value) {
     let path = format!(
-        "{}/{}/approve",
-        requests_path(),
+        "{}/requests/{}/approve",
+        namespace_space_path(space),
         request["id"].as_str().unwrap()
     );
     let owner = create_password_session_ok(server, DEVICE_A).await;
@@ -885,7 +990,6 @@ async fn approve_archive_ask(server: &Server, agent: &Value) -> Value {
         StatusCode::OK,
     )
     .await;
-    request.clone()
 }
 
 #[tokio::test]

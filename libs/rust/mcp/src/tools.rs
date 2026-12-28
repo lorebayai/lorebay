@@ -18,7 +18,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::arguments::Arguments;
-use super::catalog::{ToolName, WORK_FILE_NOTE};
+use super::catalog::{OwnedCallTarget, ToolName, WORK_FILE_NOTE};
 use super::error::ToolError;
 use super::idempotency::{
     Written, find_repeat, first_id, record_id, recorded, recorded_ids, write_once,
@@ -38,7 +38,7 @@ pub(super) async fn call(
     state: &LibraryState,
     (streams, offer_hint): (&FileStreams, Option<&TaskPluginOfferHint>),
     caller: &Caller,
-    name: ToolName,
+    (name, delivery_target): (ToolName, &mut Option<OwnedCallTarget>),
     arguments: Arguments,
 ) -> Result<CallToolResult, ToolError> {
     // Boxed, or every arm's future would sit in this function's stack frame.
@@ -132,7 +132,13 @@ pub(super) async fn call(
             return Box::pin(knowledge::withdraw(state, caller, &arguments)).await;
         }
         ToolName::GetPersonRequest => {
-            return Box::pin(knowledge::person_request(state, caller, &arguments)).await;
+            return Box::pin(knowledge::person_request(
+                state,
+                caller,
+                &arguments,
+                delivery_target,
+            ))
+            .await;
         }
         ToolName::GetPersonalContext => {
             return Box::pin(personal_context::get(state, caller, &arguments)).await;

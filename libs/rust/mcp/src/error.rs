@@ -159,12 +159,17 @@ impl ToolError {
         Self::from_space_access(error)
     }
 
-    pub fn space_settings_refusal(error: PersonRequestError) -> Self {
-        let mut error = Self::from(error);
-        if error.code.as_ref() == "caller.person_only" {
-            error.detail = "Only a space Owner can make this change. Ask an Owner to open the space's Settings in Lorebay.".into();
-        }
-        error
+    pub fn with_space_settings_guidance(mut self, operation: Option<&str>) -> Self {
+        self.detail = match (self.code.as_ref(), operation) {
+            ("space.archived" | "caller.person_only", Some("delete_space")) => {
+                "Ask a space Owner to delete the space in Settings while it is archived.".into()
+            }
+            ("caller.person_only", Some("restore_space")) => {
+                "Ask a space Owner to restore the space in Settings.".into()
+            }
+            _ => self.detail,
+        };
+        self
     }
 
     pub fn validation_fields(errors: Vec<InvalidField>) -> Self {
@@ -462,6 +467,11 @@ impl From<PersonRequestError> for ToolError {
             }
             PersonRequestError::Knowledge(error) => error.into(),
             PersonRequestError::InvalidCursor => Self::invalid_cursor(),
+            PersonRequestError::AmbiguousKey => Self::validation_field(
+                "request_id",
+                "ambiguous",
+                "More than one space has this request key. Pass the request ID.",
+            ),
             PersonRequestError::InvalidFilter => {
                 Self::validation_field("keyword", "invalid", &error.to_string())
             }

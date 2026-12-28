@@ -553,14 +553,14 @@ async fn call_get_person_request_returns_rejection_reason() {
 
 async fn assert_get_request_refusals(server: &Server, agent: &Value, request_id: &str) {
     assert_eq!(
-        call_error(
+        call(
             server,
             agent,
             "get_request",
             json!({"request_id":request_key(1)})
         )
-        .await["code"],
-        "not_found.generic"
+        .await["id"],
+        request_id
     );
     assert_eq!(
         call_error(

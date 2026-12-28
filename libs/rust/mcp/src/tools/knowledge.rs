@@ -18,6 +18,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use super::{Arguments, ToolError, ToolName, page_response, target, value};
+use crate::catalog::OwnedCallTarget;
 use crate::idempotency::{Written, first_id, record_id, recorded, write_once};
 
 pub(super) async fn ask(
@@ -38,18 +39,8 @@ pub(super) async fn ask(
         .as_deref()
         .map_or(CallTarget::None, CallTarget::Space);
     let call = arguments.write_call(caller, operation, target);
-    let space_settings_only = matches!(&input, Ask::Control(control) if control.is_person_only());
     let written = write_once(state, call, async |write| {
-        let asked = input
-            .send(write, caller, space_id.as_deref())
-            .await
-            .map_err(|error| {
-                if space_settings_only {
-                    ToolError::space_settings_refusal(error)
-                } else {
-                    error.into()
-                }
-            })?;
+        let asked = input.send(write, caller, space_id.as_deref()).await?;
         let id = record_id(&asked.request.details.id)?;
         Ok::<_, ToolError>((asked, recorded(id)))
     })
@@ -228,10 +219,15 @@ pub(super) async fn person_request(
     state: &LibraryState,
     caller: &Caller,
     arguments: &Arguments,
+    delivery_target: &mut Option<OwnedCallTarget>,
 ) -> Result<CallToolResult, ToolError> {
     let request_ref = arguments.string("request_id")?;
     let (request, space) =
         read_person_request_in_namespace_with_space(state, caller, &request_ref).await?;
+    *delivery_target = Some(OwnedCallTarget::Object(
+        TargetKind::Request,
+        request.details.id.clone(),
+    ));
     let mut request = match lorebay_core::present_person_request(state, caller, request).await? {
         lorebay_core::RequestRead::Full(request) => request,
         waiting => return Ok(CallToolResult::structured(value(waiting)?)),

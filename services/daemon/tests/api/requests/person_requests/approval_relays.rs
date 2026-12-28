@@ -876,7 +876,10 @@ async fn asking_agent_hears_original_approval_after_not_me_knowledge() {
     );
     assert_eq!(
         taken_back["words"],
-        format!("{key}'s approval was taken back by alice (Not me) · open in Lorebay: {address}")
+        format!(
+            "{key} change to Historical guide (proposal {})'s approval was taken back by alice (Not me) · open in Lorebay: {address}",
+            pending["proposals"][0]["id"].as_str().unwrap()
+        )
     );
     assert!(
         answers[0].1["words"]
@@ -925,8 +928,10 @@ async fn asking_agent_hears_that_a_followed_approval_was_taken_back() {
         address.ends_with(&format!("/requests/{key}")),
         "{taken_back}"
     );
-    let words =
-        format!("{key}'s approval was taken back by alice (Not me) · open in Lorebay: {address}");
+    let proposal = pending["proposals"][0]["id"].as_str().unwrap();
+    let words = format!(
+        "{key} change to Historical guide (proposal {proposal})'s approval was taken back by alice (Not me) · open in Lorebay: {address}"
+    );
     assert_eq!(taken_back["words"], words);
     assert_eq!(taken_back["request_id"], pending["id"]);
 }

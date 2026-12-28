@@ -184,6 +184,19 @@ impl<C: ConnectionTrait> AgentArrivalRepository<'_, C> {
         .await
     }
 
+    pub async fn is_pending_archive(
+        &self,
+        key: AckSessionKey<'_>,
+        id: Uuid,
+    ) -> Result<bool, DbErr> {
+        Ok(Entity::find_by_id(id)
+            .filter(pending_archive_scope(key))
+            .filter(Column::Acknowledged.eq(false))
+            .one(self.connection)
+            .await?
+            .is_some())
+    }
+
     pub async fn audience_rows(
         &self,
         key: AckSessionKey<'_>,
