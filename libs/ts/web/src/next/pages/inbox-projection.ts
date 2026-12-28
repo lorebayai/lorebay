@@ -593,6 +593,23 @@ function receiptReversal(target: NotMe | null | undefined) {
   };
 }
 
+export function openProposalCount(
+  row: Pick<InboxRequest, "status" | "proposals">,
+): number {
+  if (row.status !== "pending") return row.proposals.length;
+  const hasStatus = row.proposals.some(
+    (item) => typeof item === "object" && item !== null && "status" in item,
+  );
+  if (!hasStatus) return row.proposals.length;
+  return row.proposals.filter(
+    (item) =>
+      typeof item === "object" &&
+      item !== null &&
+      "status" in item &&
+      item.status === "pending",
+  ).length;
+}
+
 export function requestRowActivity(
   row: InboxRequest,
   request: Request,
@@ -615,7 +632,7 @@ export function requestRowActivity(
       words:
         row.kind === "proposal" && !row.target
           ? t("web.catchUp.inbox.knowledgeChangeCount", {
-              count: row.proposals.length,
+              count: openProposalCount(row),
             })
           : request.question,
     };

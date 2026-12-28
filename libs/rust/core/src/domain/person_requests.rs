@@ -20,8 +20,9 @@ use super::person_request_events::request_event_metadata;
 use super::person_request_input::{PersonRequestStatus, clean_rationale};
 use super::person_request_list::{
     PersonRequestListItem, RequestProjectionMode, RequestWords, approval_values, project_requests,
-    project_requests_at,
+    project_requests_at, proposal_outdated,
 };
+use super::person_request_revisions::revision_of;
 use super::request_decide::{HoldAction, host_target, settle_held_voids};
 use super::request_routing::{lock_request_space, next_leads};
 use super::short_links::{LinkKind, reserve_link_token};
@@ -33,13 +34,15 @@ use super::{KnowledgeError, PersonRequestContent, PersonRequestError, PersonRequ
 use crate::domain::stored::{require_stored_id, stored_id, stored_time, wire_time};
 use crate::entity::{
     space, space_knowledge as entry, space_knowledge_proposal as proposal,
-    space_person_request as person_request, space_task,
+    space_knowledge_proposal_revision as proposal_revision, space_person_request as person_request,
+    space_task,
 };
 use crate::events::{KNOWLEDGE_PROPOSED, REQUEST_CREATED};
 use crate::operation::{OperationAccess, object_refs};
 use crate::repository::{
-    AgentApprovalRepository, KnowledgeProposalRepository, KnowledgeRepository,
-    PersonRequestRepository, RequestHoldRepository, SpaceRepository, TaskRepository,
+    AgentApprovalRepository, KnowledgeProposalRepository, KnowledgeProposalRevisionRepository,
+    KnowledgeRepository, PersonRequestRepository, RequestHoldRepository, SpaceRepository,
+    TaskRepository,
 };
 use crate::{
     CallTarget, Caller, KindReadAsk, LibrarySettings, LibraryState, OperationHandle, TargetKind,
@@ -763,22 +766,40 @@ pub(super) async fn persist_batches(
         .filter(|batch| batch.opened)
         .map(|batch| batch.parent.clone().into_active_model())
         .collect();
-    let proposals = batches
+    let replaced_ids: BTreeSet<_> = batches
+        .iter()
+        .flat_map(|batch| &batch.replaced)
+        .map(|proposal| proposal.id)
+        .collect();
+    let proposals: Vec<_> = batches
         .iter()
         .flat_map(|batch| &batch.proposals)
+        .filter(|proposal| !replaced_ids.contains(&proposal.id))
         .cloned()
         .map(IntoActiveModel::into_active_model)
         .collect();
+    let revisions_repo = KnowledgeProposalRevisionRepository::builder()
+        .connection(write.transaction())
+        .build();
+    let proposals_repo = KnowledgeProposalRepository::builder()
+        .connection(write.transaction())
+        .build();
     PersonRequestRepository::builder()
         .connection(write.transaction())
         .build()
         .insert_many(parents)
         .await?;
-    KnowledgeProposalRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .insert_many(proposals)
-        .await?;
+    if !proposals.is_empty() {
+        proposals_repo.insert_many(proposals).await?;
+    }
+    for revision in batches.iter().flat_map(|batch| &batch.revisions) {
+        revisions_repo.insert(revision.clone()).await?;
+    }
+    for replaced in batches.iter().flat_map(|batch| &batch.replaced) {
+        proposals_repo
+            .update(replaced.clone().into_active_model().reset_all())
+            .await?;
+    }
     if let Some(tenant_id) = tenant_id {
         write.queue_arrivals(tenant_id, arrivals);
     }
@@ -966,6 +987,9 @@ async fn prepare_batch(
         );
     }
     let mut models = Vec::new();
+    let mut replaced = Vec::new();
+    let mut revisions = Vec::new();
+    let mut existing = load_own_pending_proposals(write, caller, &parent, opened).await?;
     let core = &write.state().settings().core;
     let mut sanitizer = TextSanitizer::new();
     let number = parent
@@ -991,15 +1015,87 @@ async fn prepare_batch(
             || entries
                 .iter()
                 .any(|entry| entry.id == proposal.knowledge_id && entry.rule);
-        models.push(proposal);
+        if let Some(index) = outdated_match(&existing, &proposal, entries) {
+            let (updated, revision) = replace_outdated(existing.swap_remove(index), proposal)?;
+            revisions.push(revision);
+            replaced.push(updated.clone());
+            models.push(updated);
+        } else {
+            models.push(proposal);
+        }
     }
     Ok(PreparedBatch {
         parent,
         proposals: models,
+        replaced,
+        revisions,
         removed: sanitizer.into_removals(),
         opened,
         rule_change,
     })
+}
+
+async fn load_own_pending_proposals(
+    write: &Write<'_>,
+    caller: &Caller,
+    parent: &person_request::Model,
+    opened: bool,
+) -> Result<Vec<proposal::Model>, PersonRequestError> {
+    if opened || !caller.is_agent() {
+        return Ok(Vec::new());
+    }
+    let person = stored_id(caller.person_id());
+    let agent = caller.agent_id();
+    Ok(KnowledgeProposalRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .children(&[parent.id])
+        .await?
+        .into_iter()
+        .map(|(child, _)| child)
+        .filter(|child| {
+            child.status == "pending"
+                && Some(child.requested_by) == person
+                && child.requester_agent_id == agent
+        })
+        .collect())
+}
+
+fn outdated_match(
+    existing: &[proposal::Model],
+    fresh: &proposal::Model,
+    entries: &[entry::Model],
+) -> Option<usize> {
+    let entry = entries.iter().find(|entry| entry.id == fresh.knowledge_id)?;
+    existing
+        .iter()
+        .position(|old| old.knowledge_id == fresh.knowledge_id && proposal_outdated(old, entry))
+}
+
+fn replace_outdated(
+    mut old: proposal::Model,
+    fresh: proposal::Model,
+) -> Result<(proposal::Model, proposal_revision::Model), PersonRequestError> {
+    let revision = revision_of(&old);
+    old.action = fresh.action;
+    old.base_version = fresh.base_version;
+    old.base_path = fresh.base_path;
+    old.base_display_name = fresh.base_display_name;
+    old.new_path = fresh.new_path;
+    old.new_display_name = fresh.new_display_name;
+    old.clear_display_name = fresh.clear_display_name;
+    old.new_summary = fresh.new_summary;
+    old.new_content = fresh.new_content;
+    old.new_rule = fresh.new_rule;
+    old.rationale = fresh.rationale;
+    old.revision = old
+        .revision
+        .checked_add(1)
+        .ok_or_else(|| anyhow::anyhow!("Proposal revision exhausted"))?;
+    old.revised_by = Some(fresh.requested_by);
+    old.reviser_agent_id = fresh.requester_agent_id;
+    old.revised_at = Some(fresh.created_at);
+    Ok((old, revision))
 }
 
 pub(super) async fn person_request_result(
@@ -1386,6 +1482,10 @@ pub(super) fn unknown_request(error: PersonRequestError) -> PersonRequestError {
 pub(super) struct PreparedBatch {
     pub parent: person_request::Model,
     pub proposals: Vec<proposal::Model>,
+    #[builder(default = Vec::new())]
+    pub replaced: Vec<proposal::Model>,
+    #[builder(default = Vec::new())]
+    pub revisions: Vec<proposal_revision::Model>,
     pub removed: Vec<String>,
     pub opened: bool,
     pub rule_change: bool,

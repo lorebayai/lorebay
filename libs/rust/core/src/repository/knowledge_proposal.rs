@@ -285,10 +285,28 @@ impl<C: ConnectionTrait> KnowledgeProposalRepository<'_, C> {
         let picks = holds.deadlines(scope, now).await?;
         let mut query = proposal::Entity::find()
             .select_only()
-            .columns([proposal::Column::Id, proposal::Column::KnowledgeId])
+            .columns([
+                proposal::Column::KnowledgeId,
+                proposal::Column::Action,
+                proposal::Column::BaseVersion,
+                proposal::Column::BasePath,
+                proposal::Column::BaseDisplayName,
+            ])
+            .columns([
+                entry::Column::LatestVersion,
+                entry::Column::Path,
+                entry::Column::DisplayName,
+            ])
             .join(
                 JoinType::InnerJoin,
                 proposal::Relation::SpacePersonRequest.def(),
+            )
+            .join(
+                JoinType::InnerJoin,
+                proposal::Entity::belongs_to(entry::Entity)
+                    .from(proposal::Column::KnowledgeId)
+                    .to(entry::Column::Id)
+                    .into(),
             )
             .filter(proposal::Column::SpaceId.eq(space))
             .filter(request::Column::SpaceId.eq(space))
@@ -297,13 +315,38 @@ impl<C: ConnectionTrait> KnowledgeProposalRepository<'_, C> {
         if let Some(entry_id) = entry {
             query = query.filter(proposal::Column::KnowledgeId.eq(entry_id));
         }
-        let rows: Vec<(Uuid, Uuid)> = query.into_tuple().all(self.connection).await?;
-        let mut counts = HashMap::new();
-        for (_, knowledge_id) in rows {
-            *counts.entry(knowledge_id).or_insert(0) += 1;
-        }
-        Ok(counts)
+        let rows = query
+            .into_model::<EntryProposalBasis>()
+            .all(self.connection)
+            .await?;
+        Ok(live_entry_counts(rows))
     }
+}
+
+#[derive(FromQueryResult)]
+struct EntryProposalBasis {
+    knowledge_id: Uuid,
+    action: String,
+    base_version: Option<i64>,
+    base_path: Option<String>,
+    base_display_name: Option<String>,
+    latest_version: Option<i64>,
+    path: String,
+    display_name: Option<String>,
+}
+
+fn live_entry_counts(rows: Vec<EntryProposalBasis>) -> HashMap<Uuid, u64> {
+    let mut counts = HashMap::new();
+    for row in rows {
+        let outdated = row.action != "create"
+            && (row.latest_version != row.base_version
+                || Some(row.path) != row.base_path
+                || row.display_name != row.base_display_name);
+        if !outdated {
+            *counts.entry(row.knowledge_id).or_insert(0) += 1;
+        }
+    }
+    counts
 }
 
 fn effective_open_condition(now: DateTime<Utc>, picks: &PickDeadlines) -> Condition {

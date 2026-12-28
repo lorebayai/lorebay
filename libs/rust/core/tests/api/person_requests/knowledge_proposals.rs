@@ -972,3 +972,113 @@ async fn assert_approved_proposal_title(fixture: &Fixture) -> anyhow::Result<()>
     assert_eq!(entries.items[0].name, "Prices include VAT");
     Ok(())
 }
+
+#[tokio::test]
+async fn redone_proposal_replaces_outdated_one_and_hides_dead_waiting_flag() {
+    with_postgres(async |fixture| assert_redone_replaces_outdated(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| assert_redone_replaces_outdated(fixture).await.unwrap()).await;
+}
+
+async fn assert_redone_replaces_outdated(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let entry =
+        create_entry(&fixture.state, &fixture.person, "Guide", "Original", "Body").await?;
+    let task = fixture.task("Update guide").await;
+    let first = fixture
+        .state
+        .run_write(async |write| {
+            submit_person_requests(
+                write,
+                &fixture.agent,
+                PersonRequestSource::Task(target(&task)),
+                vec![summary_change(&entry.key, "Agent first")?],
+            )
+            .await
+        })
+        .await?;
+    let request_id = first[0].person_request.details.id.clone();
+    let first_proposal_id = first[0].proposal_ids[0].clone();
+    let edit_changes = lorebay_core::KnowledgeChanges::new(
+        None,
+        lorebay_core::DisplayNameChange::Keep,
+        Some("Person edit".into()),
+        None,
+        None,
+    )?;
+    let edit_target =
+        VersionedKnowledgeTarget::new(KnowledgeTarget::from_reference(&entry.key)?, 1)?;
+    fixture
+        .state
+        .run_write(async |write| {
+            lorebay_core::change_knowledge_entry(
+                write,
+                &fixture.person,
+                SPACE,
+                edit_target,
+                edit_changes,
+            )
+            .await
+        })
+        .await?;
+    let dead_entry = read_knowledge_entry(
+        &fixture.state,
+        &fixture.person,
+        SPACE,
+        KnowledgeTarget::from_reference(&entry.key)?,
+    )
+    .await?;
+    assert!(
+        dead_entry
+            .flags
+            .unwrap_or_default()
+            .iter()
+            .all(|flag| flag.code != "change_waiting")
+    );
+    let second = fixture
+        .state
+        .run_write(async |write| {
+            submit_person_requests(
+                write,
+                &fixture.agent,
+                PersonRequestSource::Task(target(&task)),
+                vec![PersonRequestContent::Change {
+                    target: VersionedKnowledgeTarget::new(
+                        KnowledgeTarget::from_reference(&entry.key)?,
+                        2,
+                    )?,
+                    changes: lorebay_core::KnowledgeChanges::new(
+                        None,
+                        lorebay_core::DisplayNameChange::Keep,
+                        Some("Agent redo".into()),
+                        None,
+                        None,
+                    )?,
+                    rationale: None,
+                }],
+            )
+            .await
+        })
+        .await?;
+    assert_eq!(second[0].person_request.details.id, request_id);
+    assert_eq!(second[0].proposal_ids, [first_proposal_id]);
+    let proposals = &second[0].person_request.details.proposals;
+    assert_eq!(proposals.len(), 1);
+    assert_eq!(proposals[0].revision, 2);
+    assert_eq!(proposals[0].new_summary.as_deref(), Some("Agent redo"));
+    assert_eq!(proposals[0].outdated, Some(false));
+    let live_entry = read_knowledge_entry(
+        &fixture.state,
+        &fixture.person,
+        SPACE,
+        KnowledgeTarget::from_reference(&entry.key)?,
+    )
+    .await?;
+    assert!(
+        live_entry
+            .flags
+            .unwrap_or_default()
+            .iter()
+            .any(|flag| flag.code == "change_waiting")
+    );
+    Ok(())
+}

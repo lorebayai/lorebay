@@ -17,6 +17,7 @@ import {
   type FeedCard,
 } from "../../api/catch-up";
 import { listInbox } from "../../api/notifications";
+import { openProposalCount } from "./inbox-projection";
 import { listWaitingFirst, type InboxRequest } from "../../api/requests";
 import { isReleased } from "../../capabilities";
 import { call } from "../../server/caller";
@@ -191,7 +192,10 @@ function knowledgeBatch(
     proposer,
     space: { id: row.space.id, name: row.space.name },
     waitingOn,
-    changeCount: words.proposals.length,
+    changeCount:
+      row.proposals.length > 0
+        ? openProposalCount(row)
+        : words.proposals.length,
     entryTitles: words.proposals.flatMap((proposal) =>
       "target" in proposal &&
       typeof proposal.target === "object" &&
