@@ -16,6 +16,8 @@ import { cx } from "../../../styles/cx";
 import styles from "./harness-logo.module.css";
 import { resolveHarness } from "./resolve-harness";
 
+export { resolveHarness };
+
 export type HarnessProvenance = "verified" | "declared" | "unknown" | "missing";
 
 const provenanceDetails = {

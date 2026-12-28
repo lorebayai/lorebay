@@ -8,7 +8,7 @@ import { Button } from "../../../primitives/button";
 import { Tile } from "../../../primitives/tile";
 import { AgentFace, type AgentIdentity } from "../../widgets/at-work-now";
 import { HarnessLogo } from "../harness-logo";
-import { resolveHarness } from "../harness-logo";
+import { resolveHarness } from "../harness-logo/harness-logo";
 import css from "./agent-registry.module.css";
 
 export type RegistryVendor = {
