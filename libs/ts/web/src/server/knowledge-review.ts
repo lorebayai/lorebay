@@ -842,6 +842,15 @@ export async function readKnowledgeReviewData({
             }
           : {}),
         revision: String(item.revision),
+        hash: item.hash,
+        ...(typeof baseEntry?.content === "string"
+          ? {
+              base: {
+                body: baseEntry.content,
+                summary: baseEntry.summary ?? "",
+              },
+            }
+          : {}),
         ...(item.revised_at ? { revisedAt: item.revised_at } : {}),
         ...(rights(item).mayTakeBack ? { mayTakeBack: true } : {}),
         ...(item.rule_change

@@ -267,18 +267,19 @@ export function FocusedReview({
   const t = useTranslations();
   const format = useFormats();
   const revisionsOf = (of: Proposal) => of.changes.map(changeRevision).join();
-  // A change rewritten because its entry changed keeps its revision.
+  // An entry edit keeps the revision and can leave a move's words alone; only the hash moves.
   const texts = (of: Proposal) =>
     JSON.stringify(
       of.changes.map((change) => [
         changeRevision(change),
+        change.hash,
         change.summary,
         change.before,
         change.after,
       ]),
     );
   const revisedSince = latestProposal.changes
-    .map((change) => change.revisedAt)
+    .flatMap((change) => change.revisedAt ?? [])
     .sort()
     .at(-1);
   // A revised change stays as it was read until its reader asks for the new one.
@@ -492,7 +493,7 @@ export function FocusedReview({
       decisions[change.id] ?? ruleDrafts[change.id],
       context,
     );
-    return readFirstKey("review-change", rev, after);
+    return readFirstKey("review-change", rev, after, change.hash ?? "");
   };
   const changeKeys = Object.fromEntries(
     changes.map((change) => [change.id, readKeyFor(change)]),
