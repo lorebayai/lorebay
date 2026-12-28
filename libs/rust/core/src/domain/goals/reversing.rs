@@ -53,13 +53,15 @@ fn reverse_checks(current: &mut Draft, before: &Draft, approved: &Draft) -> Resu
         {
             let previous = check.clone();
             macro_rules! check_fields {
-                ($($field:ident),* $(,)?) => { $(if old.$field != after.$field {
-                    check.$field.clone_from(&old.$field);
-                })* };
+                ($($field:ident),+ $(,)?) => {
+                    if $(old.$field != after.$field)||+ {
+                        $(check.$field.clone_from(&old.$field);)+
+                    }
+                };
             }
+            check_fields!(wording);
+            check_fields!(evidence_needed);
             check_fields!(
-                wording,
-                evidence_needed,
                 kind,
                 target_name,
                 target_unit,

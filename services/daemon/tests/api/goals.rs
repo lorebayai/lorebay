@@ -2739,3 +2739,64 @@ async fn reversing_goal_change_cannot_remove_the_last_check() {
     assert_eq!(kept["waiting"], current["waiting"]);
     server.stop().await;
 }
+
+#[tokio::test]
+async fn reversing_goal_change_restores_check_requirements_together() {
+    let (server, person, agent) = setup().await;
+    let juno = setup_juno_relay(&server, &person).await;
+    space_member(&server, &person, Method::POST, "contributor").await;
+    let mut terms = input();
+    terms["checks"][0]["kind"] = json!("judgment");
+    let goal: Value = request(&server, &person, Method::POST, GOALS, terms)
+        .await
+        .json()
+        .await
+        .unwrap();
+    let original = goal["terms"]["checks"][0]["decider"].clone();
+    let proposed: Value = request(
+        &server,
+        &agent,
+        Method::POST,
+        &format!("{GOALS}/G-1/changes"),
+        json!({"version":1,"rationale":"Bob decides","checks":[{"check":"C-1","decider":"bob"}]}),
+    )
+    .await
+    .error_for_status()
+    .unwrap()
+    .json()
+    .await
+    .unwrap();
+    let req_id = proposed["waiting"][0]["request"]["id"].as_str().unwrap();
+    call(
+        &server,
+        &juno,
+        "approve_goal",
+        json!({"goal_id":goal["id"],"version":1,"quote":"Approved"}),
+    )
+    .await;
+    request(
+        &server,
+        &person,
+        Method::PATCH,
+        &format!("{GOALS}/G-1"),
+        json!({"version":2,"checks":[{"check":"C-1","kind":"pass_fail"}]}),
+    )
+    .await
+    .error_for_status()
+    .unwrap();
+    take_back_proposal_via_agent(&server, &person, &juno, req_id).await;
+    let current = list_page(&server, &person, &format!("{GOALS}/G-1"), &[]).await;
+    let response = request(
+        &server,
+        &person,
+        Method::POST,
+        &format!("{GOALS}/G-1/approve"),
+        json!({"version":1,"request":current["waiting"][0]["request"]["key"]}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let saved = list_page(&server, &person, &format!("{GOALS}/G-1"), &[]).await;
+    assert_eq!(saved["terms"]["checks"][0]["kind"], "judgment");
+    assert_eq!(saved["terms"]["checks"][0]["decider"], original);
+    server.stop().await;
+}
