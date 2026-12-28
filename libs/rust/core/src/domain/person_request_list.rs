@@ -816,13 +816,7 @@ pub(super) async fn project_requests_at(
     let (mut children, assignments, approvals, versions, duplicates, linkable_entries) =
         projection_history((handle, state), reader, rows, &ids).await?;
     reopen_voided_proposals(&mut children, &holds, &picks)?;
-    if mode == RequestProjectionMode::FullWithHeldEdits {
-        for (child, entry) in &mut children {
-            if let Cow::Owned(overlaid) = held_edit::seen(child, reader, entry.as_ref()) {
-                *child = overlaid;
-            }
-        }
-    }
+    apply_held_edits(mode, reader, &mut children);
     let (children, versions, differences) =
         compare_proposals((children, versions), state.settings().core.spaces).await?;
     let (verdicts, results, decline_tasks) = result_verdicts((handle, state), caller, rows).await?;
@@ -837,7 +831,7 @@ pub(super) async fn project_requests_at(
     let goal_pursuits = request_goal_pursuits(handle, rows, &relays).await?;
     let ctx = (tenant, caller, reader);
     let extras = load_request_extras((handle, state), ctx, (rows, &relays), (mode, now)).await?;
-    let projection = RequestProjection {
+    let data = ProjectionData {
         relays: &relays,
         not_me: &not_me,
         settings: state.settings(),
@@ -845,9 +839,6 @@ pub(super) async fn project_requests_at(
         picks: &picks,
         now,
         approvals: &approvals,
-        agents: &extras.0,
-        bare_agents: &extras.1,
-        vendor_marks: &extras.2,
         children: &children,
         versions: &versions,
         differences: &differences,
@@ -865,12 +856,128 @@ pub(super) async fn project_requests_at(
         results: &results,
         verdicts: &verdicts,
         decline_tasks: &decline_tasks,
-        agent_counts: &extras.3,
+        extras: &extras,
         caller,
         mode,
-        leave_projection: &extras.4,
     };
+    let projection = data.into_projection();
     project_parents((handle, state), reader, &projection, rows).await
+}
+
+struct ProjectionData<'a> {
+    relays: &'a HashMap<Uuid, relay::Model>,
+    not_me: &'a HashMap<super::DecisionTarget, super::NotMeRead>,
+    settings: &'a LibrarySettings,
+    holds: &'a [space_request_hold::Model],
+    picks: &'a HashMap<Uuid, EffectivePick>,
+    now: DateTime<Utc>,
+    approvals: &'a [space_agent_approval::Model],
+    children: &'a [(proposal::Model, Option<entry::Model>)],
+    versions: &'a [version::Model],
+    differences: &'a HashMap<Uuid, Vec<String>>,
+    duplicates: &'a [entry::Model],
+    linkable_entries: &'a HashSet<Uuid>,
+    assignments: &'a [assignment::Model],
+    names: &'a HashMap<String, String>,
+    roles: &'a HashMap<Uuid, Option<SpaceRole>>,
+    spaces: &'a HashMap<Uuid, SpaceIdentity>,
+    private: &'a HashSet<Uuid>,
+    attached: &'a HashMap<Uuid, Vec<Uuid>>,
+    tasks: &'a HashMap<Uuid, space_task::Model>,
+    goals: &'a HashMap<Uuid, space_goal::Model>,
+    goal_pursuits: &'a HashMap<Uuid, Vec<space_goal_pursuit::Model>>,
+    results: &'a HashMap<Uuid, space_task_result::Model>,
+    verdicts: &'a HashMap<Uuid, space_task_verdict::Model>,
+    decline_tasks: &'a HashMap<Uuid, ParentTask>,
+    extras: &'a RequestExtras,
+    caller: Option<&'a Caller>,
+    mode: RequestProjectionMode<'a>,
+}
+
+impl<'a> ProjectionData<'a> {
+    fn into_projection(self) -> RequestProjection<'a> {
+        RequestProjection {
+            relays: self.relays,
+            not_me: self.not_me,
+            settings: self.settings,
+            holds: self.holds,
+            picks: self.picks,
+            now: self.now,
+            approvals: self.approvals,
+            agents: &self.extras.0,
+            bare_agents: &self.extras.1,
+            vendor_marks: &self.extras.2,
+            children: self.children,
+            versions: self.versions,
+            differences: self.differences,
+            duplicates: self.duplicates,
+            linkable_entries: self.linkable_entries,
+            assignments: self.assignments,
+            names: self.names,
+            roles: self.roles,
+            spaces: self.spaces,
+            private: self.private,
+            attached: self.attached,
+            tasks: self.tasks,
+            goals: self.goals,
+            goal_pursuits: self.goal_pursuits,
+            results: self.results,
+            verdicts: self.verdicts,
+            decline_tasks: self.decline_tasks,
+            agent_counts: &self.extras.3,
+            caller: self.caller,
+            mode: self.mode,
+            leave_projection: &self.extras.4,
+        }
+    }
+}
+
+fn apply_held_edits(
+    mode: RequestProjectionMode<'_>,
+    reader: Option<&Caller>,
+    children: &mut [(proposal::Model, Option<entry::Model>)],
+) {
+    if mode != RequestProjectionMode::FullWithHeldEdits {
+        return;
+    }
+    for (child, entry) in children {
+        if let Cow::Owned(overlaid) = held_edit::seen(child, reader, entry.as_ref()) {
+            *child = overlaid;
+        }
+    }
+}
+
+fn project_parent_row(
+    projection: &RequestProjection<'_>,
+    row: &space_person_request::Model,
+    (readable, readable_goals, browser_title): (&HashSet<Uuid>, &HashSet<Uuid>, bool),
+) -> Result<PersonRequestListItem, PersonRequestError> {
+    let mut read = row.clone();
+    let as_reader = projection.mode.reader(projection.caller);
+    withhold_change_words(&mut read, as_reader.is_some_and(|r| is_party(r, row)));
+    let mut item = projection.parent(&read)?;
+    let title = projection.source_task_title(row, readable);
+    if let (Some(task), Some(target)) = (&item.task, &mut item.target)
+        && target.kind == "task"
+        && target.id == task.task_id
+    {
+        target.title = title.clone().unwrap_or_else(|| task.key.clone());
+    }
+    if let Some(id) = row.goal_id
+        && !readable_goals.contains(&id)
+        && let Some(target) = &mut item.target
+        && target.kind == "goal"
+        && let Some(key) = &target.key
+    {
+        target.title.clone_from(key);
+        item.achievement_title = row.prompt.as_ref().map(|label| format!("{key}: {label}"));
+    }
+    if browser_title {
+        item.source_task_title = title;
+    }
+    item.source_task_deleted =
+        row.from_task_deleted && row.host_kind.is_none() && request_targets_task(&row.kind);
+    Ok(item)
 }
 
 async fn project_parents(
@@ -909,34 +1016,7 @@ async fn project_parents(
                     .space_id
                     .is_some_and(|id| projection.spaces.contains_key(&id))
         })
-        .map(|row| {
-            let mut read = row.clone();
-            let as_reader = projection.mode.reader(projection.caller);
-            withhold_change_words(&mut read, as_reader.is_some_and(|r| is_party(r, row)));
-            let mut item = projection.parent(&read)?;
-            let title = projection.source_task_title(row, &readable);
-            if let (Some(task), Some(target)) = (&item.task, &mut item.target)
-                && target.kind == "task"
-                && target.id == task.task_id
-            {
-                target.title = title.clone().unwrap_or_else(|| task.key.clone());
-            }
-            if let Some(id) = row.goal_id
-                && !readable_goals.contains(&id)
-                && let Some(target) = &mut item.target
-                && target.kind == "goal"
-                && let Some(key) = &target.key
-            {
-                target.title.clone_from(key);
-                item.achievement_title = row.prompt.as_ref().map(|label| format!("{key}: {label}"));
-            }
-            if browser_title {
-                item.source_task_title = title;
-            }
-            item.source_task_deleted =
-                row.from_task_deleted && row.host_kind.is_none() && request_targets_task(&row.kind);
-            Ok(item)
-        })
+        .map(|row| project_parent_row(projection, row, (&readable, &readable_goals, browser_title)))
         .collect()
 }
 

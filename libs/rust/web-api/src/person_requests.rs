@@ -1692,44 +1692,52 @@ pub(crate) async fn approve<S: WebApiState>(
     let input = (request.hash, request.quote, edit);
     let proposal_uuid = Uuid::parse_str(&path.proposal).map_err(|_| ApiProblem::not_found())?;
     let written = write_once_or_release(state.library(), call, async |write| {
-        match approve_person_request_with_edit(write, &caller, &space, &path.proposal, input)
-            .await
-            .map_err(ProposalApproveExit::from)?
-        {
-            ApprovePersonRequestOutcome::Done {
-                request,
-                removed,
-                applied,
-            } => {
-                let mut result_ids = vec![proposal_uuid];
-                if let Some(version_id) = applied
-                    .as_ref()
-                    .and_then(|v| Uuid::parse_str(&v.version_id).ok())
-                {
-                    result_ids.push(version_id);
-                }
-                Ok(OnceOutcome::Record(
-                    ApproveResult::Done(
-                        PersonRequestWrite {
-                            request: *request,
-                            removed,
-                        },
-                        applied,
-                    ),
-                    RecordedOutcome {
-                        status: 200_u16,
-                        result_ids,
-                        erasure_entry_id: None,
-                    },
-                ))
-            }
-            ApprovePersonRequestOutcome::Waiting(wait) => {
-                Ok(OnceOutcome::Release(ApproveResult::Waiting(wait)))
-            }
-        }
+        let outcome =
+            approve_person_request_with_edit(write, &caller, &space, &path.proposal, input)
+                .await
+                .map_err(ProposalApproveExit::from)?;
+        Ok(approve_once_outcome(proposal_uuid, outcome))
     })
     .await;
     finish_approve(&state, &caller, &path.proposal, written).await
+}
+
+fn approve_once_outcome(
+    proposal_uuid: Uuid,
+    outcome: ApprovePersonRequestOutcome,
+) -> OnceOutcome<ApproveResult> {
+    match outcome {
+        ApprovePersonRequestOutcome::Done {
+            request,
+            removed,
+            applied,
+        } => {
+            let mut result_ids = vec![proposal_uuid];
+            if let Some(version_id) = applied
+                .as_ref()
+                .and_then(|v| Uuid::parse_str(&v.version_id).ok())
+            {
+                result_ids.push(version_id);
+            }
+            OnceOutcome::Record(
+                ApproveResult::Done(
+                    PersonRequestWrite {
+                        request: *request,
+                        removed,
+                    },
+                    applied,
+                ),
+                RecordedOutcome {
+                    status: 200_u16,
+                    result_ids,
+                    erasure_entry_id: None,
+                },
+            )
+        }
+        ApprovePersonRequestOutcome::Waiting(wait) => {
+            OnceOutcome::Release(ApproveResult::Waiting(wait))
+        }
+    }
 }
 
 fn keyed_approve(
@@ -1769,6 +1777,15 @@ pub(super) fn append_say(existing: Option<String>, copy: Option<String>) -> Opti
 enum ApproveResult {
     Done(PersonRequestWrite, Option<AppliedKnowledgeVersion>),
     Waiting(StepUpWait),
+}
+
+fn done_write(
+    written: Result<Written<PersonRequestWrite>, ProposalApproveExit>,
+) -> Result<Written<ApproveResult>, ProposalApproveExit> {
+    written.map(|value| match value {
+        Written::First(write) => Written::First(ApproveResult::Done(write, None)),
+        Written::Repeated(outcome) => Written::Repeated(outcome),
+    })
 }
 
 async fn finish_approve<S: WebApiState>(
@@ -2003,7 +2020,7 @@ pub(crate) async fn decline<S: WebApiState>(
         ))
     })
     .await;
-    finish_approve(&state, &caller, &path.proposal, written).await
+    finish_approve(&state, &caller, &path.proposal, done_write(written)).await
 }
 
 #[utoipa::path(
@@ -2081,7 +2098,7 @@ pub(crate) async fn dismiss<S: WebApiState>(
         ))
     })
     .await;
-    finish_approve(&state, &caller, &path.proposal, written).await
+    finish_approve(&state, &caller, &path.proposal, done_write(written)).await
 }
 
 #[utoipa::path(
@@ -2512,13 +2529,6 @@ pub(crate) struct DeclinedRequestResponse {
 }
 
 impl DeclinedRequestResponse {
-    fn from_write(
-        settings: &LibrarySettings,
-        written: PersonRequestWrite,
-    ) -> Result<Self, ApiProblem> {
-        Self::from_approval(settings, written, None)
-    }
-
     fn from_approval(
         settings: &LibrarySettings,
         written: PersonRequestWrite,

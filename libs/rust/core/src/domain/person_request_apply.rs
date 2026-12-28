@@ -49,7 +49,7 @@ use super::request_relays::{RelayAct, RelayContext, RelayTarget, kept_from_relay
 use super::request_routing::lock_request_space_with_lock;
 use super::short_links::request_short_link;
 use super::space_access::{
-    READ_ROLES, SpaceRole, WRITE_ROLES, check_space_membership, tenant_space,
+    AuthorizedSpace, READ_ROLES, SpaceRole, WRITE_ROLES, check_space_membership, tenant_space,
 };
 use super::spaces::SpaceIdentity;
 use super::time::now_millis;
@@ -326,6 +326,16 @@ pub async fn reject_person_request(
         ),
     )
     .await?;
+    persist_rejection(write, caller, locked, (rejection, relay)).await
+}
+
+async fn persist_rejection(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    locked: LockedProposalChild,
+    (rejection, relay): (PersonRequestRejection, Option<RelayContext>),
+) -> Result<PersonRequestWrite, PersonRequestError> {
+    let operation = WriteOperation::RejectPersonRequest;
     let parent = locked.parent;
     let (model, rejection, mut removed) = prepare_rejection(
         write,
@@ -585,7 +595,18 @@ async fn decision_person_request(
     {
         return Err(refuse_rule_relay(write, caller, &space, &locked, quote.is_some()).await);
     }
-    let relay = decision_relay(write, caller, &locked, operation, quote).await?;
+    let relay =
+        authorize_decision_relay(write, caller, (&space, &locked), (operation, quote)).await?;
+    Ok((locked, relay))
+}
+
+async fn authorize_decision_relay(
+    write: &Write<'_>,
+    caller: &Caller,
+    (space, locked): (&AuthorizedSpace, &LockedProposalChild),
+    (operation, quote): (WriteOperation, Option<String>),
+) -> Result<Option<RelayContext>, PersonRequestError> {
+    let relay = decision_relay(write, caller, locked, operation, quote).await?;
     let decider_role = if relay.is_some() {
         crate::read_role(
             write.transaction(),
@@ -600,7 +621,7 @@ async fn decision_person_request(
     check_parent_child_state(
         write,
         caller,
-        (&space, &locked.parent, &locked.proposal, &locked.entry),
+        (space, &locked.parent, &locked.proposal, &locked.entry),
         operation,
         decider_role,
     )
@@ -616,7 +637,7 @@ async fn decision_person_request(
             return Err(PersonRequestError::ProposalStale);
         }
     }
-    Ok((locked, relay))
+    Ok(relay)
 }
 
 async fn refuse_rule_relay(
@@ -1302,8 +1323,10 @@ async fn check_hash(
         &caller.tenant_id,
         Some(caller),
         (write.handle(), write.state()),
-        Some(&parent_space_id.to_string()),
-        ItemRef::Id(&parent.id.to_string()),
+        (
+            Some(&parent_space_id.to_string()),
+            ItemRef::Id(&parent.id.to_string()),
+        ),
         held_edit::HeldEdits::Shown,
     )
     .await?;
@@ -1374,11 +1397,7 @@ async fn apply_bound_proposal(
     entry: entry::Model,
     (hash, edit, edit_removed): (&str, Option<&KnowledgeChanges>, Vec<String>),
 ) -> Result<BoundProposalApply, PersonRequestError> {
-    if stored.action != "create"
-        && (entry.latest_version != stored.base_version
-            || Some(&entry.path) != stored.base_path.as_ref()
-            || entry.display_name != stored.base_display_name)
-    {
+    if stored.action != "create" && !entry_matches_base(&entry, &stored) {
         return Err(PersonRequestError::Outdated {
             written_for: stored.base_version,
         });
@@ -1404,14 +1423,14 @@ async fn apply_bound_proposal(
     let target_hash = proposal_hash(&target, &entry, base.as_ref())?;
     let mut spent_step_up = false;
     if is_rule_change(&entry, &stored) {
-        if let Some(mut wait) =
-            try_spend_rule_step_up(write, caller, parent, &stored, &target_hash).await?
+        if let Some(wait) = wait_for_rule_step_up(
+            write,
+            caller,
+            (parent, &stored, &target, &entry),
+            (&target_hash, edit.is_some(), changed, edit_removed),
+        )
+        .await?
         {
-            wait.proposal_id = Some(stored.id.to_string());
-            wait.removed = edit_removed;
-            if wait.destination.is_some() && edit.is_some() {
-                hold_or_clear_edit(write, caller, (&stored, &target, &entry), changed).await?;
-            }
             return Ok(BoundProposalApply::Waiting(Box::new(wait)));
         }
         spent_step_up = true;
@@ -1421,23 +1440,63 @@ async fn apply_bound_proposal(
     } else {
         (target, entry)
     };
-    let before_rule = entry.rule;
-    let before = EntrySnapshot::read(write.transaction(), &entry).await?;
-    let entry = apply_person_request(write.transaction(), caller, &target, entry, &before).await?;
-    finish_applied_side_effects(
-        write,
-        caller,
-        (parent, &target),
-        (&entry, &before),
-        before_rule,
-    )
-    .await?;
+    let (entry, before_rule) =
+        apply_target_and_effects(write, caller, (parent, &target), entry).await?;
     Ok(BoundProposalApply::Applied {
         proposal: Box::new(target),
         entry: Box::new(entry),
         spent_step_up,
         before_rule,
     })
+}
+
+async fn apply_target_and_effects(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    (parent, target): (&person_request::Model, &proposal::Model),
+    entry: entry::Model,
+) -> Result<(entry::Model, bool), PersonRequestError> {
+    let before_rule = entry.rule;
+    let before = EntrySnapshot::read(write.transaction(), &entry).await?;
+    let entry = apply_person_request(write.transaction(), caller, target, entry, &before).await?;
+    finish_applied_side_effects(
+        write,
+        caller,
+        (parent, target),
+        (&entry, &before),
+        before_rule,
+    )
+    .await?;
+    Ok((entry, before_rule))
+}
+
+fn entry_matches_base(entry: &entry::Model, stored: &proposal::Model) -> bool {
+    entry.latest_version == stored.base_version
+        && Some(&entry.path) == stored.base_path.as_ref()
+        && entry.display_name == stored.base_display_name
+}
+
+async fn wait_for_rule_step_up(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    (parent, stored, target, entry): (
+        &person_request::Model,
+        &proposal::Model,
+        &proposal::Model,
+        &entry::Model,
+    ),
+    (target_hash, has_edit, changed, edit_removed): (&str, bool, bool, Vec<String>),
+) -> Result<Option<StepUpWait>, PersonRequestError> {
+    let Some(mut wait) = try_spend_rule_step_up(write, caller, parent, stored, target_hash).await?
+    else {
+        return Ok(None);
+    };
+    wait.proposal_id = Some(stored.id.to_string());
+    wait.removed = edit_removed;
+    if wait.destination.is_some() && has_edit {
+        hold_or_clear_edit(write, caller, (stored, target, entry), changed).await?;
+    }
+    Ok(Some(wait))
 }
 
 async fn commit_edited_target(
@@ -1851,21 +1910,7 @@ pub async fn dismiss_person_request(
         (false, false),
     )
     .await?;
-    write.record_kind_metadata(
-        operation,
-        KNOWLEDGE_DISMISSED,
-        &caller.tenant_id,
-        (
-            vec![
-                object_refs("knowledge", locked.entry.id, Some(locked.entry.space_id)),
-                object_refs("request", locked.parent.id, locked.parent.space_id),
-            ],
-            BTreeMap::from([
-                ("decision".into(), json!(decision.0)),
-                ("request".into(), json!(locked.parent.id)),
-            ]),
-        ),
-    );
+    record_dismissal(write, caller, (&locked.parent, &locked.entry), decision.0);
     let request = finish_decision(
         write,
         caller,
@@ -1878,6 +1923,29 @@ pub async fn dismiss_person_request(
         request,
         removed: Vec::new(),
     })
+}
+
+fn record_dismissal(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    (parent, entry): (&person_request::Model, &entry::Model),
+    decision: Uuid,
+) {
+    write.record_kind_metadata(
+        WriteOperation::DismissKnowledge,
+        KNOWLEDGE_DISMISSED,
+        &caller.tenant_id,
+        (
+            vec![
+                object_refs("knowledge", entry.id, Some(entry.space_id)),
+                object_refs("request", parent.id, parent.space_id),
+            ],
+            BTreeMap::from([
+                ("decision".into(), json!(decision)),
+                ("request".into(), json!(parent.id)),
+            ]),
+        ),
+    );
 }
 
 async fn persist_approval(
@@ -1907,25 +1975,13 @@ async fn persist_approval(
         (relay.is_some(), spent_step_up),
     )
     .await?;
-    let removed_words = if let Some(relay) = &relay {
-        relay
-            .record(
-                write,
-                caller,
-                RelayTarget::Entry(parent, entry),
-                (
-                    Some(proposal_id),
-                    decision.0,
-                    RelayAct::Approve,
-                    Some((entry.id, version.version)),
-                    None,
-                ),
-            )
-            .await?;
-        relay.removed.clone()
-    } else {
-        Vec::new()
-    };
+    let removed_words = record_approval_relay(
+        write,
+        caller,
+        (parent, entry),
+        (relay, proposal_id, decision.0, version.version),
+    )
+    .await?;
     let edited_by = if edited {
         Some(editor_person(write.transaction(), &caller.tenant_id, &caller.person_id).await?)
     } else {
@@ -1953,6 +2009,32 @@ async fn persist_approval(
         ),
     );
     Ok((decision, removed_words, applied))
+}
+
+async fn record_approval_relay(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    (parent, entry): (&person_request::Model, &entry::Model),
+    (relay, proposal_id, decision_id, version): (Option<&RelayContext>, Uuid, Uuid, i64),
+) -> Result<Vec<String>, PersonRequestError> {
+    let Some(relay) = relay else {
+        return Ok(Vec::new());
+    };
+    relay
+        .record(
+            write,
+            caller,
+            RelayTarget::Entry(parent, entry),
+            (
+                Some(proposal_id),
+                decision_id,
+                RelayAct::Approve,
+                Some((entry.id, version)),
+                None,
+            ),
+        )
+        .await?;
+    Ok(relay.removed.clone())
 }
 
 async fn editor_person(

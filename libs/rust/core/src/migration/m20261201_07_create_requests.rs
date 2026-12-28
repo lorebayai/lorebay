@@ -481,13 +481,40 @@ fn knowledge_proposal_checks(table: &mut TableCreateStatement) {
             .col(SpaceKnowledgeProposal::TenantId)
             .col(SpaceKnowledgeProposal::Id),
     );
-    table.check((
-        "space_knowledge_proposal_new_display_name_check",
-        Expr::col(SpaceKnowledgeProposal::NewDisplayName)
-            .is_null()
-            .or(length(SpaceKnowledgeProposal::NewDisplayName).between(1, INDEXED_LINE_CEILING)),
-    ));
+    knowledge_proposal_text_checks(table);
     table
+        .check(Expr::col(SpaceKnowledgeProposal::Action).is_in(["create", "change", "delete"]))
+        .check((
+            "space_knowledge_proposal_status_check",
+            Expr::col(SpaceKnowledgeProposal::Status).is_in([
+                "pending",
+                "approved",
+                "dismissed",
+                "rejected",
+                "withdrawn",
+                "stale",
+            ]),
+        ))
+        .check(knowledge_proposal_action())
+        .check(Expr::col(SpaceKnowledgeProposal::Revision).gte(1))
+        .check((
+            "space_knowledge_proposal_state_check",
+            knowledge_proposal_state(),
+        ));
+    knowledge_proposal_held_edit_checks(table);
+}
+
+fn knowledge_proposal_text_checks(table: &mut TableCreateStatement) {
+    table
+        .check(
+            (
+                "space_knowledge_proposal_new_display_name_check",
+                Expr::col(SpaceKnowledgeProposal::NewDisplayName)
+                    .is_null()
+                    .or(length(SpaceKnowledgeProposal::NewDisplayName)
+                        .between(1, INDEXED_LINE_CEILING)),
+            ),
+        )
         .check((
             "space_knowledge_proposal_new_path_check",
             Expr::col(SpaceKnowledgeProposal::NewPath)
@@ -512,25 +539,11 @@ fn knowledge_proposal_checks(table: &mut TableCreateStatement) {
                 .is_null()
                 .or(length(SpaceKnowledgeProposal::BaseDisplayName)
                     .between(1, INDEXED_LINE_CEILING)),
-        ))
-        .check(Expr::col(SpaceKnowledgeProposal::Action).is_in(["create", "change", "delete"]))
-        .check((
-            "space_knowledge_proposal_status_check",
-            Expr::col(SpaceKnowledgeProposal::Status).is_in([
-                "pending",
-                "approved",
-                "dismissed",
-                "rejected",
-                "withdrawn",
-                "stale",
-            ]),
-        ))
-        .check(knowledge_proposal_action())
-        .check(Expr::col(SpaceKnowledgeProposal::Revision).gte(1))
-        .check((
-            "space_knowledge_proposal_state_check",
-            knowledge_proposal_state(),
-        ))
+        ));
+}
+
+fn knowledge_proposal_held_edit_checks(table: &mut TableCreateStatement) {
+    table
         .check((
             "space_knowledge_proposal_held_edit_pair_check",
             Expr::col(SpaceKnowledgeProposal::HeldEdit)
@@ -1386,15 +1399,6 @@ async fn request_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
             [SpaceKnowledgeProposal::RequestId],
         ),
         index(
-            "space_knowledge_proposal_tenant_id_held_edit_by_idx",
-            SpaceKnowledgeProposal::Table,
-            [
-                SpaceKnowledgeProposal::TenantId,
-                SpaceKnowledgeProposal::HeldEditBy,
-                SpaceKnowledgeProposal::SpaceId,
-            ],
-        ),
-        index(
             "space_request_assignment_request",
             SpaceRequestAssignment::Table,
             [SpaceRequestAssignment::RequestId],
@@ -1432,7 +1436,22 @@ async fn request_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
         manager.create_index(definition).await?;
     }
     goal_request_indexes(manager).await?;
+    held_edit_indexes(manager).await?;
     arrival_indexes(manager).await
+}
+
+async fn held_edit_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    manager
+        .create_index(index(
+            "space_knowledge_proposal_tenant_id_held_edit_by_idx",
+            SpaceKnowledgeProposal::Table,
+            [
+                SpaceKnowledgeProposal::TenantId,
+                SpaceKnowledgeProposal::HeldEditBy,
+                SpaceKnowledgeProposal::SpaceId,
+            ],
+        ))
+        .await
 }
 
 async fn goal_request_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {

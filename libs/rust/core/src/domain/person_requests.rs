@@ -529,8 +529,7 @@ pub(super) async fn read_request_in_tenant_with_held_edits(
         &caller.tenant_id,
         Some(caller),
         (handle, state),
-        None,
-        ItemRef::Id(request_id),
+        (None, ItemRef::Id(request_id)),
         held_edits,
     )
     .await?;
@@ -1032,8 +1031,7 @@ pub(super) async fn person_request_result(
         tenant,
         caller,
         (handle, state),
-        space,
-        item,
+        (space, item),
         HeldEdits::Hidden,
     )
     .await
@@ -1043,8 +1041,7 @@ pub(super) async fn person_request_result_mode(
     tenant: &str,
     caller: Option<&Caller>,
     (handle, state): (OperationHandle<'_>, &LibraryState),
-    space: Option<&str>,
-    item: ItemRef<'_>,
+    (space, item): (Option<&str>, ItemRef<'_>),
     held_edits: HeldEdits,
 ) -> Result<PersonRequest, PersonRequestError> {
     let repository = PersonRequestRepository::builder()
@@ -1415,8 +1412,7 @@ async fn request_in_space_mode(
             &caller.tenant_id,
             Some(caller),
             (handle, state),
-            Some(&observed.id.to_string()),
-            item,
+            (Some(&observed.id.to_string()), item),
             held_edits,
         )
         .await?;
@@ -1433,8 +1429,7 @@ async fn request_in_space_mode(
         &caller.tenant_id,
         Some(caller),
         (handle, state),
-        Some(&space.space.id.to_string()),
-        item,
+        (Some(&space.space.id.to_string()), item),
         held_edits,
     )
     .await?;

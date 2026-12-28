@@ -4155,6 +4155,10 @@ async fn verify_space_knowledge_proposal(fixture: &Fixture, refs: &MkrRefs) {
         .await;
     }
     verify_space_knowledge_proposal_inserts(fixture, refs).await;
+    verify_space_knowledge_proposal_held_edit_by(fixture, refs).await;
+}
+
+async fn verify_space_knowledge_proposal_held_edit_by(fixture: &Fixture, refs: &MkrRefs) {
     // Pending row with both held columns populated so the CHECK constraint cannot mask the FK.
     let pending_id = Uuid::now_v7();
     fixture

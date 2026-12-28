@@ -926,21 +926,13 @@ async fn load_lookups(
         .into_iter()
         .map(|model| (model.id, model))
         .collect();
-    let proposals: HashMap<Uuid, proposal::Model> = proposal_repo
-        .by_ids(&ids.proposals)
-        .await?
-        .into_iter()
-        .map(|mut model| {
-            // A due Not me lists its proposal as open before the settle stores that.
-            "pending".clone_into(&mut model.status);
-            let effective = if held_edits == HeldEdits::Shown {
-                held_edit::seen(&model, Some(caller), entries.get(&model.knowledge_id)).into_owned()
-            } else {
-                model
-            };
-            (effective.id, effective)
-        })
-        .collect();
+    let proposals = load_effective_proposals(
+        &proposal_repo,
+        &ids.proposals,
+        caller,
+        (&entries, held_edits),
+    )
+    .await?;
     let folder_list = effective_folders(groups, (&proposals, &entries), &ids.folders, held_edits);
     let linkable_entries =
         review_entry_links((transaction, state), Some(caller), entries.values()).await?;
@@ -974,6 +966,28 @@ async fn load_lookups(
         marks,
         current_rule_chars,
     })
+}
+
+async fn load_effective_proposals(
+    repo: &KnowledgeProposalRepository<'_, DatabaseTransaction>,
+    ids: &[Uuid],
+    caller: &Caller,
+    (entries, held_edits): (&HashMap<Uuid, entry::Model>, HeldEdits),
+) -> Result<HashMap<Uuid, proposal::Model>, PersonRequestError> {
+    let rows = repo.by_ids(ids).await?;
+    Ok(rows
+        .into_iter()
+        .map(|mut model| {
+            // A due Not me lists its proposal as open before the settle stores that.
+            "pending".clone_into(&mut model.status);
+            let effective = if held_edits == HeldEdits::Shown {
+                held_edit::seen(&model, Some(caller), entries.get(&model.knowledge_id)).into_owned()
+            } else {
+                model
+            };
+            (effective.id, effective)
+        })
+        .collect())
 }
 
 fn effective_folders(

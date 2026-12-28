@@ -1176,6 +1176,29 @@ async fn not_yet_names_the_step_up_page_only_with_an_opener() {
     team.server.stop().await;
 }
 
+async fn batch_proposal_hash(team: &RuleTeam, req_id: &str, query: &str) -> String {
+    let response = team
+        .server
+        .internal(
+            Method::GET,
+            &format!(
+                "{}/knowledge/proposals?batch={req_id}{query}",
+                namespace_space_path("team")
+            ),
+            "127.0.0.1",
+        )
+        .bearer_auth(team.sam["access_token"].as_str().unwrap())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body: Value = response.json().await.unwrap();
+    body["items"][0]["proposals"][0]["change"]["hash"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
 #[tokio::test]
 async fn approve_knowledge_applies_edit_of_rule_change_only_after_its_step_up() {
     let team = RuleTeam::start(RuleMode::StepUp).await;
@@ -1199,65 +1222,24 @@ async fn approve_knowledge_applies_edit_of_rule_change_only_after_its_step_up() 
     assert_eq!(waiting["outcome"], "waiting");
     assert_eq!(waiting["proposal_id"], prop_id);
 
-    let entry_before = entry(
-        &team.server,
-        &team.sam,
-        req["target"]["key"].as_str().unwrap(),
-    )
-    .await;
-    assert_ne!(entry_before["content"], "Sam edited rule");
+    let entry_key = req["target"]["key"].as_str().unwrap();
+    assert_ne!(
+        entry(&team.server, &team.sam, entry_key).await["content"],
+        "Sam edited rule"
+    );
 
-    // Holder sees the edited draft and hash on the request read.
     let sam_view = read(&team.server, &team.sam, req_id).await;
     assert_eq!(sam_view["proposals"][0]["edited"], true);
     assert_eq!(sam_view["proposals"][0]["new_content"], "Sam edited rule");
     let edited_hash = sam_view["proposals"][0]["hash"].as_str().unwrap();
     assert_ne!(edited_hash, proposed_hash);
 
-    // Agent and ordinary proposal list keep the proposed text.
     let agent_view = read(&team.server, &team.juno, req_id).await;
     assert_eq!(agent_view["proposals"][0]["hash"], proposed_hash);
     assert!(agent_view["proposals"][0].get("edited").is_none());
-
-    let listed = team
-        .server
-        .internal(
-            Method::GET,
-            &format!(
-                "{}/knowledge/proposals?batch={req_id}",
-                namespace_space_path("team")
-            ),
-            "127.0.0.1",
-        )
-        .bearer_auth(team.sam["access_token"].as_str().unwrap())
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(listed.status(), StatusCode::OK);
-    let listed_body: Value = listed.json().await.unwrap();
+    assert_eq!(batch_proposal_hash(&team, req_id, "").await, proposed_hash);
     assert_eq!(
-        listed_body["items"][0]["proposals"][0]["change"]["hash"],
-        proposed_hash
-    );
-
-    let step_up_list = team
-        .server
-        .internal(
-            Method::GET,
-            &format!(
-                "{}/knowledge/proposals?batch={req_id}&include_held_edits=true",
-                namespace_space_path("team")
-            ),
-            "127.0.0.1",
-        )
-        .bearer_auth(team.sam["access_token"].as_str().unwrap())
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(step_up_list.status(), StatusCode::OK);
-    let step_up_body_json: Value = step_up_list.json().await.unwrap();
-    assert_eq!(
-        step_up_body_json["items"][0]["proposals"][0]["change"]["hash"],
+        batch_proposal_hash(&team, req_id, "&include_held_edits=true").await,
         edited_hash
     );
 
@@ -1273,12 +1255,7 @@ async fn approve_knowledge_applies_edit_of_rule_change_only_after_its_step_up() 
     let applied = body(applied, StatusCode::OK).await;
     assert_eq!(applied["proposals"][0]["status"], "approved");
     assert_eq!(applied["applied"]["edited"], true);
-    let updated = entry(
-        &team.server,
-        &team.sam,
-        req["target"]["key"].as_str().unwrap(),
-    )
-    .await;
+    let updated = entry(&team.server, &team.sam, entry_key).await;
     assert_eq!(updated["content"], "Sam edited rule");
     assert_eq!(updated["provenance"]["edited_by"]["name"], "alice");
     team.server.stop().await;

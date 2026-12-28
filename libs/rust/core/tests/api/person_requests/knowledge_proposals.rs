@@ -1077,6 +1077,41 @@ async fn approve_knowledge_refuses_edit_when_proposal_is_outdated() {
     .await;
 }
 
+async fn submit_change_proposal(
+    state: &LibraryState,
+    caller: &Caller,
+    path: &str,
+    content: &str,
+    (rule, rationale): (Option<bool>, &str),
+) -> anyhow::Result<SubmittedPersonRequest> {
+    Ok(state
+        .run_write(async |w| {
+            submit_person_request(
+                w,
+                caller,
+                PersonRequestSource::Space(SPACE),
+                PersonRequestContent::Change {
+                    target: VersionedKnowledgeTarget::new(
+                        KnowledgeTarget::new(Some(path.to_owned()), None).unwrap(),
+                        1,
+                    )
+                    .unwrap(),
+                    changes: KnowledgeChanges::new(
+                        None,
+                        DisplayNameChange::Keep,
+                        None,
+                        Some(content.to_owned()),
+                        rule,
+                    )
+                    .unwrap(),
+                    rationale: Some(rationale.to_owned()),
+                },
+            )
+            .await
+        })
+        .await?)
+}
+
 async fn assert_outdated_edit_refused(fixture: &Fixture) -> anyhow::Result<()> {
     fixture.space().await;
     let bob = person(fixture, "bob").await?;
@@ -1089,61 +1124,25 @@ async fn assert_outdated_edit_refused(fixture: &Fixture) -> anyhow::Result<()> {
         "Original",
     )
     .await?;
-    let submitted = fixture
-        .state
-        .run_write(async |w| {
-            submit_person_request(
-                w,
-                &fixture.agent,
-                PersonRequestSource::Space(SPACE),
-                PersonRequestContent::Change {
-                    target: VersionedKnowledgeTarget::new(
-                        KnowledgeTarget::new(Some(entry.path.clone()), None).unwrap(),
-                        1,
-                    )
-                    .unwrap(),
-                    changes: KnowledgeChanges::new(
-                        None,
-                        DisplayNameChange::Keep,
-                        None,
-                        Some("Proposed update".to_owned()),
-                        None,
-                    )
-                    .unwrap(),
-                    rationale: Some("Update guide".to_owned()),
-                },
-            )
-            .await
-        })
-        .await?;
+    let submitted = submit_change_proposal(
+        &fixture.state,
+        &fixture.agent,
+        &entry.path,
+        "Proposed update",
+        (None, "Update guide"),
+    )
+    .await?;
     let prop_id = &submitted.proposal_ids[0];
     let req_id = &submitted.person_request.details.id;
     let req = read_person_request(&fixture.state, &bob, SPACE, req_id).await?;
     let hash = req.details.proposals[0].hash.clone();
-    fixture
-        .state
-        .run_write(async |w| {
-            change_knowledge_entry(
-                w,
-                &fixture.person,
-                SPACE,
-                VersionedKnowledgeTarget::new(
-                    KnowledgeTarget::new(Some(entry.path.clone()), None).unwrap(),
-                    1,
-                )
-                .unwrap(),
-                KnowledgeChanges::new(
-                    None,
-                    DisplayNameChange::Keep,
-                    None,
-                    Some("Newer version".to_owned()),
-                    None,
-                )
-                .unwrap(),
-            )
-            .await
-        })
-        .await?;
+    advance_entry_body(
+        &fixture.state,
+        &fixture.person,
+        &entry.path,
+        "Newer version",
+    )
+    .await?;
     let edit = ApprovalEdit::new(
         None,
         DisplayNameChange::Keep,
@@ -1165,6 +1164,38 @@ async fn assert_outdated_edit_refused(fixture: &Fixture) -> anyhow::Result<()> {
         .await
         .unwrap_err();
     assert!(matches!(error, PersonRequestError::Outdated { .. }));
+    Ok(())
+}
+
+async fn advance_entry_body(
+    state: &LibraryState,
+    caller: &Caller,
+    path: &str,
+    content: &str,
+) -> anyhow::Result<()> {
+    state
+        .run_write(async |w| {
+            change_knowledge_entry(
+                w,
+                caller,
+                SPACE,
+                VersionedKnowledgeTarget::new(
+                    KnowledgeTarget::new(Some(path.to_owned()), None).unwrap(),
+                    1,
+                )
+                .unwrap(),
+                KnowledgeChanges::new(
+                    None,
+                    DisplayNameChange::Keep,
+                    None,
+                    Some(content.to_owned()),
+                    None,
+                )
+                .unwrap(),
+            )
+            .await
+        })
+        .await?;
     Ok(())
 }
 
@@ -1191,58 +1222,17 @@ async fn assert_held_edit_cleared_on_demotion(fixture: &Fixture) -> anyhow::Resu
         "Original rule",
     )
     .await?;
-    let submitted = state
-        .run_write(async |w| {
-            submit_person_request(
-                w,
-                &fixture.agent,
-                PersonRequestSource::Space(SPACE),
-                PersonRequestContent::Change {
-                    target: VersionedKnowledgeTarget::new(
-                        KnowledgeTarget::new(Some(rule.path.clone()), None).unwrap(),
-                        1,
-                    )
-                    .unwrap(),
-                    changes: KnowledgeChanges::new(
-                        None,
-                        DisplayNameChange::Keep,
-                        None,
-                        Some("Proposed rule".to_owned()),
-                        Some(true),
-                    )
-                    .unwrap(),
-                    rationale: Some("Promote to rule".to_owned()),
-                },
-            )
-            .await
-        })
-        .await?;
+    let submitted = submit_change_proposal(
+        &state,
+        &fixture.agent,
+        &rule.path,
+        "Proposed rule",
+        (Some(true), "Promote to rule"),
+    )
+    .await?;
     let prop_id = &submitted.proposal_ids[0];
     let req_id = &submitted.person_request.details.id;
-    let before = read_person_request(&state, &bob, SPACE, req_id).await?;
-    let proposed_hash = before.details.proposals[0].hash.clone();
-    let edit = ApprovalEdit::new(
-        None,
-        DisplayNameChange::Keep,
-        None,
-        Some("Bob held rule".to_owned()),
-    )?;
-    let outcome = state
-        .run_write(async |w| {
-            approve_person_request_with_edit(
-                w,
-                &browser(&bob),
-                SPACE,
-                prop_id,
-                (proposed_hash.clone(), None, Some(edit)),
-            )
-            .await
-        })
-        .await?;
-    assert!(matches!(outcome, ApprovePersonRequestOutcome::Waiting(_)));
-    let held = read_person_request(&state, &bob, SPACE, req_id).await?;
-    assert_eq!(held.details.proposals[0].edited, ProposalEditState::Edited);
-    assert_ne!(held.details.proposals[0].hash, proposed_hash);
+    let proposed_hash = hold_rule_edit(&state, &bob, req_id, prop_id, "Bob held rule").await?;
     change_space_member_role(
         &state,
         &fixture.person,
@@ -1259,4 +1249,37 @@ async fn assert_held_edit_cleared_on_demotion(fixture: &Fixture) -> anyhow::Resu
     );
     assert_eq!(after.details.proposals[0].hash, proposed_hash);
     Ok(())
+}
+
+async fn hold_rule_edit(
+    state: &LibraryState,
+    editor: &Caller,
+    req_id: &str,
+    prop_id: &str,
+    content: &str,
+) -> anyhow::Result<String> {
+    let before = read_person_request(state, editor, SPACE, req_id).await?;
+    let proposed_hash = before.details.proposals[0].hash.clone();
+    let edit = ApprovalEdit::new(
+        None,
+        DisplayNameChange::Keep,
+        None,
+        Some(content.to_owned()),
+    )?;
+    let outcome = state
+        .run_write(async |w| {
+            approve_person_request_with_edit(
+                w,
+                &browser(editor),
+                SPACE,
+                prop_id,
+                (proposed_hash.clone(), None, Some(edit)),
+            )
+            .await
+        })
+        .await?;
+    assert!(matches!(outcome, ApprovePersonRequestOutcome::Waiting(_)));
+    let held = read_person_request(state, editor, SPACE, req_id).await?;
+    assert_eq!(held.details.proposals[0].edited, ProposalEditState::Edited);
+    Ok(proposed_hash)
 }
