@@ -993,27 +993,9 @@ fn knowledge_answer_words(
             .find(|proposal| proposal.decision_id == Some(id))
     });
     if exact.is_none()
-        && let Some(relay) = row
-            .source_id
-            .and_then(|id| lookups.relays.get(&id))
-            .filter(|relay| {
-                relay.tenant_id == request.tenant_id
-                    && relay.request_id == Some(request.id)
-                    && matches!(
-                        relay.operation.as_str(),
-                        "decline_knowledge" | "approve_knowledge"
-                    )
-            })
+        && let Some(words) = historical_knowledge_answer_words(row, request, label, lookups)
     {
-        let label = relay_change_label(label, relay);
-        let decider = person_name(lookups.names, row.actor_person_id.or(Some(relay.person_id)));
-        let time = english_clock(row.created_at.with_timezone(&Utc));
-        let verb = if relay.operation == "approve_knowledge" {
-            "approved"
-        } else {
-            "declined"
-        };
-        return format!("{label} {verb} by {decider} at {time}");
+        return words;
     }
     let named_change = exact.map(|proposal| knowledge_change_label(label, proposal));
     let label = named_change.as_deref().unwrap_or(label);
@@ -1046,6 +1028,26 @@ fn knowledge_answer_words(
         Some(reason) => format!("{label} declined by {decider} at {time}: '{reason}'"),
         None => format!("{label} declined by {decider} at {time}"),
     }
+}
+
+fn historical_knowledge_answer_words(
+    row: &agent_arrival::Model,
+    request: &space_person_request::Model,
+    label: &str,
+    lookups: &ArrivalLookups<'_>,
+) -> Option<String> {
+    let relay = lookups.relays.get(&row.source_id?).filter(|relay| {
+        relay.tenant_id == request.tenant_id && relay.request_id == Some(request.id)
+    })?;
+    let verb = match relay.operation.as_str() {
+        "approve_knowledge" => "approved",
+        "decline_knowledge" => "declined",
+        _ => return None,
+    };
+    let label = relay_change_label(label, relay);
+    let decider = person_name(lookups.names, row.actor_person_id.or(Some(relay.person_id)));
+    let time = english_clock(row.created_at.with_timezone(&Utc));
+    Some(format!("{label} {verb} by {decider} at {time}"))
 }
 
 fn relay_change_label(label: &str, relay: &space_request_relay::Model) -> String {
