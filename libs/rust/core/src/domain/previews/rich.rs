@@ -21,6 +21,7 @@ use super::renditions::{Rendition, RenditionStream};
 use crate::FileStreams;
 use crate::entity::space_agent_file_version as version;
 
+// The renderer protocol accepts at most 10,000 hidden runs per request.
 const MAX_OFFICE_HIDDEN_RUNS: usize = 10_000;
 
 /// The rendition of an attempt's file, its pack's index read and checked before anything is stored.

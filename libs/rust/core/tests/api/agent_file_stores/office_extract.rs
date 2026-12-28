@@ -717,7 +717,20 @@ async fn extract_spaces_tries_when_renderer_is_unreached() {
         fixture.space().await;
         let agent = signed_in_agent(fixture);
         let resolver = Arc::new(TestCallerResolver::for_agent(agent.clone()));
-        let state = office_state(fixture, false, Some(Duration::ZERO), Some(resolver));
+        let state = fixture.state_on(
+            &fixture.database,
+            Gates {
+                renderer_kinds: vec![PreviewKind::Office],
+                report_wait: Some(Duration::ZERO),
+                caller: Some(resolver),
+                paces: Some(
+                    lorebay_core::Paces::builder()
+                        .extract_retry(Duration::from_secs(90))
+                        .build(),
+                ),
+                ..Gates::default()
+            },
+        );
         let task = new_task(&state, &agent, "Unreached spacing").await;
         let file = start_office(store, &state, &agent, &task, "notes.docx").await;
         let err = report_as(store, &state, (&agent, SPACE), &file, 2)
@@ -737,7 +750,7 @@ async fn extract_spaces_tries_when_renderer_is_unreached() {
             wait_grant_revoked(store, &state, &file.id, &req.grant).await;
             if try_num < 3 {
                 let (updated, due) = read_extract_due(fixture, &file.id).await;
-                assert_eq!(due - updated, TimeDelta::seconds(30));
+                assert_eq!(due - updated, TimeDelta::seconds(90));
                 make_due(fixture, &file).await;
             }
         }

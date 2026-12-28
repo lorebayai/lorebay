@@ -977,6 +977,37 @@ async fn load_reports_a_wrong_number_of_three_crates_in_one_error() {
 }
 
 #[test]
+fn load_accepts_office_paces() {
+    let directory = tempfile::tempdir().unwrap();
+    let file = directory.path().join("config.json");
+    let database = directory.path().join("paces.sqlite3");
+    fs::write(
+        &file,
+        json!({
+            "database_url": format!("sqlite://{}", database.display()),
+            "identity": {"hash_key": TEST_HASH_KEY},
+            "org": {"bootstrap": false},
+            "capacity": {"advanced": {"paces": {
+                "extract_retry": "90s", "office_report_poll": "125ms"
+            }}}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let sources = SectionSources::builder()
+        .env_prefix("LOREBAY")
+        .json_file(Some(file))
+        .build();
+    let config = ServerConfig::load(&sources).unwrap();
+    let mut checks = Checks::new(Vec::new());
+    config.check(&mut checks.root());
+    let checked = checks.finish().unwrap();
+    for (key, value) in [("extract_retry", "90s"), ("office_report_poll", "125ms")] {
+        assert!(checked.contains(&(format!("capacity.advanced.paces.{key}"), value.to_owned())));
+    }
+}
+
+#[test]
 fn load_refuses_wrong_paces_batches_and_tries_together() {
     let directory = tempfile::tempdir().unwrap();
     let file = directory.path().join("config.json");
@@ -989,7 +1020,10 @@ fn load_refuses_wrong_paces_batches_and_tries_together() {
             "capacity": {"advanced": {
                 "batches": {"clean_up": 5000},
                 "tries": {"event": 20},
-                "paces": {"lease_round": "1h", "unknown": "1s"}
+                "paces": {
+                    "lease_round": "1h", "unknown": "1s",
+                    "extract_retry": "0s", "office_report_poll": "3s"
+                }
             }}
         })
         .to_string(),
@@ -1004,6 +1038,8 @@ fn load_refuses_wrong_paces_batches_and_tries_together() {
         "capacity.advanced.batches.clean_up is 5000. Allowed: 10 to 1000.",
         "capacity.advanced.tries.event is 20. Allowed: 1 to 6.",
         "capacity.advanced.paces.lease_round is \"1h\". Allowed: 1s to 1m.",
+        "capacity.advanced.paces.extract_retry is \"0s\". Allowed: 1s to 1h.",
+        "capacity.advanced.paces.office_report_poll is \"3s\". Allowed: 50ms to 2s.",
         "capacity.advanced.paces.unknown isn't a setting.",
     ] {
         assert!(message.contains(expected), "{message}");

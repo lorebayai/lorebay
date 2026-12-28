@@ -4,7 +4,7 @@ use std::ops::Range;
 use std::slice::from_ref;
 use std::str;
 use std::sync::{Arc, OnceLock};
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
 use chrono::{DateTime, FixedOffset, Utc};
 use futures_util::{FutureExt, StreamExt, TryStreamExt, future::BoxFuture, stream};
@@ -947,8 +947,6 @@ fn check_report_name(parent: &file::Model, row: &version::Model) -> Result<(), A
     Ok(())
 }
 
-const OFFICE_REPORT_POLL: Duration = Duration::from_millis(500);
-
 enum FencedStep {
     Failed(AgentFileError),
     RefreshCaller(Caller),
@@ -1167,6 +1165,7 @@ async fn wait_for_office_extract(
     report: &StoreReport<'_>,
 ) -> Result<(), AgentFileError> {
     let deadline = Instant::now() + state.settings().core.report_wait;
+    let poll = state.settings().core.paces.office_report_poll;
     loop {
         match poll_office_extract_once(state, caller, report).await? {
             OfficePoll::Committed => return Ok(()),
@@ -1176,7 +1175,7 @@ async fn wait_for_office_extract(
                 if remaining.is_zero() {
                     return Err(AgentFileError::InProgress);
                 }
-                sleep(OFFICE_REPORT_POLL.min(remaining)).await;
+                sleep(poll.min(remaining)).await;
             }
         }
     }

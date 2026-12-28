@@ -195,6 +195,10 @@ pub struct PacesCapacity {
     pub preview_claim: Option<DurationText>,
     /// `100ms` to `1m`; `1s` by default.
     pub preview_retry: Option<DurationText>,
+    /// `1s` to `1h`; `30s` by default, between unreachable Office extract attempts.
+    pub extract_retry: Option<DurationText>,
+    /// `50ms` to `2s`; `500ms` by default, between Office upload report checks.
+    pub office_report_poll: Option<DurationText>,
     /// `50ms` to `2s`; `500ms` by default.
     pub event_poll: Option<DurationText>,
     /// `10ms` to `1s`; `100ms` by default.
@@ -371,6 +375,8 @@ impl Capacity {
             .export_retry(self.advanced.paces.export_retry.clone())
             .preview_claim(self.advanced.paces.preview_claim.clone())
             .preview_retry(self.advanced.paces.preview_retry.clone())
+            .extract_retry(self.advanced.paces.extract_retry.clone())
+            .office_report_poll(self.advanced.paces.office_report_poll.clone())
             .event_poll(self.advanced.paces.event_poll.clone())
             .event_wake(self.advanced.paces.event_wake.clone())
             .event_wake_window(self.advanced.paces.event_wake_window.clone())

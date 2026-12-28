@@ -3,7 +3,6 @@
 use std::str::from_utf8;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow};
 use futures_util::{StreamExt, TryStreamExt};
@@ -36,9 +35,6 @@ use crate::{
     ActorChannel, AgentFileError, Caller, CallerError, FileStreams, LibraryState,
     PersonSignInLookup, TenantError,
 };
-
-/// Wait between `extract` attempts when the renderer cannot be reached.
-pub(super) const UNREACHED_EXTRACT_WAIT: Duration = Duration::from_secs(30);
 
 pub(super) fn extract_pairs(offered: &[PreviewKind]) -> Vec<(&'static str, &'static str)> {
     if !offered.contains(&PreviewKind::Office) {
@@ -573,7 +569,7 @@ async fn release_or_finish_extract(
             let finish_store = row.attempts >= MAX_JOB_ATTEMPTS;
             if !finish_store {
                 if space_unreached {
-                    let until = (now + UNREACHED_EXTRACT_WAIT).fixed_offset();
+                    let until = (now + state.settings().core.paces.extract_retry).fixed_offset();
                     jobs.space_attempt(&row, (now.fixed_offset(), until))
                         .await?;
                 } else {
