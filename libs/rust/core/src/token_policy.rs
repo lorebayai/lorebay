@@ -214,6 +214,7 @@ fn local(call: &CallContext<'_>) -> Result<bool, Refusal> {
         | WriteOperation::ReleaseGoal
         | WriteOperation::RemovePin
         | WriteOperation::ReopenGoal
+        | WriteOperation::RestoreFile
         | WriteOperation::ReturnTask
         | WriteOperation::ReviewDateKnowledge
         | WriteOperation::ReviewTask
