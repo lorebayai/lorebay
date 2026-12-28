@@ -364,6 +364,7 @@ pub(super) async fn join_refusal_space_name(
     Ok(name)
 }
 
+/// The first join that waited on the request that asked for this OK.
 async fn first_joined_space(
     transaction: &DatabaseTransaction,
     approval: &space_agent_approval::Model,

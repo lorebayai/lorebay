@@ -2966,7 +2966,12 @@ async fn refuse_nonmember_sponsor<T>(
         .map_err(anyhow::Error::from)?
         .map(|person| person.name)
         .unwrap_or_default();
-        let space = match departed_agent {
+        let departure = departed_agent.filter(|agent| {
+            agent.id == member.id
+                || (agent.removed_cause.as_deref() == Some("sponsor_removed")
+                    && agent.removed_at == Some(member.removed_at.unwrap_or(member.updated_at)))
+        });
+        let space = match departure {
             Some(agent) => departure_space_name(transaction, agent).await?,
             None => None,
         };

@@ -2208,6 +2208,55 @@ async fn assert_pending_return(fixture: &Fixture) -> Result<()> {
 }
 
 #[tokio::test]
+async fn sponsor_removal_omits_name_from_earlier_departure() {
+    super::with_postgres(async |fixture| assert_latest_departure(fixture).await.unwrap()).await;
+    super::with_sqlite(async |fixture, _| assert_latest_departure(fixture).await.unwrap()).await;
+}
+
+async fn assert_latest_departure(fixture: &Fixture) -> Result<()> {
+    fixture.space().await;
+    let (state, owner) = (&fixture.state, &fixture.person);
+    let (sponsor, _) = org_member(state, &Default::default(), owner, "partner", &[SPACE]).await;
+    let agent = fixture.agent_named(&sponsor, "Partner tool").await;
+    let space = read_space(state, owner, SPACE).await?;
+    lorebay_core::leave_space(
+        state,
+        &sponsor,
+        &space.id,
+        &Default::default(),
+        RemovalConfirmation::Confirmed,
+    )
+    .await?;
+    add_space_member(state, owner, &space.id, "partner", SpaceRole::Contributor).await?;
+    let changes = SpaceChanges::new(Some("New name".into()), None, None, None, None)?;
+    state
+        .run_write(async |write| change_space(write, owner, &space.id, changes).await)
+        .await?;
+    remove_space_member(
+        state,
+        owner,
+        &space.id,
+        "partner",
+        RemovalConfirmation::Confirmed,
+    )
+    .await?;
+
+    let transaction = fixture.database.begin().await?;
+    let code = agent_join_code(&transaction, &agent.tenant_id, &space.id).await?;
+    let refusal = lorebay_core::space_for_join(&transaction, &agent, &code, "Partner tool")
+        .await
+        .err()
+        .context("expected a sponsor removal refusal")?;
+    assert!(
+        refusal
+            .to_string()
+            .starts_with("partner was removed from the space.")
+    );
+    transaction.commit().await?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn concurrent_last_two_space_removal_keeps_departure_notice() {
     super::with_postgres(async |fixture| {
         assert_concurrent_last_two_space_removal(fixture)
