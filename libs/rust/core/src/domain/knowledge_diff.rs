@@ -191,32 +191,38 @@ fn change_baseline<'a>(
     }
 }
 
-fn change_difference<'a>(
-    child: &'a proposal::Model,
-    entry: &'a entry::Model,
-    versions: &'a [version::Model],
-) -> (Vec<String>, Option<(&'a str, &'a str, bool)>) {
-    let old = change_baseline(child, entry, versions);
-    let new_path = child.new_path.as_deref().unwrap_or(old.path);
-    let new_display_name = if child.clear_display_name {
-        None
-    } else {
-        child.new_display_name.as_deref().or(old.display_name)
+fn is_restoring_deleted(
+    child: &proposal::Model,
+    entry: &entry::Model,
+    versions: &[version::Model],
+) -> bool {
+    if child.action != "change" {
+        return false;
+    }
+    if child.status == "pending" {
+        return entry.deleted_at.is_some();
+    }
+    let Some(base_version) = child.base_version else {
+        return false;
     };
-    let old_name = display_name_or_derived(old.path, old.display_name, old.derived_display_name);
-    let new_summary = child.new_summary.as_deref().unwrap_or(old.summary);
-    let new_body = child.new_content.as_deref().unwrap_or(old.body);
-    let new_name = new_display_name.map(str::to_owned).unwrap_or_else(|| {
-        if child.status == "pending" {
-            derive_knowledge_title(new_path, Some(new_body))
-        } else {
-            display_name_or_derived(new_path, None, None)
-        }
-    });
-    let new_rule = child.new_rule.unwrap_or(old.rule);
-    let rule_change = old.rule || new_rule;
+    versions
+        .iter()
+        .find(|version| {
+            version.knowledge_id == child.knowledge_id && version.version == base_version
+        })
+        .is_some_and(|version| version.kind == "delete")
+}
 
+fn change_rows(
+    old: &ChangeBaseline<'_>,
+    (new_path, new_name, new_summary, new_rule): (&str, &str, &str, bool),
+    restoring: bool,
+) -> Vec<String> {
     let mut rows = Vec::new();
+    if restoring {
+        rows.push(format!("Restores {}", escape_marks(old.path)));
+    }
+    let old_name = display_name_or_derived(old.path, old.display_name, old.derived_display_name);
     if new_path != old.path {
         rows.push(format!(
             "Moves {} to {}",
@@ -228,7 +234,7 @@ fn change_difference<'a>(
         rows.push(format!(
             "Name: {} → {}",
             escape_marks(&old_name),
-            escape_marks(&new_name)
+            escape_marks(new_name)
         ));
     }
     if !old.rule && new_rule {
@@ -236,14 +242,50 @@ fn change_difference<'a>(
     } else if old.rule && !new_rule {
         rows.push("Takes off Rule".to_owned());
     }
-    if new_summary != old.summary {
+    if new_summary != old.summary || (restoring && !new_summary.is_empty()) {
         if new_summary.is_empty() {
             rows.push("Removes summary".to_owned());
         } else {
             rows.push(format!("Summary: {}", escape_marks(new_summary)));
         }
     }
-    let body_diff = (new_body != old.body).then_some((old.body, new_body, rule_change));
+    rows
+}
+
+fn change_difference<'a>(
+    child: &'a proposal::Model,
+    entry: &'a entry::Model,
+    versions: &'a [version::Model],
+) -> (Vec<String>, Option<(&'a str, &'a str, bool)>) {
+    let old = change_baseline(child, entry, versions);
+    let restoring = is_restoring_deleted(child, entry, versions);
+    let new_path = child.new_path.as_deref().unwrap_or(old.path);
+    let new_display_name = if child.clear_display_name {
+        None
+    } else {
+        child.new_display_name.as_deref().or(old.display_name)
+    };
+    let new_summary = child.new_summary.as_deref().unwrap_or(old.summary);
+    let new_body = child.new_content.as_deref().unwrap_or(old.body);
+    let new_name = new_display_name.map(str::to_owned).unwrap_or_else(|| {
+        if child.status == "pending" {
+            derive_knowledge_title(new_path, Some(new_body))
+        } else {
+            display_name_or_derived(new_path, None, None)
+        }
+    });
+    let new_rule = child.new_rule.unwrap_or(old.rule);
+    let rule_change = old.rule || new_rule;
+    let rows = change_rows(
+        &old,
+        (new_path, &new_name, new_summary, new_rule),
+        restoring,
+    );
+    let body_diff = if restoring {
+        (!new_body.is_empty()).then_some(("", new_body, rule_change))
+    } else {
+        (new_body != old.body).then_some((old.body, new_body, rule_change))
+    };
     (rows, body_diff)
 }
 

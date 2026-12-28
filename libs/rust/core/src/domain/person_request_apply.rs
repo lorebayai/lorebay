@@ -1496,8 +1496,11 @@ async fn hold_after_click(
     (stored, target, entry): (&proposal::Model, &proposal::Model, &entry::Model),
     (mut wait, changed, edit_removed): (StepUpWait, bool, Vec<String>),
 ) -> Result<StepUpWait, PersonRequestError> {
-    if !is_rule_change(entry, stored) || wait.destination.is_none() {
+    if !is_rule_change(entry, stored) {
         return Err(PersonRequestError::NeedsClick(Box::new(wait)));
+    }
+    if wait.destination.is_none() {
+        return Err(PersonRequestError::NoApprovalPage(wait.detail));
     }
     hold_or_clear_edit(write, caller, (stored, target, entry), changed).await?;
     wait.proposal_id = Some(stored.id.to_string());
@@ -1547,9 +1550,12 @@ async fn wait_for_rule_step_up(
     else {
         return Ok(None);
     };
+    if has_edit && wait.destination.is_none() {
+        return Err(PersonRequestError::NoApprovalPage(wait.detail));
+    }
     wait.proposal_id = Some(stored.id.to_string());
     wait.removed = edit_removed;
-    if wait.destination.is_some() && has_edit {
+    if has_edit {
         hold_or_clear_edit(write, caller, (stored, target, entry), changed).await?;
     }
     Ok(Some(wait))
@@ -2128,14 +2134,15 @@ pub async fn read_applied_knowledge_version(
             else {
                 return Ok(None);
             };
-            let role = crate::read_role(tx, caller.person_id(), &proposal.space_id.to_string())
+            let space_id = proposal.space_id.to_string();
+            let role = super::space_access::role_in_space(handle, caller, &space_id)
                 .await?
                 .ok_or(SpaceAccessError::PermissionRequired)?;
             if !READ_ROLES.contains(&role) {
                 return Err(SpaceAccessError::PermissionRequired.into());
             }
             let Some(version) = version::Entity::find_by_id(version_id)
-                .one(tx)
+                .one(handle.transaction())
                 .await?
                 .filter(|version| version.knowledge_id == proposal.knowledge_id)
             else {
@@ -2143,7 +2150,12 @@ pub async fn read_applied_knowledge_version(
             };
             let edited_by = if let Some(editor_id) = editor_id {
                 let id_str = editor_id.to_string();
-                let names = people_names(tx, &caller.tenant_id, slice::from_ref(&id_str)).await?;
+                let names = people_names(
+                    handle.transaction(),
+                    &caller.tenant_id,
+                    slice::from_ref(&id_str),
+                )
+                .await?;
                 Some(PersonRequestPerson {
                     name: names.get(&id_str).cloned().unwrap_or_default(),
                     id: id_str,

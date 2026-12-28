@@ -1519,3 +1519,117 @@ async fn approve_knowledge_replay_keeps_original_unedited_applied_version() {
     assert!(replayed["applied"]["edited_by"].is_null());
     team.server.stop().await;
 }
+
+async fn batch_proposal_item(team: &RuleTeam, req_id: &str, query: &str) -> Value {
+    let response = team
+        .server
+        .internal(
+            Method::GET,
+            &format!(
+                "{}/knowledge/proposals?batch={req_id}{query}",
+                namespace_space_path("team")
+            ),
+            "127.0.0.1",
+        )
+        .bearer_auth(team.sam["access_token"].as_str().unwrap())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body: Value = response.json().await.unwrap();
+    body["items"][0]["proposals"][0].clone()
+}
+
+#[tokio::test]
+async fn approve_knowledge_restoring_deleted_entry_shows_full_body_as_added() {
+    let team = RuleTeam::start(RuleMode::StepUp).await;
+    let entry = seed(&team.server, &team.sam, "Deleted rule").await;
+    let entry_key = entry["key"].as_str().unwrap();
+    let entry_content = entry["content"].as_str().unwrap();
+    delete_entry(&team.server, &team.sam, entry_key).await;
+    let task = tasks::create(&team.server, &team.harbor, "team", "Restore").await;
+    let req = call(
+        &team.server,
+        &team.harbor,
+        "propose_knowledge",
+        json!({
+            "task_id": task["task_id"],
+            "action": "change",
+            "target_entry_id": entry["id"],
+            "version": 2,
+            "rule": true,
+            "rationale": "Restore as rule"
+        }),
+    )
+    .await;
+    let req_id = req["id"].as_str().unwrap();
+    let prop_id = req["proposals"][0]["id"].as_str().unwrap();
+    let hash = req["proposals"][0]["hash"].as_str().unwrap();
+    let sam_web = create_password_session_ok(&team.server, DEVICE_A).await;
+    let wait = web_post_with(
+        &team.server,
+        &sam_web,
+        &approve_path(prop_id),
+        ("127.0.0.1", None, Some("step-up")),
+        json!({"hash": hash, "edit": {"summary": "Restored rule summary"}}),
+    )
+    .await;
+    assert_eq!(wait.status(), StatusCode::ACCEPTED);
+    let proposal = batch_proposal_item(&team, req_id, "&include_held_edits=true").await;
+    assert_eq!(proposal["change"]["text_changed"], true);
+    let diff = proposal["change"]["difference"].as_array().unwrap();
+    assert!(
+        diff.iter()
+            .any(|row| row.as_str().unwrap().starts_with("Restores ")),
+        "expected Restores row in {diff:?}"
+    );
+    assert!(
+        diff.last()
+            .unwrap()
+            .as_str()
+            .unwrap()
+            .contains(&format!("{{+{entry_content}+}}")),
+        "expected full restored body as added text in {diff:?}"
+    );
+    team.server.stop().await;
+}
+
+#[tokio::test]
+async fn approve_knowledge_refuses_edit_when_step_up_is_not_served() {
+    let team = RuleTeam::start(RuleMode::Off).await;
+    let req = propose_rule_via_mcp(&team, "Step-up off edit").await;
+    let req_id = req["id"].as_str().unwrap();
+    let prop_id = req["proposals"][0]["id"].as_str().unwrap();
+    let hash = req["proposals"][0]["hash"].as_str().unwrap();
+    let sam_web = create_password_session_ok(&team.server, DEVICE_A).await;
+
+    assert_problem(
+        web_post_with(
+            &team.server,
+            &sam_web,
+            &approve_path(prop_id),
+            ("127.0.0.1", None, Some("step-up")),
+            json!({"hash": hash, "edit": {"content": "Must not be dropped"}}),
+        )
+        .await,
+        StatusCode::NOT_IMPLEMENTED,
+        "server.feature_unsupported",
+    )
+    .await;
+    let after = read(&team.server, &team.sam, req_id).await;
+    assert!(after["proposals"][0]["edited"].is_null());
+    assert_ne!(after["proposals"][0]["new_content"], "Must not be dropped");
+
+    let wait = web_post_with(
+        &team.server,
+        &sam_web,
+        &approve_path(prop_id),
+        ("127.0.0.1", None, Some("step-up")),
+        json!({"hash": hash}),
+    )
+    .await;
+    assert_eq!(wait.status(), StatusCode::ACCEPTED);
+    let waiting: Value = wait.json().await.unwrap();
+    assert_eq!(waiting["outcome"], "waiting");
+    team.server.stop().await;
+}
