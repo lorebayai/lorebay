@@ -105,6 +105,7 @@ goal-health-ended = [qaa] { $state ->
 goal-block-select-request = [qaa] Choose the request to answer: { $requests }. Give its ID or key.
 goal-block-ended = [qaa] { $goal } is { $state ->
     [achieved] achieved
+    [proposed] returned to proposed
    *[dropped] dropped
 }.
 
