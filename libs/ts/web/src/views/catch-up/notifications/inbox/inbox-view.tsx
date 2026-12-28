@@ -549,7 +549,11 @@ function InboxContent(projection: InboxViewProps) {
       type: "org",
       logo: projection.frame.namespace.logo,
     });
-  const emptyTitle = inboxEmptyTitle(t, orgActor?.name, projection.joinWaitsOn);
+  const emptyTitle = inboxEmptyTitle(
+    t,
+    orgActor?.name,
+    projection.joinWaitsOn?.name,
+  );
   const view: InboxViewProps = {
     ...projection,
     ...facts,
@@ -1274,6 +1278,11 @@ function InboxContent(projection: InboxViewProps) {
           ? view.initialKnowledgeDecline
           : undefined,
         initialWriteAnswer: initialRecord ? view.initialWriteAnswer : undefined,
+        // A computer shows the empty list, which already says it, beside the pane.
+        joinWaitsOn:
+          !phone && tab === "waiting" && !rows.length
+            ? undefined
+            : view.joinWaitsOn,
       }}
       request={current}
       activity={activity}

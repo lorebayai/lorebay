@@ -1048,8 +1048,9 @@ export function InboxClient({
   const joinWaitsOn =
     focusedRequest?.row.state === "open" &&
     !focusedRequest.row.decisions.length &&
-    isAgentJoinRequest(focusedRequest.row)
-      ? focusedRequest.row.waits_on?.name
+    isAgentJoinRequest(focusedRequest.row) &&
+    focusedRequest.row.waits_on
+      ? { id: focusedRequest.row.id, name: focusedRequest.row.waits_on.name }
       : undefined;
   const decisionPolicy =
     canDecide && focusedRequest.row.state === "open"
@@ -2654,7 +2655,11 @@ export function InboxClient({
             restrictedTo={frame.restrictedTo}
             phone={phone}
             route="inbox"
-            emptyTitle={inboxEmptyTitle(t, frame.namespace.name, joinWaitsOn)}
+            emptyTitle={inboxEmptyTitle(
+              t,
+              frame.namespace.name,
+              joinWaitsOn?.name,
+            )}
             line={inboxEmpty}
             secondary={hasOpenBanner}
           />

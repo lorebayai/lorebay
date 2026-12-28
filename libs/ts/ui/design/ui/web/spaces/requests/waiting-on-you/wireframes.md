@@ -24,7 +24,8 @@ decides it reads that sentence above the actions.
 
 The empty heading reads `Nothing is waiting on you in <name>.` with the
 current namespace's name. Beside an open request for an agent to join that the
-reader can't answer, it reads `Waiting on <person>.` instead.
+reader can't answer, it reads `Waiting on <person>.` instead, and the request
+ends with the same line where the heading isn't beside it, as on a phone.
 
 Stories in Storybook
 
