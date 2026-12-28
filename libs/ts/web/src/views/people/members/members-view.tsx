@@ -96,8 +96,10 @@ export function RosterLoading({ phone = false }: { phone?: boolean }) {
               <li className={styles.loadingRow} key={row}>
                 <Skeleton shape="circle" className={styles.loadingFace} />
                 <Skeleton className={styles.loadingName} />
-                <Skeleton className={styles.loadingRole} />
-                {!phone && <Skeleton className={styles.loadingRole} />}
+                <span className={styles.rowMeta}>
+                  <Skeleton className={styles.loadingRole} />
+                  {!phone && <Skeleton className={styles.loadingAgents} />}
+                </span>
               </li>
             ))}
           </ul>

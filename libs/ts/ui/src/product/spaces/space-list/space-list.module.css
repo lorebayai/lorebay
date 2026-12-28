@@ -1070,28 +1070,31 @@
   --row-overflow-width: 36px;
 }
 .row[data-row-role] .rowButton {
-  grid-template-columns: 32px minmax(0, 1fr) var(--row-role-width, 8rem) var(
-      --space-icon-sm
-    );
+  grid-template-columns: 32px minmax(0, 1fr) var(--space-icon-sm);
+  grid-template-rows: auto auto;
+  row-gap: var(--space-3xs);
 }
 .row[data-row-role]:has(> .rowControls) .rowButton {
-  grid-template-columns:
-    32px minmax(0, 1fr) var(--row-role-width, 8rem) var(--space-icon-sm)
-    var(--row-overflow-width);
+  grid-template-columns: 32px minmax(0, 1fr) var(--space-icon-sm) var(
+      --row-overflow-width
+    );
 }
 .rowRole {
   display: flex;
   min-inline-size: 0;
-  grid-column: 3;
+  grid-area: 2 / 2;
   flex-wrap: wrap;
   align-items: baseline;
   gap: var(--space-2xs);
-  overflow-wrap: normal;
+  overflow-wrap: anywhere;
   word-break: normal;
 }
 
+.row[data-row-role] :is(.leading, .chevron) {
+  grid-row: 1 / span 2;
+}
 .row[data-row-role] .chevron {
-  grid-column: 4;
+  grid-column: 3;
 }
 .row[data-row-role] .rowControls {
   position: absolute;
@@ -1106,8 +1109,8 @@
 @container rows (width < 560px) {
   .row[data-row-role]:not([data-keep-end]) .rowButton:not(:has(> .mark)) {
     min-block-size: 78px;
-    grid-template-columns: 32px minmax(0, 1fr) var(--space-icon-sm);
     grid-template-rows: auto auto auto;
+    row-gap: 0;
   }
   .row[data-row-role]:not([data-keep-end]):has(> .rowControls) .rowButton {
     grid-template-columns: 32px minmax(0, 1fr) var(--space-icon-sm) var(
@@ -1115,13 +1118,15 @@
       );
   }
   .row[data-row-role]:not([data-keep-end]) .rowButton .chevron {
-    grid-column: 3;
+    grid-row: 1 / span 3;
+  }
+  .row[data-row-role]:not([data-keep-end]) .rowButton .rowTitle {
+    overflow-wrap: anywhere;
   }
   .row[data-row-role]:not([data-keep-end]) .rowControls {
     inset-inline-end: var(--space-sm);
   }
   .row[data-row-role]:not([data-keep-end]) .rowRole {
-    grid-column: 2;
     grid-row: 3;
     align-self: start;
     justify-self: start;
