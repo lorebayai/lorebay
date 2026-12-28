@@ -788,6 +788,14 @@ pub(super) async fn named_entry(
     })
 }
 
+pub(super) fn redact_removed_for_agent(caller: &Caller, entry: &mut KnowledgeEntry) {
+    if entry.state == KnowledgeEntryState::Removed && caller.is_agent() {
+        entry.summary = None;
+        entry.content = None;
+        entry.provenance = None;
+    }
+}
+
 fn rule_notice_for(
     space_name: &str,
     entry: &entry::Model,
@@ -1571,11 +1579,7 @@ async fn entry_in_space_mode(
     let entry_snapshot = entry.clone();
     let version_snapshot = version.clone();
     let mut named = named_entry((state, caller), handle, entry, version).await?;
-    if !is_live && caller.is_agent() {
-        named.summary = None;
-        named.content = None;
-        named.provenance = None;
-    }
+    redact_removed_for_agent(caller, &mut named);
     match mode {
         EntryReadMode::Enriched if is_live => {
             Box::pin(enrich_live_entry(

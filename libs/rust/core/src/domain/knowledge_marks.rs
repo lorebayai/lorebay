@@ -16,7 +16,7 @@ use super::id::primary_key;
 use super::key::{ItemRef, KeyKind, format_key};
 use super::knowledge::{
     SpaceWriteLock, knowledge_mark_write_space, knowledge_write_entry, latest, named_entries_bulk,
-    named_entry, readable_entries,
+    named_entry, readable_entries, redact_removed_for_agent,
 };
 use super::knowledge_flags::{KnowledgeFlagCode, review_passed};
 use super::knowledge_link_index::RefMatch;
@@ -1219,6 +1219,7 @@ async fn finish_batch_entries(
             if let Some(provenance) = entry.provenance.as_mut() {
                 provenance.marked_up_to_date = summary;
             }
+            redact_removed_for_agent(caller, &mut entry);
             KnowledgeMarkCleared { entry, cleared }
         })
         .collect())

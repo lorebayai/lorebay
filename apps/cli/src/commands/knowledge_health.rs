@@ -212,10 +212,11 @@ pub(super) async fn up_to_date(
     let body = result?;
     let count = body["entries"].as_array().map_or(0, Vec::len);
     let refused = body["refused"].as_array().map_or(0, Vec::len);
+    let noun = if count == 1 { "entry" } else { "entries" };
     let line = if refused == 0 {
-        format!("Marked {count} entry up to date.")
+        format!("Marked {count} {noun} up to date.")
     } else {
-        format!("Marked {count} entry up to date; {refused} refused.")
+        format!("Marked {count} {noun} up to date; {refused} refused.")
     };
     Ok(Outcome::text(body, line))
 }

@@ -32,6 +32,7 @@ impl<C: ConnectionTrait> KnowledgeMarkRepository<'_, C> {
         let voided = Query::select()
             .expr(Expr::val(1))
             .from(relay::Entity)
+            .and_where(Expr::col((relay::Entity, relay::Column::TenantId)).eq(tenant_id))
             .and_where(
                 Expr::col((relay::Entity, relay::Column::Id))
                     .equals((mark::Entity, mark::Column::Id)),

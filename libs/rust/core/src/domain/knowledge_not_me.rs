@@ -10,7 +10,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::key::{ItemRef, KeyKind, format_key};
-use super::knowledge::{named_entry, readable_entries, restore_version};
+use super::knowledge::{named_entry, readable_entries, redact_removed_for_agent, restore_version};
 use super::knowledge_flags::KnowledgeFlagCode;
 use super::knowledge_marks::{group_marks_by_entry, has_second_party_mark, overdue_review_date};
 use super::knowledge_provenance::{ProvenanceSource, version_parties};
@@ -231,7 +231,8 @@ async fn read_knowledge_taken_back_kind(
                         .next()
                         .ok_or(PersonRequestError::NotFound)?;
                 let version = super::knowledge::latest(handle.transaction(), &entry).await?;
-                let entry = named_entry((state, caller), handle, entry, version).await?;
+                let mut entry = named_entry((state, caller), handle, entry, version).await?;
+                redact_removed_for_agent(caller, &mut entry);
                 let request = if is_mark {
                     None
                 } else {
@@ -354,7 +355,7 @@ async fn load_mark_for_take_back(
     let relay_row = RequestRelayRepository::builder()
         .connection(write.transaction())
         .build()
-        .locked_by_id(mark_id)
+        .locked_by_id(tenant_id, mark_id)
         .await?;
     let relay_row = match relay_row {
         Some(relay)
@@ -494,13 +495,14 @@ async fn apply_mark_take_back(
         (vec![knowledge_ref], metadata),
     );
     let version = super::knowledge::latest(write.transaction(), entry_row).await?;
-    let entry = named_entry(
+    let mut entry = named_entry(
         (write.state(), caller),
         write.handle(),
         entry_row.clone(),
         version,
     )
     .await?;
+    redact_removed_for_agent(caller, &mut entry);
     Ok(KnowledgeTakenBack {
         entry,
         request: None,

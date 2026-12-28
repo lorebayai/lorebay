@@ -90,8 +90,8 @@ impl<C: ConnectionTrait> RequestRelayRepository<'_, C> {
         query.one(self.connection).await
     }
 
-    pub async fn locked_by_id(&self, id: Uuid) -> Result<Option<Model>, DbErr> {
-        let mut query = Entity::find_by_id(id);
+    pub async fn locked_by_id(&self, tenant: Uuid, id: Uuid) -> Result<Option<Model>, DbErr> {
+        let mut query = Entity::find_by_id(id).filter(Column::TenantId.eq(tenant));
         if self.connection.get_database_backend() == DbBackend::Postgres {
             query = query.lock(LockType::Update);
         }
