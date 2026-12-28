@@ -2930,3 +2930,60 @@ async fn goal_change_preview_counts_draft_checks() {
     assert_eq!(preview["checks_passed"], "Checks 1 of 2");
     server.stop().await;
 }
+
+#[tokio::test]
+async fn goal_change_generated_target_words_are_inferred() {
+    let (server, person, agent) = setup().await;
+    let goal: Value = request(&server, &person, Method::POST, GOALS, input())
+        .await
+        .json()
+        .await
+        .unwrap();
+    let target =
+        json!({"name":"Load time","unit":"ms","direction":"at_most","baseline":180,"target":120});
+    let proposed = call(&server, &agent, "propose_goal_change", json!({
+        "goal_id":goal["id"],"version":1,"rationale":"Measure release performance",
+        "checks":[{"kind":"target","target":target}, {"kind":"target","target":target,"wording":{"parts":[{"quoted":"Load is fast"}]}}]
+    })).await;
+    let key = proposed["waiting"][0]["request"]["key"].as_str().unwrap();
+    let detail = list_page(
+        &server,
+        &person,
+        &format!("/v1/namespaces/team/spaces/team/requests/{key}"),
+        &[],
+    )
+    .await;
+    let checks = &detail["words"]["proposals"][0]["goal"]["terms"]["checks"];
+    let inferred = checks[1]["wording"].clone();
+    assert!(inferred["parts"][0]["inferred"].is_string(), "{inferred}");
+    assert!(inferred["parts"][0].get("by").is_none());
+    assert_eq!(checks[0]["wording"], goal["terms"]["checks"][0]["wording"]);
+    assert_eq!(checks[2]["wording"]["parts"][0]["quoted"], "Load is fast");
+    approve_via_http(&server, &person, "G-1", 1).await;
+    let saved = list_page(&server, &person, &format!("{GOALS}/G-1"), &[]).await;
+    assert_eq!(saved["terms"]["checks"][1]["wording"], inferred);
+    let mut target = target;
+    target["target"] = json!(100);
+    let proposed = call(
+        &server,
+        &agent,
+        "propose_goal_change",
+        json!({
+            "goal_id":goal["id"],"version":2,"rationale":"Tighten performance",
+            "checks":[{"check":"C-2","target":target}]
+        }),
+    )
+    .await;
+    let key = proposed["waiting"][0]["request"]["key"].as_str().unwrap();
+    let detail = list_page(
+        &server,
+        &person,
+        &format!("/v1/namespaces/team/spaces/team/requests/{key}"),
+        &[],
+    )
+    .await;
+    let wording = &detail["words"]["proposals"][0]["goal"]["terms"]["checks"][1]["wording"];
+    assert!(wording["parts"][0]["inferred"].is_string(), "{wording}");
+    assert_ne!(*wording, inferred);
+    server.stop().await;
+}

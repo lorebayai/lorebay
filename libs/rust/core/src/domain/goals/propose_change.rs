@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 
-use super::change::{change_checks, change_terms, draft, goal_key, require_state};
+use super::change::{change_checks, change_terms, draft, goal_key, require_state, text_words};
 use super::confirm::lock_decided_goal;
 use super::input::{clean, deciding_person, invalid, validate_term_fields, validate_terms};
 use super::propose::{ProposedGoalBudget, ProposedGoalGate, TextInput};
@@ -190,6 +190,9 @@ impl ProposedGoalChange {
             if let Some(check) = draft.checks.iter_mut().find(|c| Some(c.check_id) == id) {
                 if let Some(text) = &change.wording {
                     check.wording = text.marked(caller);
+                } else if change.check.is_none() || change.target.is_some() {
+                    check.wording =
+                        serde_json::json!({"parts":[{"inferred":text_words(&check.wording)?}]});
                 }
                 if let Some(text) = &change.evidence_needed {
                     check.evidence_needed = text.as_ref().and_then(|t| t.nonempty_marked(caller));
