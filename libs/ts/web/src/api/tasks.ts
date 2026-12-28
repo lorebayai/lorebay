@@ -155,6 +155,17 @@ export const taskSummary = z.object(taskSummaryFields);
 
 export type TaskSummary = z.output<typeof taskSummary>;
 
+export const sponsorQuestionTask = taskSummary.pick({
+  task_id: true,
+  person_id: true,
+  person: true,
+  agent_id: true,
+  agent_name: true,
+  state: true,
+  flags: true,
+});
+export type SponsorQuestionTask = z.output<typeof sponsorQuestionTask>;
+
 const taskGroup = z.object({
   group: z.enum(taskGroupNames),
   count: z.number().int().nonnegative(),
@@ -610,11 +621,15 @@ export const askTaskSponsor = {
   method: "POST",
   path: "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/ask-sponsor",
   input: taskPath
-    .extend({ task: taskId, words: z.string().trim().min(1) })
+    .extend({
+      task: taskId,
+      words: z.string().trim().min(1),
+      expected: z.strictObject({ person_id: z.uuid(), agent_id: z.uuid() }),
+    })
     .strict(),
   answer: z.object({
     outcome: z.literal("done"),
-    waits_on: z.object({ name: z.string() }),
+    waits_on: z.object({ name: z.string() }).nullable(),
   }),
   surface: "web_api",
   caller: "web_session",

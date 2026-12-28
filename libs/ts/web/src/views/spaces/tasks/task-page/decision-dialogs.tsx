@@ -266,72 +266,6 @@ export function StopPromptDialog({
   );
 }
 
-type SponsorQuestionTarget = {
-  id: string;
-  sponsor: string;
-  agent: string;
-};
-
-export function useQuietSponsorQuestion(
-  phone: boolean,
-  canSend: (id: string) => boolean,
-  send: (
-    id: string,
-    words: string,
-    key: string,
-  ) => Promise<ActionResult<string>>,
-) {
-  const t = useTranslations();
-  const [draft, setDraft] = useState<
-    SponsorQuestionTarget & { trigger: HTMLElement }
-  >();
-  const [receipt, setReceipt] = useState<{ id: string; sponsor: string }>();
-  const label = ({ sponsor, agent }: SponsorQuestionTarget) =>
-    t("web.tasks.taskPage.askSponsorAboutAgent", {
-      sponsor: sponsor.split(" ")[0] ?? sponsor,
-      agent,
-    });
-  return {
-    action: (target: SponsorQuestionTarget) => (
-      <SponsorQuestionAction
-        size={phone ? "touch" : "md"}
-        label={label(target)}
-        receipt={
-          receipt?.id === target.id
-            ? t("web.tasks.taskPage.questionSentTo", {
-                sponsor: receipt.sponsor,
-              })
-            : undefined
-        }
-        onClick={(event) => {
-          setDraft({ ...target, trigger: event.currentTarget });
-        }}
-      />
-    ),
-    dialog: draft && (
-      <AskSponsorDialog
-        key={draft.id}
-        phone={phone}
-        sponsor={draft.sponsor}
-        subject={label(draft)}
-        finalFocus={() => (draft.trigger.isConnected ? draft.trigger : null)}
-        onClose={() => {
-          setDraft(undefined);
-        }}
-        unavailable={!canSend(draft.id)}
-        onSubmit={async (words, key) => {
-          const answer = await send(draft.id, words, key);
-          if (answer.ok) {
-            setReceipt({ id: draft.id, sponsor: answer.value });
-            setDraft(undefined);
-          }
-          return answer;
-        }}
-      />
-    ),
-  };
-}
-
 export function SponsorQuestionAction({
   label,
   receipt,
@@ -366,7 +300,10 @@ export function AskSponsorDialog({
   subject: string;
   onClose: () => void;
   onSend?: (words: string) => void;
-  onSubmit?: (words: string, key: string) => Promise<ActionResult<string>>;
+  onSubmit?: (
+    words: string,
+    key: string,
+  ) => Promise<ActionResult<string | null>>;
   unavailable?: boolean;
   finalFocus?: () => HTMLElement | null;
 }) {
@@ -444,12 +381,14 @@ export function AskSponsorDialog({
         >
           <div className={css.body}>
             <DialogTitle className={css.title}>{subject}</DialogTitle>
-            <DialogDescription className={css.description}>
-              {t.rich("web.tasks.taskPage.questionWillWaitOn", {
-                sponsor,
-                bdi: (chunks) => <bdi>{chunks}</bdi>,
-              })}
-            </DialogDescription>
+            {!unavailable && (
+              <DialogDescription className={css.description}>
+                {t.rich("web.tasks.taskPage.questionWillWaitOn", {
+                  sponsor,
+                  bdi: (chunks) => <bdi>{chunks}</bdi>,
+                })}
+              </DialogDescription>
+            )}
             <div className={css.field}>
               <label htmlFor={input}>
                 {t("web.tasks.taskPage.yourQuestion")}
@@ -463,11 +402,23 @@ export function AskSponsorDialog({
                 value={words}
                 onChange={(event) => {
                   setWords(event.currentTarget.value);
+                  if (outcome?.kind === "refused") setOutcome(undefined);
                 }}
               />
             </div>
             <OutcomeLine
-              outcome={outcome}
+              outcome={
+                unavailable
+                  ? {
+                      kind: "refused",
+                      message: t(
+                        "web.tasks.taskPage.sponsorQuestionUnavailable",
+                      ),
+                    }
+                  : pending
+                    ? undefined
+                    : outcome
+              }
               onRetry={checkAgain}
               action={
                 outcome?.kind === "pending" && !unavailable
@@ -478,14 +429,6 @@ export function AskSponsorDialog({
                   : undefined
               }
             />
-            {unavailable && (
-              <OutcomeLine
-                outcome={{
-                  kind: "refused",
-                  message: t("web.tasks.taskPage.sponsorQuestionUnavailable"),
-                }}
-              />
-            )}
           </div>
           <DialogFooter className={css.actions}>
             {unavailable ? (

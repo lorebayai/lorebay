@@ -17,7 +17,7 @@ import { isReleased } from "../../capabilities";
 import { newIdempotencyKey, refusalText } from "../../shell/action-result";
 import type { Translate } from "@lorebay/ui/messages";
 import { notMeRequestAction } from "../actions/request";
-import { askTaskSponsorAction, markTaskOpenedAction } from "../actions/task";
+import { markTaskOpenedAction } from "../actions/task";
 import {
   TakeBackDialog,
   useNotMeMessages,
@@ -25,7 +25,7 @@ import {
 import { refreshErrorCodes } from "./request-decision";
 import { standingVerdict } from "./task-review";
 import { isQuietTask } from "./tasks-data";
-import { useQuietSponsorQuestion } from "../../views/spaces/tasks/task-page/decision-dialogs";
+import { useTaskSponsorQuestion } from "./task-sponsor-question";
 import { OpenedSignal, Opening } from "../../shell/opening";
 import {
   allowedRouteHref,
@@ -590,20 +590,22 @@ export function TaskClient({
     reader !== undefined && resultReview?.waits_on?.id === reader
       ? resultReview.id
       : undefined;
+  const ready = fileData !== undefined;
+  const displayedRequest =
+    ready && !focusedRequest && chapter === undefined
+      ? projected.scene.ask?.id
+      : undefined;
   const inlineRequest =
-    !focusedRequest &&
-    chapter === undefined &&
-    projected.scene.ask?.id === (heldRequest ?? reviewRequest)
+    displayedRequest === (heldRequest ?? reviewRequest)
       ? (heldRequest ?? reviewRequest)
       : undefined;
   const quietAgent =
     canAct && reader && isQuietTask(task) ? task.agent_name : undefined;
-  const askAgent = projected.isSponsor ? undefined : quietAgent;
-  const sponsorQuestion = useQuietSponsorQuestion(
+  const sponsorQuestion = useTaskSponsorQuestion(
     phone,
-    (id) => id === task.task_id && Boolean(askAgent),
-    (task, words, idempotencyKey) =>
-      askTaskSponsorAction({ ...target, task, words, idempotencyKey }),
+    target,
+    canAct ? reader : undefined,
+    (id) => (id === task.task_id ? task : undefined),
   );
   const sponsorsFailure =
     task.state === "failed" &&
@@ -787,10 +789,8 @@ export function TaskClient({
             object={{ kind: "task", id: task.task_id }}
             request={
               focusedRequest?.id ??
-              (!completed &&
-              chapter === undefined &&
-              projected.scene.ask?.id === activeWaitingRequest?.id
-                ? activeWaitingRequest?.id
+              (!completed && displayedRequest === activeWaitingRequest?.id
+                ? displayedRequest
                 : undefined)
             }
           />
@@ -829,7 +829,7 @@ export function TaskClient({
         taskHref={taskHref}
         layout={layout}
         device={phone ? "phone" : "desktop"}
-        availability={fileData === undefined ? "loading" : "ready"}
+        availability={ready ? "ready" : "loading"}
         version={version}
         latestVersion={latestVersion}
         resultVersions={
@@ -871,15 +871,7 @@ export function TaskClient({
               })
             : undefined
         }
-        quietSponsor={
-          askAgent
-            ? sponsorQuestion.action({
-                id: task.task_id,
-                sponsor: projected.scene.sponsor,
-                agent: askAgent,
-              })
-            : undefined
-        }
+        quietSponsor={sponsorQuestion.action(task)}
         readOnly={Boolean(space.closed)}
         canCancelTask={canCancel}
         offer={{

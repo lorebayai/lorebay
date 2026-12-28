@@ -210,8 +210,6 @@ export function taskRow(
     personId: name ? undefined : summary.person_id,
     agentInfo: name ? { harness, bareName: name } : undefined,
     sponsor: summary.person,
-    sponsorId: summary.agent_name ? summary.person_id : undefined,
-    shortLink: summary.short_link ?? undefined,
     parentId: summary.parent?.task_id,
     goal: summary.goal?.id,
     goalId: summary.goal?.id,
