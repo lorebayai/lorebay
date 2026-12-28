@@ -5,8 +5,8 @@ use std::slice::from_ref;
 
 use chrono::{DateTime, Utc};
 use sea_orm::prelude::DateTimeWithTimeZone;
-use sea_orm::sea_query::{Cond, Expr, ExprTrait, Func, Query};
-use sea_orm::{ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter, QuerySelect};
+use sea_orm::sea_query::Func;
+use sea_orm::{ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, QueryFilter, QuerySelect};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
@@ -20,11 +20,10 @@ use crate::domain::agent_names::agent_names_for;
 use crate::domain::key::{KeyKind, format_key};
 use crate::domain::space_access::check_caller_namespace;
 use crate::domain::stored::require_stored_id;
-use crate::entity::{
-    consumer_position, event, indexed_change, parked_event, space_goal, space_task,
-};
+use crate::entity::{consumer_position, event, indexed_change, space_goal, space_task};
 use crate::repository::{GoalSpendReportRepository, GoalUpdateRepository};
-use crate::{Caller, LibraryState};
+use crate::events::after_position;
+use crate::{Caller, LibraryState, Position};
 
 const CONSUMER: &str = "catch_up";
 const PROPOSED: &str = "proposed";
@@ -78,12 +77,13 @@ pub async fn read_goal_changes_in(
 ) -> anyhow::Result<Vec<GoalDigestSpace>> {
     caller.person()?;
     check_caller_namespace(tx, caller, &caller.tenant_id).await?;
-    require_fresh(tx, window.end).await?;
+    let tenant = require_stored_id(&caller.tenant_id)?;
+    require_fresh(tx, tenant, window.end).await?;
     let access = FeedAccess {
         tx,
         state,
         caller,
-        tenant: require_stored_id(&caller.tenant_id)?,
+        tenant,
         shared_channel: false,
     };
     let filters = FeedFilters::default();
@@ -108,38 +108,36 @@ pub async fn read_goal_changes_in(
     Ok(result)
 }
 
-async fn require_fresh(tx: &DatabaseTransaction, end: DateTime<Utc>) -> anyhow::Result<()> {
+async fn require_fresh(
+    tx: &DatabaseTransaction,
+    tenant: Uuid,
+    end: DateTime<Utc>,
+) -> anyhow::Result<()> {
     use event::Column as E;
-    use parked_event::Column as P;
     let saved = consumer_position::Entity::find_by_id(CONSUMER)
         .one(tx)
         .await?;
     let (xid, seq) = saved
         .as_ref()
         .map_or((0, 0), |p| (p.position_xid, p.position_seq));
-    let pending = Cond::any()
-        .add(E::Xid.gt(xid))
-        .add(E::Xid.eq(xid).and(E::Seq.gt(seq)))
-        .add(E::Id.eq(saved.and_then(|p| p.fan_out_event_id)))
-        .add(Expr::exists(
-            Query::select()
-                .expr(Expr::val(1))
-                .from(parked_event::Entity)
-                .and_where(P::Consumer.eq(CONSUMER))
-                .and_where(col(P::EventId).eq(col(E::Id)))
-                .and_where(P::AppliedAt.is_null())
-                .to_owned(),
-        ));
-    let behind = event::Entity::find()
+    let in_window = event::Entity::find()
+        .filter(E::TenantId.eq(tenant))
         .filter(E::OccurredAt.lt(end.fixed_offset()))
-        .filter(pending)
         .select_only()
-        .column(E::Id)
+        .column(E::Id);
+    let tail = in_window
+        .clone()
+        .filter(after_position(tx.get_database_backend(), Position { xid, seq }))
         .into_tuple::<Uuid>()
         .one(tx)
         .await?;
+    let fan_out = if let Some(id) = saved.and_then(|p| p.fan_out_event_id) {
+        in_window.filter(E::Id.eq(id)).into_tuple::<Uuid>().one(tx).await?
+    } else {
+        None
+    };
     anyhow::ensure!(
-        behind.is_none(),
+        tail.is_none() && fan_out.is_none(),
         "The catch-up index has not reached the digest window"
     );
     Ok(())

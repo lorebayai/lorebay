@@ -383,7 +383,7 @@ fn bigint_xid(xid: FunctionCall) -> Expr {
     Func::cast_as(text, Alias::new("bigint")).into()
 }
 
-fn after_position(backend: DbBackend, after: Position) -> Expr {
+pub(crate) fn after_position(backend: DbBackend, after: Position) -> Expr {
     if backend == DbBackend::Sqlite {
         // SQLite's fixed transaction coordinate lets the index seek directly to the sequence.
         return match after.xid.cmp(&0) {

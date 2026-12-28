@@ -68,10 +68,8 @@ async fn digest_hides_goals_from_other_orgs_and_removed_members() {
             .await
             .unwrap();
         let window = Utc::now() - TimeDelta::days(1)..Utc::now() + TimeDelta::seconds(1);
-        assert!(
-            read(f, &f.state, &reader, window.clone()).await.is_err(),
-            "an unapplied index must retry"
-        );
+        let error = read(f, &f.state, &reader, window.clone()).await.unwrap_err();
+        assert_eq!(error.to_string(), "The catch-up index has not reached the digest window");
         let jobs = index(f).await;
         caught_up(f, &f.state, &window).await;
         assert_eq!(
@@ -95,8 +93,11 @@ async fn digest_hides_goals_from_other_orgs_and_removed_members() {
         )
         .await
         .unwrap();
+        let window = window.start..Utc::now() + TimeDelta::seconds(1);
         caught_up(f, &f.state, &window).await;
         jobs.stop().await;
+        super::set(f, &other, SPACE, input()).await.unwrap();
+        let window = window.start..Utc::now() + TimeDelta::seconds(1);
         assert!(read(f, &f.state, &reader, window).await.unwrap().is_empty());
     })
     .await;
