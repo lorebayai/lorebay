@@ -124,11 +124,12 @@ export function TaskNow({
     ({ kind }) => kind === "answer" || kind === "proposal",
   );
   const anchor = chapter.records[0];
+  const stopped = isStopped(scene) || scene.status === "Quiet";
   return (
     <NowChapterCard
       title={chapter.title}
       label={t(
-        isStopped(scene)
+        stopped
           ? "web.outlines.now.lastCheckpoint"
           : scene.status === "To review"
             ? "web.outlines.now.latestCheckpoint"
@@ -139,7 +140,7 @@ export function TaskNow({
       taskCheckpoint={{ incoming }}
     >
       <p className={css.nowMeta}>
-        {isStopped(scene) ? (
+        {stopped ? (
           chapter.time
         ) : (
           <>
@@ -152,7 +153,7 @@ export function TaskNow({
           </>
         )}
       </p>
-      {scene.steps && !isStopped(scene) && (
+      {scene.steps && !stopped && (
         <div className={css.nowRow}>
           <span>
             {t.rich("web.outlines.now.agentSteps", {

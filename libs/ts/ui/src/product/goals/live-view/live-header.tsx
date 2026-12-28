@@ -189,6 +189,7 @@ const bdi = (chunks: ReactNode) => <bdi>{chunks}</bdi>;
 type TaskLiveStatus =
   | "Planned"
   | "Working"
+  | "Quiet"
   | "Waiting on a person"
   | "To review"
   | "Done"
@@ -200,6 +201,7 @@ type TaskLiveStatus =
 const taskStatusKeys = {
   Planned: "ui.goalLive.liveHeader.statusPlanned",
   Working: "ui.goalLive.liveHeader.statusWorking",
+  Quiet: "ui.goalLive.liveHeader.statusQuiet",
   "Waiting on a person": "ui.goalLive.liveHeader.statusWaiting",
   "To review": "ui.goalLive.liveHeader.statusToReview",
   Done: "ui.goalLive.liveHeader.statusDone",
@@ -819,7 +821,7 @@ function TaskHeading({
               }
             />
             <strong>{t(taskStatusKeys[task.status])}</strong>
-            <span>{task.elapsed}</span>
+            {task.elapsed && <span>{task.elapsed}</span>}
             {task.attempt >= 2 && (
               <span>
                 {t("ui.goalLive.liveHeader.attempt", {

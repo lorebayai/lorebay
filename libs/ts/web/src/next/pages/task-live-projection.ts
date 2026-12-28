@@ -24,6 +24,7 @@ import {
   type TaskClock,
 } from "./task-projection";
 import { standingVerdict } from "./task-review";
+import { isQuietTask } from "./tasks-data";
 import { channelWords } from "../../views/spaces/requests/goal-outcome";
 
 type OutlineObject = Outline["objects"][number];
@@ -112,6 +113,7 @@ function moment(at: string, { locale, timeZone, now }: TaskClock) {
 }
 
 function status(task: TaskDetail): TaskLiveScene["status"] {
+  if (isQuietTask(task)) return "Quiet";
   switch (task.state) {
     case "planned":
       return "Planned";
@@ -681,6 +683,15 @@ export function boundVersion({ decisions }: OutlineRequest) {
   return typeof version === "number" ? version : undefined;
 }
 
+const childStatuses = {
+  waiting: "Waiting",
+  failed: "Failed",
+  canceled: "Canceled",
+  planned: "Planned",
+  done: "Done",
+  working: "Working",
+} as const satisfies Record<TaskSummary["state"], TaskLiveChild["status"]>;
+
 function children(
   t: Translate,
   reader: string,
@@ -698,18 +709,7 @@ function children(
     spaceId: task.space.id,
     title: child.title,
     headline: child.latest_checkpoint?.headline ?? child.state_reason ?? "",
-    status:
-      child.state === "waiting"
-        ? "Waiting"
-        : child.state === "failed"
-          ? "Failed"
-          : child.state === "canceled"
-            ? "Canceled"
-            : child.state === "planned"
-              ? "Planned"
-              : child.state === "done"
-                ? "Done"
-                : "Working",
+    status: isQuietTask(child) ? "Quiet" : childStatuses[child.state],
     chapter: String(planned.get(child.task_id) ?? ""),
     ...actorOf(liveAgent(t, child, reader)),
     waitingOn: child.waiting_request?.waits_on?.name,
@@ -801,6 +801,7 @@ export function projectLiveScene({
   fileHref: FileSource["fileHref"];
 }): TaskLiveScene {
   const task = liveTask(detail, index);
+  const liveStatus = status(task);
   // `detail.result` may hold a version-0 draft when `detail.state` is not `done`.
   // Failed and canceled tasks fall back to `result_version` only when the header confirms no draft.
   const confirmedPublished =
@@ -852,7 +853,7 @@ export function projectLiveScene({
     title: task.title,
     href: taskHref,
     liveHref,
-    status: status(task),
+    status: liveStatus,
     agent: agent.name,
     harness: agent.harness,
     sponsor: task.person,
@@ -863,7 +864,7 @@ export function projectLiveScene({
       : t("web.tasks.list.unfiled"),
     goalHref: "",
     elapsed:
-      task.started_at && task.state !== "planned"
+      task.started_at && liveStatus !== "Planned" && liveStatus !== "Quiet"
         ? elapsed(task.started_at, end, clock.locale)
         : "",
     started: task.started_at ? moment(task.started_at, clock) : "",

@@ -127,7 +127,14 @@ export interface TaskLiveChild {
   spaceId: string;
   title: string;
   headline: string;
-  status: "Done" | "Waiting" | "Failed" | "Canceled" | "Planned" | "Working";
+  status:
+    | "Done"
+    | "Waiting"
+    | "Failed"
+    | "Canceled"
+    | "Planned"
+    | "Working"
+    | "Quiet";
   chapter: string;
   actor: string;
   harness?: string;
@@ -214,6 +221,7 @@ export interface TaskLiveScene {
   status:
     | "Planned"
     | "Working"
+    | "Quiet"
     | "Waiting on a person"
     | "To review"
     | "Done"
@@ -371,6 +379,7 @@ const childStatusKeys = {
   Canceled: "web.outlines.task.statusCanceled",
   Planned: "web.outlines.task.statusPlanned",
   Working: "web.outlines.task.statusWorking",
+  Quiet: "web.outlines.task.statusQuiet",
 } as const satisfies Record<TaskLiveChild["status"], string>;
 
 export function childStatusLabel(

@@ -991,7 +991,10 @@ function ScopedTaskLive(
         things: [],
         notes: chapter.notes.length,
         tasksDone: 0,
-        live: !isStopped(displayed) && index === displayed.chapters.length - 1,
+        live:
+          !isStopped(displayed) &&
+          displayed.status !== "Quiet" &&
+          index === displayed.chapters.length - 1,
       })),
     [displayed],
   );
@@ -1544,7 +1547,10 @@ function ScopedTaskLive(
                 terminal={content.terminal}
                 beforeFirst={content.beforeFirst}
                 review={content.status === "To review"}
-                childTasks={content.children}
+                childTasks={content.children.map((child) => ({
+                  ...child,
+                  status: childStatusLabel(t, child.status),
+                }))}
                 onChild={(id) => {
                   open({ kind: "child", id });
                 }}
