@@ -1,5 +1,5 @@
 name: Setup Moon
-description: Install Moon and retry once if the download times out.
+description: Install Moon and download its toolchain plugins with retries.
 runs:
   using: composite
   steps:
@@ -15,3 +15,13 @@ runs:
       uses: moonrepo/setup-toolchain@v0.6.5
       with:
         moon-version: 2.6.5
+    # Plugin downloads from ghcr.io occasionally reset on first use.
+    - name: Download Moon Toolchain Plugins
+      shell: bash
+      run: |
+        for attempt in 1 2 3; do
+          moon toolchain download && exit 0
+          status=$?
+          [ "$attempt" -eq 3 ] && exit "$status"
+          sleep 2
+        done
