@@ -119,12 +119,18 @@ pub async fn show_person_request(server: &Server, space: &str, key: &str) -> Val
             server.credentials()["access_token"].as_str(),
         )
         .await;
-    assert_eq!(api, person_request);
+    let mut record = person_request.clone();
+    if let Some(mark) = record.as_object_mut().unwrap().remove("approval_version") {
+        let mark = mark.as_str().unwrap();
+        assert_eq!(mark.len(), 24);
+        assert!(mark.bytes().all(|byte| byte.is_ascii_hexdigit()));
+    }
+    assert_eq!(api, record);
     let reference = format!("team/{space}#{key}");
     let output = server.run(&["request", "show", &reference, "--json"]).await;
     assert_success(&output);
     assert_eq!(body(&output), person_request);
-    person_request
+    record
 }
 
 pub async fn submit_agent_person_request(

@@ -548,6 +548,10 @@ async fn request_approve_refuses_approval_version_after_automatic_rebase() {
         .lines()
         .find_map(|line| line.strip_prefix("Approval version: "))
         .unwrap();
+    assert_eq!(
+        person_request_json(&server, &["show", key, "--space", &space]).await["approval_version"],
+        mark
+    );
     knowledge_json(
         &server,
         &[
@@ -582,6 +586,7 @@ async fn request_approve_refuses_approval_version_after_automatic_rebase() {
     let updated = &problem["preview"]["proposals"][0];
     assert_eq!(updated["revision"], original["revision"]);
     assert_ne!(updated["hash"], original["hash"]);
+    assert_ne!(problem["preview"]["approval_version"], mark);
     assert_eq!(updated["base_version"], 2);
     assert_eq!(
         show_person_request(&server, &space, key).await["status"],
@@ -605,6 +610,27 @@ async fn propose_guide_summary(server: &Server, space: &str) -> Value {
         ],
     )
     .await
+}
+
+#[tokio::test]
+async fn open_records_review_when_it_shows_the_proposal_and_entry() {
+    let (server, space) = knowledge_context().await;
+    let proposal = propose_guide_summary(&server, &space).await;
+    let key = proposal["key"].as_str().unwrap();
+    let opened = server
+        .run(&["open", key, "--space", &space, "--json"])
+        .await;
+    assert_success(&opened);
+    let records = list_items(&opened);
+    assert_eq!(records.len(), 2);
+    assert_eq!(records[0]["key"], key);
+    assert!(records[0]["approval_version"].is_string());
+    assert_eq!(records[1]["key"], "K-1");
+
+    let approved = server
+        .run(&["request", "approve", key, "--space", &space])
+        .await;
+    assert_success(&approved);
 }
 
 #[cfg(target_os = "linux")]
@@ -642,6 +668,25 @@ async fn request_approve_requires_a_delivered_review() {
     assert_eq!(refused.status.code(), Some(2));
     let problem: Value = serde_json::from_slice(&refused.stderr).unwrap();
     assert_eq!(problem["preview"]["status"], "pending");
+}
+
+#[tokio::test]
+async fn request_approve_reports_one_refusal_when_the_review_cannot_be_saved() {
+    let (server, space) = knowledge_context().await;
+    let proposal = create_person_request(&server, &space, "guide.md", "Guide", "Draft").await;
+    let key = proposal["key"].as_str().unwrap();
+    let lock = server.home().join("credentials.lock");
+    fs::remove_file(&lock).unwrap();
+    fs::create_dir(&lock).unwrap();
+
+    let refused = server
+        .run(&["request", "approve", key, "--space", &space, "--json"])
+        .await;
+
+    assert_eq!(refused.status.code(), Some(2));
+    let problem: Value = serde_json::from_slice(&refused.stderr).unwrap();
+    assert_eq!(problem["preview"]["status"], "pending");
+    assert!(problem["preview"]["approval_version"].is_string());
 }
 
 #[tokio::test]
@@ -1550,9 +1595,18 @@ async fn request_decide_decides_single_knowledge_proposal_by_key() {
     let (server, space) = knowledge_context().await;
     let proposal = create_person_request(&server, &space, "guide.md", "Guide", "Published").await;
     let key = proposal["key"].as_str().unwrap();
-    show_person_request(&server, &space, key).await;
+    let review = person_request_json(&server, &["show", key, "--space", &space]).await;
+    let mark = review["approval_version"].as_str().unwrap();
     let output = server
-        .run(&["request", "approve", key, "--space", &space])
+        .run(&[
+            "request",
+            "approve",
+            key,
+            "--space",
+            &space,
+            "--version",
+            mark,
+        ])
         .await;
     let shown = show_person_request(&server, &space, key).await;
     assert_decision_receipt(&output, &shown, "approved", "");

@@ -174,7 +174,7 @@ async fn request_approve_guides_reconciliation_and_revise_reports_prior_state() 
         ],
     )
     .await;
-    let guidance = "Read the parent request and current entry, then revise the selected proposal with --proposal-id and reconciled changes before approving its new hash.";
+    let guidance = "Read the parent request and current entry. The original submitter can revise the proposal with --proposal-id and reconciled changes. Review the revision before approving it.";
     assert_outdated_approval(&server, &space, None, guidance).await;
     contributor(&server, &space).await;
     assert_outdated_approval(&server, &space, Some(SECOND_USERNAME), guidance).await;

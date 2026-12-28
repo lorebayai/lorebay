@@ -27,25 +27,22 @@ pub(crate) enum AfterOutput {
     RememberProposal(Box<ProposalReviewDelivery>),
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(crate) struct ProposalReviewDelivery {
-    pub session: Session,
-    pub request: Uuid,
-    pub proposal: ReviewedProposal,
+    session: Session,
+    request: Uuid,
+    proposal: ReviewedProposal,
 }
 
 impl AfterOutput {
     pub async fn run(self) -> Result<()> {
         match self {
             Self::EndSignIns(ending) => ending.run().await,
-            Self::RememberProposal(delivery) => {
-                let ProposalReviewDelivery {
-                    session,
-                    request,
-                    proposal,
-                } = *delivery;
-                session.remember_proposal(request, proposal).await
-            }
+            Self::RememberProposal(delivery) => delivery
+                .session
+                .remember_proposal(delivery.request, delivery.proposal)
+                .await,
         }
     }
 }
@@ -183,7 +180,9 @@ impl Outcome {
             .parts(vec![self.human, then.human])
             .separator("\n\n")
             .build();
-        Self::list(vec![self.body, then.body], human)
+        let mut outcome = Self::list(vec![self.body, then.body], human);
+        outcome.ending = self.ending.or(then.ending);
+        outcome
     }
 
     pub fn with_notice(mut self, notice: &str) -> Self {

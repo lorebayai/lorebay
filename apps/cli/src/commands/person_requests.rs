@@ -390,7 +390,6 @@ pub(super) fn request_outcome(response: Value) -> Outcome {
     {
         return Outcome::sentence(response.clone(), say);
     }
-    let request = body;
     // The server says why a Rule change can't be approved when it serves no step-up page.
     let unapprovable = body["say"].is_string();
     let mut values = [
@@ -408,19 +407,17 @@ pub(super) fn request_outcome(response: Value) -> Outcome {
     .filter(|(_, field)| *field != "decisions" || body["proposals"][0].is_null())
     .map(|(label, field)| {
         let value = match field {
-            "key" => request_label(request).unwrap_or_default().to_owned(),
-            "decisions" => decision_line(request, unapprovable),
-            _ => person_request_field(request, field),
+            "key" => request_label(body).unwrap_or_default().to_owned(),
+            "decisions" => decision_line(body, unapprovable),
+            _ => person_request_field(body, field),
         };
         Field::SingleLine(label, value)
     })
     .collect::<Vec<_>>();
-    let words = space_field(request)
-        .into_iter()
-        .chain(words_fields(request));
+    let words = space_field(body).into_iter().chain(words_fields(body));
     values.splice(1..1, words);
-    values.extend(assignment_fields(request));
-    values.extend(answer_fields(request));
+    values.extend(assignment_fields(body));
+    values.extend(answer_fields(body));
     for proposal in body["proposals"].as_array().into_iter().flatten() {
         values.extend(proposal_fields(&body["words"], proposal, unapprovable));
     }
@@ -430,11 +427,13 @@ pub(super) fn request_outcome(response: Value) -> Outcome {
     if let Some(note) = body["words"]["note"].as_str() {
         values.push(Field::SingleLine("Note", note.to_owned()));
     }
-    if let Some(was_outdated) = body.get("was_outdated") {
-        values.push(Field::SingleLine(
-            "Was outdated",
-            display_value(was_outdated),
-        ));
+    for (label, field) in [
+        ("Was outdated", "was_outdated"),
+        ("Approval version", APPROVAL_VERSION),
+    ] {
+        if let Some(value) = body.get(field) {
+            values.push(Field::SingleLine(label, display_value(value)));
+        }
     }
     Outcome::new(response, Fields::builder().values(values).build())
 }
@@ -466,10 +465,11 @@ pub(super) fn outdated_guidance(failure: Failure) -> Failure {
         return failure;
     }
     failure.context(
-        "Read the parent request and current entry, then revise the selected proposal with --proposal-id and reconciled changes before approving its new hash."
+        "Read the parent request and current entry. The original submitter can revise the proposal with --proposal-id and reconciled changes. Review the revision before approving it."
     )
 }
 
+const APPROVAL_VERSION: &str = "approval_version";
 const PERSON_REQUESTS: &str = "requests";
 const WAITING_VERBS: [&str; 4] = ["answer", "approve", "review", "decide"];
 
@@ -504,24 +504,21 @@ fn proposal_review(request: &Value) -> Option<(Uuid, ReviewedProposal)> {
     ))
 }
 
-fn reviewed_outcome(session: &Session, current: Value) -> Outcome {
-    let review = proposal_review(&current);
-    let approvable =
-        single_proposal(&current).is_some_and(|proposal| can_approve(&current, proposal));
-    let mut outcome = request_outcome(current);
-    if let Some((request, proposal)) = review {
-        if approvable {
-            outcome =
-                outcome.with_human_footer(format!("Approval version: {}", proposal.mark(request)));
-        }
-        outcome.ending = Some(AfterOutput::RememberProposal(Box::new(
-            ProposalReviewDelivery {
-                session: session.clone(),
-                request,
-                proposal,
-            },
-        )));
+fn reviewed_outcome(session: &Session, mut current: Value) -> Outcome {
+    let Some((request, proposal)) = proposal_review(&current) else {
+        return request_outcome(current);
+    };
+    if single_proposal(&current).is_some_and(|proposal| can_approve(&current, proposal)) {
+        current[APPROVAL_VERSION] = json!(proposal.mark(request));
     }
+    let mut outcome = request_outcome(current);
+    outcome.ending = Some(AfterOutput::RememberProposal(Box::new(
+        ProposalReviewDelivery::builder()
+            .session(session.clone())
+            .request(request)
+            .proposal(proposal)
+            .build(),
+    )));
     outcome
 }
 
@@ -1298,16 +1295,17 @@ async fn verify_proposal_read(
     } else {
         "Review this proposal, then run approve again."
     };
-    if matches!(mode, OutputMode::Human) {
-        output::success(mode, reviewed_outcome(session, current.clone()))?;
-    }
     let mut preview = current.clone();
-    preview["approval_version"] = json!(mark);
+    preview[APPROVAL_VERSION] = json!(mark);
+    if matches!(mode, OutputMode::Human) {
+        output::success(mode, request_outcome(preview.clone()))?;
+    }
     output::failure(
         mode,
         &Failure::local(CLI_USAGE, detail).local_with_preview(preview),
     )?;
-    session.remember_proposal(request, proposal).await?;
+    // The refusal has reached the caller, so a save failure can't replace it.
+    let _ = session.remember_proposal(request, proposal).await;
     Ok(Some(Outcome::streamed_with_code(USAGE_EXIT)))
 }
 
