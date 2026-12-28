@@ -1,6 +1,7 @@
 "use client";
 
 import { routePath } from "../routes";
+import type { FreshSignInStep } from "./fresh-sign-in-steps";
 
 export const resumePrefix = "lorebay:fresh-resume:";
 export const resumeMaxAgeMs = 10 * 60 * 1000;
@@ -129,7 +130,7 @@ export function stripResumeParam() {
 
 export function freshSignInUrl(
   webBase: string,
-  options?: { resumeKey?: string; purpose?: "export" },
+  options?: { resumeKey?: string; purpose?: FreshSignInStep },
 ): string {
   const returnUrl = new URL(window.location.href);
   if (options?.resumeKey !== undefined) {

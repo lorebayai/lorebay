@@ -24,7 +24,7 @@ use crate::output::{self, Outcome, Render};
 use crate::writes::{WriteKey, bound_elsewhere};
 
 use super::context::confirm_or_preview;
-use super::pages::parse_date;
+use super::pages::{parse_date, person_name};
 use super::records::{self, RecordKind};
 use super::space_members;
 use super::{Listing, api_path, content, display_time, display_value, page_outcome, read_page};
@@ -1085,7 +1085,10 @@ fn terms_line(body: &Value, attribution: Option<&str>) -> String {
     if let Some(attribution) = attribution {
         line.push_str(&format!(
             " · {attribution} by {} · {}",
-            display_value(&terms["made"]["by"]["name"]),
+            person_name(
+                &terms["made"]["by"]["name"],
+                terms["made"]["by"]["former"] == true
+            ),
             display_time(&terms["made"]["at"])
         ));
     }
@@ -1103,7 +1106,7 @@ fn gate_lines(body: &Value) -> Vec<String> {
                 "{}. {} · asks {}",
                 index + 1,
                 attributed_text(&gate["wording"]),
-                display_value(&gate["person"]["name"])
+                person_name(&gate["person"]["name"], gate["person"]["former"] == true)
             )
         })
         .collect()
@@ -1577,7 +1580,7 @@ pub(super) fn goal_lines(body: &Value) -> Vec<String> {
         let finished = &body["finished"];
         lines.push(format!(
             "Finished by {} · {}",
-            display_value(&finished["by"]["name"]),
+            person_name(&finished["by"]["name"], finished["by"]["former"] == true),
             display_time(&finished["at"])
         ));
         if let Some(reason) = finished["reason"].as_str() {

@@ -168,6 +168,10 @@ pub struct KnowledgeProposalEntryRef {
 pub struct KnowledgeProposalActor {
     pub id: String,
     pub name: String,
+    /// Set by a file read when the person has left or was removed from the tenant.
+    #[builder(default = false)]
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub former: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, ToSchema, TypedBuilder)]
@@ -1312,6 +1316,7 @@ fn build_proposer(
     let for_person = KnowledgeProposalActor {
         id: child.requested_by.to_string(),
         name: person_name.clone(),
+        former: false,
     };
     let at = ApiTime(wire_time_dt(child.created_at));
     if reverses.is_some() {

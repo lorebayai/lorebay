@@ -106,6 +106,8 @@ pub enum NotificationReadDecision {
         names: BTreeMap<Uuid, String>,
         /// Absent when the current proposal has no visible path or reason.
         proposal: Option<ProposalFacts>,
+        /// Current goal title and link token when the candidate's record ref is a goal.
+        goal: Option<(String, String)>,
         unresolved_ids: BTreeSet<Uuid>,
     },
 }
@@ -347,6 +349,7 @@ const MEMBER_ACTIVE_STATE: &str = "active";
 pub(super) const READ_BATCH: usize = 500;
 pub(super) const TOMBSTONE_BATCH: usize = READ_BATCH / 2;
 
+type GoalObjectRow = (Uuid, Uuid, Uuid, String, String);
 type IdPair = (Uuid, Uuid);
 type IdTriple = (Uuid, Uuid, Uuid);
 type KnowledgeRow = (Uuid, Uuid, Option<DateTime<FixedOffset>>);
@@ -359,6 +362,7 @@ struct BatchState {
     admitted: HashSet<Uuid>,
     events: HashMap<Uuid, EventIds>,
     files: ScopedMap,
+    goal_facts: HashMap<Uuid, (String, String)>,
     goals: ScopedMap,
     knowledge: HashMap<Uuid, Uuid>,
     live_spaces: HashSet<Uuid>,
@@ -387,6 +391,7 @@ struct NameScope<'a> {
 
 struct Objects {
     files: ScopedMap,
+    goal_facts: HashMap<Uuid, (String, String)>,
     goals: ScopedMap,
     knowledge: HashMap<Uuid, Uuid>,
     removed_records: HashSet<Uuid>,
@@ -403,14 +408,7 @@ impl BatchState {
     ) -> Result<Self, DbErr> {
         let events = load_event_ids(c, cands).await?;
         let mut objs = load_objects(c, cands).await?;
-        let mut sids: BTreeSet<_> = cands.iter().filter_map(|x| x.space_id).collect();
-        sids.extend(r_ids(cands, "space"));
-        sids.extend(objs.requests.values().filter_map(|v| v.space_id));
-        sids.extend(objs.tasks.values().map(|v| v.1));
-        sids.extend(objs.goals.values().map(|v| v.1));
-        sids.extend(objs.knowledge.values().copied());
-        sids.extend(objs.files.values().map(|v| v.1));
-        let space_ids: Vec<_> = sids.into_iter().collect();
+        let space_ids = collect_space_ids(cands, &objs);
         let mut tids = r_ids(cands, "tenant");
         tids.extend(tid);
         let tenant_ids = unique_ids(&tids);
@@ -447,6 +445,7 @@ impl BatchState {
             admitted,
             events,
             files: objs.files,
+            goal_facts: objs.goal_facts,
             goals: objs.goals,
             knowledge: objs.knowledge,
             live_spaces,
@@ -562,9 +561,15 @@ impl BatchState {
                 unresolved_ids.remove(&words.title.0);
                 words.facts.clone()
             });
+        let goal = c
+            .refs
+            .first()
+            .filter(|(kind, _)| kind == "goal")
+            .and_then(|(_, id)| self.goal_facts.get(id).cloned());
         Ready {
             names,
             proposal,
+            goal,
             unresolved_ids,
         }
     }
@@ -1102,9 +1107,15 @@ async fn load_objects(
         sgoal,
         &r_ids(cands, "goal"),
         Id,
-        [Id, TenantId, SpaceId],
-        IdTriple
+        [Id, TenantId, SpaceId, Title, LinkToken],
+        GoalObjectRow
     );
+    let mut goals = HashMap::with_capacity(gr.len());
+    let mut goal_facts = HashMap::with_capacity(gr.len());
+    for (id, tenant_id, space_id, title, link_token) in gr {
+        goals.insert(id, (tenant_id, space_id));
+        goal_facts.insert(id, (title, link_token));
+    }
     let kr = fetch!(
         c,
         sk,
@@ -1133,7 +1144,8 @@ async fn load_objects(
     );
     Ok(Objects {
         files: key_pair(fr),
-        goals: key_pair(gr),
+        goal_facts,
+        goals,
         knowledge,
         removed_records,
         requests: reqs,
@@ -1329,6 +1341,17 @@ fn r_ids(cs: &[NotificationReadCandidate], k: &str) -> Vec<Uuid> {
         .flat_map(|c| &c.refs)
         .filter_map(|(r, i)| (r == k).then_some(*i))
         .collect()
+}
+
+fn collect_space_ids(cands: &[NotificationReadCandidate], objs: &Objects) -> Vec<Uuid> {
+    let mut sids: BTreeSet<_> = cands.iter().filter_map(|x| x.space_id).collect();
+    sids.extend(r_ids(cands, "space"));
+    sids.extend(objs.requests.values().filter_map(|v| v.space_id));
+    sids.extend(objs.tasks.values().map(|v| v.1));
+    sids.extend(objs.goals.values().map(|v| v.1));
+    sids.extend(objs.knowledge.values().copied());
+    sids.extend(objs.files.values().map(|v| v.1));
+    sids.into_iter().collect()
 }
 
 pub(super) fn unique_ids<T: Eq + Hash + Copy + Ord>(ids: &[T]) -> Vec<T> {

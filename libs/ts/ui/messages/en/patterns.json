@@ -146,7 +146,8 @@
   "outcomeLine": {
     "refused": "The change was refused.",
     "failed": "Couldn't load this.",
-    "unknown": "No answer came back. Reload to see if it saved.",
+    "unknown": "No answer came back. It may have been saved.",
+    "checkAgain": "Check again",
     "tryAgain": "Try again"
   },
   "pageHeader": {

@@ -1877,7 +1877,10 @@ def _use_command_line(harness: str, session_id: str, chat: Chat) -> str:
         return ""
     run = str(Path(__file__).resolve().parent / "run.sh")
     command = shlex.join(["env", *_hook_env(harness), run, "use", harness, session_id])
-    return f"To choose the organization of new chats, run: `{command}` with its name."
+    return (
+        f'When your person says "use <organization> next time", run `{command} <organization>` '
+        "and say what it prints."
+    )
 
 
 def _new_chat_line(chat: Chat) -> str:

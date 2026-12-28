@@ -24,7 +24,7 @@ A host's own signed-out page can pass
 appears when the server offers at least two languages and shares the
 browser's language choice with sign-in.
 
-Standalone account and consent pages use `strict-origin` to keep codes out of referrers and preserve native Server Action origin validation. Fresh sign-in refusals redirect with `fresh=1`. The BFF carries a zero-window challenge in the 10-minute HttpOnly `__Host-lorebay-fresh` cookie and clears it after sign-in or sign-out. Each waiting Settings password change also binds its return key to the outgoing account and start time in a 10-minute HttpOnly `__Host-lorebay-password-resume.<key>` cookie. Host adapters forward the challenge cookie and use `reauthenticate` to ask the issuer for the credential again.
+Standalone account and consent pages use `strict-origin` to keep codes out of referrers and preserve native Server Action origin validation. Fresh sign-in refusals redirect with `fresh=1`; `for` names the step, one of `src/shell/fresh-sign-in-steps.ts`, and any other gets the general title. The BFF carries a zero-window challenge in the 10-minute HttpOnly `__Host-lorebay-fresh` cookie and clears it after sign-in or sign-out. Each waiting Settings password change also binds its return key to the outgoing account and start time in a 10-minute HttpOnly `__Host-lorebay-password-resume.<key>` cookie. Host adapters forward the challenge cookie and use `reauthenticate` to ask the issuer for the credential again. Each sign-in attempt sets or clears `__Host-lorebay-fresh-next`, who is signing in again and where to; only that account skips the username page on the way back.
 
 | Address | Page export |
 | --- | --- |

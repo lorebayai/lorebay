@@ -450,7 +450,7 @@ async fn load_space_catalog(
     })
 }
 
-async fn load_findable_ids(
+pub(crate) async fn load_findable_ids(
     tx: &DatabaseTransaction,
     tenant: &str,
     (reader_id, reader_ids): (Uuid, &HashSet<Uuid>),
@@ -1082,7 +1082,7 @@ fn map_resolved_agent_request(
                 .unwrap_or_default(),
             sponsor,
         },
-        RequestAsker::Person { id, name } => ResolvedRequestAsker::Person { id, name },
+        RequestAsker::Person { id, name, .. } => ResolvedRequestAsker::Person { id, name },
     };
     Ok(ResolvedAgentRequest {
         id: item.id,

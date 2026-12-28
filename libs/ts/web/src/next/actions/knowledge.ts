@@ -451,7 +451,7 @@ export async function moveEntryAction(input: z.input<typeof moveSchema>) {
       }
       if ("requests" in moved || Object.keys(edits).length === 0)
         return summarizeWrite(moved);
-      const movedVersion = moved.version ?? version + 1;
+      const movedVersion = version + 1;
       try {
         const edited = await call(
           editKnowledge,

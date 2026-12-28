@@ -65,6 +65,7 @@ const linkRecordSchema = z.object({
   audience: linkAudienceSchema.optional(),
   recorded_for_person_id: z.string(),
   recorded_for_name: z.string(),
+  recorded_for_former: z.boolean().optional(),
 });
 
 export const fileStateSchema = z.enum([
@@ -75,7 +76,12 @@ export const fileStateSchema = z.enum([
   "superseded",
 ]);
 
-export const fileAdderSchema = z.object({ id: z.string(), name: z.string() });
+const former = z.boolean().optional();
+export const fileAdderSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  former,
+});
 
 export const spaceFileSummarySchema = z.object({
   id: z.string(),
@@ -90,7 +96,7 @@ export const spaceFileSummarySchema = z.object({
   agent_name: z.string().optional(),
   added_by: fileAdderSchema.optional(),
   agent_vendor: vendor.optional(),
-  agent_sponsor: z.object({ id: z.string(), name: z.string() }).optional(),
+  agent_sponsor: fileAdderSchema.optional(),
   size: z.number().int().nonnegative().optional(),
   scanned: z.boolean().optional(),
   version: z.number().int().positive().optional(),
@@ -140,7 +146,7 @@ const fileVersionSchema = z.union([
         vendor: z
           .object({ code: z.string().optional(), name: z.string() })
           .optional(),
-        for: z.object({ id: z.string(), name: z.string() }),
+        for: fileAdderSchema,
       }),
       fileAdderSchema.extend({ kind: z.literal("person") }),
     ]),

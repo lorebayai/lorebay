@@ -242,10 +242,7 @@ impl Board {
             Some(id) => {
                 let agent = self.agent(id)?;
                 GoalFindingSource {
-                    by: PersonRef {
-                        id,
-                        name: agent.name.clone(),
-                    },
+                    by: PersonRef::builder().id(id).name(agent.name.clone()).build(),
                     vendor: (!agent.vendor.is_empty()).then(|| agent.vendor.clone()),
                     sponsor: Some(attributed),
                 }
@@ -259,10 +256,8 @@ impl Board {
         let evidence_by = row
             .evidence_agent_id
             .map(|id| {
-                self.agent(id).map(|agent| PersonRef {
-                    id,
-                    name: agent.name.clone(),
-                })
+                self.agent(id)
+                    .map(|agent| PersonRef::builder().id(id).name(agent.name.clone()).build())
             })
             .transpose()?
             .unwrap_or_else(|| source.by.clone());
