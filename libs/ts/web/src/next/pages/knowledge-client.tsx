@@ -1408,15 +1408,15 @@ function KnowledgeWorkspace({
                         request: publishProposalKey,
                       }),
                       onClick: () => {
+                        const href = basedRouteHref(webBase, "request", {
+                          namespace: scene.namespace,
+                          space: scene.spaceSlug,
+                          key: publishProposalKey,
+                        });
+                        if (!href) return;
                         setDialog(undefined);
                         setPublishProposalKey(undefined);
-                        navigate(
-                          basedRouteHref(webBase, "request", {
-                            namespace: scene.namespace,
-                            space: scene.spaceSlug,
-                            key: publishProposalKey,
-                          }),
-                        );
+                        navigate(href);
                       },
                     }
                   : undefined,

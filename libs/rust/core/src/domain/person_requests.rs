@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 use std::slice::from_ref;
 
 use chrono::{DateTime, Utc};
-use sea_orm::{DatabaseTransaction, IntoActiveModel};
+use sea_orm::{ActiveModelTrait, DatabaseTransaction, IntoActiveModel};
 use serde::Serialize;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -1066,7 +1066,9 @@ fn outdated_match(
     fresh: &proposal::Model,
     entries: &[entry::Model],
 ) -> Option<usize> {
-    let entry = entries.iter().find(|entry| entry.id == fresh.knowledge_id)?;
+    let entry = entries
+        .iter()
+        .find(|entry| entry.id == fresh.knowledge_id)?;
     existing
         .iter()
         .position(|old| old.knowledge_id == fresh.knowledge_id && proposal_outdated(old, entry))

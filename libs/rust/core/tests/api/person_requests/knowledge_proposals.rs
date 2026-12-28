@@ -1,11 +1,12 @@
 use lorebay_core::{
     ActorChannel, Caller, CreatedTask, DecisionBound, DisplayNameChange, Event, KnowledgeChanges,
-    KnowledgeEntryState, KnowledgeFilters, KnowledgeInputError, KnowledgeProposalFilters,
-    KnowledgeTarget, KnowledgeWriteOutcome, LibraryState, NewKnowledgeEntry, PageOptions,
-    PersonRequestContent, PersonRequestFilters, PersonRequestRevision, PersonRequestSource,
-    PersonRequestStatus, SpaceRole, SubmittedPersonRequest, TaskSettings, TaskTitle, TenantKind,
-    VersionedKnowledgeTarget, approve_person_request, change_knowledge_entry, change_lapsed_claims,
-    claim_task, create_knowledge_entry, delete_knowledge_entry, delete_tenant, list_knowledge,
+    KnowledgeEntryState, KnowledgeFilters, KnowledgeFlagCode, KnowledgeInputError,
+    KnowledgeProposalFilters, KnowledgeTarget, KnowledgeWriteOutcome, LibraryState,
+    NewKnowledgeEntry, PageOptions, PersonRequestContent, PersonRequestFilters,
+    PersonRequestRevision, PersonRequestSource, PersonRequestStatus, SpaceRole,
+    SubmittedPersonRequest, TaskSettings, TaskTitle, TenantKind, VersionedKnowledgeTarget,
+    approve_person_request, change_knowledge_entry, change_lapsed_claims, claim_task,
+    create_knowledge_entry, delete_knowledge_entry, delete_tenant, list_knowledge,
     list_knowledge_proposals, list_knowledge_versions, list_person_requests, plan_task,
     read_knowledge_entry, read_person_request, revise_person_request, submit_person_request,
     submit_person_requests,
@@ -436,7 +437,7 @@ async fn assert_removal_notices(fixture: &Fixture) -> anyhow::Result<()> {
         .await?;
     let remover = person(fixture, "chris").await?;
     member(fixture, "chris", SpaceRole::Admin).await?;
-    let removal = VersionedKnowledgeTarget::new(KnowledgeTarget::from_reference(key)?, 1)?;
+    let removal = VersionedKnowledgeTarget::new(KnowledgeTarget::from_reference(key.clone())?, 1)?;
     fixture
         .state
         .run_write(async |write| delete_knowledge_entry(write, &remover, SPACE, removal).await)
@@ -981,8 +982,7 @@ async fn redone_proposal_replaces_outdated_one_and_hides_dead_waiting_flag() {
 
 async fn assert_redone_replaces_outdated(fixture: &Fixture) -> anyhow::Result<()> {
     fixture.space().await;
-    let entry =
-        create_entry(&fixture.state, &fixture.person, "Guide", "Original", "Body").await?;
+    let entry = create_entry(&fixture.state, &fixture.person, "Guide", "Original", "Body").await?;
     let task = fixture.task("Update guide").await;
     let first = fixture
         .state
@@ -998,33 +998,26 @@ async fn assert_redone_replaces_outdated(fixture: &Fixture) -> anyhow::Result<()
         .await?;
     let request_id = first[0].person_request.details.id.clone();
     let first_proposal_id = first[0].proposal_ids[0].clone();
-    let edit_changes = lorebay_core::KnowledgeChanges::new(
+    let edit_changes = KnowledgeChanges::new(
         None,
-        lorebay_core::DisplayNameChange::Keep,
+        DisplayNameChange::Keep,
         Some("Person edit".into()),
         None,
         None,
     )?;
     let edit_target =
-        VersionedKnowledgeTarget::new(KnowledgeTarget::from_reference(&entry.key)?, 1)?;
+        VersionedKnowledgeTarget::new(KnowledgeTarget::from_reference(entry.key.clone())?, 1)?;
     fixture
         .state
         .run_write(async |write| {
-            lorebay_core::change_knowledge_entry(
-                write,
-                &fixture.person,
-                SPACE,
-                edit_target,
-                edit_changes,
-            )
-            .await
+            change_knowledge_entry(write, &fixture.person, SPACE, edit_target, edit_changes).await
         })
         .await?;
     let dead_entry = read_knowledge_entry(
         &fixture.state,
         &fixture.person,
         SPACE,
-        KnowledgeTarget::from_reference(&entry.key)?,
+        KnowledgeTarget::from_reference(entry.key.clone())?,
     )
     .await?;
     assert!(
@@ -1032,7 +1025,7 @@ async fn assert_redone_replaces_outdated(fixture: &Fixture) -> anyhow::Result<()
             .flags
             .unwrap_or_default()
             .iter()
-            .all(|flag| flag.code != "change_waiting")
+            .all(|flag| flag.flag != KnowledgeFlagCode::ChangeWaiting)
     );
     let second = fixture
         .state
@@ -1043,17 +1036,17 @@ async fn assert_redone_replaces_outdated(fixture: &Fixture) -> anyhow::Result<()
                 PersonRequestSource::Task(target(&task)),
                 vec![PersonRequestContent::Change {
                     target: VersionedKnowledgeTarget::new(
-                        KnowledgeTarget::from_reference(&entry.key)?,
+                        KnowledgeTarget::from_reference(entry.key.clone())?,
                         2,
                     )?,
-                    changes: lorebay_core::KnowledgeChanges::new(
+                    changes: KnowledgeChanges::new(
                         None,
-                        lorebay_core::DisplayNameChange::Keep,
+                        DisplayNameChange::Keep,
                         Some("Agent redo".into()),
                         None,
                         None,
                     )?,
-                    rationale: None,
+                    rationale: Some("Redone after edit".into()),
                 }],
             )
             .await
@@ -1070,7 +1063,7 @@ async fn assert_redone_replaces_outdated(fixture: &Fixture) -> anyhow::Result<()
         &fixture.state,
         &fixture.person,
         SPACE,
-        KnowledgeTarget::from_reference(&entry.key)?,
+        KnowledgeTarget::from_reference(entry.key.clone())?,
     )
     .await?;
     assert!(
@@ -1078,7 +1071,7 @@ async fn assert_redone_replaces_outdated(fixture: &Fixture) -> anyhow::Result<()
             .flags
             .unwrap_or_default()
             .iter()
-            .any(|flag| flag.code == "change_waiting")
+            .any(|flag| flag.flag == KnowledgeFlagCode::ChangeWaiting)
     );
     Ok(())
 }

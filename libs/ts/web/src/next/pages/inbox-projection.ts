@@ -594,9 +594,9 @@ function receiptReversal(target: NotMe | null | undefined) {
 }
 
 export function openProposalCount(
-  row: Pick<InboxRequest, "status" | "proposals">,
+  row: Pick<InboxRequest, "state" | "proposals">,
 ): number {
-  if (row.status !== "pending") return row.proposals.length;
+  if (row.state !== "open") return row.proposals.length;
   const hasStatus = row.proposals.some(
     (item) => typeof item === "object" && item !== null && "status" in item,
   );

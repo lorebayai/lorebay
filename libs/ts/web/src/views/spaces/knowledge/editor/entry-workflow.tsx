@@ -1267,7 +1267,10 @@ export function EntryConfirmation({
           />
         </EntryFold>
       )}
-      <OutcomeLine outcome={outcome} action={publishing ? publish?.action : undefined} />
+      <OutcomeLine
+        outcome={outcome}
+        action={publishing ? publish?.action : undefined}
+      />
     </form>
   );
 
