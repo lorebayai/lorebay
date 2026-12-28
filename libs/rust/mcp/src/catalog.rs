@@ -453,6 +453,12 @@ fn unsized_tools(settings: &LibrarySettings) -> Vec<(ToolName, Tool)> {
     tools
 }
 
+fn count_words(count: usize) -> String {
+    MessageValue::Number(i64::try_from(count).unwrap_or(i64::MAX))
+        .render(&Locale::ENGLISH)
+        .unwrap_or_else(|| count.to_string())
+}
+
 fn get_link(texts: &TextSettings) -> (ToolName, Tool) {
     tool(
         ToolName::GetLink,
@@ -464,10 +470,7 @@ fn get_link(texts: &TextSettings) -> (ToolName, Tool) {
 }
 
 fn get_task(checkpoint_preview: usize) -> (ToolName, Tool) {
-    let preview = i64::try_from(checkpoint_preview).unwrap_or(i64::MAX);
-    let preview = MessageValue::Number(preview)
-        .render(&Locale::ENGLISH)
-        .unwrap_or_else(|| checkpoint_preview.to_string());
+    let preview = count_words(checkpoint_preview);
     tool(
         ToolName::GetTask,
         format!(

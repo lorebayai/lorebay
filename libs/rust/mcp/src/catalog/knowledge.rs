@@ -1,9 +1,8 @@
 use lorebay_core::{KEYWORD_MAX_CHARACTERS, PersonRequestStatus, TextSettings};
-use lorebay_messages::{Locale, Value as MessageValue};
 use rmcp::model::{MetaObject, Tool};
 use serde_json::{Value, json};
 
-use super::{ToolName, paged, space_id, tool};
+use super::{ToolName, count_words, paged, space_id, tool};
 use crate::request_card::URI;
 
 pub(super) fn offer_task(texts: &TextSettings) -> (ToolName, Tool) {
@@ -201,12 +200,6 @@ fn with_request_card((name, tool): (ToolName, Tool)) -> (ToolName, Tool) {
     let mut meta = MetaObject::new();
     meta.insert("ui".to_owned(), json!({"resourceUri": URI}));
     (name, tool.with_meta(meta))
-}
-
-fn count_words(count: usize) -> String {
-    MessageValue::Number(i64::try_from(count).unwrap_or(i64::MAX))
-        .render(&Locale::ENGLISH)
-        .unwrap_or_else(|| count.to_string())
 }
 
 fn read_path() -> Value {
