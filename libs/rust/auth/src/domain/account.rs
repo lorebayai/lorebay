@@ -173,6 +173,13 @@ pub(crate) struct PersonalAccountIds {
     pub(crate) person_id: Uuid,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum OrgJoinMode {
+    /// The approval already judged the add, so the join records no second operation.
+    Approved,
+    Direct,
+}
+
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct OrgJoin<'a> {
@@ -187,9 +194,8 @@ pub(crate) struct OrgJoin<'a> {
     #[builder(default = None)]
     pub(crate) setup_offer: Option<PersonAddOffer>,
     pub(crate) has_link: bool,
-    /// Adds inside the approval's write, whose decision already judged the add.
-    #[builder(default = false)]
-    pub(crate) approved: bool,
+    #[builder(default = OrgJoinMode::Direct)]
+    pub(crate) mode: OrgJoinMode,
 }
 
 /// Creates the Personal namespace, its person and the account rows in one write and returns the creation time.
@@ -286,7 +292,7 @@ pub(crate) async fn add_linked_person(
             )));
         }
         let target_id = join.person_id.to_string();
-        if join.approved {
+        if matches!(join.mode, OrgJoinMode::Approved) {
             add_person_approved(write, caller, &target_id, details).await?
         } else if let Some(offer) = join.setup_offer {
             add_person_from_setup_link(write, caller, details, offer).await?

@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
+use super::account::OrgJoinMode;
 use super::account_change::read_personal_slug;
 use super::control_operations::gone;
 use super::person_add::{
@@ -402,7 +403,7 @@ async fn add_approved(
         .name(account.name)
         .role(OrgRole::Member)
         .caller(approver)
-        .approved(true)
+        .mode(OrgJoinMode::Approved)
         .build();
     join_org_target(write, &join)
         .await
