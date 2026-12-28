@@ -249,6 +249,7 @@ pub(crate) async fn pass_ineligible_requests(
         .active_for_requests(&pending.iter().map(|row| row.id).collect::<Vec<_>>())
         .await?;
     let now = stored_time(write.now_millis()?)?.with_timezone(&Utc);
+    let affected_goals = pending.clone();
     for mut row in pending {
         let Some(space_id) = row.space_id else {
             continue;
@@ -289,7 +290,9 @@ pub(crate) async fn pass_ineligible_requests(
     }
     withdraw_returned_offers(write, tenant, returned_offers, now).await?;
     commit_handoffs(write, tenant, &changes, assignments, (handoffs, arrivals)).await?;
-    end_lost_keeping(write, tenant, spaces, person).await
+    end_lost_keeping(write, tenant, spaces, person).await?;
+    super::goals::refresh_request_goals(write, &affected_goals).await?;
+    Ok(())
 }
 
 async fn clear_lost_held_edits(
@@ -862,11 +865,6 @@ async fn take_back_lost_holds(
     person: Uuid,
     (rosters, rule_requests): (&SpaceRosters, &HashSet<Uuid>),
 ) -> Result<(), PersonRequestError> {
-    let was_resolved: HashSet<Uuid> = pending
-        .iter()
-        .filter(|row| row.status == "resolved" && row.goal_id.is_some())
-        .map(|row| row.id)
-        .collect();
     let held: Vec<_> = pending
         .iter()
         .filter(|row| row.status == "resolved")
@@ -885,12 +883,6 @@ async fn take_back_lost_holds(
         }
     })
     .await?;
-    let reopened: Vec<Uuid> = pending
-        .iter()
-        .filter(|row| was_resolved.contains(&row.id) && row.status == "pending")
-        .filter_map(|row| row.goal_id)
-        .collect();
-    super::goals::refresh_reopened_many(write, &reopened).await?;
     Ok(())
 }
 
@@ -914,7 +906,21 @@ async fn pending_rosters(
     for member in members.active_in_spaces(tenant, spaces).await? {
         rosters.entry(member.space_id).or_default().push(member);
     }
-    let mut goals: Vec<_> = pending.iter().filter_map(|row| row.goal_id).collect();
+    let request_tasks = TaskRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_ids(
+            &pending
+                .iter()
+                .filter_map(|r| r.from_task_id)
+                .collect::<Vec<_>>(),
+        )
+        .await?;
+    let mut goals: Vec<_> = pending
+        .iter()
+        .filter_map(|row| row.goal_id)
+        .chain(request_tasks.iter().filter_map(|t| t.goal_id))
+        .collect();
     goals.sort();
     goals.dedup();
     GoalRepository::builder()

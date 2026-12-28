@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::slice::from_ref;
 
 use chrono::{DateTime, Utc};
 use futures_util::FutureExt;
@@ -34,7 +35,7 @@ use crate::operation::{OperationAccess, object_refs};
 use crate::repository::sync_request_attachments;
 use crate::repository::{
     AgentApprovalRepository, KnowledgeProposalRepository, KnowledgeRepository, MemberRepository,
-    PersonRequestRepository, TaskRepository,
+    PersonRequestRepository,
 };
 use crate::{
     CallTarget, Caller, EventKind, LibraryState, OperationHandle, SpaceEntry, StoredReason,
@@ -126,7 +127,9 @@ pub async fn withdraw_host_request(
             "core-request-already-stale"
         )));
     }
+    let affected = row.clone();
     apply_withdrawal(write, tenant, row, (reason.code, &words, None), now).await?;
+    super::goals::refresh_request_goals(write, from_ref(&affected)).await?;
     person_request_result(
         tenant,
         None,
@@ -369,6 +372,7 @@ pub async fn withdraw_person_request(
     } else {
         write.finish_without_record();
     }
+    super::goals::refresh_request_goals(write, from_ref(&parent)).await?;
     person_request_result(
         &caller.tenant_id,
         Some(caller),
@@ -675,13 +679,7 @@ async fn withdrawal_parent(
     .ok_or(PersonRequestError::NotFound)?;
     check_withdrawal_access(write.access(), caller, &observed).await?;
     let locked_spaces = lock_attached_join_spaces(write, &observed).await?;
-    if let Some(task) = observed.from_task_id {
-        TaskRepository::builder()
-            .connection(write.transaction())
-            .build()
-            .lock_by_id(&task.to_string())
-            .await?;
-    }
+    super::request_decide::lock_request_goals_and_task(write, &observed).await?;
     lock_held_void_entries(write.transaction(), &[observed.id]).await?;
     let parent = match space.as_deref() {
         Some(space) => requests.locked(space, item).await?,
@@ -692,6 +690,10 @@ async fn withdrawal_parent(
         }
     }
     .ok_or(PersonRequestError::NotFound)?;
+    if parent.goal_id != observed.goal_id || parent.from_task_id != observed.from_task_id {
+        write.mark_stale_plan();
+        return Err(PersonRequestError::StalePlan);
+    }
     recheck_attached_join_spaces(write, &parent, &locked_spaces).await?;
     if let Some(space) = parent.space_id {
         write.check_planned_space(space)?;

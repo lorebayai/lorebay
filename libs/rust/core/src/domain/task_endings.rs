@@ -172,11 +172,11 @@ pub async fn finish_task_transition(
     if input.review == Some(true) || input.reviewer.is_some() {
         prelock_review_space(write, caller, target).await?;
     }
-    let (mut task, goal) = super::task_access::check_task_spend(
+    let (mut task, goal) = super::task_access::check_task_with_goal(
         write.access(),
         caller,
         target.check(TaskAction::Change),
-        input.spend.as_ref(),
+        &[],
     )
     .await?;
     renew(write, caller, &mut task).await?;
@@ -196,17 +196,16 @@ pub async fn finish_task_transition(
         return Err(TaskAccessError::StateInvalid(task.state).into());
     }
     let mut input = input;
-    if let Some(spend) = input.spend.take() {
-        super::goals::record_task_spend(
-            write,
-            caller,
-            goal.as_ref(),
-            spend,
-            super::goals::SpendSource::Task,
-        )
-        .await?;
-    }
+    let pending = super::goals::record_task_spend(
+        write,
+        caller,
+        goal.as_ref(),
+        input.spend.take(),
+        super::goals::SpendSource::Task,
+    )
+    .await?;
     let response = boxed(|| finish_active_task(write, caller, task, input)).await?;
+    super::goals::finish_task_spend(write, caller, goal.as_ref(), pending).await?;
     Ok((response, true))
 }
 

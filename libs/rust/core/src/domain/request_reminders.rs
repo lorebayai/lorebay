@@ -107,10 +107,7 @@ pub async fn add_request_reminders(
         && row.opened_by != row.waits_on;
     let db_now = write.pick_now().await?;
     let pending = repo.pending_ids_at(&[id], db_now).await?;
-    if !eligible
-        || pending.is_empty()
-        || !is_reminder_due(write, &repo, &row, (now_ms, now)).await?
-    {
+    if !eligible || pending.is_empty() || !is_reminder_due(write, &repo, &row, now).await? {
         write.finish_without_record();
         return Ok(Some(id));
     }
@@ -139,7 +136,7 @@ async fn is_reminder_due(
     write: &Write<'_>,
     repo: &PersonRequestRepository<'_, DatabaseTransaction>,
     row: &space_person_request::Model,
-    (now_ms, now): (i64, DateTime<Utc>),
+    now: DateTime<Utc>,
 ) -> anyhow::Result<bool> {
     let settings = write.request_settings();
     let since = now - settings.typical_wait_history;
@@ -150,7 +147,7 @@ async fn is_reminder_due(
     let floor_ms = settings.remind_after.as_millis() as f64;
     let threshold_ms = (f64::from(settings.reminder_factor) * typical_wait_ms).max(floor_ms);
     let episodes = request_hold_episodes(write.transaction(), row).await?;
-    let elapsed_ms = episodes.active_elapsed(wire_time(row.created_at), now_ms) as f64;
+    let (elapsed_ms, _) = wait_timing(row.created_at, now, &episodes, typical_wait_ms);
     Ok(elapsed_ms > threshold_ms)
 }
 
@@ -233,4 +230,16 @@ async fn reminder_fact_names(
         );
     }
     Ok(names)
+}
+
+pub(super) fn wait_timing(
+    created_at: chrono::DateTime<chrono::FixedOffset>,
+    now: DateTime<Utc>,
+    episodes: &super::space_hold::HoldEpisodes,
+    typical: f64,
+) -> (f64, f64) {
+    (
+        episodes.active_elapsed(wire_time(created_at), now.timestamp_millis()) as f64,
+        typical,
+    )
 }

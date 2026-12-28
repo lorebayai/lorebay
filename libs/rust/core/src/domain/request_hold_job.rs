@@ -1,5 +1,6 @@
 use super::stored::stored_time;
 use std::collections::BTreeSet;
+use std::slice::from_ref;
 use std::time::Instant;
 
 use futures_util::future::BoxFuture;
@@ -112,9 +113,7 @@ async fn lock_held_request(
         hold.kind == "not_me" && observed.as_ref().is_some_and(|row| row.kind == "knowledge");
     // A pick that may lift a hold names no space of its own, so the request's is locked.
     let space_id = observed.as_ref().and_then(|row| row.space_id);
-    if (voids_knowledge || observed.is_some_and(|row| row.host_kind.is_some()))
-        && let Some(space_id) = space_id
-    {
+    if let Some(space_id) = space_id {
         MemberRepository::builder()
             .connection(write.transaction())
             .build()
@@ -136,7 +135,7 @@ async fn lock_held_request(
     };
     match locked {
         Ok(row) => Ok(Some(row)),
-        Err(PersonRequestError::NotFound) => Ok(None),
+        Err(PersonRequestError::NotFound | PersonRequestError::StalePlan) => Ok(None),
         Err(error) => Err(error.into()),
     }
 }
@@ -168,15 +167,13 @@ async fn settle_hold(
         write.finish_without_record();
         return Ok(false);
     };
-    let before_status = row.status.clone();
     let settled = settle_or_take_back_hold(write, &mut row, now, HoldAction::Keep, current).await?;
     // A settled Not me has already put the task back to waiting at its deadline.
-    if hold.kind == "pick" {
-        if settled.state == "settled" {
-            super::task_leases::reconcile_request(write, &row).await?;
-        }
-    } else {
-        super::goals::refresh_if_reopened(write, &before_status, &row).await?;
+    if hold.kind == "pick" && settled.state == "settled" {
+        super::task_leases::reconcile_request(write, &row).await?;
+    }
+    if settled.state != "held" {
+        super::goals::refresh_request_goals(write, from_ref(&row)).await?;
     }
     if settled.state != "settled" {
         write.finish_without_record();

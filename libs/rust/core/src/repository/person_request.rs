@@ -6,8 +6,8 @@ use lorebay_database::cursor_timestamp;
 use lorebay_types::{KeysetPosition, SortKey};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{
-    Alias, Asterisk, CaseStatement, Expr, ExprTrait, Func, IntoColumnRef, LockBehavior, LockType,
-    Order, Query, SelectStatement, SimpleExpr, WindowStatement,
+    Alias, Asterisk, CaseStatement, Expr, ExprTrait, Func, IntoColumnRef, IntoIden, LockBehavior,
+    LockType, Order, Query, SelectStatement, SimpleExpr, WindowStatement,
 };
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
@@ -191,11 +191,7 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             .and_where(space_task::Column::GoalId.eq(goal_id))
             .and_where(space_task::Column::State.is_in(["planned", "working", "waiting"]))
             .to_owned();
-        let query = Entity::find()
-            .filter(Column::Kind.eq("question"))
-            .filter(Column::FromTaskId.in_subquery(task_ids))
-            .order_by_asc(Column::CreatedAt)
-            .order_by_asc(Column::Id);
+        let query = questions_on_tasks(task_ids);
         let status = self.status(&query, now).await?;
         query
             .filter(status.eq("pending"))
@@ -203,6 +199,94 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             .all(self.connection)
             .await
     }
+    pub async fn on_goal_tasks(&self, tenant: Uuid, goals: &[Uuid]) -> Result<Vec<Model>, DbErr> {
+        let tasks = Query::select()
+            .column(space_task::Column::Id)
+            .from(space_task::Entity)
+            .and_where(space_task::Column::TenantId.eq(tenant))
+            .and_where(space_task::Column::GoalId.is_in(super::unique_uuids(goals)))
+            .to_owned();
+        Entity::find()
+            .filter(Column::FromTaskId.in_subquery(tasks))
+            .order_by_asc(Column::CreatedAt)
+            .order_by_asc(Column::Id)
+            .all(self.connection)
+            .await
+    }
+
+    pub async fn open_questions_on_tasks(
+        &self,
+        tenant: Uuid,
+        goals: &[Uuid],
+        now: DateTime<Utc>,
+    ) -> Result<Vec<Model>, DbErr> {
+        let tasks = Query::select()
+            .column(space_task::Column::Id)
+            .from(space_task::Entity)
+            .and_where(space_task::Column::TenantId.eq(tenant))
+            .and_where(space_task::Column::GoalId.is_in(super::unique_uuids(goals)))
+            .to_owned();
+        let query = questions_on_tasks(tasks);
+        let status = self.status(&query, now).await?;
+        query
+            .filter(status.eq("pending"))
+            .all(self.connection)
+            .await
+    }
+
+    pub async fn typical_question_waits(
+        &self,
+        (tenant, spaces): (Uuid, &[Uuid]),
+        since: DateTime<Utc>,
+        samples: i64,
+    ) -> Result<BTreeMap<Uuid, f64>, DbErr> {
+        let wait = Alias::new("wait");
+        let rank = Alias::new("rank");
+        let count = Alias::new("count");
+        let mut waits =
+            resolved_wait_query(self.connection.get_database_backend(), since, wait.clone());
+        waits
+            .column(Column::SpaceId)
+            .and_where(Column::TenantId.eq(tenant))
+            .and_where(Column::SpaceId.is_in(spaces.iter().copied()))
+            .and_where(Column::Kind.eq("question"))
+            .and_where(Column::HostKind.is_null());
+        let ranked = Query::select()
+            .columns([wait.clone().into_iden(), Column::SpaceId.into_iden()])
+            .expr_window_as(
+                Func::cust(Alias::new("row_number")),
+                WindowStatement::partition_by(Column::SpaceId)
+                    .order_by(wait.clone(), Order::Asc)
+                    .take(),
+                rank.clone(),
+            )
+            .expr_window_as(
+                Expr::col(Asterisk).count(),
+                WindowStatement::partition_by(Column::SpaceId),
+                count.clone(),
+            )
+            .from_subquery(waits, Alias::new("waits"))
+            .to_owned();
+        let query = Query::select()
+            .column(Column::SpaceId)
+            .expr(Expr::col(wait).avg())
+            .from_subquery(ranked, Alias::new("ranked"))
+            .and_where(Expr::col(count.clone()).gte(samples))
+            .and_where(
+                Expr::col(rank.clone())
+                    .eq(Expr::col(count.clone()).add(1).div(2))
+                    .or(Expr::col(rank).eq(Expr::col(count).add(2).div(2))),
+            )
+            .group_by_col(Column::SpaceId)
+            .to_owned();
+        self.connection
+            .query_all(&query)
+            .await?
+            .into_iter()
+            .map(|row| Ok((row.try_get_by_index(0)?, row.try_get_by_index(1)?)))
+            .collect()
+    }
+
     fn holding_query(&self, task_ids: &[Uuid]) -> sea_orm::Select<Entity> {
         Entity::find()
             .filter(Column::FromTaskId.is_in(task_ids.iter().copied().collect::<BTreeSet<_>>()))
@@ -1250,6 +1334,23 @@ fn resolved_waits(
     since: DateTime<Utc>,
     wait_alias: Alias,
 ) -> SelectStatement {
+    let mut query = resolved_wait_query(backend, since, wait_alias);
+    if let Some(space_id) = row.space_id {
+        query.and_where(Expr::col(Column::SpaceId).eq(space_id));
+    } else {
+        query
+            .and_where(Expr::col(Column::TenantId).eq(row.tenant_id))
+            .and_where(Expr::col(Column::SpaceId).is_null());
+    }
+    apply_kind_bucket(&mut query, row);
+    query
+}
+
+fn resolved_wait_query(
+    backend: DbBackend,
+    since: DateTime<Utc>,
+    wait_alias: Alias,
+) -> SelectStatement {
     let raw_wait = if backend == DbBackend::Postgres {
         Expr::expr(Func::cust(Alias::new("date_part")).args([
             Expr::val("epoch"),
@@ -1274,14 +1375,6 @@ fn resolved_waits(
         .and_where(Expr::col(Column::Status).eq("resolved"))
         .and_where(Expr::col(Column::DecidedAt).is_not_null())
         .and_where(Expr::col(Column::DecidedAt).gte(since));
-    if let Some(space_id) = row.space_id {
-        query.and_where(Expr::col(Column::SpaceId).eq(space_id));
-    } else {
-        query
-            .and_where(Expr::col(Column::TenantId).eq(row.tenant_id))
-            .and_where(Expr::col(Column::SpaceId).is_null());
-    }
-    apply_kind_bucket(&mut query, row);
     query
 }
 
@@ -1466,4 +1559,12 @@ fn goal_proposal_text(values: Option<&Value>) -> Vec<String> {
         .filter_map(Value::as_str)
         .map(str::to_owned)
         .collect()
+}
+
+fn questions_on_tasks(tasks: SelectStatement) -> sea_orm::Select<Entity> {
+    Entity::find()
+        .filter(Column::Kind.eq("question"))
+        .filter(Column::FromTaskId.in_subquery(tasks))
+        .order_by_asc(Column::CreatedAt)
+        .order_by_asc(Column::Id)
 }

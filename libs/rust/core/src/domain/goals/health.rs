@@ -41,6 +41,7 @@ pub(super) struct HealthFacts<'a> {
 #[builder(field_defaults(setter(into)))]
 pub(super) struct Derived {
     pub rules: Vec<HealthRule>,
+    pub ready: bool,
     pub fallback: Option<GoalHealthValue>,
     pub due_at: Option<DateTime<Utc>>,
 }
@@ -49,16 +50,37 @@ pub(super) struct Derived {
 #[serde(rename_all = "snake_case")]
 pub(super) enum HealthRule {
     CheckFailed { number: i64, at: DateTime<Utc> },
+    FailedInRow { number: i64 },
+    NoCheckPassed,
     NoPursuer,
     OverBudget,
     PastDeadline,
+    QuestionWaiting { request: Uuid },
+    SilentPursuer,
+    SpendAhead,
     UpdateMissing,
 }
 
 impl HealthRule {
+    pub(super) const fn waits_for_first_due(self) -> bool {
+        matches!(
+            self,
+            Self::FailedInRow { .. }
+                | Self::NoCheckPassed
+                | Self::QuestionWaiting { .. }
+                | Self::SilentPursuer
+                | Self::SpendAhead
+        )
+    }
+
     pub(super) const fn health(self) -> GoalHealthValue {
         match self {
-            Self::NoPursuer => GoalHealthValue::AtRisk,
+            Self::FailedInRow { .. }
+            | Self::NoCheckPassed
+            | Self::QuestionWaiting { .. }
+            | Self::SilentPursuer
+            | Self::SpendAhead
+            | Self::NoPursuer => GoalHealthValue::AtRisk,
             Self::UpdateMissing => GoalHealthValue::UpdateMissing,
             Self::CheckFailed { .. } | Self::OverBudget | Self::PastDeadline => {
                 GoalHealthValue::OffTrack
@@ -74,7 +96,12 @@ impl HealthRule {
                 format_month_day(at.fixed_offset())
             ),
             Self::NoPursuer => format!("No agent is working on {key}"),
-            Self::OverBudget => String::new(),
+            Self::FailedInRow { .. }
+            | Self::NoCheckPassed
+            | Self::QuestionWaiting { .. }
+            | Self::SilentPursuer
+            | Self::SpendAhead
+            | Self::OverBudget => String::new(),
             Self::UpdateMissing => message!(messages, "goal-health-update-missing").english(),
             Self::PastDeadline => format!(
                 "{} d past deadline",
@@ -128,6 +155,7 @@ pub(super) fn derive(
         }
     }
     Derived {
+        ready: false,
         fallback: None,
         rules,
         due_at: pending.into_iter().min(),
@@ -170,6 +198,7 @@ impl Derived {
     pub(super) fn health(&self) -> Option<String> {
         self.rules
             .iter()
+            .filter(|rule| self.ready || !rule.waits_for_first_due())
             .map(|rule| rule.health())
             .chain(self.fallback)
             .max_by_key(|health| health.severity())
@@ -262,6 +291,8 @@ pub(super) fn now(write: &Write<'_>) -> Result<DateTime<Utc>, GoalError> {
 #[builder(field_defaults(setter(into)))]
 pub(super) struct LoadedFacts {
     terms: HashMap<Uuid, space_goal_terms::Model>,
+    inputs: super::health_inputs::RuleInputs,
+    settings: crate::TaskSettings,
     reset_times: HashMap<Uuid, DateTime<chrono::FixedOffset>>,
     standings: HashMap<Uuid, Vec<CheckStanding>>,
     waiting: BTreeSet<Uuid>,
@@ -305,6 +336,12 @@ impl LoadedFacts {
             ),
             at,
         );
+        self.inputs.apply(
+            (row, terms, latest.filter(|p| p.ended_at.is_none())),
+            self.standings.get(&row.id).map_or(&[][..], Vec::as_slice),
+            (at.0, &self.settings),
+            &mut derived,
+        );
         self.apply_periods(row, latest, at.0, &mut derived);
         Ok(derived)
     }
@@ -326,6 +363,7 @@ impl LoadedFacts {
                     && update_is_current(u, self.reset_times.get(&row.id).copied())
             });
             let ready = active.first().is_some_and(|p| p.due_at <= now);
+            derived.ready = ready;
             derived.fallback = update
                 .and_then(|u| super::words::enum_value(&u.health).ok())
                 .or(ready.then_some(GoalHealthValue::OnTrack));
@@ -401,6 +439,8 @@ pub(super) async fn load_facts(
         .collect();
     let reset_times = check_reset_times(tx, &pairs).await?;
     Ok(LoadedFacts {
+        inputs: super::health_inputs::RuleInputs::load((tx, write.state()), goals).await?,
+        settings: write.task_settings().clone(),
         periods,
         updates,
         terms,
@@ -462,4 +502,14 @@ async fn load_spend_totals(
         }
     }
     Ok(totals)
+}
+
+pub(super) fn reason_rule(
+    rules: &[HealthRule],
+    health: Option<&str>,
+    ready: bool,
+) -> Option<usize> {
+    rules
+        .iter()
+        .position(|r| Some(r.health().as_str()) == health && (ready || !r.waits_for_first_due()))
 }

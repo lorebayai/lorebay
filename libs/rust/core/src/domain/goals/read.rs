@@ -360,8 +360,7 @@ pub(super) async fn render(
     let pursuer = pursuit.as_ref().and_then(|latest| latest.pursuer(&row));
     let said = (&confirmation, finished.as_ref());
     let spend = super::spend_words::read(context, &row, &terms, (&names, pursuer.as_ref())).await?;
-    let health =
-        render_health((tx, state), &row, &terms, (pursuer.is_some(), said), &spend).await?;
+    let health = render_health(context, &row, (pursuer.is_some(), said)).await?;
     let (mut health, next_update_due) =
         super::update_reads::read_health((tx, state), &row, pursuer.as_ref(), health).await?;
     if let Some(proposed) = &proposed {
@@ -771,12 +770,9 @@ pub(in crate::domain) async fn summaries_with_updates(
     let proposals = super::proposal::views((tx, state, caller), &rows).await?;
     let mut spends =
         super::spend_words::reads((tx, state, caller), &rows, &terms, (&names, &pursuers)).await?;
-    let terms: HashMap<_, _> = terms.into_iter().map(|row| (row.goal_id, row)).collect();
+    let health_reads = super::health_reads::load((tx, state, Some(caller)), &rows).await?;
     rows.into_iter()
         .map(|row| {
-            let terms = terms
-                .get(&row.id)
-                .ok_or_else(|| anyhow::anyhow!("Missing current goal terms"))?;
             let pursuer = pursuers.remove(&row.id);
             let spend = spends
                 .remove(&row.id)
@@ -799,8 +795,14 @@ pub(in crate::domain) async fn summaries_with_updates(
                 owner: words::person(&names, row.owner_person_id)?,
                 health: summary_health(
                     updates,
-                    (&row, terms, pursuer.as_ref()),
-                    (instead, &spend.figures, state.read_time()),
+                    (&row, pursuer.as_ref()),
+                    (
+                        instead,
+                        health_reads
+                            .get(&row.id)
+                            .ok_or_else(|| anyhow::anyhow!("Missing goal health words"))?,
+                        state.read_time(),
+                    ),
                 )?,
                 checks_passed: summary_checks_passed(&row, &passed, &checks),
                 spend,
@@ -955,30 +957,17 @@ fn said_instead(
 }
 
 async fn render_health(
-    (tx, state): (&DatabaseTransaction, &LibraryState),
+    context: (&DatabaseTransaction, &LibraryState, &Caller),
     row: &space_goal::Model,
-    terms: &space_goal_terms::Model,
     (pursued, (confirmation, finished)): (bool, (&Option<GoalConfirmation>, Option<&GoalFinished>)),
-    spend: &GoalSpend,
 ) -> Result<(GoalHealth, Option<String>), GoalError> {
-    let today = (state.read_time().date_naive(), pursued);
+    let (tx, state, caller) = context;
+    let reads = super::health_reads::load((tx, state, Some(caller)), from_ref(row)).await?;
+    let read = reads
+        .get(&row.id)
+        .ok_or_else(|| anyhow::anyhow!("Missing goal health words"))?;
     let instead = said_instead(confirmation, finished, &row.state);
-    if terms.version == row.terms_version {
-        return Ok((
-            words::health(row, terms, today, instead.clone(), &spend.figures)?,
-            instead,
-        ));
-    }
-    let current = GoalTermsRepository::builder()
-        .connection(tx)
-        .build()
-        .at_version(row.id, row.terms_version)
-        .await?
-        .ok_or(GoalError::NotFound)?;
-    Ok((
-        words::health(row, &current, today, instead.clone(), &spend.figures)?,
-        instead,
-    ))
+    Ok((words::health(row, pursued, instead.clone(), read)?, instead))
 }
 
 fn summary_space(
@@ -996,24 +985,14 @@ fn summary_space(
 
 fn summary_health(
     updates: &super::update_reads::UpdateReads,
-    (row, terms, pursuer): (
-        &space_goal::Model,
-        &space_goal_terms::Model,
-        Option<&GoalPursuer>,
-    ),
-    (instead, figures, now): (
+    (row, pursuer): (&space_goal::Model, Option<&GoalPursuer>),
+    (instead, read, now): (
         Option<String>,
-        &[GoalSpendFigure],
+        &super::health_reads::HealthRead,
         chrono::DateTime<chrono::Utc>,
     ),
 ) -> Result<GoalHealth, GoalError> {
-    let base = words::health(
-        row,
-        terms,
-        (now.date_naive(), pursuer.is_some()),
-        instead.clone(),
-        figures,
-    )?;
+    let base = words::health(row, pursuer.is_some(), instead.clone(), read)?;
     updates.health(row, pursuer, (base, instead), now)
 }
 

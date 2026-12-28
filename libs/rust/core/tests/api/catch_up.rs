@@ -2420,7 +2420,7 @@ pub(crate) async fn index_feed(
         .unwrap();
 }
 
-struct SharedChannelResolver;
+pub(super) struct SharedChannelResolver;
 
 impl lorebay_core::CallerResolver for SharedChannelResolver {
     fn resolve<'a>(

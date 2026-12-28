@@ -44,6 +44,29 @@ impl<C: ConnectionTrait> GoalPlanRepository<'_, C> {
         Ok(rows)
     }
 
+    pub async fn serving_checks(
+        &self,
+        tenant: Uuid,
+        goals: &[Uuid],
+    ) -> Result<Vec<(Uuid, i64)>, DbErr> {
+        use crate::entity::space_goal_check as check;
+        space_goal_plan_item_check::Entity::find()
+            .select_only()
+            .column(space_goal_plan_item_check::Column::TaskId)
+            .column(check::Column::Number)
+            .distinct()
+            .join(
+                JoinType::InnerJoin,
+                space_goal_plan_item_check::Relation::SpaceGoalCheck.def(),
+            )
+            .filter(check::Column::TenantId.eq(tenant))
+            .filter(check::Column::GoalId.is_in(unique_uuids(goals)))
+            .filter(space_goal_plan_item_check::Column::Verifies.eq(false))
+            .into_tuple()
+            .all(self.connection)
+            .await
+    }
+
     pub async fn latest_for_goal(&self, goal: Uuid) -> Result<Option<Model>, DbErr> {
         Entity::find()
             .filter(Column::GoalId.eq(goal))

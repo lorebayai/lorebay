@@ -824,6 +824,7 @@ async fn hold_not_me(
     insert_hold(write, caller, row, HoldKind::NotMe { decision }).await?;
     let holder = require_stored_id(caller.person_id())?;
     record_hold(write, row, (holder, decision), crate::REQUEST_HELD).await?;
+    super::goals::refresh_request_goals(write, from_ref(row)).await?;
     not_me_result(write, caller, row, Vec::new()).await
 }
 
@@ -932,10 +933,10 @@ async fn not_me_decision(
 ) -> Result<super::DecidedRequest, PersonRequestError> {
     let (mut row, _) =
         lock_decision_target(write, caller, target, WriteOperation::NotMeRequest).await?;
-    let before_status = row.status.clone();
     let hold = settle_for_not_me(write, &mut row, (recorded.id, step)).await?;
     if step == NotMeStep::Undo {
-        super::goals::refresh_if_reopened(write, &before_status, &row).await?;
+        super::task_leases::reconcile_request(write, &row).await?;
+        super::goals::refresh_request_goals(write, from_ref(&row)).await?;
         return judge_undo(write, caller, &row, (hold, recorded)).await;
     }
     let relay = locked_relay(write, caller, row.id, recorded).await?;
@@ -961,11 +962,11 @@ async fn not_me_decision(
     } else {
         reopen_request(write, row, relay.person_id, at).await?
     };
-    super::goals::refresh_if_reopened(write, &before.status, &parent).await?;
     record_void(write, caller, (&before, &parent), (relay, at)).await?;
     queue_offer_void_withdrawal(write, &parent, at)?;
     // After the record, which gives the task's waiting entry its actor.
     reconcile_request_at(write, &parent, at, DueVoids::Settle).await?;
+    super::goals::refresh_request_goals(write, from_ref(&parent)).await?;
     not_me_result(write, caller, &parent, removed).await
 }
 
@@ -1001,6 +1002,7 @@ async fn not_me_offer(
     record_void(write, caller, (&before, &parent), (prep.relay, at)).await?;
     queue_offer_void_withdrawal(write, &parent, at)?;
     reconcile_request_at(write, &parent, at, DueVoids::Settle).await?;
+    super::goals::refresh_request_goals(write, from_ref(&parent)).await?;
     not_me_result(write, caller, &parent, removed).await
 }
 
