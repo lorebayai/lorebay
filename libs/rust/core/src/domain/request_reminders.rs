@@ -1,9 +1,10 @@
 use std::collections::BTreeMap;
-use std::time::Instant;
+use std::time::{Instant, SystemTime};
 
 use anyhow::Context;
 use chrono::{DateTime, Utc};
 use futures_util::future::BoxFuture;
+use lorebay_database::Database;
 use lorebay_jobs::{Job, JobContext, LeaseKey, ProcessRole, RunMode, every};
 use lorebay_storage::{Scope, ScopeKind};
 use sea_orm::{DatabaseTransaction, DbErr, IntoActiveModel, Set};
@@ -17,7 +18,7 @@ use super::tenants::lock_live_job_tenant;
 use crate::entity::space_person_request;
 use crate::repository::request_hold_episodes;
 use crate::repository::{MemberRepository, PersonRepository, PersonRequestRepository};
-use crate::{FactName, LibraryState, Write};
+use crate::{FactName, LibraryState, RequestSettings, Write};
 
 /// Advisory lock key for the periodic request-reminder job.
 pub const REQUEST_REMINDERS_LEASE: LeaseKey = LeaseKey::new(16);
@@ -135,13 +136,88 @@ async fn run_reminders_tick(tick: &JobContext, after: &mut Option<Uuid>) -> anyh
     Ok(())
 }
 
+/// Marks every request reminder already due at `now` as made, emitting no event.
+pub async fn mark_due_request_reminders(
+    database: &Database,
+    settings: &RequestSettings,
+    now: SystemTime,
+) -> anyhow::Result<u64> {
+    let now_dt = DateTime::<Utc>::from(now);
+    let now_ms = now_dt.timestamp_millis();
+    let now = stored_time(now_ms)?.with_timezone(&Utc);
+    let cutoff = now - chrono::Duration::from_std(settings.remind_after)?;
+    let mut after = None;
+    let mut marked = 0_u64;
+    loop {
+        let step = database
+            .write(async |tx| {
+                mark_next_due_reminder(tx, settings, after, (now_ms, now, cutoff)).await
+            })
+            .await?;
+        let Some((next, did_mark)) = step else {
+            break;
+        };
+        marked = marked.saturating_add(u64::from(did_mark));
+        after = next;
+        if after.is_none() {
+            break;
+        }
+    }
+    Ok(marked)
+}
+
+async fn mark_next_due_reminder(
+    tx: &DatabaseTransaction,
+    settings: &RequestSettings,
+    after: Option<Uuid>,
+    (now_ms, now, cutoff): (i64, DateTime<Utc>, DateTime<Utc>),
+) -> Result<Option<(Option<Uuid>, bool)>, DbErr> {
+    let repo = PersonRequestRepository::builder().connection(tx).build();
+    let mut candidates = repo.reminder_candidates(after, cutoff).await?.into_iter();
+    let Some(candidate) = candidates.next() else {
+        return Ok(None);
+    };
+    let id = candidate.id;
+    let next = candidates.next().map(|_| id);
+    let eligible = candidate.status == "pending"
+        && candidate.reminded_at.is_none()
+        && candidate.waits_on.is_some()
+        && candidate.opened_by != candidate.waits_on;
+    let pending = repo.pending_ids_at(&[id], now).await?;
+    let due = eligible
+        && !pending.is_empty()
+        && reminder_due_for(tx, &repo, &candidate, settings, (now_ms, now)).await?;
+    if due {
+        let mut active = candidate.into_active_model();
+        active.reminded_at = Set(Some(now.fixed_offset()));
+        repo.update(active).await?;
+    }
+    Ok(Some((next, due)))
+}
+
 async fn is_reminder_due(
     write: &Write<'_>,
     repo: &PersonRequestRepository<'_, DatabaseTransaction>,
     row: &space_person_request::Model,
     (now_ms, now): (i64, DateTime<Utc>),
-) -> anyhow::Result<bool> {
-    let settings = write.request_settings();
+) -> Result<bool, DbErr> {
+    reminder_due_for(
+        write.transaction(),
+        repo,
+        row,
+        write.request_settings(),
+        (now_ms, now),
+    )
+    .await
+}
+
+async fn reminder_due_for(
+    tx: &DatabaseTransaction,
+    repo: &PersonRequestRepository<'_, DatabaseTransaction>,
+    row: &space_person_request::Model,
+    settings: &RequestSettings,
+    (now_ms, now): (i64, DateTime<Utc>),
+) -> Result<bool, DbErr> {
     let since = now - settings.typical_wait_history;
     let typical_wait_ms = repo
         .typical_wait_ms(row, since, i64::from(settings.typical_wait_samples))
@@ -149,7 +225,7 @@ async fn is_reminder_due(
         .unwrap_or(settings.typical_wait_until_known.as_millis() as f64);
     let floor_ms = settings.remind_after.as_millis() as f64;
     let threshold_ms = (f64::from(settings.reminder_factor) * typical_wait_ms).max(floor_ms);
-    let episodes = request_hold_episodes(write.transaction(), row).await?;
+    let episodes = request_hold_episodes(tx, row).await?;
     let elapsed_ms = episodes.active_elapsed(wire_time(row.created_at), now_ms) as f64;
     Ok(elapsed_ms > threshold_ms)
 }

@@ -108,6 +108,9 @@ pub(super) async fn sign_in_ended_sentence(
         format!("Ask {sponsor} to reconnect it; nothing you do is recorded in Lorebay until then.");
     let reason = sign_in.end_reason.as_deref();
     match reason {
+        Some("restored") => Ok(format!(
+            "Lorebay was put back to an earlier time. Ask {sponsor} to reconnect this tool; nothing you do is recorded in Lorebay until then."
+        )),
         Some("disconnected" | "agent_disconnected") => {
             let at = sign_in
                 .ended_at

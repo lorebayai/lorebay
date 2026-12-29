@@ -138,6 +138,7 @@ core-cli-sign-in-ended-recovered = This CLI's sign-in ended: { $device } ended b
 core-cli-sign-in-ended-refresh-reused = This CLI's sign-in ended: { $device } ended because its refresh token was reused. Run lorebay login --server { $host }.
 core-cli-sign-in-ended-removed = This CLI's sign-in ended: { $device } ended because you were removed from this org. Run lorebay login --server { $host }.
 core-cli-sign-in-ended-reset = This CLI's sign-in ended: { $device } ended because your sign-in was reset. Run lorebay login --server { $host }.
+core-cli-sign-in-ended-restored = This CLI's sign-in ended: { $device } ended because { $host } was put back to an earlier time. Run lorebay login --server { $host }.
 core-cli-sign-in-ended-signed-out = This CLI's sign-in ended: { $device } was signed out. Run lorebay login --server { $host }.
 core-cli-sign-in-ended-signed-out-elsewhere = This CLI's sign-in ended: { $device } was signed out everywhere else. Run lorebay login --server { $host }.
 core-cli-sign-in-ended-unused = This CLI's sign-in ended: { $device } ended after { $idle } unused. Run lorebay login --server { $host }.

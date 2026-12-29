@@ -7,6 +7,7 @@ use chrono::{DateTime, SubsecRound, Utc};
 use futures_util::future::BoxFuture;
 use jiff::tz::TimeZone;
 use lorebay_jobs::{Job, JobContext, LeaseKey, ProcessRole, RunMode, every};
+use lorebay_storage::restore_released_at;
 use lorebay_types::Clock;
 use sea_orm::{DatabaseTransaction, DbErr, Set};
 use tracing::warn;
@@ -56,6 +57,10 @@ impl RelayCopyJob {
             return Ok(());
         }
         let now = DateTime::<Utc>::from(self.clock.now()).trunc_subsecs(6);
+        let released = context
+            .step(restore_released_at(context.database().connection()))
+            .await?
+            .map(|at| at.to_utc());
         let rows = RelayItemRows::new(context.database().connection());
         let mut after = None;
         while !context.is_stopping() {
@@ -64,7 +69,7 @@ impl RelayCopyJob {
                 .await?;
             let Some(&last) = page.last() else { break };
             after = Some(last);
-            self.schedule_page(context, page, now).await?;
+            self.schedule_page(context, page, now, released).await?;
         }
         Ok(())
     }
@@ -74,6 +79,7 @@ impl RelayCopyJob {
         context: &JobContext,
         page: Vec<RelayPartition>,
         now: DateTime<Utc>,
+        released: Option<DateTime<Utc>>,
     ) -> Result<()> {
         let accounts: Vec<_> = page
             .iter()
@@ -106,7 +112,7 @@ impl RelayCopyJob {
             };
             context
                 .step(context.database().write(async |tx| {
-                    schedule_partition(tx, partition, now, &zone, &self.emails).await
+                    schedule_partition(tx, partition, (now, released), &zone, &self.emails).await
                 }))
                 .await?;
         }
@@ -152,7 +158,7 @@ impl Job for RelayCopyJob {
 async fn schedule_partition(
     tx: &DatabaseTransaction,
     partition: RelayPartition,
-    now: DateTime<Utc>,
+    (now, released): (DateTime<Utc>, Option<DateTime<Utc>>),
     zone: &TimeZone,
     emails: &EmailSettings,
 ) -> Result<(), DbErr> {
@@ -168,6 +174,9 @@ async fn schedule_partition(
     // Storage's purge wait outlasts the tombstone's write and this one, so the account's purge removes a counter made here.
     lock_code_accounts(tx, &BTreeSet::from([partition.account]), now).await?;
     let items = RelayItemRows::new(tx);
+    if let Some(at) = released {
+        items.drop_before(partition, at.fixed_offset()).await?;
+    }
     let mut from = None;
     while let Some(at) = items.first_unassigned(partition, from).await? {
         let at = at.to_utc();

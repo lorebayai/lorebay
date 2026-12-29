@@ -4,6 +4,7 @@ use chrono::{DateTime, Datelike, TimeDelta, Utc};
 use lorebay_core::WriteOperation;
 use lorebay_http::ApiTime;
 use lorebay_messages::{Message, message};
+use lorebay_storage::restore_released_at;
 use lorebay_types::Secret;
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{DatabaseTransaction, DbErr, Set, TransactionTrait};
@@ -108,6 +109,14 @@ pub(crate) async fn start_hosted_session(
         .await?
         .ok_or(HostedSessionError::Unauthorized)?;
     let now = DateTime::<Utc>::from(state.clock.now());
+    // Refuse pre-release outside sign-ins before looking up or creating any account.
+    if let Some(released_at) = restore_released_at(state.database.connection()).await?
+        && token
+            .signed_in_at
+            .is_none_or(|at| at <= released_at.to_utc())
+    {
+        return Err(HostedSessionError::SessionEnded);
+    }
     let (Some(session_key), Some(method)) = (&token.session_key, &token.method) else {
         return Err(HostedSessionError::SessionEnded);
     };

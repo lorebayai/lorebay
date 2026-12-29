@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use lorebay_config::{DURATION_RANGE, DurationText, Group, SizeText};
 use lorebay_core::{FilesConfig, PreviewWorkConfig, ScannedPdfConfig};
+use lorebay_storage::check_keep_after_restore;
 use lorebay_types::Parts;
 use lorebay_web_api::UploadSlots;
 use serde::Deserialize;
@@ -60,6 +61,8 @@ pub struct FilesAdvanced {
     pub export_time_limit: Option<DurationText>,
     /// The most people one file link can name, 1 to 500; 50 by default.
     pub link_people: Option<i64>,
+    /// How long after a restore release file deletes wait, `1d` to `365d`; `35d` by default.
+    pub keep_after_restore: Option<DurationText>,
 }
 
 /// The `files.advanced.preview_link` keys, as written.
@@ -76,12 +79,16 @@ pub struct PreviewLink {
     pub renewed_every: Option<DurationText>,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct KeepAfterRestore(pub Duration);
+
 /// What the Web API and the server built from `files`, past what sits in Core's settings.
 #[derive(Debug)]
 pub(crate) struct BuiltFiles {
     upload_slots: Arc<UploadSlots>,
     grant_times: GrantTimes,
     tab_renewed_every: TabRenewedEvery,
+    keep_after_restore: KeepAfterRestore,
 }
 
 impl Files {
@@ -95,10 +102,15 @@ impl Files {
         let mut advanced = group.group("advanced");
         let upload_slots = UploadSlots::check(&mut advanced, self.advanced.uploads_at_once);
         let (grant_times, tab_renewed_every) = self.advanced.preview_link.check(&mut advanced);
+        let keep_after_restore = KeepAfterRestore(check_keep_after_restore(
+            self.advanced.keep_after_restore.as_ref(),
+            &mut advanced,
+        ));
         BuiltFiles {
             upload_slots: Arc::new(upload_slots),
             grant_times,
             tab_renewed_every,
+            keep_after_restore,
         }
     }
 
@@ -152,6 +164,7 @@ impl BuiltFiles {
         parts.insert(self.upload_slots);
         parts.insert(self.grant_times);
         parts.insert(self.tab_renewed_every);
+        parts.insert(self.keep_after_restore);
     }
 }
 

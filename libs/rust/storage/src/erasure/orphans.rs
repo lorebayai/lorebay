@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use futures_util::{FutureExt, future::BoxFuture};
 use lorebay_database::begin_read;
@@ -10,7 +10,9 @@ use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QuerySe
 
 use super::{BYTES, database_error};
 use crate::entity::purge_rows::{Column, Entity};
-use crate::{BlobObject, BlobStore, ErasureRegistry, Root, Settings, StorageError};
+use crate::{
+    BlobObject, BlobStore, ErasureRegistry, Root, Settings, StorageError, restore_keep_until,
+};
 
 /// This scan's lease in the library class, listed at `lorebay_jobs::LeaseKey`.
 pub const ORPHAN_SCAN_LEASE: LeaseKey = LeaseKey::new(2);
@@ -77,13 +79,22 @@ impl Job for OrphanScan {
 
 impl OrphanScan {
     async fn scan(&self, context: &JobContext) -> Result<(), StorageError> {
+        let keep_until = context
+            .step(restore_keep_until(context.database().connection()))
+            .await
+            .map_err(database_error)?;
+        let keep_owners =
+            keep_until.is_some_and(|until| self.clock.now() < SystemTime::from(until));
         let prefix = self.root.prefix();
         let mut cursor = None;
         while !context.is_stopping() {
             let page = context
                 .step(self.store.list(&prefix, cursor.as_deref()))
                 .await?;
-            if let Err(error) = self.scan_page(context, page.objects, &prefix).await {
+            if let Err(error) = self
+                .scan_page(context, page.objects, &prefix, keep_owners)
+                .await
+            {
                 tracing::error!(%error, "orphan scan page failed");
             }
             if page.cursor.is_none() || page.cursor == cursor {
@@ -99,6 +110,7 @@ impl OrphanScan {
         context: &JobContext,
         objects: Vec<BlobObject>,
         prefix: &str,
+        keep_owners: bool,
     ) -> Result<(), StorageError> {
         let marks = self.root.marks_prefix();
         let aged: Vec<_> = objects
@@ -106,6 +118,7 @@ impl OrphanScan {
             .filter(|object| {
                 object.location.starts_with(prefix)
                     && !object.location.starts_with(&marks)
+                    && !(keep_owners && under_owner_prefix(prefix, &object.location))
                     && self
                         .clock
                         .now()
@@ -156,4 +169,10 @@ impl OrphanScan {
         tx.commit().await.map_err(database_error)?;
         Ok(named)
     }
+}
+
+fn under_owner_prefix(prefix: &str, location: &str) -> bool {
+    location
+        .strip_prefix(prefix)
+        .is_some_and(|rest| rest.starts_with("tenants/") || rest.starts_with("accounts/"))
 }

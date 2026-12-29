@@ -4,19 +4,23 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow};
+use lorebay_auth::{count_live_sign_ins, release_credentials};
+use lorebay_core::mark_due_request_reminders;
 use lorebay_database::Database;
 use lorebay_http::{ProblemResponse, ProblemSettings, apply_problems};
 use lorebay_messages::{Value, message};
+use lorebay_notifications::{EmailSettings, close_waiting_deliveries, count_waiting_sends};
 use lorebay_problem::{ErrorCode, Problem};
 use lorebay_storage::{
-    BlobStore, BlobStoreKind, Config, RestoreMarks, Root, Settings, check_restore, current_restore,
-    default_blob_store,
+    BlobStore, BlobStoreKind, Config, RestoreMarks, Root, Settings, begin_release, check_restore,
+    current_restore, default_blob_store, delay_queued_bytes, finish_release,
 };
 use lorebay_types::{Clock, Parts};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use tokio::time::sleep;
 use uuid::Uuid;
 
+use crate::files::KeepAfterRestore;
 use crate::router::Routers;
 use crate::{RestoreAction, ServerConfig, fallback, health, messages};
 
@@ -65,6 +69,9 @@ pub(crate) async fn command(
     database: &Database,
     action: RestoreAction,
 ) -> Result<String> {
+    if let RestoreAction::Release { hold_id } = action {
+        return Box::pin(release(parts, database, hold_id)).await;
+    }
     let hold = current_restore(database).await?;
     match (&action, &hold) {
         (RestoreAction::Hold, Some(hold)) => return Ok(hold.id.to_string()),
@@ -99,9 +106,8 @@ pub(crate) async fn command(
     let auth = parts
         .get::<lorebay_auth::Settings>()
         .context("missing auth Settings")?;
-    let sign_ins =
-        lorebay_auth::count_live_sign_ins(database.connection(), clock.now(), &auth).await?;
-    let sends = lorebay_notifications::count_waiting_sends(database.connection()).await?;
+    let sign_ins = count_live_sign_ins(database.connection(), clock.now(), &auth).await?;
+    let sends = count_waiting_sends(database.connection()).await?;
     let time = |at: Option<DateTimeWithTimeZone>| {
         at.map_or_else(|| "unknown".into(), |at| at.to_rfc3339())
     };
@@ -112,6 +118,34 @@ pub(crate) async fn command(
         time(hold.newest_mark),
         if journal { "present" } else { "absent" }
     ))
+}
+
+async fn release(parts: &Parts, database: &Database, hold_id: Uuid) -> Result<String> {
+    let clock = parts.get::<Arc<dyn Clock>>().context("missing Clock")?;
+    let keep = parts
+        .get::<KeepAfterRestore>()
+        .context("missing KeepAfterRestore")?;
+    let auth = parts
+        .get::<lorebay_auth::Settings>()
+        .context("missing auth Settings")?;
+    let core = parts
+        .get::<lorebay_core::Settings>()
+        .context("missing core Settings")?;
+    let emails = parts
+        .get::<EmailSettings>()
+        .context("missing EmailSettings")?;
+    let storage = parts
+        .get::<Settings>()
+        .context("missing storage Settings")?;
+    let Some(keep_until) = begin_release(database, hold_id, clock.now(), keep.0).await? else {
+        return Ok(hold_id.to_string());
+    };
+    release_credentials(database, clock.now(), auth.accounts_batch).await?;
+    close_waiting_deliveries(database, clock.now(), emails.emails_batch).await?;
+    mark_due_request_reminders(database, &core.requests, clock.now()).await?;
+    delay_queued_bytes(database, keep_until, storage.purge_step).await?;
+    finish_release(database, hold_id, clock.now()).await?;
+    Ok(hold_id.to_string())
 }
 
 async fn open_marks(config: &Config, parts: &Parts) -> Result<Option<RestoreMarks>> {

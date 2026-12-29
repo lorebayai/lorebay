@@ -13,7 +13,7 @@ use lorebay_core::{
 };
 use lorebay_database::{Database, WriteError};
 use lorebay_jobs::LeaseKey;
-use lorebay_storage::Scope as ErasureScope;
+use lorebay_storage::{Scope as ErasureScope, restore_released_at};
 use lorebay_types::{Clock, Parts, Surface, SystemClock};
 use sea_orm::{DatabaseTransaction, DbErr};
 use thiserror::Error;
@@ -241,9 +241,11 @@ impl LogHandler for NotificationConsumer {
             } else {
                 None
             };
+            let delivers =
+                gate.delivers() && !is_before_release(transaction, event.occurred_at).await?;
             if let Some(account) = prepared.profiles.get(&event.id)
                 && after.is_none()
-                && gate.delivers()
+                && delivers
             {
                 reschedule_digest(
                     transaction,
@@ -267,7 +269,7 @@ impl LogHandler for NotificationConsumer {
             let inserted = NotificationRows::new(transaction)
                 .insert_many(&rows)
                 .await?;
-            if gate.delivers() {
+            if delivers {
                 let timing = (now, &self.settings.emails);
                 update
                     .deliver(transaction, &kept, &prepared, timing)
@@ -326,6 +328,15 @@ impl LogHandler for NotificationConsumer {
             Ok(())
         })
     }
+}
+
+async fn is_before_release(
+    transaction: &DatabaseTransaction,
+    occurred_at: DateTime<Utc>,
+) -> Result<bool, DbErr> {
+    Ok(restore_released_at(transaction)
+        .await?
+        .is_some_and(|at| occurred_at <= at.to_utc()))
 }
 
 fn changed_comment(event: &Event) -> Option<(Uuid, Uuid, Uuid)> {

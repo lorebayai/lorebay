@@ -9,20 +9,45 @@ use futures_util::{
     stream::{self, BoxStream},
 };
 use lorebay_config::{DurationText, Group};
-use lorebay_database::Database;
+use lorebay_database::{Database, WriteError};
 use lorebay_jobs::{Job, JobContext, LeaseKey, ProcessRole, RunMode, every};
 use lorebay_types::Clock;
 use sea_orm::prelude::{DateTimeUtc, DateTimeWithTimeZone};
-use sea_orm::{ActiveModelTrait, DatabaseTransaction, DbErr, EntityTrait, QuerySelect, Set};
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseTransaction, DbErr, EntityTrait,
+    QueryFilter, QueryOrder, QuerySelect, Set,
+};
+use thiserror::Error;
 use tokio::time::timeout;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use crate::entity::purge_rows::{Column as P, Entity as PurgeRows};
 use crate::entity::restore_state::{ActiveModel, Entity, Model};
-use crate::erasure::database_now;
-use crate::{BlobObject, BlobStore, Root};
+use crate::erasure::{BYTES, database_now};
+use crate::{BlobObject, BlobStore, PurgeClass, Root};
 
 const RESTORE_MARK_LEASE: LeaseKey = LeaseKey::new(26);
+const DAY_SECONDS: u64 = 24 * 3_600;
+const DEFAULT_KEEP_AFTER_RESTORE: Duration = Duration::from_secs(35 * DAY_SECONDS);
+const KEEP_AFTER_RESTORE_MIN: Duration = Duration::from_secs(DAY_SECONDS);
+const KEEP_AFTER_RESTORE_MAX: Duration = Duration::from_secs(365 * DAY_SECONDS);
+
+/// Refusals returned while releasing a restore hold.
+#[derive(Debug, Error)]
+pub enum ReleaseError {
+    #[error("database error: {0}")]
+    Database(#[from] DbErr),
+    #[error("hold ID does not match the current restore hold")]
+    HoldMismatch,
+}
+
+/// The timestamps left by the most recent restore release.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct RestoreWindow {
+    pub released_at: Option<DateTimeWithTimeZone>,
+    pub keep_until: Option<DateTimeWithTimeZone>,
+}
 
 /// The database and store times observed when a restore hold opened.
 #[derive(Clone, Debug, TypedBuilder)]
@@ -169,6 +194,173 @@ pub async fn current_restore(database: &Database) -> Result<Option<RestoreHold>>
         }))
 }
 
+/// Reads the release and file-retention timestamps from the singleton restore row.
+pub async fn restore_window(connection: &impl ConnectionTrait) -> Result<RestoreWindow, DbErr> {
+    let row = Entity::find_by_id(true)
+        .one(connection)
+        .await?
+        .ok_or_else(|| DbErr::RecordNotFound("restore state".into()))?;
+    Ok(RestoreWindow {
+        released_at: row.released_at,
+        keep_until: row.keep_until,
+    })
+}
+
+/// Reads the timestamp of the last completed restore release, if any.
+pub async fn restore_released_at(
+    connection: &impl ConnectionTrait,
+) -> Result<Option<DateTimeWithTimeZone>, DbErr> {
+    Ok(restore_window(connection).await?.released_at)
+}
+
+/// Reads the end of the post-restore file-retention window, if any.
+pub async fn restore_keep_until(
+    connection: &impl ConnectionTrait,
+) -> Result<Option<DateTimeWithTimeZone>, DbErr> {
+    Ok(restore_window(connection).await?.keep_until)
+}
+
+/// Begins releasing `hold_id` while keeping the server held until [`finish_release`].
+/// Returns `Ok(None)` when `hold_id` was already released, or `Ok(Some(keep_until))` to proceed.
+pub async fn begin_release(
+    database: &Database,
+    hold_id: Uuid,
+    now: SystemTime,
+    keep_after: Duration,
+) -> Result<Option<DateTimeWithTimeZone>, ReleaseError> {
+    let now_at = DateTimeUtc::from(now).fixed_offset();
+    let candidate = DateTimeUtc::from(now + keep_after).fixed_offset();
+    map_release_err(
+        database
+            .write(async |tx| -> Result<_, ReleaseError> {
+                let row = locked(tx).await?;
+                if row.hold_id != Some(hold_id) {
+                    return Err(ReleaseError::HoldMismatch);
+                }
+                if row.released_at.is_some() {
+                    return Ok(None);
+                }
+                // A second release must never shorten an active keep window.
+                let keep_until = row.keep_until.map_or(candidate, |old| old.max(candidate));
+                ActiveModel {
+                    id: Set(true),
+                    keep_until: Set(Some(keep_until)),
+                    updated_at: Set(now_at),
+                    ..Default::default()
+                }
+                .update(tx)
+                .await?;
+                Ok(Some(keep_until))
+            })
+            .await,
+    )
+}
+
+/// Marks `hold_id` released and catches the database mark sequence up to what the hold saw.
+pub async fn finish_release(
+    database: &Database,
+    hold_id: Uuid,
+    now: SystemTime,
+) -> Result<(), ReleaseError> {
+    let now_at = DateTimeUtc::from(now).fixed_offset();
+    let durable = database
+        .durable()
+        .await
+        .map_err(|error| ReleaseError::Database(DbErr::Custom(error.to_string())))?;
+    map_release_err(
+        durable
+            .write(async |tx| -> Result<(), ReleaseError> {
+                let row = locked(tx).await?;
+                if row.hold_id != Some(hold_id) {
+                    return Err(ReleaseError::HoldMismatch);
+                }
+                if row.released_at.is_some() {
+                    return Ok(());
+                }
+                ActiveModel {
+                    id: Set(true),
+                    seq: Set(row.seq.max(row.seen_seq)),
+                    marked_at: Set(Some(now_at)),
+                    released_at: Set(Some(now_at)),
+                    updated_at: Set(now_at),
+                    ..Default::default()
+                }
+                .update(tx)
+                .await?;
+                Ok(())
+            })
+            .await,
+    )
+}
+
+fn map_release_err<T>(result: Result<T, WriteError<ReleaseError>>) -> Result<T, ReleaseError> {
+    match result {
+        Ok(value) => Ok(value),
+        Err(WriteError::Database(error)) => Err(ReleaseError::Database(error)),
+        Err(WriteError::Operation(error)) => Err(error),
+        Err(WriteError::Timeout(error)) => {
+            Err(ReleaseError::Database(DbErr::Custom(error.to_string())))
+        }
+    }
+}
+
+/// Delays queued byte deletes due before `keep_until` in bounded writes.
+pub async fn delay_queued_bytes(
+    database: &Database,
+    keep_until: DateTimeWithTimeZone,
+    batch: u64,
+) -> Result<u64, WriteError<DbErr>> {
+    let mut delayed = 0_u64;
+    for class in [PurgeClass::Hour, PurgeClass::Day] {
+        loop {
+            let changed = delay_bytes_batch(database, class, keep_until, batch).await?;
+            delayed = delayed.saturating_add(changed);
+            if changed == 0 {
+                break;
+            }
+        }
+    }
+    Ok(delayed)
+}
+
+async fn delay_bytes_batch(
+    database: &Database,
+    class: PurgeClass,
+    keep_until: DateTimeWithTimeZone,
+    batch: u64,
+) -> Result<u64, WriteError<DbErr>> {
+    database
+        .write(async |tx| -> Result<u64, DbErr> {
+            let ids: Vec<Uuid> = PurgeRows::find()
+                .select_only()
+                .column(P::Id)
+                .filter(P::Class.eq(class.as_str()))
+                .filter(P::DoneAt.is_null())
+                .filter(P::DueAt.lt(keep_until))
+                .filter(P::Cause.eq(BYTES))
+                .order_by_asc(P::DueAt)
+                .order_by_asc(P::Id)
+                .limit(batch)
+                .into_tuple()
+                .all(tx)
+                .await?;
+            if ids.is_empty() {
+                return Ok(0);
+            }
+            let now = database_now(tx).await?;
+            Ok(PurgeRows::update_many()
+                .col_expr(P::DueAt, keep_until.into())
+                .col_expr(P::UpdatedAt, now.into())
+                .filter(P::Id.is_in(ids))
+                .filter(P::DoneAt.is_null())
+                .filter(P::DueAt.lt(keep_until))
+                .exec(tx)
+                .await?
+                .rows_affected)
+        })
+        .await
+}
+
 /// Checks `history.advanced.restore_mark_every` for the mark job.
 pub fn check_restore_mark_every(value: Option<&DurationText>, group: &mut Group<'_>) -> Duration {
     group
@@ -177,6 +369,18 @@ pub fn check_restore_mark_every(value: Option<&DurationText>, group: &mut Group<
             value,
             Duration::from_secs(10),
             Duration::from_secs(1)..=Duration::from_secs(5 * 60),
+        )
+        .value
+}
+
+/// Checks `files.advanced.keep_after_restore` for post-restore deletion delays.
+pub fn check_keep_after_restore(value: Option<&DurationText>, group: &mut Group<'_>) -> Duration {
+    group
+        .duration(
+            "keep_after_restore",
+            value,
+            DEFAULT_KEEP_AFTER_RESTORE,
+            KEEP_AFTER_RESTORE_MIN..=KEEP_AFTER_RESTORE_MAX,
         )
         .value
 }
