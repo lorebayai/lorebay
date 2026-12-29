@@ -7,9 +7,9 @@ use futures_util::future::BoxFuture;
 use lorebay_core::{
     AgentMembershipError, ApprovalValue, CallTarget, Caller, CallerError, ChangeReading,
     ControlOperation, ControlRequest, PersonRequestEntry, PersonRequestError, Refusal, RefusalKind,
-    ResolveAsk, ResolvedAsk, ServerWordPlace, ServerWordsInput, StoredReason, TextSanitizer,
-    Verdict, Write, WriteOperation, agent_departure_approval_values, change_holds,
-    lock_agent_control_departure, qualified_agent_name,
+    ResolveAsk, ResolvedAsk, ServerWordsInput, StoredReason, TextSanitizer, Verdict, Write,
+    WriteOperation, agent_departure_approval_values, change_holds, lock_agent_control_departure,
+    qualified_agent_name,
 };
 use lorebay_types::{Clock, Parts, unix_millis};
 use sea_orm::DatabaseTransaction;
@@ -28,7 +28,7 @@ use super::named_agents::{
 use super::stored::{require_stored_id, stored_id, wire_time};
 use crate::AgentSignInTimers;
 use crate::entity::{agent, agent_sign_in};
-use crate::problem::agent_only;
+use crate::problem::{agent_only, sponsor_only_disconnect};
 use crate::repository::{agent::AgentRepository, agent_sign_in::AgentSignInRepository};
 
 /// The agent operations auth owns, assembled before the library is opened.
@@ -136,20 +136,20 @@ impl ControlOperation for AgentOperation {
                     .iter()
                     .any(|permission| permission == "manage_agents")
             {
-                let sentence = write.state().settings().server_words.render(
-                    ServerWordPlace::SponsorOnlyAgentControl,
-                    &ServerWordsInput::builder()
-                        .agent("the agent")
-                        .sponsor("their person")
-                        .tenant("this organization")
-                        .action("disconnect")
-                        .build(),
-                );
+                let settings = write.state().settings();
+                let input = ServerWordsInput::builder()
+                    .agent("the agent")
+                    .sponsor("their person")
+                    .tenant("this organization")
+                    .action("disconnect")
+                    .build();
+                let sentence =
+                    sponsor_only_disconnect(&settings.server_words, &settings.released, &input);
                 return Err(CallerError::Refused(
                     Refusal::builder()
                         .kind(RefusalKind::Rule)
                         .code("access.role_not_allowed")
-                        .sentence(agent_only(sentence))
+                        .sentence(sentence)
                         .build(),
                 )
                 .into());

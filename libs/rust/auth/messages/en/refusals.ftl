@@ -29,6 +29,7 @@ auth-agent-sign-in-ended = This connection ended. Connect the tool again.
 auth-auth-unauthorized = Sign in to continue.
 auth-not-found-generic = It doesn't exist or you don't have access.
 auth-session-fresh-sign-in-required-recovery = This recovery ended. Ask for a new link.
+auth-sponsor-only-agent-disconnect = Only { $sponsor } or a Server admin can disconnect { $agent }.
 auth-tenant-slug-limit-username = You've changed your username { $max } times. Choose one you had before.
 auth-tenant-slug-taken-username = { $host }/{ $username } is taken. Try { $host }/{ $suggestion }.
 auth-validation-failed-agent-filter-all-cursor = Send `all=true` with `resolved_requests_cursor`.

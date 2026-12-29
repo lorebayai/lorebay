@@ -53,7 +53,7 @@ use super::tenant_deletion::end_agent_sign_ins;
 use crate::AuthState;
 use crate::entity::{agent, agent_session, agent_sign_in, agent_sign_in_agent, hand_off};
 use crate::messages;
-use crate::problem::{agent_only, not_found_problem};
+use crate::problem::{agent_only, not_found_problem, sponsor_only_disconnect};
 use crate::repository::agent::AgentRepository;
 use crate::repository::agent_session::AgentSessionRepository;
 use crate::repository::agent_sign_in::AgentSignInRepository;
@@ -5342,20 +5342,19 @@ async fn require_sponsored_manage_agents(
         .iter()
         .any(|permission| permission == "manage_agents")
     {
-        let sentence = state.library.settings().server_words.render(
-            lorebay_core::ServerWordPlace::SponsorOnlyAgentControl,
-            &lorebay_core::ServerWordsInput::builder()
-                .agent(target.name.clone())
-                .sponsor(person.name)
-                .tenant(namespace_name(fresh_caller.tenant_kind, tenant.name).name)
-                .action("disconnect")
-                .build(),
-        );
+        let settings = state.library.settings();
+        let input = lorebay_core::ServerWordsInput::builder()
+            .agent(target.name.clone())
+            .sponsor(person.name)
+            .tenant(namespace_name(fresh_caller.tenant_kind, tenant.name).name)
+            .action("disconnect")
+            .build();
+        let sentence = sponsor_only_disconnect(&settings.server_words, &settings.released, &input);
         return Err(CallerError::Refused(
             lorebay_core::Refusal::builder()
                 .kind(lorebay_core::RefusalKind::Rule)
                 .code("access.role_not_allowed")
-                .sentence(agent_only(sentence))
+                .sentence(sentence)
                 .build(),
         )
         .into());

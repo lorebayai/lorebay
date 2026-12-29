@@ -44,6 +44,7 @@ import { cx } from "../../styles/cx";
 import { nativeFocusOriginProps } from "../../styles/focus-origin";
 import { partClassName } from "../../styles/part-class-name";
 import { Button } from "../button";
+import { searchWords } from "../search-field/search-words";
 import styles from "./combobox.module.css";
 
 export { ComboboxStatus, ComboboxValue, createComboboxController };
@@ -63,10 +64,10 @@ export function matchesComboboxQuery(label: string, query: string) {
   if (!needle) return false;
   const name = foldLetters(label);
   if (name.startsWith(needle)) return true;
-  const words = name.split(/[\s.@_-]+/u);
-  return needle
-    .split(/\s+/u)
-    .every((part) => matchesFoldedTerm(words, name, part));
+  const terms = searchWords(query);
+  if (!terms.length) return false;
+  const words = searchWords(label);
+  return terms.every((part) => matchesFoldedTerm(words, name, part));
 }
 
 const matchWords = <T,>(item: ListItem<T>, query: string) =>

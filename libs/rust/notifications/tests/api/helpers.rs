@@ -31,13 +31,13 @@ use lorebay_core::{
     notification_names_in, people_in_tenant, read_notifications_in, register_positions,
     tenants_by_id,
 };
-use lorebay_messages::Message;
 use lorebay_database::{Database, DatabaseOptions, HostMigrations, begin_read, migrate};
 use lorebay_http::{ListenerKind, default_rate_limit_store};
 use lorebay_jobs::{
     InProcessLeases, JobLeases, JobRunner, PostgresLeases, ProcessRole, RunnerSettings, RunningJobs,
 };
 use lorebay_live::InProcessLiveBus;
+use lorebay_messages::Message;
 use lorebay_messages::{AccountLanguage, Catalogs, Value as MessageValue};
 use lorebay_notifications::{
     AccountEmailRead, AccountEmailState, AccountStop, Action, Channel, CurrentNotification,

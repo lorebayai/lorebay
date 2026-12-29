@@ -1,11 +1,14 @@
 import { foldLetters, matchesFoldedTerm } from "../../format/search-text";
 
 const wordSegmenter = new Intl.Segmenter(undefined, { granularity: "word" });
+const wordRunPattern = /[\p{L}\p{N}][\p{L}\p{N}\p{M}]*/gu;
 
 function segmentedWords(folded: string): string[] {
   const words: string[] = [];
-  for (const { segment, isWordLike } of wordSegmenter.segment(folded)) {
-    if (isWordLike) words.push(segment);
+  for (const run of folded.match(wordRunPattern) ?? []) {
+    for (const { segment, isWordLike } of wordSegmenter.segment(run)) {
+      if (isWordLike) words.push(segment);
+    }
   }
   return words;
 }

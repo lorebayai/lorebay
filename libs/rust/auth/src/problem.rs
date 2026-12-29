@@ -6,7 +6,9 @@ use axum::extract::{FromRequest, Request};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use chrono::{DateTime, Datelike, SecondsFormat};
-use lorebay_core::{CallerError, PersonError, Refusal, TenantError};
+use lorebay_core::{
+    CallerError, PersonError, Refusal, ServerWordPlace, ServerWords, ServerWordsInput, TenantError,
+};
 use lorebay_database::is_database_timeout;
 use lorebay_http::{
     AUTH_UNAUTHORIZED, ApiJson, ApiTime, CALLER_BROWSER_ONLY, IDEMPOTENCY_IN_PROGRESS,
@@ -17,6 +19,7 @@ use lorebay_http::{
 };
 use lorebay_messages::{Message, TimeStyle, Value as MessageValue, ceil_minute, message};
 use lorebay_problem::{ErrorCode, ExitCodes, InvalidField, PROBLEM_JSON, Problem, ProblemMembers};
+use lorebay_types::Released;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 use typed_builder::TypedBuilder;
@@ -734,6 +737,30 @@ pub(crate) fn agent_only(sentence: impl Into<String>) -> Message {
         reason = "agent-only refusal stays English"
     )]
     Message::verbatim(sentence.into())
+}
+
+/// Words the sponsor-only disconnect refusal, keeping a host override as written.
+pub(crate) fn sponsor_only_disconnect(
+    words: &ServerWords,
+    released: &Released,
+    input: &ServerWordsInput,
+) -> Message {
+    match words.entry_words(ServerWordPlace::SponsorOnlyAgentControl, input, released) {
+        Some(text) =>
+        {
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "host override of SponsorOnlyAgentControl stays as configured"
+            )]
+            Message::verbatim(text.unwrap_or_default())
+        }
+        None => message!(
+            messages,
+            "auth-sponsor-only-agent-disconnect",
+            sponsor = MessageValue::Text(input.sponsor.clone()),
+            agent = MessageValue::Text(input.agent.clone()),
+        ),
+    }
 }
 
 pub(crate) fn email_unavailable_message() -> Message {
