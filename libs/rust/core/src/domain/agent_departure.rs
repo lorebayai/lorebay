@@ -256,7 +256,9 @@ pub async fn agent_departure_reading(
     approval: Option<Uuid>,
 ) -> Result<Vec<crate::ReadingLine>, AgentMembershipError> {
     let tenant = &approver.tenant_id;
-    let effects = preview_departure(write.transaction(), tenant, input, approval).await?;
+    // Settling due holds uses the same instant, so the counts cover what it reopens.
+    let now = write.pick_now().await.map_err(anyhow::Error::from)?;
+    let effects = preview_departure(write.transaction(), tenant, input, (approval, now)).await?;
     let effects =
         readable_agent_departure_in(write.state(), write.transaction(), approver, effects).await?;
     let mut lines = vec![effects_line(&effects)];
@@ -442,21 +444,21 @@ pub async fn preview_agent_departure(
     tenant: &str,
     input: &AgentDepartureInput,
 ) -> Result<AgentDeparture, AgentMembershipError> {
-    preview_departure(transaction, tenant, input, None).await
+    let now = super::request_decide::live_database_now(transaction).await?;
+    preview_departure(transaction, tenant, input, (None, now)).await
 }
 
 pub(super) async fn preview_departure(
     transaction: &DatabaseTransaction,
     tenant: &str,
     input: &AgentDepartureInput,
-    approval: Option<Uuid>,
+    (approval, now): (Option<Uuid>, DateTime<Utc>),
 ) -> Result<AgentDeparture, AgentMembershipError> {
     let mut rows = departure_rows(transaction, tenant, input, usize::MAX).await?;
     rows.requests.retain(|row| Some(row.id) != approval);
-    let mut departure = rows.effective_counts(transaction).await?;
+    let mut departure = rows.effective_counts(transaction, now).await?;
     if disconnects(input) {
         let asker = OutsideAsker::Agent(require_stored_id(&input.agent_id)?);
-        let now = super::request_decide::live_database_now(transaction).await?;
         let outside = pending_outside_requests(transaction, tenant, asker, now).await?;
         let others = outside.iter().filter(|row| Some(row.id) != approval);
         departure.requests += others.count() as u64;
@@ -1304,16 +1306,16 @@ pub async fn preview_sponsored_agent_departure(
         .into_iter()
         .filter_map(|row| row.agent_id)
         .collect::<BTreeSet<_>>();
-    departure_rows_for(
+    let rows = departure_rows_for(
         transaction,
         tenant,
         &agents.into_iter().collect::<Vec<_>>(),
         scope,
         usize::MAX,
     )
-    .await?
-    .effective_counts(transaction)
-    .await
+    .await?;
+    let now = super::request_decide::live_database_now(transaction).await?;
+    rows.effective_counts(transaction, now).await
 }
 
 pub async fn remove_agent(
@@ -1872,8 +1874,8 @@ impl DepartureRows {
     async fn effective_counts(
         mut self,
         transaction: &DatabaseTransaction,
+        now: DateTime<Utc>,
     ) -> Result<AgentDeparture, AgentMembershipError> {
-        let now = super::request_decide::live_database_now(transaction).await?;
         let pending = PersonRequestRepository::builder()
             .connection(transaction)
             .build()

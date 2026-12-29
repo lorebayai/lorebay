@@ -1234,7 +1234,8 @@ async fn lowered_agent_line(
         .membership(AgentMembershipEffect::Keep)
         .build();
     let tenant = &ask.approver.tenant_id;
-    let effects = preview_departure(write.transaction(), tenant, &input, approval)
+    let now = write.pick_now().await.map_err(anyhow::Error::from)?;
+    let effects = preview_departure(write.transaction(), tenant, &input, (approval, now))
         .await
         .map_err(anyhow::Error::from)?;
     let preview = AgentRemovalPreview {
