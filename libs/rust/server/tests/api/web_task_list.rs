@@ -1,11 +1,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::SocketAddr;
 
+use lorebay_core::{NewTenant, TenantDetails, TenantKind};
 use serde_json::{Value, json};
 use tokio::task::JoinHandle;
+use uuid::Uuid;
 
 use crate::helpers::{
-    Fixture, browser_session, join_space_agent, json_call, oauth_agent_connection,
+    Fixture, browser_session, join_space_agent, json_call, oauth_agent_connection, seed_tenants,
     users_file_builder, write_users_file,
 };
 use crate::listeners::{configure, serve};
@@ -27,14 +29,16 @@ struct World {
     alice: String,
     bob: String,
     carol: String,
-    dave: String,
 }
 
 impl World {
-    async fn start() -> Self {
+    async fn start(extra_tenants: Vec<NewTenant>) -> Self {
         let mut fixture = Fixture::new().await;
         configure(&mut fixture.config);
-        let names = &["alice", "bob", "carol", "dave"];
+        if !extra_tenants.is_empty() {
+            seed_tenants(&fixture, extra_tenants).await.unwrap();
+        }
+        let names = &["alice", "bob", "carol"];
         let users = write_users_file(fixture.directory.path(), "users.json", names);
         fixture.config.users_file = Some(users);
         let (serving, (public, internal, _)) =
@@ -42,7 +46,6 @@ impl World {
         let alice = browser_session(internal, "alice").await;
         let bob = browser_session(internal, "bob").await;
         let carol = browser_session(internal, "carol").await;
-        let dave = browser_session(internal, "dave").await;
         Self {
             fixture,
             serving,
@@ -51,7 +54,6 @@ impl World {
             alice,
             bob,
             carol,
-            dave,
         }
     }
 
@@ -116,6 +118,12 @@ impl World {
     }
 }
 
+struct Seeded {
+    expected: BTreeMap<&'static str, Vec<String>>,
+    failed_alice_ask: String,
+    failed_key: String,
+}
+
 async fn new_task_pair(
     public: SocketAddr,
     space: &str,
@@ -145,14 +153,21 @@ async fn ask(public: SocketAddr, space: &str, agent: &str, body: Value) -> Strin
     created["id"].as_str().unwrap().to_owned()
 }
 
-async fn collect_group_keys(
+async fn collect_group_order(
     internal: SocketAddr,
     token: &str,
     space: &str,
     group: &str,
+    first: &Value,
     first_cursor: Option<&str>,
 ) -> Vec<String> {
-    let mut keys = Vec::new();
+    let mut keys: Vec<String> = first["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|item| item["group"] == group)
+        .map(|item| item["key"].as_str().unwrap().to_owned())
+        .collect();
     let mut cursor = first_cursor.map(str::to_owned);
     while let Some(current) = cursor.take() {
         let path = format!("{SPACES}/{space}/tasks?group={group}&limit=2&cursor={current}");
@@ -165,47 +180,144 @@ async fn collect_group_keys(
     keys
 }
 
-async fn seed_five_groups(world: &World, space: &str, agent: &str) {
+async fn seed_matrix_groups(world: &World, space: &str, agent: &str) -> Seeded {
     let ids = world.member_ids(space).await;
     let work = |title: &str| json!({"title": title});
-    let (_, w1_id) = new_task_pair(world.public, space, agent, work("Work 1")).await;
-    let (_, w2_id) = new_task_pair(world.public, space, agent, work("Work 2")).await;
-    new_task(world.public, space, agent, work("Work 3")).await;
-    for label in ["Wait 1", "Wait 2", "Wait 3"] {
+    let (w1, w1_id) = new_task_pair(world.public, space, agent, work("Work 1")).await;
+    let (w2, w2_id) = new_task_pair(world.public, space, agent, work("Work 2")).await;
+    let w3 = new_task(world.public, space, agent, work("Work 3")).await;
+    let ask_bob_work = json!({"to": ids["bob"], "question": "FYI?", "task_id": w3, "wait": false});
+    ask(world.public, space, agent, ask_bob_work).await;
+    let mut wait_keys = Vec::new();
+    for label in ["Wait 1", "Wait 2"] {
         let key = new_task(world.public, space, agent, work(label)).await;
         let body = json!({"to": ids["alice"], "question": "Go?", "task_id": key, "wait": false});
         ask(world.public, space, agent, body).await;
+        wait_keys.push(key);
     }
-    let look_fail = new_task(world.public, space, agent, work("Fail")).await;
+    let rev_alice = new_task(world.public, space, agent, work("Review Alice")).await;
+    let rev_body = json!({"state": "done", "review": true, "reviewer": ids["alice"], "result": {"headline": "Ready"}});
+    finish_task(world.public, space, agent, &rev_alice, rev_body).await;
+    wait_keys.push(rev_alice);
+
+    let (look_fail, failed_alice_ask, look_keys) =
+        seed_needs_a_look(world, space, agent, (&ids, &w1_id, &w2_id)).await;
+    let plan_keys = seed_planned(world, space, agent, (&ids, &w2_id)).await;
+    let done_keys = seed_done(world, space, agent, &ids).await;
+    let expected = BTreeMap::from([
+        ("waiting_on_you", wait_keys),
+        ("needs_a_look", look_keys),
+        ("working", vec![w3, w2, w1]),
+        ("planned", plan_keys),
+        ("done", done_keys),
+    ]);
+    Seeded {
+        expected,
+        failed_alice_ask,
+        failed_key: look_fail,
+    }
+}
+
+async fn seed_needs_a_look(
+    world: &World,
+    space: &str,
+    agent: &str,
+    (ids, w1_id, w2_id): (&BTreeMap<String, String>, &str, &str),
+) -> (String, String, Vec<String>) {
+    let work = |title: &str| json!({"title": title});
+    let fail = new_task(world.public, space, agent, work("Fail")).await;
     let failed = json!({"state": "failed", "reason": "Broke"});
-    finish_task(world.public, space, agent, &look_fail, failed).await;
+    finish_task(world.public, space, agent, &fail, failed).await;
+    let fail_ask =
+        json!({"to": ids["alice"], "question": "Retry?", "task_id": fail, "wait": false});
+    let fail_ask_id = ask(world.public, space, agent, fail_ask).await;
+    let blocked_body = json!({"title": "Blocked", "parent": w2_id, "blocked_by": [w1_id]});
+    let blocked = new_task(world.public, space, agent, blocked_body).await;
+    let ret = new_task(world.public, space, agent, work("Returned")).await;
+    let ret_done = json!({"state": "done", "review": true, "reviewer": ids["alice"], "result": {"headline": "Draft"}});
+    finish_task(world.public, space, agent, &ret, ret_done).await;
+    let ret_path = format!("{SPACES}/{space}/tasks/{ret}/return");
+    let ret_body = json!({"version": 1, "reason": "Needs detail"});
+    json_call(
+        world.internal,
+        ("POST", &ret_path),
+        &world.alice,
+        ret_body,
+        200,
+    )
+    .await;
     let look_wait = new_task(world.public, space, agent, work("Wait Bob")).await;
     let ask_bob =
         json!({"to": ids["bob"], "question": "Check?", "task_id": look_wait, "wait": true});
     ask(world.public, space, agent, ask_bob).await;
-    for (title, blocked_by) in [
-        ("Blocked", json!([w1_id])),
-        ("Plan 1", json!([])),
-        ("Plan 2", json!([])),
-        ("Plan 3", json!([])),
-    ] {
-        let body = json!({"title": title, "parent": w2_id, "blocked_by": blocked_by});
-        new_task(world.public, space, agent, body).await;
-    }
-    for (idx, reason) in ["Done 1", "Done 2", "Canceled"].into_iter().enumerate() {
-        let key = new_task(world.public, space, agent, work(reason)).await;
-        if idx < 2 {
-            let body = json!({"state": "done", "result": {"headline": reason}});
-            finish_task(world.public, space, agent, &key, body).await;
-        } else {
-            let path = format!("/api{SPACES}/{space}/tasks/{key}/cancel");
-            let body = json!({"reason": {"code": "not_needed", "words": reason}});
-            json_call(world.public, ("POST", &path), agent, body, 200).await;
-        }
-    }
+    let rev_bob = new_task(world.public, space, agent, work("Review Bob")).await;
+    let rev_body = json!({"state": "done", "review": true, "reviewer": ids["bob"], "result": {"headline": "Ready"}});
+    finish_task(world.public, space, agent, &rev_bob, rev_body).await;
+    (
+        fail.clone(),
+        fail_ask_id,
+        vec![fail, blocked, ret, look_wait, rev_bob],
+    )
 }
 
-async fn assert_group_pages(world: &World, space: &str, first: &Value) {
+async fn seed_planned(
+    world: &World,
+    space: &str,
+    agent: &str,
+    (ids, w2_id): (&BTreeMap<String, String>, &str),
+) -> Vec<String> {
+    let mut keys = Vec::new();
+    for title in ["Plan 1", "Plan 2", "Plan 3"] {
+        let body = json!({"title": title, "parent": w2_id, "blocked_by": []});
+        keys.push(new_task(world.public, space, agent, body).await);
+    }
+    let ask_bob =
+        json!({"to": ids["bob"], "question": "Scope?", "task_id": keys[2], "wait": false});
+    ask(world.public, space, agent, ask_bob).await;
+    keys
+}
+
+async fn seed_done(
+    world: &World,
+    space: &str,
+    agent: &str,
+    ids: &BTreeMap<String, String>,
+) -> Vec<String> {
+    let work = |title: &str| json!({"title": title});
+    let d1 = new_task(world.public, space, agent, work("Done 1")).await;
+    finish_task(
+        world.public,
+        space,
+        agent,
+        &d1,
+        json!({"state": "done", "result": {"headline": "Done 1"}}),
+    )
+    .await;
+    let old_ask = json!({"to": ids["alice"], "question": "Late?", "task_id": d1, "wait": false});
+    ask(world.public, space, agent, old_ask).await;
+    let d2 = new_task(world.public, space, agent, work("Done 2")).await;
+    finish_task(
+        world.public,
+        space,
+        agent,
+        &d2,
+        json!({"state": "done", "result": {"headline": "Done 2"}}),
+    )
+    .await;
+    let canceled = new_task(world.public, space, agent, work("Canceled")).await;
+    let path = format!("/api{SPACES}/{space}/tasks/{canceled}/cancel");
+    json_call(
+        world.public,
+        ("POST", &path),
+        agent,
+        json!({"reason": {"code": "not_needed", "words": "Canceled"}}),
+        200,
+    )
+    .await;
+    vec![canceled, d2, d1]
+}
+
+async fn assert_group_pages(world: &World, space: &str, first: &Value, seeded: &Seeded) {
     let groups = first["groups"].as_array().unwrap();
     let names: Vec<_> = groups
         .iter()
@@ -214,42 +326,46 @@ async fn assert_group_pages(world: &World, space: &str, first: &Value) {
     assert_eq!(names, EXPECTED_GROUPS);
     for entry in groups {
         let group = entry["group"].as_str().unwrap();
-        let count = entry["count"].as_u64().unwrap();
-        assert_eq!(count, 3, "{group}: {entry}");
+        let want = &seeded.expected[group];
+        assert_eq!(
+            entry["count"].as_u64().unwrap(),
+            want.len() as u64,
+            "{group}: {entry}"
+        );
         if group == "needs_a_look" {
             assert_eq!(entry["has_failed"], true);
         } else {
             assert!(entry.get("has_failed").is_none(), "{entry}");
         }
-        let mut seen: BTreeSet<String> = first["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|item| item["group"] == group)
-            .map(|item| item["key"].as_str().unwrap().to_owned())
-            .collect();
-        let rest = collect_group_keys(
+        let got = collect_group_order(
             world.internal,
             &world.alice,
             space,
             group,
+            first,
             entry["next_cursor"].as_str(),
         )
         .await;
-        assert_eq!(seen.len() + rest.len(), count as usize, "{group}");
-        for key in rest {
-            assert!(seen.insert(key), "duplicate in {group}");
-        }
+        let unique: BTreeSet<_> = got.iter().collect();
+        assert_eq!(unique.len(), got.len(), "duplicate in {group}: {got:?}");
+        assert_eq!(&got, want, "order mismatch in {group}");
     }
+    let fail_row = first["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["key"] == seeded.failed_key)
+        .unwrap();
+    assert_eq!(fail_row["waiting_request"]["id"], seeded.failed_alice_ask);
 }
 
 #[tokio::test]
 async fn web_task_list_pages_every_group_with_exact_counts_and_has_failed() {
-    let world = World::start().await;
+    let world = World::start(Vec::new()).await;
     let (space, agent) = world
         .create_space("Work", &[("bob", "contributor")], "Harbor")
         .await;
-    seed_five_groups(&world, &space, &agent).await;
+    let seeded = seed_matrix_groups(&world, &space, &agent).await;
 
     let path = format!("{SPACES}/{space}/tasks?limit=2");
     let first = json_call(
@@ -260,7 +376,7 @@ async fn web_task_list_pages_every_group_with_exact_counts_and_has_failed() {
         200,
     )
     .await;
-    assert_group_pages(&world, &space, &first).await;
+    assert_group_pages(&world, &space, &first, &seeded).await;
 
     let filtered_path = format!("{SPACES}/{space}/tasks?state=working&limit=2");
     let filtered = json_call(
@@ -279,10 +395,10 @@ async fn web_task_list_pages_every_group_with_exact_counts_and_has_failed() {
         .unwrap();
     assert_eq!(look["has_failed"], false);
 
-    let bad_path = format!("{SPACES}/{space}/tasks?group=waiting_on_people");
+    let bad_group = format!("{SPACES}/{space}/tasks?group=waiting_on_people");
     let bad = json_call(
         world.internal,
-        ("GET", &bad_path),
+        ("GET", &bad_group),
         &world.alice,
         Value::Null,
         422,
@@ -290,17 +406,24 @@ async fn web_task_list_pages_every_group_with_exact_counts_and_has_failed() {
     .await;
     assert_eq!(bad["code"], "validation.failed");
     assert!(bad.to_string().contains("waiting_on_you"), "{bad}");
+
+    let bad_cursor = format!("{SPACES}/{space}/tasks?person=nobody&cursor=invalid");
+    let refused = json_call(
+        world.internal,
+        ("GET", &bad_cursor),
+        &world.alice,
+        Value::Null,
+        422,
+    )
+    .await;
+    assert_eq!(refused["code"], "validation.failed");
     world.stop().await;
 }
 
 #[tokio::test]
 async fn web_task_list_prefers_readers_own_request_behind_older_one() {
-    let world = World::start().await;
-    let members = [
-        ("bob", "contributor"),
-        ("carol", "contributor"),
-        ("dave", "viewer"),
-    ];
+    let world = World::start(Vec::new()).await;
+    let members = [("bob", "contributor"), ("carol", "contributor")];
     let (space, agent) = world.create_space("Shared", &members, "Harbor").await;
     let ids = world.member_ids(&space).await;
     let key = new_task(world.public, &space, &agent, json!({"title": "Dual ask"})).await;
@@ -342,16 +465,19 @@ async fn web_task_list_prefers_readers_own_request_behind_older_one() {
     assert_eq!(carol["items"][0]["group"], "needs_a_look");
     assert_eq!(carol["items"][0]["waiting_request"]["id"], older);
 
-    let dave = json_call(
+    // Demote Bob to Viewer while his request stays open: he must see needs_a_look, not waiting_on_you.
+    let demote = format!("{SPACES}/{space}/members/bob");
+    json_call(
         world.internal,
-        ("GET", &path),
-        &world.dave,
-        Value::Null,
+        ("PATCH", &demote),
+        &world.alice,
+        json!({"role": "viewer", "confirm": true}),
         200,
     )
     .await;
-    assert_eq!(dave["items"][0]["group"], "needs_a_look");
-    assert_eq!(dave["items"][0]["waiting_request"]["id"], older);
+    let bob = json_call(world.internal, ("GET", &path), &world.bob, Value::Null, 200).await;
+    assert_eq!(bob["items"][0]["group"], "needs_a_look");
+    assert_eq!(bob["items"][0]["waiting_request"]["id"], older);
     world.stop().await;
 }
 
@@ -359,18 +485,37 @@ async fn seed_hidden_tasks(world: &World, secret: &str, agent: &str) {
     let work = |title: &str| json!({"title": title});
     new_task(world.public, secret, agent, work("Hidden work")).await;
     let fail = new_task(world.public, secret, agent, work("Hidden fail")).await;
-    let failed = json!({"state": "failed", "reason": "Hidden"});
-    finish_task(world.public, secret, agent, &fail, failed).await;
+    finish_task(
+        world.public,
+        secret,
+        agent,
+        &fail,
+        json!({"state": "failed", "reason": "Hidden"}),
+    )
+    .await;
     let wait = new_task(world.public, secret, agent, work("Hidden wait")).await;
     let ids = world.member_ids(secret).await;
-    let ask_body =
-        json!({"to": ids["alice"], "question": "Hidden?", "task_id": wait, "wait": true});
-    ask(world.public, secret, agent, ask_body).await;
+    ask(
+        world.public,
+        secret,
+        agent,
+        json!({"to": ids["alice"], "question": "Hidden?", "task_id": wait, "wait": true}),
+    )
+    .await;
 }
 
 #[tokio::test]
 async fn web_task_list_hides_unreadable_space_from_counts_and_rows() {
-    let world = World::start().await;
+    let other_org = NewTenant::builder()
+        .kind(TenantKind::Org)
+        .creator_account_id(None)
+        .id(Uuid::now_v7().to_string())
+        .details(
+            TenantDetails::new("Other".into(), "other".to_owned().try_into().unwrap()).unwrap(),
+        )
+        .creator_person_id(None)
+        .build();
+    let world = World::start(vec![other_org]).await;
     let (open, _) = world
         .create_space("Open", &[("bob", "contributor")], "Harbor")
         .await;
@@ -387,6 +532,17 @@ async fn web_task_list_hides_unreadable_space_from_counts_and_rows() {
     )
     .await;
     assert_eq!(denied["code"], "not_found.generic");
+
+    let other_path = "/v1/namespaces/other/spaces/secret/tasks";
+    let cross_org = json_call(
+        world.internal,
+        ("GET", other_path),
+        &world.bob,
+        Value::Null,
+        404,
+    )
+    .await;
+    assert_eq!(cross_org["code"], "not_found.generic");
 
     let open_path = format!("{SPACES}/{open}/tasks");
     let listed = json_call(

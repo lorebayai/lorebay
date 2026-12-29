@@ -41,8 +41,7 @@ use lorebay_core::{
     return_task as core_return_task, review_task, take_over_task, verify_task,
 };
 use lorebay_core::{
-    ActorChannel, WebTaskGroup, WebTaskGroupPage, WebTaskGroupQuery, WebTaskGroups, WebTaskItem,
-    list_web_task_groups,
+    ActorChannel, WebTaskGroup, WebTaskGroupQuery, WebTaskGroups, list_web_task_groups,
 };
 use lorebay_core::{
     CallTarget, ToolNaming, WriteCall, WriteOperation, Written, find_repeat, write_once,
@@ -2370,18 +2369,6 @@ impl TryFrom<TaskSummary> for SpaceTaskSummaryResponse {
     }
 }
 
-impl TryFrom<WebTaskItem> for SpaceTaskSummaryResponse {
-    type Error = ApiProblem;
-
-    fn try_from(item: WebTaskItem) -> Result<Self, Self::Error> {
-        Ok(Self {
-            group: Some(item.group.as_str()),
-            state_changed_at: api_time(item.summary.state_changed_at)?,
-            summary: item.summary.try_into()?,
-        })
-    }
-}
-
 impl TryFrom<NamespaceTaskSummary> for NamespaceTaskSummaryResponse {
     type Error = ApiProblem;
 
@@ -2431,23 +2418,15 @@ impl TryFrom<TaskGroups> for TaskGroupsResponse {
     type Error = ApiProblem;
 
     fn try_from(page: TaskGroups) -> Result<Self, Self::Error> {
-        Ok(Self::builder()
-            .space(page.space.map(Into::into))
-            .items(
-                page.items
-                    .into_iter()
-                    .map(SpaceTaskSummaryResponse::try_from)
-                    .collect::<Result<Vec<_>, _>>()?,
-            )
-            .next_cursor(page.next_cursor)
-            .groups(page.groups.map(|groups| {
-                groups
-                    .into_iter()
-                    .map(TaskGroupResponse::from)
-                    .collect::<Vec<_>>()
-            }))
-            .prompt(page.prompt.map(TaskListPromptResponse::from))
-            .build())
+        let groups = page
+            .groups
+            .map(|gs| gs.into_iter().map(TaskGroupResponse::from).collect());
+        let items = page
+            .items
+            .into_iter()
+            .map(SpaceTaskSummaryResponse::try_from)
+            .collect::<Result<Vec<_>, _>>()?;
+        build_groups_response(page.space, items, groups, page.next_cursor, page.prompt)
     }
 }
 
@@ -2465,35 +2444,47 @@ impl TryFrom<WebTaskGroups> for TaskGroupsResponse {
     type Error = ApiProblem;
 
     fn try_from(page: WebTaskGroups) -> Result<Self, Self::Error> {
-        Ok(Self::builder()
-            .space(page.space.map(Into::into))
-            .items(
-                page.items
-                    .into_iter()
-                    .map(SpaceTaskSummaryResponse::try_from)
-                    .collect::<Result<Vec<_>, _>>()?,
-            )
-            .next_cursor(page.next_cursor)
-            .groups(page.groups.map(|groups| {
-                groups
-                    .into_iter()
-                    .map(TaskGroupResponse::from)
-                    .collect::<Vec<_>>()
-            }))
-            .prompt(page.prompt.map(TaskListPromptResponse::from))
-            .build())
+        let groups = page.groups.map(|gs| {
+            gs.into_iter()
+                .map(|g| {
+                    TaskGroupResponse::builder()
+                        .group(g.group.as_str())
+                        .count(g.count)
+                        .next_cursor(g.next_cursor)
+                        .has_failed(g.has_failed)
+                        .build()
+                })
+                .collect()
+        });
+        let items = page
+            .items
+            .into_iter()
+            .map(|item| {
+                Ok::<_, ApiProblem>(SpaceTaskSummaryResponse {
+                    group: Some(item.group.as_str()),
+                    state_changed_at: api_time(item.summary.state_changed_at)?,
+                    summary: item.summary.try_into()?,
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        build_groups_response(page.space, items, groups, page.next_cursor, page.prompt)
     }
 }
 
-impl From<WebTaskGroupPage> for TaskGroupResponse {
-    fn from(page: WebTaskGroupPage) -> Self {
-        Self::builder()
-            .group(page.group.as_str())
-            .count(page.count)
-            .next_cursor(page.next_cursor)
-            .has_failed(page.has_failed)
-            .build()
-    }
+fn build_groups_response(
+    space: Option<SpaceIdentity>,
+    items: Vec<SpaceTaskSummaryResponse>,
+    groups: Option<Vec<TaskGroupResponse>>,
+    next_cursor: Option<String>,
+    prompt: Option<TaskListPrompt>,
+) -> Result<TaskGroupsResponse, ApiProblem> {
+    Ok(TaskGroupsResponse::builder()
+        .space(space.map(Into::into))
+        .items(items)
+        .next_cursor(next_cursor)
+        .groups(groups)
+        .prompt(prompt.map(TaskListPromptResponse::from))
+        .build())
 }
 
 impl From<SpaceIdentity> for TaskSpaceResponse {
@@ -2911,36 +2902,36 @@ pub(crate) async fn list<S: WebApiState>(
         .page_size(u64::from(page.limit_or(tool)))
         .cursor(page.cursor().map(str::to_owned))
         .build();
-    if !caller.is_agent() && caller.channel == Some(ActorChannel::Web) {
-        let mut page = list_web_task_groups(
-            state.library(),
-            &caller,
-            &path.space,
-            options,
-            query.try_into()?,
-        )
-        .await?;
-        let space = page
-            .space
-            .as_ref()
-            .map_or(path.space.as_str(), |space| space.id.as_str());
-        fill_connect_prompt(&state, &caller, space, &mut page.prompt).await?;
-        return Ok(Json(page.try_into()?));
-    }
-    let mut page = list_task_groups(
-        state.library(),
-        &caller,
-        &path.space,
-        options,
-        query.try_into()?,
-    )
-    .await?;
-    let space = page
-        .space
+    let (mut response, page_space, mut prompt) =
+        if !caller.is_agent() && caller.channel == Some(ActorChannel::Web) {
+            let page = list_web_task_groups(
+                state.library(),
+                &caller,
+                &path.space,
+                options,
+                query.try_into()?,
+            )
+            .await?;
+            let (s, p) = (page.space.clone(), page.prompt.clone());
+            (TaskGroupsResponse::try_from(page)?, s, p)
+        } else {
+            let page = list_task_groups(
+                state.library(),
+                &caller,
+                &path.space,
+                options,
+                query.try_into()?,
+            )
+            .await?;
+            let (s, p) = (page.space.clone(), page.prompt.clone());
+            (TaskGroupsResponse::try_from(page)?, s, p)
+        };
+    let space = page_space
         .as_ref()
         .map_or(path.space.as_str(), |space| space.id.as_str());
-    fill_connect_prompt(&state, &caller, space, &mut page.prompt).await?;
-    Ok(Json(page.try_into()?))
+    fill_connect_prompt(&state, &caller, space, &mut prompt).await?;
+    response.prompt = prompt.map(TaskListPromptResponse::from);
+    Ok(Json(response))
 }
 
 async fn fill_connect_prompt<S: WebApiState>(

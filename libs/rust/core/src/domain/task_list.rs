@@ -123,57 +123,65 @@ pub(crate) struct GroupQuery<'a> {
     pub done_after: i64,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub struct WebTaskGroups {
+    #[builder(default = None)]
     pub space: Option<SpaceIdentity>,
     pub items: Vec<WebTaskItem>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub groups: Option<Vec<WebTaskGroupPage>>,
     pub next_cursor: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[builder(default = None)]
     pub prompt: Option<TaskListPrompt>,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub struct WebTaskItem {
     pub group: WebTaskGroup,
     pub summary: TaskSummary,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub struct WebTaskGroupPage {
     pub group: WebTaskGroup,
     pub count: u64,
     pub next_cursor: Option<String>,
+    #[builder(default = None)]
     pub has_failed: Option<bool>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub struct WebTaskGroupQuery {
     pub filters: TaskFilters,
     pub group: Option<WebTaskGroup>,
+    #[builder(default = false)]
     pub without_prompt: bool,
 }
 
-#[derive(Clone, Debug)]
-pub(crate) struct WebGroupPosition {
-    pub group: WebTaskGroup,
-    pub rank: i32,
-    pub time: Option<DateTimeWithTimeZone>,
-    pub agent: Option<Uuid>,
-    pub number: i64,
-}
-
-#[derive(Clone, Debug)]
-pub(crate) struct WebGroupQuery<'a> {
-    pub tenant_id: Uuid,
-    pub space_id: Uuid,
-    pub filter: &'a TaskListFilter<'a>,
-    pub group: WebTaskGroup,
-    pub after: Option<&'a WebGroupPosition>,
-    pub limit: u64,
-    pub reader: Option<Uuid>,
-    pub done_after: i64,
+pub async fn list_task_groups(
+    state: &LibraryState,
+    caller: &Caller,
+    space: &str,
+    options: PageOptions,
+    query: TaskGroupQuery,
+) -> Result<TaskGroups, TaskError> {
+    query.filters.validate()?;
+    options.validate(state.settings().core.pages.largest)?;
+    state
+        .run_read(
+            caller,
+            LIST_TASKS,
+            CallTarget::Space(space),
+            async |handle| {
+                run_list_task_groups(state, handle, caller, space, (&options, &query)).await
+            },
+        )
+        .await
 }
 
 pub async fn list_web_task_groups(
@@ -197,6 +205,29 @@ pub async fn list_web_task_groups(
         .await
 }
 
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct WebGroupPosition {
+    pub group: WebTaskGroup,
+    pub rank: i32,
+    pub time: Option<DateTimeWithTimeZone>,
+    pub agent: Option<Uuid>,
+    pub number: i64,
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct WebGroupQuery<'a> {
+    pub tenant_id: Uuid,
+    pub space_id: Uuid,
+    pub filter: &'a TaskListFilter<'a>,
+    pub group: WebTaskGroup,
+    pub after: Option<&'a WebGroupPosition>,
+    pub limit: u64,
+    pub reader: Option<Uuid>,
+    pub done_after: i64,
+}
+
 async fn run_list_web_task_groups(
     state: &LibraryState,
     handle: OperationHandle<'_>,
@@ -210,16 +241,19 @@ async fn run_list_web_task_groups(
     let identity = space_identity(handle, &space_id.to_string()).await?;
     let now = state.now_millis()?;
     let Some(person_id) = filter_person_id(handle, caller, filters).await? else {
+        if options.cursor.is_some() {
+            return Err(TaskError::InvalidCursor);
+        }
         let unwanted = query.group.is_some() || query.without_prompt;
         let prompt =
             task_list_prompt((state, handle), caller, &authorized, (unwanted, now)).await?;
-        return Ok(WebTaskGroups {
-            space: Some(identity),
-            items: Vec::new(),
-            groups: query.group.is_none().then(empty_web_groups),
-            next_cursor: None,
-            prompt,
-        });
+        return Ok(WebTaskGroups::builder()
+            .space(Some(identity))
+            .items(Vec::new())
+            .groups(query.group.is_none().then(empty_web_groups))
+            .next_cursor(None)
+            .prompt(prompt)
+            .build());
     };
     let goal = filter_goal(handle, space_id, filters).await?;
     let list = filters
@@ -227,13 +261,7 @@ async fn run_list_web_task_groups(
         .map_err(anyhow::Error::from)?;
     let binding = cursor_binding(format!("web_task_groups:{list}"), 1, caller);
     let after = web_group_position(options, &binding)?;
-    let group = match after.as_ref() {
-        None => query.group,
-        Some(pos) if query.group.is_some_and(|g| g != pos.group) => {
-            return Err(TaskError::InvalidCursor);
-        }
-        Some(pos) => Some(pos.group),
-    };
+    let group = resolve_group(query.group, after.as_ref().map(|pos| pos.group))?;
     let unwanted = group.is_some() || query.without_prompt;
     let prompt = task_list_prompt((state, handle), caller, &authorized, (unwanted, now)).await?;
     let (items, groups, next_cursor) = load_web_group_page(
@@ -244,13 +272,13 @@ async fn run_list_web_task_groups(
         (options, filters, binding, group, after.as_ref(), now),
     )
     .await?;
-    Ok(WebTaskGroups {
-        space: Some(identity),
-        items,
-        groups,
-        next_cursor,
-        prompt,
-    })
+    Ok(WebTaskGroups::builder()
+        .space(Some(identity))
+        .items(items)
+        .groups(groups)
+        .next_cursor(next_cursor)
+        .prompt(prompt)
+        .build())
 }
 
 async fn load_web_group_page(
@@ -327,7 +355,7 @@ async fn load_web_group_page(
     let items = task_groups
         .into_iter()
         .zip(summaries)
-        .map(|(group, summary)| WebTaskItem { group, summary })
+        .map(|(group, summary)| WebTaskItem::builder().group(group).summary(summary).build())
         .collect();
     Ok((items, groups, next_cursor))
 }
@@ -385,16 +413,18 @@ impl<C: ConnectionTrait> WebGroupRead<'_, C> {
     ) -> Result<Page<task::Model>, TaskError> {
         let mut records = self
             .repository
-            .list_web_group(WebGroupQuery {
-                tenant_id: self.tenant_id,
-                space_id: self.space_id,
-                filter: &self.filter,
-                group,
-                after,
-                limit: self.page_size + 1,
-                reader: self.reader,
-                done_after: self.done_after,
-            })
+            .list_web_group(
+                WebGroupQuery::builder()
+                    .tenant_id(self.tenant_id)
+                    .space_id(self.space_id)
+                    .filter(&self.filter)
+                    .group(group)
+                    .after(after)
+                    .limit(self.page_size + 1)
+                    .reader(self.reader)
+                    .done_after(self.done_after)
+                    .build(),
+            )
             .await?;
         let has_more = records.len() as u64 > self.page_size;
         records.truncate(self.page_size as usize);
@@ -412,13 +442,28 @@ impl<C: ConnectionTrait> WebGroupRead<'_, C> {
 fn empty_web_groups() -> Vec<WebTaskGroupPage> {
     WebTaskGroup::ORDER
         .into_iter()
-        .map(|group| WebTaskGroupPage {
-            group,
-            count: 0,
-            next_cursor: None,
-            has_failed: (group == WebTaskGroup::NeedsALook).then_some(false),
+        .map(|group| {
+            WebTaskGroupPage::builder()
+                .group(group)
+                .count(0u64)
+                .next_cursor(None)
+                .has_failed((group == WebTaskGroup::NeedsALook).then_some(false))
+                .build()
         })
         .collect()
+}
+
+fn resolve_group<G: Copy + Eq>(
+    requested: Option<G>,
+    after: Option<G>,
+) -> Result<Option<G>, TaskError> {
+    let Some(after) = after else {
+        return Ok(requested);
+    };
+    if requested.is_some_and(|group| group != after) {
+        return Err(TaskError::InvalidCursor);
+    }
+    Ok(Some(after))
 }
 
 fn web_group_sort_key(
@@ -486,34 +531,15 @@ fn parse_web_group_position(value: &str) -> Option<WebGroupPosition> {
     if group == WebTaskGroup::Planned && !key.is_empty() && agent.is_none() {
         return None;
     }
-    Some(WebGroupPosition {
-        group,
-        rank,
-        time,
-        agent,
-        number,
-    })
-}
-
-pub async fn list_task_groups(
-    state: &LibraryState,
-    caller: &Caller,
-    space: &str,
-    options: PageOptions,
-    query: TaskGroupQuery,
-) -> Result<TaskGroups, TaskError> {
-    query.filters.validate()?;
-    options.validate(state.settings().core.pages.largest)?;
-    state
-        .run_read(
-            caller,
-            LIST_TASKS,
-            CallTarget::Space(space),
-            async |handle| {
-                run_list_task_groups(state, handle, caller, space, (&options, &query)).await
-            },
-        )
-        .await
+    Some(
+        WebGroupPosition::builder()
+            .group(group)
+            .rank(rank)
+            .time(time)
+            .agent(agent)
+            .number(number)
+            .build(),
+    )
 }
 
 async fn run_list_task_groups(
@@ -532,7 +558,7 @@ async fn run_list_task_groups(
         .map_err(anyhow::Error::from)?;
     let binding = cursor_binding(format!("task_groups:{list}"), 1, caller);
     let after = group_position(options, &binding)?;
-    let group = selected_group(query.group, after.as_ref())?;
+    let group = resolve_group(query.group, after.as_ref().map(|pos| pos.group))?;
     let now = state.now_millis()?;
     let unwanted = group.is_some() || query.without_prompt;
     let prompt = task_list_prompt((state, handle), caller, &authorized, (unwanted, now)).await?;
@@ -918,19 +944,6 @@ fn empty_groups() -> Vec<TaskGroupPage> {
             next_cursor: None,
         })
         .collect()
-}
-
-fn selected_group(
-    requested: Option<TaskGroup>,
-    after: Option<&GroupPosition>,
-) -> Result<Option<TaskGroup>, TaskError> {
-    let Some(after) = after else {
-        return Ok(requested);
-    };
-    if requested.is_some_and(|group| group != after.group) {
-        return Err(TaskError::InvalidCursor);
-    }
-    Ok(Some(after.group))
 }
 
 fn group_sort_key(group: TaskGroup, task: &task::Model, flag: i32, time: Option<i64>) -> String {

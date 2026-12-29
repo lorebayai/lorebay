@@ -31,6 +31,12 @@ pub(crate) struct ResolvedPick {
     pub scope_held: bool,
 }
 
+#[derive(Clone, Copy, Debug)]
+enum TaskRequestScope {
+    All,
+    BlockingOnly,
+}
+
 #[derive(Clone, Debug, Default)]
 pub(crate) struct PickDeadlines(BTreeMap<Uuid, Option<DateTime<Utc>>>);
 
@@ -322,7 +328,8 @@ impl<C: ConnectionTrait> RequestHoldRepository<'_, C> {
         tasks: Select<task::Entity>,
         now: DateTime<Utc>,
     ) -> Result<PickDeadlines, DbErr> {
-        self.task_deadlines_for(tasks, now, true).await
+        self.task_deadlines_for(tasks, now, TaskRequestScope::BlockingOnly)
+            .await
     }
 
     pub async fn all_task_deadlines(
@@ -330,14 +337,15 @@ impl<C: ConnectionTrait> RequestHoldRepository<'_, C> {
         tasks: Select<task::Entity>,
         now: DateTime<Utc>,
     ) -> Result<PickDeadlines, DbErr> {
-        self.task_deadlines_for(tasks, now, false).await
+        self.task_deadlines_for(tasks, now, TaskRequestScope::All)
+            .await
     }
 
     async fn task_deadlines_for(
         &self,
         tasks: Select<task::Entity>,
         now: DateTime<Utc>,
-        blocking_only: bool,
+        scope_kind: TaskRequestScope,
     ) -> Result<PickDeadlines, DbErr> {
         let ids = QuerySelect::query(&mut tasks.select_only().column(task::Column::Id))
             .clear_order_by()
@@ -345,7 +353,7 @@ impl<C: ConnectionTrait> RequestHoldRepository<'_, C> {
         let mut scope = request::Entity::find()
             .filter(request::Column::FromTaskId.in_subquery(ids))
             .filter(held_void_scope());
-        if blocking_only {
+        if matches!(scope_kind, TaskRequestScope::BlockingOnly) {
             scope = scope.filter(request::Column::Blocking.eq(true));
         }
         self.deadlines(scope, now).await
