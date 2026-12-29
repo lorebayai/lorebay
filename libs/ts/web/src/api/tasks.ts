@@ -128,7 +128,9 @@ const taskGoal = z.object({
   title: z.string(),
 });
 
-const sponsor = z.object({ id: z.string(), name: z.string() }).optional();
+const sponsor = z
+  .object({ id: z.string(), name: z.string(), former: z.boolean().optional() })
+  .optional();
 
 const taskSummaryFields = {
   short_link: z.string().nullish(),
@@ -150,6 +152,7 @@ const taskSummaryFields = {
   group: z.enum(taskGroupNames).nullable(),
   person: z.string(),
   person_id: z.string(),
+  person_former: z.boolean().optional(),
   agent_id: z.string().nullable(),
   holder_id: z.string().nullable().optional(),
   agent_name: z.string().nullable(),
@@ -486,7 +489,6 @@ const taskDetail = z.object({
   space: z.object({ id: z.string(), slug: z.string(), name: z.string() }),
   parent: parentTask.nullable(),
   person_id: z.string(),
-  person_former: z.boolean().optional(),
   holder_id: z.string().nullable(),
   holder: z.string().nullable(),
   planner_agent_id: z.string().nullable(),

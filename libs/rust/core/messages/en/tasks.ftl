@@ -248,6 +248,8 @@ work-end-stopped = stopped by { $name }
 work-end-task-canceled = not needed: { $task } was canceled
 work-end-wont-do = { $agent } won't do this
 
+core-feed-former-member = { $name } · former member
+
 export-task-agent = Agent: { $agent } (for { $person })
 export-task-canceled = Canceled: { $reason }
 export-task-created = Created: { $at }

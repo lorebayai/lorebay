@@ -1715,13 +1715,7 @@ impl RequestProjection<'_> {
             words: self.request_words(row)?,
             already_holds: None,
             resolution: self.resolution(row, &proposals)?,
-            receipts: Some(RequestReceipts {
-                picked_up_at: row
-                    .requester_agent_id
-                    .and(row.picked_up_at)
-                    .map(|at| ApiTime(at.with_timezone(&Utc))),
-                addressed: None,
-            }),
+            receipts: Some(request_receipts(row)),
             hold: self.hold(row)?,
             kind: request_wire_kind(row).into(),
             verb: request_wire_verb(&row.kind).into(),
@@ -3241,6 +3235,16 @@ pub(super) fn knowledge_decision_outcome(
         ("dismiss_knowledge", "Dismissed".into())
     } else {
         ("decline_knowledge", reason.unwrap_or("Declined").to_owned())
+    }
+}
+
+fn request_receipts(row: &space_person_request::Model) -> RequestReceipts {
+    RequestReceipts {
+        picked_up_at: row
+            .requester_agent_id
+            .and(row.picked_up_at)
+            .map(|at| ApiTime(at.with_timezone(&Utc))),
+        addressed: None,
     }
 }
 
