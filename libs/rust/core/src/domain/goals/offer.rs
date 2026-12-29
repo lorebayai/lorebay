@@ -420,17 +420,25 @@ async fn check_decision(
     Ok(())
 }
 
-pub(super) async fn open_ownership(
+pub(super) async fn open_ownerships(
     write: &Write<'_>,
     goal: &space_goal::Model,
-) -> Result<Option<space_person_request::Model>, GoalError> {
+) -> Result<Vec<space_person_request::Model>, GoalError> {
     Ok(PersonRequestRepository::builder()
         .connection(write.transaction())
         .build()
         .open_on_goal(goal.id, super::health::now(write)?)
         .await?
         .into_iter()
-        .find(|row| row.kind == "ownership"))
+        .filter(|row| row.kind == "ownership")
+        .collect())
+}
+
+pub(super) async fn open_ownership(
+    write: &Write<'_>,
+    goal: &space_goal::Model,
+) -> Result<Option<space_person_request::Model>, GoalError> {
+    Ok(requests::first_pending(open_ownerships(write, goal).await?))
 }
 
 pub(super) async fn transfer_owner(

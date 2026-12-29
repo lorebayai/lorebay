@@ -2,7 +2,7 @@ use lorebay_messages::{Message, Value, message};
 use sea_orm::{ActiveModelTrait, IntoActiveModel};
 use uuid::Uuid;
 
-use super::{open_ownership, transfer_owner, withdraw_offer, withdraw_owned_offers};
+use super::{open_ownerships, transfer_owner, withdraw_offer, withdraw_owned_offers};
 use crate::domain::goals::departure::goal_successor;
 use crate::domain::people::people_names;
 use crate::domain::request_not_me::{
@@ -168,10 +168,11 @@ pub(in crate::domain) async fn reopen_offer(
         .iter()
         .any(|relay| relay.operation == "offer_goal");
     if offer_voided
-        || open_ownership(write, &goal)
+        || open_ownerships(write, &goal)
             .await
             .map_err(anyhow::Error::from)?
-            .is_some_and(|other| other.id != row.id)
+            .into_iter()
+            .any(|other| other.id != row.id)
         || goal.owner_person_id == actor
     {
         row.status = "withdrawn".into();

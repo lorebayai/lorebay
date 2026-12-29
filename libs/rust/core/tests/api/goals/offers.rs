@@ -1,15 +1,19 @@
+use std::sync::Arc;
+
 use uuid::Uuid;
 
 use lorebay_core::{
-    Caller, Goal, GoalAccept, GoalDecline, GoalError, GoalOffer, LibraryState, PersonRequestTarget,
-    SpaceRole, accept_goal, decline_goal, offer_goal, read_person_request,
+    ActorChannel, Caller, Goal, GoalAccept, GoalDecline, GoalError, GoalOffer, LibraryState,
+    NotMeRequestInput, PersonRequestTarget, SpaceRole, accept_goal, decline_goal, not_me_request,
+    offer_goal, read_person_request,
 };
 
-use super::confirming::{confirm_not_me, relay_setup};
+use super::confirming::{confirm_not_me, relay_setup, sign_in, void_input};
 use super::findings::{pass, pass_fail, record, start, team};
 use super::pursuit::at;
 use super::*;
 use crate::helpers::{Gates, Pause, Records, change_space_member_role, next_pid};
+use crate::person_requests::{backdate, settlement_job_with};
 use crate::request_reads::RequestReadExt;
 
 async fn offer(
@@ -608,6 +612,89 @@ async fn not_me_acceptance_keeps_successor_who_already_owns_goal() {
             .goal;
         assert_eq!(kept.owner.id, accepted.owner.id);
         assert!(kept.waiting.is_empty());
+    })
+    .await;
+}
+
+async fn hold_declined_offer(state: &LibraryState, person: &Caller, agent: &Caller) -> String {
+    let decline = GoalDecline {
+        from_step_up_page: false,
+        request: None,
+        version: None,
+        reason: "Capacity".into(),
+        quote: Some("I cannot own this right now".into()),
+    };
+    state
+        .run_write(async |w| decline_goal(w, agent, at("G-1"), decline).await)
+        .await
+        .unwrap();
+    let web = Caller {
+        channel: Some(ActorChannel::Web),
+        ..person.clone()
+    };
+    let req = read_person_request(state, &web, SPACE, "R-1")
+        .await
+        .unwrap();
+    let r1_id = req.details.id.clone();
+    let read = serde_json::to_value(req).unwrap();
+    let decision = read["resolution"]["not_me"]["decision"].as_str().unwrap();
+    let hold = NotMeRequestInput {
+        hold: Some(true),
+        ..void_input(decision)
+    };
+    let target = PersonRequestTarget::Space {
+        space: SPACE,
+        request: "R-1",
+    };
+    state
+        .run_write(async |w| not_me_request(w, &web, target, hold).await)
+        .await
+        .unwrap();
+    r1_id
+}
+
+#[tokio::test]
+async fn held_not_me_on_declined_offer_withdraws_when_replacement_offer_exists() {
+    databases(async |f| {
+        f.space().await;
+        let resolver = Arc::new(TestCallerResolver::default());
+        let sam = member(f, "sam", SpaceRole::Contributor).await;
+        let pat = member(f, "pat", SpaceRole::Contributor).await;
+        let agent = sign_in(&resolver, f.agent.clone(), false);
+        let state = f.state_with(Gates {
+            caller: Some(resolver),
+            ..Gates::default()
+        });
+        set(f, &sam, SPACE, input()).await.unwrap();
+        offer(&state, &sam, &f.person, None).await.unwrap();
+        let r1_id = hold_declined_offer(&state, &f.person, &agent).await;
+        offer(&state, &sam, &pat, None).await.unwrap();
+        backdate(f, &r1_id).await.unwrap();
+        let jobs = settlement_job_with(f, state.clone()).await.unwrap();
+        wait_for_events(&f.database, 1, |e| e.kind == "request.decision_voided")
+            .await
+            .unwrap();
+        jobs.stop().await;
+        let superseded = read_person_request(&state, &sam, SPACE, "R-1")
+            .await
+            .unwrap();
+        assert_eq!(
+            superseded.details.reason.as_deref(),
+            Some("Another offer or a later ownership change supersedes this offer.")
+        );
+        assert_eq!(
+            serde_json::to_value(superseded).unwrap()["state"],
+            "withdrawn"
+        );
+        let goal = get_goal(&state, &sam, SPACE, "G-1", None)
+            .await
+            .unwrap()
+            .goal;
+        assert_eq!(goal.waiting.len(), 1);
+        assert_eq!(
+            goal.waiting[0].expect_full().waits_on.id.to_string(),
+            pat.person_id()
+        );
     })
     .await;
 }
