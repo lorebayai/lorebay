@@ -37,14 +37,43 @@ export function findPageSearch(
   return visible.find((node) => node instanceof HTMLInputElement) ?? visible[0];
 }
 
-export function focusPageSearch(root: HTMLElement | null): boolean {
+export function focusPageSearch(
+  root: HTMLElement | null,
+  words?: string,
+  onCancel?: (cancel: () => void) => void,
+): boolean {
   const control = findPageSearch(root);
   if (!control) return false;
   control.focus({ preventScroll: true });
   if (control.ownerDocument.activeElement !== control) return false;
   control.scrollIntoView({ block: "nearest" });
-  if (control instanceof HTMLButtonElement) control.click();
-  else control.select();
+  const trimmed = words?.trim();
+  if (control instanceof HTMLInputElement) {
+    if (trimmed) fillSearchInput(control, trimmed);
+    else control.select();
+    return true;
+  }
+  control.click();
+  if (!trimmed || !root) return true;
+  let canceled = false;
+  let frame = 0;
+  let tries = 0;
+  const fillWhenReady = () => {
+    if (canceled || !root.isConnected) return;
+    const next = findPageSearch(root);
+    if (next instanceof HTMLInputElement) {
+      next.focus({ preventScroll: true });
+      fillSearchInput(next, trimmed);
+      return;
+    }
+    tries += 1;
+    if (tries < 2) frame = requestAnimationFrame(fillWhenReady);
+  };
+  frame = requestAnimationFrame(fillWhenReady);
+  onCancel?.(() => {
+    canceled = true;
+    cancelAnimationFrame(frame);
+  });
   return true;
 }
 
@@ -58,73 +87,6 @@ function fillSearchInput(input: HTMLInputElement, words: string) {
   descriptor.set.call(input, words);
   input.dispatchEvent(new Event("input", { bubbles: true }));
   input.select();
-}
-
-function openKnowledgeInput(
-  control: HTMLButtonElement,
-  origin: HTMLElement,
-): { targetId: string; input?: HTMLInputElement } | undefined {
-  const targetId = control.getAttribute("aria-controls");
-  if (!targetId) return undefined;
-  const panel = control.ownerDocument.getElementById(targetId);
-  const input =
-    panel && origin.contains(panel)
-      ? panel.querySelector<HTMLInputElement>('input[type="search"]')
-      : null;
-  return {
-    targetId,
-    input: input && canReceiveFocus(input) ? input : undefined,
-  };
-}
-
-export function focusKnowledgeSearch(
-  root: HTMLElement | null,
-  origin: HTMLElement,
-  words: string,
-  onCancel: (cancel: () => void) => void,
-): boolean {
-  if (!words || !origin.isConnected || !root?.contains(origin)) return false;
-  const control = findPageSearch(origin);
-  if (!control) return false;
-  control.focus({ preventScroll: true });
-  if (control.ownerDocument.activeElement !== control) return false;
-  control.scrollIntoView({ block: "nearest" });
-  if (control instanceof HTMLInputElement) {
-    fillSearchInput(control, words);
-    return true;
-  }
-  const target = openKnowledgeInput(control, origin);
-  if (!target) return false;
-  if (target.input) {
-    target.input.focus({ preventScroll: true });
-    fillSearchInput(target.input, words);
-    return true;
-  }
-  control.click();
-  let canceled = false;
-  let frame = 0;
-  let tries = 0;
-  const fillWhenReady = () => {
-    if (canceled || !origin.isConnected || !root.contains(origin)) return;
-    const panel = origin.ownerDocument.getElementById(target.targetId);
-    const input =
-      panel && origin.contains(panel)
-        ? panel.querySelector<HTMLInputElement>('input[type="search"]')
-        : null;
-    if (input && canReceiveFocus(input)) {
-      input.focus({ preventScroll: true });
-      fillSearchInput(input, words);
-      return;
-    }
-    tries += 1;
-    if (tries < 2) frame = requestAnimationFrame(fillWhenReady);
-  };
-  frame = requestAnimationFrame(fillWhenReady);
-  onCancel(() => {
-    canceled = true;
-    cancelAnimationFrame(frame);
-  });
-  return true;
 }
 
 function listEntries(list: HTMLElement) {

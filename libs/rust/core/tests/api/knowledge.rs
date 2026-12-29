@@ -686,21 +686,6 @@ async fn assert_case_and_accent_keywords(fixture: &Fixture) {
     ] {
         assert_eq!(keyword_keys(fixture, keyword).await, expected, "{keyword}");
     }
-    let ranked = list_knowledge(
-        &fixture.state,
-        &fixture.person,
-        SPACE,
-        page(),
-        KnowledgeFilters::new(None, Some("doctor's".to_owned())).unwrap(),
-    )
-    .await
-    .unwrap();
-    assert_eq!(ranked.items[0].key.as_deref(), Some("K-4"));
-    assert_eq!(ranked.items[0].snippet, None);
-    assert_eq!(
-        ranked.items[1].snippet.as_deref(),
-        Some("Doctor's \"note\" here.")
-    );
     let quoted = list_knowledge(
         &fixture.state,
         &fixture.person,

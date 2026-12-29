@@ -104,7 +104,6 @@ import {
 import {
   canReceiveFocus,
   findPageSearch,
-  focusKnowledgeSearch,
   focusPageSearch,
   moveListFocus,
 } from "./list-keys";
@@ -667,31 +666,17 @@ export function AppFrame({
   const captureLocalSearch = useCallback(() => {
     const control = findPageSearch(frameRoot.current);
     const label = control?.getAttribute("aria-label");
-    const origin =
-      control?.closest<HTMLElement>("[data-knowledge-view]") ?? undefined;
     setLocalSearch(
       control && label
         ? {
             label,
             onSelect: (words) => {
-              const trimmed = words.trim();
-              if (trimmed && origin) {
-                if (!origin.isConnected || !frameRoot.current?.contains(origin))
-                  return;
-                if (
-                  focusKnowledgeSearch(
-                    frameRoot.current,
-                    origin,
-                    trimmed,
-                    (cancel) => {
-                      pendingSearch.current = cancel;
-                    },
-                  )
-                )
-                  return;
-              }
               // Resolve live at activation in case layout resized while Search was open.
-              if (!focusPageSearch(frameRoot.current)) {
+              if (
+                !focusPageSearch(frameRoot.current, words, (cancel) => {
+                  pendingSearch.current = cancel;
+                })
+              ) {
                 if (control instanceof HTMLButtonElement) control.click();
                 else control.focus();
               }
