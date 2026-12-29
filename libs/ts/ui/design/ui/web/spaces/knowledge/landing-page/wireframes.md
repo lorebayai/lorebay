@@ -9,7 +9,7 @@ The first level of Crew launch's Knowledge has a search field, grouped
 folder and entry rows, and an Everything cover. The waiting line counts
 changes the reader can review. It distinguishes waiting on the reader
 from waiting on somebody else. Personal context is the first item in
-More for Knowledge. Details holds the entry totals. When daily read data
+More for Knowledge. When daily read data
 is available, the five most-read entries and the daily figures sit under
 the cover, side by side at an opened pane width of 1000px or more.
 

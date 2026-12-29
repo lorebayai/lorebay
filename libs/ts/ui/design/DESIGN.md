@@ -1228,8 +1228,9 @@ here.
   inline). CSV previews keep heading and row numbers in view. Image zoom stays
   over the frame.
 - **Knowledge folders.** Keep the raised sheet (32px sides, 24px under, 10px
-  radius, `shadow-sheet`), colored head and folder strips (≤2 named; middle
-  folders are 24px edges with name on hover/focus). Home and folders show one
+  radius, `shadow-sheet`), colored head and folder strips. Show Knowledge,
+  the immediate parent, and up to two preceding 24px edges with names on
+  hover and focus. Home and folders show one
   waiting line, then "Agents read most" (five bars) and 14-day reads in folder
   colors. Nested folders inherit their parent's color. From a pane width of
   1000px the two figures sit side by side at equal width and height, below
@@ -1889,10 +1890,12 @@ here.
   one press target with a muted number at its start. Chosen lines take the
   selected-row colors, a bar at the start edge and a check at the end.
 - **Markdown editor.** The editor shares the reading frame and cover, with
-  the editable title in the cover. Folder, the required "In one sentence"
-  field and the Markdown body align with the writing column. "Publish" or
-  "Send for approval" sits in the cover on a computer and at the foot on
-  a phone.
+  the editable title in the cover. The required "In one sentence" field
+  and the expanding Markdown body align with the writing column.
+  The cover's options hold Preview, Kind, and available file and review
+  date actions. On a phone, formatting tools and the folder for an existing
+  entry are in the options too. "Publish" or "Send for approval" sits in the
+  cover on a computer and at the foot on a phone.
 - **ManualCopy.** When the clipboard refuses a value the page doesn't show,
   put the value under the action that failed, in CopyField's prompt block,
   at most eight lines tall and scrolling past that. On a sunken host, mix 6%

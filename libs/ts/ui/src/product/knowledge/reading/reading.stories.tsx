@@ -58,7 +58,6 @@ const args: ReadingProps = {
   },
   outgoing: [{ name: reference.title, entryId: "vendor-list" }],
   backlinks: [],
-  next: { name: reference.title, entryId: "vendor-list" },
   onEntry: () => undefined,
   onAddress: () => false,
 };

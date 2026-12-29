@@ -181,6 +181,13 @@ export function PhoneWorkspaceFooter({ children }: { children: ReactNode }) {
   return slot.host ? createPortal(children, slot.host) : null;
 }
 
+const FramePhoneActions = createContext<HTMLDivElement | null>(null);
+
+export function PhoneWorkspaceAction({ children }: { children: ReactNode }) {
+  const host = useContext(FramePhoneActions);
+  return host ? createPortal(children, host) : <>{children}</>;
+}
+
 export type FramePersonalLinks = {
   settings: string;
   profile: string;
@@ -579,6 +586,8 @@ export function AppFrame({
   };
   const [portalCount, setPortalCount] = useState(0);
   const [footerHost, setFooterHost] = useState<HTMLDivElement | null>(null);
+  const [phoneActionsHost, setPhoneActionsHost] =
+    useState<HTMLDivElement | null>(null);
   const mountPortalFooter = useCallback(() => {
     setPortalCount((count) => count + 1);
     return () => {
@@ -1650,6 +1659,7 @@ export function AppFrame({
                 />
               )}
               {compactAccount && accountMenu(true)}
+              <div ref={setPhoneActionsHost} className={css.phoneActionsHost} />
             </>
           )
         }
@@ -1703,25 +1713,27 @@ export function AppFrame({
                 />
               )}
               <FrameCompact.Provider value={compact}>
-                <FrameSingleKeys.Provider value={singleKeyShortcuts}>
-                  <FrameInboxKey.Provider value={registerInboxKey}>
-                    {/* Keep the wrapper mounted when a space leaves the list so editors keep their state. */}
-                    {spacePageLayout ? (
-                      <div
-                        className={css.spacePage}
-                        data-compact={compact || undefined}
-                      >
+                <FramePhoneActions.Provider value={phoneActionsHost}>
+                  <FrameSingleKeys.Provider value={singleKeyShortcuts}>
+                    <FrameInboxKey.Provider value={registerInboxKey}>
+                      {/* Keep the wrapper mounted when a space leaves the list so editors keep their state. */}
+                      {spacePageLayout ? (
+                        <div
+                          className={css.spacePage}
+                          data-compact={compact || undefined}
+                        >
+                          <FramePhoneFooter.Provider value={phoneFooterSlot}>
+                            {page}
+                          </FramePhoneFooter.Provider>
+                        </div>
+                      ) : (
                         <FramePhoneFooter.Provider value={phoneFooterSlot}>
                           {page}
                         </FramePhoneFooter.Provider>
-                      </div>
-                    ) : (
-                      <FramePhoneFooter.Provider value={phoneFooterSlot}>
-                        {page}
-                      </FramePhoneFooter.Provider>
-                    )}
-                  </FrameInboxKey.Provider>
-                </FrameSingleKeys.Provider>
+                      )}
+                    </FrameInboxKey.Provider>
+                  </FrameSingleKeys.Provider>
+                </FramePhoneActions.Provider>
               </FrameCompact.Provider>
               {arranging && onSpaceOrderChange && (
                 <ArrangeSpaces

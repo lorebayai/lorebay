@@ -229,8 +229,14 @@
   gap: var(--space-xs);
 }
 
-.coverEdit {
+.coverEdit,
+.coverComment {
   --button-ghost-text-color: var(--cover-ink);
+}
+
+.coverEdit {
+  box-shadow: inset 0 0 0 var(--space-border)
+    color-mix(in srgb, var(--cover-ink) 45%, transparent);
 }
 
 .coverIcon {
@@ -295,14 +301,20 @@
 
 .page[data-phone] .trail {
   min-block-size: 0;
-}
-
-.page[data-phone] .trail {
   display: block;
   flex: none;
   margin-inline: calc(-1 * var(--space-md));
   border-radius: 0;
   box-shadow: none;
+}
+
+.page[data-phone] .trail:has([data-folders-only]) {
+  margin-inline: 0;
+  background: transparent;
+}
+
+.page[data-space-page][data-phone-header] {
+  padding-block-start: 0;
 }
 
 .page[data-phone] .header {
@@ -346,6 +358,12 @@
 .phoneSearch {
   flex: 1;
   min-inline-size: 0;
+}
+
+.phoneSearch[data-variant] [role="search"] {
+  border-color: var(--color-outline-strong);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-raised);
 }
 
 .trail nav[data-path-bar] [dir="auto"] {
@@ -422,14 +440,4 @@
 .waitCaption > svg {
   flex: none;
   margin-inline-start: auto;
-}
-
-.folderDetails {
-  max-inline-size: var(--knowledge-pane-width);
-  box-sizing: border-box;
-  margin-inline: auto;
-  padding: var(--space-xs) var(--knowledge-pane-gutter, var(--space-xl))
-    var(--space-md);
-  color: var(--color-on-surface-muted);
-  font: var(--type-body-md);
 }

@@ -78,8 +78,8 @@
   text-wrap: balance;
 }
 
-.cover .title[data-long] h2,
-.cover .inner[data-back] h2 {
+.cover .title[data-long] :is(h2, textarea),
+.cover .inner[data-back] :is(h2, textarea) {
   font: var(--type-headline-md);
   font-variation-settings: var(--type-headline-md-variation);
 }

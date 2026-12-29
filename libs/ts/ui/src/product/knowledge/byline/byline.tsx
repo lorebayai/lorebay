@@ -284,13 +284,13 @@ export function Byline({
                 ? "ui.knowledge.byline.approvedByShort"
                 : "ui.knowledge.byline.approvedByOn",
               {
-                name: approver.name,
+                name: personLabel(t, approver),
                 date: approver.date,
               },
             )
           : author &&
             t("ui.knowledge.byline.writtenByOn", {
-              name: author.name,
+              name: personLabel(t, author),
               date: author.date,
             })));
     return line && visible ? (

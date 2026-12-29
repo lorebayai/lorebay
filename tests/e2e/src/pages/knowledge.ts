@@ -91,14 +91,13 @@ export class KnowledgePage {
     submitLabel: "Publish" | "Send for approval",
   ): Promise<void> {
     await this.editEntry(entryName);
-    const field = await this.write();
+    const field = this.write();
     await field.fill(body);
     await this.submit(submitLabel);
   }
 
-  /** Shows the open editor's Write tab and returns its body field. */
-  async write(): Promise<Locator> {
-    await this.page.getByRole("radio", { name: "Write", exact: true }).click();
+  /** Returns the open editor's Markdown field. */
+  write(): Locator {
     return this.page.getByRole("textbox", { name: "Body" });
   }
 
@@ -121,7 +120,7 @@ export class KnowledgePage {
     await this.page
       .getByRole("textbox", { name: "In one sentence" })
       .fill(title);
-    const field = await this.write();
+    const field = this.write();
     await field.fill(body);
     return field;
   }

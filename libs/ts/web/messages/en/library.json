@@ -22,9 +22,6 @@
     "ownWaiting": "{count, plural, one {# change from you or your agents is waiting for approval.} other {# changes from you or your agents are waiting for approval.}}",
     "linkCopied": "Link copied",
     "copyLinkManually": "Copy the link manually",
-    "factEntries": "Entries",
-    "factNew": "New",
-    "factAgentReads": "Agent reads, 14 days",
     "backToSpaces": "Back to Spaces",
     "linkLabel": "Knowledge link",
     "readOnly": "This space is read-only.",
@@ -43,8 +40,7 @@
     "removedEntry": "Removed entry",
     "history": "History",
     "edit": "Edit",
-    "emptyFolder": "This folder is empty.",
-    "details": "Details"
+    "emptyFolder": "This folder is empty."
   },
   "reading": {
     "removedBy": "Removed by <person>{name}</person> · {date}",
@@ -117,6 +113,11 @@
     "folderPlaceholder": "Choose a folder",
     "newFolderOption": "New folder…",
     "kindLabel": "Kind",
+    "more": "Editor options",
+    "preview": "Preview",
+    "write": "Write",
+    "showFormatting": "Show formatting",
+    "hideFormatting": "Hide formatting",
     "newFolderName": "New folder name",
     "useFolder": "Use folder",
     "titleLabel": "Title",

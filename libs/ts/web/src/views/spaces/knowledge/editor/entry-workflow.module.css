@@ -14,7 +14,15 @@
 }
 
 .phoneEditor {
-  --knowledge-pane-gutter: var(--space-md);
+  --knowledge-pane-gutter: max(
+    var(--space-md),
+    env(safe-area-inset-left),
+    env(safe-area-inset-right)
+  );
+}
+
+.phoneEditor [data-slot="knowledge-cover"] {
+  padding-block-start: env(safe-area-inset-top);
 }
 
 .editorClose {

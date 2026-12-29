@@ -212,6 +212,7 @@ export function Column({
   const selectedRow = useRef<HTMLLIElement>(null);
   const entries = items.filter(({ kind }) => kind === "entry");
   const folders = items.filter(({ kind }) => kind === "folder");
+  const foldersOnly = phone && root && entries.length === 0;
   const selectedIndex = entries.findIndex((entry) => entry.id === chosen);
   const selectedPage = Math.floor(selectedIndex / pageSize) + 1;
   const [pagesShown, setPagesShown] = useState(Math.max(1, selectedPage));
@@ -274,6 +275,7 @@ export function Column({
       data-column=""
       data-list-keys="[data-trail-row]"
       data-phone={phone || undefined}
+      data-folders-only={foldersOnly || undefined}
       data-tight={tight || undefined}
       tabIndex={-1}
       data-trail-track={id}
@@ -295,7 +297,9 @@ export function Column({
         ({ group, rows, label }) =>
           rows.length > 0 && (
             <section key={group} aria-label={label}>
-              <h3 className={styles.groupTitle}>{label}</h3>
+              {!(foldersOnly && group === "folders") && (
+                <h3 className={styles.groupTitle}>{label}</h3>
+              )}
               <ul className={styles.rows}>
                 {rows.map((item, index) => {
                   const isEntry = item.kind === "entry";

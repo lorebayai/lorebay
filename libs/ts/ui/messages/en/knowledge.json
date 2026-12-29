@@ -67,10 +67,7 @@
     "linksBroken": "Links · {count} broken",
     "connectedEntries": "Connected entries",
     "linkedFrom": "Linked from",
-    "linksTo": "Links to",
-    "entriesInFolder": "Entries in this folder",
-    "previousEntry": "Previous · <v>{name}</v>",
-    "nextEntry": "Next · <v>{name}</v>"
+    "linksTo": "Links to"
   },
   "rowMark": {
     "reviewLabel": "Review",

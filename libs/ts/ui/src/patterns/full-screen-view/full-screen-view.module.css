@@ -84,7 +84,8 @@
 }
 
 .view[data-custom-header] .content {
-  padding: 0;
+  padding-block-start: 0;
+  padding-inline: 0;
 }
 
 .content:focus-visible {

@@ -8,12 +8,10 @@ import {
 import { type RouteNavigation } from "../../../../shell/route-navigation";
 import { Reading } from "@lorebay/ui/reading";
 import {
-  compareNames,
   displayDate,
   entryFlag,
   knowledgeBacklinks,
   knowledgeLinks,
-  listedEntries,
   provenanceFor,
   type Entry,
   type Folder,
@@ -30,7 +28,6 @@ export interface ChangeLink {
 export function KnowledgeReading({
   entry,
   root,
-  folder,
   all,
   phone,
   activity,
@@ -49,7 +46,6 @@ export function KnowledgeReading({
 }: {
   entry: Entry;
   root: Folder;
-  folder: Folder;
   all: readonly Entry[];
   phone: boolean;
   activity: boolean;
@@ -122,12 +118,6 @@ export function KnowledgeReading({
     name,
     entryId: entryId && visibleIds.has(entryId) ? entryId : undefined,
   }));
-  const siblings = listedEntries(folder, false).sort((a, b) =>
-    compareNames(a, b, format.compare),
-  );
-  const index = siblings.findIndex(({ id }) => id === entry.id);
-  const neighbor = (item?: Entry) =>
-    item && { entryId: item.id, name: item.name };
   const approved = entry.approver;
   const flag = entryFlag({ ...entry, linksTo: outgoing }, asOf);
   const broken =
@@ -268,8 +258,6 @@ export function KnowledgeReading({
       outgoing={outgoing}
       backlinks={backlinks}
       brokenLinkCount={entry.brokenLinkCount}
-      previous={index > 0 ? neighbor(siblings[index - 1]) : undefined}
-      next={index >= 0 ? neighbor(siblings[index + 1]) : undefined}
       onEntry={onEntry}
       onAddress={(href) => {
         if (changeLink && href === changeLink.href) {

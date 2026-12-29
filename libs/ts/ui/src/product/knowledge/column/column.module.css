@@ -227,3 +227,7 @@
     background: var(--color-surface-hover);
   }
 }
+
+.column[data-folders-only] .row {
+  padding-inline: 0;
+}

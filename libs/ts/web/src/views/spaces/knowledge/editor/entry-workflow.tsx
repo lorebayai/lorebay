@@ -628,7 +628,7 @@ export function EntryEditorPage({
   const editor = (
     <EntryEditor
       draft={draft}
-      header={(titleNode) => (
+      header={(titleNode, options) => (
         <Cover
           title={draft.name}
           titleNode={titleNode}
@@ -640,7 +640,10 @@ export function EntryEditorPage({
               : undefined
           }
         >
-          {!phone && actions}
+          <div className={css.editorControls}>
+            {options}
+            {!phone && actions}
+          </div>
         </Cover>
       )}
       spaceName={spaceName}

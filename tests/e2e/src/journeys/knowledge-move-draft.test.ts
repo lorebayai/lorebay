@@ -41,7 +41,7 @@ test("core/spaces/knowledge: Keep an unsaved draft open when the entry moves und
   );
   await knowledge.expectEntryText("Original text.");
   await knowledge.editEntry("Guide");
-  const body = await knowledge.write();
+  const body = knowledge.write();
   await body.fill("Unsaved paragraph.");
 
   const refreshed = writer.waitForResponse(

@@ -79,7 +79,6 @@
   font: var(--type-label-md);
 }
 
-.editorOptions,
 .formGrid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -88,7 +87,6 @@
 }
 
 @container (inline-size < 22rem) {
-  .editorOptions,
   .formGrid {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -240,4 +238,24 @@
 .sheetInset {
   padding-inline: max(var(--space-gutter-phone), env(safe-area-inset-left))
     max(var(--space-gutter-phone), env(safe-area-inset-right));
+}
+
+.editorMore {
+  --icon-button-text-color: var(--cover-ink);
+}
+
+.optionsPanel {
+  display: grid;
+  gap: var(--space-xs);
+}
+
+.optionsPanel > button {
+  justify-content: start;
+  padding-inline: 0;
+  text-align: start;
+}
+
+.optionsPanel .editorExtras {
+  align-items: start;
+  flex-direction: column;
 }

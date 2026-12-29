@@ -322,31 +322,49 @@
 
 .root[data-variant="inline"] .bar .modeItem[data-checked] {
   box-shadow: none;
+  background: transparent;
+  text-decoration: underline;
 }
 
 .root[data-variant="inline"] .tools {
   margin-inline-start: 0;
 }
 
+.root[data-variant="inline"] .bar[data-formatting-only] .tools {
+  flex-wrap: nowrap;
+}
+
 .root[data-variant="inline"] .tools .tool {
   min-inline-size: var(--space-control-md);
-  min-block-size: var(--space-control-md);
   padding: 0;
   font-size: 0;
 }
 
+@media (pointer: fine) {
+  .root[data-variant="inline"] .tools .tool {
+    min-block-size: var(--space-control-md);
+  }
+}
+
+@media (pointer: coarse) {
+  .root[data-variant="inline"] .tools .tool {
+    min-inline-size: var(--space-target-touch);
+    min-block-size: var(--space-target-touch);
+  }
+}
+
 .root[data-variant="inline"] .text {
+  min-block-size: 4lh;
+  max-block-size: none;
   padding-inline: 0;
+  box-shadow: none;
   font: var(--type-body-lg);
+  resize: none;
 }
 
 .root[data-variant="inline"] .text:focus-visible {
   outline: var(--space-focus-ring) solid var(--color-primary);
   outline-offset: calc(-1 * var(--space-focus-ring));
-}
-
-.root[data-variant="inline"][data-preview] .tools {
-  display: none;
 }
 
 .root[data-variant="inline"] .preview {

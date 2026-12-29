@@ -52,7 +52,6 @@ export function KnowledgeWaiting({
     </Link>
   ) : (
     <div className={styles.waitLine}>
-      {actor}
       <p>{title}</p>
       <Button variant={mine ? "primary" : "secondary"} onClick={onOpen}>
         {t("web.library.waiting.review")}

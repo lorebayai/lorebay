@@ -8,7 +8,10 @@ import { isReleased } from "../../../../capabilities";
 import { copyText } from "../../../../shell/copy-text";
 import { ManualCopy } from "@lorebay/ui/manual-copy";
 import { routePath } from "../../../../routes";
-import { FrameWebBase } from "../../../../shell/app-frame";
+import {
+  FrameWebBase,
+  PhoneWorkspaceAction,
+} from "../../../../shell/app-frame";
 import {
   allowedRouteHref,
   followRouteLink,
@@ -17,11 +20,9 @@ import {
   viewStateKey,
   type SceneNavigation,
 } from "../../../../shell/route-navigation";
-import { DailyBars } from "@lorebay/ui/cover-numbers";
-import { FactList, type Fact } from "@lorebay/ui/fact-list";
 import { Button } from "@lorebay/ui/button";
 import { IconButton } from "@lorebay/ui/icon-button";
-import { MessageSquare } from "lucide-react";
+import { MessageSquare, Search } from "lucide-react";
 import { Link } from "@lorebay/ui/link";
 import { useTrailMotion, type TrailItem } from "@lorebay/ui/column";
 import { Cover } from "@lorebay/ui/cover";
@@ -40,6 +41,7 @@ import {
 } from "react";
 import {
   CommentsPanel,
+  commentCount,
   commentLauncher,
   type RecordComments,
 } from "../../comments/comments-panel";
@@ -55,7 +57,7 @@ import { AddressStateView } from "../../../../shell/not-found/address-state-view
 import { OfflineNotice, PageListState } from "../../../../shell/state-view";
 import { ReadFigures, RulesLimit } from "./folder-pane";
 import { KnowledgeColumn } from "./knowledge-column";
-import { KnowledgeHeader } from "./knowledge-header";
+import { KnowledgeHeader, KnowledgeMenu } from "./knowledge-header";
 import { KnowledgeReading, type ChangeLink } from "./knowledge-reading";
 import { KnowledgeResults, type KnowledgeSearch } from "./knowledge-results";
 import { KnowledgeWaiting } from "./knowledge-waiting";
@@ -64,7 +66,6 @@ import {
   entriesIn,
   entryAddress,
   entryCount,
-  folderNumbers,
   knowledgeHref,
   levelsAt,
   syntheticRulesFolderId,
@@ -272,7 +273,10 @@ function KnowledgeLibrary(
   const search =
     shownQuery.trim() && !props.entryEditor ? props.search : undefined;
   const searching = Boolean(search);
-  const reviewHref = `${baseHref}?view=review`;
+  const reviewParams = new URLSearchParams({ view: "review" });
+  if (path.length && !entry && pendingReview?.request)
+    reviewParams.set("request", pendingReview.request);
+  const reviewHref = `${baseHref}?${reviewParams}`;
   const personalContext =
     isReleased("space_pages", navigation.released) &&
     !listBlocked &&
@@ -304,6 +308,25 @@ function KnowledgeLibrary(
     setContextOpening(undefined);
   const pageRef = useRef<HTMLElement>(null);
   const trailRef = useRef<HTMLDivElement>(null);
+  const [phoneSearch, setPhoneSearch] = useState<string>();
+  const coverSearch = phone && (path.length > 0 || Boolean(entry));
+  const coverShown =
+    coverSearch && !listBlocked && !props.empty && !props.entryEditor;
+  const phoneSearchOpen =
+    coverShown &&
+    (phoneSearch === path.join("/") || Boolean(shownQuery.trim()));
+
+  function closePhoneSearch() {
+    onQuery("");
+    setPhoneSearch(undefined);
+    requestAnimationFrame(() => {
+      pageRef.current
+        ?.querySelector<HTMLElement>(
+          "[data-entry-menu], [data-folder-menu], [data-cover-search]",
+        )
+        ?.focus();
+    });
+  }
   const localFocus = useRef<KnowledgeFocusRequest | undefined>(undefined);
   const { focusStore } = props;
   const readFocus = () => (focusStore ? focusStore.read() : localFocus.current);
@@ -537,18 +560,17 @@ function KnowledgeLibrary(
       (linkKey && dismissedCommentLink !== linkKey)),
   );
   const commentAction = "/comments";
-  const entryActions =
-    commentRecord && phone
-      ? [
-          ...(props.entryActions ?? []).filter(
-            ({ id }) => id !== commentAction,
-          ),
-          {
-            id: commentAction,
-            label: commentLauncher(t, commentRecord),
-          },
-        ]
-      : props.entryActions?.filter(({ id }) => id !== commentAction);
+  const hasPhoneSearch = coverShown && searchable;
+  const entryActions = [
+    ...(hasPhoneSearch
+      ? [{ id: "/search", label: t("web.library.header.searchLabel") }]
+      : []),
+    ...(commentRecord && phone
+      ? [{ id: commentAction, label: commentLauncher(t, commentRecord) }]
+      : []),
+    ...(props.entryActions ?? []).filter(({ id }) => id !== commentAction),
+  ];
+  const visibleComments = commentRecord && commentCount(commentRecord);
   const pin =
     isReleased("pins", navigation.released) && !invalidAddress
       ? readerPin(props.pin, canWrite)
@@ -570,6 +592,10 @@ function KnowledgeLibrary(
   }
 
   function handleEntryAction(action: string) {
+    if (action === "/search") {
+      setPhoneSearch(pathKey);
+      return;
+    }
     if (action === commentAction && commentRecord) {
       setOpenCommentRecord(commentRecord.recordId);
       return;
@@ -611,7 +637,6 @@ function KnowledgeLibrary(
             {...{
               entry,
               root,
-              folder: addressFolder,
               all,
               phone,
               activity,
@@ -638,21 +663,24 @@ function KnowledgeLibrary(
         ));
 
   const ancestors = levels.slice(0, -1);
+  const parentDepth = ancestors.length - 1;
   const desktopColumn = !phone && (
     <>
-      {ancestors.map((folder, depth) => (
-        <Spine
-          key={JSON.stringify(path.slice(0, depth))}
-          folder={folder}
-          depth={depth}
-          edge={depth > 0 && depth < ancestors.length - 1}
-          onOpen={(keyboard) => {
-            step(depth, keyboard);
-          }}
-        />
-      ))}
+      {ancestors.map((folder, depth) =>
+        depth === 0 || depth >= parentDepth - 2 ? (
+          <Spine
+            key={JSON.stringify(path.slice(0, depth))}
+            folder={folder}
+            depth={depth}
+            edge={depth > 0 && depth < parentDepth}
+            onOpen={(keyboard) => {
+              step(depth, keyboard);
+            }}
+          />
+        ) : null,
+      )}
       <KnowledgeColumn
-        key={`${at.id}:${order}`}
+        key={`${pathKey}:${order}`}
         folder={at}
         depth={path.length}
         {...{ path, entry, opened, limit, order }}
@@ -663,29 +691,6 @@ function KnowledgeLibrary(
       />
     </>
   );
-  const numbers = (folder: Folder, isPhone = false) => {
-    const { entries, fresh, daily } = folderNumbers(folder);
-    const facts: Fact[] = [
-      {
-        label: t("web.library.view.factEntries"),
-        value: format.number(entries),
-      },
-    ];
-    if (fresh > 0)
-      facts.push({
-        label: t("web.library.view.factNew"),
-        value: format.number(fresh),
-      });
-    if (activity && isPhone) {
-      facts.push({
-        label: t("web.library.view.factAgentReads"),
-        value: format.number(daily.reduce((total, count) => total + count, 0)),
-        figure: <DailyBars counts={daily} variant="phone" />,
-      });
-    }
-    return <FactList facts={facts} phone={isPhone} variant="cover" />;
-  };
-
   function openColumn(
     folder: Folder,
     depth: number,
@@ -794,20 +799,29 @@ function KnowledgeLibrary(
   }
 
   const banner = edge === "readonly" && props.readOnlyNotice;
-  const header = (
-    <KnowledgeHeader
-      key={pathKey}
-      {...{ phone, onQuery, onHealth }}
-      // Results can't show beside an editor, so neither does their field.
-      searchable={searchable && !props.entryEditor}
-      onAction={runAction}
-      query={shownQuery}
-      blocked={listBlocked}
-      empty={props.empty}
-      canEdit={canEdit && canWrite && !props.entryEditor}
-      newEntryInPage={props.empty && !searching && !props.onConnectTool}
+  const folderCover =
+    path.length > 0 &&
+    !entry &&
+    !props.entryEditor &&
+    !searching &&
+    !listBlocked &&
+    !props.empty;
+  const canCreate = canEdit && canWrite && !props.entryEditor;
+  const newEntryInPage = props.empty && !searching && !props.onConnectTool;
+  const libraryMenu = (
+    <KnowledgeMenu
+      {...{ phone, order, onHealth, activity }}
+      folder={folderCover}
+      canEdit={canCreate && !newEntryInPage}
       canReview={canReview && canWrite}
-      root={path.length === 0}
+      onAction={runAction}
+      onSearch={
+        folderCover && hasPhoneSearch
+          ? () => {
+              setPhoneSearch(pathKey);
+            }
+          : undefined
+      }
       contextLauncherRef={contextLauncher}
       onContext={
         personalContext &&
@@ -819,8 +833,6 @@ function KnowledgeLibrary(
           });
         })
       }
-      activity={activity}
-      order={order}
       onOrder={(next) => {
         onLocation({ ...location, order: next });
       }}
@@ -829,18 +841,41 @@ function KnowledgeLibrary(
           ? counts.fix
           : undefined
       }
-      onReview={() => {
-        onReview();
-      }}
+      onReview={onReview}
     />
   );
+  const header =
+    coverShown && !phoneSearchOpen ? (
+      <VisuallyHidden render={<h1 />}>
+        {t("web.library.header.title")}
+      </VisuallyHidden>
+    ) : (
+      <KnowledgeHeader
+        key={pathKey}
+        {...{ phone, onQuery, newEntryInPage }}
+        searchable={searchable && !props.entryEditor}
+        onAction={runAction}
+        query={shownQuery}
+        blocked={listBlocked}
+        empty={props.empty}
+        canEdit={canCreate}
+        menu={
+          folderCover || coverShown ? undefined : phone && !coverSearch ? (
+            <PhoneWorkspaceAction>{libraryMenu}</PhoneWorkspaceAction>
+          ) : (
+            libraryMenu
+          )
+        }
+        onCloseSearch={phoneSearchOpen ? closePhoneSearch : undefined}
+      />
+    );
   return (
     <article
       ref={pageRef}
       className={styles.page}
       data-phone={phone || undefined}
       data-phone-content-scroll={phone || undefined}
-      data-phone-header={(phone && (path.length > 0 || !!entry)) || undefined}
+      data-phone-header={coverSearch || undefined}
       data-knowledge-view=""
       data-space-page={props.spacePageLayout || undefined}
       data-page-column="library"
@@ -1004,7 +1039,9 @@ function KnowledgeLibrary(
                       ? undefined
                       : props.entryHistory
                         ? entry.name
-                        : (shortPath ?? fullPath)
+                        : path.length > 1
+                          ? (shortPath ?? fullPath)
+                          : undefined
                   }
                   fullNote={shortPath ? fullPath : undefined}
                   hue={at.hue}
@@ -1034,19 +1071,34 @@ function KnowledgeLibrary(
                           {t("web.library.view.edit")}
                         </Button>
                       )}
-                      {!phone && commentRecord && (
-                        <IconButton
-                          className={styles.coverIcon}
-                          icon={MessageSquare}
-                          label={commentLauncher(t, commentRecord)}
-                          onClick={() => {
-                            handleEntryAction(commentAction);
-                          }}
-                        />
-                      )}
+                      {!phone &&
+                        commentRecord &&
+                        (visibleComments ? (
+                          <Button
+                            variant="ghost"
+                            className={styles.coverComment}
+                            leadingIcon={MessageSquare}
+                            aria-label={commentLauncher(t, commentRecord)}
+                            onClick={() => {
+                              handleEntryAction(commentAction);
+                            }}
+                          >
+                            {format.number(visibleComments)}
+                          </Button>
+                        ) : (
+                          <IconButton
+                            className={styles.coverIcon}
+                            icon={MessageSquare}
+                            label={commentLauncher(t, commentRecord)}
+                            onClick={() => {
+                              handleEntryAction(commentAction);
+                            }}
+                          />
+                        ))}
                       <EntryMenu
                         name={entry.name}
                         proposed={entry.proposed}
+                        showHistory={false}
                         activity={activity}
                         canEdit={phone && canEdit && canWrite}
                         disabled={!canWrite}
@@ -1057,6 +1109,18 @@ function KnowledgeLibrary(
                         cover
                       />
                     </div>
+                  )}
+                  {hasPhoneSearch && (entry.removed || props.entryHistory) && (
+                    <IconButton
+                      data-cover-search=""
+                      className={styles.coverIcon}
+                      size="touch"
+                      icon={Search}
+                      label={t("web.library.header.searchLabel")}
+                      onClick={() => {
+                        setPhoneSearch(pathKey);
+                      }}
+                    />
                   )}
                 </Cover>
                 {reading}
@@ -1080,7 +1144,9 @@ function KnowledgeLibrary(
                           }
                         : undefined
                     }
-                  />
+                  >
+                    {folderCover && libraryMenu}
+                  </Cover>
                 )}
                 {phone ? (
                   <>
@@ -1093,7 +1159,7 @@ function KnowledgeLibrary(
                       />
                     )}
                     <KnowledgeColumn
-                      key={`${at.id}:${order}`}
+                      key={`${pathKey}:${order}`}
                       folder={at}
                       depth={path.length}
                       {...{ path, limit, order }}
@@ -1132,12 +1198,6 @@ function KnowledgeLibrary(
                   </div>
                 )}
               </>
-            )}
-            {!entry && (
-              <details className={styles.folderDetails}>
-                <summary>{t("web.library.view.details")}</summary>
-                {numbers(at, phone)}
-              </details>
             )}
           </div>
         </div>

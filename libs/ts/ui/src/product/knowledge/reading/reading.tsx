@@ -1,7 +1,7 @@
 "use client";
 
 import { useTranslations } from "#translator";
-import { Copy, Ellipsis, ImageIcon, Link2, Unlink } from "lucide-react";
+import { ChevronRight, Ellipsis, ImageIcon, Link2, Unlink } from "lucide-react";
 import {
   useLayoutEffect,
   useRef,
@@ -40,6 +40,7 @@ export function EntryMenu({
   name,
   proposed,
   phone,
+  showHistory = true,
   canEdit,
   activity,
   onAction,
@@ -51,6 +52,7 @@ export function EntryMenu({
   name: string;
   proposed?: boolean;
   phone?: boolean;
+  showHistory?: boolean;
   canEdit: boolean;
   activity: boolean;
   onAction: (action: string) => void;
@@ -70,54 +72,36 @@ export function EntryMenu({
       label={t("ui.knowledge.reading.moreFor", { name })}
     />
   );
-  const copyLink = {
-    id: "/copy-link",
-    label: t("ui.knowledge.reading.copyLink"),
-  };
-  const entryActions: { id: string; label: string; disabled?: boolean }[] = [
-    ...(!proposed
-      ? [{ id: "/history", label: t("ui.knowledge.reading.history") }]
-      : []),
-    copyLink,
+  const entryActions = [
     ...(canEdit && !proposed
       ? [{ id: "/edit", label: t("ui.knowledge.reading.editEntry"), disabled }]
+      : []),
+    ...(actions ?? []).filter(({ id }) => !pin || id !== "/pin"),
+    { id: "/copy-link", label: t("ui.knowledge.reading.copyLink") },
+    ...(!proposed && showHistory
+      ? [{ id: "/history", label: t("ui.knowledge.reading.history") }]
       : []),
     ...(activity && !proposed
       ? [{ id: "/entry-reads", label: t("ui.knowledge.reading.agentReads") }]
       : []),
-    ...(actions ?? []).filter(({ id }) => !pin || id !== "/pin"),
-  ];
+  ].sort((a, b) => Number(a.id === "/remove") - Number(b.id === "/remove"));
 
   if (phone && pin) {
     return (
       <PinMoreSheet
         {...pin}
         trigger={trigger}
-        actions={
-          <>
-            <PhoneSheetAction
-              icon={Copy}
-              onClick={() => {
-                onAction(copyLink.id);
-              }}
-            >
-              {copyLink.label}
-            </PhoneSheetAction>
-            {entryActions.map(({ id, label, disabled }) =>
-              id === copyLink.id ? null : (
-                <PhoneSheetAction
-                  key={id}
-                  disabled={disabled}
-                  onClick={() => {
-                    onAction(id);
-                  }}
-                >
-                  {label}
-                </PhoneSheetAction>
-              ),
-            )}
-          </>
-        }
+        actions={entryActions.map(({ id, label, disabled }) => (
+          <PhoneSheetAction
+            key={id}
+            disabled={disabled}
+            onClick={() => {
+              onAction(id);
+            }}
+          >
+            {label}
+          </PhoneSheetAction>
+        ))}
       />
     );
   }
@@ -170,8 +154,6 @@ export interface ReadingProps {
   outgoing: readonly ReadingLink[];
   backlinks: readonly ReadingLink[];
   brokenLinkCount?: number;
-  previous?: ReadingLink;
-  next?: ReadingLink;
   entries?: Readonly<Record<string, MarkdownEntryLink>>;
   phone?: boolean;
   rule?: boolean;
@@ -193,28 +175,55 @@ function RelatedEntries({
   showCount,
   entries,
   onEntry,
+  flat,
 }: {
   label: string;
   links: readonly ReadingLink[];
   showCount: boolean;
+  flat: boolean;
   entries?: ReadingProps["entries"];
   onEntry: ReadingProps["onEntry"];
 }) {
   const t = useTranslations();
   const formats = useFormats();
   const broken = links.filter(({ entryId }) => !entryId).length;
+  const heading =
+    broken > 0
+      ? t("ui.knowledge.reading.linksGroupBroken", {
+          label,
+          count: formats.number(broken),
+        })
+      : label;
+  if (flat) {
+    return (
+      <>
+        {showCount && <h4 className={styles.linksHeading}>{heading}</h4>}
+        <ul className={styles.flatLinks}>
+          {links.map(({ name, entryId }, index) => (
+            <li key={entryId ?? `${name}:${String(index)}`}>
+              {entryId ? (
+                <Button
+                  variant="ghost"
+                  size="md"
+                  onClick={() => {
+                    onEntry(entryId);
+                  }}
+                >
+                  {name}
+                </Button>
+              ) : (
+                <span dir="auto">
+                  {name} · {t("ui.knowledge.reading.linkBroken")}
+                </span>
+              )}
+            </li>
+          ))}
+        </ul>
+      </>
+    );
+  }
   return (
-    <Group
-      title={
-        broken > 0
-          ? t("ui.knowledge.reading.linksGroupBroken", {
-              label,
-              count: formats.number(broken),
-            })
-          : label
-      }
-      count={showCount ? links.length : undefined}
-    >
+    <Group title={heading} count={showCount ? links.length : undefined}>
       {links.map(({ name, entryId }, index) => {
         const title = entryId ? entries?.[entryId]?.title : undefined;
         const suffix = ` › ${name}`;
@@ -263,8 +272,6 @@ export function Reading({
   outgoing,
   backlinks,
   brokenLinkCount,
-  previous,
-  next,
   onEntry,
   onAddress,
 }: ReadingProps) {
@@ -276,11 +283,13 @@ export function Reading({
   useLayoutEffect(() => {
     const element = readingRef.current;
     if (!element) return;
-    const observer = new ResizeObserver(() => {
-      const pane = element.closest("[data-knowledge-pane]");
+    const pane = element.closest("[data-knowledge-pane]");
+    const measure = () => {
       setWide(!phone && (pane?.clientWidth ?? 0) >= 1000);
-    });
-    observer.observe(element);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(pane ?? element);
     return () => {
       observer.disconnect();
     };
@@ -302,8 +311,6 @@ export function Reading({
     phone || byline.proposer || (byline.approver && !byline.activity),
   );
   const trailingMenu = !menuInByline && menu;
-  const previousId = previous?.entryId;
-  const nextId = next?.entryId;
   const text = (
     <div ref={bodyRef} className={styles.body}>
       <MarkdownView
@@ -448,6 +455,7 @@ export function Reading({
                       label={t("ui.knowledge.reading.linkedFrom")}
                       links={backlinks}
                       showCount={showLinkGroupCounts}
+                      flat={wide}
                       entries={entries}
                       onEntry={onEntry}
                     />
@@ -457,6 +465,7 @@ export function Reading({
                       label={t("ui.knowledge.reading.linksTo")}
                       links={outgoing}
                       showCount={showLinkGroupCounts}
+                      flat={wide}
                       entries={entries}
                       onEntry={onEntry}
                     />
@@ -469,47 +478,11 @@ export function Reading({
           {!hasLinks && brokenCount > 0 && (
             <p className={styles.note}>{linksTitle}</p>
           )}
-          {(previous || next) && (
-            <ReadingFold title={t("ui.knowledge.reading.entriesInFolder")}>
-              <nav
-                className={styles.neighbors}
-                aria-label={t("ui.knowledge.reading.entriesInFolder")}
-              >
-                {previous && previousId && (
-                  <Button
-                    variant="ghost"
-                    size={phone ? "touch" : "md"}
-                    onClick={() => {
-                      onEntry(previousId);
-                    }}
-                  >
-                    {t.rich("ui.knowledge.reading.previousEntry", {
-                      name: previous.name,
-                      v: bdi,
-                    })}
-                  </Button>
-                )}
-                {next && nextId && (
-                  <Button
-                    variant="ghost"
-                    size={phone ? "touch" : "md"}
-                    onClick={() => {
-                      onEntry(nextId);
-                    }}
-                  >
-                    {t.rich("ui.knowledge.reading.nextEntry", {
-                      name: next.name,
-                      v: bdi,
-                    })}
-                  </Button>
-                )}
-              </nav>
-            </ReadingFold>
-          )}
           {onVersions && (
             <Button
               variant="ghost"
               className={styles.versions}
+              trailingIcon={ChevronRight}
               onClick={onVersions}
             >
               {t("ui.knowledge.reading.versions")}

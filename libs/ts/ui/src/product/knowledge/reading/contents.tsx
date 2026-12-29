@@ -26,7 +26,7 @@ export function ReadingFold({
 }) {
   if (alwaysOpen) {
     return (
-      <section className={styles.readingFold}>
+      <section className={styles.readingFold} data-always-open="">
         <h3>{title}</h3>
         {children}
       </section>
@@ -120,7 +120,7 @@ export function Contents({
 
   return (
     sections.length > 0 && (
-      <div className={styles.contentsSection}>
+      <div className={styles.contentsSection} data-wide={wide || undefined}>
         <ReadingFold
           key={entryId}
           alwaysOpen={wide}
@@ -132,7 +132,7 @@ export function Contents({
                 })
           }
         >
-          <ol className={styles.contents}>
+          <ul className={styles.contents}>
             {sections.map(({ target, label }, index) => (
               <li key={index}>
                 <Button
@@ -154,7 +154,7 @@ export function Contents({
                 </Button>
               </li>
             ))}
-          </ol>
+          </ul>
         </ReadingFold>
       </div>
     )

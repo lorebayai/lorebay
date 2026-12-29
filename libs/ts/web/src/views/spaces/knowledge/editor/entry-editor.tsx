@@ -4,6 +4,15 @@ import { useTranslations } from "#translator";
 import { foldLetters, useFormats } from "@lorebay/ui/format";
 import type { Translate } from "@lorebay/ui/messages";
 import { Button } from "@lorebay/ui/button";
+import { IconButton } from "@lorebay/ui/icon-button";
+import {
+  Popover,
+  PopoverClose,
+  PopoverContent,
+  PopoverTitle,
+  PopoverTrigger,
+} from "@lorebay/ui/popover";
+import { Ellipsis } from "lucide-react";
 import { Notice } from "@lorebay/ui/notice";
 import { Textarea } from "@lorebay/ui/textarea";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
@@ -364,7 +373,7 @@ export function EntryEditor({
   namesFolder = false,
   skipDuplicateCheck = false,
 }: {
-  header?: (title: ReactNode) => ReactNode;
+  header?: (title: ReactNode, options: ReactNode) => ReactNode;
   draft: Draft;
   spaceName: string;
   update: (value: Draft) => void;
@@ -398,6 +407,9 @@ export function EntryEditor({
 }) {
   const t = useTranslations();
   const format = useFormats();
+  const [mode, setMode] = useState<"write" | "preview">("write");
+  const [formatting, setFormatting] = useState(false);
+  const folderInBody = !header || !phone || creating;
   const [secrets, setSecrets] = useState(removedSecrets);
   const [refusal, setRefusal] = useState<{ reason: string }>();
   const alert = useRef<HTMLParagraphElement>(null);
@@ -537,6 +549,238 @@ export function EntryEditor({
     </label>
   );
 
+  const folderChoice = (
+    <div className={css.editorChoice}>
+      <Select
+        presentation={phone ? "sheet" : "popover"}
+        value={selectedFolderKey || null}
+        onValueChange={(value) => {
+          if (value === "new") {
+            setNewFolder("");
+            setNamingFolder(true);
+            update({ ...draft, folder: "", folderPath: undefined });
+          } else if (typeof value === "string") {
+            const picked = folderOptions.find((option) => option.key === value);
+            setNamingFolder(false);
+            if (picked) {
+              update({
+                ...draft,
+                folder: picked.label,
+                folderPath: picked.path,
+              });
+            }
+          }
+        }}
+      >
+        <SelectLabel>{t("web.library.editor.folderLabel")}</SelectLabel>
+        <SelectTrigger
+          size="lg"
+          className={css.editorChoiceTrigger}
+          aria-describedby={
+            creating &&
+            draft.name.trim() &&
+            draft.folder.trim() &&
+            !namingFolder
+              ? placementId
+              : undefined
+          }
+        >
+          <SelectValue placeholder={t("web.library.editor.folderPlaceholder")}>
+            {namingFolder
+              ? t("web.library.editor.newFolderOption")
+              : draft.folder.trim()
+                ? draft.folder
+                : undefined}
+          </SelectValue>
+        </SelectTrigger>
+        <SelectContent className={css.sheetInset}>
+          <SelectList>
+            {folderOptions.map((option) => (
+              <SelectItem key={option.key} value={option.key}>
+                {(labelCounts.get(option.label) ?? 0) > 1 && option.path?.length
+                  ? `${option.label} (${option.path.join("/")})`
+                  : option.label}
+              </SelectItem>
+            ))}
+            <SelectItem value="new">
+              {t("web.library.editor.newFolderOption")}
+            </SelectItem>
+          </SelectList>
+        </SelectContent>
+      </Select>
+    </div>
+  );
+  const kindChoice = canMarkRule && (
+    <div className={css.editorChoice}>
+      <Select
+        presentation={phone ? "sheet" : "popover"}
+        value={draft.rule ? "rule" : "reference"}
+        onValueChange={(value) => {
+          if (typeof value === "string")
+            update({ ...draft, rule: value === "rule" });
+        }}
+      >
+        <SelectLabel>{t("web.library.editor.kindLabel")}</SelectLabel>
+        <SelectTrigger size="lg" className={css.editorChoiceTrigger}>
+          <SelectValue>
+            {draft.rule
+              ? t("web.library.editor.kindRule")
+              : t("web.library.editor.kindReference")}
+          </SelectValue>
+        </SelectTrigger>
+        <SelectContent className={css.sheetInset}>
+          <SelectList>
+            <SelectItem value="reference">
+              {t("web.library.editor.kindReference")}
+            </SelectItem>
+            <SelectItem value="rule">
+              {t("web.library.editor.kindRule")}
+            </SelectItem>
+          </SelectList>
+        </SelectContent>
+      </Select>
+    </div>
+  );
+  const extraControls = (canSetReviewDate || draft.attachment || canAttach) && (
+    <div className={css.editorExtras}>
+      {canSetReviewDate && (
+        <DatePicker
+          presentation={phone ? "sheet" : "popover"}
+          today={today}
+          value={draft.reviewBy ?? null}
+          renderTrigger={
+            <Button
+              type="button"
+              variant="ghost"
+              className={css.flushGhost}
+              size={size}
+            />
+          }
+          triggerLabel={(date) =>
+            date
+              ? t("web.library.editor.reviewByDate", { date })
+              : t("web.library.editor.reviewBy")
+          }
+          triggerChildren={(date) =>
+            date
+              ? t("web.library.editor.reviewByDate", { date })
+              : t("web.library.editor.reviewByPlaceholder")
+          }
+          onValueChange={(date) => {
+            update({ ...draft, reviewBy: date ?? undefined });
+          }}
+        />
+      )}
+      {draft.attachment ? (
+        <Button
+          type="button"
+          size={size}
+          className={css.flushGhost}
+          variant="ghost"
+          onClick={() => {
+            update({
+              ...draft,
+              attachment: undefined,
+              attachmentHref: undefined,
+              attachmentFile: undefined,
+              attachedBy: undefined,
+            });
+          }}
+        >
+          {t.rich("web.library.editor.removeAttachment", {
+            name: draft.attachment,
+            file: (chunks) => <bdi>{chunks}</bdi>,
+          })}
+        </Button>
+      ) : canAttach ? (
+        <>
+          <input
+            ref={attachmentInput}
+            hidden
+            type="file"
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+              if (!file) return;
+              update({
+                ...draft,
+                attachment: file.name,
+                attachmentHref: undefined,
+                attachmentFile: file,
+                attachedBy: undefined,
+              });
+            }}
+          />
+          <Button
+            type="button"
+            size={size}
+            className={css.flushGhost}
+            variant="ghost"
+            onClick={() => attachmentInput.current?.click()}
+          >
+            {t("web.library.editor.attachFile")}
+          </Button>
+        </>
+      ) : null}
+    </div>
+  );
+  const editorOptions = (
+    <Popover presentation={phone ? "sheet" : "popover"}>
+      <PopoverTrigger
+        render={
+          <IconButton
+            className={css.editorMore}
+            icon={Ellipsis}
+            label={t("web.library.editor.more")}
+            size={phone ? "touch" : "page-action"}
+          />
+        }
+      />
+      <PopoverContent align="end" className={css.optionsPanel}>
+        <PopoverTitle>{t("web.library.editor.more")}</PopoverTitle>
+        {!folderInBody && folderChoice}
+        {kindChoice}
+        <PopoverClose
+          render={
+            <Button
+              variant="ghost"
+              size={size}
+              onClick={() => {
+                setMode(mode === "write" ? "preview" : "write");
+              }}
+            />
+          }
+        >
+          {t(
+            mode === "write"
+              ? "web.library.editor.preview"
+              : "web.library.editor.write",
+          )}
+        </PopoverClose>
+        {phone && (
+          <PopoverClose
+            render={
+              <Button
+                variant="ghost"
+                size={size}
+                onClick={() => {
+                  setMode("write");
+                  setFormatting(!formatting);
+                }}
+              />
+            }
+          >
+            {t(
+              formatting
+                ? "web.library.editor.hideFormatting"
+                : "web.library.editor.showFormatting",
+            )}
+          </PopoverClose>
+        )}
+        {extraControls}
+      </PopoverContent>
+    </Popover>
+  );
+
   return (
     <form
       id={formId}
@@ -657,7 +901,7 @@ export function EntryEditor({
         onConfirm(draft);
       }}
     >
-      {header?.(titleField)}
+      {header?.(titleField, editorOptions)}
       {!header && titleField}
       <div className={css.editorIdentity}>
         <label className={css.summaryField}>
@@ -682,103 +926,8 @@ export function EntryEditor({
             max: format.number(120),
           })}
         </small>
-        <div className={css.editorOptions}>
-          <div className={css.editorChoice}>
-            <Select
-              presentation={phone ? "sheet" : "popover"}
-              value={selectedFolderKey || null}
-              onValueChange={(value) => {
-                if (value === "new") {
-                  setNewFolder("");
-                  setNamingFolder(true);
-                  update({ ...draft, folder: "", folderPath: undefined });
-                } else if (typeof value === "string") {
-                  const picked = folderOptions.find(
-                    (option) => option.key === value,
-                  );
-                  setNamingFolder(false);
-                  if (picked) {
-                    update({
-                      ...draft,
-                      folder: picked.label,
-                      folderPath: picked.path,
-                    });
-                  }
-                }
-              }}
-            >
-              <SelectLabel>{t("web.library.editor.folderLabel")}</SelectLabel>
-              <SelectTrigger
-                size="lg"
-                className={css.editorChoiceTrigger}
-                aria-describedby={
-                  creating &&
-                  draft.name.trim() &&
-                  draft.folder.trim() &&
-                  !namingFolder
-                    ? placementId
-                    : undefined
-                }
-              >
-                <SelectValue
-                  placeholder={t("web.library.editor.folderPlaceholder")}
-                >
-                  {namingFolder
-                    ? t("web.library.editor.newFolderOption")
-                    : draft.folder.trim()
-                      ? draft.folder
-                      : undefined}
-                </SelectValue>
-              </SelectTrigger>
-              <SelectContent className={css.sheetInset}>
-                <SelectList>
-                  {folderOptions.map((option) => (
-                    <SelectItem key={option.key} value={option.key}>
-                      {(labelCounts.get(option.label) ?? 0) > 1 &&
-                      option.path?.length
-                        ? `${option.label} (${option.path.join("/")})`
-                        : option.label}
-                    </SelectItem>
-                  ))}
-                  <SelectItem value="new">
-                    {t("web.library.editor.newFolderOption")}
-                  </SelectItem>
-                </SelectList>
-              </SelectContent>
-            </Select>
-          </div>
-          {canMarkRule && (
-            <div className={css.editorChoice}>
-              <Select
-                presentation={phone ? "sheet" : "popover"}
-                value={draft.rule ? "rule" : "reference"}
-                onValueChange={(value) => {
-                  if (typeof value === "string")
-                    update({ ...draft, rule: value === "rule" });
-                }}
-              >
-                <SelectLabel>{t("web.library.editor.kindLabel")}</SelectLabel>
-                <SelectTrigger size="lg" className={css.editorChoiceTrigger}>
-                  <SelectValue>
-                    {draft.rule
-                      ? t("web.library.editor.kindRule")
-                      : t("web.library.editor.kindReference")}
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectContent className={css.sheetInset}>
-                  <SelectList>
-                    <SelectItem value="reference">
-                      {t("web.library.editor.kindReference")}
-                    </SelectItem>
-                    <SelectItem value="rule">
-                      {t("web.library.editor.kindRule")}
-                    </SelectItem>
-                  </SelectList>
-                </SelectContent>
-              </Select>
-            </div>
-          )}
-        </div>
+        {folderInBody && folderChoice}
+        {!header && kindChoice}
         {showLimit && (
           <div className={css.rulesSlot}>
             {impact.next >= 80 ? (
@@ -925,6 +1074,8 @@ export function EntryEditor({
       <MarkdownEditor
         value={draft.body}
         variant="inline"
+        mode={header ? mode : undefined}
+        showTools={!header || !phone || formatting}
         onValueChange={(body) => {
           const cleaned = cleanPaste(body);
           if (cleaned.removed) setSecrets((count) => count + cleaned.removed);
@@ -979,88 +1130,7 @@ export function EntryEditor({
           {t("web.library.editor.secretsRotate", { count: secrets })}
         </p>
       )}
-      {(canSetReviewDate || draft.attachment || canAttach) && (
-        <div className={css.editorExtras}>
-          {canSetReviewDate && (
-            <DatePicker
-              presentation={phone ? "sheet" : "popover"}
-              today={today}
-              value={draft.reviewBy ?? null}
-              renderTrigger={
-                <Button
-                  type="button"
-                  variant="ghost"
-                  className={css.flushGhost}
-                  size={size}
-                />
-              }
-              triggerLabel={(date) =>
-                date
-                  ? t("web.library.editor.reviewByDate", { date })
-                  : t("web.library.editor.reviewBy")
-              }
-              triggerChildren={(date) =>
-                date
-                  ? t("web.library.editor.reviewByDate", { date })
-                  : t("web.library.editor.reviewByPlaceholder")
-              }
-              onValueChange={(date) => {
-                update({ ...draft, reviewBy: date ?? undefined });
-              }}
-            />
-          )}
-          {draft.attachment ? (
-            <Button
-              type="button"
-              size={size}
-              className={css.flushGhost}
-              variant="ghost"
-              onClick={() => {
-                update({
-                  ...draft,
-                  attachment: undefined,
-                  attachmentHref: undefined,
-                  attachmentFile: undefined,
-                  attachedBy: undefined,
-                });
-              }}
-            >
-              {t.rich("web.library.editor.removeAttachment", {
-                name: draft.attachment,
-                file: (chunks) => <bdi>{chunks}</bdi>,
-              })}
-            </Button>
-          ) : canAttach ? (
-            <>
-              <input
-                ref={attachmentInput}
-                hidden
-                type="file"
-                onChange={(event) => {
-                  const file = event.target.files?.[0];
-                  if (!file) return;
-                  update({
-                    ...draft,
-                    attachment: file.name,
-                    attachmentHref: undefined,
-                    attachmentFile: file,
-                    attachedBy: undefined,
-                  });
-                }}
-              />
-              <Button
-                type="button"
-                size={size}
-                className={css.flushGhost}
-                variant="ghost"
-                onClick={() => attachmentInput.current?.click()}
-              >
-                {t("web.library.editor.attachFile")}
-              </Button>
-            </>
-          ) : null}
-        </div>
-      )}
+      {!header && extraControls}
       {refusal && (
         <p ref={alert} className={css.inlineNotice} role="alert">
           {refusal.reason}
