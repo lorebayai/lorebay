@@ -103,6 +103,7 @@ function requestKind(kind: string): Request["kind"] {
     case "result":
       return "Review";
     case "blocked_goal":
+    case "ownership":
     case "proposal":
       return "Goal decision";
     default:
