@@ -7,6 +7,7 @@ use lorebay_core::{
 use lorebay_http::ApiTime;
 
 use crate::catch_up::shared_channel_state;
+use crate::helpers::change_space_member_role;
 use crate::request_reads::RequestReadExt;
 
 use super::confirming::{RelayTeam, confirm_not_me};
@@ -361,6 +362,7 @@ async fn not_me_reopens_block_and_refreshes_goal_health() {
 async fn acknowledging_resumes_updates_and_reminds_at_promised_time() {
     databases(async |f| {
         f.space().await;
+        let sam = member(f, "sam", SpaceRole::Contributor).await;
         let (state, clock) = clocked(f);
         let mut terms = input();
         terms.cadence = Some("daily".into());
@@ -369,15 +371,16 @@ async fn acknowledging_resumes_updates_and_reminds_at_promised_time() {
             .await
             .unwrap();
         pursue(&state, &f.agent, "G-1").await.unwrap();
+        arrivals(f, &f.agent).await;
         clock.advance(3 * 24 * 3600);
-        let key = block_for(&state, &f.agent, &f.person).await;
+        let key = block_for(&state, &f.agent, &sam).await;
         tick(&state).await;
         assert!(goal_updates_due(&state, &f.agent).await.unwrap().is_empty());
-        let error = acknowledge(&state, &f.person, "2026-12-04T11:00:00Z", None)
+        let error = acknowledge(&state, &sam, "2026-12-04T11:00:00Z", None)
             .await
             .unwrap_err();
         assert_eq!(error.problem().unwrap().code.code, "validation.failed");
-        let acknowledged = acknowledge(&state, &f.person, "2026-12-04T18:00:00Z", None)
+        let acknowledged = acknowledge(&state, &sam, "2026-12-04T18:00:00Z", None)
             .await
             .unwrap();
         assert_eq!(
@@ -396,10 +399,10 @@ async fn acknowledging_resumes_updates_and_reminds_at_promised_time() {
                 .iter()
                 .any(|r| r.health == GoalHealthValue::UpdateMissing)
         );
-        let request = read_person_request(&state, &f.person, SPACE, &key)
+        let request = read_person_request(&state, &sam, SPACE, &key)
             .await
             .unwrap();
-        let mut reader = f.person.clone();
+        let mut reader = sam.clone();
         reader.channel = Some(ActorChannel::Cli);
         record_request_opening_if_needed(&state, &reader, &request, None)
             .await
@@ -408,11 +411,12 @@ async fn acknowledging_resumes_updates_and_reminds_at_promised_time() {
         assert_eq!(reminder_count(f, &state).await, 0);
         clock.advance(2 * 3600);
         assert_eq!(reminder_count(f, &state).await, 1);
-        acknowledge(&state, &f.person, "2026-12-05T12:00:00Z", None)
+        acknowledge(&state, &sam, "2026-12-05T12:00:00Z", None)
             .await
             .unwrap();
         clock.advance(24 * 3600);
         assert_eq!(reminder_count(f, &state).await, 1);
+        assert_promise_passes(f, &state, &key).await;
     })
     .await;
 }
@@ -503,6 +507,38 @@ async fn relay_answer(r: &RelayTeam, key: &str) -> String {
         .as_str()
         .unwrap()
         .to_owned()
+}
+
+async fn assert_promise_passes(f: &Fixture, state: &LibraryState, key: &str) {
+    change_space_member_role(state, &f.person, SPACE, "sam", SpaceRole::Viewer)
+        .await
+        .unwrap();
+    let passed = read_person_request(state, &f.person, SPACE, key)
+        .await
+        .unwrap();
+    assert_eq!(
+        passed.details.waits_on.as_ref().unwrap().id.to_string(),
+        f.person.person_id()
+    );
+    assert!(serde_json::to_value(passed).unwrap()["acknowledged"].is_null());
+    acknowledge(state, &f.person, "2026-12-06T12:00:00Z", None)
+        .await
+        .unwrap();
+    let notices: Vec<_> = lorebay_core::list_arrivals(state, &f.agent, None)
+        .await
+        .unwrap()
+        .items
+        .into_iter()
+        .map(|item| (item.kind, item.words.unwrap_or_default()))
+        .collect();
+    assert!(
+        notices
+            .iter()
+            .any(|(kind, words)| kind == "goal_acknowledged"
+                && words.ends_with(&format!("has seen {key}."))),
+        "{notices:?}"
+    );
+
 }
 
 async fn block_for(state: &LibraryState, agent: &Caller, person: &Caller) -> String {

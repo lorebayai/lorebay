@@ -810,9 +810,7 @@ fn private_goal_notice_words(
         }
         "goal_acknowledged" => {
             let request = lookups.requests.get(&row.request_id?)?;
-            let by = request.acknowledged_for?.to_rfc3339();
-            let key = format!("R-{}", request.number?);
-            format!("{actor} has seen {key} and expects to answer by {by}.")
+            acknowledged_goal_words(row, request, &actor)?
         }
         "goal_answered" => {
             let request = lookups.requests.get(&row.request_id?)?;
@@ -845,6 +843,25 @@ fn private_goal_notice_words(
         _ => dropped_words(goal, goal_key, task_key, &actor),
     };
     Some(words)
+}
+
+fn acknowledged_goal_words(
+    row: &agent_arrival::Model,
+    request: &space_person_request::Model,
+    actor: &str,
+) -> Option<String> {
+    let key = format!("R-{}", request.number?);
+    match request
+        .acknowledged_for
+        .filter(|_| request.waits_on == row.actor_person_id)
+    {
+        Some(by) => format!(
+            "{actor} has seen {key} and expects to answer by {}.",
+            by.to_rfc3339()
+        ),
+        None => format!("{actor} has seen {key}."),
+    }
+    .into()
 }
 
 fn changed_words(goal_key: &str, task_key: Option<&str>, actor: &str, version: i64) -> String {
