@@ -23,10 +23,6 @@ import {
   resolveKnowledgeAddress,
 } from "../../server/knowledge";
 import {
-  readKnowledgeHealthData,
-  readKnowledgeHealthSummary,
-} from "../../server/knowledge-health";
-import {
   readKnowledgeReviewData,
   readWayToChange,
 } from "../../server/knowledge-review";
@@ -56,8 +52,6 @@ type Search = {
   r?: string | string[];
   view?: string | string[];
   request?: string | string[];
-  flag?: string | string[];
-  folder?: string | string[];
 };
 
 function singleQuery(value: string | string[] | undefined): string | undefined {
@@ -130,42 +124,11 @@ async function readKnowledgePage(params: Params, search: Search) {
     host.slots.spaceBanner ? readDiscovery() : undefined,
   ]);
   const requestedVersion = parseVersionQuery(search.r);
-  const viewQuery = singleQuery(search.view);
-  const reviewView = viewQuery === "review";
-  const healthMode = (params.path?.length ?? 0) === 0 && viewQuery === "health";
+  const reviewView = singleQuery(search.view) === "review";
   // A request opens here only in the focused view.
   const opensRequest = isReleased("focused_view", page.navigation.released);
   const requestKey = opensRequest ? singleQuery(search.request) : undefined;
   const scope = { namespace: page.namespace.slug, space: page.space.slug };
-  if (healthMode) {
-    const healthData = await readKnowledgeHealthData({
-      namespaceId: page.namespace.id,
-      spaceId: page.space.id,
-      flag: singleQuery(search.flag),
-      folder: singleQuery(search.folder),
-    });
-    return {
-      kind: "open",
-      ...page,
-      healthMode: true,
-      healthData,
-      healthSummary: undefined,
-      needsTool: false,
-      resolved: undefined,
-      review: undefined,
-      pin: undefined,
-      wayToChange: undefined,
-      reviewMode: false,
-      focusedRequestKey: undefined,
-      viewer: {
-        name: frame.viewer.name,
-        initials: frame.viewer.initial,
-      },
-      webBase: host.bases.web,
-      today: formats(await getLocale(), timeZone).monthDay(Date.now()),
-      discovery,
-    } as const;
-  }
   const resolvedBase = await resolveKnowledgeAddress({
     ...scope,
     segments: params.path ?? [],
@@ -256,14 +219,6 @@ async function readKnowledgePage(params: Params, search: Search) {
       ? { ...resolvedBase, root: review.root }
       : resolvedBase;
 
-  const healthSummaryPromise =
-    resolvedBase?.mode === "landing"
-      ? readKnowledgeHealthSummary({
-          namespaceId: page.namespace.id,
-          spaceId: page.space.id,
-        })
-      : Promise.resolve(undefined);
-
   const emptyForWriter =
     !reviewView &&
     resolved?.mode === "landing" &&
@@ -279,9 +234,6 @@ async function readKnowledgePage(params: Params, search: Search) {
   return {
     kind: "open",
     ...page,
-    healthMode: false,
-    healthData: undefined,
-    healthSummary: await healthSummaryPromise,
     needsTool,
     resolved,
     review,
@@ -351,9 +303,6 @@ async function KnowledgePage({
     space,
     closed,
     navigation,
-    healthMode,
-    healthData,
-    healthSummary,
     resolved,
     review,
     pin,
@@ -443,9 +392,6 @@ async function KnowledgePage({
           pin={pin}
           personalContext={personalContext}
           viewer={viewer}
-          healthMode={healthMode}
-          healthData={healthData}
-          healthSummary={healthSummary}
           resolved={resolved}
           address={addressKey}
           reader={reader}

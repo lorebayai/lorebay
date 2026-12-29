@@ -418,7 +418,11 @@ export function displayCalendarDate(
   const year = Number(match[1]);
   const formatted = formats(locale, "UTC");
   return alwaysYear || year !== new Date().getUTCFullYear()
-    ? formatted.dateTime(iso, { month: "short", day: "numeric", year: "numeric" })
+    ? formatted.dateTime(iso, {
+        month: "short",
+        day: "numeric",
+        year: "numeric",
+      })
     : formatted.monthDay(iso);
 }
 

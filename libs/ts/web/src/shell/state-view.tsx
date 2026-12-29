@@ -142,11 +142,9 @@ export function SignedOutDraft({ href }: { href: string }) {
 export function NoListMatches({
   onClear,
   message,
-  actionLabel,
 }: {
   onClear?: () => void;
   message?: string;
-  actionLabel?: string;
 }) {
   const t = useTranslations();
   return (
@@ -159,7 +157,7 @@ export function NoListMatches({
           className={css.clear}
           onClick={onClear}
         >
-          {actionLabel ?? t("web.shell.stateView.clear")}
+          {t("web.shell.stateView.clear")}
         </Button>
       )}
     </div>

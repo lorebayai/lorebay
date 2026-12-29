@@ -223,14 +223,9 @@ function ReadCount({
     0;
   const formattedCount = formats.number(count);
   const label = readSummaryLabel(t, formats, activity);
-  const hasBars = Boolean(activity.counts && activity.counts.length > 0);
   const body = (
     <>
-      <span
-        className={styles.readCount}
-        data-plain={hasBars ? undefined : ""}
-        aria-hidden="true"
-      >
+      <span className={styles.readCount} aria-hidden="true">
         {t.rich(
           phone
             ? "ui.knowledge.byline.readsCount"
@@ -243,7 +238,7 @@ function ReadCount({
           },
         )}
       </span>
-      {hasBars && activity.counts && (
+      {activity.counts && activity.counts.length > 0 && (
         <DailyBars counts={activity.counts} variant="byline" />
       )}
       <VisuallyHidden>{label}</VisuallyHidden>

@@ -46,13 +46,8 @@ import { Notice } from "@lorebay/ui/notice";
 import { OutcomeLine, type WriteOutcome } from "@lorebay/ui/outcome-line";
 import { History, X } from "lucide-react";
 
-import type { KnowledgeFlagCode } from "../../api/knowledge";
 import { routePath, type RouteId } from "../../routes";
 import type { ResolvedKnowledge } from "../../server/knowledge";
-import type {
-  KnowledgeHealthSummary,
-  KnowledgeHealthViewData,
-} from "../../server/knowledge-health";
 import type { RecordPinState } from "../../server/record-pin-read";
 import type {
   KnowledgeReviewData,
@@ -118,11 +113,6 @@ import {
   TakeBackDialog,
   useNotMeMessages,
 } from "../../views/spaces/requests/take-back-dialog";
-import { HealthView } from "../../views/spaces/knowledge/health/health-view";
-import type {
-  HealthMarkOutcome,
-  HealthMarkTarget,
-} from "../../views/spaces/knowledge/health/health-model";
 import {
   KnowledgeView,
   type KnowledgeFocusStore,
@@ -192,9 +182,6 @@ export interface KnowledgeClientProps {
     access: PersonalContextAccess;
   };
   viewer: { name: string; initials: string };
-  healthMode?: boolean;
-  healthData?: KnowledgeHealthViewData;
-  healthSummary?: KnowledgeHealthSummary;
   /** Absent when the address has emptied. */
   resolved?: ResolvedKnowledge;
   address: string;
@@ -397,7 +384,7 @@ function formatMarkSummary(
   if (outcome === "partly_done" || refused.length > 0) {
     return {
       kind: "partly_done",
-      message: t("web.library.health.markedPartlySummary", {
+      message: t("web.library.reading.markedPartlySummary", {
         marked: marked.length,
         refused: refused.length,
         details: refused
@@ -410,185 +397,15 @@ function formatMarkSummary(
   const cleared = marked.reduce((sum, item) => sum + item.cleared.length, 0);
   return {
     kind: "done",
-    message: t("web.library.health.markedSummary", {
+    message: t("web.library.reading.markedSummary", {
       marked: marked.length,
       cleared,
     }),
   };
 }
 
-function HealthWorkspace({
-  scene,
-  webBase,
-  reader,
-  role,
-  closed,
-  healthData,
-  hostBanner,
-}: Pick<
-  KnowledgeClientProps,
-  "scene" | "webBase" | "reader" | "role" | "closed" | "hostBanner"
-> & {
-  healthData: KnowledgeHealthViewData;
-}) {
-  const t = useTranslations();
-  const router = useRouter();
-  const refresh = useAppRefresh();
-  const navigate = useAppNavigate();
-  const phone = usePhone();
-  const keysRef = useRef(new Map<string, string>());
-  const canWrite =
-    !closed &&
-    scene.navigation.permissions?.has("write_content") === true &&
-    role !== null &&
-    role !== "viewer";
-  const knowledgeBase = spaceHref(webBase, "knowledge", {
-    namespace: scene.namespace,
-    space: scene.spaceSlug,
-  });
-
-  function updateFilters(nextFlag?: KnowledgeFlagCode, nextFolder?: string) {
-    const params = new URLSearchParams({ view: "health" });
-    if (nextFlag) params.set("flag", nextFlag);
-    if (nextFolder) params.set("folder", nextFolder);
-    router.replace(`${knowledgeBase}?${params.toString()}`);
-  }
-
-  async function handleLoadMore(cursor: string) {
-    const params = new URLSearchParams({
-      namespace: scene.namespaceId,
-      space: scene.spaceId,
-      cursor,
-    });
-    if (healthData.activeFlag) params.set("flag", healthData.activeFlag);
-    if (healthData.activeFolder) params.set("folder", healthData.activeFolder);
-    const response = await fetch(
-      `${webBase}/web/knowledge-health?${params.toString()}`,
-      { credentials: "same-origin", cache: "no-store" },
-    );
-    if (!response.ok)
-      throw new Error(`Health load failed: ${String(response.status)}`);
-    const body = (await response.json()) as KnowledgeHealthViewData & {
-      reader?: string;
-    };
-    if (body.reader && body.reader !== reader) {
-      refresh();
-      throw new Error("Signed-in reader changed");
-    }
-    return { health: body.health, waits: body.waits };
-  }
-
-  async function handleMark(
-    targets: readonly HealthMarkTarget[],
-    submissionKey: string,
-  ): Promise<HealthMarkOutcome> {
-    if (!canWrite || !targets.length) {
-      return {
-        kind: "refused",
-        message: t("web.library.client.writeLost"),
-        clearedIds: [],
-        staleIds: [],
-      };
-    }
-    let idempotencyKey = keysRef.current.get(submissionKey);
-    if (!idempotencyKey) {
-      idempotencyKey = newIdempotencyKey();
-      keysRef.current.set(submissionKey, idempotencyKey);
-    }
-    const result = await upToDateKnowledgeAction({
-      namespace: scene.namespaceId,
-      space: scene.spaceId,
-      reader,
-      entries: targets.map(({ id, version }) => ({ entry: id, version })),
-      idempotencyKey,
-    });
-    if (!result.ok) {
-      const message =
-        refusalText(t, result) ?? t("web.library.health.markFailed");
-      if (result.code === "unavailable") {
-        return { kind: "unknown", message, clearedIds: [], staleIds: [] };
-      }
-      keysRef.current.delete(submissionKey);
-      refresh();
-      return { kind: "refused", message, clearedIds: [], staleIds: [] };
-    }
-    keysRef.current.delete(submissionKey);
-    const { outcome, marked, refused } = result.value;
-    const clearedIds = marked.map(({ id }) => id);
-    const staleIds = refused.flatMap((item) => {
-      if (item.code !== "knowledge.version_changed") return [];
-      const fallback = targets[item.index]?.id;
-      return item.entryId ? [item.entryId] : fallback ? [fallback] : [];
-    });
-    refresh();
-    const summary = formatMarkSummary(t, marked, refused, outcome);
-    return {
-      kind: summary.kind,
-      message: summary.message,
-      clearedIds,
-      staleIds,
-    };
-  }
-
-  return (
-    <HealthView
-      {...scene}
-      webBase={webBase}
-      reader={reader}
-      health={healthData.health}
-      waits={healthData.waits}
-      activeFlag={healthData.activeFlag}
-      activeFolder={healthData.activeFolder}
-      phone={phone}
-      canWrite={canWrite}
-      spaceBanner={hostBanner}
-      onEntry={(item) => {
-        navigate(
-          spaceHref(webBase, "knowledge", {
-            namespace: scene.namespace,
-            space: scene.spaceSlug,
-            path: item.path,
-          }),
-        );
-      }}
-      onBack={() => {
-        navigate(knowledgeBase);
-      }}
-      onFlagChange={(flag) => {
-        updateFilters(flag, healthData.activeFolder);
-      }}
-      onFolderChange={(folder) => {
-        updateFilters(healthData.activeFlag, folder);
-      }}
-      onFiltersChange={(next) => {
-        updateFilters(next.flag, next.folder);
-      }}
-      onLoadMore={handleLoadMore}
-      onMark={handleMark}
-    />
-  );
-}
-
-export function KnowledgeClient({
-  address,
-  healthMode,
-  healthData,
-  ...props
-}: KnowledgeClientProps) {
+export function KnowledgeClient({ address, ...props }: KnowledgeClientProps) {
   const { scene, reviewMode, focusedRequestKey } = props;
-  if (healthMode && healthData) {
-    return (
-      <HealthWorkspace
-        scene={scene}
-        webBase={props.webBase}
-        reader={props.reader}
-        role={props.role}
-        closed={props.closed}
-        healthData={healthData}
-        hostBanner={props.hostBanner}
-      />
-    );
-  }
   return (
     <KnowledgeAddress
       key={viewStateKey(
@@ -654,7 +471,6 @@ function KnowledgeWorkspace({
   pin,
   personalContext,
   viewer,
-  healthSummary,
   resolved,
   gone,
   replaced,
@@ -1488,7 +1304,7 @@ function KnowledgeWorkspace({
       });
       if (!result.ok) {
         const message =
-          refusalText(t, result) ?? t("web.library.health.markFailed");
+          refusalText(t, result) ?? t("web.library.reading.markFailed");
         if (result.code !== "unavailable") {
           attemptRef.current = undefined;
           router.refresh();
@@ -1511,7 +1327,7 @@ function KnowledgeWorkspace({
     } catch {
       setReceipt({
         tone: "warning",
-        title: t("web.library.health.markFailed"),
+        title: t("web.library.reading.markFailed"),
       });
     } finally {
       markRef.current = false;
@@ -3005,7 +2821,6 @@ function KnowledgeWorkspace({
           }
           return items.length ? items : undefined;
         })()}
-        healthSummary={healthSummary}
         role={role}
         liveEntry={!olderVersion && !notKeptVersion && !gone}
         markPending={markPending}
@@ -3256,9 +3071,7 @@ function KnowledgeWorkspace({
         onQuery={onQuery}
         onAction={handleAction}
         onReview={openReview}
-        onHealth={() => {
-          navigate(`${knowledgeBase}?view=health`);
-        }}
+        onHealth={() => {}}
         onFix={() => {}}
       />
       {focusNode &&

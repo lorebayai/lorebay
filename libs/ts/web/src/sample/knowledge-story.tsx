@@ -26,8 +26,6 @@ import {
   type ReactNode,
 } from "react";
 import { HealthView } from "../views/spaces/knowledge/health/health-view";
-import type { KnowledgeFlagCode, KnowledgeHealthItem } from "../api/knowledge";
-import { buildSampleHealth, sampleHealthItems } from "./knowledge-health";
 import { KnowledgeView } from "../views/spaces/knowledge/library/knowledge-view";
 import {
   entriesIn,
@@ -78,13 +76,7 @@ import {
 type Destination = { title: string; detail?: string };
 type Surface = "browse" | "review" | "health";
 
-const healthOptions = {
-  health: "Health",
-  "health-viewer": "Health · viewer",
-  "health-empty": "Health · no flags",
-  "health-waits-only": "Health · waits only",
-  "health-filtered": "Health · review date passed",
-};
+const healthOptions = { health: "Health", "health-empty": "Health · no flags" };
 const libraryEdges = new Set([
   "busy",
   "error",
@@ -106,11 +98,7 @@ function updateEntries(
       changeWaiting: !entry.removed && waiting.has(entry.id),
       ...(cleared.has(entry.id) && {
         flag: entry.flag === "review-due" ? undefined : entry.flag,
-        flags: entry.flags?.filter(
-          ({ flag }) =>
-            flag !== "review_date_passed" &&
-            flag !== "changed_since_marked_up_to_date",
-        ),
+        reviewBy: undefined,
         markedUpToDateBy: {
           name: sharedFrame.viewer.name,
           initials: sharedFrame.viewer.initial,
@@ -218,15 +206,6 @@ function KnowledgeScenario({
     [revised, review],
   );
   const [cleared, setCleared] = useState<ReadonlySet<string>>(() => new Set());
-  const [healthFlag, setHealthFlag] = useState<KnowledgeFlagCode | undefined>(
-    state === "health-filtered" ? "review_date_passed" : undefined,
-  );
-  const [healthFolder, setHealthFolder] = useState<string | undefined>(
-    undefined,
-  );
-  const [healthItems, setHealthItems] = useState<KnowledgeHealthItem[]>(() =>
-    sampleHealthItems(state),
-  );
   const [surface, setSurface] = useState<Surface>(
     Object.hasOwn(reviewOptions, state)
       ? "review"
@@ -260,6 +239,7 @@ function KnowledgeScenario({
           ],
     [decisions, review, state],
   );
+  const waits = openChanges.map(({ hours }) => hours);
   const changesByEntry: Record<string, number> = {};
   for (const { entryId } of openChanges) {
     changesByEntry[entryId] = (changesByEntry[entryId] ?? 0) + 1;
@@ -700,64 +680,20 @@ function KnowledgeScenario({
             }
           />
         ) : surface === "health" ? (
-          (() => {
-            const sample = buildSampleHealth(
-              state,
-              healthItems,
-              healthFlag,
-              healthFolder,
-            );
-            return (
-              <HealthView
-                {...scopedNavigation}
-                namespaceId={
-                  scopedNavigation.navigation.namespaceId ??
-                  scopedNavigation.namespace
-                }
-                reader={readerId}
-                health={sample.health}
-                waits={sample.waits}
-                activeFlag={healthFlag}
-                activeFolder={healthFolder}
-                phone={phone}
-                canWrite={fixture.canFix}
-                onEntry={(item) => {
-                  const found = entriesIn(root).find(
-                    (entry) => entry.name === item.name,
-                  );
-                  if (found) openEntry(found.id);
-                  else setDestination({ title: item.name, detail: item.path });
-                }}
-                onFlagChange={setHealthFlag}
-                onFolderChange={setHealthFolder}
-                onMark={(targets) => {
-                  const ids = new Set(targets.map(({ id }) => id));
-                  let clearedCount = 0;
-                  setHealthItems((current) =>
-                    current.map((item) => {
-                      if (!ids.has(item.id)) return item;
-                      const kept = item.flags.filter(
-                        ({ flag }) =>
-                          flag !== "review_date_passed" &&
-                          flag !== "changed_since_marked_up_to_date",
-                      );
-                      clearedCount += item.flags.length - kept.length;
-                      return { ...item, flags: kept, can_mark: false };
-                    }),
-                  );
-                  return Promise.resolve({
-                    kind: "done",
-                    message: `Marked ${String(targets.length)} up to date · ${String(clearedCount)} flags cleared`,
-                    clearedIds: [...ids],
-                    staleIds: [],
-                  });
-                }}
-                onBack={() => {
-                  setSurface("browse");
-                }}
-              />
-            );
-          })()
+          <HealthView
+            root={root}
+            phone={phone}
+            waits={waits}
+            changesByEntry={changesByEntry}
+            asOf={knowledgeDate}
+            canFix={fixture.canFix}
+            onEntry={openEntry}
+            {...scopedNavigation}
+            onMark={mark}
+            onBack={() => {
+              setSurface("browse");
+            }}
+          />
         ) : (
           <KnowledgeView
             {...scopedNavigation}

@@ -88,13 +88,6 @@ button.identity:hover strong,
   row-gap: 1lh;
 }
 
-.readCount[data-plain] {
-  display: inline-flex;
-  align-items: baseline;
-  gap: var(--space-2xs);
-  row-gap: 0;
-}
-
 .action {
   flex: none;
   margin-inline-start: auto;

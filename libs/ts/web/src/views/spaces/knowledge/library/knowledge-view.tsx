@@ -122,7 +122,6 @@ export interface KnowledgeViewProps extends SceneNavigation {
   changeLink?: ChangeLink;
   entryComments?: { entryId: string; record: RecordComments };
   entryActions?: readonly { id: string; label: string; disabled?: boolean }[];
-  healthSummary?: { flagged: number };
   role?: "owner" | "admin" | "contributor" | "viewer" | null;
   liveEntry?: boolean;
   markPending?: boolean;
@@ -1040,12 +1039,8 @@ function KnowledgeLibrary(
         onLocation({ ...location, order: next });
       }}
       fixCount={
-        !listBlocked && !props.empty && !path.length && !entry
-          ? props.healthSummary
-            ? props.healthSummary.flagged
-            : activity
-              ? counts.fix
-              : undefined
+        !listBlocked && activity && !props.empty && !path.length && !entry
+          ? counts.fix
           : undefined
       }
       onReview={() => {

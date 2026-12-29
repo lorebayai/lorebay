@@ -1,14 +1,10 @@
-import { world } from "@lorebay/ui/story-data";
-import type { Meta, StoryObj } from "@storybook/react-vite";
-import { expect, waitFor } from "storybook/test";
 import { sampleNavigation, sharedFrame } from "../../../../sample/frame";
-import {
-  buildSampleHealth,
-  sampleHealthItems,
-} from "../../../../sample/knowledge-health";
-import { KnowledgeStory } from "../../../../sample/knowledge-story";
 import { HealthView as KnowledgeHealth } from "./health-view";
-
+import { expect, waitFor, within } from "storybook/test";
+import { knowledgeSample } from "../../../../sample/knowledge";
+import { requiredFixture } from "../../../../sample/required-fixture";
+import type { Meta, StoryObj } from "@storybook/react-vite";
+import { KnowledgeStory } from "../../../../sample/knowledge-story";
 const meta = {
   title: "Spaces/Knowledge/Health view",
   component: KnowledgeStory,
@@ -17,7 +13,6 @@ const meta = {
 } satisfies Meta<typeof KnowledgeStory>;
 export default meta;
 type Story = StoryObj<typeof meta>;
-
 function story(state: string, phone = false): Story {
   return {
     args: { state, phone },
@@ -26,16 +21,101 @@ function story(state: string, phone = false): Story {
       : undefined,
   };
 }
-
 export const HealthView: Story = { ...story("health"), name: "Health view" };
 export const HealthViewPhone: Story = {
   ...story("health", true),
   name: "Health view on a phone",
 };
-export const HealthFiltered: Story = {
-  ...story("health-filtered"),
-  name: "Health · review date passed",
-  play: async ({ canvas, userEvent }) => {
+export const HealthEmpty: Story = {
+  ...story("health-empty"),
+  name: "Health · no flags",
+};
+export const HealthEmptyPhone: Story = {
+  ...story("health-empty", true),
+  name: "Health · no flags on a phone",
+};
+
+const emptyLibrary = knowledgeSample("health-empty").root;
+const readableEntry = requiredFixture(
+  emptyLibrary.entries.find((entry) => !entry.removed && !entry.proposed),
+  "A readable Knowledge entry",
+);
+
+const reviewDueEntry = requiredFixture(
+  emptyLibrary.entries.find(
+    (entry) =>
+      entry.id !== readableEntry.id && !entry.removed && !entry.proposed,
+  ),
+  "A second readable Knowledge entry",
+);
+
+export const ProjectedBrokenLink: Story = {
+  ...story("health-empty"),
+  name: "Projected broken link without link details",
+  render: () => (
+    <KnowledgeHealth
+      root={{
+        ...emptyLibrary,
+        folders: [],
+        entries: [
+          {
+            ...readableEntry,
+            flag: "broken-links",
+            reviewBy: undefined,
+            linksTo: undefined,
+          },
+          {
+            ...reviewDueEntry,
+            flag: "review-due",
+            reviewBy: undefined,
+            linksTo: undefined,
+          },
+        ],
+      }}
+      navigation={sampleNavigation(sharedFrame, undefined, true)}
+      namespace="rowanfield"
+      spaceId="crew"
+      spaceSlug="crew"
+      phone={false}
+      canFix
+      waits={[]}
+      changesByEntry={{}}
+      onEntry={() => undefined}
+      onBack={() => undefined}
+      onMark={() => undefined}
+    />
+  ),
+  play: async ({ canvas, canvasElement, userEvent }) => {
+    const broken = canvas.getByText("Broken links", { selector: "dt" });
+    await expect(broken.nextElementSibling).toHaveTextContent(/^1$/);
+    await expect(
+      canvas.queryByText("No entries need care."),
+    ).not.toBeInTheDocument();
+    const peer = new RegExp(reviewDueEntry.name);
+    await expect(canvas.getByRole("button", { name: peer })).toBeVisible();
+    await userEvent.click(canvas.getByRole("combobox", { name: "Flag" }));
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      await page.findByRole("option", { name: "Broken links" }),
+    );
+    await expect(
+      canvas.getByRole("button", { name: new RegExp(readableEntry.name) }),
+    ).toBeVisible();
+    await expect(
+      canvas.queryByRole("button", { name: peer }),
+    ).not.toBeInTheDocument();
+  },
+};
+
+export const MarkReviewDate: Story = {
+  ...story("health"),
+  name: "Mark an entry up to date from Health",
+  play: async ({ canvas, canvasElement, userEvent }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(canvas.getByRole("combobox", { name: "Flag" }));
+    await userEvent.click(
+      await page.findByRole("option", { name: "Review date passed" }),
+    );
     const selected = canvas.getByRole("checkbox", {
       name: "Select \u2068Phone support hours\u2069 to mark up to date",
     });
@@ -50,85 +130,5 @@ export const HealthFiltered: Story = {
         }),
       ).not.toBeInTheDocument();
     });
-  },
-};
-export const HealthFilteredPhone: Story = {
-  ...story("health-filtered", true),
-  name: "Health · review date passed on a phone",
-};
-export const HealthViewer: Story = {
-  ...story("health-viewer"),
-  name: "Health · viewer",
-  play: async ({ canvas }) => {
-    await expect(
-      canvas.queryByRole("button", { name: /^More/ }),
-    ).not.toBeInTheDocument();
-    await expect(canvas.getByText("Press contacts")).toBeVisible();
-  },
-};
-export const HealthEmpty: Story = {
-  ...story("health-empty"),
-  name: "Health · no flags",
-};
-export const HealthEmptyPhone: Story = {
-  ...story("health-empty", true),
-  name: "Health · no flags on a phone",
-};
-export const HealthWaitsOnly: Story = {
-  ...story("health-waits-only"),
-  name: "Health · waits only",
-  play: async ({ canvas }) => {
-    await expect(canvas.getByText("No entries are flagged.")).toBeVisible();
-    await expect(
-      canvas.getByRole("button", { name: /Changes waiting · oldest/ }),
-    ).toBeVisible();
-  },
-};
-
-const filteredEmptySample = buildSampleHealth(
-  "health",
-  sampleHealthItems("health"),
-  "unused",
-  "guides",
-);
-
-export const HealthFilteredEmpty: Story = {
-  ...story("health"),
-  name: "Health · filtered empty",
-  render: () => (
-    <KnowledgeHealth
-      reader="person-owner"
-      health={filteredEmptySample.health}
-      waits={filteredEmptySample.waits}
-      activeFlag="unused"
-      activeFolder="guides"
-      navigation={sampleNavigation(sharedFrame, undefined, true)}
-      namespace={world.org.slug}
-      namespaceId="01950000-0000-7000-8000-000000000001"
-      spaceId="crew"
-      spaceSlug="crew"
-      phone={false}
-      canWrite
-      onEntry={() => undefined}
-      onBack={() => undefined}
-      onFlagChange={() => undefined}
-      onFolderChange={() => undefined}
-      onMark={() =>
-        Promise.resolve({
-          kind: "done",
-          message: "",
-          clearedIds: [],
-          staleIds: [],
-        })
-      }
-    />
-  ),
-  play: async ({ canvas }) => {
-    await expect(
-      canvas.getByText("No entries match this filter."),
-    ).toBeVisible();
-    await expect(
-      canvas.getByRole("button", { name: "Show all" }),
-    ).toBeVisible();
   },
 };

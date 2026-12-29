@@ -487,80 +487,6 @@ export const withdrawKnowledgeProposal = {
   ...meta,
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;
 
-export const knowledgeHealthCounts = z.object({
-  change_waiting: z.number().int().nonnegative(),
-  broken_link: z.number().int().nonnegative(),
-  review_date_passed: z.number().int().nonnegative(),
-  changed_since_marked_up_to_date: z.number().int().nonnegative().optional(),
-  orphaned: z.number().int().nonnegative().optional(),
-  unused: z.number().int().nonnegative().optional(),
-});
-
-export const knowledgeHealthFolder = z.object({
-  path: z.string(),
-  name: z.string(),
-  entries: z.number().int().nonnegative(),
-  counts: knowledgeHealthCounts,
-});
-
-export const knowledgeHealthWaits = z.object({
-  total: z.number().int().nonnegative(),
-  oldest_at: time.nullable(),
-  buckets: z.array(
-    z.object({
-      label: z.string(),
-      count: z.number().int().nonnegative(),
-    }),
-  ),
-  line: z.string().nullable(),
-});
-
-export const knowledgeHealthItem = z.object({
-  id: z.string(),
-  key: z.string(),
-  path: z.string(),
-  name: z.string(),
-  short_link: z.string().nullable(),
-  rule: z.boolean(),
-  version: z.number().int().positive(),
-  changed_at: time,
-  review_date: z.string().nullable(),
-  marked_up_to_date: knowledgeMarkSummary.nullable(),
-  can_mark: z.boolean(),
-  agent_reads: agentReads,
-  flags: z.array(knowledgeFlag),
-});
-
-export const knowledgeHealthResponse = page(knowledgeHealthItem).extend({
-  namespace_id: z.string(),
-  space_id: z.string(),
-  entries: z.number().int().nonnegative(),
-  flagged: z.number().int().nonnegative(),
-  counts: knowledgeHealthCounts,
-  folders: z.array(knowledgeHealthFolder),
-  waits: knowledgeHealthWaits,
-});
-
-export const knowledgeFlagCodes = [
-  "change_waiting",
-  "broken_link",
-  "review_date_passed",
-  "changed_since_marked_up_to_date",
-  "orphaned",
-  "unused",
-] as const;
-
-export const getKnowledgeHealth = {
-  method: "GET",
-  path: "/v1/namespaces/{namespace}/spaces/{space}/knowledge/health",
-  input: scope.extend(paging.shape).extend({
-    flag: z.enum(knowledgeFlagCodes).optional(),
-    folder: z.string().optional(),
-  }),
-  answer: knowledgeHealthResponse,
-  ...meta,
-} as const satisfies Endpoint<z.ZodType, z.ZodType>;
-
 const upToDateExtraEntry = z.object({
   entry: z.string().min(1),
   version: z.number().int().positive(),
@@ -613,16 +539,10 @@ export const reviewDateKnowledge = {
 
 export type KnowledgeListItem = z.output<typeof listItem>;
 export type KnowledgeFlag = z.output<typeof knowledgeFlag>;
-export type KnowledgeFlagCode = (typeof knowledgeFlagCodes)[number];
 export type AgentReads = z.output<typeof agentReads>;
 export type KnowledgeMarkSummary = z.output<typeof knowledgeMarkSummary>;
 export type KnowledgeProvenance = z.output<typeof knowledgeProvenance>;
 export type KnowledgeEntry = z.output<typeof knowledgeEntry>;
-export type KnowledgeHealthCounts = z.output<typeof knowledgeHealthCounts>;
-export type KnowledgeHealthFolder = z.output<typeof knowledgeHealthFolder>;
-export type KnowledgeHealthWaits = z.output<typeof knowledgeHealthWaits>;
-export type KnowledgeHealthItem = z.output<typeof knowledgeHealthItem>;
-export type KnowledgeHealth = z.output<typeof knowledgeHealthResponse>;
 export type UpToDateKnowledgeResult = z.output<typeof upToDateKnowledge.answer>;
 export type ReviewDateKnowledgeResult = z.output<
   typeof reviewDateKnowledge.answer
