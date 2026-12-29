@@ -313,6 +313,7 @@ goal-change-field-outcome = Outcome
 goal-change-field-constraints = Constraints
 goal-change-field-deadline = Deadline
 goal-change-field-cadence = Cadence
+goal-change-field-period = Period
 goal-change-field-budget = Budget
 goal-change-field-budget-words = Budget words
 goal-change-field-evidence = evidence

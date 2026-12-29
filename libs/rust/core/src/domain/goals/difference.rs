@@ -72,8 +72,23 @@ fn terms_lines(a: &space_goal_terms::Model, b: &space_goal_terms::Model) -> Vec<
     ] {
         changed(&mut lines, &field, (&before, &after), Tag::Neutral);
     }
+    schedule_lines(&mut lines, a, b);
     changed(
         &mut lines,
+        &label("budget"),
+        (&budget(a), &budget(b)),
+        budget_tag(a, b),
+    );
+    lines
+}
+
+fn schedule_lines(
+    lines: &mut Vec<String>,
+    a: &space_goal_terms::Model,
+    b: &space_goal_terms::Model,
+) {
+    changed(
+        lines,
         &label("deadline"),
         (
             a.deadline.as_deref().unwrap_or_default(),
@@ -87,7 +102,7 @@ fn terms_lines(a: &space_goal_terms::Model, b: &space_goal_terms::Model) -> Vec<
             .position(|v| *v == value)
     };
     changed(
-        &mut lines,
+        lines,
         &label("cadence"),
         (&a.cadence, &b.cadence),
         if cadence(&b.cadence) > cadence(&a.cadence) {
@@ -97,12 +112,14 @@ fn terms_lines(a: &space_goal_terms::Model, b: &space_goal_terms::Model) -> Vec<
         },
     );
     changed(
-        &mut lines,
-        &label("budget"),
-        (&budget(a), &budget(b)),
-        budget_tag(a, b),
+        lines,
+        &label("period"),
+        (
+            a.period.as_deref().unwrap_or_default(),
+            b.period.as_deref().unwrap_or_default(),
+        ),
+        Tag::Neutral,
     );
-    lines
 }
 
 fn deadline_tag(before: Option<&str>, after: Option<&str>) -> Tag {
@@ -283,6 +300,7 @@ fn label(field: &str) -> String {
         "constraints" => message!(messages, "goal-change-field-constraints"),
         "deadline" => message!(messages, "goal-change-field-deadline"),
         "cadence" => message!(messages, "goal-change-field-cadence"),
+        "period" => message!(messages, "goal-change-field-period"),
         "budget" => message!(messages, "goal-change-field-budget"),
         "budget_words" => message!(messages, "goal-change-field-budget-words"),
         "evidence" => message!(messages, "goal-change-field-evidence"),
