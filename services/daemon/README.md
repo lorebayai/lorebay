@@ -6,7 +6,6 @@ web process. Product identity lives here; the library owns spaces and MCP tools.
 ## Usage
 
 Run from the repo root:
-
 ```bash
 moon run services/daemon:format services/daemon:lint services/daemon:build services/daemon:test services/daemon:integration services/daemon:integration-postgres
 lorebayd hash-password < /path/to/password.txt
