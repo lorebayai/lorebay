@@ -70,6 +70,25 @@ export type FileAction =
   | { kind: "remove" | "correct" | "chapter" }
   | ({ kind: "comments" } & Omit<CommentSend, "text">);
 
+export interface FileTextComparison {
+  difference: string | null;
+  unavailable?: "deleted" | "too_large" | "not_text";
+  largest?: string;
+  sides: readonly {
+    number: number;
+    hiddenRuns?: number;
+    download?: string;
+    tombstone?: string;
+  }[];
+}
+
+export function isComparableText(kind?: string) {
+  return (
+    kind !== undefined &&
+    ["markdown", "plain_text", "csv", "json", "code", "other"].includes(kind)
+  );
+}
+
 export interface FileViewRecord {
   id: string;
   href: string;
@@ -91,6 +110,7 @@ export interface FileViewRecord {
   related?: { title: string; href: string };
   live?: { title: string; href: string; question: string };
   versions: readonly FileCopy[];
+  comparison?: FileTextComparison;
   text?: string;
   hiddenRuns?: number;
   textCut?: string;

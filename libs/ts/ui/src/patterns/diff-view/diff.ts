@@ -4,6 +4,7 @@ import {
   wholeLink,
 } from "../markdown-view/link-destination";
 import { parseMarkdown } from "../markdown-view/parse-markdown";
+import type { DifferenceLine } from "./difference";
 import {
   fenceMetadata,
   hasFenceMetadata,
@@ -229,6 +230,9 @@ const sourceWord = new RegExp(
 );
 const proseWord = `(!?)\\[[^\\[\\]]*\\]\\(|${bareAddress}|${word.source}`;
 
+const plainWords = (text: string): string[] => text.match(word) ?? [];
+const csvWords = (text: string) => text.split(/(,)/u).flatMap(plainWords);
+
 // A link is one token, ending where the reader ends it.
 function markdownWords(text: string) {
   const words = new RegExp(proseWord, "giu");
@@ -256,7 +260,7 @@ function wordDiff(
   before: string,
   after: string,
   budget: AlignmentBudget,
-  words = (text: string): string[] => text.match(word) ?? [],
+  words = plainWords,
 ): Span[] {
   const markdown = words === markdownWords;
   const left = words(before);
@@ -329,6 +333,52 @@ export type LineRow =
   | { kind: "unchanged" | "added" | "removed"; text: string }
   | { kind: "changed"; spans: Span[] };
 
+function appendChangedLines(
+  rows: LineRow[],
+  before: readonly string[],
+  after: readonly string[],
+  budget: AlignmentBudget,
+  words?: typeof plainWords,
+) {
+  for (let index = 0; index < Math.max(before.length, after.length); index++) {
+    const left = before[index];
+    const right = after[index];
+    if (left !== undefined && right !== undefined)
+      rows.push({
+        kind: "changed",
+        spans: wordDiff(left, right, budget, words),
+      });
+    else if (left !== undefined) rows.push({ kind: "removed", text: left });
+    else if (right !== undefined) rows.push({ kind: "added", text: right });
+  }
+}
+
+export function markedLineDiff(
+  lines: readonly DifferenceLine[],
+  cells = maxAlignmentCells,
+  csv = false,
+): LineRow[] {
+  const budget = { remaining: cells };
+  const rows: LineRow[] = [];
+  let before: string[] = [];
+  let after: string[] = [];
+  const flush = () => {
+    appendChangedLines(rows, before, after, budget, csv ? csvWords : undefined);
+    before = [];
+    after = [];
+  };
+  for (const { mark, text } of lines) {
+    if (mark === "-") before.push(text);
+    else if (mark === "+") after.push(text);
+    else {
+      flush();
+      rows.push({ kind: "unchanged", text });
+    }
+  }
+  flush();
+  return rows;
+}
+
 export function markdownSpanComparer(cells = maxAlignmentCells) {
   const budget = { remaining: cells };
   return (before: string, after: string) =>
@@ -355,14 +405,12 @@ export function diffLines(
   let i = 0;
   let j = 0;
   for (const match of matches) {
-    while (i < match.before || j < match.after) {
-      const left = i < match.before ? before[i++] : undefined;
-      const right = j < match.after ? after[j++] : undefined;
-      if (left !== undefined && right !== undefined)
-        rows.push({ kind: "changed", spans: wordDiff(left, right, budget) });
-      else if (left !== undefined) rows.push({ kind: "removed", text: left });
-      else if (right !== undefined) rows.push({ kind: "added", text: right });
-    }
+    appendChangedLines(
+      rows,
+      before.slice(i, match.before),
+      after.slice(j, match.after),
+      budget,
+    );
     const same = before[match.before];
     if (same !== undefined) rows.push({ kind: "unchanged", text: same });
     i = match.before + 1;
