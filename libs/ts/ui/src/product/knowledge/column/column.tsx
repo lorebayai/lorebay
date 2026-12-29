@@ -213,6 +213,7 @@ export function Column({
   const entries = items.filter(({ kind }) => kind === "entry");
   const folders = items.filter(({ kind }) => kind === "folder");
   const foldersOnly = phone && root && entries.length === 0;
+  const GroupHeading = root ? "h2" : "h3";
   const selectedIndex = entries.findIndex((entry) => entry.id === chosen);
   const selectedPage = Math.floor(selectedIndex / pageSize) + 1;
   const [pagesShown, setPagesShown] = useState(Math.max(1, selectedPage));
@@ -298,7 +299,9 @@ export function Column({
           rows.length > 0 && (
             <section key={group} aria-label={label}>
               {!(foldersOnly && group === "folders") && (
-                <h3 className={styles.groupTitle}>{label}</h3>
+                <GroupHeading className={styles.groupTitle}>
+                  {label}
+                </GroupHeading>
               )}
               <ul className={styles.rows}>
                 {rows.map((item, index) => {
