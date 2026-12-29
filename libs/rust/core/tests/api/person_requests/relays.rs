@@ -333,6 +333,8 @@ async fn unpublished_relay_target(fixture: &Fixture) {
         .unwrap()
         .person_request;
     decline(&state, &agent, SPACE, &pending.details.id).await;
+    let relay = decision(fixture, &pending.details.id).await;
+    void(&state, &fixture.person, &pending.details.id, relay).await;
     for (reader, link_available) in [(&agent, false), (&fixture.person, true)] {
         let page = lorebay_core::list_relayed_decisions(
             &state,
