@@ -398,7 +398,7 @@ fn chapter(
         ("Checked and found:", 1),
         ("Results:", 2),
     ] {
-        let mut group = chapter_group(ch, (&rows, oldest_full), (forms, query, cuts), kind);
+        let mut group = chapter_group(ch, (&rows, oldest_full), (forms, query), kind);
         if kind == 1 {
             group.extend(checks(ch));
         }
@@ -745,7 +745,7 @@ fn history_tail(data: &Loaded, query: &Query, forms: AgentForms<'_>, cuts: &Cuts
 fn chapter_group(
     ch: &GoalOutlineChapter,
     (rows, oldest_full): (&[(&Position, &Content)], Option<i64>),
-    (forms, query, cuts): (AgentForms<'_>, &Query, &Cuts),
+    (forms, query): (AgentForms<'_>, &Query),
     kind: u8,
 ) -> Vec<Marked> {
     let mut group = Vec::new();
