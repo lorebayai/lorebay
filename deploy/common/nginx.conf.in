@@ -98,8 +98,8 @@ server {
     }
 
     location / {
-        # At least 6 x files.advanced.inline_upload + 64 KiB, the largest MCP request.
-        client_max_body_size 7m;
+        # Covers default text bodies and inline uploads; raise with texts and file sizes.
+        client_max_body_size 11m;
         proxy_pass http://@UPSTREAM@;
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-For $remote_addr;

@@ -19,7 +19,7 @@ use super::key::{ItemRef, KeyKind, format_key, parse_key};
 use super::knowledge_snippet::matching_snippet;
 use super::live::{ReadRecord, readable_live_goals, readable_records};
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
-use super::search::{QUERY_MAX_CHARS, QUERY_MAX_WORDS, SLOT_WAIT, typos::Typed};
+use super::search::{QUERY_MAX_WORDS, SLOT_WAIT, typos::Typed};
 use super::space_access::{READ_ROLES, check_space};
 use super::space_files::{FileVisibility, file_summary};
 use super::stored::wire_time;
@@ -146,6 +146,8 @@ pub async fn search_space_files(
     options
         .validate(state.settings().core.pages.largest)
         .map_err(AgentFileError::from)?;
+    crate::check_length(query.q.trim(), state.settings().core.texts.search)
+        .map_err(SearchError::TooLong)?;
     let words = Words::new(&query.q)?;
     let slot = timeout(SLOT_WAIT, state.search_slots.clone().acquire_owned())
         .await
@@ -193,7 +195,7 @@ struct Words {
 impl Words {
     fn new(query: &str) -> Result<Self, SearchError> {
         let query = query.trim();
-        if query.is_empty() || query.chars().count() > QUERY_MAX_CHARS || query.contains('\0') {
+        if query.is_empty() || query.contains('\0') {
             return Err(SearchError::InvalidQuery);
         }
         let folded = fold(query);

@@ -1794,6 +1794,7 @@ async fn goal_proposal_and_decision_schemas_use_configured_text_lengths() {
         config["texts"]["note"] = json!(30000);
         config["texts"]["advanced"]["reason"] = json!(3000);
         config["texts"]["advanced"]["unit"] = json!(40);
+        config["texts"]["advanced"]["search"] = json!(400);
     })
     .await;
     let (server, _, agent) = tasks::setup_on(server).await;
@@ -1817,11 +1818,21 @@ async fn goal_proposal_and_decision_schemas_use_configured_text_lengths() {
     assert_eq!(response.status(), StatusCode::OK);
     let listed: Value = response.json().await.unwrap();
     let tools = listed["result"]["tools"].as_array().unwrap();
+    assert_tool_text_lengths(tools);
+    server.stop().await;
+}
+
+fn assert_tool_text_lengths(tools: &[Value]) {
     let schema = |name| &tools.iter().find(|tool| tool["name"] == name).unwrap()["inputSchema"]["properties"];
     let proposal = schema("propose_goal");
     let target = &proposal["checks"]["items"]["properties"]["target"]["properties"];
     let parts = &proposal["outcome"]["properties"]["parts"]["items"];
     for (field, limit) in [
+        (&schema("list_spaces")["q"], 400),
+        (&schema("list_members")["q"], 400),
+        (&schema("list_tasks")["keyword"], 400),
+        (&schema("list_knowledge")["keyword"], 400),
+        (&schema("list_requests")["keyword"], 400),
         (&proposal["title"], 400),
         (&target["name"], 400),
         (&target["unit"], 40),
@@ -1836,5 +1847,4 @@ async fn goal_proposal_and_decision_schemas_use_configured_text_lengths() {
     ] {
         assert_eq!(field["maxLength"], limit, "{field}");
     }
-    server.stop().await;
 }

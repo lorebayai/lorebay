@@ -3,6 +3,7 @@ use axum::http::{Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
+use lorebay_core::RequestSizes;
 use lorebay_core::{
     CallTarget, Caller, CommentCall, CommentEdit, CommentPage, CommentRecordRef, CommentReplay,
     CommentTarget, EntryCommentRoute, LibraryState, NewComment, PageOptions, Write, WriteCall,
@@ -10,6 +11,7 @@ use lorebay_core::{
     list_comments, prepare_comment_call, refuse_request_comments, remove_comment, replay_comment,
     write_once,
 };
+use lorebay_http::apply_body_limit;
 use lorebay_http::{IdempotencyKey, PageQuery, RecordedOutcome, idempotency_layer};
 use lorebay_problem::ProblemDocument;
 use serde::{Deserialize, Deserializer, Serialize, de};
@@ -23,7 +25,6 @@ use crate::idempotency::keyed_write;
 use crate::knowledge::method_refusal;
 use crate::problems::ApiProblem;
 
-const BODY_LIMIT: usize = 128 * 1024;
 pub(crate) const ENTRY_ROUTE: &str =
     "/namespaces/{namespace}/spaces/{space}/knowledge/{key}/comments";
 const ENTRY_ITEM_ROUTE: &str =
@@ -179,19 +180,22 @@ impl Mutation {
 }
 
 /// Comment routes outside the Knowledge entry dispatcher.
-pub fn comment_routes<S: WebApiState>() -> Router<S> {
-    Router::new()
-        .route(FILE_ROUTE, get(list::<S>).post(add::<S>))
-        .route(FILE_ITEM_ROUTE, delete(remove::<S>).patch(edit::<S>))
-        .route(FILE_TEXT_ROUTE, delete(remove_text::<S>))
-        .route(PROPOSAL_ROUTE, get(list::<S>).post(add::<S>))
-        .route(PROPOSAL_ITEM_ROUTE, delete(remove::<S>).patch(edit::<S>))
-        .route(PROPOSAL_TEXT_ROUTE, delete(remove_text::<S>))
-        .route(REQUEST_ROUTE, post(refuse_request::<S>))
-        .route(RESULT_ROUTE, get(list::<S>).post(add::<S>))
-        .route(RESULT_ITEM_ROUTE, delete(remove::<S>).patch(edit::<S>))
-        .route(RESULT_TEXT_ROUTE, delete(remove_text::<S>))
-        .layer(idempotency_layer())
+pub fn comment_routes<S: WebApiState>(sizes: &RequestSizes) -> Router<S> {
+    apply_body_limit(
+        Router::new()
+            .route(FILE_ROUTE, get(list::<S>).post(add::<S>))
+            .route(FILE_ITEM_ROUTE, delete(remove::<S>).patch(edit::<S>))
+            .route(FILE_TEXT_ROUTE, delete(remove_text::<S>))
+            .route(PROPOSAL_ROUTE, get(list::<S>).post(add::<S>))
+            .route(PROPOSAL_ITEM_ROUTE, delete(remove::<S>).patch(edit::<S>))
+            .route(PROPOSAL_TEXT_ROUTE, delete(remove_text::<S>))
+            .route(REQUEST_ROUTE, post(refuse_request::<S>))
+            .route(RESULT_ROUTE, get(list::<S>).post(add::<S>))
+            .route(RESULT_ITEM_ROUTE, delete(remove::<S>).patch(edit::<S>))
+            .route(RESULT_TEXT_ROUTE, delete(remove_text::<S>))
+            .layer(idempotency_layer()),
+        sizes.comment,
+    )
 }
 
 pub(crate) async fn dispatch_entry<S: WebApiState>(
@@ -339,7 +343,7 @@ pub(crate) async fn add<S: WebApiState>(
     CommentCaller(caller): CommentCaller,
     ApiPath(path): ApiPath<CommentsPath>,
     key: Option<IdempotencyKey>,
-    ApiJson(input): ApiJson<AddCommentRequest, BODY_LIMIT>,
+    ApiJson(input): ApiJson<AddCommentRequest>,
 ) -> Result<Response, ApiProblem> {
     mutate(state.library(), &caller, &path, key, Mutation::Add(input)).await
 }
@@ -369,7 +373,7 @@ pub(crate) async fn edit<S: WebApiState>(
     CommentCaller(caller): CommentCaller,
     ApiPath(path): ApiPath<CommentsPath>,
     key: Option<IdempotencyKey>,
-    ApiJson(input): ApiJson<EditCommentRequest, BODY_LIMIT>,
+    ApiJson(input): ApiJson<EditCommentRequest>,
 ) -> Result<Response, ApiProblem> {
     mutate(state.library(), &caller, &path, key, Mutation::Edit(input)).await
 }
@@ -427,7 +431,7 @@ pub(crate) async fn remove_text<S: WebApiState>(
     CommentCaller(caller): CommentCaller,
     ApiPath(path): ApiPath<CommentsPath>,
     key: Option<IdempotencyKey>,
-    ApiJson(input): ApiJson<RemoveCommentTextRequest, BODY_LIMIT>,
+    ApiJson(input): ApiJson<RemoveCommentTextRequest>,
 ) -> Result<Response, ApiProblem> {
     mutate(
         state.library(),

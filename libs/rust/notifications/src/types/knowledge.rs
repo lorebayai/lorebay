@@ -1,3 +1,4 @@
+use super::requests::cut;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -136,7 +137,11 @@ impl TypeHandler for Outcome {
         else {
             return None;
         };
-        let entry = MessageValue::Text(title.clone());
+        let entry = MessageValue::Text(
+            context
+                .cut_title
+                .map_or_else(|| title.clone(), |limit| cut(&title, limit)),
+        );
         let actor = context.name_or(
             fields.optional_uuid(ACTOR_PERSON_ID)?,
             message!(messages, "notifications-someone-first"),

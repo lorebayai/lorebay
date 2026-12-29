@@ -3,6 +3,8 @@ use axum::http::{HeaderValue, header};
 use axum::middleware::map_response;
 use axum::response::Response;
 use axum::routing::{delete, get, post};
+use lorebay_core::RequestSizes;
+use lorebay_http::apply_body_limit;
 use lorebay_http::{BodyWhole, RouteLimits, apply_limits, idempotency_layer};
 
 use crate::WebApiState;
@@ -33,25 +35,18 @@ mod slots;
 pub(crate) mod start;
 mod upload;
 
-// The extractor's bound, at the largest `inline_upload`; the route's own limit follows the setting.
-pub(crate) const INLINE_START_BODY: usize = start_body_limit(8 << 20);
-
-// JSON can escape each file byte in six bytes; metadata has its own allowance.
-pub(crate) const fn start_body_limit(inline_upload: u64) -> usize {
-    6 * inline_upload as usize + 64 * 1024
-}
-
 /// Authenticated content routes, relative to the API's `/v1` base, taking the body sizes of `state`'s settings.
-pub fn routes<S: WebApiState>(state: &S) -> Router<S> {
+pub fn routes<S: WebApiState>(state: &S, sizes: &RequestSizes) -> Router<S> {
     let files = state.library().settings().core.files;
     let start = apply_limits(
-        Router::new().route(
-            "/namespaces/{namespace}/spaces/{space}/tasks/{task}/upload",
-            post(start::start::<S>),
+        apply_body_limit(
+            Router::new().route(
+                "/namespaces/{namespace}/spaces/{space}/tasks/{task}/upload",
+                post(start::start::<S>),
+            ),
+            sizes.file_start,
         ),
-        RouteLimits::builder()
-            .body_limit(start_body_limit(files.inline_upload))
-            .build(),
+        RouteLimits::builder().body_limit(sizes.file_start).build(),
     );
     let upload = apply_limits(
         Router::new().route(
@@ -85,7 +80,7 @@ pub fn routes<S: WebApiState>(state: &S) -> Router<S> {
         .merge(remove)
         .merge(restore)
         .layer(idempotency_layer())
-        .merge(findings_route(files.inline_upload))
+        .merge(findings_route(sizes))
         .merge(download_routes())
         .layer(map_response(secure_response))
 }

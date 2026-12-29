@@ -10,8 +10,6 @@ use super::{
 };
 use crate::{OverLimit, check_length, messages};
 
-pub const KEYWORD_MAX_CHARACTERS: usize = 200;
-
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum TaskTextError {
@@ -420,6 +418,10 @@ impl CheckpointSteps {
 }
 
 impl TaskKeyword {
+    pub(crate) fn check_length(keyword: Option<&Self>, limit: usize) -> Result<(), OverLimit> {
+        keyword.map_or(Ok(()), |keyword| check_length(keyword.as_str(), limit))
+    }
+
     pub fn as_str(&self) -> &str {
         &self.value
     }
@@ -430,7 +432,6 @@ impl TryFrom<String> for TaskKeyword {
 
     fn try_from(value: String) -> Result<Self, Self::Error> {
         validate_text(&value)?;
-        check_length(&value, KEYWORD_MAX_CHARACTERS).map_err(TaskTextError::TooLong)?;
         Ok(Self { value })
     }
 }

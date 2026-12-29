@@ -1,4 +1,4 @@
-use lorebay_core::{KEYWORD_MAX_CHARACTERS, PersonRequestStatus, TextSettings};
+use lorebay_core::{PersonRequestStatus, TextSettings};
 use rmcp::model::{MetaObject, Tool};
 use serde_json::{Value, json};
 
@@ -60,14 +60,14 @@ pub(super) fn ask_approval(texts: &TextSettings) -> (ToolName, Tool) {
     ))
 }
 
-pub(super) fn list_knowledge() -> (ToolName, Tool) {
+pub(super) fn list_knowledge(texts: &TextSettings) -> (ToolName, Tool) {
     tool(
         ToolName::ListKnowledge,
         "List one level of a space's Knowledge with entry names, IDs, keys and summaries and next-level prefixes. Leave out space_id if you have only one space (active or waiting). With no prefix, list the top level; pass a returned prefix to go down one level. A keyword finds the entries that hold each of its words in their names, summaries or content across the space, those with a word in a name or summary first, each with the matching text; prefix and keyword cannot combine. Repeat the same filters with cursor to read the next page.",
         paged(json!({
             "space_id":space_id(),
             "prefix":{"type":"string", "minLength":1},
-            "keyword":keyword()
+            "keyword":keyword(texts)
         })),
         &[],
         true,
@@ -107,12 +107,12 @@ pub(super) fn propose_knowledge(texts: &TextSettings) -> (ToolName, Tool) {
     ))
 }
 
-pub(super) fn list_person_requests() -> (ToolName, Tool) {
+pub(super) fn list_person_requests(texts: &TextSettings) -> (ToolName, Tool) {
     with_request_card(tool(
         ToolName::ListPersonRequests,
         "List a space's requests, newest first, with action, status, revision, outdated mark, submitting and last revising agents, requester, target and proposed name and summary. Leave out space_id if you have only one space (active or waiting). Filter by status and keyword; a keyword finds requests of every kind by their own words: a question, its options and its why; what an approval is for and its values; a result's headline; a goal's checks and evidence; a proposal's path, name, summary or target name. Case and accents don't count. It doesn't search the title of the task or goal, or an agent's request to join. Repeat the same filters with cursor to read the next page.",
         paged(json!({
-            "space_id":space_id(), "keyword":keyword(),
+            "space_id":space_id(), "keyword":keyword(texts),
             "status":{"type":"string", "enum":[PersonRequestStatus::Pending.as_str(),
                 PersonRequestStatus::Resolved.as_str()]}
         })),
@@ -222,8 +222,8 @@ fn request_id() -> Value {
     json!({"type":"string", "description":"Request ID from list_requests."})
 }
 
-fn keyword() -> Value {
-    json!({"type":"string", "minLength":1, "maxLength":KEYWORD_MAX_CHARACTERS})
+fn keyword(texts: &TextSettings) -> Value {
+    json!({"type":"string", "minLength":1, "maxLength":texts.search})
 }
 
 fn display_name(texts: &TextSettings) -> Value {

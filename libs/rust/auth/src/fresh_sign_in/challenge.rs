@@ -12,8 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
-pub(crate) const MAX_CHALLENGE_BYTES: usize = 2_048;
-const MAX_TARGET_CHARS: usize = 60;
+pub(crate) const MAX_CHALLENGE_BYTES: usize = 8_192;
 const HASH_LABEL: &str = "fresh_challenge";
 const VERSION: &str = "v1.";
 
@@ -47,7 +46,7 @@ impl fmt::Debug for FreshChallenge {
 
 impl FreshChallenge {
     pub(super) fn issue(
-        catalogs: &Catalogs,
+        (catalogs, cut_label): (&Catalogs, usize),
         account: Uuid,
         (sign_in, via): (Uuid, ChallengeVia),
         ask: &FreshAsk<'_>,
@@ -60,7 +59,7 @@ impl FreshChallenge {
             via,
             operation: ask.action.operation.to_owned(),
             step: ask.action.step.to_owned(),
-            target: short_target(ask.action.target),
+            target: short_target(ask.action.target, cut_label),
             key,
             digest,
             // Refusals in the same second must still bind independently.
@@ -143,12 +142,12 @@ impl FreshChallenge {
         &self,
         account: Uuid,
         ask: &FreshAsk<'_>,
-        now: i64,
+        (now, cut_label): (i64, usize),
     ) -> Result<bool, serde_json::Error> {
         if !self.names_account(account, now)
             || self.operation != ask.action.operation
             || self.step != ask.action.step
-            || self.target != short_target(ask.action.target)
+            || self.target != short_target(ask.action.target, cut_label)
         {
             return Ok(false);
         }
@@ -177,9 +176,9 @@ fn request_binding(need: FreshNeed<'_>) -> Result<(Option<Uuid>, String), serde_
     Ok((key, hex))
 }
 
-fn short_target(target: &str) -> String {
+fn short_target(target: &str, limit: usize) -> String {
     let mut chars = target.chars();
-    let mut short: String = chars.by_ref().take(MAX_TARGET_CHARS - 1).collect();
+    let mut short: String = chars.by_ref().take(limit.saturating_sub(1)).collect();
     if let Some(last) = chars.next() {
         short.push(if chars.next().is_some() { '…' } else { last });
     }

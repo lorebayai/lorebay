@@ -1,3 +1,4 @@
+use super::agent_departure::bounded_reason_name;
 use std::collections::HashMap;
 use std::iter::once;
 use std::sync::OnceLock;
@@ -417,7 +418,15 @@ async fn task_lines(
     let zone = state.reader_zone(tx, caller).await?;
     Ok(tasks
         .iter()
-        .filter_map(|task| task_line(task, &headlines, &names, window, &zone))
+        .filter_map(|task| {
+            task_line(
+                task,
+                &headlines,
+                &names,
+                window,
+                (&zone, state.settings().core.texts.cut_title),
+            )
+        })
         .collect())
 }
 
@@ -427,7 +436,7 @@ fn task_line(
     headlines: &[Headline],
     names: &HashMap<Uuid, String>,
     window: &Window<'_>,
-    zone: &TimeZone,
+    (zone, cut_title): (&TimeZone, usize),
 ) -> Option<SpaceNewsItem> {
     let (agent, time, said) = if task.state == "done"
         && task.agent_id != Some(window.reader.agent)
@@ -435,12 +444,17 @@ fn task_line(
             (task.agent_id, task.ended_at, &task.result_headline)
         && ended_at >= window.since
     {
-        let said = format!("finished: {}", quote_for_agent(headline));
+        let said = format!(
+            "finished: {}",
+            quote_for_agent(&bounded_reason_name(headline, cut_title))
+        );
         (agent, ended_at, said)
     } else {
         let mut own = headlines.iter().filter(|row| row.0 == task.id).peekable();
         let &(_, agent, _, time) = *own.peek()?;
-        let said: Vec<_> = own.map(|row| quote_for_agent(&row.2)).collect();
+        let said: Vec<_> = own
+            .map(|row| quote_for_agent(&bounded_reason_name(&row.2, cut_title)))
+            .collect();
         (agent, time, said.join(" · "))
     };
     let name = names
@@ -450,7 +464,7 @@ fn task_line(
     let line = format!(
         "- {name} · {} {} · {time} · {said}",
         format_key(KeyKind::Task, task.number),
-        quote_for_agent(&task.title),
+        quote_for_agent(&bounded_reason_name(&task.title, cut_title)),
     );
     Some(
         SpaceNewsItem::builder()

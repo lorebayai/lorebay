@@ -27,7 +27,7 @@ pub(crate) struct RoundRequest {
     /// Optional cumulative spending on this goal.
     #[builder(default = None)]
     spend: Option<lorebay_core::SpendInput>,
-    /// A short headline of at most 200 characters.
+    /// A short headline of at most 200 characters by default; a server may set another.
     headline: String,
     /// Decisions recorded in this round.
     #[serde(default)]
@@ -87,7 +87,7 @@ pub(crate) struct RoundFindingRequest {
     reading: Option<NewGoalReading>,
     /// An `http` or `https` link of at most 2,048 bytes.
     evidence: Option<String>,
-    /// At most 2,000 characters, from a person only.
+    /// at most 2,000 characters by default; a server may set another, from a person only.
     note: Option<String>,
     /// The terms version the author read; required from a person.
     wording_version: Option<i64>,

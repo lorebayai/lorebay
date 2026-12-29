@@ -1,3 +1,5 @@
+use lorebay_core::RequestSizes;
+use lorebay_http::apply_body_limit;
 use std::collections::BTreeMap;
 
 use axum::extract::State;
@@ -54,7 +56,6 @@ const APPROVE_ROUTE: &str =
     "/v1/namespaces/{namespace}/spaces/{space}/personal-context/proposals/{proposal}/approve";
 const DECLINE_ROUTE: &str =
     "/v1/namespaces/{namespace}/spaces/{space}/personal-context/proposals/{proposal}/decline";
-const PERSONAL_CONTEXT_BODY_MAX_BYTES: usize = 64 * 1024;
 
 #[derive(Deserialize)]
 pub(crate) struct ProposalPath {
@@ -62,8 +63,8 @@ pub(crate) struct ProposalPath {
     proposal: String,
 }
 
-pub(crate) fn routes<S: WebApiState>() -> Router<S> {
-    Router::new()
+pub(crate) fn routes<S: WebApiState>(sizes: &RequestSizes) -> Router<S> {
+    apply_body_limit(Router::new()
         .route(
             "/namespaces/{namespace}/spaces/{space}/personal-context",
             get(read::<S>).post(set::<S>).delete(delete::<S>),
@@ -85,7 +86,7 @@ pub(crate) fn routes<S: WebApiState>() -> Router<S> {
             post(decline::<S>),
         )
         .layer(idempotency_layer())
-        .layer(map_response(private_no_store))
+        .layer(map_response(private_no_store)), sizes.personal_context)
 }
 
 async fn private_no_store(mut response: Response) -> Response {
@@ -238,7 +239,7 @@ pub(crate) async fn set<S: WebApiState>(
     ApiQuery(query): ApiQuery<BTreeMap<String, String>>,
     key: Option<IdempotencyKey>,
     item: Option<IdempotencyItem>,
-    ApiJson(request): ApiJson<SetRequest, PERSONAL_CONTEXT_BODY_MAX_BYTES>,
+    ApiJson(request): ApiJson<SetRequest>,
 ) -> Result<Response, ApiProblem> {
     refuse_item(item)?;
     let selectors = selectors(&query, &request.other);
@@ -336,7 +337,7 @@ pub(crate) async fn delete<S: WebApiState>(
     ApiQuery(query): ApiQuery<BTreeMap<String, String>>,
     key: Option<IdempotencyKey>,
     item: Option<IdempotencyItem>,
-    ApiJson(request): ApiJson<DeleteRequest, PERSONAL_CONTEXT_BODY_MAX_BYTES>,
+    ApiJson(request): ApiJson<DeleteRequest>,
 ) -> Result<Response, ApiProblem> {
     refuse_item(item)?;
     let selectors = selectors(&query, &request.other);
@@ -430,7 +431,7 @@ pub(crate) async fn propose<S: WebApiState>(
     key: Option<IdempotencyKey>,
     item: Option<IdempotencyItem>,
     language: Option<Extension<RequestLanguage>>,
-    ApiJson(request): ApiJson<ProposeRequest, PERSONAL_CONTEXT_BODY_MAX_BYTES>,
+    ApiJson(request): ApiJson<ProposeRequest>,
 ) -> Result<Response, ApiProblem> {
     refuse_item(item)?;
     let selectors = selectors(&query, &request.other);
@@ -524,7 +525,7 @@ pub(crate) async fn approve<S: WebApiState>(
     ApiQuery(query): ApiQuery<BTreeMap<String, String>>,
     key: Option<IdempotencyKey>,
     item: Option<IdempotencyItem>,
-    ApiJson(request): ApiJson<DecideRequest, PERSONAL_CONTEXT_BODY_MAX_BYTES>,
+    ApiJson(request): ApiJson<DecideRequest>,
 ) -> Result<Response, ApiProblem> {
     refuse_item(item)?;
     let selectors = selectors(&query, &request.other);
@@ -614,7 +615,7 @@ pub(crate) async fn decline<S: WebApiState>(
     ApiQuery(query): ApiQuery<BTreeMap<String, String>>,
     key: Option<IdempotencyKey>,
     item: Option<IdempotencyItem>,
-    ApiJson(request): ApiJson<DecideRequest, PERSONAL_CONTEXT_BODY_MAX_BYTES>,
+    ApiJson(request): ApiJson<DecideRequest>,
 ) -> Result<Response, ApiProblem> {
     refuse_item(item)?;
     let selectors = selectors(&query, &request.other);
@@ -713,7 +714,7 @@ pub(crate) async fn propose_knowledge<S: WebApiState>(
     ApiQuery(query): ApiQuery<BTreeMap<String, String>>,
     key: Option<IdempotencyKey>,
     item: Option<IdempotencyItem>,
-    ApiJson(raw): ApiJson<Value, PERSONAL_CONTEXT_BODY_MAX_BYTES>,
+    ApiJson(raw): ApiJson<Value>,
 ) -> Result<Response, ApiProblem> {
     let Some(object) = raw.as_object() else {
         return Err(ApiProblem::from(malformed()));

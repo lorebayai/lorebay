@@ -75,7 +75,7 @@ pub(crate) struct ChangeSpaceRequest {
     )]
     #[schema(nullable = false)]
     name: Option<String>,
-    /// The About line, at most 120 characters; null clears it.
+    /// The About line, at most 120 characters by default; a server may set another; null clears it.
     #[serde(default, deserialize_with = "present")]
     #[serde(skip_serializing_if = "Option::is_none")]
     about: Option<Option<String>>,
@@ -134,8 +134,8 @@ pub(crate) struct SpacePath {
 #[into_params(parameter_in = Query)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct ListSpacesQuery {
-    /// Nonblank, NUL-free words (1 to 200 characters) to find spaces by name.
-    #[param(min_length = 1, max_length = 200)]
+    /// Nonblank, NUL-free words (1 to 200 characters by default; a server may set another) to find spaces by name.
+    #[param(min_length = 1)]
     q: Option<String>,
     #[param(inline)]
     #[serde(default)]
@@ -186,7 +186,7 @@ pub(crate) struct SpaceResponse {
     #[schema(required = true)]
     hold: Option<lorebay_core::SpaceHold>,
     held: bool,
-    /// The About line, at most 120 characters, or null.
+    /// The About line, at most 120 characters by default; a server may set another, or null.
     #[schema(required = true)]
     about: Option<String>,
     #[schema(required = true, value_type = Option<SpaceVisibility>)]

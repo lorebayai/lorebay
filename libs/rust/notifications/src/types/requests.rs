@@ -320,6 +320,7 @@ struct View<'a> {
     in_space: bool,
     verb: Verb,
     quote: QuoteLimits,
+    cut_title: Option<usize>,
 }
 
 impl<'a> View<'a> {
@@ -351,6 +352,7 @@ impl<'a> View<'a> {
             place,
             in_space: space.is_some(),
             quote: context.quote,
+            cut_title: context.cut_title,
         })
     }
 
@@ -361,7 +363,10 @@ impl<'a> View<'a> {
             .as_ref()
             .or(request.target_key.as_ref())
         {
-            return Some(MessageValue::Text(name.clone()));
+            return Some(MessageValue::Text(
+                self.cut_title
+                    .map_or_else(|| name.clone(), |limit| cut(name, limit)),
+            ));
         }
         let fallback = match request.missing_target {
             Some(TargetKind::Task) => message!(messages, "notifications-request-a-task"),
@@ -765,7 +770,7 @@ fn one_line(text: &str) -> String {
 }
 
 /// The words on one line, cut after `limit` characters.
-fn cut(words: &str, limit: usize) -> String {
+pub(super) fn cut(words: &str, limit: usize) -> String {
     format_email_quote(&one_line(words), limit)
 }
 

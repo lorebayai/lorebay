@@ -1240,3 +1240,40 @@ async fn assert_bounded_stop_reason(fixture: &helpers::Fixture) {
     assert_eq!(reason.chars().count(), 200);
     assert!(reason.contains('…'), "{reason}");
 }
+
+#[tokio::test]
+async fn start_text_cuts_configured_title_and_keeps_stored_title() {
+    with_sqlite(async |fixture, _| assert_start_text_cut(fixture).await).await;
+    with_postgres(assert_start_text_cut).await;
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "the scenario asserts public API readback"
+)]
+async fn assert_start_text_cut(fixture: &helpers::Fixture) {
+    fixture.space().await;
+    let state = fixture.state_with(Gates {
+        texts: Some(lorebay_core::TextSettings {
+            cut_title: 50,
+            ..Default::default()
+        }),
+        ..Default::default()
+    });
+    let title = "Launch milestones for the first customer group and their teams";
+    let task = new_task(&state, &fixture.agent, title).await;
+    let start = read_agent_session_start_tasks(&state, &fixture.agent)
+        .await
+        .unwrap();
+    let cut = format!("{}…", title.chars().take(49).collect::<String>());
+    assert!(start.text.contains(&cut), "{}", start.text);
+    assert!(!start.text.contains(title));
+    assert_eq!(
+        read_task(&state, &fixture.person, SPACE, &task.key, None)
+            .await
+            .unwrap()
+            .task
+            .title,
+        title
+    );
+}

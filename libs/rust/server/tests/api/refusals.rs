@@ -331,7 +331,8 @@ fn assert_text_defaults_match_explicit_configuration() {
         "advanced": {
             "name":100, "about":120, "summary":500, "reason":2000, "brief":4000,
             "comment":5000, "personal_context":2000, "knowledge_path":200,
-            "link":{"address":"2KiB", "detail":"255B"}, "passage":300, "unit":32
+            "link":{"address":"2KiB", "detail":"255B"}, "passage":300, "unit":32,
+            "search":200, "cut":{"title":200,"label":60}
         }
     }))
     .unwrap();

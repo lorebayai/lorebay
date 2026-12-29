@@ -115,6 +115,7 @@ pub(crate) struct FreshParts<'a> {
     pub(crate) limits: &'a Settings,
     pub(crate) clock: &'a dyn Clock,
     pub(crate) catalogs: &'a Catalogs,
+    pub(crate) cut_label: usize,
 }
 
 #[derive(Debug)]
@@ -204,6 +205,7 @@ impl AuthState {
             limits: &self.identity.settings,
             clock: self.clock.as_ref(),
             catalogs: &self.library.settings().catalogs,
+            cut_label: self.library.settings().core.texts.cut_label,
         }
     }
 }
@@ -363,12 +365,12 @@ fn action_freshness(
             ChallengeVia::Cli => challenge.names_cli(caller.account_id, sign_in.0),
         });
     if let Some(challenge) = &previous
-        && challenge.admits(caller.account_id, &ask, now)?
+        && challenge.admits(caller.account_id, &ask, (now, parts.cut_label))?
     {
         return Ok(Freshness::Fresh);
     }
     let challenge = FreshChallenge::issue(
-        parts.catalogs,
+        (parts.catalogs, parts.cut_label),
         caller.account_id,
         sign_in,
         &ask,

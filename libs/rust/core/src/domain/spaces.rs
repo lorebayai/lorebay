@@ -1,3 +1,4 @@
+use crate::{OverLimit, TaskTextError};
 use std::collections::{BTreeMap, HashMap};
 use std::slice::from_ref;
 
@@ -72,6 +73,8 @@ pub enum SpaceError {
     InvalidCursor,
     #[error(transparent)]
     InvalidPageSize(#[from] PageSizeError),
+    #[error("{}", self.message().english())]
+    KeywordTooLong(OverLimit),
     NameChanged {
         name: String,
     },
@@ -87,6 +90,7 @@ pub enum SpaceError {
 impl SpaceError {
     pub const fn code(&self) -> &'static str {
         match self {
+            Self::KeywordTooLong(_) => "request.invalid_query",
             Self::Access(error) => error.code(),
             Self::ArchiveConfirm(_) | Self::DeleteConfirm(_) => "validation.failed",
             Self::Caller(error) => error.code(),
@@ -104,6 +108,7 @@ impl SpaceError {
     /// The refusal's words; none for a failure that answers as a server error.
     pub fn message(&self) -> Message {
         match self {
+            Self::KeywordTooLong(length) => TaskTextError::TooLong(*length).message(),
             Self::Access(error) => error.message(),
             Self::ArchiveConfirm(_) => {
                 message!(messages, "core-validation-failed-space-archive-confirm")

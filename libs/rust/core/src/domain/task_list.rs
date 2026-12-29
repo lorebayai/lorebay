@@ -3,6 +3,7 @@ use super::space_hold::HoldEpisodes;
 use super::task_leases::task_episodes;
 use super::task_links::blocked_flags;
 use super::task_marks::{add_agent_marks, summary_slots};
+use crate::{TaskFilterError, TaskKeyword};
 use std::collections::{HashMap, HashSet};
 
 use chrono::Utc;
@@ -129,6 +130,11 @@ pub async fn list_task_groups(
     options: PageOptions,
     query: TaskGroupQuery,
 ) -> Result<TaskGroups, TaskError> {
+    TaskKeyword::check_length(
+        query.filters.keyword.as_ref(),
+        state.settings().core.texts.search,
+    )
+    .map_err(TaskFilterError::KeywordTooLong)?;
     query.filters.validate()?;
     options.validate(state.settings().core.pages.largest)?;
     state

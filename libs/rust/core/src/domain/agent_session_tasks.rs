@@ -1,3 +1,4 @@
+use super::agent_departure::bounded_reason_name;
 use super::request_decide::live_database_now;
 use std::collections::HashMap;
 use std::mem::take;
@@ -172,7 +173,12 @@ async fn read_agent_session_start_tasks_unlocked(
         Some(space) => read_other_agent_tasks((state, handle), caller, (space, db_now)).await?,
         None => None,
     };
-    Ok(pack_sent_back(items, &listed, (total, others)))
+    Ok(pack_sent_back(
+        items,
+        &listed,
+        (total, others),
+        state.settings().core.texts.cut_title,
+    ))
 }
 
 /// Adds what the person's other agents hold in a space to what an agent reads on switching to it.
@@ -228,7 +234,14 @@ async fn read_other_agent_tasks(
     let items: Vec<_> = summaries
         .into_iter()
         .zip(started)
-        .filter_map(|(item, started)| Some(other_agent_task(item.summary, started?, now)))
+        .filter_map(|(item, started)| {
+            Some(other_agent_task(
+                item.summary,
+                started?,
+                now,
+                state.settings().core.texts.cut_title,
+            ))
+        })
         .collect();
     Ok(Some(UnfittedOtherTasks {
         more: total.saturating_sub(items.len() as u64),
@@ -241,13 +254,14 @@ fn other_agent_task(
     summary: TaskSummary,
     started: DateTimeWithTimeZone,
     now: i64,
+    cut_title: usize,
 ) -> (OtherAgentTask, String) {
     let started_at = started.timestamp_millis();
     let started = ago(TimeDelta::milliseconds(now - started_at));
     let line = format!(
         "{} · {} · {} · {} · started {started}",
         summary.key,
-        summary.title,
+        bounded_reason_name(&summary.title, cut_title),
         summary.holder.as_deref().unwrap_or_default(),
         task_status_words(&summary),
     );
@@ -305,6 +319,7 @@ fn pack_sent_back(
     mut items: Vec<NamespaceTaskSummary>,
     listed: &[Option<&SentBack>],
     (total, others): (u64, Option<UnfittedOtherTasks>),
+    cut_title: usize,
 ) -> AgentSessionTasks {
     for (item, sent) in items.iter_mut().zip(listed) {
         item.summary.review = sent.map(|sent| sent.review);
@@ -314,7 +329,11 @@ fn pack_sent_back(
     let taken = others
         .as_ref()
         .map_or(0, |(_, _, bytes)| bytes + "\n".len());
-    let mut part = pack_session_start_tasks(items, total, SESSION_START_TASKS_TEXT_LIMIT - taken);
+    let mut part = pack_session_start_tasks(
+        items,
+        total,
+        (SESSION_START_TASKS_TEXT_LIMIT - taken, cut_title),
+    );
     if let Some((others, text, _)) = others {
         let own = take(&mut part.text);
         part.text = if own.is_empty() {
@@ -388,7 +407,7 @@ const OTHER_AGENT_TASKS_TEXT_LIMIT: usize = SESSION_START_TASKS_TEXT_LIMIT / 2;
 fn pack_session_start_tasks(
     items: Vec<NamespaceTaskSummary>,
     total: u64,
-    limit: usize,
+    (limit, cut_title): (usize, usize),
 ) -> AgentSessionTasks {
     let mut lines = Vec::new();
     let mut tasks = Vec::new();
@@ -398,7 +417,7 @@ fn pack_session_start_tasks(
         let Some(remaining) = more.checked_sub(1) else {
             break;
         };
-        let line = task_line(&item);
+        let line = task_line(&item, cut_title);
         shown_bytes += plugin_line_bytes(&line, &item.summary.task_id) + "\n".len();
         let closing = more_tasks_line(remaining).map_or(0, |closing| closing.len());
         if shown_bytes + closing >= limit {
@@ -420,16 +439,18 @@ fn pack_session_start_tasks(
     }
 }
 
-fn task_line(item: &NamespaceTaskSummary) -> String {
+fn task_line(item: &NamespaceTaskSummary, cut_title: usize) -> String {
     let summary = &item.summary;
     let status = task_status_words(summary);
     let mut line = format!(
         "{} · {} · {} · {status}",
-        summary.key, summary.title, item.space.name
+        summary.key,
+        bounded_reason_name(&summary.title, cut_title),
+        item.space.name
     );
     if let Some(checkpoint) = &summary.latest_checkpoint {
         line.push_str(" · ");
-        line.push_str(&checkpoint.headline);
+        line.push_str(&bounded_reason_name(&checkpoint.headline, cut_title));
     }
     line.push_str(sent_back_ask(summary));
     line

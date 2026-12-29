@@ -18,7 +18,7 @@ use crate::{
 #[derive(Clone, Debug)]
 pub struct ApiQuery<T>(pub T);
 
-/// Extracts a JSON request body of at most `LIMIT` bytes, or the server's `body.limit` when `LIMIT` is `0` (the default).
+/// Extracts JSON within the body limit set by the route or server.
 ///
 /// Rejects with [`ProblemResponse`]:
 /// - 415 `validation.unsupported_media_type` when `Content-Type` is missing or not JSON,
@@ -28,7 +28,7 @@ pub struct ApiQuery<T>(pub T);
 /// Reads `Content-Type` before applying the limit, so a missing or non-JSON media type is reported
 /// first with the same problem shapes used by `lorebay-web-api` and `lorebay-auth`.
 #[derive(Clone, Debug)]
-pub struct ApiJson<T, const LIMIT: usize = 0>(pub T);
+pub struct ApiJson<T>(pub T);
 
 impl<S: Send + Sync, T: DeserializeOwned> FromRequestParts<S> for ApiQuery<T> {
     type Rejection = ProblemResponse;
@@ -41,7 +41,7 @@ impl<S: Send + Sync, T: DeserializeOwned> FromRequestParts<S> for ApiQuery<T> {
     }
 }
 
-impl<S: Send + Sync, T: DeserializeOwned, const LIMIT: usize> FromRequest<S> for ApiJson<T, LIMIT> {
+impl<S: Send + Sync, T: DeserializeOwned> FromRequest<S> for ApiJson<T> {
     type Rejection = ProblemResponse;
 
     async fn from_request(mut request: Request, state: &S) -> Result<Self, ProblemResponse> {
@@ -57,10 +57,7 @@ impl<S: Send + Sync, T: DeserializeOwned, const LIMIT: usize> FromRequest<S> for
                     .to_ascii_lowercase()
             })
             .filter(|value| !value.is_empty());
-        let limit = match LIMIT {
-            0 => HttpLimits::of(request.extensions()).body_limit,
-            own => own,
-        };
+        let limit = HttpLimits::of(request.extensions()).body_limit;
         DefaultBodyLimit::max(limit).apply(&mut request);
         match Json::<T>::from_request(request, state).await {
             Ok(Json(value)) => Ok(Self(value)),
