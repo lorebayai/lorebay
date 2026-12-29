@@ -938,6 +938,7 @@ fn trim_candidate_condition() -> Condition {
         )
         .to_owned();
     trim_live_condition()
+        .add(Column::State.eq(FileVersionState::Superseded.as_str()))
         .add(Expr::exists(newer_version_query()))
         .add(Expr::not_exists(held))
         .add(Expr::not_exists(pins))
