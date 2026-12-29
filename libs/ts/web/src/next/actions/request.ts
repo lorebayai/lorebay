@@ -153,7 +153,7 @@ export async function notMeRequestAction(
       }
     },
     task
-      ? {}
+      ? ""
       : {
           detail: "Lorebay couldn’t get the result of this change. Try again.",
           messageKey: "web.requests.actions.unavailable",
