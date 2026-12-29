@@ -1310,6 +1310,8 @@ async fn request_show_displays_goal_gate_person_and_judgment_decider() {
             SECOND_USERNAME,
             "--check",
             "Launch feels ready",
+            "--evidence",
+            "Report",
             "--decided-by",
             SECOND_USERNAME,
             "--rationale",
@@ -1321,9 +1323,11 @@ async fn request_show_displays_goal_gate_person_and_judgment_decider() {
     let shown = show_request_text(&server, &space, key).await;
     for expected in [
         "Add gate: Before publishing · makes it harder",
+        "C-2 evidence:  → Report",
         "If approved:",
         "1. Before publishing · asks user-two",
         "C-2 · Launch feels ready · user-two decides · not decided yet · wording version 2",
+        "  Evidence: Report",
     ] {
         assert!(shown.contains(expected), "{shown}");
     }

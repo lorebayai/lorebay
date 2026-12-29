@@ -29,6 +29,12 @@ pub(super) fn lines(base: &Draft, draft: &Draft) -> Vec<String> {
                 &attributed_words(Some(&check.wording)),
                 true,
             ));
+            changed_attributed(
+                &mut lines,
+                &format!("{key} {}", label("evidence")),
+                (None, check.evidence_needed.as_ref()),
+                Tag::Neutral,
+            );
         }
     }
     for old in base
@@ -295,6 +301,22 @@ fn escape_markers(text: &str) -> String {
         .replace(']', "\\]")
 }
 
+fn quote_authors_differ(before: &[Part<'_>], after: &[Part<'_>]) -> bool {
+    let before_authors = quote_authors(before);
+    let after_authors = quote_authors(after);
+    !before_authors.is_empty() && !after_authors.is_empty() && before_authors != after_authors
+}
+
+fn quote_authors<'a>(parts: &[Part<'a>]) -> Vec<Option<&'a str>> {
+    parts
+        .iter()
+        .filter_map(|part| match part {
+            Part::Quoted(_, by) => Some(*by),
+            Part::Inferred(_) => None,
+        })
+        .collect()
+}
+
 fn changed_attributed(
     lines: &mut Vec<String>,
     field: &str,
@@ -308,14 +330,14 @@ fn changed_attributed(
     }
     let plain_before = format_parts(&before_parts, PartStyle::Plain);
     let plain_after = format_parts(&after_parts, PartStyle::Plain);
-    let (rendered_before, rendered_after) = if plain_before == plain_after {
-        (
-            format_parts(&before_parts, PartStyle::WithAuthor),
-            format_parts(&after_parts, PartStyle::WithAuthor),
-        )
+    let style = if plain_before == plain_after || quote_authors_differ(&before_parts, &after_parts)
+    {
+        PartStyle::WithAuthor
     } else {
-        (plain_before, plain_after)
+        PartStyle::Plain
     };
+    let rendered_before = format_parts(&before_parts, style);
+    let rendered_after = format_parts(&after_parts, style);
     let effective_tag = if words(before) == words(after) {
         Tag::Neutral
     } else {
@@ -486,6 +508,11 @@ mod tests {
                 json!({"parts":[{"quoted":"Launch now","by":"alice"}]}),
                 json!({"parts":[{"quoted":"Launch ","by":"bob"},{"quoted":"now","by":"bob"}]}),
                 "Outcome: Launch now [quoted by alice] → Launch  [quoted by bob]now [quoted by bob]",
+            ),
+            (
+                json!({"parts":[{"quoted":"Ship the release","by":"alice"},{"inferred":" for the team"}]}),
+                json!({"parts":[{"quoted":"Ship the release","by":"bob"},{"inferred":" for"},{"inferred":" the team"}]}),
+                "Outcome: Ship the release [quoted by alice][inferred:  for the team] → Ship the release [quoted by bob][inferred:  for][inferred:  the team]",
             ),
         ];
         for (before_outcome, after_outcome, expected) in cases {

@@ -122,6 +122,12 @@ pub(super) fn check_lines(terms: &Value) -> Vec<String> {
             display_value(&check["state_line"]),
             display_value(&check["wording_version"])
         ));
+        if check["evidence_needed"].is_object() {
+            let evidence = attributed_text(&check["evidence_needed"]);
+            if !evidence.is_empty() {
+                lines.push(format!("  Evidence: {evidence}"));
+            }
+        }
         for finding in check["findings"].as_array().into_iter().flatten() {
             let file = &finding["evidence"]["file"];
             if file.is_object() {
@@ -1558,12 +1564,6 @@ fn state_words(state: &str) -> String {
     })
 }
 
-fn escape_markers(text: &str) -> String {
-    text.replace('\\', "\\\\")
-        .replace('[', "\\[")
-        .replace(']', "\\]")
-}
-
 fn record_line(body: &Value) -> String {
     let state = if body["state"] == "dropped" {
         format!("Dropped: '{}'", display_value(&body["finished"]["reason"]))
@@ -1768,6 +1768,12 @@ pub(super) async fn decide_proposal(
         .finish(store, result.as_ref().err().map_or(0, Failure::exit_code))
         .await?;
     result
+}
+
+fn escape_markers(text: &str) -> String {
+    text.replace('\\', "\\\\")
+        .replace('[', "\\[")
+        .replace(']', "\\]")
 }
 
 async fn proposal_target(
