@@ -41,12 +41,7 @@ pub(in crate::domain) async fn load(
 ) -> Result<UpdateReads, GoalError> {
     let ids: Vec<_> = rows.iter().map(|r| r.id).collect();
     let mut periods = HashMap::<_, Vec<_>>::new();
-    for period in GoalPeriodRepository::builder()
-        .connection(tx)
-        .build()
-        .for_goals(&ids)
-        .await?
-    {
+    for period in periods::health_rows(tx, &ids, state.read_time()).await? {
         periods.entry(period.goal_id).or_default().push(period);
     }
     let updates = GoalUpdateRepository::builder()

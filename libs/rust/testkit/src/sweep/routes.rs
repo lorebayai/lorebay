@@ -50,6 +50,10 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
     ),
     (
         "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/make-standing",
+    ),
+    (
+        "POST",
         "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/reopen",
     ),
     (

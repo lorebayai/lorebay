@@ -366,6 +366,7 @@ pub(super) async fn render(
     let said = (&confirmation, finished.as_ref());
     let inputs = RuleInputs::load((tx, state), from_ref(&row)).await?;
     let spend = read_spend(context, &row, &terms, (&names, pursuer.as_ref(), &inputs)).await?;
+    let standing = super::standing_reads::read((tx, state.read_time()), &row, &spend).await?;
     let health = render_health(context, &row, (pursuer.is_some(), said), &inputs).await?;
     let (mut health, next_update_due) =
         super::update_reads::read_health((tx, state), &row, pursuer.as_ref(), health).await?;
@@ -389,6 +390,7 @@ pub(super) async fn render(
         kind: enum_value(&row.kind)?,
         owner,
         checks_passed: checks_passed(passed.count(), terms.checks.len()),
+        standing,
         spend,
         terms,
         health,
@@ -768,12 +770,13 @@ pub(in crate::domain) async fn summaries_with_updates(
     let checks = GoalTermCheckRepository::builder().connection(tx).build();
     let checks = checks.for_versions(&pairs).await?;
     let (names, answers) = named_answers(tx, &caller.tenant_id, (&rows, &terms, &checks)).await?;
-    let passed = passed_counts(tx, &pairs).await?;
+    let passed = passed_counts(tx, &pairs, state.read_time()).await?;
     let slugs = space_slugs(tx, &rows).await?;
     let mut pursuers = current_pursuers((tx, state), caller, &rows).await?;
     let proposals = super::proposal::views((tx, state, caller), &rows).await?;
     let inputs = RuleInputs::load((tx, state), &rows).await?;
     let mut spends = read_spends(context, &rows, &terms, (&names, &pursuers, &inputs)).await?;
+    let mut standing = super::standing_reads::reads(tx, &rows, &spends, state.read_time()).await?;
     let health_reads = super::health_reads::load((tx, state, Some(caller)), &rows, &inputs).await?;
     rows.into_iter()
         .map(|row| {
@@ -809,6 +812,7 @@ pub(in crate::domain) async fn summaries_with_updates(
                     ),
                 )?,
                 checks_passed: summary_checks_passed(&row, &passed, &checks),
+                standing: standing.remove(&row.id),
                 spend,
                 pursuer,
                 update_age: updates.age(row.id, state.read_time()),
@@ -863,11 +867,18 @@ async fn named_answers(
 async fn passed_counts(
     tx: &DatabaseTransaction,
     pairs: &[(Uuid, i64)],
+    now: chrono::DateTime<Utc>,
 ) -> Result<HashMap<Uuid, usize>, GoalError> {
+    let bounds = super::periods::finding_bounds(
+        tx,
+        &pairs.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
+        now,
+    )
+    .await?;
     let standings = GoalFindingRepository::builder()
         .connection(tx)
         .build()
-        .states_at(pairs)
+        .states_at(pairs, &bounds)
         .await?;
     let mut counts = HashMap::new();
     for check in standings.into_iter().filter(|check| check.state == PASSED) {
@@ -1307,7 +1318,7 @@ async fn draft_derived(
     (draft, goal): (&super::change::Draft, &Goal),
     inputs: &RuleInputs,
 ) -> Result<super::health::Derived, GoalError> {
-    let standings = draft_standings(tx, row, draft).await?;
+    let standings = draft_standings(tx, row, draft, state.read_time()).await?;
     let latest = latest_pursuit((tx, state), caller, row.id).await?;
     let spend = draft_spend(draft, goal);
     let waiting = confirmation::draft_waiting(tx, row, (draft.checks.len(), &standings)).await?;
@@ -1338,11 +1349,13 @@ async fn draft_standings(
     tx: &DatabaseTransaction,
     row: &space_goal::Model,
     draft: &super::change::Draft,
+    now: chrono::DateTime<Utc>,
 ) -> Result<Vec<CheckStanding>, GoalError> {
+    let bounds = super::periods::finding_bounds(tx, &[row.id], now).await?;
     let standings = crate::repository::GoalFindingRepository::builder()
         .connection(tx)
         .build()
-        .states_at(&[(row.id, row.terms_version)])
+        .states_at(&[(row.id, row.terms_version)], &bounds)
         .await?;
     let standings = standings
         .into_iter()

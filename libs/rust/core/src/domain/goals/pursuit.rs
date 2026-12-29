@@ -786,7 +786,7 @@ pub(super) async fn queue_goal_agent_notices(
     let findings = GoalFindingRepository::builder()
         .connection(write.transaction())
         .build()
-        .latest_by_wording(goal.id)
+        .latest_by_wording(goal.id, None)
         .await?;
     let mut agents: BTreeSet<Uuid> = verifiers.into_iter().map(|row| row.agent_id).collect();
     agents.extend(findings.into_iter().filter_map(|row| row.agent_id));

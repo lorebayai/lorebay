@@ -322,10 +322,12 @@ impl Entitlements for AllowAll {
             | WriteOperation::AddComment
             | WriteOperation::AddPin
             | WriteOperation::ChangeGoal
+            | WriteOperation::MakeGoalStanding
             | WriteOperation::ChangeGoalGates
             | WriteOperation::AddFileTexts
             | WriteOperation::AddRenditions
             | WriteOperation::ChangeGoalHealth
+            | WriteOperation::AddGoalPeriods
             | WriteOperation::DropGoal
             | WriteOperation::ApproveGoal
             | WriteOperation::DeclineGoal

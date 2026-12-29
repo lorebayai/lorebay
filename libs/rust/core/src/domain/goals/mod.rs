@@ -117,6 +117,10 @@ mod pursuit;
 mod read;
 mod reversing;
 mod rounds;
+mod standing_reads;
+pub use standing_reads::{GoalStanding, GoalStandingPeriod};
+mod standing;
+pub use standing::{GoalStandingInput, make_goal_standing};
 mod spend;
 mod spend_words;
 mod update_reads;
@@ -1175,6 +1179,8 @@ pub struct Goal {
     pub next_update_due: Option<ApiTime>,
     /// Reported spending against the goal's budget.
     pub spend: GoalSpend,
+    /// Period results and pace for a standing goal; null on finite goals.
+    pub standing: Option<GoalStanding>,
     /// The proposal while the goal has not started, or null.
     pub proposed: Option<GoalProposed>,
     /// Requests or tasks currently waiting on people.
@@ -1226,6 +1232,8 @@ pub struct GoalSummary {
     pub checks_passed: String,
     /// Reported spending against the goal's budget.
     pub spend: GoalSpend,
+    /// Period results and pace for a standing goal; null on finite goals.
+    pub standing: Option<GoalStanding>,
     /// The agent holding the pursuit, or null while nobody pursues the goal.
     #[schema(required = true)]
     pub pursuer: Option<GoalPursuer>,
@@ -1356,10 +1364,13 @@ pub struct GoalPage {
     pub can_set: bool,
 }
 
-/// Terms for setting a finite goal.
+/// Terms for setting a finite or standing goal.
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct NewGoal {
+    /// A repeating day, week, two_weeks or month; the deadline must then be empty.
+    #[builder(default = None)]
+    pub period: Option<String>,
     /// The person's title, at most 200 characters.
     pub title: String,
     /// The outcome the person wants to achieve, at most 2,000 characters.
@@ -1369,7 +1380,7 @@ pub struct NewGoal {
     pub constraints: Option<String>,
     /// The checks in their terms order.
     pub checks: Vec<NewGoalCheck>,
-    /// The deadline in YYYY-MM-DD, judged against today in UTC.
+    /// The deadline in YYYY-MM-DD, or empty when a repeating period is supplied.
     pub due: String,
     /// The update interval; weekly when omitted at creation.
     #[schema(required = true)]
@@ -1422,7 +1433,7 @@ pub struct NewGoalTarget {
 }
 
 /// A budget amount and optional words.
-#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct NewGoalBudget {
     /// A finite numeric amount in the accompanying unit.

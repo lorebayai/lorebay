@@ -33,6 +33,7 @@ use crate::{
     comments::remove_text,
     comments::refuse_request,
     goals::writes::change,
+    goals::writes::make_standing,
     goals::writes::gates,
     goals::writes::drop,
     goals::writes::reopen,

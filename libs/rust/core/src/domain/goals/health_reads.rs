@@ -11,9 +11,7 @@ use super::{GoalError, words};
 use crate::domain::people::people_with_former;
 use crate::domain::request_reads::conceals_request_details;
 use crate::entity::{space_goal, space_goal_period, space_goal_pursuit, space_goal_terms};
-use crate::repository::{
-    GoalPeriodRepository, GoalPursuitRepository, GoalTermsRepository, unique_uuids,
-};
+use crate::repository::{GoalPursuitRepository, GoalTermsRepository, unique_uuids};
 use crate::{Caller, LibraryState};
 
 #[derive(Clone, Debug, Default, TypedBuilder)]
@@ -78,11 +76,7 @@ pub(super) async fn load_with_terms(
     terms: &[space_goal_terms::Model],
 ) -> Result<HashMap<Uuid, HealthRead>, GoalError> {
     let ids = unique_uuids(&goals.iter().map(|g| g.id).collect::<Vec<_>>());
-    let periods = GoalPeriodRepository::builder()
-        .connection(tx)
-        .build()
-        .for_goals(&ids)
-        .await?;
+    let periods = super::periods::health_rows(tx, &ids, state.read_time()).await?;
     let pursuits = GoalPursuitRepository::builder()
         .connection(tx)
         .build()

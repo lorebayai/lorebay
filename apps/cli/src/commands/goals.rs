@@ -80,6 +80,15 @@ pub(super) async fn run(
             context_read(store, &target, "dead-ends", part).await
         }
         GoalCommand::Bind { target, goal_mode } => bind_mode(store, &target, &goal_mode).await,
+        GoalCommand::Standing {
+            target,
+            period,
+            budget,
+        } => {
+            let body =
+                json!({"period":period, "budget":budget.as_deref().map(parse_budget).transpose()?});
+            pursuit_write(store, &target, "make-standing", Some(&body)).await
+        }
         command => run_existing(command, store, mode, matches).await,
     }
 }
@@ -98,7 +107,8 @@ async fn run_existing(
         | GoalCommand::Bearings(_)
         | GoalCommand::DoneCondition(_)
         | GoalCommand::DeadEnds { .. }
-        | GoalCommand::Bind { .. } => Err(usage("Choose a supported goal command.")),
+        | GoalCommand::Bind { .. }
+        | GoalCommand::Standing { .. } => Err(usage("Choose a supported goal command.")),
         GoalCommand::Change(options) => {
             change(store, *options, goal_matches(matches, "change")?).await
         }
@@ -845,7 +855,6 @@ fn goal_outcome(body: Value, lines: Vec<String>) -> Outcome {
     Outcome::new(body, GoalLines::builder().lines(lines).build())
 }
 
-/// Starts or ends an agent's work on a goal, or joins it as verifying.
 async fn pursuit_write(
     store: &Store,
     target: &GoalReference,
@@ -1292,7 +1301,9 @@ async fn set_goal_input(
     matches: &ArgMatches,
     creation: GoalCreation,
 ) -> Result<Outcome> {
-    parse_due(&options.due)?;
+    if let Some(due) = &options.due {
+        parse_due(due)?;
+    }
     let budget = options.budget.as_deref().map(parse_budget).transpose()?;
     let space = Space::required(store, options.space.as_deref(), GOAL_GROUP).await?;
     let mut people = People::builder().build();
@@ -1312,6 +1323,9 @@ async fn set_goal_input(
     let mut request = json!({"title": title, "outcome": options.outcome, "due": options.due,
         "constraints": options.constraints, "cadence": options.cadence, "budget": budget,
         "checks": checks, "gates": gates});
+    if let Some(period) = &options.period {
+        request["period"] = json!(period);
+    }
     if let GoalCreation::Proposed(inferred) = &creation {
         prepare_proposal(&mut request, inferred, generated_title)?;
     }
@@ -1893,7 +1907,7 @@ async fn bind_mode(store: &Store, target: &GoalReference, mode: &str) -> Result<
 async fn spend(store: &Store, options: GoalSpendOptions) -> Result<Outcome> {
     let (space, goal) = goal_named(store, &options.target).await?;
     let path = space.path(&[GOALS, &goal, "spend-reports"])?;
-    let mut request = json!({"amount": options.amount, "unit":options.unit, "basis":options.basis});
+    let mut request = json!({"period": options.spend_period, "period_amount": options.spend_period_amount, "unsplit": options.spend_unsplit, "amount": options.amount, "unit":options.unit, "basis":options.basis});
     if let Some(as_of) = options.as_of {
         request["as_of"] = json!(as_of);
     }
@@ -1919,9 +1933,12 @@ async fn propose(store: &Store, options: GoalPropose, matches: &ArgMatches) -> R
         outcome: options
             .outcome
             .ok_or_else(|| usage("A new goal needs --outcome."))?,
-        due: options
-            .due
-            .ok_or_else(|| usage("A new goal needs --due."))?,
+        due: Some(
+            options
+                .due
+                .ok_or_else(|| usage("A new goal needs --due."))?,
+        ),
+        period: None,
         title: options.title,
         constraints: options.constraints,
         cadence: options.cadence,

@@ -32,7 +32,17 @@ pub(super) fn validate(
     clean(&mut input.title, "title", limits.title)?;
     clean(&mut input.outcome, "outcome", limits.reason)?;
     optional(&mut input.constraints, "constraints", limits.reason, None)?;
-    validate_due(&input.due, today)?;
+    if let Some(period) = &input.period {
+        super::standing::cadence(period)?;
+        if !input.due.is_empty() || input.cadence.is_some() {
+            return Err(invalid(
+                "period",
+                message!(messages, "goal-standing-exclusive"),
+            ));
+        }
+    } else {
+        validate_due(&input.due, today)?;
+    }
     if input.checks.is_empty() {
         return Err(invalid(
             "checks",
@@ -226,6 +236,16 @@ pub(super) fn validate_term_fields(
     limits: &TextSettings,
     stored: &space_goal_terms::Model,
 ) -> Result<(), GoalError> {
+    if stored.period.is_some() && (changes.due.is_some() || changes.cadence.is_some()) {
+        return Err(invalid(
+            if changes.due.is_some() {
+                "due"
+            } else {
+                "cadence"
+            },
+            message!(messages, "goal-standing-fixed-period"),
+        ));
+    }
     if let Some(title) = &mut changes.title {
         clean_changed(title, "title", limits.title, Some(&stored.title))?;
     }

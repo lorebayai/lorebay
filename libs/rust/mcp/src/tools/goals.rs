@@ -596,6 +596,9 @@ pub(super) async fn add_spend_report(
     let goal_id = args.id("goal_id")?;
     let parsed = args.ask_input::<SpendArguments>()?;
     let input = lorebay_core::SpendInput {
+        period: parsed.period,
+        period_amount: parsed.period_amount,
+        unsplit: parsed.unsplit,
         amount: parsed.amount,
         unit: parsed.unit,
         basis: parsed.basis,
@@ -630,6 +633,9 @@ pub(super) async fn add_spend_report(
 
 #[derive(Deserialize)]
 struct SpendArguments {
+    period: Option<i64>,
+    period_amount: Option<f64>,
+    unsplit: Option<f64>,
     amount: Option<f64>,
     unit: Option<String>,
     basis: Option<String>,

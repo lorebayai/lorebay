@@ -20,8 +20,7 @@ use crate::entity::{
 };
 use crate::messages;
 use crate::repository::{
-    CheckStanding, GoalFindingRepository, GoalSpendReportRepository, GoalTermCheckRepository,
-    GoalTermsRepository,
+    CheckStanding, GoalFindingRepository, GoalTermCheckRepository, GoalTermsRepository,
 };
 use crate::{GOAL_HEALTH_CHANGED, RecordRef, Refs, Write, WriteOperation};
 
@@ -390,10 +389,7 @@ pub(super) fn apply_periods(
         derived.due_at = derived
             .due_at
             .into_iter()
-            .chain(super::periods::next_boundary(
-                periods,
-                row.active_since.with_timezone(&Utc),
-            ))
+            .chain(super::periods::next_boundary(periods, row))
             .min();
     }
     derived.due_at = derived
@@ -421,22 +417,20 @@ pub(super) async fn load_facts(
         .into_iter()
         .map(|row| (row.goal_id, row))
         .collect();
-    let mut standings = HashMap::<_, Vec<_>>::new();
-    for check in GoalFindingRepository::builder()
-        .connection(tx)
-        .build()
-        .states_at(&pairs)
-        .await?
-    {
-        standings.entry(check.goal_id).or_default().push(check);
-    }
-    let totals = load_spend_totals(tx, goals).await?;
+    let standings = load_standings(write, &pairs, &ids).await?;
+    let totals = load_spend_totals(
+        tx,
+        goals,
+        now(write).map_err(|e| DbErr::Custom(e.to_string()))?,
+    )
+    .await?;
     let mut periods = HashMap::<_, Vec<_>>::new();
-    for period in crate::repository::GoalPeriodRepository::builder()
-        .connection(tx)
-        .build()
-        .for_goals(&ids)
-        .await?
+    for period in super::periods::health_rows(
+        tx,
+        &ids,
+        now(write).map_err(|e| DbErr::Custom(e.to_string()))?,
+    )
+    .await?
     {
         periods.entry(period.goal_id).or_default().push(period);
     }
@@ -500,15 +494,18 @@ pub(super) fn update_is_current(
 async fn load_spend_totals(
     tx: &sea_orm::DatabaseTransaction,
     goals: &[space_goal::Model],
+    now: DateTime<Utc>,
 ) -> Result<HashMap<Uuid, HashMap<String, f64>>, DbErr> {
     let mut by_tenant = HashMap::<_, Vec<_>>::new();
     for goal in goals {
-        by_tenant.entry(goal.tenant_id).or_default().push(goal.id);
+        by_tenant
+            .entry(goal.tenant_id)
+            .or_default()
+            .push(goal.clone());
     }
-    let reports = GoalSpendReportRepository::builder().connection(tx).build();
     let mut totals = HashMap::<_, HashMap<_, _>>::new();
-    for (tenant, ids) in by_tenant {
-        for (goal, unit, amount) in reports.totals(tenant, &ids).await? {
+    for rows in by_tenant.into_values() {
+        for (goal, unit, amount) in super::spend::scoped_totals(tx, &rows, now).await? {
             totals.entry(goal).or_default().insert(unit, amount);
         }
     }
@@ -523,4 +520,28 @@ pub(super) fn reason_rule(
     rules
         .iter()
         .position(|r| Some(r.health().as_str()) == health && (ready || !r.waits_for_first_due()))
+}
+
+async fn load_standings(
+    write: &Write<'_>,
+    pairs: &[(Uuid, i64)],
+    ids: &[Uuid],
+) -> Result<HashMap<Uuid, Vec<CheckStanding>>, DbErr> {
+    let tx = write.transaction();
+    let bounds = super::periods::finding_bounds(
+        tx,
+        ids,
+        now(write).map_err(|e| DbErr::Custom(e.to_string()))?,
+    )
+    .await?;
+    let mut standings = HashMap::<_, Vec<_>>::new();
+    for check in GoalFindingRepository::builder()
+        .connection(tx)
+        .build()
+        .states_at(pairs, &bounds)
+        .await?
+    {
+        standings.entry(check.goal_id).or_default().push(check);
+    }
+    Ok(standings)
 }

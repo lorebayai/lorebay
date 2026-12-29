@@ -33,6 +33,7 @@ pub(super) struct Records {
     spend: Vec<space_goal_spend_report::Model>,
     pub(super) rounds: Vec<space_goal_round::Model>,
     checks: HashMap<Uuid, i64>,
+    standing_first: Option<i64>,
 }
 
 impl Records {
@@ -79,13 +80,10 @@ impl Records {
                     .collect::<Vec<_>>(),
             )
             .await?;
-        let spend = GoalSpendReportRepository::builder()
-            .connection(tx)
-            .build()
-            .history_through(goal.tenant_id, goal.id, through)
-            .await?;
+        let (spend, standing_first) = load_spend(tx, goal, through).await?;
         let checks = check_numbers(tx, goal.id).await?;
         Ok(Self {
+            standing_first,
             plans,
             items,
             terms,
@@ -151,6 +149,19 @@ impl Records {
         self.terms_events(chapter, names, &mut events);
         self.pursuit_events(chapter, goal, names, &mut events);
         self.update_events(chapter, names, &mut events);
+        for period in chapter.periods.iter().filter(|p| p.result.is_some()) {
+            events.push(event(
+                "period_ended",
+                (period.id, period.due_at),
+                String::new(),
+                message!(
+                    messages,
+                    "goal-standing-result",
+                    result = text(period.result.as_deref().unwrap_or_default())
+                )
+                .english(),
+            ));
+        }
         if let Some(period) = chapter.periods.iter().find(|p| p.finish_state.is_some()) {
             finish_event(period, goal, names, &mut events);
         }
@@ -360,12 +371,21 @@ impl Records {
     }
 
     pub fn spend(&self, chapter: &Chapter) -> Vec<GoalAmount> {
+        let standing_first = self
+            .standing_first
+            .filter(|first| chapter.periods.iter().any(|p| p.number >= *first));
         let mut latest = BTreeMap::new();
-        for row in self
-            .spend
-            .iter()
-            .filter(|r| chapter.end.is_none_or(|end| r.created_at <= end))
-        {
+        for row in self.spend.iter().filter(|r| {
+            standing_first.map_or_else(
+                || chapter.end.is_none_or(|end| r.created_at <= end),
+                |first| {
+                    chapter
+                        .periods
+                        .iter()
+                        .any(|p| r.period_number == Some(p.number - first + 1))
+                },
+            )
+        }) {
             let key = (row.agent_id, row.unit_key.clone());
             let previous: &mut &space_goal_spend_report::Model = latest.entry(key).or_insert(row);
             if (row.as_of, row.created_at, row.id)
@@ -382,7 +402,11 @@ impl Records {
                     amount: 0.0,
                     unit: row.unit.clone(),
                 })
-                .amount += row.amount;
+                .amount += if standing_first.is_some() {
+                row.period_amount.unwrap_or(0.0)
+            } else {
+                row.amount
+            };
         }
         totals.into_values().collect()
     }
@@ -510,4 +534,30 @@ fn pursuit_stop_event(
         )
         .english(),
     )
+}
+
+async fn load_spend(
+    tx: &DatabaseTransaction,
+    goal: &space_goal::Model,
+    through: Option<DateTime<FixedOffset>>,
+) -> Result<(Vec<space_goal_spend_report::Model>, Option<i64>), GoalError> {
+    let spend = GoalSpendReportRepository::builder()
+        .connection(tx)
+        .build()
+        .history_through(
+            goal.tenant_id,
+            goal.id,
+            if goal.kind == "standing" {
+                None
+            } else {
+                through
+            },
+        )
+        .await?;
+    let standing_first =
+        super::super::periods::standing_clocks(tx, &[goal.id], goal.updated_at.to_utc())
+            .await?
+            .get(&goal.id)
+            .map(|c| c.first_number);
+    Ok((spend, standing_first))
 }

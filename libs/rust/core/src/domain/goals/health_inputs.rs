@@ -23,6 +23,7 @@ use crate::{LibraryState, TaskSettings};
 #[derive(Clone, Debug, Default, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(super) struct RuleInputs {
+    pub periods: HashMap<Uuid, super::periods::StandingClock>,
     pub tasks: Vec<space_task::Model>,
     pub reports: Vec<space_goal_spend_report::Model>,
     pub questions: Vec<space_person_request::Model>,
@@ -58,6 +59,7 @@ impl RuleInputs {
             .map(|(g, a, at)| ((g, a), at.to_utc()))
             .collect();
         Ok(Self {
+            periods: super::periods::standing_clocks(tx, &ids, state.read_time()).await?,
             tasks,
             reports,
             questions,
@@ -167,8 +169,14 @@ impl RuleInputs {
         (now, settings): (DateTime<Utc>, &TaskSettings),
         (derived, pending): (&mut Derived, &mut Vec<DateTime<Utc>>),
     ) {
-        if let Some(span) = span(goal, terms) {
-            if let Some(late) = share_time(goal, span, f64::from(settings.goal_late_share))
+        let period = self.periods.get(&goal.id);
+        let start = period.map_or(goal.active_since.to_utc(), |c| c.current.starts_at.to_utc());
+        if let Some(span) = period
+            .map(|c| c.current.due_at.to_utc() - start)
+            .or_else(|| span(goal, terms))
+        {
+            if goal.kind != "standing"
+                && let Some(late) = share_time(start, span, f64::from(settings.goal_late_share))
                 && standings.iter().all(|s| s.state != "passed")
             {
                 if now >= late {
@@ -194,7 +202,7 @@ impl RuleInputs {
                     .map(|r| r.amount)
                     .sum();
                 let catches_up = share_time(
-                    goal,
+                    start,
                     span,
                     total / budget * 100.0 - f64::from(settings.goal_spend_margin),
                 );
@@ -253,15 +261,9 @@ pub(super) fn span(
     (span > chrono::Duration::zero()).then_some(span)
 }
 
-fn share_time(
-    goal: &space_goal::Model,
-    span: chrono::Duration,
-    share: f64,
-) -> Option<DateTime<Utc>> {
+fn share_time(start: DateTime<Utc>, span: chrono::Duration, share: f64) -> Option<DateTime<Utc>> {
     let millis = (span.num_milliseconds() as f64 * share / 100.0).ceil() as i64;
-    goal.active_since
-        .to_utc()
-        .checked_add_signed(chrono::Duration::try_milliseconds(millis)?)
+    start.checked_add_signed(chrono::Duration::try_milliseconds(millis)?)
 }
 
 pub(super) async fn spend_inputs(
@@ -285,11 +287,18 @@ pub(super) async fn spend_inputs(
         .build()
         .under_goals(first.tenant_id, &ids)
         .await?;
-    let reports = GoalSpendReportRepository::builder()
-        .connection(tx)
-        .build()
-        .latest_for(first.tenant_id, &ids)
-        .await?;
+    let repo = GoalSpendReportRepository::builder().connection(tx).build();
+    let mut reports = repo.latest_for(first.tenant_id, &ids).await?;
+    let clocks = super::periods::standing_clocks(tx, &ids, state.read_time()).await?;
+    let periodic = repo.period_reports(first.tenant_id, &ids).await?;
+    for (id, clock) in clocks {
+        reports.retain(|r| r.goal_id != id);
+        reports.extend(super::spend::period_reports(
+            &periodic,
+            id,
+            clock.number(&clock.current),
+        ));
+    }
     Ok((tasks, reports))
 }
 
@@ -328,7 +337,14 @@ pub(super) fn coverage(
             due.push(expires);
         }
     }
-    (missing.is_empty(), missing, due.into_iter().min())
+    let unsplit = reports.iter().any(|r| {
+        r.goal_id == goal && r.unit_key == unit.to_lowercase() && r.unsplit_amount.is_some()
+    });
+    (
+        missing.is_empty() && !unsplit,
+        missing,
+        due.into_iter().min(),
+    )
 }
 
 async fn load_questions(

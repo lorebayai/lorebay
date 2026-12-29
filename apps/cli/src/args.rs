@@ -385,6 +385,15 @@ pub(crate) enum GoalCommand {
     },
     /// Report your own cumulative spending on a goal.
     Spend(GoalSpendOptions),
+    /// Repeat an active finite goal period by period.
+    Standing {
+        #[command(flatten)]
+        target: GoalReference,
+        #[arg(long, value_parser = ["day", "week", "two_weeks", "month"])]
+        period: String,
+        #[arg(long)]
+        budget: Option<String>,
+    },
     /// Post a periodic update as the goal's pursuing agent
     Update(GoalUpdateOptions),
 }
@@ -631,8 +640,15 @@ pub(crate) struct GoalSet {
     pub space: Option<String>,
     #[arg(long, help = "Outcome to achieve")]
     pub outcome: String,
-    #[arg(long, help = "Deadline in YYYY-MM-DD")]
-    pub due: String,
+    #[arg(
+        long,
+        required_unless_present = "period",
+        conflicts_with = "period",
+        help = "Deadline in YYYY-MM-DD"
+    )]
+    pub due: Option<String>,
+    #[arg(long, value_parser = ["day", "week", "two_weeks", "month"], conflicts_with = "cadence")]
+    pub period: Option<String>,
     #[arg(long, help = "Title; defaults to the outcome at a word boundary")]
     pub title: Option<String>,
     #[arg(long, help = "Limits on pursuing this outcome")]
@@ -2386,6 +2402,12 @@ impl PersonRequestStatus {
 #[derive(Clone, Debug, Default, Args, TypedBuilder)]
 #[builder(field_defaults(setter(into), default = None))]
 pub(crate) struct SpendOptions {
+    #[arg(long)]
+    pub spend_period: Option<i64>,
+    #[arg(long, conflicts_with = "spend_unsplit")]
+    pub spend_period_amount: Option<f64>,
+    #[arg(long)]
+    pub spend_unsplit: Option<f64>,
     #[arg(long, help = "Your cumulative spend on the goal so far")]
     pub spend_amount: Option<f64>,
     #[arg(long, help = "The reported unit, without conversion")]
@@ -2399,6 +2421,12 @@ pub(crate) struct SpendOptions {
 #[derive(Clone, Debug, Args, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct GoalSpendOptions {
+    #[arg(long)]
+    pub spend_period: Option<i64>,
+    #[arg(long, conflicts_with = "spend_unsplit")]
+    pub spend_period_amount: Option<f64>,
+    #[arg(long)]
+    pub spend_unsplit: Option<f64>,
     #[command(flatten)]
     pub target: GoalReference,
     #[arg(long)]

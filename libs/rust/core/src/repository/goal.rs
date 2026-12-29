@@ -3,6 +3,7 @@ use sea_orm::sea_query::{
     Alias, Expr, ExprTrait, IntoTableRef, JoinType, LockBehavior, LockType, Order, Query,
     SelectStatement, UnionType,
 };
+use sea_orm::sea_query::{Func, SimpleExpr};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
     PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Select,
@@ -348,7 +349,7 @@ impl<C: ConnectionTrait> GoalRepository<'_, C> {
 
     pub async fn page(&self, input: GoalPageQuery<'_>) -> Result<Vec<Model>, DbErr> {
         let sort = if input.deadline {
-            Expr::col((terms::Entity, terms::Column::Deadline))
+            deadline_order()
         } else {
             health_rank()
         };
@@ -552,4 +553,12 @@ fn record_sources(tenant: Uuid, goals: &[Uuid]) -> [SelectStatement; 5] {
             scope,
         ),
     ]
+}
+
+fn deadline_order() -> SimpleExpr {
+    Func::coalesce([
+        Expr::col((terms::Entity, terms::Column::Deadline)),
+        Expr::val("9999-12-31"),
+    ])
+    .into()
 }

@@ -177,6 +177,7 @@ async fn refused_person_writes(
                 | "ApproveGoal"
                 | "DeclineGoal"
                 | "SetGoal"
+                | "MakeGoalStanding"
                 | "ChangeGoal"
                 | "ChangeGoalGates"
                 | "DropGoal"

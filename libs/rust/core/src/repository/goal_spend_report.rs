@@ -34,7 +34,7 @@ impl<C: ConnectionTrait> GoalSpendReportRepository<'_, C> {
         goals: &[Uuid],
         (start, end): (DateTime<Utc>, DateTime<Utc>),
     ) -> Result<Vec<Model>, DbErr> {
-        let before = ranked(tenant, goals)
+        let before = ranked(tenant, goals, ReportGrouping::Cumulative)
             .and_where(Column::SpaceId.eq(space))
             .and_where(Column::AsOf.lt(start))
             .to_owned();
@@ -63,11 +63,74 @@ impl<C: ConnectionTrait> GoalSpendReportRepository<'_, C> {
             return Ok(Vec::new());
         }
         Entity::find()
-            .filter(Column::Id.in_subquery(winners(ranked(tenant, goals))))
+            .filter(Column::Id.in_subquery(winners(ranked(
+                tenant,
+                goals,
+                ReportGrouping::Cumulative,
+            ))))
             .order_by_asc(Column::AgentId)
             .order_by_asc(Column::Unit)
             .all(self.connection)
             .await
+    }
+
+    pub async fn period_reports(&self, tenant: Uuid, goals: &[Uuid]) -> Result<Vec<Model>, DbErr> {
+        if goals.is_empty() {
+            return Ok(Vec::new());
+        }
+        Entity::find()
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::GoalId.is_in(goals.iter().copied()))
+            .filter(Column::PeriodNumber.is_not_null())
+            .all(self.connection)
+            .await
+    }
+
+    pub async fn period_totals(
+        &self,
+        tenant: Uuid,
+        periods: &[(Uuid, i64)],
+    ) -> Result<Vec<(Uuid, String, f64)>, DbErr> {
+        if periods.is_empty() {
+            return Ok(Vec::new());
+        }
+        let goals: Vec<_> = periods.iter().map(|(g, _)| *g).collect();
+        let condition = periods.iter().fold(Condition::any(), |c, (g, p)| {
+            c.add(
+                Expr::col(Column::GoalId)
+                    .eq(*g)
+                    .and(Expr::col(Column::PeriodNumber).eq(*p)),
+            )
+        });
+        let query = Query::select()
+            .column(Column::GoalId)
+            .column(Column::UnitKey)
+            .expr_as(
+                Func::sum(Expr::col(Column::PeriodAmount)),
+                Alias::new("amount"),
+            )
+            .from_subquery(
+                ranked(tenant, &goals, ReportGrouping::Period),
+                Alias::new("ranked"),
+            )
+            .and_where(Expr::col(Alias::new("place")).eq(1))
+            .cond_where(condition)
+            .and_where(Expr::col(Column::PeriodAmount).is_not_null())
+            .group_by_col(Column::GoalId)
+            .group_by_col(Column::UnitKey)
+            .to_owned();
+        self.connection
+            .query_all(&query)
+            .await?
+            .into_iter()
+            .map(|row| {
+                Ok((
+                    row.try_get_by_index(0)?,
+                    row.try_get_by_index(1)?,
+                    row.try_get_by_index(2)?,
+                ))
+            })
+            .collect()
     }
 
     pub async fn totals(
@@ -82,7 +145,10 @@ impl<C: ConnectionTrait> GoalSpendReportRepository<'_, C> {
             .column(Column::GoalId)
             .column(Column::UnitKey)
             .expr_as(Func::sum(Expr::col(Column::Amount)), Alias::new("amount"))
-            .from_subquery(ranked(tenant, goals), Alias::new("ranked"))
+            .from_subquery(
+                ranked(tenant, goals, ReportGrouping::Cumulative),
+                Alias::new("ranked"),
+            )
             .and_where(Expr::col(Alias::new("place")).eq(1))
             .group_by_col(Column::GoalId)
             .group_by_col(Column::UnitKey)
@@ -102,6 +168,12 @@ impl<C: ConnectionTrait> GoalSpendReportRepository<'_, C> {
     }
 }
 
+#[derive(Clone, Copy)]
+enum ReportGrouping {
+    Cumulative,
+    Period,
+}
+
 fn winners(rows: SelectStatement) -> SelectStatement {
     Query::select()
         .column(Column::Id)
@@ -110,17 +182,22 @@ fn winners(rows: SelectStatement) -> SelectStatement {
         .to_owned()
 }
 
-fn ranked(tenant: Uuid, goals: &[Uuid]) -> SelectStatement {
+fn ranked(tenant: Uuid, goals: &[Uuid], grouping: ReportGrouping) -> SelectStatement {
     let mut window = WindowStatement::partition_by(Column::GoalId);
     window
         .partition_by(Column::AgentId)
         .partition_by(Column::UnitKey);
+    if matches!(grouping, ReportGrouping::Period) {
+        window.partition_by(Column::PeriodNumber);
+    }
     Query::select()
         .column(Column::Id)
         .column(Column::GoalId)
         .column(Column::Unit)
         .column(Column::UnitKey)
         .column(Column::Amount)
+        .column(Column::PeriodNumber)
+        .column(Column::PeriodAmount)
         .expr_window_as(
             Func::cust(Alias::new("row_number")),
             window

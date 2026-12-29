@@ -591,10 +591,13 @@ fn question_reason(request: Uuid, context: &super::health_reads::ReasonContext<'
 fn spend_ahead_reason(context: &super::health_reads::ReasonContext<'_>) -> String {
     let goal = context.goal;
     let terms = context.terms;
-    let share = super::health_inputs::span(goal, terms).map_or(0.0, |span| {
-        (context.now - goal.active_since.to_utc()).num_milliseconds() as f64
-            / span.num_milliseconds() as f64
-            * 100.0
+    let period = context.inputs.periods.get(&goal.id);
+    let start = period.map_or(goal.active_since.to_utc(), |c| c.current.starts_at.to_utc());
+    let span = period
+        .map(|c| c.current.due_at.to_utc() - start)
+        .or_else(|| super::health_inputs::span(goal, terms));
+    let share = span.map_or(0.0, |span| {
+        (context.now - start).num_milliseconds() as f64 / span.num_milliseconds() as f64 * 100.0
     });
     let spent = terms.budget_unit.as_ref().map_or(0.0, |unit| {
         context

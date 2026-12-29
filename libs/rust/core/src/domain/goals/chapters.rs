@@ -1,4 +1,4 @@
-use chrono::{DateTime, FixedOffset};
+use chrono::{DateTime, FixedOffset, Utc};
 use jiff::tz::TimeZone;
 use typed_builder::TypedBuilder;
 
@@ -26,15 +26,24 @@ pub(super) fn chapters(
     rows: &[space_goal_period::Model],
     terms: &space_goal_terms::Model,
     owner_zone: &str,
+    (now, standing_first): (DateTime<Utc>, Option<i64>),
 ) -> Result<Vec<Chapter>, GoalError> {
     let mut chapters: Vec<Chapter> = Vec::new();
     let (mut start, mut after) = (0, None);
     let mut previous_finish = None;
     for (index, row) in rows.iter().enumerate() {
-        if !matches!(row.outcome.as_deref(), Some("closed" | "missing" | "ended")) {
+        let standing = standing_first.is_some_and(|first| row.number >= first);
+        if standing && row.outcome.as_deref() != Some("ended") && row.due_at > now {
             continue;
         }
-        let Some(end) = row.ended_at else {
+        if !standing && !matches!(row.outcome.as_deref(), Some("closed" | "missing" | "ended")) {
+            continue;
+        }
+        let Some(end) = (if standing && row.outcome.as_deref() != Some("ended") {
+            Some(row.due_at)
+        } else {
+            row.ended_at
+        }) else {
             continue;
         };
         if after == Some(end) {
