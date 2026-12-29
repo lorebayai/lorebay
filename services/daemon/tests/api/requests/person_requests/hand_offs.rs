@@ -8,8 +8,8 @@ use super::actions::{ask_words, person_id};
 use super::helpers::{body, requests_path};
 use crate::exports::browser_request;
 use crate::helpers::{
-    DEVICE_A, Server, TEST_PASSWORD, TEST_TIMEOUT, TEST_USERNAME, assert_problem, authorize_for,
-    call, connect_personal_agent, create_password_session_for, create_space, list_page, login,
+    DEVICE_A, Server, TEST_PASSWORD, TEST_USERNAME, assert_problem, authorize_for, call,
+    connect_personal_agent, create_password_session_for, create_space, list_page, login,
     namespace_path, namespace_space_path, request, two_people_with_personal_spaces,
 };
 use crate::tasks::helpers::space_member;
@@ -186,7 +186,7 @@ async fn assert_waiting_and_events_moved(
     .await;
     assert!(waiting_ids(&dana_also).is_empty(), "{dana_also}");
 
-    let audit = timeout(TEST_TIMEOUT, async {
+    let audit = timeout(Duration::from_secs(60), async {
         loop {
             let page = list_page(
                 server,
@@ -202,7 +202,7 @@ async fn assert_waiting_and_events_moved(
         }
     })
     .await
-    .unwrap();
+    .expect("expected request.handed_off audit event within 60s");
     assert_eq!(audit["items"][0]["kind"], "request.handed_off");
 
     let arrived = call(server, agent, "list_spaces", json!({"session_id": "ask"})).await;
