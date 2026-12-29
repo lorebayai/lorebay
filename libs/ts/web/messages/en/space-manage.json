@@ -88,8 +88,6 @@
     "highestCapNote": "{role} is the highest role available, set by <bdi>{setBy}</bdi>."
   },
   "removeSomeone": {
-    "show": "Show",
-    "hide": "Hide",
     "leaveTitle": "Leave <bdi>{space}</bdi>?",
     "leaveTitlePlain": "Leave {space}?",
     "viewerTitle": "Make <bdi>{person}</bdi> a Viewer?",
@@ -129,7 +127,6 @@
     "phoneWithdrawn": "{count, plural, one {# request is withdrawn.} other {# requests are withdrawn.}}",
     "phonePursuits": "{count, plural, one {# goal loses its agent.} other {# goals lose their agent.}}",
     "phonePlanned": "{count, plural, one {# planned task is free for others.} other {# planned tasks are free for others.}}",
-    "phoneAgentLeaves": "{count, plural, one {<bdi>{agent}</bdi> leaves this space.} other {# agents leave this space.}}",
     "phoneAgentReadsOnly": "{count, plural, one {<bdi>{agent}</bdi> can only read too.} other {# agents can only read too.}}",
     "goToOneInline": "{total, plural, one {goes to {name}} other {go to {name}}}",
     "goToOthersInline": "{total, plural, one {goes to {name} and others} other {go to {name} and others}}",
@@ -137,20 +134,13 @@
     "goToFallbackInline": "go to people who may decide",
     "phoneHandoff": "{items} {to}.",
     "previewUnavailableWarning": "Open work and running tasks for this agent may end when you confirm.",
-    "consequences": "Consequences",
     "effects": "Effects",
-    "agentsAffected": "Agents affected",
     "agentCount": "{count, plural, one {# agent} other {# agents}}",
     "readsOnly": "Can only read too",
     "leavesSpace": "Leaves this space",
-    "removedFromSpace": "Leaves this space",
     "otherSpacesStay": "Other spaces stay connected.",
-    "goalsPassingOn": "Goals passing on",
     "goalsPassingOnCount": "{count, plural, one {# goal passing on} other {# goals passing on}}",
-    "goalPassTo": "<bdi>{goal}</bdi> · Pass to <bdi>{name}</bdi>",
-    "openRequestsPassingOn": "Open requests passing on",
-    "requestPassTo": "{request} · Pass to <bdi>{name}</bdi>",
-    "requestsGroupCount": "{count, plural, one {# open request} other {# open requests}}"
+    "openRequestsPassingOn": "Open requests passing on"
   },
   "members": {
     "roleActionsRead": "Read everything in the space",
