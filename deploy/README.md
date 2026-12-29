@@ -55,6 +55,7 @@ directory while Lorebay is stopped. Keep `lorebay.sqlite3` and any accompanying
    Native:
 
    ```bash
+   cd /opt/lorebay
    runuser -u lorebay -- /opt/lorebay/lorebayd restore hold --config /etc/lorebay/lorebayd.json
    ```
 

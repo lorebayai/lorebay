@@ -157,6 +157,10 @@ pub async fn count_live_sign_ins(
     let cli = person_sign_in::Entity::find()
         .filter(person_sign_in::Column::EndedAt.is_null())
         .filter(person_sign_in::Column::ExpiresAt.gt(now.fixed_offset()))
+        .filter(person_sign_in::Column::LastUsedAt.gt(session_idle_cutoff(
+            now.timestamp_millis(),
+            settings.cli_idle,
+        )?))
         .count(db)
         .await?;
     let agent = agent_sign_in::Entity::find()

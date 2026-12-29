@@ -15,6 +15,8 @@ pub struct Model {
     pub seen_at: Option<DateTimeWithTimeZone>,
     pub released_at: Option<DateTimeWithTimeZone>,
     pub keep_until: Option<DateTimeWithTimeZone>,
+    pub created_at: DateTimeWithTimeZone,
+    pub updated_at: DateTimeWithTimeZone,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

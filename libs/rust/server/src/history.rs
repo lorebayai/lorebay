@@ -44,7 +44,7 @@ pub struct HistoryAdvanced {
     /// A new update's short code, `changes` or more; the larger of `180d` and that by default.
     pub short_code_rest: Option<DurationText>,
     pub deletion_late: DeletionLateConfig,
-    /// Time between restore marks, `1s` to `60s`. Defaults to `10s`.
+    /// Time between restore marks, `1s` to `5m`. Defaults to `10s`.
     pub restore_mark_every: Option<DurationText>,
 }
 

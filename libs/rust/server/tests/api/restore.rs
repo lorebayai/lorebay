@@ -1,4 +1,5 @@
 use std::fs::{self, File, FileTimes};
+use std::net::SocketAddr;
 use std::time::UNIX_EPOCH;
 
 use axum::body::Body;
@@ -37,21 +38,8 @@ async fn restore_detects_only_a_store_ahead_of_the_database() {
     let _ = running.await;
     assert_accepting_requests(&active).await;
 
-    let database = connect(&active).await;
-    database
-        .write(async |tx| {
-            let seq = Alias::new("seq");
-            tx.execute(
-                Query::update()
-                    .table(Alias::new("restore_state"))
-                    .value(seq.clone(), Expr::col(seq).add(1)),
-            )
-            .await
-        })
-        .await
-        .unwrap();
+    advance_sequence(&active).await;
     assert_accepting_requests(&active).await;
-    database.connection().clone().close().await.unwrap();
 
     let router = Server::builder(restored.config.clone())
         .build()
@@ -74,6 +62,7 @@ async fn restore_held_server_only_answers_health_and_leaves_files_alone() {
     let marks = root.join("marks");
     fs::create_dir_all(&marks).unwrap();
     let mark = marks.join("00000000000000000001");
+    advance_sequence(&fixture).await;
     fs::write(&mark, []).unwrap();
     let orphan = root.join("newer");
     fs::write(&orphan, b"saved after the restore point").unwrap();
@@ -92,20 +81,13 @@ async fn restore_held_server_only_answers_health_and_leaves_files_alone() {
     let job = host_job("host.restore_witness", ProcessRole::Work, 1, |_| Ok(()));
     let (running, (public, internal, render)) = serve(
         Server::builder(fixture.config.clone())
+            .mcp_server_name("Example Lorebay")
             .initialize(|_| panic!("held server initialized accounts"))
             .jobs(vec![job]),
     )
     .await;
     for address in [public.unwrap(), internal, render.unwrap()] {
-        assert!(
-            request(address, "GET", "/readyz", "")
-                .await
-                .starts_with("HTTP/1.1 200")
-        );
-        let response = request(address, "POST", "/callback", "").await;
-        assert!(response.starts_with("HTTP/1.1 503"), "{response}");
-        assert!(response.contains("server.restored"), "{response}");
-        assert!(response.contains("retry-after: 5"), "{response}");
+        assert_held(address).await;
     }
     let database = connect(&fixture).await;
     let leases = database
@@ -127,6 +109,22 @@ async fn restore_held_server_only_answers_health_and_leaves_files_alone() {
     fixture.close().await;
 }
 
+async fn assert_held(address: SocketAddr) {
+    assert!(
+        request(address, "GET", "/readyz", "")
+            .await
+            .starts_with("HTTP/1.1 200")
+    );
+    let response = request(address, "POST", "/callback", "").await;
+    assert!(response.starts_with("HTTP/1.1 503"), "{response}");
+    assert!(response.contains("server.restored"), "{response}");
+    assert!(
+        response.contains("Example Lorebay was put back"),
+        "{response}"
+    );
+    assert!(response.contains("retry-after: 5"), "{response}");
+}
+
 async fn assert_accepting_requests(fixture: &Fixture) {
     let router = Server::builder(fixture.config.clone())
         .build()
@@ -141,6 +139,23 @@ fn discovery() -> Request<Body> {
         .uri("/api/v1/discovery")
         .body(Body::empty())
         .unwrap()
+}
+
+async fn advance_sequence(fixture: &Fixture) {
+    let database = connect(fixture).await;
+    database
+        .write(async |tx| {
+            let seq = Alias::new("seq");
+            tx.execute(
+                Query::update()
+                    .table(Alias::new("restore_state"))
+                    .value(seq.clone(), Expr::col(seq).add(1)),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    database.connection().clone().close().await.unwrap();
 }
 
 async fn connect(fixture: &Fixture) -> Database {

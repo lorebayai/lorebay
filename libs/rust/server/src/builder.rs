@@ -915,7 +915,10 @@ impl ServerBuilder {
         Ok(())
     }
 
-    async fn prepare_live(&mut self, database: &Database) -> Result<ErasureRegistry> {
+    async fn prepare_live(
+        &mut self,
+        database: &Database,
+    ) -> Result<(Arc<dyn LiveBus>, lorebay_live::Settings)> {
         self.parts
             .get::<Arc<ServerConfirmLinkReader>>()
             .context("missing confirm link reader")?
@@ -961,9 +964,7 @@ impl ServerBuilder {
         let consumer_jobs = self.register_consumers(&bus, database, &directory).await?;
         self.jobs.extend(consumer_jobs);
         self.register_erasure()?;
-        self.parts
-            .get::<ErasureRegistry>()
-            .context("missing ErasureRegistry")
+        Ok((bus, live))
     }
 
     async fn open_parts(
@@ -1012,81 +1013,15 @@ impl ServerBuilder {
         root: Root,
         hub_stop: &CancellationToken,
     ) -> Result<Result<AppState, RestoreBlock>> {
-        let erasure = self.prepare_live(database).await?;
-        reapply_journal(database, blobs.as_ref(), &erasure)
-            .await
-            .context("could not re-apply the erasure journal")?;
-        let storage = self
-            .parts
-            .get::<StorageSettings>()
-            .context("missing storage Settings")?;
-        let marks = restore::configured(&self.config.storage)
-            .then(|| RestoreMarks::new(blobs.clone(), root.clone(), storage.storage_timeout));
-        let latest = match &marks {
-            Some(marks) => match marks.latest().await {
-                Ok(latest) => latest,
-                Err(error) => {
-                    tracing::error!(%error, "startup paused because restore marks could not be listed");
-                    return Ok(Err(RestoreBlock::Waiting));
-                }
-            },
-            None => None,
-        };
-        if let Some(id) = check_restore(database, latest, None).await? {
-            tracing::warn!(hold_id = %id, "database is held after a restore");
-            return Ok(Err(RestoreBlock::Held));
+        let (bus, live) = self.prepare_live(database).await?;
+        if let Some(blocked) = self.open_storage(database, blobs, root.clone()).await? {
+            return Ok(Err(blocked));
         }
-        self.start_live(database, hub_stop).await?;
-        self.build_jobs(blobs, &erasure, root.clone())?;
-        if let Some(marks) = marks {
-            let interval = self
-                .parts
-                .get::<RestoreMarkEvery>()
-                .context("missing restore mark interval")?;
-            let clock = self
-                .parts
-                .get::<Arc<dyn Clock>>()
-                .context("missing Clock")?;
-            self.jobs.push(marks.job(clock, interval.0));
-            check_server_jobs(&self.jobs)?;
-        }
-        self.bind_accounts(database, blobs, root).await?;
-        Ok(Ok(self.initialize_state(database).await?))
-    }
-
-    async fn start_live(
-        &mut self,
-        database: &Database,
-        hub_stop: &CancellationToken,
-    ) -> Result<()> {
-        let bus = self
-            .parts
-            .get::<Arc<dyn LiveBus>>()
-            .context("missing LiveBus")?;
         let wake = self.parts.get::<EventWake>().context("missing EventWake")?;
-        let live = self
-            .parts
-            .get::<lorebay_live::Settings>()
-            .context("missing live Settings")?;
-        self.parts.insert(
-            Hub::start_with_revisions(
-                bus,
-                wake,
-                hub_stop.clone(),
-                Arc::new(database.clone()),
-                live,
-            )
-            .await?,
-        );
-        Ok(())
-    }
+        let revisions = Arc::new(database.clone());
+        self.parts
+            .insert(Hub::start_with_revisions(bus, wake, hub_stop.clone(), revisions, live).await?);
 
-    async fn bind_accounts(
-        &mut self,
-        database: &Database,
-        blobs: &Arc<dyn BlobStore>,
-        root: Root,
-    ) -> Result<()> {
         self.parts.insert(database.clone());
         self.parts.insert(database.connection().clone());
         insert_rate_limit_store(&mut self.parts, database)?;
@@ -1113,7 +1048,8 @@ impl ServerBuilder {
                 )
                 .await?;
         }
-        self.insert_file_streams(database, blobs.clone(), root)
+        self.insert_file_streams(database, blobs.clone(), root)?;
+        Ok(Ok(self.initialize_state(database).await?))
     }
 
     async fn initialize_state(&mut self, database: &Database) -> Result<AppState> {
@@ -1207,32 +1143,63 @@ impl ServerBuilder {
         check_server_jobs(&self.jobs)
     }
 
-    fn build_jobs(
+    async fn open_storage(
         &mut self,
+        database: &Database,
         blobs: &Arc<dyn BlobStore>,
-        erasure: &ErasureRegistry,
         root: Root,
-    ) -> Result<()> {
+    ) -> Result<Option<RestoreBlock>> {
+        let erasure = self
+            .parts
+            .get::<ErasureRegistry>()
+            .context("missing ErasureRegistry")?;
+        reapply_journal(database, blobs.as_ref(), &erasure)
+            .await
+            .context("could not re-apply the erasure journal")?;
+        let storage = self
+            .parts
+            .get::<StorageSettings>()
+            .context("missing storage Settings")?;
+        let marks = restore::configured(&self.config.storage)
+            .then(|| RestoreMarks::new(blobs.clone(), root.clone(), storage.storage_timeout));
+        let latest = match &marks {
+            Some(marks) => match marks.latest().await {
+                Ok(latest) => latest,
+                Err(error) => {
+                    tracing::error!(%error, "startup paused because restore marks could not be listed");
+                    return Ok(Some(RestoreBlock::Waiting));
+                }
+            },
+            None => None,
+        };
+        if let Some(id) = check_restore(database, latest, None).await? {
+            tracing::warn!(hold_id = %id, "database is held after a restore");
+            return Ok(Some(RestoreBlock::Held));
+        }
         let clock = self
             .parts
             .get::<Arc<dyn Clock>>()
             .context("missing Clock")?;
-        let storage = self
-            .parts
-            .get::<lorebay_storage::Settings>()
-            .context("missing storage Settings")?;
         let late = self
             .parts
             .get::<DeletionLate>()
             .context("missing DeletionLate")?;
         self.jobs.extend(lorebay_storage::jobs(
             blobs.clone(),
-            erasure.clone(),
+            erasure,
             root,
-            clock,
+            clock.clone(),
             (&storage, late),
         ));
-        check_server_jobs(&self.jobs)
+        if let Some(marks) = marks {
+            let interval = self
+                .parts
+                .get::<RestoreMarkEvery>()
+                .context("missing restore mark interval")?;
+            self.jobs.push(marks.job(clock, interval.0));
+        }
+        check_server_jobs(&self.jobs)?;
+        Ok(None)
     }
 
     /// Waits for the library, which the digest reads its requests from.

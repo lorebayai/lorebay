@@ -1,3 +1,4 @@
+use std::future::ready;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
@@ -5,7 +6,7 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use lorebay_database::Database;
 use lorebay_http::{ProblemResponse, ProblemSettings, apply_problems};
-use lorebay_messages::message;
+use lorebay_messages::{Value, message};
 use lorebay_problem::{ErrorCode, Problem};
 use lorebay_storage::{
     BlobStoreKind, Config, RestoreMarks, Root, Settings, check_restore, current_restore,
@@ -99,26 +100,26 @@ async fn open_marks(config: &Config, parts: &Parts) -> Result<Option<RestoreMark
 }
 
 pub(crate) fn routers(
-    ready: Arc<AtomicBool>,
+    readiness: Arc<AtomicBool>,
     blocked: RestoreBlock,
     retry: Duration,
     problems: ProblemSettings,
 ) -> Routers {
-    let refuse = move || async move {
-        if blocked == RestoreBlock::Waiting {
-            return fallback::unavailable();
-        }
-        ProblemResponse::from(
+    let problem = match blocked {
+        RestoreBlock::Waiting => fallback::unavailable().into_problem(),
+        RestoreBlock::Held => {
+            let host = Value::Text(problems.host.clone());
             Problem::builder()
                 .code(SERVER_RESTORED)
-                .detail(message!(messages, "server-restored"))
+                .detail(message!(messages, "server-restored", host = host))
                 .retry_after(Some(retry))
-                .build(),
-        )
+                .build()
+        }
     };
+    let refuse = move || ready(ProblemResponse::from(problem.clone()));
     let router = apply_problems(
-        health::routes(ready)
-            .fallback(refuse)
+        health::routes(readiness)
+            .fallback(refuse.clone())
             .method_not_allowed_fallback(refuse),
         problems,
     );

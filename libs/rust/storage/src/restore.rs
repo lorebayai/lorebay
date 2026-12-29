@@ -3,23 +3,30 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result, ensure};
-use futures_util::{FutureExt, future::BoxFuture};
+use futures_util::{
+    FutureExt, StreamExt, TryStreamExt,
+    future::BoxFuture,
+    stream::{self, BoxStream},
+};
 use lorebay_config::{DurationText, Group};
 use lorebay_database::Database;
-use lorebay_jobs::{Job, JobContext, LeaseKey, ProcessRole, RunMode};
+use lorebay_jobs::{Job, JobContext, LeaseKey, ProcessRole, RunMode, every};
 use lorebay_types::Clock;
 use sea_orm::prelude::{DateTimeUtc, DateTimeWithTimeZone};
 use sea_orm::{ActiveModelTrait, DatabaseTransaction, DbErr, EntityTrait, QuerySelect, Set};
-use tokio::time::{MissedTickBehavior, interval, timeout};
+use tokio::time::timeout;
+use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use crate::entity::restore_state::{ActiveModel, Entity, Model};
+use crate::erasure::database_now;
 use crate::{BlobObject, BlobStore, Root};
 
 const RESTORE_MARK_LEASE: LeaseKey = LeaseKey::new(26);
 
 /// The database and store times observed when a restore hold opened.
-#[derive(Debug)]
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub struct RestoreHold {
     pub id: Uuid,
     pub point: Option<DateTimeWithTimeZone>,
@@ -50,31 +57,34 @@ impl RestoreMarks {
     /// Lists the store before taking the row lock so a concurrent mark cannot cause a hold.
     pub async fn latest(&self) -> Result<Option<(i64, SystemTime)>> {
         let prefix = self.root.marks_prefix();
-        let mut latest = None;
-        self.visit(&prefix, |object| {
-            if let Some(seq) = mark_number(&prefix, &object.location) {
-                latest = latest.max(Some((seq, object.modified_at)));
-            }
-            ready(Ok(())).boxed()
-        })
-        .await?;
-        Ok(latest)
+        self.pages(&prefix)
+            .try_fold(None::<(i64, SystemTime)>, |latest, objects| {
+                let newest = objects
+                    .into_iter()
+                    .filter_map(|object| {
+                        mark_number(&prefix, &object.location).map(|seq| (seq, object.modified_at))
+                    })
+                    .max();
+                ready(Ok(latest.max(newest)))
+            })
+            .await
     }
 
     /// Counts stored objects newer than the restore point. An unknown point counts every object.
     pub async fn newer_objects(&self, point: Option<SystemTime>) -> Result<u64> {
-        let mut count = 0;
         let marks = self.root.marks_prefix();
-        self.visit(&self.root.prefix(), |object| {
-            if !object.location.starts_with(&marks)
-                && point.is_none_or(|point| object.modified_at > point)
-            {
-                count += 1;
-            }
-            ready(Ok(())).boxed()
-        })
-        .await?;
-        Ok(count)
+        self.pages(&self.root.prefix())
+            .try_fold(0, |count, objects| {
+                let newer = objects
+                    .iter()
+                    .filter(|object| {
+                        !object.location.starts_with(&marks)
+                            && point.is_none_or(|point| object.modified_at > point)
+                    })
+                    .count();
+                ready(Ok(count + newer as u64))
+            })
+            .await
     }
 
     /// Runs only on a work process holding the restore mark lease.
@@ -86,45 +96,20 @@ impl RestoreMarks {
         })
     }
 
-    async fn visit<'a>(
-        &'a self,
-        prefix: &str,
-        mut visit: impl FnMut(BlobObject) -> BoxFuture<'a, Result<()>> + Send,
-    ) -> Result<()> {
-        let mut cursor = None;
-        loop {
+    fn pages<'a>(&'a self, prefix: &'a str) -> BoxStream<'a, Result<Vec<BlobObject>>> {
+        stream::try_unfold((true, None::<String>), move |(more, cursor)| async move {
+            if !more {
+                return Ok(None);
+            }
             let page =
                 timeout(self.call_time, self.store.list(prefix, cursor.as_deref())).await??;
-            for object in page.objects {
-                visit(object).await?;
-            }
-            if page.cursor.is_none() {
-                return Ok(());
-            }
-            ensure!(page.cursor != cursor, "blob listing cursor did not advance");
-            cursor = page.cursor;
-        }
-    }
-
-    async fn publish(&self, seq: i64) -> Result<()> {
-        let prefix = self.root.marks_prefix();
-        let location = format!("{prefix}{seq:020}");
-        timeout(
-            self.call_time,
-            self.store.create(&location, Default::default()),
-        )
-        .await??;
-        self.visit(&prefix, |object| {
-            let older = mark_number(&prefix, &object.location).is_some_and(|older| older < seq);
-            async move {
-                if older {
-                    timeout(self.call_time, self.store.delete(&object.location)).await??;
-                }
-                Ok(())
-            }
-            .boxed()
+            ensure!(
+                page.cursor.is_none() || page.cursor != cursor,
+                "blob listing cursor did not advance"
+            );
+            Ok(Some((page.objects, (page.cursor.is_some(), page.cursor))))
         })
-        .await
+        .boxed()
     }
 }
 
@@ -155,6 +140,7 @@ pub async fn check_restore(
                 seen_seq: Set(seq),
                 seen_at: Set(at),
                 released_at: Set(None),
+                updated_at: Set(database_now(tx).await?),
                 ..Default::default()
             }
             .update(tx)
@@ -187,7 +173,7 @@ pub fn check_restore_mark_every(value: Option<&DurationText>, group: &mut Group<
             "restore_mark_every",
             value,
             Duration::from_secs(10),
-            Duration::from_secs(1)..=Duration::from_secs(60),
+            Duration::from_secs(1)..=Duration::from_secs(5 * 60),
         )
         .value
 }
@@ -209,6 +195,7 @@ fn mark_number(prefix: &str, location: &str) -> Option<i64> {
     None
 }
 
+#[derive(Clone)]
 struct MarkJob {
     marks: RestoreMarks,
     clock: Arc<dyn Clock>,
@@ -227,24 +214,49 @@ impl Job for MarkJob {
     }
 
     fn run<'a>(&'a self, context: &'a JobContext) -> BoxFuture<'a, Result<()>> {
+        let job = self.clone();
+        let tick_context = context.clone();
         async move {
-            let mut ticks = interval(self.interval);
-            ticks.set_missed_tick_behavior(MissedTickBehavior::Skip);
-            loop {
-                tokio::select! {
-                    biased;
-                    () = context.stopped() => return Ok(()),
-                    _ = ticks.tick() => {},
+            every(context, job.interval, async move || {
+                let context = tick_context.clone();
+                let job = job.clone();
+                job.tick(&context).await
+            })
+            .await
+        }
+        .boxed()
+    }
+}
+
+impl MarkJob {
+    async fn tick(&self, context: &JobContext) -> Result<()> {
+        let Some(seq) = context
+            .step(advance(context.database(), self.clock.now()))
+            .await?
+        else {
+            return Ok(());
+        };
+        let marks = &self.marks;
+        let prefix = marks.root.marks_prefix();
+        let location = format!("{prefix}{seq:020}");
+        let create = marks.store.create(&location, Default::default());
+        context.step(timeout(marks.call_time, create)).await??;
+        let mut pages = marks.pages(&prefix);
+        while !context.is_stopping() {
+            let Some(objects) = context.step(pages.try_next()).await? else {
+                break;
+            };
+            for object in objects {
+                if context.is_stopping() {
+                    return Ok(());
                 }
-                let seq = context
-                    .step(advance(context.database(), self.clock.now()))
-                    .await?;
-                if let Some(seq) = seq {
-                    context.step(self.marks.publish(seq)).await?;
+                if mark_number(&prefix, &object.location).is_some_and(|older| older < seq) {
+                    let delete = marks.store.delete(&object.location);
+                    context.step(timeout(marks.call_time, delete)).await??;
                 }
             }
         }
-        .boxed()
+        Ok(())
     }
 }
 
@@ -259,10 +271,12 @@ async fn advance(database: &Database, now: SystemTime) -> Result<Option<i64>> {
                 .seq
                 .checked_add(1)
                 .ok_or_else(|| DbErr::Custom("restore mark sequence exhausted".into()))?;
+            let now = DateTimeUtc::from(now).fixed_offset();
             ActiveModel {
                 id: Set(true),
                 seq: Set(seq),
-                marked_at: Set(Some(DateTimeUtc::from(now).fixed_offset())),
+                marked_at: Set(Some(now)),
+                updated_at: Set(now),
                 ..Default::default()
             }
             .update(tx)

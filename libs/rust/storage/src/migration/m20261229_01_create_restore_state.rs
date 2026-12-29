@@ -1,5 +1,7 @@
 use sea_orm_migration::prelude::*;
 
+use crate::erasure::database_now;
+
 #[derive(DeriveMigrationName)]
 pub(crate) struct Migration;
 
@@ -25,16 +27,33 @@ impl MigrationTrait for Migration {
                     .col(ColumnDef::new(R::SeenAt).timestamp_with_time_zone())
                     .col(ColumnDef::new(R::ReleasedAt).timestamp_with_time_zone())
                     .col(ColumnDef::new(R::KeepUntil).timestamp_with_time_zone())
+                    .col(
+                        ColumnDef::new(R::CreatedAt)
+                            .timestamp_with_time_zone()
+                            .not_null(),
+                    )
+                    .col(
+                        ColumnDef::new(R::UpdatedAt)
+                            .timestamp_with_time_zone()
+                            .not_null(),
+                    )
                     .to_owned(),
             )
             .await?;
-        manager
-            .get_connection()
+        let database = manager.get_connection();
+        let now = database_now(database).await?;
+        database
             .execute(
                 Query::insert()
                     .into_table(R::Table)
-                    .columns([R::Id, R::Seq, R::SeenSeq])
-                    .values_panic([true.into(), 0_i64.into(), 0_i64.into()]),
+                    .columns([R::Id, R::Seq, R::SeenSeq, R::CreatedAt, R::UpdatedAt])
+                    .values_panic([
+                        true.into(),
+                        0_i64.into(),
+                        0_i64.into(),
+                        now.into(),
+                        now.into(),
+                    ]),
             )
             .await?;
         Ok(())
@@ -43,14 +62,16 @@ impl MigrationTrait for Migration {
 
 #[derive(DeriveIden)]
 enum RestoreState {
-    Table,
-    Id,
-    Seq,
-    MarkedAt,
+    CreatedAt,
     HoldId,
-    RestorePoint,
-    SeenSeq,
-    SeenAt,
-    ReleasedAt,
+    Id,
     KeepUntil,
+    MarkedAt,
+    ReleasedAt,
+    RestorePoint,
+    SeenAt,
+    SeenSeq,
+    Seq,
+    Table,
+    UpdatedAt,
 }
