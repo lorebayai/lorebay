@@ -2060,9 +2060,6 @@ pub(super) async fn lock_move_target(
                 None => {
                     lock_outside_space(write, caller, &discovered, operation).await?;
                     let row = lock_request_in_tenant(write, &caller.tenant_id, request).await?;
-                    if caller.is_agent() && !is_asking_agent(caller, &row) {
-                        return Err(PersonRequestError::NotFound);
-                    }
                     Ok((row, None))
                 }
             }
