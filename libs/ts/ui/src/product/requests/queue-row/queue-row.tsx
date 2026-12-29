@@ -145,6 +145,9 @@ export function QueueRow({
             <strong className={css.indexWords} dir="auto" ref={original}>
               {isolateValues(words)}
             </strong>
+            {phone && actor.name && (
+              <VisuallyHidden> · {actor.name}</VisuallyHidden>
+            )}
             {preview && (
               <strong
                 className={css.shortenedWords}
@@ -155,7 +158,12 @@ export function QueueRow({
               </strong>
             )}
           </span>
-          {(!phone || detailError || outcomeCue || (showSpace && space)) && (
+          {(!phone ||
+            detailError ||
+            outcomeCue ||
+            (showSpace && space) ||
+            showKind ||
+            showAge) && (
             <span
               className={css.indexAttribution}
               data-error={detailError || undefined}
@@ -169,14 +177,30 @@ export function QueueRow({
                   <bdi>{space}</bdi>
                 </span>
               )}
+              {phone && showKind && (
+                <span className={css.quietSuffix}>
+                  {(detailError || outcomeCue || (showSpace && space)) && " · "}
+                  {t(activityKindKeys[kind])}
+                </span>
+              )}
+              {phone && showAge && shownWhen && (
+                <span className={css.quietSuffix}>
+                  {(detailError ||
+                    outcomeCue ||
+                    (showSpace && space) ||
+                    showKind) &&
+                    " · "}
+                  <bdi>{shownWhen}</bdi>
+                </span>
+              )}
             </span>
           )}
         </span>
         <span className={css.compactEnd}>
-          {showKind && (
+          {!phone && showKind && (
             <span className={css.compactKind}>{t(activityKindKeys[kind])}</span>
           )}
-          {showWait && shownWhen && (
+          {showWait && shownWhen && !(phone && showAge) && (
             <span className={css.indexAge}>
               <bdi>{shownWhen}</bdi>
             </span>
@@ -212,6 +236,9 @@ export function QueueRow({
             <strong className={css.indexWords} dir="auto" ref={original}>
               {isolateValues(words)}
             </strong>
+            {phone && actor.name && (
+              <VisuallyHidden> · {actor.name}</VisuallyHidden>
+            )}
             {preview && (
               <strong
                 className={css.shortenedWords}

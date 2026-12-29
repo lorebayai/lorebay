@@ -23,6 +23,7 @@ import {
   type ReadActivityTime,
 } from "./activity";
 import { kindIcons, type KindActor } from "@lorebay/ui/kind-mark";
+import { requestActor } from "./waiting-list";
 import { FrameWebBase } from "../../../../shell/app-frame";
 import {
   allowedRouteHref,
@@ -301,6 +302,9 @@ function rowActor(
   actors: Readonly<Record<string, KindActor>>,
   org?: KindActor,
 ): KindActor {
+  if (item.request && !item.receipt) {
+    return requestActor(item.request, actors);
+  }
   const name =
     item.actorType === "agent" && !item.receipt
       ? (item.request?.asker ?? item.actor)
@@ -455,11 +459,20 @@ export function ActivityRow({
       ? undefined
       : shownState;
   const heading = stripQuotes(
-    phone && item.request?.question
+    item.request?.question
       ? item.request.question
       : taskTitle ||
           (item.title ?? item.text ?? capital(requestObject(t, item))),
   );
+  const phoneExtra = [
+    display.space && spaceName ? spaceName : undefined,
+    display.kind && item.kind ? kindLabel(t, item.kind) : undefined,
+    display.age
+      ? item.minutes >= 1440
+        ? fmt.age(item.minutes, "words")
+        : time.label
+      : undefined,
+  ].filter(Boolean) as string[];
   const undoName = item.request?.question.trim() || heading.trim();
   const hasContext = Boolean(context.length || rowState);
   const words = (
@@ -522,9 +535,22 @@ export function ActivityRow({
             {error}
           </span>
         </span>
+      ) : phone ? (
+        (held || phoneExtra.length > 0) && (
+          <span className={css.activityContext} aria-hidden="true">
+            <span
+              className={css.activitySpace}
+              data-wraps={held ? true : undefined}
+            >
+              <DotValues
+                values={held ? [t("web.catchUp.inbox.openToUndo")] : phoneExtra}
+                leads
+              />
+            </span>
+          </span>
+        )
       ) : (
-        hasContext &&
-        !phone && (
+        hasContext && (
           <span className={css.activityContext} aria-hidden="true">
             {context.length > 0 && (
               <span
@@ -548,14 +574,22 @@ export function ActivityRow({
       {(display.age ||
         item.minutes >= 1440 ||
         (display.kind && item.kind) ||
+        (phone && item.waiting) ||
         phone) && (
         <span className={css.activityEnd}>
+          {phone && item.waiting && (
+            <span
+              className={css.waitingDotOnly}
+              role="img"
+              aria-label={t("web.catchUp.inbox.waitingOnYou")}
+            />
+          )}
           {!phone && display.kind && item.kind && (
             <span className={css.activityKindTag}>
               {kindLabel(t, item.kind)}
             </span>
           )}
-          {(display.age || item.minutes >= 1440) && (
+          {(display.age || item.minutes >= 1440) && !(phone && display.age) && (
             <time
               className={css.activityWhen}
               dateTime={time.dateTime}

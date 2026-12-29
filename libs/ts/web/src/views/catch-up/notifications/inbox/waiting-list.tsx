@@ -40,6 +40,13 @@ export function requestActor(
   actors: Readonly<Record<string, KindActor>>,
 ): KindActor {
   const known = actors[request.asker];
+  if (request.person || known?.type === "person") {
+    return {
+      ...known,
+      name: request.who ?? known?.name ?? request.asker,
+      type: "person",
+    };
+  }
   const isAgent =
     known?.type === "agent" || Boolean(request.askerId || request.askerHarness);
   return {

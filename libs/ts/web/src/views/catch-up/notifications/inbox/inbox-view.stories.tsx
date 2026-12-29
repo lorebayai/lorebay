@@ -254,7 +254,7 @@ export const AllTaskRequestsPhone: Story = {
       const expectedLine =
         detail.words === question ? detail.title : detail.words;
       const button = canvas.getByRole("button", {
-        name: (name) => name.includes(question) && name.includes(expectedLine),
+        name: (name) => name.includes(question),
       });
       const row = button.closest("li");
       if (!row) throw new Error("Expected a request row");
@@ -265,14 +265,14 @@ export const AllTaskRequestsPhone: Story = {
             element?.tagName === "STRONG" && element.textContent === question,
         ),
       ).toBeVisible();
-      await expect(
-        view.getByText(expectedLine, {
-          selector: '[aria-hidden="true"] bdi',
-          exact: true,
-        }),
-      ).toBeVisible();
       const plain = unisolate(button.textContent);
       await expect(plain.split(question)).toHaveLength(2);
+      await userEvent.click(button);
+      const record = await within(canvasElement.ownerDocument.body).findByRole(
+        "dialog",
+      );
+      await expect(within(record).getByText(expectedLine)).toBeVisible();
+      await userEvent.keyboard("{Escape}");
     }
     const decline = canvas.getByRole("button", {
       name: (name) => unisolate(name).includes(`${world.me.name} declined v1`),
@@ -565,7 +565,7 @@ export const FiltersPhone: Story = {
       canvas.queryByText("Crew FAQ and emails"),
     ).not.toBeInTheDocument();
     await userEvent.click(
-      canvas.getByRole("button", { name: /Display.*changed/i }),
+      canvas.getByRole("button", { name: "Display (filters or options on)" }),
     );
     const current = within(
       await page.findByRole("dialog", { name: "Display" }),
@@ -620,12 +620,12 @@ export const MarkAllRead: Story = {
     ).toBeInTheDocument();
     await userEvent.click(canvas.getByRole("button", { name: "Display" }));
     const menu = within(await page.findByRole("dialog", { name: "Display" }));
-    await userEvent.click(menu.getByRole("combobox", { name: "Sort" }));
+    await userEvent.click(menu.getByRole("combobox", { name: "Order" }));
     await userEvent.click(
       await page.findByRole("option", { name: "Oldest first" }),
     );
     await expect(
-      menu.getByRole("combobox", { name: "Sort" }),
+      menu.getByRole("combobox", { name: "Order" }),
     ).toHaveTextContent("Oldest first");
     await userEvent.click(
       menu.getByRole("button", { name: "Mark all as read" }),
@@ -660,7 +660,11 @@ export const MarkOlderWindowRead: Story = {
     await expect(canvas.getByLabelText("Read through")).toHaveTextContent(
       /^rowanfield · security$/,
     );
-    await userEvent.click(menu.getByRole("combobox", { name: "Kind" }));
+    await userEvent.click(canvas.getByRole("button", { name: /Display/i }));
+    const reopened = within(
+      await page.findByRole("dialog", { name: "Display" }),
+    );
+    await userEvent.click(reopened.getByRole("combobox", { name: "Kind" }));
     await userEvent.click(await page.findByRole("option", { name: "All" }));
     await expect(
       canvas.getByRole("button", { name: /Result · .*Crew FAQ and emails/i }),

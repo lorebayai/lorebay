@@ -130,7 +130,15 @@
 }
 
 .activityRow[data-unread] .activityDot {
+  background: var(--color-primary);
+}
+
+.waitingDotOnly {
+  inline-size: var(--queue-row-dot-size);
+  block-size: var(--queue-row-dot-size);
+  border-radius: var(--radius-full);
   background: var(--color-accent);
+  flex: none;
 }
 
 .indexItem:hover,
@@ -391,24 +399,29 @@
 }
 
 [data-phone] .activityList .activityRow {
-  grid-template-columns: var(--queue-row-tile-size) minmax(0, 1fr) auto;
-  grid-template-areas: "actor sentence time";
-  grid-template-rows: auto;
+  grid-template-columns:
+    var(--queue-row-dot-size) var(--queue-row-tile-size) minmax(0, 1fr)
+    auto;
+  grid-template-areas:
+    "dot actor sentence time"
+    "dot actor context context";
+  grid-template-rows: auto auto;
   block-size: auto;
   min-block-size: var(--queue-row-compact-height);
   padding: var(--queue-row-compact-padding) var(--space-xs);
 }
 
-[data-phone] .activityList .activityRow > .activityDot {
-  display: none;
-}
-
 [data-phone]
   .activityList
   .activityRow
-  > :is(.activityMark, .activitySentence, .activityEnd) {
+  > :is(.activityDot, .activityMark, .activitySentence, .activityEnd) {
   grid-row: 1;
   align-self: center;
+}
+
+[data-phone] .activityList .activityRow:has(.activityContext) > .activityMark,
+[data-phone] .activityList .activityRow:has(.activityContext) > .activityDot {
+  grid-row: 1 / -1;
 }
 
 [data-phone] .activityList .activityRow .activitySentence {
@@ -419,8 +432,9 @@
 
 .activityList .activityRow[data-task-request] .activitySpace,
 [data-phone] .activityList .activityRow[data-task-title] .activitySpace {
-  white-space: normal;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .activityKind,

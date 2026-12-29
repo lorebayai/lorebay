@@ -86,7 +86,6 @@ import {
 } from "./review-evidence";
 import { knowledgeChangeReadKey, requestReadKey } from "../read-first-keys";
 import { useHeldRequest } from "../use-held";
-import { usePressHold } from "../use-press-hold";
 import css from "./request-detail.module.css";
 
 const noReasons: Readonly<
@@ -222,7 +221,6 @@ export function RequestDetail({
     undefined,
     { spaceId: request.target.spaceId || undefined },
   );
-  const tooSoon = usePressHold(request.id);
   const [openChange, setOpenChange] = useState(request.changes?.[0]?.id ?? "");
   const [declining, setDeclining] = useState(
     initialKnowledgeDecline ? (request.changes?.[0]?.id ?? "") : "",
@@ -350,7 +348,8 @@ export function RequestDetail({
     : undefined;
   const isQuestionCard =
     request.kind === "Question" && !stepUp && !currentReceipt;
-  const isAnsweredHeld = Boolean(outcome && held && onUndo);
+  const isTrueAnswer = Boolean(outcome && outcome.verb === "Answered");
+  const isAnsweredHeld = Boolean(isTrueAnswer && held && onUndo);
   const shortAsker =
     (request.asker || actor.name).trim().split(/\s+/u)[0] || actor.name;
   const tones = { 1: "tint-1", 2: "tint-2", 3: "tint-3" } as const;
@@ -361,9 +360,12 @@ export function RequestDetail({
       detail={currentReceipt.detail}
       action={currentReceipt.action}
     />
-  ) : outcome && held && onUndo ? (
+  ) : outcome && held && onUndo && isTrueAnswer ? (
     phone && request.kind === "Question" ? (
-      <div className={css.phoneAnsweredFoot}>
+      <div className={css.phoneAnsweredFoot} data-request-held="">
+        <p className={css.phoneHeldSummary} role="status">
+          <strong>{outcome.answer}</strong>
+        </p>
         {cardPosition?.onNext && (
           <Button
             variant="primary"
@@ -426,7 +428,8 @@ export function RequestDetail({
           t.rich("web.requests.decisionView.receiptLine", {
             verb: receiptVerbKey(outcome.verb),
             fallback: outcome.verb,
-            hasAnswer: outcome.answer ? "yes" : "no",
+            hasAnswer:
+              outcome.verb !== "Dismissed" && outcome.answer ? "yes" : "no",
             answer: outcome.answer,
             v: (chunks) => <bdi>{chunks}</bdi>,
           })
@@ -554,21 +557,6 @@ export function RequestDetail({
                 !initialWriteAnswer
               }
               sheetTitle={request.question}
-              detailsTrigger={
-                phone ? (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    className={css.detailsPhoneButton}
-                    onClick={() => {
-                      setPhoneDetailsOpen(true);
-                    }}
-                  >
-                    {t("web.requests.requestDetail.seeDetails")}
-                  </Button>
-                ) : undefined
-              }
               canSendWrittenAnswer={
                 !writesClosed && !request.optionOnly && !offline
               }
@@ -609,19 +597,6 @@ export function RequestDetail({
                 );
               }}
             />
-          )}
-          {isDecisionAllowed("Dismissed") && (
-            <Button
-              variant="ghost"
-              className={css.dismissAction}
-              disabled={actionsSuspended}
-              onClick={(event) => {
-                if (actionsSuspended || tooSoon(event.detail > 0)) return;
-                onDecision("Dismissed", request.question);
-              }}
-            >
-              {t("web.requests.dismissQuestion")}
-            </Button>
           )}
         </div>
       )
@@ -713,6 +688,10 @@ export function RequestDetail({
         navigation={navigation}
       />
       <ProvenanceLine segments={provenance} />
+      <p className={css.subdued}>
+        <LtrValue>{currentReceipt?.when ?? request.age}</LtrValue>
+        {request.note && ` · ${request.note}`}
+      </p>
       {why}
       {!receipt && request.ifNoAnswer && (
         <p className={css.subdued} dir="auto">
@@ -770,6 +749,21 @@ export function RequestDetail({
         )}
         {keptDecline && resolved}
         {shownActions}
+        {phone && isQuestionCard && !outcome && (
+          <div className={css.phoneDetailsRow}>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className={css.detailsPhoneButton}
+              onClick={() => {
+                setPhoneDetailsOpen(true);
+              }}
+            >
+              {t("web.requests.requestDetail.seeDetails")}
+            </Button>
+          </div>
+        )}
         {declineRemaining}
         {afterActions}
       </>
@@ -883,6 +877,9 @@ export function RequestDetail({
                 </span>
               )}
             </div>
+            {phone && !receipt && !outcome && management && (
+              <span className={css.phoneCardMenu}>{management}</span>
+            )}
           </div>
           <h2
             data-pane-heading
@@ -976,13 +973,12 @@ export function RequestDetail({
           </h2>
         </>
       )}
-      {isQuestionCard && phone && outcome && (
+      {isQuestionCard && phone && isTrueAnswer && outcome && (
         <div className={css.phoneAnsweredCenter}>
           <Icon icon={CircleCheck} className={css.phoneAnsweredIcon} />
           <h2 data-pane-heading tabIndex={-1} className={css.question}>
             {t("web.requests.requestDetail.youAnswered")}
           </h2>
-          <p className={css.subdued}>{outcome.answer}</p>
         </div>
       )}
       {request.heldSpaceDetail && <Notice>{request.heldSpaceDetail}</Notice>}
@@ -1108,7 +1104,7 @@ export function RequestDetail({
         <DecisionEvidence
           request={request}
           navigation={navigation}
-          sheet={{ why }}
+          sheet={{ why: isQuestionCard ? undefined : why }}
         />
       )}
       {goneReasons.map(({ proposalId, title, value }) => (

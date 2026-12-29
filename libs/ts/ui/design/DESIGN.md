@@ -1969,6 +1969,13 @@ components:
   request-pane-column: {width: 520px}
   request-pane-top: {padding: 36px}
   request-pane-foot: {height: 24rem}
+  request-pane-question: {size: 26px}
+  request-pane-question-long: {size: 22px}
+  request-pane-badge: {size: 18px}
+  request-pane-badge-glyph: {size: 12px}
+  answer-options-gap: {size: 10px}
+  answer-options-badge: {size: 12px}
+  answer-options-badge-glyph: {size: 8px}
   request-pane-phone: {width: 390px}
   request-pane-action-phone: {height: 48px}
   queue-row-undo: {width: 48px}

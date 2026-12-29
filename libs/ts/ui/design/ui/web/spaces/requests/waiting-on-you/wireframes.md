@@ -127,9 +127,10 @@ For a decision made in the person's name, the pane shows Not me.
 On a computer, a one-step take-back puts "Taken back · Undo" on the row for
 ten seconds; on a phone it sits in the opened record.
 
-On a phone, each row shows its ask in full without ellipsis, puts its kind
-before the words for screen readers, and shows its asker, target and age on
-one wrapping line with no Undo button.
+On a phone, each row uses the same compact single-line layout as Waiting
+(32px tile with tool mark, truncated title, wait once over a day, chevron) with
+no Undo button, while keeping the full asker name in its accessible label and
+showing Display-selected facts on a compact second line.
 
 Stories in Storybook
 
@@ -151,10 +152,9 @@ Stories in Storybook
 
 The tab opens with New for you: the finished results the reader hasn't
 opened, newest first, each task once, in the All tab's row form. The heading
-says how many there are. It shows the newest three; with more, "Show all N",
-under them, opens the rest in place, and they stay open until the page is
-loaded again. With more than three, a phone shows two where a third would
-leave the first waiting item off the first screen. A row opens its task and
+says how many there are. It shows the newest three on a computer with a quiet
+"Show all N" link, and the newest two on a phone with a quiet "N more" link,
+opening the rest in place until the page is loaded again. A row opens its task and
 leaves once opened. A result whose review waits on the reader stays with what
 waits instead. With nothing new there is no heading. With the rest open, Load
 more finished tasks, under the rows, adds the next page while there is one.

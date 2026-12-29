@@ -8,7 +8,8 @@ import { QueueRow } from "@lorebay/ui/queue-row";
 import { OutcomeLine as WriteLine } from "@lorebay/ui/outcome-line";
 import { OutcomeLine, RequestPane } from "@lorebay/ui/request-pane";
 import { RequestChip } from "@lorebay/ui/request-chip";
-import { useState, type ReactNode, type RefObject } from "react";
+import { useContext, useState, type ReactNode, type RefObject } from "react";
+import { FrameSingleKeys } from "../../../../shell/app-frame";
 import {
   RequestManagementForm,
   RequestManagementMenu,
@@ -194,6 +195,7 @@ export function InboxRecord({
   inSplit?: boolean;
 }) {
   const t = useTranslations();
+  const singleKeys = useContext(FrameSingleKeys);
   const [mode, setMode] = useState<ManagementMode>(
     view.initiallyManage ?? "menu",
   );
@@ -535,13 +537,18 @@ export function InboxRecord({
     detailRequest.changes && !detailRequest.review && !detailRequest.reviewError
       ? refusal
       : undefined;
+  const dismissBinding = inlineAllowed("Dismissed")
+    ? callbacks?.inline?.Dismissed
+    : undefined;
   return (
     <>
       <RequestDetail
         key={id}
         answerMayHaveArrived={view.lostReplies?.has(id)}
         request={detailRequest}
-        shortcuts={view.singleKeyShortcuts ?? view.shortcutsEnabled ?? false}
+        shortcuts={
+          view.frame ? singleKeys : (view.shortcutsEnabled ?? false)
+        }
         cardPosition={cardPosition}
         inSplit={inSplit}
         answerScope={answerScope}
@@ -574,7 +581,20 @@ export function InboxRecord({
           )
         }
         management={
-          managed && !suspended && <RequestManagementMenu {...management} />
+          !suspended &&
+          (managed || inlineAllowed("Dismissed")) && (
+            <RequestManagementMenu
+              {...management}
+              onDismiss={
+                dismissBinding
+                  ? () => {
+                      void decide(current, dismissBinding, current.question);
+                    }
+                  : undefined
+              }
+              dismissLabel={t("web.catchUp.inbox.dismissQuestion")}
+            />
+          )
         }
         actionOverride={reassigning ? undefined : form || undefined}
         error={knowledgeRefusal ? undefined : refusal}

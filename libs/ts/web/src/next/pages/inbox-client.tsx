@@ -2893,7 +2893,7 @@ export function InboxClient({
       decisions={decisions}
       shortcutsEnabled={frame.singleKeyShortcuts}
       initiallyOpen={Boolean(addressed && selection)}
-      initiallyResolved={waitingRows.length === 0 && resolved.length > 0}
+      initiallyResolved={false}
       older={older}
       onTabChange={(tab) => {
         changeFilters({

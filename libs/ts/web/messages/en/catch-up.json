@@ -225,6 +225,7 @@
     "answeredElsewhere": "This request was answered elsewhere",
     "nextRequest": "Next request",
     "position": "{index} of {total}",
+    "dismissQuestion": "Dismiss",
     "outcomeSpaced": "{verb} {answer}",
     "offlineHeldDetail": "Offline · Held until you’re back online.",
     "readOnly": "You can read this request.",

@@ -14,7 +14,7 @@
 .root[data-variant="stacked"] .choices {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 10px;
+  gap: var(--answer-options-gap-size);
 }
 
 .root[data-variant="stacked"] .choices[data-expanded] {
@@ -42,16 +42,16 @@
   inset-inline-end: -3px;
   display: grid;
   place-items: center;
-  inline-size: 12px;
-  block-size: 12px;
+  inline-size: var(--answer-options-badge-size);
+  block-size: var(--answer-options-badge-size);
   border-radius: var(--radius-full);
   background: var(--color-surface-raised);
   color: var(--color-on-surface);
 }
 
 .recommendsGlyph {
-  inline-size: 8px;
-  block-size: 8px;
+  inline-size: var(--answer-options-badge-glyph-size);
+  block-size: var(--answer-options-badge-glyph-size);
 }
 
 .phoneSummary {

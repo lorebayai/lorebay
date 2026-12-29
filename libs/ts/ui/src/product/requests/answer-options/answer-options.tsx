@@ -832,6 +832,7 @@ export function AnswerOptions({
             }}
           >
             <PhoneSheetContent
+              variant="question"
               title={sheetTitle ?? t("ui.requests.requestPane.moreAnswers")}
               finalFocus={() => moreTrigger.current}
             >

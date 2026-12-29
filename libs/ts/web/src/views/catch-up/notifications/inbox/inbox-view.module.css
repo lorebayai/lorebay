@@ -63,9 +63,46 @@
 }
 
 .titleLine[data-empty] {
-  justify-content: center;
-  justify-items: center;
-  text-align: center;
+  justify-items: start;
+  text-align: start;
+}
+
+.page[data-empty] .emptyCenter {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-block-size: calc(100dvh - 14rem);
+  align-content: center;
+}
+
+.page [data-older] > div {
+  align-items: flex-start;
+  padding-block: var(--space-2xs) var(--space-sm);
+  padding-inline-start: calc(
+    var(--queue-row-tile-size) + var(--space-sm) + var(--space-sm)
+  );
+}
+
+.page [data-older] button {
+  min-block-size: var(--space-control-sm);
+  padding-inline: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  font-weight: 500;
+}
+
+.page [data-older] button:hover {
+  background: transparent;
+  color: var(--color-on-surface);
+}
+
+.page[data-phone] [data-older] > div {
+  align-items: flex-start;
+  padding-inline-start: calc(
+    var(--queue-row-tile-size) + var(--space-sm) + 4px
+  );
 }
 
 .titleWrap h1 {

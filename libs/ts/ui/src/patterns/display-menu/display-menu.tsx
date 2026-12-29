@@ -281,7 +281,7 @@ export function DisplayMenu({
   return (
     <Popover open={open} onOpenChange={setOpen} presentation="popover">
       <PopoverTrigger render={trigger} />
-      <PopoverContent align="end" className={styles.popover}>
+      <PopoverContent align="end" aria-label={label} className={styles.popover}>
         {controls}
       </PopoverContent>
     </Popover>

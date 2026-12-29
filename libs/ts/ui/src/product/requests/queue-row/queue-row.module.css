@@ -299,7 +299,7 @@
   inline-size: var(--queue-row-dot-size);
   block-size: var(--queue-row-dot-size);
   border-radius: var(--radius-full);
-  background: var(--color-accent);
+  background: var(--color-primary);
   flex: none;
 }
 

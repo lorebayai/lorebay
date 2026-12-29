@@ -67,9 +67,8 @@ export function LoadMore({
       ) : (
         <>
           <Button
-            variant="ghost"
-            size="sm"
-            className={styles.button}
+            variant="secondary"
+            size="page-action"
             loading={state === "loading"}
             loadingLabel={loadingLabel}
             pendingAnnouncement=""

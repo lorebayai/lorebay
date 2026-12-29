@@ -787,8 +787,15 @@ function InboxContent(projection: InboxViewProps) {
       : item;
   });
 
+  const displayedWaitingRows = [
+    ...rows.filter((row) => Boolean(row.blocking)),
+    ...rows.filter((row) => !row.blocking),
+  ];
   const waitingOrder: InboxSelection[] = [
-    ...rows.map(({ id }) => ({ id, section: "queue" as const })),
+    ...displayedWaitingRows.map(({ id }) => ({
+      id,
+      section: "queue" as const,
+    })),
     ...also.map(({ id }) => ({ id, section: "queue" as const })),
     ...resolvedToday.map(({ id }) => ({ id, section: "resolved" as const })),
   ];
@@ -1048,7 +1055,7 @@ function InboxContent(projection: InboxViewProps) {
     setOpen(false);
     if (remaining) {
       view.onSelect(remaining);
-      focusRow(remaining.id);
+      focusPane();
     } else heading.current?.focus();
   }
 
@@ -1357,16 +1364,20 @@ function InboxContent(projection: InboxViewProps) {
       ? activity
       : undefined);
 
+  const positionRows =
+    tab === "waiting"
+      ? displayedWaitingRows
+          .filter((row) => isPending(row))
+          .map(({ id }) => ({ id, section: "queue" as const }))
+      : [];
   const navIndex =
     currentId !== undefined
-      ? rowNavigation.findIndex(({ id }) => id === currentId)
+      ? positionRows.findIndex(({ id }) => id === currentId)
       : -1;
   const navTotal =
-    tab === "waiting" && view.count > 0 ? view.count : rowNavigation.length;
+    tab === "waiting" ? Math.max(view.count, positionRows.length) : 0;
   const cardTotal =
-    current && navIndex >= 0 && navTotal > 0
-      ? Math.max(navTotal, navIndex + 1)
-      : undefined;
+    current && navIndex >= 0 && navTotal > 0 ? navTotal : undefined;
   const cardPosition =
     cardTotal !== undefined
       ? {
@@ -1375,15 +1386,15 @@ function InboxContent(projection: InboxViewProps) {
           onPrevious:
             navIndex > 0
               ? () => {
-                  const prev = rowNavigation[navIndex - 1];
-                  if (prev) pick(prev.id, prev.section, false);
+                  const prev = positionRows[navIndex - 1];
+                  if (prev) pick(prev.id, prev.section, true);
                 }
               : undefined,
           onNext:
-            navIndex + 1 < rowNavigation.length
+            navIndex + 1 < positionRows.length
               ? () => {
-                  const nextRow = rowNavigation[navIndex + 1];
-                  if (nextRow) pick(nextRow.id, nextRow.section, false);
+                  const nextRow = positionRows[navIndex + 1];
+                  if (nextRow) pick(nextRow.id, nextRow.section, true);
                 }
               : undefined,
         }
@@ -1763,7 +1774,7 @@ function InboxContent(projection: InboxViewProps) {
         }}
         data-phone={phone || undefined}
         data-framed={Boolean(view.frame) || undefined}
-        data-page-column={emptyPage ? "reading" : "record"}
+        data-page-column="record"
         data-empty={emptyPage || undefined}
       >
         {phone && title}
@@ -1868,11 +1879,13 @@ function InboxContent(projection: InboxViewProps) {
                         view.emptyCard
                       ) : pickedAlso ||
                         (view.hasBanner ?? Boolean(view.inboxBanner)) ? null : (
-                        <PageListState
-                          title={emptyTitle}
-                          line={t("web.catchUp.inbox.nothingWaitingLine")}
-                          actionContent={liveWork}
-                        />
+                        <div className={css.emptyCenter}>
+                          <PageListState
+                            title={emptyTitle}
+                            line={t("web.catchUp.inbox.nothingWaitingLine")}
+                            actionContent={liveWork}
+                          />
+                        </div>
                       ))}
                     <div
                       ref={answerScope}
